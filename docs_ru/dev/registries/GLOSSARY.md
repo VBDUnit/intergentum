@@ -4,7 +4,7 @@
 
 | Вид | Имён |
 |---|---|
-| Функции ядра | 356 |
+| Функции ядра | 357 |
 | Классы ядра | 32 |
 | Глобальные переменные ядерного сегмента | 5 |
 | Акты внешнего взаимодействия | 133 |
@@ -12,11 +12,11 @@
 | Эффекторы | 41 |
 | Тулы | 242 |
 | События смысловые | 44 |
-| События производные | 161 |
+| События производные | 163 |
 | События модулей | 26 |
 | Ключи меты | 86 |
-| Настройки | 461 |
-| Оповещения | 221 |
+| Настройки | 467 |
+| Оповещения | 223 |
 | Модули | 43 |
 | **Конфликты** | **43** |
 
@@ -44,6 +44,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_add_message_if_absent_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | kernel/activities/manager.py:1835, kernel/modules/context.py:678, kernel/modules/protocol.py:370 |  |
 | `kernel_add_multi_messages_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md, docs_ru/canon/architecture/modules/architecture_module_mail.md, docs_ru/canon/architecture/modules/architecture_module_messengers.md | kernel/activities/manager.py:1856, kernel/modules/context.py:686, kernel/modules/protocol.py:203 |  |
 | `kernel_add_tool_call_message_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | — |  |
+| `kernel_add_universe_message_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `kernel_adopt_block_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:389 |  |
 | `kernel_advance_world_epoch_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:410 |  |
 | `kernel_append_chunk_atomic` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_inference.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md, docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md, docs_ru/dev/events_catalog_scopes.md | kernel/activities/manager.py:1930, kernel/modules/context.py:690, kernel/modules/protocol.py:206 |  |
@@ -1171,6 +1172,7 @@ _выводятся из мутирующих операций ядра_
 | `after_kernel_add_message_if_absent_atomic` | docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | — | выведено из kernel_add_message_if_absent_atomic |
 | `after_kernel_add_multi_messages_atomic` | docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | — | выведено из kernel_add_multi_messages_atomic |
 | `after_kernel_add_tool_call_message_atomic` | — | — | выведено из kernel_add_tool_call_message_atomic |
+| `after_kernel_add_universe_message_atomic` | — | — | выведено из kernel_add_universe_message_atomic |
 | `after_kernel_change_message_meta_atomic` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
 | `after_kernel_clear_world_atomic` | — | — | выведено из kernel_clear_world_atomic |
 | `after_kernel_clear_world_long_atomic` | — | — | выведено из kernel_clear_world_long_atomic |
@@ -1253,6 +1255,7 @@ _выводятся из мутирующих операций ядра_
 | `before_kernel_add_message_if_absent_atomic` | — | — | выведено из kernel_add_message_if_absent_atomic |
 | `before_kernel_add_multi_messages_atomic` | — | — | выведено из kernel_add_multi_messages_atomic |
 | `before_kernel_add_tool_call_message_atomic` | — | — | выведено из kernel_add_tool_call_message_atomic |
+| `before_kernel_add_universe_message_atomic` | — | — | выведено из kernel_add_universe_message_atomic |
 | `before_kernel_clear_world_atomic` | — | — | выведено из kernel_clear_world_atomic |
 | `before_kernel_clear_world_long_atomic` | — | — | выведено из kernel_clear_world_long_atomic |
 | `before_kernel_concatenate_text_chunks_atomic` | docs_ru/dev/events_catalog_scopes.md | — |  |
@@ -1464,6 +1467,8 @@ _из §13 арх-доков модулей_
 | `accounts.<имя>.autobind` | docs_ru/canon/architecture/modules/architecture_module_messengers.md | — | семейство |
 | `accounts.<имя>.params` | docs_ru/canon/architecture/modules/architecture_module_mail.md, docs_ru/canon/architecture/modules/architecture_module_messengers.md | — | семейство |
 | `accounts.<имя>.provider` | docs_ru/canon/architecture/modules/architecture_module_mail.md, docs_ru/canon/architecture/modules/architecture_module_messengers.md | — | семейство |
+| `actions.send_message` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
+| `actions.send_to_all` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `adaptive.aggregate` | docs_ru/canon/architecture/modules/architecture_module_idle_guard.md | — |  |
 | `adaptive.coefficient` | docs_ru/canon/architecture/modules/architecture_module_idle_guard.md | — |  |
 | `adaptive.floor_sec` | docs_ru/canon/architecture/modules/architecture_module_idle_guard.md | — |  |
@@ -1521,6 +1526,7 @@ _из §13 арх-доков модулей_
 | `create.default_type` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
 | `create_agent.empty_max` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `create_agent.empty_task` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
+| `create_agent.role` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `db.busy_timeout_ms` | docs_ru/canon/architecture/modules/architecture_module_local_db.md | — |  |
 | `db.default_file` | docs_ru/canon/architecture/modules/architecture_module_local_db.md | — |  |
 | `db.wal` | docs_ru/canon/architecture/modules/architecture_module_local_db.md | — |  |
@@ -1690,6 +1696,7 @@ _из §13 арх-доков модулей_
 | `limits.tool_timeout_sec` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md, docs_ru/canon/architecture/modules/architecture_module_safe_shell.md, docs_ru/canon/architecture/modules/architecture_module_shell_commands.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
 | `limits.url_max_chars` | docs_ru/canon/architecture/modules/architecture_module_download.md | — |  |
 | `limits.variants_per_declaration` | docs_ru/canon/architecture/modules/architecture_module_hints.md | — |  |
+| `limits.window_uploads_max` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `limits.word_bytes` | docs_ru/canon/architecture/modules/architecture_module_safe_shell.md | — |  |
 | `limits_image.default_format` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `limits_image.default_raw` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
@@ -1889,6 +1896,8 @@ _из §13 арх-доков модулей_
 | `tools.view_max_tokens` | docs_ru/canon/architecture/modules/architecture_module_recorder.md | — |  |
 | `transaction.on_lost_anchor` | docs_ru/canon/architecture/modules/architecture_module_compress.md | — |  |
 | `triad.deny_lethal_triad` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
+| `uploads.keep_s` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
+| `uploads.wait_s` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `vdisks.cluster` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `vdisks.dump_decrypt` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `vdisks.dump_max_size` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
@@ -1990,6 +1999,7 @@ _коды из §14а арх-доков модулей_
 | `graphs.created` | docs_ru/canon/architecture/modules/architecture_module_graphs.md | — |  |
 | `gui.ask_answered` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.ask_timeout` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
+| `gui.browser_failed` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.chunk_upload_rejected` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.empty_task_invalid` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.gui_file_invalid` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
@@ -1997,6 +2007,7 @@ _коды из §14а арх-доков модулей_
 | `gui.menu_click_failed` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.session_connected` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.session_dropped` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
+| `gui.settings_rejected` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.settings_saved` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.started` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.stopped` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |

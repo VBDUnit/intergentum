@@ -15,12 +15,13 @@ import ssl
 import time
 
 from kernel.acts.errors import ActRefusedValueError
+from modules.net.acts import sockets
+from modules.net.acts.resource import ROLE_RESPONSE, Resource
+from modules.net.acts.sockets import PIECE
 from modules.net.lib import httpwire
 from sync.base import holders_alive_sanity
 from sync.locks import Lock
 
-#: Кусок чтения: 64 КБ — окно чтения сокета без лишних копий; порция `stream.next` — не больше куска.
-PIECE = 0x10000
 
 
 class ResponseTooLargeError(OSError):
@@ -102,11 +103,7 @@ class Wire:
         if self._closed:
             return
         self._closed = True
-        try:
-            self.sock.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass                                     # уже разорван — будить некого
-        self.sock.close()
+        sockets.close(self.sock)
 
 
 def _read_head(wire, *, max_line, max_header):
@@ -219,21 +216,20 @@ class Pool:
         return len(wires)
 
 
-class Exchange:
+class Exchange(Resource):
     """Обмен «запрос → ответ» и чтение тела: живой ресурс `net` (владелец — вызывающий `stream.begin`).
 
     Состояние меняется под замком на микросекунды; ввод-вывод — вне замка. Читает один поток за раз (второй `next` при
     висящем первом — отказ); `finish`/`close` из другого потока закрывает сокет и будит читающего."""
 
-    kind = 'http_client'
+    domain = 'http_client'
+    role = ROLE_RESPONSE
 
     def __init__(self, hub, method, target, numbers, owner_module=None, owner_activity=None):
-        self.id = hub.next_id('http-client')
+        super().__init__(hub, 'http-client', owner_module, owner_activity)
         self.method = method
         self.target = target
         self.numbers = numbers
-        self.owner_module = owner_module
-        self.owner_activity = owner_activity
         self.wire = None
         self.response = None
         self.framing = None

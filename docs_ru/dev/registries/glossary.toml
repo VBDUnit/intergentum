@@ -11,6 +11,7 @@ kernel_function = [
     "kernel_add_message_if_absent_atomic",
     "kernel_add_multi_messages_atomic",
     "kernel_add_tool_call_message_atomic",
+    "kernel_add_universe_message_atomic",
     "kernel_adopt_block_atomic",
     "kernel_advance_world_epoch_atomic",
     "kernel_append_chunk_atomic",
@@ -1106,6 +1107,7 @@ event_derived = [
     "after_kernel_add_message_if_absent_atomic",
     "after_kernel_add_multi_messages_atomic",
     "after_kernel_add_tool_call_message_atomic",
+    "after_kernel_add_universe_message_atomic",
     "after_kernel_change_message_meta_atomic",
     "after_kernel_clear_world_atomic",
     "after_kernel_clear_world_long_atomic",
@@ -1188,6 +1190,7 @@ event_derived = [
     "before_kernel_add_message_if_absent_atomic",
     "before_kernel_add_multi_messages_atomic",
     "before_kernel_add_tool_call_message_atomic",
+    "before_kernel_add_universe_message_atomic",
     "before_kernel_clear_world_atomic",
     "before_kernel_clear_world_long_atomic",
     "before_kernel_concatenate_text_chunks_atomic",
@@ -1387,6 +1390,8 @@ setting = [
     "accounts.<имя>.autobind",
     "accounts.<имя>.params",
     "accounts.<имя>.provider",
+    "actions.send_message",
+    "actions.send_to_all",
     "adaptive.aggregate",
     "adaptive.coefficient",
     "adaptive.floor_sec",
@@ -1444,6 +1449,7 @@ setting = [
     "create.default_type",
     "create_agent.empty_max",
     "create_agent.empty_task",
+    "create_agent.role",
     "db.busy_timeout_ms",
     "db.default_file",
     "db.wal",
@@ -1613,6 +1619,7 @@ setting = [
     "limits.tool_timeout_sec",
     "limits.url_max_chars",
     "limits.variants_per_declaration",
+    "limits.window_uploads_max",
     "limits.word_bytes",
     "limits_image.default_format",
     "limits_image.default_raw",
@@ -1812,6 +1819,8 @@ setting = [
     "tools.view_max_tokens",
     "transaction.on_lost_anchor",
     "triad.deny_lethal_triad",
+    "uploads.keep_s",
+    "uploads.wait_s",
     "vdisks.cluster",
     "vdisks.dump_decrypt",
     "vdisks.dump_max_size",
@@ -1909,6 +1918,7 @@ notification = [
     "graphs.created",
     "gui.ask_answered",
     "gui.ask_timeout",
+    "gui.browser_failed",
     "gui.chunk_upload_rejected",
     "gui.empty_task_invalid",
     "gui.gui_file_invalid",
@@ -1916,6 +1926,7 @@ notification = [
     "gui.menu_click_failed",
     "gui.session_connected",
     "gui.session_dropped",
+    "gui.settings_rejected",
     "gui.settings_saved",
     "gui.started",
     "gui.stopped",
@@ -2118,7 +2129,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 356
+kernel_function = 357
 kernel_class = 32
 global_variable = 5
 act = 133
@@ -2126,10 +2137,10 @@ assertion = 223
 effector = 41
 tool = 242
 event_semantic = 44
-event_derived = 161
+event_derived = 163
 event_module = 26
 meta_key = 86
-setting = 461
-notification = 221
+setting = 467
+notification = 223
 module = 43
 conflicts = 43
