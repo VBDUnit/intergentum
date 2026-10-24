@@ -5,31 +5,22 @@
 
 Отказы по смыслу аргументов — `ActRefused*Error` (честный отказ, не поломка); ответ мира — `OSError` и наследники
 (`ConnectionError` — клиента нет, `TimeoutError` — срок записи вышел)."""
-import socket
 import ssl
 import time
 
 from kernel.acts.errors import ActRefusedTypeError, ActRefusedValueError
 from modules.net.acts import resources
+from modules.net.acts.sockets import STEP_DEADLINE, TlsConfigError, bind_socket
 from modules.net.acts.server.core import AcceptIterator, CLOSE_GRACE, HIGH_WATER, Listener, Session
 from modules.net.lib import httpwire
 from sync.base import deadline_sanity
 from sync.errors import WaitExhaustedError
 from sync.threads import run_blocking
 
-#: Очередь соединений, ждущих `accept` в ядре ОС: 128 — умолчание Linux `somaxconn` старых ядер; поток приёма
-#: разбирает её быстрее, чем она наполняется, глубже держать незачем.
-BACKLOG = 128
-#: Срок блокирующего шага в пуле (bind, чтение пары TLS): локальные операции ОС, секунды — с запасом.
-STEP_DEADLINE = 30.0
 #: Срез ожидания `accept.next`: ждём квантами слоя, а между срезами перепроверяем «итератор жив».
 WAIT_SLICE = 60.0
 #: Заголовки, которые ставит только `net` (длина и способ передачи — его забота, ТЗ §6.5).
 RESERVED_HEADERS = frozenset(('transfer-encoding', 'connection'))
-
-
-class TlsConfigError(OSError):
-    """Пара TLS не поднялась (нет файла, битый ключ, не та пара): ответ мира с причиной."""
 
 
 # --- listen ---
@@ -42,24 +33,6 @@ def _number(value, name, *, minimum, integer):
     if value < minimum:
         raise ActRefusedValueError(f'{name} — не меньше {minimum}, получено {value}')
     return value
-
-
-def bind_socket(address, port):
-    """Сокет слушателя: на Windows — эксклюзивный адрес (`SO_REUSEADDR` там отдаёт порт чужому), на прочих —
-    повторное использование адреса после рестарта (иначе порт занят минуты в TIME_WAIT)."""
-    family = socket.AF_INET6 if ':' in address else socket.AF_INET
-    sock = socket.socket(family, socket.SOCK_STREAM)
-    try:
-        if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        else:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind((address, port))
-        sock.listen(BACKLOG)
-    except BaseException:
-        sock.close()
-        raise
-    return sock
 
 
 def _tls_context(cert_path, key_path):
@@ -273,21 +246,3 @@ async def close(talon, *, quarantine):
         raise ActRefusedTypeError('close: талон не того вида')
     quarantine.try_revoke_talon(talon)
     return None
-
-
-# --- служебное (приватное) ---
-
-async def release(owner_kind, owner, *, quarantine):
-    """Закрыть ресурсы владельца (сторож утечек; выгрузка). Вежливость не нужна: владелец умер."""
-    if owner_kind not in (resources.OWNER_ACTIVITY, resources.OWNER_MODULE, resources.OWNER_ALL):
-        raise ActRefusedValueError(f'вид владельца — activity / module / all, получено {owner_kind!r}')
-    closed = 0
-    hub = resources.hub(quarantine)
-    for resource in hub.owned_by(owner_kind, owner):
-        resource.close()
-        resource.force_close()
-        hub.remove(resource)
-        closed += 1
-    if owner_kind == resources.OWNER_ALL:
-        hub.pool.clear()                                 # простаивающие соединения клиента — ничьи, уходят с модулем
-    return closed

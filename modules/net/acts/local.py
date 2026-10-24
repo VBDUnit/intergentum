@@ -11,6 +11,7 @@ import socket
 import sys
 import time
 
+from modules.net.acts.passport import LOCAL, act
 from sync.base import deadline_sanity
 from sync.threads import run_blocking
 
@@ -114,3 +115,10 @@ def _collect():
 
 async def addresses():
     return await run_blocking(_collect, sanity=deadline_sanity(STEP_DEADLINE, time.monotonic))
+
+
+PASSPORTS = (
+    act('net.local.addresses', addresses, (),
+        'сетевые адреса этой машины → [{address, family, loopback, private, interface}]; основной исходящий — '
+        'первым', categories=LOCAL),
+)

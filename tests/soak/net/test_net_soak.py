@@ -45,6 +45,10 @@ class NetSoakTest(NetStandCase):
     async def _cancel(task):
         task.cancel()
 
+    @staticmethod
+    def websockets(status):
+        return sum(count for key, count in status['open'].items() if key.startswith('ws.'))
+
     def assert_descriptors(self, before, what):
         after = open_descriptors()
         if before is not None and after is not None:
@@ -65,7 +69,7 @@ class NetSoakTest(NetStandCase):
         self.assertLess(elapsed, REQUESTS_CEILING)
         status = await self.act('net.status.read', module='net')
         self.assertLessEqual(status['pool_idle'], 8, 'пул не пухнет сверх потолка на хост')
-        self.assertEqual(status['client_responses'], 0, 'открытых ответов не осталось')
+        self.assertEqual(status['open'].get('http_client.response', 0), 0, 'открытых ответов не осталось')
         self.assertLessEqual(status['connections'], 2 * PARALLEL, 'сервер держит не больше соединений, чем клиентов')
         self.assert_descriptors(before, 'тысяча запросов')
         self.assert_no_warnings(self.kernel)
@@ -84,7 +88,7 @@ class NetSoakTest(NetStandCase):
             await self.act('net.http_client.stream.finish', begin['talon'])
             self.assertEqual(body, f'/s{number}'.encode() * 8)
         status = await self.act('net.status.read', module='net')
-        self.assertEqual(status['client_responses'], 0)
+        self.assertEqual(status['open'].get('http_client.response', 0), 0)
         self.assert_descriptors(before, 'потоки ответа')
 
     async def test_tcp_and_websocket_churn(self):
@@ -115,10 +119,10 @@ class NetSoakTest(NetStandCase):
             ws = await self.act('net.ws.connect', f'ws://127.0.0.1:{http_port}/ws')
             await self.act('net.ws.close', ws)
         stop = world.monotonic() + 30
-        while (await self.act('net.status.read', module='net'))['websockets'] and world.monotonic() < stop:
+        while self.websockets(await self.act('net.status.read', module='net')) and world.monotonic() < stop:
             await asyncio.sleep(0.1)                          # серверная сторона дочитывает кадры закрытия
         task.cancel()
-        self.assertEqual((await self.act('net.status.read', module='net'))['websockets'], 0, 'веб-сокеты разошлись')
+        self.assertEqual(self.websockets(await self.act('net.status.read', module='net')), 0, 'веб-сокеты разошлись')
         self.assert_descriptors(before, 'чехарда TCP и веб-сокетов')
 
     async def test_idle_server_costs_almost_nothing(self):

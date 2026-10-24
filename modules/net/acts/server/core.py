@@ -13,7 +13,9 @@
 import socket
 import time
 
-from modules.net.acts.resources import IDLE_QUANTUM
+from modules.net.acts import sockets
+from modules.net.acts.resource import IDLE_QUANTUM, ListenerResource
+from modules.net.acts.sockets import PIECE, SOCKET_QUANTUM
 from modules.net.lib import httpwire
 from sync.atomic import Atomic
 from sync.base import holders_alive_sanity
@@ -22,11 +24,6 @@ from sync.mailbox import Mailbox
 from sync.signals import ManualResetEvent
 from sync.threads import spawn_thread
 
-#: Квант блокирующих операций сокета и ожиданий потоков: 0,5 с — реакция на закрытие и сроки быстрее, чем человек
-#: заметит, а простаивающее соединение просыпается дважды в секунду — копейки (принцип фоновой экономности 110 §0а).
-SOCKET_QUANTUM = 0.5
-#: Кусок чтения и порция тела, отдаваемая потребителю: 64 КБ — окно чтения сокета без лишних копий.
-PIECE = 0x10000
 #: Верхняя отметка исходящей очереди сессии: 1 МБ ≈ окно TCP быстрой сети ×8 — дальше копить незачем, `send` ждёт.
 HIGH_WATER = 1 << 20
 #: Потолок трейлеров `chunked` во входящем запросе — тот же порядок, что потолок заголовков (их дают числа слушателя).
@@ -143,10 +140,7 @@ class Connection:
     def shutdown(self):
         """Разбудить поток соединения из любого потока: `shutdown` сокета — читающий и пишущий просыпаются сразу."""
         self._closing = True
-        try:
-            self.sock.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass                                # уже закрыт или разорван — будить некого
+        sockets.wake(self.sock)
 
     # --- поток соединения ---
 
@@ -167,10 +161,7 @@ class Connection:
                 if session.ws is not None and self.ws is None:
                     session.ws.fail()               # ответ 101 не ушёл — сокета веб-сокету не будет
             if self.ws is None:
-                try:
-                    self.sock.close()
-                except OSError:
-                    pass
+                sockets.close(self.sock)
                 self.listener.forget(self)          # отданное веб-сокету соединение забудет он сам, закрываясь
 
     def _handshake(self):
@@ -362,29 +353,22 @@ class Connection:
                 return True
 
 
-class Listener:
+class Listener(ListenerResource):
     """Слушатель: сокет, поток приёма, очередь запросов потребителю, живые соединения."""
 
+    domain = 'http_server'
+
     def __init__(self, hub, sock, address, port, numbers, max_connections, owner_module, owner_activity, tls):
-        self.hub = hub
-        self.id = hub.next_id('http-listener')
-        self.kind = 'http_server'
+        super().__init__(hub, 'http-listener', address, port, owner_module, owner_activity, tls)
         self.sock = sock
-        self.address = address
-        self.port = port
         self.numbers = numbers
         self.max_connections = max_connections
-        self.owner_module = owner_module
-        self.owner_activity = owner_activity
-        self.tls = tls
         self.incoming = Mailbox(f'net.listener.{self.id}.incoming', quantum=IDLE_QUANTUM)
         self.gone = Mailbox(f'net.listener.{self.id}.gone', quantum=IDLE_QUANTUM)
         self.connections = {}
         self._connections_lock = Lock(f'net.listener.{self.id}.connections', floor_check=False)
-        self.closed = False
         self.died = None                 # ошибка сокета, убившая приём (не `close`)
         self.limit_hits = Atomic(0)      # с прошлого оповещения (обнуляет обёртка `accept.next`)
-        self.limit_total = Atomic(0)     # за жизнь слушателя (статус для диагностики)
         self._sequence = Atomic(0)
         self.thread = None
 
@@ -444,14 +428,7 @@ class Listener:
     def close(self):
         """Перестать принимать: сокет слушателя закрыт, ждущие `accept.next` просыпаются с `done`."""
         self.closed = True
-        try:
-            self.sock.shutdown(socket.SHUT_RDWR)       # будит `accept` потока приёма сразу (Linux), порт свободен
-        except OSError:
-            pass                                      # не слушает или уже закрыт — будить некого
-        try:
-            self.sock.close()
-        except OSError:
-            pass
+        sockets.close(self.sock)                      # `shutdown` будит `accept` потока приёма сразу (Linux)
         self.incoming.wake()
         self.hub.remove(self)
         for _took, item in iter(self.incoming.try_take, (False, None)):

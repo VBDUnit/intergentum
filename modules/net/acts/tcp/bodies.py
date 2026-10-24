@@ -12,9 +12,9 @@ import ssl
 import time
 
 from kernel.acts.errors import ActRefusedTypeError, ActRefusedValueError
-from modules.net.acts import resources
-from modules.net.acts.server.bodies import STEP_DEADLINE, bind_socket
-from modules.net.acts.tcp.core import SOCKET_QUANTUM, TcpConnection, TcpIterator, TcpListener
+from modules.net.acts import resources, sockets
+from modules.net.acts.sockets import SOCKET_QUANTUM, STEP_DEADLINE, bind_socket
+from modules.net.acts.tcp.core import TcpConnection, TcpIterator, TcpListener
 from sync.base import deadline_sanity
 from sync.errors import WaitExhaustedError
 from sync.threads import run_blocking
@@ -149,22 +149,12 @@ def _read_sanity(connection):
     return connection.alive                                  # без срока: шаг живёт, пока живо соединение
 
 
-async def _step(connection, fn, *args, sanity):
-    """Шаг в пуле; соединение закрыли, пока шаг шёл (дедлайна нет — ждём, пока живо), — «закрыто», как у сокета."""
-    try:
-        return await run_blocking(fn, *args, sanity=sanity, quantum=resources.IDLE_QUANTUM)
-    except WaitExhaustedError:
-        if not connection.alive():
-            raise ConnectionAbortedError('соединение закрыто, пока шёл шаг') from None
-        raise
-
-
 async def read_next(iterator_talon, *, quarantine):
     iterator = _resolve(quarantine, iterator_talon, TcpIterator, 'tcp.read.next')
     connection = iterator.resource
     if not isinstance(connection, TcpConnection):
         raise ActRefusedTypeError('tcp.read.next: итератор не чтения')
-    data, done = await _step(connection, connection.read_piece, sanity=_read_sanity(connection))
+    data, done = await sockets.step(connection, connection.read_piece, sanity=_read_sanity(connection))
     return {'data': data, 'done': done}
 
 
@@ -184,7 +174,7 @@ async def write(connection_talon, data, timeout=None, *, quarantine):
     limit = _seconds(timeout, 'timeout')
     budget = limit or connection.idle_timeout
     sanity = deadline_sanity(budget + STEP_MARGIN, time.monotonic) if budget else connection.alive
-    await _step(connection, connection.write, bytes(data), limit or 0, sanity=sanity)
+    await sockets.step(connection, connection.write, bytes(data), limit or 0, sanity=sanity)
     return None
 
 
