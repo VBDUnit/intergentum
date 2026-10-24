@@ -314,6 +314,14 @@ dump_max_size = 268435456
 #@ max = 10000
 #@ default = 10
 dump_per_agent_per_hour = 10
+#@ title = { ru = "Проверка общего диска наблюдателем", en = "Shared disk check by a watcher" }
+#@ help = { ru = "Как часто наблюдатель ФС сверяет поколение общего диска: запись в него из другого процесса этот процесс иначе не видит.", en = "How often a file system watcher compares the generation of a shared disk: writes from another process are otherwise invisible to this one." }
+#@ type = "duration"
+#@ unit = "ms"
+#@ min = 100
+#@ max = 600000
+#@ default = 1000
+watch_generation_ms = 1000
 
 # Стартовые диски (арх §13 `[vdisks].startup`): поднимаются при загрузке модуля, глобальные, хозяин — модуль.
 [[vdisks.startup]]

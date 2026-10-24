@@ -19,7 +19,7 @@ import dataclasses
 from kernel.acts import names as act_names
 from kernel.acts.errors import ActRefusedTypeError
 from kernel.render import RULES_PARAMETERS
-from modules.files import feed, os_errors, state, vdisk_address, vdisks
+from modules.files import feed, os_errors, state, vdisk_address, vdisk_watch, vdisks
 
 READ = 'read'
 WRITE = 'write'
@@ -39,6 +39,8 @@ BINARY_PROBE = 'binary_probe'
 BINARY_HASH = 'binary_hash'
 BINARY_SCAN = 'binary_scan'
 BINARY_FILLED = 'binary_filled'
+TREE_BEGIN = 'tree_begin'
+WATCH_BEGIN = 'watch_begin'
 PASS = 'pass'
 
 #: Акт → (что делает на лентовой точке, позиции аргументов-путей, меняет ли содержимое). Сессия меняет по режиму.
@@ -65,7 +67,16 @@ SPECS = {
     act_names.FS_BINARY_CHECK_FILLED_ACT_NAME: (BINARY_FILLED, (0,), False),
     act_names.FS_BINARY_STREAM_READ_BEGIN_ACT_NAME: (UNSUPPORTED, (0,), False),
     act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME: (UNSUPPORTED, (0,), True),
+    act_names.FS_TREE_BEGIN_ACT_NAME: (TREE_BEGIN, (0,), False),
+    act_names.FS_WATCH_BEGIN_ACT_NAME: (WATCH_BEGIN, (0,), False),
 }
+#: Шаги по талону обхода и наблюдения: меченый талон тома (`vdisk_watch`) — телу модуля, прочий — оригиналу ядра.
+TOKEN_STEPS = {
+    act_names.FS_TREE_NEXT_ACT_NAME: 'tree_next', act_names.FS_TREE_FINISH_ACT_NAME: 'tree_finish',
+    act_names.FS_WATCH_NEXT_ACT_NAME: 'watch_next', act_names.FS_WATCH_FINISH_ACT_NAME: 'watch_finish',
+}
+#: Все акты, которые модуль затеняет: домен `fs.*` и семейства обхода и наблюдения (ТЗ `TZ_kernel_fs_watcher`).
+FAMILY = act_names.FS_ACT_NAMES + act_names.FS_TREE_ACT_NAMES + act_names.FS_WATCH_ACT_NAMES
 #: Акты без путей — оригиналу как есть (талоны сессий и потоков выданы реальному пути, перечень носителей).
 PASS_THROUGH = frozenset((
     act_names.FS_FILE_SESSION_READ_ACT_NAME, act_names.FS_FILE_SESSION_WRITE_ACT_NAME,
@@ -90,7 +101,7 @@ DEFAULT_HASH = 'sha256'
 def shadowed_names():
     """Все акты семейства, которые модуль затеняет: синхронные, их двойники `_async`, асинхронные тройки."""
     out = []
-    for name in act_names.FS_ACT_NAMES:
+    for name in FAMILY:
         out.append(name)
         if name not in ASYNC_ONLY:
             out.append(act_names.async_twin(name))
@@ -99,7 +110,7 @@ def shadowed_names():
 
 def base_name(name):
     """Имя синхронного акта по имени двойника (`fs.file.read_async` → `fs.file.read`)."""
-    for base in act_names.FS_ACT_NAMES:
+    for base in FAMILY:
         if name == base or (base not in ASYNC_ONLY and name == act_names.async_twin(base)):
             return base
     raise KeyError(name)
@@ -225,7 +236,7 @@ def _feed_common(operation, targets, args, raise_external_touched):
         return True, feed.exists(place)
     if operation == DELETE:
         return True, feed.delete(place)
-    if operation == UNSUPPORTED:
+    if operation in (UNSUPPORTED, TREE_BEGIN, WATCH_BEGIN):
         raise os_errors.not_supported(place.path)
     if operation == DIR_LIST:
         return True, feed.entries(place, raise_external_touched)
@@ -443,16 +454,49 @@ def _shown(error, targets):
 
 def _volume_call(call_body, spec, args, targets):
     try:
-        return call_body(*_volume_args(spec, args, targets))
+        value = call_body(*_volume_args(spec, args, targets))
     except OSError as error:
         raise _shown(error, targets) from None
+    return _volume_done(spec[0], args, targets, value)
 
 
 async def _volume_call_async(call_body, spec, args, targets):
     try:
-        return await call_body(*_volume_args(spec, args, targets))
+        value = await call_body(*_volume_args(spec, args, targets))
     except OSError as error:
         raise _shown(error, targets) from None
+    return _volume_done(spec[0], args, targets, value)
+
+
+def _volume_done(operation, args, targets, value):
+    """После тела тома: талоны обхода и наблюдения — метить (шаги по ним придут сюда); изменение — записки
+    наблюдениям тома (`vdisk_watch`)."""
+    if operation == TREE_BEGIN:
+        return vdisk_watch.marked(vdisk_watch.TREE_MARK, value)
+    if operation == WATCH_BEGIN:
+        return vdisk_watch.register(value, targets[0].volume, targets[0].inner, bool(_arg(args, 1, False)))
+    vdisk_watch.note(operation, targets)
+    return value
+
+
+def _step_args(base, args):
+    """Шаг по меченому талону → аргументы тела (адрес тома с талоном; у `watch.next` — записки и «сверь поколение»)
+    либо `None` — талон не наш, шаг идёт оригиналу ядра."""
+    hit = vdisk_watch.unmark(args[0]) if args else None
+    if hit is None:
+        return None
+    operation = TOKEN_STEPS[base]
+    mark, talon = hit
+    if mark == vdisk_watch.TREE_MARK:
+        return (vdisk_address.encode(operation, '', talon),), None
+    watch = vdisk_watch.lookup(args[0])
+    if watch is None:
+        raise os_errors.invalid(None)
+    if operation == 'watch_finish':
+        vdisk_watch.forget(args[0])
+        return (vdisk_address.encode(operation, watch.volume.library, talon),), None
+    notes = tuple(watch.notes.drain())
+    return (vdisk_address.encode(operation, watch.volume.library, talon), notes, vdisk_watch.check_due(watch)), watch
 
 
 def _volume_args(spec, args, targets):
@@ -464,6 +508,8 @@ def _volume_args(spec, args, targets):
     new_args = list(args)
     for position, target in zip(spec[1], targets):
         new_args[position] = vdisk_address.encode(operation, target.volume.library, target.inner)
+    if operation == WATCH_BEGIN:
+        new_args = [new_args[0], bool(_arg(args, 1, False)), targets[0].volume.remote]
     return tuple(new_args)
 
 
@@ -505,6 +551,27 @@ def make_wrapper(name):
     """Обёртка затеняющего акта `name`: синхронная у синхронного акта, асинхронная у двойника и троек."""
     base = base_name(name)
     asynchronous = name != base or base in ASYNC_ONLY
+    if base in TOKEN_STEPS:
+        if asynchronous:
+            async def stepping_async(*args, call_body, raise_external_touched):
+                step = _step_args(base, args)
+                if step is None:
+                    _gate_pass(base)
+                    return await call_body(*args)
+                body_args, watch = step
+                value = await call_body(*body_args)
+                return vdisk_watch.shown(watch, value) if watch is not None else value
+            return stepping_async
+
+        def stepping(*args, call_body, raise_external_touched):
+            step = _step_args(base, args)
+            if step is None:
+                _gate_pass(base)
+                return call_body(*args)
+            body_args, watch = step
+            value = call_body(*body_args)
+            return vdisk_watch.shown(watch, value) if watch is not None else value
+        return stepping
     if base in PASS_THROUGH:
         if asynchronous:
             async def passing_async(*args, call_body, raise_external_touched):

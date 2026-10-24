@@ -188,13 +188,226 @@ def _operate(fs, operation, inner, args, path):
     raise os_errors.not_supported(path)
 
 
+# --- обход дерева и наблюдение на томе (`fs.tree.*`, `fs.watch.*`; ТЗ `TZ_kernel_fs_watcher` часть 2) ---
+#
+# Обход и запись наблюдения живут в карантине модуля под талоном (обёртка метит талон, чтобы шаги по нему пришли
+# сюда, а не оригиналу ядра). Наблюдение без опроса: о своих записях модуль узнаёт в обёртке маршрутизатора (она и
+# знает автора) и отдаёт их сюда записками при `fs.watch.next`; вид — по памяти дерева, снятой при `begin`. Общий
+# диск пишут и другие процессы: раз в период обёртка просит сверить поколение тома — сдвинулось не только нашими
+# записками → обход и разница, происхождение `external` (решение владельца 24.10: другой процесс — внешняя среда).
+
+#: Отпечаток папки на томе — постоянный (время папки двигают дети, «папка изменена» подписчику не новость).
+DIR_STAMP = (None, None)
+#: Записей обхода за один `fs.tree.next` — как у ядра.
+TREE_BATCH = 512
+#: Операции по талону — тома в адресе нет (или он нужен только для записей наблюдения).
+TALON_OPERATIONS = ('tree_next', 'tree_finish', 'watch_next', 'watch_finish')
+
+
+def _child(inner, name):
+    return inner.rstrip('/') + '/' + name
+
+
+def _stamp(fs, inner):
+    if not fs.exists(inner):
+        return None
+    found = fs.stat(inner)
+    if found['is_dir']:
+        return DIR_STAMP
+    return (found['size'], found['mtime'])
+
+
+def _snapshot(fs, root, recursive):
+    """Отпечатки места: корень и его содержимое (рекурсивно — всё поддерево); корня нет — пусто."""
+    out = {}
+    stamp = _stamp(fs, root)
+    if stamp is None:
+        return out
+    out[root] = stamp
+    pending = [root] if stamp == DIR_STAMP else []
+    while pending:
+        current = pending.pop()
+        for name in fs.listdir(current):
+            child = _child(current, name)
+            child_stamp = _stamp(fs, child)
+            if child_stamp is None:
+                continue
+            out[child] = child_stamp
+            if child_stamp == DIR_STAMP and recursive:
+                pending.append(child)
+    return out
+
+
+def _tree_entries(fs, root, recursive, mtime):
+    from kernel.acts.results import TreeEntry
+    if not fs.exists(root):
+        raise os_errors.not_found(root)
+    if not fs.isdir(root):
+        raise os_errors.not_dir(root)
+    entries = []
+    pending = ['']
+    while pending:
+        relative = pending.pop()
+        current = _child(root, relative) if relative else root
+        subdirs = []
+        for name in sorted(fs.listdir(current)):
+            path = f'{relative}/{name}' if relative else name
+            found = fs.stat(_child(current, name))
+            is_dir = bool(found['is_dir'])
+            stamp = found['mtime']
+            entries.append(TreeEntry(path, is_dir, not is_dir, 0 if is_dir else found['size'],
+                                     _local(stamp) if mtime else None,
+                                     (None if stamp is None else int(stamp * 1_000_000_000)) if mtime else None))
+            if is_dir and recursive:
+                subdirs.append(path)
+        pending.extend(reversed(subdirs))
+    return entries
+
+
+def _covers(record, inner):
+    root = record['root']
+    if inner == root:
+        return True
+    if record['recursive']:
+        return inner.startswith(root.rstrip('/') + '/')
+    return (inner.rsplit('/', 1)[0] or '/') == root
+
+
+def _watch_begin(fs, disk, root, recursive, remote, quarantine):
+    record = {'root': root, 'recursive': bool(recursive), 'remote': bool(remote), 'gone': False,
+              'generation': disk.generation(), 'tree': _snapshot(fs, root, bool(recursive))}
+    return quarantine.issue_talon(record)
+
+
+def _prefix(inner):
+    return inner.rstrip('/') + '/'
+
+
+def _drop(tree, inner):
+    """Убрать путь и всё под ним из памяти → был ли это каталог."""
+    was_dir = tree.get(inner) == DIR_STAMP
+    for path in [p for p in tree if p == inner or p.startswith(_prefix(inner))]:
+        del tree[path]
+    return was_dir
+
+
+def _apply_note(record, tree, note, touched):
+    """Одна записка обёртки → события `internal` по памяти дерева НА МОМЕНТ записи (записки идут в порядке
+    операций, вид выводится из памяти, а не из диска сейчас: файл, записанный и сразу удалённый, — «создан» и
+    «удалён», а не дважды «удалён»)."""
+    from kernel.acts.results import ORIGIN_INTERNAL, WatchEvent
+    inner, operation, old, module, activity = note
+    events = []
+    if operation == 'rename':
+        was_dir = tree.get(old) == DIR_STAMP
+        moved = {new: stamp for new, stamp in
+                 ((inner + p[len(old):], stamp) for p, stamp in tree.items() if p == old or p.startswith(_prefix(old)))}
+        _drop(tree, old)
+        tree.update(moved)
+        touched.update(moved)
+        touched.add(inner)
+        events.append(WatchEvent(inner, 'renamed', was_dir, old, ORIGIN_INTERNAL, module, activity))
+        return events
+    if operation in ('delete', 'dir_delete'):
+        was_dir = _drop(tree, inner) or operation == 'dir_delete'
+        touched.add(inner)
+        events.append(WatchEvent(inner, 'deleted', was_dir, None, ORIGIN_INTERNAL, module, activity))
+        return events
+    if operation == 'dir_create':
+        chain = []
+        current = inner
+        while current not in tree and _covers(record, current):
+            chain.append(current)
+            parent = current.rsplit('/', 1)[0] or '/'
+            if parent == current:
+                break
+            current = parent
+        for path in reversed(chain):
+            tree[path] = DIR_STAMP
+            touched.add(path)
+            events.append(WatchEvent(path, 'created', True, None, ORIGIN_INTERNAL, module, activity))
+        return events
+    kind = 'modified' if inner in tree else 'created'     # запись была — даже если отпечаток (mtime FAT — 2 с) тот же
+    tree[inner] = None                                     # настоящий отпечаток снимется после всех записок
+    touched.add(inner)
+    events.append(WatchEvent(inner, kind, False, None, ORIGIN_INTERNAL, module, activity))
+    return events
+
+
+def _watch_next(volume, talon, notes, check, quarantine):
+    """Записки обёртки (наши записи с автором) → `internal`; при `check` — сверка поколения и разница → `external`."""
+    from kernel.acts.results import ORIGIN_EXTERNAL, ORIGIN_INTERNAL, WatchEvent
+    record = quarantine.by_talon(talon)
+    if record['gone']:
+        return ()
+    found, disk = quarantine.try_get(key_of(volume))
+    if not found:
+        record['gone'] = True
+        origin = ORIGIN_EXTERNAL if record['remote'] else ORIGIN_INTERNAL
+        return (WatchEvent(record['root'], 'deleted', True, None, origin),)
+    fs = disk.fs
+    tree = record['tree']
+    events = []
+    touched = set()
+    for note in notes:
+        inner, _operation, old = note[0], note[1], note[2]
+        if _covers(record, inner) or (old is not None and _covers(record, old)):
+            events.extend(_apply_note(record, tree, note, touched))
+    for path in touched:
+        stamp = _stamp(fs, path)
+        if stamp is None:
+            tree.pop(path, None)
+        elif path in tree or _covers(record, path):
+            tree[path] = stamp
+    if check:
+        generation = disk.generation()
+        if generation != record['generation']:
+            record['generation'] = generation
+            current = _snapshot(fs, record['root'], record['recursive'])
+            for path in sorted(set(tree) | set(current)):
+                if path in touched:
+                    continue
+                before, now = tree.get(path), current.get(path)
+                if before == now:
+                    continue
+                kind = 'created' if before is None else 'deleted' if now is None else 'modified'
+                events.append(WatchEvent(path, kind, (now or before) == DIR_STAMP, None, ORIGIN_EXTERNAL))
+            record['tree'] = current
+    elif notes:
+        record['generation'] = disk.generation()     # наши записи — уже учтены, сверять поколение не с чем
+    return tuple(events)
+
+
+def _talon_operation(operation, volume, talon, args, quarantine):
+    if operation == 'tree_next':
+        walker = quarantine.by_talon(talon)
+        batch = tuple(walker[:TREE_BATCH])
+        del walker[:TREE_BATCH]
+        return batch
+    if operation == 'watch_next':
+        return _watch_next(volume, talon, _arg(args, 1, ()), bool(_arg(args, 2, False)), quarantine)
+    quarantine.revoke_talon(talon)                  # tree_finish / watch_finish
+    return None
+
+
 def volume_fs(address, args, quarantine):
     """Файловая операция над томом по адресу обёртки (`args` — аргументы акта ядра; путь — первый)."""
     vdisk_host.install()
     operation, volume, inner = vdisk_address.decode(address)
     path = inner
-    fs = disk_of(volume, quarantine, path).fs
+    if operation in TALON_OPERATIONS:
+        try:
+            return _talon_operation(operation, volume, inner, args, quarantine)
+        except vbdisk_errors.VBDiskError as error:
+            raise _translated(error, path) from None
+    disk = disk_of(volume, quarantine, path)
+    fs = disk.fs
     try:
+        if operation == 'tree_begin':
+            return quarantine.issue_talon(_tree_entries(fs, inner, bool(_arg(args, 1, True)),
+                                                        bool(_arg(args, 2, False))))
+        if operation == 'watch_begin':
+            return _watch_begin(fs, disk, inner, _arg(args, 1, False), _arg(args, 2, False), quarantine)
         return _operate(fs, operation, inner, args, path)
     except vbdisk_errors.VBDiskError as error:
         raise _translated(error, path) from None

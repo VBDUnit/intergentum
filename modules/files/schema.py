@@ -245,6 +245,7 @@ class VdisksSettings:
     dump_on_delete: bool = False
     dump_max_size: int = 256 * 1024 ** 2
     dump_per_agent_per_hour: int = 10
+    watch_generation_ms: int = 1000
     startup: list[VdiskStartupSettings] = dataclasses.field(default_factory=list)
 
     def __post_init__(self):
@@ -260,6 +261,7 @@ class VdisksSettings:
                 raise ValueError(f'[vdisks].{field} must be at least 1 MiB, got {getattr(self, field)}')
         _range('vdisks', 'dump_max_size', self.dump_max_size, 1024 * 1024, FAT32_MAX)
         _range('vdisks', 'dump_per_agent_per_hour', self.dump_per_agent_per_hour, 0, 10000)
+        _range('vdisks', 'watch_generation_ms', self.watch_generation_ms, 100, 600000)
         names = [disk.name.casefold() for disk in self.startup]
         if len(set(names)) != len(names):
             raise ValueError(f'[vdisks].startup: duplicate names {names}')
