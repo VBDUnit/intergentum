@@ -64,14 +64,11 @@ class Contracts:
         except IdentifierError:
             raise Refused('activity_gone') from None
         try:
-            info = self._ctx.kernel_get_activity_info_atomic(activity_id)
-            room = info.room_id
-            while room is not None:
-                if room == self._server.room_id:
-                    return activity_id
-                room = self._ctx.kernel_get_activity_info_atomic(room).room_id
+            room = self._ctx.kernel_get_activity_info_atomic(activity_id).room_id
         except ActivityNotFoundError:
             raise Refused('activity_gone') from None
+        if self._server.in_zone(room):
+            return activity_id
         raise Refused('out_of_zone')
 
     def context(self, command):

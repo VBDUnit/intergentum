@@ -12,6 +12,8 @@
 Какой тул пары зовёт GUI (обычный или `_interroom`) — настройка `[actions]`, по умолчанию межкомнатный (решение
 архитектора 23.10); GUI, которая не корень своей комнаты, всегда зовёт обычный (решение 24.10: её права слабые, а
 межкомнатным тулам нужно прямое сильное)."""
+import asyncio
+
 from kernel.notifications import SEVERITY_WARNING
 
 from modules.gui import state
@@ -58,7 +60,8 @@ class ToolIntents:
         self._contracts = contracts
 
     def register(self, commands):
-        for name, handler in (('send_message', self.send_message), ('create_agent', self.create_agent),
+        for name, handler in (('send_message', self.send_message), ('message_all', self.message_all),
+                              ('create_agent', self.create_agent),
                               ('change_language', self.change_language), ('wait_cancel', self.wait_cancel),
                               ('palette_drop', self.palette_drop)):
             commands.add(name, TOOL, handler)
@@ -116,10 +119,13 @@ class ToolIntents:
             chunks = await self._attachments(uploads, command)
         except Refused as refusal:
             return REFUSED, refusal.reason, refusal.text or '', None
+        outcome = await self._run(tool, arguments, chunks, argument)
+        return outcome.status, outcome.reason, outcome.text, outcome_value(outcome)
+
+    async def _run(self, tool, arguments, chunks, argument):
         if chunks:
             arguments = tuple(arguments) + ((argument, '\n'.join(chunk.visible_name for chunk in chunks)),)
-        outcome = await self._server.calls.run(tool, tuple(arguments), chunks)
-        return outcome.status, outcome.reason, outcome.text, outcome_value(outcome)
+        return await self._server.calls.run(tool, tuple(arguments), chunks)
 
     # --- намерения ---
 
@@ -132,19 +138,45 @@ class ToolIntents:
         arguments = (('target_activity_id', target.value),) + ((('text', text),) if text else ())
         return self._accept(command, lambda: self._call_with(tool, arguments, uploads, 'chunks', command))
 
-    def _agents_in_zone(self):
-        count = 0
-        for activity_id in self._ctx.kernel_get_descendants_atomic(self._server.room_id):
-            if self._ctx.kernel_get_activity_info_atomic(activity_id).kind == 'agent':
-                count += 1
-        return count
+    async def message_all(self, args, command):
+        """Каждому адресату — свой тул отправки, лентой GUI-активности; каждого перепроверяет распознаватель при
+        вызове. Итог — `{sent: [id], refused: {id: причина}}`."""
+        text, uploads = self._parts_of(args, command)
+        if not text and not uploads:
+            raise Refused('empty_message')
+        targets, refused = [], {}
+        for value in args.get('targets') or ():
+            try:
+                target = self._contracts.activity(value)
+                targets.append((target, self._tool_for('send_message', 'send_message', target)))
+            except Refused as refusal:
+                refused[str(value)] = refusal.reason
+        if not targets and not refused:
+            raise Refused('no_target')
+
+        async def job():
+            try:
+                chunks = await self._attachments(uploads, command)
+            except Refused as refusal:
+                return REFUSED, refusal.reason, refusal.text or '', None
+            text_args = (('text', text),) if text else ()
+            outcomes = await asyncio.gather(*(self._run(tool, (('target_activity_id', target.value),) + text_args,
+                                                        chunks, 'chunks') for target, tool in targets))
+            sent = []
+            for (target, _), outcome in zip(targets, outcomes):
+                if outcome.status == DONE:
+                    sent.append(target.value)
+                else:
+                    refused[target.value] = outcome.reason or outcome.status
+            return DONE, None, '', {'sent': sent, 'refused': refused}
+        return self._accept(command, job)
 
     async def create_agent(self, args, command):
         task = str(args.get('task') or '').strip()
         _, uploads = self._parts_of(args, command)
         if not task:
             settings = state.SETTINGS.create_agent
-            if self._agents_in_zone() > settings.empty_max:
+            if self._server.agents_in_zone() > settings.empty_max:
                 raise Refused('task_required')
             task = self._ctx.kernel_try_render_text_non_atomic(settings.empty_task)
             if not task:

@@ -74,9 +74,9 @@
 | `create_agent` | Т | `task, chunks?` | тул `create_agent` модуля ролей с ролью `[create_agent].role` (консьерж); пустая задача — задачей идёт отрендеренный шаблон `[create_agent].empty_task` (один вызов: `task` у `create_agent` обязателен); вложения `chunks` (только `{kind:'upload'}`) — аргументом `attachments` | `{activity: id}` | `task_required`, `bad_empty_task`, `upload_missing`, `denied`, `unrecognized` | Э5 |
 | `change_language` | Т | `language` | тул `change_language`; после итога — `system` всем | — | `language_unsupported`, `denied` | Э5 |
 | `wait_cancel` | Т | `tool` | тул `cancel_wait(target_activity_id=tool)` | — | `not_waiting`, `denied` | Э5 |
-| `message_targets` | Ф | `activities` | `recognizer_tool_targets` по тулам смысла `message` | `{rights: {id: {any, targets, cross_any, cross, except}}}` | — | Э7 |
-| `message_reach` | Ф | `from` | то же, объединение | `{targets: [id]}` | — | Э7 |
-| `message_all` | Т | `targets, chunks` | каждому — свой тул отправки, каждого перепроверить | `{sent: [id], refused: {id: причина}}` | — | Э7 |
+| `message_targets` | Ф | `activities` | `recognizer_tool_targets` по тулам смысла `message` с адресатом в аргументе; кандидаты — жители зоны | `{rights: {id: {targets, cross}}}` (`targets` — своя комната, `cross` — другие комнаты зоны; `any` снят каноном v26.62) | `out_of_zone`, `activity_gone` | Э7 |
+| `message_reach` | Ф | `from` | то же, объединение | `{targets: [id]}` | `out_of_zone`, `activity_gone` | Э7 |
+| `message_all` | Т | `targets, chunks` | каждому — свой тул отправки (§9.4 ТЗ), вызовы параллельно, каждого перепроверяет распознаватель | `{sent: [id], refused: {id: причина}}` | `empty_message`, `no_target` | Э7 |
 | `upload_start` | Ф | `name, hint, size` | мешок | `{upload: id}` | `upload_too_large` (текст `window` — превышен предел окна), `bad_command` | Э6 |
 | `upload_part` | Ф | `upload, offset, bytes` | мешок | `{}` | `upload_missing`, `upload_offset` (текст — сколько уже принято), `upload_too_large` (больше объявленного — загрузка выброшена) | Э6 |
 | `upload_discard` | Ф | `upload` | мешок | `{}` | — | Э6 |
@@ -100,13 +100,13 @@
 |---|---|---|---|---|
 | `hello` | личное | `session, gui` (id своей GUI-активности), `room`, `user`, `position`, `kernel_language`, `languages`, `language_next`, `caps`, `look`, `lan_urls` (ссылки для входа из сети; пусто — сервер слушает только этот компьютер), `qr` (SVG-текст QR первой ссылки или None) | первой записью нового потока | Э2 |
 | `system` | общее | `kernel_language, languages, language_next` | после `change_language`, после смены настроек ядра | Э5 |
-| `caps` | личное | изменившиеся ключи: `draw_links, erase_links, cancel_waits, empty_task, note_one, note_two` | подключение, `grants_changed` своей GUI, смена числа агентов | Э7 (`empty_task` — Э5) |
+| `caps` | общее | изменившиеся ключи: `draw_links, erase_links, cancel_waits, empty_task, note_one, note_two` (полный набор — в `hello`) | пересчёт каждым тактом, пока есть окна: права своей GUI, наличие тулов, число агентов | Э7 |
 | `look` | общее | `agent_size: [w, h], tool_size: [w, h]` | подключение (в `hello`), правка `[nodes]` | Э4 |
 | `command_result` | личное | `request, status, reason, text, value` | итог команды-тула | Э5 |
 | `menu_state` | личное | `activity, module, items \| tree \| error, text?` | ответ модуля о своих пунктах | Э4 |
 | `palette_items_changed` | общее | `module, palette` | событие модуля-владельца палитры | Э4 |
 | `grants_changed` | общее | `activity` | событие модуля ролей | Э7 |
-| `pulse` | общее | `from, to, tool` | отправлено сообщение | Э7 |
+| `pulse` | общее | `from, to, tool` | отправлено сообщение: адресат в аргументах — при рождении тула; без адресата (`send_to_parent`) — по факту доставки, когда тул кончился | Э7 |
 | `wait` | общее | `tool, from, target, on` | ожидание началось / кончилось | Э7 |
 | `waits` | личное | `list: [{tool, from, target}]` | подключение | Э7 |
 

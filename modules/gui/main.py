@@ -52,13 +52,25 @@ def _tools(ctx):
     state.TOOLS = tuple(name for name, *_ in launch_gui.TOOLS)
 
 
+#: События ядра для связей (производные операций — арх gui, «Подписки»).
+TOOL_ACTIVITY_CREATED = 'after_kernel_create_tool_activity_atomic'
+ACTIVITY_DELETED = 'after_kernel_delete_activity_atomic'
+ROOM_DELETED = 'after_kernel_delete_room_long_atomic'
+
+
 def _subscriptions(ctx):
     from kernel.events import FORM_ASYNC_TASK
     from kernel.modules import ALL_MODULES_LOADED, MODULE_SETTINGS_CHANGED
-    from modules.gui.handlers import contributions, settings
+    from kernel.snapshots import SNAPSHOT_LOADED
+    from modules.gui.handlers import contributions, links, settings
     state.SUBSCRIPTIONS = (
         ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, contributions.on_all_modules_loaded, FORM_ASYNC_TASK),
-        ctx.kernel_subscribe_atomic(MODULE_SETTINGS_CHANGED, settings.on_settings_changed, FORM_ASYNC_TASK))
+        ctx.kernel_subscribe_atomic(MODULE_SETTINGS_CHANGED, settings.on_settings_changed, FORM_ASYNC_TASK),
+        ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, links.on_all_modules_loaded, FORM_ASYNC_TASK),
+        ctx.kernel_subscribe_atomic(SNAPSHOT_LOADED, links.on_rebuild, FORM_ASYNC_TASK),
+        ctx.kernel_subscribe_atomic(TOOL_ACTIVITY_CREATED, links.on_tool_activity_created, FORM_ASYNC_TASK),
+        ctx.kernel_subscribe_atomic(ACTIVITY_DELETED, links.on_activity_deleted, FORM_ASYNC_TASK),
+        ctx.kernel_subscribe_atomic(ROOM_DELETED, links.on_room_deleted, FORM_ASYNC_TASK))
 
 
 def init(ctx):
@@ -76,7 +88,8 @@ def init(ctx):
 def unload(ctx):
     """Снятие в обратном порядке регистрации: подписки → тулы (живые исполнения ядро остановило до `unload`) →
     публичные функции → акты."""
-    from modules.gui.handlers import contributions
+    from modules.gui.handlers import contributions, links
+    links.unsubscribe_grants(ctx)
     contributions.unsubscribe_palettes(ctx)
     for subscription in reversed(state.SUBSCRIPTIONS):
         ctx.kernel_unsubscribe_atomic(subscription)

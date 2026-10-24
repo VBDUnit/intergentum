@@ -34,7 +34,7 @@ def body_content_type(hint):
 
 
 class LiveRoutes:
-    def __init__(self, ctx, transport, broadcaster, settings, write_timeout, hello):
+    def __init__(self, ctx, transport, broadcaster, settings, write_timeout, hello, connected=None):
         self._ctx = ctx
         self._transport = transport
         self._broadcaster = broadcaster
@@ -42,6 +42,8 @@ class LiveRoutes:
         self._timeout = write_timeout
         #: `hello(session, position) → value` — личное уведомление нового потока (собирает сервер).
         self._hello = hello
+        #: `connected(session)` — личные уведомления подключившемуся окну после `hello` (текущие ожидания).
+        self._connected = connected
 
     def register(self, routes):
         routes.api[('GET', '/api/stream')] = self.stream
@@ -71,6 +73,8 @@ class LiveRoutes:
         request.started = True
         await self._transport.send(request.session, 200, STREAM_HEADERS, b'', True, self._timeout)
         outbox = await self._broadcaster.attach(session, since, first)
+        if self._connected is not None:
+            self._connected(session)
         self._ctx.kernel_notify_atomic(SEVERITY_INFO, 'gui.session_connected',
                                        {'session': session.id, 'user': session.user, 'resumed': not new})
         reason = DROP_CLOSED

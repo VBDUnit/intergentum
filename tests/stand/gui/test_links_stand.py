@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Стенд модуля gui, этап Э7 (ТЗ gui §12, §17): импульсы и ожидания на настоящих базовых тулах — импульс по адресату
+из аргументов, импульс по факту доставки (`send_to_parent`), ожидание началось и кончилось, `waits` при подключении,
+чужая зона молчит, память заново после обхода живых; адресаты по правам, возможности окна, «права изменились»,
+«написать всем»."""
+from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
+from tests._support.frames import as_activity
+from tests.stand.gui._support import as_module
+from tests.stand.gui.test_stream_stand import NOTICE, StreamCase, records
+
+
+class LinksCase(StreamCase):
+    GUI_ROOT = True
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.stream = await self.open_stream()
+        self.a = self.agent()
+        self.b = self.agent()
+
+    def launch(self, emitter_id, name, arguments):
+        with as_module('tester'):
+            return self.kernel.activities.kernel_create_tool_activity_atomic(emitter_id, ToolLaunchParams(name, arguments))
+
+    def child_of(self, emitter_id):
+        with as_activity('tester', emitter_id, self.room_id):
+            return self.kernel.activities.kernel_create_agent_activity_atomic(self.room_id, AgentActivityParams())
+
+    def notices(self, kind, exchange=None):
+        exchange = exchange or self.stream
+        return [r.fields[3] for r in records(bytes(exchange.body), NOTICE) if r.fields[2] == kind]
+
+    async def until(self, predicate):
+        for _ in range(200):
+            await self.broadcaster.tick()
+            if predicate():
+                return True
+            await self.wait_for(predicate, 0.02)
+        return False
+
+
+class PulseTest(LinksCase):
+    async def test_message_with_target_pulses_at_birth(self):
+        self.launch(self.a, 'send_message', (('target_activity_id', self.b.value), ('text', 'hi')))
+        expected = {'from': self.a.value, 'to': self.b.value, 'tool': 'send_message'}
+        self.assertTrue(await self.until(lambda: expected in self.notices('pulse')), self.notices('pulse'))
+
+    async def test_message_to_parent_pulses_by_delivery(self):
+        child = self.child_of(self.a)
+        tool = self.launch(child, 'send_to_parent', (('text', 'report'),))
+        await self.wait_gone(self.kernel, tool)
+        expected = {'from': child.value, 'to': self.a.value, 'tool': 'send_to_parent'}
+        self.assertTrue(await self.until(lambda: expected in self.notices('pulse')), self.notices('pulse'))
+        count = len(self.notices('pulse'))
+        refused = self.launch(child, 'send_to_parent', (('to_agents', 'false'), ('to_tools', 'false'), ('text', 'x')))
+        await self.wait_gone(self.kernel, refused)
+        for _ in range(5):
+            await self.broadcaster.tick()
+        self.assertEqual(len(self.notices('pulse')), count, 'отказ — без импульса: старое письмо второй раз не светит')
+
+    async def test_other_zone_is_silent(self):
+        other_room, _ = self.room(self.kernel)
+        with as_module('tester'):
+            x = self.kernel.activities.kernel_create_agent_activity_atomic(other_room, AgentActivityParams())
+            y = self.kernel.activities.kernel_create_agent_activity_atomic(other_room, AgentActivityParams())
+        self.launch(x, 'send_message', (('target_activity_id', y.value), ('text', 'hi')))
+        self.launch(self.a, 'send_message', (('target_activity_id', self.b.value), ('text', 'marker')))
+        self.assertTrue(await self.until(lambda: any(p['from'] == self.a.value for p in self.notices('pulse'))))
+        self.assertFalse([p for p in self.notices('pulse') if p['from'] == x.value])
+
+    async def test_non_link_tools_say_nothing(self):
+        tool = self.launch(self.a, 'send_to_all', (('text', 'all'),))
+        await self.wait_gone(self.kernel, tool)
+        for _ in range(5):
+            await self.broadcaster.tick()
+        self.assertEqual(self.notices('pulse'), [])
+
+
+class WaitTest(LinksCase):
+    async def test_wait_on_off_and_waits_for_a_new_window(self):
+        waiter = self.launch(self.a, 'wait_agent', (('target_activity_id', self.b.value),))
+        on = {'tool': 'wait_agent', 'from': self.a.value, 'target': self.b.value, 'on': True}
+        self.assertTrue(await self.until(lambda: on in self.notices('wait')), self.notices('wait'))
+        fresh = await self.open_stream()
+        listed = {'tool': 'wait_agent', 'from': self.a.value, 'target': self.b.value}
+        self.assertTrue(await self.wait_for(lambda: self.notices('waits', fresh)))
+        self.assertEqual(self.notices('waits', fresh)[0], {'list': [listed]})
+        with as_module('tester'):
+            self.kernel.activities.kernel_delete_activity_atomic(waiter)
+        off = dict(on, on=False)
+        self.assertTrue(await self.until(lambda: off in self.notices('wait')), self.notices('wait'))
+        self.assertEqual(self.state.LINKS.waits_of(self.server), [])
+
+    async def test_memory_is_rebuilt_from_live_tools(self):
+        self.launch(self.a, 'wait_agent', (('target_activity_id', self.b.value),))
+        self.assertTrue(await self.until(lambda: self.state.LINKS.waits_of(self.server)))
+        self.state.LINKS.rebuild()
+        self.assertEqual(self.state.LINKS.waits_of(self.server),
+                         [{'tool': 'wait_agent', 'from': self.a.value, 'target': self.b.value}])
+
+
+class ReachCase(LinksCase):
+    def grant(self, activity_id, tool, arguments):
+        """Сильное право «можно всё» по перечисленным аргументам — сообщением в ленту (автор — не получательница)."""
+        from kernel.entities.chunks import TextChunk
+        from kernel.entities.message import Message
+        from kernel.entities.meta import AREA_GLOBAL
+        lines = [f'tool: {tool}', 'arguments:']
+        for name in arguments:
+            lines += [f'  {name}:', '    constraint: |', '      assert: const.true']
+        message = Message((TextChunk('\n'.join(lines) + '\n'),), author=self.activity_id)
+        message.meta.set(AREA_GLOBAL, 'type', 'tool')
+        with as_module('tester'):
+            self.kernel.activities.kernel_add_message_atomic(activity_id, message)
+
+    async def intent(self, name, /, **args):
+        from tests.stand.gui.test_commands_stand import command, reply_of
+        session = self.hello_of(self.stream)['session']
+        self.counter = getattr(self, 'counter', 0) + 1
+        response = await self.request('POST', '/api/command', {'X-Token': self.token, 'X-Session': session},
+                                      command(self.counter, name, args))
+        _, status, reason, text, value = reply_of(response)
+        return status, reason, text, value
+
+
+class TargetsTest(ReachCase):
+    async def test_reach_follows_rights_of_the_sender(self):
+        self.grant(self.a, 'send_message', ('target_activity_id', 'text', 'chunks'))
+        status, reason, _, value = await self.intent('message_reach', **{'from': self.a.value})
+        self.assertEqual((status, reason), ('done', None))
+        self.assertIn(self.b.value, value['targets'])
+        self.assertNotIn(self.a.value, value['targets'], 'себе не пишут')
+        _, _, _, value = await self.intent('message_targets', activities=[self.a.value, self.b.value])
+        self.assertIn(self.b.value, value['rights'][self.a.value]['targets'])
+        self.assertEqual(value['rights'][self.b.value], {'targets': [], 'cross': []}, 'без прав — никому')
+
+    async def test_out_of_zone_is_refused(self):
+        other_room, _ = self.room(self.kernel)
+        with as_module('tester'):
+            x = self.kernel.activities.kernel_create_agent_activity_atomic(other_room, AgentActivityParams())
+        self.assertEqual((await self.intent('message_reach', **{'from': x.value}))[:2], ('refused', 'out_of_zone'))
+
+
+class CapsTest(ReachCase):
+    async def test_hello_has_caps_and_changes_come_as_notices(self):
+        caps = self.hello_of(self.stream)['caps']
+        self.assertEqual(caps, {'cancel_waits': True, 'draw_links': False, 'erase_links': False, 'empty_task': True,
+                                'note_one': False, 'note_two': False})
+        for _ in range(self.state.SETTINGS.create_agent.empty_max):
+            self.agent()
+        self.assertTrue(await self.until(lambda: {'empty_task': False} in self.notices('caps')), self.notices('caps'))
+
+    async def test_grants_changed_reaches_windows_of_the_zone(self):
+        roles = __import__('modules.roles.main', fromlist=['main'])
+        await roles.fire_grants_changed(self.a)
+        self.assertTrue(await self.until(lambda: {'activity': self.a.value} in self.notices('grants_changed')))
+
+
+class MessageAllTest(ReachCase):
+    async def test_each_target_gets_its_own_call(self):
+        status, reason, _, _ = await self.intent('message_all', targets=[self.a.value, self.b.value, 'act_nope'],
+                                                 chunks=[{'kind': 'text', 'text': 'всем привет'}])
+        self.assertEqual((status, reason), ('accepted', None))
+        request = self.counter
+        results = lambda: {r['request']: r for r in self.notices('command_result')}
+        self.assertTrue(await self.until(lambda: request in results()))
+        value = results()[request]['value']
+        self.assertEqual(sorted(value['sent']), sorted([self.a.value, self.b.value]), results()[request])
+        self.assertEqual(value['refused'], {'act_nope': 'activity_gone'})
+        for agent in (self.a, self.b):
+            self.assertIn('всем привет', self.texts(self.kernel, agent))

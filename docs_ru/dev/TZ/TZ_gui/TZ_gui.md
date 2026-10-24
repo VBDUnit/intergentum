@@ -529,6 +529,12 @@ async → `kernel_call_module_function_async`. Нет модуля или фун
   `grants_changed {activity}`.
 - `link_add`, `link_remove` — отказ `unavailable` до модуля graphs.
 
+**Как сделано (Э7).** `handlers/links.py` — память связей (`LinkWatch`): импульсы, ожидания, `waits`, обход живых на
+«все модули загружены» и «снимок влит», снос комнаты закрывает записи её активностей; подписка на `grants_changed` у
+модуля ролей. `server/reach.py` — `message_targets` / `message_reach` (форма ответа без `any`: канон v26.62) и
+возможности: полный набор в `hello`, пересчёт каждым тактом, изменившиеся ключи — общим уведомлением `caps`.
+`message_all` — в `server/actions.py`, вызовы параллельно. Зона — `GuiServer.in_zone` (общая для договоров и связей).
+
 ## 13. Окно настроек (Э8)
 
 - `settings_list` (функция): ядро + загруженные модули (`kernel_get_modules_atomic`); `access` — право GUI на

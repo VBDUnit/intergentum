@@ -12,17 +12,21 @@
 разные порты, у каждого своё."""
 import asyncio
 
+from kernel.activities.errors import ActivityNotFoundError
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from sync.async_floor import AsyncManualResetEvent
 from sync.collections_concurrent import ConcurrentDict
 
 from modules.gui import state, texts
+from modules.gui.server import channel
 from modules.gui.contributions.contracts import Contracts
+from modules.gui.handlers import links
 from modules.gui.server.actions import ToolIntents
 from modules.gui.server.calls import Calls
 from modules.gui.server.auth import TokenGate
 from modules.gui.server.commands import Commands
 from modules.gui.server.live import LiveRoutes
+from modules.gui.server.reach import Reach
 from modules.gui.server.request import Request
 from modules.gui.server.routes import Routes
 from modules.gui.server.static import StaticFiles
@@ -55,21 +59,37 @@ class GuiServer:
         self.calls = Calls(ctx, activity_id, self.is_alive)
         self.uploads = Uploads(ctx, self, settings)
         self.broadcaster = Broadcaster(ctx, room_id, settings, self.is_alive, on_tick=self._on_tick)
-        LiveRoutes(ctx, self._transport, self.broadcaster, settings, self._timeout, self.hello).register(self.routes)
+        LiveRoutes(ctx, self._transport, self.broadcaster, settings, self._timeout, self.hello,
+                   self.connected).register(self.routes)
         self.commands = Commands(self._transport, self.broadcaster, self._timeout)
         self.commands.register(self.routes)
         contracts = Contracts(ctx, self)
         contracts.register(self.commands)
         ToolIntents(ctx, self, contracts).register(self.commands)
         self.uploads.register(self.commands)
+        self.reach = Reach(ctx, self, contracts)
+        self.reach.register(self.commands)
 
     def _on_tick(self):
         """Такт трансляции: ловля итогов вызовов и выброс загрузок ушедших окон."""
         self.calls.check()
         self.uploads.sweep()
+        self.reach.tick()
 
     def is_alive(self):
         return self._alive
+
+    def in_zone(self, room_id):
+        """Комната в зоне этого интерфейса: своя комната GUI-активности или вложенная в неё (цепочка комнат вверх).
+        Комнаты уже нет или `None` — нет."""
+        try:
+            while room_id is not None:
+                if room_id == self.room_id:
+                    return True
+                room_id = self._ctx.kernel_get_activity_info_atomic(room_id).room_id
+        except ActivityNotFoundError:
+            return False
+        return False
 
     def spawn(self, coroutine, name):
         """Работа сервера вне одного запроса (опрос модулей, ответ — уведомлением) — ребёнком тела тула, как всё."""
@@ -99,10 +119,22 @@ class GuiServer:
         pending = self._ctx.kernel_config_pending_atomic()
         return {'session': session.id, 'gui': self.activity_id.value, 'room': self.room_id.value, 'user': session.user,
                 'position': position, 'kernel_language': texts.language(), 'languages': list(texts.LANGUAGES),
-                'language_next': pending.get('kernel_language'), 'caps': {},
+                'language_next': pending.get('kernel_language'),
                 'look': {'agent_size': [settings.nodes.agent_w, settings.nodes.agent_h],
                          'tool_size': [settings.nodes.tool_w, settings.nodes.tool_h]},
-                'lan_urls': [], 'qr': None}
+                'lan_urls': [], 'qr': None, 'caps': self.reach.snapshot()}
+
+    def agents_in_zone(self):
+        """Сколько живых агентов в зоне интерфейса."""
+        count = 0
+        for activity_id in self._ctx.kernel_get_descendants_atomic(self.room_id):
+            if self._ctx.kernel_get_activity_info_atomic(activity_id).kind == 'agent':
+                count += 1
+        return count
+
+    def connected(self, session):
+        """Окно подключилось: личное `waits` — текущие ожидания зоны (`protocol.md` §6)."""
+        self.broadcaster.send_personal(session, channel.notice(None, 'waits', {'list': links.watch().waits_of(self)}))
 
     async def serve(self):
         """Принимать запросы, пока слушатель жив и тело не отменено."""

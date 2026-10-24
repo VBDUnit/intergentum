@@ -216,6 +216,9 @@ class Broadcaster:
             self._streams.set(outbox, session)
         return outbox
 
+    def has_streams(self):
+        return self._streams.size() > 0
+
     def send_personal(self, session, block):
         """Личное уведомление сессии — в её текущий поток (нет потока — окно переспросит при подключении)."""
         outbox = session.outbox

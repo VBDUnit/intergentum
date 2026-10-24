@@ -3,12 +3,30 @@
 """Подставной модуль ролей стенда модуля gui: публичная функция `roles_set_tool_grant(activity_id, tool_name,
 grant_spec, mode, extended=False)` (арх ролей §8, v26.84) — пишет сообщение-право в ленту активности: текст — строгий
 YAML приложения распознавателя из структуры права, мета `type=tool`, слабое — `extended_tool=true`. Автор — эмиттер
-активности (автор права — не получательница). Тест читает `GRANTS`.
+активности (автор права — не получательница). Тест читает `GRANTS`. Событие `grants_changed` (арх ролей §7, конвенция
+060): пара `subscribe_/unsubscribe_grants_changed_event_async` — регистрация синхронная, обработчик — корутина; тест
+выпускает событие `fire_grants_changed(activity_id)`.
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 GRANTS = []
 _CTX = []
+_HANDLERS = {}
+
+
+def subscribe_grants_changed_event_async(handler):
+    key = len(_HANDLERS) + 1
+    _HANDLERS[key] = handler
+    return key
+
+
+def unsubscribe_grants_changed_event_async(key):
+    return _HANDLERS.pop(key, None) is not None
+
+
+async def fire_grants_changed(activity_id):
+    for handler in list(_HANDLERS.values()):
+        await handler(activity_id)
 
 
 def _text(spec):
@@ -43,15 +61,22 @@ def roles_set_tool_grant(activity_id, tool_name, grant_spec, mode, extended=Fals
 
 
 def init(ctx):
-    from kernel.modules import FUNCTION_NON_ATOMIC
+    from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
     GRANTS.clear()
+    _HANDLERS.clear()
     _CTX[:] = [ctx]
     ctx.kernel_register_public_function_atomic('roles_set_tool_grant', roles_set_tool_grant, 'запись права',
                                                FUNCTION_NON_ATOMIC)
+    ctx.kernel_register_public_function_atomic('subscribe_grants_changed_event_async',
+                                               subscribe_grants_changed_event_async, 'подписка', FUNCTION_ATOMIC)
+    ctx.kernel_register_public_function_atomic('unsubscribe_grants_changed_event_async',
+                                               unsubscribe_grants_changed_event_async, 'отписка', FUNCTION_ATOMIC)
     return None
 
 
 def unload(ctx):
+    ctx.kernel_unregister_public_function_atomic('unsubscribe_grants_changed_event_async')
+    ctx.kernel_unregister_public_function_atomic('subscribe_grants_changed_event_async')
     ctx.kernel_unregister_public_function_atomic('roles_set_tool_grant')
     _CTX.clear()
     return None

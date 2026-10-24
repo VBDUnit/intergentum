@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Состояние модуля gui — только то, чего в сущностях ядра нет (арх gui §4, §16): контекст, настройки, имена своих
-регистраций, живые серверы исполнений `launch_gui`, словарь автотокенов. Реестр просмотрщиков, память ожиданий и кеш
-смысла тулов придут с их шагами; в снимок из этого едет только реестр просмотрщиков (`get_i_state`), а конфиг
+регистраций, живые серверы исполнений `launch_gui`, словарь автотокенов, память связей (ожидания и кеш смысла тулов —
+восстановимы наблюдением). Реестр просмотрщиков придёт со своим шагом; в снимок из этого едет только реестр просмотрщиков (`get_i_state`), а конфиг
 исполнения — I-состоянием тула (`snapshot.py`)."""
 from sync.collections_concurrent import ConcurrentDict
 
@@ -24,10 +24,15 @@ SUBSCRIPTIONS = ()
 PALETTE_SUBSCRIPTIONS = ()
 #: Словарь автотокенов (`data/token_words.txt`) — данные поставки, читаются один раз.
 TOKEN_WORDS = None
+#: Память связей (`handlers/links.LinkWatch`): текущие ожидания, письма без адресата в аргументах, кеш смысла тулов.
+LINKS = None
+#: Подписка на «права изменились» у модуля ролей (id подписки) — для отписки в `unload`.
+GRANTS_SUBSCRIPTION = None
 
 
 def reset():
     global CTX, SETTINGS, ACTS, TOOLS, SERVERS, PORTS, TOKEN_WORDS, CONTRIBUTIONS, FUNCTIONS, SUBSCRIPTIONS, PALETTE_SUBSCRIPTIONS
+    global LINKS, GRANTS_SUBSCRIPTION
     CTX = None
     SETTINGS = None
     ACTS = ()
@@ -39,3 +44,5 @@ def reset():
     FUNCTIONS = ()
     SUBSCRIPTIONS = ()
     PALETTE_SUBSCRIPTIONS = ()
+    LINKS = None
+    GRANTS_SUBSCRIPTION = None
