@@ -154,3 +154,46 @@ class VdiskWatchStand(FilesStandCase):
         self.assertEqual(entries[0].path, 'd')
         self.assertTrue(entries[0].is_dir)
         self.assertIsNotNone(entries[1].modified)
+
+
+class VdiskWatchVisibilityStand(FilesStandCase):
+    """Решения владельца 24.10: наблюдатель ядра принимает путь диска с буквой (`Ъ:` — стартовый общий) и зовёт акты от
+    имени активности создания — видит приватный диск агента так же, как сам агент."""
+    KERNEL_OVERRIDES = {'fs_watch_tick_ms': 50, 'fs_watch_poll_ms': 100}
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.changes = []
+
+    async def record(self, change):
+        self.changes.append(change)
+
+    async def test_letter_disk_is_watched(self):
+        with as_module('watcher'):
+            watcher = self.kernel.file_watch.kernel_create_fs_watcher_atomic('Ъ:/', True)
+            watcher.on_change += self.record
+        self.assertTrue(await wait_until_async(lambda: watcher.mode != 'starting'))
+        self.assertEqual(watcher.mode, MODE_NATIVE)
+        with as_module('tester'):
+            self.act(WRITE).run('Ъ:\\letter.txt', b'1')
+        self.assertTrue(await wait_until_async(lambda: bool(self.changes)))
+        await asyncio.sleep(0.2)
+        self.assertEqual([(c.kind, c.path, c.origin) for c in self.changes],
+                         [('created', 'Ъ:/letter.txt', ORIGIN_INTERNAL)])
+
+    async def test_private_disk_is_seen_by_a_watcher_created_in_the_agent(self):
+        from tests._support.frames import as_activity
+        vdisks = importlib.import_module(f'modules.{MODULE}.vdisks')
+        with as_module(MODULE):
+            vdisks.create('/own', 2 * 1024 * 1024, sort=vdisks.PRIVATE, owner=self.root)
+        with as_activity('watcher', self.root, self.room_id):
+            watcher = self.kernel.file_watch.kernel_create_fs_watcher_atomic('/own', True)
+            watcher.on_change += self.record
+        self.assertTrue(await wait_until_async(lambda: watcher.mode != 'starting'))
+        self.assertEqual(watcher.mode, MODE_NATIVE, 'приватный диск виден от имени агента-хозяина')
+        with as_activity('tester', self.root, self.room_id):
+            self.act(WRITE).run('/own/mine.txt', b'1')
+        self.assertTrue(await wait_until_async(lambda: bool(self.changes)))
+        await asyncio.sleep(0.2)
+        self.assertEqual([(c.kind, c.path, c.origin, c.author_activity) for c in self.changes],
+                         [('created', '/own/mine.txt', ORIGIN_INTERNAL, self.root.value)])
