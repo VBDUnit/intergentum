@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # заход ядра: наблюдатель ФС, часть 1 (решения владельца 24.10)
-tz = "TZ_kernel_fs_watcher"                       # TZ_phase2/TZ_kernel_fs_watcher.md, часть 1
+area = "modules"                                  # модуль работы с файлами: наблюдатель ФС, часть 2 (затенение fs.watch/fs.tree)
+tz = "TZ_kernel_fs_watcher"                       # TZ_phase2/TZ_kernel_fs_watcher.md, часть 2
