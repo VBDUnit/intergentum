@@ -52,6 +52,17 @@ class EmbeddedBootstrapTest(BootstrapStandCase):
         self.assertEqual(await self._call(kernel, 'start_root_room'), first, 'без корня — та же комната')
         self.assertEqual(kernel.modules.kernel_call_module_function_atomic('bootstrap', 'get_root_room'), first)
 
+    async def test_agent_root_with_a_role_but_without_roles_module_is_bare_with_a_warning(self):
+        """ТЗ 2.5 §5: модуля ролей нет — корень-агент рождается без роли, с задачей, и WARNING
+        `bootstrap.role_unavailable`; не отказ."""
+        kernel = self._embedded()
+        await wait_until_async(lambda: self.notifications(kernel, 'bootstrap.embedded'))
+        room = await self._call(kernel, 'start_root_room', {'kind': 'agent', 'role': 'coding', 'task': 'сложить'})
+        root = kernel.activities.kernel_get_activity_atomic(room).root_id
+        feed = kernel.activities.kernel_get_feed_snapshot_non_atomic(root).messages
+        self.assertEqual([message.chunks[0].text for message in feed], ['сложить'])
+        self.assertTrue(self.notifications(kernel, 'bootstrap.role_unavailable'))
+
     async def test_kick_with_another_root_is_an_honest_error(self):
         kernel = self._embedded()
         await wait_until_async(lambda: self.notifications(kernel, 'bootstrap.embedded'))

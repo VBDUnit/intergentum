@@ -152,9 +152,14 @@ class CapsTest(ReachCase):
         self.assertTrue(await self.until(lambda: {'empty_task': False} in self.notices('caps')), self.notices('caps'))
 
     async def test_grants_changed_reaches_windows_of_the_zone(self):
-        roles = __import__('modules.roles.main', fromlist=['main'])
-        await roles.fire_grants_changed(self.a)
-        self.assertTrue(await self.until(lambda: {'activity': self.a.value} in self.notices('grants_changed')))
+        has_event = any(info.name == 'subscribe_grants_changed_event_async'
+                        for info in self.kernel.modules.kernel_get_module_public_functions_atomic('roles'))
+        self.assertEqual(self.state.GRANTS_SUBSCRIPTION is not None, has_event,
+                         'подписка — только если у модуля ролей есть событие (обязательная процедура)')
+        from modules.gui.handlers import links
+        await links.on_grants_changed(self.a)                          # событие модуля ролей — как его зовёт издатель
+        self.assertTrue(await self.until(lambda: {'activity': self.a.value} in self.notices('grants_changed')),
+                        self.notices('grants_changed'))
 
 
 class MessageAllTest(ReachCase):

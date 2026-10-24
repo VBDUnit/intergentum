@@ -64,6 +64,7 @@ class RemarkSettings:
     language: str = 'auto'
     variants: int = 95
     bank_low_water: int = 19
+    debt_threshold: float = 1.0
 
 
 @dataclasses.dataclass
@@ -76,6 +77,7 @@ class AnswerSettings:
 @dataclasses.dataclass
 class RightsSettings:
     cache_size: int = 1992
+    max_grants: int = 65536
 
 
 @dataclasses.dataclass

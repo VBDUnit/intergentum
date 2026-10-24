@@ -39,6 +39,7 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
     system_parts = []
     declarations = []
     names_batch = []
+    rights = None                                              # функции распознавателя — при первом праве
     out = []
     consumed = set()
     anchor = None
@@ -53,7 +54,9 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
             continue
         kind = values.get(view.TYPE_KEY)
         if kind == TYPE_TOOL:
-            _right(ctx, agent_id, message, declarations, out, render)
+            rights = rights or tools_decl.reader(ctx)
+            if rights[0]:
+                _right(ctx, agent_id, message, rights[1], declarations, out, render)
             continue
         if kind == TYPE_NAMES_BATCH:
             names_batch.append(view.plain_text(message))
@@ -119,15 +122,20 @@ def _continuable(agent_id, message, values):
     return not any(view.chunk_value(chunk, view.FIELD_KEY) == view.FIELD_TOOL_CALLS for chunk in message.chunks)
 
 
-def _right(ctx, agent_id, message, declarations, out, render):
-    name, prose = tools_decl.parse_right(ctx, view.plain_text(message))
-    item = tools_decl.declaration(ctx, name, prose) if name else None
+def _right(ctx, agent_id, message, checked, declarations, out, render):
+    """Право → объявление; запрет — молча мимо (тул здесь не показывается); тула нет или текст не право — заметка
+    «тул недоступен» на месте сообщения; машина прав тул не признаёт (`checked` — проверка у распознавателя есть) —
+    мимо."""
+    right = tools_decl.parse_right(ctx, message)
+    if right is not None and right['deny']:
+        return
+    item = tools_decl.declaration(ctx, right) if right is not None else None
     if item is None:
-        out.append({'role': ROLE_USER, 'content': render.tool_unavailable.format(tool=name or '?')})
+        out.append({'role': ROLE_USER, 'content': render.tool_unavailable.format(tool=right['tool'] if right else '?')})
         return
     if any(existing['name'] == item['name'] for existing in declarations):
         return
-    if tools_decl.allowed(ctx, agent_id, item['name']):
+    if not checked or tools_decl.allowed(ctx, agent_id, item['name']):
         declarations.append(item)
 
 

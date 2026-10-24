@@ -26,3 +26,35 @@ class StrictYamlDoorTest(ToolsContractCase):
 
     def test_modules_have_a_context_door(self):
         self.assertTrue(callable(getattr(ModuleContext, 'kernel_parse_strict_yaml_non_atomic', None)))
+
+
+class StrictYamlDumpDoorTest(ToolsContractCase):
+    """Пара к разбору (ТЗ 2.5 §6 К-2; арх 040 §6.3): структура → текст строгого YAML; разбор возвращает то же."""
+
+    def setUp(self):
+        super().setUp()
+        self.kernel = self.make_tools_kernel()
+
+    def round_trip(self, value):
+        text = self.kernel.kernel_dump_strict_yaml_non_atomic(value)
+        self.assertIsInstance(text, str)
+        self.assertEqual(self.kernel.kernel_parse_strict_yaml_non_atomic(text), (value,))
+
+    def test_a_right_round_trips(self):
+        self.round_trip({
+            'tool': 'read_file', 'description': 'Reads a file.\nSecond line.',
+            'taboo_kept': ['untrusted', 'confidential'],
+            'arguments': {'path': {'description': 'Path.', 'uses': ['src'],
+                                   'constraint': 'assert: str.starts_with\nprefix: |-\n  {{global.working_dir}}\n'}},
+            'deny': True, 'n': 1992, 'tricky': '{{global.a}}', 'not': '[not] x', 'lead': ' space', 'empty': ''})
+
+    def test_lists_of_mappings_round_trip(self):
+        self.round_trip({'tools': [{'tool': 'a', 'arguments': {'x': {'constraint': 'assert: const.true\n'}}},
+                                   {'tool': 'b'}]})
+
+    def test_documents(self):
+        text = self.kernel.kernel_dump_strict_yaml_non_atomic([{'a': 1}, {'b': 2}], documents=True)
+        self.assertEqual(self.kernel.kernel_parse_strict_yaml_non_atomic(text), ({'a': 1}, {'b': 2}))
+
+    def test_modules_have_a_context_door(self):
+        self.assertTrue(callable(getattr(ModuleContext, 'kernel_dump_strict_yaml_non_atomic', None)))

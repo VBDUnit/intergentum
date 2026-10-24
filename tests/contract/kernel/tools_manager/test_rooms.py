@@ -33,14 +33,14 @@ TOOL_ARGUMENTS = (A('isolation', optional=True),)
 def configure_agent_room(agent, role, task, isolation=None):
     """Функция настройки корневой (приложение §4а): сообщения роли и задачи, мета — как это делает `create_agent`."""
     prose = ROLES[role]
-    agent.insert_message_at_atomic(0, Message((TextChunk(f'role: {role}\n{prose}'),), author=agent.id))
+    agent.feed.insert_message_at_atomic(0, Message((TextChunk(f'role: {role}\n{prose}'),), author=agent.id))
     agent.meta.set(AREA_GLOBAL, 'role', role)
-    agent.add_message_atomic(Message((TextChunk(task),), author=agent.id))
+    agent.feed.add_message_atomic(Message((TextChunk(task),), author=agent.id))
     return True
 
 
 def refuse_agent_room(agent, role, task, isolation=None):
-    agent.add_message_atomic(Message((TextChunk('half done'),), author=agent.id))
+    agent.feed.add_message_atomic(Message((TextChunk('half done'),), author=agent.id))
     return False
 
 

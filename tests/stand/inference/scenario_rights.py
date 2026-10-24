@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Права → объявления тулов с настоящим распознавателем (ТЗ 2.5 §5; решение 22.10: разбор права — зона
+распознавателя, `recognizer_parse_right`): описание тула и аргументов — готовые тексты права (их отрисовал модуль
+ролей), чего в праве нет — английское описание из реестра; аргументы и их обязательность — из реестра; запрет и
+право, которого машина прав не признаёт, — не объявляются; тул, которого нет, и битое право — заметкой в потоке.
+
+Файл не называется `test_*`: его запускает отдельным интерпретатором обёртка `test_rights_stand.py` — копия пакета
+распознавателя в процессе тестов одна, и стенд распознавателя её уже занял.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
+import os
+
+from kernel.entities.meta import AREA_GLOBAL
+from tests._support import world
+from tests.base import ROOT
+from tests.stand.inference import _support as inference_stand
+from tests.stand.inference._support import A
+from tests.stand.inference.test_request_stand import _FeedBuilder
+
+RECOGNIZER = 'recognizer'
+TABLE = {'inference': {'critical': True}, RECOGNIZER: {'critical': True}}
+TYPE = 'type'
+RIGHT = '''tool: read_file
+description: |-
+  Reads a file from disk.
+arguments:
+  path:
+    description: |-
+      Where to read: a path inside /data.
+    constraint: |
+      assert: const.true
+'''
+_COPIED = []
+
+
+def _module_set():
+    folder = inference_stand.module_set()
+    if not _COPIED:
+        world.copy_tree(os.path.join(ROOT, 'modules', RECOGNIZER), os.path.join(folder, RECOGNIZER),
+                        ignore=world.ignore_patterns('__pycache__', 'tests'))
+        _COPIED.append(folder)
+    return folder
+
+
+class RightsDeclarationTest(_FeedBuilder):
+    def load_modules(self):
+        self.kernel.modules.kernel_load_modules_non_atomic(_module_set(), TABLE)
+
+    def right(self, agent, text):
+        return self.add(agent, text, author=self.root, meta=((AREA_GLOBAL, TYPE, 'tool'),))
+
+    async def test_texts_come_from_the_right_and_the_rest_from_the_registry(self):
+        self.register_tool('read_file', arguments=(A('path'), A('files', 'chunks', optional=True)))
+        agent = self.quiet_agent()
+        self.right(agent, RIGHT)
+        request = await self.wake(agent)
+        self.assertEqual(request['tools'], [{
+            'name': 'read_file', 'description': 'Reads a file from disk.',
+            'parameters': {'type': 'object', 'properties': {
+                'path': {'type': 'string', 'description': 'Where to read: a path inside /data.'},
+                'files': {'type': 'string', 'description': 'argument files'}}, 'required': ['path']}}])
+
+    async def test_without_texts_in_the_right_the_registry_speaks(self):
+        self.register_tool('read_file', arguments=(A('path'),))
+        agent = self.quiet_agent()
+        self.right(agent, 'tool: read_file\narguments:\n  path:\n    constraint: |\n      assert: const.true\n')
+        request = await self.wake(agent)
+        [item] = request['tools']
+        self.assertEqual((item['description'], item['parameters']['properties']['path']['description']),
+                         ('tool read_file', 'argument path'))
+
+    async def test_a_denied_tool_is_not_declared_and_not_noted(self):
+        self.register_tool('read_file', arguments=(A('path'),))
+        agent = self.quiet_agent()
+        self.right(agent, RIGHT)
+        self.right(agent, 'tool: read_file\ndeny: true\n')
+        request = await self.wake(agent)
+        self.assertNotIn('tools', request)
+        self.assertFalse([m for m in request['messages'] if 'read_file' in m['content']])
+
+    async def test_a_missing_tool_and_a_broken_right_are_notes_in_the_stream(self):
+        agent = self.quiet_agent()
+        self.right(agent, 'tool: ghost\n')
+        self.right(agent, 'tool: read_file\narguments: [broken]\n')
+        request = await self.wake(agent)
+        self.assertNotIn('tools', request)
+        notes = [m['content'] for m in request['messages'] if m['role'] == 'user' and m['content'] != 'go']
+        self.assertEqual(len(notes), 2, notes)
+        self.assertIn('ghost', notes[0])
+        self.assertFalse(self.notifications(self.kernel, 'inference.recognizer_unavailable'))
+
+    async def test_declarations_are_stable_between_requests(self):
+        self.register_tool('read_file', arguments=(A('path'),))
+        agent = self.quiet_agent()
+        self.right(agent, RIGHT)
+        first = await self.wake(agent, 'one')
+        self.add(agent, 'two')
+        await self.settle(agent, 2)
+        self.assertEqual(first['tools'], self.request()['tools'], 'кеш разбора и сборка — байт в байт')

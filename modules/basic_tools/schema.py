@@ -14,6 +14,11 @@ class WaitSettings:
 
 
 @dataclasses.dataclass
+class BackgroundSettings:
+    result_group: str = 'background result'
+
+
+@dataclasses.dataclass
 class InterroomSettings:
     reply_timeout_sec: int = 30
 
@@ -33,6 +38,7 @@ class SearchSettings:
 @dataclasses.dataclass
 class BasicToolsSettings:
     wait: WaitSettings = dataclasses.field(default_factory=WaitSettings)
+    background: BackgroundSettings = dataclasses.field(default_factory=BackgroundSettings)
     interroom: InterroomSettings = dataclasses.field(default_factory=InterroomSettings)
     protected: ProtectedSettings = dataclasses.field(default_factory=ProtectedSettings)
     search: SearchSettings = dataclasses.field(default_factory=SearchSettings)

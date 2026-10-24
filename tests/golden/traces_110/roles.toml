@@ -1,0 +1,229 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Эталонные трассы концепта 110 с модулем ролей (ТЗ 2.5 §7 «Golden-трассы 110»): ядро + инференс (дамми) +
+# распознаватель + пересылка + базовые тулы + роли. Эталон — данные канона: изменение только вердиктом архитектора.
+#
+# Поля — как в traces.toml, и сверх них: roles — файлы ролей (имя → текст файла `.md`), кладутся в `.roles` модуля
+# ролей; role — роль агента: набор собран `roles_build` и лёг стартовыми сообщениями вместе с задачей (как у bootstrap);
+# weak — тулы со слабым правом (`extended_tool`) в ленте агента и сильным — в ленте корня комнаты; kid_script — ходы
+# дамми второго провайдера `kid` (им отвечает агент, рождённый `create_agent` с provider: kid).
+# Метки сверх traces.toml: system — проза роли (`type=system`); weak — слабое право.
+# Тулы трасс — как в traces.toml (echo, hold, nest, secret_op) и сверх них copy(src, dst) — вернуть dst.
+
+[[trace]]
+name = "role_set_is_accepted"
+canon = "110 §8; ТЗ 2.5 §5 (набор роли распознаватель принимает: шапка, деревья, uses, запрет)"
+role = "tracer"
+task = "скопируй"
+script = [[{ content = "tool: copy\nsrc: /data\ndst: /data/a\n---\ntool: copy\nsrc: /data\ndst: /etc\n---\ntool: secret_op" }],
+          [{ content = "готово" }]]
+# Провал ограничения аргумента — заполненный слот с текстом ошибки (110 §2 шаг 3; {denied} — этот текст), запрет из
+# роли — отказ распознавателя.
+feed = ["right", "deny", "system", "task", "call:copy", "answer:copy:/data/a", "answer:copy:{denied}",
+        "refused:secret_op", "text:готово"]
+
+[trace.roles]
+tracer = """---
+name: tracer
+titles:
+  ru: Трассировщик
+  en: Tracer
+description:
+  ru: Копирует внутри исходной папки.
+  en: Copies inside the source folder.
+tools:
+  - tool: copy
+    arguments:
+      src:
+        constraint: |
+          assert: const.true
+      dst:
+        uses:
+          - src
+        constraint: |
+          assert: dict.value_asserts
+          key: value
+          inner:
+            assert: str.starts_with
+            prefix:
+              ref: src
+deny:
+  - secret_op
+---
+You copy files.
+"""
+
+[[trace]]
+name = "finish_task_by_role"
+canon = "110 §11"
+role = "finisher"
+task = "заверши задачу"
+script = [[{ content = "tool: finish_task\nanswer: итог" }]]
+# Право на finish_task — из роли; агент удалён инференсом, его ответ пересылка кладёт эмиттеру (корню комнаты).
+root_last = "итог"
+
+[trace.roles]
+finisher = """---
+name: finisher
+titles:
+  ru: Завершающий
+  en: Finisher
+description:
+  ru: Завершает задачу.
+  en: Finishes the task.
+tools:
+  - tool: finish_task
+    arguments:
+      answer:
+        constraint: |
+          assert: const.true
+---
+You finish your task.
+"""
+
+[[trace]]
+name = "role_change"
+canon = "110 §9"
+role = "one"
+weak = ["echo"]
+task = "работай"
+# Ход 1 — в роли one (secret_op разрешён); затем роль сменяют на two и пишут агенту «ещё»: права one отозваны целиком
+# (secret_op — отказ), слабое право на echo пережило смену (сильное — у корня).
+switch_to = "two"
+queued = "ещё"
+script = [[{ content = "tool: secret_op" }], [{ content = "сделал" }],
+          [{ content = "tool: secret_op\n---\ntool: echo\ntext: привет" }], [{ content = "готово" }]]
+feed = ["right", "system", "weak", "task", "call:secret_op", "answer:secret_op:done", "text:сделал", "queued:ещё",
+        "call:secret_op", "refused:secret_op", "answer:echo:привет", "text:готово"]
+
+[trace.roles]
+one = """---
+name: one
+titles:
+  ru: Первая
+  en: First
+description:
+  ru: Делает секретное.
+  en: Does the secret operation.
+tools:
+  - tool: secret_op
+---
+You are the first role.
+"""
+two = """---
+name: two
+titles:
+  ru: Вторая
+  en: Second
+description:
+  ru: Ждёт.
+  en: Waits.
+tools:
+  - tool: hold
+---
+You are the second role.
+"""
+
+[[trace]]
+name = "create_agent"
+canon = "110 §5"
+role = "boss"
+task = "поручи"
+# Агент B рождён create_agent (эмиттер — тул CA) с ролью worker и провайдером kid; B ждёт ворот теста (hold), CA тем
+# временем умирает, отдав в слот «агент создан». Ворота открыты — B завершается finish_task, его ответ эскалацией
+# доезжает до A (эмиттер CA мёртв). {created} — ответ create_agent (вариант из банка модуля ролей).
+script = [[{ content = "tool: create_agent\nrole: worker\ntask: сделай\nprovider: kid" }], [{ content = "жду" }],
+          [{ content = "готово" }]]
+kid_script = [[{ content = "tool: hold" }], [{ content = "tool: finish_task\nanswer: итог" }]]
+feed = ["right", "system", "task", "call:create_agent", "answer:create_agent:{created}", "text:жду", "escalated:итог",
+        "text:готово"]
+
+[trace.roles]
+boss = """---
+name: boss
+titles:
+  ru: Начальник
+  en: Boss
+description:
+  ru: Поручает работу.
+  en: Delegates work.
+tools:
+  - tool: create_agent
+    arguments:
+      role:
+        constraint: |
+          assert: const.true
+      task:
+        constraint: |
+          assert: const.true
+      provider:
+        constraint: |
+          assert: const.true
+---
+You delegate.
+"""
+worker = """---
+name: worker
+titles:
+  ru: Работник
+  en: Worker
+description:
+  ru: Делает работу.
+  en: Does the work.
+tools:
+  - tool: hold
+  - tool: finish_task
+    arguments:
+      answer:
+        constraint: |
+          assert: const.true
+---
+You work.
+"""
+
+[[trace]]
+name = "create_agent_fast"
+canon = "110 §5 (краевой случай шустрого агента)"
+role = "boss"
+task = "поручи"
+# Субагент заканчивает, пока тул create_agent ещё жив (ворота теста: ответ и снос субагента в момент, когда он получает
+# задачу): его ответ ложится в ленту тула после «агент создан» и уходит агенту вместо него. {answer} — ответ субагента.
+fast_answer = "итог шустрого"
+script = [[{ content = "tool: create_agent\nrole: worker\ntask: сделай\nprovider: kid" }], [{ content = "готово" }]]
+feed = ["right", "system", "task", "call:create_agent", "answer:create_agent:итог шустрого", "text:готово"]
+
+[trace.roles]
+boss = """---
+name: boss
+titles:
+  ru: Начальник
+  en: Boss
+description:
+  ru: Поручает работу.
+  en: Delegates work.
+tools:
+  - tool: create_agent
+    arguments:
+      role:
+        constraint: |
+          assert: const.true
+      task:
+        constraint: |
+          assert: const.true
+      provider:
+        constraint: |
+          assert: const.true
+---
+You delegate.
+"""
+worker = """---
+name: worker
+titles:
+  ru: Работник
+  en: Worker
+description:
+  ru: Делает работу.
+  en: Does the work.
+---
+You work.
+"""

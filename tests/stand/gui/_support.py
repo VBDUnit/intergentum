@@ -27,11 +27,10 @@ NET = 'net'
 SOURCE_DIR = os.path.join(ROOT, 'modules', MODULE)
 NET_DIR = os.path.join(ROOT, 'tests', '_dummies', 'gui_stand', NET)
 PROBE = 'gui_probe'
-#: Настоящие модули трассы действий человека (ТЗ §17 Э5): распознаватель, пересылка, базовые тулы.
-REAL = ('recognizer', 'forwarding', 'basic_tools')
-PROBE_DIR = os.path.join(ROOT, 'tests', '_dummies', 'gui_stand', PROBE)
 ROLES = 'roles'
-ROLES_DIR = os.path.join(ROOT, 'tests', '_dummies', 'gui_stand', ROLES)
+#: Настоящие модули трассы действий человека (ТЗ §17 Э5): распознаватель, пересылка, базовые тулы, роли.
+REAL = ('recognizer', 'forwarding', 'basic_tools', ROLES)
+PROBE_DIR = os.path.join(ROOT, 'tests', '_dummies', 'gui_stand', PROBE)
 #: Файлы фронтенда стенда.
 INDEX = b'<!doctype html><title>gui stand</title>'
 SCRIPT = b'console.log("gui stand");\n'
@@ -50,7 +49,6 @@ def module_set():
         shutil.copytree(SOURCE_DIR, os.path.join(folder, MODULE), ignore=ignore)
         shutil.copytree(NET_DIR, os.path.join(folder, NET), ignore=ignore)
         shutil.copytree(PROBE_DIR, os.path.join(folder, PROBE), ignore=ignore)
-        shutil.copytree(ROLES_DIR, os.path.join(folder, ROLES), ignore=ignore)
         for name in REAL:
             shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name), ignore=ignore)
         frontend = os.path.join(folder, MODULE, 'frontend')

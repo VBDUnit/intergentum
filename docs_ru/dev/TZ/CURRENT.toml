@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # модуль net: уборка под расширение, DEVELOPING.md
-tz = "module_net"                                 # ТЗ модуля net (слияние с main: модуль файлов)
+area = "modules"                                  # модули: навык «как писать роль» (решение 23.10)
+tz = "TZ_phase2_05_roles"                         # TZ_phase2/TZ_phase2_05_roles.md

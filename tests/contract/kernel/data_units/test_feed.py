@@ -192,16 +192,16 @@ class FeedReadingTest(UnitsContractCase):
         kernel = self.make_units_kernel()
         acts = kernel.activities
         room_id, root = self.room(kernel)
-        g0 = acts.kernel_get_generation_atomic(root)
+        g0 = acts.kernel_get_feed_generation_atomic(root)
         with as_module('a'):
             mid = acts.kernel_add_message_atomic(root, text_message('x'))
-            g1 = acts.kernel_get_generation_atomic(root)
+            g1 = acts.kernel_get_feed_generation_atomic(root)
             self.assertGreater(g1, g0)
             live = acts.kernel_get_message_atomic(root, mid)
             live.meta.set(AREA_GLOBAL, 'k', 1)
         pairs = acts.kernel_get_feed_generations_atomic(root)
         self.assertEqual(pairs[0][0], mid)
         self.assertEqual(pairs[0][1], live.change_counter)
-        self.assertGreater(acts.kernel_get_generation_atomic(root), g1, 'тик сообщения поднимается к ленте')
-        self.assertEqual(acts.kernel_get_generation_atomic(room_id), acts.kernel_get_generation_atomic(root),
+        self.assertGreater(acts.kernel_get_feed_generation_atomic(root), g1, 'тик сообщения поднимается к ленте')
+        self.assertEqual(acts.kernel_get_feed_generation_atomic(room_id), acts.kernel_get_feed_generation_atomic(root),
                          'поколение комнаты = поколение ленты корневой (лента одна)')

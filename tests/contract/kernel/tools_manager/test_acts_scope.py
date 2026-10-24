@@ -135,7 +135,7 @@ class ToolExternalFlagTest(ToolsAsyncContractCase):
     async def test_a_tool_without_the_flag_still_writes_to_its_feed(self):
         async def chatty(**kwargs):
             activity = self.kernel.tools.kernel_get_current_activity_atomic()
-            activity.add_message_atomic(Message((TextChunk('progress'),)))
+            activity.feed.add_message_atomic(Message((TextChunk('progress'),)))
             return 'done'
 
         self.register(self.kernel, 'chatty', chatty, external=False)
@@ -183,7 +183,7 @@ class ToolExternalFlagTest(ToolsAsyncContractCase):
 
         async def writer(**kwargs):
             activity = self.kernel.tools.kernel_get_current_activity_atomic()
-            activity.add_message_atomic(Message((TextChunk('x'),)))
+            activity.feed.add_message_atomic(Message((TextChunk('x'),)))
 
         self.register(self.kernel, 'writer', writer, external=False)
         payload = await self.run_tool(self.kernel, self.root, 'writer')

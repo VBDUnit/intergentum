@@ -65,3 +65,16 @@ class SettingsChangedError(ModuleSettingsError):
     def __init__(self, message, current):
         super().__init__(message)
         self.current = current
+
+
+class RemoteControlShapeError(ModuleError):
+    """Класс с `@remote_control` не по регламенту пульта (арх 060 «Пульты»): метод без постфикса класса, `_async` не
+    `async def` или наоборот, сериализация пульта."""
+
+
+class RemoteControlDeadError(ModuleError):
+    """Нажатие погашенного пульта: вызов, в который его отдали, уже кончился (арх 060 «Пульты», П2)."""
+
+
+class RemoteControlTransferError(ModuleError):
+    """Пульт отдан не своим создателем или повторно (арх 060 «Пульты», П3–П4)."""

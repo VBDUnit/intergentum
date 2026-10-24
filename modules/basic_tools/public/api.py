@@ -18,6 +18,7 @@ SEMANTICS = {
     'send_to_parent': {'kind': LINK_MESSAGE, 'target_argument': None},
     'send_to_parent_agent': {'kind': LINK_MESSAGE, 'target_argument': None},
     'send_to_parent_tool': {'kind': LINK_MESSAGE, 'target_argument': None},
+    'send_to_parent_interroom': {'kind': LINK_MESSAGE, 'target_argument': None},
 }
 
 

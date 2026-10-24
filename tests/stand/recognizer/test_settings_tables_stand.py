@@ -2,7 +2,9 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Настройки, которые канон объявил настройками (арх модуля §13, §5а; письмо канонической сессии 21.10): таблица
 штрафов `[detector.penalties]`, нормализации `[[detector.normalizations]]` и шаблон заглушки секрета
-`[secrets].stub_template` — живут в `settings.toml`, а не в коде. Новый формат вызова — строка настроек."""
+`[secrets].stub_template` — живут в `settings.toml`, а не в коде. Новый формат вызова — строка настроек. Порог
+накопителя замечаний `[remarks].debt_threshold` и предел выдачи цепочки прав `[rights].max_grants` — тоже настройки
+(решение архитектора 22.10: все числа модуля — в настройках)."""
 import importlib
 import os
 import tomllib
@@ -233,6 +235,46 @@ class SecretStubTest(RecognizerStandCase):
             else:
                 self.fail(f'заглушка {stub!r} не из шаблона настроек')
         self.assertEqual(rest, '')
+
+
+class LimitsTest(RecognizerStandCase):
+    """Числа, которые раньше жили в коде: порог накопителя замечаний и предел выдачи цепочки прав."""
+
+    def test_both_numbers_live_in_settings_with_markup(self):
+        self.assertEqual((settings().remarks.debt_threshold, settings().rights.max_grants), (1.0, 65536))
+        raw = _raw_settings()
+        self.assertEqual((raw['remarks']['debt_threshold'], raw['rights']['max_grants']), (1.0, 65536))
+        for section, key in (('remarks', 'debt_threshold'), ('rights', 'max_grants')):
+            lines = _section_lines(section)
+            at = [i for i, line in enumerate(lines) if line.startswith(f'{key} =')][0]
+            self.assertTrue(any(line.startswith('#@ title') for line in lines[max(0, at - 4):at]), key)
+        self.assertFalse(hasattr(self.code('public.api'), 'MAX_GRANTS'), 'предела в коде нет')
+
+    def test_the_accumulator_reads_its_threshold_from_settings(self):
+        state, notes = self.code('state'), self.code('remarks.notes')
+        agent = self.agent()
+        old = state.SETTINGS.remarks.debt_threshold
+        try:
+            state.SETTINGS.remarks.debt_threshold = 0.1905
+            self.assertTrue(notes.owe(state.CTX, agent, 0.8), 'долг 0.2 ≥ порога 0.1905 — замечание')
+            state.SETTINGS.remarks.debt_threshold = 9.05
+            self.assertFalse(notes.owe(state.CTX, agent, 0.0), 'долг 1.0 < порога 9.05 — молчание')
+        finally:
+            state.SETTINGS.remarks.debt_threshold = old
+
+    def test_grants_chain_is_limited_by_the_setting(self):
+        state, api = self.code('state'), self.code('public.api')
+        self.register_tool('read_file')
+        agent = self.agent()
+        self.right(agent, 'read_file')
+        self.right(agent, 'read_file', extended=True)
+        old = state.SETTINGS.rights.max_grants
+        try:
+            self.assertEqual(len(api.recognizer_get_tool_grants_chain(agent, 'read_file')), 2)
+            state.SETTINGS.rights.max_grants = 1
+            self.assertEqual(len(api.recognizer_get_tool_grants_chain(agent, 'read_file')), 1)
+        finally:
+            state.SETTINGS.rights.max_grants = old
 
 
 if __name__ == '__main__':

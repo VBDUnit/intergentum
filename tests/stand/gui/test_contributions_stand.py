@@ -41,9 +41,11 @@ class ContributionsCase(StreamCase):
 class ScanTest(ContributionsCase):
     async def test_own_and_probe_contributions_found_broken_refused(self):
         found = self.state.CONTRIBUTIONS
-        self.assertEqual([(tab.module, tab.tab) for tab in found.tabs],
+        mine = (MODULE, PROBE)                                         # настоящие модули стенда приносят и свои вклады
+        self.assertEqual([(tab.module, tab.tab) for tab in found.tabs if tab.module in mine],
                          [(MODULE, 'info'), (MODULE, 'look'), (PROBE, 'probe')])
-        self.assertEqual([(group.module, group.group) for group in found.menus], [(MODULE, 'finish'), (PROBE, 'probe')])
+        self.assertEqual([(group.module, group.group) for group in found.menus if group.module in mine],
+                         [(MODULE, 'finish'), (PROBE, 'probe')])
         self.assertEqual(found.texts, {'gui_probe.hello': {'ru': 'Привет', 'en': 'Hello'}})
         invalid = self.notifications(self.kernel, code='gui.gui_file_invalid')
         self.assertEqual([(n.payload['module'], n.payload['file']) for n in invalid], [(PROBE, 'broken.toml')])

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#@ title = { ru = "Роли", en = "Roles" }
+#@ help = { ru = "Роли агентов", en = "Agent roles" }
+#@ hint = { ru = "Перетащите роль на агента — он её получит; на ноду GUI — новый агент в этой роли.", en = "Drag a role onto an agent to give it the role; onto the GUI node — a new agent in this role." }
+#@ icon = "roles.svg"
+#@ order = 20
+#@ color = "#1992c5"

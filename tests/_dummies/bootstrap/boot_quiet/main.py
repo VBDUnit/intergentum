@@ -19,7 +19,7 @@ def quiet_send(message, base):
         if ctx.kernel_get_feed_length_atomic(root) and ctx.kernel_get_message_at_atomic(root, 0).id == message.id:
             return None
     state.BASE_CALLS += 1
-    return base(message)
+    return base.send_atomic(message)
 
 
 def _override(_payload):

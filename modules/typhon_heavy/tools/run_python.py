@@ -162,7 +162,7 @@ class _Output:
         piece = self._decoder.decode(bytes(data))
         if not piece:
             return
-        self._activity.add_message_atomic(_imported([piece]))
+        self._activity.feed.add_message_atomic(_imported([piece]))
         room = self._limit - self._size
         if len(piece) > room:
             self.trimmed = True

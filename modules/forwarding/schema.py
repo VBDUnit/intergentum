@@ -17,6 +17,6 @@ class StubSettings:
 
 @dataclasses.dataclass
 class ForwardingSettings:
-    meta_whitelist: list[str] = dataclasses.field(default_factory=lambda: ['import', 'export', 'source'])
+    meta_whitelist: list[str] = dataclasses.field(default_factory=lambda: ['import', 'export', 'source', 'tool_noop'])
     forward_group: ForwardGroupSettings = dataclasses.field(default_factory=ForwardGroupSettings)
     empty_feed_stub: StubSettings = dataclasses.field(default_factory=StubSettings)

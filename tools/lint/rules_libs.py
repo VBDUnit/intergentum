@@ -41,6 +41,7 @@ MODULE_ONLY = (
     'event_name_postfix', 'event_scope_match', 'event_exists_in_registry', 'event_derived_from_operation',
     'meta_raw_door_in_modules', 'globals_segment_outside_acts', 'identity_outside_action_context',
     'json_outside_protocol', 'base64_outside_protocol',
+    'remote_control_shape', 'public_call_argument', 'remote_control_kept',
 )
 
 

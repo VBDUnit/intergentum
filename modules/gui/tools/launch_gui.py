@@ -25,7 +25,7 @@ BROWSER_ACT = 'gui.browser.open'
 RELEASE_QUANTA = 30
 def _say(text):
     activity = state.CTX.kernel_get_current_activity_atomic()
-    activity.add_message_atomic(Message((TextChunk(text),), author=activity.id))
+    activity.feed.add_message_atomic(Message((TextChunk(text),), author=activity.id))
 
 
 def link(server):

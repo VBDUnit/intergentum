@@ -92,7 +92,7 @@ async def stand_hold_lock(seconds):
     ctx = state.CTX
     me = ctx.kernel_get_current_activity_atomic()
     token = await ctx.kernel_world_lock_acquire_async(LOCK_QUEUE_TIMEOUT)
-    me.add_message_atomic(Message((TextChunk('granted'),)))
+    me.feed.add_message_atomic(Message((TextChunk('granted'),)))
     await asyncio.sleep(float(seconds))
     await ctx.kernel_world_lock_release_async(token)
     return 'released'
@@ -122,7 +122,7 @@ async def stand_lock_hold_until(flag):
     ctx = state.CTX
     me = ctx.kernel_get_current_activity_atomic()
     token = await ctx.kernel_world_lock_acquire_async(LOCK_QUEUE_TIMEOUT)
-    me.add_message_atomic(Message((TextChunk('granted'),)))
+    me.feed.add_message_atomic(Message((TextChunk('granted'),)))
     await _wait_flag_async(flag)
     await ctx.kernel_world_lock_release_async(token)
     return 'released'
@@ -148,7 +148,7 @@ async def stand_lock_hold_unreleased(flag, deadline):
     ctx = state.CTX
     me = ctx.kernel_get_current_activity_atomic()
     token = await ctx.kernel_world_lock_acquire_async(LOCK_QUEUE_TIMEOUT, float(deadline))
-    me.add_message_atomic(Message((TextChunk('granted'),)))
+    me.feed.add_message_atomic(Message((TextChunk('granted'),)))
     await _wait_flag_async(flag)
     try:
         await ctx.kernel_world_lock_release_async(token)
@@ -192,7 +192,7 @@ async def stand_nest_named():
 
 
 def configure_agent(agent, **arguments):
-    agent.add_message_atomic(Message((TextChunk(f'задача: {arguments["task"]}'),), author=agent.id))
+    agent.feed.add_message_atomic(Message((TextChunk(f'задача: {arguments["task"]}'),), author=agent.id))
     return True
 
 

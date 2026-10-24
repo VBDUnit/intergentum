@@ -324,6 +324,19 @@ def of(ctx, agent_id):
     return Effective(ctx, agent_id, found)
 
 
+def of_child(ctx, parent_id, changes):
+    """Свёртка регулировок будущего ребёнка `parent_id` (решение архитектора 23.10, В1): свои `changes` (проверенные)
+    поверх наследуемых по родословной родителя — его лента для ребёнка уже предок. Без активности и без записи."""
+    if not isinstance(changes, dict):
+        raise ValueError(f'регулировка: словарь «параметр → значение», получено {changes!r}')
+    found = {name: (check(name, value), SOURCE_AGENT, None) for name, value in changes.items()}
+    for _activity_id, item in ctx.kernel_collect_messages_ascending_atomic(parent_id, LABELLED, SearchOptions()):
+        for name, value in values_of(item).items():
+            if name not in found and inheritable(name):
+                found[name] = (value, SOURCE_ANCESTOR, item.id)
+    return Effective(ctx, None, found)
+
+
 def provider_economy(provider):
     """Уровень экономии провайдера: свой либо умолчание по размещению (`[metrics].economy_default_*`)."""
     if provider.economy is not None:

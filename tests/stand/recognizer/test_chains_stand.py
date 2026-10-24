@@ -47,8 +47,8 @@ class ChainCase(RecognizerStandCase):
             arguments = tuple(pair for pair in tool.arguments if pair[0] != 'tool')
             inner = dict(tool.arguments).get('tool')
             text = case.kernel.kernel_generate_tool_call_text_atomic(tool.tool_name, arguments, payload=inner)
-            activity.add_message_atomic(Message((TextChunk(text),)))
-            feed = activity.feed_snapshot_non_atomic().messages
+            activity.feed.add_message_atomic(Message((TextChunk(text),)))
+            feed = activity.feed.snapshot_non_atomic().messages
             case.wrapped.append((tool, [case.meta_of(m) for m in feed if case.meta_of(m).get('answer') is True],
                                  [case.meta_of(m) for m in feed if case.meta_of(m).get('type') == 'tool'],
                                  [case.text_of(m) for m in feed]))

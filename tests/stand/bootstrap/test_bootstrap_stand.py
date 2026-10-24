@@ -152,6 +152,32 @@ class SettingsRootTest(BootstrapStandCase):
         self.assertEqual(code, 0, stderr)
         self.assertNotIn('bootstrap.root_create_failed', stderr, 'без модуля ролей — голый агент, не отказ')
 
+    async def test_agent_root_is_born_with_its_role_set_before_the_task(self):
+        """ТЗ 2.5 §5: набор роли собирается до рождения корня (`roles_build(роль, {task})`) и ложится стартовыми
+        сообщениями одной операцией создания комнаты — агент просыпается сразу со всем; проза — раньше задачи."""
+        kernel, _ = self.make_channels_kernel()
+        modules, settings = self.module_set(extra=('boot_roles',),
+                                            root={'kind': 'agent', 'role': 'coding', 'task': 'сложить два и два'})
+        child = await self.spawn(kernel, modules, settings)
+        received = []
+        await self.lines_until(child, lambda lines: 'сложить два и два' in lines, received)
+        self.assertIn('ROLE coding FOR сложить два и два', received)
+        self.assertLess(received.index('ROLE coding FOR сложить два и два'), received.index('сложить два и два'))
+        await child.channel().close_write_async()
+        code, stderr = await self.finish(child)
+        self.assertEqual(code, 0, stderr)
+        self.assertNotIn('bootstrap.role_unavailable', stderr)
+
+    async def test_agent_root_with_a_role_that_does_not_build_is_critical(self):
+        """Роль названа, а не собирается — корневую по настройкам поднять нельзя: CRITICAL и ненулевой код."""
+        kernel, _ = self.make_channels_kernel()
+        modules, settings = self.module_set(extra=('boot_roles',),
+                                            root={'kind': 'agent', 'role': 'missing', 'task': 'сложить два и два'})
+        child = await self.spawn(kernel, modules, settings)
+        code, stderr = await self.finish(child)
+        self.assertNotEqual(code, 0)
+        self.assertIn('bootstrap.root_create_failed', stderr)
+
     async def test_root_that_cannot_be_created_is_critical_and_a_nonzero_exit(self):
         kernel, _ = self.make_channels_kernel()
         modules, settings = self.module_set(**_root_tool('no_such_tool'))

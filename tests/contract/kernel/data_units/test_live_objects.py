@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Живые объекты (плашка п.3; арх 000 «живые объекты»; вердикт 1.7): модуль работает с активностью, сообщением,
 чанком и метой напрямую; методы объектов — делегаты в операции ядра: тот же результат и те же события, что
-у функций `kernel_*` по идентификаторам; имена методов носят класс операции постфиксом; лента наружу не отдаётся."""
+у функций `kernel_*` по идентификаторам; имена методов носят класс операции постфиксом; лента — живой вид
+`activity.feed` (ТЗ `TZ_kernel_cas` §2), хранилище ленты наружу не отдаётся."""
 import inspect
 
 from kernel.activities import REPLACE_ALL, RootActivityError
@@ -30,8 +31,11 @@ class LiveActivityTest(UnitsContractCase):
         self.assertFalse(hasattr(agent, 'tool_name'), 'у агентной нет полей инструментальной')
         self.assertEqual((room.tool_name, room.root_id), (None, root))
         self.assertTrue(agent.is_root)
-        for name in ('feed', 'get_feed', 'feed_non_atomic'):
-            self.assertFalse(hasattr(agent, name), 'лента наружу не отдаётся ни в каком виде')
+        from kernel.entities.feed import Feed, FeedView
+        self.assertIsInstance(agent.feed, FeedView, 'лента — живой вид, привязанный к активности')
+        self.assertFalse(isinstance(agent.feed, Feed), 'хранилище ленты наружу не отдаётся')
+        for name in ('get_feed', 'feed_non_atomic'):
+            self.assertFalse(hasattr(agent, name))
         with self.assertRaises(AttributeError):
             agent.room_id = None
 
@@ -62,12 +66,12 @@ class LiveActivityTest(UnitsContractCase):
         self.subscribe(kernel, 'after_kernel_append_chunk_atomic', lambda p: changed.append(p))
         self.subscribe(kernel, 'after_kernel_remove_message_atomic', lambda p: removed.append(p))
         with as_module('a'):
-            first = agent.add_message_atomic(text_message('1'))
+            first = agent.feed.add_message_atomic(text_message('1'))
             second = acts.kernel_add_message_atomic(root, text_message('2'))
             self.assertEqual([p.message_id for p in added], [first, second])
-            self.assertEqual(agent.feed_length_atomic(), 2)
-            self.assertEqual([m.chunks_non_atomic()[0].text for m in agent.messages_non_atomic()], ['1', '2'])
-            live = agent.get_message_atomic(first)
+            self.assertEqual(agent.feed.length_atomic(), 2)
+            self.assertEqual([m.chunks_non_atomic()[0].text for m in agent.feed.messages_non_atomic()], ['1', '2'])
+            live = agent.feed.get_message_atomic(first)
             self.assertEqual(live.activity_id, root)
             live.append_chunk_atomic(TextChunk('a'))
             acts.kernel_append_chunk_atomic(root, first, TextChunk('b'))
@@ -75,17 +79,17 @@ class LiveActivityTest(UnitsContractCase):
             self.assertEqual([p.message_id for p in changed], [first, first])
             self.assertEqual(changed[0].activity_id, changed[1].activity_id)
             live.meta.set(AREA_GLOBAL, 'k', 1)
-            self.assertEqual(agent.find_messages_atomic('k'), ((first, live),))
+            self.assertEqual(agent.feed.find_messages_atomic('k'), ((first, live),))
             live.replace_content_atomic(text_message('R'), REPLACE_ALL)
             self.assertEqual(live.chunks_non_atomic()[0].text, 'R')
             live.remove_atomic()
             self.assertTrue(live.is_deleted)
             self.assertIsNone(live.activity_id)
             self.assertEqual([p.message_id for p in removed], [first])
-            self.assertEqual(agent.feed_length_atomic(), 1)
+            self.assertEqual(agent.feed.length_atomic(), 1)
             # Комната и корневая — одна лента: методы обоих объектов видят одно.
-            self.assertEqual(room.feed_length_atomic(), 1)
-            self.assertEqual(room.feed_snapshot_non_atomic().messages[0].id, second)
+            self.assertEqual(room.feed.length_atomic(), 1)
+            self.assertEqual(room.feed.snapshot_non_atomic().messages[0].id, second)
 
     def test_activity_methods_for_lineage_children_and_deletion(self):
         kernel = self.make_units_kernel()
@@ -108,7 +112,7 @@ class LiveActivityTest(UnitsContractCase):
         self.assertEqual(child.top_room_atomic(), (room_id, root))
         self.assertEqual([card.activity_id for card in child.lineage], [root, tool_id])
         with as_module('tester'):
-            agent.add_message_atomic(text_message('task'))
+            agent.feed.add_message_atomic(text_message('task'))
             self.assertEqual(child.find_message_ascending_atomic(MessagePredicate(kind='non_empty'),
                                                                  SearchOptions(skip_start=True))[0], root)
             with self.assertRaises(RootActivityError):
@@ -118,4 +122,4 @@ class LiveActivityTest(UnitsContractCase):
             self.assertIsInstance(nested, RoomActivity)
             nested.delete_room_long_atomic()
             self.assertFalse(nested.exists_atomic())
-            self.assertEqual(agent.info_atomic().generation, agent.generation_atomic())
+            self.assertEqual(agent.info_atomic().generation, agent.feed.generation_atomic())

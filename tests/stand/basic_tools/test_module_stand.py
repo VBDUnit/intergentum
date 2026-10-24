@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд модуля базовых тулов, часть «модуль» (ТЗ 2.6 часть II §5): загрузка, 24 регистрации с флагами и таймаутами
-по §1, описания на двух языках, две подписки ожиданий и три обработчика запросов (волн и подписок на них нет), две
+по §1, описания на двух языках, две подписки ожиданий и четыре обработчика запросов (волн и подписок на них нет), две
 публичные функции, выгрузка без автоснятий."""
 from kernel.activities.manager import MESSAGE_ADDED_EVENTS
 from kernel.channels import BROADCAST_ARRIVED
@@ -13,7 +13,7 @@ from tests.stand.basic_tools._support import BEFORE_DELETE, MODULE, BasicToolsSt
 TIMEOUTS = {
     'send_message': 95, 'send_message_interroom': 300, 'send_to_all': 95, 'send_to_all_interroom': 300,
     'cancel_wait': 95, 'send_to_parent': 95, 'send_to_parent_agent': 95, 'send_to_parent_tool': 95,
-    'send_to_descendant': 95, 'list_descendants': 95, 'search_feed': 190, 'edit_message': 95, 'delete_message': 95,
+    'send_to_parent_interroom': 300, 'send_to_descendant': 95, 'list_descendants': 95, 'search_feed': 190, 'edit_message': 95, 'delete_message': 95,
     'edit_message_interroom': 300, 'delete_message_interroom': 300, 'wait_activity': 0, 'wait_agent': 0,
     'wait_tool': 0, 'run_in_background': 95, 'change_language': 190, 'read_settings': 190, 'write_settings': 300,
     'tool_room': 0,
@@ -25,7 +25,7 @@ ONLY_DIRECT = {'send_message_interroom', 'send_to_all_interroom', 'edit_message_
 #: Настроечные тулы — внешние до вердикта по канон-вопросу (двери настроек ядра зовут файловые акты под ограничением вызвавшего).
 #: Все `_interroom` — внешнее взаимодействие (вердикт 19.10: комната бывает в другом процессе) плюс тулы настроек.
 EXTERNAL = {'send_message_interroom', 'send_to_all_interroom', 'edit_message_interroom', 'delete_message_interroom',
-            'change_language', 'read_settings', 'write_settings'}
+            'send_to_parent_interroom', 'change_language', 'read_settings', 'write_settings'}
 FEED_EDITING = {'search_feed', 'edit_message', 'delete_message', 'edit_message_interroom', 'delete_message_interroom'}
 WRAPS = {'run_in_background', 'tool_room'}
 
@@ -78,7 +78,7 @@ class ModuleLifecycleTest(BasicToolsStandCase):
 
         async def twin(request):
             return None
-        for kind in ('basic_tools.deliver', 'basic_tools.deliver_all', 'basic_tools.edit'):
+        for kind in ('basic_tools.deliver', 'basic_tools.deliver_all', 'basic_tools.deliver_parent', 'basic_tools.edit'):
             with self.subTest(kind), as_module(MODULE), self.assertRaises(RequestHandlerError) as caught:
                 self.kernel.channels.kernel_register_request_handler_atomic(kind, twin)
             self.assertIn('уже зарегистрирован', str(caught.exception))
@@ -96,6 +96,7 @@ class ModuleLifecycleTest(BasicToolsStandCase):
         self.assertEqual(link('cancel_wait'), {'kind': 'message', 'target_argument': 'target_activity_id'})
         self.assertEqual(link('wait_agent'), {'kind': 'wait', 'target_argument': 'target_activity_id'})
         self.assertEqual(link('send_to_parent_tool'), {'kind': 'message', 'target_argument': None})
+        self.assertEqual(link('send_to_parent_interroom'), {'kind': 'message', 'target_argument': None})
         self.assertIsNone(link('send_to_all'))
         self.assertIsNone(link('search_feed'))
 

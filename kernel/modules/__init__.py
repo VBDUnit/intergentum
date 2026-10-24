@@ -3,6 +3,7 @@
 """Менеджер модулей и контекст модуля (концепт 060; арх 060; ТЗ 1.13)."""
 from kernel.modules.context import CONTEXT_SHAPED_DOORS, JOURNAL_KINDS, KERNEL_ONLY_DOORS, ModuleContext
 from kernel.modules.errors import (ModuleContextDeadError, ModuleContextTransferError, ModuleError, ModuleLoadError,
+                                   RemoteControlDeadError, RemoteControlShapeError, RemoteControlTransferError,
                                    ModuleNotLoadedError, ModuleSettingsError, ModuleUnloadingError,
                                    ModulesAlreadyLoadedError, PublicFunctionClassError, PublicFunctionNotFoundError,
                                    PublicFunctionRegistrationError, SettingsChangedError, SettingsTextError)
@@ -17,9 +18,11 @@ from kernel.modules.model import (ALL_MODULES_LOADED, FUNCTION_ASYNC, FUNCTION_A
                                   ModuleTableEntry,
                                   PublicFunctionInfo, SettingsStamp, SettingsText, SettingsWriteOutcome)
 from kernel.modules.protocol import ModuleContextProtocol
+from kernel.modules.remote import RemoteControl, remote_control
 
 __all__ = (
     'KernelModuleManager', 'ModuleContext', 'ModuleContextProtocol', 'KERNEL_ONLY_DOORS', 'CONTEXT_SHAPED_DOORS',
+    'remote_control', 'RemoteControl', 'RemoteControlShapeError', 'RemoteControlDeadError', 'RemoteControlTransferError',
     'JOURNAL_KINDS', 'ModuleError', 'ModuleLoadError', 'ModulesAlreadyLoadedError', 'ModuleNotLoadedError',
     'ModuleUnloadingError', 'PublicFunctionNotFoundError', 'PublicFunctionClassError',
     'PublicFunctionRegistrationError', 'ModuleContextDeadError', 'ModuleContextTransferError', 'ModuleSettingsError',

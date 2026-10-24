@@ -60,8 +60,8 @@ def _feeds(ctx, activity_id):
 
 def _find(feeds, name):
     for activity in feeds:
-        for index in range(activity.feed_length_atomic() - 1, -1, -1):
-            message = activity.get_message_at_atomic(index)
+        for index in range(activity.feed.length_atomic() - 1, -1, -1):
+            message = activity.feed.get_message_at_atomic(index)
             for chunk in message.chunks_non_atomic():
                 if chunk.visible_name == name:
                     return chunk

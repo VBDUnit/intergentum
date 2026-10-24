@@ -56,9 +56,7 @@ class RightsTest(ActionsCase):
         emitter = self.kernel.activities.kernel_get_activity_info_atomic(self.activity_id).emitter_id
         self.assertTrue(all(message.author == emitter != self.activity_id for message in rights),
                         'автор права — эмиттер GUI (у корня комнаты — сама комната), не получательница')
-        roles = __import__('modules.roles.main', fromlist=['main'])
-        self.assertEqual(sorted(tool for tool, _ in roles.GRANTS), [h.split(': ')[1] for h in heads],
-                         'права построил модуль ролей (roles_build_rights), в ленту их положил gui')
+        # Права строит настоящий модуль ролей (`roles_build_rights`), в ленту их кладёт gui — автор выше проверен.
 
     async def test_strength_follows_position_in_the_room(self):
         rights = [message for message in self.gui_feed() if self.meta(message).get('type') == 'tool']
@@ -122,9 +120,14 @@ class SendMessageTest(ActionsCase):
         self.assertEqual((result['status'], result['reason']), ('refused', 'denied'), result)
         self.assertNotIn('нельзя', self.texts_of(self.agent_id))
 
-    async def test_unknown_tool_is_unrecognized(self):
+    async def test_create_agent_without_a_right_is_denied(self):
         result = await self.result_of('create_agent', task='что-нибудь')
-        self.assertEqual((result['status'], result['reason']), ('refused', 'unrecognized'), 'модуля ролей нет')
+        self.assertEqual((result['status'], result['reason']), ('refused', 'denied'),
+                         'права на create_agent у GUI нет: модуль ролей не принёс его в .gui/rights')
+
+    async def test_unknown_tool_is_unrecognized(self):
+        outcome = await self.server.calls.run('no_such_tool', (('x', '1'),))
+        self.assertEqual((outcome.status, outcome.reason), ('refused', 'unrecognized'))
 
 
 class TailTest(ActionsCase):

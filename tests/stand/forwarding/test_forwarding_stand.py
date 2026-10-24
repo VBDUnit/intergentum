@@ -96,6 +96,19 @@ class SlotTest(ForwardingStandCase):
         self.assertEqual((meta['source'], meta['export']), ('https://example.test', 'net'))
         self.assertNotIn('secret_key', meta, 'не из белого списка — не переносится')
 
+    async def test_tool_noop_mark_is_carried_to_the_caller(self):
+        """Канон v26.69 (реестр 120): «ничего не сделано — уже было» доезжает до слота вызвавшего (палитра GUI)."""
+        async def already():
+            message = Message((TextChunk('already so'),))
+            message.meta.set(AREA_GLOBAL, 'tool_noop', True)
+            return message
+
+        self.register(self.kernel, 'already', already)
+        tool_id = self.launch(self.kernel, self.root, 'already')
+        slot_id = self.put_slot(self.root, tool_id)
+        await self.wait_gone(self.kernel, tool_id)
+        self.assertIs(self.meta_of(self.message(self.root, slot_id)).get('tool_noop'), True)
+
     async def test_conflicting_whitelist_value_is_replaced_with_an_info(self):
         async def marked():
             message = Message((TextChunk('data'),))
@@ -116,7 +129,7 @@ class SlotTest(ForwardingStandCase):
         tool_id = self.launch(self.kernel, self.root, 'gated')
         slot_id = self.put_slot(self.root, tool_id)
         with as_module('tester'):
-            live = [m for m in self.acts.kernel_get_activity_atomic(self.root).messages_non_atomic() if m.id == slot_id][0]
+            live = [m for m in self.acts.kernel_get_activity_atomic(self.root).feed.messages_non_atomic() if m.id == slot_id][0]
             live.meta.set(AREA_GLOBAL, 'source', 'old')
         gate.append(True)
         await self.wait_gone(self.kernel, tool_id)
@@ -164,7 +177,7 @@ class EscalationTest(ForwardingStandCase):
     async def test_author_of_the_delivered_message_stays_as_it_was(self):
         async def quiet():
             me = self.tools.kernel_get_current_activity_atomic()
-            me.add_message_atomic(Message((TextChunk('note from the root'),), author=self.root))
+            me.feed.add_message_atomic(Message((TextChunk('note from the root'),), author=self.root))
             return None
 
         self.register(self.kernel, 'quiet', quiet)
@@ -214,7 +227,7 @@ class StubAndGroupsTest(ForwardingStandCase):
             for text, group in (('f1', 'files'), ('l1', 'logs'), ('f2', 'files')):
                 message = Message((TextChunk(text),))
                 message.meta.set(AREA_GLOBAL, 'forward_group', group)
-                me.add_message_atomic(message)
+                me.feed.add_message_atomic(message)
                 chunk_ids[text] = message.chunks_non_atomic()[0].id
             return 'RESULT'
 
@@ -230,12 +243,27 @@ class StubAndGroupsTest(ForwardingStandCase):
             me = self.tools.kernel_get_current_activity_atomic()
             message = Message((TextChunk('f1'),))
             message.meta.set(AREA_GLOBAL, 'forward_group', 'files')
-            me.add_message_atomic(message)
+            me.feed.add_message_atomic(message)
             return None
 
         self.register(self.kernel, 'filer', filer)
         _, slot_id = await self.run_slotted(self.root, 'filer')
         self.assertEqual([c.text for c in self.message(self.root, slot_id).chunks], ['f1'])
+
+    async def test_empty_marked_messages_bring_no_heading_and_no_separator(self):
+        """Помеченное сообщение без чанков (пустой слот нагрузки `run_in_background`, ТЗ TZ_kernel_cas §6) — пересылать
+        нечего: ни заголовка группы, ни разделителя; группа из одних пустых не появляется вовсе."""
+        async def filer():
+            me = self.tools.kernel_get_current_activity_atomic()
+            for text, group in ((None, 'background'), ('f1', 'files'), (None, 'files'), ('f2', 'files')):
+                message = Message((TextChunk(text),) if text else ())
+                message.meta.set(AREA_GLOBAL, 'forward_group', group)
+                me.feed.add_message_atomic(message)
+            return 'RESULT'
+
+        self.register(self.kernel, 'filer', filer)
+        _, slot_id = await self.run_slotted(self.root, 'filer')
+        self.assertEqual([c.text for c in self.message(self.root, slot_id).chunks], ['RESULT', 'files:', 'f1', '\n', 'f2'])
 
     async def test_auto_import_mark_sets_import_unless_present(self):
         async def fetch():
