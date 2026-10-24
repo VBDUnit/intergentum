@@ -8,7 +8,7 @@
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "ee2d980c3179b42916a564b117781b12"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "0473ed4adca0acda11d1f7969951e7a3"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "e439f85ab1a2cb6aa71c6683b1ed684c"
-"docs_ru/canon/architecture/kernel/architecture_010_message.md" = "241559314ca6ea846e52978c574e9eeb"
+"docs_ru/canon/architecture/kernel/architecture_010_message.md" = "10aee60fbd8f4bd58702be15308af3fc"
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "06cb6435dcee903fc2f1e0fd1f395447"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "b83a645748df7ee52705aae31276d9d7"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "80e9600182353808639da8f358b24710"
@@ -716,4 +716,9 @@ files = 153
 [[history]]
 date = "2026-10-24"
 verdict = "v26.97: решение архитектора 24.10 — служебный автор universe (010 §7) и дверь ядра kernel_add_universe_message_atomic (040 §3.1); GUI без эмиттера подписывает права себе автором universe"
+files = 153
+
+[[history]]
+date = "2026-10-24"
+verdict = "v26.97 (дополнение): 010 §7 — перечень значений ServiceAuthor: stdin и universe"
 files = 153
