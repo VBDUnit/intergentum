@@ -40,7 +40,7 @@ class Reach:
 
     # --- обязательная процедура ---
 
-    def _recognizer(self, name, *args):
+    def recognizer(self, name, *args):
         """Функция распознавателя по процедуре → ответ; нет модуля или функции — `None`."""
         ctx = self._ctx
         if not ctx.kernel_module_exists_atomic(RECOGNIZER):
@@ -72,7 +72,7 @@ class Reach:
         """К кому активность может писать → `{targets: [...], cross: [...]}` (своя комната / другие комнаты зоны)."""
         allowed = set()
         for tool, argument in tools:
-            answer = self._recognizer(TARGETS, activity_id, tool, argument, candidates)
+            answer = self.recognizer(TARGETS, activity_id, tool, argument, candidates)
             if isinstance(answer, (list, tuple)):
                 allowed.update(str(item.value if hasattr(item, 'value') else item) for item in answer)
         allowed.discard(activity_id.value)
@@ -108,7 +108,7 @@ class Reach:
         gui = self._server.activity_id
         out = {}
         for key, tool in TOOL_CAPS:
-            verdict = self._recognizer(IS_ALLOWED, gui, tool) if self._ctx.kernel_tool_exists_atomic(tool) else None
+            verdict = self.recognizer(IS_ALLOWED, gui, tool) if self._ctx.kernel_tool_exists_atomic(tool) else None
             out[key] = bool(isinstance(verdict, dict) and verdict.get('allowed'))
         out['empty_task'] = self._server.agents_in_zone() <= state.SETTINGS.create_agent.empty_max
         out['note_one'] = False

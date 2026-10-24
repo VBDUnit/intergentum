@@ -3,7 +3,8 @@
 """Схема настроек модуля работы с файлами (арх §13) — валидирует ядро (`kernel_get_module_settings_atomic`).
 
 Заход 1: рабочая папка, лентовые точки, гейты записи и настоящих носителей, канонизация, окна чтения вложений.
-Настройки виртуальных дисков, тулов, кодировок, нечёткого попадания — следующими заходами."""
+Заход 2: тулы (`[tools]`), кодировки (`[encoding]`), бинарные тулы (`[binary]`), нечёткое попадание (`[fuzzy]`).
+Заход 3: виртуальные диски (`[vdisks]`). Настройки файловых событий — следующим заходом."""
 import dataclasses
 
 #: Какой ленте принадлежит точка (арх §13): вызывающая активность, её эмиттер.
@@ -77,6 +78,8 @@ class SafetySettings:
 @dataclasses.dataclass
 class RealFsSettings:
     deny_real: bool = False
+    # Запрет путей с регистровыми двойниками (`Foo` и `foo` в одной папке, арх §13): тулы и `path.inside`.
+    deny_case_twins: bool = True
 
 
 @dataclasses.dataclass
@@ -108,6 +111,160 @@ class FeedIoSettings:
             raise ValueError(f'[feed_io].conflict_retries must be from 1 to 10000, got {self.conflict_retries}')
 
 
+#: Алгоритмы хеша `calculate_file_hash` (арх §7): имена `hashlib` плюс `crc32` (`zlib`).
+HASH_ALGORITHMS = ('md5', 'sha1', 'sha256', 'sha512', 'blake2b', 'crc32')
+#: Переводы строк новых файлов (арх §13 `[encoding].newline_new`): как у ОС, LF, CRLF.
+NEWLINES = ('os', 'lf', 'crlf')
+
+
+def _range(section, name, value, low, high):
+    if not low <= value <= high:
+        raise ValueError(f'[{section}].{name} must be from {low} to {high}, got {value}')
+
+
+@dataclasses.dataclass
+class ToolsSettings:
+    # Умолчания аргументов тулов (арх §13): лимиты чтения, листингов и поиска; дефолт кладётся в регистрацию тула.
+    read_max_len: int = 10000
+    read_line_numbers: bool = True
+    # Потолок файла для операций над текстом целиком (строки, разделы markdown, правки), байты; больше — read_file_part.
+    text_max_size: int = 33554432
+    tree_max_entries: int = 2000
+    get_markdown_toc_level: int = 5
+    list_filter: str = '*'
+    search_content_ext: str = '*text'
+    search_content_max_size: int = 524288
+    search_max_depth: int = 16
+    search_max_scan_names: int = 128000
+    search_max_scan_content: int = 8000
+    search_max_seconds: int = 30
+    search_max_results: int = 1
+    search_content_max_results: int = 50
+    edit_snippet_lines: int = 3
+    patch_fuzz: int = 2
+
+    def __post_init__(self):
+        for name, low, high in (('read_max_len', 100, 10 ** 7), ('tree_max_entries', 10, 10 ** 6),
+                                ('get_markdown_toc_level', 1, 6), ('search_max_depth', 1, 64),
+                                ('search_max_seconds', 1, 3600), ('edit_snippet_lines', 0, 20), ('patch_fuzz', 0, 3)):
+            _range('tools', name, getattr(self, name), low, high)
+        for name in ('text_max_size', 'search_content_max_size', 'search_max_scan_names', 'search_max_scan_content',
+                     'search_max_results', 'search_content_max_results'):
+            if getattr(self, name) < 1:
+                raise ValueError(f'[tools].{name} must be at least 1, got {getattr(self, name)}')
+        if not self.list_filter:
+            raise ValueError('[tools].list_filter must not be empty')
+
+
+@dataclasses.dataclass
+class EncodingSettings:
+    # Канон кодировок (арх §7, v26.14): детект при чтении, правке, перезаписи, дописывании; новые файлы.
+    auto_detect_read: bool = True
+    auto_detect_modify: bool = True
+    auto_detect_overwrite: bool = True
+    auto_detect_append: bool = True
+    write_new: str = 'utf8'
+    newline_new: str = 'os'
+    sample_size: int = 2048
+
+    def __post_init__(self):
+        if not self.write_new:
+            raise ValueError('[encoding].write_new must not be empty')
+        if self.newline_new not in NEWLINES:
+            raise ValueError(f'[encoding].newline_new must be one of {NEWLINES}, got {self.newline_new!r}')
+        _range('encoding', 'sample_size', self.sample_size, 256, 8192)
+
+
+@dataclasses.dataclass
+class BinarySettings:
+    # Потолок чтения файла в чанк `read_binary_file`, байты (больше — «работай путём»).
+    max_size: int = 134217728
+    # Сколько байт шапки смотреть, распознавая тип и «бинарный ли» файл.
+    probe_size: int = 512
+    hash_default: str = 'sha256'
+    search_max_hits: int = 1
+
+    def __post_init__(self):
+        if self.max_size < 1:
+            raise ValueError(f'[binary].max_size must be at least 1, got {self.max_size}')
+        _range('binary', 'probe_size', self.probe_size, 16, 65536)
+        if self.hash_default not in HASH_ALGORITHMS:
+            raise ValueError(f'[binary].hash_default must be one of {HASH_ALGORITHMS}, got {self.hash_default!r}')
+        if self.search_max_hits < 1:
+            raise ValueError(f'[binary].search_max_hits must be at least 1, got {self.search_max_hits}')
+
+
+@dataclasses.dataclass
+class FuzzySettings:
+    # Нечёткое попадание (арх §7): порог сходства, запас однозначности, сколько похожих показать в ошибке.
+    threshold: float = 0.85
+    margin: float = 0.05
+    suggest_count: int = 3
+
+    def __post_init__(self):
+        _range('fuzzy', 'threshold', self.threshold, 0.7, 0.99)
+        _range('fuzzy', 'margin', self.margin, 0.01, 0.3)
+        _range('fuzzy', 'suggest_count', self.suggest_count, 1, 10)
+
+
+#: Шифрование новых дисков (арх §13): выкл / вкл (шифр — умолчание либы).
+VDISK_ENCRYPTION = ('off', 'on')
+#: Предел FAT32 — 2 ТБ.
+FAT32_MAX = 2 * 1024 ** 4
+
+
+@dataclasses.dataclass
+class VdiskStartupSettings:
+    # Стартовый диск (арх §13 `[vdisks].startup`): имя, объём в байтах, кластер, видимость в списке дисков.
+    name: str = ''
+    size: int = 134217728
+    cluster: int = 4096
+    visible: bool = False
+
+    def __post_init__(self):
+        if not self.name.strip():
+            raise ValueError('[vdisks].startup: name must not be empty')
+        if not 1024 * 1024 <= self.size <= FAT32_MAX:
+            raise ValueError(f'[vdisks].startup {self.name}: size must be 1 MiB – 2 TiB, got {self.size}')
+        _range('vdisks', 'startup.cluster', self.cluster, 512, 65536)
+
+
+@dataclasses.dataclass
+class VdisksSettings:
+    # Виртуальные диски (арх §13): умолчания новых дисков, квоты (агент / процесс / хост), стартовые диски.
+    cluster: int = 4096
+    encryption: str = 'on'
+    max_disks_per_agent: int = 2
+    max_disks_per_process: int = 128
+    max_disks_per_host: int = 256
+    max_disk_size: int = FAT32_MAX
+    max_total_per_agent: int = 1024 ** 3
+    max_total_per_process: int = 2 * 1024 ** 3
+    max_total_per_host: int = 8 * 1024 ** 3
+    dump_decrypt: bool = False
+    dump_on_delete: bool = False
+    dump_max_size: int = 256 * 1024 ** 2
+    dump_per_agent_per_hour: int = 10
+    startup: list[VdiskStartupSettings] = dataclasses.field(default_factory=list)
+
+    def __post_init__(self):
+        _range('vdisks', 'cluster', self.cluster, 512, 65536)
+        if self.encryption not in VDISK_ENCRYPTION:
+            raise ValueError(f'[vdisks].encryption must be one of {VDISK_ENCRYPTION}, got {self.encryption!r}')
+        _range('vdisks', 'max_disks_per_agent', self.max_disks_per_agent, 0, 1024)
+        _range('vdisks', 'max_disks_per_process', self.max_disks_per_process, 1, 4096)
+        _range('vdisks', 'max_disks_per_host', self.max_disks_per_host, 1, 8192)
+        _range('vdisks', 'max_disk_size', self.max_disk_size, 1024 * 1024, FAT32_MAX)
+        for field in ('max_total_per_agent', 'max_total_per_process', 'max_total_per_host'):
+            if getattr(self, field) < 1024 * 1024:
+                raise ValueError(f'[vdisks].{field} must be at least 1 MiB, got {getattr(self, field)}')
+        _range('vdisks', 'dump_max_size', self.dump_max_size, 1024 * 1024, FAT32_MAX)
+        _range('vdisks', 'dump_per_agent_per_hour', self.dump_per_agent_per_hour, 0, 10000)
+        names = [disk.name.casefold() for disk in self.startup]
+        if len(set(names)) != len(names):
+            raise ValueError(f'[vdisks].startup: duplicate names {names}')
+
+
 @dataclasses.dataclass
 class FilesSettings:
     working_dir: WorkingDirSettings = dataclasses.field(default_factory=WorkingDirSettings)
@@ -116,3 +273,8 @@ class FilesSettings:
     real_fs: RealFsSettings = dataclasses.field(default_factory=RealFsSettings)
     canonize: CanonizeSettings = dataclasses.field(default_factory=CanonizeSettings)
     feed_io: FeedIoSettings = dataclasses.field(default_factory=FeedIoSettings)
+    tools: ToolsSettings = dataclasses.field(default_factory=ToolsSettings)
+    encoding: EncodingSettings = dataclasses.field(default_factory=EncodingSettings)
+    binary: BinarySettings = dataclasses.field(default_factory=BinarySettings)
+    fuzzy: FuzzySettings = dataclasses.field(default_factory=FuzzySettings)
+    vdisks: VdisksSettings = dataclasses.field(default_factory=VdisksSettings)

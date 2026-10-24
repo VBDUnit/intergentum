@@ -1,0 +1,315 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Стенд тулов листинга и чтения модуля работы с файлами (арх §7): вызов тула от корневой комнаты, ответ — текст
+финального сообщения ленты тула. Нечёткое попадание в путь и раздел, кодировки, номера строк, отказы текстом,
+`virt_`-двойник, восстановление после загрузки снимка (рестарт и обрыв по контракту).
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
+import hashlib
+import importlib
+import os
+import zlib
+
+from tests.stand.files._support import FilesStandCase
+
+MARKDOWN = '''# Введение
+Текст введения.
+
+## 2. Установка
+Общее.
+
+### Linux
+apt install
+
+### Windows
+скачать
+
+## Использование **[v2]**
+Запуск.
+'''
+
+
+#: Пишущие бинарные тулы: метка потока `import` им не ставится (прочитанного извне в ответе нет).
+WRITERS = frozenset(('write_binary_file', 'create_binary_file', 'append_binary_file', 'edit_binary_file'))
+#: Тулы управления дисками, которые ничего с дисков не читают (сведения и перечень — читают тома).
+DISK_MANAGERS = frozenset(('create_virtual_disk', 'create_shading_virtual_disk', 'delete_virtual_disk',
+                           'modify_virtual_disk', 'create_global_disk', 'create_shading_global_disk',
+                           'delete_global_disk', 'modify_global_disk'))
+
+
+class ToolsCase(FilesStandCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        os.makedirs(os.path.join(self.workspace, self.folder()), exist_ok=True)
+
+    def folder(self):
+        """Своя папка теста в общей рабочей папке стенда (копия модуля одна на процесс)."""
+        return self.id().rsplit('.', 1)[-1]
+
+    def put(self, name, data):
+        return self.write(f'{self.folder()}/{name}', data)
+
+    def rel(self, name=''):
+        return f'{self.folder()}/{name}' if name else self.folder()
+
+
+class RegistrationTest(ToolsCase):
+    async def test_every_tool_has_a_virtual_twin(self):
+        names = self.module_state.TOOLS
+        originals = [name for name in names if not name.startswith('virt_')]
+        self.assertIn('read_file', originals)
+        self.assertIn('directory_tree', originals)
+        for name in originals:
+            self.assertIn('virt_' + name, names)
+            info, _by_alias = self.kernel.tools.kernel_find_tool_atomic(name)
+            self.assertTrue(info.external)
+            self.assertFalse(info.required)
+            meta = dict(info.meta)
+            self.assertEqual(meta['auto_export_mark'], ('filesystem',))
+            if info.group == 'file_writing' or name in WRITERS or name in DISK_MANAGERS:
+                self.assertNotIn('auto_import_mark', meta)
+            else:
+                self.assertEqual(meta['auto_import_mark'], ('filesystem',))
+
+    async def test_defaults_come_from_settings_as_text(self):
+        info, _by_alias = self.kernel.tools.kernel_find_tool_atomic('read_file')
+        defaults = {argument.name: argument.default for argument in info.arguments}
+        self.assertEqual(defaults['max_len'], '10000')
+        self.assertEqual(defaults['line_numbers'], 'true')
+        self.assertEqual(defaults['stamp'], 'false')
+
+
+class ListingTest(ToolsCase):
+    async def test_list_files_and_directories_with_filter(self):
+        self.put('a.py', 'x')
+        self.put('b.md', 'yy')
+        self.put('sub/c.py', 'z')
+        files = await self.call('list_files', path=self.rel(), filter='*.py;*.md')
+        self.assertIn('a.py  (1 B)', files)
+        self.assertIn('b.md  (2 B)', files)
+        self.assertNotIn('sub', files)
+        only_py = await self.call('list_files', path=self.rel(), filter='*.py')
+        self.assertNotIn('b.md', only_py)
+        dirs = await self.call('list_directories', path=self.rel())
+        self.assertIn('sub/', dirs)
+        self.assertNotIn('a.py', dirs)
+
+    async def test_listing_takes_a_similar_folder_and_says_so(self):
+        self.put('documents/x.txt', 'x')
+        answer = await self.call('list_files', path=self.rel('documets'))
+        self.assertIn('«documets»', answer)
+        self.assertIn('«documents»', answer)
+        self.assertIn('x.txt', answer)
+
+    async def test_info_does_not_substitute(self):
+        self.put('config.yaml', 'a: 1')
+        answer = await self.call('get_file_info', path=self.rel('confg.yaml'))
+        self.assertIn('config.yaml', answer)
+        self.assertNotIn('a: 1', answer)
+        self.assertFalse('штамп' in answer or 'stamp' in answer, answer)
+        exact = await self.call('get_file_info', path=self.rel('config.yaml'))
+        self.assertRegex(exact, r'\d+:4')
+
+    async def test_info_of_folder_and_file_mismatch(self):
+        self.put('dir/f.txt', 'f')
+        refused = await self.call('get_file_info', path=self.rel('dir'))
+        self.assertIn('dir', refused)
+        folder = await self.call('get_directory_info', path=self.rel('dir'))
+        self.assertIn('1', folder)
+
+    async def test_tree_is_depth_first_with_ceilings(self):
+        self.put('t/a/deep/x.txt', 'x')
+        self.put('t/b.txt', 'b')
+        tree = await self.call('directory_tree', path=self.rel('t'))
+        lines = tree.splitlines()
+        self.assertEqual(lines[1].strip(), 'a/')
+        self.assertEqual(lines[2].strip(), 'deep/')
+        self.assertEqual(lines[3].strip(), 'x.txt')
+        self.assertEqual(lines[4].strip(), 'b.txt')
+        shallow = await self.call('directory_tree', path=self.rel('t'), max_depth='1')
+        self.assertNotIn('deep/', shallow)
+        cut = await self.call('directory_tree', path=self.rel('t'), max_entries='2')
+        self.assertNotIn('b.txt', cut)
+
+    async def test_bad_number_is_a_text_refusal(self):
+        self.put('t/x', 'x')
+        answer = await self.call('directory_tree', path=self.rel('t'), max_depth='много')
+        self.assertIn('max_depth', answer)
+        self.assertIn('много', answer)
+
+
+class ReadingTest(ToolsCase):
+    async def test_read_file_with_numbers_and_limit(self):
+        self.put('a.txt', 'one\ntwo\nthree\n')
+        answer = await self.call('read_file', path=self.rel('a.txt'))
+        self.assertEqual(answer, '   1→one\n   2→two\n   3→three')
+        plain = await self.call('read_file', path=self.rel('a.txt'), line_numbers='false')
+        self.assertEqual(plain, 'one\ntwo\nthree')
+        cut = await self.call('read_file', path=self.rel('a.txt'), max_len='5')
+        self.assertIn('read_file_lines', cut)
+        self.assertNotIn('three', cut)
+
+    async def test_read_file_fuzzy_name(self):
+        self.put('config.yaml', 'key: 1\n')
+        answer = await self.call('read_file', path=self.rel('confg.yaml'))
+        self.assertIn('«confg.yaml»', answer)
+        self.assertIn('«config.yaml»', answer)
+        self.assertIn('key: 1', answer)
+
+    async def test_missing_without_similar(self):
+        self.put('a.txt', 'a')
+        answer = await self.call('read_file', path=self.rel('zzzzzzzz.bin'))
+        self.assertIn('zzzzzzzz.bin', answer)
+
+    async def test_stamp_and_encodings(self):
+        self.put('cp.txt', 'привет мир, это проверка кодировки\r\n'.encode('cp1251') * 3)
+        answer = await self.call('read_file', path=self.rel('cp.txt'), stamp='true')
+        self.assertIn('привет мир', answer)
+        self.assertIn('crlf', answer)
+        self.put('bom.txt', '﻿текст'.encode('utf-8'))
+        bom = await self.call('read_file', path=self.rel('bom.txt'), stamp='true', line_numbers='false')
+        self.assertTrue(bom.endswith('\nтекст'), bom)
+        forced = await self.call('read_file', path=self.rel('cp.txt'), encoding='latin-1', line_numbers='false')
+        self.assertNotIn('привет', forced)
+        wrong = await self.call('read_file', path=self.rel('cp.txt'), encoding='no-such-codec')
+        self.assertIn('no-such-codec', wrong)
+
+    async def test_binary_file_is_refused_with_advice(self):
+        self.put('img.bin', b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' + bytes(64))
+        answer = await self.call('read_file', path=self.rel('img.bin'))
+        self.assertIn('read_binary_file', answer)
+
+    async def test_folder_is_refused(self):
+        self.put('d/x.txt', 'x')
+        answer = await self.call('read_file', path=self.rel('d'))
+        self.assertIn('d', answer)
+        self.assertNotIn('→', answer)
+
+    async def test_read_file_lines_pairs(self):
+        self.put('l.txt', ''.join(f'line{i}\n' for i in range(1, 11)))
+        middle = await self.call('read_file_lines', path=self.rel('l.txt'), from_line='3', to_line='4')
+        self.assertIn('   3→line3\n   4→line4', middle)
+        self.assertNotIn('line5', middle)
+        tail = await self.call('read_file_lines', path=self.rel('l.txt'), from_line='-2')
+        self.assertIn('   9→line9\n  10→line10', tail)
+        zero_based = await self.call('read_file_lines', path=self.rel('l.txt'), offset='0', limit='1')
+        self.assertIn('   1→line1', zero_based)
+        self.assertNotIn('line2', zero_based)
+        alias = await self.call('read_file_lines', path=self.rel('l.txt'), start_line='10')
+        self.assertIn('  10→line10', alias)
+        both = await self.call('read_file_lines', path=self.rel('l.txt'), from_line='1', offset='2')
+        self.assertIn('offset', both)
+        beyond = await self.call('read_file_lines', path=self.rel('l.txt'), from_line='50')
+        self.assertIn('10', beyond)
+
+    async def test_read_file_part_skips_split_character(self):
+        self.put('u.txt', 'я' * 1000)
+        answer = await self.call('read_file_part', path=self.rel('u.txt'), from_percent='50', len_percent='1')
+        body = answer.splitlines()[-1]
+        self.assertTrue(body)
+        self.assertEqual(set(body), {'я'})
+
+    async def test_markdown_toc_and_sections(self):
+        self.put('doc.md', MARKDOWN)
+        toc = await self.call('get_markdown_toc', path=self.rel('doc.md'))
+        self.assertIn('# Введение', toc)
+        self.assertIn('### Linux', toc)
+        short = await self.call('get_markdown_toc', path=self.rel('doc.md'), max_level='2')
+        self.assertNotIn('Linux', short)
+        section = await self.call('read_markdown_section', path=self.rel('doc.md'), section='установка')
+        self.assertIn('Установка', section)
+        self.assertIn('apt install', section)
+        self.assertIn('скачать', section)
+        self.assertNotIn('Запуск', section)
+        nested = await self.call('read_markdown_section', path=self.rel('doc.md'), section='Установка > Windows')
+        self.assertIn('скачать', nested)
+        self.assertNotIn('apt install', nested)
+        marked = await self.call('read_markdown_section', path=self.rel('doc.md'), section='Использование')
+        self.assertIn('Запуск', marked)
+        typo = await self.call('read_markdown_section', path=self.rel('doc.md'), section='Устоновка')
+        self.assertIn('%', typo)
+        self.assertIn('apt install', typo)
+        missing = await self.call('read_markdown_section', path=self.rel('doc.md'), section='Совсем другое')
+        self.assertIn('Совсем другое', missing)
+
+    async def test_read_multiple_files_survives_failures(self):
+        self.put('a.txt', 'AAA')
+        self.put('b.txt', 'BBB')
+        answer = await self.call('read_multiple_files',
+                                 paths=f'{self.rel("a.txt")};{self.rel("nothing_like_it.qq")}\n{self.rel("b.txt")}')
+        self.assertIn('AAA', answer)
+        self.assertIn('BBB', answer)
+        self.assertEqual(answer.count('==='), 6)
+
+    async def test_diff_files(self):
+        self.put('x.txt', 'a\nb\nc\n')
+        self.put('y.txt', 'a\nB\nc\n')
+        diff = await self.call('diff_files', path=self.rel('x.txt'), other_path=self.rel('y.txt'))
+        self.assertIn('-b', diff)
+        self.assertIn('+B', diff)
+        same = await self.call('diff_files', path=self.rel('x.txt'), text='a\nb\nc\n')
+        self.assertNotIn('@@', same)
+        both = await self.call('diff_files', path=self.rel('x.txt'))
+        self.assertIn('other_path', both)
+
+    async def test_hashes(self):
+        data = bytes(range(256)) * 50
+        self.put('h.bin', data)
+        sha = await self.call('calculate_file_hash', path=self.rel('h.bin'))
+        self.assertIn(hashlib.sha256(data).hexdigest(), sha)
+        crc = await self.call('calculate_file_hash', path=self.rel('h.bin'), algorithm='crc32')
+        self.assertIn(f'{zlib.crc32(data):08x}', crc)
+        bad = await self.call('calculate_file_hash', path=self.rel('h.bin'), algorithm='rot13')
+        self.assertIn('rot13', bad)
+
+    async def test_encoding_answer(self):
+        self.put('e.txt', 'обычный русский текст для проверки'.encode('utf-8'))
+        self.put('e.bin', bytes(range(256)))
+        text = await self.call('get_file_encoding', path=self.rel('e.txt'))
+        self.assertIn('utf', text.lower())
+        binary = await self.call('get_file_encoding', path=self.rel('e.bin'))
+        self.assertIn('binary', binary)
+
+    async def test_settings_file_is_refused(self):
+        module = self.kernel.modules.kernel_get_module_info_atomic('files') if hasattr(
+            self.kernel.modules, 'kernel_get_module_info_atomic') else None
+        path = (module.path if module is not None else
+                importlib.import_module('modules.files').__path__[0]).replace('\\', '/') + '/settings.toml'
+        answer = await self.call('read_file', path=path)
+        self.assertIn('read_settings', answer)
+
+
+class VirtualTwinTest(ToolsCase):
+    async def test_twin_does_not_see_real_disks(self):
+        self.put('r.txt', 'real')
+        real = await self.call('read_file', path=self.rel('r.txt'))
+        self.assertIn('real', real)
+        twin = await self.call('virt_read_file', path=self.rel('r.txt'))
+        self.assertNotIn('real', twin)
+
+
+class RestoreTest(ToolsCase):
+    async def test_restart_repeats_and_abort_explains(self):
+        snapshot = importlib.import_module('modules.files.snapshot')
+        common = importlib.import_module('modules.files.tools.common')
+        self.put('s.txt', 'snap')
+
+        class Activity:
+            def __init__(self, name, arguments):
+                self.tool_name = name
+                self.arguments = arguments
+
+        restart = snapshot.restore_body(Activity('read_file', (('path', self.workspace + '/' + self.rel('s.txt')),
+                                                               ('line_numbers', 'false'))))
+        value, error, _feed = await self.in_tool(restart)
+        self.assertIsNone(error)
+        self.assertEqual(value, 'snap')
+        contracts = dict(self.module_state.TOOL_CONTRACTS)
+        aborted = {name for name, contract in contracts.items() if contract == common.ABORT}
+        self.assertEqual(aborted, {'append_to_file', 'append_markdown_section', 'move_file', 'append_binary_file',
+                                   'apply_diff', 'apply_patch', 'insert_into_file'})
+        abort = snapshot.restore_body(Activity('virt_move_file', (('source', 'a'), ('destination', 'b'))))
+        value, error, _feed = await self.in_tool(abort)
+        self.assertIsNone(error)
+        self.assertIn('state load', value)

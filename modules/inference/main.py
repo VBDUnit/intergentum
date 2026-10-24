@@ -37,9 +37,10 @@ def _acts(ctx):
     from modules.inference import acts
     for name, body, arguments, description in acts.ACTS:
         ctx.kernel_register_act_atomic(name, body, acts.CATEGORIES, arguments, acts.SYNC_CLASS, description)
-    for name, body, arguments, description in acts.NET_ACTS:              # временный поставщик `net` (вердикт Н1)
-        ctx.kernel_register_act_atomic(name, body, acts.NET_CATEGORIES, arguments, acts.SYNC_CLASS, description)
-    state.ACTS = tuple(name for name, *_ in acts.ACTS + acts.NET_ACTS)
+    for name, body, arguments, description in acts.PRIVATE_ACTS:
+        ctx.kernel_register_act_atomic(name, body, acts.RELEASE_CATEGORIES, arguments, acts.SYNC_CLASS, description,
+                                       visibility='private')
+    state.ACTS = tuple(name for name, *_ in acts.ACTS + acts.PRIVATE_ACTS)
 
 
 def _public_functions(ctx):
@@ -106,7 +107,8 @@ def init(ctx):
 async def prepare_unload_async(ctx):
     """Подготовка к выгрузке (арх 060): акты модуля ещё живы — идущие генерации отменяются и дожидаются, их `finally`
     закрывает поток завершающим актом (навык `acts` §3: завершающие акты при выгрузке гарантирует модуль). Новых
-    генераций гейт уже не ставит. Срок подготовки держит ядро; не уложились — `unload` ставит М-5 оставшимся."""
+    генераций гейт уже не ставит; затем закрывается пул соединений. Срок подготовки держит ядро; не уложились — `unload`
+    ставит М-5 оставшимся."""
     import asyncio
     state.CLOSING.set(1)
     handles = [handle for _agent, (_token, handle) in state.TASKS.snapshot()]
@@ -121,6 +123,8 @@ async def prepare_unload_async(ctx):
                 raise                                    # отменили саму подготовку (срок ядра) — не глотать
         except Exception as error:                       # упавшая генерация — не повод бросить закрытие остальных
             failure = failure or error
+    from modules.inference.acts import RELEASE_ACT
+    await ctx.kernel_get_act_atomic(RELEASE_ACT).run_async()   # пул соединений — после генераций, они его пополняют
     if failure is not None:
         raise failure
     return None

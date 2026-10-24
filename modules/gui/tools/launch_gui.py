@@ -80,7 +80,7 @@ async def run(config, *, fresh):
         state.PORTS.set(config.port, server)
         if fresh:
             from modules.gui.server import rights
-            rights.grant(ctx, activity_id)                    # права — до первого вызова и до ссылки
+            await rights.grant(ctx, activity_id)                    # права — до первого вызова и до ссылки
             text, url = _link_text(server)
             _say(text)
             if config.open_browser and not _open_browser(url):

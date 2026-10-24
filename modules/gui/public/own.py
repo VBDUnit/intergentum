@@ -154,7 +154,7 @@ async def gui_activity_menu_click(activity_id, item, context, *, action=None):
             return _text('not_agent', context)
         tool = 'send_message_interroom' if state.SETTINGS.actions.send_message == 'interroom' else 'send_message'
         request = ERRORS['ask_finish'].get(_language()) or ERRORS['ask_finish']['en']   # агенту — язык системы
-        outcome = await action.run_tool(tool, {'target_activity_id': activity_id.value, 'text': request})
+        outcome = await action.run_tool_async(tool, {'target_activity_id': activity_id.value, 'text': request})
         return None if outcome['status'] == 'done' else (outcome['text'] or outcome['reason'])
     if item == FINISH_NOW:
         if not ((context or {}).get('operator') or {}).get('allow_meta_edit'):

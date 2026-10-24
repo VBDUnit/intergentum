@@ -37,11 +37,17 @@ class HttpStub:
     def __init__(self):
         self.script = collections.defaultdict(list)
         self.requests = []
+        self.connections = 0                            # принятых соединений: пул клиента их переиспользует
         self._lock = threading.Lock()
         stub = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = 'HTTP/1.1'
+
+            def setup(self):
+                with stub._lock:
+                    stub.connections += 1
+                super().setup()
 
             def log_message(self, *args):
                 pass

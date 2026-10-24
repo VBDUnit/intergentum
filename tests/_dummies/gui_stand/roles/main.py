@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Подставной модуль ролей стенда модуля gui: публичная функция `roles_set_tool_grant(activity_id, tool_name,
-grant_spec, mode, extended=False)` (арх ролей §8, v26.84) — пишет сообщение-право в ленту активности: текст — строгий
-YAML приложения распознавателя из структуры права, мета `type=tool`, слабое — `extended_tool=true`. Автор — эмиттер
-активности (автор права — не получательница). Тест читает `GRANTS`. Событие `grants_changed` (арх ролей §7, конвенция
-060): пара `subscribe_/unsubscribe_grants_changed_event_async` — регистрация синхронная, обработчик — корутина; тест
-выпускает событие `fire_grants_changed(activity_id)`.
+"""Подставной модуль ролей стенда модуля gui: публичная функция `roles_build_rights(rights, strong=True)` (арх ролей,
+v26.93/v26.95, async) — права в формате секции `tools:` файла роли → свободные сообщения-права (текст — строгий YAML
+приложения распознавателя, мета `type=tool`, слабое — `extended_tool=true`); не список или право без `tool` —
+`ValueError`. Тест читает `GRANTS` (что просили построить). Событие `grants_changed` (арх ролей §7, конвенция 060):
+пара `subscribe_/unsubscribe_grants_changed_event_async` — функции атомарные, обработчик — корутина; тест выпускает
+событие `fire_grants_changed(activity_id)`.
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
@@ -45,28 +45,32 @@ def _text(spec):
     return '\n'.join(lines) + '\n'
 
 
-def roles_set_tool_grant(activity_id, tool_name, grant_spec, mode, extended=False):
+async def roles_build_rights(rights, strong=True):
     from kernel.entities.chunks import TextChunk
     from kernel.entities.message import Message
     from kernel.entities.meta import AREA_GLOBAL
-    ctx = _CTX[0]
-    author = ctx.kernel_get_activity_info_atomic(activity_id).emitter_id
-    message = Message((TextChunk(_text(grant_spec)),), author=author)
-    message.meta.set(AREA_GLOBAL, 'type', 'tool')
-    if extended:
-        message.meta.set(AREA_GLOBAL, 'extended_tool', True)
-    ctx.kernel_add_message_atomic(activity_id, message)
-    GRANTS.append((activity_id, tool_name, mode, extended))
-    return None
+    if not isinstance(rights, list) or not rights:
+        raise ValueError('права — непустой список')
+    out = []
+    for right in rights:
+        if not isinstance(right, dict) or not right.get('tool'):
+            raise ValueError('у права нет tool')
+        message = Message((TextChunk(_text(right)),))
+        message.meta.set(AREA_GLOBAL, 'type', 'tool')
+        if not strong:
+            message.meta.set(AREA_GLOBAL, 'extended_tool', True)
+        out.append(message)
+        GRANTS.append((right['tool'], strong))
+    return out
 
 
 def init(ctx):
-    from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
+    from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
     GRANTS.clear()
     _HANDLERS.clear()
     _CTX[:] = [ctx]
-    ctx.kernel_register_public_function_atomic('roles_set_tool_grant', roles_set_tool_grant, 'запись права',
-                                               FUNCTION_NON_ATOMIC)
+    ctx.kernel_register_public_function_atomic('roles_build_rights', roles_build_rights, 'права → сообщения',
+                                               FUNCTION_ASYNC)
     ctx.kernel_register_public_function_atomic('subscribe_grants_changed_event_async',
                                                subscribe_grants_changed_event_async, 'подписка', FUNCTION_ATOMIC)
     ctx.kernel_register_public_function_atomic('unsubscribe_grants_changed_event_async',
@@ -77,7 +81,7 @@ def init(ctx):
 def unload(ctx):
     ctx.kernel_unregister_public_function_atomic('unsubscribe_grants_changed_event_async')
     ctx.kernel_unregister_public_function_atomic('subscribe_grants_changed_event_async')
-    ctx.kernel_unregister_public_function_atomic('roles_set_tool_grant')
+    ctx.kernel_unregister_public_function_atomic('roles_build_rights')
     _CTX.clear()
     return None
 

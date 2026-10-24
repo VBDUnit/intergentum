@@ -10,7 +10,11 @@ mirrors, binary_paths) и деревом пакета либы.
 
 Режимы:
   --lib <имя> --source <путь к клону репо либы>   разложить пакет либы во все копии с этим именем (dry-run: --dry-run);
-  --check [--lib <имя>] [--source <путь>]          сверить копии между собой (и с источником, если дан); без записи.
+  --lib <имя> --from-module <модуль>              то же, но оригинал — папка либы внутри модуля
+                                                  (`modules/<модуль>/lib/<имя>/`, напр. `httpwire` у `net`): сам
+                                                  оригинал не трогается, копии получают его код и паспорт;
+  --check [--lib <имя>] [--source <путь> | --from-module <модуль>]
+                                                  сверить копии между собой (и с источником, если дан); без записи.
 
 Сеть инструмент не трогает: клон репозитория либы готовит человек (или сессия) заранее.
 Из репозитория либы в копию едет только пакет (`<репо>/<имя>/`); тесты, документы, служебные файлы репо — нет.
@@ -22,7 +26,6 @@ import argparse
 import ast
 import hashlib
 import os
-import shutil
 import sys
 import tomllib
 
@@ -167,19 +170,43 @@ def render_passport(passport):
     return '\n'.join(lines) + '\n'
 
 
-def sync(lib, source, dry_run=False, root=ROOT, label=None):
-    """Разложить пакет либы во все её копии. Вернуть список (копия, что сделано)."""
-    package = source_package(source, lib)
-    meta = source_meta(source, lib, label)
+def module_origin(lib, module, root=ROOT):
+    """Оригинал либы внутри модуля: `(папка пакета, паспорт)`; нет папки или паспорта — отказ."""
+    package = os.path.join(root, MODULES_DIR, module, LIB_DIR, lib)
+    if not os.path.isdir(package):
+        raise SyncError(f'у модуля «{module}» нет либы «{lib}»: {package}')
+    meta = read_passport(package)
     if meta.get('name') != lib:
-        raise SyncError(f'паспорт репозитория {source}/{PASSPORT}: name = {meta.get("name")!r}, ожидалось {lib!r}')
-    commit = source_commit(source)
+        raise SyncError(f'паспорт {package}/{PASSPORT}: name = {meta.get("name")!r}, ожидалось {lib!r}')
+    return package, meta
+
+
+def sync(lib, source, dry_run=False, root=ROOT, label=None, module=None):
+    """Разложить пакет либы во все её копии. Вернуть список (копия, что сделано). `module` — оригинал внутри этого
+    модуля (вместо репозитория либы): он не трогается, его код и паспорт (кроме name/mirrors/binary_paths копии) едут в
+    остальные копии."""
+    if module is not None:
+        package, meta = module_origin(lib, module, root)
+        commit = ''
+        origin = os.path.realpath(package)
+    else:
+        package = source_package(source, lib)
+        meta = source_meta(source, lib, label)
+        if meta.get('name') != lib:
+            raise SyncError(f'паспорт репозитория {source}/{PASSPORT}: name = {meta.get("name")!r}, ожидалось {lib!r}')
+        commit = source_commit(source)
+        origin = None
     targets = copies_of(lib, root)
     if not targets:
         raise SyncError(f'у либы «{lib}» нет ни одной копии в modules/*/lib/ — создать папку с паспортом руками')
-    wanted = tree_digest(package, skip_passport=False)
+    skip = PASSPORT if module is not None else None          # паспорт оригинала — не часть кода копии
+    files = {rel: _read(os.path.join(package, *rel.split('/'))) for rel in _files(package, skip_passport=bool(skip))}
+    wanted = tree_digest(package, skip_passport=bool(skip))
     report = []
     for target in targets:
+        if origin is not None and os.path.realpath(target) == origin:
+            report.append((target, 'оригинал — не трогается'))
+            continue
         passport = read_passport(target)
         passport.update(version=meta.get('version', ''), status=meta.get('status', ''),
                         source_repo=meta.get('source_repo', ''), source_commit=commit)
@@ -192,16 +219,22 @@ def sync(lib, source, dry_run=False, root=ROOT, label=None):
         for base, dirs, _ in os.walk(target, topdown=False):
             if base != target and not os.listdir(base):
                 os.rmdir(base)
-        for rel in _files(package, skip_passport=False):
+        for rel, data in files.items():                      # из памяти: источник прочитан до первой записи
             dest = os.path.join(target, *rel.split('/'))
             os.makedirs(os.path.dirname(dest), exist_ok=True)
-            shutil.copyfile(os.path.join(package, *rel.split('/')), dest)
+            with open(dest, 'wb') as f:
+                f.write(data)
         with open(os.path.join(target, PASSPORT), 'w', encoding='utf-8', newline='\n') as f:
             f.write(render_passport(passport))
     return report
 
 
-def check(libs, source=None, root=ROOT):
+def _read(path):
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+def check(libs, source=None, root=ROOT, module=None):
     """Расхождения: копии одной либы между собой, версии в паспортах, и (если дан источник) копия ↔ пакет репо."""
     problems = []
     for lib in libs:
@@ -212,7 +245,16 @@ def check(libs, source=None, root=ROOT):
             problems.append(f'{lib}: копии различаются по коду — ' + ', '.join(sorted(os.path.relpath(t, root) for t in targets)))
         if len(set(versions.values())) > 1:
             problems.append(f'{lib}: копии различаются версией в паспорте — {sorted(set(versions.values()))}')
-        if source is not None:
+        if module is not None:
+            package, meta = module_origin(lib, module, root)
+            wanted = tree_digest(package)
+            for t in targets:
+                if read_passport(t).get('version', '') != meta.get('version', ''):
+                    problems.append(f'{lib}: копия {os.path.relpath(t, root)} — версия паспорта не как у оригинала')
+            for t, d in digests.items():
+                if d != wanted:
+                    problems.append(f'{lib}: копия {os.path.relpath(t, root)} не совпадает с оригиналом в модуле «{module}»')
+        elif source is not None:
             wanted = tree_digest(source_package(source, lib), skip_passport=False)
             for t, d in digests.items():
                 if d != wanted:
@@ -227,17 +269,23 @@ def main(argv=None):
     parser.add_argument('--check', action='store_true', help='только сверка, без записи')
     parser.add_argument('--dry-run', action='store_true', help='показать, что будет сделано, без записи')
     parser.add_argument('--source-label', help='метка источника в паспорте (обязательна для поставки без LIB.toml)')
+    parser.add_argument('--from-module', help='оригинал либы — папка modules/<модуль>/lib/<либа>/ (вместо --source)')
     args = parser.parse_args(argv)
     try:
+        if args.source and args.from_module:
+            parser.error('источник один: --source или --from-module')
         if args.check:
             libs = [args.lib] if args.lib else all_libs()
-            problems = check(libs, args.source)
+            if args.from_module and not args.lib:
+                parser.error('--from-module сверяет одну либу: нужен --lib')
+            problems = check(libs, args.source, module=args.from_module)
             for line in problems:
                 print(line)
             return 1 if problems else 0
-        if not args.lib or not args.source:
-            parser.error('для раскладки нужны --lib и --source (или --check)')
-        for target, what in sync(args.lib, args.source, args.dry_run, label=args.source_label):
+        if not args.lib or not (args.source or args.from_module):
+            parser.error('для раскладки нужны --lib и --source или --from-module (или --check)')
+        for target, what in sync(args.lib, args.source, args.dry_run, label=args.source_label,
+                                 module=args.from_module):
             print(f'{os.path.relpath(target, ROOT)}: {what}{" (dry-run)" if args.dry_run else ""}')
         return 0
     except SyncError as error:

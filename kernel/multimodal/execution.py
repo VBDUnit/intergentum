@@ -23,7 +23,7 @@ from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.lib.type_hints import OCTET_STREAM, TEXT_PLAIN
 from kernel.multimodal.effectors import (EXECUTION_BOTH, EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY,
                                          KIND_ANALYZER, KIND_GENERATOR, NOT_UNIVERSAL, PREFER_IN_PROCESS, PREFER_POOL,
-                                         PREFERENCES, ExternalClass, accepts_input)
+                                         PREFERENCES, ExternalClass, accepts_input, is_recognizer)
 from kernel.multimodal.errors import (EffectorExecutionError, EffectorRouteError, StructureError, SyncAttemptRefusedError,
                                       cleanup_failed)
 from kernel.multimodal.schema import check_structure
@@ -142,6 +142,8 @@ class EffectorExecution:
     def finish_result(self, effector, value):
         """Сверить результат шага с паспортом и превратить в чанки ядра."""
         if effector.KIND == KIND_ANALYZER:
+            if (value is False or value is None) and is_recognizer(effector):
+                return value                      # голый отказ анализатора распознавания (арх 043 §7а)
             try:
                 check_structure(value, **self._manager.structure_limits())
                 if effector.output_schema is not None:

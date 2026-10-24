@@ -80,9 +80,9 @@
 | `upload_start` | Ф | `name, hint, size` | мешок | `{upload: id}` | `upload_too_large` (текст `window` — превышен предел окна), `bad_command` | Э6 |
 | `upload_part` | Ф | `upload, offset, bytes` | мешок | `{}` | `upload_missing`, `upload_offset` (текст — сколько уже принято), `upload_too_large` (больше объявленного — загрузка выброшена) | Э6 |
 | `upload_discard` | Ф | `upload` | мешок | `{}` | — | Э6 |
-| `settings_list` | Ф | — | файлы настроек | `{root, files: [...]}` | — | Э8 |
-| `read_settings` | Т | `target, limit` | тул `read_settings`; маска секретов | как в ТЗ §13 (В1) | `denied` | Э8 |
-| `write_settings` | Т | `target, text \| upload, expect` | обратная подстановка маски → тул `write_settings` | как в ТЗ §13 (В1) | `changed`, `denied` | Э8 |
+| `settings_list` | Ф | — | файлы настроек: ядро и загруженные модули; права GUI на тулы настроек | `{files: [{name, kind: kernel\|module, pending}], read, write}` (`pending` — `None`: без чтения не известно) | — | Э8 |
+| `read_settings` | Т | `target, limit` | тул `read_settings`; маска секретов | как в ТЗ §13 (В1) | `denied`, `bad_settings` | Э8 — ждёт В1 и В11, до них `unavailable` |
+| `write_settings` | Т | `target, text \| upload, expect` | обратная подстановка маски → тул `write_settings` | как в ТЗ §13 (В1) | `changed`, `denied`, `secret_missing`, `bad_settings` | Э8 — ждёт В1 и В11, до них `unavailable` |
 | `about` | Ф | `language` | рассказы модулей и строки субтитров из реестра вкладов | `{modules: [{module, title, summary, lines}]}` | — | Э4 |
 | `announcements` | Ф | `language` | анонсы из реестра вкладов | `{lines: [...]}` | — | Э4 |
 | `link_targets`, `link_add`, `link_remove` | — | — | модуль graphs отложен | — | `unavailable` | — |
@@ -117,4 +117,5 @@
 `bad_empty_task`, `upload_missing`, `upload_too_large`, `upload_offset`, `language_unsupported`, `not_waiting`,
 `changed`, `timeout`, `out_of_room` (выбран обычный тул, а цель в другой комнате), `unrecognized` (под вызовом нет
 ответа распознавателя: его нет или вызов не опознан — например, тула нет), `no_answer` (тул кончился, слот не заполнен —
-пересылки нет), `upload_incomplete` (вложение не догрузилось за `[uploads].wait_s`). Новый код — строкой сюда; фронтенд показывает незнакомый код текстом `text`.
+пересылки нет), `bad_settings` (текст настроек — не TOML; в `text` — строка и причина), `secret_missing` (маска у
+секрета, у которого нет прежнего значения), `upload_incomplete` (вложение не догрузилось за `[uploads].wait_s`). Новый код — строкой сюда; фронтенд показывает незнакомый код текстом `text`.

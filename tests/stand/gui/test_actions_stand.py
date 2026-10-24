@@ -57,8 +57,8 @@ class RightsTest(ActionsCase):
         self.assertTrue(all(message.author == emitter != self.activity_id for message in rights),
                         'автор права — эмиттер GUI (у корня комнаты — сама комната), не получательница')
         roles = __import__('modules.roles.main', fromlist=['main'])
-        self.assertTrue(roles.GRANTS and all(grant[0] == self.activity_id for grant in roles.GRANTS),
-                        'права выданы через модуль ролей')
+        self.assertEqual(sorted(tool for tool, _ in roles.GRANTS), [h.split(': ')[1] for h in heads],
+                         'права построил модуль ролей (roles_build_rights), в ленту их положил gui')
 
     async def test_strength_follows_position_in_the_room(self):
         rights = [message for message in self.gui_feed() if self.meta(message).get('type') == 'tool']

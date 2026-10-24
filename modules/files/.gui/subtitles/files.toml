@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+[[line]]
+ru = "Вложения сообщений агент видит как обычные файлы — по адресу /mnt/feed."
+en = "The agent sees message attachments as ordinary files — at /mnt/feed."
+
+[[line]]
+ru = "Что агент положит в /mnt/results, вернётся тому, кто его позвал."
+en = "What the agent puts in /mnt/results goes back to whoever called it."
+
+[[line]]
+ru = "Промахнулся с именем файла — тул попадёт в похожий и скажет, куда попал."
+en = "Missed a file name — the tool lands on a similar one and says where it landed."
+
+[[line]]
+ru = "Правка куска текста находит место даже при неточной копии: отступы, кавычки, опечатки."
+en = "A text edit finds its place even from an inexact copy: indents, quotes, typos."
+
+[[line]]
+ru = "Файл пишется в своей кодировке, со своим BOM и своими переводами строк."
+en = "A file is written in its own encoding, with its own BOM and line breaks."
+
+[[line]]
+ru = "Правка из нескольких мест ложится вся или не ложится вовсе — половины не бывает."
+en = "An edit of several places lands whole or not at all — there are no halves."
+
+[[line]]
+ru = "Штамп файла защищает от записи поверх чужой правки, сделанной после чтения."
+en = "A file stamp protects from writing over someone else's edit made after reading."

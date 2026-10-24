@@ -84,7 +84,7 @@ class Contributions:
     announcements: tuple = ()
     #: Тексты модулей: ключ → {язык: текст}.
     texts: dict = dataclasses.field(default_factory=dict)
-    #: Права для GUI-активности из `.gui/rights/`: кортежи `(модуль, тул, текст права)`.
+    #: Права для GUI-активности из `.gui/rights/`: кортежи `(модуль, имя файла, список прав)`.
     rights: tuple = ()
 
     def tab(self, module, tab):
@@ -261,26 +261,30 @@ def parse_texts(module, text):
     return out
 
 
-def parse_right(ctx, module, text):
-    """Готовое сообщение-право из `.gui/rights/`: шапка `tool` (строгий YAML ядра); тул — **свой** у модуля (модуль
-    выдаёт GUI права только на свои тулы — иначе любой модуль раздал бы GUI права на чужие опасные тулы). Полную
-    проверку текста делает распознаватель при выдаче (`server/rights.py`)."""
+def parse_right(ctx, module, name, text):
+    """Права из `.gui/rights/<имя>.yaml` (канон v26.95): список прав в формате секции `tools:` файла роли (строгий YAML
+    ядра). Каждый тул — **свой** у модуля: модуль выдаёт GUI права только на свои тулы — иначе любой модуль раздал бы GUI
+    права на чужие опасные тулы. Полную проверку прав делает модуль ролей при выдаче (`server/rights.py`).
+    → `(модуль, имя файла, список прав)`."""
     try:
         documents = ctx.kernel_parse_strict_yaml_non_atomic(text)
     except ValueError as error:
-        raise InvalidContribution(f'право — не строгий YAML: {error}') from None
-    head = documents[0] if documents else None
-    tool = head.get('tool') if isinstance(head, dict) else None
-    if not isinstance(tool, str) or not tool:
-        raise InvalidContribution('у права нет шапки «tool»')
+        raise InvalidContribution(f'права — не строгий YAML: {error}') from None
+    rights = documents[0] if len(documents) == 1 else None
+    if not isinstance(rights, list) or not rights:
+        raise InvalidContribution('права — непустой список в формате секции «tools:» файла роли')
     from kernel.tools import ToolNotFoundError
-    try:
-        owner = ctx.kernel_get_tool_info_atomic(tool).owner
-    except ToolNotFoundError:
-        raise InvalidContribution(f'тула «{tool}» нет') from None
-    if owner != module:
-        raise InvalidContribution(f'тул «{tool}» — модуля «{owner}», не «{module}»: права только на свои тулы')
-    return module, tool, text
+    for right in rights:
+        tool = right.get('tool') if isinstance(right, dict) else None
+        if not isinstance(tool, str) or not tool:
+            raise InvalidContribution('у права в списке нет «tool»')
+        try:
+            owner = ctx.kernel_get_tool_info_atomic(tool).owner
+        except ToolNotFoundError:
+            raise InvalidContribution(f'тула «{tool}» нет') from None
+        if owner != module:
+            raise InvalidContribution(f'тул «{tool}» — модуля «{owner}», не «{module}»: права только на свои тулы')
+    return module, name, tuple(rights)
 
 
 # --- обход ------------------------------------------------------------------------------------------------------------
@@ -368,7 +372,7 @@ class Scanner:
                 announcements += lines
 
             async def right(name, text, path):
-                return parse_right(self._ctx, module, text)
+                return parse_right(self._ctx, module, name, text)
             rights += await self._each(module, os.path.join(root, 'rights'), '.yaml', right)
 
             for name, parse, target in (('about.toml', parse_about, about), ('texts.toml', parse_texts, None)):

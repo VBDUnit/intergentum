@@ -27,6 +27,7 @@ from modules.gui.server.auth import TokenGate
 from modules.gui.server.commands import Commands
 from modules.gui.server.live import LiveRoutes
 from modules.gui.server.reach import Reach
+from modules.gui.server.settings_window import SettingsWindow
 from modules.gui.server.request import Request
 from modules.gui.server.routes import Routes
 from modules.gui.server.static import StaticFiles
@@ -69,6 +70,7 @@ class GuiServer:
         self.uploads.register(self.commands)
         self.reach = Reach(ctx, self, contracts)
         self.reach.register(self.commands)
+        SettingsWindow(ctx, self).register(self.commands)
 
     def _on_tick(self):
         """Такт трансляции: ловля итогов вызовов и выброс загрузок ушедших окон."""

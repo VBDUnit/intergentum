@@ -43,7 +43,7 @@ async def gui_activity_menu_state(activity_id, items, context):
 async def gui_activity_menu_click(activity_id, item, context, *, action=None):
     CALLS.append(('click', activity_id, item))
     if item == 'printed':
-        outcome = await action.run_tool('send_message_interroom', {'target_activity_id': activity_id.value,
+        outcome = await action.run_tool_async('send_message_interroom', {'target_activity_id': activity_id.value,
                                                                    'text': 'printed by probe'})
         return None if outcome['status'] == 'done' else outcome['reason']
     if item == 'broken':

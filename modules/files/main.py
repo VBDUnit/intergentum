@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Модуль работы с файлами — `files` (арх `architecture_module_files.md`), заход 1.
+"""Модуль работы с файлами — `files` (арх `architecture_module_files.md`), заходы 1–2.
 
 Затеняет всё семейство файловых актов ядра (`fs.*`, `fs.binary.*`, синхронные и `_async`) обёрнутыми актами:
 обёртка-маршрутизатор (`router.py`) ведёт лентовые точки `/mnt/feed`, `/mnt/temp`, `/mnt/results` над лентами
@@ -8,10 +8,15 @@
 оригиналу ядра целиком. Любой тул любого модуля, скрипт TyphonHeavy или Python, команда оболочки получают вложения
 лент как файлы бесплатно. Плюс рабочая папка `{{global.working_dir}}`, известные папки ОС, канонизация путей.
 
-`init`: состояние → настройки → платформа → свои акты → затенения → публичные функции → рабочая папка. Подписок
-нет. Виртуальные диски, тулы, утверждения, эффекторы, файловые события — следующими заходами."""
-from kernel.acts.model import KIND_BARE, PUBLIC, SYNC
-from kernel.modules.model import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
+Заход 2 — тулы агентов (арх §7), каждый с `virt_`-двойником: листинг и чтение.
+
+`init`: состояние → настройки → платформа → свои акты (с актами томов) → затенения → утверждения → эффекторы →
+публичные функции → рабочая папка → тулы → стартовые диски → подписки (жизнь приватных дисков). Заход 3 —
+виртуальные диски (`vdisks.py`, `acts/vdisk*.py`). Файловые события — следующим заходом."""
+import types
+
+from kernel.acts.model import ASYNC, KIND_ATOMIC, KIND_BARE, KIND_WRAPPED, PRIVATE, PUBLIC, SYNC
+from kernel.modules.model import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from modules.files import router, schema, state
 
 PLATFORMS = {'Windows': 'win32', 'Darwin': 'darwin'}
@@ -31,7 +36,84 @@ def _acts(ctx):
         ctx.kernel_register_act_atomic(name, body, categories, (argument,), SYNC, description, kind=KIND_BARE,
                                        visibility=PUBLIC)
         names.append(name)
+    names += _vdisk_acts(ctx)
     state.ACTS = tuple(names)
+
+
+def _vdisk_acts(ctx):
+    """Акты томов (арх §10): приватные — их зовут только тулы и публичные функции модуля (квоты, хозяин, теневая
+    копия — в коде модуля); тела — в карантине (`acts/vdisk.py`)."""
+    from kernel.acts import ActArgument
+    from modules.files import vdisks
+    from modules.files.acts import vdisk
+    categories = ('local', 'filesystem')
+    volume = ActArgument('name', kind='str', description='имя тома в либе')
+    ctx.kernel_register_act_atomic(
+        vdisks.ACT_CREATE, vdisk.volume_create, categories,
+        (volume, ActArgument('size', kind='int'), ActArgument('cluster', kind='int'),
+         ActArgument('encryption', kind='str'), ActArgument('label', kind='str')),
+        SYNC, 'создать том: сегмент разделяемой памяти и FAT32', kind=KIND_BARE, visibility=PRIVATE)
+    ctx.kernel_register_act_atomic(vdisks.ACT_DELETE, vdisk.volume_delete, categories, (volume,), SYNC,
+                                   'снести том и освободить сегмент', kind=KIND_BARE, visibility=PRIVATE)
+    ctx.kernel_register_act_atomic(vdisks.ACT_LIST, vdisk.volume_list, categories, (), SYNC,
+                                   'перечень живых томов (видимые вызывающему)', kind=KIND_WRAPPED,
+                                   visibility=PRIVATE, wrapper=vdisks.list_wrapper)
+    key = ActArgument('key', secret=True, kind='str', description='ключ (пароль) дампа; пусто — открытый')
+    ctx.kernel_register_act_atomic(
+        vdisks.ACT_DUMP, vdisk.volume_dump, categories,
+        (volume, ActArgument('format', kind='str'), ActArgument('compress', kind='bool'), key), ASYNC,
+        'образ тома байтами: дамп либы или образ диска (img, img-mbr, vhd)', kind=KIND_BARE, visibility=PRIVATE)
+    ctx.kernel_register_act_atomic(
+        vdisks.ACT_LOAD, vdisk.volume_load, categories,
+        (ActArgument('data', kind='bytes'), volume, ActArgument('encryption', kind='str'), key), ASYNC,
+        'поднять том из байтов образа', kind=KIND_BARE, visibility=PRIVATE)
+    # ВРЕМЕННОЕ РЕШЕНИЕ ДО РЕФОРМЫ ЯДРА ПО ОБЯЗАТЕЛЬНЫМ ФУНКЦИЯМ МОДУЛЯ: кадр тома для снимков — атомарным актом под
+    # замком ядра (тома до `vdisks.SNAPSHOT_LIMIT`), см. `vdisk_snapshots`.
+    ctx.kernel_register_act_atomic(
+        vdisks.ACT_CAPTURE, vdisk.volume_capture, categories,
+        (volume, ActArgument('known_generation', description='поколение, которое уже есть в цепочке; None — нет')),
+        SYNC, 'кадр тома для снимка мира: поколение и, если изменился, сырой снимок с ключом', kind=KIND_ATOMIC,
+        visibility=PRIVATE)
+    ctx.kernel_register_act_atomic(
+        vdisks.ACT_RESTORE, vdisk.volume_restore, categories,
+        (ActArgument('image', kind='bytes'), volume, ActArgument('key', secret=True, kind='bytes')), ASYNC,
+        'поднять том из сырого снимка (загрузка снимка мира)', kind=KIND_BARE, visibility=PRIVATE)
+    from modules.files import vdisk_shared
+    ctx.kernel_register_act_atomic(vdisk_shared.ACT_SHARE, vdisk.volume_share, categories, (volume,), SYNC,
+                                   'ручка тома и ключ для подключения другого процесса', kind=KIND_BARE,
+                                   visibility=PRIVATE)
+    ctx.kernel_register_act_atomic(
+        vdisk_shared.ACT_ATTACH, vdisk.volume_attach, categories,
+        (volume, ActArgument('handle', kind='dict'), ActArgument('key', secret=True, kind='bytes')), SYNC,
+        'подключиться к тому другого процесса', kind=KIND_BARE, visibility=PRIVATE)
+    return [vdisks.ACT_CREATE, vdisks.ACT_DELETE, vdisks.ACT_LIST, vdisks.ACT_DUMP, vdisks.ACT_LOAD,
+            vdisks.ACT_CAPTURE, vdisks.ACT_RESTORE, vdisk_shared.ACT_SHARE, vdisk_shared.ACT_ATTACH]
+
+
+def _subscriptions(ctx):
+    """Жизнь приватных дисков: учёт держателей — синхронно под замком ядра, снос томов — задачей после удаления."""
+    from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
+    from kernel.snapshots.model import SNAPSHOT_LOADED
+    from modules.files import vdisk_shared, vdisk_snapshots
+    from modules.files.handlers import vdisk_lifecycle as life
+    pairs = [(name, life.on_activity_created, FORM_SYNC) for name in life.CREATED]
+    pairs += [(life.DELETED, life.on_activity_deleted, FORM_SYNC),
+              (life.ROOM_DELETING, life.on_room_deleting, FORM_SYNC),
+              (life.ROOM_DELETED, life.on_room_deleted, FORM_SYNC),
+              (life.DELETED, life.reap, FORM_ASYNC_TASK), (life.ROOM_DELETED, life.reap, FORM_ASYNC_TASK),
+              (SNAPSHOT_LOADED, vdisk_snapshots.apply_pending, FORM_ASYNC_TASK),
+              (vdisk_shared.BROADCAST_ARRIVED, vdisk_shared.on_wave, FORM_ASYNC_TASK),
+              (vdisk_shared.ALL_MODULES_LOADED, vdisk_shared.on_ready, FORM_ASYNC_TASK)]
+    state.SUBSCRIPTIONS = tuple(ctx.kernel_subscribe_atomic(name, handler, form, 0) for name, handler, form in pairs)
+    state.REQUEST_HANDLERS = (ctx.kernel_register_request_handler_atomic(vdisk_shared.GLOBAL_KIND,
+                                                                         vdisk_shared.on_global),)
+
+
+def _startup_disks(ctx):
+    """Соль имён томов на эту загрузку (акт случайности). Стартовые диски `[vdisks].startup` (арх §13) — глобальные,
+    их обеспечивает головной процесс, когда загрузились все модули (`vdisk_shared.on_ready`): есть — подключиться,
+    нет — создать (решение владельца 23.10)."""
+    state.VDISK_SALT = ctx.kernel_get_act_atomic('sys.random.bytes').run(8).value.hex()
 
 
 def _shadows(ctx):
@@ -43,6 +125,22 @@ def _shadows(ctx):
                                      wrapper=router.make_wrapper(name))
         names.append(name)
     state.SHADOWED = tuple(names)
+
+
+def _assertions(ctx):
+    from modules.files.assertions import files
+    for descriptor in files.ASSERTIONS:
+        ctx.kernel_register_assertion_atomic(**descriptor)
+    state.ASSERTIONS = tuple(descriptor['name'] for descriptor in files.ASSERTIONS)
+
+
+def _effectors(ctx):
+    from modules.files.effectors import converters
+    names = []
+    for effector in converters.effectors():
+        ctx.kernel_register_effector_atomic(effector)
+        names.append(effector.name)
+    state.EFFECTORS = tuple(names)
 
 
 def _public_functions(ctx):
@@ -59,9 +157,33 @@ def _public_functions(ctx):
         ('unregister_virtual_alias', api.unregister_virtual_alias, 'Снять каталог-алиас по префиксу → был ли он.',
          FUNCTION_ATOMIC),
     )
+    from modules.files.public import binary, disks
+    functions += tuple((name, function, description, FUNCTION_ASYNC if asynchronous else FUNCTION_NON_ATOMIC)
+                       for name, function, description, asynchronous in binary.FUNCTIONS + disks.FUNCTIONS)
     for name, function, description, function_class in functions:
         ctx.kernel_register_public_function_atomic(name, function, description, function_class)
     state.PUBLIC_FUNCTIONS = tuple(name for name, *_ in functions)
+
+
+def _tools(ctx):
+    """Каждый тул и его `virt_`-двойник (тело двойника одно на всех — `common.virtual_twin`)."""
+    from modules.files.tools import binary, common, disks, editing, listing, reading, search, writing
+    names = []
+    bodies = {}
+    contracts = {}
+    every = (listing.descriptors() + reading.descriptors() + writing.descriptors() + editing.descriptors()
+             + search.descriptors() + binary.descriptors() + disks.descriptors())
+    for descriptor, body, contract in every:
+        ctx.kernel_register_tool_atomic(body=body, **descriptor)
+        names.append(descriptor['name'])
+        bodies[descriptor['name']] = body
+        contracts[descriptor['name']] = contract
+        twin = common.virtual_twin_descriptor(descriptor)
+        ctx.kernel_register_tool_atomic(body=common.virtual_twin, **twin)
+        names.append(twin['name'])
+    state.TOOL_BODIES = types.MappingProxyType(bodies)
+    state.TOOL_CONTRACTS = types.MappingProxyType(contracts)
+    state.TOOLS = tuple(names)
 
 
 def _working_dir(ctx):
@@ -79,15 +201,40 @@ def init(ctx):
     state.PLATFORM = _platform(ctx)
     _acts(ctx)
     _shadows(ctx)
+    _assertions(ctx)
+    _effectors(ctx)
     _public_functions(ctx)
     _working_dir(ctx)
+    _tools(ctx)
+    _startup_disks(ctx)
+    _subscriptions(ctx)
     return None
 
 
 def unload(ctx):
-    """Обратный порядок: публичные функции → затенения (акты ядра возвращаются) → свои акты."""
+    """Обратный порядок: тулы (живые исполнения ядро уже остановило) → публичные функции → затенения (акты ядра
+    возвращаются) → свои акты."""
+    from kernel.tools import ToolInUseError
+    for subscription in state.SUBSCRIPTIONS:
+        ctx.kernel_unsubscribe_atomic(subscription)
+    for kind in state.REQUEST_HANDLERS:
+        ctx.kernel_unregister_request_handler_atomic(kind)
+    for name in reversed(state.TOOLS):
+        try:
+            ctx.kernel_delete_tool_atomic(name)
+        except ToolInUseError:
+            pass        # живое исполнение держит имя до своего конца — остаток снимет ядро по журналу
     for name in reversed(state.PUBLIC_FUNCTIONS):
         ctx.kernel_unregister_public_function_atomic(name)
+    for name in reversed(state.EFFECTORS):
+        ctx.kernel_delete_effector_atomic(name)
+    for name in reversed(state.ASSERTIONS):
+        ctx.kernel_delete_assertion_atomic(name)
+    from modules.files import vdisks
+    # CANON-QUESTION: арх §2 — «unload: финальные дампы по save_policy», но unload синхронный, а дамп — асинхронный
+    # акт (арх §10): при выгрузке тома сносятся без сохранения.
+    for volume in state.VDISK_DYING.values_snapshot() + state.VDISKS.values_snapshot():
+        vdisks.delete(volume)                   # сегменты разделяемой памяти не переживают модуль
     for name in reversed(state.SHADOWED):
         ctx.kernel_unshadow_act_atomic(name)
     for name in reversed(state.ACTS):
@@ -97,19 +244,24 @@ def unload(ctx):
 
 
 def get_i_state(ctx, capture, tool_activities):
-    return None         # заход 1: кухни вне мира нет — лентовые точки живут в лентах, алиасы регистрируются заново
+    """Виртуальные диски (лентовые точки живут в лентах, алиасы регистрируются заново)."""
+    from modules.files import vdisk_snapshots
+    return vdisk_snapshots.i_state(capture)
 
 
 def get_p_state(ctx, capture, tool_activities, prev_i, prev_p_list):
-    return None
+    from modules.files import vdisk_snapshots
+    return vdisk_snapshots.p_state(capture, prev_i, prev_p_list)
 
 
 def restore_state(ctx, i_state, p_state_list, load_params):
+    from modules.files import vdisk_snapshots
+    vdisk_snapshots.restore(i_state, p_state_list)
     return None
 
 
 def get_tool_i_state(ctx, capture, tool_activity):
-    return None         # тулов в заходе 1 нет
+    return None         # всё для повтора — в записи активности: аргументы вызова
 
 
 def get_tool_p_state(ctx, capture, tool_activity, prev_i, prev_p_list):
@@ -117,4 +269,5 @@ def get_tool_p_state(ctx, capture, tool_activity, prev_i, prev_p_list):
 
 
 def restore_tool_state(ctx, tool_activity, i_state, p_states, load_params):
-    raise RuntimeError(f'files has no tools in this build: {tool_activity.tool_name!r}')
+    from modules.files import snapshot
+    return snapshot.restore_body(tool_activity)

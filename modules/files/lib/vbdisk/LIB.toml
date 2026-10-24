@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+name = "vbdisk"
+version = "0.14.0"
+source_repo = "поставка vbdisk 0.14.0 (23.10.2026)"
+source_commit = ""
+status = "ready"
+mirrors = []
+binary_paths = []
