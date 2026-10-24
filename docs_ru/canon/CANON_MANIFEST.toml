@@ -56,7 +56,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "4eb6d7bb889077917407ae8d5aa8c858"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "6f980bea71ca08fbdc4d27e0dfd1c833"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "9c046ab3a7f56a956f538a52da4930ce"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "35730e948f3d375f58c6d9d2e7ac2c39"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "8143d5b0d5d88190d8d7b75d60c68709"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "ebb4d7eee2a164aeaf7c5a4ee793be22"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "86838aa6bac93848d20ebe45c5348489"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "c2f9633749683c00bc4d40824d5f6e25"
@@ -721,4 +721,9 @@ files = 153
 [[history]]
 date = "2026-10-24"
 verdict = "v26.97 (дополнение): 010 §7 — перечень значений ServiceAuthor: stdin и universe"
+files = 153
+
+[[history]]
+date = "2026-10-24"
+verdict = "v26.98: GUI по коду — open_browser true, [create_agent].role, [actions] (межкомнатный или обычный тул; GUI не корень комнаты — только обычный, решение 24.10), [limits].window_uploads_max, [uploads].keep_s/wait_s, пометки «на ходу», оповещения browser_failed / settings_rejected / второй случай chunk_upload_rejected; ask_user и user_confirmed отложены до решения про ask_operator"
 files = 153
