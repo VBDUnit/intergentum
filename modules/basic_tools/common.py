@@ -99,7 +99,7 @@ def mark(me_activity, text):
 def own_marks(me_activity):
     """Отметки `tool_state` модуля в собственной ленте (снимками), в порядке ленты; чужой владелец записи не в счёт."""
     out = []
-    for snapshot in me_activity.feed_snapshot_non_atomic().messages:
+    for snapshot in me_activity.feed.snapshot_non_atomic().messages:
         for key, value in snapshot.meta:
             if key.name == TOOL_STATE_KEY and key.area == AREA_SEMILOCAL and key.owner == MODULE and value is True:
                 out.append(snapshot)

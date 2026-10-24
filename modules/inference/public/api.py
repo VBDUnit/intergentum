@@ -28,7 +28,12 @@ def agent_activity(activity_id):
 def inference_get_provider_for(activity_id):
     """Селекция провайдера агенту без побочек (арх §3.1): провайдер, модель и слитая карточка; не выбран — причина."""
     agent_activity(activity_id)
-    candidates, reason = selection.chain(state.CTX, regulations.of(state.CTX, activity_id))
+    return _picked(regulations.of(state.CTX, activity_id))
+
+
+def _picked(regs):
+    """Первый кандидат цепочки селекторов по свёртке регулировок → сведения о провайдере и модели."""
+    candidates, reason = selection.chain(state.CTX, regs)
     if not candidates:
         return {'provider': None, 'model': None, 'reason': reason}
     provider, model = candidates[0]
@@ -44,6 +49,17 @@ def inference_get_provider_for(activity_id):
 def inference_get_context_window(activity_id):
     """Окно контекста модели агента по слитой карточке; провайдер не выбирается — ошибка с причиной."""
     found = inference_get_provider_for(activity_id)
+    if found['provider'] is None:
+        raise ValueError(f'окно контекста не определить: {found["reason"]}')
+    return found['context_window']
+
+
+def inference_get_child_context_window(parent_activity_id, adjustments):
+    """Окно модели, которую получит ребёнок `parent_activity_id` с регулировками `adjustments` (решение 23.10, В1):
+    селекция без активности и без побочек — подбор детализации роли до рождения агента."""
+    if state.CTX.kernel_find_activity_atomic(parent_activity_id) is None:
+        raise ValueError(f'{parent_activity_id!r}: активности нет')
+    found = _picked(regulations.of_child(state.CTX, parent_activity_id, adjustments))
     if found['provider'] is None:
         raise ValueError(f'окно контекста не определить: {found["reason"]}')
     return found['context_window']
@@ -108,6 +124,25 @@ def inference_get_provider_budget_info(provider):
             'cooling': bank.is_cooling(state.CTX, known.name), 'quotas': {}, 'billing': {}}
 
 
+def _announced():
+    """Провайдеры, которые можно назвать агенту: пригодные (включён, у облачного — токен) и рекламируемые."""
+    return tuple(provider for provider in map(state.PROVIDERS.get, state.PROVIDERS.names())
+                 if provider.usable and provider.advertise)
+
+
+def inference_get_provider_count():
+    """Сколько провайдеров можно назвать агенту (анонс в описаниях тулов, ключ `inference.provider_count`)."""
+    return len(_announced())
+
+
+def inference_get_provider_list():
+    """Провайдеры для анонса (ключ `inference.provider_list`): имя, семейство, размещение, модель по умолчанию, явный
+    список моделей, умолчание ли это системы. Карточки моделей не сливаются — это селекция, не анонс."""
+    return tuple({'name': provider.name, 'family': provider.family, 'placement': provider.placement,
+                  'default_model': provider.default_model, 'models': provider.models,
+                  'default': provider.name == state.PROVIDERS.default} for provider in _announced())
+
+
 #: (имя, делегат, описание, класс) — регистрирует `main.py`.
 FUNCTIONS = (
     ('inference_get_provider_for', inference_get_provider_for,
@@ -128,4 +163,13 @@ FUNCTIONS = (
      'разрезы по провайдеру и модели; агент ещё не генерировал — пустой словарь', 'atomic'),
     ('inference_get_provider_metrics', inference_get_provider_metrics,
      'не-агентные метрики провайдера по имени: остывание после 429, остатки лимитов, счёт обрывов', 'atomic'),
+    ('inference_get_child_context_window', inference_get_child_context_window,
+     'окно контекста модели, которую получит ребёнок активности с такими регулировками (provider, target_model, '
+     'параметры) — селекция по наследуемым регулировкам родословной без активности и без побочек', 'non_atomic'),
+    ('inference_get_provider_count', inference_get_provider_count,
+     'сколько провайдеров можно назвать агенту: пригодные (включён, у облачного есть токен) и рекламируемые '
+     '(advertise) — для анонса в описаниях тулов', 'atomic'),
+    ('inference_get_provider_list', inference_get_provider_list,
+     'провайдеры, которые можно назвать агенту, кортежем словарей: name, family, placement, default_model, models, '
+     'default (умолчание системы) — для анонса в описаниях тулов', 'atomic'),
 )

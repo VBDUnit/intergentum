@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль ролей (архитектура модуля roles §13; ТЗ 2.5 §2.12).
+
+[module]
+name = "roles"
+priority = 509
+
+[scan]
+#@ title = { ru = "Искать роли в рабочей папке", en = "Search roles in the working folder" }
+#@ help = { ru = "Папка .roles в рабочей папке системы. Выключено по умолчанию: роль оттуда — права, которые мог написать любой, кто пишет в рабочую папку.", en = "The .roles folder in the system working folder. Off by default: a role from there is rights anyone who can write to the working folder could have written." }
+#@ default = false
+include_working_dir = false
+
+[search]
+#@ title = { ru = "Лимит поиска агентов по роли", en = "Agent search limit by role" }
+#@ help = { ru = "Сколько агентов отдаёт поиск по роли, если вызывающий не назвал лимит.", en = "How many agents a search by role returns when the caller names no limit." }
+#@ default = 20
+max_results = 20
+
+[interroom]
+#@ title = { ru = "Срок ответа других миров, с", en = "Other worlds reply deadline, s" }
+#@ help = { ru = "Сколько межкомнатные тулы ролей ждут ответа миров, когда агент не в этом процессе.", en = "How long the inter-room role tools wait for the worlds to reply when the agent is not in this process." }
+#@ type = "duration"
+#@ unit = "s"
+#@ default = 30
+reply_timeout_sec = 30
+
+[grouping]
+#@ title = { ru = "Бюджет набора роли, токенов", en = "Role set budget, tokens" }
+#@ help = { ru = "Набор сообщений роли больше этого — предупреждение оператору.", en = "A role message set larger than this warns the operator." }
+#@ default = 9050
+token_budget = 9050
+
+[lod]
+#@ title = { ru = "Доля окна на постоянку роли", en = "Window share for the role constant part" }
+#@ help = { ru = "Сколько окна контекста модели агента может занять набор роли (проза, права, описания тулов). Не влезает — роль ставится с меньшей детализацией.", en = "How much of the agent model context window the role set (prose, rights, tool descriptions) may take. If it does not fit, the role is set with less detail." }
+#@ min = 0.05
+#@ max = 1.0
+#@ default = 0.75
+budget_fraction = 0.75
+
+[convention]
+#@ title = { ru = "Конвенция ролей: написать родителю", en = "Role convention: write to the parent" }
+#@ help = { ru = "Тулы «написать родителю»: такое право должно быть у каждой роли, кроме верхней (у неё — спросить человека). Нет — мягкое предупреждение при сборке роли.", en = "Tools to write to the parent: every role but the top one (which asks the human) should have such a right. Missing — a soft warning when the role is built." }
+#@ default = ["send_to_parent", "send_to_parent_agent", "send_to_parent_tool", "send_to_parent_interroom"]
+parent_tools = ["send_to_parent", "send_to_parent_agent", "send_to_parent_tool", "send_to_parent_interroom"]
+#@ title = { ru = "Конвенция ролей: написать детям", en = "Role convention: write to the children" }
+#@ help = { ru = "Тулы «написать созданным агентам»: идут парой с тулами создания агентов.", en = "Tools to write to the created agents: they go in a pair with the agent creation tools." }
+#@ default = ["send_to_descendant"]
+child_tools = ["send_to_descendant"]
+#@ title = { ru = "Конвенция ролей: создать агента", en = "Role convention: create an agent" }
+#@ help = { ru = "Тулы создания агентов: у кого они есть, у того должен быть и тул «написать детям».", en = "Agent creation tools: whoever has them should also have a tool to write to the children." }
+#@ default = ["create_agent", "create_agent_extended", "create_agent_room"]
+spawn_tools = ["create_agent", "create_agent_extended", "create_agent_room"]
+#@ title = { ru = "Конвенция ролей: спросить человека", en = "Role convention: ask the human" }
+#@ help = { ru = "Тулы «спросить человека»: у верхней роли (консьержа) вместо тула «написать родителю».", en = "Tools to ask the human: the top role (the concierge) has them instead of a tool to write to the parent." }
+#@ default = ["ask_user"]
+user_tools = ["ask_user"]
+
+[taboo]
+#@ title = { ru = "Табу внешней среды само", en = "External taboo automatically" }
+#@ help = { ru = "Тул без флага внешнего взаимодействия получает в праве соблюдённое табу external сам.", en = "A tool without the external interaction flag gets the kept taboo external in its right automatically." }
+#@ default = false
+auto_external = false
+#@ title = { ru = "Запрет смертельной триады", en = "Deny the lethal triad" }
+#@ help = { ru = "Если для каждого из трёх табу в роли есть тул, который его нарушает, роль не собирается.", en = "If for each of the three taboos the role has a tool breaking it, the role is not built." }
+#@ default = false
+deny_lethal_triad = false
+
+[descriptions]
+#@ title = { ru = "Язык описаний для модели", en = "Description language for the model" }
+#@ help = { ru = "На каком языке описания тулов и аргументов уходят в сообщения-права и анонсы ролей; нет перевода — английский.", en = "Language of tool and argument descriptions in right messages and role announces; no translation means English." }
+#@ default = "en"
+inference_language = "en"
+
+[render]
+#@ title = { ru = "Ненайденный ключ в прозе роли", en = "Missing key in role prose" }
+#@ help = { ru = "keep — оставить как есть и предупредить оператора; error — роль не собирается.", en = "keep leaves it as is and warns the operator; error refuses to build the role." }
+#@ values = ["keep", "error"]
+#@ default = "keep"
+missing_policy = "keep"

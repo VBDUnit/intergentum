@@ -10,12 +10,13 @@
 запрос мирам своих вложенных удалённых комнат (рассылка вглубь, вердикт 19.10). Битая нагрузка — `ValueError`: ядро
 отдаст инициатору ошибку ответа с текстом."""
 from kernel.activities.errors import ActivityNotFoundError
+from kernel.channels import RequestError
 from kernel.entities.identifiers import Identifier, IdentifierError
 from modules.basic_tools import state
 from modules.basic_tools.common import ACTIVITY_KINDS, find
 from modules.basic_tools.tools.broadcast import (DELIVER_ALL_KIND, recipients_of_room, remote_rooms_of,
                                                  request_nested_worlds)
-from modules.basic_tools.tools.deliver import build_message
+from modules.basic_tools.tools.deliver import DELIVER_PARENT_KIND, build_message, parent_across_rooms
 
 NOT_FOUND = {'found': False}
 
@@ -87,3 +88,37 @@ async def on_deliver_all_request(request):
     if rooms:
         answer['worlds'] = await request_nested_worlds(payload, request.deadline, rooms)
     return answer
+
+
+async def on_deliver_parent_request(request):
+    """`deliver_parent`: зеркало комнаты ребёнка у нас (комната с эмиттером) → ближайший живой предок по флагам по её
+    родословной (эмиттер комнаты и выше, сквозь комнаты этого мира) → доставка `{found, target, message}`; у нас
+    подходящего нет — тот же запрос выше, от нашей верхней комнаты. Комнаты нет или она без эмиттера (это сам ребёнок,
+    а не зеркало) — `{found: false}`."""
+    kind = DELIVER_PARENT_KIND
+    payload = _payload(request, kind)
+    room = find(_identifier(payload, 'room', kind))
+    if room is None or room.emitter_id is None:
+        return NOT_FOUND
+    author = _identifier(payload, 'author', kind)
+    text, chunks = _content(payload, kind)
+    flags = {name: payload.get(name) for name in ('to_agents', 'to_tools')}
+    if not all(isinstance(value, bool) for value in flags.values()):
+        raise ValueError(f'поля «to_agents» и «to_tools» запроса {kind} — булевы')
+    target, top = parent_across_rooms(room.lineage, room.room_id, **flags)
+    if target is not None:
+        try:
+            message_id = state.CTX.kernel_add_message_atomic(target.id, build_message(author, text, chunks))
+        except ActivityNotFoundError:
+            return NOT_FOUND
+        return {'found': True, 'target': target.id.value, 'message': message_id.value}
+    try:
+        outcome = await state.CTX.kernel_request_module_async(kind, dict(payload, room=top.value),
+                                                              scope='tree',
+                                                              deadline=state.SETTINGS.interroom.reply_timeout_sec)
+    except RequestError:
+        return NOT_FOUND                    # каналов нет: выше нашего мира никого
+    for reply in outcome.replies.values():
+        if isinstance(reply, dict) and reply.get('found'):
+            return reply
+    return NOT_FOUND

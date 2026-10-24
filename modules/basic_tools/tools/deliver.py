@@ -23,6 +23,7 @@ from modules.basic_tools.common import (MODULE, OPERATOR_KEY, argument, find, in
 
 WAIT_TOOLS = ('wait_activity', 'wait_agent', 'wait_tool')
 DELIVER_KIND = 'basic_tools.deliver'
+DELIVER_PARENT_KIND = 'basic_tools.deliver_parent'
 CANCEL_WORD = '/cancel'
 IMPORT_KEY = 'import'
 IMPORT_VALUE = 'activity'
@@ -215,29 +216,44 @@ CANCEL_WAIT = dict(
 
 # --- send_to_parent ---
 
-def parent_of(me_activity, *, to_agents, to_tools):
-    """Ближайший живой предок по родословной внутри комнаты, подходящий по флагам; `None` — нет."""
-    for card in reversed(me_activity.lineage[:-1]):
+def nearest_ancestor(cards, *, to_agents, to_tools, room_id=None):
+    """Ближайший живой по родословной `cards` (снизу вверх), подходящий по флагам; `room_id` — только из этой комнаты;
+    `None` — нет."""
+    for card in reversed(cards):
         ancestor = find(card.activity_id)
-        if ancestor is None or ancestor.room_id != me_activity.room_id:
+        if ancestor is None or (room_id is not None and ancestor.room_id != room_id):
             continue
         if (to_agents and is_agent(ancestor)) or (to_tools and is_tool_or_room(ancestor)):
             return ancestor
     return None
 
 
+def parent_of(me_activity, *, to_agents, to_tools):
+    """Ближайший живой предок по родословной внутри комнаты, подходящий по флагам; `None` — нет."""
+    return nearest_ancestor(me_activity.lineage[:-1], to_agents=to_agents, to_tools=to_tools,
+                            room_id=me_activity.room_id)
+
+
+def parent_flags(to_agents, to_tools):
+    """Флаги «кто подходит в родители» → `(агенты, тулы, отказ | None)`."""
+    agents, refusal = parse_flag('to_agents', to_agents, True)
+    if refusal is not None:
+        return None, None, refusal
+    tools, refusal = parse_flag('to_tools', to_tools, False)
+    if refusal is not None:
+        return None, None, refusal
+    if not agents and not tools:
+        return None, None, texts.refusal('no_flags')
+    return agents, tools, None
+
+
 async def _send_to_parent(text, chunks, to_agents, to_tools):
     me_activity = me()
     if delivered_before(me_activity):
         return texts.text('delivered_before')
-    agents, refusal = parse_flag('to_agents', to_agents, True)
+    agents, tools, refusal = parent_flags(to_agents, to_tools)
     if refusal is not None:
         return refusal
-    tools, refusal = parse_flag('to_tools', to_tools, False)
-    if refusal is not None:
-        return refusal
-    if not agents and not tools:
-        return texts.refusal('no_flags')
     if len(me_activity.lineage) <= 1:
         return texts.refusal('no_parent')
     parent = parent_of(me_activity, to_agents=agents, to_tools=tools)
@@ -285,6 +301,72 @@ SEND_TO_PARENT_TOOL = dict(
     arguments=(TEXT_ARGUMENT, CHUNKS_ARGUMENT), required=True, default_timeout=95)
 
 
+# --- send_to_parent_interroom ---
+
+def parent_across_rooms(cards, room_id, *, to_agents, to_tools):
+    """Подъём сквозь комнаты этого мира: родословная ядра обрывается на границе комнаты (у корня она пуста, горизонт
+    — 030), поэтому после `cards` — родословная самой комнаты `room_id` (её эмиттер и выше), затем следующей наружу.
+    → `(предок, None)` либо `(None, верхняя комната мира)`: у главной комнаты и у заказанной родителем эмиттера нет."""
+    while True:
+        found = nearest_ancestor(cards, to_agents=to_agents, to_tools=to_tools)
+        if found is not None:
+            return found, None
+        room = find(room_id)
+        if room is None or room.emitter_id is None:
+            return None, room_id
+        cards, room_id = room.lineage, room.room_id
+
+
+async def send_to_parent_interroom(text=None, chunks=(), to_agents=None, to_tools=None, wait_ack_sec=None):
+    """Родителю через границу комнаты (решение архитектора 23.10): в этом мире — подъёмом сквозь комнаты; дошли до
+    верха мира — запрос `basic_tools.deliver_parent` миру, где живёт зеркало нашей верхней комнаты (у ребёнка комната
+    заказана родителем без эмиттера и без внешней родословной — родителя знает только мир-родитель)."""
+    me_activity = me()
+    if delivered_before(me_activity):
+        return texts.text('delivered_before')
+    agents, tools, refusal = parent_flags(to_agents, to_tools)
+    if refusal is not None:
+        return refusal
+    seconds, refusal = parse_positive('wait_ack_sec', wait_ack_sec, state.SETTINGS.interroom.reply_timeout_sec)
+    if refusal is not None:
+        return refusal
+    if not text and not chunks:
+        return texts.refusal('no_content')
+    parent, top = parent_across_rooms(me_activity.lineage[:-1], me_activity.room_id, to_agents=agents, to_tools=tools)
+    if parent is not None:
+        message_id, refusal = deliver(me_activity, parent, text, chunks)
+        if refusal is not None:
+            return refusal
+        return texts.text('delivered', target=parent.id.value, message=message_id.value)
+    payload = {'room': top.value, 'author': me_activity.emitter_id.value,
+               'text': text or '', 'chunks': tuple(chunks or ()), 'to_agents': agents, 'to_tools': tools}
+    try:
+        outcome = await state.CTX.kernel_request_module_async(DELIVER_PARENT_KIND, payload, scope='tree',
+                                                              deadline=seconds)
+    except RequestError:
+        return texts.refusal('no_parent_anywhere')
+    for reply in outcome.replies.values():
+        if isinstance(reply, dict) and reply.get('found'):
+            return texts.text('delivered', target=reply['target'], message=reply['message'])
+    return texts.refusal('no_parent_anywhere')
+
+
+SEND_TO_PARENT_INTERROOM = dict(
+    name='send_to_parent_interroom',
+    description={'ru': 'Написать родителю сквозь границу комнаты: ближайшему живому предку по флагам, в том числе тому, '
+                       'кто создал твою комнату (и в другом мире).',
+                 'en': 'Write to the parent across the room boundary: the nearest live ancestor matching the flags, '
+                       'including whoever created your room (in another world too).'},
+    arguments=(TEXT_ARGUMENT, CHUNKS_ARGUMENT,
+               argument('to_agents', 'агентный предок подходит (по умолчанию true)',
+                        'an agent ancestor qualifies (default true)', optional=True),
+               argument('to_tools', 'инструментальный предок подходит (по умолчанию false)',
+                        'a tool ancestor qualifies (default false)', optional=True),
+               argument('wait_ack_sec', 'сколько секунд ждать ответов миров о доставке',
+                        'how many seconds to wait for the worlds to answer about the delivery', optional=True)),
+    required=False, external=True, default_timeout=300)
+
+
 # --- send_to_descendant ---
 
 async def send_to_descendant(target_activity_id, text=None, chunks=()):
@@ -313,6 +395,7 @@ SEND_TO_DESCENDANT = dict(
 
 TOOLS = ((SEND_MESSAGE, send_message), (SEND_MESSAGE_INTERROOM, send_message_interroom), (CANCEL_WAIT, cancel_wait),
          (SEND_TO_PARENT, send_to_parent), (SEND_TO_PARENT_AGENT, send_to_parent_agent),
-         (SEND_TO_PARENT_TOOL, send_to_parent_tool), (SEND_TO_DESCENDANT, send_to_descendant))
+         (SEND_TO_PARENT_TOOL, send_to_parent_tool), (SEND_TO_PARENT_INTERROOM, send_to_parent_interroom),
+         (SEND_TO_DESCENDANT, send_to_descendant))
 
 __all__ = ('TOOLS', 'deliver', 'build_message', 'kind_of', 'message_text')

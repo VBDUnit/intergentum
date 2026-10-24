@@ -17,7 +17,7 @@ def configure_with_task(agent, **arguments):
     """Функция настройки корневой: кладёт задачу из аргументов вызова сообщением."""
     from kernel.entities.chunks import TextChunk
     from kernel.entities.message import Message
-    agent.add_message_atomic(Message((TextChunk(f'задача: {arguments["task"]}'),)))
+    agent.feed.add_message_atomic(Message((TextChunk(f'задача: {arguments["task"]}'),)))
     return True
 
 
@@ -53,7 +53,7 @@ class MirroredTimeTest(ChannelsContractCase):
             kernel.activities.kernel_add_message_if_absent_atomic(room_id, Message((TextChunk('у ребёнка'),),
                                                                                     time=child_time))
             kernel.activities.kernel_add_message_if_absent_atomic(room_id, text('без времени'))
-        feed = kernel.activities.kernel_get_activity_atomic(room_id).feed_snapshot_non_atomic().messages
+        feed = kernel.activities.kernel_get_activity_atomic(room_id).feed.snapshot_non_atomic().messages
         self.assertEqual(feed[0].time, child_time)
         self.assertIsNotNone(feed[1].time)
 

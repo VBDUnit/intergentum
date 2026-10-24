@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Менеджер активностей и лент (040 §3; 020; 030 §1, §3, §5): одна точка импорта модели, ошибок и менеджера."""
 from kernel.activities.errors import (ActivityError, ActivityNotFoundError, ActivityParamsError, ChunkNotFoundError,
-                                      FeedRangeError, IsolationNotSupportedError, MessageGenerationMismatchError,
+                                      FeedRangeError, IsolationNotSupportedError,
                                       MessageNotFoundError, MetaModeError, RootActivityError)
 from kernel.activities.manager import (ACTIVITY_DELETED_EVENT, DELETE_ROOM_DEADLINE, ITERATIVE_BATCH, MESSAGE_ADDED_EVENTS,
                                        MESSAGE_CHANGED_EVENTS, feed_changes,
@@ -24,5 +24,4 @@ __all__ = [
     'ActivityPayload', 'ActivityDeletePayload', 'first_message_parts',
     'ActivityError', 'ActivityNotFoundError', 'MessageNotFoundError', 'RootActivityError', 'IsolationNotSupportedError',
     'FeedRangeError', 'ChunkNotFoundError', 'MetaModeError', 'ActivityParamsError', 'PredicateError',
-    'MessageGenerationMismatchError',
 ]

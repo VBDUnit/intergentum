@@ -64,12 +64,14 @@ RESTORED = ConcurrentDict('inference-restored-agents')
 WATCHDOG = None
 #: Модуль выгружается (стадия подготовки, арх 060): новых генераций гейт не ставит.
 CLOSING = Atomic(0)
+#: Права не читаются (нет распознавателя или его разбора): предупреждено ли уже в этой жизни модуля.
+RIGHTS_BLIND = Atomic(0)
 
 
 def reset():
     global CTX, SETTINGS, PROVIDERS, DIALECTS, LOCKS, TASKS, SUBSCRIPTIONS, ACTS, TOOLS, FUNCTIONS, EVENTS, BANKS
     global PROVIDER_STATS, SAMPLING, CARDS, DROPPED, DISCOVERED, DISCOVERY_FAILED, STREAMS, GUI_TEMPLATE, GUI_TEXTS, EPOCH, WATCHDOG_HITS
-    global ORPHANS, PAUSED, RESUME_WAITER, RESTORED, WATCHDOG, CLOSING
+    global ORPHANS, PAUSED, RESUME_WAITER, RESTORED, WATCHDOG, CLOSING, RIGHTS_BLIND
     CTX = None
     SETTINGS = None
     PROVIDERS = None
@@ -99,3 +101,4 @@ def reset():
     RESTORED = ConcurrentDict('inference-restored-agents')
     WATCHDOG = None
     CLOSING = Atomic(0)
+    RIGHTS_BLIND = Atomic(0)

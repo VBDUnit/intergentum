@@ -75,7 +75,7 @@ class RunInBackgroundTest(BasicToolsStandCase):
             second = await body(tool=payload)                 # рестарт той же активности: вызов уже в ленте
             me = self.tools.kernel_get_current_activity_atomic()
             seen.append((first, second, [(self.text_of(m), 'tool_state' in self.meta_of(m))
-                                         for m in me.feed_snapshot_non_atomic().messages]))
+                                         for m in me.feed.snapshot_non_atomic().messages]))
             return 'ok'
         self.register(self.kernel, 'twice', twice, (), module=MODULE)    # отметка — от имени модуля, как у его тула
         await self.ok(self.root, 'twice')
@@ -94,7 +94,7 @@ class RunInBackgroundTest(BasicToolsStandCase):
             me = self.tools.kernel_get_current_activity_atomic()
             child = self.launch(self.kernel, me.id, 'waiting')
             text = await body(tool=payload)
-            seen.append((child, text, len(me.feed_snapshot_non_atomic().messages)))
+            seen.append((child, text, len(me.feed.snapshot_non_atomic().messages)))
             return 'ok'
         self.register(self.kernel, 'with_child', with_child, (), module=MODULE)
         await self.ok(self.root, 'with_child')

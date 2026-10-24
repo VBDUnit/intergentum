@@ -13,7 +13,7 @@ FAST_RETRY = {('generation', 'retry_backoff_sec'): 0.01}
 
 def provider_section(name, *, base_url, models=('*',), default_model='', script=None,
                      enabled=True, placement='local', token='', dialect='dummy', sampling=None, found=None,
-                     silent=False):
+                     silent=False, advertise=True):
     script = script or (({'content': f'from {name}'},),)
     options = {'mode': 'script', 'script': [list(step) for step in script]}
     if found is not None:
@@ -23,7 +23,8 @@ def provider_section(name, *, base_url, models=('*',), default_model='', script=
     lines = ['', f'[providers.{name}]', 'family = "DUMMY"', f'dialect = {toml_value(dialect)}',
              f'placement = {toml_value(placement)}', f'base_url = {toml_value(base_url)}',
              f'models = {toml_value(list(models))}', f'default_model = {toml_value(default_model)}',
-             f'enabled = {toml_value(enabled)}', f'token = {toml_value(token)}', f'extra = {toml_value(options)}']
+             f'enabled = {toml_value(enabled)}', f'token = {toml_value(token)}', f'extra = {toml_value(options)}',
+             f'advertise = {toml_value(advertise)}']
     if sampling:
         lines.append(f'sampling = {toml_value(sampling)}')
     return '\n'.join(lines)
@@ -208,6 +209,78 @@ class SelectorsTest(ProviderStandCase):
             info = self.kernel.modules.kernel_call_module_function_non_atomic(MODULE, 'inference_get_provider_for',
                                                                              agent)
         self.assertEqual((info['provider'], info['model']), ('second', 'small-1'))
+
+
+class AnnounceTest(ProviderStandCase):
+    """ТЗ 2.5 §5: провайдеры для анонса в описаниях тулов (`{{inference.provider_count}}`,
+    `{{inference.provider_list}}` — отвечает владелец тула): пригодные и рекламируемые, атомарно-быстрые функции."""
+    SETTINGS_TAIL = '\n'.join((
+        provider_section('second', base_url='dummy://second', models=('small-1', 'big-2'), default_model='small-1'),
+        provider_section('off', base_url='dummy://off', enabled=False),
+        provider_section('cloudy', base_url='dummy://cloudy', placement='cloud'),
+        provider_section('hidden', base_url='dummy://hidden', advertise=False),
+    ))
+
+    async def test_count_and_list_cover_usable_advertised_providers(self):
+        listed = {item['name']: item for item in self.call('inference_get_provider_list')}
+        self.assertEqual(self.call('inference_get_provider_count'), len(listed))
+        self.assertLessEqual({'dummy', 'second'}, set(listed))
+        self.assertFalse({'off', 'cloudy', 'hidden'} & set(listed), 'выключенный, облако без токена, нерекламируемый')
+        self.assertEqual(listed['second'], {'name': 'second', 'family': 'DUMMY', 'placement': 'local',
+                                            'default_model': 'small-1', 'models': ('small-1', 'big-2'),
+                                            'default': False})
+        self.assertIs(listed['dummy']['default'], True)
+
+    async def test_functions_are_atomic(self):
+        from kernel.modules import FUNCTION_ATOMIC
+        functions = {item.name: item for item in self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)}
+        for name in ('inference_get_provider_count', 'inference_get_provider_list'):
+            with self.subTest(name):
+                self.assertEqual(functions[name].function_class, FUNCTION_ATOMIC)
+
+
+class ChildWindowTest(ProviderStandCase):
+    """Решение архитектора 23.10 (В1): окно модели, которую получит ребёнок агента с такими регулировками, — до рождения
+    ребёнка (подбор детализации роли в `create_agent`). Селекция §3.1 по наследуемым регулировкам родословной родителя
+    и своим `adjustments`; без активности и без побочек."""
+    SETTINGS_TAIL = '\n'.join((
+        provider_section('second', base_url='dummy://second', models=('small-1', 'big-2'), default_model='small-1'),
+        '[models.dummy-model]\ncontext_window = 1992\n[models.small-1]\ncontext_window = 905\n'
+        '[models.big-2]\ncontext_window = 9005\n',
+    ))
+
+    def window(self, parent, adjustments):
+        with as_module(TESTER):
+            return self.kernel.modules.kernel_call_module_function_non_atomic(
+                MODULE, 'inference_get_child_context_window', parent, adjustments)
+
+    async def test_without_adjustments_the_default(self):
+        self.assertEqual(self.window(self.agent(), {}), 1992)
+
+    async def test_own_adjustments_aim_the_model(self):
+        parent = self.agent()
+        self.assertEqual(self.window(parent, {'provider': 'second'}), 905)
+        self.assertEqual(self.window(parent, {'provider': 'second', 'target_model': 'big-2'}), 9005)
+
+    async def test_parent_regulations_are_inherited(self):
+        parent = self.agent(adjust={'provider': 'second'})
+        self.assertEqual(self.window(parent, {}), 905)
+        self.assertEqual(self.window(parent, {'target_model': 'big-2'}), 9005, 'своё — поверх наследуемого')
+
+    async def test_no_side_effects(self):
+        parent = self.agent()
+        before = len(self.acts.kernel_get_feed_messages_non_atomic(parent))
+        self.window(parent, {'provider': 'second'})
+        self.assertEqual(len(self.acts.kernel_get_feed_messages_non_atomic(parent)), before)
+
+    async def test_bad_adjustment_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.window(self.agent(), {'no_such': 1})
+
+    async def test_registered_as_long_sync(self):
+        from kernel.modules import FUNCTION_NON_ATOMIC
+        functions = {item.name: item for item in self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)}
+        self.assertEqual(functions['inference_get_child_context_window'].function_class, FUNCTION_NON_ATOMIC)
 
 
 class RetryBeforeFirstPortionTest(ProviderStandCase):

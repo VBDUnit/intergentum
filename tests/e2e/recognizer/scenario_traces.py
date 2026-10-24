@@ -33,8 +33,8 @@ TRACE_SECONDS = 15.0
 _COPIED = []
 
 
-def _traces():
-    return {trace['name']: trace for trace in world.read_toml(TRACES)['trace']}
+def _traces(path=TRACES):
+    return {trace['name']: trace for trace in world.read_toml(path)['trace']}
 
 
 def _module_set():
@@ -56,8 +56,13 @@ def right_text(tool, deny=False):
 
 
 class TracesCase(InferenceStandCase):
+    #: Файл эталонов трасс класса (трассы ролей — свой файл, `scenario_role_traces.py`).
+    TRACES_FILE = TRACES
+    #: Коды оповещений, которые трассы класса допускают в ассерте тишины (по умолчанию — никаких).
+    ALLOWED_LOUD = ()
+
     async def asyncSetUp(self):
-        self.trace = _traces()[self._testMethodName[len('test_'):]]
+        self.trace = _traces(self.TRACES_FILE)[self._testMethodName[len('test_'):]]
         self.SCRIPT = tuple(tuple(step) for step in self.trace['script'])
         self.gate = []
         await super().asyncSetUp()
@@ -124,7 +129,9 @@ class TracesCase(InferenceStandCase):
             if meta.get('escalated_from_chain'):                 # цепочка мёртвых — значение
                 out.append(f'escalated:{text}')
             elif meta.get('type') == 'tool':
-                out.append('deny' if 'deny: true' in text else 'right')
+                out.append('deny' if 'deny: true' in text else 'weak' if meta.get('extended_tool') else 'right')
+            elif meta.get('type') == 'system':
+                out.append('system')
             elif meta.get('answer') is True:
                 tool = meta.get('recognizer.tool')
                 out.append(f'refused:{tool}' if meta.get('recognizer.refused') else f'answer:{tool}:{text}')
@@ -144,7 +151,7 @@ class TracesCase(InferenceStandCase):
         self.assertTrue(await self.wait_for(lambda: self.marks(agent) == expected, TRACE_SECONDS),
                         f'{self.marks(agent)} ≠ {expected}')
         self.assertEqual(len(self.requests), len(self.trace['script']), 'ровно одна генерация на ход')
-        self.assert_no_warnings(self.kernel)
+        self.assert_no_warnings(self.kernel, self.ALLOWED_LOUD)
 
 
 class Traces110Test(TracesCase):
@@ -186,6 +193,41 @@ class Traces110Test(TracesCase):
         self.gate.append(True)
         await self.run_to_end(agent, child=child.value)
 
+    async def test_run_in_background_fast_child(self):
+        """Нагрузка закончилась раньше `run_in_background`: её результат лежит в помеченном слоте ленты
+        `run_in_background` и доезжает агенту в составе ответа «запущено», под заголовком группы; эскалации нет."""
+        from kernel.entities.activity import ToolActivity
+        slot_texts = []
+
+        def kill_payload(payload):
+            """Ворота: тело `run_in_background` ставит метку на слот — значит, ребёнка уже проверило и вот-вот
+            завершится; ребёнок «успевает» ровно сейчас (снос внутри той же операции)."""
+            if payload.message is None or not payload.message.meta.find_visible('forward_group')[0]:
+                return None
+            for activity_id in self.acts.kernel_get_descendants_atomic(payload.activity_id):
+                activity = self.acts.kernel_find_activity_atomic(activity_id)
+                if isinstance(activity, ToolActivity) and activity.tool_name == 'echo':
+                    with as_module('tester'):
+                        self.acts.kernel_delete_activity_atomic(activity_id)
+            return None
+
+        def keep_slot(payload):
+            activity = self.acts.kernel_find_activity_atomic(payload.activity_id)
+            if isinstance(activity, ToolActivity) and activity.tool_name == 'run_in_background':
+                slot_texts.extend(self.text_of(m) for m in activity.feed.snapshot_non_atomic().messages
+                                  if self.meta_of(m).get('forward_group') and m.chunks)
+            return None
+        self.subscribe(self.kernel, 'after_kernel_change_message_meta_atomic', kill_payload, module='gate')
+        self.subscribe(self.kernel, 'before_kernel_delete_activity_atomic', keep_slot, module='gate')
+        agent = self.start()
+        await self.settle(agent, answers=2, seconds=TRACE_SECONDS)
+        answers = [self.text_of(m) for m in self.feed(agent) if self.meta_of(m).get('recognizer.tool') == 'run_in_background']
+        self.assertEqual(len(slot_texts), 1, 'слот нагрузки заполнен до смерти run_in_background и помечен')
+        self.assertIn('background result:', answers[0])
+        self.assertTrue(answers[0].endswith(slot_texts[0]), answers[0])
+        self.assertFalse([m for m in self.feed(agent) if self.meta_of(m).get('escalated_from_chain')], 'эскалации нет')
+        self.assert_no_warnings(self.kernel, self.ALLOWED_LOUD)
+
     def children(self, agent):
         return self.acts.kernel_find_activity_atomic(agent).children_atomic()
 
@@ -195,7 +237,7 @@ class Traces110Test(TracesCase):
         self.assertTrue(await self.wait_for(lambda: not exists(agent), TRACE_SECONDS), 'агент завершён')
         last = self.feed(self.root)[-1]
         self.assertEqual(self.text_of(last), self.trace['root_last'])
-        self.assert_no_warnings(self.kernel)
+        self.assert_no_warnings(self.kernel, self.ALLOWED_LOUD)
 
     async def test_twelve_calls(self):
         await self.run_to_end(self.start())

@@ -4,7 +4,8 @@
 ровно `import=activity`, пара одной операцией, горизонт комнаты, мёртвый адресат); предок по флагам через мёртвого
 посредника; потомок; рассылка агентам комнаты; дерево потомков."""
 from kernel.entities.chunks import TextChunk
-from tests.stand.basic_tools._support import BasicToolsStandCase, OUTCOME_RESULT, as_module
+from kernel.entities.activity import AgentActivityParams
+from tests.stand.basic_tools._support import TESTER, BasicToolsStandCase, OUTCOME_RESULT, as_activity, as_module
 
 MULTI_ADDED = 'after_kernel_add_multi_messages_atomic'
 
@@ -87,6 +88,23 @@ class ParentAndDescendantTest(BasicToolsStandCase):
     async def test_root_has_no_parent_inside_the_room(self):
         text = await self.ok(self.root, 'send_to_parent', (('text', 'x'),))
         self.assertIn('no parent inside the room', text)
+
+    async def test_send_to_parent_interroom_crosses_the_room_boundary(self):
+        """Решение архитектора 23.10: корень вложенной комнаты пишет тому, кто её создал, — `send_to_parent` горизонт
+        комнаты не пересекает, `_interroom` — пересекает (в этом мире — по родословной)."""
+        with as_activity(TESTER, self.root, self.room_id):
+            room = self.acts.kernel_create_agent_room_atomic(self.root, AgentActivityParams())
+        nested_root = self.acts.kernel_get_activity_info_atomic(room).root_activity_id
+        inside = await self.ok(nested_root, 'send_to_parent', (('text', 'up'),))
+        self.assertIn('no parent inside the room', inside)
+        text = await self.ok(nested_root, 'send_to_parent_interroom', (('text', 'up and out'),))
+        self.assertIn('delivered to', text)
+        self.assertEqual(len(self.delivered(self.root, 'up and out')), 1)
+        self.assertEqual(self.delivered(self.root, 'up and out')[0].author, nested_root)
+
+    async def test_send_to_parent_interroom_from_the_main_root_has_nowhere_to_go(self):
+        text = await self.ok(self.root, 'send_to_parent_interroom', (('text', 'x'),))
+        self.assertIn('no suitable live ancestor in this world or above', text)
 
     async def test_send_to_descendant_requires_the_caller_in_the_lineage(self):
         child = await self.chain()

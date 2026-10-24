@@ -16,7 +16,7 @@ async def upper_deliver(message, base):
     from kernel.entities.chunks import TextChunk
     from kernel.entities.message import Message
     text = ''.join(chunk.text for chunk in message.chunks_non_atomic() if isinstance(chunk, TextChunk))
-    return await base(Message((TextChunk(text.upper()),), identifier=message.id))
+    return await base.deliver_async(Message((TextChunk(text.upper()),), identifier=message.id))
 
 
 def twice_send(message, base):
@@ -25,7 +25,7 @@ def twice_send(message, base):
     chunks = message.chunks_non_atomic()
     times = 2 if chunks and isinstance(chunks[0], TextChunk) and chunks[0].text.startswith(ECHO_PREFIX) else 1
     for _ in range(times):
-        base(message)
+        base.send_atomic(message)
     return None
 
 

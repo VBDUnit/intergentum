@@ -641,6 +641,19 @@ class Kernel:
         """Разобрать шаблон один раз (`TextTemplate`) — для многих рендеров (ТЗ 1.12 §2.2 п.10)."""
         return self._text_renderer.parse(template, options)
 
+    def kernel_get_template_data_names_non_atomic(self, template, options=None):
+        """Имена мира данных, которые шаблон спросит у вызывающего (арх 040 §6.4; ТЗ 2.5 К-3): пути `{{…}}`
+        подстановок, условий и их веток, перебираемый путь `each` — по месту в тексте, без повторов; тело `each`,
+        `this`, `@index`, `../`, `global.*`, `now.*` — нет. Шаблон — текст (разбор с `options`) или `TextTemplate`.
+        Чтобы собрать данные заранее одной пачкой (ключи описаний тулов → резолвер владельца)."""
+        return self._text_renderer.data_names(template, options)
+
+    def kernel_get_template_lod_branch_counts_non_atomic(self, template, options=None):
+        """Число веток каждого блока `{{#lod}}` шаблона — и вложенного — по месту в тексте (арх 040 §6.4; решение
+        архитектора 23.10): шаг спуска уровня детализации = 1 / наибольшее число. Блоков нет — пустой кортеж. Шаблон —
+        текст (разбор с `options`) или `TextTemplate`."""
+        return self._text_renderer.lod_branch_counts(template, options)
+
     async def kernel_collect_includes_async(self, text=None, *, path=None, base_path=None, options=None):
         """Включения файлов (арх 040 §6.3): построить граф всех включений текста (с `base_path`) или файла `path` и
         вернуть кеш `IncludeCache` (путь → текст + отпечаток). Читает актами `fs.file.*` от имени вызывающего."""
@@ -688,6 +701,13 @@ class Kernel:
         что разбирает эталонную печать вызова тула и первое сообщение инструментальной активности. Битый текст —
         `ValueError` со строкой и колонкой; не строка — `TypeError`. Дверь для модулей к либе `kernel.lib.strict_yaml`."""
         return tuple(strict_yaml.loads(text))
+
+    def kernel_dump_strict_yaml_non_atomic(self, value, *, documents=False):
+        """Утилита ядра (040 §6.3; ТЗ 2.5 §6 К-2): структура → текст строгого YAML — пара к
+        `kernel_parse_strict_yaml_non_atomic`, тот же писатель, что у эталонной печати вызова тула; разбор текста
+        возвращает ту же структуру. `documents=True` — список документов через `---`. Чистая: замка не берёт, лент не
+        трогает. Дверь для модулей к либе `kernel.lib.strict_yaml`."""
+        return strict_yaml.dumps(value, documents=documents)
 
     def kernel_detect_text_encoding_non_atomic(self, sample):
         """Утилита ядра (арх 040 §6.3): `(имя кодека, уверенность 0–1)` по образцу до 2 КБ; дверь для модулей

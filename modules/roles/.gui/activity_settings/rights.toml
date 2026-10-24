@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#@ title = { ru = "Права", en = "Rights" }
+#@ for = ["agent"]
+#@ order = 30
+
+#@ type = "entities"
+#@ title = { ru = "Права и запреты ленты", en = "Rights and denials of the feed" }
+#@ help = { ru = "Права роли и прочие права в ленте агента. Пока только чтение: выдача и отзыв прав из интерфейса — позже.", en = "Rights of the role and other rights in the agent feed. Read only for now: granting and revoking rights from the interface comes later." }
+#@ item = { ru = "право", en = "right" }
+#@ label = "tool"
+#@ readonly = true
+grants = []
+
+#@ title = { ru = "Роль", en = "Role" }
+[role]
+
+#@ title = { ru = "Роль", en = "Role" }
+#@ help = { ru = "Сменить — тулом от имени интерфейса (права проверяет распознаватель); вернуть — снять роль.", en = "Changed by a tool on behalf of the interface (the recognizer checks the rights); reset removes the role." }
+name = ""
+
+#@ title = { ru = "Файл роли", en = "Role file" }
+#@ readonly = true
+path = ""

@@ -19,11 +19,12 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from tools.lint import (core, rules_clock, rules_context, rules_events, rules_external, rules_imports, rules_layers,
-                        rules_libs, rules_placement, rules_postfix, rules_reuse)
+                        rules_libs, rules_placement, rules_postfix, rules_remote, rules_reuse)
 
 #: Все правила всех линтеров; порядок применения — по `id` (core.check_units).
 ALL_RULES = (rules_postfix.RULES + rules_imports.RULES + rules_placement.RULES + rules_events.RULES + rules_reuse.RULES
-             + rules_external.RULES + rules_context.RULES + rules_layers.RULES + rules_clock.RULES + rules_libs.RULES)
+             + rules_external.RULES + rules_context.RULES + rules_layers.RULES + rules_clock.RULES + rules_libs.RULES
+             + rules_remote.RULES)
 
 USAGE = 'использование: python tools/lint/run.py [--scope kernel|modules|sync|tools|tests|all] [--allow-unsafe-modules]'
 

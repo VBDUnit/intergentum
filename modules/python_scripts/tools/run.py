@@ -157,7 +157,7 @@ class _Stream:
         piece = self._decoder.decode(bytes(data), final=final)
         if not piece:
             return
-        self._activity.add_message_atomic(_imported([self._prefix + piece]))
+        self._activity.feed.add_message_atomic(_imported([self._prefix + piece]))
         room = self._limit - self._size
         if len(piece) > room:
             self.trimmed = True
@@ -249,7 +249,7 @@ class _Run:
                 fingerprint.remember(self.environment)
             elif kind == 'trace':
                 detail = f' ({frame[2]})' if frame[2] else ''
-                self.activity.add_message_atomic(_imported([texts.text('trace_prefix') + frame[1] + detail]))
+                self.activity.feed.add_message_atomic(_imported([texts.text('trace_prefix') + frame[1] + detail]))
             elif kind == 'limit':
                 self.limits.append(frame[1])
                 state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'python_scripts.sfs_limit_hit', {'limit': frame[1]})

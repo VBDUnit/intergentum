@@ -322,6 +322,10 @@ variants = 95
 #@ help = { ru = "Сколько готовых строк должно остаться в очереди шаблона, чтобы фоновая задача начала её доливать; запас — на шторм вызовов между доливами.", en = "How many ready lines may remain in a template queue before a background task refills it; the reserve covers a storm of calls between refills." }
 #@ default = 19
 bank_low_water = 19
+#@ title = { ru = "Порог замечания по накопленным косякам", en = "Remark threshold for accumulated defects" }
+#@ help = { ru = "Каждый исполненный вызов с косяками прибавляет к долгу агента «1 − похожесть»; долг дошёл до порога — замечание с образцом, долг уменьшается на порог. Меньше — замечаний чаще.", en = "Every executed call with defects adds “1 − similarity” to the agent's debt; when the debt reaches the threshold, a remark with a sample is given and the debt drops by the threshold. Lower means more frequent remarks." }
+#@ default = 1.0
+debt_threshold = 1.0
 
 [answer]
 #@ title = { ru = "Маркер ответа тула для инференса", en = "Tool answer marker for inference" }
@@ -339,6 +343,10 @@ answer_meta_args_limit = 192
 #@ help = { ru = "Сколько разобранных сообщений-прав держать в памяти; переполнился — очищается целиком и наполняется заново.", en = "How many parsed right messages to keep in memory; when full it is cleared and refilled." }
 #@ default = 1992
 cache_size = 1992
+#@ title = { ru = "Предел выдачи цепочки прав", en = "Grants chain output limit" }
+#@ help = { ru = "Сколько прав и запретов на тул по родословной отдаёт публичная функция get_tool_grants_chain, если вызывающий не задал своё число.", en = "How many rights and denials of a tool along the lineage the public function get_tool_grants_chain returns when the caller gives no number." }
+#@ default = 65536
+max_grants = 65536
 
 [triad]
 #@ title = { ru = "Запрет смертельной триады", en = "Deny the lethal triad" }

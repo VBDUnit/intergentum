@@ -45,14 +45,5 @@ class MetaModeError(ActivityError, ValueError):
     """Режим меты при замене содержимого неизвестен, либо строгое слияние наткнулось на коллизию."""
 
 
-class MessageGenerationMismatchError(ActivityError, ValueError):
-    """Операция над существующим сообщением просила «если не менялось» (`expected_generation`), а поколение
-    сообщения уже другое (040 §3): сообщение не тронуто, событий не было; `current_generation` — что сейчас."""
-
-    def __init__(self, message, current_generation):
-        super().__init__(message)
-        self.current_generation = current_generation
-
-
 class ActivityParamsError(ActivityError, TypeError):
     """Параметры создания активности не того класса или не проходят проверку на границе."""

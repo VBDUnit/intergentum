@@ -74,21 +74,25 @@ def deliver(ctx, dying_id, settings, stub_text):
 
 
 def _group_chunks(ctx, dying_id, taken, heading_format):
-    """Чанки помеченных сообщений группами по значению метки в порядке первого появления; уже взятые — мимо."""
+    """Чанки помеченных сообщений группами по значению метки в порядке первого появления; уже взятые — мимо. Помеченное
+    без чанков (пустой слот, который так и не заполнился) пересылать нечего — ни заголовка, ни разделителя."""
     groups = {}
     for _activity_id, message in ctx.kernel_collect_messages_ascending_atomic(dying_id, MARKED, OWN_FEED_FORWARD):
         if message.id in taken:
             continue
         taken.add(message.id)
+        chunks = message.chunks_non_atomic()
+        if not chunks:
+            continue
         _found, name = message.meta.find_visible(FORWARD_GROUP_KEY)
-        groups.setdefault(str(name), []).append(message)
+        groups.setdefault(str(name), []).append(chunks)
     out = []
-    for name, messages in groups.items():
+    for name, parts in groups.items():
         out.append(TextChunk(heading_format.format(name=name)))
-        for index, message in enumerate(messages):
+        for index, chunks in enumerate(parts):
             if index:
                 out.append(TextChunk(GROUP_SEPARATOR))
-            out.extend(message.chunks_non_atomic())
+            out.extend(chunks)
     return out
 
 

@@ -20,7 +20,7 @@ import traceback
 
 from kernel import system_acts
 from kernel.action_context import (ActionFrame, FRAME_MODULE_FUNCTION, FRAME_PUBLIC_FUNCTION, FRAME_TASK, current_identity,
-                                   frame_scope)
+                                   current_module, frame_scope)
 from kernel.atomic import KernelGateError, atomic_operation
 from kernel.acts.errors import ActNotRegisteredError, ActRegistrationError
 from kernel.activities.model import MetaChangePayload
@@ -34,7 +34,7 @@ from kernel.lib.toml_update import TomlUpdateError
 from kernel.lib.validation import ValidationError, validate
 from kernel.integrity import IntegrityChecker, digest
 from kernel.acts import names as act_names
-from kernel.modules import discovery, loader
+from kernel.modules import discovery, loader, remote
 from kernel.modules.settings_watch import SettingsWatcher
 from kernel.modules.context import (JOURNAL_ACT, JOURNAL_ASSERTION, JOURNAL_CAPTURE_CONTEXT, JOURNAL_EFFECTOR, JOURNAL_EVENT_KIND,
                                     JOURNAL_FS_WATCHER, JOURNAL_REQUEST_HANDLER, JOURNAL_RUN_HOLD, JOURNAL_ACT_BLOCK, JOURNAL_STDIO_HANDLE,
@@ -1051,9 +1051,12 @@ class KernelModuleManager(KernelSubsystem):
         return entry
 
     @staticmethod
-    def _check_arguments(args, kwargs):
+    def _check_arguments(entry, args, kwargs):
+        """Проверка аргументов на входе вызова → кортеж отданных в этот вызов пультов (арх 060 «Пульты»): их ядро
+        гасит, когда вызов кончился. Пульт принимается только от создателя и только раз (`remote.give`)."""
         stack = list(args) + list(kwargs.values())
         seen = set()
+        remotes = []
         while stack:
             item = stack.pop()
             if isinstance(item, ModuleContext):
@@ -1062,10 +1065,16 @@ class KernelModuleManager(KernelSubsystem):
             if id(item) in seen:
                 continue
             seen.add(id(item))
-            if isinstance(item, dict):
+            if remote.is_remote_control(item):
+                remotes.append(item)
+            elif isinstance(item, dict):
                 stack.extend(item.values())
             elif isinstance(item, (list, tuple, set, frozenset)):
                 stack.extend(item)
+        caller = current_module()
+        for item in remotes:
+            remote.give(item, caller, f'{entry.module}.{entry.name}')
+        return tuple(remotes)
 
     @staticmethod
     def _frame(entry):
@@ -1077,17 +1086,20 @@ class KernelModuleManager(KernelSubsystem):
         Порядок «инкремент, затем перепроверка» закрывает гонку с выгрузкой: пометка `unloading` атомарна, а ожидание
         нуля счётчика идёт после неё; значит, либо перепроверка видит `loaded` — и выгрузка увидит наш инкремент,
         либо видит `unloading` — и вызов отказывается, откатив счётчик. Без перепроверки вызов мог бы проскочить между
-        «разрешено» и «помечен» и исполняться на уже выгружаемом модуле."""
+        «разрешено» и «помечен» и исполняться на уже выгружаемом модуле. Отданные в вызов пульты — третьим: дверь
+        гасит их в `finally` (арх 060 «Пульты», П2)."""
         entry = self._resolve(module, function, function_class)
-        self._check_arguments(args, kwargs)
+        remotes = self._check_arguments(entry, args, kwargs)
         record = self._registry.get(entry.module)
         record.active_calls.add(1)
         if record.state != STATE_LOADED:
-            self._leave_call(record)
+            self._leave_call(record, remotes)
             raise ModuleUnloadingError(f'модуль «{record.name}» выгружается: новых вызовов нет')
-        return entry, record
+        return entry, record, remotes
 
-    def _leave_call(self, record):
+    def _leave_call(self, record, remotes=()):
+        for item in remotes:                            # пульты вызова гаснут с его концом (арх 060 «Пульты», П2)
+            remote.kill(item)
         if record.active_calls.add(-1) == 1:            # add возвращает прежнее значение: ушёл последний
             loop = self._kernel.event_loop               # побудка из любого потока — в поток цикла; цикла нет —
             if loop is not None:                        # ждать некому, выгрузка проверяет счётчик по кванту
@@ -1096,7 +1108,7 @@ class KernelModuleManager(KernelSubsystem):
     @atomic_operation('modules.call_function')
     def kernel_call_module_function_atomic(self, module, function, *args, **kwargs):
         """Вызов атомарно-быстрой публичной функции под замком; класс обязан совпасть (арх 060)."""
-        entry, record = self._enter_call(module, function, FUNCTION_ATOMIC, args, kwargs)
+        entry, record, remotes = self._enter_call(module, function, FUNCTION_ATOMIC, args, kwargs)
         try:
             with self._frame(entry):
                 result = entry.function(*args, **kwargs)
@@ -1104,7 +1116,7 @@ class KernelModuleManager(KernelSubsystem):
             self._public_function_failed(entry, error)
             raise
         finally:
-            self._leave_call(record)
+            self._leave_call(record, remotes)
         if inspect.isawaitable(result):
             if inspect.iscoroutine(result):
                 result.close()
@@ -1114,7 +1126,7 @@ class KernelModuleManager(KernelSubsystem):
 
     def kernel_call_module_function_non_atomic(self, module, function, *args, **kwargs):
         """Вызов долгой синхронной публичной функции вне замка."""
-        entry, record = self._enter_call(module, function, FUNCTION_NON_ATOMIC, args, kwargs)
+        entry, record, remotes = self._enter_call(module, function, FUNCTION_NON_ATOMIC, args, kwargs)
         try:
             with self._frame(entry):
                 return entry.function(*args, **kwargs)
@@ -1122,11 +1134,11 @@ class KernelModuleManager(KernelSubsystem):
             self._public_function_failed(entry, error)
             raise
         finally:
-            self._leave_call(record)
+            self._leave_call(record, remotes)
 
     async def kernel_call_module_function_async(self, module, function, *args, **kwargs):
         """Вызов асинхронной публичной функции."""
-        entry, record = self._enter_call(module, function, FUNCTION_ASYNC, args, kwargs)
+        entry, record, remotes = self._enter_call(module, function, FUNCTION_ASYNC, args, kwargs)
         try:
             with self._frame(entry):
                 return await entry.function(*args, **kwargs)
@@ -1134,7 +1146,7 @@ class KernelModuleManager(KernelSubsystem):
             self._public_function_failed(entry, error)
             raise
         finally:
-            self._leave_call(record)
+            self._leave_call(record, remotes)
 
     def _public_function_failed(self, entry, error):
         """Функция с перехватом упала: доклад с владельцем функции (вызывающему исключение летит всё равно —

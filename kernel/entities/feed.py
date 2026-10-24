@@ -112,3 +112,125 @@ class FeedSnapshot:
 
     def as_tuple(self):
         return (self.activity_id, self.generation, tuple(message.as_tuple() for message in self.messages))
+
+
+class FeedView:
+    """Лента как живой объект для модулей (ТЗ `TZ_kernel_cas` §2, решение архитектора 23.10): вид ленты, привязанный к
+    активности, через которую её взяли. Комната и её корневая делят одну ленту (`Feed`), а событие ленты несёт id того,
+    через кого обратились, — поэтому видов у одной ленты два, поколение у них общее. Хранилище остаётся внутренним:
+    у вида только методы-делегаты в операции менеджера активностей (реализация одна — там замок ядра и события)."""
+
+    __slots__ = ('_manager', '_activity_id')
+
+    def __init__(self, manager, activity_id):
+        self._manager = manager
+        self._activity_id = activity_id
+
+    @property
+    def activity_id(self):
+        """Активность, через которую взята лента (её id несут события операций этого вида)."""
+        return self._activity_id
+
+    def __iter__(self):
+        raise TypeError(f'итерации по живой ленте {self._activity_id.value} не существует: живая выборка или снимок')
+
+    # --- чтение ---
+
+    def generation_atomic(self):
+        """Поколение ленты — ожидание для CAS-методов ленты; растёт и от правки любого её сообщения."""
+        return self._manager.kernel_get_feed_generation_atomic(self._activity_id)
+
+    def generations_atomic(self):
+        return self._manager.kernel_get_feed_generations_atomic(self._activity_id)
+
+    def length_atomic(self):
+        return self._manager.kernel_get_feed_length_atomic(self._activity_id)
+
+    def get_message_atomic(self, message_id):
+        return self._manager.kernel_get_message_atomic(self._activity_id, message_id)
+
+    def get_message_at_atomic(self, index):
+        return self._manager.kernel_get_message_at_atomic(self._activity_id, index)
+
+    def messages_non_atomic(self, from_index=0, max_count=None):
+        """Живая выборка: кортеж живых сообщений на момент; `max_count` — потолок."""
+        return self._manager.kernel_get_feed_messages_non_atomic(self._activity_id, from_index, max_count)
+
+    def snapshot_non_atomic(self, from_index=0, max_count=None, light=False):
+        return self._manager.kernel_get_feed_snapshot_non_atomic(self._activity_id, from_index, max_count, light)
+
+    def find_messages_atomic(self, meta_key, meta_value=None, backwards=True):
+        return self._manager.kernel_find_messages_atomic(self._activity_id, meta_key, meta_value, backwards)
+
+    def find_messages_iterative_non_atomic(self, predicate, batch=None, limit=None):
+        if batch is None:
+            return self._manager.kernel_find_messages_iterative_non_atomic(self._activity_id, predicate, limit=limit)
+        return self._manager.kernel_find_messages_iterative_non_atomic(self._activity_id, predicate, batch, limit)
+
+    # --- изменение ---
+
+    def add_message_atomic(self, message):
+        return self._manager.kernel_add_message_atomic(self._activity_id, message)
+
+    def insert_message_after_atomic(self, anchor_message_id, message):
+        return self._manager.kernel_insert_message_after_atomic(self._activity_id, anchor_message_id, message)
+
+    def insert_message_at_atomic(self, index, message):
+        return self._manager.kernel_insert_message_at_atomic(self._activity_id, index, message)
+
+    def remove_message_atomic(self, message_id):
+        return self._manager.kernel_remove_message_atomic(self._activity_id, message_id)
+
+    def replace_message_content_atomic(self, message_id, source_message, meta_mode):
+        return self._manager.kernel_replace_message_content_atomic(self._activity_id, message_id, source_message,
+                                                                   meta_mode)
+
+    def replace_or_add_message_atomic(self, message_id_or_none, message):
+        return self._manager.kernel_replace_or_add_message_atomic(self._activity_id, message_id_or_none, message)
+
+    def replace_range_atomic(self, from_message_id, to_message_id, new_messages):
+        return self._manager.kernel_replace_feed_range_atomic(self._activity_id, from_message_id, to_message_id,
+                                                              new_messages)
+
+    def replace_messages_by_meta_atomic(self, meta_key, new_messages, stop_when_key_not_found=True, *, meta_value=None,
+                                        insert_at=None):
+        return self._manager.kernel_replace_messages_by_meta_atomic(self._activity_id, meta_key, new_messages,
+                                                                    stop_when_key_not_found, meta_value=meta_value,
+                                                                    insert_at=insert_at)
+
+    def replace_messages_by_indexes_atomic(self, start_index, count, new_messages):
+        return self._manager.kernel_replace_messages_by_indexes_atomic(self._activity_id, start_index, count,
+                                                                       new_messages)
+
+    # --- «сравнить поколение и изменить» (ТЗ `TZ_kernel_cas`): первым — ожидаемое поколение ленты; исход — `CasOutcome`
+
+    def cas_add_message_atomic(self, expected_generation, message):
+        return self._manager.kernel_cas_add_message_atomic(expected_generation, self._activity_id, message)
+
+    def cas_insert_message_after_atomic(self, expected_generation, anchor_message_id, message):
+        return self._manager.kernel_cas_insert_message_after_atomic(expected_generation, self._activity_id,
+                                                                    anchor_message_id, message)
+
+    def cas_insert_message_at_atomic(self, expected_generation, index, message):
+        return self._manager.kernel_cas_insert_message_at_atomic(expected_generation, self._activity_id, index, message)
+
+    def cas_remove_message_atomic(self, expected_generation, message_id):
+        """Удалить, если лента не менялась («если не менялось само сообщение» — `message.cas_remove_atomic`)."""
+        return self._manager.kernel_cas_remove_message_atomic(expected_generation, self._activity_id, message_id)
+
+    def cas_replace_range_atomic(self, expected_generation, from_message_id, to_message_id, new_messages):
+        return self._manager.kernel_cas_replace_feed_range_atomic(expected_generation, self._activity_id,
+                                                                  from_message_id, to_message_id, new_messages)
+
+    def cas_replace_messages_by_meta_atomic(self, expected_generation, meta_key, new_messages,
+                                            stop_when_key_not_found=True, *, meta_value=None, insert_at=None):
+        return self._manager.kernel_cas_replace_messages_by_meta_atomic(
+            expected_generation, self._activity_id, meta_key, new_messages, stop_when_key_not_found,
+            meta_value=meta_value, insert_at=insert_at)
+
+    def cas_replace_messages_by_indexes_atomic(self, expected_generation, start_index, count, new_messages):
+        return self._manager.kernel_cas_replace_messages_by_indexes_atomic(expected_generation, self._activity_id,
+                                                                           start_index, count, new_messages)
+
+    def __repr__(self):
+        return f'FeedView({self._activity_id.value})'

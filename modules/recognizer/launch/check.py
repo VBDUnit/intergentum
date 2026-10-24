@@ -325,7 +325,7 @@ def _explain(ctx, text):
     activity = ctx.kernel_get_current_activity_atomic()
     message = Message((TextChunk(text),))
     message.meta.set(AREA_GLOBAL, FORWARD_GROUP_KEY, texts.text('check.group'))
-    activity.add_message_atomic(message)
+    activity.feed.add_message_atomic(message)
 
 
 def _now_coarse(ctx):

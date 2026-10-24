@@ -19,10 +19,10 @@ import hashlib
 import stat
 
 from kernel.acts.results import DirEntry, FileInfo, LINK_KIND_DIR, LINK_KIND_FILE, LinkInfo
-from kernel.activities.errors import ActivityNotFoundError, MessageGenerationMismatchError, MessageNotFoundError
+from kernel.activities.errors import ActivityNotFoundError, MessageNotFoundError
 from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
-from kernel.entities.message import Message
+from kernel.entities.message import Message, MessageNotInFeedError
 from kernel.entities.meta import AREA_GLOBAL
 from modules.files import os_errors, state
 
@@ -165,7 +165,7 @@ def visible_files(place, activity):
     for message in _messages(activity, place.path):
         if not _message_visible(point, message):
             continue
-        generation = state.CTX.kernel_get_generation_atomic(message)
+        generation = message.generation_atomic()
         for index, chunk in enumerate(message.chunks_non_atomic()):
             if _chunk_visible(point, chunk):
                 out.append(Found(activity, message, index, chunk, generation))
@@ -183,7 +183,7 @@ def find_in_feed(activity, name, path):
     """Файл с таким именем где угодно в ленте (а не только в точке): имена хвостов уникальны на ленту (ядро), и запись
     в `/mnt/temp` имени, лежащего в `/mnt/results`, — это он же (переезжает), а не второй с припиской «(2)»."""
     for message in _messages(activity, path):
-        generation = state.CTX.kernel_get_generation_atomic(message)
+        generation = message.generation_atomic()
         for index, chunk in enumerate(message.chunks_non_atomic()):
             if isinstance(chunk, (BinaryChunk, TextChunk)) and name_matches(chunk, name):
                 return Found(activity, message, index, chunk, generation)
@@ -409,16 +409,18 @@ def _put(found, chunk):
 def _remove(found):
     """Убрать чанк найденного; сообщение без чанков — убрать и его. → удалось ли (не менялось ли под нами)."""
     try:
-        state.CTX.kernel_remove_chunk_atomic(found.activity, found.message.id, found.index,
-                                             expected_generation=found.generation)
-    except (MessageGenerationMismatchError, MessageNotFoundError):
+        outcome = state.CTX.kernel_cas_remove_chunk_atomic(found.generation, found.activity, found.message.id,
+                                                           found.index)
+    except MessageNotFoundError:
         return False
-    generation = state.CTX.kernel_get_generation_atomic(found.message)
+    if not outcome:
+        return False
     if found.message.chunk_count_non_atomic() == 0:
         try:
-            state.CTX.kernel_remove_message_atomic(found.activity, found.message.id, expected_generation=generation)
-        except (MessageGenerationMismatchError, MessageNotFoundError):
-            pass            # в пустое сообщение успели что-то положить — оно больше не наше пустое, остаётся
+            found.message.cas_remove_atomic(outcome.generation)
+        except (MessageNotFoundError, MessageNotInFeedError):
+            pass            # сообщение уже убрали — убирать нечего
+        # не применилось — в пустое сообщение успели что-то положить: оно больше не наше пустое, остаётся
     return True
 
 
