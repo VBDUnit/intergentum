@@ -59,6 +59,9 @@ JOURNAL_KINDS = (JOURNAL_EVENT_KIND, JOURNAL_ACT, JOURNAL_SHADOW, JOURNAL_ASSERT
 #: внутренние операции менеджеров (ТЗ §1 п.16). Менеджер блоков — скрытая подсистема: наружу только двери без блока.
 KERNEL_ONLY_DOORS = frozenset((
     'kernel_attach_event_loop_non_atomic', 'kernel_load_modules_non_atomic',
+    # Защищённые настройки: вопрос «файл хранилища?» задаёт сама дверь проверки файловых актов (ТЗ
+    # `TZ_kernel_protected_settings` §2.4) — модулю его задавать незачем, отдельной двери у контекста нет.
+    'kernel_check_protected_file_atomic',
     # Двери метасловарей носителей (ТЗ 1.15и, пакет В): модуль меняет мету её методами, дверь зовёт сама мета.
     'kernel_change_activity_meta_atomic', 'kernel_change_free_message_meta_atomic', 'kernel_change_chunk_meta_atomic',
     'kernel_change_module_meta_atomic',

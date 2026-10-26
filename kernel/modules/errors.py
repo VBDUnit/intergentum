@@ -78,3 +78,12 @@ class RemoteControlDeadError(ModuleError):
 
 class RemoteControlTransferError(ModuleError):
     """Пульт отдан не своим создателем или повторно (арх 060 «Пульты», П3–П4)."""
+
+
+class ProtectedSettingsError(ModuleError):
+    """Защищённые настройки модуля (ТЗ `TZ_kernel_protected_settings`; черновик архитектуры §9) — общий предок."""
+
+
+class ProtectedSettingsFileError(ProtectedSettingsError, PermissionError):
+    """Публичный файловый акт на файле защищённых настроек (`settings.bin`, его поколения и временные файлы,
+    `settings.lock`, файл главного ключа): эти файлы меняет и читает только приватный контур ядра `protected.*`."""

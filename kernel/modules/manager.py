@@ -22,6 +22,7 @@ from kernel import system_acts
 from kernel.action_context import (ActionFrame, FRAME_MODULE_FUNCTION, FRAME_PUBLIC_FUNCTION, FRAME_TASK, current_identity,
                                    current_module, frame_scope)
 from kernel.atomic import KernelGateError, atomic_operation
+from kernel.blocks import normalize_path
 from kernel.acts.errors import ActNotRegisteredError, ActRegistrationError
 from kernel.activities.model import MetaChangePayload
 from kernel.entities.meta import CARRIER_MODULE, DOOR_MODULE, Meta, MetaMutation, meta_route, set_meta_route
@@ -34,13 +35,13 @@ from kernel.lib.toml_update import TomlUpdateError
 from kernel.lib.validation import ValidationError, validate
 from kernel.integrity import IntegrityChecker, digest
 from kernel.acts import names as act_names
-from kernel.modules import discovery, loader, remote
+from kernel.modules import discovery, loader, protected, remote
 from kernel.modules.settings_watch import SettingsWatcher
 from kernel.modules.context import (JOURNAL_ACT, JOURNAL_ASSERTION, JOURNAL_CAPTURE_CONTEXT, JOURNAL_EFFECTOR, JOURNAL_EVENT_KIND,
                                     JOURNAL_FS_WATCHER, JOURNAL_REQUEST_HANDLER, JOURNAL_RUN_HOLD, JOURNAL_ACT_BLOCK, JOURNAL_STDIO_HANDLE,
                                     JOURNAL_PUBLIC_FUNCTION, JOURNAL_SHADOW, JOURNAL_SUBSCRIPTION, JOURNAL_TOOL,
                                     ModuleContext)
-from kernel.modules.errors import (ModuleContextTransferError, ModuleLoadError, ModuleNotLoadedError, SettingsChangedError, SettingsTextError,
+from kernel.modules.errors import (ProtectedSettingsFileError, ModuleContextTransferError, ModuleLoadError, ModuleNotLoadedError, SettingsChangedError, SettingsTextError,
                                    ModuleSettingsError, ModuleUnloadingError, ModulesAlreadyLoadedError,
                                    PublicFunctionClassError, PublicFunctionNotFoundError,
                                    PublicFunctionRegistrationError)
@@ -155,6 +156,8 @@ class KernelModuleManager(KernelSubsystem):
         settings = kernel.settings
         self._registry = EntityRegistry('modules.registry')              # имя → `_ModuleRecord`
         self._functions = EntityRegistry('modules.public_functions')    # (модуль, имя) → `_PublicFunction`
+        #: Регистр путей — по платформе (акт `sys.platform` в `_start`), как у менеджера блоков и наблюдателя ФС.
+        self._case_insensitive_paths = False
         self._table = ModulesTable()
         self._loaded_once = False
         self._order = []                                                # имена в порядке загрузки
@@ -174,6 +177,8 @@ class KernelModuleManager(KernelSubsystem):
 
     def _start(self):
         self._settings_watch.bind_acts()
+        platform = self._kernel.acts.kernel_get_act_atomic(act_names.PLATFORM_ACT_NAME).run().value
+        self._case_insensitive_paths = platform.system == 'Windows'
         self._kernel.events.set_owner_criticality_resolver(self._is_critical)
         errors = self._kernel.errors_or_none
         if errors is not None:
@@ -816,6 +821,22 @@ class KernelModuleManager(KernelSubsystem):
         """Загружен ли модуль; выгружающийся — уже «нет» (концепт 040)."""
         record = self._registry.get(name.casefold()) if isinstance(name, str) else None
         return record is not None and record.state == STATE_LOADED
+
+    @atomic_operation('modules.check_protected_file')
+    def kernel_check_protected_file_atomic(self, act_name, path):
+        """Ответ обёртке публичного файлового акта (ТЗ `TZ_kernel_protected_settings` §2.4, решение 26.10): файл
+        защищённых настроек в папке модуля — отказ `ProtectedSettingsFileError` и чтению, и записи; прочие файлы —
+        `None`. Относительный путь не проверяется (публичные `fs.*` его не разрешают — как у свопа)."""
+        if not isinstance(path, str) or not os.path.isabs(path):
+            return None
+        folder, name = os.path.split(normalize_path(path, self._case_insensitive_paths))
+        if not protected.is_store_file_name(name):
+            return None
+        for record in self._registry.values():
+            if normalize_path(record.path, self._case_insensitive_paths) == folder:
+                raise ProtectedSettingsFileError(f'{act_name}: {path} — файл защищённых настроек модуля '
+                                                 f'«{record.name}», для публичных fs.* закрыт')
+        return None
 
     @atomic_operation('modules.get_info')
     def kernel_get_module_info_atomic(self, name):
