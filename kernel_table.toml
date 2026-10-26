@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "adc9354d599ced9a3741233d8875c6ca"
+kernel_hash = "5a6461eebc09e11eabada857499d1a8c"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -39,7 +39,7 @@ kernel_hash = "adc9354d599ced9a3741233d8875c6ca"
 "kernel/acts/builtin/watch/__init__.py" = "f98c3de38a4f47f5050eb615a5b3b205"
 "kernel/acts/builtin/watch/watchers/__init__.py" = "a77b0c3085417ca867b54f9222c03b64"
 "kernel/acts/builtin/watch/watchers/bsd.py" = "1c79b41251c6b8649975e3cd0c2340dd"
-"kernel/acts/builtin/watch/watchers/linux.py" = "9d0da12b22f134d0c80f99da8aa635af"
+"kernel/acts/builtin/watch/watchers/linux.py" = "fcd30318534314cb661a70581dd98b60"
 "kernel/acts/builtin/watch/watchers/windows.py" = "568eb60fe078667b0e9d87934db992d1"
 "kernel/acts/errors.py" = "3d592a43427171ce47dd632feb6a4d38"
 "kernel/acts/guard.py" = "722fa725509b9bfd36a084ac2fcc7775"
