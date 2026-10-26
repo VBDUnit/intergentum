@@ -28,11 +28,14 @@ TOKEN_WORDS = None
 LINKS = None
 #: Подписка на «права изменились» у модуля ролей (id подписки) — для отписки в `unload`.
 GRANTS_SUBSCRIPTION = None
+#: Реестр просмотрщиков (`public/viewers.py`): id → `Viewer`; тип контента → id. Едет в снимок.
+VIEWERS = ConcurrentDict(name='gui-viewers')
+VIEWER_TYPES = ConcurrentDict(name='gui-viewer-types')
 
 
 def reset():
     global CTX, SETTINGS, ACTS, TOOLS, SERVERS, PORTS, TOKEN_WORDS, CONTRIBUTIONS, FUNCTIONS, SUBSCRIPTIONS, PALETTE_SUBSCRIPTIONS
-    global LINKS, GRANTS_SUBSCRIPTION
+    global LINKS, GRANTS_SUBSCRIPTION, VIEWERS, VIEWER_TYPES
     CTX = None
     SETTINGS = None
     ACTS = ()
@@ -46,3 +49,5 @@ def reset():
     PALETTE_SUBSCRIPTIONS = ()
     LINKS = None
     GRANTS_SUBSCRIPTION = None
+    VIEWERS = ConcurrentDict(name='gui-viewers')
+    VIEWER_TYPES = ConcurrentDict(name='gui-viewer-types')

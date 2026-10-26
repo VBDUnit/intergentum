@@ -68,6 +68,8 @@ class Broadcaster:
         self._streams = ConcurrentDict(name='gui-streams')
         #: Знак тела → слабая ссылка на чанк (тела по знаку из своих кадров, ТЗ §8.5).
         self.bodies = ConcurrentDict(name='gui-bodies')
+        #: Id чанка → та же слабая ссылка: бекенд-часть просмотрщика просят по id чанка из своих кадров.
+        self.chunk_ids = ConcurrentDict(name='gui-chunk-ids')
         #: Общие уведомления из синхронного мира (обработчики событий модулей): уходят в кольцо ближайшим тактом.
         self._pending = ConcurrentQueue(name='gui-pending-notices')
 
@@ -90,11 +92,14 @@ class Broadcaster:
 
     def _remember_bodies(self, frame):
         for body in frame.bodies:
-            self.bodies.set(body.token, weakref.ref(body.chunk))
-        if self.bodies.size() > BODIES_SWEEP:
-            for token, ref in self.bodies.snapshot():
-                if ref() is None:
-                    self.bodies.try_remove(token)
+            reference = weakref.ref(body.chunk)
+            self.bodies.set(body.token, reference)
+            self.chunk_ids.set(body.chunk.id.value, reference)
+        for table in (self.bodies, self.chunk_ids):
+            if table.size() > BODIES_SWEEP:
+                for key, ref in table.snapshot():
+                    if ref() is None:
+                        table.try_remove(key)
 
     def chunk_of(self, token):
         found, ref = self.bodies.try_get(token)
@@ -102,6 +107,11 @@ class Broadcaster:
         if found and chunk is None:
             self.bodies.try_remove(token)
         return chunk
+
+    def chunk_by_id(self, chunk_id):
+        """Бинарный чанк из своих кадров по id или `None` (умер или в кадрах этого интерфейса не бывал)."""
+        found, ref = self.chunk_ids.try_get(chunk_id) if isinstance(chunk_id, str) else (False, None)
+        return ref() if found else None
 
     def queue_notice(self, kind, value):
         """Общее уведомление из синхронного кода (ждать замка снятий нельзя): ляжет в кольцо ближайшим тактом."""

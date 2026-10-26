@@ -127,6 +127,8 @@ kernel_function = [
     "kernel_discard_tool_atomic",
     "kernel_drop_quarantine_atomic",
     "kernel_dump_strict_yaml_non_atomic",
+    "kernel_dump_yaml_document_non_atomic",
+    "kernel_dump_yaml_non_atomic",
     "kernel_edit_distance_atomic",
     "kernel_effector_exists_atomic",
     "kernel_emit_atomic",
@@ -248,6 +250,8 @@ kernel_function = [
     "kernel_list_protected_settings_async",
     "kernel_list_protected_settings_non_atomic",
     "kernel_load_modules_non_atomic",
+    "kernel_load_yaml_document_non_atomic",
+    "kernel_load_yaml_non_atomic",
     "kernel_mark_block_corrupted_atomic",
     "kernel_mark_chunk_corrupted_atomic",
     "kernel_match_wildcard_atomic",
@@ -1168,6 +1172,8 @@ event_derived = [
     "after_kernel_insert_message_at_atomic",
     "after_kernel_load_module_async",
     "after_kernel_load_modules_non_atomic",
+    "after_kernel_load_yaml_document_non_atomic",
+    "after_kernel_load_yaml_non_atomic",
     "after_kernel_register_act_atomic",
     "after_kernel_register_agent_room_tool_atomic",
     "after_kernel_register_assertion_atomic",
@@ -1249,6 +1255,8 @@ event_derived = [
     "before_kernel_insert_message_after_atomic",
     "before_kernel_insert_message_at_atomic",
     "before_kernel_load_modules_non_atomic",
+    "before_kernel_load_yaml_document_non_atomic",
+    "before_kernel_load_yaml_non_atomic",
     "before_kernel_register_act_atomic",
     "before_kernel_register_agent_room_tool_atomic",
     "before_kernel_register_assertion_atomic",
@@ -1384,6 +1392,7 @@ meta_key = [
     "recognizer.call_index",
     "recognizer.confirm_guid",
     "recognizer.deferred_checks",
+    "recognizer.interrupt",
     "recognizer.malformed_suspect",
     "recognizer.process_after_resume",
     "recognizer.refused",
@@ -2147,7 +2156,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 367
+kernel_function = 371
 kernel_class = 32
 global_variable = 5
 act = 140
@@ -2155,9 +2164,9 @@ assertion = 223
 effector = 41
 tool = 242
 event_semantic = 44
-event_derived = 165
+event_derived = 169
 event_module = 26
-meta_key = 86
+meta_key = 87
 setting = 467
 notification = 222
 module = 43

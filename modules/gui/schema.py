@@ -52,6 +52,13 @@ class UploadsSettings:
 
 
 @dataclasses.dataclass
+class ViewerSettings:
+    """Бекенд-части просмотрщиков (арх gui §13): срок одного вызова и общий кеш ответов."""
+    call_timeout_s: int = 60
+    cache_bytes: int = 256 * 1024 * 1024
+
+
+@dataclasses.dataclass
 class FeedSettings:
     keep_last: int = 200
 
@@ -114,6 +121,7 @@ class GuiSettings:
     stream: StreamSettings = dataclasses.field(default_factory=StreamSettings)
     limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
     uploads: UploadsSettings = dataclasses.field(default_factory=UploadsSettings)
+    viewer: ViewerSettings = dataclasses.field(default_factory=ViewerSettings)
     feed: FeedSettings = dataclasses.field(default_factory=FeedSettings)
     menu: MenuSettings = dataclasses.field(default_factory=MenuSettings)
     create_agent: CreateAgentSettings = dataclasses.field(default_factory=CreateAgentSettings)
@@ -134,6 +142,8 @@ RANGES = (
     ('limits.chunk_upload_max', 64 * 1024, None),
     ('uploads.keep_s', 1, None),
     ('uploads.wait_s', 1, None),
+    ('viewer.call_timeout_s', 1, None),
+    ('viewer.cache_bytes', 0, None),
     ('feed.keep_last', 0, None),
     ('menu.state_timeout_s', 1, None),
     ('create_agent.empty_max', 0, None),

@@ -146,10 +146,27 @@ class CapsTest(ReachCase):
     async def test_hello_has_caps_and_changes_come_as_notices(self):
         caps = self.hello_of(self.stream)['caps']
         self.assertEqual(caps, {'cancel_waits': True, 'draw_links': False, 'erase_links': False, 'empty_task': True,
+                                'create_agent': False, 'send_message': True,
                                 'note_one': False, 'note_two': False})
         for _ in range(self.state.SETTINGS.create_agent.empty_max):
             self.agent()
         self.assertTrue(await self.until(lambda: {'empty_task': False} in self.notices('caps')), self.notices('caps'))
+
+    async def test_rights_are_asked_on_events_not_on_ticks(self):
+        asked = []
+        original = self.server.reach.recognizer
+        self.server.reach.recognizer = lambda name, *args: asked.append(name) or original(name, *args)
+        try:
+            for _ in range(5):
+                await self.broadcaster.tick()
+            self.assertEqual(asked, [], 'такт прав не спрашивает')
+            self.grant(self.activity_id, 'create_agent', ('role', 'task', 'attachments'))
+            from modules.gui.handlers import links
+            await links.on_grants_changed(self.activity_id)            # «права изменились» у самой GUI
+            self.assertTrue(await self.until(lambda: {'create_agent': True} in self.notices('caps')),
+                            self.notices('caps'))
+        finally:
+            self.server.reach.recognizer = original
 
     async def test_grants_changed_reaches_windows_of_the_zone(self):
         has_event = any(info.name == 'subscribe_grants_changed_event_async'

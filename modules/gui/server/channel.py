@@ -16,6 +16,9 @@ FRAME = 0x10010
 NOTICE = 0x10011
 RESYNC = 0x10012
 SNAPSHOT = 0x10013
+#: Просмотрщики (блок `0x10100–0x101FF`, `protocol.md` §2): труба фронт-части к своей бекенд-части и структурный ответ.
+VIEWER_CALL = 0x10100
+VIEWER_RESULT = 0x10101
 
 #: Пульс — вырожденный блок (пустая последовательность значений).
 PULSE = kernel_serialize_non_atomic(())

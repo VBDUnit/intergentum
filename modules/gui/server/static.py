@@ -50,16 +50,20 @@ class StaticFiles:
         self._timeout = write_timeout
         self._root = frontend_root(ctx)
 
-    def _resolve(self, relative):
-        """Путь внутри папки фронтенда или `None` (выход за якорь, пустой путь)."""
+    def _resolve(self, relative, root):
+        """Путь внутри папки `root` или `None` (выход за якорь, пустой путь)."""
         try:
-            return self._ctx.kernel_sanitize_path_atomic(relative, self._root)
+            return self._ctx.kernel_sanitize_path_atomic(relative, root)
         except ValueError:                                 # PathSanitizeError — наследник ValueError
             return None
 
     async def serve(self, request, relative):
-        """Ответ файлом; нет файла — `False` (вызывающий отвечает 404)."""
-        path = self._resolve(relative or INDEX)
+        """Ответ файлом фронтенда; нет файла — `False` (вызывающий отвечает 404)."""
+        return await self.serve_from(request, self._root, relative or INDEX)
+
+    async def serve_from(self, request, root, relative, extra=None):
+        """Ответ файлом из папки `root` (фронтенд, файлы просмотрщиков); `extra` — заголовки сверх обычных."""
+        path = self._resolve(relative, root) if relative else None
         if path is None:
             return False
         try:
@@ -70,7 +74,7 @@ class StaticFiles:
         if is_dir:
             return False
         tag = f'"{size:x}-{modified.isoformat() if hasattr(modified, "isoformat") else modified}"'
-        headers = dict(ISOLATION, etag=tag, **{'cache-control': 'no-cache'})
+        headers = dict(ISOLATION, etag=tag, **{'cache-control': 'no-cache'}, **(extra or {}))
         request.started = True
         if request.headers.get('if-none-match') == tag:
             await self._transport.send(request.session, 304, headers, b'', False, self._timeout)

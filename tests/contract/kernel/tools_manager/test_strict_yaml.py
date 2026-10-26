@@ -36,11 +36,21 @@ class StrictYamlTest(ToolsContractCase):
                                   'g': -1.5, 'h': False})
 
     def test_outside_the_subset_is_an_error_with_a_position(self):
-        for text in ('a: &anchor x\n', 'a: *ref\n', 'a: [1, 2]\n', 'a: {b: c}\n', 'a: !tag x\n', 'a: "quoted"\n',
-                     "a: 'quoted'\n", 'a: x\n b: y\n', '- a\nb: c\n', 'a: x\na: y\n', 'a:\n\tb: c\n'):
+        for text in ('a: &anchor x\n', 'a: *ref\n', 'a: !tag x\n', 'a: >\n  folded\n', 'a: [&x 1]\n', 'a: {b: !t c}\n',
+                     'a: x\n b: y\n', '- a\nb: c\n', 'a: x\na: y\n', 'a:\n\tb: c\n', 'a: {b: 1, b: 2}\n'):
             with self.subTest(text=text), self.assertRaises(StrictYamlError) as caught:
                 strict_yaml.loads(text)
             self.assertIsInstance(caught.exception.line, int)
+
+    def test_quotes_and_flow_are_read(self):
+        """Строгий профиль либы YAML ядра (ТЗ «полный YAML в ядре» §8, решение 24.10): кавычки — всегда строка,
+        flow-список и flow-словарь — по тем же правилам, что блочные."""
+        parsed = strict_yaml.loads('a: [1, 2]\nb: {c: d, e: 1.5}\nq: "quoted"\ns: \'12\'\nt: "true"\n'
+                                   '"k y": [yes, "x\\ty", [n]]\n')[0]
+        self.assertEqual(parsed, {'a': [1, 2], 'b': {'c': 'd', 'e': 1.5}, 'q': 'quoted', 's': '12', 't': 'true',
+                                  'k y': ['yes', 'x\ty', ['n']]})
+        self.assertEqual(strict_yaml.loads('- [a,\n   b]  # comment\n- {x: 1}\n- "k": v\n  w: 2\n')[0],
+                         [['a', 'b'], {'x': 1}, {'k': 'v', 'w': 2}])
 
     def test_assertion_trees_in_yaml_and_toml_are_one_structure(self):
         kernel = self.make_tools_kernel()

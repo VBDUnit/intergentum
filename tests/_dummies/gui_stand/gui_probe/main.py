@@ -72,6 +72,11 @@ async def gui_palette_drop(palette, item, activity, context):
     return {'error': 'probe says no'}
 
 
+async def gui_probe_viewer_render(chunk_id, op, args, api):
+    """Бекенд просмотрщика публичной функцией (арх gui §8): `api` — от gui."""
+    return 'text/plain', f'fn {op} {api.size}'.encode()
+
+
 def subscribe_palette_items_changed_event_atomic(handler):
     LISTENERS.append(handler)
 
@@ -87,7 +92,7 @@ def fire(palette):
 
 
 FUNCTIONS = (gui_activity_settings_get, gui_activity_setting_get, gui_activity_settings_set, gui_activity_menu_state,
-             gui_activity_menu_click, gui_palette_items, gui_palette_targets, gui_palette_drop)
+             gui_activity_menu_click, gui_palette_items, gui_palette_targets, gui_palette_drop, gui_probe_viewer_render)
 
 
 ATOMIC = (subscribe_palette_items_changed_event_atomic, unsubscribe_palette_items_changed_event_atomic)

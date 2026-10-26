@@ -1,0 +1,195 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Реестр просмотрщиков чанков (арх gui §4 «скан `.gui/viewers/`», §8 публичные функции; ТЗ gui Э9).
+
+Просмотрщик — лицо типа контента в окне: песочная страница (фронт-часть: `index.html` + `*.js` / `*.css` + `assets/`) и,
+по желанию, бекенд-часть, которая рендерит для показа (`backend.py` в папке просмотрщика либо публичная функция модуля
+-поставщика `options.backend`; в одном просмотрщике — один из путей). Поставщик о GUI не знает, GUI о типах не знает.
+
+Два пути регистрации, одна запись: скан `.gui/viewers/<имя>/viewer.toml` всех модулей (основной механизм; от имени
+модуля-владельца папки) и публичная функция `gui_register_chunk_viewer(content_type, viewer_dir, options)` (вызывающий
+модуль — владелец). Тип занят другим модулем — `ViewerTypeTakenError`. Обе функции — атомарно-быстрые: запись в реестр;
+файлы читаются лениво, при первом запросе страницы.
+
+Id просмотрщика — `<модуль>.<имя папки>`: имя папки уникально в модуле, модуль — в системе.
+
+Реестр — кухня модуля, невосстановимая наблюдением (поставщики регистрируют при старте, а после вливания снимка старта
+нет): едет в снимок I-состоянием модуля (`get_i_state`), восстанавливается в `restore_state`."""
+import dataclasses
+import os
+
+from sync.collections_concurrent import ConcurrentDict
+
+from modules.gui import state
+
+MODULE = 'gui'
+OPTION_KEYS = ('interactive', 'wants_wheel', 'event_tool')
+
+
+class ViewerTypeTakenError(ValueError):
+    """Тип контента уже обслуживает просмотрщик другого модуля."""
+
+
+class ViewerNotOwnedError(ValueError):
+    """Снимать регистрацию может только модуль, который её сделал."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Viewer:
+    module: str
+    name: str
+    folder: str
+    #: `interactive`, `wants_wheel`, `event_tool` — как в манифесте.
+    options: tuple
+    #: Имя публичной функции поставщика или `None`.
+    backend: str | None
+    #: Есть ли `backend.py` в папке.
+    backend_file: bool
+    #: Явный порядок файлов (`scripts`, `styles` манифеста) или пусто — по именам.
+    scripts: tuple = ()
+    styles: tuple = ()
+
+    @property
+    def id(self):
+        return f'{self.module}.{self.name}'
+
+    @property
+    def has_backend(self):
+        return self.backend is not None or self.backend_file
+
+    def as_value(self):
+        """Запись для снимка — значение замкнутого набора 078."""
+        return {'module': self.module, 'name': self.name, 'folder': self.folder, 'options': dict(self.options),
+                'backend': self.backend, 'backend_file': self.backend_file, 'scripts': list(self.scripts),
+                'styles': list(self.styles)}
+
+    @classmethod
+    def from_value(cls, value):
+        return cls(value['module'], value['name'], value['folder'], tuple(sorted(value['options'].items())),
+                   value['backend'], value['backend_file'], tuple(value['scripts']), tuple(value['styles']))
+
+
+def options_of(options):
+    """Опции манифеста или вызова → кортеж пар (только известные ключи; неизвестные — ошибка, чтобы опечатка не
+    проглатывалась)."""
+    options = dict(options or {})
+    unknown = sorted(set(options) - set(OPTION_KEYS) - {'backend'})
+    if unknown:
+        raise ValueError(f'неизвестные опции просмотрщика: {", ".join(unknown)}')
+    out = {'interactive': bool(options.get('interactive', False)), 'wants_wheel': bool(options.get('wants_wheel', False)),
+           'event_tool': options.get('event_tool') if isinstance(options.get('event_tool'), str) else None}
+    return tuple(sorted(out.items()))
+
+
+def reset():
+    state.VIEWERS = ConcurrentDict(name='gui-viewers')
+    state.VIEWER_TYPES = ConcurrentDict(name='gui-viewer-types')
+
+
+def _announce():
+    for server in state.SERVERS.values_snapshot():
+        server.broadcaster.queue_notice('viewers', registry_value())
+
+
+def registry_value():
+    """Реестр для фронтенда: тип → `{viewer, interactive, wants_wheel, backend}` (`event_tool` — до обратного канала
+    не отдаётся)."""
+    out = {}
+    for content_type, viewer_id in state.VIEWER_TYPES.snapshot():
+        found, viewer = state.VIEWERS.try_get(viewer_id)
+        if found:
+            options = dict(viewer.options)
+            out[content_type] = {'viewer': viewer_id, 'interactive': options['interactive'],
+                                 'wants_wheel': options['wants_wheel'], 'backend': viewer.has_backend}
+    return out
+
+
+def register(ctx, owner, content_types, viewer):
+    """Записать просмотрщик на типы (одна операция в цикле модуля: проверка занятости и запись без уступки)."""
+    normalized = [ctx.kernel_normalize_type_hint_atomic(content_type) for content_type in content_types]
+    for content_type in normalized:
+        found, taken = state.VIEWER_TYPES.try_get(content_type)
+        if found and taken.split('.', 1)[0] != owner:
+            raise ViewerTypeTakenError(f'тип «{content_type}» уже обслуживает просмотрщик «{taken}»')
+    state.VIEWERS.set(viewer.id, viewer)
+    for content_type in normalized:
+        state.VIEWER_TYPES.set(content_type, viewer.id)
+    _announce()
+    return normalized
+
+
+def viewer_for_type(content_type):
+    found, viewer_id = state.VIEWER_TYPES.try_get(state.CTX.kernel_normalize_type_hint_atomic(content_type))
+    if not found:
+        return None
+    return state.VIEWERS.try_get(viewer_id)[1]
+
+
+def viewer_by_id(viewer_id):
+    return state.VIEWERS.try_get(viewer_id)[1] if isinstance(viewer_id, str) else None
+
+
+def _caller(ctx):
+    """Модуль, позвавший публичную функцию: ближайший кадр контекста действия не модуля gui."""
+    for frame in reversed(ctx.kernel_get_action_context_atomic()):
+        module = getattr(frame, 'module', None)
+        if module and module != MODULE:
+            return module
+    raise ValueError('регистрация просмотрщика без модуля-вызывающего')
+
+
+# --- публичные функции (атомарно-быстрые) ---
+
+def gui_register_chunk_viewer(content_type, viewer_dir, options=None):
+    ctx = state.CTX
+    owner = _caller(ctx)
+    options = dict(options or {})
+    folder = viewer_dir if os.path.isabs(viewer_dir) else os.path.join(ctx.kernel_get_module_info_atomic(owner).path,
+                                                                          viewer_dir)
+    backend = options.get('backend') if isinstance(options.get('backend'), str) and options.get('backend') else None
+    viewer = Viewer(owner, os.path.basename(os.path.normpath(folder)), folder, options_of(options), backend, False)
+    register(ctx, owner, (content_type,), viewer)
+    return None
+
+
+def gui_unregister_chunk_viewer(content_type):
+    ctx = state.CTX
+    owner = _caller(ctx)
+    normalized = ctx.kernel_normalize_type_hint_atomic(content_type)
+    found, viewer_id = state.VIEWER_TYPES.try_get(normalized)
+    if not found:
+        return None
+    if viewer_id.split('.', 1)[0] != owner:
+        raise ViewerNotOwnedError(f'тип «{normalized}» зарегистрировал другой модуль')
+    state.VIEWER_TYPES.try_remove(normalized)
+    if viewer_id not in {value for _, value in state.VIEWER_TYPES.snapshot()}:
+        state.VIEWERS.try_remove(viewer_id)
+    _announce()
+    return None
+
+
+FUNCTIONS = (
+    ('gui_register_chunk_viewer', gui_register_chunk_viewer,
+     'Зарегистрировать просмотрщик своего типа контента: папка песочной страницы и опции (interactive, wants_wheel, '
+     'event_tool, backend — имя своей публичной функции рендера для показа).'),
+    ('gui_unregister_chunk_viewer', gui_unregister_chunk_viewer, 'Снять свой просмотрщик типа контента.'),
+)
+
+
+# --- снимок ---
+
+def i_state():
+    return {'viewers': [viewer.as_value() for _, viewer in state.VIEWERS.snapshot()],
+            'types': dict(state.VIEWER_TYPES.snapshot())}
+
+
+def restore(value):
+    """Реестр из I-состояния снимка. Записи нет — реестр как есть: набор модулей процесса тот же, их скан уже прошёл."""
+    if not value:
+        return
+    reset()
+    for item in value['viewers']:
+        viewer = Viewer.from_value(item)
+        state.VIEWERS.set(viewer.id, viewer)
+    for content_type, viewer_id in value['types'].items():
+        state.VIEWER_TYPES.set(content_type, viewer_id)

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+types = ["text/x-probe-fn"]
+backend = "gui_probe_viewer_render"

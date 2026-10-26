@@ -89,7 +89,7 @@ class GuiStandCase(SnapshotsAsyncContractCase):
         self.assertTrue(await self.wait_for(lambda: self.state.CONTRIBUTIONS is not None), 'скан .gui не прошёл')
 
     #: Пробник нарочно несёт битый файл `.gui` — это его ожидаемое предупреждение.
-    EXPECTED = ('gui.gui_file_invalid',)
+    EXPECTED = ('gui.gui_file_invalid', 'gui.viewer_manifest_invalid')
 
     def assert_no_warnings(self, kernel, allowed=()):
         super().assert_no_warnings(kernel, tuple(allowed) + self.EXPECTED)
