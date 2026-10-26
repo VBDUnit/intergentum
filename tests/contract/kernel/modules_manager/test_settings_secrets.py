@@ -125,6 +125,15 @@ class UpdateInPlaceTest(_SecretsCase):
                          (False, None))
 
 
+class DottedSectionUpdateTest(_SecretsCase):
+    async def test_plain_value_in_a_dotted_section_is_updated_in_place(self):
+        """Замена по месту в секции с точкой (`[providers.alpha]`) — не секрет, обычное значение: правщик ядра понимает
+        имя секции путём ключей."""
+        await self.ctx.kernel_update_module_settings_async({('providers.alpha', 'url'): 'https://alpha2.invalid'})
+        self.assertIn('url = "https://alpha2.invalid"', self.file())
+        self.assertIn('[providers.beta]\nurl = "https://beta.invalid"', self.file(), 'соседняя секция цела')
+
+
 class WatcherTest(_SecretsCase):
     """Вписанное руками на ходу забирает и наблюдатель настроек; в событие изменения секрет не попадает."""
 

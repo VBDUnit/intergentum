@@ -80,6 +80,18 @@ class TomlUpdateTest(FmaosTestCase):
         out = update_values('[a]\nx = 1\n', {('a', 'y'): 'line\nbreak'})
         self.assertEqual(tomllib.loads(out)['a']['y'], 'line\nbreak')
 
+    def test_dotted_sections_are_key_paths(self):
+        """Секция — путь ключей TOML: `[providers.alpha]` — вложенная таблица, не ключ `'providers.alpha'`; заголовок
+        и адрес сравниваются путями (пробелы вокруг точек, ключи в кавычках — как у `tomllib`)."""
+        text = '[providers]\n\n[providers.alpha]\nurl = "a"   # адрес\ntoken = "x"\n\n[ providers . "b.c" ]\nurl = "b"\n'
+        out = update_values(text, {('providers.alpha', 'token'): '', ('providers."b.c"', 'url'): 'bb'})
+        self.assertEqual(tomllib.loads(out), {'providers': {'alpha': {'url': 'a', 'token': ''}, 'b.c': {'url': 'bb'}}})
+        self.assertIn('url = "a"   # адрес', out)
+        added = update_values(text, {('providers.gamma', 'url'): 'g'})
+        self.assertEqual(tomllib.loads(added)['providers']['gamma'], {'url': 'g'})
+        with self.assertRaises(TomlUpdateError):
+            update_values('[a.b]\nx = 1\n[ a . b ]\n', {('a.b', 'x'): 2})
+
 
 class NotKernelNameTest(FmaosTestCase):
     def test_kernel_in_every_disguise_is_refused(self):
