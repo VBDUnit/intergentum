@@ -40,9 +40,13 @@ def _acts(ctx):
 def _public_functions(ctx):
     from kernel.modules import FUNCTION_ASYNC
     from modules.gui.public import own
+    from kernel.modules import FUNCTION_ATOMIC
+    from modules.gui.public import viewers
     for name, function, description in own.FUNCTIONS:
         ctx.kernel_register_public_function_atomic(name, function, description, FUNCTION_ASYNC)
-    state.FUNCTIONS = tuple(name for name, *_ in own.FUNCTIONS)
+    for name, function, description in viewers.FUNCTIONS:
+        ctx.kernel_register_public_function_atomic(name, function, description, FUNCTION_ATOMIC)
+    state.FUNCTIONS = tuple(name for name, *_ in own.FUNCTIONS + viewers.FUNCTIONS)
 
 
 def _tools(ctx):
@@ -106,7 +110,10 @@ def unload(ctx):
 
 
 def get_i_state(ctx, capture, tool_activities):
-    return None
+    """Реестр просмотрщиков — кухня модуля, невосстановимая наблюдением (арх gui §4)."""
+    from modules.gui.public import viewers
+    value = viewers.i_state()
+    return value if value['viewers'] else None
 
 
 def get_p_state(ctx, capture, tool_activities, prev_i, prev_p_list):
@@ -114,6 +121,8 @@ def get_p_state(ctx, capture, tool_activities, prev_i, prev_p_list):
 
 
 def restore_state(ctx, i_state, p_state_list, load_params):
+    from modules.gui.public import viewers
+    viewers.restore(i_state)
     return None
 
 

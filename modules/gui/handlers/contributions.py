@@ -10,6 +10,7 @@
 import functools
 
 from kernel.modules import FUNCTION_ATOMIC
+from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 
 from modules.gui import state
 from modules.gui.contributions.scan import Scanner
@@ -33,6 +34,7 @@ async def on_all_modules_loaded(payload):
     ctx = state.CTX
     found = await Scanner(ctx).scan()
     state.CONTRIBUTIONS = found
+    _register_viewers(ctx, found)
     subscribed = []
     for module in sorted({palette.module for palette in found.palettes}):
         if _has(ctx, module, SUBSCRIBE):
@@ -40,6 +42,20 @@ async def on_all_modules_loaded(payload):
             ctx.kernel_call_module_function_atomic(module, SUBSCRIBE, handler)
             subscribed.append((module, handler))
     state.PALETTE_SUBSCRIPTIONS = tuple(subscribed)
+
+
+def _register_viewers(ctx, found):
+    """Просмотрщики из `.gui/viewers/` — в реестр от имени модуля-владельца папки (арх gui §4)."""
+    from modules.gui.public import viewers
+    for types, viewer in found.viewers:
+        try:
+            registered = viewers.register(ctx, viewer.module, types, viewer)
+        except viewers.ViewerTypeTakenError as error:
+            ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.viewer_manifest_invalid',
+                                     {'module': viewer.module, 'folder': viewer.name, 'reason': str(error)})
+            continue
+        ctx.kernel_notify_atomic(SEVERITY_INFO, 'gui.viewer_registered',
+                                 {'viewer': viewer.id, 'types': list(registered), 'backend': viewer.has_backend})
 
 
 def unsubscribe_palettes(ctx):

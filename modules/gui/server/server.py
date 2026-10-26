@@ -21,6 +21,7 @@ from modules.gui import state, texts
 from modules.gui.server import channel
 from modules.gui.contributions.contracts import Contracts
 from modules.gui.handlers import links
+from modules.gui.public import viewers
 from modules.gui.server.actions import ToolIntents
 from modules.gui.server.calls import Calls
 from modules.gui.server.auth import TokenGate
@@ -34,6 +35,7 @@ from modules.gui.server.static import StaticFiles
 from modules.gui.server.stream import Broadcaster
 from modules.gui.server.transport import Transport
 from modules.gui.server.uploads import Uploads
+from modules.gui.server.viewers import ViewerRoutes
 
 #: Класс доклада о поломке обработки запроса (ответ архитектора на В14): это код тела тула `launch_gui`.
 REQUEST_ERROR_KIND = 'tool_body_error'
@@ -55,8 +57,8 @@ class GuiServer:
         self.stopped = AsyncManualResetEvent(name=f'gui-server-stopped:{config.port}')
         #: Запросы, чьё тело ещё приходит порциями: талон сессии → `Request`.
         self._requests = ConcurrentDict(name='gui-requests-with-body')
-        self.routes = Routes(self._transport, StaticFiles(ctx, self._transport, self._timeout), TokenGate(ctx, config),
-                             settings, self._timeout)
+        self.static = StaticFiles(ctx, self._transport, self._timeout)
+        self.routes = Routes(self._transport, self.static, TokenGate(ctx, config), settings, self._timeout)
         self.calls = Calls(ctx, activity_id, self.is_alive)
         self.uploads = Uploads(ctx, self, settings)
         self.broadcaster = Broadcaster(ctx, room_id, settings, self.is_alive, on_tick=self._on_tick)
@@ -71,6 +73,8 @@ class GuiServer:
         self.reach = Reach(ctx, self, contracts)
         self.reach.register(self.commands)
         SettingsWindow(ctx, self).register(self.commands)
+        self.viewer_routes = ViewerRoutes(ctx, self, self._transport, self.static, settings, self._timeout)
+        self.viewer_routes.register(self.routes)
 
     def _on_tick(self):
         """Такт трансляции: ловля итогов вызовов и выброс загрузок ушедших окон."""
@@ -123,7 +127,7 @@ class GuiServer:
                 'language_next': pending.get('kernel_language'),
                 'look': {'agent_size': [settings.nodes.agent_w, settings.nodes.agent_h],
                          'tool_size': [settings.nodes.tool_w, settings.nodes.tool_h]},
-                'lan_urls': [], 'qr': None, 'caps': self.reach.snapshot()}
+                'lan_urls': [], 'qr': None, 'caps': self.reach.snapshot(), 'viewers': viewers.registry_value()}
 
     def agents_in_zone(self):
         """Сколько живых агентов в зоне интерфейса."""

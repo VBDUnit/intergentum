@@ -16,7 +16,7 @@ import dataclasses
 import os
 import tomllib
 
-from kernel.modules import STATE_LOADED
+from kernel.modules import FUNCTION_ASYNC, STATE_LOADED
 from kernel.notifications import SEVERITY_WARNING
 
 from modules.gui import texts
@@ -86,6 +86,8 @@ class Contributions:
     texts: dict = dataclasses.field(default_factory=dict)
     #: Права для GUI-активности из `.gui/rights/`: кортежи `(модуль, имя файла, список прав)`.
     rights: tuple = ()
+    #: Просмотрщики из `.gui/viewers/<имя>/`: кортежи `(типы, Viewer)`.
+    viewers: tuple = ()
 
     def tab(self, module, tab):
         return next((item for item in self.tabs if item.module == module and item.tab == tab), None)
@@ -312,6 +314,68 @@ class Scanner:
     async def _read_text(self, path):
         return (await self._run(READ_ACT, path)).decode('utf-8')
 
+    async def _exists(self, path):
+        try:
+            await self._run(INFO_ACT, path)
+            return True
+        except OSError:
+            return False
+
+    async def _viewers(self, module, folder):
+        """Просмотрщики модуля: подпапка на просмотрщик с `viewer.toml` и `index.html` (арх gui §4). Негодный —
+        WARNING `gui.viewer_manifest_invalid` (модуль, папка, причина), остальные живут."""
+        if not await self._is_dir(folder):
+            return []
+        out, seen = [], {}
+        for entry in sorted(await self._run(LIST_ACT, folder)):
+            name, is_file = entry[0], entry[2]
+            if is_file:
+                continue
+            path = os.path.join(folder, name)
+            try:
+                types, viewer = await self._viewer(module, name, path)
+            except (ValueError, OSError) as error:
+                self._viewer_invalid(module, name, error)
+                continue
+            twice = sorted(set(types) & set(seen))
+            if twice:
+                self._viewer_invalid(module, name, f'тип {twice[0]} уже у просмотрщика «{seen[twice[0]]}» этого модуля')
+                continue
+            seen.update({content_type: name for content_type in types})
+            out.append((types, viewer))
+        return out
+
+    async def _viewer(self, module, name, path):
+        from modules.gui.public.viewers import Viewer, options_of
+        manifest = _toml(await self._read_text(os.path.join(path, 'viewer.toml')))
+        types = manifest.get('types')
+        if not isinstance(types, list) or not types or not all(isinstance(item, str) and item for item in types):
+            raise InvalidContribution('types — непустой список подсказок типа')
+        if not await self._exists(os.path.join(path, 'index.html')):
+            raise InvalidContribution('нет index.html')
+        backend = manifest.get('backend')
+        if backend is not None and (not isinstance(backend, str) or not backend):
+            raise InvalidContribution('backend — имя публичной функции модуля')
+        backend_file = await self._exists(os.path.join(path, 'backend.py'))
+        if backend and backend_file:
+            raise InvalidContribution('бекенд — либо backend.py, либо backend в манифесте, не оба')
+        if backend and not any(info.name == backend and info.function_class == FUNCTION_ASYNC
+                               for info in self._ctx.kernel_get_module_public_functions_atomic(module)):
+            raise InvalidContribution(f'backend «{backend}» — не асинхронная публичная функция модуля')
+        lists = {}
+        for key in ('scripts', 'styles'):
+            value = manifest.get(key, [])
+            if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
+                raise InvalidContribution(f'{key} — список имён файлов папки')
+            lists[key] = tuple(value)
+        options = options_of(manifest.get('options'))
+        types = tuple(self._ctx.kernel_normalize_type_hint_atomic(item) for item in types)
+        return types, Viewer(module, name, path, options, backend, backend_file, lists['scripts'], lists['styles'])
+
+    def _viewer_invalid(self, module, name, reason):
+        self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.viewer_manifest_invalid',
+                                       {'module': module, 'folder': name, 'reason': str(reason)})
+
     def _invalid(self, module, path, reason):
         self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.gui_file_invalid',
                                        {'module': module, 'file': path, 'reason': str(reason)})
@@ -331,6 +395,7 @@ class Scanner:
     async def scan(self):
         found = Contributions()
         tabs, menus, palettes, about, subtitles, announcements, bank, rights = [], [], [], [], [], [], {}, []
+        viewers = []
         for info in self._ctx.kernel_get_modules_atomic(STATE_LOADED):
             root = os.path.join(info.path, GUI_DIR)
             if not await self._is_dir(root):
@@ -375,6 +440,8 @@ class Scanner:
                 return parse_right(self._ctx, module, name, text)
             rights += await self._each(module, os.path.join(root, 'rights'), '.yaml', right)
 
+            viewers += await self._viewers(module, os.path.join(root, 'viewers'))
+
             for name, parse, target in (('about.toml', parse_about, about), ('texts.toml', parse_texts, None)):
                 path = os.path.join(root, name)
                 try:
@@ -394,4 +461,4 @@ class Scanner:
                                    menus=tuple(sorted(menus, key=lambda m: (m.order, m.module, m.group))),
                                    palettes=tuple(sorted(palettes, key=lambda p: (p.order, p.module, p.palette))),
                                    about=tuple(about), subtitles=tuple(subtitles), announcements=tuple(announcements),
-                                   texts=bank, rights=tuple(rights))
+                                   texts=bank, rights=tuple(rights), viewers=tuple(viewers))
