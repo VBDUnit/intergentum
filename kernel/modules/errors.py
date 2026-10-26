@@ -87,3 +87,15 @@ class ProtectedSettingsError(ModuleError):
 class ProtectedSettingsFileError(ProtectedSettingsError, PermissionError):
     """Публичный файловый акт на файле защищённых настроек (`settings.bin`, его поколения и временные файлы,
     `settings.lock`, файл главного ключа): эти файлы меняет и читает только приватный контур ядра `protected.*`."""
+
+
+class ProtectedSettingsLimitError(ProtectedSettingsError, ValueError):
+    """Защищённая настройка вне лимитов (форма, размер, синхронная дверь не для такого значения или файла)."""
+
+
+class ProtectedSettingsCorruptedError(ProtectedSettingsError):
+    """Файл защищённых настроек модуля не читается ни в одной версии: поверх него не пишется; выход — сброс."""
+
+
+class ProtectedSettingsKeyError(ProtectedSettingsError):
+    """Главный ключ защищённых настроек потерян или не читается: файлы модулей не читаются и не перезаписываются."""

@@ -4,7 +4,8 @@
 from kernel.modules.context import CONTEXT_SHAPED_DOORS, JOURNAL_KINDS, KERNEL_ONLY_DOORS, ModuleContext
 from kernel.modules.errors import (ModuleContextDeadError, ModuleContextTransferError, ModuleError, ModuleLoadError,
                                    RemoteControlDeadError, RemoteControlShapeError, RemoteControlTransferError,
-                                   ProtectedSettingsError, ProtectedSettingsFileError,
+                                   ProtectedSettingsError, ProtectedSettingsFileError, ProtectedSettingsLimitError,
+                                   ProtectedSettingsCorruptedError, ProtectedSettingsKeyError,
                                    ModuleNotLoadedError, ModuleSettingsError, ModuleUnloadingError,
                                    ModulesAlreadyLoadedError, PublicFunctionClassError, PublicFunctionNotFoundError,
                                    PublicFunctionRegistrationError, SettingsChangedError, SettingsTextError)
@@ -24,7 +25,8 @@ from kernel.modules.remote import RemoteControl, remote_control
 __all__ = (
     'KernelModuleManager', 'ModuleContext', 'ModuleContextProtocol', 'KERNEL_ONLY_DOORS', 'CONTEXT_SHAPED_DOORS',
     'remote_control', 'RemoteControl', 'RemoteControlShapeError', 'RemoteControlDeadError', 'RemoteControlTransferError',
-    'ProtectedSettingsError', 'ProtectedSettingsFileError',
+    'ProtectedSettingsError', 'ProtectedSettingsFileError', 'ProtectedSettingsLimitError',
+    'ProtectedSettingsCorruptedError', 'ProtectedSettingsKeyError',
     'JOURNAL_KINDS', 'ModuleError', 'ModuleLoadError', 'ModulesAlreadyLoadedError', 'ModuleNotLoadedError',
     'ModuleUnloadingError', 'PublicFunctionNotFoundError', 'PublicFunctionClassError',
     'PublicFunctionRegistrationError', 'ModuleContextDeadError', 'ModuleContextTransferError', 'ModuleSettingsError',

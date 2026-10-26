@@ -20,6 +20,7 @@ from kernel.acts import names as act_names
 from kernel.acts.builtin._shared import check_bytes, check_path, diag, step_sanity
 from kernel.acts.errors import ActRefusedValueError
 from kernel.acts.model import KIND_BARE, PRIVATE, SYNC, ASYNC, ActArgument
+from sync.shared_memory import FileRangeMutex, LockFile
 from sync.threads import run_blocking
 
 READ = ('filesystem', 'local')
@@ -30,6 +31,10 @@ STEP_DEADLINE = 60.0
 TMP_SUFFIX = '.tmp'
 #: Права файла главного ключа на POSIX: только владельцу.
 KEY_MODE = 0o600
+#: Уровень замка записи хранилища в иерархии слоя: ниже `KernelLock` (0). Замок берут только вне замка ядра (двери
+#: хранилища — неатомарные и асинхронные), а под ним зовут акты, оповещения и случайность ядра — всё это внутренние
+#: замки; внешний — меньший уровень (арх 006 «иерархия захвата»).
+LEVEL_PROTECTED_WRITE = -1
 
 
 def _read_or_none(path):
@@ -180,6 +185,37 @@ def key_write(path, data):
     return len(data)
 
 
+# --- замок записи: межпроцессный файловый замок под талоном (ОС отпускает его при смерти держателя) ---
+
+def lock(path, deadline_sec):
+    """Взять замок записи по файлу замков `path` (байт 0), ждать не дольше `deadline_sec` → талон. Отпустить —
+    `protected.unlock` тем же потоком."""
+    path = check_path(path)
+    if not isinstance(deadline_sec, (int, float)) or isinstance(deadline_sec, bool) or deadline_sec <= 0:
+        raise ActRefusedValueError(f'срок ожидания замка — положительные секунды, получено {deadline_sec!r}')
+    lock_file = LockFile.open(path, create=True)
+    mutex = FileRangeMutex(lock_file, 0, name=f'protected:{path}', level=LEVEL_PROTECTED_WRITE)
+    try:
+        mutex.acquire(step_sanity(float(deadline_sec)))
+    except BaseException:
+        lock_file.close()
+        raise
+    return [lock_file, mutex]
+
+
+def unlock(talon, *, quarantine):
+    lock_file, mutex = quarantine.revoke_talon(talon)
+    try:
+        mutex.release()
+    finally:
+        lock_file.close()
+    return None
+
+
+def lock_talon(path, deadline_sec, *, quarantine):
+    return quarantine.issue_talon(lock(path, deadline_sec))
+
+
 # --- асинхронные близнецы: тот же шаг в пуле слоя с дедлайном ---
 
 async def read_async(path):
@@ -228,6 +264,11 @@ def _acts(kernel=None):
                (P,))
         + pair(act_names.PROTECTED_KEY_WRITE_ACT_NAME, key_write, key_write_async, WRITE,
                'атомарно записать файл главного ключа (POSIX — 0600)', (P, D))
+        + (ActSpec(act_names.PROTECTED_LOCK_ACT_NAME, lock_talon, READ,
+                   (P, ActArgument('deadline_sec', kind='number')), SYNC, 'взять замок записи хранилища → талон',
+                   KIND_BARE, PRIVATE),
+           ActSpec(act_names.PROTECTED_UNLOCK_ACT_NAME, unlock, READ, (ActArgument('talon', kind='talon'),), SYNC,
+                   'отпустить замок записи по талону', KIND_BARE, PRIVATE))
     )
 
 

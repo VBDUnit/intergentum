@@ -127,7 +127,13 @@ PROTECTED_KEY_WRITE_ACT_NAME = 'protected.key_write'
 #: Синхронные акты домена; у каждого — асинхронный близнец с окончанием `_async` (как у `fs.*`).
 PROTECTED_SYNC_ACT_NAMES = (PROTECTED_READ_ACT_NAME, PROTECTED_READ_GENERATION_ACT_NAME, PROTECTED_COMMIT_ACT_NAME,
                             PROTECTED_RESET_ACT_NAME, PROTECTED_KEY_READ_ACT_NAME, PROTECTED_KEY_WRITE_ACT_NAME)
-PROTECTED_ACT_NAMES = PROTECTED_SYNC_ACT_NAMES + tuple(f'{name}_async' for name in PROTECTED_SYNC_ACT_NAMES)
+#: Замок записи хранилища (межпроцессный файловый замок под талоном): только синхронные — его берут и отпускают в
+#: одном потоке, шагом записи в пуле слоя у асинхронных дверей.
+PROTECTED_LOCK_ACT_NAME = 'protected.lock'
+PROTECTED_UNLOCK_ACT_NAME = 'protected.unlock'
+PROTECTED_LOCK_ACT_NAMES = (PROTECTED_LOCK_ACT_NAME, PROTECTED_UNLOCK_ACT_NAME)
+PROTECTED_ACT_NAMES = (PROTECTED_SYNC_ACT_NAMES + tuple(f'{name}_async' for name in PROTECTED_SYNC_ACT_NAMES)
+                       + PROTECTED_LOCK_ACT_NAMES)
 
 # --- домен `watch`: наблюдение за файлами ОС (приватные; менеджер блоков и наблюдатель настроек менеджера модулей) ---
 WATCH_BEGIN_ACT_NAME = 'watch.begin'

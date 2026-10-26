@@ -65,6 +65,7 @@ from kernel.errors.kinds import ErrorKind
 from sync.base import deadline_sanity
 from sync.errors import WaitExhaustedError
 from sync.tasks import TaskHandle
+from sync.threads import run_blocking
 from kernel.multimodal.errors import EffectorInUseError, EffectorNotRegisteredError
 from kernel.rules.errors import AssertionRegistrationError
 
@@ -158,6 +159,8 @@ class KernelModuleManager(KernelSubsystem):
         self._functions = EntityRegistry('modules.public_functions')    # (модуль, имя) → `_PublicFunction`
         #: Регистр путей — по платформе (акт `sys.platform` в `_start`), как у менеджера блоков и наблюдателя ФС.
         self._case_insensitive_paths = False
+        #: Защищённые настройки модулей (ТЗ `TZ_kernel_protected_settings`): файлы в папках модулей, ключ рядом с ядром.
+        self._protected = protected.ProtectedStore(kernel, self._notify)
         self._table = ModulesTable()
         self._loaded_once = False
         self._order = []                                                # имена в порядке загрузки
@@ -179,6 +182,7 @@ class KernelModuleManager(KernelSubsystem):
         self._settings_watch.bind_acts()
         platform = self._kernel.acts.kernel_get_act_atomic(act_names.PLATFORM_ACT_NAME).run().value
         self._case_insensitive_paths = platform.system == 'Windows'
+        self._protected.bind_acts(self._kernel.acts)
         self._kernel.events.set_owner_criticality_resolver(self._is_critical)
         errors = self._kernel.errors_or_none
         if errors is not None:
@@ -829,7 +833,12 @@ class KernelModuleManager(KernelSubsystem):
         `None`. Относительный путь не проверяется (публичные `fs.*` его не разрешают — как у свопа)."""
         if not isinstance(path, str) or not os.path.isabs(path):
             return None
-        folder, name = os.path.split(normalize_path(path, self._case_insensitive_paths))
+        normalized = normalize_path(path, self._case_insensitive_paths)
+        key = normalize_path(self._protected.key_path(), self._case_insensitive_paths)
+        if normalized in (key, key + protected.KEY_LOCK_SUFFIX, key + protected.TMP_SUFFIX):
+            raise ProtectedSettingsFileError(f'{act_name}: {path} — файл главного ключа защищённых настроек, для '
+                                             f'публичных fs.* закрыт')
+        folder, name = os.path.split(normalized)
         if not protected.is_store_file_name(name):
             return None
         for record in self._registry.values():
@@ -837,6 +846,76 @@ class KernelModuleManager(KernelSubsystem):
                 raise ProtectedSettingsFileError(f'{act_name}: {path} — файл защищённых настроек модуля '
                                                  f'«{record.name}», для публичных fs.* закрыт')
         return None
+
+    # --- защищённые настройки модулей (ТЗ `TZ_kernel_protected_settings` §2.2–§2.3) ---
+
+    def _protected_folder(self, name):
+        return self._record(name).path
+
+    def _protected_step_sanity(self):
+        """Ожидание шага в пуле: ожидание замка записи и чтение с записью — каждое не дольше срока замка."""
+        return deadline_sanity(3 * self._kernel.settings.protected_settings_lock_deadline_sec, system_acts.monotonic,
+                               alive=self._kernel.is_alive)
+
+    def _protected_get(self, name, path, sync):
+        protected.check_path(path, self._kernel.settings.protected_settings_max_name_chars)
+        tree = self._protected.load(name, self._protected_folder(name), sync=sync)
+        found, value = protected.get_at(tree, path)
+        if sync and found:
+            protected.check_sync_value(value, self._kernel.settings)
+        return found, value
+
+    def _protected_set(self, name, path, value, sync):
+        protected.check_path(path, self._kernel.settings.protected_settings_max_name_chars)
+        if sync:
+            protected.check_sync_value(value, self._kernel.settings)
+        self._protected.update(name, self._protected_folder(name),
+                               lambda tree: (protected.set_at(tree, path, value), None), sync=sync)
+
+    def _protected_delete(self, name, path, sync):
+        protected.check_path(path, self._kernel.settings.protected_settings_max_name_chars)
+        return self._protected.update(name, self._protected_folder(name),
+                                      lambda tree: protected.delete_at(tree, path), sync=sync)
+
+    def _protected_list(self, name, path, sync):
+        if path != ():
+            protected.check_path(path, self._kernel.settings.protected_settings_max_name_chars)
+        return protected.names_at(self._protected.load(name, self._protected_folder(name), sync=sync), path)
+
+    def kernel_get_protected_setting_non_atomic(self, name, path):
+        """Значение защищённой настройки модуля по пути → `(найдено, значение)`; только мелочь (строка, байты) и файл
+        не больше синхронного предела — иначе `ProtectedSettingsLimitError` с подсказкой «зовите `_async`»."""
+        return self._protected_get(name, path, True)
+
+    def kernel_set_protected_setting_non_atomic(self, name, path, value):
+        """Положить строку или байты по пути (поддерево по пути заменяется)."""
+        return self._protected_set(name, path, value, True)
+
+    def kernel_delete_protected_setting_non_atomic(self, name, path):
+        """Удалить узел по пути → было ли."""
+        return self._protected_delete(name, path, True)
+
+    def kernel_list_protected_settings_non_atomic(self, name, path=()):
+        """Имена детей узла по пути (без значений), по алфавиту; узла нет — пусто."""
+        return self._protected_list(name, path, True)
+
+    async def kernel_get_protected_setting_async(self, name, path):
+        return await run_blocking(self._protected_get, name, path, False, sanity=self._protected_step_sanity())
+
+    async def kernel_set_protected_setting_async(self, name, path, value):
+        return await run_blocking(self._protected_set, name, path, value, False,
+                                  sanity=self._protected_step_sanity())
+
+    async def kernel_delete_protected_setting_async(self, name, path):
+        return await run_blocking(self._protected_delete, name, path, False, sanity=self._protected_step_sanity())
+
+    async def kernel_list_protected_settings_async(self, name, path=()):
+        return await run_blocking(self._protected_list, name, path, False, sanity=self._protected_step_sanity())
+
+    async def kernel_reset_protected_settings_async(self, name):
+        """Сбросить защищённые настройки модуля: удалить `settings.bin` и все поколения → было ли что удалять."""
+        return await run_blocking(self._protected.reset, name, self._protected_folder(name),
+                                  sanity=self._protected_step_sanity())
 
     @atomic_operation('modules.get_info')
     def kernel_get_module_info_atomic(self, name):
