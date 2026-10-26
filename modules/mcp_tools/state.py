@@ -9,12 +9,16 @@ SETTINGS = None
 ADAPTERS = ()
 MANAGER = None
 SUBSCRIPTIONS = ()
+#: Ожидания ответов агентов запросов к модели: id агента → событие (будит синхронный обработчик правки меты).
+SAMPLING_WAITS = None
 
 
 def reset():
-    global CTX, SETTINGS, ADAPTERS, MANAGER, SUBSCRIPTIONS
+    global CTX, SETTINGS, ADAPTERS, MANAGER, SUBSCRIPTIONS, SAMPLING_WAITS
+    from sync.collections_rw import ReadWriteDict
     CTX = None
     SETTINGS = None
     ADAPTERS = ()
     MANAGER = None
     SUBSCRIPTIONS = ()
+    SAMPLING_WAITS = ReadWriteDict('mcp_tools.sampling_waits')

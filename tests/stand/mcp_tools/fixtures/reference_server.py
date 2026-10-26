@@ -43,6 +43,10 @@ TOOLS = [
     {'name': 'ask_client', 'description': 'Ping the client and an unknown method, report answers.',
      'inputSchema': {'type': 'object'}},
     {'name': 'weird', 'description': 'Return an unknown content block.', 'inputSchema': {'type': 'object'}},
+    {'name': 'progress', 'description': 'Report progress steps, then finish.',
+     'inputSchema': {'type': 'object', 'properties': {'steps': {'type': 'integer'}}, 'required': ['steps']}},
+    {'name': 'sample', 'description': 'Ask the client model a question.',
+     'inputSchema': {'type': 'object', 'properties': {'question': {'type': 'string'}}, 'required': ['question']}},
 ]
 
 
@@ -52,6 +56,7 @@ class Server:
         self.lock = threading.Lock()
         self.cancelled = set()
         self.pending = {}
+        self.tokens = {}
         self.next_id = 0
         self.log = open(options.log, 'a', encoding='utf-8') if options.log else None
         self.tools = list(TOOLS) + [{'name': f'extra_{i}', 'description': f'Extra tool {i}.',
@@ -71,15 +76,18 @@ class Server:
     def result(self, request_id, result):
         self.send({'jsonrpc': '2.0', 'id': request_id, 'result': result})
 
-    def ask(self, method):
+    def ask(self, method, params=None, wait=10):
         """Запрос клиенту из потока тула: ответ ждётся событием (читает главный поток)."""
         with self.lock:
             self.next_id += 1
             request_id = f's{self.next_id}'
             event = threading.Event()
             self.pending[request_id] = [event, None]
-        self.send({'jsonrpc': '2.0', 'id': request_id, 'method': method})
-        event.wait(10)
+        message = {'jsonrpc': '2.0', 'id': request_id, 'method': method}
+        if params is not None:
+            message['params'] = params
+        self.send(message)
+        event.wait(wait)
         return self.pending.pop(request_id)[1]
 
     def call(self, request_id, name, args):
@@ -115,6 +123,21 @@ class Server:
             ping = self.ask('ping')
             other = self.ask('nosuch/method')
             return {'content': [{'type': 'text', 'text': json.dumps({'ping': ping, 'other': other}, sort_keys=True)}]}
+        if name == 'progress':
+            token = self.tokens.get(request_id)
+            for step in range(1, int(args['steps']) + 1):
+                self.send({'jsonrpc': '2.0', 'method': 'notifications/progress',
+                           'params': {'progressToken': token, 'progress': step, 'total': int(args['steps']),
+                                      'message': f'step {step}'}})
+            self.send({'jsonrpc': '2.0', 'method': 'notifications/progress',
+                       'params': {'progressToken': 'not-a-call-of-mine', 'progress': 1}})
+            time.sleep(0.2)
+            return {'content': [{'type': 'text', 'text': 'progressed'}]}
+        if name == 'sample':
+            answer = self.ask('sampling/createMessage', {
+                'messages': [{'role': 'user', 'content': {'type': 'text', 'text': args['question']}}],
+                'systemPrompt': 'Answer briefly.', 'maxTokens': 100}, wait=60)
+            return {'content': [{'type': 'text', 'text': json.dumps(answer, sort_keys=True)}]}
         if name == 'weird':
             return {'content': [{'type': 'hologram', 'data': 'x'}]}
         if name.startswith('extra_'):
@@ -123,6 +146,7 @@ class Server:
 
     def run_tool(self, message):
         params = message.get('params') or {}
+        self.tokens[message['id']] = (params.get('_meta') or {}).get('progressToken')
         try:
             result = self.call(message['id'], params.get('name'), params.get('arguments') or {})
         except KeyError as error:

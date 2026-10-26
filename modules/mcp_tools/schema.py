@@ -60,8 +60,30 @@ class AuthEntry:
 
 
 @dataclasses.dataclass
+class OverflowSettings:
+    ignore_after: int = 0
+    kill_after: int = 0
+
+
+@dataclasses.dataclass
 class LimitsSettings:
+    max_notifications: int = 10000
+    max_notifications_per_min: int = 600
+    max_llm_requests: int = 100
+    max_llm_requests_per_min: int = 10
+    max_requests: int = 10000
+    max_requests_per_min: int = 600
+    max_notification_len: int = 4096
+    max_llm_request_len: int = 100000
+    max_llm_answer_len: int = 100000
     max_binary_in_bytes: int = 64 * 1024 * 1024
+    overflow: OverflowSettings = dataclasses.field(default_factory=OverflowSettings)
+
+
+@dataclasses.dataclass
+class SamplingSettings:
+    max_tokens_per_answer: int = 4096
+    timeout_sec: int = 300
 
 
 @dataclasses.dataclass
@@ -73,6 +95,13 @@ class McpToolsSettings:
     http: HttpSettings = dataclasses.field(default_factory=HttpSettings)
     auth: dict[str, AuthEntry] = dataclasses.field(default_factory=dict)
     limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
+    sampling: SamplingSettings = dataclasses.field(default_factory=SamplingSettings)
+
+
+#: Потолки обратной связи (0 — без потолка).
+LIMIT_NAMES = ('max_notifications', 'max_notifications_per_min', 'max_llm_requests', 'max_llm_requests_per_min',
+               'max_requests', 'max_requests_per_min', 'max_notification_len', 'max_llm_request_len',
+               'max_llm_answer_len')
 
 
 def check(settings):
@@ -83,7 +112,9 @@ def check(settings):
                         ('protocol.max_frame_mb', settings.protocol.max_frame_mb),
                         ('protocol.max_pending', settings.protocol.max_pending),
                         ('tools.optional_over', settings.tools.optional_over),
-                        ('http.reconnect_sec', settings.http.reconnect_sec)):
+                        ('http.reconnect_sec', settings.http.reconnect_sec),
+                        ('sampling.max_tokens_per_answer', settings.sampling.max_tokens_per_answer),
+                        ('sampling.timeout_sec', settings.sampling.timeout_sec)):
         if value < 1:
             raise ValueError(f'настройка mcp_tools {name} — не меньше 1, получено {value}')
     for name, value in (('tools.timeout_sec', settings.tools.timeout_sec),
@@ -91,7 +122,10 @@ def check(settings):
                         ('stdio.stderr_tail_kb', settings.stdio.stderr_tail_kb),
                         ('http.read_timeout_sec', settings.http.read_timeout_sec),
 
-                        ('limits.max_binary_in_bytes', settings.limits.max_binary_in_bytes)):
+                        ('limits.max_binary_in_bytes', settings.limits.max_binary_in_bytes),
+                        *((f'limits.{name}', getattr(settings.limits, name)) for name in LIMIT_NAMES),
+                        ('limits.overflow.ignore_after', settings.limits.overflow.ignore_after),
+                        ('limits.overflow.kill_after', settings.limits.overflow.kill_after)):
         if value < 0:
             raise ValueError(f'настройка mcp_tools {name} — не меньше 0, получено {value}')
     versions.preferred(settings.protocol.versions)

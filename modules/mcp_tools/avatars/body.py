@@ -57,7 +57,9 @@ async def body(**arguments):
     params, problem = _arguments(avatar, arguments)
     if problem is not None:
         return problem
-    token = ctx.kernel_get_current_activity_atomic().id.value
+    activity_id = ctx.kernel_get_current_activity_atomic().id
+    token = activity_id.value
+    connection.progress.set(token, activity_id)       # уведомления прогресса — только по токенам своих вызовов
     try:
         result = await connection.request_async(
             wire_tools.TOOLS_CALL, wire_tools.call_params(avatar.plan.mcp_name, params, progress_token=token))
@@ -68,6 +70,8 @@ async def body(**arguments):
         reason = str(error) + ('\n' + texts.text('stderr', tail=details) if details else '')
         raise _failed(SERVER_DOWN, record.config.name, name,
                       texts.text('server_down', server=record.config.name, reason=reason)) from None
+    finally:
+        connection.progress.try_remove(token)
     try:
         call = wire_tools.CallResult.from_obj(result)
     except mcpwire.McpWireError as error:

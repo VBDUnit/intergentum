@@ -13,6 +13,7 @@
 from modules.mcp_tools import schema, snapshot, state, texts
 
 ALL_MODULES_LOADED = 'all_modules_loaded_atomic'
+META_CHANGED = 'after_kernel_change_message_meta_atomic'
 
 
 def _settings(ctx):
@@ -62,9 +63,11 @@ def _register_avatar(plan):
 
 
 def _subscriptions(ctx):
-    from kernel.events import FORM_ASYNC_TASK
+    from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
+    from modules.mcp_tools.feedback import sampling
     from modules.mcp_tools.handlers import lifecycle
     state.SUBSCRIPTIONS = (
+        ctx.kernel_subscribe_atomic(META_CHANGED, sampling.on_meta_changed, FORM_SYNC, 0, ()),
         ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, lifecycle.on_all_modules_loaded, FORM_ASYNC_TASK, 0,
                                     lifecycle.EMITS),
     )

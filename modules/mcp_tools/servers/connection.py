@@ -14,11 +14,14 @@
 """
 from kernel.clock import ClockWaitAbandonedError
 from kernel.notifications import SEVERITY_WARNING
+from modules.mcp_tools.feedback import limits
 from modules.mcp_tools.lib import mcpwire
 from modules.mcp_tools.lib.mcpwire import framing, session as wire_session, tools as wire_tools, versions
+from modules.mcp_tools.lib.mcpwire.errors import INTERNAL_ERROR
 from modules.mcp_tools.transports import TRANSPORTS
 from modules.mcp_tools.transports.base import TransportClosedError
 from sync.async_floor import AsyncManualResetEvent
+from sync.collections_rw import ReadWriteDict
 
 CLIENT_NAME = 'mcp_tools'
 #: Потолок страниц одного списка: сервер с ошибкой в курсоре отдавал бы страницы бесконечно; сто страниц — тысячи
@@ -35,8 +38,21 @@ class CallTimeoutError(TimeoutError):
     """Сервер не ответил за отведённое время."""
 
 
+class RequestRefused(Exception):
+    """Запрос сервера к клиенту не исполнен: `code` и `message` — ответу-ошибке JSON-RPC."""
+
+    def __init__(self, code, message):
+        self.code = code
+        self.message = message
+        super().__init__(message)
+
+
 class ServerConnection:
-    def __init__(self, ctx, server, settings):
+    """`capabilities` — что клиент объявляет серверу (`client_capabilities`); `requests` и `notifications` —
+    обработчики запросов и уведомлений сервера по методу (ставит менеджер серверов); `progress` — токены прогресса
+    идущих вызовов → активность вызова; `limiter` — лимиты обратной связи этой жизни сервера."""
+
+    def __init__(self, ctx, server, settings, capabilities=None):
         self.ctx = ctx
         self.server = server
         self.settings = settings
@@ -57,6 +73,10 @@ class ServerConnection:
         self.dead = AsyncManualResetEvent(f'mcp_tools.dead.{server.name}')
         self.bad_frames = 0
         self.notifications = wire_session.HandlerRegistry()
+        self.requests = wire_session.HandlerRegistry()
+        self.capabilities = capabilities or {}
+        self.progress = ReadWriteDict(f'mcp_tools.progress.{server.name}')
+        self.limiter = limits.Limiter(ctx, server.name, settings, self._kill)
 
     @property
     def liftable(self):
@@ -74,7 +94,7 @@ class ServerConnection:
         await self.transport.open_async()
         message, call = self.session.initialize(
             {'name': CLIENT_NAME, 'version': mcpwire.__version__},
-            wire_session.client_capabilities(), waiter=AsyncManualResetEvent('mcp_tools.reply'))
+            self.capabilities, waiter=AsyncManualResetEvent('mcp_tools.reply'))
         await self._send(message)
         await self._wait(call, self.settings.protocol.request_timeout_sec)
         self.info, initialized = self.session.complete_initialize()
@@ -179,10 +199,21 @@ class ServerConnection:
                 handler(self, event.notification)
 
     async def _answer(self, request):
-        if request.method == wire_session.PING:
-            reply = self.session.answer(request, {})
-        else:
-            reply = self.session.unknown_method(request)
+        """Запрос сервера: лимиты вида `request`, затем обработчик метода (`ping` — сам); нет обработчика — «метод не
+        поддерживается»; отказ обработчика — ответ-ошибка с его кодом."""
+        try:
+            self.limiter.check(limits.REQUEST)
+            handler = self.requests.get(request.method)
+            if request.method == wire_session.PING:
+                reply = self.session.answer(request, {})
+            elif handler is None:
+                reply = self.session.unknown_method(request)
+            else:
+                reply = self.session.answer(request, await handler(self, request))
+        except limits.Refused as refused:
+            reply = self.session.fail(request, INTERNAL_ERROR, refused.reason)
+        except RequestRefused as refused:
+            reply = self.session.fail(request, refused.code, refused.message)
         if reply is not None and self.failure is None:
             try:
                 await self._send(reply)
@@ -206,6 +237,14 @@ class ServerConnection:
                                           f'сервер MCP {self.server.name!r} упал: {reason}')
         self.ctx.kernel_spawn_task_non_atomic(self.transport.close_async,
                                               name=f'mcp: уборка сервера {self.server.name}')
+
+    def _kill(self, reason):
+        """Лимиты велели остановить сервер: канал закрывается как при падении, процесс снимается."""
+        self.ctx.kernel_spawn_task_non_atomic(self._kill_async, reason, name=f'mcp: остановка сервера {self.server.name}')
+
+    async def _kill_async(self, reason):
+        if self.failure is None:
+            self._on_closed(reason)
 
     # --- конец ---
 

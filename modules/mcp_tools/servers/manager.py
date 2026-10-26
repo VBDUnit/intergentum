@@ -119,7 +119,7 @@ class McpServerManager:
                 await previous.close_async()
             connection = None
             try:
-                connection = ServerConnection(self.ctx, record.config, self.settings)
+                connection = self._connection(record)
                 await connection.start_async()
             except (OSError, mcpwire.McpWireError, mcpwire.RemoteError) as error:
                 reason = str(error) or type(error).__name__
@@ -138,6 +138,20 @@ class McpServerManager:
             return connection, None
         finally:
             record.lifting = None
+
+    def _connection(self, record):
+        """Соединение с обработчиками обратной связи: прогресс — всегда; запросы к модели — если в системе есть
+        инференс (тогда же возможность `sampling` объявляется серверу)."""
+        from modules.mcp_tools.feedback import progress, sampling
+        from modules.mcp_tools.lib.mcpwire import session as wire_session, tools as wire_tools
+        can_sample = sampling.inference_available(self.ctx)
+        connection = ServerConnection(self.ctx, record.config, self.settings,
+                                      wire_session.client_capabilities(sampling=can_sample))
+        connection.notifications.register(wire_tools.PROGRESS, progress.on_progress)
+        connection.notifications.register(wire_tools.LOG_MESSAGE, progress.on_log)
+        if can_sample:
+            connection.requests.register(wire_tools.SAMPLING_CREATE, sampling.on_create_message)
+        return connection
 
     async def ensure_ready_async(self, record):
         """Живое соединение сервера. Мёртвый и поднимаемый — подъём (общий для одновременных вызовов) и

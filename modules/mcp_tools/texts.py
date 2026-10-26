@@ -31,6 +31,8 @@ BANK = {
                        'en': '[binary answer of {size} bytes dropped: over the {limit} bytes limit]'},
     'unknown_block': {'ru': '[блок ответа MCP вида {kind}: {raw}]', 'en': '[MCP answer block of kind {kind}: {raw}]'},
     'resource_link': {'ru': 'ссылка на ресурс: {uri}', 'en': 'resource link: {uri}'},
+    'progress': {'ru': 'Прогресс: {progress}{total}{message}', 'en': 'Progress: {progress}{total}{message}'},
+    'sampling_refused': {'ru': 'запрос к модели отклонён: {reason}', 'en': 'model request refused: {reason}'},
     'call_timeout': {'ru': 'сервер MCP {server} не ответил за {seconds} с', 'en': 'MCP server {server} did not answer in {seconds} s'},
     'aborted_by_restore': {'ru': 'Вызов MCP-тула {tool} сервера {server} прерван восстановлением из снимка: внешний '
                                  'сервер мог успеть выполнить действие, автоповтор небезопасен. Проверь состояние и '

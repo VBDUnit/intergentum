@@ -102,7 +102,65 @@ reconnect_sec = 5
 
 #@ title = { ru = "Лимиты", en = "Limits" }
 [limits]
+#@ title = { ru = "Уведомлений за жизнь сервера", en = "Notifications per server life" }
+#@ help = { ru = "Сколько уведомлений (прогресс) примет модуль от одного запуска сервера. 0 — без потолка.", en = "How many notifications (progress) the module takes from one server run. 0 — no cap." }
+#@ default = 10000
+max_notifications = 10000
+#@ title = { ru = "Уведомлений в минуту", en = "Notifications per minute" }
+#@ help = { ru = "Сверх — уведомление отбрасывается с предупреждением. 0 — без потолка.", en = "Beyond — the notification is dropped with a warning. 0 — no cap." }
+#@ default = 600
+max_notifications_per_min = 600
+#@ title = { ru = "Запросов к модели за жизнь сервера", en = "Model requests per server life" }
+#@ help = { ru = "Сколько запросов к модели (sampling) исполнит модуль одному запуску сервера. 0 — без потолка.", en = "How many model requests (sampling) the module serves one server run. 0 — no cap." }
+#@ default = 100
+max_llm_requests = 100
+#@ title = { ru = "Запросов к модели в минуту", en = "Model requests per minute" }
+#@ help = { ru = "Сверх — отказ серверу. 0 — без потолка.", en = "Beyond — refused to the server. 0 — no cap." }
+#@ default = 10
+max_llm_requests_per_min = 10
+#@ title = { ru = "Любых запросов сервера за жизнь", en = "Server requests per life" }
+#@ help = { ru = "Все запросы сервера к модулю (ping, корневые папки, модель). 0 — без потолка.", en = "All server requests to the module (ping, roots, model). 0 — no cap." }
+#@ default = 10000
+max_requests = 10000
+#@ title = { ru = "Любых запросов в минуту", en = "Server requests per minute" }
+#@ help = { ru = "0 — без потолка.", en = "0 — no cap." }
+#@ default = 600
+max_requests_per_min = 600
+#@ title = { ru = "Длина уведомления, символов", en = "Notification length, chars" }
+#@ help = { ru = "Длиннее — отбрасывается. 0 — без потолка.", en = "Longer — dropped. 0 — no cap." }
+#@ default = 4096
+max_notification_len = 4096
+#@ title = { ru = "Длина запроса к модели, символов", en = "Model request length, chars" }
+#@ help = { ru = "Длиннее — отказ серверу. 0 — без потолка.", en = "Longer — refused. 0 — no cap." }
+#@ default = 100000
+max_llm_request_len = 100000
+#@ title = { ru = "Длина ответа модели, символов", en = "Model answer length, chars" }
+#@ help = { ru = "Длиннее — отказ серверу (не обрезка). 0 — без потолка.", en = "Longer — refused to the server (not cut). 0 — no cap." }
+#@ default = 100000
+max_llm_answer_len = 100000
 #@ title = { ru = "Бинарный ответ, байт", en = "Binary answer, bytes" }
 #@ help = { ru = "Потолок одного бинарного блока ответа (картинка, звук, файл); больше — заглушка вместо блока и предупреждение.", en = "Cap of one binary answer block (image, audio, file); larger — a placeholder instead and a warning." }
 #@ default = 67108864
 max_binary_in_bytes = 67108864
+
+#@ title = { ru = "Что делать при превышениях", en = "What to do on overflows" }
+[limits.overflow]
+#@ title = { ru = "Игнорировать после", en = "Ignore after" }
+#@ help = { ru = "После стольких превышений лимита вид (уведомления, запросы к модели, запросы) у сервера больше не принимается вовсе. 0 — никогда.", en = "After this many overflows the kind (notifications, model requests, requests) is no longer accepted from the server at all. 0 — never." }
+#@ default = 0
+ignore_after = 0
+#@ title = { ru = "Остановить после", en = "Stop after" }
+#@ help = { ru = "После стольких превышений сервер останавливается (локальный — процесс снимается). 0 — никогда.", en = "After this many overflows the server is stopped (a local one — the process is killed). 0 — never." }
+#@ default = 0
+kill_after = 0
+
+#@ title = { ru = "Запросы сервера к модели", en = "Server requests to the model" }
+[sampling]
+#@ title = { ru = "Потолок ответа, токенов", en = "Answer cap, tokens" }
+#@ help = { ru = "Лимит ответа агента на запрос сервера (регулировка инференса); запрос с меньшим maxTokens — меньше.", en = "Answer limit of the agent on a server request (inference regulation); a request with a smaller maxTokens — smaller." }
+#@ default = 4096
+max_tokens_per_answer = 4096
+#@ title = { ru = "Ожидание ответа модели, с", en = "Model answer wait, s" }
+#@ help = { ru = "Сколько ждать ответа модели; дольше — отказ серверу.", en = "How long to wait for the model; longer — refused to the server." }
+#@ default = 300
+timeout_sec = 300
