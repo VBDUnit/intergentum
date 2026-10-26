@@ -82,7 +82,7 @@
 | `upload_start` | Ф | `name, hint, size` | мешок | `{upload: id}` | `upload_too_large` (текст `window` — превышен предел окна), `bad_command` | Э6 |
 | `upload_part` | Ф | `upload, offset, bytes` | мешок | `{}` | `upload_missing`, `upload_offset` (текст — сколько уже принято), `upload_too_large` (больше объявленного — загрузка выброшена) | Э6 |
 | `upload_discard` | Ф | `upload` | мешок | `{}` | — | Э6 |
-| `settings_list` | Ф | — | файлы настроек: ядро и загруженные модули; права GUI на тулы настроек | `{files: [{name, kind: kernel\|module, pending}], read, write}` (`pending` — `None`: без чтения не известно) | — | Э8 |
+| `settings_list` | Ф | — | файлы настроек: ядро и загруженные модули; права GUI на тулы настроек | `{files: [{name, kind: kernel\|module, pending, icon, icon_type}], read, write}` (`pending` — `None`: без чтения не известно; `icon` — байты иконки настроек модуля из `.gui/settings_icon.svg\|png`, `icon_type` — её тип; нет — `None`, окно рисует обычную шестерёнку; иконка показывается как есть, без перекраски) | — | Э8 |
 | `read_settings` | Т | `target, limit` | тул `read_settings`; маска секретов | как в ТЗ §13 (В1) | `denied`, `bad_settings` | Э8 — ждёт В1 и В11, до них `unavailable` |
 | `write_settings` | Т | `target, text \| upload, expect` | обратная подстановка маски → тул `write_settings` | как в ТЗ §13 (В1) | `changed`, `denied`, `secret_missing`, `bad_settings` | Э8 — ждёт В1 и В11, до них `unavailable` |
 | `about` | Ф | `language` | рассказы модулей и строки субтитров из реестра вкладов | `{modules: [{module, title, summary, lines}]}` | — | Э4 |

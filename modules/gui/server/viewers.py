@@ -289,8 +289,11 @@ def load_backend(viewer):
 
 def assemble(index, styles, scripts):
     """Строка документа: стили — в `<head>`, скрипты — перед `</body>`; нет тегов — в начало и в конец."""
-    style_block = ''.join(f'<style>\n{text.replace("</style", "<\\/style")}\n</style>\n' for text in styles)
-    script_block = ''.join(f'<script>\n{text.replace("</script", "<\\/script")}\n</script>\n' for text in scripts)
+    # Замены — вне выражений f-строк: обратная косая там допустима только с Python 3.12.
+    styles = [text.replace('</style', '<\\/style') for text in styles]
+    scripts = [text.replace('</script', '<\\/script') for text in scripts]
+    style_block = ''.join(f'<style>\n{text}\n</style>\n' for text in styles)
+    script_block = ''.join(f'<script>\n{text}\n</script>\n' for text in scripts)
     lower = index.lower()
     head = lower.find('</head>')
     document = index[:head] + style_block + index[head:] if head >= 0 else style_block + index

@@ -28,6 +28,8 @@ READ_ACT = 'fs.file.read_async'
 FOR_KINDS = ('agent', 'tool')
 ITEM_KINDS = ('item', 'divider', 'header')
 ICON_TYPES = {'.svg': 'image/svg+xml', '.png': 'image/png'}
+#: Иконка настроек модуля в `.gui` — по порядку предпочтения.
+SETTINGS_ICONS = ('settings_icon.svg', 'settings_icon.png')
 
 
 class InvalidContribution(ValueError):
@@ -88,6 +90,8 @@ class Contributions:
     rights: tuple = ()
     #: Просмотрщики из `.gui/viewers/<имя>/`: кортежи `(типы, Viewer)`.
     viewers: tuple = ()
+    #: Иконки настроек модулей из `.gui/settings_icon.svg|png`: модуль → `(тип, байты)`.
+    settings_icons: dict = dataclasses.field(default_factory=dict)
 
     def tab(self, module, tab):
         return next((item for item in self.tabs if item.module == module and item.tab == tab), None)
@@ -314,6 +318,26 @@ class Scanner:
     async def _read_text(self, path):
         return (await self._run(READ_ACT, path)).decode('utf-8')
 
+    async def _settings_icon(self, module, root):
+        """Иконка настроек модуля (по желанию): `settings_icon.svg` или `settings_icon.png` в `.gui` → `(тип, байты)`;
+        нет — `None` (окно рисует обычную шестерёнку). Оба файла сразу — WARNING, берётся SVG."""
+        found = []
+        for name in SETTINGS_ICONS:
+            path = os.path.join(root, name)
+            if await self._exists(path):
+                found.append((name, path))
+        if not found:
+            return None
+        if len(found) > 1:
+            self._invalid(module, found[1][0], 'две иконки настроек — взята первая (SVG)')
+        name, path = found[0]
+        try:
+            data = await self._run(READ_ACT, path)
+        except OSError as error:
+            self._invalid(module, name, error)
+            return None
+        return ICON_TYPES[os.path.splitext(name)[1]], bytes(data)
+
     async def _exists(self, path):
         try:
             await self._run(INFO_ACT, path)
@@ -396,6 +420,7 @@ class Scanner:
         found = Contributions()
         tabs, menus, palettes, about, subtitles, announcements, bank, rights = [], [], [], [], [], [], {}, []
         viewers = []
+        settings_icons = {}
         for info in self._ctx.kernel_get_modules_atomic(STATE_LOADED):
             root = os.path.join(info.path, GUI_DIR)
             if not await self._is_dir(root):
@@ -441,6 +466,9 @@ class Scanner:
             rights += await self._each(module, os.path.join(root, 'rights'), '.yaml', right)
 
             viewers += await self._viewers(module, os.path.join(root, 'viewers'))
+            icon = await self._settings_icon(module, root)
+            if icon is not None:
+                settings_icons[module] = icon
 
             for name, parse, target in (('about.toml', parse_about, about), ('texts.toml', parse_texts, None)):
                 path = os.path.join(root, name)
@@ -461,4 +489,5 @@ class Scanner:
                                    menus=tuple(sorted(menus, key=lambda m: (m.order, m.module, m.group))),
                                    palettes=tuple(sorted(palettes, key=lambda p: (p.order, p.module, p.palette))),
                                    about=tuple(about), subtitles=tuple(subtitles), announcements=tuple(announcements),
-                                   texts=bank, rights=tuple(rights), viewers=tuple(viewers))
+                                   texts=bank, rights=tuple(rights), viewers=tuple(viewers),
+                                   settings_icons=settings_icons)

@@ -5,7 +5,9 @@
 Сделано сейчас:
 - **`settings_list`** (функция): файлы настроек — ядро и загруженные модули; `read` / `write` — есть ли у GUI-активности
   право на тулы `read_settings` / `write_settings` (`recognizer_is_tool_allowed`; нет распознавателя или тула — нет);
-  `pending` — ждёт ли файл перезапуска: без чтения не известно (`None`).
+  `pending` — ждёт ли файл перезапуска: без чтения не известно (`None`); `icon` / `icon_type` — иконка настроек модуля
+  из его `.gui/settings_icon.svg|png` (нет — `None`: окно рисует обычную шестерёнку; иконку окно показывает картинкой
+  как есть, не перекрашивая — золото остаётся золотом).
 - **Маска секретов** — `mask_for_browser` / `unmask_from_browser` поверх либы `lib/markup` (канон
   `appendix_gui_settings_markup.md` §7): в браузер секреты уходят маской `•••`, при записи маска значит «не менять».
 
@@ -14,6 +16,7 @@
 кадрами (В11). До них намерения `read_settings` / `write_settings` — `unavailable`."""
 from kernel.modules import STATE_LOADED
 
+from modules.gui import state
 from modules.gui.lib import markup
 from modules.gui.server.commands import FUNCTION, Refused
 
@@ -38,9 +41,11 @@ class SettingsWindow:
         return bool(isinstance(verdict, dict) and verdict.get('allowed'))
 
     async def settings_list(self, args, command):
-        files = [{'name': KERNEL, 'kind': KERNEL, 'pending': None}]
+        icons = state.CONTRIBUTIONS.settings_icons if state.CONTRIBUTIONS is not None else {}
+        files = [{'name': KERNEL, 'kind': KERNEL, 'pending': None, 'icon': None, 'icon_type': None}]
         for info in sorted(self._ctx.kernel_get_modules_atomic(STATE_LOADED), key=lambda item: item.name):
-            files.append({'name': info.name, 'kind': 'module', 'pending': None})
+            icon_type, icon = icons.get(info.name, (None, None))
+            files.append({'name': info.name, 'kind': 'module', 'pending': None, 'icon': icon, 'icon_type': icon_type})
         return {'files': files, 'read': self._allowed(READ_TOOL), 'write': self._allowed(WRITE_TOOL)}
 
 

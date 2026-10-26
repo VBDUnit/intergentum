@@ -204,6 +204,10 @@ class SettingsListTest(ReachCase):
         self.assertIn('basic_tools', names)
         self.assertEqual((value['read'], value['write']), (False, False), 'права на тулы настроек у GUI нет')
         self.assertEqual({item['pending'] for item in value['files']}, {None}, 'без чтения не известно')
+        icons = {item['name']: (item['icon_type'], item['icon']) for item in value['files']}
+        self.assertEqual(icons['gui_probe'][0], 'image/svg+xml', 'иконка настроек модуля из его .gui')
+        self.assertTrue(icons['gui_probe'][1].startswith(b'<svg'))
+        self.assertEqual(icons['basic_tools'], (None, None), 'нет иконки — окно рисует обычную шестерёнку')
 
     async def test_read_and_write_wait_for_verdicts(self):
         self.assertEqual((await self.intent('read_settings', target='gui'))[:2], ('refused', 'unavailable'))
