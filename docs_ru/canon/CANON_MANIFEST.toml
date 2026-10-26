@@ -45,7 +45,7 @@
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
 "docs_ru/canon/architecture/modules/architecture_module_archives.md" = "2ac19e854fefe335d94d2946cf4d74b2"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "a6725eaa5e0dd878d55b3f1dd41f9d0c"
-"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "a8f2f2c3a8f1528b13ae99ca7ec26699"
+"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "bde30271700baafc0fcb25ef8155468e"
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "020b9c5281ef7b87f614610036c36895"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "13d6e7a729bdc2577b81aa12b0caddb3"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "33b2375cd013255d7cc269182a30d1a2"
@@ -75,7 +75,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "56b9bebcdd4e7d3a15b3d3073b0cc3b2"
-"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "d54db4dd64b37591ff70d29e9b15b5e4"
+"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "a44c945ab5e580c979027016bfef9527"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "dc5250e93e86a05377e0031606c35968"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "f729e561004ddc5950ab20a19cc4d718"
@@ -107,11 +107,11 @@
 "docs_ru/canon/concept/kernel/concept_085_generation_sync.md" = "5b6b3bf62517cf490ad60c456ffb64a8"
 "docs_ru/canon/concept/kernel/concept_090_snapshots.md" = "992986ccccf9ca40e1f855b7d1869798"
 "docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "b30de81eed70a8ed2b9aa1191becd6ac"
-"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "ab284f19bbbec52b2f2a27041a620934"
+"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "562c2209c8f10646b8e4ba2d5b764b1b"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
 "docs_ru/canon/concept/modules/concept_module_audio.md" = "3c520312d1c8e50d3ce0c5e0c60d7a23"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "9b39278d4e2d76e1622948e1ac516eaf"
-"docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "b9c7ac3ad653a29bee4af325fd92dd58"
+"docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "8461a7b45fab9bcfac62ed8a77b8bc83"
 "docs_ru/canon/concept/modules/concept_module_bootstrap.md" = "1de4a3e6f2192259153022be04f7daeb"
 "docs_ru/canon/concept/modules/concept_module_budget_control.md" = "76ea17f519f55c97312cf1ace79c9681"
 "docs_ru/canon/concept/modules/concept_module_clipboard.md" = "aeb8eac6aed8250dad6eae55638950fd"
@@ -143,7 +143,7 @@
 "docs_ru/canon/concept/modules/concept_module_process_manager.md" = "74cdbd2253708d29e118575671f93d66"
 "docs_ru/canon/concept/modules/concept_module_processes.md" = "64f5919c4ad2981d23a443e3f1eba545"
 "docs_ru/canon/concept/modules/concept_module_python_scripts.md" = "94d052f4456fc323b83a9faa5c1186a8"
-"docs_ru/canon/concept/modules/concept_module_recognizer.md" = "c774602c3466695d07a24348b89417b8"
+"docs_ru/canon/concept/modules/concept_module_recognizer.md" = "69b1148803c91d0da23af593fe56946d"
 "docs_ru/canon/concept/modules/concept_module_recorder.md" = "dda992e166eff83fbc7a97098b6e8ecc"
 "docs_ru/canon/concept/modules/concept_module_resource_locks.md" = "b645774c9fb31a05867805a595be43f7"
 "docs_ru/canon/concept/modules/concept_module_roles.md" = "1c395ed0c41cf090fff06ec91674d969"
@@ -731,4 +731,9 @@ files = 153
 [[history]]
 date = "2026-10-24"
 verdict = "v26.99: решения архитектора и владельца 24.10 — регламента структуры арх-дока модуля нет: ссылки на REGLAMENT_architecture_module.md заменены на навык modules; наблюдатель ФС у ядра (KernelFileWatch, kernel_create_fs_watcher_atomic, FileChange, режимы native/polling, эхо сравнением состояния, настройки fs_watch_*, оповещения file_watch.*, журнал fs_watchers), публичные акты fs.tree.* и fs.watch.*, fs.dir.list(mtime), watch.stamp и один хаб механизма ОС, записи TreeEntry/WatchEvent; модуль файлов своих наблюдателей и публичных функций наблюдения не держит, затеняет fs.watch.*/fs.tree.* для дисков, [vdisks].watch_generation_ms"
+files = 153
+
+[[history]]
+date = "2026-10-26"
+verdict = "v26.100: решение архитектора 26.10 — прерывание тула чужим сообщением под слотом (мета тула interrupt_on_newer_message, сигнал /interrupt с меткой recognizer.interrupt от распознавателя; сообщения-ответы answer=true не считаются); wait_activity/wait_agent/wait_tool с этой метой; реестр 120"
 files = 153

@@ -1384,6 +1384,7 @@ meta_key = [
     "recognizer.call_index",
     "recognizer.confirm_guid",
     "recognizer.deferred_checks",
+    "recognizer.interrupt",
     "recognizer.malformed_suspect",
     "recognizer.process_after_resume",
     "recognizer.refused",
@@ -2157,7 +2158,7 @@ tool = 242
 event_semantic = 44
 event_derived = 165
 event_module = 26
-meta_key = 86
+meta_key = 87
 setting = 467
 notification = 222
 module = 43
