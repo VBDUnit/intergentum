@@ -80,3 +80,9 @@ inference_language = "en"
 #@ values = ["keep", "error"]
 #@ default = "keep"
 missing_policy = "keep"
+
+[grants_changed]
+#@ title = { ru = "Правовые метки", en = "Right markers" }
+#@ help = { ru = "Какая мета делает сообщение правом для события «права изменились»: «ключ» — есть ключ, «ключ=значение» — ключ с этим значением.", en = "Which meta makes a message a right for the «grants changed» event: «key» — the key is present, «key=value» — the key has this value." }
+#@ default = ["type=tool", "type=who_can_launch_tools", "extended_tool"]
+markers = ["type=tool", "type=who_can_launch_tools", "extended_tool"]
