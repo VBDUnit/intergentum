@@ -46,6 +46,20 @@ class StdioSettings:
 
 
 @dataclasses.dataclass
+class HttpSettings:
+    read_timeout_sec: int = 600
+    listen: bool = True
+    reconnect_sec: int = 5
+
+
+@dataclasses.dataclass
+class AuthEntry:
+    token: str = ''
+    header: str = 'Authorization'
+    scheme: str = 'Bearer'
+
+
+@dataclasses.dataclass
 class LimitsSettings:
     max_binary_in_bytes: int = 64 * 1024 * 1024
 
@@ -56,6 +70,8 @@ class McpToolsSettings:
     tools: ToolsSettings = dataclasses.field(default_factory=ToolsSettings)
     protocol: ProtocolSettings = dataclasses.field(default_factory=ProtocolSettings)
     stdio: StdioSettings = dataclasses.field(default_factory=StdioSettings)
+    http: HttpSettings = dataclasses.field(default_factory=HttpSettings)
+    auth: dict[str, AuthEntry] = dataclasses.field(default_factory=dict)
     limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
 
 
@@ -66,12 +82,15 @@ def check(settings):
     for name, value in (('protocol.request_timeout_sec', settings.protocol.request_timeout_sec),
                         ('protocol.max_frame_mb', settings.protocol.max_frame_mb),
                         ('protocol.max_pending', settings.protocol.max_pending),
-                        ('tools.optional_over', settings.tools.optional_over)):
+                        ('tools.optional_over', settings.tools.optional_over),
+                        ('http.reconnect_sec', settings.http.reconnect_sec)):
         if value < 1:
             raise ValueError(f'настройка mcp_tools {name} — не меньше 1, получено {value}')
     for name, value in (('tools.timeout_sec', settings.tools.timeout_sec),
                         ('stdio.kill_grace_sec', settings.stdio.kill_grace_sec),
                         ('stdio.stderr_tail_kb', settings.stdio.stderr_tail_kb),
+                        ('http.read_timeout_sec', settings.http.read_timeout_sec),
+
                         ('limits.max_binary_in_bytes', settings.limits.max_binary_in_bytes)):
         if value < 0:
             raise ValueError(f'настройка mcp_tools {name} — не меньше 0, получено {value}')

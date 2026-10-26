@@ -26,18 +26,23 @@ PYTHON = sys.executable
 BEFORE_DELETE = 'before_kernel_delete_activity_atomic'
 #: Срок ожиданий стенда: эталонный сервер поднимается за десятки миллисекунд; 20 с — запас на нагруженную машину CI.
 STAND_DEADLINE = 20.0
-_SET = []
+_SET = {}
+#: Модули-спутники набора этого процесса (`net` — у сценариев HTTP, они идут отдельным интерпретатором).
+COMPANIONS = []
 
 
 def module_set():
-    """Папка набора с копией модуля — одна на процесс тестов (навык `modules` §15а: один модуль — одна папка)."""
-    if not _SET:
+    """Папка набора с копией модуля (и спутников процесса) — одна на процесс тестов (навык `modules` §15а: один
+    модуль — одна папка на процесс)."""
+    if 'folder' not in _SET:
         import atexit
         folder = tempfile.mkdtemp(prefix='fmaos-mcp-')
         atexit.register(shutil.rmtree, folder, True)
-        shutil.copytree(SOURCE_DIR, os.path.join(folder, MODULE), ignore=shutil.ignore_patterns('__pycache__', 'tests'))
-        _SET.append(folder)
-    return _SET[0]
+        for name in [MODULE] + COMPANIONS:
+            shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name),
+                            ignore=shutil.ignore_patterns('__pycache__', 'tests'))
+        _SET['folder'] = folder
+    return _SET['folder']
 
 
 def module_dir():
@@ -109,7 +114,8 @@ class McpStandCase(ToolsAsyncContractCase):
         for name, text in self.FILES.items():
             write_file(name, text)
         self.kernel = self.make_tools_kernel()
-        self.kernel.modules.kernel_load_modules_non_atomic(module_set(), {MODULE: {'critical': True}})
+        table = {name: {'critical': True} for name in [MODULE] + COMPANIONS}
+        self.kernel.modules.kernel_load_modules_non_atomic(module_set(), table)
         # Штатная выгрузка в конце: модуль останавливает серверы (иначе процессы ждут сборщика).
         self.addAsyncCleanup(self.kernel.kernel_shutdown_async, 0)
         self.room_id, self.root = self.room(self.kernel)

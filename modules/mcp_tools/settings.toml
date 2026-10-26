@@ -77,6 +77,29 @@ inherit_env = ["HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER", "APPDATA", "H
 #@ default = 4
 stderr_tail_kb = 4
 
+#@ title = { ru = "Сетевые серверы (HTTP)", en = "Network servers (HTTP)" }
+[http]
+#@ title = { ru = "Молчание потока, с", en = "Stream silence, s" }
+#@ help = { ru = "Сколько ждать очередных байт ответа сервера (потоки SSE, долгие вызовы). Дольше — поток считается оборванным. 0 — срок сетевого модуля.", en = "How long to wait for the next bytes of a server answer (SSE streams, long calls). Longer — the stream counts as broken. 0 — the network module's deadline." }
+#@ default = 600
+read_timeout_sec = 600
+#@ title = { ru = "Слушать сервер", en = "Listen to the server" }
+#@ help = { ru = "Держать поток GET для сообщений сервера по своей инициативе (уведомления, запросы к модели). Сервер без такого потока отвечает 405 — тогда без него.", en = "Keep a GET stream for messages the server sends on its own (notifications, model requests). A server without it answers 405 — then without it." }
+#@ default = true
+listen = true
+#@ title = { ru = "Переподключение потока, с", en = "Stream reconnect, s" }
+#@ help = { ru = "Пауза перед переподключением оборванного потока, если сервер не назвал свою (поле retry).", en = "Pause before reconnecting a broken stream when the server named none (the retry field)." }
+#@ default = 5
+reconnect_sec = 5
+
+#@ title = { ru = "Авторизация серверов", en = "Server authorization" }
+#@ help = { ru = "Сервер → токен. Токен хранит ядро в защищённых настройках модуля, в файле — пусто. Уходит заголовком header со схемой scheme (Authorization: Bearer …).", en = "Server → token. The kernel keeps the token in the module's protected settings, the file stays empty. Sent as the header with the scheme (Authorization: Bearer …)." }
+#@ type = "entities"
+#@ template.token = { type = "secret", default = "" }
+#@ template.header = { default = "Authorization" }
+#@ template.scheme = { default = "Bearer" }
+[auth]
+
 #@ title = { ru = "Лимиты", en = "Limits" }
 [limits]
 #@ title = { ru = "Бинарный ответ, байт", en = "Binary answer, bytes" }

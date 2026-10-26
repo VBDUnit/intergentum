@@ -10,6 +10,8 @@
 (локальный процесс — да; удалённый сервис — нет: его падение — просто ошибка вызова). Реестр — `TRANSPORTS` пакета.
 """
 
+from modules.mcp_tools.lib.mcpwire import framing
+
 #: Подсказка вызова актов: этот процессный или сетевой акт работает на вызов MCP (концепт «Регистрация MCP-тулов»;
 #: канон подсказок 041).
 HINTS = ('mcp',)
@@ -22,6 +24,8 @@ class TransportClosedError(ConnectionError):
 class Transport:
     name = None
     liftable = False
+    #: Кадрирование исходящих (и входящих, если транспорт не режет их сам по ответам): у stdio — строки.
+    FRAMER = framing.LineFramer
 
     def __init__(self, ctx, server, settings, framer, on_items, on_closed):
         self.ctx = ctx
@@ -42,6 +46,11 @@ class Transport:
 
     async def close_async(self):
         raise NotImplementedError
+
+    def negotiated(self, info):
+        """Рукопожатие состоялось (`ServerInfo`: версия, возможности): транспорт узнаёт, что ему нужно знать о
+        сессии (заголовок версии HTTP, поток сообщений сервера). У stdio — нечего."""
+        return None
 
     def failure_details(self):
         """Что транспорт знает о причине смерти сервера (хвост stderr процесса) — текст для агента или `''`."""

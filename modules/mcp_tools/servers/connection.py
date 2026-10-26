@@ -42,10 +42,11 @@ class ServerConnection:
         self.settings = settings
         allowed = versions.preferred(settings.protocol.versions)
         self.session = wire_session.ClientSession(versions=allowed, max_pending=settings.protocol.max_pending)
-        framer = framing.LineFramer(max_frame=settings.protocol.max_frame_mb * MB)
         transport_class = TRANSPORTS.get(server.transport)
         if transport_class is None:
             raise TransportClosedError(f'транспорт {server.transport!r} у модуля пока не поддержан')
+        # Пачки на входе принимаются всегда: версия ещё не договорена, а сервер 2025-03-26 вправе их слать.
+        framer = transport_class.FRAMER(max_frame=settings.protocol.max_frame_mb * MB, batches=True)
         self.transport = transport_class(ctx, server, settings, framer, self._on_items, self._on_closed)
         self.info = None
         self.tools = ()
@@ -77,6 +78,7 @@ class ServerConnection:
         await self._send(message)
         await self._wait(call, self.settings.protocol.request_timeout_sec)
         self.info, initialized = self.session.complete_initialize()
+        self.transport.negotiated(self.info)
         await self._send(initialized)
         self.tools = await self._list(wire_tools.TOOLS_LIST, wire_tools.tools_page)
         if self.info.supports('resources'):
