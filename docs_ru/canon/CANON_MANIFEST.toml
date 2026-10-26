@@ -12,13 +12,13 @@
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "06cb6435dcee903fc2f1e0fd1f395447"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "b83a645748df7ee52705aae31276d9d7"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "80e9600182353808639da8f358b24710"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "bb5f963df19f82d43bb02cab56b98635"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "9e821b105511363568002cfdb0888174"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "bf0b2cd82991f5ba913cb0165234d657"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "00f8fdda194d6f4e9b78a2556b27f802"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "667ce3bd9f1db3bfdb4a32312b2c0720"
 "docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "8ecdc3efee957a8553bf5c356e2614fe"
-"docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "a0f01646c815fb8e0cc70f637964aca2"
+"docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "292cad7687c09132137d4984d7320b50"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "9221163a219307cb133337312c97f83c"
@@ -38,7 +38,7 @@
 "docs_ru/canon/architecture/modules/appendix_loop_guard_research_1_loops_general.md" = "8f5592f1ab277c950b4a7e3ef4d668b0"
 "docs_ru/canon/architecture/modules/appendix_loop_guard_research_2_think_loops.md" = "4ea1ab6ec49ab4ff62ed59ff741a58ed"
 "docs_ru/canon/architecture/modules/appendix_loop_guard_research_3_context_injection.md" = "4e541c0a12026c57e2044ac3f0b63096"
-"docs_ru/canon/architecture/modules/appendix_recognizer_tool_right_message.md" = "3251e76177fcc19e342faaa614f448d9"
+"docs_ru/canon/architecture/modules/appendix_recognizer_tool_right_message.md" = "9bac72072c2642a60193bad198ead762"
 "docs_ru/canon/architecture/modules/appendix_research_economy_reminder_methodology.md" = "a930268bd8f7f5255d2a0c3213d0be0d"
 "docs_ru/canon/architecture/modules/appendix_research_model_intelligence_metric.md" = "24536f427568fef98474d15231e2857c"
 "docs_ru/canon/architecture/modules/appendix_research_model_routing_selection.md" = "a09020c452dd5637e47cfe5a449cc50e"
@@ -736,4 +736,9 @@ files = 153
 [[history]]
 date = "2026-10-26"
 verdict = "v26.100: решение архитектора 26.10 — прерывание тула чужим сообщением под слотом (мета тула interrupt_on_newer_message, сигнал /interrupt с меткой recognizer.interrupt от распознавателя; сообщения-ответы answer=true не считаются); wait_activity/wait_agent/wait_tool с этой метой; реестр 120"
+files = 153
+
+[[history]]
+date = "2026-10-26"
+verdict = "v26.101: заход kernel_yaml (решения 24.10–26.10) — либа YAML ядра kernel/lib/yaml (YAML 1.2.2 целиком, схемы core/json/failsafe/yaml11/strict, Tagged, двери kernel_load/dump_yaml(_document)_non_atomic, YamlError/YamlLimitError, потолки); строгий YAML — профиль либы, читает кавычки и flow; приложение права распознавателя приведено к профилю; 044 §5а — ссылка"
 files = 153
