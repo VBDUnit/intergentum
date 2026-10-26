@@ -511,6 +511,19 @@ act = [
     "proc.spawn",
     "proc.terminate",
     "proc.wait",
+    "protected.commit",
+    "protected.key_read",
+    "protected.key_write",
+    "protected.keystore.dpapi.protect",
+    "protected.keystore.keychain.store",
+    "protected.keystore.secret_service.store",
+    "protected.lock",
+    "protected.read",
+    "protected.read_generation",
+    "protected.reset",
+    "protected.unlock",
+    "settings.bin",
+    "settings.lock",
     "settings.toml",
     "shttp.request.send",
     "shttp.server.begin",
@@ -1164,6 +1177,7 @@ event_derived = [
     "after_kernel_delete_effector_async",
     "after_kernel_delete_effector_atomic",
     "after_kernel_delete_event_kind_atomic",
+    "after_kernel_delete_protected_setting_non_atomic",
     "after_kernel_delete_room_contents_long_atomic",
     "after_kernel_delete_room_long_atomic",
     "after_kernel_delete_tool_async",
@@ -1201,6 +1215,7 @@ event_derived = [
     "after_kernel_replace_settings_atomic",
     "after_kernel_set_global_variable_atomic",
     "after_kernel_set_main_room_atomic",
+    "after_kernel_set_protected_setting_non_atomic",
     "after_kernel_set_snapshot_long_atomic",
     "after_kernel_set_tool_enabled_atomic",
     "after_kernel_shadow_act_atomic",
@@ -1249,6 +1264,7 @@ event_derived = [
     "before_kernel_delete_effector_async",
     "before_kernel_delete_effector_atomic",
     "before_kernel_delete_event_kind_atomic",
+    "before_kernel_delete_protected_setting_non_atomic",
     "before_kernel_delete_room_contents_long_atomic",
     "before_kernel_delete_room_long_atomic",
     "before_kernel_delete_tool_async",
@@ -1284,6 +1300,7 @@ event_derived = [
     "before_kernel_replace_settings_atomic",
     "before_kernel_set_global_variable_atomic",
     "before_kernel_set_main_room_atomic",
+    "before_kernel_set_protected_setting_non_atomic",
     "before_kernel_set_snapshot_long_atomic",
     "before_kernel_set_tool_enabled_atomic",
     "before_kernel_shadow_act_atomic",
@@ -2161,15 +2178,15 @@ module = [
 kernel_function = 373
 kernel_class = 32
 global_variable = 5
-act = 140
+act = 153
 assertion = 223
 effector = 41
 tool = 242
 event_semantic = 44
-event_derived = 169
+event_derived = 173
 event_module = 26
 meta_key = 87
 setting = 467
 notification = 222
 module = 43
-conflicts = 54
+conflicts = 48
