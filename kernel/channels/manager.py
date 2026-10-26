@@ -50,6 +50,8 @@ from kernel.serialization.structural import PackNeedsAsyncError, StructureError,
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_detached_kernel_task
 from sync.async_floor import AsyncManualResetEvent
+from sync.errors import WaitExhaustedError
+from sync.signals import ManualResetEvent
 from sync.atomic import Atomic
 from sync.base import deadline_sanity, resolve_quantum
 from sync.collections_concurrent import ConcurrentDict
@@ -92,6 +94,10 @@ class KernelChannelManager(KernelSubsystem):
         self._wave_handlers = ReadWriteDict('channels.wave_handlers')
         self._object_handlers = ReadWriteDict('channels.object_handlers')
         self._uplink = None
+        #: Родитель представился докладом по каналу вверх (идентичность и «та же машина» известны): взводит поток
+        #: читателя, ждут — в потоках пула (защищённые настройки мира в контейнере, ТЗ `TZ_kernel_protected_settings`
+        #: §2.5); один раз за жизнь процесса — родитель у мира один.
+        self._parent_known = ManualResetEvent('channels.parent_known')
         self._owner = None
         self._context = None
         #: Проекция ленты владельца на канал вверх (записка `design_bootstrap_and_run.md` §2.5): одна на канал — писатель
@@ -529,6 +535,17 @@ class KernelChannelManager(KernelSubsystem):
         """Куда слать адресное миру `world`: `ROUTE_SELF`, канал вниз, `ROUTE_UP` либо `None` (корень и не знаю)."""
         return self._table.route(check_world_identity(world, 'адресат'), self._identity, self._uplink)
 
+    def wait_parent_known(self, sanity):
+        """Дождаться доклада родителя по каналу вверх (поток пула, не цикл): `True` — представился, `False` — ждать
+        больше нечего (`sanity` ложь). Без канала вверх — сразу `False`."""
+        if self._uplink is None:
+            return False
+        try:
+            self._parent_known.wait(sanity)
+        except WaitExhaustedError:
+            return False
+        return True
+
     def subtree(self):
         """Все миры моего поддерева, включая меня (по докладам снизу)."""
         return frozenset(self._table.worlds()) | {self._identity}
@@ -539,6 +556,7 @@ class KernelChannelManager(KernelSubsystem):
         if channel.source == SOURCE_UPLINK:
             channel.peer_identity = report.world
             channel.same_machine = bool(report.same_machine)
+            self._parent_known.set()
             return
         if channel.peer_identity is None:
             channel.peer_identity = report.world

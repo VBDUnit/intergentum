@@ -2,12 +2,13 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Две постоянные синхронные подписки ожидания (В3(б)): смерть активности — цель из индекса → снимок последнего
 непустого сообщения в ячейку каждого ждущего и побудка; добавление сообщения — своя лента ждущего из индекса →
-сообщение с метой `operator` владельца-модуля и текстом `/cancel` → ячейка отмены и побудка. Не в индексе — `None`
+сообщение с метой `operator` владельца-модуля и текстом `/cancel` → ячейка отмены и побудка; сигнал модуля
+распознавания `/interrupt` (канон v26.100) → флаг прерывания и побудка. Не в индексе — `None`
 за одну выборку из словаря: стоимость O(1) на событие. Только чтения под замком, ни одного акта."""
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.entities.predicates import KIND_NON_EMPTY, MessagePredicate, SearchOptions
 from modules.basic_tools import state
-from modules.basic_tools.common import MODULE, OPERATOR_KEY, message_text
+from modules.basic_tools.common import MODULE, OPERATOR_KEY, is_interrupt, message_text
 from modules.basic_tools.tools.deliver import CANCEL_WORD
 from modules.basic_tools.tools.wait import EMPTY
 
@@ -54,6 +55,10 @@ def on_message_added(payload):
     for activity_id, message in _added(payload):
         found, waiting = state.WAITERS.try_get(activity_id)
         if not found:
+            continue
+        if is_interrupt(message):
+            waiting.interrupted = True               # под слотом ответа — чужое сообщение (канон v26.100)
+            waiting.wake()
             continue
         reason = _is_operator_cancel(message)
         if reason is None:

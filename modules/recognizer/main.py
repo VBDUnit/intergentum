@@ -13,6 +13,8 @@ from modules.recognizer import schema, state
 PRIORITY = 1992
 META_CHANGED = 'after_kernel_change_message_meta_atomic'
 RESTORING = 'tool_activity_restoring_atomic'
+BEFORE_ACTIVITY_DELETED = 'before_kernel_delete_activity_atomic'
+TOOL_CREATED = 'after_kernel_create_tool_activity_atomic'
 #: Что порождают обработчики ленты (выписанная цепочка — докстринг `handlers/feed.py`).
 EMITS = ('before_kernel_insert_message_after_atomic', 'after_kernel_insert_message_after_atomic',
          'before_kernel_replace_message_content_atomic', 'after_kernel_replace_message_content_atomic',
@@ -73,12 +75,18 @@ def _tools(ctx):
 def _subscriptions(ctx):
     from kernel.activities import MESSAGE_ADDED_EVENTS
     from kernel.events import FORM_SYNC
-    from modules.recognizer.handlers import feed, restore
+    from kernel.snapshots import SNAPSHOT_LOADED, SNAPSHOT_LOADING
+    from modules.recognizer.handlers import feed, interrupt, restore
     subscriptions = [ctx.kernel_subscribe_atomic(event, feed.on_message_added, FORM_SYNC, PRIORITY, emits=EMITS)
                      for event in MESSAGE_ADDED_EVENTS]
     subscriptions.append(ctx.kernel_subscribe_atomic(META_CHANGED, feed.on_message_meta_changed, FORM_SYNC, PRIORITY,
                                                      emits=EMITS))
     subscriptions.append(ctx.kernel_subscribe_atomic(RESTORING, restore.on_tool_restoring, FORM_SYNC))
+    # Прерывание тула чужим сообщением (канон v26.100): записи — за жизнью активностей и вливанием снимка.
+    subscriptions.append(ctx.kernel_subscribe_atomic(BEFORE_ACTIVITY_DELETED, interrupt.on_activity_deleting, FORM_SYNC))
+    subscriptions.append(ctx.kernel_subscribe_atomic(TOOL_CREATED, interrupt.on_tool_created, FORM_SYNC))
+    subscriptions.append(ctx.kernel_subscribe_atomic(SNAPSHOT_LOADING, interrupt.on_snapshot_loading, FORM_SYNC))
+    subscriptions.append(ctx.kernel_subscribe_atomic(SNAPSHOT_LOADED, interrupt.on_snapshot_loaded, FORM_SYNC))
     state.SUBSCRIPTIONS = tuple(subscriptions)
 
 

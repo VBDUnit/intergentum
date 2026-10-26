@@ -413,6 +413,9 @@ PROTECTED_SETTING_SPECS = {
     'protected_settings_lock_deadline_sec': (30.0, 'positive_seconds'),
     # Файл главного ключа; `None` — `local.bin` рядом с `kernel_table.toml`.
     'protected_settings_key_path': (None, 'optional_str'),
+    # Отвечать ли миру-ребёнку в контейнере (решение архитектора 24.10: запись из контейнера вверх — да): ложь —
+    # обработчик родителя отказывает, у контейнера защищённых настроек нет.
+    'protected_settings_containers': (True, 'bool'),
 }
 
 #: Обработка ошибок (арх 080 §2 «Общее правило перехвата и строгий режим»; заход 1.16): строгий режим — после доклада

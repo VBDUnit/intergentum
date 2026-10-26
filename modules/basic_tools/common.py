@@ -15,6 +15,12 @@ from modules.basic_tools import texts
 MODULE = 'basic_tools'
 TOOL_STATE_KEY = 'tool_state'
 OPERATOR_KEY = 'operator'
+#: Прерывание тула чужим сообщением под слотом (канон v26.100): мета тулов ожидания и сигнал модуля распознавания в
+#: собственной ленте тела — полулокальная метка `recognizer.interrupt` (пишет только он) и текст `/interrupt`.
+INTERRUPT_ON_NEWER_KEY = 'interrupt_on_newer_message'
+RECOGNIZER = 'recognizer'
+RECOGNIZER_INTERRUPT_KEY = 'recognizer.interrupt'
+INTERRUPT_WORD = '/interrupt'
 ACTIVITY_KINDS = (AgentActivityId, ToolActivityId, RoomId)
 TRUE_WORDS = ('true', 'yes', '1', 'да')
 FALSE_WORDS = ('false', 'no', '0', 'нет')
@@ -111,6 +117,13 @@ def message_text(message):
     """Текст сообщения (живого или снимка): текстовые чанки склеены."""
     chunks = message.chunks if hasattr(message, 'generation') else message.chunks_non_atomic()
     return ''.join(chunk.text for chunk in chunks if hasattr(chunk, 'text'))
+
+
+def is_interrupt(message):
+    """Сигнал «прервись» модуля распознавания: его полулокальная метка и текст `/interrupt`; без метки — не сигнал."""
+    marked = any(key.name == RECOGNIZER_INTERRUPT_KEY and key.area == AREA_SEMILOCAL and key.owner == RECOGNIZER
+                 and value is True for key, value in message.meta.pairs())
+    return marked and message_text(message).strip() == INTERRUPT_WORD
 
 
 def name_of(activity):

@@ -116,6 +116,40 @@ class CancelTest(BasicToolsStandCase):
         self.open_gate()
 
 
+class InterruptTest(BasicToolsStandCase):
+    """Прерывание чужим сообщением под слотом (канон v26.100): у тулов ожидания мета `interrupt_on_newer_message`;
+    сигнал — `/interrupt` с полулокальной меткой модуля распознавания `recognizer.interrupt` в своей ленте; без неё —
+    не сигнал; сигнал, легший до того, как ждун встал в индекс, тело видит на старте."""
+
+    INTERRUPTED = 'the wait was interrupted: a new message appeared in the feed'
+
+    async def test_wait_tools_ask_to_be_interrupted(self):
+        for name in ('wait_activity', 'wait_agent', 'wait_tool'):
+            with self.subTest(tool=name):
+                info = self.kernel.tools.kernel_find_tool_atomic(name, False)[0]
+                self.assertIs(dict(info.meta).get('interrupt_on_newer_message'), True)
+
+    async def test_recognizer_signal_interrupts_the_wait(self):
+        target = self.agent()
+        waiter = self.start(self.root, 'wait_agent', (('target_activity_id', target.value),))
+        await self.wait_for(lambda: self.marks(waiter))
+        self.add_text(waiter, '/interrupt', author=self.root)
+        self.add_text(waiter, '/interrupt', author=self.root, meta=((AREA_SEMILOCAL, 'recognizer.interrupt', True),),
+                      module='impostor')
+        await asyncio.sleep(0.2)
+        self.assertTrue(self.acts.kernel_activity_exists_atomic(waiter), 'без метки распознавателя — не сигнал')
+        self.add_text(waiter, '/interrupt', author=self.root, meta=((AREA_SEMILOCAL, 'recognizer.interrupt', True),),
+                      module='recognizer')
+        self.assertEqual((await self.finished(waiter)).text, self.INTERRUPTED)
+
+    async def test_signal_laid_before_the_body_registered_is_seen_at_start(self):
+        target = self.agent()
+        waiter = self.start(self.root, 'wait_agent', (('target_activity_id', target.value),))
+        self.add_text(waiter, '/interrupt', author=self.root, meta=((AREA_SEMILOCAL, 'recognizer.interrupt', True),),
+                      module='recognizer')                  # синхронно, до первого await: тело ещё не стартовало
+        self.assertEqual((await self.finished(waiter)).text, self.INTERRUPTED)
+
+
 class WaitSnapshotTest(BasicToolsStandCase):
     async def test_wait_continues_after_the_world_is_reloaded(self):
         target = self.agent()

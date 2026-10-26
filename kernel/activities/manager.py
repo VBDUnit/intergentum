@@ -52,7 +52,7 @@ from kernel.entities.chunks import BinaryChunk, Chunk, TextChunk, concatenate_te
 from kernel.entities.feed import Feed, FeedSnapshot
 from kernel.entities.identifiers import (AgentActivityId, ChunkId, Identifier, MessageId, RoomId,
                                          ToolActivityId, custom_tail, new_identifier_with_custom_tail)
-from kernel.entities.message import ChunkStub, Message, MessageSnapshot
+from kernel.entities.message import ChunkStub, Message, MessageSnapshot, ServiceAuthor
 from kernel.entities.meta import (AREA_GLOBAL, CARRIER_ACTIVITY, CARRIER_CHUNK, CARRIER_MESSAGE, DOOR_DETACHED, OP_REPLACE_OWN,
                                   OP_SET, OP_TRY_DELETE, Meta, MetaMutation, meta_route, set_leak_reporter,
                                   set_meta_route)
@@ -75,6 +75,7 @@ from sync.collections_rw import ReadWriteDict, ReadWriteSet
 
 #: Производные события операций (арх 050 §2): имя выводится из операции, скоуп — из постфикса.
 ADD = declare_operation_events('kernel_add_message_atomic')
+ADD_UNIVERSE = declare_operation_events('kernel_add_universe_message_atomic')
 ADD_IF_ABSENT = declare_operation_events('kernel_add_message_if_absent_atomic')
 ADD_MULTI = declare_operation_events('kernel_add_multi_messages_atomic')
 INSERT_AFTER = declare_operation_events('kernel_insert_message_after_atomic')
@@ -132,7 +133,7 @@ _INSERT_EVENTS = (INSERT_AFTER[1], INSERT_AT[1], CAS_INSERT_AFTER[1], CAS_INSERT
 #: процессных комнат, выход бутстрапа): выводится из объявлений, не из литералов, и дополняется вместе с ними
 #: (ТЗ 1.15ж, пакет 1.5: CH-08, B-02, N-02). Замены и удаления — не добавления. Нагрузка одиночных — `MessagePayload`,
 #: пачки — `MessagesPayload`; разбирать их одинаково — `added_messages` из `kernel.activities.model`.
-MESSAGE_ADDED_EVENTS = (ADD[1], ADD_IF_ABSENT[1], ADD_MULTI[1], REPLACE_OR_ADD[1], CAS_ADD[1])
+MESSAGE_ADDED_EVENTS = (ADD[1], ADD_IF_ABSENT[1], ADD_MULTI[1], REPLACE_OR_ADD[1], CAS_ADD[1], ADD_UNIVERSE[1])
 #: События «после» всех прочих операций, меняющих ленту или сообщение (ТЗ 1.15и, пакет А): правки, удаления, вставки в
 #: середину (позиция у ленты и зеркала разная — вставка едет вторым уровнем с якорем), пачечные замены. Разбор нагрузок —
 #: `feed_changes`. «Заменить или добавить» — в обоих перечнях: ветка добавления — добавление, ветка замены — правка (по
@@ -497,6 +498,18 @@ class KernelActivityManager(KernelSubsystem):
             raise ValueError(f'сообщение {message.id.value} уже лежит в ленте: в две ленты одно сообщение не кладут')
         return message
 
+    @classmethod
+    def _check_new_message(cls, message):
+        """Проверка сообщения, которое кладёт в ленту живая дверь, открытая модулю: сверх `_check_message` — автора
+        `universe` модуль не подставляет (арх 010 §7: только дверью `kernel_add_universe_message_atomic`). Ядро —
+        перекачка лент процессных комнат — кладёт такие сообщения как есть; вливание снимка и зеркало оболочки идут
+        своими дверями, закрытыми модулю, и этой проверки не проходят."""
+        cls._check_message(message)
+        if message.author is ServiceAuthor.UNIVERSE and current_identity() != KERNEL_IDENTITY:
+            raise PermissionError(f'сообщение {message.id.value} с автором universe кладёт только дверь '
+                                  f'kernel_add_universe_message_atomic (арх 010 §7): модуль автора universe не ставит')
+        return message
+
     def _copy_chunk_with_tail(self, chunk, tail):
         identifier = new_identifier_with_custom_tail(ChunkId, tail)
         if isinstance(chunk, BinaryChunk):
@@ -535,12 +548,13 @@ class KernelActivityManager(KernelSubsystem):
             if unique is not chunk:
                 message._replace_chunk_at(index, unique)
 
-    def _place(self, activity, message, index, *, keep_time=False):
+    def _place(self, activity, message, index, *, keep_time=False, author=None):
         """Уложить сообщение в ленту: хвосты, метка времени и автор, привязка меты, вставка. `keep_time` (только
         вливание снимка, 1.15в — вердикт В-4): время сообщения из записи сохраняется, укладка его не перештамповывает."""
         feed = activity._feed
         self._ensure_unique_tails(feed, message)
-        message._stamp(self._default_author(), message.time if keep_time and message.time is not None
+        message._stamp(author if author is not None else self._default_author(),
+                       message.time if keep_time and message.time is not None
                        else system_acts.local_datetime())
         feed._insert(index, message)
         message._bind(_MessageBinding(self, activity.id, message.id))
@@ -1824,9 +1838,10 @@ class KernelActivityManager(KernelSubsystem):
 
     # --- ленты: мутации ---
 
-    def _add(self, pair, activity_id, message, index, anchor=None, *, keep_time=False):
+    def _add(self, pair, activity_id, message, index, anchor=None, *, keep_time=False, author=None):
         activity = self._activity(activity_id)
-        self._check_message(message)
+        if author is None:
+            self._check_new_message(message)
         if anchor is not None:
             position = activity._feed.index_of(anchor)
             if position is None:
@@ -1839,7 +1854,7 @@ class KernelActivityManager(KernelSubsystem):
         position = index if index is not None else activity._feed.length()
         self._emit_before(pair, lambda: MessagePayload(activity_id=activity_id, message_id=message.id, message=message,
                                                        position=position))
-        self._place(activity, message, index, keep_time=keep_time)
+        self._place(activity, message, index, keep_time=keep_time, author=author)
         self._emit_after(pair, lambda: MessagePayload(activity_id=activity_id, message_id=message.id, message=message,
                                                       position=position, anchor_id=self._id_before(activity, position)))
         return message.id
@@ -1855,6 +1870,17 @@ class KernelActivityManager(KernelSubsystem):
     @atomic_operation('activities.add_message')
     def kernel_add_message_atomic(self, activity_id, message):
         return self._add(ADD, activity_id, message, None)
+
+    @atomic_operation('activities.add_universe_message')
+    def kernel_add_universe_message_atomic(self, activity_id, message):
+        """В конец ленты от служебного автора `universe` (канон v26.97: арх 010 §7, 040 §3.1) — для сообщений, у
+        которых нет и не может быть автора-активности; события и проверки — как у `kernel_add_message_atomic`, своя
+        пара событий. Сообщение приходит без автора: автора ставит дверь, никто другой."""
+        self._check_message(message)
+        if message.author is not None:
+            raise ValueError(f'сообщение {message.id.value} уже с автором {message.author!r}: автора universe ставит '
+                             f'дверь, сообщение приходит без автора')
+        return self._add(ADD_UNIVERSE, activity_id, message, None, author=ServiceAuthor.UNIVERSE)
 
     @atomic_operation('activities.add_message_if_absent')
     def kernel_add_message_if_absent_atomic(self, activity_id, message):
@@ -1903,7 +1929,7 @@ class KernelActivityManager(KernelSubsystem):
             if not isinstance(pair, tuple) or len(pair) != 2:
                 raise TypeError(f'элемент пачки — кортеж (activity_id, message), получено {pair!r}')
             activity_id, message = pair
-            prepared.append((self._activity(activity_id), self._check_message(message)))
+            prepared.append((self._activity(activity_id), self._check_new_message(message)))
         if len({id(message) for _, message in prepared}) != len(prepared):
             raise ValueError('одно сообщение дважды в пачке')
         self._emit_before(ADD_MULTI, lambda: MessagesPayload(items=items))
@@ -2342,7 +2368,7 @@ class KernelActivityManager(KernelSubsystem):
         """«Заменить или добавить» (концепт 020): есть сообщение с таким id → его содержимое и мета заменяются
         (id и автор сохраняются); нет → сообщение добавляется в конец."""
         activity = self._activity(activity_id)
-        self._check_message(message)
+        self._check_new_message(message)
         existing = None
         if message_id_or_none is not None and isinstance(message_id_or_none, MessageId):
             existing = activity._feed.try_get(message_id_or_none)[1]
@@ -2360,7 +2386,7 @@ class KernelActivityManager(KernelSubsystem):
 
     def _replace_span(self, pair, activity, start, count, new_messages):
         """Общее ядро замен диапазона: удалить `count` сообщений с позиции `start`, вставить новые туда же."""
-        new_messages = tuple(self._check_message(message) for message in new_messages)
+        new_messages = tuple(self._check_new_message(message) for message in new_messages)
         old = activity._feed.messages()[start:start + count]
         old_ids = tuple(message.id for message in old)
         self._emit_before(pair, lambda: MessagesPayload(activity_id=activity.id, items=tuple((activity.id, m) for m in new_messages),
@@ -2445,7 +2471,7 @@ class KernelActivityManager(KernelSubsystem):
 
     def _replace_by_meta(self, pair, activity, meta_key, new_messages, stop_when_key_not_found, meta_value, insert_at):
         activity_id = activity.id
-        new_messages = tuple(self._check_message(message) for message in new_messages)
+        new_messages = tuple(self._check_new_message(message) for message in new_messages)
         if insert_at is not None and (not isinstance(insert_at, int) or isinstance(insert_at, bool)):
             raise TypeError(f'insert_at — целый индекс ленты или None, получено {insert_at!r}')
         matched = []

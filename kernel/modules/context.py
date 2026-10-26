@@ -128,7 +128,8 @@ CONTEXT_SHAPED_DOORS = frozenset(('kernel_notify_atomic', 'kernel_get_module_set
                                   'kernel_delete_protected_setting_non_atomic',
                                   'kernel_list_protected_settings_non_atomic', 'kernel_get_protected_setting_async',
                                   'kernel_set_protected_setting_async', 'kernel_delete_protected_setting_async',
-                                  'kernel_list_protected_settings_async', 'kernel_reset_protected_settings_async'))
+                                  'kernel_list_protected_settings_async', 'kernel_reset_protected_settings_async',
+                                  'kernel_get_settings_secret_non_atomic', 'kernel_get_settings_secret_async'))
 
 
 def _registration(method):
@@ -307,6 +308,15 @@ class ModuleContext:
     async def kernel_reset_protected_settings_async(self):
         """Сбросить свои защищённые настройки целиком (решение архитектора 24.10)."""
         return await self._invoke_async(self._manager.kernel_reset_protected_settings_async, self._name)
+
+    @non_atomic_door
+    def kernel_get_settings_secret_non_atomic(self, path):
+        """Секрет своего `settings.toml` по пути ключа → `(задан, значение)` (ТЗ `TZ_kernel_protected_settings` §2.8)."""
+        return self._invoke(self._manager.kernel_get_settings_secret_non_atomic, self._name, path)
+
+    @async_door
+    async def kernel_get_settings_secret_async(self, path):
+        return await self._invoke_async(self._manager.kernel_get_settings_secret_async, self._name, path)
 
     @non_atomic_door
     def kernel_spawn_task_non_atomic(self, fn, *args, name, awaited=False):
@@ -753,6 +763,11 @@ class ModuleContext:
     @atomic_door
     def kernel_add_message_atomic(self, activity_id, message):
         return self._invoke(self._kernel.activities.kernel_add_message_atomic, activity_id, message)
+
+    @atomic_door
+    def kernel_add_universe_message_atomic(self, activity_id, message):
+        """В конец ленты от служебного автора `universe` (канон v26.97): сообщение без автора-активности."""
+        return self._invoke(self._kernel.activities.kernel_add_universe_message_atomic, activity_id, message)
 
     @atomic_door
     def kernel_add_message_if_absent_atomic(self, activity_id, message):

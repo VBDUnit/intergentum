@@ -98,6 +98,21 @@ class TokenTest(OpenAIStandCase):
         self.assertEqual(headers.get('Authorization'), 'Bearer sk-1992')
         self.assertEqual(body['stream_options'], {'include_usage': True})
 
+    async def test_the_token_lives_in_the_protected_store_not_in_the_file(self):
+        """Токен провайдера — секретное поле (`#@ template.token = { type = "secret" }` над `[providers]` стоковых
+        настроек): ядро забрало его из файла в защищённые настройки модуля (ТЗ ядра `TZ_kernel_protected_settings`
+        §2.8), в файле и в копии настроек — пусто, а запрос всё равно несёт его заголовком."""
+        import os
+        path = os.path.join(self.kernel.modules.kernel_get_module_info_atomic(MODULE).path, 'settings.toml')
+        self.assertNotIn('sk-1992', world.read_text(path))
+        with as_module(MODULE):
+            values = self.kernel.modules.kernel_get_module_settings_atomic(MODULE)
+        self.assertEqual(values['providers']['lab']['token'], '')
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        await self.settle(agent)
+        self.assertEqual(self.posted()[1].get('Authorization'), 'Bearer sk-1992')
+
 
 class NativeCallsTest(OpenAIStandCase):
     async def asyncSetUp(self):
