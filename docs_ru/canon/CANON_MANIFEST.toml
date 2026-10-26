@@ -12,8 +12,8 @@
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "06cb6435dcee903fc2f1e0fd1f395447"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "b83a645748df7ee52705aae31276d9d7"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "80e9600182353808639da8f358b24710"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "9e821b105511363568002cfdb0888174"
-"docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "bf0b2cd82991f5ba913cb0165234d657"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "1bd90c190ab0539db5358433643f45b4"
+"docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "79047da1dffdf13320d5a3a6182ef798"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "00f8fdda194d6f4e9b78a2556b27f802"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "667ce3bd9f1db3bfdb4a32312b2c0720"
@@ -21,7 +21,7 @@
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "292cad7687c09132137d4984d7320b50"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
-"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "9221163a219307cb133337312c97f83c"
+"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "89b265782c0e9d7466a50fe4abd64866"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "db3492fce1e1e3d39c69ace874f5bab4"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "096c4c5ff1b5c177d390c0ce52a8c520"
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "c924efc6baa5641caf30e579de199bfc"
@@ -56,7 +56,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "d2e0b51c64c868b6e4259480ae21c73b"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "2e16814db4edc1ba336d02863e3c2a2c"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "3aa252d568d95fd0830e13afd38fe474"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "8f91eced563e23eb73c1bf6e7da3fe8f"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "2f617fe3e277cb1e248c02bd709f73f3"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "0c374f828a250c2f060867f07c225eae"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "2ff593db96cb10ebf4c3dad087755ea9"
@@ -99,7 +99,7 @@
 "docs_ru/canon/concept/kernel/concept_043_kernel_multimodal.md" = "213a151781cdb18df24198d0466cb0a7"
 "docs_ru/canon/concept/kernel/concept_044_kernel_tools.md" = "aa123442f440b466fcd0f910079d1b3b"
 "docs_ru/canon/concept/kernel/concept_050_events.md" = "baa9e623c804ef4c9c80cf6d0c3e5e26"
-"docs_ru/canon/concept/kernel/concept_060_modules.md" = "bbfc085a4576df8cf65337f7b17db05d"
+"docs_ru/canon/concept/kernel/concept_060_modules.md" = "8242f280d2acfa3e78297135ff06e80f"
 "docs_ru/canon/concept/kernel/concept_070_lifecycle.md" = "56e016587f581542a67f98219b932947"
 "docs_ru/canon/concept/kernel/concept_075_stdio_protocol.md" = "7c9ac14a02e5cda81c4dbf9a84217140"
 "docs_ru/canon/concept/kernel/concept_078_binary_serialization.md" = "06ba69e3d50ac8733d323284f7daaba8"
@@ -741,4 +741,14 @@ files = 153
 [[history]]
 date = "2026-10-26"
 verdict = "v26.101: заход kernel_yaml (решения 24.10–26.10) — либа YAML ядра kernel/lib/yaml (YAML 1.2.2 целиком, схемы core/json/failsafe/yaml11/strict, Tagged, двери kernel_load/dump_yaml(_document)_non_atomic, YamlError/YamlLimitError, потолки); строгий YAML — профиль либы, читает кавычки и flow; приложение права распознавателя приведено к профилю; 044 §5а — ссылка"
+files = 153
+
+[[history]]
+date = "2026-10-26"
+verdict = "v26.102: решения архитектора 26.10 — защищённые настройки модулей (концепт и арх 060: settings.bin, главный ключ в хранилище ОС, каскад AES-256-CTR ⊕ ChaCha20 + HMAC, поколения, контейнеры через мир-родитель с X25519, лимиты, ошибки и оповещения; неизвестный набор шифров — та же порча, вариант а); 040 §6.3 — либы шифров и D-Bus; 041_builtin — домен protected; GUI — иконка настроек модуля .gui/settings_icon.* и поля settings_list"
+files = 153
+
+[[history]]
+date = "2026-10-26"
+verdict = "v26.103: решение архитектора 26.10 — у строк субтитров модулей (.gui/subtitles) необязательное поле when: условия кадра (ИЛИ вариантов, И признаков), замкнутый словарь признаков модуля gui; about отдаёт when"
 files = 153
