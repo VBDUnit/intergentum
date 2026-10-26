@@ -10,14 +10,14 @@
 Состав по осям (новое — новым наследником, не правкой базы): `jsonrpc` — сообщения и строгий JSON; `framing` —
 кадрирование (`LineFramer` stdio, `SseFramer`, `JsonBodyFramer`); `versions` — версии и их признаки; `session` —
 учёт запросов, рукопожатие клиента, реестры обработчиков; `content` — блоки содержимого и base64; `tools` — тулы,
-ресурсы, промпты, ответы и прогресс; `schema` — подмножество JSON Schema и перевод аргументов; `urls` — адреса HTTP;
+ресурсы, промпты, ответы и прогресс; `oauth` — авторизация OAuth 2.1 (метаданные, PKCE, формы); `schema` — подмножество JSON Schema и перевод аргументов; `urls` — адреса HTTP;
 `errors` — ошибки и коды.
 """
-from . import content, framing, jsonrpc, schema, session, tools, urls, versions
+from . import content, framing, jsonrpc, oauth, schema, session, tools, urls, versions
 from .errors import (ArgumentError, FramingError, McpWireError, MessageError, RemoteError, SchemaError, SessionError,
                      VersionError)
 
 __version__ = '0.1.0'
 
-__all__ = ('content', 'framing', 'jsonrpc', 'schema', 'session', 'tools', 'urls', 'versions', 'ArgumentError', 'FramingError',
+__all__ = ('content', 'framing', 'jsonrpc', 'oauth', 'schema', 'session', 'tools', 'urls', 'versions', 'ArgumentError', 'FramingError',
            'McpWireError', 'MessageError', 'RemoteError', 'SchemaError', 'SessionError', 'VersionError')

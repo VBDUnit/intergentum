@@ -383,6 +383,16 @@ class McpServerManager:
             await self.ctx.kernel_update_module_settings_async(changes)
         return None
 
+    def lift_after_login(self, name):
+        """Вход OAuth выполнен: сервер, который не поднялся из-за `401`, поднимается заново и синхронизирует аватары
+        (живое соединение уже предъявляет новый токен — его не трогаем)."""
+        record = self.record(name)
+        if record is None or record.config.disabled:
+            return None
+        if record.connection is None or not record.connection.alive():
+            self._begin_lift(record, sync=True)
+        return None
+
     # --- остановка ---
 
     async def shutdown_async(self):

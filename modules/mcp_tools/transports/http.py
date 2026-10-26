@@ -100,7 +100,8 @@ class StreamableHttpTransport(Transport):
                 await self._finish(opened['talon'])
                 if await self.authorizer.unauthorized_async(opened['status'], opened['headers']):
                     continue
-                raise TransportClosedError(f'сервер отказал в доступе (401): нужна авторизация')
+                raise TransportClosedError(self.authorizer.refusal or
+                                           'сервер отказал в доступе (401): нужна авторизация')
             return opened
         raise TransportClosedError('сервер отказал в доступе (401) и после повторной авторизации')
 

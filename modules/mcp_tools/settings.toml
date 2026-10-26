@@ -118,12 +118,39 @@ listen = true
 reconnect_sec = 5
 
 #@ title = { ru = "Авторизация серверов", en = "Server authorization" }
-#@ help = { ru = "Сервер → токен. Токен хранит ядро в защищённых настройках модуля, в файле — пусто. Уходит заголовком header со схемой scheme (Authorization: Bearer …).", en = "Server → token. The kernel keeps the token in the module's protected settings, the file stays empty. Sent as the header with the scheme (Authorization: Bearer …)." }
+#@ help = { ru = "Сервер → токен. Токен хранит ядро в защищённых настройках модуля, в файле — пусто. Уходит заголовком header со схемой scheme (Authorization: Bearer …). Без токена сервер, требующий входа, входит по OAuth; client_id и client_secret — если сервер авторизации не даёт регистрацию клиента, scope — права, которые просить.", en = "Server → token. The kernel keeps the token in the module's protected settings, the file stays empty. Sent as the header with the scheme (Authorization: Bearer …). Without a token a server that needs sign-in goes through OAuth; client_id and client_secret — when the authorization server does not register clients, scope — the rights to ask for." }
 #@ type = "entities"
 #@ template.token = { type = "secret", default = "" }
 #@ template.header = { default = "Authorization" }
 #@ template.scheme = { default = "Bearer" }
+#@ template.client_id = { default = "" }
+#@ template.client_secret = { type = "secret", default = "" }
+#@ template.client_auth = { default = "client_secret_post", values = ["client_secret_post", "client_secret_basic"] }
+#@ template.scope = { default = "" }
 [auth]
+
+#@ title = { ru = "Вход OAuth", en = "OAuth sign-in" }
+[oauth]
+#@ title = { ru = "Входить по OAuth", en = "Sign in with OAuth" }
+#@ help = { ru = "Сервер ответил 401 и токена в настройках нет — модуль начинает вход OAuth: ссылку для браузера получает человек (оповещение и ответ вызова), выданные токены хранит ядро в защищённых настройках модуля.", en = "A server answered 401 and the settings hold no token — the module starts an OAuth sign-in: a person gets the browser link (a notification and the call's answer), the kernel keeps the issued tokens in the module's protected settings." }
+#@ default = true
+enabled = true
+#@ title = { ru = "Адрес возврата", en = "Redirect host" }
+#@ help = { ru = "Куда сервер авторизации возвращает браузер после входа: адрес этой машины (обычно 127.0.0.1).", en = "Where the authorization server sends the browser back after sign-in: this machine's address (usually 127.0.0.1)." }
+#@ default = "127.0.0.1"
+redirect_host = "127.0.0.1"
+#@ title = { ru = "Порт возврата", en = "Redirect port" }
+#@ help = { ru = "Порт слушателя возврата; постоянный — чтобы зарегистрированный клиент оставался годным между запусками.", en = "The redirect listener's port; a fixed one keeps a registered client valid across runs." }
+#@ default = 33418
+redirect_port = 33418
+#@ title = { ru = "Срок входа, с", en = "Sign-in time, s" }
+#@ help = { ru = "Сколько ждать, пока человек войдёт по ссылке. Дольше — вход отменяется, следующий отказ сервера начнёт новый.", en = "How long to wait for a person to sign in by the link. Longer — the sign-in is dropped, the next server refusal starts a new one." }
+#@ default = 600
+login_timeout_sec = 600
+#@ title = { ru = "Имя клиента", en = "Client name" }
+#@ help = { ru = "Имя, под которым модуль регистрируется на сервере авторизации (его увидит человек на странице входа).", en = "The name the module registers under at the authorization server (a person sees it on the sign-in page)." }
+#@ default = "Agent tools over MCP"
+client_name = "Agent tools over MCP"
 
 #@ title = { ru = "Лимиты", en = "Limits" }
 [limits]

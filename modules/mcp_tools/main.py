@@ -98,6 +98,12 @@ def init(ctx):
 async def prepare_unload_async(ctx):
     """Подготовка к выгрузке (арх 060; навык `acts` §3: завершающие асинхронные акты — здесь, `unload` синхронна):
     серверы останавливаются вежливо — закрыть вход, подождать, снять деревом, прибрать."""
+    if state.OAUTH_FLOWS is not None:
+        for flow in state.OAUTH_FLOWS.values_snapshot():
+            flow.cancel()               # входы OAuth: ожидание возврата кончается
+        found, receiver = state.OAUTH_SHARED.try_get('receiver')
+        if found:
+            await receiver.close_async()
     if state.MANAGER is not None:
         await state.MANAGER.shutdown_async()
     return None

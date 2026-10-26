@@ -61,6 +61,19 @@ class AuthEntry:
     token: str = ''
     header: str = 'Authorization'
     scheme: str = 'Bearer'
+    client_id: str = ''
+    client_secret: str = ''
+    client_auth: str = 'client_secret_post'
+    scope: str = ''
+
+
+@dataclasses.dataclass
+class OAuthSettings:
+    enabled: bool = True
+    redirect_host: str = '127.0.0.1'
+    redirect_port: int = 33418
+    login_timeout_sec: int = 600
+    client_name: str = 'Agent tools over MCP'
 
 
 @dataclasses.dataclass
@@ -111,6 +124,7 @@ class McpToolsSettings:
     stdio: StdioSettings = dataclasses.field(default_factory=StdioSettings)
     http: HttpSettings = dataclasses.field(default_factory=HttpSettings)
     auth: dict[str, AuthEntry] = dataclasses.field(default_factory=dict)
+    oauth: OAuthSettings = dataclasses.field(default_factory=OAuthSettings)
     limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
     sampling: SamplingSettings = dataclasses.field(default_factory=SamplingSettings)
     roots: RootsSettings = dataclasses.field(default_factory=RootsSettings)

@@ -150,5 +150,86 @@ class LegacySseTest(HttpStandCase):
         self.assert_no_warnings(self.kernel)
 
 
+
+def free_port():
+    import socket
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        return probe.getsockname()[1]
+
+
+class OAuthTest(HttpStandCase):
+    """Вход OAuth 2.1 (ТЗ модуля М8): 401 → метаданные ресурса и сервера авторизации → динамическая регистрация →
+    ссылка входа с PKCE (человек — тест, браузер — `urllib`) → возврат на слушатель модуля → обмен кода → подъём
+    сервера; токен кончился — обновление по 401 без нового входа; токены в файл настроек не попадают."""
+    FLAGS = ('--oauth', '--token-uses', '4', '--no-get')
+    WAIT_FOR = ()
+    REDIRECT_PORT = free_port()
+    OVERRIDES = {('oauth', 'redirect_port'): REDIRECT_PORT}
+
+    async def test_sign_in_and_refresh(self):
+        import asyncio
+        import re
+        import urllib.request
+        manager = importlib.import_module('modules.mcp_tools.state').MANAGER
+        ok = await self.wait_for(lambda: manager.record('web').state == 'failed' and
+                                 'authorize' in (manager.record('web').failure or ''), STAND_DEADLINE)
+        self.assertTrue(ok, manager.record('web').failure)
+        url = re.search(r'http://\S+/as/authorize\S+', manager.record('web').failure).group(0)
+        self.assertIn('code_challenge_method=S256', url)
+        self.assertIn(f'redirect_uri=http%3A%2F%2F127.0.0.1%3A{self.REDIRECT_PORT}%2Fcallback', url)
+        page = await asyncio.to_thread(lambda: urllib.request.urlopen(url, timeout=10).read().decode())
+        self.assertIn('Signed in', page)
+        await self.wait_tools('echo')
+        for number in range(4):
+            finished, texts, _ = await self.call('echo', text=f'вызов {number}')
+            self.assertEqual((finished.outcome, texts[-1]), ('result', f'вызов {number}'), finished.error_text)
+        grants = [entry['body'].get('grant_type') for entry in self.http() if entry['path'] == '/as/token']
+        self.assertEqual(grants[0], ['authorization_code'])
+        self.assertIn(['refresh_token'], grants, 'токен кончился — обновлён без нового входа')
+        self.assertEqual(len([e for e in self.http() if e['path'] == '/as/register']), 1, 'регистрация — одна')
+        tokens = [entry['authorization'] for entry in self.http() if entry['authorization']]
+        with open(os.path.join(module_dir(), 'settings.toml'), encoding='utf-8') as stream:
+            text = stream.read()
+        self.assertFalse(any(token.removeprefix('Bearer ') in text for token in tokens), 'токены — не в файле')
+
+
+
+class OAuthTwoServersTest(HttpStandCase):
+    """Два сервера требуют входа одновременно: один приёмник возврата на одном порту, возвраты разводятся по `state`;
+    чужой `state` — страница ошибки, входы не тронуты."""
+    FLAGS = ('--oauth', '--no-get')
+    WAIT_FOR = ()
+    REDIRECT_PORT = free_port()
+    OVERRIDES = {('oauth', 'redirect_port'): REDIRECT_PORT}
+
+    def servers(self):
+        url = f'http://127.0.0.1:{self.port}{self.PATH}'
+        return {'web': {'type': 'http', 'url': url}, 'web2': {'type': 'http', 'url': url}}
+
+    async def test_two_sign_ins_share_the_receiver(self):
+        import asyncio
+        import re
+        import urllib.error
+        import urllib.request
+        manager = importlib.import_module('modules.mcp_tools.state').MANAGER
+        ok = await self.wait_for(lambda: all('authorize' in (manager.record(name).failure or '')
+                                             for name in ('web', 'web2')), STAND_DEADLINE)
+        self.assertTrue(ok, [manager.record(name).failure for name in ('web', 'web2')])
+        urls = [re.search(r'http://\S+/as/authorize\S+', manager.record(name).failure).group(0)
+                for name in ('web', 'web2')]
+        stranger = f'http://127.0.0.1:{self.REDIRECT_PORT}/callback?code=x&state=chuzhoy'
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            await asyncio.to_thread(lambda: urllib.request.urlopen(stranger, timeout=10).read())
+        self.assertEqual(caught.exception.code, 400)
+        for url in reversed(urls):
+            page = await asyncio.to_thread(lambda: urllib.request.urlopen(url, timeout=10).read().decode())
+            self.assertIn('Signed in', page)
+        await self.wait_tools('echo', 'mcp_echo')
+        for name in ('echo', 'mcp_echo'):
+            finished, texts, _ = await self.call(name, text=name)
+            self.assertEqual(texts[-1], name, finished.error_text)
+
+
 if __name__ == '__main__':
     unittest.main()

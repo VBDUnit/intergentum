@@ -15,6 +15,13 @@ BANK = {
                             'en': 'MCP server {server} is unavailable and cannot be started by the module: {reason}'},
     'server_start_failed': {'ru': 'сервер MCP {server} не поднялся: {reason}',
                             'en': 'MCP server {server} failed to start: {reason}'},
+    'oauth_login': {'ru': 'сервер MCP {server} требует входа (401). Передайте человеку ссылку — пусть откроет её в '
+                          'браузере и войдёт, затем повторите вызов: {url}',
+                    'en': 'MCP server {server} needs a sign-in (401). Give a person this link to open in a browser and '
+                          'sign in, then repeat the call: {url}'},
+    'oauth_failed': {'ru': 'сервер MCP {server} требует входа (401), вход OAuth не удался: {reason}',
+                     'en': 'MCP server {server} needs a sign-in (401), the OAuth sign-in failed: {reason}'},
+    'oauth_slow': {'ru': 'сервер авторизации не ответил вовремя', 'en': 'the authorization server did not answer in time'},
     'stderr': {'ru': 'последнее, что сервер написал в stderr:\n{tail}',
                'en': 'the last the server wrote to stderr:\n{tail}'},
     'tool_gone': {'ru': 'тул {tool} больше не предоставляется сервером MCP {server}',

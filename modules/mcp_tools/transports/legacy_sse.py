@@ -46,16 +46,28 @@ class LegacySseTransport(Transport):
     def _alive(self):
         return self.ctx.is_alive and not self._closed
 
+    async def _open_stream(self):
+        """Поток `GET`; `401` — авторизации один шанс и повтор (как у Streamable HTTP)."""
+        for attempt in (1, 2):
+            headers = await self.authorizer.headers_async()
+            headers['Accept'] = ACCEPT_SSE
+            try:
+                opened = (await self.act(STREAM_BEGIN).run_async('GET', self.server.url, headers, b'', self._timeout,
+                                                                 None, None, hints=HINTS)).value
+            except ActNotRegisteredError as error:
+                raise TransportClosedError(f'сетевой транспорт недоступен: {error}') from None
+            except (OSError, ActRefusedError) as error:
+                raise TransportClosedError(f'GET {self.server.url}: {type(error).__name__}: {error}') from None
+            if opened['status'] != 401:
+                return opened
+            self._talon = opened['talon']
+            await self._finish()
+            if attempt == 2 or not await self.authorizer.unauthorized_async(opened['status'], opened['headers']):
+                raise TransportClosedError(self.authorizer.refusal or 'сервер отказал в доступе (401): нужна авторизация')
+        return None
+
     async def open_async(self):
-        headers = await self.authorizer.headers_async()
-        headers['Accept'] = ACCEPT_SSE
-        try:
-            opened = (await self.act(STREAM_BEGIN).run_async('GET', self.server.url, headers, b'', self._timeout,
-                                                             None, None, hints=HINTS)).value
-        except ActNotRegisteredError as error:
-            raise TransportClosedError(f'сетевой транспорт недоступен: {error}') from None
-        except (OSError, ActRefusedError) as error:
-            raise TransportClosedError(f'GET {self.server.url}: {type(error).__name__}: {error}') from None
+        opened = await self._open_stream()
         self._talon = opened['talon']
         kind = (opened['headers'].get('content-type') or '').split(';', 1)[0].strip().lower()
         if opened['status'] != 200 or kind != ACCEPT_SSE:

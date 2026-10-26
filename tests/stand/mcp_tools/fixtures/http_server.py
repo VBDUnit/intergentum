@@ -8,15 +8,21 @@
 `--mode legacy` — HTTP+SSE: поток `GET /sse`, сообщения — `POST /messages?session=…`. Ключи: `--sse` — отвечать на
 `tools/call` потоком SSE (с уведомлением о прогрессе перед ответом); `--token Т` — требовать `Authorization: Bearer Т`;
 `--no-get` — `405` на `GET /mcp`; `--expire-after N` — после N запросов сессия истекает (`404`); `--log ПУТЬ` —
-журнал запросов строками JSON (метод, путь, заголовки сессии, версии и авторизации, тело).
+журнал запросов строками JSON (метод, путь, заголовки сессии, версии и авторизации, тело); `--oauth` — сервер MCP
+требует токен OAuth и сам же служит сервером авторизации на `/as` (метаданные RFC 9728 и RFC 8414, регистрация
+RFC 7591, вход с PKCE S256 — `GET /as/authorize` сразу возвращает браузер с кодом, обмен и обновление на
+`/as/token`); `--token-uses N` — выданный токен годен на N запросов (затем `401` — обновление).
 """
 import argparse
+import base64
+import hashlib
 import http.server
 import json
 import queue
 import sys
 import threading
 import time
+import urllib.parse
 import uuid
 
 TOOLS = [
@@ -39,6 +45,10 @@ class State:
         self.pending = {}                    # id запроса сервера → [событие, ответ]
         self.streams = {}                    # сессия → очередь сообщений потока GET / потока legacy
         self.next_id = 0
+        self.access = {}                     # токен доступа → сколько запросов ещё годен
+        self.refresh = set()
+        self.clients = set()
+        self.codes = {}                      # код → (клиент, вызов PKCE, адрес возврата, ресурс)
 
     def record(self, entry):
         if self.log is not None:
@@ -95,12 +105,16 @@ def make_handler(state):
             return self.rfile.read(length) if length else b''
 
         def _record(self, body=b''):
+            try:
+                parsed = json.loads(body) if body else None
+            except ValueError:
+                parsed = urllib.parse.parse_qs(body.decode())
             state.record({'method': self.command, 'path': self.path,
                           'session': self.headers.get('Mcp-Session-Id'),
                           'version': self.headers.get('MCP-Protocol-Version'),
                           'authorization': self.headers.get('Authorization'),
                           'last_event_id': self.headers.get('Last-Event-ID'),
-                          'body': json.loads(body) if body else None})
+                          'body': parsed})
 
         def _send(self, status, body=b'', kind='application/json', extra=()):
             self.send_response(status)
@@ -113,7 +127,22 @@ def make_handler(state):
             if body:
                 self.wfile.write(body)
 
+        def _base(self):
+            return f'http://127.0.0.1:{self.server.server_address[1]}'
+
         def _authorized(self):
+            if options.oauth:
+                token = (self.headers.get('Authorization') or '').removeprefix('Bearer ')
+                with state.lock:
+                    left = state.access.get(token, 0)
+                    if left > 0:
+                        state.access[token] = left - 1
+                if left > 0:
+                    return True
+                metadata = f'{self._base()}/.well-known/oauth-protected-resource/mcp'
+                self._send(401, b'{"error":"unauthorized"}',
+                           extra=(('WWW-Authenticate', f'Bearer resource_metadata="{metadata}"'),))
+                return False
             if options.token and self.headers.get('Authorization') != f'Bearer {options.token}':
                 self._send(401, b'{"error":"unauthorized"}')
                 return False
@@ -142,9 +171,68 @@ def make_handler(state):
 
         # --- Streamable HTTP ---
 
+        def _json(self, status, data):
+            self._send(status, json.dumps(data).encode())
+
+        def _issue(self):
+            access, refresh = uuid.uuid4().hex, uuid.uuid4().hex
+            with state.lock:
+                state.access[access] = options.token_uses
+                state.refresh.add(refresh)
+            return {'access_token': access, 'token_type': 'Bearer', 'refresh_token': refresh, 'expires_in': 60}
+
+        def _oauth_get(self):
+            path, _, query = self.path.partition('?')
+            base = self._base()
+            if path == '/.well-known/oauth-protected-resource/mcp':
+                return self._json(200, {'resource': f'{base}/mcp', 'authorization_servers': [f'{base}/as']})
+            if path == '/.well-known/oauth-authorization-server/as':
+                return self._json(200, {'issuer': f'{base}/as', 'authorization_endpoint': f'{base}/as/authorize',
+                                        'token_endpoint': f'{base}/as/token',
+                                        'registration_endpoint': f'{base}/as/register',
+                                        'code_challenge_methods_supported': ['S256']})
+            if path == '/as/authorize':
+                params = {name: values[0] for name, values in urllib.parse.parse_qs(query).items()}
+                if params.get('client_id') not in state.clients or params.get('code_challenge_method') != 'S256':
+                    return self._json(400, {'error': 'invalid_request'})
+                code = uuid.uuid4().hex
+                state.codes[code] = (params['client_id'], params['code_challenge'], params['redirect_uri'],
+                                     params.get('resource'))
+                location = params['redirect_uri'] + '?' + urllib.parse.urlencode({'code': code, 'state': params['state']})
+                return self._send(302, b'', extra=(('Location', location),))
+            return None
+
+        def _oauth_post(self, body):
+            path = self.path.partition('?')[0]
+            if path == '/as/register':
+                client = 'client-' + uuid.uuid4().hex[:8]
+                state.clients.add(client)
+                return self._json(201, {'client_id': client, 'token_endpoint_auth_method': 'none',
+                                        'redirect_uris': json.loads(body)['redirect_uris']})
+            if path == '/as/token':
+                form = {name: values[0] for name, values in urllib.parse.parse_qs(body.decode()).items()}
+                if form.get('grant_type') == 'authorization_code':
+                    entry = state.codes.pop(form.get('code'), None)
+                    digest = base64.urlsafe_b64encode(hashlib.sha256(form.get('code_verifier', '').encode()).digest())
+                    if entry is None or entry[0] != form.get('client_id') or entry[2] != form.get('redirect_uri') or \
+                            digest.decode().rstrip('=') != entry[1] or entry[3] != f'{self._base()}/mcp':
+                        return self._json(400, {'error': 'invalid_grant'})
+                    return self._json(200, self._issue())
+                if form.get('grant_type') == 'refresh_token':
+                    with state.lock:
+                        known = form.get('refresh_token') in state.refresh
+                        state.refresh.discard(form.get('refresh_token'))
+                    if not known:
+                        return self._json(400, {'error': 'invalid_grant'})
+                    return self._json(200, self._issue())
+                return self._json(400, {'error': 'unsupported_grant_type'})
+            return None
+
         def do_POST(self):
             body = self._body()
             self._record(body)
+            if options.oauth and self.path.startswith('/as/'):
+                return self._oauth_post(body)
             if not self._authorized():
                 return
             if options.mode == 'legacy':
@@ -200,6 +288,10 @@ def make_handler(state):
 
         def do_GET(self):
             self._record()
+            if options.oauth and (self.path.startswith('/.well-known/') or self.path.startswith('/as/')):
+                if self._oauth_get() is None:
+                    self._send(404, b'')
+                return None
             if not self._authorized():
                 return
             if options.mode == 'legacy':
@@ -278,6 +370,8 @@ def main():
     parser.add_argument('--no-get', action='store_true')
     parser.add_argument('--expire-after', type=int, default=0)
     parser.add_argument('--log')
+    parser.add_argument('--oauth', action='store_true')
+    parser.add_argument('--token-uses', type=int, default=1000)
     options = parser.parse_args()
     state = State(options)
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), make_handler(state))
