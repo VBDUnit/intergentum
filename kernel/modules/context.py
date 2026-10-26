@@ -461,6 +461,24 @@ class ModuleContext:
     def kernel_dump_strict_yaml_non_atomic(self, value, *, documents=False):
         return self._invoke(self._kernel.kernel_dump_strict_yaml_non_atomic, value, documents=documents)
 
+    @non_atomic_door
+    def kernel_load_yaml_non_atomic(self, text, *, schema=None, documents=False):
+        return self._invoke(self._kernel.kernel_load_yaml_non_atomic, text, schema=schema, documents=documents)
+
+    @non_atomic_door
+    def kernel_dump_yaml_non_atomic(self, value, *, schema=None, documents=False, indent=2, width=100,
+                                    sort_keys=False):
+        return self._invoke(self._kernel.kernel_dump_yaml_non_atomic, value, schema=schema, documents=documents,
+                            indent=indent, width=width, sort_keys=sort_keys)
+
+    @non_atomic_door
+    def kernel_load_yaml_document_non_atomic(self, text, *, schema=None):
+        return self._invoke(self._kernel.kernel_load_yaml_document_non_atomic, text, schema=schema)
+
+    @non_atomic_door
+    def kernel_dump_yaml_document_non_atomic(self, document):
+        return self._invoke(self._kernel.kernel_dump_yaml_document_non_atomic, document)
+
     @async_door
     async def kernel_expand_includes_async(self, text, base_path, options=None, cache=None):
         return await self._invoke_async(self._kernel.kernel_expand_includes_async, text, base_path, options, cache)

@@ -241,10 +241,6 @@
 | `parse_toml` | `kernel/lib/settings_text.py` | `tomllib.loads` с одним типом ошибки наружу: `(значения, None)` либо `(None, (сообщение, строка))`. |
 | `edit_distance` | `kernel/lib/similarity.py` | Расстояние правки; `limit` — отсечение (больше — `limit + 1`); `transpositions` — перестановка соседних одной |
 | `similarity` | `kernel/lib/similarity.py` | Сходство `1 − расстояние / длина длинной` (0…1); ниже `threshold` точное значение не нужно — расстояние |
-| `StrictYamlError` | `kernel/lib/strict_yaml.py` | Текст вне строгого подмножества или неверная структура; `line` и `column` — с единицы. |
-| `loads` | `kernel/lib/strict_yaml.py` | Разобрать текст в список документов (пустые документы — только комментарии — опускаются). |
-| `format_pair` | `kernel/lib/strict_yaml.py` | Одна пара «ключ: значение» верхнего уровня (без завершающего перевода строки) — для сборки текста по частям. |
-| `dumps` | `kernel/lib/strict_yaml.py` | Структура → текст подмножества (с завершающим переводом строки); `documents=True` — список документов |
 | `cased` | `kernel/lib/text_normalize.py` | Регистр: `lower`, `upper` или `casefold` (вид для сравнения без учёта регистра: «ß» → «ss»). |
 | `replaced_in_order` | `kernel/lib/text_normalize.py` | Замены подстрок по очереди: каждая пара применяется к результату предыдущей. |
 | `translated_at_once` | `kernel/lib/text_normalize.py` | Одновременные замены (типографика): на каждой позиции — длиннейшее совпадение, цепочек нет (а→б, б→в |
