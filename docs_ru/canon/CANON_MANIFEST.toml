@@ -75,7 +75,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "56b9bebcdd4e7d3a15b3d3073b0cc3b2"
-"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "a44c945ab5e580c979027016bfef9527"
+"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "4ce4fd30269b9afdf7570475f2f15f54"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "dc5250e93e86a05377e0031606c35968"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "f729e561004ddc5950ab20a19cc4d718"
@@ -756,4 +756,9 @@ files = 153
 [[history]]
 date = "2026-10-26"
 verdict = "v26.104: решение архитектора 26.10 — частота трансляции GUI: [stream].fps (1…20, по умолчанию 10) вместо [stream].tick_ms"
+files = 153
+
+[[history]]
+date = "2026-10-26"
+verdict = "v26.105: решение головной сессии 26.10 — распознаватель при запуске ставит сообщению вызова export по auto_export_mark тула (отказ — нет; объединение без повторов)"
 files = 153
