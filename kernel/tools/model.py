@@ -56,7 +56,8 @@ TOOL_BODY_FINISHED_AFTER_DELETE = declare_event_kind(
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
 class ToolFinishedPayload(EventPayload):
-    """Нагрузка событий завершения: идентификатор, тул, комната, исход, причина остановки, текст ошибки."""
+    """Нагрузка событий завершения: идентификатор, тул, комната, исход, причина остановки, текст ошибки и её код —
+    у штатного отказа тела (`ToolFailedError`) код модуля «модуль.событие», у прочих исходов `None`."""
 
     activity_id: Identifier | None = None
     tool_name: str = ''
@@ -64,6 +65,7 @@ class ToolFinishedPayload(EventPayload):
     outcome: str = ''
     stop_reason: str | None = None
     error_text: str | None = None
+    error_code: str | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
