@@ -14,6 +14,9 @@ from modules.mcp_tools import schema, snapshot, state, texts
 
 ALL_MODULES_LOADED = 'all_modules_loaded_atomic'
 META_CHANGED = 'after_kernel_change_message_meta_atomic'
+SETTINGS_CHANGED = 'module_settings_changed_atomic'
+ROOM_CREATED = 'after_kernel_create_agent_room_atomic'
+SNAPSHOT_LOADED = 'snapshot_loaded_atomic'
 
 
 def _settings(ctx):
@@ -65,9 +68,13 @@ def _register_avatar(plan):
 def _subscriptions(ctx):
     from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
     from modules.mcp_tools.feedback import sampling
-    from modules.mcp_tools.handlers import lifecycle
+    from modules.mcp_tools.handlers import lifecycle, settings, snapshots
     state.SUBSCRIPTIONS = (
         ctx.kernel_subscribe_atomic(META_CHANGED, sampling.on_meta_changed, FORM_SYNC, 0, ()),
+        ctx.kernel_subscribe_atomic(ROOM_CREATED, snapshots.on_room_created, FORM_SYNC, 0, snapshots.EMITS),
+        ctx.kernel_subscribe_atomic(SNAPSHOT_LOADED, snapshots.on_snapshot_loaded, FORM_SYNC, 0, snapshots.EMITS),
+        ctx.kernel_subscribe_atomic(SETTINGS_CHANGED, settings.on_settings_changed, FORM_ASYNC_TASK, 0,
+                                    settings.EMITS),
         ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, lifecycle.on_all_modules_loaded, FORM_ASYNC_TASK, 0,
                                     lifecycle.EMITS),
     )

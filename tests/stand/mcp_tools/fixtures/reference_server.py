@@ -45,6 +45,16 @@ TOOLS = [
     {'name': 'weird', 'description': 'Return an unknown content block.', 'inputSchema': {'type': 'object'}},
     {'name': 'progress', 'description': 'Report progress steps, then finish.',
      'inputSchema': {'type': 'object', 'properties': {'steps': {'type': 'integer'}}, 'required': ['steps']}},
+    {'name': 'store', 'description': 'Store binary data.',
+     'inputSchema': {'type': 'object', 'properties': {
+         'data': {'type': 'string', 'contentEncoding': 'base64', 'contentMediaType': 'image/png'},
+         'files': {'type': 'array', 'items': {'type': 'string', 'contentEncoding': 'base64'}}}}},
+    {'name': 'stats', 'description': 'Structured answer.',
+     'inputSchema': {'type': 'object', 'properties': {'broken': {'type': 'boolean'}, 'bare': {'type': 'boolean'}}},
+     'outputSchema': {'type': 'object', 'properties': {'count': {'type': 'integer'}}, 'required': ['count']}},
+    {'name': 'roots', 'description': 'Ask the client for its roots.', 'inputSchema': {'type': 'object'}},
+    {'name': 'grow', 'description': 'Add a tool and tell the client.', 'inputSchema': {'type': 'object'}},
+    {'name': 'shrink', 'description': 'Remove the added tool and tell the client.', 'inputSchema': {'type': 'object'}},
     {'name': 'sample', 'description': 'Ask the client model a question.',
      'inputSchema': {'type': 'object', 'properties': {'question': {'type': 'string'}}, 'required': ['question']}},
 ]
@@ -133,6 +143,30 @@ class Server:
                        'params': {'progressToken': 'not-a-call-of-mine', 'progress': 1}})
             time.sleep(0.2)
             return {'content': [{'type': 'text', 'text': 'progressed'}]}
+        if name == 'store':
+            sizes = {}
+            if 'data' in args:
+                sizes['data'] = len(base64.b64decode(args['data']))
+            if 'files' in args:
+                sizes['files'] = [len(base64.b64decode(item)) for item in args['files']]
+            return {'content': [{'type': 'text', 'text': json.dumps(sizes, sort_keys=True)}]}
+        if name == 'stats':
+            structured = {'count': 'many'} if args.get('broken') else {'count': 3}
+            content = [] if args.get('bare') else [{'type': 'text', 'text': 'three'}]
+            return {'content': content, 'structuredContent': structured}
+        if name == 'roots':
+            return {'content': [{'type': 'text', 'text': json.dumps(self.ask('roots/list'), sort_keys=True)}]}
+        if name in ('grow', 'shrink'):
+            with self.lock:
+                if name == 'grow' and not any(tool['name'] == 'grown' for tool in self.tools):
+                    self.tools.append({'name': 'grown', 'description': 'Added on the fly.',
+                                       'inputSchema': {'type': 'object'}})
+                if name == 'shrink':
+                    self.tools = [tool for tool in self.tools if tool['name'] != 'grown']
+            self.send({'jsonrpc': '2.0', 'method': 'notifications/tools/list_changed'})
+            return {'content': [{'type': 'text', 'text': name}]}
+        if name == 'grown':
+            return {'content': [{'type': 'text', 'text': 'grown works'}]}
         if name == 'sample':
             answer = self.ask('sampling/createMessage', {
                 'messages': [{'role': 'user', 'content': {'type': 'text', 'text': args['question']}}],

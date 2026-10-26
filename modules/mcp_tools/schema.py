@@ -28,6 +28,8 @@ class ToolsSettings:
     timeout_sec: int = 600
     required: dict[str, dict[str, bool]] = dataclasses.field(default_factory=dict)
     rename: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict)
+    trust_annotations: bool = True
+    restore: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass
@@ -60,6 +62,11 @@ class AuthEntry:
 
 
 @dataclasses.dataclass
+class RootsSettings:
+    paths: list[str] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass
 class OverflowSettings:
     ignore_after: int = 0
     kill_after: int = 0
@@ -77,6 +84,7 @@ class LimitsSettings:
     max_llm_request_len: int = 100000
     max_llm_answer_len: int = 100000
     max_binary_in_bytes: int = 64 * 1024 * 1024
+    max_binary_out_bytes: int = 8 * 1024 * 1024
     overflow: OverflowSettings = dataclasses.field(default_factory=OverflowSettings)
 
 
@@ -96,8 +104,11 @@ class McpToolsSettings:
     auth: dict[str, AuthEntry] = dataclasses.field(default_factory=dict)
     limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
     sampling: SamplingSettings = dataclasses.field(default_factory=SamplingSettings)
+    roots: RootsSettings = dataclasses.field(default_factory=RootsSettings)
 
 
+#: Судьбы вызова при восстановлении из снимка (арх §7, каскад: ступень 1).
+RESTORE_FATES = ('restart', 'abort')
 #: Потолки обратной связи (0 — без потолка).
 LIMIT_NAMES = ('max_notifications', 'max_notifications_per_min', 'max_llm_requests', 'max_llm_requests_per_min',
                'max_requests', 'max_requests_per_min', 'max_notification_len', 'max_llm_request_len',
@@ -123,12 +134,18 @@ def check(settings):
                         ('http.read_timeout_sec', settings.http.read_timeout_sec),
 
                         ('limits.max_binary_in_bytes', settings.limits.max_binary_in_bytes),
+                        ('limits.max_binary_out_bytes', settings.limits.max_binary_out_bytes),
                         *((f'limits.{name}', getattr(settings.limits, name)) for name in LIMIT_NAMES),
                         ('limits.overflow.ignore_after', settings.limits.overflow.ignore_after),
                         ('limits.overflow.kill_after', settings.limits.overflow.kill_after)):
         if value < 0:
             raise ValueError(f'настройка mcp_tools {name} — не меньше 0, получено {value}')
     versions.preferred(settings.protocol.versions)
+    for server, tools in settings.tools.restore.items():
+        for tool, fate in tools.items():
+            if fate not in RESTORE_FATES:
+                raise ValueError(f'настройка mcp_tools tools.restore.{server}.{tool} — одно из {RESTORE_FATES}, '
+                                 f'получено {fate!r}')
     if not settings.configs.files:
         raise ValueError('настройка mcp_tools configs.files пуста: нужен хотя бы один файл конфигов')
     return settings

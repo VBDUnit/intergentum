@@ -32,7 +32,7 @@ class ServerUnavailableError(ConnectionError):
 
 
 class ServerRecord:
-    __slots__ = ('config', 'file', 'state', 'connection', 'lifting', 'failure')
+    __slots__ = ('config', 'file', 'state', 'connection', 'lifting', 'failure', 'resyncing', 'resync_again')
 
     def __init__(self, config, file):
         self.config = config
@@ -41,6 +41,8 @@ class ServerRecord:
         self.connection = None
         self.lifting = None
         self.failure = None
+        self.resyncing = False
+        self.resync_again = False
 
     @property
     def liftable(self):
@@ -142,16 +144,61 @@ class McpServerManager:
     def _connection(self, record):
         """Соединение с обработчиками обратной связи: прогресс — всегда; запросы к модели — если в системе есть
         инференс (тогда же возможность `sampling` объявляется серверу)."""
-        from modules.mcp_tools.feedback import progress, sampling
+        from modules.mcp_tools.feedback import progress, roots, sampling
         from modules.mcp_tools.lib.mcpwire import session as wire_session, tools as wire_tools
         can_sample = sampling.inference_available(self.ctx)
-        connection = ServerConnection(self.ctx, record.config, self.settings,
-                                      wire_session.client_capabilities(sampling=can_sample))
+        connection = ServerConnection(self.ctx, record.config, self.settings, wire_session.client_capabilities(
+            roots=True, roots_list_changed=True, sampling=can_sample))
         connection.notifications.register(wire_tools.PROGRESS, progress.on_progress)
         connection.notifications.register(wire_tools.LOG_MESSAGE, progress.on_log)
+        for method in (wire_tools.TOOLS_LIST_CHANGED, wire_tools.RESOURCES_LIST_CHANGED,
+                       wire_tools.PROMPTS_LIST_CHANGED):
+            connection.notifications.register(method, self._on_list_changed)
+        connection.requests.register(wire_tools.ROOTS_LIST, roots.on_list_roots)
         if can_sample:
             connection.requests.register(wire_tools.SAMPLING_CREATE, sampling.on_create_message)
         return connection
+
+    def resync(self, record, connection):
+        """Пересинхронизация аватаров живого сервера задачей модуля (правка настроек, «список изменился»)."""
+        if record.resyncing:
+            record.resync_again = True
+            return None
+        record.resyncing = True
+        self.ctx.kernel_spawn_task_non_atomic(self._resync_async, record, connection,
+                                              name=f'mcp: пересинхронизация {connection.server.name}')
+        return None
+
+    def _on_list_changed(self, connection, notification):
+        """Сервер сказал, что его тулы (ресурсы, промпты) изменились: пересинхронизация аватаров задачей модуля;
+        уведомления, пришедшие во время пересинхронизации, сливаются в одну следующую."""
+        record = self.record(connection.server.name)
+        if record is None or record.connection is not connection:
+            return None
+        connection.stale = True
+        return self.resync(record, connection)
+
+    async def _resync_async(self, record, connection):
+        try:
+            while True:
+                record.resync_again = False
+                await self.ctx.kernel_wait_world_resumed_async()
+                if record.connection is not connection or not connection.alive():
+                    return None
+                try:
+                    if connection.stale:
+                        connection.stale = False
+                        await connection.refresh_async()
+                except (OSError, mcpwire.McpWireError, mcpwire.RemoteError) as error:
+                    self.ctx.kernel_notify_atomic(SEVERITY_WARNING, 'mcp_tools.list_failed',
+                                                  f'сервер MCP {record.config.name!r}: пересинхронизация не удалась '
+                                                  f'({type(error).__name__})')
+                    return None
+                self._sync(record, connection)
+                if not record.resync_again:
+                    return None
+        finally:
+            record.resyncing = False
 
     async def ensure_ready_async(self, record):
         """Живое соединение сервера. Мёртвый и поднимаемый — подъём (общий для одновременных вызовов) и
@@ -206,6 +253,16 @@ class McpServerManager:
             await self.ctx.kernel_delete_tool_async(name)
         except ToolNotFoundError:
             return None
+        return None
+
+    async def roots_changed_async(self):
+        """Корневые папки изменились: каждому живому серверу — `notifications/roots/list_changed`."""
+        from modules.mcp_tools.lib.mcpwire import tools as wire_tools
+        for name in self.order:
+            record = self.record(name)
+            connection = record.connection if record is not None else None
+            if connection is not None and connection.alive():
+                await connection.notify_async(wire_tools.ROOTS_LIST_CHANGED)
         return None
 
     # --- остановка ---

@@ -54,7 +54,7 @@ async def body(**arguments):
         connection = await manager.ensure_ready_async(record)
     except ServerUnavailableError as error:
         raise _failed(SERVER_UNAVAILABLE, record.config.name, name, str(error)) from None
-    params, problem = _arguments(avatar, arguments)
+    params, problem = await _arguments_async(ctx, avatar, arguments)
     if problem is not None:
         return problem
     activity_id = ctx.kernel_get_current_activity_atomic().id
@@ -77,11 +77,46 @@ async def body(**arguments):
     except mcpwire.McpWireError as error:
         raise _failed(BAD_ANSWER, record.config.name, name, texts.text(
             'server_down', server=record.config.name, reason=f'ответ tools/call не по протоколу: {error}')) from None
-    return _answer(ctx, record.config.name, call)
+    return _answer(ctx, avatar, record.config.name, call)
 
 
-def _arguments(avatar, arguments):
-    """Текст аргументов агента → (объект `arguments` для `tools/call`, `None`) или (`None`, текст отказа агенту)."""
+async def _chunk_bytes(chunk, limit):
+    """Тело чанка-вложения: текстовый — UTF-8, бинарный — чтением тела (не больше `limit` байт)."""
+    if hasattr(chunk, 'text'):
+        return chunk.text.encode('utf-8')
+    if chunk.size > limit:
+        return None
+    return await chunk.read_all_async(limit=limit)
+
+
+async def _binary_argument(ctx, avatar, name, spec, chunks):
+    """Вложения агента → base64 по схеме свойства (арх §6 «Выход»): один чанк — строка, массив — список; сверх
+    `[limits].max_binary_out_bytes` в сумме — отказ до отправки; медиатип схемы не совпал с подсказкой типа чанка —
+    WARNING и отправка (решит сервер). → (значение, `None`) или (`None`, причина)."""
+    if spec.encoding != 'base64':
+        return None, texts.text('encoding_refused', argument=name, encoding=spec.encoding)
+    if not spec.multiple and len(chunks) != 1:
+        return None, texts.text('one_chunk', argument=name, count=len(chunks))
+    limit = state.SETTINGS.limits.max_binary_out_bytes
+    encoded, total = [], 0
+    for chunk in chunks:
+        data = await _chunk_bytes(chunk, max(limit - total, 0))
+        if data is None or total + len(data) > limit:
+            size = chunk.size if data is None else total + len(data)
+            return None, texts.text('binary_out_too_big', argument=name, size=size, limit=limit)
+        total += len(data)
+        if spec.media_type and not hasattr(chunk, 'text'):
+            expected = ctx.kernel_normalize_type_hint_atomic(spec.media_type)
+            if chunk.type_hint and expected and chunk.type_hint != expected:
+                ctx.kernel_notify_atomic(SEVERITY_WARNING, 'mcp_tools.binary_dropped',
+                                         f'аватар {avatar.name!r}, аргумент {name!r}: тип вложения {chunk.type_hint} '
+                                         f'не тот, что ждёт схема ({spec.media_type}) — отправлено как есть')
+        encoded.append(wire_content.encode_base64(data))
+    return (encoded if spec.multiple else encoded[0]), None
+
+
+async def _arguments_async(ctx, avatar, arguments):
+    """Аргументы агента → (объект `arguments` для `tools/call`, `None`) или (`None`, текст отказа агенту)."""
     schema = avatar.plan.descriptor.input_schema
     params = {}
     issues = []
@@ -91,7 +126,9 @@ def _arguments(avatar, arguments):
             issues.append(f'{name}: неизвестный аргумент')
             continue
         if spec.binary:
-            issues.append(texts.text('chunks_later', argument=name))
+            params[prop], problem = await _binary_argument(ctx, avatar, name, spec, tuple(value))
+            if problem is not None:
+                return None, problem
             continue
         try:
             params[prop] = wire_schema.coerce(prop, value, spec.schema, root=schema)
@@ -137,10 +174,28 @@ def _block(ctx, server, block):
     return texts.text('unknown_block', kind=kind, raw=raw[:RAW_EXCERPT])
 
 
-def _answer(ctx, server, call):
+def _structured(ctx, avatar, server, call, items):
+    """Структурный ответ (`structuredContent`, Р7): проверка по `outputSchema` тула; несоответствие — WARNING и
+    пометка агенту (ответ не теряется); блоков текста нет — структура текстом JSON."""
+    schema = avatar.plan.descriptor.output_schema
+    if schema is not None:
+        try:
+            issues = [str(issue) for issue in wire_schema.validate(call.structured, schema).issues]
+        except mcpwire.SchemaError as error:
+            issues = [f'схема ответа не читается: {error}']
+        if issues:
+            ctx.kernel_notify_atomic(SEVERITY_WARNING, 'mcp_tools.structured_invalid',
+                                     f'сервер MCP {server!r}, тул {avatar.plan.mcp_name!r}: структура ответа не по '
+                                     f'outputSchema ({len(issues)} несоответствий)')
+            items.append(texts.text('structured_invalid', issues='; '.join(issues[:5])))
+    if not any(isinstance(item, str) for item in items):
+        items.insert(0, jsonrpc.encode_json(call.structured).decode('utf-8'))
+
+
+def _answer(ctx, avatar, server, call):
     items = [_block(ctx, server, block) for block in call.content]
-    if not items and call.structured is not None:
-        items.append(jsonrpc.encode_json(call.structured).decode('utf-8'))
+    if call.structured is not None:
+        _structured(ctx, avatar, server, call, items)
     if not items:
         items.append(texts.text('empty_result'))
     if call.is_error:

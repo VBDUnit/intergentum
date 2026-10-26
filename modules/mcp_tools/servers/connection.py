@@ -72,6 +72,7 @@ class ServerConnection:
         self.details = ''
         self.dead = AsyncManualResetEvent(f'mcp_tools.dead.{server.name}')
         self.bad_frames = 0
+        self.stale = False
         self.notifications = wire_session.HandlerRegistry()
         self.requests = wire_session.HandlerRegistry()
         self.capabilities = capabilities or {}
@@ -100,11 +101,7 @@ class ServerConnection:
         self.info, initialized = self.session.complete_initialize()
         self.transport.negotiated(self.info)
         await self._send(initialized)
-        self.tools = await self._list(wire_tools.TOOLS_LIST, wire_tools.tools_page)
-        if self.info.supports('resources'):
-            self.resources = await self._list_named(wire_tools.RESOURCES_LIST, 'resources')
-        if self.info.supports('prompts'):
-            self.prompts = await self._list_named(wire_tools.PROMPTS_LIST, 'prompts')
+        await self.refresh_async()
         return self.info
 
     async def _list(self, method, parse):
@@ -117,6 +114,14 @@ class ServerConnection:
             if cursor is None:
                 return tuple(items)
         raise mcpwire.SessionError(f'{method}: больше {MAX_PAGES} страниц — курсор сервера не кончается')
+
+    async def refresh_async(self):
+        """Переопросить тулы, ресурсы и промпты (сервер сказал «список изменился»)."""
+        self.tools = await self._list(wire_tools.TOOLS_LIST, wire_tools.tools_page)
+        if self.info.supports('resources'):
+            self.resources = await self._list_named(wire_tools.RESOURCES_LIST, 'resources')
+        if self.info.supports('prompts'):
+            self.prompts = await self._list_named(wire_tools.PROMPTS_LIST, 'prompts')
 
     async def _list_named(self, method, key):
         """Ресурсы и промпты — подсказки агенту, не условие работы: сервер, объявивший их и не отдавший, работает
@@ -237,6 +242,16 @@ class ServerConnection:
                                           f'сервер MCP {self.server.name!r} упал: {reason}')
         self.ctx.kernel_spawn_task_non_atomic(self.transport.close_async,
                                               name=f'mcp: уборка сервера {self.server.name}')
+
+    async def notify_async(self, method, params=None):
+        """Уведомление серверу (`notifications/roots/list_changed` и подобные); канал мёртв — сказать некому."""
+        if self.failure is not None or self.session.state != self.session.READY:
+            return None
+        try:
+            await self._send(self.session.notify(method, params))
+        except TransportClosedError:
+            return None
+        return None
 
     def _kill(self, reason):
         """Лимиты велели остановить сервер: канал закрывается как при падении, процесс снимается."""

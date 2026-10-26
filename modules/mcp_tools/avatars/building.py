@@ -145,6 +145,8 @@ def plans(record, connection, settings):
         annotations = {key: descriptor.annotations[key] for key in ANNOTATION_HINTS
                        if isinstance(descriptor.annotations.get(key), bool)}
         meta = common + (('mcp.tool', descriptor.name), ('mcp.annotations', annotations))
+        if descriptor.output_schema is not None:
+            meta += (('mcp.output_schema', descriptor.output_schema),)
         out.append(AvatarPlan(record.config.name, descriptor.name, descriptor, description, arguments,
                               mapping, specs, group, _required(record, descriptor.name, count, settings), meta))
     return tuple(out), tuple(refused)

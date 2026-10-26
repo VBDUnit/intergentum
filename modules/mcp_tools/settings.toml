@@ -34,6 +34,10 @@ optional_over = 20
 #@ help = { ru = "Потолок жизни одного вызова тула MCP (класс «сетевые сессии»). 0 — без срока. Отдельный тул — секция [tool_timeouts].", en = "Lifetime cap of one MCP tool call (\"network sessions\" class). 0 — no limit. A single tool — the [tool_timeouts] section." }
 #@ default = 600
 timeout_sec = 600
+#@ title = { ru = "Верить аннотациям", en = "Trust annotations" }
+#@ help = { ru = "Тул, который сервер пометил readOnlyHint или idempotentHint, при восстановлении из снимка вызывается заново; иначе — прерывается.", en = "A tool the server marked readOnlyHint or idempotentHint is called again on a snapshot restore; otherwise interrupted." }
+#@ default = true
+trust_annotations = true
 
 #@ title = { ru = "Обязательность тулов", en = "Tool required marks" }
 #@ help = { ru = "Таблица [tools.required.<сервер>]: имя тула MCP → true или false. Сильнее всех прочих правил.", en = "Table [tools.required.<server>]: MCP tool name → true or false. Wins over all other rules." }
@@ -42,6 +46,10 @@ timeout_sec = 600
 #@ title = { ru = "Свои имена тулов", en = "Custom tool names" }
 #@ help = { ru = "Таблица [tools.rename.<сервер>]: имя тула MCP → основное имя аватара в системе (не алиас).", en = "Table [tools.rename.<server>]: MCP tool name → the avatar's main name in the system (not an alias)." }
 [tools.rename]
+
+#@ title = { ru = "Восстановление вызовов из снимка", en = "Restoring calls from a snapshot" }
+#@ help = { ru = "Таблица [tools.restore.<сервер>]: имя тула MCP → restart (повторить вызов) или abort (прервать с честным текстом). Сильнее аннотаций сервера.", en = "Table [tools.restore.<server>]: MCP tool name → restart (repeat the call) or abort (interrupt with an honest text). Wins over the server annotations." }
+[tools.restore]
 
 #@ title = { ru = "Протокол", en = "Protocol" }
 [protocol]
@@ -142,6 +150,10 @@ max_llm_answer_len = 100000
 #@ help = { ru = "Потолок одного бинарного блока ответа (картинка, звук, файл); больше — заглушка вместо блока и предупреждение.", en = "Cap of one binary answer block (image, audio, file); larger — a placeholder instead and a warning." }
 #@ default = 67108864
 max_binary_in_bytes = 67108864
+#@ title = { ru = "Вложение в аргумент, байт", en = "Attachment in an argument, bytes" }
+#@ help = { ru = "Потолок вложений, которые аватар кодирует в аргумент тула MCP (base64); больше — отказ вызова с советом передать файл путём. 0 — бинарь наружу запрещён.", en = "Cap of attachments an avatar encodes into an MCP tool argument (base64); larger — the call is refused with advice to pass a file path. 0 — no binary outside." }
+#@ default = 8388608
+max_binary_out_bytes = 8388608
 
 #@ title = { ru = "Что делать при превышениях", en = "What to do on overflows" }
 [limits.overflow]
@@ -164,3 +176,10 @@ max_tokens_per_answer = 4096
 #@ help = { ru = "Сколько ждать ответа модели; дольше — отказ серверу.", en = "How long to wait for the model; longer — refused to the server." }
 #@ default = 300
 timeout_sec = 300
+
+#@ title = { ru = "Корневые папки для серверов", en = "Root folders for servers" }
+[roots]
+#@ title = { ru = "Папки", en = "Folders" }
+#@ help = { ru = "Какие папки серверы MCP могут считать своими (roots). Пусто — рабочая папка системы. Виртуальные диски не отдаются.", en = "Which folders MCP servers may treat as theirs (roots). Empty — the system working folder. Virtual disks are not given." }
+#@ default = []
+paths = []

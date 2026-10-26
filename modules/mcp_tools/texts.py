@@ -24,8 +24,16 @@ BANK = {
     'tool_error': {'ru': 'Тул MCP сообщил об ошибке:', 'en': 'The MCP tool reported an error:'},
     'bad_arguments': {'ru': 'Аргументы не подходят под схему тула MCP: {issues}',
                       'en': 'The arguments do not match the MCP tool schema: {issues}'},
-    'chunks_later': {'ru': 'аргумент {argument}: передача вложений тулам MCP пока не поддержана',
-                     'en': 'argument {argument}: passing attachments to MCP tools is not supported yet'},
+    'encoding_refused': {'ru': 'аргумент {argument}: сервер ждёт кодировку {encoding}, модуль отдаёт только base64',
+                         'en': 'argument {argument}: the server expects the {encoding} encoding, the module sends base64 only'},
+    'one_chunk': {'ru': 'аргумент {argument}: нужно ровно одно вложение, передано {count}',
+                  'en': 'argument {argument}: exactly one attachment is needed, {count} given'},
+    'binary_out_too_big': {'ru': 'аргумент {argument}: вложение {size} байт превышает лимит MCP-транспорта {limit} байт; '
+                                 'сервер локальный — сохрани файлом и передай путь',
+                           'en': 'argument {argument}: the attachment of {size} bytes exceeds the MCP transport limit of '
+                                 '{limit} bytes; for a local server save it as a file and pass the path'},
+    'structured_invalid': {'ru': '(структура ответа не по схеме сервера: {issues})',
+                           'en': '(the answer structure does not match the server schema: {issues})'},
     'empty_result': {'ru': 'Тул MCP ничего не вернул.', 'en': 'The MCP tool returned nothing.'},
     'binary_dropped': {'ru': '[бинарный ответ {size} байт отброшен: сверх лимита {limit} байт]',
                        'en': '[binary answer of {size} bytes dropped: over the {limit} bytes limit]'},

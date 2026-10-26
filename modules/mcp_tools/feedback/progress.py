@@ -9,10 +9,16 @@
 """
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
+from kernel.entities.meta import AREA_SEMILOCAL
 from modules.mcp_tools import texts
 from modules.mcp_tools.feedback import limits
 from modules.mcp_tools.lib import mcpwire
 from modules.mcp_tools.lib.mcpwire import tools as wire_tools
+
+
+#: Мета сообщения прогресса в ленте вызова: середина, не выход — по ней каскад восстановления отличает прогресс от
+#: готового ответа (арх §7, ступень 0).
+PROGRESS_META = 'mcp_tools.progress'
 
 
 def on_progress(connection, notification):
@@ -35,7 +41,9 @@ def on_progress(connection, notification):
     ctx = connection.ctx
     if ctx.kernel_find_activity_atomic(activity_id) is None:
         return None
-    ctx.kernel_add_message_atomic(activity_id, Message((TextChunk(text),), author=activity_id))
+    message = Message((TextChunk(text),), author=activity_id)
+    message.meta.set(AREA_SEMILOCAL, PROGRESS_META, True)
+    ctx.kernel_add_message_atomic(activity_id, message)
     return None
 
 

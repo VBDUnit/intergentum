@@ -80,17 +80,40 @@ class LifecycleTest(McpStandCase):
         self.assertNotIn('modules.registration_auto_removed', codes)
         self.assertNotIn(SERVER_DOWN, codes, 'штатная остановка — не падение')
 
-    async def test_restore_body_aborts_honestly(self):
+    async def test_restore_cascade(self):
+        from kernel.entities.chunks import TextChunk
+        from kernel.entities.message import Message
         from kernel.tools import RestoredBodyError
+        from tests.stand.mcp_tools._support import as_module
         main = importlib.import_module('modules.mcp_tools.main')
-        tool_activity = type('Activity', (), {'tool_name': 'echo'})()
-        body = main.restore_tool_state(None, tool_activity, None, (), None)
+        snapshot = importlib.import_module('modules.mcp_tools.snapshot')
+        state = importlib.import_module('modules.mcp_tools.state')
+        meta = dict(self.tool('echo').meta)
+        self.assertEqual(snapshot.fate(meta, state.SETTINGS), 'restart', 'readOnlyHint — рестарт')
+        self.assertEqual(snapshot.fate(dict(self.tool('add').meta), state.SETTINGS), 'abort', 'без аннотаций — обрыв')
+        self.assertEqual(snapshot.fate(None, state.SETTINGS), 'abort', 'аватара нет — обрыв')
+        state.SETTINGS.tools.restore['ref'] = {'echo': 'abort', 'add': 'restart'}
+        state.SETTINGS.tools.trust_annotations = False
+        try:
+            self.assertEqual(snapshot.fate(meta, state.SETTINGS), 'abort', 'точечная настройка сильнее аннотаций')
+            self.assertEqual(snapshot.fate(dict(self.tool('add').meta), state.SETTINGS), 'restart')
+        finally:
+            state.SETTINGS.tools.restore.clear()
+            state.SETTINGS.tools.trust_annotations = True
+        ctx = state.CTX
+        activity = type('Activity', (), {'tool_name': 'add', 'id': self.root, 'arguments': (('a', '1'),)})()
+        body = main.restore_tool_state(ctx, activity, None, (), None)
         with self.assertRaises(RestoredBodyError) as caught:
             await body()
         self.assertIn('automatic retry is unsafe', str(caught.exception))
-        self.assertIsNone(main.get_tool_i_state(None, None, tool_activity))
-        self.assertIsNone(main.get_tool_p_state(None, None, tool_activity, None, []))
-
+        self.assertIn("ref", str(caught.exception))
+        with as_module('tester'):
+            self.kernel.activities.kernel_add_message_atomic(self.root, Message((TextChunk('args'),), author=self.root))
+            self.kernel.activities.kernel_add_message_atomic(self.root, Message((TextChunk('out'),), author=self.root))
+        self.assertIsNone(await main.restore_tool_state(ctx, activity, None, (), None)(), 'выход в ленте — void')
+        self.assertIn('mcp_tools.restore_anomaly_output_present', [n.code for n in self.notifications(self.kernel)])
+        self.assertIsNone(main.get_tool_i_state(ctx, None, activity))
+        self.assertIsNone(main.get_tool_p_state(ctx, None, activity, None, []))
 
 class StubbornServerTest(McpStandCase):
     """Сервер, не выходящий по концу входа, снимается деревом после вежливой паузы."""
