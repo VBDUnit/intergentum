@@ -22,6 +22,10 @@ ARGS_KEY = 'recognizer.args'
 REFUSED_KEY = 'recognizer.refused'
 REMARK_DEBT_KEY = 'recognizer.remark_debt'
 MALFORMED_KEY = 'recognizer.malformed_suspect'
+#: Прерывание тула чужим сообщением под слотом (канон v26.100): мета тула и метка сообщения-сигнала в его ленте.
+INTERRUPT_ON_NEWER_KEY = 'interrupt_on_newer_message'
+INTERRUPT_KEY = 'recognizer.interrupt'
+INTERRUPT_COMMAND = '/interrupt'
 AUTHOR_OVERRIDE_USER = 'user'
 
 

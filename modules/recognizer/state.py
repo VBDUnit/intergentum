@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Состояние модуля распознавания — только то, чего в сущностях ядра нет (ТЗ 2.3 §2.19): контекст, настройки,
 собранные детектор и алгоритм оценки (неизменяемы после `init`), готовые тексты для модели, кеш разобранных прав,
-регистрации для снятия. Снимку из этого не нужно ничего: всё пересчитается из настроек и лент."""
+регистрации для снятия, записи прерывания тулов. Снимку из этого не нужно ничего: всё пересчитается из настроек и
+лент (записи прерывания — из живых инструментальных активностей после вливания)."""
 from sync.collections_concurrent import ConcurrentDict
 
 CTX = None
@@ -18,6 +19,10 @@ FALLBACK = None
 REFILLING = None
 #: Кеш разобранных прав: (id сообщения, поколение) → разобранное право (деревья ограничений). Не канон, не в снимок.
 RIGHTS = ConcurrentDict()
+#: Прерывание чужим сообщением (арх модуля справочный блок §5 п.6): вызвавшая активность → кортеж `(слот, тул)`.
+INTERRUPTS = ConcurrentDict()
+#: Влитые из снимка инструментальные активности тулов с ключом прерывания — до разбора по «снимок загружен».
+INTERRUPT_RESTORED = ConcurrentDict()
 SUBSCRIPTIONS = ()
 TOOLS = ()
 PUBLIC = ()
@@ -26,7 +31,7 @@ ASSERTIONS = ()
 
 def reset():
     global CTX, SETTINGS, DETECTOR, SCORER, PLANES, TEXTS, BANKS, FALLBACK, REFILLING, RIGHTS, SUBSCRIPTIONS, TOOLS, \
-        PUBLIC, ASSERTIONS
+        PUBLIC, ASSERTIONS, INTERRUPTS, INTERRUPT_RESTORED
     CTX = None
     SETTINGS = None
     DETECTOR = None
@@ -37,6 +42,8 @@ def reset():
     FALLBACK = None
     REFILLING = None
     RIGHTS = ConcurrentDict()
+    INTERRUPTS = ConcurrentDict()
+    INTERRUPT_RESTORED = ConcurrentDict()
     SUBSCRIPTIONS = ()
     TOOLS = ()
     PUBLIC = ()

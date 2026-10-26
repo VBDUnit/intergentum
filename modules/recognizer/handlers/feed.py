@@ -7,17 +7,19 @@ true→false — оба ведут в один синхронный конвей
 (секреты), создаёт инструментальные активности, дописывает чанк в первое сообщение, правит мету сообщения
 (`recognizer.scanned`) и активности (накопитель замечаний), добавляет замечания и вопросы в конец ленты. Обратно
 в этот обработчик: свои добавления в каскаде не доставляются (анти-эхо), вне каскада их отсекают гейты автора,
-`answer` и `recognizer.scanned`; своя правка меты — не переход флага стрима. Кольцо через модель (замечание →
+`answer` и `recognizer.scanned`; своя правка меты — не переход флага стрима. Прерывание тула чужим сообщением
+(`launch/interrupt.py`) кладёт сигнал задачей — синхронно событий не рождает. Кольцо через модель (замечание →
 инференс → новое сообщение) затухает смыслом."""
 from kernel.activities import added_messages
 from modules.recognizer import state
-from modules.recognizer.launch import pipeline
+from modules.recognizer.launch import interrupt, pipeline
 
 TOKEN_RECEIVING_KEY = 'inference.token_receiving'
 
 
 def on_message_added(payload):
     for activity_id, message in added_messages(payload):
+        interrupt.on_added(state.CTX, activity_id, message)
         pipeline.handle(state.CTX, activity_id, message)
     return None
 

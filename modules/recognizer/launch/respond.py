@@ -27,7 +27,7 @@ from modules.recognizer import state, texts
 from modules.recognizer.detector import loose_json
 from modules.recognizer.detector.model import (FAIL_TRUNCATED, ZONE_FENCE, ZONE_QUOTE, ZONE_THINKING_CLOSED,
                                                ZONE_THINKING_OPEN)
-from modules.recognizer.launch import answers, attachments, check, secret_args
+from modules.recognizer.launch import answers, attachments, check, interrupt, secret_args
 from modules.recognizer.launch.common import (EXTENDED_KEY, MALFORMED_KEY, SCANNED_KEY, TYPE_KEY, TYPE_TOOL,
                                              mark_scanned)
 from modules.recognizer.remarks import notes, samples
@@ -304,6 +304,8 @@ def _execute(turn, chain, index, params, links):
         _refuse(turn, call.name, index, call.call_id, texts.text('refused.unavailable', tool=call.name,
                                                                  detail=str(error)), 'unavailable')
         return False
+    if interrupt.wants(ctx, params.tool_name):
+        interrupt.watch(turn.activity_id, slot.id, created)
     return True
 
 

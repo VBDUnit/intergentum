@@ -69,6 +69,8 @@ BANK = {
     'finished': {'ru': 'завершена {target}; последнее сообщение: ', 'en': 'finished: {target}; last message: '},
     'finished_empty': {'ru': 'завершена {target}, не оставив сообщений', 'en': 'finished: {target}, leaving no messages'},
     'cancelled': {'ru': 'ожидание прервано оператором', 'en': 'the wait was cancelled by the operator'},
+    'interrupted': {'ru': 'ожидание прервано: в ленте появилось новое сообщение',
+                    'en': 'the wait was interrupted: a new message appeared in the feed'},
     'timed_out': {'ru': 'не дождался {target} за {seconds} с', 'en': 'timed out after {seconds} s waiting for {target}'},
     'unloading': {'ru': 'ожидание прервано выгрузкой модуля', 'en': 'the wait was interrupted by the module unload'},
     # --- лента ---
