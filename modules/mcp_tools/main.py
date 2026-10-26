@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Модуль подключения внешних тулов MCP — `mcp_tools` (арх `architecture_module_mcp_tools.md`; ТЗ модуля).
+
+Читает конфиги серверов MCP всех общепринятых форматов, поднимает серверы и регистрирует их тулы как обычные тулы
+системы — аватары. Протокол — либа `mcpwire` (оригинал здесь, `lib/mcpwire/`); транспорт — акты ядра; своих актов,
+утверждений, эффекторов и публичных функций нет. `init`: состояние → настройки → адаптеры конфигов и чтение файлов →
+менеджер серверов → подписка последней. Серверы поднимаются по «все модули загружены»: подъём — асинхронный
+ввод-вывод, в `init` ему не место. Аватары — динамические: их регистрирует шаг `_register_avatar` этого файла,
+который менеджер серверов зовёт после опроса сервера (регистрация живёт в `main.py` и тогда, когда она по ходу).
+Состояния модуля в кадре снимка нет (арх §4): серверы и сессии — свойства живого процесса.
+"""
+from modules.mcp_tools import schema, snapshot, state, texts
+
+ALL_MODULES_LOADED = 'all_modules_loaded_atomic'
+
+
+def _settings(ctx):
+    state.SETTINGS = schema.check(ctx.kernel_get_module_settings_atomic(schema.McpToolsSettings))
+
+
+def _configs(ctx):
+    from modules.mcp_tools.configs import adapters, loading
+    from modules.mcp_tools.servers.manager import McpServerManager
+    state.ADAPTERS = adapters.build_registry(ctx.kernel_load_yaml_non_atomic)
+    state.MANAGER = McpServerManager(ctx, state.SETTINGS, _register_avatar, texts.text)
+    state.MANAGER.configure(loading.read_configs(ctx, state.ADAPTERS, state.SETTINGS.configs.files))
+
+
+def _register_avatar(plan):
+    """Зарегистрировать аватар по сведениям MCP-тула (`AvatarPlan`) каскадом имён (арх §7) → имя или `None`.
+    Имя, заданное человеком (своё имя, префикс сервера), — единственное: занято — ошибка конфига. Автоматическое —
+    по очереди `имя` → `mcp_имя` → `mcp_имя1` …; любой отказ гейта на очередном имени ведёт к следующему, последний —
+    в доклад (имя длиннее потолка ядра так и отказывает на всех)."""
+    from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
+    from kernel.tools import ToolRegistrationError
+    from modules.mcp_tools.avatars import body, naming
+    ctx = state.CTX
+    names, by_person = naming.candidates(plan.server, plan.mcp_name, state.SETTINGS)
+    reason = None
+    for name in names:
+        if ctx.kernel_find_tool_atomic(name, True) is not None:
+            reason = f'имя {name!r} занято'
+            continue
+        try:
+            info = ctx.kernel_register_tool_atomic(name, body.body, plan.description, plan.arguments,
+                                                   group=plan.group, external=True, meta=plan.meta(name),
+                                                   required=plan.required,
+                                                   default_timeout=state.SETTINGS.tools.timeout_sec)
+        except ToolRegistrationError as error:
+            reason = str(error)
+            continue
+        return info.name
+    if by_person:
+        ctx.kernel_notify_atomic(SEVERITY_ERROR, 'mcp_tools.config_error',
+                                 f'сервер {plan.server!r}, тул {plan.mcp_name!r}: имя из настроек не регистрируется: '
+                                 f'{reason}')
+    else:
+        ctx.kernel_notify_atomic(SEVERITY_WARNING, 'mcp_tools.tool_skipped',
+                                 f'сервер {plan.server!r}, тул {plan.mcp_name!r}: не зарегистрирован: {reason}')
+    return None
+
+
+def _subscriptions(ctx):
+    from kernel.events import FORM_ASYNC_TASK
+    from modules.mcp_tools.handlers import lifecycle
+    state.SUBSCRIPTIONS = (
+        ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, lifecycle.on_all_modules_loaded, FORM_ASYNC_TASK, 0,
+                                    lifecycle.EMITS),
+    )
+
+
+def init(ctx):
+    state.reset()
+    state.CTX = ctx
+    _settings(ctx)
+    _configs(ctx)
+    _subscriptions(ctx)
+    return None
+
+
+async def prepare_unload_async(ctx):
+    """Подготовка к выгрузке (арх 060; навык `acts` §3: завершающие асинхронные акты — здесь, `unload` синхронна):
+    серверы останавливаются вежливо — закрыть вход, подождать, снять деревом, прибрать."""
+    if state.MANAGER is not None:
+        await state.MANAGER.shutdown_async()
+    return None
+
+
+def unload(ctx):
+    from kernel.tools import ToolInUseError, ToolNotFoundError
+    for subscription in reversed(state.SUBSCRIPTIONS):
+        ctx.kernel_unsubscribe_atomic(subscription)
+    if state.MANAGER is not None:
+        for avatar in reversed(state.MANAGER.avatars.values_snapshot()):
+            try:
+                ctx.kernel_delete_tool_atomic(avatar.name)
+            except ToolInUseError:
+                pass        # живое исполнение держит имя до своего конца — остаток снимет ядро по журналу
+            except ToolNotFoundError:
+                pass        # уже снят асинхронным удалением пропавшего MCP-тула
+    state.reset()
+    return None
+
+
+def get_i_state(ctx, capture, tool_activities):
+    return None
+
+
+def get_p_state(ctx, capture, tool_activities, prev_i, prev_p_list):
+    return None
+
+
+def restore_state(ctx, i_state, p_state_list, load_params):
+    return None
+
+
+def get_tool_i_state(ctx, capture, tool_activity):
+    return snapshot.tool_i_state(ctx, capture, tool_activity)
+
+
+def get_tool_p_state(ctx, capture, tool_activity, prev_i, prev_p_list):
+    return snapshot.tool_p_state(ctx, capture, tool_activity, prev_i, prev_p_list)
+
+
+def restore_tool_state(ctx, tool_activity, i_state, p_states, load_params):
+    return snapshot.tool_restore_body(ctx, tool_activity, i_state, p_states, load_params)

@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Схема настроек модуля подключения внешних тулов MCP (арх §13; ТЗ модуля §4.2) — валидирует ядро
+(`kernel_get_module_settings_atomic(schema)`). Умолчания совпадают с `#@ default` в `settings.toml`."""
+import dataclasses
+
+#: Порядок предпочтения версий протокола по умолчанию: новейшая первой (её клиент предлагает в `initialize`).
+DEFAULT_VERSIONS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
+#: Переменные окружения хозяина, которые получает сервер stdio сверх своих из конфига: тот же набор, что у
+#: эталонных клиентов MCP, — без них `npx`, `uvx` и интерпретаторы не находят себя и домашнюю папку, а остальное
+#: окружение (ключи, токены) чужому процессу не отдаётся.
+DEFAULT_INHERIT_ENV = ('HOME', 'LOGNAME', 'PATH', 'SHELL', 'TERM', 'USER', 'APPDATA', 'HOMEDRIVE', 'HOMEPATH',
+                       'LOCALAPPDATA', 'PROCESSOR_ARCHITECTURE', 'SYSTEMDRIVE', 'SYSTEMROOT', 'TEMP', 'USERNAME',
+                       'USERPROFILE', 'PROGRAMFILES')
+
+
+@dataclasses.dataclass
+class ConfigsSettings:
+    files: list[str] = dataclasses.field(default_factory=lambda: ['mcp.json'])
+    file_required: dict[str, bool] = dataclasses.field(default_factory=dict)
+    prefix: dict[str, str] = dataclasses.field(default_factory=dict)
+
+
+@dataclasses.dataclass
+class ToolsSettings:
+    required_default: bool = True
+    optional_over: int = 20
+    timeout_sec: int = 600
+    required: dict[str, dict[str, bool]] = dataclasses.field(default_factory=dict)
+    rename: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict)
+
+
+@dataclasses.dataclass
+class ProtocolSettings:
+    versions: list[str] = dataclasses.field(default_factory=lambda: list(DEFAULT_VERSIONS))
+    request_timeout_sec: int = 60
+    max_frame_mb: int = 64
+    max_pending: int = 1000
+
+
+@dataclasses.dataclass
+class StdioSettings:
+    kill_grace_sec: int = 5
+    inherit_env: list[str] = dataclasses.field(default_factory=lambda: list(DEFAULT_INHERIT_ENV))
+    stderr_tail_kb: int = 4
+
+
+@dataclasses.dataclass
+class LimitsSettings:
+    max_binary_in_bytes: int = 64 * 1024 * 1024
+
+
+@dataclasses.dataclass
+class McpToolsSettings:
+    configs: ConfigsSettings = dataclasses.field(default_factory=ConfigsSettings)
+    tools: ToolsSettings = dataclasses.field(default_factory=ToolsSettings)
+    protocol: ProtocolSettings = dataclasses.field(default_factory=ProtocolSettings)
+    stdio: StdioSettings = dataclasses.field(default_factory=StdioSettings)
+    limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
+
+
+def check(settings):
+    """Физика чисел: потолки ≥ 1, сроки ≥ 0, версии протокола — известные либе; иначе — ошибка загрузки с именем
+    ключа."""
+    from modules.mcp_tools.lib.mcpwire import versions
+    for name, value in (('protocol.request_timeout_sec', settings.protocol.request_timeout_sec),
+                        ('protocol.max_frame_mb', settings.protocol.max_frame_mb),
+                        ('protocol.max_pending', settings.protocol.max_pending),
+                        ('tools.optional_over', settings.tools.optional_over)):
+        if value < 1:
+            raise ValueError(f'настройка mcp_tools {name} — не меньше 1, получено {value}')
+    for name, value in (('tools.timeout_sec', settings.tools.timeout_sec),
+                        ('stdio.kill_grace_sec', settings.stdio.kill_grace_sec),
+                        ('stdio.stderr_tail_kb', settings.stdio.stderr_tail_kb),
+                        ('limits.max_binary_in_bytes', settings.limits.max_binary_in_bytes)):
+        if value < 0:
+            raise ValueError(f'настройка mcp_tools {name} — не меньше 0, получено {value}')
+    versions.preferred(settings.protocol.versions)
+    if not settings.configs.files:
+        raise ValueError('настройка mcp_tools configs.files пуста: нужен хотя бы один файл конфигов')
+    return settings

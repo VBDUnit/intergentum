@@ -15,6 +15,7 @@
 | markup | gui | 0.1.0 | оригинал — modules/gui/lib/markup | in_progress | да |  |
 | microimg | images |  |  | ready | да |  |
 | httpwire | inference | 0.4.0 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
+| mcpwire | mcp_tools | 0.1.0 | оригинал — modules/mcp_tools/lib/mcpwire | in_progress | да |  |
 | httpwire | net | 0.4.0 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
 | facade_kit | python_scripts | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026), файл typhon_heavy/facade_kit.py | ready | да |  |
 | milieu_fs | python_scripts | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026), папка facades/ | ready | да |  |

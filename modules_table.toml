@@ -263,6 +263,45 @@ critical = true
 "tools/finish_task.py" = "7242883896b886e29e9c298515ea5d4b"
 "tools/open_attachment.py" = "c2c2bd286bc2e38f465d053e3131922a"
 
+[mcp_tools]
+critical = true
+
+[mcp_tools.files]
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"avatars/__init__.py" = "b3a6d392979de98546ed7bd42147865d"
+"avatars/body.py" = "26e622564a04b33840f0368b8b5c22ba"
+"avatars/building.py" = "1660cdf85cd507f42102eb71ba20b276"
+"avatars/naming.py" = "dd5d38ac53d7638741e54ab6279de81b"
+"configs/__init__.py" = "aabeaef7966c8676e67b9983ab6b5c51"
+"configs/adapters.py" = "49e27091e2a9a3b5d356ab5f3265f07b"
+"configs/jsonc.py" = "1c05159b69284559fa4d390419a9cb10"
+"configs/loading.py" = "67a6690ef9398c4c21823169e4675fd8"
+"configs/model.py" = "8e79f583b04de047796bd3530546498b"
+"handlers/__init__.py" = "937a5f75299a08a3c27af52b502472fd"
+"handlers/lifecycle.py" = "ea3a67648782af6e349eb4674b89fe3c"
+"lib/mcpwire/__init__.py" = "860915ead98ea40062b201c63d87586b"
+"lib/mcpwire/content.py" = "51a9e30bee23f9b3338a1650e0e86a01"
+"lib/mcpwire/errors.py" = "151a32b99baf2c419c56d06eb9097706"
+"lib/mcpwire/framing.py" = "586818da21ba15e53251d06c06cbc15f"
+"lib/mcpwire/jsonrpc.py" = "740260b5d428da46302af599805af04e"
+"lib/mcpwire/LIB.toml" = "b06bea423f0a62ba7284a62a9a0e5044"
+"lib/mcpwire/schema.py" = "2decda33691b258dcc202f7b02e916d3"
+"lib/mcpwire/session.py" = "0a46f24255d5c1703f3410221e47bf79"
+"lib/mcpwire/tools.py" = "7ebd8e62d6c19244bfc31842f52c1ecb"
+"lib/mcpwire/versions.py" = "81671f9834f2a7519985834a2f1c13d6"
+"main.py" = "a9b83a45a1209e8ac2da72818654e0a8"
+"mcp.json" = "39fcaa6fd7f6d4d670500978ca977562"
+"schema.py" = "8eaf8b6369f5124fa3e3be5fb227f903"
+"servers/__init__.py" = "d877dd71533bc0f8e397bb63e784d0c1"
+"servers/connection.py" = "ce3e08a5fbdadc5e8e11ac42a7957139"
+"servers/manager.py" = "007d5854a252c5e31d4b08d1ebfe6803"
+"snapshot.py" = "b77d4fd1700c932ef01ef38bfca901be"
+"state.py" = "7ade51c1acd7f1d498c3125bb3073629"
+"texts.py" = "e29c25ded301df76ed8ed4374ab4a112"
+"transports/__init__.py" = "a4f9877ca05aaf7a174f9ab15b7f236c"
+"transports/base.py" = "47d6bde941a9c96c0d7fffcd6eb10360"
+"transports/stdio.py" = "7ee12d2f0ba4e74acd220ef3baea4456"
+
 [net]
 critical = true
 
