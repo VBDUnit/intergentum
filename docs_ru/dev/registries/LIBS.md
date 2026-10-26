@@ -3,6 +3,7 @@
 | Либа | Носитель | Версия | Репо | Статус | Паспорт | Расхождение копий |
 |---|---|---|---|---|---|---|
 | cipher | kernel | — | — | — | НЕТ |  |
+| settings_markup | kernel | — | — | — | НЕТ |  |
 | yaml | kernel | — | — | — | НЕТ |  |
 | archivelib | archives |  |  | ready | да |  |
 | microbarcode | documents | 1.0 |  | ready | да |  |

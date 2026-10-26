@@ -52,14 +52,15 @@ class ProtectedContainerBridge:
 
     # --- где я ---
 
-    def _child_of_kernel(self):
+    def child_of_kernel(self):
+        """Дочерний ли это мир: корневая комната приехала по каналу от родителя-ядра."""
         launch = self._kernel.launch_configuration
         return (launch is not None and launch.root_room == ROOT_ROOM_CHANNEL
                 and self._kernel.channels.uplink is not None)
 
     def refuse_sync(self):
         """Синхронная дверь: в контейнере (или пока родитель не представился) — отказ с подсказкой."""
-        if not self._child_of_kernel():
+        if not self.child_of_kernel():
             return
         uplink = self._kernel.channels.uplink
         if uplink.peer_identity is not None and uplink.same_machine:
@@ -69,7 +70,7 @@ class ProtectedContainerBridge:
 
     async def in_container_async(self):
         """Асинхронная дверь: в контейнере ли этот мир; доклад родителя — дождаться (поток пула)."""
-        if not self._child_of_kernel():
+        if not self.child_of_kernel():
             return False
         channels = self._kernel.channels
         if channels.uplink.peer_identity is None:
