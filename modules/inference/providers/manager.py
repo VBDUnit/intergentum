@@ -7,8 +7,9 @@
 
 Токен провайдера — секретное поле `settings.toml` (`#@ type = "secret"`): ядро держит его в защищённых настройках модуля
 (ТЗ ядра `TZ_kernel_protected_settings` §2.8), в копии настроек — `""`. Задан ли он — узнаётся при сборке провайдеров
-(как и прочие настройки — к старту модуля); само значение берётся в момент запроса (`token_async`) — новое значение
-действует сразу. Поле без разметки секрета — обычная настройка: непустое значение копии и есть токен."""
+(как и прочие настройки — к старту модуля: впервые заданный токен вступает после перезапуска); значение заданного
+берётся в момент запроса (`token_async`) — заменённый токен действует сразу. Поле без разметки секрета — обычная
+настройка: непустое значение копии и есть токен."""
 import dataclasses
 
 from kernel.modules import ProtectedSettingsUnavailableError
@@ -62,9 +63,11 @@ def token_set(ctx, section, plain):
 
 
 async def token_async(ctx, provider):
-    """Токен провайдера для запроса (секретным аргументом акта); не задан — `""`."""
+    """Токен провайдера для запроса (секретным аргументом акта); не задан — `""` сразу, без похода в хранилище."""
     if provider.plain_token:
         return provider.plain_token
+    if not provider.token_set:
+        return ''
     found, value = await ctx.kernel_get_settings_secret_async(token_path(provider.section))
     return value if found and isinstance(value, str) else ''
 
@@ -79,8 +82,7 @@ class ProviderManager:
             self._providers[key] = Provider(
                 name=key, family=section.family, dialect=section.dialect, placement=section.placement,
                 base_url=section.base_url, section=name, plain_token=section.token,
-                token_set=(token_set(ctx, name, section.token) if section.placement == PLACEMENT_CLOUD
-                           else bool(section.token)), enabled=section.enabled, advertise=section.advertise,
+                token_set=token_set(ctx, name, section.token), enabled=section.enabled, advertise=section.advertise,
                 models=tuple(section.models), default_model=section.default_model, streaming=section.streaming,
                 economy=section.economy, sampling=dict(section.sampling), extra=dict(section.extra))
         self.default = settings.default_provider.casefold() if settings.default_provider else ''
