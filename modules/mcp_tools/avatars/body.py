@@ -7,8 +7,10 @@
 вызовов) → аргументы из текста агента по схеме свойств → проверка по `inputSchema` → `tools/call` с токеном прогресса
 → ответ: блоки содержимого в текст и чанки.
 
-Что агенту — текстом ответа, а что — ошибкой активности: сервер упал, не поднялся или недоступен — ошибка (исключение
-`McpCallError`: активность завершается исходом «ошибка» с честным «сервер MCP упал», агент видит систематичность);
+Что агенту — текстом ответа, а что — ошибкой активности: сервер упал, не поднялся или недоступен — штатный отказ тела
+со своим кодом (`ToolFailedError` ядра: исход «ошибка», в ленту — честное «сервер MCP упал», оператору — оповещение
+`mcp_tools.server_down` / `server_unavailable` / `bad_answer` уровня WARNING, не доклад о поломке модуля; агент
+видит систематичность);
 отказ по вине вызова — ответ сервера ошибкой JSON-RPC, `isError: true` тула, аргументы не по схеме — текст ответа
 (это результат вызова, а не поломка). Отмена активности (таймаут, удаление) отменяет ожидание, и серверу уходит
 `notifications/cancelled`.
@@ -17,6 +19,7 @@
 движком регулярок, а сервер свою схему проверит сам; локально проверяются типы, перечни, диапазоны, длины.
 """
 from kernel.notifications import SEVERITY_WARNING
+from kernel.tools import ToolFailedError
 from modules.mcp_tools import state, texts
 from modules.mcp_tools.lib import mcpwire
 from modules.mcp_tools.lib.mcpwire import content as wire_content, jsonrpc, schema as wire_schema, tools as wire_tools
@@ -28,8 +31,14 @@ from modules.mcp_tools.servers.manager import ServerUnavailableError
 RAW_EXCERPT = 2000
 
 
-class McpCallError(RuntimeError):
-    """Вызов MCP-тула не состоялся по вине сервера (упал, не поднялся, ответил не протоколом): текст — для агента."""
+SERVER_DOWN = 'mcp_tools.server_down'
+SERVER_UNAVAILABLE = 'mcp_tools.server_unavailable'
+BAD_ANSWER = 'mcp_tools.bad_answer'
+
+
+def _failed(code, server, tool, text):
+    """Отказ вызова по вине сервера: текст — агенту, оповещение — без содержимого вызова (Redaction §14а)."""
+    return ToolFailedError(code, text, notice=f'сервер MCP {server!r}, тул {tool!r}: {code}')
 
 
 async def body(**arguments):
@@ -39,11 +48,12 @@ async def body(**arguments):
     avatar = manager.avatar(name)
     record = manager.record(avatar.plan.server) if avatar is not None else None
     if record is None:
-        raise McpCallError(texts.text('tool_gone', tool=name, server=avatar.plan.server if avatar else '?'))
+        server = avatar.plan.server if avatar is not None else '?'
+        raise _failed(SERVER_UNAVAILABLE, server, name, texts.text('tool_gone', tool=name, server=server))
     try:
         connection = await manager.ensure_ready_async(record)
     except ServerUnavailableError as error:
-        raise McpCallError(str(error)) from None
+        raise _failed(SERVER_UNAVAILABLE, record.config.name, name, str(error)) from None
     params, problem = _arguments(avatar, arguments)
     if problem is not None:
         return problem
@@ -56,12 +66,13 @@ async def body(**arguments):
     except (ServerDownError, OSError) as error:
         details = connection.details
         reason = str(error) + ('\n' + texts.text('stderr', tail=details) if details else '')
-        raise McpCallError(texts.text('server_down', server=record.config.name, reason=reason)) from None
+        raise _failed(SERVER_DOWN, record.config.name, name,
+                      texts.text('server_down', server=record.config.name, reason=reason)) from None
     try:
         call = wire_tools.CallResult.from_obj(result)
     except mcpwire.McpWireError as error:
-        raise McpCallError(texts.text('server_down', server=record.config.name,
-                                      reason=f'ответ tools/call не по протоколу: {error}')) from None
+        raise _failed(BAD_ANSWER, record.config.name, name, texts.text(
+            'server_down', server=record.config.name, reason=f'ответ tools/call не по протоколу: {error}')) from None
     return _answer(ctx, record.config.name, call)
 
 

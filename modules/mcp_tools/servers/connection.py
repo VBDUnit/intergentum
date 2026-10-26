@@ -193,11 +193,15 @@ class ServerConnection:
         details = self.transport.failure_details()
         self.failure = reason
         self.details = details
-        for call in self.session.fail_all(f'сервер MCP {self.server.name!r} упал: {reason}'):
+        calls = self.session.fail_all(f'сервер MCP {self.server.name!r} упал: {reason}')
+        for call in calls:
             call.waiter.set()
         self.dead.set()
-        self.ctx.kernel_notify_atomic(SEVERITY_WARNING, 'mcp_tools.server_down',
-                                      f'сервер MCP {self.server.name!r} упал: {reason}')
+        # Ждал вызов тула — оператору скажет он сам (отказ тела с кодом `mcp_tools.server_down`): одно падение — одно
+        # оповещение на вызов, не два. Никто не ждал — сказать некому, кроме соединения.
+        if not any(call.method == wire_tools.TOOLS_CALL for call in calls):
+            self.ctx.kernel_notify_atomic(SEVERITY_WARNING, 'mcp_tools.server_down',
+                                          f'сервер MCP {self.server.name!r} упал: {reason}')
         self.ctx.kernel_spawn_task_non_atomic(self.transport.close_async,
                                               name=f'mcp: уборка сервера {self.server.name}')
 

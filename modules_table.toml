@@ -269,7 +269,7 @@ critical = true
 [mcp_tools.files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "avatars/__init__.py" = "b3a6d392979de98546ed7bd42147865d"
-"avatars/body.py" = "26e622564a04b33840f0368b8b5c22ba"
+"avatars/body.py" = "c8cb9ee7e759fe7b08af3f7e90e0680b"
 "avatars/building.py" = "1660cdf85cd507f42102eb71ba20b276"
 "avatars/naming.py" = "dd5d38ac53d7638741e54ab6279de81b"
 "configs/__init__.py" = "aabeaef7966c8676e67b9983ab6b5c51"
@@ -293,7 +293,7 @@ critical = true
 "mcp.json" = "39fcaa6fd7f6d4d670500978ca977562"
 "schema.py" = "8eaf8b6369f5124fa3e3be5fb227f903"
 "servers/__init__.py" = "d877dd71533bc0f8e397bb63e784d0c1"
-"servers/connection.py" = "ce3e08a5fbdadc5e8e11ac42a7957139"
+"servers/connection.py" = "d0191d20a54d5d44bbb730ea7842b1e2"
 "servers/manager.py" = "007d5854a252c5e31d4b08d1ebfe6803"
 "snapshot.py" = "b77d4fd1700c932ef01ef38bfca901be"
 "state.py" = "7ade51c1acd7f1d498c3125bb3073629"

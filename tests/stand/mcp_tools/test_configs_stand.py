@@ -43,8 +43,11 @@ class NamingTest(McpStandCase):
 
     async def test_rename_prefix_and_person_clash(self):
         self.assertFalse(self.kernel.tools.kernel_tool_exists_atomic('mcp_say'), 'имя человека не разводится')
-        errors = [n for n in self.notifications(self.kernel) if n.code == 'mcp_tools.config_error']
-        self.assertTrue(any("'clash'" in str(n.payload) and "'add'" in str(n.payload) for n in errors), errors)
+        def clash_reported():
+            return any(n.code == 'mcp_tools.config_error' and "'clash'" in str(n.payload) and "'add'" in str(n.payload)
+                       for n in self.notifications(self.kernel))
+        # Сервер clash — третий по порядку конфигов: его аватары регистрируются после ref и gh, ждать — его доклада.
+        self.assertTrue(await self.wait_for(clash_reported), 'конфликт имени человека доложен')
         self.assertEqual(dict(self.tool('say').meta)['mcp.tool'], 'echo')
         finished, texts, _ = await self.call('say', text='hi')
         self.assertEqual(texts[-1], 'hi')

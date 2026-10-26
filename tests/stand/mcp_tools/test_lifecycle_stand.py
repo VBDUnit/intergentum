@@ -45,7 +45,10 @@ class LifecycleTest(McpStandCase):
         self.assertEqual(finished.outcome, 'error')
         self.assertIn('MCP server ref is down', finished.error_text)
         self.assertIn('boom: crash requested', finished.error_text, 'хвост stderr — агенту')
-        self.assertIn(SERVER_DOWN, [n.code for n in self.notifications(self.kernel)])
+        self.assertEqual(finished.error_code, SERVER_DOWN, 'штатный отказ тела со своим кодом')
+        codes = [n.code for n in self.notifications(self.kernel)]
+        self.assertEqual(codes.count(SERVER_DOWN), 1, 'одно падение при вызове — одно оповещение')
+        self.assertNotIn('errors.reported', codes, 'падение чужого сервера — не поломка модуля')
         finished, texts, _ = await self.call('echo', text='again')
         self.assertEqual((finished.outcome, texts[-1]), ('result', 'again'), 'подъём при вызове')
         self.assertNotEqual(self.pid(), first)
