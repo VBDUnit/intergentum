@@ -3,6 +3,9 @@
 """Общее для конвейера: ключи меты (реестр 120) и чтение меты снимка сообщения."""
 SCANNED_KEY = 'recognizer.scanned'
 IMPORT_KEY = 'import'
+#: Метка потока «отсюда ушло наружу» сообщению вызова — из `auto_export_mark` тула (концепт 044, реестр 120).
+EXPORT_KEY = 'export'
+AUTO_EXPORT_MARK_KEY = 'auto_export_mark'
 ANSWER_KEY = 'answer'
 TYPE_KEY = 'type'
 TYPE_TOOL = 'tool'
