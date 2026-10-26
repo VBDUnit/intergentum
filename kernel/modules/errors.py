@@ -99,3 +99,9 @@ class ProtectedSettingsCorruptedError(ProtectedSettingsError):
 
 class ProtectedSettingsKeyError(ProtectedSettingsError):
     """Главный ключ защищённых настроек потерян или не читается: файлы модулей не читаются и не перезаписываются."""
+
+
+class ProtectedSettingsUnavailableError(ProtectedSettingsError):
+    """Защищённые настройки недоступны этой дверью (ТЗ `TZ_kernel_protected_settings` §2.5): мир в контейнере — своего
+    хранилища нет, синхронные двери отказывают («зовите `_async`»); мир-родитель не отвечает, не представился, отключил
+    ответы контейнерам (`protected_settings_containers`) или запрос не вскрывается."""

@@ -36,6 +36,8 @@ from kernel.lib.validation import ValidationError, validate
 from kernel.integrity import IntegrityChecker, digest
 from kernel.acts import names as act_names
 from kernel.modules import discovery, loader, protected, remote
+from kernel.modules import protected_remote
+from kernel.modules.protected_container import ProtectedContainerBridge
 from kernel.modules.settings_watch import SettingsWatcher
 from kernel.modules.context import (JOURNAL_ACT, JOURNAL_ASSERTION, JOURNAL_CAPTURE_CONTEXT, JOURNAL_EFFECTOR, JOURNAL_EVENT_KIND,
                                     JOURNAL_FS_WATCHER, JOURNAL_REQUEST_HANDLER, JOURNAL_RUN_HOLD, JOURNAL_ACT_BLOCK, JOURNAL_STDIO_HANDLE,
@@ -161,6 +163,8 @@ class KernelModuleManager(KernelSubsystem):
         self._case_insensitive_paths = False
         #: Защищённые настройки модулей (ТЗ `TZ_kernel_protected_settings`): файлы в папках модулей, ключ рядом с ядром.
         self._protected = protected.ProtectedStore(kernel, self._notify)
+        #: Миры в контейнерах: ребёнку — запросы вверх, родителю — ответы детям (ТЗ там же, §2.5).
+        self._protected_bridge = ProtectedContainerBridge(kernel, self)
         self._table = ModulesTable()
         self._loaded_once = False
         self._order = []                                                # имена в порядке загрузки
@@ -183,6 +187,7 @@ class KernelModuleManager(KernelSubsystem):
         platform = self._kernel.acts.kernel_get_act_atomic(act_names.PLATFORM_ACT_NAME).run().value
         self._case_insensitive_paths = platform.system == 'Windows'
         self._protected.bind_acts(self._kernel.acts)
+        self._protected_bridge.register()
         self._kernel.events.set_owner_criticality_resolver(self._is_critical)
         errors = self._kernel.errors_or_none
         if errors is not None:
@@ -885,35 +890,62 @@ class KernelModuleManager(KernelSubsystem):
     def kernel_get_protected_setting_non_atomic(self, name, path):
         """Значение защищённой настройки модуля по пути → `(найдено, значение)`; только мелочь (строка, байты) и файл
         не больше синхронного предела — иначе `ProtectedSettingsLimitError` с подсказкой «зовите `_async`»."""
+        self._protected_bridge.refuse_sync()
         return self._protected_get(name, path, True)
 
     def kernel_set_protected_setting_non_atomic(self, name, path, value):
         """Положить строку или байты по пути (поддерево по пути заменяется)."""
+        self._protected_bridge.refuse_sync()
         return self._protected_set(name, path, value, True)
 
     def kernel_delete_protected_setting_non_atomic(self, name, path):
         """Удалить узел по пути → было ли."""
+        self._protected_bridge.refuse_sync()
         return self._protected_delete(name, path, True)
 
     def kernel_list_protected_settings_non_atomic(self, name, path=()):
         """Имена детей узла по пути (без значений), по алфавиту; узла нет — пусто."""
+        self._protected_bridge.refuse_sync()
         return self._protected_list(name, path, True)
 
+    # Асинхронные двери в мире в контейнере идут запросом миру-родителю (`protected_container`); путь проверяется
+    # здесь же — отказ формы не стоит похода по каналу.
+
     async def kernel_get_protected_setting_async(self, name, path):
+        if await self._protected_bridge.in_container_async():
+            protected.check_path(path, self._kernel.settings.protected_settings_max_name_chars)
+            return await self._protected_bridge.call_async(protected_remote.KIND_GET,
+                                                           protected_remote.get_body(name, path))
         return await run_blocking(self._protected_get, name, path, False, sanity=self._protected_step_sanity())
 
     async def kernel_set_protected_setting_async(self, name, path, value):
+        if await self._protected_bridge.in_container_async():
+            protected.check_path(path, self._kernel.settings.protected_settings_max_name_chars)
+            return await self._protected_bridge.call_async(protected_remote.KIND_SET,
+                                                           protected_remote.set_body(name, path, value))
         return await run_blocking(self._protected_set, name, path, value, False,
                                   sanity=self._protected_step_sanity())
 
     async def kernel_delete_protected_setting_async(self, name, path):
+        if await self._protected_bridge.in_container_async():
+            protected.check_path(path, self._kernel.settings.protected_settings_max_name_chars)
+            return await self._protected_bridge.call_async(protected_remote.KIND_DELETE,
+                                                           protected_remote.path_body(name, path))
         return await run_blocking(self._protected_delete, name, path, False, sanity=self._protected_step_sanity())
 
     async def kernel_list_protected_settings_async(self, name, path=()):
+        if await self._protected_bridge.in_container_async():
+            if path != ():
+                protected.check_path(path, self._kernel.settings.protected_settings_max_name_chars)
+            return await self._protected_bridge.call_async(protected_remote.KIND_GET,
+                                                           protected_remote.get_body(name, path, listing=True))
         return await run_blocking(self._protected_list, name, path, False, sanity=self._protected_step_sanity())
 
     async def kernel_reset_protected_settings_async(self, name):
         """Сбросить защищённые настройки модуля: удалить `settings.bin` и все поколения → было ли что удалять."""
+        if await self._protected_bridge.in_container_async():
+            return await self._protected_bridge.call_async(protected_remote.KIND_RESET,
+                                                           protected_remote.path_body(name, ()))
         return await run_blocking(self._protected.reset, name, self._protected_folder(name),
                                   sanity=self._protected_step_sanity())
 
