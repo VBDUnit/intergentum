@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "0d6ee092e2ccf8a984c5fb9b08e330e9"
+kernel_hash = "34377d8b89e4979ece18a990a73a3ed4"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -128,6 +128,11 @@ kernel_hash = "0d6ee092e2ccf8a984c5fb9b08e330e9"
 "kernel/lib/__init__.py" = "8e0e42bd6d4079c4eca150ba8775f376"
 "kernel/lib/base_codecs.py" = "8ad47aec18601103bc8ea824982b3703"
 "kernel/lib/callables.py" = "01002b5008b9d28ed126a70538027c80"
+"kernel/lib/cipher/__init__.py" = "a887b33c8cf2d4373c6704e5d2ee4177"
+"kernel/lib/cipher/aes.py" = "5f30f4222d2fae1e558579b298921ea1"
+"kernel/lib/cipher/chacha.py" = "12a8be41621af49a161571a5754729f3"
+"kernel/lib/cipher/kdf.py" = "3e10257d5f68c03cb12342caad9309c6"
+"kernel/lib/cipher/suite.py" = "e3d901ceb51b09750ae362f13e28b49a"
 "kernel/lib/encoding.py" = "a79c0dbb631d24ee5b31866b3d746fd6"
 "kernel/lib/file_stamps.py" = "f0883a49751e0f3b8f533a6c8bc2f8be"
 "kernel/lib/module_hash.py" = "09e15c6473268dca4d67df06e96fe37b"

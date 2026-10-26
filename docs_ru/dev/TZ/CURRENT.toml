@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # модуль работы с файлами: стенд наблюдения буквенных и приватных дисков
-tz = "TZ_kernel_fs_watcher"                       # TZ_phase2/TZ_kernel_fs_watcher.md, часть 2
+area = "kernel"                                   # ядро: защищённые настройки модулей (решения 24.10)
+tz = "TZ_kernel_protected_settings"               # TZ_phase2/TZ_kernel_protected_settings.md
