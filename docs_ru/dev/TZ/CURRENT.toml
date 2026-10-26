@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # ядро: защищённые настройки — хранилища ключей ОС
+area = "modules"                                  # модуль инференса: токены провайдеров — секретные поля (§2.8)
 tz = "TZ_kernel_protected_settings"               # TZ_phase2/TZ_kernel_protected_settings.md
