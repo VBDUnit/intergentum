@@ -26,6 +26,7 @@ from modules.inference import state
 from modules.inference.agents import regulations
 from modules.inference.metrics import bank
 from modules.inference.providers import knowledge
+from modules.inference.providers import manager
 from modules.inference.providers.families import base as families
 
 #: Ключи селектора-словаря (вердикт 4 к отчёту 2.2).
@@ -246,7 +247,7 @@ async def discover(ctx, providers, now, *, on_miss=False):
                    'read_timeout': generation.read_timeout_sec, 'transport': state.SETTINGS.transport.options()}
         try:
             names = (await act.run_async(provider.family, provider.dialect, provider.base_url, options,
-                                         provider.token)).value
+                                         await manager.token_async(ctx, provider))).value
         except OSError as error:
             state.DISCOVERY_FAILED.set(provider.name, now)
             ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.models_discovery_failed',

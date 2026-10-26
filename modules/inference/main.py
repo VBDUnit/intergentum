@@ -30,7 +30,7 @@ def _providers(ctx):
     state.CARDS = knowledge.load_cards(ctx, FOLDER, state.SETTINGS, state.SAMPLING)
     from modules.inference.public import gui
     state.GUI_TEMPLATE, state.GUI_TEXTS = gui.load(ctx, FOLDER)
-    state.PROVIDERS = ProviderManager(state.SETTINGS)
+    state.PROVIDERS = ProviderManager(state.SETTINGS, ctx)
 
 
 def _acts(ctx):
