@@ -14,7 +14,8 @@
 # Тулы трасс регистрирует сценарий (tests/e2e/recognizer/scenario_traces.py): echo(text) — вернуть текст;
 # hold() — ждать ворот теста и вернуть «ok»; nest() — в своей ленте дать себе право на echo, позвать
 # echo(text: вложенный) и вернуть результат вложенного вызова; secret_op() — тул, права на который нет;
-# run_in_background — настоящий тул базовых тулов.
+# run_in_background — настоящий тул базовых тулов; long_wait() — тул с метой interrupt_on_newer_message=true: ждёт
+# сигнала распознавателя `/interrupt` в своей ленте и возвращает «прервано» (канон v26.100).
 
 [[trace]]
 name = "slot_and_call"
@@ -32,6 +33,15 @@ task = "подожди"
 queued = "новость"
 script = [[{ content = "tool: hold" }], [{ content = "готово" }]]
 feed = ["right", "task", "call:hold", "answer:hold:ok", "queued:новость", "text:готово"]
+
+[[trace]]
+name = "interrupt_on_newer_message"
+canon = "110 §3; канон v26.100 (решение архитектора 26.10)"
+rights = ["long_wait"]
+task = "подожди новостей"
+queued = "новость"
+script = [[{ content = "tool: long_wait" }], [{ content = "готово" }]]
+feed = ["right", "task", "call:long_wait", "answer:long_wait:прервано", "queued:новость", "text:готово"]
 
 [[trace]]
 name = "tool_in_tool"
