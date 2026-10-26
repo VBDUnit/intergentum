@@ -1061,10 +1061,14 @@ class KernelBlockManager(KernelSubsystem):
 
     @atomic_operation('blocks.check_file_access')
     def kernel_check_file_access_atomic(self, act_name, path, mutating):
-        """Ответ обёртке публичного файлового акта: своп — отказ всегда; файл под ссылкой при изменении —
-        предупреждение или отказ по настройке `block_linked_file_write`. Относительный путь не проверяется."""
+        """Ответ обёртке публичного файлового акта: своп — отказ всегда; файл защищённых настроек модуля — отказ
+        всегда (вопрос — менеджеру модулей, ТЗ `TZ_kernel_protected_settings` §2.4: одна дверь на все обёртки, и
+        ядерные, и затеняющие модуля файлов); файл под ссылкой при изменении — предупреждение или отказ по настройке
+        `block_linked_file_write`. Относительный путь не проверяется."""
         if not isinstance(path, str) or not os.path.isabs(path):
             return None
+        if self._kernel.is_started('modules'):
+            self._kernel.modules.kernel_check_protected_file_atomic(act_name, path)
         use = self._file_use(self._normalize_path(path))
         if use.kind == FILE_SWAP:
             raise BlockSwapFileError(f'{act_name}: {path} — своп-файл ядра, для fs.* закрыт (концепт 010)')

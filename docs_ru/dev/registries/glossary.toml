@@ -55,6 +55,7 @@ kernel_function = [
     "kernel_check_activities_exist_long_atomic",
     "kernel_check_assertion_tree_async",
     "kernel_check_file_access_atomic",
+    "kernel_check_protected_file_atomic",
     "kernel_check_stdio_handle_is_captured_atomic",
     "kernel_clear_world_atomic",
     "kernel_clear_world_long_atomic",
@@ -105,6 +106,8 @@ kernel_function = [
     "kernel_delete_effector_atomic",
     "kernel_delete_event_kind_atomic",
     "kernel_delete_event_kinds_of_atomic",
+    "kernel_delete_protected_setting_async",
+    "kernel_delete_protected_setting_non_atomic",
     "kernel_delete_room_contents_atomic",
     "kernel_delete_room_contents_long_atomic",
     "kernel_delete_room_if_exists_long_atomic",
@@ -206,6 +209,8 @@ kernel_function = [
     "kernel_get_module_settings_atomic",
     "kernel_get_modules_atomic",
     "kernel_get_or_register_act_atomic",
+    "kernel_get_protected_setting_async",
+    "kernel_get_protected_setting_non_atomic",
     "kernel_get_running_tools_atomic",
     "kernel_get_subscriptions_atomic",
     "kernel_get_swap_state_atomic",
@@ -240,6 +245,8 @@ kernel_function = [
     "kernel_is_file_used_by_block_atomic",
     "kernel_is_snapshot_loading_atomic",
     "kernel_is_world_paused_atomic",
+    "kernel_list_protected_settings_async",
+    "kernel_list_protected_settings_non_atomic",
     "kernel_load_modules_non_atomic",
     "kernel_mark_block_corrupted_atomic",
     "kernel_mark_chunk_corrupted_atomic",
@@ -307,6 +314,7 @@ kernel_function = [
     "kernel_request_async",
     "kernel_request_module_async",
     "kernel_request_temperature_async",
+    "kernel_reset_protected_settings_async",
     "kernel_restore_execution_atomic",
     "kernel_resume_world_atomic",
     "kernel_retire_effectors_of_async",
@@ -322,6 +330,8 @@ kernel_function = [
     "kernel_serialize_value_non_atomic",
     "kernel_set_global_variable_atomic",
     "kernel_set_main_room_atomic",
+    "kernel_set_protected_setting_async",
+    "kernel_set_protected_setting_non_atomic",
     "kernel_set_room_shell_state_atomic",
     "kernel_set_snapshot_long_atomic",
     "kernel_set_tool_enabled_atomic",
@@ -2137,7 +2147,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 357
+kernel_function = 367
 kernel_class = 32
 global_variable = 5
 act = 140
@@ -2151,4 +2161,4 @@ meta_key = 86
 setting = 467
 notification = 222
 module = 43
-conflicts = 42
+conflicts = 52

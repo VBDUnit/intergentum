@@ -28,11 +28,15 @@ PROVIDERS = None
 EPOCH = Atomic(0)
 #: Восстановленные при вливании корни агентов — кандидаты на доделку комнаты `create_agent_room` после загрузки.
 RESTORED_ROOTS = ConcurrentDict()
+#: Публичное событие `grants_changed` (`public/events.py`): подписки и отметки «рассылка стоит».
+EVENTS = None
+#: Правовые метки `[grants_changed].markers`, разобранные: кортеж `(ключ, значение или None)`.
+MARKERS = ()
 
 
 def reset():
     global CTX, SETTINGS, WARNED, PUBLIC, ASSERTIONS, TOOLS, REQUEST_HANDLERS, SUBSCRIPTIONS, CATALOG, PROVIDERS, \
-        EPOCH, RESTORED_ROOTS
+        EPOCH, RESTORED_ROOTS, EVENTS, MARKERS
     CTX = None
     SETTINGS = None
     WARNED = ConcurrentDict()
@@ -45,3 +49,5 @@ def reset():
     PROVIDERS = None
     EPOCH = Atomic(EPOCH.get() + 1)
     RESTORED_ROOTS = ConcurrentDict()
+    EVENTS = None
+    MARKERS = ()

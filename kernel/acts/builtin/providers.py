@@ -12,6 +12,7 @@ from kernel.acts.builtin import block as block_domain
 from kernel.acts.builtin import environment as environment_domain
 from kernel.acts.builtin import fs as fs_domain
 from kernel.acts.builtin import proc as proc_domain
+from kernel.acts.builtin import protected as protected_domain
 from kernel.acts.builtin import stdio as stdio_domain
 from kernel.acts.builtin import sys as sys_domain
 from kernel.acts.builtin import watch as watch_domain
@@ -24,4 +25,5 @@ global_domain = importlib.import_module('kernel.acts.builtin.global')
 
 #: Поставщики по порядку регистрации: `sys.*` первым — на нём стоят замер и энтропия. У каждого — функция
 #: `ACTS(kernel)`: паспорта актов; ядро передаётся ради обёрток обёрнутых актов (внутренняя среда; тела его не видят).
-PROVIDERS = (sys_domain, fs_domain, block_domain, watch_domain, global_domain, proc_domain, stdio_domain, environment_domain)
+PROVIDERS = (sys_domain, fs_domain, block_domain, protected_domain, watch_domain, global_domain, proc_domain,
+             stdio_domain, environment_domain)
