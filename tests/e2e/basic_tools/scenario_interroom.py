@@ -23,6 +23,7 @@ from kernel.entities.identifiers import AgentActivityId
 from kernel.events import FORM_SYNC
 from kernel.launch_config import LaunchConfiguration
 from kernel.tools import OUTCOME_RESULT
+from tests._support.module_packages import load_modules
 from tests._support import world
 from tests.base import ROOT
 from tests.stand.bootstrap._support import CLUSTER, PARENT_ROOT, BootstrapStandCase
@@ -57,7 +58,7 @@ class InterroomProcessCase(BootstrapStandCase):
         launch = LaunchConfiguration.parse([f'--modules={modules}', f'--settings={settings}'])
         overrides.setdefault('globals_cluster_bytes', CLUSTER)
         kernel, _ = self.make_channels_kernel(launch=launch, **overrides)
-        kernel.modules.kernel_load_modules_non_atomic(modules, self.TABLE)
+        load_modules(kernel, modules, self.TABLE)
         self.addAsyncCleanup(self._stop, kernel)
         self.assertTrue(await wait_until_async(
             lambda: kernel.modules.kernel_call_module_function_atomic('bootstrap', 'get_root_room') is not None,

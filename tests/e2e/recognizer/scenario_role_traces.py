@@ -17,6 +17,7 @@ from kernel.entities.activity import AgentActivityParams
 from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.entities.message import Message
+from tests._support.module_packages import load_modules
 from tests._support import world
 from tests.base import ROOT
 from tests.e2e.recognizer import scenario_traces
@@ -61,7 +62,7 @@ class RoleTracesTest(TracesCase):
         self.register_tool('copy', self._copy, arguments=(A('src'), A('dst')))
 
     def load_modules(self):
-        self.kernel.modules.kernel_load_modules_non_atomic(_module_set(), TABLE)
+        load_modules(self.kernel, _module_set(), TABLE)
 
     @staticmethod
     async def _copy(src, dst):

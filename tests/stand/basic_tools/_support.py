@@ -17,6 +17,7 @@ from kernel.entities.activity import AgentActivityParams
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.tools import OUTCOME_ERROR, OUTCOME_RESULT, OUTCOME_STOPPED, TOOL_FINISHED
+from tests._support.module_packages import load_modules
 from tests._support.frames import as_module
 from tests.base import ROOT
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase
@@ -80,7 +81,7 @@ class BasicToolsStandCase(SnapshotsAsyncContractCase):
         self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS, error_policies=self.ERROR_POLICIES)
         self.acts = self.kernel.activities
         self.tools = self.kernel.tools
-        self.kernel.modules.kernel_load_modules_non_atomic(module_set(), self.TABLE)
+        load_modules(self.kernel, module_set(), self.TABLE)
         self.room_id, self.root = self.room(self.kernel)
         self._last = {}
         self._finished = {}

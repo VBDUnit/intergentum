@@ -10,6 +10,7 @@ import tempfile
 import tomllib
 
 from kernel.modules.errors import ModuleLoadError
+from tests._support.module_packages import load_modules
 from tests.stand.inference._support import (InferenceStandCase, MODULE, SOURCE_DIR, TESTER, as_module, module_set,
                                             toml_value)
 
@@ -123,7 +124,7 @@ class BrokenCardTest(CardsStandCase):
     def assert_broken(self, name, card):
         self.write_settings(self.SCRIPT, overrides={**FAST, ('knowledge', 'card_files'): [_user_file(name, card)]})
         with self.assertRaises((ModuleLoadError, ValueError), msg=card) as caught:   # строгий режим стенда — как есть
-            self.kernel.modules.kernel_load_modules_non_atomic(module_set(), {MODULE: {'critical': True}})
+            load_modules(self.kernel, module_set(), {MODULE: {'critical': True}})
         self.assertIn(name, str(caught.exception), 'причина называет файл карточки')
 
     async def test_a_value_out_of_range(self):

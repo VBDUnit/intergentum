@@ -16,6 +16,7 @@ import shutil
 import tempfile
 import unittest.mock
 
+from tests._support.module_packages import load_modules
 from tests._support.frames import as_module
 from tests.base import ROOT
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase
@@ -60,32 +61,6 @@ def module_set():
     return _SET[0]
 
 
-def release_packages():
-    """Отпустить пакеты `modules.<имя>`, загруженные из папки набора стенда: правило ядра «одна папка на процесс» иначе
-    не даст соседним стендам (распознавателя, пересылки, базовых тулов, ролей, `net`) загрузить те же модули из своих
-    папок в том же процессе тестов. Следующий тест стенда gui загрузит их заново из своей папки."""
-    import sys
-    if not _SET:
-        return
-    folder = os.path.realpath(_SET[0]) + os.sep
-    root = sys.modules.get('modules')
-    # Сначала решить по всем (место — из спецификации модуля, без обращения к пути пакета), потом убрать.
-    doomed = []
-    for name, module in list(sys.modules.items()):
-        if not name.startswith('modules.'):
-            continue
-        spec = getattr(module, '__spec__', None)
-        places = list((spec.submodule_search_locations or ()) if spec is not None and
-                      spec.submodule_search_locations is not None else ())
-        places.append(getattr(spec, 'origin', None) or '')
-        if any(place and os.path.realpath(place).startswith(folder) for place in places):
-            doomed.append((name, module))
-    for name, module in doomed:
-        sys.modules.pop(name, None)
-        if name.count('.') == 1 and root is not None and getattr(root, name.split('.')[1], None) is module:
-            delattr(root, name.split('.')[1])
-
-
 class Response:
     def __init__(self, exchange, status, headers, body):
         self.exchange = exchange
@@ -107,10 +82,8 @@ class GuiStandCase(SnapshotsAsyncContractCase):
         patcher = unittest.mock.patch('webbrowser.open', side_effect=self._browser_open)
         patcher.start()
         self.addCleanup(patcher.stop)
-        # Первой — значит, последней из уборок: после остановки ядра (выгрузка модулей ещё зовёт их код).
-        self.addCleanup(release_packages)
         self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS)
-        self.report = self.kernel.modules.kernel_load_modules_non_atomic(module_set(), self.TABLE)
+        self.report = load_modules(self.kernel, module_set(), self.TABLE)
         self.wire = importlib.import_module('modules.net.wire')
         self.state = importlib.import_module('modules.gui.state')
         self.room_id, self.root = self.room(self.kernel)

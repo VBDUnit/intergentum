@@ -15,6 +15,7 @@ import tempfile
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
+from tests._support.module_packages import load_modules
 from tests._support.frames import as_module
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import (A, TOOL_FINISHED, ToolsAsyncContractCase, as_activity,
@@ -51,7 +52,7 @@ class ForwardingStandCase(ToolsAsyncContractCase):
         self.kernel = self.make_tools_kernel()
         self.acts = self.kernel.activities
         self.tools = self.kernel.tools
-        self.kernel.modules.kernel_load_modules_non_atomic(module_set(), {MODULE: {'critical': True}})
+        load_modules(self.kernel, module_set(), {MODULE: {'critical': True}})
         self.room_id, self.root = self.room(self.kernel)
         self.gate = []
 

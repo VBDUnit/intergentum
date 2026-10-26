@@ -20,6 +20,7 @@ from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.entities.predicates import COND_EQUALS, KIND_EMPTY, KIND_NON_EMPTY, MessagePredicate, SearchOptions
 from kernel.events import FORM_SYNC
+from tests._support.module_packages import load_modules
 from tests._support.frames import as_module
 from tests.base import ROOT
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase
@@ -166,7 +167,7 @@ class InferenceStandCase(SnapshotsAsyncContractCase):
         self.room_id, self.root = self.room(self.kernel)
 
     def load_modules(self):
-        self.kernel.modules.kernel_load_modules_non_atomic(module_set(), {MODULE: {'critical': True}})
+        load_modules(self.kernel, module_set(), {MODULE: {'critical': True}})
 
     @staticmethod
     def write_settings(script=(), **kwargs):

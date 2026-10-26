@@ -17,6 +17,7 @@ import tempfile
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
+from tests._support.module_packages import load_modules
 from tests._support.frames import as_module
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import A, ToolsAsyncContractCase, as_activity
@@ -79,7 +80,7 @@ class RecognizerStandCase(ToolsAsyncContractCase):
         self.room_id, self.root = self.room(self.kernel)
 
     def load_modules(self):
-        self.kernel.modules.kernel_load_modules_non_atomic(module_set(), self.TABLE)
+        load_modules(self.kernel, module_set(), self.TABLE)
 
     @staticmethod
     def code(name):

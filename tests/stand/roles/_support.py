@@ -14,6 +14,7 @@ import os
 import shutil
 import tempfile
 
+from tests._support.module_packages import load_modules
 from tests._support.frames import as_module
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import TOOL_FINISHED, A, ToolsAsyncContractCase, as_activity
@@ -274,7 +275,7 @@ class RolesStandCase(ToolsAsyncContractCase):
         self.kernel = self.make_tools_kernel()
         self.acts = self.kernel.activities
         self.tools = self.kernel.tools
-        self.kernel.modules.kernel_load_modules_non_atomic(module_set(), self.TABLE)
+        load_modules(self.kernel, module_set(), self.TABLE)
         with as_module(TESTER):
             self.kernel.globals.kernel_global_set_atomic('working_dir', self.workdir)
         self.room_id, self.root = self.room(self.kernel)

@@ -10,6 +10,7 @@ import threading
 
 from sync.tasks import spawn_task
 from sync.threads import spawn_thread
+from tests._support.module_packages import load_modules
 from tests._support.waiting import DEADLINE
 from tests.contract.sync._support import deadline_sanity
 from tests.stand.bootstrap._support import BootstrapStandCase
@@ -24,7 +25,7 @@ class EmbeddedBootstrapTest(BootstrapStandCase):
         """Ядро, встроенное в программу: без конфигурации запуска и без канала; модули — общий набор родителя."""
         modules, _settings = self.parent_set()
         kernel, _ = self.make_channels_kernel()
-        kernel.modules.kernel_load_modules_non_atomic(modules, {})
+        load_modules(kernel, modules, {})
         self.addAsyncCleanup(self._stop, kernel)
         return kernel
 
@@ -116,7 +117,7 @@ class OverrideProcedureTest(BootstrapStandCase):
     def _embedded(self):
         modules, _settings = self.parent_set()
         kernel, _ = self.make_channels_kernel()
-        kernel.modules.kernel_load_modules_non_atomic(modules, {})
+        load_modules(kernel, modules, {})
         self.addAsyncCleanup(self._stop, kernel)
         return kernel
 
@@ -151,7 +152,7 @@ class RunEndTest(BootstrapStandCase):
     def _embedded(self):
         modules, _settings = self.parent_set()
         kernel, _ = self.make_channels_kernel()
-        kernel.modules.kernel_load_modules_non_atomic(modules, {})
+        load_modules(kernel, modules, {})
         self.addAsyncCleanup(self._stop, kernel)
         return kernel
 
