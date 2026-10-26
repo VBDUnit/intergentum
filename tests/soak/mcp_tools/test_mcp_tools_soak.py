@@ -7,7 +7,6 @@
 Дескрипторы и процессы считаются по `/proc` (Linux); где его нет — эти проверки пропускаются, остальные идут.
 Пороги — с запасом над замером 26.10 на машине разработки (тысяча вызовов — секунды)."""
 import os
-import time
 
 from tests._support import world
 from tests.contract.kernel.tools_manager._support import TOOL_FINISHED
@@ -33,16 +32,14 @@ def server_processes():
     """Дочерние процессы эталонного сервера этого процесса тестов → (живые, зомби); без `/proc` — `None`."""
     if not world.isdir(PROC):
         return None
-    me = str(os.getpid())
+    me = str(world.getpid())
     alive = zombies = 0
     for name in world.listdir(PROC):
         if not name.isdigit():
             continue
         try:
-            with open(os.path.join(PROC, name, 'stat'), encoding='utf-8') as stream:
-                stat = stream.read()
-            with open(os.path.join(PROC, name, 'cmdline'), 'rb') as stream:
-                cmdline = stream.read()
+            stat = world.read_text(os.path.join(PROC, name, 'stat'))
+            cmdline = world.read_bytes(os.path.join(PROC, name, 'cmdline'))
         except OSError:
             continue                    # процесс кончился, пока читали
         fields = stat.rpartition(')')[2].split()
@@ -60,13 +57,13 @@ class McpToolsSoakTest(McpStandCase):
         await self.call('echo', text='прогрев')
         before = open_descriptors()
         finished = self.collect(self.kernel, TOOL_FINISHED, module='soak')
-        started = time.monotonic()
+        started = world.monotonic()
         for batch in range(0, CALLS, PARALLEL):
             launched = {self.launch(self.kernel, self.root, 'echo', (('text', f'вызов {number}'),)): number
                         for number in range(batch, min(batch + PARALLEL, CALLS))}
             for activity in launched:
                 await self.wait_gone(self.kernel, activity, STAND_DEADLINE)
-        elapsed = time.monotonic() - started
+        elapsed = world.monotonic() - started
         mine = [payload for payload in finished if payload.tool_name == 'echo']
         self.assertEqual(len(mine), CALLS)
         self.assertTrue(all(payload.outcome == 'result' for payload in mine),
