@@ -737,6 +737,11 @@ class ModuleContext:
         return self._invoke(self._kernel.activities.kernel_add_message_atomic, activity_id, message)
 
     @atomic_door
+    def kernel_add_universe_message_atomic(self, activity_id, message):
+        """В конец ленты от служебного автора `universe` (канон v26.97): сообщение без автора-активности."""
+        return self._invoke(self._kernel.activities.kernel_add_universe_message_atomic, activity_id, message)
+
+    @atomic_door
     def kernel_add_message_if_absent_atomic(self, activity_id, message):
         return self._invoke(self._kernel.activities.kernel_add_message_if_absent_atomic, activity_id, message)
 
