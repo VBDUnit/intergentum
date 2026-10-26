@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "tools"                                    # оснастка: проверка .gitignore защищённых настроек
+area = "kernel"                                   # ядро: защищённые настройки — хранилища ключей ОС
 tz = "TZ_kernel_protected_settings"               # TZ_phase2/TZ_kernel_protected_settings.md

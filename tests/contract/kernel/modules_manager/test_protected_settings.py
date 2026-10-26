@@ -264,3 +264,51 @@ class KeyFileClosedTest(_StoreCase):
             with self.subTest(act=act, path=args[0]), as_module('user'), self.assertRaises(ProtectedSettingsFileError):
                 get(act).run(*args)
         self.assertTrue(world.exists(self.key_path))
+
+
+class SecretServiceKeyTest(_StoreCase):
+    """Linux: главный ключ — в Secret Service (настоящий `dbus-daemon` и поддельная служба), в файле ключа — только
+    способ и имя элемента; элемент пропал — ключ потерян, новый поверх не создаётся."""
+
+    async def asyncSetUp(self):
+        import unittest
+        from tests._support import fake_secret_service
+        if not world.PLATFORM.startswith('linux') or not fake_secret_service.available():
+            raise unittest.SkipTest('Secret Service — путь Linux; нужен dbus-daemon')
+        self.bus = fake_secret_service.Bus()
+        self.addCleanup(self.bus.close)
+        self.service = fake_secret_service.FakeSecretService(self.bus)
+        self.addCleanup(self.service.close)
+        override = world.env_override('DBUS_SESSION_BUS_ADDRESS', self.bus.address)
+        override.__enter__()
+        self.addCleanup(override.__exit__, None, None, None)
+        await super().asyncSetUp()
+
+    async def test_key_lives_in_the_service(self):
+        ctx = self.ctx()
+        ctx.kernel_set_protected_setting_non_atomic(('v',), TOKEN)
+        [(attributes, key)] = self.service.items.values()
+        self.assertEqual(attributes['application'], 'settings-key')
+        record = world.read_bytes(self.key_path)
+        self.assertEqual(record[5], 3, 'способ — Secret Service')
+        self.assertNotIn(key, record, 'ключа в файле нет')
+        self.assertEqual(record[6:].decode('ascii'), attributes['id'])
+        self.assertNotIn('modules.protected_settings_key_unprotected', self.codes())
+        self.assertEqual(ctx.kernel_get_protected_setting_non_atomic(('v',)), (True, TOKEN))
+        self.service.items.clear()
+        with self.assertRaises(ProtectedSettingsKeyError):
+            ctx.kernel_get_protected_setting_non_atomic(('v',))
+        with self.assertRaises(ProtectedSettingsKeyError):
+            ctx.kernel_set_protected_setting_non_atomic(('v',), 'again')
+        self.assertEqual(world.read_bytes(self.key_path), record, 'новый ключ поверх не создан')
+
+
+class UnprotectedFallbackTest(_StoreCase):
+    async def test_no_keystore_falls_back_to_the_file_loudly(self):
+        with world.env_override('DBUS_SESSION_BUS_ADDRESS', None), world.env_override('XDG_RUNTIME_DIR', None):
+            self.ctx().kernel_set_protected_setting_non_atomic(('v',), '1')
+        record = world.read_bytes(self.key_path)
+        if world.PLATFORM.startswith('linux'):
+            self.assertEqual(record[5], 0, 'способ — ключ как есть')
+            self.assertEqual(self.codes().count('modules.protected_settings_key_unprotected'), 1)
+        self.assertEqual(self.ctx().kernel_get_protected_setting_non_atomic(('v',)), (True, '1'))
