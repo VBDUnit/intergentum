@@ -61,6 +61,12 @@ class RenderSettings:
 
 
 @dataclasses.dataclass
+class GrantsChangedSettings:
+    markers: list[str] = dataclasses.field(default_factory=lambda: ['type=tool', 'type=who_can_launch_tools',
+                                                                    'extended_tool'])
+
+
+@dataclasses.dataclass
 class RolesSettings:
     scan: ScanSettings = dataclasses.field(default_factory=ScanSettings)
     search: SearchSettings = dataclasses.field(default_factory=SearchSettings)
@@ -71,3 +77,4 @@ class RolesSettings:
     taboo: TabooSettings = dataclasses.field(default_factory=TabooSettings)
     descriptions: DescriptionsSettings = dataclasses.field(default_factory=DescriptionsSettings)
     render: RenderSettings = dataclasses.field(default_factory=RenderSettings)
+    grants_changed: GrantsChangedSettings = dataclasses.field(default_factory=GrantsChangedSettings)

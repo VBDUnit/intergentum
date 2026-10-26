@@ -42,6 +42,7 @@ SUBSCRIBE_GRANTS = 'subscribe_grants_changed_event_async'
 UNSUBSCRIBE_GRANTS = 'unsubscribe_grants_changed_event_async'
 MESSAGE = 'message'
 WAIT = 'wait'
+AGENT = 'agent'
 ACTIVITY_KINDS = (AgentActivityId, ToolActivityId, RoomId)
 #: Сколько последних показанных писем помнить (защита от повторного импульса по старому письму).
 SEEN_MAX = 4096
@@ -254,6 +255,19 @@ async def on_tool_activity_created(payload):
 async def on_activity_deleted(payload):
     if state.LINKS is not None:
         state.LINKS.tool_gone(payload.activity_id)
+    if payload.kind == AGENT:
+        _agents_changed(payload.room_id)
+
+
+async def on_agent_created(payload):
+    _agents_changed(payload.room_id)
+
+
+def _agents_changed(room_id):
+    """Агент родился или умер — серверам этой зоны пересчитать «создать без задачи»."""
+    for server in state.SERVERS.values_snapshot():
+        if server.in_zone(room_id):
+            server.reach.agents_changed()
 
 
 async def on_room_deleted(payload):
@@ -280,6 +294,9 @@ async def on_grants_changed(activity_id):
     """Права активности изменились — фронтендам её зоны: переспросить адресатов."""
     links = watch()
     links.spread('grants_changed', {'activity': activity_id.value}, (links.room_of(activity_id),))
+    for server in state.SERVERS.values_snapshot():
+        if server.activity_id == activity_id:
+            server.reach.rights_changed()                 # права самого интерфейса — его кнопки
 
 
 def unsubscribe_grants(ctx):
@@ -292,8 +309,8 @@ def unsubscribe_grants(ctx):
         ctx.kernel_call_module_function_atomic(ROLES, UNSUBSCRIBE_GRANTS, key)
     elif function_class == FUNCTION_NON_ATOMIC:
         ctx.kernel_call_module_function_non_atomic(ROLES, UNSUBSCRIBE_GRANTS, key)
-    # CANON-QUESTION: функция отписки асинхронного класса из синхронного `unload` не зовётся — у палитр пара
-    # синхронная (решение 23.10); для `grants_changed` класс функций в каноне ролей не задан.
+    # Класс пары у модуля ролей — атомарно-быстрая (письмо головной 26.10; правка канона ролей §8а — у архитектора).
+    # Функция отписки асинхронного класса из синхронного `unload` не зовётся — такой пары быть не должно.
 
 
 def _function_class(ctx, module, name):

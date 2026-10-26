@@ -230,3 +230,11 @@ tests/_out/
 !tests/_dummies/**/lib/
 # то же у папки сборки запроса модуля (`modules/<имя>/build/`): правило `build/` выше проглотило бы код.
 !modules/*/build/
+
+# Защищённые настройки модулей и главный ключ — данные пользователя, не код (ТЗ TZ_kernel_protected_settings §2.6;
+# проверка — tools/check_ignored.py)
+modules/*/settings.bin
+modules/*/settings.bin.*
+modules/*/settings.lock
+/local.bin
+/local.bin.*

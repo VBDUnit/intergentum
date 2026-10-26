@@ -59,6 +59,9 @@ JOURNAL_KINDS = (JOURNAL_EVENT_KIND, JOURNAL_ACT, JOURNAL_SHADOW, JOURNAL_ASSERT
 #: внутренние операции менеджеров (ТЗ §1 п.16). Менеджер блоков — скрытая подсистема: наружу только двери без блока.
 KERNEL_ONLY_DOORS = frozenset((
     'kernel_attach_event_loop_non_atomic', 'kernel_load_modules_non_atomic',
+    # Защищённые настройки: вопрос «файл хранилища?» задаёт сама дверь проверки файловых актов (ТЗ
+    # `TZ_kernel_protected_settings` §2.4) — модулю его задавать незачем, отдельной двери у контекста нет.
+    'kernel_check_protected_file_atomic',
     # Двери метасловарей носителей (ТЗ 1.15и, пакет В): модуль меняет мету её методами, дверь зовёт сама мета.
     'kernel_change_activity_meta_atomic', 'kernel_change_free_message_meta_atomic', 'kernel_change_chunk_meta_atomic',
     'kernel_change_module_meta_atomic',
@@ -120,7 +123,12 @@ CONTEXT_SHAPED_DOORS = frozenset(('kernel_notify_atomic', 'kernel_get_module_set
                                   'kernel_update_module_settings_async', 'kernel_register_public_function_atomic',
                                   'kernel_unregister_public_function_atomic', 'kernel_spawn_task_non_atomic',
                                   'kernel_wait_world_resumed_async', 'kernel_report_error_atomic',
-                                  'kernel_report_error_non_atomic', 'kernel_create_fs_watcher_atomic'))
+                                  'kernel_report_error_non_atomic', 'kernel_create_fs_watcher_atomic',
+                                  'kernel_get_protected_setting_non_atomic', 'kernel_set_protected_setting_non_atomic',
+                                  'kernel_delete_protected_setting_non_atomic',
+                                  'kernel_list_protected_settings_non_atomic', 'kernel_get_protected_setting_async',
+                                  'kernel_set_protected_setting_async', 'kernel_delete_protected_setting_async',
+                                  'kernel_list_protected_settings_async', 'kernel_reset_protected_settings_async'))
 
 
 def _registration(method):
@@ -259,6 +267,46 @@ class ModuleContext:
     async def kernel_update_module_settings_async(self, changes):
         """Заменить значения в своём `settings.toml` по месту (комментарии остаются); секции ядра — нельзя."""
         return await self._invoke_async(self._manager.kernel_update_module_settings_async, self._name, changes)
+
+    # --- защищённые настройки своего модуля (ТЗ `TZ_kernel_protected_settings` §2.3): только своё, по построению ---
+
+    @non_atomic_door
+    def kernel_get_protected_setting_non_atomic(self, path):
+        """Своя защищённая настройка по пути → `(найдено, значение)`; синхронно — только мелочь."""
+        return self._invoke(self._manager.kernel_get_protected_setting_non_atomic, self._name, path)
+
+    @non_atomic_door
+    def kernel_set_protected_setting_non_atomic(self, path, value):
+        return self._invoke(self._manager.kernel_set_protected_setting_non_atomic, self._name, path, value)
+
+    @non_atomic_door
+    def kernel_delete_protected_setting_non_atomic(self, path):
+        return self._invoke(self._manager.kernel_delete_protected_setting_non_atomic, self._name, path)
+
+    @non_atomic_door
+    def kernel_list_protected_settings_non_atomic(self, path=()):
+        return self._invoke(self._manager.kernel_list_protected_settings_non_atomic, self._name, path)
+
+    @async_door
+    async def kernel_get_protected_setting_async(self, path):
+        return await self._invoke_async(self._manager.kernel_get_protected_setting_async, self._name, path)
+
+    @async_door
+    async def kernel_set_protected_setting_async(self, path, value):
+        return await self._invoke_async(self._manager.kernel_set_protected_setting_async, self._name, path, value)
+
+    @async_door
+    async def kernel_delete_protected_setting_async(self, path):
+        return await self._invoke_async(self._manager.kernel_delete_protected_setting_async, self._name, path)
+
+    @async_door
+    async def kernel_list_protected_settings_async(self, path=()):
+        return await self._invoke_async(self._manager.kernel_list_protected_settings_async, self._name, path)
+
+    @async_door
+    async def kernel_reset_protected_settings_async(self):
+        """Сбросить свои защищённые настройки целиком (решение архитектора 24.10)."""
+        return await self._invoke_async(self._manager.kernel_reset_protected_settings_async, self._name)
 
     @non_atomic_door
     def kernel_spawn_task_non_atomic(self, fn, *args, name, awaited=False):

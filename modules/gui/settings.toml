@@ -115,6 +115,23 @@ keep_s = 300
 #@ apply = "hot"
 wait_s = 60
 
+#@ title = { ru = "Просмотрщики вложений", en = "Attachment viewers" }
+#@ advanced = true
+[viewer]
+#@ title = { ru = "Срок рендера", en = "Render deadline" }
+#@ help = { ru = "Сколько ждать бекенд-часть просмотрщика (страница документа, кадр модели); дольше — окно получает «не успели». Не меньше 1 с.", en = "How long to wait for a viewer backend (a document page, a model frame); longer — the window gets «too late». At least 1 s." }
+#@ type = "duration"
+#@ unit = "s"
+#@ default = 60
+#@ apply = "hot"
+call_timeout_s = 60
+#@ title = { ru = "Кеш ответов", en = "Answer cache" }
+#@ help = { ru = "Сколько памяти держать под готовые ответы бекенд-частей просмотрщиков: чанк не меняется, поэтому ответ можно отдать повторно. 0 — без кеша.", en = "How much memory to keep for ready answers of viewer backends: a chunk never changes, so an answer can be served again. 0 — no cache." }
+#@ type = "size"
+#@ unit = "B"
+#@ default = 268435456
+cache_bytes = 268435456
+
 #@ title = { ru = "Лента интерфейса", en = "Interface feed" }
 #@ advanced = true
 [feed]

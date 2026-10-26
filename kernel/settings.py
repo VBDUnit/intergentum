@@ -390,6 +390,31 @@ REQUEST_SETTING_SPECS = {
     'channel_body_hold_deadline': (19.92, 'positive_seconds'),
 }
 
+#: Защищённые настройки модулей (ТЗ `TZ_kernel_protected_settings` §2.7; черновик архитектуры §5).
+PROTECTED_SETTING_SPECS = {
+    # Размер словаря модуля до шифрования: каскад на чистом Python — около 0,58 МиБ/с (замер этапа 1), и каждая запись
+    # перешифровывает файл целиком: 9 МиБ — около 30 с на запись; больше — уже не настройки, а данные.
+    'protected_settings_max_file_bytes': (9 * MIB, 'positive_int'),
+    # Глубина вложенности словаря, считая путь: настройки модуля — дерево в несколько уровней, не база данных.
+    'protected_settings_max_depth': (9, 'positive_int'),
+    # Узлов во всём словаре модуля: токены сотен сервисов с запасом; больше — опять данные, а не настройки.
+    'protected_settings_max_keys': (1992, 'positive_int'),
+    # Длина одного имени в пути (символы): имена — идентификаторы сервисов и полей, не тексты.
+    'protected_settings_max_name_chars': (205, 'positive_int'),
+    # Синхронные двери — для мелочи (решение архитектора 24.10): строка до 256 символов или байты до 1024.
+    'protected_settings_sync_value_chars': (256, 'positive_int'),
+    'protected_settings_sync_value_bytes': (1024, 'positive_int'),
+    # Синхронные двери — пока файл не больше 4 КиБ: чтение и запись такого файла — 16 мс на машине стенда (замер
+    # этапа 1), в пределе 20 мс; цена вызова — размер файла (шифруется целиком), а не значения.
+    'protected_settings_sync_file_bytes': (4 * KIB, 'positive_int'),
+    # Прошлых версий про запас: порча одной версии и обрыв записи не стоят пользователю токенов.
+    'protected_settings_generations': (5, 'positive_int'),
+    # Срок ожидания замка записи: другой процесс пишет файл до предела — около 30 с (см. размер файла).
+    'protected_settings_lock_deadline_sec': (30.0, 'positive_seconds'),
+    # Файл главного ключа; `None` — `local.bin` рядом с `kernel_table.toml`.
+    'protected_settings_key_path': (None, 'optional_str'),
+}
+
 #: Обработка ошибок (арх 080 §2 «Общее правило перехвата и строгий режим»; заход 1.16): строгий режим — после доклада
 #: воронкой исключение модульного кода перебрасывается вызвавшей операции ядра; по умолчанию выключен (операция
 #: продолжается, вызов «не ответил»); тесты собирают ядро со строгим режимом. Отдельно от `debug` слоя примитивов.
@@ -402,7 +427,7 @@ EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **ACTIVIT
                        **STRUCTURAL_SETTING_SPECS, **TRANSPORT_SETTING_SPECS, **WORKERS_SETTING_SPECS,
                        **MULTIMODAL_SETTING_SPECS, **MODULES_SETTING_SPECS, **CHANNELS_SETTING_SPECS,
                        **WORLD_LOCK_SETTING_SPECS, **SNAPSHOT_SETTING_SPECS, **REQUEST_SETTING_SPECS,
-                       **ERRORS_SETTING_SPECS}
+                       **ERRORS_SETTING_SPECS, **PROTECTED_SETTING_SPECS}
 EXTRA_SETTINGS = tuple(EXTRA_SETTING_SPECS)
 
 #: Класс изменяемости настройки, если он не `restart` (умолчание: чтение один раз при старте — норма всех настроек).

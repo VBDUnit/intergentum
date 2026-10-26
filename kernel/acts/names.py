@@ -117,6 +117,24 @@ BLOCK_DELETE_ACT_NAME = 'block.delete'
 #: Все акты домена в порядке регистрации — менеджер блоков берёт их пачкой при старте.
 BLOCK_ACT_NAMES = (BLOCK_STAT_ACT_NAME, BLOCK_READ_BEGIN_ACT_NAME, BLOCK_READ_NEXT_ACT_NAME, BLOCK_READ_FINISH_ACT_NAME, BLOCK_WRITE_BEGIN_ACT_NAME, BLOCK_WRITE_NEXT_ACT_NAME, BLOCK_WRITE_FINISH_ACT_NAME, BLOCK_WARM_ACT_NAME, BLOCK_LINK_ACT_NAME, BLOCK_UNLINK_ACT_NAME, BLOCK_DELETE_ACT_NAME)
 
+# --- домен `protected`: файлы защищённых настроек модулей (приватные; ТЗ `TZ_kernel_protected_settings` §2.4) ---
+PROTECTED_READ_ACT_NAME = 'protected.read'
+PROTECTED_READ_GENERATION_ACT_NAME = 'protected.read_generation'
+PROTECTED_COMMIT_ACT_NAME = 'protected.commit'
+PROTECTED_RESET_ACT_NAME = 'protected.reset'
+PROTECTED_KEY_READ_ACT_NAME = 'protected.key_read'
+PROTECTED_KEY_WRITE_ACT_NAME = 'protected.key_write'
+#: Синхронные акты домена; у каждого — асинхронный близнец с окончанием `_async` (как у `fs.*`).
+PROTECTED_SYNC_ACT_NAMES = (PROTECTED_READ_ACT_NAME, PROTECTED_READ_GENERATION_ACT_NAME, PROTECTED_COMMIT_ACT_NAME,
+                            PROTECTED_RESET_ACT_NAME, PROTECTED_KEY_READ_ACT_NAME, PROTECTED_KEY_WRITE_ACT_NAME)
+#: Замок записи хранилища (межпроцессный файловый замок под талоном): только синхронные — его берут и отпускают в
+#: одном потоке, шагом записи в пуле слоя у асинхронных дверей.
+PROTECTED_LOCK_ACT_NAME = 'protected.lock'
+PROTECTED_UNLOCK_ACT_NAME = 'protected.unlock'
+PROTECTED_LOCK_ACT_NAMES = (PROTECTED_LOCK_ACT_NAME, PROTECTED_UNLOCK_ACT_NAME)
+PROTECTED_ACT_NAMES = (PROTECTED_SYNC_ACT_NAMES + tuple(f'{name}_async' for name in PROTECTED_SYNC_ACT_NAMES)
+                       + PROTECTED_LOCK_ACT_NAMES)
+
 # --- домен `watch`: наблюдение за файлами ОС (приватные; менеджер блоков и наблюдатель настроек менеджера модулей) ---
 WATCH_BEGIN_ACT_NAME = 'watch.begin'
 WATCH_ADD_ACT_NAME = 'watch.add'

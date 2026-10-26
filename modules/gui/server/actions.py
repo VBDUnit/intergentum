@@ -51,6 +51,15 @@ class Action:
         return {'status': outcome.status, 'reason': outcome.reason, 'text': outcome.text, 'activity': outcome.activity}
 
 
+def chosen_tool(ctx, server, action, plain):
+    """Каким тулом пары действует GUI: по настройке `[actions]`; межкомнатный — только у GUI-активности, которая корень
+    своей комнаты (решение архитектора 24.10: вложенной GUI — обычные тулы)."""
+    if getattr(state.SETTINGS.actions, action) == INTERROOM \
+            and ctx.kernel_get_activity_info_atomic(server.activity_id).is_root:
+        return plain + '_interroom'
+    return plain
+
+
 def outcome_value(outcome):
     return {'activity': outcome.activity} if outcome.activity else None
 
@@ -84,12 +93,10 @@ class ToolIntents:
         return outcome.status, outcome.reason, outcome.text, outcome_value(outcome)
 
     def _tool_for(self, action, plain, target=None):
-        """Тул пары по настройке `[actions]`; межкомнатный — только у GUI-активности, которая корень своей комнаты
-        (решение архитектора 24.10: вложенной GUI — обычные тулы); обычный тул чужую комнату не видит — отказ до
-        печати."""
-        if getattr(state.SETTINGS.actions, action) == INTERROOM \
-                and self._ctx.kernel_get_activity_info_atomic(self._server.activity_id).is_root:
-            return plain + '_interroom'
+        """Тул пары (`chosen_tool`); обычный тул чужую комнату не видит — отказ до печати."""
+        tool = chosen_tool(self._ctx, self._server, action, plain)
+        if tool != plain:
+            return tool
         if target is not None:
             room = self._ctx.kernel_get_activity_info_atomic(target).room_id
             if room != self._server.room_id:

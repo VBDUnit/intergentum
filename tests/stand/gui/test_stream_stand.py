@@ -79,7 +79,12 @@ class HelloAndFramesTest(StreamCase):
         self.assertEqual(hello['look'], {'agent_size': [336, 485], 'tool_size': [220, 293]})
         self.assertEqual((hello['lan_urls'], hello['qr']), ([], None))
         frames = await self.frames(exchange)
-        self.assertEqual(frames[0].fields[1], hello['position'] + 1, 'первый кадр — следующая позиция')
+        self.assertGreater(frames[0].fields[1], hello['position'], 'кадры — после приветствия')
+        positions = [r.fields[1] for r in blocks(bytes(exchange.body)) if r.label in (FRAME, NOTICE)
+                     and r.fields[1] is not None]
+        self.assertEqual(positions, list(range(hello['position'] + 1, hello['position'] + 1 + len(positions))),
+                         'позиции кольца после приветствия — подряд, без дыр (уведомления вроде «права изменились» — '
+                         'тоже записи кольца)')
         self.assertEqual(len(self.notifications(self.kernel, code='gui.session_connected')), 1)
 
     async def test_changes_go_as_frames_and_quiet_as_pulses(self):

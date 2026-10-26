@@ -4,7 +4,8 @@
 
 Роли в системе не существует как сущности: модуль печатает в ленту агента прозу-инструкцию и сообщения-права на тулы,
 и агент ведёт себя так, будто у него роль (концепт 110, «Роль — не сущность»). `init`: состояние → настройки →
-утверждения → публичные функции → тулы → обработчики запросов межкомнатных близнецов; `unload` — обратно. Своего состояния в кадре снимка нет: ролевые сообщения едут
+утверждения → публичные функции (и пара публичного события `grants_changed`) → тулы → обработчики запросов
+межкомнатных близнецов → подписки; `unload` — обратно. Своего состояния в кадре снимка нет: ролевые сообщения едут
 лентами — функции состояния отдают `None`."""
 from modules.roles import schema, state
 
@@ -23,6 +24,11 @@ def _settings(ctx):
     if settings.render.missing_policy not in schema.MISSING_POLICIES:
         raise RolesSettingsError(f'[render].missing_policy = {settings.render.missing_policy!r}: допустимо '
                                  f'{", ".join(schema.MISSING_POLICIES)}')
+    from modules.roles.handlers import grants
+    try:
+        state.MARKERS = grants.parse_markers(settings.grants_changed.markers)
+    except ValueError as error:
+        raise RolesSettingsError(str(error)) from None
     state.SETTINGS = settings
 
 
@@ -34,9 +40,13 @@ def _assertions(ctx):
 
 
 def _public_functions(ctx):
-    from modules.roles.public import api
-    state.PUBLIC = tuple(name for name, *_ in api.FUNCTIONS)
-    for name, function, function_class, description in api.FUNCTIONS:
+    from kernel.modules import FUNCTION_ATOMIC
+    from modules.roles.public import api, events
+    state.EVENTS = events.EventHub()
+    functions = api.FUNCTIONS + tuple((name, function, FUNCTION_ATOMIC, description)
+                                      for name, function, description in events.FUNCTIONS)
+    state.PUBLIC = tuple(name for name, *_ in functions)
+    for name, function, function_class, description in functions:
         ctx.kernel_register_public_function_atomic(name, function, description, function_class)
 
 
@@ -63,7 +73,19 @@ def _subscriptions(ctx):
                      for event in AGENT_CREATED]
     subscriptions.append(ctx.kernel_subscribe_atomic(SNAPSHOT_LOADING, agent_room.on_snapshot_loading, FORM_SYNC, 0))
     subscriptions.append(ctx.kernel_subscribe_atomic(SNAPSHOT_LOADED, agent_room.on_snapshot_loaded, FORM_SYNC, 0))
+    subscriptions.extend(_grants_subscriptions(ctx))
     state.SUBSCRIPTIONS = tuple(subscriptions)
+
+
+def _grants_subscriptions(ctx):
+    """Источник `grants_changed` (арх §16): «после» добавлений и изменений лент, «перед» пачечными заменами."""
+    from kernel.activities import MESSAGE_ADDED_EVENTS, MESSAGE_CHANGED_EVENTS
+    from kernel.events import FORM_SYNC
+    from modules.roles.handlers import grants
+    after = tuple(dict.fromkeys(MESSAGE_ADDED_EVENTS + MESSAGE_CHANGED_EVENTS))
+    return ([ctx.kernel_subscribe_atomic(event, grants.on_feed_changed, FORM_SYNC, 0) for event in after]
+            + [ctx.kernel_subscribe_atomic(event, grants.on_pack_replacing, FORM_SYNC, 0)
+               for event in grants.PACK_BEFORE_EVENTS])
 
 
 def init(ctx):

@@ -33,3 +33,4 @@ async def on_settings_changed(payload):
             'tool_size': [settings.nodes.tool_w, settings.nodes.tool_h]}
     for server in state.SERVERS.values_snapshot():
         server.broadcaster.queue_notice('look', look)
+        server.reach.rights_changed()                     # `[actions]` на ходу — тул отправки мог смениться
