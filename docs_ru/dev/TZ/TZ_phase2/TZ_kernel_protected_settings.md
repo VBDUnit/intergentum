@@ -7,7 +7,10 @@
 > ChaCha20 со сменным набором шифров; синхронные двери для мелочи, асинхронные — для крупного; лимиты как у актов;
 > главный ключ — защита ОС, где умеет, иначе файл рядом с `kernel_table.toml`; контейнерам — запросом к родителю на
 > ключе сеанса; проверка `.gitignore`. Решения 24.10 по вопросам ТЗ: дверь сброса — да; запись из контейнера
-> вверх — да; хранилища ключей macOS (Keychain) и Linux (Secret Service) — да. Концепт и архитектура — черновики
+> вверх — да; хранилища ключей macOS (Keychain) и Linux (Secret Service) — да. Решения 26.10: хранилище ходит на
+> диск своими приватными актами ядра `protected.*` (по образцу `block.*` у свопа), публичного `fs.file.session.sync`
+> нет; публичные `fs.*` отказывают на файлах хранилища (только на них: отсев «внутренние файлы системы, вне
+> `working_dir`» — уровень тулов, не актов); предел файла — 9 МиБ (замер этапа 1: каскад ≈ 0,58 МиБ/с). Концепт и архитектура — черновики
 > `docs_ru/design/draft_concept_protected_settings.md` и `docs_ru/design/draft_architecture_protected_settings.md`;
 > до правки канона опора — они и это ТЗ.
 >
@@ -27,8 +30,9 @@
 
 ## 1. Что уже есть и переиспользуется
 
-- Синхронные и асинхронные акты `fs.file.*`: `read`, `write`, `rename` (`os.replace` — атомарная подмена), `delete`,
-  `exists`, сессии.
+- Образец приватного контура ядра на диске — акты `block.*` менеджера блоков и защита своп-файлов от публичных
+  `fs.*` (`kernel_check_file_access_atomic`, `BlockSwapFileError`): тот же приём для файлов хранилища.
+- Тела встроенных актов `fs.*` (`kernel/acts/builtin/fs/`): `os.replace` — атомарная подмена, проверка путей.
 - Межпроцессный замок, который ОС отпускает при смерти держателя: `FileRangeMutex(LockFile.open(path), 0)`.
 - Случайность ядра: `kernel_random_bytes_atomic`.
 - Сериализация: `kernel_serialize_value_non_atomic` / `kernel_deserialize_value_non_atomic`.
@@ -69,7 +73,21 @@
 
 ### 2.4 Акты
 
-- `fs.file.session.sync` / `_async` — `os.fsync` дескриптора сессии; публичный (как `flush`), голый, класс записи.
+- **Приватные акты хранилища `protected.*`** (+ `_async`; голые; видимость `private` — модулю не найти, не позвать,
+  не затенить; тела — `kernel/acts/builtin/protected/`), решение 26.10:
+  - `protected.read(path)` — байты `settings.bin` или `None` (файла нет);
+  - `protected.read_generation(path, n)` — байты `settings.bin.<n>` или `None`;
+  - `protected.commit(path, data, generations)` — одним актом: записать `settings.bin.tmp`, `os.fsync`, сдвинуть
+    поколения копированием, подменить `settings.bin` (`os.replace`), `fsync` папки, где ОС умеет;
+  - `protected.reset(path)` — удалить `settings.bin` и все поколения;
+  - `protected.key_read(path)` / `protected.key_write(path, data)` — файл главного ключа (запись — временный файл,
+    `fsync`, подмена; права `0600` на POSIX).
+  Замок записи (`FileRangeMutex` по `settings.lock`) берёт хранилище вокруг вызова `protected.commit` /
+  `protected.reset` — это примитив слоя `sync/`, не акт.
+- **Защита от публичных `fs.*`**: обёртки публичных файловых актов спрашивают ядро о пути тем же механизмом, что для
+  свопа (`kernel_check_file_access_atomic`); файл хранилища (`settings.bin`, `settings.bin.<n>`, `settings.bin.tmp`,
+  `settings.lock` в папке любого загруженного модуля; файл главного ключа) — отказ `ProtectedSettingsFileError`
+  и чтению, и записи. Только эти файлы: прочие внутренние файлы системы публичные `fs.*` читают как прежде.
 - `sys.keystore.*` (+ `_async`) — приватные, по ОС (арх §7):
   - Windows — `protect` / `unprotect`, `ctypes` → `crypt32` (DPAPI);
   - macOS — `store` / `load` / `remove`, `ctypes` → `Security.framework` (Keychain);
@@ -117,6 +135,9 @@
 Векторы — данные стандартов, не код: переписываются в тест как байты с адресом источника.
 
 **Хранилище** (`tests/contract/kernel/modules_manager/test_protected_settings.py`):
+- публичные `fs.file.read` / `fs.file.write` / `fs.file.delete` / `fs.binary.read` на `settings.bin`, его поколениях,
+  `settings.lock` и файле ключа — `ProtectedSettingsFileError`; на `settings.toml` рядом — читают как прежде;
+- приватные `protected.*` модулю не видны (`kernel_find_act_atomic` — нет) и не затеняются;
 - круг: положить → взять; вложенность; перечислить; удалить; поддерево заменяется целиком;
 - модуль A не видит значения модуля B (тот же путь);
 - в файле нет ни значения, ни имени ключа открытым текстом (поиск подстроки в байтах файла);
@@ -171,7 +192,8 @@
 ## 6. Порядок коммитов
 
 1. Ядро: либа шифров + тесты векторов.
-2. Ядро: акт `fs.file.session.sync`; клиент D-Bus `kernel/lib/dbus/`; акты `sys.keystore.*` по трём ОС.
+2. Ядро: приватные акты `protected.*` и отказ публичных `fs.*` на файлах хранилища; клиент D-Bus
+   `kernel/lib/dbus/`; акты `sys.keystore.*` по трём ОС.
 3. Ядро: хранилище, двери, настройки, ошибки, оповещения, исключения хеша + тесты.
 4. Ядро: контейнеры + стенд.
 5. Оснастка: `tools/check_ignored.py`, `.gitignore`, реестры.
