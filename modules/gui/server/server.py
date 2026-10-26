@@ -76,7 +76,6 @@ class GuiServer:
         """Такт трансляции: ловля итогов вызовов и выброс загрузок ушедших окон."""
         self.calls.check()
         self.uploads.sweep()
-        self.reach.tick()
 
     def is_alive(self):
         return self._alive

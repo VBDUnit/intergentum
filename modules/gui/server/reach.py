@@ -7,10 +7,13 @@
   всем тулам, чей смысл `message` и у которых адресат — аргумент (`get_tool_link_semantics` их модулей), —
   `recognizer_tool_targets(активность, тул, аргумент-адресат, кандидаты)`, объединение; адресаты своей комнаты —
   `targets`, других комнат зоны — `cross`. Подсказка интерфейсу, не защита: вызов всё равно проверяет распознаватель.
-- **Возможности** (`caps`): `cancel_waits` — право GUI-активности на `cancel_wait` (`recognizer_is_tool_allowed`) и
-  тул есть; `draw_links` / `erase_links` — то же по `graph_add_edge` / `graph_remove_edge` (модуля графов нет — нет и
-  кнопок); `empty_task` — живых агентов в зоне не больше `[create_agent].empty_max`; `note_one` / `note_two` — после
-  графов (ложь). Полный набор — в `hello`; дальше каждым тактом пересчёт, изменившиеся ключи — уведомлением `caps`.
+- **Возможности** (`caps`): `cancel_waits` / `create_agent` / `send_message` — право GUI-активности на `cancel_wait` /
+  `create_agent` / тул отправки, которым она действует (`[actions]`), и тул есть (`recognizer_is_tool_allowed`);
+  `send_message` выключает и поле ввода, и «написать всем»; `draw_links` / `erase_links` — то же по `graph_add_edge` /
+  `graph_remove_edge` (модуля графов нет — нет и кнопок); `empty_task` — живых агентов в зоне не больше
+  `[create_agent].empty_max`; `note_one` / `note_two` — после графов (ложь). Права спрашиваются не тактом (решение
+  архитектора 26.10): полный набор — в `hello` при подключении окна, дальше — по событиям «права изменились» (своей
+  GUI), «агент родился / умер» (зона), смена `[actions]`; изменившиеся ключи — уведомлением `caps`.
 
 Распознавателя или функции нет — никому и ничего (кнопки выключены), без заплаток."""
 from kernel.activities.errors import ActivityNotFoundError
@@ -18,6 +21,7 @@ from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 
 from modules.gui import state
 from modules.gui.handlers import links
+from modules.gui.server import actions
 from modules.gui.server.commands import FUNCTION, Refused
 
 RECOGNIZER = 'recognizer'
@@ -25,6 +29,7 @@ IS_ALLOWED = 'recognizer_is_tool_allowed'
 TARGETS = 'recognizer_tool_targets'
 #: Возможность → тул, право на который её даёт.
 TOOL_CAPS = (('cancel_waits', 'cancel_wait'), ('draw_links', 'graph_add_edge'), ('erase_links', 'graph_remove_edge'))
+CREATE_AGENT = 'create_agent'
 
 
 class Reach:
@@ -104,33 +109,45 @@ class Reach:
 
     # --- возможности ---
 
-    def caps(self):
+    def _rights(self):
+        """Возможности по правам GUI-активности: право на тул (`recognizer_is_tool_allowed`) и тул есть."""
         gui = self._server.activity_id
+        tools = dict(TOOL_CAPS)
+        tools['create_agent'] = CREATE_AGENT
+        tools['send_message'] = actions.chosen_tool(self._ctx, self._server, 'send_message', 'send_message')
         out = {}
-        for key, tool in TOOL_CAPS:
+        for key, tool in tools.items():
             verdict = self.recognizer(IS_ALLOWED, gui, tool) if self._ctx.kernel_tool_exists_atomic(tool) else None
             out[key] = bool(isinstance(verdict, dict) and verdict.get('allowed'))
-        out['empty_task'] = self._server.agents_in_zone() <= state.SETTINGS.create_agent.empty_max
-        out['note_one'] = False
-        out['note_two'] = False
         return out
 
-    def tick(self):
-        """Такт: пересчёт возможностей; изменилось — уведомление `caps` с изменившимися ключами."""
-        if not self._server.broadcaster.has_streams():
-            return
-        current = self.caps()
-        previous, self._caps = self._caps, current
-        if previous is None:
-            return
-        changed = {key: value for key, value in current.items() if previous.get(key) != value}
+    def _empty_task(self):
+        return {'empty_task': self._server.agents_in_zone() <= state.SETTINGS.create_agent.empty_max}
+
+    def _publish(self, part):
+        """Свежие значения части ключей → изменившиеся — общим уведомлением `caps` (окна знают прежние из `hello`)."""
+        if self._caps is None:
+            return                                           # окон ещё не было: всё уйдёт в `hello`
+        changed = {key: value for key, value in part.items() if self._caps.get(key) != value}
         if changed:
+            self._caps.update(changed)
             self._server.broadcaster.queue_notice('caps', changed)
 
+    def rights_changed(self):
+        """Права GUI-активности изменились (событие модуля ролей) или выбор тула пары (`[actions]`) — переспросить."""
+        self._publish(self._rights())
+
+    def agents_changed(self):
+        """В зоне родился или умер агент — «создать без задачи» могло измениться."""
+        self._publish(self._empty_task())
+
     def snapshot(self):
-        """Полный набор для `hello` — свежий. База пересчёта (что уже знают прежние окна) ставится только первой: иначе
-        прежние окна пропустили бы изменение; лишний повтор ключа новому окну безвреден."""
-        current = self.caps()
+        """Полный набор для `hello`: права спрашиваются один раз — при подключении окна; дальше — только по событиям
+        («права изменились», рождение и смерть агентов, смена `[actions]`). Свежий набор отличается от того, что знают
+        прежние окна, — им изменившиеся ключи тем же уведомлением `caps`."""
+        current = {**self._rights(), **self._empty_task(), 'note_one': False, 'note_two': False}
         if self._caps is None:
-            self._caps = current
+            self._caps = dict(current)
+        else:
+            self._publish(current)
         return dict(current)

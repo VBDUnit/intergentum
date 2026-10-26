@@ -56,6 +56,7 @@ def _tools(ctx):
 TOOL_ACTIVITY_CREATED = 'after_kernel_create_tool_activity_atomic'
 ACTIVITY_DELETED = 'after_kernel_delete_activity_atomic'
 ROOM_DELETED = 'after_kernel_delete_room_long_atomic'
+AGENT_CREATED = 'after_kernel_create_agent_activity_atomic'
 
 
 def _subscriptions(ctx):
@@ -70,7 +71,8 @@ def _subscriptions(ctx):
         ctx.kernel_subscribe_atomic(SNAPSHOT_LOADED, links.on_rebuild, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(TOOL_ACTIVITY_CREATED, links.on_tool_activity_created, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(ACTIVITY_DELETED, links.on_activity_deleted, FORM_ASYNC_TASK),
-        ctx.kernel_subscribe_atomic(ROOM_DELETED, links.on_room_deleted, FORM_ASYNC_TASK))
+        ctx.kernel_subscribe_atomic(ROOM_DELETED, links.on_room_deleted, FORM_ASYNC_TASK),
+        ctx.kernel_subscribe_atomic(AGENT_CREATED, links.on_agent_created, FORM_ASYNC_TASK))
 
 
 def init(ctx):

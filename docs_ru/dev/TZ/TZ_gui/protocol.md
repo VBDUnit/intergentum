@@ -100,7 +100,7 @@
 |---|---|---|---|---|
 | `hello` | личное | `session, gui` (id своей GUI-активности), `room`, `user`, `position`, `kernel_language`, `languages`, `language_next`, `caps`, `look`, `lan_urls` (ссылки для входа из сети; пусто — сервер слушает только этот компьютер), `qr` (SVG-текст QR первой ссылки или None) | первой записью нового потока | Э2 |
 | `system` | общее | `kernel_language, languages, language_next` | после `change_language`, после смены настроек ядра | Э5 |
-| `caps` | общее | изменившиеся ключи: `draw_links, erase_links, cancel_waits, empty_task, note_one, note_two` (полный набор — в `hello`) | пересчёт каждым тактом, пока есть окна: права своей GUI, наличие тулов, число агентов | Э7 |
+| `caps` | общее | изменившиеся ключи: `draw_links, erase_links, cancel_waits, create_agent, send_message, empty_task, note_one, note_two` (полный набор — в `hello`; `send_message` — право на тул отправки, которым действует GUI: им выключаются поле ввода и «написать всем») | права — при подключении окна и по «права изменились» своей GUI, смене `[actions]`; `empty_task` — по рождению и смерти агентов зоны; тактом — никогда (решение 26.10) | Э7 |
 | `look` | общее | `agent_size: [w, h], tool_size: [w, h]` | подключение (в `hello`), правка `[nodes]` | Э4 |
 | `command_result` | личное | `request, status, reason, text, value` | итог команды-тула | Э5 |
 | `menu_state` | личное | `activity, module, items \| tree \| error, text?` | ответ модуля о своих пунктах | Э4 |
