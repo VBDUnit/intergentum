@@ -13,10 +13,12 @@ SUBSCRIPTIONS = ()
 SAMPLING_WAITS = None
 #: Комнаты, влитые из снимка: id → идентификатор (по «снимок загружен» сносятся сироты запросов к модели).
 RESTORED_ROOMS = None
+#: Наблюдатели файлов конфигов (ресурсы модуля: закрываются при выгрузке и при смене списка).
+WATCHERS = ()
 
 
 def reset():
-    global CTX, SETTINGS, ADAPTERS, MANAGER, SUBSCRIPTIONS, SAMPLING_WAITS, RESTORED_ROOMS
+    global CTX, SETTINGS, ADAPTERS, MANAGER, SUBSCRIPTIONS, SAMPLING_WAITS, RESTORED_ROOMS, WATCHERS
     from sync.collections_rw import ReadWriteDict
     CTX = None
     SETTINGS = None
@@ -25,3 +27,4 @@ def reset():
     SUBSCRIPTIONS = ()
     SAMPLING_WAITS = ReadWriteDict('mcp_tools.sampling_waits')
     RESTORED_ROOMS = ReadWriteDict('mcp_tools.restored_rooms')
+    WATCHERS = ()

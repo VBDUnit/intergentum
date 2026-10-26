@@ -109,7 +109,8 @@ class McpStandCase(ToolsAsyncContractCase):
         await super().asyncSetUp()
         self.log_dir = tempfile.mkdtemp(prefix='fmaos-mcp-log-')
         self.addCleanup(shutil.rmtree, self.log_dir, True)
-        write_settings(self.OVERRIDES, self.SETTINGS_TAIL)
+        # Поиск чужих клиентов — только где тест его ждёт: иначе он нашёл бы настоящие конфиги домашней папки машины.
+        write_settings({('configs', 'discover'): False, **self.OVERRIDES}, self.SETTINGS_TAIL)
         write_file('mcp.json', json.dumps({'mcpServers': self.servers()}, indent=2))
         for name, text in self.FILES.items():
             write_file(name, text)

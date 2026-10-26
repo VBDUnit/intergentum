@@ -17,6 +17,8 @@ DEFAULT_INHERIT_ENV = ('HOME', 'LOGNAME', 'PATH', 'SHELL', 'TERM', 'USER', 'APPD
 @dataclasses.dataclass
 class ConfigsSettings:
     files: list[str] = dataclasses.field(default_factory=lambda: ['mcp.json'])
+    watch: bool = True
+    discover: bool = True
     file_required: dict[str, bool] = dataclasses.field(default_factory=dict)
     prefix: dict[str, str] = dataclasses.field(default_factory=dict)
 
@@ -59,6 +61,13 @@ class AuthEntry:
     token: str = ''
     header: str = 'Authorization'
     scheme: str = 'Bearer'
+
+
+@dataclasses.dataclass
+class ImportEntry:
+    enabled: bool = False
+    path: str = ''
+    status: str = ''
 
 
 @dataclasses.dataclass
@@ -105,6 +114,7 @@ class McpToolsSettings:
     limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
     sampling: SamplingSettings = dataclasses.field(default_factory=SamplingSettings)
     roots: RootsSettings = dataclasses.field(default_factory=RootsSettings)
+    imports: dict[str, ImportEntry] = dataclasses.field(default_factory=dict)
 
 
 #: Судьбы вызова при восстановлении из снимка (арх §7, каскад: ступень 1).

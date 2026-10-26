@@ -28,7 +28,7 @@ def _configs(ctx):
     from modules.mcp_tools.servers.manager import McpServerManager
     state.ADAPTERS = adapters.build_registry(ctx.kernel_load_yaml_non_atomic)
     state.MANAGER = McpServerManager(ctx, state.SETTINGS, _register_avatar, texts.text)
-    state.MANAGER.configure(loading.read_configs(ctx, state.ADAPTERS, state.SETTINGS.configs.files))
+    state.MANAGER.configure(loading.read_configs(ctx, state.ADAPTERS, loading.config_files(state.SETTINGS)))
 
 
 def _register_avatar(plan):
@@ -80,12 +80,18 @@ def _subscriptions(ctx):
     )
 
 
+def _watchers(ctx):
+    from modules.mcp_tools.handlers import watch
+    watch.rewatch(ctx)
+
+
 def init(ctx):
     state.reset()
     state.CTX = ctx
     _settings(ctx)
     _configs(ctx)
     _subscriptions(ctx)
+    _watchers(ctx)
     return None
 
 
@@ -99,6 +105,8 @@ async def prepare_unload_async(ctx):
 
 def unload(ctx):
     from kernel.tools import ToolInUseError, ToolNotFoundError
+    for watcher in state.WATCHERS:
+        watcher.close()
     for subscription in reversed(state.SUBSCRIPTIONS):
         ctx.kernel_unsubscribe_atomic(subscription)
     if state.MANAGER is not None:

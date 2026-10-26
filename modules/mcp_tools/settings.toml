@@ -12,6 +12,15 @@ name = "mcp_tools"
 #@ default = ["mcp.json"]
 files = ["mcp.json"]
 
+#@ title = { ru = "Следить за файлами", en = "Watch the files" }
+#@ help = { ru = "Правка файла конфигов применяется на ходу: новые серверы поднимаются, пропавшие — снимаются, изменённые — переподнимаются.", en = "An edit of a config file applies on the fly: new servers start, removed ones stop, changed ones restart." }
+#@ default = true
+watch = true
+#@ title = { ru = "Искать другие клиенты", en = "Look for other clients" }
+#@ help = { ru = "При старте найти конфиги других клиентов MCP на машине и завести их выключенными записями в разделе импорта. Сами файлы при поиске не читаются.", en = "At start find configs of other MCP clients on the machine and add them as disabled entries in the import section. The files themselves are not read while looking." }
+#@ default = true
+discover = true
+
 #@ title = { ru = "Обязательность по файлам", en = "Required by file" }
 #@ help = { ru = "Путь файла → true или false: обязательны ли по умолчанию тулы серверов этого файла (точечные пометки сильнее).", en = "File path → true or false: whether tools of this file's servers are required by default (pinpoint marks win)." }
 [configs.file_required]
@@ -19,6 +28,14 @@ files = ["mcp.json"]
 #@ title = { ru = "Префиксы серверов", en = "Server prefixes" }
 #@ help = { ru = "Имя сервера → префикс имён всех его тулов (gh_ → gh_search_issues). Совпадение имени с чужим тулом — ошибка регистрации: префикс задал человек, ему и чинить.", en = "Server name → prefix for all its tool names (gh_ → gh_search_issues). A clash with another tool is a registration error: a person set the prefix, a person fixes it." }
 [configs.prefix]
+
+#@ title = { ru = "Конфиги других клиентов", en = "Other clients' configs" }
+#@ help = { ru = "Клиенты MCP, найденные на этой машине (LM Studio, Claude, Cursor, VS Code, …). Модуль заводит запись выключенной; включите — серверы клиента подключатся по ссылке на его файл (файл модуль только читает).", en = "MCP clients found on this machine (LM Studio, Claude, Cursor, VS Code, …). The module adds a disabled entry; enable it — the client's servers connect by a link to its file (the module only reads the file)." }
+#@ type = "entities"
+#@ template.enabled = { type = "bool", default = false, title = { ru = "Подключить", en = "Connect" } }
+#@ template.path = { default = "", title = { ru = "Файл", en = "File" } }
+#@ template.status = { default = "", readonly = true, title = { ru = "Состояние", en = "Status" } }
+[imports]
 
 #@ title = { ru = "Тулы-аватары", en = "Avatar tools" }
 [tools]
