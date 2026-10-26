@@ -156,6 +156,25 @@
 
 **[🔧 v26.64: решение архитектора 21.10, бывший `block.watch.*`] Домен `watch.*`** (приватный, поставщик `kernel/acts/builtin/watch/`): `watch.begin` / `watch.add` / `watch.remove` / `watch.next` / `watch.finish` — наблюдение ОС за изменениями файлов (нативный механизм ОС, без него — опрос отпечатков). Пользуются менеджер блоков (своп-файлы и файлы-ссылки) и наблюдатель настроек менеджера модулей (`settings.toml` модулей и `global_settings.toml`; `060` «Настройки на ходу»). Не `fs.watch.*`: домен `fs.*` публичный и целиком затеняется модулем файлов. **[🔧 v26.99: решение владельца 24.10, наблюдатель ФС]** **Один экземпляр механизма ОС на процесс**: приватные `watch.*` и публичные `fs.watch.*` подписываются у одного хаба inotify (один дескриптор, один поток-читатель, раздача по номеру подписки); последняя подписка снята — хаб гаснет. Приватный `watch.stamp(path) → FileStamp | None` — атомарный отпечаток пути (размер, mtime в нс; пути нет — `None`; папка — `FileStamp(None, None)`): им обёртка файловых актов ядра снимает состояние до и после записи, наблюдатель ФС ядра — по сигналу ОС.
 
+## `protected` — защищённые настройки модулей (приватные акты ядра) **[🔧 v26.102: решение архитектора 26.10; код в `main` с 26.10]**
+
+Внутренний контур ядра для файлов защищённых настроек модулей и главного ключа (`060`, раздел «Защищённые настройки
+модуля»): как `block.*` у свопа — голые, приватные, модулю не найти, не позвать, не затенить; события их исполнения
+идут всем. Поставщик — `kernel/acts/builtin/protected/`; имена — `kernel/acts/names.py`. Публичные `fs.*` к этим
+файлам не допускаются (`kernel_check_file_access_atomic` → `060`).
+
+`protected.read` (текущая версия `settings.bin` или `None`) · `protected.read_generation` (прошлая версия `n`) ·
+`protected.commit` (временный файл, сброс на диск, сдвиг поколений копированием, подмена переименованием, сброс
+папки) · `protected.reset` (удалить текущую и все прошлые версии) · `protected.key_read` / `protected.key_write`
+(файл главного ключа) — синхронные и `_async`. `protected.lock` / `protected.unlock` — межпроцессный замок записи на
+`settings.lock` (замок файла слоя `sync/`, уровень −1, под талоном).
+
+Хранилище ключей ОС: `protected.keystore.dpapi.protect` / `.unprotect` (Windows, `crypt32`) ·
+`protected.keystore.keychain.store` / `.load` / `.remove` (macOS, `Security.framework`) ·
+`protected.keystore.secret_service.store` / `.load` / `.remove` (Linux, Secret Service по D-Bus сессии; разметка —
+`kernel/lib/dbus.py`). На чужой ОС акт — `NotImplementedError` с причиной; нет шины или службы — честный отказ
+акта, ядро уходит на запасной путь файлом.
+
 ## Прочие домены
 
 `db.query` (+ итератор `db.query_stream.*` для больших выборок); `clipboard.content.read` / `clipboard.content.info` / `clipboard.content.clear` / `clipboard.content.write` / `clipboard.content.append` / `clipboard.change.wait` (модуль буфера обмена, v26.53-ee; write/append — обёрнутые; имена приведены к трём сегментам по §9 `041`); `mail.send` / `mail.fetch.begin/next/finish` / `mail.list`; `inference.generation.begin` / `inference.generation.next` / `inference.generation.finish` (доменные акты модуля инференса, категория `inference` — по его концепции; **[🔧 v26.86]** **тела этих актов — сетевые шаги поверх общей либы протокола `httpwire`** (копия у инференса, оригинал — в модуле `net`): акты не зовут акты, они делят либу; пул соединений инференс держит свой. Отдельная дверь к ЛЛМ — намеренно: категория `inference` на паспорте акта, блокировка по имени отрезает ровно ЛЛМ) / `inference.models.list`. Мессенджеры (`msg.` занят семантикой сообщений системы — домен `messenger.*`) — при колее соответствующего модуля.
