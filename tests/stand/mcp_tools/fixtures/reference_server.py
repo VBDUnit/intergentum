@@ -43,6 +43,23 @@ TOOLS = [
     {'name': 'ask_client', 'description': 'Ping the client and an unknown method, report answers.',
      'inputSchema': {'type': 'object'}},
     {'name': 'weird', 'description': 'Return an unknown content block.', 'inputSchema': {'type': 'object'}},
+    {'name': 'progress', 'description': 'Report progress steps, then finish.',
+     'inputSchema': {'type': 'object', 'properties': {'steps': {'type': 'integer'}}, 'required': ['steps']}},
+    {'name': 'store', 'description': 'Store binary data.',
+     'inputSchema': {'type': 'object', 'properties': {
+         'data': {'type': 'string', 'contentEncoding': 'base64', 'contentMediaType': 'image/png'},
+         'files': {'type': 'array', 'items': {'type': 'string', 'contentEncoding': 'base64'}}}}},
+    {'name': 'stats', 'description': 'Structured answer.',
+     'inputSchema': {'type': 'object', 'properties': {'broken': {'type': 'boolean'}, 'bare': {'type': 'boolean'}}},
+     'outputSchema': {'type': 'object', 'properties': {'count': {'type': 'integer'}}, 'required': ['count']}},
+    {'name': 'roots', 'description': 'Ask the client for its roots.', 'inputSchema': {'type': 'object'}},
+    {'name': 'grow', 'description': 'Add a tool and tell the client.', 'inputSchema': {'type': 'object'}},
+    {'name': 'shrink', 'description': 'Remove the added tool and tell the client.', 'inputSchema': {'type': 'object'}},
+    {'name': 'links', 'description': 'Answer with links to resources.', 'inputSchema': {'type': 'object'}},
+    {'name': 'log', 'description': 'Write log messages to the client, then finish.',
+     'inputSchema': {'type': 'object', 'properties': {'count': {'type': 'integer'}, 'level': {'type': 'string'}}}},
+    {'name': 'sample', 'description': 'Ask the client model a question.',
+     'inputSchema': {'type': 'object', 'properties': {'question': {'type': 'string'}}, 'required': ['question']}},
 ]
 
 
@@ -52,6 +69,7 @@ class Server:
         self.lock = threading.Lock()
         self.cancelled = set()
         self.pending = {}
+        self.tokens = {}
         self.next_id = 0
         self.log = open(options.log, 'a', encoding='utf-8') if options.log else None
         self.tools = list(TOOLS) + [{'name': f'extra_{i}', 'description': f'Extra tool {i}.',
@@ -71,18 +89,30 @@ class Server:
     def result(self, request_id, result):
         self.send({'jsonrpc': '2.0', 'id': request_id, 'result': result})
 
-    def ask(self, method):
+    def ask(self, method, params=None, wait=10):
         """Запрос клиенту из потока тула: ответ ждётся событием (читает главный поток)."""
         with self.lock:
             self.next_id += 1
             request_id = f's{self.next_id}'
             event = threading.Event()
             self.pending[request_id] = [event, None]
-        self.send({'jsonrpc': '2.0', 'id': request_id, 'method': method})
-        event.wait(10)
+        message = {'jsonrpc': '2.0', 'id': request_id, 'method': method}
+        if params is not None:
+            message['params'] = params
+        self.send(message)
+        event.wait(wait)
         return self.pending.pop(request_id)[1]
 
     def call(self, request_id, name, args):
+        if name == 'links':
+            return {'content': [{'type': 'resource_link', 'uri': uri, 'name': uri.rpartition('/')[2]}
+                                for uri in ('file:///readme', 'file:///photo.png', 'file:///missing')]}
+        if name == 'log':
+            for number in range(int(args.get('count', 1))):
+                self.send({'jsonrpc': '2.0', 'method': 'notifications/message',
+                           'params': {'level': args.get('level', 'warning'), 'logger': 'ref',
+                                      'data': f'log line {number}'}})
+            return {'content': [{'type': 'text', 'text': 'logged'}]}
         if name == 'echo':
             return {'content': [{'type': 'text', 'text': args.get('text', '')}]}
         if name == 'add':
@@ -115,6 +145,45 @@ class Server:
             ping = self.ask('ping')
             other = self.ask('nosuch/method')
             return {'content': [{'type': 'text', 'text': json.dumps({'ping': ping, 'other': other}, sort_keys=True)}]}
+        if name == 'progress':
+            token = self.tokens.get(request_id)
+            for step in range(1, int(args['steps']) + 1):
+                self.send({'jsonrpc': '2.0', 'method': 'notifications/progress',
+                           'params': {'progressToken': token, 'progress': step, 'total': int(args['steps']),
+                                      'message': f'step {step}'}})
+            self.send({'jsonrpc': '2.0', 'method': 'notifications/progress',
+                       'params': {'progressToken': 'not-a-call-of-mine', 'progress': 1}})
+            time.sleep(0.2)
+            return {'content': [{'type': 'text', 'text': 'progressed'}]}
+        if name == 'store':
+            sizes = {}
+            if 'data' in args:
+                sizes['data'] = len(base64.b64decode(args['data']))
+            if 'files' in args:
+                sizes['files'] = [len(base64.b64decode(item)) for item in args['files']]
+            return {'content': [{'type': 'text', 'text': json.dumps(sizes, sort_keys=True)}]}
+        if name == 'stats':
+            structured = {'count': 'many'} if args.get('broken') else {'count': 3}
+            content = [] if args.get('bare') else [{'type': 'text', 'text': 'three'}]
+            return {'content': content, 'structuredContent': structured}
+        if name == 'roots':
+            return {'content': [{'type': 'text', 'text': json.dumps(self.ask('roots/list'), sort_keys=True)}]}
+        if name in ('grow', 'shrink'):
+            with self.lock:
+                if name == 'grow' and not any(tool['name'] == 'grown' for tool in self.tools):
+                    self.tools.append({'name': 'grown', 'description': 'Added on the fly.',
+                                       'inputSchema': {'type': 'object'}})
+                if name == 'shrink':
+                    self.tools = [tool for tool in self.tools if tool['name'] != 'grown']
+            self.send({'jsonrpc': '2.0', 'method': 'notifications/tools/list_changed'})
+            return {'content': [{'type': 'text', 'text': name}]}
+        if name == 'grown':
+            return {'content': [{'type': 'text', 'text': 'grown works'}]}
+        if name == 'sample':
+            answer = self.ask('sampling/createMessage', {
+                'messages': [{'role': 'user', 'content': {'type': 'text', 'text': args['question']}}],
+                'systemPrompt': 'Answer briefly.', 'maxTokens': 100}, wait=60)
+            return {'content': [{'type': 'text', 'text': json.dumps(answer, sort_keys=True)}]}
         if name == 'weird':
             return {'content': [{'type': 'hologram', 'data': 'x'}]}
         if name.startswith('extra_'):
@@ -123,6 +192,7 @@ class Server:
 
     def run_tool(self, message):
         params = message.get('params') or {}
+        self.tokens[message['id']] = (params.get('_meta') or {}).get('progressToken')
         try:
             result = self.call(message['id'], params.get('name'), params.get('arguments') or {})
         except KeyError as error:
@@ -152,7 +222,7 @@ class Server:
             version = self.options.version or message['params']['protocolVersion']
             capabilities = {'tools': {'listChanged': True}}
             if not self.options.no_extras:
-                capabilities.update({'resources': {}, 'prompts': {}})
+                capabilities.update({'resources': {}, 'prompts': {}, 'logging': {}})
             self.result(message['id'], {'protocolVersion': version, 'capabilities': capabilities,
                                         'serverInfo': {'name': 'reference', 'version': '1.2.3'}})
         elif method == 'tools/list':
@@ -166,6 +236,17 @@ class Server:
         elif method == 'resources/list':
             self.result(message['id'], {'resources': [{'uri': 'file:///readme', 'name': 'readme',
                                                        'description': 'The readme'}]})
+        elif method == 'resources/read':
+            uri = (message.get('params') or {}).get('uri')
+            if uri == 'file:///readme':
+                self.result(message['id'], {'contents': [{'uri': uri, 'mimeType': 'text/plain', 'text': 'read me'}]})
+            elif uri == 'file:///photo.png':
+                self.result(message['id'], {'contents': [{'uri': uri, 'mimeType': 'image/png', 'blob': PNG}]})
+            else:
+                self.send({'jsonrpc': '2.0', 'id': message['id'],
+                           'error': {'code': -32002, 'message': 'resource not found'}})
+        elif method == 'logging/setLevel':
+            self.result(message['id'], {})
         elif method == 'prompts/list':
             self.result(message['id'], {'prompts': [{'name': 'review', 'description': 'Review code'}]})
         elif method == 'tools/call':

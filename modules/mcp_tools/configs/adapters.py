@@ -10,6 +10,7 @@
 
 Чужие файлы только читаются: свои пометки модуль держит в своих настройках адресацией по именам.
 """
+import dataclasses
 import tomllib
 
 from modules.mcp_tools.configs import jsonc
@@ -206,6 +207,20 @@ class VsCodeServersAdapter(JsonConfigAdapter):
 
     name = 'vscode'
     ROOT = 'servers'
+
+    def parse(self, text, source=''):
+        """Записи плюс объявленные файлом входы (`inputs`: `{id, description, password}`) — каждой записи, для
+        подстановки `${input:id}` при подъёме."""
+        value = self._load(text, source)
+        root = self._root(value)
+        if not isinstance(root, dict):
+            raise ConfigError(f'нет корневого {self.ROOT!r} нужного вида', source)
+        nested = value.get('mcp') if isinstance(value.get('mcp'), dict) else {}
+        declared = value.get('inputs') if isinstance(value.get('inputs'), list) else nested.get('inputs')
+        declared = declared if isinstance(declared, list) else []
+        inputs = tuple((item['id'], item.get('description') if isinstance(item.get('description'), str) else '')
+                       for item in declared if isinstance(item, dict) and isinstance(item.get('id'), str))
+        return [dataclasses.replace(server, inputs=inputs) for server in self._servers(root, source)]
 
     def _root(self, value):
         if not isinstance(value, dict):

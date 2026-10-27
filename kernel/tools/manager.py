@@ -49,8 +49,8 @@ from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_detached_kernel_task
 from kernel.tools import gates, texts
 from kernel.tools.errors import (ExecutionAliveError, NotInToolBodyError, RestoredBodyError, ToolArgumentsError,
-                                 ToolDeletingError, ToolDisabledError, ToolInUseError, ToolNotFoundError,
-                                 ToolRegistrationError)
+                                 ToolDeletingError, ToolDisabledError, ToolFailedError, ToolInUseError,
+                                 ToolNotFoundError, ToolRegistrationError)
 from kernel.tools.model import (ABSENT, ADDITIONAL_TOOLS_DESCRIPTION, ADDITIONAL_TOOLS_GROUP, CHUNKS, OUTCOME_ERROR,
                                 OUTCOME_RESULT, OUTCOME_STOPPED, OUTCOME_VOID, STAGE_CHECKING, STAGE_FINISHING,
                                 STAGE_RUNNING, STAGE_WAITING_LOOP, STAGE_WAITING_RESUME, STOP_CANCELLED, STOP_DELETED, STOP_SHUTDOWN,
@@ -119,7 +119,7 @@ class Execution:
 
     __slots__ = ('activity_id', 'tool', 'tool_name', 'owner', 'room_id', 'caller', 'launch_check', 'body',
                  'real_arguments', 'external', 'timeout', 'elapsed_ticks', 'handle', 'stage', 'stop_reason', 'started',
-                 'is_waiter', 'kernel_body', 'deferred_configure')
+                 'is_waiter', 'kernel_body', 'deferred_configure', 'error_code')
 
     def __init__(self, activity_id, tool, tool_name, owner, room_id, caller, launch_check, body, real_arguments,
                  external, timeout, is_waiter=False, kernel_body=False):
@@ -146,6 +146,7 @@ class Execution:
         #: У ждуна комнаты с корнем-агентом и функцией-проверкой: `(комнатный тул, аргументы вызова)` — настройка
         #: корневой отложена до успеха проверки (приложение §4а); иначе `None`.
         self.deferred_configure = None
+        self.error_code = None
 
     @property
     def holds_on_pause(self):
@@ -1005,6 +1006,8 @@ class KernelToolManager(KernelSubsystem):
                         result = await execution.body(**execution.real_arguments)
                     except asyncio.CancelledError:
                         raise
+                    except ToolFailedError as error:
+                        outcome, message, error_text = self._failed(error, execution, name, language)
                     except RestoredBodyError as error:
                         # Тело ядра при воскрешении из снимка (владелец не найден, проверка не возвращена): штатный
                         # финал с исходом «ошибка» и замечанием, без оповещения о падении тела модуля.
@@ -1034,6 +1037,27 @@ class KernelToolManager(KernelSubsystem):
         finally:
             execution.stage = STAGE_FINISHING
         self._finish_atomic(execution, outcome, message, error_text)
+
+    def _failed(self, error, execution, name, language):
+        """Штатный отказ тела со своим кодом (`ToolFailedError`): исход «ошибка», в ленту — текст тела, код — в запись
+        исполнения (оттуда в событие финала), оповещение с кодом и уровнем от имени модуля-владельца. Код не с
+        именем владельца или уровень не из разрешённых — поломка тела: замечание и доклад `tool_body_error`."""
+        code, text = error.code, error.text
+        owner = str(execution.owner)
+        if (not isinstance(code, str) or code.split('.', 1)[0].casefold() != owner or code.count('.') < 1
+                or code.endswith('.') or error.severity not in ToolFailedError.SEVERITIES
+                or not isinstance(text, str) or not text.strip()):
+            error_text = (f'ToolFailedError не по форме: код {code!r} (нужно «{owner}.событие»), уровень '
+                          f'{error.severity!r}, текст {"пуст" if not isinstance(text, str) or not text.strip() else "есть"}')
+            self._report(ValueError(error_text), ErrorKind.TOOL_BODY_ERROR, execution.owner,
+                         f'тело тула «{name}» (активность {execution.activity_id.value})', 'tools.body_error')
+            return OUTCOME_ERROR, self._note(texts.BODY_ERROR, language, execution, name=name, error=error_text), \
+                error_text
+        execution.error_code = code
+        notice = error.notice if isinstance(error.notice, str) and error.notice else (
+            f'тул «{name}» (активность {execution.activity_id.value}): {code}')
+        self._kernel.notifications.kernel_notify_atomic(error.severity, code, notice, source=execution.owner)
+        return OUTCOME_ERROR, self._message(text, execution), text
 
     def _closed_while_held(self, execution):
         """Прерыватель ожидания снятия у удержанного тела: дверь тула закрыта (удаление с ожиданием, выгрузка) —
@@ -1101,19 +1125,19 @@ class KernelToolManager(KernelSubsystem):
         if activity is not None:
             self._executions.try_remove(activity_id)
             self._finish_live(activity, execution.tool_name, execution.room_id, execution.stop_reason, outcome,
-                              message, error_text)
+                              message, error_text, execution.error_code)
         else:
             self._executions.try_remove(activity_id)
             self._events.kernel_emit_lazy_atomic(TOOL_BODY_FINISHED_AFTER_DELETE, lambda: ToolFinishedPayload(
                 activity_id=activity_id, tool_name=execution.tool_name, room_id=execution.room_id, outcome=outcome,
-                stop_reason=execution.stop_reason, error_text=error_text))
+                stop_reason=execution.stop_reason, error_text=error_text, error_code=execution.error_code))
             if not execution.is_waiter:
                 self._notify(SEVERITY_WARNING, 'tools.body_finished_after_delete',
                              f'тело тула «{execution.tool_name}» (активность {activity_id.value}) завершилось после '
                              f'того, как активность была удалена снаружи (исход {outcome}); результат никуда не записан')
             self._poke()
 
-    def _finish_live(self, activity, tool_name, room_id, stop_reason, outcome, message, error_text):
+    def _finish_live(self, activity, tool_name, room_id, stop_reason, outcome, message, error_text, error_code=None):
         """Финал живой активности (арх 020 §2 шаги 3–6): финальное сообщение, событие «завершила исполнение»,
         удаление внутренней дверью (у комнаты — снос). Корневая комнаты (концепт 030; ТЗ 2.4 часть I) — финал
         комнаты той же операцией, в порядке: снос жильцов при живой корневой → её финальное сообщение (последнее в
@@ -1132,7 +1156,7 @@ class KernelToolManager(KernelSubsystem):
             # сюда); активность завершается в любом случае — бессмертной она не остаётся.
             self._events.kernel_emit_lazy_atomic(TOOL_FINISHED, lambda: ToolFinishedPayload(
                 activity_id=activity.id, tool_name=tool_name, room_id=room_id, outcome=outcome,
-                stop_reason=stop_reason, error_text=error_text))
+                stop_reason=stop_reason, error_text=error_text, error_code=error_code))
             if room is not None:
                 self._executions.try_remove(room.id)
                 self._events.kernel_emit_lazy_atomic(TOOL_FINISHED, lambda: ToolFinishedPayload(

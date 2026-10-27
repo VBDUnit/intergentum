@@ -13,6 +13,10 @@
 from modules.mcp_tools import schema, snapshot, state, texts
 
 ALL_MODULES_LOADED = 'all_modules_loaded_atomic'
+META_CHANGED = 'after_kernel_change_message_meta_atomic'
+SETTINGS_CHANGED = 'module_settings_changed_atomic'
+ROOM_CREATED = 'after_kernel_create_agent_room_atomic'
+SNAPSHOT_LOADED = 'snapshot_loaded_atomic'
 
 
 def _settings(ctx):
@@ -24,7 +28,7 @@ def _configs(ctx):
     from modules.mcp_tools.servers.manager import McpServerManager
     state.ADAPTERS = adapters.build_registry(ctx.kernel_load_yaml_non_atomic)
     state.MANAGER = McpServerManager(ctx, state.SETTINGS, _register_avatar, texts.text)
-    state.MANAGER.configure(loading.read_configs(ctx, state.ADAPTERS, state.SETTINGS.configs.files))
+    state.MANAGER.configure(loading.read_configs(ctx, state.ADAPTERS, loading.config_files(state.SETTINGS)))
 
 
 def _register_avatar(plan):
@@ -62,12 +66,23 @@ def _register_avatar(plan):
 
 
 def _subscriptions(ctx):
-    from kernel.events import FORM_ASYNC_TASK
-    from modules.mcp_tools.handlers import lifecycle
+    from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
+    from modules.mcp_tools.feedback import sampling
+    from modules.mcp_tools.handlers import lifecycle, settings, snapshots
     state.SUBSCRIPTIONS = (
+        ctx.kernel_subscribe_atomic(META_CHANGED, sampling.on_meta_changed, FORM_SYNC, 0, ()),
+        ctx.kernel_subscribe_atomic(ROOM_CREATED, snapshots.on_room_created, FORM_SYNC, 0, snapshots.EMITS),
+        ctx.kernel_subscribe_atomic(SNAPSHOT_LOADED, snapshots.on_snapshot_loaded, FORM_SYNC, 0, snapshots.EMITS),
+        ctx.kernel_subscribe_atomic(SETTINGS_CHANGED, settings.on_settings_changed, FORM_ASYNC_TASK, 0,
+                                    settings.EMITS),
         ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, lifecycle.on_all_modules_loaded, FORM_ASYNC_TASK, 0,
                                     lifecycle.EMITS),
     )
+
+
+def _watchers(ctx):
+    from modules.mcp_tools.handlers import watch
+    watch.rewatch(ctx)
 
 
 def init(ctx):
@@ -76,12 +91,19 @@ def init(ctx):
     _settings(ctx)
     _configs(ctx)
     _subscriptions(ctx)
+    _watchers(ctx)
     return None
 
 
 async def prepare_unload_async(ctx):
     """Подготовка к выгрузке (арх 060; навык `acts` §3: завершающие асинхронные акты — здесь, `unload` синхронна):
     серверы останавливаются вежливо — закрыть вход, подождать, снять деревом, прибрать."""
+    if state.OAUTH_FLOWS is not None:
+        for flow in state.OAUTH_FLOWS.values_snapshot():
+            flow.cancel()               # входы OAuth: ожидание возврата кончается
+        found, receiver = state.OAUTH_SHARED.try_get('receiver')
+        if found:
+            await receiver.close_async()
     if state.MANAGER is not None:
         await state.MANAGER.shutdown_async()
     return None
@@ -89,6 +111,8 @@ async def prepare_unload_async(ctx):
 
 def unload(ctx):
     from kernel.tools import ToolInUseError, ToolNotFoundError
+    for watcher in state.WATCHERS:
+        watcher.close()
     for subscription in reversed(state.SUBSCRIPTIONS):
         ctx.kernel_unsubscribe_atomic(subscription)
     if state.MANAGER is not None:

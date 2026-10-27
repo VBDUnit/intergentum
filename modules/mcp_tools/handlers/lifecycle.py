@@ -13,5 +13,15 @@ async def on_all_modules_loaded(payload):
     ctx = state.CTX
     if ctx is None or state.MANAGER is None:
         return None
-    ctx.kernel_spawn_task_non_atomic(state.MANAGER.start_all_async, name='mcp: подъём серверов')
+    ctx.kernel_spawn_task_non_atomic(start_async, name='mcp: подъём серверов')
+    return None
+
+
+async def start_async():
+    """Подъём серверов, затем поиск чужих клиентов (новые — выключенными сущностями настроек): поиск не задерживает
+    тулы уже включённых серверов."""
+    manager = state.MANAGER
+    await manager.start_all_async()
+    if state.SETTINGS.configs.discover:
+        await manager.discover_async()
     return None
