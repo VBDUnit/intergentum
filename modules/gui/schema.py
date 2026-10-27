@@ -79,7 +79,7 @@ class CreateAgentSettings:
 
 #: Тулы, которые gui зовёт сам, — на них GUI-активность выдаёт себе права при старте (арх gui §13, v26.83).
 OWN_TOOLS = ['send_message', 'send_message_interroom', 'send_to_all', 'send_to_all_interroom', 'cancel_wait',
-             'change_language']
+             'change_language', 'create_agent']
 STRENGTHS = ('strong', 'weak', 'room_root')
 
 
