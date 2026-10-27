@@ -19,8 +19,10 @@
 __pycache__, node_modules и путей из tools/license_exclude.txt (glob-шаблоны относительно корня: LICENSE, NOTICE,
 CITATION.cff, либы с иной лицензией). В `modules/<модуль>/lib/` обходятся только свои библиотеки (папка с паспортом
 `LIB.toml`, признак — tools/own_libs.py); чужие не трогаются (решение владельца 27.10).
-Роли (`modules/<модуль>/.roles/*.md`): заголовок — YAML-комментарием `#` внутри шапки, сразу за первой `---`: всё, что
-ниже шапки, — проза роли и уходит в промпт агента.
+Роли (`modules/<модуль>/.roles/*.md`) и навыки агентов (`modules/<модуль>/.skills/<навык>/SKILL.md`): заголовок —
+YAML-комментарием `#` внутри шапки, сразу за первой `---`: всё, что ниже шапки, уходит агенту в ленту (проза роли, тело
+навыка по `load_skill`), и заголовок лицензии там не печатается (решение владельца 27.10). Заголовок html-комментарием
+под шапкой у такого файла переносится в шапку.
 """
 import os, sys, fnmatch, tomllib, tempfile
 
@@ -30,7 +32,7 @@ if ROOT not in sys.path:
 from tools.own_libs import is_own_library_dir  # noqa: E402
 CODE = {'.py': '#', '.sh': '#', '.toml': '#', '.js': '//', '.ts': '//', '.rs': '//', '.c': '//', '.h': '//', '.cpp': '//'}
 DOCS = {'.md'}
-ROLE = 'role'               # роль: документ (лицензия документов), заголовок — YAML-комментарием внутри шапки
+ROLE = 'role'               # роль, навык агента: документ (лицензия документов), заголовок — YAML-комментарием в шапке
 SKIP_DIRS = {'.git', '__pycache__', 'node_modules'}
 KEEP_HIDDEN = {'.claude'}   # единственный скрытый каталог репозитория, который обходится
 
@@ -58,8 +60,11 @@ def _walk_into(dirpath, name):
     return True
 
 def is_role(rel):
+    """Документ, тело которого уходит агенту в ленту: роль модуля или `SKILL.md` навыка модуля."""
     parts = rel.split('/')
-    return len(parts) == 4 and parts[0] == 'modules' and parts[2] == '.roles' and rel.endswith('.md')
+    if len(parts) == 4 and parts[0] == 'modules' and parts[2] == '.roles' and rel.endswith('.md'):
+        return True
+    return len(parts) == 5 and parts[0] == 'modules' and parts[2] == '.skills' and parts[4] == 'SKILL.md'
 
 def wanted_files(excludes):
     for dirpath, dirnames, filenames in os.walk(ROOT):
@@ -114,12 +119,20 @@ def process(text, ext, conf):
     nl = '\r\n' if '\r\n' in text else '\n'
     lines = text.splitlines(keepends=True)
     want = header_lines(ext, lic_docs if ext in DOCS or ext == ROLE else lic_code, author, year, nl)
+    moved = False
+    if ext == ROLE:
+        old = find_header(lines, '.md')
+        if old is not None:                       # html-заголовок под шапкой ушёл бы агенту в ленту — в шапку
+            del lines[old:old + 2]
+            if old < len(lines) and old > 0 and not lines[old].strip() and not lines[old - 1].strip():
+                del lines[old]
+            moved = True
     i = find_header(lines, ext)
     if i is None:
         p = insert_at(lines, ext)
         return ''.join(lines[:p] + want + lines[p:]), 'added'
     if [x.rstrip('\r\n') for x in lines[i:i + 2]] == [x.rstrip('\r\n') for x in want]:
-        return None, 'ok'
+        return (''.join(lines), 'updated') if moved else (None, 'ok')
     return ''.join(lines[:i] + want + lines[i + 2:]), 'updated'
 
 def atomic_write(path, text):
