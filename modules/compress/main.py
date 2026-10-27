@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Модуль сжатия — `compress` (арх `architecture_module_compress.md`; ТЗ `module_compress`).
 
-Машина политик сжатия над набором сообщений. `init`: состояние → настройки → публичные функции. Функций состояния
+Машина политик сжатия над набором сообщений. `init`: состояние → настройки → публичные функции → тул. Функций состояния
 нет: операция сжатия либо влилась в ленту, либо не начиналась (транзакционность заменяет снапшот-контракт, арх §4)."""
 import os
 
@@ -16,10 +16,19 @@ def _settings(ctx):
 
 
 def _public_functions(ctx):
-    from modules.compress.public import api
-    for name, function, function_class, description in api.FUNCTIONS:
+    from kernel.modules import FUNCTION_ASYNC
+    from modules.compress.public import api, gui
+    functions = api.FUNCTIONS + tuple((name, function, FUNCTION_ASYNC, description)
+                                      for name, function, description in gui.FUNCTIONS)
+    for name, function, function_class, description in functions:
         ctx.kernel_register_public_function_atomic(name, function, description, function_class)
         state.PUBLIC.append(name)
+
+
+def _tools(ctx):
+    from modules.compress.tools import compress_context
+    ctx.kernel_register_tool_atomic(body=compress_context.body, **compress_context.DESCRIPTOR)
+    state.TOOLS.append(compress_context.NAME)
 
 
 def init(ctx):
@@ -28,10 +37,13 @@ def init(ctx):
     state.FOLDER = FOLDER
     _settings(ctx)
     _public_functions(ctx)
+    _tools(ctx)
     return None
 
 
 def unload(ctx):
+    for name in reversed(state.TOOLS):
+        ctx.kernel_delete_tool_atomic(name)
     for name in reversed(state.PUBLIC):
         ctx.kernel_unregister_public_function_atomic(name)
     state.reset()
@@ -59,4 +71,10 @@ def get_tool_p_state(ctx, capture, tool_activity, prev_i, prev_p_list):
 
 
 def restore_tool_state(ctx, tool_activity, i_state, p_states, load_params):
-    return None
+    """Тул прерван снимком: сжатие не влито (транзакция) — стартует заново с теми же аргументами."""
+    from modules.compress.tools import compress_context
+    arguments = dict(tool_activity.arguments)
+
+    async def restart():
+        return await compress_context.body(**arguments)
+    return restart

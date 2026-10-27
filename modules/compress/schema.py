@@ -22,7 +22,13 @@ class LimitsSettings:
 
 
 @dataclasses.dataclass
+class GuiSettings:
+    min_messages: int = 4
+
+
+@dataclasses.dataclass
 class CompressSettings:
     policies: PoliciesSettings = dataclasses.field(default_factory=PoliciesSettings)
     transaction: TransactionSettings = dataclasses.field(default_factory=TransactionSettings)
     limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
+    gui: GuiSettings = dataclasses.field(default_factory=GuiSettings)

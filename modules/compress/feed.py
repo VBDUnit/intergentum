@@ -164,6 +164,15 @@ async def compress_feed(activity_id, from_message_id=None, to_message_id=None, p
     if ctx.kernel_is_world_paused_atomic():
         await ctx.kernel_wait_world_resumed_async()
     resolved = await catalog.resolve_async(ctx, policy)
+    state.RUNNING.update_or_remove(activity_id, lambda found, count: (True, (count or 0) + 1))
+    try:
+        return await _compress_async(ctx, activity_id, from_message_id, to_message_id, resolved, model_selector)
+    finally:
+        state.RUNNING.update_or_remove(activity_id, lambda found, count: (bool(count and count > 1),
+                                                                           (count or 1) - 1))
+
+
+async def _compress_async(ctx, activity_id, from_message_id, to_message_id, resolved, model_selector):
     operation = _Operation(ctx, activity_id)
     subscriptions = (ctx.kernel_subscribe_atomic(ACTIVITY_DELETED_EVENT, operation.on_activity_deleted, FORM_SYNC),
                      ctx.kernel_subscribe_atomic(WORLD_RESUMED, operation.on_world_resumed, FORM_SYNC))

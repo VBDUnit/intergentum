@@ -11,12 +11,19 @@ FOLDER = None
 WARNED = ConcurrentDict()
 #: Имена зарегистрированных публичных функций — для снятия в `unload` (пишется только в `init`).
 PUBLIC = []
+#: Имена зарегистрированных тулов — для снятия в `unload`.
+TOOLS = []
+#: Идущие сжатия лент: id активности → сколько операций сейчас жмут её ленту (пункт меню «Сжать контекст» выключен,
+#: пока жмут). Счётчик, а не флаг: две операции по одной ленте законны (вторая откажет сверкой при вливании).
+RUNNING = ConcurrentDict()
 
 
 def reset():
-    global CTX, SETTINGS, FOLDER, WARNED, PUBLIC
+    global CTX, SETTINGS, FOLDER, WARNED, PUBLIC, TOOLS, RUNNING
     CTX = None
     SETTINGS = None
     FOLDER = None
     WARNED = ConcurrentDict()
     PUBLIC = []
+    TOOLS = []
+    RUNNING = ConcurrentDict()
