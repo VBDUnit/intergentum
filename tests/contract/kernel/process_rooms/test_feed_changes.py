@@ -167,14 +167,16 @@ class FeedChangesOfPayloadsTest(_FeedMixin, ChannelsContractCase):
         new = [text('сжато 1'), text('сжато 2')]
         with as_module('tester'):
             kernel.activities.kernel_replace_feed_range_atomic(shell, messages[0].id, messages[3].id,
-                                                               (new[0], messages[2].id, new[1]))
+                                                               (new[0], (messages[2].id, (TextChunk('сжато'),)), new[1]))
         self.assertEqual([(change.kind, change.message_id, change.anchor_id) for _activity, change in seen],
                          [(FEED_REMOVED, messages[0].id, None), (FEED_REMOVED, messages[1].id, None),
-                          (FEED_REMOVED, messages[3].id, None),
+                          (FEED_REMOVED, messages[3].id, None), (FEED_EDITED, messages[2].id, None),
                           (FEED_INSERTED, new[0].id, None), (FEED_INSERTED, new[1].id, messages[2].id)])
         for _activity, change in seen:
             if change.kind == FEED_REMOVED:
                 mirror.remove(change.message_id)
+            elif change.kind == FEED_EDITED:
+                self.assertEqual(change.message.chunks_non_atomic()[0].text, 'сжато', 'правка — конечный вид')
             else:
                 mirror.insert(0 if change.anchor_id is None else mirror.index(change.anchor_id) + 1, change.message_id)
         self.assertEqual(mirror, self._ids(kernel, shell))

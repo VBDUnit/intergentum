@@ -121,3 +121,52 @@ class FeedRangeKeepingTest(UnitsContractCase):
             feed = acts.kernel_get_activity_atomic(root).feed
             feed.replace_range_atomic(ids[0], ids[2], (ids[1], text_message('Z')))
         self.assertEqual(_texts(acts, root), ['b', 'Z'])
+
+
+class FeedRangeKeepingWithNewChunksTest(UnitsContractCase):
+    """Я1-бис: элемент `(id, чанки)` — сохраняемое с новыми чанками; автор, id и мета прежние."""
+
+    def test_kept_message_gets_new_chunks_and_keeps_everything_else(self):
+        from kernel.entities.chunks import TextChunk
+        kernel = self.make_units_kernel()
+        acts = kernel.activities
+        _, root = self.room(kernel)
+        with as_module('recognizer'):
+            answer = text_message('очень длинный ответ тула')
+            answer.meta.set(AREA_GLOBAL, 'answer', True)
+        with as_module('a'):
+            first = acts.kernel_add_message_atomic(root, text_message('a'))
+            answer_id = acts.kernel_add_message_atomic(root, answer)
+            last = acts.kernel_add_message_atomic(root, text_message('c'))
+            live = acts.kernel_get_message_atomic(root, answer_id)
+            author = live.author
+            acts.kernel_replace_feed_range_atomic(root, first, last, (text_message('X'),
+                                                                      (answer_id, (TextChunk('выжимка'),))))
+        self.assertEqual(_texts(acts, root), ['X', 'выжимка'])
+        self.assertIs(acts.kernel_get_message_atomic(root, answer_id), live)
+        self.assertEqual(live.author, author)
+        self.assertEqual(live.meta.get(AREA_GLOBAL, 'answer'), True, 'мета не тронута')
+
+    def test_payload_carries_edits_and_gone_message_is_skipped_with_its_chunks(self):
+        from kernel.entities.chunks import TextChunk
+        kernel = self.make_units_kernel()
+        acts = kernel.activities
+        root, ids = FeedRangeKeepingTest._feed(self, kernel, 'abcd')
+        after = []
+        self.subscribe(kernel, 'after_kernel_replace_feed_range_atomic', lambda p: after.append(p))
+        with as_module('a'):
+            acts.kernel_remove_message_atomic(root, ids[2])
+            acts.kernel_replace_feed_range_atomic(root, ids[0], ids[3], ((ids[1], (TextChunk('B'),)),
+                                                                         (ids[2], (TextChunk('C'),))))
+        self.assertEqual(_texts(acts, root), ['B'])
+        self.assertEqual([message.id for _activity, message in after[0].edited_items], [ids[1]])
+        self.assertEqual(after[0].removed_ids, (ids[0], ids[3]))
+
+    def test_new_chunks_must_be_chunks(self):
+        kernel = self.make_units_kernel()
+        acts = kernel.activities
+        root, ids = FeedRangeKeepingTest._feed(self, kernel, 'ab')
+        with as_module('a'):
+            with self.assertRaises(TypeError):
+                acts.kernel_replace_feed_range_atomic(root, ids[0], ids[1], ((ids[0], ('не чанк',)),))
+        self.assertEqual(_texts(acts, root), ['a', 'b'])

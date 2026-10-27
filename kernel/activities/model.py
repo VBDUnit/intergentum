@@ -116,6 +116,9 @@ class MessagesPayload(EventPayload):
     #: У замены куска с сохранёнными (ТЗ `module_compress`, Я1): якорь каждой вставки по порядку `items` — новые
     #: встают между сохранёнными, цепочкой от `anchor_id` их не уложить. Пусто — цепочка, как у прочих пачек.
     item_anchor_ids: tuple = ()
+    #: У замены куска с сохранёнными (Я1-бис): `(activity_id, сообщение)` сохраняемых, которым заменены чанки —
+    #: живые объекты, мета и id прежние; для зеркала — правки конечного вида.
+    edited_items: tuple = ()
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
