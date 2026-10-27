@@ -24,6 +24,7 @@ from modules.mcp_tools.transports.base import HINTS
 from sync.async_floor import AsyncManualResetEvent
 from sync.atomic import Atomic
 from sync.collections_rw import ReadWriteDict
+from sync.errors import WaitExhaustedError
 
 LISTEN = 'net.http_server.listen'
 ACCEPT_BEGIN = 'net.http_server.accept.begin'
@@ -66,7 +67,10 @@ class CallbackReceiver:
         while True:
             leases = self._leases.get()
             if leases == CLOSING:
-                await self._settled.wait(lambda: self.ctx.is_alive)
+                try:
+                    await self._settled.wait(lambda: self.ctx.is_alive)
+                except WaitExhaustedError:
+                    raise ConnectionError('модуль выгружается: вход не начат') from None
                 continue
             if self._leases.compare_exchange(leases, leases + 1) == leases:
                 return None

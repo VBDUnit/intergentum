@@ -20,9 +20,7 @@ class ConfigsSettings:
     watch: bool = True
     discover: bool = True
     file_required: dict[str, bool] = dataclasses.field(default_factory=dict)
-    prefix: dict[str, str] = dataclasses.field(default_factory=dict)
     lift_default: str = 'when_possible'
-    lift: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass
@@ -88,7 +86,17 @@ class InputEntry:
 
 
 @dataclasses.dataclass
+class ServerEntry:
+    enabled: bool = True
+    source: str = ''
+    status: str = ''
+    lift: str = ''
+    prefix: str = ''
+
+
+@dataclasses.dataclass
 class ImportEntry:
+    title: str = ''
     enabled: bool = False
     path: str = ''
     status: str = ''
@@ -157,6 +165,7 @@ class McpToolsSettings:
     logging: LoggingSettings = dataclasses.field(default_factory=LoggingSettings)
     inhibitor: InhibitorSettings = dataclasses.field(default_factory=InhibitorSettings)
     roots: RootsSettings = dataclasses.field(default_factory=RootsSettings)
+    servers: dict[str, ServerEntry] = dataclasses.field(default_factory=dict)
     imports: dict[str, ImportEntry] = dataclasses.field(default_factory=dict)
     inputs: dict[str, InputEntry] = dataclasses.field(default_factory=dict)
 
@@ -211,7 +220,7 @@ def check(settings):
     if inhibitor.step_sec < 0 or inhibitor.max_pause_sec < 0:
         raise ValueError('настройки mcp_tools inhibitor.step_sec и inhibitor.max_pause_sec — не меньше 0')
     for name, policy in [('configs.lift_default', settings.configs.lift_default)] + [
-            (f'configs.lift.{server}', value) for server, value in settings.configs.lift.items()]:
+            (f'servers.{server}.lift', entry.lift) for server, entry in settings.servers.items() if entry.lift]:
         if policy not in LIFT_POLICIES:
             raise ValueError(f'настройка mcp_tools {name} — одно из {LIFT_POLICIES}, получено {policy!r}')
     if settings.logging.level not in LOG_LEVELS:

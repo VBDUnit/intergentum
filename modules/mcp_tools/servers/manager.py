@@ -12,6 +12,8 @@
 в порядке конфигов — так имя тула достаётся файлу (и серверу) ближе к началу списка, «кто первый встал, того и тапки»,
 не тому, кто быстрее поднялся. Подъём после смерти (вызов аватара мёртвого сервера) синхронизирует аватары сам.
 """
+import dataclasses
+
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.clock import ClockWaitAbandonedError
 from kernel.tools import ToolChanges, ToolNotFoundError
@@ -22,7 +24,9 @@ from modules.mcp_tools.lib import mcpwire
 from modules.mcp_tools.servers.connection import ServerConnection
 from modules.mcp_tools.transports import TRANSPORTS
 from modules.mcp_tools.servers.rerun import Rerun
+from modules.mcp_tools.servers.status import StatusWriter
 from sync.collections_rw import ReadWriteDict
+from sync.errors import WaitExhaustedError
 
 DOWN = 'down'
 STARTING = 'starting'
@@ -49,9 +53,11 @@ class ServerRecord:
     def liftable(self, settings):
         """Поднимать ли сервер после падения или неудачного старта (вопрос В1): политика `[configs].lift.<сервер>`
         (иначе `[configs].lift_default`) — `never` или `when_possible`; «возможно» — если транспорт умеет: локальный
-        процесс запускается заново, сетевой сервер — новым подключением и рукопожатием."""
+        процесс запускается заново, сетевой сервер — новым подключением и рукопожатием. Политика сервера —
+        `[servers.<сервер>].lift` (пусто — общая `[configs].lift_default`)."""
         transport = TRANSPORTS.get(self.config.transport)
-        policy = settings.configs.lift.get(self.config.name, settings.configs.lift_default)
+        entry = settings.servers.get(self.config.name)
+        policy = entry.lift if entry is not None and entry.lift else settings.configs.lift_default
         return transport is not None and transport.liftable and policy != 'never'
 
 
@@ -65,11 +71,20 @@ class McpServerManager:
         self.avatars = ReadWriteDict('mcp_tools.avatars')
         self.order = ()
         self._reloads = Rerun()
+        self.statuses = StatusWriter(self, notify_text)
 
     def _sane(self):
         return self.ctx.is_alive
 
     # --- конфиги ---
+
+    def effective(self, config):
+        """Запись конфига с тумблером настроек поверх: `[servers.<сервер>].enabled = false` — сервер выключен, как
+        если бы в его файле стояло `disabled` (чужой файл модуль не правит)."""
+        entry = self.settings.servers.get(config.name)
+        if entry is not None and not entry.enabled and not config.disabled:
+            return dataclasses.replace(config, disabled=True)
+        return config
 
     def configure(self, entries):
         """Записи серверов в порядке конфигов: пары (файл, `ServerConfig`). Имя сервера, уже пришедшее из файла выше
@@ -82,7 +97,7 @@ class McpServerManager:
                                               f'{file}: сервер {config.name!r} уже описан в файле {earlier.file} — '
                                               f'запись пропущена')
                 continue
-            self.records.set(config.name, ServerRecord(config, file))
+            self.records.set(config.name, ServerRecord(self.effective(config), file))
             order.append(config.name)
         self.order = tuple(order)
 
@@ -110,6 +125,16 @@ class McpServerManager:
                     self._sync(record, connection)
         except ClockWaitAbandonedError:
             return None
+        self.statuses.schedule()
+        return None
+
+    async def _watch_death_async(self, connection):
+        """Соединение умерло — обновить состояние сервера в настройках."""
+        try:
+            await connection.dead.wait(lambda: self.ctx.is_alive)
+        except WaitExhaustedError:
+            return None                 # модуль выгружается: писать некому
+        self.statuses.schedule()
         return None
 
     def _begin_lift(self, record, *, sync):
@@ -140,10 +165,14 @@ class McpServerManager:
                                               f'сервер MCP {record.config.name!r} не поднялся: {type(error).__name__}')
                 if connection is not None:
                     await connection.close_async()
+                self.statuses.schedule()
                 return None, record.failure
             record.connection, record.state, record.failure = connection, READY, None
             if sync:
                 self._sync(record, connection)
+            self.ctx.kernel_spawn_task_non_atomic(self._watch_death_async, connection,
+                                                  name=f'mcp: смерть сервера {record.config.name}')
+            self.statuses.schedule()
             return connection, None
         finally:
             record.lifting = None
@@ -320,7 +349,7 @@ class McpServerManager:
                                               f'{file}: сервер {config.name!r} уже описан в файле '
                                               f'{wanted[config.name][0]} — запись пропущена')
                 continue
-            wanted[config.name] = (file, config)
+            wanted[config.name] = (file, self.effective(config))
             order.append(config.name)
         for name in self.order:
             if name not in wanted:
@@ -352,6 +381,7 @@ class McpServerManager:
             connection, _ = await handle.result_async(self._sane)
             if connection is not None:
                 self._sync(record, connection)
+        self.statuses.schedule()
         return None
 
     async def _retire_async(self, record, *, drop_avatars):
@@ -372,9 +402,10 @@ class McpServerManager:
         for name, entry in self.settings.imports.items():
             if entry.enabled:
                 count = sum(1 for file, _config in entries if file == entry.path)
-                status = f'ошибка: {errors[entry.path]}' if entry.path in errors else f'подключено серверов: {count}'
+                status = self._text('import_error', reason=errors[entry.path]) if entry.path in errors else \
+                    self._text('import_connected', count=count)
             else:
-                status = 'найдено, выключено'
+                status = self._text('import_found')
             if status != entry.status:
                 changes[(f'imports.{name}', 'status')] = status
         if changes:
@@ -388,8 +419,8 @@ class McpServerManager:
         for source, path in sources.discover(self.ctx, sources.places(self.ctx)):
             if source.name not in self.settings.imports:
                 section = f'imports.{source.name}'
-                changes.update({(section, 'enabled'): False, (section, 'path'): path,
-                                (section, 'status'): 'найдено, выключено'})
+                changes.update({(section, 'title'): source.title, (section, 'enabled'): False,
+                                (section, 'path'): path, (section, 'status'): self._text('import_found')})
         if changes:
             await self.ctx.kernel_update_module_settings_async(changes)
         return None
@@ -416,6 +447,7 @@ class McpServerManager:
     # --- остановка ---
 
     async def shutdown_async(self):
+        await self.statuses.stop_async()
         for name in reversed(self.order):
             record = self.record(name)
             connection = record.connection if record is not None else None
