@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # поставки: microimg 1.3.0, SafeShell 0.4.2, TyphonHeavy 0.8.0
-tz = "module_images_canon_v113"                    # письмо канонической сессии 27.10
+area = "modules"                                  # microimg 1.3.0: импорт на Python 3.11
+tz = "module_images_py311"                         # письмо головной сессии 27.10
