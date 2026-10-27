@@ -68,8 +68,8 @@
 | `activity_menu_groups` | Ф | — | группы меню из реестра | `{groups: [{module, group, order, items}]}` | — | Э4 |
 | `activity_menu_state` | Ф | `activity, modules: [{module, items}], language` | параллельно `gui_activity_menu_state`; ответы — `menu_state` | `{}` (принято) | `out_of_zone`, `activity_gone` | Э4 |
 | `activity_menu_click` | Ф или Т | `activity, module, item, language` | пункт без `tool` — `gui_activity_menu_click` (Ф, `{error}`); с `tool` — вызов тула (Т) | `{error: None \| текст}` | `out_of_zone`, `activity_gone`, `no_function`, `floor_off` (для «Завершить немедленно») | Э4/Э5 |
-| `palette_list` | Ф | — | палитры из реестра (значок — содержимым с типом) | `{palettes: [{module, palette, title, help, hint, icon, order, color}]}` | — | Э4 |
-| `palette_items` | Ф | `module, palette, language` | `gui_palette_items` | `{items: [...]}` | `no_palette`, `no_function` | Э4 |
+| `palette_list` | Ф | `language` | палитры из реестра; `title`, `help`, `hint` — на языке окна (смена языка — переспросить); значок — байты файла `icon` с типом `icon_type` (`image/svg+xml` / `image/png`), нет файла — `None` | `{palettes: [{module, palette, title, help, hint, icon, icon_type, order, color}]}` | — | Э4 |
+| `palette_items` | Ф | `module, palette, language` | `gui_palette_items`; ответ модуля — как есть: `title`, `text` строкой или банком языков (выбирает фронтенд) | `{items: [{id, title, text, icon?, color?}]}` | `no_palette`, `no_function` | Э4 |
 | `palette_targets` | Ф | `module, palette, item, candidates` | `gui_palette_targets` (кандидаты — в зоне) | `{allow: [id]}` | `no_palette`, `no_function` | Э4 |
 | `palette_drop` | Т | `module, palette, item, activity, language` | `gui_palette_drop` → цепочка `calls` | итог цепочки | `no_target`, `already`, `denied`, … | Э5 |
 | `send_message` | Т | `activity, chunks: ({kind:'text', text} \| {kind:'upload', upload})` | `send_message` / `send_message_interroom` (§9.4 ТЗ), вложения за текстом | — | `empty_message`, `activity_gone`, `out_of_zone`, `upload_missing`, `upload_incomplete`, `denied` | Э5, вложения — Э6 |

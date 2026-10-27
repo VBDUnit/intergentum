@@ -32,8 +32,11 @@ def on_palette_items_changed(module, palette):
 
 async def on_all_modules_loaded(payload):
     ctx = state.CTX
-    found = await Scanner(ctx).scan()
-    state.CONTRIBUTIONS = found
+    try:
+        found = await Scanner(ctx).scan()
+        state.CONTRIBUTIONS = found
+    finally:
+        state.SCANNED.set()          # и при падении скана: права GUI выдаются без прав модулей, а не ждут вечно
     _register_viewers(ctx, found)
     subscribed = []
     for module in sorted({palette.module for palette in found.palettes}):

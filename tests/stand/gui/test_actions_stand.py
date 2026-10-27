@@ -4,6 +4,9 @@
 базовые тулы. Права GUI-активности при старте; печать вызова лентой GUI; итог — `command_result`; отказ
 распознавателя; неопознанный вызов; выбор тула пары по `[actions]`; цепочка палитры с `"$N"`; «Попросить закончить»
 через контекст действия; ротация хвоста ленты; команда на паузе мира."""
+import asyncio
+import importlib
+
 from kernel.entities.meta import AREA_GLOBAL
 from tests.stand.gui._support import MODULE, PROBE, as_module
 from tests.stand.gui.test_contributions_stand import ContributionsCase
@@ -59,6 +62,26 @@ class RightsTest(ActionsCase):
         self.assertTrue(all(message.author == emitter != self.activity_id for message in rights),
                         'автор права — эмиттер GUI (у корня комнаты — сама комната), не получательница')
         # Права строит настоящий модуль ролей (`roles_build_rights`), в ленту их кладёт gui — автор выше проверен.
+
+    async def test_grant_waits_for_the_gui_scan(self):
+        """GUI, поднятая стартом системы, выдаёт себе права раньше, чем кончился скан `.gui`: права модулей из
+        `.gui/rights` она обязана дождаться, а не потерять (найдено вживую 27.10: у GUI старта не было прав модулей)."""
+        rights = importlib.import_module('modules.gui.server.rights')
+        before = len([message for message in self.gui_feed() if self.meta(message).get('type') == 'tool'])
+        found = self.state.CONTRIBUTIONS
+        self.state.CONTRIBUTIONS = None
+        self.state.SCANNED.clear()
+        try:
+            granting = asyncio.ensure_future(rights.grant(self.state.CTX, self.activity_id))
+            await asyncio.sleep(0.2)
+            self.assertFalse(granting.done(), 'права выданы до конца скана — права модулей потеряны')
+            self.state.CONTRIBUTIONS = found
+            self.state.SCANNED.set()
+            self.assertEqual(await asyncio.wait_for(granting, 10), before,
+                             'после скана — все права: свои и из .gui/rights модулей')
+        finally:
+            self.state.CONTRIBUTIONS = found
+            self.state.SCANNED.set()
 
     async def test_strength_follows_position_in_the_room(self):
         rights = [message for message in self.gui_feed() if self.meta(message).get('type') == 'tool']
