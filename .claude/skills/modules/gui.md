@@ -105,8 +105,9 @@ gui_palette_drop(palette, item, activity, context) -> {calls: [{tool, args}]} | 
 ```
 Действие делает не функция: gui печатает `calls` лентой GUI-активности по очереди, следующий — после итога
 предыдущего, отказ — стоп. `"$1"`, `"$2"` в `args` — id активности, рождённой первым, вторым вызовом. Набор элементов
-поменялся — объяви пару `subscribe_palette_items_changed_event_async(обработчик)` /
-`unsubscribe_palette_items_changed_event_async(обработчик)`, обработчик получает имя палитры.
+поменялся — объяви пару `subscribe_palette_items_changed_event_atomic(обработчик)` /
+`unsubscribe_palette_items_changed_event_atomic(обработчик)` (атомарные: подписка — запись в реестр модуля, отписка —
+из синхронного `unload`), обработчик получает имя палитры.
 
 ### 2.8 «Уже было»
 Твой тул идемпотентен и ничего не сделал (навык уже есть) — поставь на своё последнее сообщение мету `tool_noop=true`.

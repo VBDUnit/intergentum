@@ -50,13 +50,13 @@
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "13d6e7a729bdc2577b81aa12b0caddb3"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "33b2375cd013255d7cc269182a30d1a2"
 "docs_ru/canon/architecture/modules/architecture_module_compress.md" = "b54aa3970b2d6f12a53e37adf56e324e"
-"docs_ru/canon/architecture/modules/architecture_module_documents.md" = "c837758eba650835d168c8bd4e3d1e7e"
+"docs_ru/canon/architecture/modules/architecture_module_documents.md" = "11468310ef41a1e1e13b6d606592a3e3"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "c28da43971974c2c8bf715270ca47360"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "2ec4bfb66e85937945babf6173df75b5"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "2e16814db4edc1ba336d02863e3c2a2c"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "3aa252d568d95fd0830e13afd38fe474"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "4309ae9317afd2e6003a3f6cf5e3f2b6"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "49ae4cc752a80106b79ecf0610971338"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "0c374f828a250c2f060867f07c225eae"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "c95915cbaa9b9dee68b73a26d1833392"
@@ -801,4 +801,9 @@ files = 153
 [[history]]
 date = "2026-10-27"
 verdict = "v26.113: ответы архитектора 27.10 — параметры эффектора в поле parameters действия сжатия (CompressionAction), не в meta; настройки модуля-поставщика воркер интерпретатора и воркер оболочки получают при старте (дверь kernel_read_settings_text_async, секреты маской; смена настроек — новые воркеры)"
+files = 153
+
+[[history]]
+date = "2026-10-27"
+verdict = "v26.114: письмо сессии gui 27.10 — options.view уточнён (viewer.options, простые значения, пределы), api.meta() бекенд-части и правила видимости/кеша, пара подписки palette_items_changed атомарная (решение 23.10), id в палитрах — объекты ядра против строки context.gui; documents — «тело и мета»; навыки modules/gui.md, viewers.md"
 files = 153
