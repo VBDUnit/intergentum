@@ -759,6 +759,60 @@ def _режим_формата(формат):
     return ФОРМАТ_В_РЕЖИМ.get(формат, "RGBA")
 
 
+# ── настройки модуля изображений ──
+
+def _настройка_модуля(раздел, ключ, по_умолчанию):
+    """ЕДИНСТВЕННОЕ место, откуда читаются настройки модуля изображений
+    (`modules/images/settings.toml`). Канон v26.112–113: в воркер TyphonHeavy их отдаёт модуль
+    `provider_settings` — словарь секций; нет поставщика — `{}`.
+
+    Нет самого модуля `provider_settings` (ImportError) — значение по умолчанию. Читается при
+    каждом обращении: оператор сменил настройку — новый воркер видит новое значение."""
+    try:
+        import provider_settings
+    except ImportError:
+        return по_умолчанию
+    секции = provider_settings.get("images")
+    секция = секции.get(раздел, {}) if isinstance(секции, dict) else {}
+    return секция.get(ключ, по_умолчанию) if isinstance(секция, dict) else по_умолчанию
+
+
+def _автоповорот():
+    """Выпрямлять ли снимок по пометке EXIF при открытии. По умолчанию — да (решение
+    владельца, п. 16): модели забывают про пометку и получают фото боком."""
+    return bool(_настройка_модуля("decode", "auto_orient", True))
+
+
+# ── повороты: transpose Pillow и пометка EXIF ──
+
+# Код Transpose Pillow → шаги microimg. rotate90 у microimg крутит ПО часовой, а ROTATE_90
+# Pillow — ПРОТИВ часовой.
+ШАГИ_ПОВОРОТА = {0: (("h",),), 1: (("v",),), 2: (("r", 3),), 3: (("r", 2),), 4: (("r", 1),),
+                 5: (("r", 3), ("v",)), 6: (("r", 1), ("v",))}
+
+# Пометка EXIF 0x0112 → код Transpose — как ImageOps.exif_transpose Pillow.
+# ⚠ Копия таблицы модуля (`ops.upright`/`EXIF_TURNS`): импортировать модуль фасаду нельзя.
+EXIF_В_ПОВОРОТ = {2: 0, 3: 3, 4: 1, 5: 5, 6: 4, 7: 6, 8: 2}
+
+
+def _повернуть_кадр(орг, кадр, код):
+    for шаг in ШАГИ_ПОВОРОТА[код]:
+        if шаг[0] == "h":
+            кадр = _вызвать(орг, imgcodec.flip_h, кадр)
+        elif шаг[0] == "v":
+            кадр = _вызвать(орг, imgcodec.flip_v, кадр)
+        else:
+            кадр = _вызвать(орг, imgcodec.rotate90, кадр, times=шаг[1])
+    return кадр
+
+
+def _пометка_exif(кадр):
+    """Пометка «как держали камеру» (1…8) из сведений кадра или None. Там mappingproxy."""
+    детали = getattr(кадр, "format_details", None) or {}
+    пометка = детали.get("exif_orientation") if hasattr(детали, "get") else None
+    return пометка if пометка in EXIF_В_ПОВОРОТ else None
+
+
 # ═════════════════════════ типы, видимые из языка ═════════════════════════
 
 @typhon_type
@@ -790,6 +844,9 @@ class Image:
         # ничего об этом не узнает: ошибки нет, картинка есть.
         self._повторы = повторы
         self._направление = направление
+        # Пометка EXIF, ещё НЕ применённая к пикселям (автоповорот выключен настройкой).
+        # После выпрямления пометка считается снятой — exif_transpose тогда ничего не делает.
+        self._пометка = None
         self._заряжено = 0
         self._заряжено_кадрами = 0
         if холст is not None:
@@ -1074,18 +1131,7 @@ class Image:
                 _не_то("method must be one of Image.Transpose.FLIP_LEFT_RIGHT, "
                        "FLIP_TOP_BOTTOM, ROTATE_90, ROTATE_180, ROTATE_270, TRANSPOSE, "
                        "TRANSVERSE")
-        кадр = self._живой().to_frame()
-        орг = self.milieu.organism
-        # rotate90 у microimg крутит ПО часовой; у Pillow ROTATE_90 — ПРОТИВ часовой.
-        шаги = {0: (("h",),), 1: (("v",),), 2: (("r", 3),), 3: (("r", 2),), 4: (("r", 1),),
-                5: (("r", 3), ("v",)), 6: (("r", 1), ("v",))}[код]
-        for шаг in шаги:
-            if шаг[0] == "h":
-                кадр = _вызвать(орг, imgcodec.flip_h, кадр)
-            elif шаг[0] == "v":
-                кадр = _вызвать(орг, imgcodec.flip_v, кадр)
-            else:
-                кадр = _вызвать(орг, imgcodec.rotate90, кадр, times=шаг[1])
+        кадр = _повернуть_кадр(self.milieu.organism, self._живой().to_frame(), код)
         return self._из_кадра(кадр)
 
     @typhon_visible(
@@ -2519,9 +2565,12 @@ class PillowLimitedSubset:
         "use open_vector. mode is 'r', as in Pillow — or 'RGB', 'RGBA', 'L', 'I;16' to "
         "decode straight into that mode. scale=2, 4 or 8 opens a JPEG at a half, quarter or "
         "eighth of its size, cut while decoding — far faster than opening in full and "
-        "resizing; for other formats scale must stay 1."
+        "resizing; for other formats scale must stay 1. A photo taken with the camera held "
+        "sideways (EXIF orientation tag) opens already upright, and img.size is the upright "
+        "size; ImageOps.exif_transpose(img) on it changes nothing."
         "~~Pillow's open() also takes a file object; here there are no file objects, so it "
-        "takes a name or the bytes.")
+        "takes a name or the bytes. Pillow opens a sideways photo as stored and leaves "
+        "turning it to ImageOps.exif_transpose; here it is turned on opening.")
     def open(self, fp: object, mode: str = "r", formats: list = None, scale: int = 1) -> "Image":
         self.milieu.organism.stress(1)
         data = _прочитать_файл(self.milieu, fp) if isinstance(fp, str) else fp
@@ -2562,11 +2611,18 @@ class PillowLimitedSubset:
         цель = ШИРОКИЙ_В_ФОРМАТ.get(кадры[0].pixel_format)
         if цель:
             кадры = [_вызвать(self.milieu.organism, imgcodec.convert, к, цель) for к in кадры]
+        пометка = _пометка_exif(кадры[0])
+        if пометка and _автоповорот():
+            код = EXIF_В_ПОВОРОТ[пометка]
+            кадры = [_повернуть_кадр(self.milieu.organism, к, код) for к in кадры]
+            пометка = None
         первый = кадры[0]
-        return Image(self.milieu, _кадр_в_холст(первый),
-                     _режим_формата(первый.pixel_format),
-                     кадры=кадры[1:],
-                     длительности=[длительность])
+        картинка = Image(self.milieu, _кадр_в_холст(первый),
+                         _режим_формата(первый.pixel_format),
+                         кадры=кадры[1:],
+                         длительности=[длительность])
+        картинка._пометка = пометка
+        return картинка
 
     @typhon_visible(
         "Pack several images into one montage and return it. captions is a list of "
@@ -3879,6 +3935,24 @@ class PillowOpsLimitedSubset:
         self.milieu.organism.stress(1)
         self._только(self._картинка(image), ("L", "RGB"), "invert")
         return image._по_таблице([255 - и for и in range(256)])
+
+    @typhon_visible(
+        "Turn a photo upright by its EXIF orientation, as Pillow's "
+        "ImageOps.exif_transpose(image): returns the upright image, or with in_place=True "
+        "turns this one and returns None. Image.open already does it, so on an opened "
+        "photo this is an unchanged copy.")
+    def exif_transpose(self, image: "Image", in_place: bool = False) -> "Image":
+        self.milieu.organism.stress(1)
+        картинка = self._картинка(image)
+        пометка = картинка._пометка
+        if not пометка:
+            return None if in_place else картинка.copy()
+        новая = картинка.transpose(EXIF_В_ПОВОРОТ[пометка])
+        if not in_place:
+            return новая
+        картинка._заменить_холст(новая)
+        картинка._пометка = None
+        return None
 
     @typhon_visible("Mirror left to right, as Pillow's ImageOps.mirror(image).")
     def mirror(self, image: "Image") -> "Image":

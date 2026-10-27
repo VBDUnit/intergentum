@@ -15,6 +15,7 @@ import unittest
 from tests._support.frames import as_module
 from tests.base import ROOT
 from tests._support.module_packages import load_modules
+from tests._support.waiting import wait_until_async
 from tests.stand.safe_shell import _support as shell_support
 from tests.stand.safe_shell._support import ShellStandCase
 
@@ -47,6 +48,16 @@ class ImagesCommandsStandCase(ShellStandCase):
         self.work = os.path.realpath(self.tmp_dir())
         self.lib = importlib.import_module(f'modules.{IMAGES}.lib.microimg')
 
+    def jpeg_turned(self, width, height, orientation):
+        """jpeg с пометкой EXIF «повернуть» (тег 0x0112) — сегмент APP1 руками сразу за SOI."""
+        import struct
+        frame = self.lib.make_frame(width, height, 'bgra8', bytes((10, 20, 200, 255)) * (width * height))
+        data = self.lib.encode_jpeg(frame, quality=95)
+        tiff = b'MM\x00*' + struct.pack('>I', 8) + struct.pack('>H', 1) + struct.pack('>HHIHH', 0x0112, 3, 1,
+                                                                                       orientation, 0) + b'\0\0\0\0'
+        app1 = b'Exif\x00\x00' + tiff
+        return data[:2] + b'\xff\xe1' + struct.pack('>H', len(app1) + 2) + app1 + data[2:]
+
     def png(self, width, height):
         frame = self.lib.make_frame(width, height, 'bgra8', bytes((10, 20, 200, 255)) * (width * height))
         return self.lib.encode_png(frame)
@@ -55,7 +66,8 @@ class ImagesCommandsStandCase(ShellStandCase):
 class CommandsTest(ImagesCommandsStandCase):
     async def test_commands_join_the_shell(self):
         names = set(self.module_state.COMMANDS)
-        self.assertTrue({'convert', 'composite', 'identify', 'compare', 'montage', 'rsvg-convert'} <= names, names)
+        self.assertTrue({'convert', 'composite', 'identify', 'compare', 'montage', 'rsvg-convert', 'apngasm', 'apngdis',
+                         'jp2a'} <= names, names)
         self.assertNotIn('mogrify', names)
         self.assertEqual(self.notifications(self.kernel, 'safe_shell.command_load_failed'), ())
         self.assertEqual(self.notifications(self.kernel, 'safe_shell.command_conflict'), ())
@@ -77,6 +89,31 @@ class CommandsTest(ImagesCommandsStandCase):
         text = self.text_of(await self.call(f'mogrify -resize 50% {self.work}/in.png', 'mogrify, convert',
                                             paths=f'{self.work} rw'))
         self.assertNotIn('[exit code: 0]', text, text)
+
+    async def size_after_convert(self):
+        work = self.work
+        text = self.text_of(await self.call(f'convert {work}/side.jpg {work}/out.png && identify {work}/out.png',
+                                            'convert, identify', paths=f'{work} rw'))
+        self.assertIn('[exit code: 0]', text, text)
+        return text.split('out.png PNG ')[1].split()[0]
+
+    async def test_auto_orient_setting_of_images_reaches_the_shell_worker(self):
+        """Решение владельца 27.10 (v26.112–113): команды при декодировании ставят снимок прямо по EXIF, пока
+        `[decode].auto_orient` модуля изображений включён; выключил оператор — safe_shell отдаёт новые настройки
+        поставщика новому поколению воркеров (`Host.renew`), и снимок остаётся как записан."""
+        self.put('side.jpg', self.jpeg_turned(40, 20, 6))
+        self.assertEqual(await self.size_after_convert(), '20x40')
+        state, modules = self.module_state, self.kernel.modules
+        before = state.HOST.generation
+        await modules.kernel_update_module_settings_async(IMAGES, {('decode', 'auto_orient'): False})
+        try:
+            await wait_until_async(lambda: state.HOST.generation > before, seconds=30)
+            self.assertIs(state.PROVIDER_SETTINGS[IMAGES]['decode']['auto_orient'], False)
+            self.assertEqual(await self.size_after_convert(), '40x20')
+        finally:
+            await modules.kernel_update_module_settings_async(IMAGES, {('decode', 'auto_orient'): True})
+            await wait_until_async(lambda: state.PROVIDER_SETTINGS[IMAGES]['decode']['auto_orient'] is True,
+                                   seconds=30)
 
     async def test_worker_gets_the_module_lib_and_versions_must_agree(self):
         """Воркер оболочки кладёт в путь импорта `lib/` модуля, давшего команды (решение владельца 27.10); модуль с

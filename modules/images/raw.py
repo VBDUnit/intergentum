@@ -72,16 +72,25 @@ def frame_count(chunk):
 
 def from_bytes(chunk, data):
     """Тело сырого чанка (байты) + его мета → анимация либы."""
-    meta = info(chunk)
     found, bounds = chunk.meta.find_visible(BOUNDS_KEY)
-    if not found or not isinstance(bounds, list) or not bounds:
+    return from_values(info(chunk), bounds if found else None, data, chunk.diagnostic_name)
+
+
+def from_values(meta, bounds, data, name):
+    """Тело сырого чанка + значения его меты (`images.raw`, `images.frame_bounds` или `None`) → анимация либы; `name` —
+    имя чанка для текста ошибки."""
+    if not isinstance(meta, dict):
+        raise RawError(f'raw image chunk {name} carries no {RAW_KEY} meta')
+    if not isinstance(bounds, list) or not bounds:
         bounds = [[0, -1]]
-    width, height, pixel_format = meta['width_px'], meta['height_px'], meta['pixel_format']
+    width, height, pixel_format = meta.get('width_px'), meta.get('height_px'), meta.get('pixel_format')
+    if not (isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0):
+        raise RawError(f'raw image chunk {name}: {RAW_KEY} has no positive width_px and height_px')
     if pixel_format not in formats.RAW_FORMATS:
-        raise RawError(f'raw image chunk {chunk.diagnostic_name}: pixel format {pixel_format!r} is not a raw format')
+        raise RawError(f'raw image chunk {name}: pixel format {pixel_format!r} is not a raw format')
     size = width * height * microimg.bytes_per_pixel(pixel_format)
     if size * len(bounds) != len(data):
-        raise RawError(f'raw image chunk {chunk.diagnostic_name}: {len(data)} bytes, expected {size * len(bounds)}')
+        raise RawError(f'raw image chunk {name}: {len(data)} bytes, expected {size * len(bounds)}')
     numerator, denominator = meta.get('pixel_aspect') or (1, 1)
     frames = []
     for offset, duration in bounds:

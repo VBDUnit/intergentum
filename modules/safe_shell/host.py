@@ -263,7 +263,8 @@ class ActsHost:
 
     def set_provider_settings(self, blob):
         """Настройки модулей-поставщиков одним блоком 078 (`providers.refresh`): воркеры, запущенные после этого,
-        получают их модулем `provider_settings` (арх §0.5, v26.113). Уже запущенные доживают с прежними."""
+        получают их модулем `provider_settings` (арх §0.5, v26.113). Новое поколение для уже запущенных поднимает
+        `providers.on_settings_changed` (`Host.renew`)."""
         self._provider_settings = bytes(blob)
 
     def set_import_paths(self, paths):

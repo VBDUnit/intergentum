@@ -12,9 +12,14 @@
 - `op = "frame"` (`args.index`) — один кадр анимации png (покадровый просмотр);
 - `op = "info"` — размеры, число кадров и их длительности словарём.
 
+Сырьё конвейера (`image/bgra8` и родня; решение владельца 27.10) показывается: размеры и формат — в мете чанка
+`images.raw` и `images.frame_bounds`, которую бекенду отдаёт `api.meta()` gui (арх gui §8, v26.114); `png`, `frame` и
+`info` работают с ним как с любым растром.
+
 Ожидаемый отказ (не картинка, вектор там, где нужен растр, нет такого кадра, битый файл, сырьё без меты) —
 ответ-структура `{'error': код}`: кадр показывает человеку свою надпись по коду. Исключение — только поломка (неизвестная `op` —
 ошибка вызывающего кода): gui отвечает 502 и пишет оповещение (договор gui, ответ 27.10 п. 8)."""
+from kernel.entities.meta import AREA_SEMILOCAL, MetaKey
 from kernel.multimodal import EffectorExecutionError
 from modules.images import formats, measure, raw, state
 from modules.images.tools.common import effector, save
@@ -24,8 +29,7 @@ OPS = ('png', 'svg', 'frame', 'info')
 STRUCT = 'application/x-fmaos-record'
 #: Коды ожидаемых отказов — кадр знает их и пишет человеку на языке окна.
 NOT_IMAGE, NOT_RASTER, NOT_METAFILE, NO_FRAME, BROKEN = 'not_image', 'not_raster', 'not_metafile', 'no_frame', 'broken'
-#: Сырьё конвейера (`image/bgra8` …): размеры и формат — в мете `images.raw`, а `api` gui меты пока не отдаёт (арх gui
-#: §8, v26.112 — за сессией gui); до неё — ожидаемый отказ этим кодом.
+#: Сырьё конвейера (`image/bgra8` …) без меты `images.raw` (или с метой, которая расходится с телом) — показать нечем.
 RAW_NEEDS_META = 'raw_needs_meta'
 
 
@@ -40,6 +44,17 @@ class _Refused(Exception):
 async def _chunk(api):
     data = bytes(await api.read_all_async())
     return state.CTX.kernel_create_binary_chunk_from_bytes_atomic(data, type_hint=api.type_hint, extension='bin'), data
+
+
+def _raw_image(api, data, chunk_id):
+    """Сырой чанк: тело + мета `images.raw` / `images.frame_bounds` из снимка меты gui (`api.meta()`, полные имена
+    ключей; писатель — этот модуль) → анимация либы."""
+    found, owner = api.meta(), state.CTX.module_name
+    meta, bounds = (found.get(MetaKey(AREA_SEMILOCAL, key, owner).full) for key in (raw.RAW_KEY, raw.BOUNDS_KEY))
+    try:
+        return raw.from_values(meta, bounds, data, chunk_id)
+    except raw.RawError:
+        raise _Refused(RAW_NEEDS_META) from None
 
 
 def _format(data):
@@ -61,9 +76,10 @@ async def _bytes(chunk):
     return bytes(await chunk.read_all_async())
 
 
-async def _render(op, args, api):
+async def _render(chunk_id, op, args, api):
     if api.type_hint in formats.RAW_HINTS:
-        raise _Refused(RAW_NEEDS_META)
+        image = _raw_image(api, bytes(await api.read_all_async()), chunk_id)
+        return await _show(op, args, image, image.frames[0].meta.pixel_format)
     chunk, data = await _chunk(api)
     if op == 'info':
         fmt = _format(data)
@@ -78,7 +94,18 @@ async def _render(op, args, api):
             raise _Refused(NOT_METAFILE)
         made = await effector('converter_image_metafile_to_svg').invoke_async(chunk)
         return 'image/svg+xml', await _bytes(made)
-    image = await _decoded(chunk, data)
+    return await _show(op, args, await _decoded(chunk, data), _format(data).name)
+
+
+async def _show(op, args, image, fmt):
+    """Растр либы → ответ кадру: `info` — сведения (`fmt` — имя формата), `frame` — кадр png, `png` — png или apng."""
+    if op == 'info':
+        return STRUCT, {'width_px': image.frames[0].meta.width, 'height_px': image.frames[0].meta.height,
+                        'frame_count': image.meta.frame_count,
+                        'durations_ms': [frame.meta.duration_ms for frame in image.frames]
+                        if image.meta.frame_count > 1 else [], 'format': fmt}
+    if op == 'svg':
+        raise _Refused(NOT_METAFILE)
     if op == 'frame':
         index = int(args.get('index', 0))
         if not 0 <= index < image.meta.frame_count:
@@ -93,7 +120,7 @@ async def render_image_view(chunk_id, op, args, api):
     if op not in OPS:
         raise ValueError(f'op is one of {", ".join(OPS)}, got {op!r}')
     try:
-        return await _render(op, args, api)
+        return await _render(chunk_id, op, args, api)
     except _Refused as refusal:
         return STRUCT, {'error': refusal.code}
     except (microimg.ImageError, EffectorExecutionError):
