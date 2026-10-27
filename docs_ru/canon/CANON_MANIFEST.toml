@@ -22,7 +22,7 @@
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "5fff9060d4e484c3f00f7cbd7b54be30"
-"docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "db3492fce1e1e3d39c69ace874f5bab4"
+"docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "13933503fc363289d3ae6b10ffc13ce3"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "096c4c5ff1b5c177d390c0ce52a8c520"
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "c924efc6baa5641caf30e579de199bfc"
 "docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "9be444a08a45bee222a15a1dbbb34610"
@@ -101,7 +101,7 @@
 "docs_ru/canon/concept/kernel/concept_050_events.md" = "baa9e623c804ef4c9c80cf6d0c3e5e26"
 "docs_ru/canon/concept/kernel/concept_060_modules.md" = "636836e0cace98e7fd545e5cfe63b68f"
 "docs_ru/canon/concept/kernel/concept_070_lifecycle.md" = "56e016587f581542a67f98219b932947"
-"docs_ru/canon/concept/kernel/concept_075_stdio_protocol.md" = "7c9ac14a02e5cda81c4dbf9a84217140"
+"docs_ru/canon/concept/kernel/concept_075_stdio_protocol.md" = "86f43cfe7176d6f602a1171f93d8f773"
 "docs_ru/canon/concept/kernel/concept_078_binary_serialization.md" = "06ba69e3d50ac8733d323284f7daaba8"
 "docs_ru/canon/concept/kernel/concept_080_errors.md" = "e194e3848e5121f5d76f07fe7dcb28b9"
 "docs_ru/canon/concept/kernel/concept_085_generation_sync.md" = "5b6b3bf62517cf490ad60c456ffb64a8"
@@ -866,4 +866,9 @@ files = 153
 [[history]]
 date = "2026-10-27"
 verdict = "v26.126: модуль документов перед первым заходом, решения владельца 27.10 — восемь либ (пять пакетов microdoc), растр своей копией microimg (модуль картинок не нужен), office в рендере и просмотрщике (microviz 1.0.1), без подписки на паузу, алиасы аргументов до механики ядра, find_documents/merge_pdf/split_pdf/office→pdf отложены, графики и формулы в пуле; концепт по тем же решениям; images — microimg 1.3.1"
+files = 153
+
+[[history]]
+date = "2026-10-27"
+verdict = "v26.127: решение архитектора 27.10 (б) — точка входа переключает консоль Windows (stdin/stdout) на UTF-8 65001 и возвращает прежние страницы при выходе; пайп не трогается; ошибка — строка в stderr; ядро не знает (070 §2 шаг 1, концепт 075)"
 files = 153
