@@ -6,7 +6,7 @@
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 from kernel.entities.chunks import TextChunk
-from kernel.multimodal import Field, Processor, SingleShotSession
+from kernel.multimodal import AsyncSingleShotSession, Field, Processor, SingleShotSession
 from kernel.multimodal.effectors import UNIVERSAL_BINARY_AND_TEXT
 
 #: Сколько раз звали «LLM» и с каким числом чанков — по порядку (пачки видны тесту).
@@ -51,3 +51,26 @@ def broken():
 
 def grow():
     return Processor(name='processor_test_grow', session=Grow, types=('text/plain',), max_duration=30.0)
+
+
+#: Ворота «медленной LLM»: тест держит сжатие посреди фазы, пока меняет живую ленту (события слоя `sync`).
+GATE = {}
+
+
+class GatedLlm(AsyncSingleShotSession):
+    """«LLM», которая ждёт ворот теста: открыты — отвечает выжимкой."""
+
+    async def process(self, input, parameters):
+        chunks = _texts(input)
+        CALLS.append((len(chunks), None))
+        entered = GATE.get('entered')
+        if entered is not None:
+            entered.set()
+        await GATE['open'].wait(lambda: True)
+        return TextChunk(f'summary of {len(chunks)} chunk(s)')
+
+
+def gated_llm():
+    return Processor(name='processor_any_llm', session=GatedLlm, universality=UNIVERSAL_BINARY_AND_TEXT,
+                     parameters=(Field('system_prompt', 'str', default=''), Field('model_selector', default=None)),
+                     max_duration=60.0)

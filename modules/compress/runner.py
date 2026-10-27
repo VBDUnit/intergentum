@@ -9,8 +9,8 @@
 
 Порядок исполнения — дословно концепт: перед каждым действием проверка целей (достигнуты — выход из всей процедуры);
 после итерации фазы — флаги «результат пачки» снимаются, пустые сообщения удаляются, бесполезность считается по
-метрикам «стала ли хоть одна строго меньше». Сообщения с `compress.disable > 0` (или `true` руками) машина не трогает:
-они стоят на своих местах, их чанки в метрики не входят. Результат слияния встаёт на место первого сообщения пачки.
+метрикам «стала ли хоть одна строго меньше». Несжимаемые (`compress.disable` активен — `Meta.is_in_scope` ядра: число
+> 0, `true` руками или живая запись скоупа) машина не трогает: они стоят на своих местах, их чанки в метрики не входят. Результат слияния встаёт на место первого сообщения пачки.
 # CANON-QUESTION: место результата слияния канон не называет; выбрано «на месте первого слитого» — так незатронутое
 # сообщение (слот тула) остаётся после дайджеста, в который ушёл его вызов.
 
@@ -79,21 +79,15 @@ def _origin_chunks(message):
     return list(chunks)
 
 
-def _visible_meta(message):
-    """Видимая мета сообщения парами `(имя, значение)`: у живого — двери меты, у снимка — его пары."""
-    if hasattr(message.meta, 'pairs'):
-        return tuple((key.name, value) for key, value in message.meta.pairs())
-    return tuple((key.name, value) for key, value in message.meta)
+def _has_meta(message):
+    """Есть ли у сообщения видимая мета: у живого — двери меты, у снимка — его пары."""
+    return bool(message.meta.keys() if hasattr(message.meta, 'keys') else message.meta)
 
 
 def is_disabled(message):
-    """`compress.disable` > 0 — счётчик держателей; `true`, поставленное руками, — как 1 (концепт «Исключения»)."""
-    for name, value in _visible_meta(message):
-        if name == DISABLE_KEY:
-            if value is True:
-                return True
-            return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
-    return False
+    """Несжимаемо ли живое сообщение: `compress.disable` активен по правилу ядра (счётчик держателей > 0, `true`
+    руками, живая запись скоупа — `Meta.is_in_scope`)."""
+    return message.meta.is_in_scope(AREA_GLOBAL, DISABLE_KEY)
 
 
 def _size(chunk):
@@ -109,16 +103,18 @@ class CompressionRun:
     узнать): шаблоны видят её как `{{chunk.meta.*}}` поверх меты чанка; `model_selector` — модель LLM-действий на
     этот вызов поверх политики (TODO арх §18 v26.36)."""
 
-    def __init__(self, ctx, policy, messages, *, context_meta=None, model_selector=None):
+    def __init__(self, ctx, policy, messages, *, excluded=None, context_meta=None, model_selector=None):
+        """`messages` — живые или свободные сообщения либо снимки ленты; у снимков несжимаемые называет вызывающий
+        (`excluded` — id, решённые по живым сообщениям): у снимка нет двери меты, правило ядра на нём не спросить."""
         self._ctx = ctx
         self._policy = policy
         self._context_meta = dict(context_meta or {})
         self._model_selector = model_selector
         self._entries = []
         for message in messages:
-            excluded = is_disabled(message)
+            protected = message.id in excluded if excluded is not None else is_disabled(message)
             self._entries.append(Entry(origin=message, chunks=_origin_chunks(message), author=message.author,
-                                       excluded=excluded, has_meta=bool(_visible_meta(message))))
+                                       excluded=protected, has_meta=_has_meta(message)))
         self._trees = {}
         self._measures = {}
         self._checks = {}

@@ -7,11 +7,11 @@
 
 Вне ленты меты в новые сообщения не переносится никогда (решение архитектора 27.10): сообщение, которое осталось как
 было, возвращается тем же объектом; сообщение с новыми чанками и результат слияния — новыми сообщениями без меты.
-`compress_feed` — ленточная обёртка с вливанием — этап С3."""
+`compress_feed` — ленточная обёртка с атомарным вливанием (`feed.py`)."""
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.modules import FUNCTION_ASYNC
-from modules.compress import catalog, runner, state
+from modules.compress import catalog, feed, runner, state
 
 
 async def _run(messages, policy, context_meta, model_selector):
@@ -35,7 +35,7 @@ def _messages(entries):
 
 
 async def compress_messages(messages, policy=None, model_selector=None):
-    """Набор сообщений (живые, свободные или снимки ленты с настоящими чанками) → (сообщения результата, отчёт).
+    """Набор сообщений (живые или свободные) → (сообщения результата, отчёт).
     Провал политики — исходный набор как был и отчёт с причиной."""
     messages = tuple(messages)
     result = await _run(messages, policy, None, model_selector)
@@ -68,6 +68,8 @@ async def compress_text(text, policy=None, context_meta=None, model_selector=Non
 
 
 FUNCTIONS = (
+    ('compress_feed', feed.compress_feed, FUNCTION_ASYNC,
+     'Сжать кусок ленты активности (по умолчанию всю) и атомарно влить результат → отчёт; несжимаемые не трогаются.'),
     ('compress_messages', compress_messages, FUNCTION_ASYNC,
      'Сжать набор сообщений политикой (имя, структура или по умолчанию) → (сообщения, отчёт); вне ленты.'),
     ('compress_chunks', compress_chunks, FUNCTION_ASYNC,
