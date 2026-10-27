@@ -155,6 +155,9 @@ class McpServerManager:
         from modules.mcp_tools.feedback import progress, roots, sampling
         from modules.mcp_tools.lib.mcpwire import session as wire_session, tools as wire_tools
         can_sample = sampling.inference_available(self.ctx)
+        # TODO(М7, элицитация): возможность `elicitation` не объявляется — механика «задать вопрос» в системе ещё не
+        # решена архитектором (дизайн-записка `design_mcp_tools_concept_mapping.md` §9); `elicitation/create` получает
+        # «метод не поддерживается».
         connection = ServerConnection(self.ctx, config, self.settings, wire_session.client_capabilities(
             roots=True, roots_list_changed=True, sampling=can_sample))
         connection.notifications.register(wire_tools.PROGRESS, progress.on_progress)
