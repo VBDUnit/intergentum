@@ -1086,6 +1086,7 @@ tool = [
     "write_binary_file",
     "write_file",
     "write_query",
+    "write_secret_setting",
     "write_settings",
     "zbarimg",
     "zint",
@@ -1217,6 +1218,7 @@ event_derived = [
     "after_kernel_set_global_variable_atomic",
     "after_kernel_set_main_room_atomic",
     "after_kernel_set_protected_setting_non_atomic",
+    "after_kernel_set_settings_secret_async",
     "after_kernel_set_snapshot_long_atomic",
     "after_kernel_set_tool_enabled_atomic",
     "after_kernel_shadow_act_atomic",
@@ -1302,6 +1304,7 @@ event_derived = [
     "before_kernel_set_global_variable_atomic",
     "before_kernel_set_main_room_atomic",
     "before_kernel_set_protected_setting_non_atomic",
+    "before_kernel_set_settings_secret_async",
     "before_kernel_set_snapshot_long_atomic",
     "before_kernel_set_tool_enabled_atomic",
     "before_kernel_shadow_act_atomic",
@@ -2182,12 +2185,12 @@ global_variable = 5
 act = 153
 assertion = 223
 effector = 41
-tool = 242
+tool = 243
 event_semantic = 44
-event_derived = 173
+event_derived = 175
 event_module = 26
 meta_key = 87
 setting = 467
 notification = 222
 module = 43
-conflicts = 47
+conflicts = 46

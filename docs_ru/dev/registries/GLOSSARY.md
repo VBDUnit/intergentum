@@ -10,15 +10,15 @@
 | Акты внешнего взаимодействия | 153 |
 | Утверждения | 223 |
 | Эффекторы | 41 |
-| Тулы | 242 |
+| Тулы | 243 |
 | События смысловые | 44 |
-| События производные | 173 |
+| События производные | 175 |
 | События модулей | 26 |
 | Ключи меты | 87 |
 | Настройки | 467 |
 | Оповещения | 222 |
 | Модули | 43 |
-| **Конфликты** | **47** |
+| **Конфликты** | **46** |
 
 ### Пропущено по правилам
 
@@ -372,7 +372,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_set_protected_setting_async` | — | kernel/modules/context.py:301, kernel/modules/manager.py:926, kernel/modules/protocol.py:48 |  |
 | `kernel_set_protected_setting_non_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:285, kernel/modules/manager.py:901, kernel/modules/protocol.py:40 |  |
 | `kernel_set_room_shell_state_atomic` | — | kernel/activities/manager.py:1701 |  |
-| `kernel_set_settings_secret_async` | — | kernel/modules/context.py:268, kernel/modules/manager.py:1164, kernel/modules/protocol.py:60 |  |
+| `kernel_set_settings_secret_async` | docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/modules/appendix_gui_settings_markup.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md, docs_ru/canon/architecture/modules/architecture_module_gui.md | kernel/modules/context.py:268, kernel/modules/manager.py:1164, kernel/modules/protocol.py:60 |  |
 | `kernel_set_snapshot_long_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/context.py:378, kernel/modules/protocol.py:83, kernel/snapshots/manager.py:656 |  |
 | `kernel_set_tool_enabled_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | kernel/modules/context.py:1393, kernel/modules/protocol.py:500, kernel/tools/manager.py:533 |  |
 | `kernel_shadow_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:443, kernel/modules/context.py:650, kernel/modules/protocol.py:201 |  |
@@ -1143,6 +1143,7 @@ _имена, которыми агент зовёт действие из лен
 | `write_binary_file` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `write_file` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `write_query` | docs_ru/canon/architecture/modules/architecture_module_local_db.md | — |  |
+| `write_secret_setting` | docs_ru/canon/architecture/modules/architecture_module_basic_tools.md | — |  |
 | `write_settings` | docs_ru/canon/architecture/modules/architecture_module_basic_tools.md | — |  |
 | `zbarimg` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
 | `zint` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
@@ -1282,6 +1283,7 @@ _выводятся из мутирующих операций ядра_
 | `after_kernel_set_global_variable_atomic` | — | — | выведено из kernel_set_global_variable_atomic |
 | `after_kernel_set_main_room_atomic` | — | — | выведено из kernel_set_main_room_atomic |
 | `after_kernel_set_protected_setting_non_atomic` | — | — | выведено из kernel_set_protected_setting_non_atomic |
+| `after_kernel_set_settings_secret_async` | — | — | выведено из kernel_set_settings_secret_async |
 | `after_kernel_set_snapshot_long_atomic` | — | — | выведено из kernel_set_snapshot_long_atomic |
 | `after_kernel_set_tool_enabled_atomic` | — | — | выведено из kernel_set_tool_enabled_atomic |
 | `after_kernel_shadow_act_atomic` | — | — | выведено из kernel_shadow_act_atomic |
@@ -1367,6 +1369,7 @@ _выводятся из мутирующих операций ядра_
 | `before_kernel_set_global_variable_atomic` | — | — | выведено из kernel_set_global_variable_atomic |
 | `before_kernel_set_main_room_atomic` | — | — | выведено из kernel_set_main_room_atomic |
 | `before_kernel_set_protected_setting_non_atomic` | — | — | выведено из kernel_set_protected_setting_non_atomic |
+| `before_kernel_set_settings_secret_async` | — | — | выведено из kernel_set_settings_secret_async |
 | `before_kernel_set_snapshot_long_atomic` | — | — | выведено из kernel_set_snapshot_long_atomic |
 | `before_kernel_set_tool_enabled_atomic` | — | — | выведено из kernel_set_tool_enabled_atomic |
 | `before_kernel_shadow_act_atomic` | — | — | выведено из kernel_shadow_act_atomic |
@@ -2304,7 +2307,6 @@ _канонические имена по именам арх-доков_
 - `kernel_send_globals_snapshot_atomic` — есть в коде (kernel/channels/manager.py:286), нет в доках
 - `kernel_set_protected_setting_async` — есть в коде (kernel/modules/context.py:301, kernel/modules/manager.py:926, kernel/modules/protocol.py:48), нет в доках
 - `kernel_set_room_shell_state_atomic` — есть в коде (kernel/activities/manager.py:1701), нет в доках
-- `kernel_set_settings_secret_async` — есть в коде (kernel/modules/context.py:268, kernel/modules/manager.py:1164, kernel/modules/protocol.py:60), нет в доках
 - `kernel_start_broadcast_atomic` — есть в коде (kernel/channels/manager.py:412), нет в доках
 - `kernel_stop_tool_executions_of_atomic` — есть в коде (kernel/tools/manager.py:560), нет в доках
 - `kernel_unregister_all_public_functions_of_atomic` — есть в коде (kernel/modules/manager.py:1333), нет в доках
