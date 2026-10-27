@@ -29,7 +29,7 @@ class ServerSettings:
 
 @dataclasses.dataclass
 class StreamSettings:
-    tick_ms: int = 500
+    fps: int = 10
     ring_size: int = 512
     session_buffer_max: int = 8 * 1024 * 1024
     write_timeout_s: int = 5
@@ -134,7 +134,7 @@ class GuiSettings:
 #: Нижние (и верхние) границы таблицы §13: путь → (минимум, максимум | None).
 RANGES = (
     ('server.port', 1, 65535),
-    ('stream.tick_ms', 50, None),
+    ('stream.fps', 1, 20),
     ('stream.ring_size', 16, None),
     ('stream.session_buffer_max', 64 * 1024, None),
     ('stream.write_timeout_s', 1, None),

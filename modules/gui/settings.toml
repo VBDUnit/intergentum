@@ -52,12 +52,12 @@ open_browser = true
 #@ title = { ru = "Трансляция", en = "Streaming" }
 #@ advanced = true
 [stream]
-#@ title = { ru = "Такт трансляции", en = "Streaming tick" }
-#@ help = { ru = "Как часто мир снимается и уходит в браузеры. Не меньше 50 мс.", en = "How often the world is captured and sent to browsers. At least 50 ms." }
-#@ type = "duration"
-#@ unit = "ms"
-#@ default = 500
-tick_ms = 500
+#@ title = { ru = "Кадров в секунду", en = "Frames per second" }
+#@ help = { ru = "Сколько раз в секунду мир снимается и уходит в браузеры. Когда в мире тихо, уходит только короткий пульс. От 1 до 20.", en = "How many times per second the world is captured and sent to browsers. When the world is quiet, only a short pulse goes out. From 1 to 20." }
+#@ min = 1
+#@ max = 20
+#@ default = 10
+fps = 10
 #@ title = { ru = "Кольцо докатки", en = "Catch-up ring" }
 #@ help = { ru = "Сколько последних записей потока помнит сервер, чтобы переподключённый браузер догнал без полного снимка. Не меньше 16.", en = "How many last stream records the server keeps so a reconnected browser catches up without a full snapshot. At least 16." }
 #@ default = 512

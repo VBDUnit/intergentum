@@ -328,7 +328,7 @@ webp, woff2, ico, json, map, wasm; прочее — `application/octet-stream`);
 
 ### 8.2 Тикер
 
-Раз в `[stream].tick_ms` (реальное время, §5.5): `try_capture_p_frame_async()` →
+`[stream].fps` раз в секунду (реальное время, §5.5; канон v26.104 — было `tick_ms`): `try_capture_p_frame_async()` →
 - P-кадр не вырожденный → позиция +1 → в кольцо (`[stream].ring_size`) → отдача всем сессиям; запись — `STREAM_FRAME`
   (`protocol.md` §3);
 - вырожденный P (4 байта) → пульс всем, мимо кольца, позиция не растёт;

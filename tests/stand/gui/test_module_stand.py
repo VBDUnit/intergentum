@@ -25,8 +25,8 @@ class ModuleLifecycleTest(GuiStandCase):
         self.assertEqual((settings.server.bind, settings.server.port, settings.server.open_browser),
                          ('127.0.0.1', 8080, True))
         self.assertEqual(settings.server.users, [])
-        self.assertEqual((settings.stream.tick_ms, settings.stream.ring_size, settings.stream.session_buffer_max,
-                          settings.stream.write_timeout_s), (500, 512, 8 * 1024 * 1024, 5))
+        self.assertEqual((settings.stream.fps, settings.stream.ring_size, settings.stream.session_buffer_max,
+                          settings.stream.write_timeout_s), (10, 512, 8 * 1024 * 1024, 5))
         self.assertEqual((settings.limits.command_body_max, settings.limits.chunk_upload_max),
                          (1024 * 1024, 64 * 1024 * 1024))
         self.assertEqual((settings.feed.keep_last, settings.menu.state_timeout_s, settings.create_agent.empty_max),
@@ -50,7 +50,7 @@ class ModuleLifecycleTest(GuiStandCase):
         good = schema.GuiSettings()
         self.assertIs(schema.check(good), good)
         for change, needle in ((lambda s: setattr(s.server, 'port', 0), 'port'),
-                               (lambda s: setattr(s.stream, 'tick_ms', 10), 'tick_ms'),
+                               (lambda s: setattr(s.stream, 'fps', 50), 'fps'),
                                (lambda s: setattr(s.server, 'tls_cert', 'a.pem'), 'парой'),
                                (lambda s: s.server.users.extend([schema.UserSettings('a', 't'),
                                                                  schema.UserSettings('a', 'u')]), 'повторяется'),
