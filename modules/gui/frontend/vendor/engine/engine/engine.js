@@ -829,6 +829,16 @@
     const cam = this.camera, V = this._view();
     return { cx: cam.x + (V.x + V.w / 2) / cam.scale, cy: cam.y + (V.y + V.h / 2) / cam.scale, k: cam.scale };
   };
+  // Д-38 · ЗУМ С КЛАВИАТУРЫ (27.10.2026). factor > 1 — ближе, < 1 — дальше; к центру ВИДИМОЙ части (setViewInsets).
+  // Как колесо: прерывает перелёт, режиссёру — «камеру тронули», наружу — жест человека (onCameraUser, kind 'keys';
+  // серия вызовов без паузы дольше cfg.cameraUserGapMs — один жест). Плавность (разгон при удержании клавиши) — у хозяина.
+  Engine.prototype.zoomBy = function (factor) {
+    if (!(factor > 0) || !Number.isFinite(factor) || factor === 1) return;
+    const V = this._view();
+    this.camera.zoomAt(factor, V.x + V.w / 2, V.y + V.h / 2);
+    if (this.input) { this.input._cameraChanged(); this.input._userCam('keys', 'keyboard', null); }
+    this.wakeUpDude();
+  };
   // Д-37.1 · ПЕРЕЛЁТ ПО КРИВОЙ С РОВНОЙ СКОРОСТЬЮ. keys — [{ x, y, k }] (центр видимой части в мире и масштаб), от 2 точек.
   // Кривая — Катмулл–Ром (центростремительный) через точки по (x, y) и ln k; камера не в первой точке — путь начинается
   // от текущего положения (без скачка). Скорость постоянна по ЭКРАННОЙ длине пути: ds² = (dx·k)² + (dy·k)² + (d ln k · диаг)²

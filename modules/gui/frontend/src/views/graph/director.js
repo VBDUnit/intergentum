@@ -48,6 +48,7 @@ import { createRng } from '../../core/rng.js';
 import { shortId, activityLook, isGuiActivity } from '../activity-look.js';
 import { directorTexts as DT, graphTexts } from './texts.js';
 import { createCommentator } from './commentary/commentator.js';
+import { pickTitle } from '../../files/settings/model.js';
 import { pickIdiom, shotMs, SHOT_MIN_S, createOperator, BEAD_WORLD } from './director-shots.js';
 import { NODE_SIZE } from './graph-binding.js';
 
@@ -184,7 +185,7 @@ export function rankRegions(snap) {
 }
 
 /* СЛОИ 2 и 3 — режиссёр. */
-export function createDirector({ engine, host, mirror, binding, links, lines, inView, cam, wake, isVisible }) {
+export function createDirector({ engine, host, mirror, binding, links, lines, inView, cam, wake, isVisible, theses = null }) {
   const A = mirror.A;
   const rng = createRng((Date.now() ^ (performance.now() * 1000)) >>> 0);
   const op = createOperator({ engine, host, rng, refCardH: () => NODE_SIZE.agent[1] });
@@ -195,7 +196,7 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
   const subs = new Set(), storySubs = new Set();
   let story = true;
   try { story = localStorage.getItem(STORY_KEY) !== '0'; } catch (e) { /* без памяти — рассказ */ }
-  const teller = inView ? createCommentator({ engine, host, mirror, binding, lines, inView, rng, cardWorld: BEAD_WORLD }) : null;
+  const teller = inView ? createCommentator({ engine, host, mirror, binding, lines, inView, rng, cardWorld: BEAD_WORLD, theses }) : null;
   let on = false, nextAt = 0, lastBusy = 0;
   let ep = null;                     // эпизод: { region, idiom, shots, i, epStart, shotStart, shotEnd, arriveAt, drifted, waitPulse }
   let episodes = 0, floor = FLOOR_MIN, floorAt = 0, recentIdioms = [], prevKey = null, prevLeftAt = 0;
@@ -316,7 +317,10 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
   }
   // субтитр: fn → текст на текущем языке (меняется язык — переписываем); прежний гаснет, потом новый проявляется
   // (время гашения — transition в app.css)
+  // субтитр без точки в конце (владелец, 27.10.2026): «…тулы.» → «…тулы»; многоточие и прочие знаки — как есть
+  const bare = (s) => (/[^.]\.$/.test(s) ? s.slice(0, -1) : s);
   function show(fn, swapMs) {
+    if (fn) { const raw = fn; fn = () => bare(raw()); }
     subFn = fn;
     const ins = engine.getViewInsets();
     sub.style.left = (ins.left || 0) + 'px'; sub.style.right = (ins.right || 0) + 'px';
@@ -337,7 +341,8 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
     if (r.type === 'dialog' || r.type === 'link' || r.type === 'wait') return { a: label(i.a), b: label(i.b) };
     return {};
   }
-  const sayLine = (l, pf) => show(() => t(l.key, pf ? pf() : l.params));
+  // подпись события — текстом интерфейса; строка модуля — на языке окна (при смене языка show перепишет её сама)
+  const sayLine = (l, pf) => show(() => (l.text ? pickTitle(l.text, Lang.current(), '') : t(l.key, pf ? pf() : l.params)));
   // «рассказ»: фраза плана — когда камера прилетела; нечего сказать — подпись области по-старому
   function tell(now) {
     ep.told = true; ep.toldAt = now;
@@ -347,7 +352,7 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
     const l = teller.line({ type: born || r.type, params: r.type === 'overview' || r.type === 'gui' ? null : paramsOf(r),
       nodes: ep.nodes || r.ids.map(nodeOf).filter((n) => n >= 0), slide: !!ep.slide, calm: !!r.calm });
     if (!l) { say(r); return; }
-    sayLine(l, l.params ? () => paramsOf(r) : null);
+    sayLine(l, !l.text && l.params ? () => paramsOf(r) : null);
     if (ep.shotEnd !== Infinity) ep.shotEnd = Math.max(ep.shotEnd, now + l.ms);   // дочитать
   }
   const offLang = Lang.watch(() => { if (subFn && on) subText.textContent = subFn(); });

@@ -21,6 +21,7 @@ import { createMockSettings } from './mock-settings.js';
 import { createMockActivitySettings } from './mock-activity-settings.js';
 import { createMockActivityMenu } from './mock-activity-menu.js';
 import { createMockPalettes, skillTexts, roleTexts } from './mock-palettes.js';
+import { createMockAbout } from './mock-about.js';
 import { mockRender } from './mock-render.js';
 import { createPoemReader } from './poems.js';
 
@@ -326,12 +327,14 @@ export function createMockSource(opts = {}) {
     const max = Number(settings.value('settings:gui', 'create_agent.empty_max'));
     return !Number.isFinite(max) || zoneAgentCount() <= max;
   }
-  // Размер нод при рождении (ПЛАН — ЧТО_ДАЛЬШЕ «Модуль gui»): настройка [nodes] модуля gui → уведомление look; при
+  // Размер нод при рождении и подсказка навигации холста: настройки [nodes] и [canvas] модуля gui → уведомление look; при
   // подключении (после I-кадра) и после правки settings.toml модуля gui
   function sendLook() {
     const n = (k) => Number(settings.value('settings:gui', 'nodes.' + k));
     const v = {};
     for (const k of ['agent', 'tool']) { const w = n(k + '_w'), h = n(k + '_h'); if (Number.isFinite(w) && Number.isFinite(h)) v[k + '_size'] = [w, h]; }
+    const hint = settings.value('settings:gui', 'canvas.nav_hint');
+    if (typeof hint === 'boolean') v.nav_hint = hint;
     notices.push({ kind: NOTICE.LOOK, value: v });
   }
   function syncEmptyCap() {
@@ -620,6 +623,7 @@ export function createMockSource(opts = {}) {
     [INTENT.PALETTE_ITEMS]: (args) => palettes.items(args),
     [INTENT.PALETTE_TARGETS]: (args) => palettes.targets(args),
     [INTENT.PALETTE_DROP]: (args) => palettes.drop(args),
+    [INTENT.ABOUT]: () => about.about(),
     // файлы: дерево и чтение — модуль файлов; файлы настроек файловым тулам закрыты (канон) — только тулами настроек
     [INTENT.FS_LIST]: (args) => fs.list(args),
     [INTENT.FS_READ]: noSettings((args) => fs.read(args, makePng)),
@@ -707,6 +711,7 @@ export function createMockSource(opts = {}) {
     },
   });
   // Палитры модулей: бросок → вызовы тулов лентой GUI-активности по очереди (модуль gui печатает их сам).
+  const about = createMockAbout();   // рассказы и субтитры модулей — для демо-мира (mock-about.js)
   // Тулы бросков — у модулей skills / roles; они идемпотентны: уже было — ответ с пометкой «уже» (мета tool_noop — имя
   // ВРЕМЕННОЕ, решает архитектор; К-Г9 §3), итог броска — already.
   // без провайдера по умолчанию GUI — не цель бросков (бросок на GUI создаёт агента, а ему нечем думать)

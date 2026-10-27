@@ -222,6 +222,15 @@ token = "enc:v1:41ab…"
 #@ default = "#4169E1"
 gui_color = "#4169E1"
 
+#@ title = { ru = "Холст", en = "Canvas" }
+[canvas]
+
+#@ title = { ru = "Подсказка навигации на холсте", en = "Navigation hint on the canvas" }
+#@ help.ru = "Мелкая полупрозрачная подсказка в левом нижнем углу графа: масштаб, панорама, перелёт к ноде. Открытые окна интерфейса применяют сразу."
+#@ help.en = "A small translucent hint in the lower left corner of the graph: zoom, pan, flying to a node. Open interface windows apply it at once."
+#@ default = true
+nav_hint = true
+
 #@ title = { ru = "Размер нод", en = "Node size" }
 #@ help.ru = "С каким размером появляются новые ноды в графе. Уже живые не меняются — их размер у каждой свой."
 #@ help.en = "The size new nodes appear with in the graph. Live nodes keep their own size."
