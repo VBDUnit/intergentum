@@ -41,6 +41,9 @@ class PoliciesStand(ImagesStandCase):
         for item in contributions:
             action = item['action']
             self.assertTrue(self.known(action['effector']), action['effector'])
+            self.assertNotIn('meta', action, 'параметры эффектора — в поле parameters действия (v26.113)')
+            accepted = {field.name for field in self.effector(action['effector']).parameters.fields}
+            self.assertLessEqual(set(action['parameters']), accepted, 'ключи — по паспорту эффектора')
             self.parses(action['chunk_assertion'])
             for limit in action['batch_limits']:
                 self.assertTrue(self.known(limit['analyzer']), limit['analyzer'])

@@ -30,6 +30,7 @@ import sys
 
 from kernel.acts import names as act_names
 from kernel.clock import ClockWaitAbandonedError
+from kernel.serialization import kernel_serialize_value_non_atomic
 from sync.async_floor import AsyncManualResetEvent, AsyncMonitor, AsyncQueue
 from sync.collections_rw import ReadWriteDict
 from modules.safe_shell.lib import safeshell
@@ -50,6 +51,18 @@ INHERITED_ENV = ('SYSTEMROOT',)
 COMMAND_MODULE_PREFIX = 'safe_shell_command_'
 #: Короткое имя библиотеки, под которым чужие файлы команд её импортируют (в воркере оно настоящее).
 LIBRARY_NAME = 'safeshell'
+#: Начало строки запуска воркера после пути импорта: настройки модулей-поставщиков (блок 078 литералом байтов в
+#: строке запуска — не текстовая форма данных, а сами байты блока) разворачиваются копией 078 библиотеки и становятся
+#: модулем `provider_settings` раньше, чем запустится воркер библиотеки (арх §0.5, v26.113).
+PROVIDER_PRELUDE = ('import types\n'
+                    'from safeshell import serial as _serial\n'
+                    '_provider = types.ModuleType("provider_settings")\n'
+                    '_provider.SETTINGS = _serial.load({blob!r})\n'
+                    'def _provider_get(module, _settings=_provider.SETTINGS):\n'
+                    '    return _settings.get(module, {{}})\n'
+                    '_provider.get = _provider_get\n'
+                    'sys.modules["provider_settings"] = _provider\n'
+                    'del types, _serial, _provider, _provider_get\n')
 
 _END = object()
 
@@ -179,6 +192,7 @@ class ActsHost:
         self._wake = AsyncManualResetEvent('safe_shell.deadlines.wake')
         self._watchdog = None
         self._import_paths = ()
+        self._provider_settings = kernel_serialize_value_non_atomic({})
 
     def _alive(self):
         return self._ctx.is_alive
@@ -247,6 +261,11 @@ class ActsHost:
         if code is not None:
             handle.reaped = True
 
+    def set_provider_settings(self, blob):
+        """Настройки модулей-поставщиков одним блоком 078 (`providers.refresh`): воркеры, запущенные после этого,
+        получают их модулем `provider_settings` (арх §0.5, v26.113). Уже запущенные доживают с прежними."""
+        self._provider_settings = bytes(blob)
+
     def set_import_paths(self, paths):
         """Папки, которые воркеры, запущенные после этого, кладут в путь импорта следом за библиотекой (папки `lib/`
         модулей, давших команды). Уже запущенные воркеры доживают со своим путём: состав сменился — библиотека гасит
@@ -262,7 +281,8 @@ class ActsHost:
                 env[name] = value
         env.update(launch.get('env') or {})
         bootstrap = (f'import sys, runpy; sys.path[0] = {launch["package_root"]!r}; '
-                     f'sys.path[1:1] = {list(self._import_paths)!r}; '
+                     f'sys.path[1:1] = {list(self._import_paths)!r}\n'
+                     + PROVIDER_PRELUDE.format(blob=self._provider_settings) +
                      f'runpy.run_module({launch["module"]!r}, run_name="__main__", alter_sys=True)')
         return [executable, '-c', bootstrap], env
 

@@ -136,7 +136,10 @@ def scan_modules():
 def rebuild():
     """Пересобрать состав по загруженным модулям и заменить его целиком; хост получает новый перечень файлов команд
     (простаивающие процессы прежнего состава библиотека гасит при следующем взятии, занятые доживают прогон)."""
-    state.COMMAND_PATHS, state.COMMANDS, state.COMMAND_LIBS = compose(scan_modules())
+    external = scan_modules()
+    state.COMMAND_PATHS, state.COMMANDS, state.COMMAND_LIBS = compose(external)
+    taken = set(state.COMMAND_PATHS)
+    state.COMMAND_PROVIDERS = tuple(dict.fromkeys(module for module, path in external if path in taken))
     state.DOOR.set_import_paths(state.COMMAND_LIBS)
     if state.HOST is not None:
         state.HOST.set_paths(list(state.COMMAND_PATHS))

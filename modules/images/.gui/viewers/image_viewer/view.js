@@ -98,10 +98,12 @@
   const MESSAGES = {
     ru: { not_image: "Это не картинка.", not_raster: "Векторную картинку здесь не показать.",
           not_metafile: "Это не emf и не wmf.", no_frame: "Такого кадра нет.", broken: "Файл картинки повреждён.",
+          raw_needs_meta: "Сырые пиксели без сведений о размере пока не показать.",
           other: "Картинку не удалось показать." },
     en: { not_image: "This is not an image.", not_raster: "This vector image cannot be shown here.",
           not_metafile: "This is not an emf or wmf file.", no_frame: "There is no such frame.",
-          broken: "The image file is damaged.", other: "The image could not be shown." },
+          broken: "The image file is damaged.", raw_needs_meta: "Raw pixels without size details cannot be shown yet.",
+          other: "The image could not be shown." },
   };
 
   function explain(error) {

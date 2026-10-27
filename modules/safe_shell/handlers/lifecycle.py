@@ -5,8 +5,9 @@
 
 Горячей загрузки и выгрузки модулей в системе нет (смена состава модулей — рестарт), поэтому подписки на
 загрузку/выгрузку отдельного модуля (арх §4, §16) не заводятся: состав собирается один раз, когда мир собран."""
-from modules.safe_shell import catalog
+from modules.safe_shell import catalog, providers
 
 
 async def on_all_loaded(payload):
     catalog.rebuild()
+    await providers.refresh()                   # настройки поставщиков — воркерам, поднятым после (арх §0.5)

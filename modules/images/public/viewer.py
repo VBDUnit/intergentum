@@ -12,8 +12,8 @@
 - `op = "frame"` (`args.index`) — один кадр анимации png (покадровый просмотр);
 - `op = "info"` — размеры, число кадров и их длительности словарём.
 
-Ожидаемый отказ (не картинка, вектор там, где нужен растр, нет такого кадра, битый файл) — ответ-структура
-`{'error': код}`: кадр показывает человеку свою надпись по коду. Исключение — только поломка (неизвестная `op` —
+Ожидаемый отказ (не картинка, вектор там, где нужен растр, нет такого кадра, битый файл, сырьё без меты) —
+ответ-структура `{'error': код}`: кадр показывает человеку свою надпись по коду. Исключение — только поломка (неизвестная `op` —
 ошибка вызывающего кода): gui отвечает 502 и пишет оповещение (договор gui, ответ 27.10 п. 8)."""
 from kernel.multimodal import EffectorExecutionError
 from modules.images import formats, measure, raw, state
@@ -24,6 +24,9 @@ OPS = ('png', 'svg', 'frame', 'info')
 STRUCT = 'application/x-fmaos-record'
 #: Коды ожидаемых отказов — кадр знает их и пишет человеку на языке окна.
 NOT_IMAGE, NOT_RASTER, NOT_METAFILE, NO_FRAME, BROKEN = 'not_image', 'not_raster', 'not_metafile', 'no_frame', 'broken'
+#: Сырьё конвейера (`image/bgra8` …): размеры и формат — в мете `images.raw`, а `api` gui меты пока не отдаёт (арх gui
+#: §8, v26.112 — за сессией gui); до неё — ожидаемый отказ этим кодом.
+RAW_NEEDS_META = 'raw_needs_meta'
 
 
 class _Refused(Exception):
@@ -59,6 +62,8 @@ async def _bytes(chunk):
 
 
 async def _render(op, args, api):
+    if api.type_hint in formats.RAW_HINTS:
+        raise _Refused(RAW_NEEDS_META)
     chunk, data = await _chunk(api)
     if op == 'info':
         fmt = _format(data)

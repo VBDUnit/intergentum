@@ -20,6 +20,13 @@ class RotateSettings:
 
 
 @dataclasses.dataclass
+class DecodeSettings:
+    # Скрипты (фасад Pillow) и команды оболочки ставят снимок прямо по EXIF при декодировании (арх §13, v26.112);
+    # доезжает до них настройками поставщика при старте воркера (v26.113).
+    auto_orient: bool = True
+
+
+@dataclasses.dataclass
 class JpegSettings:
     default_quality: int = 85
 
@@ -67,6 +74,7 @@ class ToolsSettings:
 class ImagesSettings:
     native: NativeSettings = dataclasses.field(default_factory=NativeSettings)
     rotate: RotateSettings = dataclasses.field(default_factory=RotateSettings)
+    decode: DecodeSettings = dataclasses.field(default_factory=DecodeSettings)
     jpeg: JpegSettings = dataclasses.field(default_factory=JpegSettings)
     limits_image: LimitsImageSettings = dataclasses.field(default_factory=LimitsImageSettings)
     compress: CompressSettings = dataclasses.field(default_factory=CompressSettings)

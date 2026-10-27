@@ -18,6 +18,12 @@ enabled = true
 #@ default = "black"
 fill = "black"
 
+[decode]
+#@ title = { ru = "Ставить фото прямо в скриптах и командах", en = "Turn photos upright in scripts and commands" }
+#@ help = { ru = "Фасад Pillow в скриптах и команды оболочки при декодировании поворачивают снимок по пометке EXIF «как держали камеру» — модель не получит фото боком. Выключите, если скрипту нужен файл как есть. Доводчик под модель ставит фото прямо всегда, тулы берут файл как есть.", en = "The Pillow facade in scripts and the shell commands turn a photo upright by its EXIF «how the camera was held» mark when decoding — the model never gets it sideways. Turn off if a script needs the file as it is. The fitter for the model always turns photos upright; tools take the file as it is." }
+#@ default = true
+auto_orient = true
+
 [jpeg]
 #@ title = { ru = "Качество JPEG по умолчанию", en = "Default JPEG quality" }
 #@ min = 1

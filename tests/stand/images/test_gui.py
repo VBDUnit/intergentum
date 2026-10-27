@@ -76,7 +76,8 @@ class ViewerTest(ImagesGuiStandCase):
             self.assertEqual(found, [], code)
         viewers = importlib.import_module('modules.gui.public.viewers')
         registry = viewers.registry_value()
-        for content_type in ('image/png', 'image/svg+xml', 'image/emf', 'image/tga', 'image/x-icon'):
+        for content_type in ('image/png', 'image/svg+xml', 'image/emf', 'image/tga', 'image/x-icon', 'image/bgra8',
+                             'image/gray16'):
             entry = registry.get(importlib.import_module('modules.images.state').CTX
                                  .kernel_normalize_type_hint_atomic(content_type))
             self.assertIsNotNone(entry, content_type)
@@ -112,6 +113,11 @@ class ViewerTest(ImagesGuiStandCase):
         self.assertEqual(await public.render_image_view(str(tga.id), 'frame', {'index': 5}, viewer_api(tga)),
                          ('application/x-fmaos-record', {'error': 'no_frame'}))
         self.assertNotIn('body', public.OPS)
+        raw = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(bytes(4 * 6), type_hint='image/bgra8',
+                                                                                extension='bin')
+        self.assertEqual(await public.render_image_view(str(raw.id), 'png', {}, viewer_api(raw)),
+                         ('application/x-fmaos-record', {'error': 'raw_needs_meta'}),
+                         'сырьё — по мете images.raw; пока api gui меты не даёт — ожидаемый отказ')
 
 
 if __name__ == '__main__':

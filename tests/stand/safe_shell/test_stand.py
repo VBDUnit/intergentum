@@ -110,6 +110,27 @@ class RunTest(ShellStandCase):
         self.assertIn('[exit code: 0]', text, text)
         self.assertEqual(self.read('x.txt'), b'one\nTWO\nthree\n')
 
+    async def test_provider_settings_reach_the_worker_at_start(self):
+        """v26.113: воркер при подъёме получает настройки модулей-поставщиков состава модулем `provider_settings`
+        (сам safe_shell — поставщик: его `.safe_shell/patch.py` в составе); секция ядра `[module]` не едет."""
+        import importlib
+        import subprocess
+        import sys
+        await self.call('echo hi', 'echo')                      # мир собран, состав и настройки поставщиков — готовы
+        self.assertIn(MODULE, self.module_state.COMMAND_PROVIDERS)
+        settings = self.module_state.PROVIDER_SETTINGS[MODULE]
+        self.assertNotIn('module', settings)
+        self.assertEqual(settings['pool']['size'], self.module_state.SETTINGS.pool.size)
+        host = importlib.import_module(f'modules.{MODULE}.host')
+        root = os.path.dirname(os.path.dirname(importlib.import_module(f'modules.{MODULE}.lib.safeshell').__file__))
+        command, _env = self.module_state.DOOR.worker_launch({'package_root': root, 'module': 'safeshell'})
+        prelude = command[2].split('runpy.run_module')[0]
+        probe = prelude + 'import provider_settings; print(provider_settings.get("safe_shell")["pool"]["size"], ' \
+                          'provider_settings.get("nobody"))'
+        result = subprocess.run([sys.executable, '-I', '-c', probe], capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.stdout.split(), [str(self.module_state.SETTINGS.pool.size), '{}'], result.stderr)
+        self.assertIn('provider_settings', host.PROVIDER_PRELUDE)
+
     async def test_files_under_declared_paths_through_acts(self):
         self.put('a.txt', b'one\ntwo\nthree\n')
         seen = []

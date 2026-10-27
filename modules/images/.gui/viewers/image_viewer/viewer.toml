@@ -2,13 +2,15 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # Просмотрщик изображений (арх images §6 `.gui/viewers`; решение владельца 26.10): масштаб к курсору, панорама,
 # «вписать — 1:1», сетка пикселей, подпись. Бекенд — публичная функция модуля `render_image_view`: png для форматов,
-# которых браузер не покажет, svg для emf/wmf, кадр анимации, сведения. Сырьё конвейера (bgra8 и родня) не
-# показывается: его геометрия — в мете чанка, а бекенду gui отдаёт только тело.
+# которых браузер не покажет, svg для emf/wmf, кадр анимации, сведения. Сырьё конвейера (bgra8 и родня) — по размерам
+# и формату из меты `images.raw`, которую бекенду отдаёт `api` gui (арх gui §8, v26.112); пока `api` меты не даёт —
+# ожидаемый отказ `raw_needs_meta`.
 name = "image_viewer"
 types = [
     "image/png", "image/apng", "image/jpeg", "image/gif", "image/bmp", "image/dib", "image/tga", "image/qoi",
     "image/pnm", "image/pcx", "image/x-icon", "image/tiff", "image/x-xbitmap", "image/x-xpixmap",
     "image/svg+xml", "image/emf", "image/wmf",
+    "image/bgra8", "image/bgra16", "image/gray8", "image/gray16",
 ]
 backend = "render_image_view"
 scripts = ["bridge.js", "view.js"]
