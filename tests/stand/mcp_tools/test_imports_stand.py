@@ -42,6 +42,7 @@ class ImportsTest(McpStandCase):
         found = await self.wait_for(lambda: '[imports.lmstudio]' in self.settings_text()
                                     and '[imports.cursor]' in self.settings_text())
         self.assertTrue(found, self.settings_text()[-600:])
+        self.assertIn('title = "LM Studio"', self.settings_text(), 'человеческое название клиента')
         manager = importlib.import_module('modules.mcp_tools.state').MANAGER
         self.assertEqual(manager.order, ('ref',), 'чужие файлы не читаются, пока сущность выключена')
         from tests.stand.mcp_tools._support import as_module
@@ -49,7 +50,7 @@ class ImportsTest(McpStandCase):
             await self.kernel.modules.kernel_update_module_settings_async('mcp_tools', {('imports.lmstudio', 'enabled'): True})
         await self.wait_tools('mcp_echo')
         self.assertEqual(dict(self.tool('mcp_echo').meta)['mcp.config'], 'lm')
-        self.assertTrue(await self.wait_for(lambda: 'подключено серверов: 1' in self.settings_text()), 'статус')
+        self.assertTrue(await self.wait_for(lambda: 'servers connected: 1' in self.settings_text()), 'статус')
         self.assertEqual(manager.order, ('ref', 'lm'))
 
 
