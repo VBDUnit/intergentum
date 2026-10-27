@@ -1,0 +1,89 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* Spinner — единый контрол ожидания.
+ *
+ * Вращается ТОЛЬКО transform на слое: conic-gradient растеризуется один раз,
+ * дальше двигается слой — композитор, без раскладки и перерисовки. Никаких
+ * filter/backdrop-filter: они считаются каждый кадр.
+ *
+ * Пигмент и форма — из каскада own-hue/--radius, поэтому в туловом пузыре
+ * крутилка холодная и квадратная, в агентном тёплая и круглая.
+ * Литералов нет: геометрия в токенах --spin-*. */
+
+.ctrl-spin {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spin-gap);
+  vertical-align: middle;
+}
+
+.ctrl-spin__body {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spin-gap);
+}
+
+.ctrl-spin__ring {
+  width: var(--spin-sz);
+  height: var(--spin-sz);
+  flex: none;
+  box-sizing: border-box;
+  /* ФОРМА СЛУШАЕТСЯ ПРИРОДЫ: круглый обод у агента, квадратный у тула
+     (см. референс). Цвет — оттуда же, через --chunk-tone.
+     Дырка — двухслойная маска с exclude по content-box: она следует ЛЮБОЙ
+     форме, в отличие от radial-маски, которая всегда вырезала круг и в квадратном
+     пузыре давала круглое пятно внутри квадрата.
+     Вращается САМ СЛОЙ — и круг, и квадрат одинаково дёшевы: композитор,
+     без перерисовки градиента каждый кадр. */
+  border-radius: var(--chunk-radius, var(--radius-round));
+  padding: var(--spin-w);
+  background: conic-gradient(
+    from 0deg,
+    transparent 0turn,
+    var(--chunk-tone, var(--own-tone-strong)) 0.72turn,
+    var(--chunk-tone, var(--own-tone-strong)) 1turn);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  -webkit-mask-composite: xor;
+  animation: ctrl-spin-turn var(--spin-dur) linear infinite;
+}
+
+/* Определённый прогресс: дуга по доле --p, вращения нет.
+   Смена доли — перерисовка одного слоя, а не анимация. */
+.ctrl-spin[data-mode='progress'] .ctrl-spin__ring {
+  animation: none;
+  background: conic-gradient(
+    from -0.25turn,
+    var(--chunk-tone, var(--own-tone-strong)) var(--p, 0%),
+    color-mix(in oklab, transparent, var(--ink) 12%) var(--p, 0%));
+}
+
+@keyframes ctrl-spin-turn { to { transform: rotate(1turn); } }
+
+.ctrl-spin__label {
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+  color: var(--ink-mut);
+  white-space: nowrap;
+}
+.ctrl-spin__label[data-empty] { display: none; }
+
+/* LOD 1 — только кольцо и мельче: подпись на таком масштабе не читается. */
+.ctrl-spin[data-lod-view='1'] { --spin-sz: var(--spin-sz-1); }
+.ctrl-spin[data-lod-view='1'] .ctrl-spin__label { display: none; }
+
+/* LOD 0 — точка-силуэт: кольцо в мелком масштабе сливается в пятно,
+   а пульсирующая точка читается. Пульс — только opacity. */
+.ctrl-spin__dot {
+  display: none;
+  width: var(--spin-dot);
+  height: var(--spin-dot);
+  /* Точка-силуэт форму СЛУШАЕТСЯ: в туловом сообщении она квадратная.
+     Само кольцо круглое всегда — это его порода, как жёлоб у слайдера. */
+  border-radius: var(--chunk-radius, var(--radius-round));
+  background: var(--chunk-tone, var(--own-tone-strong));
+  animation: ctrl-spin-pulse var(--spin-pulse) ease-in-out infinite;
+}
+.ctrl-spin[data-lod-view='0'] .ctrl-spin__dot { display: block; }
+.ctrl-spin[data-lod-view='0'] .ctrl-spin__body { display: none; }
+@keyframes ctrl-spin-pulse { 50% { opacity: 0.35; } }

@@ -1,0 +1,31 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+.ctrl-badge {
+  display: inline-block;
+  min-width: 20px; height: 20px;
+  padding: 0 6px;
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+  font-weight: 500;
+  line-height: 20px;
+  text-align: center;
+  background: var(--ink-dim);
+  color: var(--bg-page);
+  border-radius: var(--radius-round);
+  white-space: nowrap;
+  user-select: none;
+}
+.ctrl-badge[data-kind='accent'] {
+  background: var(--own-tone-strong);
+  color: var(--own-ink-inv);
+}
+.ctrl-badge[data-kind='danger'] {
+  background: var(--danger);
+  color: var(--danger-ink);
+}
+.ctrl-badge[data-kind='ghost'] {
+  background: transparent;
+  color: var(--ink-mut);
+  border: var(--line-w) solid var(--line);
+  line-height: 18px;
+}

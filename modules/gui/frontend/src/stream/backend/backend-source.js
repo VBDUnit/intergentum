@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+/* ИСТОЧНИК «БЕКЕНД» — настоящий поток модуля gui (протокол канала «браузер ↔ бекенд»: modules/gui/server/channel.py,
+   live.py, commands.py). Живёт в воркере контура 1 рядом с макетом и даёт ядру контура (world/core.js) тот же договор:
+   start(onFrame, onNotice), stop, pause, requestI, fetchBody(знак), command(байты), stats.
+
+   Поток вниз — GET /api/stream: блоки 078 подряд. Запись FRAME — кадр мира (байты блока кадра как есть) с позицией
+   кольца бекенда; NOTICE — уведомление (позиция null — личное); RESYNC — позиция ушла из кольца; вырожденный блок —
+   пульс «связь жива, мир не изменился». Новое подключение: первым — личное hello (сессия), снимок —
+   GET /api/snapshot (запись SNAPSHOT: I-кадр и позиция); кадры потока с позицией не больше позиции снимка — уже в
+   снимке, отбрасываются; пришедшие раньше снимка — ждут его. Обрыв — переподключение с from=последняя позиция и той же
+   сессией: бекенд докатывает из кольца, иначе — RESYNC и снимок; сессию не узнал (перезапуск) — новое hello и снимок.
+
+   Команды — POST /api/command (блок с одной записью COMMAND → блок с одной записью REPLY), тела бинарных чанков —
+   GET /api/body/<знак>. Токен — заголовком X-Token, сессия команд — X-Session.
+
+   Все записи потока, снимка и ответов — строго по одной, в порядке прихода: ядро контура применяет кадры очередью. */
+
+import { openBlock, decodeBlock } from '../codec078/reader.js';
+import { EMPTY_MAGIC, START_MAGIC } from '../codec078/format.js';
+import { expect } from '../frame/frame.js';
+import { CMD } from '../command/schema.js';
+import { fromDict } from '../command/codec.js';
+
+const RETRY_MIN_MS = 500;
+const RETRY_MAX_MS = 5000;
+const PULSE = Uint8Array.from(EMPTY_MAGIC);
+
+const same = (u8, at, magic) => magic.every((b, i) => u8[at + i] === b);
+
+// Индекс следующей магии блока (полного или вырожденного) не раньше from, или -1.
+function nextMagic(u8, from, end) {
+  for (let i = from; i + 4 <= end; i++) if (same(u8, i, START_MAGIC) || same(u8, i, EMPTY_MAGIC)) return i;
+  return -1;
+}
+
+export function createBackendSource(cfg) {
+  const origin = cfg.origin;
+  const token = cfg.token || '';
+  let onFrame = null, onNotice = null;
+  let alive = false, paused = false;
+  let session = null;               // сессия окна (из hello)
+  let position = null;              // последняя применённая позиция кольца
+  let ready = false;                // снимок взят: кадры потока можно применять
+  let snapshotting = null;          // Promise взятия снимка
+  let pending = [];                 // кадры, пришедшие до снимка: { position, frame }
+  let held = [];                    // кадры на паузе: { position, frame } | pulse
+  let controller = null;            // AbortController текущего потока
+  let retryMs = RETRY_MIN_MS, retryTimer = null;
+  const stats = { connects: 0, reconnects: 0, frames: 0, pulses: 0, notices: 0, snapshots: 0, resyncs: 0, bytes: 0,
+    errors: 0, lastError: null, connected: false };
+  let hello = null;
+
+  const headers = (extra) => Object.assign({ 'X-Token': token }, extra || {});
+  const url = (path) => origin + path;
+
+  function deliverFrame(pos, frame) {
+    if (pos !== null && position !== null && pos <= position) return;      // уже в снимке или повтор докатки
+    if (paused) { held.push({ position: pos, frame }); return; }
+    if (pos !== null) position = pos;
+    stats.frames++;
+    onFrame(frame);
+  }
+
+  function deliverPulse() {
+    stats.pulses++;
+    if (!ready || paused) return;
+    onFrame(PULSE.slice());
+  }
+
+  function notice(kind, value) {
+    stats.notices++;
+    if (onNotice) onNotice({ kind, value });
+  }
+
+  async function takeSnapshot() {
+    if (snapshotting) return snapshotting;
+    snapshotting = (async () => {
+      ready = false;
+      const r = await fetch(url('/api/snapshot'), { headers: headers(), cache: 'no-store' });
+      if (!r.ok) throw new Error(`снимок: HTTP ${r.status}`);
+      const block = new Uint8Array(await r.arrayBuffer());
+      const { values } = await decodeBlock(block);
+      if (values.length !== 1) throw new Error(`снимок: в блоке ${values.length} значений`);
+      const f = expect(values[0], CMD.SNAPSHOT, 'снимок');
+      stats.snapshots++;
+      position = f[CMD.SNAPSHOT.F.position];
+      onFrame(f[CMD.SNAPSHOT.F.frame]);
+      ready = true;
+      const later = pending.filter((p) => p.position > position).sort((a, b) => a.position - b.position);
+      pending = [];
+      for (const p of later) deliverFrame(p.position, p.frame);
+    })().finally(() => { snapshotting = null; });
+    return snapshotting;
+  }
+
+  function snapshotSoon() {
+    takeSnapshot().catch((e) => { stats.errors++; stats.lastError = e.message; reconnectSoon(); });
+  }
+
+  async function handleBlock(values) {
+    if (values.length !== 1) throw new Error(`в блоке потока ${values.length} значений, ожидается одна запись`);
+    const v = values[0];
+    switch (v && v.label) {
+      case CMD.FRAME.label: {
+        const f = expect(v, CMD.FRAME, 'кадр потока');
+        const pos = f[CMD.FRAME.F.position], frame = f[CMD.FRAME.F.frame];
+        stats.bytes += frame.length;
+        if (!ready) { pending.push({ position: pos, frame }); return; }
+        deliverFrame(pos, frame);
+        return;
+      }
+      case CMD.NOTICE.label: {
+        const f = expect(v, CMD.NOTICE, 'уведомление потока');
+        const kind = f[CMD.NOTICE.F.kind], raw = f[CMD.NOTICE.F.value];
+        const value = raw ? fromDict(raw) : {};
+        const pos = f[CMD.NOTICE.F.position];
+        if (pos !== null && ready && position !== null && pos > position) position = pos;
+        if (kind === 'hello') {
+          const fresh = value.session !== session;
+          session = value.session;
+          hello = value;
+          // hello несёт полный набор: возможности и вид нод — как отдельные уведомления (их слушают фичи)
+          if (value.caps) notice('caps', value.caps);
+          if (value.look) notice('look', value.look);
+          notice('hello', value);
+          if (fresh || !ready) { pending = []; snapshotSoon(); }
+          return;
+        }
+        notice(kind, value);
+        return;
+      }
+      case CMD.RESYNC.label:
+        stats.resyncs++;
+        snapshotSoon();
+        return;
+      default:
+        throw new Error(`незнакомая запись потока 0x${(v && v.label || 0).toString(16)}`);
+    }
+  }
+
+  // Поток байтов → блоки. Обрыв посреди блока — ждём продолжения; чужие байты — до следующей магии (пересинхронизация).
+  async function readStream(body) {
+    const reader = body.getReader();
+    let buf = new Uint8Array(1 << 16), len = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      if (len + value.length > buf.length) {
+        const grown = new Uint8Array(Math.max(buf.length * 2, len + value.length));
+        grown.set(buf.subarray(0, len));
+        buf = grown;
+      }
+      buf.set(value, len);
+      len += value.length;
+      let at = 0;
+      while (len - at >= 4) {
+        if (same(buf, at, EMPTY_MAGIC)) { at += 4; deliverPulse(); continue; }
+        let env;
+        try {
+          env = openBlock(buf.subarray(0, len), at);
+        } catch (e) {
+          if (e.code === 'truncated') break;
+          stats.errors++; stats.lastError = e.message;
+          const next = nextMagic(buf, at + 1, len);
+          at = next < 0 ? Math.max(at, len - 3) : next;
+          continue;
+        }
+        const block = buf.slice(at, env.end);
+        at = env.end;
+        const { values } = await decodeBlock(block);
+        await handleBlock(values);
+      }
+      if (at > 0) { buf.copyWithin(0, at, len); len -= at; }
+    }
+  }
+
+  async function connect() {
+    if (!alive) return;
+    controller = new AbortController();
+    const q = session && position !== null ? `?session=${encodeURIComponent(session)}&from=${position}` : '';
+    stats.connects++;
+    try {
+      const r = await fetch(url('/api/stream' + q), { headers: headers(), cache: 'no-store', signal: controller.signal });
+      if (!r.ok || !r.body) throw new Error(`поток: HTTP ${r.status}`);
+      stats.connected = true;
+      retryMs = RETRY_MIN_MS;
+      await readStream(r.body);
+      stats.lastError = 'поток закрыт бекендом';
+    } catch (e) {
+      if (!alive) return;
+      stats.errors++; stats.lastError = e.message;
+    } finally {
+      stats.connected = false;
+    }
+    reconnectSoon();
+  }
+
+  function reconnectSoon() {
+    if (!alive || retryTimer) return;
+    stats.reconnects++;
+    retryTimer = setTimeout(() => { retryTimer = null; connect(); }, retryMs);
+    retryMs = Math.min(RETRY_MAX_MS, retryMs * 2);
+  }
+
+  return {
+    async start(frameCb, noticeCb) {
+      onFrame = frameCb;
+      onNotice = noticeCb || null;
+      alive = true;
+      connect();
+    },
+    stop() {
+      alive = false;
+      clearTimeout(retryTimer); retryTimer = null;
+      if (controller) controller.abort();
+    },
+    pause(on) {
+      paused = on;
+      if (on) return;
+      const out = held; held = [];
+      for (const h of out) deliverFrame(h.position, h.frame);
+    },
+    requestI() { if (alive) snapshotSoon(); },
+    async fetchBody(sign) {
+      const r = await fetch(url('/api/body/' + encodeURIComponent(sign)), { headers: headers() });
+      if (!r.ok) throw new Error(`тело: HTTP ${r.status}`);
+      return new Uint8Array(await r.arrayBuffer());
+    },
+    async command(bytes) {
+      const r = await fetch(url('/api/command'), {
+        method: 'POST', body: bytes, cache: 'no-store',
+        headers: headers(Object.assign({ 'Content-Type': 'application/octet-stream' }, session ? { 'X-Session': session } : {})),
+      });
+      if (!r.ok) throw new Error(`команда: HTTP ${r.status}`);
+      return new Uint8Array(await r.arrayBuffer());
+    },
+    stats: () => ({ kind: 'backend', session, position, ready, hello: hello ? { gui: hello.gui, room: hello.room } : null,
+      ...stats }),
+  };
+}

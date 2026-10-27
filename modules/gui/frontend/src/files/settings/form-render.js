@@ -1,0 +1,413 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+/* РЕНДЕРЕР ФОРМЫ НАСТРОЕК — модель (model.js) → свитки, вкладки, поля, наборы сущностей.
+
+   Рендерер не знает, откуда модель и куда идут правки. Это решает ИСТОЧНИК:
+   - файл настроек модуля (form-view.js): модель — из текста файла, правка — правка текста;
+   - настройки активности (activity-settings.js): модель — из шаблона вкладки и ответа модуля, правка — функция модуля.
+
+   createFormRender({ host, source }) → { root, setModel(m, force?), highlight(key), focusField(key), fieldKey, entKey,
+     tabList, tabChildren, invalid (Map), label, rerender(), destroy() }
+
+   source:
+     readOnly                     — всё только для чтения (геттер)
+     set(f, v), setVariant(f, v), setRaw(f, s), reset(f)   — правка поля
+     entities: { add(set, name?), remove(set, e), rename(set, e, n), duplicate(set, e, n?) } | null
+     state(f) → { changed, absent, canReset, resetValue, readonly, note, changedTitle?, resetLabel?, resetToLabel? }
+                — состояние поля (у файла — по умолчанию из модели; у модуля — из его ответа; подписи — ключи текстов)
+     refOptions(ref), pickPath(kind, anchor) | null
+     engage?(f, on)               — поле в работе (указатель над строкой или фокус в ней) / больше нет
+     head(headEl)                 — своё в шапке (поиск, заметки)
+     error(box, err)              — модель не собралась (ошибка разбора)
+
+   Структура та же — поля обновляются на месте (контрол в фокусе не пересоздаётся); другая — страница собирается
+   заново, прокрутка, свёрнутость и вкладка на месте. */
+
+import { Tabs } from '../../../vendor/controls/l4/tabs.js';
+import { Button } from '../../../vendor/controls/l4/button.js';
+import { TextField } from '../../../vendor/controls/l4/textfield.js';
+import { t, Lang } from '../../core/lang/index.js';
+import { settingsTexts as ST, tomlMessage } from './texts.js';
+import { pickTitle } from './model.js';
+import { literal } from './edit.js';
+import { makeControl } from './controls.js';
+import { evalWhen } from './when.js';
+import { valueKey } from '../../../vendor/controls/l1/value.js';
+
+export function el(tag, cls, host) { const e = document.createElement(tag); if (cls) e.className = cls; if (host) host.append(e); return e; }
+
+// состояние поля файла: «изменено» — не равно умолчанию разметки, «нет в файле», ↺ — вернуть умолчание
+export function fileFieldState(f) {
+  const ro = !!(f.mk && f.mk.readonly);
+  const canReset = f.def !== undefined && !!f.changed && !ro;
+  return { changed: !!f.changed, absent: !f.node, canReset, resetValue: f.def, readonly: ro, note: null };
+}
+
+export function createFormRender({ host, source }) {
+  const root = el('div', 'sform', host);
+  root.tabIndex = -1;
+  let model = null, sig = null;
+  const rows = new Map();                 // ключ поля → { field, ctrl, row, err }
+  const cards = new Map();                // ключ сущности → карточка
+  const collapsed = new Set();            // свёрнутые свитки и сущности — переживают пересборку
+  const expandedAdv = new Set();          // свитки с открытым «Ещё»
+  const invalid = new Map();              // ключ поля → { ref, params }
+  const leasedAll = [];                   // кнопки, поля и вкладки страницы
+  let tabs = null, activeTab = null;
+  let lang = Lang.current();
+  const stateOf = (f) => (source.state ? source.state(f) : fileFieldState(f));
+
+  const label = (title, fallback) => {
+    if (title && title.ref) return t(title.ref);
+    return pickTitle(title, lang, fallback);
+  };
+  const fieldKey = (f) => (f.entity ? f.entity.set.path.join('.') + '#' + (f.entity.set.aot ? f.entity.index : f.entity.name) + '.' + f.key.join('.') : f.path.join('.'));
+  const entKey = (set, e) => 'ent:' + set.path.join('.') + '#' + (set.aot ? e.index : e.name);
+
+  // --- строка поля ---
+  function fieldRow(f, hostEl) {
+    const k = fieldKey(f);
+    const row = el('div', 'sform-field', hostEl);
+    const head = el('div', 'sform-field__head', row);
+    const dot = el('span', 'sform-field__dot', head);
+    const name = el('label', 'sform-field__label', head);
+    const reset = el('button', 'sform-field__reset', head);
+    reset.type = 'button';
+    reset.textContent = '↺';
+    const ctlBox = el('div', 'sform-field__ctl', row);
+    const help = el('div', 'sform-field__help', row);
+    const note = el('div', 'sform-field__note', row);
+    const err = el('div', 'sform-field__err', row);
+    const rec = { field: f, ctrl: null, row, err, name, help, note, dot, reset };
+    const api = {
+      get disabled() { return source.readOnly || stateOf(rec.field).readonly; },
+      get lang() { return lang; },
+      label,
+      refOptions: (ref) => (source.refOptions ? source.refOptions(ref) : Promise.resolve(null)),
+      pickPath: source.pickPath || null,
+      set(v) { source.set(rec.field, v); },
+      setVariant(v) { source.setVariant(rec.field, v); },
+      setRaw(s) { source.setRaw(rec.field, s); },
+      // контрол сам в работе вне своей строки (открыта всплывающая панель)
+      engage(on) { rec.popup = !!on; if (rec.syncEngage) rec.syncEngage(); },
+      invalid(ref, params) {
+        if (ref) invalid.set(k, { ref, params }); else invalid.delete(k);
+        paintErr(rec);
+      },
+    };
+    reset.addEventListener('click', () => {
+      invalid.delete(k); paintErr(rec);
+      source.reset(rec.field);
+    });
+    rec.ctrl = makeControl(ctlBox, f, api);
+    if (source.engage) watchEngage(rec);
+    rows.set(k, rec);
+    paintRow(rec);
+    return rec;
+  }
+  // Поле «в работе» — над строкой указатель (мышь, стилус, палец), в ней фокус или у контрола открыта всплывающая панель. Источник решает, что с этим делать
+  // (у настроек активности: разметка node_highlight = false — не подсвечивать ноду, пока поле в работе).
+  function watchEngage(rec) {
+    let over = false;
+    const sync = () => {
+      const on = over || !!rec.popup || rec.row.contains(document.activeElement);
+      if (on === !!rec.engaged) return;
+      rec.engaged = on;
+      source.engage(rec.field, on);
+    };
+    rec.syncEngage = sync;
+    rec.row.addEventListener('pointerenter', () => { over = true; sync(); });
+    rec.row.addEventListener('pointerleave', () => { over = false; sync(); });
+    rec.row.addEventListener('focusin', sync);
+    rec.row.addEventListener('focusout', () => setTimeout(sync, 0));   // фокус ушёл — куда, видно после события
+    rec.disengage = () => { if (rec.engaged) { rec.engaged = false; source.engage(rec.field, false); } };
+  }
+  function paintRow(rec) {
+    const f = rec.field;
+    const st = stateOf(f);
+    rec.name.textContent = label(f.title, f.key.join('.'));
+    rec.name.title = f.path.join('.');
+    const h = f.help ? label(f.help, '') : '';
+    rec.help.textContent = h;
+    rec.help.hidden = !h;
+    rec.note.textContent = st.note || '';
+    rec.note.hidden = !st.note;
+    rec.row.toggleAttribute('data-changed', !!st.changed);
+    rec.row.toggleAttribute('data-absent', !!st.absent);
+    rec.row.toggleAttribute('data-readonly', !!st.readonly);
+    rec.dot.title = st.changed ? t(st.changedTitle || ST.changed) : st.absent ? t(ST.absent) : '';
+    const canReset = st.canReset && !source.readOnly;
+    rec.reset.hidden = !canReset;
+    rec.reset.title = canReset ? `${t(st.resetLabel || ST.reset)}${st.resetValue !== undefined ? ' · ' + t(st.resetToLabel || ST.resetTo, { value: literal(st.resetValue, f.type) }) : ''}` : '';
+    if (f.markupError) { rec.help.hidden = false; rec.help.textContent = t(ST.markupError, { line: f.markupError.line, message: tomlMessage(f.markupError) }); }
+    paintErr(rec);
+  }
+  function paintErr(rec) {
+    const e = invalid.get(fieldKey(rec.field));
+    rec.err.textContent = e ? (e.text != null ? e.text : t(e.ref, e.params || {})) : '';
+    rec.err.hidden = !e;
+    rec.row.toggleAttribute('data-invalid', !!e);
+  }
+
+  // --- свиток ---
+  function sectionBox(s, hostEl, depth) {
+    const k = 'sec:' + s.path.join('.');
+    const sec = el('section', 'sform-sec', hostEl);
+    sec.dataset.depth = String(depth);
+    if (s.kernel) sec.dataset.kernel = '';
+    const hdr = el('button', 'sform-sec__head', sec);
+    hdr.type = 'button';
+    el('span', 'sform-sec__chev', hdr).textContent = '▸';
+    el('span', 'sform-sec__title', hdr).textContent = label(s.title, s.path.join('.'));
+    if (s.help) el('div', 'sform-sec__help', sec).textContent = label(s.help, '');
+    const body = el('div', 'sform-sec__body', sec);
+    if (!collapsed.has(k) && !collapsed.has('open:' + k) && s.collapsed) collapsed.add(k);   // свёрнут по разметке — один раз
+    const sync = () => sec.toggleAttribute('data-collapsed', collapsed.has(k));
+    hdr.addEventListener('click', () => { if (collapsed.has(k)) { collapsed.delete(k); collapsed.add('open:' + k); } else { collapsed.add(k); collapsed.delete('open:' + k); } sync(); });
+    sync();
+    renderChildren(s.children, body, depth + 1, k);
+    return sec;
+  }
+
+  // --- набор сущностей ---
+  const ops = () => (source.readOnly ? null : source.entities || null);
+  function entitiesBox(set, hostEl, depth) {
+    const box = el('section', 'sform-ents', hostEl);
+    box.dataset.depth = String(depth);
+    const hdr = el('div', 'sform-ents__head', box);
+    el('span', 'sform-ents__title', hdr).textContent = label(set.title, set.path.join('.'));
+    if (set.help) el('div', 'sform-sec__help', box).textContent = label(set.help, '');
+    const list = el('div', 'sform-ents__list', box);
+    if (!set.entities.length) el('div', 'sform-ents__empty', list).textContent = t(ST.empty);
+    const itemName = set.item ? label(set.item, '') : '';
+    for (const e of set.entities) entityCard(set, e, list);
+    const o = ops();
+    if (o && o.add) {
+      const bar = el('div', 'sform-ents__bar', box);
+      const add = Button.lease();
+      add.mount(bar, { label: itemName ? t(ST.add, { item: itemName }) : t(ST.addPlain), variant: 'ghost', onClick: () => {
+        const cs = freshSet(set);
+        if (!cs) return;
+        if (cs.aot) { o.add(cs); return; }
+        askName(bar, '', (name) => { const s2 = freshSet(set); if (s2) o.add(s2, name); }, cs);
+      } });
+      leasedAll.push({ c: add, Ctor: Button });
+    }
+  }
+  function entityCard(set, e, hostEl) {
+    const k = entKey(set, e);
+    const card = el('div', 'sform-ent', hostEl);
+    cards.set(k, card);
+    const hdr = el('div', 'sform-ent__head', card);
+    const toggle = el('button', 'sform-ent__toggle', hdr);
+    toggle.type = 'button';
+    el('span', 'sform-sec__chev', toggle).textContent = '▸';
+    // подпись сущности: поле label разметки; у массива таблиц без него — поле name, если есть
+    const lk = set.label || (set.aot && e.fields.some((f) => f.key.join('.') === 'name') ? 'name' : null);
+    const lf = lk && e.fields.find((f) => f.key.join('.') === lk);
+    const title = set.aot ? (lf && lf.value ? String(lf.value) : '#' + (e.index + 1)) : e.name;
+    el('span', 'sform-ent__name', toggle).textContent = title;
+    if (!set.aot && lf && lf.value) el('span', 'sform-ent__label', toggle).textContent = String(lf.value);
+    const toolsEl = el('div', 'sform-ent__tools', hdr);
+    const o = ops();
+    if (o) {
+      const mk = (lbl, fn) => { const b = Button.lease(); b.mount(toolsEl, { label: t(lbl), variant: 'ghost', onClick: fn }); leasedAll.push({ c: b, Ctor: Button }); };
+      // действия — над сущностью из ТЕКУЩЕЙ модели: карточка могла пережить правки значений без пересборки
+      const act = (fn) => () => { const [cs, ce] = freshEntity(set, e); if (cs && ce) fn(cs, ce); };
+      if (!set.aot && o.rename) mk(ST.rename, act((cs, ce) => askName(toolsEl, ce.name, (n) => { const [s2, e2] = freshEntity(set, e); if (e2) o.rename(s2, e2, n); }, cs, ce.name)));
+      if (o.duplicate) mk(ST.duplicate, act((cs, ce) => {
+        if (cs.aot) { o.duplicate(cs, ce); return; }
+        let n = ce.name + '_2', i = 2;
+        while (cs.entities.some((x) => x.name === n)) n = `${ce.name}_${++i}`;
+        o.duplicate(cs, ce, n);
+      }));
+      if (o.remove) mk(ST.remove, act((cs, ce) => o.remove(cs, ce)));
+    }
+    const body = el('div', 'sform-ent__body', card);
+    for (const f of e.fields) if (visible(f)) fieldRow(f, body);
+    const sync = () => card.toggleAttribute('data-collapsed', collapsed.has(k));
+    toggle.addEventListener('click', () => { if (collapsed.has(k)) collapsed.delete(k); else collapsed.add(k); sync(); });
+    sync();
+  }
+  const freshSet = (set) => (model && model.ok ? model.sets.get(set.path.join('.')) || null : null);
+  function freshEntity(set, e) {
+    const cs = freshSet(set);
+    if (!cs) return [null, null];
+    return [cs, cs.aot ? cs.entities[e.index] || null : cs.entities.find((x) => x.name === e.name) || null];
+  }
+  // имя сущности: поле ввода на месте, Enter — принять, Esc / уход — отмена
+  function askName(hostEl, initial, done, set, self) {
+    const tf = TextField.lease();
+    const finish = (ok, v) => {
+      if (!tf.node.isConnected) return;
+      const name = String(v || '').trim();
+      if (ok) {
+        const taken = set.entities.some((x) => x.name === name && x.name !== self);
+        if (!name || taken) { tf.update({ invalid: true }); return; }
+      }
+      TextField.release(tf);
+      if (ok && name !== self) done(name);
+    };
+    tf.mount(hostEl, { value: initial, placeholder: t(ST.newName), onEnter: (v) => finish(true, v), onChange: (v) => finish(false, v) });
+    tf.node.classList.add('sform-name');
+    tf.input.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); finish(false); } });
+    tf.input.focus();
+    tf.input.select();
+  }
+
+  // поле видно: when
+  function visible(f) {
+    if (f.mk && f.mk.when) { try { if (!evalWhen(String(f.mk.when), model.data)) return false; } catch (e) { /* плохое выражение — показываем */ } }
+    return true;
+  }
+
+  function renderChildren(children, hostEl, depth, secKey) {
+    const adv = [];
+    for (const c of children) {
+      if (c.kind === 'field') {
+        if (!visible(c)) continue;
+        if (c.mk && c.mk.advanced) { adv.push(c); continue; }
+        fieldRow(c, hostEl);
+      } else if (c.kind === 'section') {
+        if (c.advanced && !expandedAdv.has(secKey)) { adv.push(c); continue; }
+        sectionBox(c, hostEl, depth);
+      } else if (c.kind === 'entities') entitiesBox(c, hostEl, depth);
+    }
+    if (!adv.length) return;
+    if (expandedAdv.has(secKey)) {
+      for (const c of adv) { if (c.kind === 'field') fieldRow(c, hostEl); else sectionBox(c, hostEl, depth); }
+      return;
+    }
+    const more = Button.lease();
+    more.mount(hostEl, { label: `${t(ST.more)} (${adv.length})`, variant: 'ghost', onClick: () => { expandedAdv.add(secKey); render(); } });
+    leasedAll.push({ c: more, Ctor: Button });
+  }
+
+  // --- переход к полю ---
+  function reveal(key) {
+    let target = rows.get(key) ? rows.get(key).row : cards.get(key);
+    if (!target && tabs && model && model.ok) {
+      for (const tb of tabList(model)) {
+        const has = (list) => list.some((c) => (c.kind === 'field' && fieldKey(c) === key) || (c.kind === 'section' && has(c.children))
+          || (c.kind === 'entities' && c.entities.some((e) => entKey(c, e) === key || e.fields.some((f) => fieldKey(f) === key))));
+        if (has(tabChildren(model, tb.id))) { tabs.setActive(tb.id); activeTab = tb.id; break; }
+      }
+      target = rows.get(key) ? rows.get(key).row : cards.get(key);
+    }
+    if (!target) return null;
+    let p2 = target.parentElement;
+    while (p2 && p2 !== root) { if (p2.hasAttribute && p2.hasAttribute('data-collapsed')) p2.removeAttribute('data-collapsed'); p2 = p2.parentElement; }
+    return target;
+  }
+  // прокрутить к полю, мигнуть, фокус (поиск, ошибка)
+  function focusField(key) {
+    const target = reveal(key);
+    if (!target) return;
+    target.scrollIntoView({ block: 'center' });
+    target.classList.remove('sform-field--flash'); void target.offsetWidth; target.classList.add('sform-field--flash');
+    const r = rows.get(key);
+    if (r && r.ctrl.focus) r.ctrl.focus();
+  }
+  // подсветить, пока держат (наведение на строку сводки)
+  let lit = null;
+  function highlight(key) {
+    if (lit) { lit.classList.remove('sform-hl'); lit = null; }
+    if (!key) return;
+    const target = reveal(key);
+    if (!target) return;
+    target.classList.add('sform-hl');
+    lit = target;
+    target.scrollIntoView({ block: 'nearest' });
+  }
+
+  // --- страница ---
+  function clear() {
+    for (const r of rows.values()) { if (r.disengage) r.disengage(); r.ctrl.destroy(); }
+    rows.clear(); cards.clear();
+    for (const x of leasedAll.splice(0)) x.Ctor.release(x.c);
+    if (tabs) { Tabs.release(tabs); tabs = null; }
+    lit = null;
+    root.replaceChildren();
+  }
+  function render() {
+    const top = root.scrollTop;
+    // фокус был в форме (кнопка «Добавить», поле) — после пересборки остаётся в ней: Ctrl+S, Ctrl+/ и Ctrl+Z работают
+    const hadFocus = root.contains(document.activeElement);
+    clear();
+    if (!model || !model.ok) {
+      const box = el('div', 'sform-error', root);
+      root.scrollTop = 0;
+      if (source.error) source.error(box, model && model.error, (c) => leasedAll.push(c));
+      return;
+    }
+    const page = model.page;
+    const head = el('div', 'sform-head', root);
+    if (source.head) source.head(head, (c) => leasedAll.push(c));
+    if (page.help) el('div', 'sform-head__help', head).textContent = label(page.help, '');
+    for (const e of model.errors) el('div', 'sform-note sform-note--err', head).textContent = t(ST.markupError, { line: e.line, message: tomlMessage(e) });
+    if (!head.childNodes.length) head.remove();
+
+    const tops = page.children;
+    if (page.tabs.length) {
+      const list = tabList(model);
+      tabs = Tabs.lease();
+      const box = el('div', 'sform-tabs', root);
+      if (!activeTab || !list.some((x) => x.id === activeTab)) activeTab = list[0].id;
+      tabs.mount(box, {
+        tabs: list.map((x) => ({ id: x.id, label: label(x.title, x.id) })),
+        active: activeTab,
+        // панель собирается при первом показе — из модели на этот момент (не на момент сборки страницы)
+        renderPanel: (id, pnl) => renderChildren(tabChildren(model, id), pnl, 0, 'tab:' + id),
+        onSelect: (id) => { activeTab = id; },
+      });
+      renderChildren(tops.filter((c) => c.kind === 'section' && c.kernel), el('div', 'sform-tail', root), 0, 'tail');
+    } else {
+      renderChildren(tops, el('div', 'sform-body', root), 0, '');
+    }
+    root.scrollTop = top;
+    if (hadFocus && !root.contains(document.activeElement)) root.focus({ preventScroll: true });
+  }
+  // вкладки: из шапки; секции без вкладки — во вкладку «Общее» первой; секции ядра — под вкладками
+  const GENERAL = '\u0000general';
+  function tabChildren(m, id) {
+    const ids = new Set(m.page.tabs.map((x) => x.id));
+    return m.page.children.filter((c) => !(c.kind === 'section' && c.kernel) && (id === GENERAL ? !(c.tab && ids.has(c.tab)) : c.tab === id));
+  }
+  function tabList(m) {
+    const general = tabChildren(m, GENERAL).length ? [{ id: GENERAL, title: { ref: ST.general } }] : [];
+    return [...general, ...m.page.tabs];
+  }
+
+  // структура страницы: если та же — поля обновляются на месте
+  function signature(m) {
+    if (!m || !m.ok) return 'err:' + (m && m.error ? m.error.line + m.error.code : '');
+    const parts = [];
+    (function walk(list) {
+      for (const c of list) {
+        if (c.kind === 'field') parts.push('f' + c.path.join('.') + ':' + c.type + (stateOf(c).absent ? '-' : '') + (visible(c) ? '' : 'h'));
+        else if (c.kind === 'section') { parts.push('s' + c.path.join('.')); walk(c.children); }
+        else if (c.kind === 'entities') { parts.push('e' + c.path.join('.')); for (const e of c.entities) { parts.push('·' + (e.name ?? e.index) + (c.label ? '=' + valueKey((e.fields.find((f) => f.key.join('.') === c.label) || {}).value) : '')); for (const f of e.fields) parts.push('f' + f.key.join('.') + (f.node ? '' : '-')); } }
+      }
+    })(m.page.children);
+    return parts.join('|') + '|' + m.errors.length + '|' + lang + '|' + !!source.readOnly;
+  }
+  function setModel(m, force) {
+    model = m;
+    const s = signature(m);
+    if (force || s !== sig) { sig = s; render(); return; }
+    // та же структура: новые значения — в те же контролы
+    const each = (f) => { const r = rows.get(fieldKey(f)); if (!r) return; r.field = f; r.ctrl.update(f); paintRow(r); };
+    for (const f of m.fields.values()) each(f);
+    for (const set of m.sets.values()) for (const e of set.entities) for (const f of e.fields) each(f);
+  }
+  const offLang = Lang.watch(() => { lang = Lang.current(); if (model) setModel(model, true); });
+
+  return {
+    root, invalid, label, fieldKey, entKey, tabList, tabChildren,
+    get model() { return model; },
+    setModel, focusField, highlight,
+    rerender() { if (model) setModel(model, true); },
+    paintInvalid(key) { const r = rows.get(key); if (r) paintErr(r); },
+    destroy() { offLang(); clear(); root.remove(); },
+  };
+}

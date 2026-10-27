@@ -1,0 +1,180 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* TextChunk — просмотрщик текстового чанка и минимальный markdown.
+ *
+ * Инвариант из ресерча: line-height ФИКСИРОВАН в целых px (--feed-line-h).
+ * Тогда высота = число_строк × line-height, и метрики шрифта с fallback
+ * на высоту не влияют. Все блоки ниже обязаны наследовать этот line-height —
+ * поэтому у заголовков меняется вес и насыщенность, но НЕ высота строки.
+ *
+ * Подмножество markdown выбрано по принципу «что не ломает строчную модель».
+ * Таблиц нет и не будет: это отдельный комплекс типа.
+ *
+ * Литералов нет: геометрия — токены --txt-*, пигменты из каскада. */
+
+.ctrl-chunk-txt {
+  line-height: var(--feed-line-h);
+  overflow-wrap: anywhere;
+  /* Сырой путь пишет текст прямо сюда, и без pre-wrap переводы строк
+     склеивались — diff, лог и стектрейс теряли разбивку, то есть режим
+     показа «один в один» не выполнял своего единственного обещания.
+     Заодно это то же расхождение с измерителем: countLines считает '\n'
+     жёстким разрывом всегда. В md-режиме внутри только блочные дети,
+     посторонних текстовых узлов нет, так что лишней пустоты это не даёт. */
+  white-space: pre-wrap;
+}
+.ctrl-chunk-txt[data-mono] {
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+}
+
+/* Абзац и цитата — pre-wrap: одиночный перевод строки рвёт строку ПО-НАСТОЯЩЕМУ.
+   Мы WYSIWYG: в редакторе один Enter = один перенос, значит и в показе так же
+   (в markdown одиночный перенос — не разрыв, но это не наш случай).
+   Измеритель (countLines) '\n' разрывом считал всегда — это CSS с ним
+   расходился: высота считалась по одним правилам, рисовалось по другим. */
+/* Складка (fold): шапка с заголовком и тело. Свёрнуто по умолчанию.
+   Незакрытая складка мигает — это и есть «модель ещё думает».
+   Мигает только opacity — композитор, без раскладки и без наших кадров. */
+.md-fold {
+  margin: var(--txt-block-gap) 0;
+  border-radius: var(--chunk-radius, var(--radius-sm));
+  background: color-mix(in oklab, transparent, var(--ink) 5%);
+}
+.md-fold__sum {
+  display: flex;
+  align-items: center;
+  gap: var(--fold-gap);
+  padding: var(--fold-pad);
+  line-height: var(--feed-line-h);
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+  color: var(--ink-mut);
+  cursor: pointer;
+  user-select: none;
+}
+.md-fold__sum:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+/* Нажатие — общее правило либы (--press-* в tokens.css). */
+.md-fold__sum:active {
+  background: color-mix(in oklab, transparent, var(--press-ink) var(--press-mix));
+}
+.md-fold__chev {
+  display: inline-block;
+  transition: transform var(--fold-dur) ease;
+}
+.md-fold[data-expanded] .md-fold__chev { transform: rotate(90deg); }
+.md-fold__body { display: none; padding: 0 var(--fold-pad-x) var(--fold-pad-y); }
+.md-fold[data-expanded] .md-fold__body { display: block; }
+
+.md-fold[data-open-ended] .md-fold__title {
+  animation: md-fold-blink var(--fold-blink) ease-in-out infinite;
+}
+@keyframes md-fold-blink { 50% { opacity: 0.45; } }
+
+/* Подсветка поиска (M4, §22). Меняет только цвет и фон — геометрия та же,
+   значит высота строки не едет и лента не дёргается.
+   Общий акцент среды, а не природа автора: поиск над лентой целиком,
+   и если каждое попадание красить в hue своего автора, глаз их не соберёт. */
+.md-hl {
+  background: var(--hl-bg);
+  color: var(--hl-ink);
+  /* --radius-xs живёт только в shape-скопах, на :root пуст — без фоллбэка
+     подсветка вне такого контейнера осталась бы без радиуса. */
+  border-radius: var(--radius-xs, var(--radius-sm));
+}
+.md-hl[data-cur] {
+  background: var(--hl-bg-cur);
+  outline: var(--line-w) solid var(--hl-ring);
+}
+
+.md-p, .md-quote { white-space: pre-wrap; }
+
+/* Блоки идут вплотную: вертикальные зазоры дал бы padding, а он ломает
+   «высота = строк × line-height». Разделение — отступом первой строки. */
+.md-p + .md-p,
+.md-p + .md-ul,
+.md-ul + .md-p,
+.md-pre + .md-p,
+.md-p + .md-pre { margin-top: var(--txt-block-gap); }
+
+.md-h {
+  font-weight: 600;
+  line-height: var(--feed-line-h);
+}
+.md-h[data-level='1'] { font-size: var(--sz-md); }
+.md-h[data-level='2'] { font-size: var(--sz-sm); }
+.md-h[data-level='3'] { font-size: var(--sz-sm); color: var(--ink-mut); }
+
+.md-code {
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+  padding: 0 var(--txt-code-pad-x);
+  border-radius: var(--radius-xs);
+  background: color-mix(in oklab, transparent, var(--ink) 8%);
+}
+
+.md-pre {
+  margin: var(--txt-block-gap) 0;
+  padding: var(--txt-pre-pad);
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, transparent, var(--ink) 8%);
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+  line-height: var(--feed-line-h);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* Незакрытый блок кода при стриме — видно, что он ещё растёт. */
+.md-pre[data-open] {
+  border-left: var(--txt-open-bar) solid var(--own-tone-strong);
+}
+
+.md-quote {
+  padding-left: var(--txt-quote-pad);
+  border-left: var(--txt-open-bar) solid color-mix(in oklab, transparent, var(--ink) 20%);
+  color: var(--ink-mut);
+}
+
+.md-ul { display: flex; flex-direction: column; }
+.md-li { padding-left: var(--txt-li-pad); position: relative; }
+.md-li::before {
+  content: '·';
+  position: absolute;
+  left: 0;
+  color: var(--ink-dim);
+}
+
+/* Ссылка работает: внешний адрес — вопрос и новая вкладка, внутренний —
+   обычный переход. Навигация фронтенд не убивает — он восстанавливается. */
+.md-link {
+  color: var(--own-tone-strong);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.md-link:hover { text-decoration-thickness: 2px; }
+.md-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+
+/* Таблица: широкая НЕ растягивает пузырь — своя горизонтальная
+   прокрутка внутри. Высота строк кратна line-height, чтобы не ломать
+   «высота = строк × line-height». */
+.md-table-wrap {
+  margin: var(--txt-block-gap) 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.md-table {
+  display: grid;
+  grid-template-columns: repeat(var(--md-cols, 1), minmax(var(--txt-td-min), max-content));
+  gap: var(--txt-td-gap);
+  min-width: min-content;
+}
+.md-td {
+  padding: 0 var(--txt-td-pad-x);
+  line-height: var(--feed-line-h);
+  white-space: nowrap;
+  background: color-mix(in oklab, transparent, var(--ink) 4%);
+}
+.md-td[data-head] {
+  font-weight: 600;
+  background: color-mix(in oklab, transparent, var(--ink) 10%);
+}

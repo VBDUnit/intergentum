@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+/* МЕНЮ АКТИВНОСТИ — одно и то же у строки дерева, ноды графа и вкладки.
+
+   openActivityMenu(id, x, y): свои пункты — «Открыть в панели», «Открыть и закрепить», «Показать в графе» (перелёт —
+   шина 'open'), «Настройки»; ниже — пункты модулей (menuCatalog).
+
+   Пункты модулей (владелец): меню открывается сразу, никого не ждёт. Пункты модулей видны сразу, но выключены (те, что
+   модуль прислал в прошлый раз, если он их менял); модуль ответил — его пункты становятся такими, как он сказал.
+   Не ответил — остаются выключенными. Ответ модуля — ContextMenu.update (Л-34): меню не закрывается, пункт под мышью
+   и открытое подменю остаются. Подменю — ветками, «почему выключено» — подсказкой и второй строкой (note).
+
+   Тема меню — как у страницы (source — корень документа с data-theme): в тёмной теме меню тёмное. Меню узелка
+   (владелец, 13.10.2026): узелок растворился, пока его меню открыто, — меню закрывается само (только меню этой
+   активности). */
+
+import { ContextMenu } from '../../vendor/controls/l4/contextmenu.js';
+import { Bus } from '../core/bus.js';
+import { t, Lang } from '../core/lang/index.js';
+import { activityLook } from '../views/activity-look.js';
+import { KIND } from '../world/world.js';
+import { menuRows } from '../activity-menu/menu-catalog.js';
+import { activityMenuTexts as M } from './texts.js';
+
+export function createActivityMenu(panel, mirror, { openSettings = null, menuCatalog = null } = {}) {
+  let cur = null;   // открытое меню: { id, answers: Map(module → ответ), modules }
+
+  mirror.watch((ch) => {
+    if (!cur) return;
+    for (const g of ch.gone) if (g.id === cur.id) { ContextMenu.close(); return; }
+  });
+  if (menuCatalog) menuCatalog.watch(({ activity, module, answer }) => {
+    if (!cur || cur.id !== activity) return;
+    cur.answers.set(module, answer);
+    if (ContextMenu.isOpen()) ContextMenu.update(items(cur));
+  });
+
+  const errorNote = (e) => t(e === 'no_function' ? M.noFunction : e === 'timeout' ? M.timeout : M.failed);
+
+  // пункты меню m; пункты модулей — заново из каталога (модуль мог прислать другое дерево)
+  function items(m) {
+    const a = mirror.byId.get(m.id);
+    const nature = mirror.A.kind[a] === KIND.TOOL ? 'tool' : 'agent';
+    m.modules = menuCatalog ? menuCatalog.forActivity(m.id, nature, mirror.A.toolName[a]) : [];
+    const own = [
+      { kind: 'header', label: activityLook(mirror.A, a).title },
+      { id: 'open', label: t(M.open) },
+      { id: 'pin', label: t(M.openPinned) },
+      { kind: 'divider' },
+      { id: 'fly', label: t(M.showInGraph) },
+      ...(openSettings ? [{ kind: 'divider' }, { id: 'settings', label: t(M.settings) }] : []),
+    ];
+    // свои пункты → разделитель → группы модулей по order (разделители между группами — у модулей в файлах)
+    const lang = Lang.current();
+    const mods = m.modules.flatMap((g) => menuRows(g.module, g.items, m.answers.get(g.module) || null, lang, errorNote(m.answers.get(g.module)?.error)));
+    while (mods.length && mods[0].kind === 'divider') mods.shift();
+    return mods.length ? [...own, { kind: 'divider' }, ...mods] : own;
+  }
+
+  function onSelect(m, cmd) {
+    const id = m.id;
+    if (cmd === 'open') panel.open('activity', id);
+    else if (cmd === 'pin') panel.open('activity', id, { pin: true });
+    else if (cmd === 'fly') Bus.emit('open', { kind: 'activity', id }, 'menu');
+    else if (cmd === 'settings' && openSettings) openSettings(id);
+    else if (menuCatalog && typeof cmd === 'string' && cmd.includes('/')) {
+      const k = cmd.indexOf('/');
+      menuCatalog.click(id, cmd.slice(0, k), cmd.slice(k + 1), Lang.current());
+    }
+  }
+
+  return function openActivityMenu(id, x, y) {
+    const a = mirror.byId.get(id);
+    if (a === undefined) return;
+    const m = { id, answers: new Map(), modules: [] };
+    cur = m;
+    ContextMenu.open({
+      x, y, source: document.documentElement, items: items(m),
+      onDismiss() { if (cur === m) cur = null; },
+      onSelect: (cmd) => onSelect(m, cmd),
+    });
+    // отказ целиком (вне зоны, активности нет) — пункты модулей так и остаются выключенными
+    if (menuCatalog && m.modules.length) menuCatalog.askState(id, m.modules, Lang.current());
+  };
+}

@@ -1,0 +1,62 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* IframeHost — слот стороннего просмотрщика в sandbox-iframe.
+ *
+ * Постер лежит ПОД iframe: live-кадр его закрывает, warm/cold — открывают.
+ * Тон и форма — из --chunk-tone/-radius вмещающего пузыря (природа автора),
+ * с фоллбэком на токены среды: чанк про сообщение не знает. */
+
+.ctrl-iframe-host {
+  position: relative;
+  width: 100%;
+  min-height: var(--iframe-min-h);
+  overflow: hidden;
+  border-radius: var(--chunk-radius, var(--radius-sm));
+  background: var(--own-tone-mut);
+  box-sizing: border-box;
+}
+
+.ctrl-iframe-host__frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+/* warm: JS жив, кадра нет. display:none заодно усыпляет rAF внутри. */
+.ctrl-iframe-host[data-temp='warm'] .ctrl-iframe-host__frame { display: none; }
+
+.ctrl-iframe-host__poster {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--iframe-poster-gap);
+  cursor: pointer;
+  user-select: none;
+}
+.ctrl-iframe-host__poster:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+/* Нажатие — общее правило либы (--press-* в tokens.css): клик по постеру
+   оживляет песочницу, и отклик на нажатие тут обязателен: оживление
+   не мгновенное. */
+.ctrl-iframe-host__poster:active {
+  background: color-mix(in oklab, transparent, var(--press-ink) var(--press-mix));
+}
+.ctrl-iframe-host__label {
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+  color: var(--chunk-tone, var(--own-tone-strong));
+}
+.ctrl-iframe-host__state {
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+  color: var(--ink-dim);
+}
+/* live: постер не нужен и не должен ловить клики поверх приложения. */
+.ctrl-iframe-host[data-temp='live'] .ctrl-iframe-host__poster { display: none; }

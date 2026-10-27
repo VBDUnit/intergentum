@@ -1,0 +1,81 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<!-- сервер модуля gui отдаёт страницу по «/», а её файлы — по «/static/…»: относительные пути — от /static/ -->
+<base href="/static/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fmaos</title>
+
+<!-- библиотека контролов: токены первыми -->
+<link rel="stylesheet" href="vendor/controls/l2/tokens.css">
+<link rel="stylesheet" href="vendor/controls/l2/base.css">
+<link rel="stylesheet" href="vendor/controls/l4/_family.css">
+<link rel="stylesheet" href="vendor/controls/l4/button.css">
+<link rel="stylesheet" href="vendor/controls/l4/splitter.css">
+<link rel="stylesheet" href="vendor/controls/l4/tabs.css">
+<link rel="stylesheet" href="vendor/controls/l4/tree.css">
+<link rel="stylesheet" href="vendor/controls/l4/scrollbar.css">
+<link rel="stylesheet" href="vendor/controls/l4/contextmenu.css">
+<link rel="stylesheet" href="vendor/controls/l4/tooltip.css">
+<link rel="stylesheet" href="vendor/controls/l4/feed.css">
+<link rel="stylesheet" href="vendor/controls/l4/message.css">
+<link rel="stylesheet" href="vendor/controls/l4/chunk_host.css">
+<link rel="stylesheet" href="vendor/controls/l4/chunk_text.css">
+<link rel="stylesheet" href="vendor/controls/l4/chunk_image.css">
+<link rel="stylesheet" href="vendor/controls/l4/spinner.css">
+<link rel="stylesheet" href="vendor/controls/l4/composer.css">
+<link rel="stylesheet" href="vendor/controls/l4/syntax_view.css">
+<link rel="stylesheet" href="vendor/controls/l4/rich_md.css">
+<link rel="stylesheet" href="vendor/controls/l4/toggle.css">
+<link rel="stylesheet" href="vendor/controls/l4/textfield.css">
+<link rel="stylesheet" href="vendor/controls/l4/textarea.css">
+<link rel="stylesheet" href="vendor/controls/l4/slider.css">
+<link rel="stylesheet" href="vendor/controls/l4/select.css">
+<link rel="stylesheet" href="vendor/controls/l4/chip.css">
+<link rel="stylesheet" href="vendor/controls/l4/color.css">
+<link rel="stylesheet" href="src/styles/app.css">
+<!-- шрифты — только локальные файлы (src/styles/fonts.css): без сети всё работает; плашка GUI-ноды (g-*) — Onest -->
+<link rel="stylesheet" href="src/styles/fonts.css">
+<link rel="stylesheet" href="src/styles/gui-plate.css">
+
+<!-- движок графа: классические скрипты (window.R26), порядок — vendor/engine/SCRIPTS.txt -->
+<script charset="utf-8" src="vendor/engine/engine/debug-flag.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/config.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/math.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/world-guard.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/telemetry.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/camera.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/resize-hit.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/universe.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/contour.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/aligner.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/stabilizer.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/box-physics.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/stabilizer2.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/relax.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/director.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/input.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/pin-probes.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/phys-probes.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/demiurge.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/dom-backend.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/renderers/stub.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/testfeed.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/overlay-geom.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/overlay.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/overlay-dash.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/overlay-marker.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/node-fx.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/draw-links.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/drag-targets.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/engine.js"></script>
+<script charset="utf-8" src="vendor/engine/engine/recorder.js"></script>
+</head>
+<body>
+<div id="app"></div>
+<script type="module" src="src/app/main.js"></script>
+</body>
+</html>

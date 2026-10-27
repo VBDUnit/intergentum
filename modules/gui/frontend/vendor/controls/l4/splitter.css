@@ -1,0 +1,58 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+.ctrl-splitter {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: transparent;
+  transition: background 120ms linear;
+  user-select: none;
+  touch-action: none;
+}
+.ctrl-splitter[data-orient='vertical'] {
+  width: 6px;
+  cursor: col-resize;
+  align-self: stretch;
+}
+.ctrl-splitter[data-orient='horizontal'] {
+  height: 6px;
+  cursor: row-resize;
+  align-self: stretch;
+}
+@media (hover: hover) {
+  .ctrl-splitter:hover         { background: var(--own-tone-mut); }
+}
+/* Тащат — плотнее на тот же шаг, что у нажатых кнопок. */
+.ctrl-splitter[data-dragging]  {
+  background: color-mix(in oklab, var(--own-tone-mut), var(--press-ink) var(--press-mix));
+}
+.ctrl-splitter[disabled]       { pointer-events: none; opacity: 0.4; cursor: not-allowed; }
+
+/* Хват (Л-22). В покое — прозрачность --splitter-grip-rest (тема или
+ * хозяин; по умолчанию 1 — виден всегда), при наведении мышью/пером и пока
+ * тащат — 1. Тач наведения не знает: :hover только под (hover: hover), иначе
+ * «залипший» после касания hover держал бы хват видимым.
+ * Опция grip: 'hover' — то же, что --splitter-grip-rest: 0, у одного сплиттера. */
+.ctrl-splitter__grip {
+  background: var(--line);
+  border-radius: var(--radius-sm);
+  opacity: var(--splitter-grip-rest, 1);
+  transition: opacity 120ms linear;
+}
+.ctrl-splitter[data-grip='hover'] .ctrl-splitter__grip { opacity: 0; }
+.ctrl-splitter[data-grip='always'] .ctrl-splitter__grip { opacity: 1; }
+@media (hover: hover) {
+  .ctrl-splitter:hover .ctrl-splitter__grip { opacity: 1; }
+}
+.ctrl-splitter[data-dragging] .ctrl-splitter__grip { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .ctrl-splitter__grip { transition: none; }
+}
+.ctrl-splitter[data-orient='vertical'] .ctrl-splitter__grip {
+  width: 2px; height: 24px;
+}
+.ctrl-splitter[data-orient='horizontal'] .ctrl-splitter__grip {
+  width: 24px; height: 2px;
+}

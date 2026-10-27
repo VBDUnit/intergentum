@@ -1,0 +1,140 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* Composer — поле ввода мультимодального сообщения.
+ *
+ * Скролл НАТИВНЫЙ: запрет касается ленты и дерева, где есть виртуализация и
+ * заморозка под курсором. Здесь ни того, ни другого — незачем портить жизнь.
+ *
+ * Ноль кнопок: оформление живёт в контекстном меню. Литералов нет —
+ * геометрия из --comp-*, форма из --radius-* по data-shape, пигмент из каскада. */
+
+.ctrl-composer {
+  position: relative;
+  box-sizing: border-box;
+  background: var(--bg-elev);
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: var(--comp-pad-y) var(--comp-pad-x);
+}
+.ctrl-composer:focus-within {
+  border-color: color-mix(in oklab, var(--own-tone-strong), var(--line) 40%);
+}
+/* Файл ведут над полем: подсветка от счётчика enter/leave в JS. */
+.ctrl-composer[data-drop] {
+  border-color: var(--own-tone-strong);
+  background: var(--own-tone-mut);
+}
+
+.ctrl-composer__body {
+  min-height: var(--comp-min-h);
+  max-height: var(--comp-max-h);
+  overflow-y: auto;
+  outline: none;
+  font-family: var(--font-body);
+  font-size: var(--sz-sm);
+  /* Целый line-height — тот же инвариант, что в ленте. */
+  line-height: var(--feed-line-h);
+  color: var(--ink);
+  /* pre-wrap избавляет от &nbsp;-костылей при правке. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ctrl-composer__ph {
+  position: absolute;
+  left: var(--comp-pad-x);
+  top: var(--comp-pad-y);
+  pointer-events: none;
+  font-family: var(--font-body);
+  font-size: var(--sz-sm);
+  line-height: var(--feed-line-h);
+  color: var(--ink-dim);
+}
+.ctrl-composer__ph[data-on='no'] { display: none; }
+
+.ctrl-composer__body ul { margin: 0; padding-left: var(--comp-list-pad); }
+.ctrl-composer__body code {
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+  background: var(--own-tone-mut);
+  border-radius: var(--radius-xs);
+  padding: 0 var(--comp-code-pad);
+}
+
+/* Атом-чанк: компактная плашка, НЕ живой просмотрщик. Композер никогда не
+   монтирует ни 3D, ни iframe — реестр ему нужен только для превью. */
+.ctrl-composer__atom {
+  display: inline-block;
+  position: relative;
+  vertical-align: middle;
+  max-width: 100%;
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+  line-height: var(--comp-atom-h);
+  height: var(--comp-atom-h);
+  padding: 0 var(--comp-atom-pad);
+  border-radius: var(--radius-xs);
+  background: var(--own-tone-mut);
+  color: var(--own-tone-strong);
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.ctrl-composer__atom::selection { background: var(--own-tone); }
+
+/* Выделение НАД атомом, а не под ним. Атомы стоят на user-select: none
+   (чанк неделим), и браузер рисует подсветку выделения позади их
+   собственного фона — а у картинки её вообще не видно. Поэтому своя
+   плёнка поверх: ::before, потому что ::after занят крутилкой загрузки.
+   Признак data-sel ставит JS на selectionchange: CSS не умеет спросить
+   «лежит ли элемент внутри выделения». */
+.ctrl-composer__atom[data-sel]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--own-tone-strong);
+  /* Полупрозрачной плёнки мало: поверх тёмного фото она почти не читается,
+     и выделение кажется «позади». Плюс рамка — она видна на любом фоне. */
+  opacity: 0.55;
+  box-shadow: inset 0 0 0 2px var(--own-tone-strong);
+  pointer-events: none;
+}
+
+/* Загружается: вставлен мгновенно, ядро ещё не ответило. Состояние
+   снимается через updateChunk(id, {loading: false}) — без пересборки поля.
+   Сама крутилка — единый контрол Spinner (l4/spinner.js), а не своё колесико:
+   вид ожидания правится в одном месте на всю либу. Здесь только жёлоб под неё. */
+.ctrl-composer__atom[data-loading] {
+  position: relative;
+  padding-right: calc(var(--comp-atom-pad) * 2 + var(--comp-spin-sz));
+}
+.ctrl-composer__spin {
+  position: absolute;
+  right: var(--comp-atom-pad);
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+/* Картинка-эскиз: жёлоб отводить негде, крутилка ложится поверх угла. */
+.ctrl-composer__atom[data-kind='image'][data-loading] { padding-right: 0; }
+.ctrl-composer__atom[data-kind='image'] .ctrl-composer__spin {
+  top: auto;
+  bottom: var(--comp-atom-pad);
+  transform: none;
+}
+
+/* Картинки — исключение: эскиз, а не плашка. Кап по высоте, иначе миниатюра
+   ломает ритм строки. */
+.ctrl-composer__atom[data-kind='image'] {
+  height: auto;
+  padding: 0;
+  line-height: 0;
+  background: none;
+}
+.ctrl-composer__atom[data-kind='image'] img {
+  display: block;
+  height: var(--comp-thumb-h);
+  width: auto;
+  border-radius: var(--radius-xs);
+}

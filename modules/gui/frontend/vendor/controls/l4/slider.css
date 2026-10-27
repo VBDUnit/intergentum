@@ -1,0 +1,37 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* Slider — длинная версия семьи «жёлоб и плитка».
+ * Жёлоб тонкий (6px), плитка-ручка возвышается над ним (14px),
+ * ходит по --t от 0 до 1 (в границах ширины жёлоба). */
+
+.ctrl-slider {
+  --t: 0;
+  --tile-sz: 14px;
+
+  display: inline-block;
+  width: 200px;
+  padding: 8px 0;
+  cursor: ew-resize;
+  outline: none;
+  user-select: none;
+  touch-action: none;
+  box-sizing: border-box;
+}
+.ctrl-slider[disabled] { opacity: 0.4; cursor: not-allowed; pointer-events: none; }
+.ctrl-slider:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.ctrl-slider__groove {
+  width: 100%;
+}
+
+/* Плитка-ручка ходит по --t; при t=0 left=0, при t=1 right of thumb
+ * = right of groove. Вертикально центрирована на линии жёлоба, торчит
+ * выше и ниже. */
+.ctrl-slider__thumb {
+  top: calc(50% - var(--tile-sz) / 2);
+  left: calc(var(--t) * (100% - var(--tile-sz)));
+}

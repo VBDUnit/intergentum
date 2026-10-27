@@ -1,0 +1,125 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* Выбор цвета: ColorPalette, ColorField, ColorPicker.
+ * Три оси, как у всех контролов: тема (data-theme) — токены цвета; форма
+ * (data-shape предка: warm скруглённая / cold угловатая) — токены радиуса
+ * --radius-*; LOD (data-lod на узле) — что видно. В cold все --radius-* = 0
+ * на любом LOD, поэтому ни одного литерального радиуса здесь нет: всё через
+ * токены, и угловатая форма остаётся угловатой везде. Цвет образца — --sw. */
+
+.ctrl-cpal, .ctrl-cfield, .ctrl-cpick, .ctrl-cpick__pop {
+  --c-check: repeating-conic-gradient(#c8c8c8 0 25%, #ffffff 0 50%) 0 0 / 8px 8px;
+  --c-ring: 0 0 0 2px #fff, 0 0 0 3px rgba(0, 0, 0, 0.45);      /* маркер, LOD 2 — двойной */
+  --c-ring1: 0 0 0 2px #fff;                                    /* маркер, LOD 1 — одинарный */
+  /* Образцы «было/стало» и поле HEX — вдвое круглее обычного в warm. */
+  --c-r-mid: calc(var(--radius-xs) * 2.7);
+}
+[data-lod='1'].ctrl-cpal, [data-lod='1'].ctrl-cpick { --c-r-mid: var(--radius-round); }
+
+/* ── Палитра ── */
+.ctrl-cpal { display: flex; flex-direction: column; gap: 6px; font-family: var(--font-body); font-size: var(--sz-sm); color: var(--ink); }
+.ctrl-cpal__title { color: var(--ink-mut); }
+.ctrl-cpal__grid { display: grid; grid-template-columns: repeat(var(--cpal-cols, 12), 18px); gap: 4px; }
+.ctrl-cpal__sw {
+  width: 18px; height: 18px; padding: 0; border: 0; cursor: pointer;
+  border-radius: var(--radius-round);           /* warm — круги, cold — квадраты */
+  background: linear-gradient(var(--sw), var(--sw));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink) 18%, transparent);
+  outline: none;
+}
+.ctrl-cpal__sw[data-alpha] { background: linear-gradient(var(--sw), var(--sw)), var(--c-check); }
+@media (hover: hover) { .ctrl-cpal[data-lod='2'] .ctrl-cpal__sw:hover { transform: scale(1.18); } }
+.ctrl-cpal__sw:focus-visible { box-shadow: 0 0 0 2px var(--bg-elev), 0 0 0 4px var(--own-tone-strong); }
+.ctrl-cpal__sw[aria-selected='true'] { box-shadow: inset 0 0 0 2px #fff, 0 0 0 2px var(--ink); }
+.ctrl-cpal__sw[aria-selected='true'][data-light] { box-shadow: inset 0 0 0 2px #000, 0 0 0 2px var(--ink); }
+.ctrl-cpal[disabled] { opacity: 0.5; pointer-events: none; }
+/* LOD 1: только заливки — без подписей, рамок и отметки выбранного. */
+.ctrl-cpal[data-lod='1'] .ctrl-cpal__title { display: none; }
+.ctrl-cpal[data-lod='1'] .ctrl-cpal__sw,
+.ctrl-cpal[data-lod='1'] .ctrl-cpal__sw[aria-selected='true'] { box-shadow: none; cursor: default; pointer-events: none; }
+.ctrl-cpal__sil { display: none; }
+.ctrl-cpal[data-lod='0'] > :not(.ctrl-cpal__sil) { display: none; }
+/* Силуэт — в пропорциях сетки «Доступные цвета» (колонки × ряды из JS),
+ * а не полоса на всю ширину. */
+.ctrl-cpal[data-lod='0'] .ctrl-cpal__sil {
+  display: block; width: calc(var(--cpal-cols, 12) * 22px - 4px); height: calc(var(--cpal-rows, 12) * 22px - 4px);
+  border-radius: var(--radius); background: linear-gradient(var(--sw), var(--sw)), var(--c-check);
+}
+
+/* ── Спектр ── */
+.ctrl-cfield { display: flex; flex-direction: column; gap: 8px; width: 240px; font-family: var(--font-body); font-size: var(--sz-sm); color: var(--ink); }
+.ctrl-cfield__top { display: flex; gap: 8px; height: 160px; }
+.ctrl-cfield__sv {
+  position: relative; flex: 1; border-radius: var(--radius); cursor: crosshair; touch-action: none; outline: none;
+  background: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, var(--cf-hue));
+}
+.ctrl-cfield__svthumb {
+  position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; pointer-events: none;
+  border-radius: var(--radius-round);           /* warm — круг, cold — квадрат */
+  box-shadow: var(--c-ring);
+}
+.ctrl-cfield__hue, .ctrl-cfield__alpha { position: relative; width: 14px; border-radius: var(--radius); cursor: ns-resize; touch-action: none; outline: none; }
+.ctrl-cfield__hue { background: linear-gradient(to bottom, #f00 0%, #ff0 16.66%, #0f0 33.33%, #0ff 50%, #00f 66.66%, #f0f 83.33%, #f00 100%); }
+.ctrl-cfield__alpha { display: none; background: linear-gradient(to bottom, rgb(var(--cf-rgb)), rgba(var(--cf-rgb), 0)), var(--c-check); }
+.ctrl-cfield[data-alpha] .ctrl-cfield__alpha { display: block; }
+.ctrl-cfield__thumb {
+  position: absolute; left: -3px; right: -3px; height: 6px; margin-top: -3px; pointer-events: none;
+  border-radius: var(--radius-round); background: transparent; box-shadow: var(--c-ring);
+}
+.ctrl-cfield__sv:focus-visible, .ctrl-cfield__hue:focus-visible, .ctrl-cfield__alpha:focus-visible { box-shadow: 0 0 0 2px var(--bg-elev), 0 0 0 4px var(--own-tone-strong); }
+.ctrl-cfield__row { display: flex; gap: 8px; align-items: center; }
+.ctrl-cfield__prev { display: flex; height: 26px; width: 80px; border-radius: var(--c-r-mid); overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); flex: none; background: var(--c-check); }
+.ctrl-cfield__old, .ctrl-cfield__new { flex: 1; background: linear-gradient(var(--sw), var(--sw)); }
+.ctrl-cfield__old { cursor: pointer; }
+.ctrl-cfield__hex {
+  flex: 1; min-width: 0; height: 26px; box-sizing: border-box; padding: 0 8px;
+  font-family: var(--font-mono); font-size: var(--sz-sm); color: var(--ink);
+  background: var(--bg-page); border: var(--line-w) solid var(--line); border-radius: var(--c-r-mid); outline: none;
+}
+.ctrl-cfield__hex:focus { border-color: var(--own-tone-strong); }
+.ctrl-cfield__hex[data-bad] { border-color: hsl(355 65% 52%); }
+.ctrl-cfield[disabled] { opacity: 0.5; pointer-events: none; }
+/* LOD 1: только область SV — тот же градиент и то же скругление, что на
+ * LOD 2 (большая квадратная область «в максимум» выглядит капсулой), маркер
+ * с одинарной обводкой; без полос тона и альфы и без нижнего ряда. */
+.ctrl-cfield[data-lod='1'] .ctrl-cfield__sv { pointer-events: none; cursor: default; }
+.ctrl-cfield[data-lod='1'] .ctrl-cfield__svthumb { box-shadow: var(--c-ring1); }
+.ctrl-cfield[data-lod='1'] .ctrl-cfield__hue,
+.ctrl-cfield[data-lod='1'] .ctrl-cfield__alpha,
+.ctrl-cfield[data-lod='1'] .ctrl-cfield__row { display: none; }
+.ctrl-cfield__sil { display: none; }
+.ctrl-cfield[data-lod='0'] > :not(.ctrl-cfield__sil) { display: none; }
+.ctrl-cfield[data-lod='0'] .ctrl-cfield__sil { display: block; height: 160px; border-radius: var(--radius); background: linear-gradient(var(--cf-col), var(--cf-col)), var(--c-check); }
+
+/* ── Комбобокс ── */
+.ctrl-cpick {
+  display: inline-flex; align-items: center; gap: 8px; min-width: 140px; height: 28px; box-sizing: border-box;
+  padding: 0 6px 0 4px; font-family: var(--font-mono); font-size: var(--sz-sm); color: var(--ink);
+  background: var(--bg-elev); border: var(--line-w) solid var(--line); border-radius: var(--radius-sm); cursor: pointer;
+}
+@media (hover: hover) { .ctrl-cpick[data-lod='2']:not(:disabled):hover { border-color: var(--ink-mut); } }
+.ctrl-cpick:focus-visible { outline: 2px solid var(--own-tone-strong); outline-offset: 1px; }
+.ctrl-cpick[data-open] { border-color: var(--own-tone-strong); }
+.ctrl-cpick:disabled { cursor: default; }
+.ctrl-cpick[data-disabled] .ctrl-cpick__txt,
+.ctrl-cpick[data-disabled] .ctrl-cpick__chev { opacity: 0.5; }
+.ctrl-cpick__sw { flex: none; width: 34px; height: 18px; border-radius: var(--radius-xs); background: linear-gradient(var(--sw), var(--sw)), var(--c-check); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink) 18%, transparent); }
+.ctrl-cpick__txt { flex: 1; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ctrl-cpick__chev { color: var(--ink-mut); }
+/* LOD 1: плашка цвета на всю кнопку — без текста, рамок, ▾; скругление
+ * в максимум (в cold токен = 0 — так и останется угловатым). */
+.ctrl-cpick[data-lod='1'] { padding: 0; border-color: transparent; background: transparent; border-radius: var(--radius-round); }
+.ctrl-cpick[data-lod='1'] > :not(.ctrl-cpick__sw) { display: none; }
+.ctrl-cpick[data-lod='1'] .ctrl-cpick__sw { width: 100%; height: 100%; box-shadow: none; border-radius: var(--radius-round); }
+.ctrl-cpick[data-lod='0'] { padding: 0; border: 0; min-width: 0; background: transparent; }
+.ctrl-cpick[data-lod='0'] > :not(.ctrl-cpick__sw) { display: none; }
+.ctrl-cpick[data-lod='0'] .ctrl-cpick__sw { width: 100%; height: 100%; box-shadow: none; border-radius: var(--radius-sm); }
+
+.ctrl-cpick__pop {
+  position: fixed; left: 0; top: 0; z-index: 9997;
+  padding: 8px; box-sizing: border-box;
+  background: var(--bg-elev); color: var(--ink);
+  border: var(--line-w) solid var(--line); border-radius: var(--radius-sm);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.ctrl-cpick__pop .ctrl-tabs__body { padding-top: 8px; }

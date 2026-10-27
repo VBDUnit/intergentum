@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+/* ПРИВЕТСТВЕННАЯ ПЛАШКА GUI-НОДЫ — «Что будем делать?» → новый агент или всем.
+
+   Вид — из стенда автора движка (src/styles/gui-plate.css): приветствие, поле задачи, скрепка, «Создать агента».
+   Надписи — привязками к текстам (центр языка переписывает их сам).
+
+   - «Создать агента» (или Ctrl+Enter в поле) — намерение create_agent {task, chunks}: принято — поле и вложения
+     очищаются, новый агент становится выделенным, когда он появится в зеркале (дерево покажет его строку); отказ —
+     строка с причиной рядом с кнопкой. Пустое поле без вложений — тоже создаёт: первое сообщение агенту модуль gui пишет
+     сам (шаблон настройки) — пока агентов не больше порога модуля gui (возможность empty_task,
+     §3а); больше — не ошибка, а просьба: «Введите задачу для агента», фокус и вспышка поля (бекенд откажет
+     task_required — то же самое).
+   - «Написать всем (N)» — слева от «Создать агента», если получателей двое и больше (кому может писать эта
+     GUI-активность — считает бекенд, links/message-reach.js). Только кнопкой (Ctrl+Enter — создание); пустое поле без
+     вложений — выключена. Наведение — получатели подсвечены в графе (шина 'highlightGroup'). Отправка — message_all
+     ровно тем, кого показали; часть не ушла — «доставлено K из N», кому — подсказкой.
+   - Скрепка — выбор файлов; каждый сразу грузится в мешок (uploads.js), под полем — список с состоянием и «×»
+     (убрать — загрузка выбрасывается). Создание ждёт конца загрузок: агент получает задачу уже с вложениями.
+
+   - ПРОВАЙДЕР НЕ ВЫБРАН (владелец, 22.10.2026): провайдера инференса по умолчанию нет — агентам нечем думать, и вместо
+     поля и «Создать агента» плашка просит выбрать: кнопки провайдеров (что есть в настройках модуля инференса) и
+     «Настроить провайдеров» (файл настроек модуля — в правой панели). Выбор — намерение set_default_provider; плашка
+     возвращается к полю, когда кадр принесёт выбранного. Откуда знаем — состояние модуля gui inference_provider /
+     inference_providers; нет этих полей (бекенд их не
+     шлёт) — плашка как обычно. Броски палитр на GUI в это время бекенд не разрешает (на GUI бросок создаёт агента).
+
+   Экземпляр — из пула движка: состояние (поле, вложения) живёт в экземпляре, пул его не сбрасывает; bind(id) / unbind()
+   — чья GUI-нода сейчас (от неё — получатели «всем»). */
+
+import { T, bindText, bindAttr, unbindAttr } from '../../core/lang/index.js';
+import { Bus } from '../../core/bus.js';
+import { INTENT } from '../../link/commands.js';
+import { activityLook } from '../activity-look.js';
+import { guiTexts } from './texts.js';
+import { valueKey } from '../../../vendor/controls/l1/value.js';
+
+const FROM = 'gui-plate';
+
+const INFERENCE_SETTINGS = 'settings:inference';   // файл настроек модуля инференса (провайдеры)
+
+export function createGuiPlate({ engine, mirror, commands, uploads, reach, links, panel, clipIcon }) {
+  const root = document.createElement('div');
+  root.style.cssText = 'position:absolute;inset:0;';
+  root.innerHTML = '<div class="g-root"><div class="g-hi"></div>'
+    + '<div class="g-setup" hidden><div class="g-setup__text"></div><div class="g-setup__list"></div>'
+    + '<div class="g-row"><div class="g-setup__note" hidden></div><button class="g-btn g-setup__cfg" type="button"></button></div></div>'
+    + '<div class="g-field"><textarea class="g-ta" spellcheck="false"></textarea>'
+    + '<button class="g-clip" type="button"><img alt="" draggable="false"></button></div>'
+    + '<div class="g-files" hidden></div>'
+    + '<div class="g-row"><div class="g-note" hidden></div><button class="g-btn g-all" type="button" hidden></button>'
+    + '<button class="g-btn g-create" type="button"></button></div></div>';
+  root.querySelector('.g-clip img').src = clipIcon || 'vendor/engine/assets/gui/clip.svg';
+  const ta = root.querySelector('.g-ta'), btn = root.querySelector('.g-create'), clip = root.querySelector('.g-clip');
+  const btnAll = root.querySelector('.g-all');
+  const note = root.querySelector('.g-note'), filesEl = root.querySelector('.g-files');
+  const picker = document.createElement('input');
+  picker.type = 'file'; picker.multiple = true; picker.hidden = true;
+  root.appendChild(picker);
+
+  const c = { el: root, node: null, greet: true };
+  const setupEl = root.querySelector('.g-setup'), setupText = root.querySelector('.g-setup__text');
+  const setupList = root.querySelector('.g-setup__list'), setupNote = root.querySelector('.g-setup__note');
+  const cfgBtn = root.querySelector('.g-setup__cfg');
+  const mainParts = [root.querySelector('.g-field'), [...root.querySelectorAll('.g-row')].find((r) => !setupEl.contains(r))];   // .g-files — по вложениям, см. ниже
+  bindText(root.querySelector('.g-hi'), guiTexts.hello);
+  bindAttr(ta, 'placeholder', guiTexts.task);
+  bindAttr(clip, ['title', 'aria-label'], guiTexts.attach);
+  bindText(btn, guiTexts.createAgent);
+
+  const reasonRef = (r) => {
+    const k = 'reason.' + (r && r.reason);
+    return r && r.reason && guiTexts[k] ? T(guiTexts[k]) : T(guiTexts['reason.other'], { text: (r && (r.text || r.reason)) || '?' });
+  };
+  const say = (ref, title = null, tone = null) => {
+    bindText(note, ref); note.hidden = false;
+    if (title) note.title = title; else note.removeAttribute('title');
+    if (tone) note.dataset.tone = tone; else delete note.dataset.tone;
+  };
+  const hush = () => { note.hidden = true; note.removeAttribute('title'); delete note.dataset.tone; };
+  // просьба ввести задачу — не ошибка: спокойная строка, фокус и вспышка поля
+  const field = root.querySelector('.g-field');
+  function askTask() {
+    say(T(guiTexts.enterTask), null, 'hint');
+    ta.focus();
+    field.removeAttribute('data-ask'); void field.offsetWidth; field.setAttribute('data-ask', '');
+  }
+  field.addEventListener('animationend', () => field.removeAttribute('data-ask'));
+
+  // --- вложения ---
+  const files = [];   // { file, up, el }
+
+  function renderFile(f) {
+    const s = f.up.state();
+    f.el.dataset.state = s.failed ? 'failed' : s.loading ? 'loading' : 'ready';
+    f.el.querySelector('.g-file__pct').textContent = s.loading ? `${Math.round(s.progress * 100)}%` : '';
+  }
+
+  function addFile(file) {
+    const el = document.createElement('div');
+    el.className = 'g-file';
+    el.innerHTML = '<span class="g-file__name"></span><span class="g-file__pct"></span><button class="g-file__x" type="button">×</button>';
+    el.querySelector('.g-file__name').textContent = file.name;
+    bindAttr(el.querySelector('.g-file__x'), ['title', 'aria-label'], guiTexts.removeFile);
+    const f = { file, el, up: uploads.start(file, file.name, () => renderFile(f)) };
+    f.up.done.then(() => renderFile(f), (r) => { renderFile(f); say(T(guiTexts.uploadFailed, { name: file.name, reason: reasonRef(r) })); });
+    el.querySelector('.g-file__x').addEventListener('click', () => removeFile(f, true));
+    files.push(f);
+    filesEl.appendChild(el);
+    filesEl.hidden = false;
+    renderFile(f);
+    syncAll();
+  }
+
+  function removeFile(f, discard) {
+    if (discard) f.up.cancel();
+    const i = files.indexOf(f);
+    if (i >= 0) files.splice(i, 1);
+    f.el.remove();
+    filesEl.hidden = files.length === 0;
+    syncAll();
+  }
+
+  clip.addEventListener('click', () => { if (uploads) picker.click(); });
+  picker.addEventListener('change', () => { for (const file of picker.files) addFile(file); picker.value = ''; hush(); });
+
+  // --- отправка: создание агента и «всем» — общий ход ---
+  let busy = false;
+  const empty = () => !ta.value.trim() && files.length === 0;
+  // вложения — когда догрузятся (получатель получает сообщение уже с ними)
+  async function attachments() {
+    const chunks = [];
+    for (const f of files) {
+      const upload = await f.up.ready;
+      await f.up.done;
+      chunks.push({ kind: 'upload', upload, name: f.file.name, hint: f.file.type || null });
+    }
+    return chunks;
+  }
+  // отправить(чанки вложений) → ответ бекенда; ошибка по дороге — тоже ответ
+  async function submit(send) {
+    if (busy || !commands) return null;
+    if (c.node) { engine.stopFlash(c.node, true); engine.flashNode(c.node, { count: 1 }); }
+    busy = true; btn.disabled = true; syncAll();
+    let r;
+    try { r = await send(await attachments()); } catch (e) {
+      r = e && e.reason ? e : { status: 'error', reason: null, text: String((e && e.message) || e) };
+    }
+    busy = false; syncCreate(); syncAll();
+    return r;
+  }
+  function cleared() {
+    ta.value = ''; hush();
+    for (const f of files.slice()) removeFile(f, false);   // загрузки ушли получателям — не выбрасывать
+    syncAll();
+  }
+
+  // «Создать агента» — только если у GUI есть право на тул создания агента (возможность create_agent)
+  const canCreate = () => !links || links.caps.createAgent !== false;
+  function syncCreate() {
+    btn.disabled = busy || !canCreate();
+    // подсказка — на обёртке: у выключенной кнопки браузер наведения не замечает
+    const host = btn.parentElement || btn;
+    if (canCreate()) unbindAttr(host, 'title');
+    else bindAttr(host, 'title', guiTexts.noCreateRight);
+  }
+  const offCaps = links && typeof links.watch === 'function' ? links.watch((what) => { if (what === 'caps') syncCreate(); }) : null;
+  syncCreate();
+
+  async function create() {
+    if (!canCreate()) return;
+    if (empty() && links && links.caps.emptyTask === false) { askTask(); return; }
+    const r = await submit((chunks) => commands.send(INTENT.CREATE_AGENT, { task: ta.value, chunks }));
+    if (!r) return;
+    if (r.status === 'done') {
+      cleared();
+      if (r.value && r.value.activity) selectWhenKnown(r.value.activity);
+      return;
+    }
+    if (r.reason === 'task_required') { askTask(); return; }
+    say(T(guiTexts.notCreated, { reason: reasonRef(r) }));
+  }
+
+  // --- «Написать всем» ---
+  let boundId = null, targets = [], offReach = null, hovering = false;
+  const nameOf = (id) => { const a = mirror.byId.get(id); return a !== undefined ? activityLook(mirror.A, a).title : id; };
+  function syncAll() {
+    const n = targets.length;
+    btnAll.hidden = n < 2;
+    btnAll.disabled = busy || empty() || !commands;
+    if (!btnAll.hidden) bindText(btnAll, T(guiTexts.writeAll, { n }));
+    if (hovering) Bus.set('highlightGroup', btnAll.hidden ? null : { ids: targets.slice() }, FROM);
+  }
+  function setHover(on) {
+    if (hovering === on) return;
+    hovering = on;
+    if (on) syncAll(); else Bus.set('highlightGroup', null, FROM);
+  }
+  async function writeAll() {
+    const to = targets.slice();                          // ровно те, кого показали
+    const text = ta.value.trim();
+    const r = await submit((chunks) => commands.send(INTENT.MESSAGE_ALL, { targets: to, chunks: [...(text ? [{ kind: 'text', text }] : []), ...chunks] }));
+    if (!r) return;
+    if (r.status !== 'done') { say(T(guiTexts.notSent, { reason: reasonRef(r) })); return; }
+    const sent = (r.value && r.value.sent) || [], refused = (r.value && r.value.refused) || {};
+    const lost = Object.keys(refused);
+    if (!sent.length) { say(T(guiTexts.notSent, { reason: reasonRef({ reason: refused[lost[0]] }) })); return; }
+    cleared();
+    if (lost.length) say(T(guiTexts.sentPart, { sent: sent.length, total: sent.length + lost.length }), lost.map(nameOf).join(', '));
+  }
+  btnAll.addEventListener('click', writeAll);
+  btnAll.addEventListener('pointerenter', () => setHover(true));
+  btnAll.addEventListener('pointerleave', () => setHover(false));
+  btnAll.addEventListener('focus', () => setHover(true));
+  btnAll.addEventListener('blur', () => setHover(false));
+
+  c.bind = (id) => {
+    if (boundId === id) return;
+    c.unbind();
+    boundId = id;
+    if (!reach || !id) return;
+    const take = () => { targets = reach.of(id) || []; syncAll(); };
+    offReach = reach.watch((from) => { if (from === boundId) take(); });
+    take();
+  };
+  c.unbind = () => {
+    if (offReach) { offReach(); offReach = null; }
+    boundId = null; targets = [];
+    setHover(false); syncAll();
+  };
+
+  // Выделить активность, когда она появится в зеркале (ответ бекенда приходит раньше кадра с её рождением; выделение
+  // неизвестной строки дерево сбросило бы).
+  function selectWhenKnown(id) {
+    const set = () => Bus.set('selected', { kind: 'activity', id }, 'gui-plate');
+    if (mirror.byId.has(id)) { set(); return; }
+    const off = mirror.watch(() => { if (mirror.byId.has(id)) { off(); clearTimeout(timer); set(); } });
+    const timer = setTimeout(off, 10000);
+  }
+
+  btn.addEventListener('click', () => { if (!setup) create(); });
+  ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (!setup) create(); } });
+  ta.addEventListener('input', () => { hush(); syncAll(); });
+
+  // --- провайдер не выбран: выбор вместо поля ---
+  bindText(setupText, guiTexts.chooseProvider);
+  bindText(cfgBtn, guiTexts.configureProviders);
+  cfgBtn.addEventListener('click', () => { if (panel) panel.open('file', INFERENCE_SETTINGS, { pin: true }); });
+  cfgBtn.hidden = !panel;
+  let setup = false, picking = false, provKey = '';
+  function setSetup(on) {
+    if (setup === on) return;
+    setup = on;
+    setupEl.hidden = !on;
+    for (const el of mainParts) if (el) el.hidden = on;
+    filesEl.hidden = on || files.length === 0;
+    if (on) { setHover(false); hush(); }
+  }
+  function renderProviders(list) {
+    const key = valueKey(list);
+    if (key === provKey) return;
+    provKey = key;
+    setupList.textContent = '';
+    bindText(setupText, list.length ? guiTexts.chooseProvider : guiTexts.noProviders);
+    for (const p of list) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'g-btn g-prov';
+      const n = document.createElement('span'); n.className = 'g-prov__name'; n.textContent = p.name;
+      b.appendChild(n);
+      if (p.family) { const f = document.createElement('span'); f.className = 'g-prov__family'; f.textContent = p.family; b.appendChild(f); }
+      b.addEventListener('click', () => pick(p.name));
+      setupList.appendChild(b);
+    }
+  }
+  async function pick(name) {
+    if (picking || !commands) return;
+    picking = true; setupNote.hidden = true;
+    for (const b of setupList.children) b.disabled = true;
+    let r;
+    try { r = await commands.send(INTENT.SET_DEFAULT_PROVIDER, { provider: name }); } catch (e) { r = e && e.reason ? e : { status: 'error', text: String((e && e.message) || e) }; }
+    picking = false;
+    for (const b of setupList.children) b.disabled = false;
+    if (r && r.status !== 'done' && r.status !== 'accepted') {   // выбран — плашку вернёт кадр с новым состоянием
+      bindText(setupNote, T(guiTexts.providerFailed, { reason: reasonRef(r) })); setupNote.hidden = false;
+    }
+  }
+  // состояние модуля gui: inference_provider — имя | '' (не выбран); inference_providers — [{ name, family }]. Полей нет —
+  // бекенд о провайдере не говорит: плашка как обычно
+  const offGui = mirror.watchModule('gui', (s) => {
+    const prov = s && typeof s.inference_provider === 'string' ? s.inference_provider : null;
+    const list = s && Array.isArray(s.inference_providers) ? s.inference_providers.filter((p) => p && typeof p.name === 'string') : [];
+    if (prov === null) { setSetup(false); return; }
+    renderProviders(list);
+    setSetup(!list.some((p) => p.name === prov));
+  });
+  c.destroy = () => { offGui(); if (offCaps) offCaps(); };
+
+  const setLod = (lod) => { root.setAttribute('data-ctrl-lod', String(lod)); ta.readOnly = lod !== 2; ta.tabIndex = lod === 2 ? 0 : -1; };
+  c.onShow = (nodeId, ctx) => { c.node = nodeId; setLod(ctx.lod); };
+  c.onHide = () => { c.node = null; };
+  c.onLODChanged = setLod;
+  c.canScroll = () => ta.scrollHeight > ta.clientHeight + 1;
+  return c;
+}

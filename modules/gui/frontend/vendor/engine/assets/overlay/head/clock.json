@@ -1,0 +1,53 @@
+{
+ "frame": {
+  "size": [
+   64,
+   64
+  ],
+  "core": {
+   "p0": [
+    0,
+    32
+   ],
+   "p1": [
+    64,
+    32
+   ],
+   "thick": 13
+  }
+ },
+ "atlas": [
+  {
+   "lod": 64,
+   "cell": [
+    64,
+    64
+   ],
+   "size": [
+    64,
+    64
+   ],
+   "cols": 1,
+   "src": {
+    "w": "assets/overlay/head/clock_w_64.png",
+    "b": "assets/overlay/head/clock_b_64.png"
+   }
+  },
+  {
+   "lod": 128,
+   "cell": [
+    128,
+    128
+   ],
+   "size": [
+    128,
+    128
+   ],
+   "cols": 1,
+   "src": {
+    "w": "assets/overlay/head/clock_w_128.png",
+    "b": "assets/overlay/head/clock_b_128.png"
+   }
+  }
+ ]
+}

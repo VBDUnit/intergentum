@@ -1,0 +1,30 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+.ctrl-textfield {
+  display: inline-block;
+  min-width: 180px;
+  background: var(--bg-elev);
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--radius-sm);
+  transition: border-color 120ms linear;
+}
+.ctrl-textfield:focus-within {
+  border-color: var(--own-tone-strong);
+}
+.ctrl-textfield[data-invalid] {
+  border-color: var(--danger);
+}
+.ctrl-textfield__input {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+  font-family: var(--font-body);
+  font-size: var(--sz-sm);
+  line-height: 1.2;
+  color: var(--ink);
+  background: none;
+  border: none;
+  outline: none;
+}
+.ctrl-textfield__input::placeholder { color: var(--ink-dim); }
+.ctrl-textfield__input:disabled     { opacity: 0.5; cursor: not-allowed; }

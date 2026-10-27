@@ -1,0 +1,59 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+.ctrl-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 3px var(--sp-2);
+  font-family: var(--font-body);
+  font-size: var(--sz-xs);
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--own-ink);
+  background: var(--own-tone-mut);
+  border-radius: var(--radius-sm);
+  user-select: none;
+  cursor: default;
+  white-space: nowrap;
+}
+.ctrl-chip[data-clickable] { cursor: pointer; }
+.ctrl-chip[data-clickable]:hover { background: var(--own-tone); }
+
+.ctrl-chip[data-kind='mono'] {
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+  letter-spacing: 0;
+}
+.ctrl-chip[data-kind='ghost'] {
+  background: transparent;
+  color: var(--ink-mut);
+  border: var(--line-w) solid var(--line);
+}
+.ctrl-chip[data-kind='strong'] {
+  background: var(--own-tone-strong);
+  color: var(--own-ink-inv);
+}
+
+.ctrl-chip__icon {
+  width: 12px; height: 12px;
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  -webkit-mask-position: center;  mask-position: center;
+  -webkit-mask-size: contain;     mask-size: contain;
+}
+
+.ctrl-chip__close {
+  padding: 0 4px;
+  margin-right: -2px;
+  opacity: 0.5;
+  cursor: pointer;
+  font-size: var(--sz-md);
+  line-height: 1;
+}
+.ctrl-chip__close:hover { opacity: 1; }
+/* Нажатие — общее правило либы. Крестик без собственного фона,
+   поэтому плотнее становится сам глиф. */
+.ctrl-chip__close:active {
+  opacity: 1;
+  color: color-mix(in oklab, currentColor, var(--press-ink) var(--press-mix));
+}

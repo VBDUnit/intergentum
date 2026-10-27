@@ -1,0 +1,66 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* ПЛАШКА GUI-НОДЫ (views/graph/gui-plate.js): стили перенесены как есть из стенда автора движка (content_demo.html).
+   Шрифт Onest — локальный, src/styles/fonts.css (лицензия OFL 1.1 — src/assets/fonts/onest/OFL.txt). */
+
+/* ПРИВЕТСТВЕННАЯ ПЛАШКА (GUI-нода): Onest, тёмно-коричневый текст по золоту; поле и кнопка — почти прозрачный чёрный */
+.g-root { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; padding: 0 24px 18px; box-sizing: border-box;
+          font-family: 'Onest', system-ui, sans-serif; color: #ead7ae; }
+.g-hi { margin: 24px 0 10px; text-align: left; color: #e2c07a; font-size: 44px; font-weight: 300; letter-spacing: -0.025em; line-height: 1; padding-left: 2px; opacity: .8; user-select: none; -webkit-user-select: none; }
+.g-field { position: relative; flex: 1; min-height: 0; border-radius: 10px; background: rgba(0,0,0,0.28); box-sizing: border-box;
+           border-top: 0.75px solid rgba(0,0,0,0.55); border-bottom: 0.5px solid rgba(226,192,122,0.35);
+           border-left: 0.5px solid rgba(40,24,6,0.12); border-right: 0.5px solid rgba(255,244,214,0.18); }
+.g-ta { position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box; margin: 0; resize: none; border: 0; outline: 0;
+        padding: 10px 14px 34px; background: transparent; color: #f0e2c2; font: 17px/1.4 'Onest', system-ui, sans-serif; }
+.g-ta::placeholder { color: #a08a62; opacity: 1; }
+.g-clip { position: absolute; left: 12px; bottom: 9px; width: 12px; height: 23px; border: 0; padding: 0; background: transparent; cursor: pointer; opacity: .5; transition: opacity .12s; }
+.g-clip:hover { opacity: .8; }
+.g-clip img { width: 100%; height: 100%; display: block; }
+.g-row { display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 2px 0 0; }
+.g-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -6px; }
+.g-file { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 4px 3px 10px; border-radius: 8px;
+          background: rgba(0,0,0,0.22); font-size: 13px; color: #f0e2c2; }
+.g-file__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.g-file__pct { opacity: .7; font-variant-numeric: tabular-nums; }
+.g-file[data-state='failed'] { color: #e8a28a; }
+.g-file__x { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; opacity: .7; }
+.g-file__x:hover { opacity: 1; }
+[data-theme="light"] .g-file { background: rgba(0,0,0,0.08); color: #3a2a12; }
+.g-note { flex: 1 1 auto; min-width: 0; font-size: 13px; color: #e8a28a; }
+/* просьба (не ошибка): «Введите задачу для агента» — цветом текста плашки; поле коротко вспыхивает кромкой */
+.g-note[data-tone="hint"] { color: inherit; opacity: .85; }
+@keyframes g-ask { 0% { box-shadow: 0 0 0 0 rgba(232,204,140,0); } 30% { box-shadow: 0 0 0 3px rgba(232,204,140,0.55); } 100% { box-shadow: 0 0 0 0 rgba(232,204,140,0); } }
+.g-field[data-ask] { animation: g-ask 700ms ease-out; }
+[data-theme="light"] .g-field[data-ask] { animation-name: g-ask-light; }
+@keyframes g-ask-light { 0% { box-shadow: 0 0 0 0 rgba(110,79,28,0); } 30% { box-shadow: 0 0 0 3px rgba(110,79,28,0.45); } 100% { box-shadow: 0 0 0 0 rgba(110,79,28,0); } }
+.g-btn:disabled { opacity: .6; cursor: default; }
+/* кнопка — ВЫПУКЛАЯ из того же металла (поле — вдавлено): блик-кромка сверху, тень-кромка снизу; нажатие — кромки меняются */
+.g-btn { border-radius: 10px; background: rgba(226,192,122,0.14); color: #f0dcae; font: 500 16px 'Onest', system-ui, sans-serif;
+         padding: 9px 18px 10px; white-space: nowrap; cursor: pointer; user-select: none; -webkit-user-select: none; box-sizing: border-box;
+         border: 0; border-top: 0.5px solid rgba(232,204,140,0.55); border-bottom: 0.75px solid rgba(0,0,0,0.55);
+         border-left: 0.5px solid rgba(255,250,232,0.3); border-right: 0.5px solid rgba(58,30,6,0.18); }
+.g-btn:hover { background: rgba(226,192,122,0.22); }
+.g-btn:active { background: rgba(0,0,0,0.3); border-top: 0.75px solid rgba(0,0,0,0.55); border-bottom: 0.5px solid rgba(226,192,122,0.35);
+                border-left: 0.5px solid rgba(58,30,6,0.18); border-right: 0.5px solid rgba(255,250,232,0.3); }
+[data-ctrl-lod="1"] .g-root, [data-ctrl-lod="0"] .g-root { visibility: hidden; }
+/* светлая тема — светлая бронза: текст тёмной бронзой, поле — тёплая тень, кнопка — светлее материала */
+[data-theme="light"] .g-root { color: #3a2a12; }
+[data-theme="light"] .g-hi { color: #6e4f1c; }
+[data-theme="light"] .g-field { background: rgba(110,79,28,0.10); border-top-color: rgba(80,56,20,0.45); border-bottom-color: rgba(255,252,240,0.9); }
+[data-theme="light"] .g-ta { color: #2e210e; }
+[data-theme="light"] .g-ta::placeholder { color: #8a7046; }
+[data-theme="light"] .g-btn { background: rgba(255,252,240,0.45); color: #3a2a12; border-top-color: rgba(255,255,255,0.95); border-bottom-color: rgba(80,56,20,0.45); }
+[data-theme="light"] .g-btn:hover { background: rgba(255,252,240,0.65); }
+[data-theme="light"] .g-btn:active { background: rgba(110,79,28,0.14); border-top-color: rgba(80,56,20,0.45); border-bottom-color: rgba(255,252,240,0.9); }
+
+
+/* провайдер не выбран (gui-plate.js): вместо поля — просьба и кнопки провайдеров */
+.g-setup { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; }
+.g-setup[hidden] { display: none; }
+.g-setup__text { font-size: 19px; line-height: 1.35; color: #f0e2c2; padding-left: 2px; }
+.g-setup__list { flex: 1; min-height: 0; overflow: auto; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 10px; }
+.g-prov { display: inline-flex; align-items: baseline; gap: 10px; }
+.g-prov__family { font-size: 13px; opacity: .65; font-weight: 400; }
+.g-setup__note { flex: 1 1 auto; min-width: 0; font-size: 13px; color: #e8a28a; }
+.g-root [hidden] { display: none !important; }
+[data-theme="light"] .g-setup__text { color: #2e210e; }

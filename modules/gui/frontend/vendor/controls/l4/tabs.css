@@ -1,0 +1,83 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+.ctrl-tabs {
+  display: flex; flex-direction: column;
+}
+.ctrl-tabs[disabled] { opacity: 0.5; pointer-events: none; }
+
+.ctrl-tabs__hdr {
+  display: flex; align-items: flex-end;
+  gap: var(--sp-1);
+  border-bottom: var(--line-w) solid var(--line);
+  padding: 0 var(--sp-1);
+}
+
+.ctrl-tabs__tab {
+  display: inline-flex; align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  font-family: var(--font-body);
+  font-size: var(--sz-sm);
+  font-weight: 500;
+  color: var(--ink-mut);
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  margin-bottom: -1px;
+  cursor: pointer;
+  user-select: none;
+  transition: color 100ms linear, background 100ms linear;
+}
+.ctrl-tabs__tab:hover {
+  color: var(--ink);
+  background: var(--own-tone-mut);
+}
+.ctrl-tabs__tab[data-active] {
+  color: var(--own-ink);
+  border-bottom-color: var(--own-tone-strong);
+  background: color-mix(in oklch, var(--own-tone-mut) 50%, transparent);
+}
+.ctrl-tabs__tab[data-active]:hover {
+  background: var(--own-tone-mut);
+}
+/* Л-30. Приглушённая — серая подпись и иконка, но выбирается; выбранная
+ * приглушённая сохраняет нижнюю черту, но тоже серая — видно, что внутри
+ * не работа, а причина. */
+.ctrl-tabs__tab[data-dimmed],
+.ctrl-tabs__tab[data-dimmed]:hover,
+.ctrl-tabs__tab[data-dimmed][data-active] { color: var(--ink-dim); }
+.ctrl-tabs__tab[data-dimmed][data-active] { border-bottom-color: var(--ink-dim); }
+/* Нажатие — общее правило либы (--press-* в tokens.css): плотнее на шаг
+   вдвое от наведения, без сдвига. */
+.ctrl-tabs__tab:active,
+.ctrl-tabs__tab[data-active]:active {
+  background: color-mix(in oklab, var(--own-tone-mut), var(--press-ink) var(--press-mix));
+}
+
+/* LOD 1: язычки табов обводятся контуром — компенсируем пропавший
+ * текст структурной рамкой, чтобы табы читались как объекты, а не
+ * пустоты. Активный сохраняет акцентную нижнюю черту. */
+[data-lod='1'] .ctrl-tabs__tab {
+  border: var(--line-w) solid var(--line);
+  border-bottom: 2px solid transparent;
+}
+[data-lod='1'] .ctrl-tabs__tab[data-active] {
+  border-color: var(--line);
+  border-bottom-color: var(--own-tone-strong);
+}
+
+.ctrl-tabs__tab-icon {
+  width: 14px; height: 14px;
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  -webkit-mask-position: center;  mask-position: center;
+  -webkit-mask-size: contain;     mask-size: contain;
+}
+
+.ctrl-tabs__body {
+  padding: var(--sp-4) 0;
+}
+.ctrl-tabs__panel {
+  padding: 0 var(--sp-2);
+}

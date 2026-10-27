@@ -1,0 +1,91 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+.ctrl-ctxmenu {
+  min-width: 200px;
+  max-width: 320px;
+  padding: 4px 0;
+  background: var(--bg-elev);
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-body);
+  font-size: var(--sz-sm);
+  color: var(--ink);
+  z-index: 9998;
+  outline: none;
+  user-select: none;
+}
+.ctrl-ctxmenu__item {
+  display: flex; align-items: center;
+  gap: var(--sp-2);
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.ctrl-ctxmenu__item[data-hover]    { background: var(--own-tone-mut); color: var(--own-ink); }
+/* Нажатие — общее правило либы: плотнее на шаг вдвое от наведения. */
+.ctrl-ctxmenu__item:not([data-disabled]):not([data-branch]):active {
+  background: color-mix(in oklab, var(--own-tone-mut), var(--press-ink) var(--press-mix));
+  color: var(--own-ink);
+}
+/* Выключенный: бледный, но наведение до него доходит — подсказка «почему»
+   (note, Л-34) должна показываться. Сама причина — полной яркостью. */
+.ctrl-ctxmenu__item[data-disabled] { cursor: default; }
+.ctrl-ctxmenu__item[data-disabled] > :not(.ctrl-ctxmenu__label),
+.ctrl-ctxmenu__item[data-disabled] .ctrl-ctxmenu__text,
+.ctrl-ctxmenu__item[data-disabled]::before { opacity: 0.4; }
+
+.ctrl-ctxmenu__label { display: flex; flex-direction: column; min-width: 0; }
+.ctrl-ctxmenu__note { font-size: var(--sz-xs); color: var(--ink-dim); overflow-wrap: anywhere; }
+.ctrl-ctxmenu__item[data-hover] .ctrl-ctxmenu__note { color: var(--own-ink); }
+
+/* Ветка (Л-34): ▸ справа; пока открыта — пункт подсвечен тише наведения. */
+.ctrl-ctxmenu__sub { margin-left: auto; padding-left: var(--sp-2); color: var(--ink-dim); }
+.ctrl-ctxmenu__item[data-hover] .ctrl-ctxmenu__sub { color: var(--own-ink); }
+.ctrl-ctxmenu__item[data-open]:not([data-hover]) { background: color-mix(in oklab, var(--own-tone-mut) 55%, transparent); }
+
+/* Галочка состояния. Место под неё занято ВСЕГДА (::before у всех пунктов),
+   иначе строки с галочкой и без разъезжаются по левому краю. */
+.ctrl-ctxmenu__item::before {
+  content: '';
+  width: 10px; height: 10px;
+  flex-shrink: 0;
+  border-radius: var(--radius-xs);
+}
+.ctrl-ctxmenu__item[data-checked='on']::before {
+  background: var(--own-tone-strong);
+}
+/* 'mixed' — разнородное выделение: полутон вместо полной заливки. */
+.ctrl-ctxmenu__item[data-checked='mixed']::before {
+  background: var(--own-tone);
+  box-shadow: inset 0 0 0 1px var(--own-tone-strong);
+}
+
+.ctrl-ctxmenu__icon {
+  width: 14px; height: 14px;
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  -webkit-mask-position: center;  mask-position: center;
+  -webkit-mask-size: contain;     mask-size: contain;
+  flex-shrink: 0;
+}
+
+.ctrl-ctxmenu__shortcut {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+  color: var(--ink-dim);
+}
+.ctrl-ctxmenu__item[data-hover] .ctrl-ctxmenu__shortcut { color: var(--own-ink); }
+
+.ctrl-ctxmenu__divider {
+  height: var(--line-w);
+  background: var(--line);
+  margin: 4px 0;
+}
+.ctrl-ctxmenu__header {
+  padding: 6px 12px 4px;
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-dim);
+}

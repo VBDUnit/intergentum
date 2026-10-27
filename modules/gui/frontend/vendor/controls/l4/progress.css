@@ -1,0 +1,22 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* Progress — семейный жёлоб с заливкой без плитки.
+ * Определённый режим — --t в 0..1. Индетерминированный (--data-mode=pulse)
+ * — жёлоб залит полностью, «дышит» opacity (keyframes на opacity
+ * разрешены; box-shadow/filter — запрещены). */
+
+.ctrl-progress {
+  --t: 0;
+  display: inline-block;
+  width: 200px;
+}
+.ctrl-progress__groove { width: 100%; }
+
+.ctrl-progress[data-mode='pulse'] .ctrl-progress__fill {
+  clip-path: none;
+  animation: ctrl-progress-pulse 1.6s ease-in-out infinite;
+}
+@keyframes ctrl-progress-pulse {
+  0%, 100% { opacity: 0.35; }
+  50%      { opacity: 1; }
+}
