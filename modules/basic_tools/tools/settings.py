@@ -1,16 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Настроечные тулы (арх §7; К-1; вердикт 5): `change_language` — ручка ядра; `read_settings` — текст файла настроек
-как есть (секреты настоящие) со штампом; `write_settings` — текст целиком со штампом чтения (`expect`): файл
-изменился — отказ, битый TOML — отказ со строкой. Штамп в ответе — строка «размер:момент:bom:перевод строки», тул
-разбирает её обратно в штамп ядра."""
+со штампом, секретные поля — маской у заданного (ядро); `write_settings` — текст целиком со штампом чтения
+(`expect`): файл изменился — отказ, битый TOML — отказ со строкой, новое значение секрета — отказ с подсказкой
+(текст ложится в ленту открытым); `write_secret_setting` — одно секретное поле, значение — секретный аргумент
+(распознаватель прячет его в ленте до запуска), чтения нет (решение архитектора 27.10, вариант (а)). Штамп в ответе —
+строка «размер:момент:bom:перевод строки», тул разбирает её обратно в штамп ядра."""
 import datetime
 
 from kernel.config import KernelConfigError
-from kernel.modules import ModuleError, SettingsChangedError, SettingsStamp, SettingsTextError
+from kernel.modules import (ModuleError, SettingsChangedError, SettingsSecretTextError, SettingsStamp,
+                            SettingsTextError)
 from modules.basic_tools import state
 from modules.basic_tools import texts
-from modules.basic_tools.common import argument
+from modules.basic_tools.common import argument, secret_argument
 
 KERNEL_TARGET = 'kernel'
 STAMP_SEPARATOR = '|'
@@ -99,6 +102,8 @@ async def write_settings(target, content, expect=None):
         outcome = await state.CTX.kernel_write_settings_text_async(_target(target), content, expect=stamp)
     except SettingsChangedError:
         return texts.refusal('settings_stale')
+    except SettingsSecretTextError as error:
+        return texts.refusal('settings_secret_in_text', error=error)
     except SettingsTextError as error:
         return texts.refusal('settings_not_toml', error=error)
     except (ModuleError, KernelConfigError) as error:
@@ -119,4 +124,32 @@ WRITE_SETTINGS = dict(
                argument('expect', 'штамп из ответа read_settings', 'the stamp from a read_settings answer', optional=True)),
     required=False, external=EXTERNAL, meta=ONLY_DIRECT, default_timeout=300)
 
-TOOLS = ((CHANGE_LANGUAGE, change_language), (READ_SETTINGS, read_settings), (WRITE_SETTINGS, write_settings))
+async def write_secret_setting(target, field, value):
+    module = _target(target)
+    if module is None:
+        return texts.refusal('secret_kernel')
+    path = tuple(part.strip() for part in (field or '').split('.'))
+    if not all(path):
+        return texts.refusal('secret_bad_field')
+    try:
+        await state.CTX.kernel_set_settings_secret_async(module, path, value)
+    except ModuleError as error:
+        return texts.text('refused', reason=str(error))
+    dotted = '.'.join(path)
+    return texts.text('secret_written' if value else 'secret_erased', field=dotted, target=module)
+
+
+WRITE_SECRET_SETTING = dict(
+    name='write_secret_setting',
+    description={'ru': 'Задать одно секретное поле файла настроек модуля (токен, пароль, ключ API); значение в ленте не '
+                       'видно, прочитать его назад нельзя — read_settings показывает маску «•••»; "" — стереть.',
+                 'en': 'Set one secret field of a module settings file (token, password, API key); the value is not '
+                       'visible in the feed and cannot be read back — read_settings shows the mask «•••»; "" erases it.'},
+    arguments=(argument('target', 'имя модуля', 'a module name'),
+               argument('field', 'путь поля через точку, например providers.lmstudio.token',
+                        'the dotted path of the field, e.g. providers.lmstudio.token'),
+               secret_argument('value', 'значение секрета; "" — стереть', 'the secret value; "" erases it')),
+    required=False, external=EXTERNAL, meta=ONLY_DIRECT, default_timeout=190)
+
+TOOLS = ((CHANGE_LANGUAGE, change_language), (READ_SETTINGS, read_settings), (WRITE_SETTINGS, write_settings),
+         (WRITE_SECRET_SETTING, write_secret_setting))

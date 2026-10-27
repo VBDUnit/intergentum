@@ -30,6 +30,11 @@ def argument(name, ru, en, *, kind='text', optional=False):
     return ToolArgument(name, kind, {'ru': ru, 'en': en}, optional=optional)
 
 
+def secret_argument(name, ru, en):
+    """Секретный аргумент: распознаватель прячет значение в ленте до запуска (концепт «Секретные аргументы тулов»)."""
+    return ToolArgument(name, 'text', {'ru': ru, 'en': en}, secret=True)
+
+
 def me():
     """Своя инструментальная активность (живой объект ядра)."""
     return state.CTX.kernel_get_current_activity_atomic()
