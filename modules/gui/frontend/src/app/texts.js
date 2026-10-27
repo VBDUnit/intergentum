@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+/* Тексты оболочки и переключателя языка. */
+
+import { defineTexts } from '../core/lang/index.js';
+
+export const shellTexts = defineTexts('shell', {
+  'left.show':    { en: 'Show left panel', ru: 'Показать левую панель' },
+  'left.hide':    { en: 'Hide left panel', ru: 'Скрыть левую панель' },
+  'console.show': { en: 'Show console', ru: 'Показать консоль' },
+  'console.hide': { en: 'Hide console', ru: 'Скрыть консоль' },
+  // приборы стенда в консоли (поток, инспектор, часы, запись)
+  'debug.show': { en: 'Debug: show test-bench instruments', ru: 'Отладка: показать приборы стенда' },
+  'debug.hide': { en: 'Debug: hide test-bench instruments', ru: 'Отладка: спрятать приборы стенда' },
+  'theme.light':  { en: 'Light theme', ru: 'Светлая тема' },
+  'theme.dark':   { en: 'Dark theme', ru: 'Тёмная тема' },
+});
+
+export const langTexts = defineTexts('lang', {
+  'menu.title':   { en: 'Interface language', ru: 'Язык интерфейса' },
+  'auto':         { en: 'Same as backend ({name})', ru: 'Как у бекенда ({name})' },
+  'auto.unknown': { en: 'Same as backend', ru: 'Как у бекенда' },
+});
+
+// язык ядра рядом с переключателем (значок (i)); {kernel}, {ui} — названия языков на языке интерфейса
+export const kernelLangTexts = defineTexts('kernelLang', {
+  'next': {
+    en: 'The kernel runs in {kernel}. It will switch to {ui} after a kernel restart.',
+    ru: 'Язык ядра — {kernel}. На {ui} ядро перейдёт после перезапуска.',
+  },
+  'pending': {
+    en: 'The kernel runs in {kernel}. Asking it to switch to {ui}…',
+    ru: 'Язык ядра — {kernel}. Прошу ядро перейти на {ui}…',
+  },
+  'refused': {
+    en: 'The kernel runs in {kernel}. It did not accept the switch to {ui}: {reason}.',
+    ru: 'Язык ядра — {kernel}. Ядро не приняло переход на {ui}: {reason}.',
+  },
+  'other': {
+    en: 'The kernel runs in {kernel}. To ask it to switch to {ui}, choose the language in the menu again.',
+    ru: 'Язык ядра — {kernel}. Чтобы ядро перешло на {ui}, выберите язык в меню ещё раз.',
+  },
+  'unsupported': {
+    en: 'The kernel runs in {kernel}; it does not support {ui}.',
+    ru: 'Язык ядра — {kernel}: {ui} ядро не поддерживает.',
+  },
+  // причины отказа (коды бекенда и канала команд); неизвестный код — 'reason.other' с текстом бекенда или кодом
+  'reason.language_unsupported': { en: 'the language is not supported', ru: 'язык не поддерживается' },
+  'reason.forbidden': { en: 'not allowed for this session', ru: 'этой сессии нельзя' },
+  'reason.no_backend': { en: 'no connection to the backend', ru: 'нет связи с бекендом' },
+  'reason.timeout': { en: 'the backend did not answer', ru: 'бекенд не ответил' },
+  'reason.transport': { en: 'connection error', ru: 'ошибка связи' },
+  'reason.other': { en: '{text}', ru: '{text}' },
+});

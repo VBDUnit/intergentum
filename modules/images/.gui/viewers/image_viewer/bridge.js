@@ -52,6 +52,8 @@ const ViewerBridge = (() => {
 
   return {
     lang: () => (runtime && runtime.lang) || "en",
+    /** Раздел `[options.view]` манифеста (gui v26.114) — замороженный объект; нет раздела — `{}`. */
+    options: () => (runtime && runtime.options) || {},
     call,
     body,
     setState(state) {

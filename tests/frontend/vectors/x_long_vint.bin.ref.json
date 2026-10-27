@@ -1,0 +1,1 @@
+{"error": "SerializationError", "detail": "служебный varint длиннее 10 байт на смещении 2 (смещение 13)"}

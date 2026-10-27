@@ -1,0 +1,178 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* SyntaxView — текст с подсветкой (М-1, этап М2).
+ * Палитра подсветки — свои переменные, отдельно для светлой и тёмной темы;
+ * смена темы — каскадом, без перерисовки строк. Остальное — токены либы. */
+
+/* Литералы — по темам; производные от токенов либы — на самом контроле
+ * (.ctrl-syn ниже): var() резолвится там, где объявлен, и на :root взял бы
+ * светлые значения даже внутри [data-theme='dark']. */
+:root,
+[data-theme='light'] {
+  --syn-sel-k:     45%;
+  --syn-mark:      hsl(30 10% 58%);
+  --syn-heading:   hsl(215 60% 36%);
+  --syn-strong:    hsl(30 20% 12%);
+  --syn-em:        hsl(30 20% 22%);
+  --syn-code:      hsl(345 55% 40%);
+  --syn-code-k:    6%;
+  --syn-link:      hsl(200 70% 36%);
+  --syn-url:       hsl(160 35% 34%);
+  --syn-fence:     hsl(280 30% 46%);
+  --syn-lang:      hsl(280 45% 40%);
+  --syn-quote:     hsl(30 12% 38%);
+  --syn-table:     hsl(30 30% 46%);
+  --syn-task:      hsl(140 45% 32%);
+}
+[data-theme='dark'] {
+  --syn-mark:      hsl(30 6% 48%);
+  --syn-heading:   hsl(210 75% 72%);
+  --syn-strong:    hsl(30 8% 96%);
+  --syn-em:        hsl(30 8% 86%);
+  --syn-code:      hsl(345 70% 74%);
+  --syn-code-k:    8%;
+  --syn-link:      hsl(195 70% 68%);
+  --syn-url:       hsl(160 40% 62%);
+  --syn-fence:     hsl(280 35% 70%);
+  --syn-lang:      hsl(280 55% 76%);
+  --syn-quote:     hsl(30 6% 68%);
+  --syn-table:     hsl(35 35% 62%);
+  --syn-task:      hsl(140 45% 62%);
+  --syn-sel-k:     60%;
+}
+
+.ctrl-syn {
+  position: relative;
+  overflow: hidden;
+  background: var(--syn-bg);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: var(--sz-sm);
+  line-height: 1.6;
+  --syn-gut-w: 2ch;
+  --syn-sx: 0px;
+  --syn-bg:        var(--bg-elev);
+  --syn-gut-ink:   var(--ink-dim);
+  --syn-caret:     var(--own-tone-strong);
+  --syn-sel:       color-mix(in oklab, var(--own-tone) var(--syn-sel-k), transparent);
+  --syn-sel-blur:  color-mix(in oklab, var(--ink) 12%, transparent);
+  --syn-line-cur:  color-mix(in oklab, var(--ink) 4%, transparent);
+  --syn-code-bg:   color-mix(in oklab, var(--ink) var(--syn-code-k), transparent);
+  contain: strict;
+}
+.ctrl-syn[data-numbers] { --syn-gut-w: calc(var(--syn-digits, 2) * 1ch + 3ch); }
+.syn-view { position: absolute; inset: 0; cursor: text; }
+
+.syn-row { display: flex; left: 0; right: 0; }
+.syn-gut {
+  flex: none;
+  width: var(--syn-gut-w);
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.25ch;
+  padding-right: 0.5ch;
+  box-sizing: border-box;
+  color: var(--syn-gut-ink);
+  user-select: none;
+  background: var(--syn-bg);
+  position: relative;
+  z-index: 1;
+}
+.syn-num { display: none; }
+.ctrl-syn[data-numbers] .syn-num { display: inline; }
+.syn-chev { width: 1ch; cursor: pointer; visibility: hidden; text-align: center; }
+.ctrl-syn[data-folding] .syn-row:hover .syn-chev,
+.ctrl-syn[data-folding] .syn-row[data-folded] .syn-chev { visibility: visible; }
+.syn-clip { flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.syn-line {
+  white-space: pre;
+  tab-size: var(--syn-tab, 4);
+  padding-right: 2ch;
+  transform: translateX(calc(var(--syn-sx) * -1));
+}
+.ctrl-syn[data-wrap] .syn-line { white-space: pre-wrap; overflow-wrap: anywhere; transform: none; }
+.syn-line::after { content: '\200b'; }
+.syn-row[data-sel-eol] .syn-line::after { content: ' '; background: var(--syn-sel); }
+.ctrl-syn:not([data-focus]) .syn-row[data-sel-eol] .syn-line::after { background: var(--syn-sel-blur); }
+.ctrl-syn[data-focus] .syn-row[data-caret-line] { background: var(--syn-line-cur); }
+
+.syn-sel { background: var(--syn-sel); }
+.syn-hit { background: var(--hl-bg); color: var(--hl-ink); border-radius: 2px; }
+.syn-hit-cur { background: var(--hl-bg-cur); outline: 1px solid var(--hl-ring, var(--hl-bg-cur)); }
+.syn-hit.syn-sel { background: var(--hl-bg-cur); }
+.ctrl-syn:not([data-focus]) .syn-sel { background: var(--syn-sel-blur); }
+.syn-caret { position: relative; pointer-events: none; }
+.syn-caret::before {
+  content: '';
+  position: absolute;
+  left: -1px; top: 0.15em; bottom: 0.15em;
+  width: 2px;
+  height: 1.3em;
+  background: var(--syn-caret);
+  animation: syn-blink 1.06s steps(1) infinite;
+}
+.ctrl-syn[data-composing] .syn-caret::before { display: none; }
+@keyframes syn-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .syn-caret::before { animation: none; } }
+
+.syn-foldpill {
+  margin-left: 1ch;
+  padding: 0 0.6ch;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--ink) 10%, transparent);
+  color: var(--ink-mut);
+  cursor: pointer;
+  user-select: none;
+}
+
+/* Подсветка md (виды токенов MdSyntax, через пробел — несколько классов). */
+.syn-mark, .syn-escape { color: var(--syn-mark); }
+.syn-heading { color: var(--syn-heading); font-weight: 600; }
+.syn-l-h1 .syn-mark, .syn-l-h2 .syn-mark { color: var(--syn-heading); }
+.syn-strong { color: var(--syn-strong); font-weight: 700; }
+.syn-em { color: var(--syn-em); font-style: italic; }
+.syn-strike { text-decoration: line-through; color: var(--ink-mut); }
+.syn-code { color: var(--syn-code); }
+.syn-row:not(.syn-l-fence-body) .syn-code { background: var(--syn-code-bg); }
+.syn-link { color: var(--syn-link); text-decoration: underline; text-underline-offset: 2px; }
+.syn-url, .syn-image { color: var(--syn-url); }
+.syn-fence { color: var(--syn-fence); }
+.syn-lang { color: var(--syn-lang); font-style: italic; }
+.syn-hr { color: var(--syn-mark); }
+.syn-table { color: var(--syn-table); }
+.syn-task { color: var(--syn-task); }
+.syn-l-quote { color: var(--syn-quote); }
+.syn-l-fence-body { background: var(--syn-code-bg); }
+
+/* Ввод: невидимый, у каретки; при композиции IME — виден поверх. */
+.syn-input {
+  position: absolute; left: 0; top: 0;
+  width: 1px; height: 1.6em;
+  padding: 0; border: 0; margin: 0;
+  opacity: 0; resize: none; overflow: hidden;
+  font: inherit; color: inherit; background: transparent;
+  white-space: pre; outline: none;
+  z-index: 3; pointer-events: none;
+}
+.ctrl-syn[data-composing] .syn-input {
+  opacity: 1; width: auto; min-width: 2ch;
+  background: var(--syn-bg);
+  text-decoration: underline;
+  field-sizing: content;
+}
+.syn-probe {
+  position: absolute; visibility: hidden; white-space: pre;
+  left: -9999px; top: 0; pointer-events: none;
+}
+
+/* LOD: 1 — только чтение, без каретки; 0 — силуэт без строк. */
+.ctrl-syn[data-lod='1'] .syn-caret,
+.ctrl-syn[data-lod='0'] .syn-caret { display: none; }
+.ctrl-syn[data-lod='0'] {
+  background:
+    repeating-linear-gradient(to bottom,
+      color-mix(in oklab, var(--ink) 14%, transparent) 0 0.55em,
+      transparent 0.55em 1.6em) 2ch 0.5em / 60% 100% no-repeat,
+    var(--syn-bg);
+}
+.ctrl-syn[data-lod='0'] .ctrl-scrollbar { display: none; }

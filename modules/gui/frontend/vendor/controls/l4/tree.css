@@ -1,0 +1,368 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* TreeView v2 — CSS для kinds + spacers + rooms.
+ * Свой скролл:
+ *   З-1: строки box-sizing:border-box, overflow:hidden. Height inline от Virt.
+ *   З-3: transform/height у строк CSS не трогает.
+ *   З-4: раскладка — только явные строки/слои (spacer — отдельный kind).
+ */
+
+.ctrl-tree {
+  --tree-panel-radius: 12px;
+  --tree-panel-pad-y:  6px;
+  --tree-panel-pad-x:  8px;
+  --tree-left-base:    8px;
+  --tree-indent:       18px;
+  --tree-gap:          6px;
+  --tree-row-pad-y:    3px;
+  --tree-row-pad-x:    6px;
+  --tree-row-fs:       13px;
+  --tree-row-lh:       1.35;
+  --tree-node-fs:      10.5px;
+  --tree-file-fs:      10px;
+  --tree-chev-w:       10px;
+  --tree-sprite-sz:    12px;
+  --tree-node-glyph:   5px;
+  --tree-file-icon:    14px;
+
+  /* Комнаты */
+  --tree-spacer-h:     5px;    /* вертикальный воздух вокруг комнаты */
+  --tree-room-shift:   22px;   /* = pad-x(6) + chev-w(10) + gap(6): рамка комнаты
+                                  выравнивается по левому краю спрайта строки того же уровня */
+  --tree-box-hit:      3px;    /* толщина hit-полосы кромки */
+
+  position: relative;
+  /* Свой скролл: свой visualY/barY, нативный скролл выключен.
+     Контент двигает Virt через transform spacer-а. */
+  overflow: hidden;
+  height: 100%;
+  min-height: 240px;
+  padding: var(--tree-panel-pad-y) var(--tree-panel-pad-x);
+  background: color-mix(in oklab, var(--bg-panel), var(--bg-page) 22%);
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--tree-panel-radius);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: var(--tree-row-fs);
+  line-height: var(--tree-row-lh);
+  user-select: none;
+  contain: strict;
+}
+
+.ctrl-tree-row {
+  --level: 0;
+  --fill-left: 0px;
+  box-sizing: border-box;
+  overflow: hidden;
+  display: flex;
+  /* Л-25. Высоту строки пишет Virt (пружина 0 → эталон при раскрытии и
+   * обратно при сворачивании), содержимое режется overflow. Поэтому
+   * содержимое прижато к ВЕРХУ: растущая строка показывает его сверху вниз,
+   * как раскрытие от папки (WPF: RenderTransformOrigin = (x; 0)). При
+   * center была бы видна средняя полоса — текст «раскрывался из середины».
+   * В покое ничего не меняется: эталон высоты вида = высоте его содержимого
+   * (её задают line-height и размер спрайта), — это правило для новых видов. */
+  align-items: flex-start;
+  gap: var(--tree-gap);
+  left: calc(var(--tree-left-base) + var(--level) * var(--tree-indent));
+  right: var(--tree-panel-pad-x);
+  cursor: pointer;
+  font-family: var(--font-body);
+  background: transparent;
+}
+/* ::before — плитка фона hover/selected, клипается по левой кромке
+ * ближайшей комнаты (fill-left считает JS). z-index ниже контента. */
+.ctrl-tree-row::before {
+  content: '';
+  position: absolute;
+  top: 0; right: 0; bottom: 0;
+  left: var(--fill-left);
+  background: transparent;
+  z-index: 0;
+}
+.ctrl-tree-row > * { position: relative; z-index: 1; }
+/* padding-y ОТСУТСТВУЕТ у всех row-классов: с box-sizing:border-box
+ * padding-сумма становится МИНИМАЛЬНОЙ высотой бокса (padding-floor):
+ * height:3 → rect.height=6 (2×pad-y=6), что разъезжается с heights[i] в
+ * анимации h=0→refH. Вертикальный воздух выбирает line-height. */
+.ctrl-tree-row.ctrl-tree-row--activity { padding: 0 var(--tree-row-pad-x); }
+.ctrl-tree-row.ctrl-tree-row--file     { padding: 0 var(--tree-row-pad-x); font-family: var(--font-mono); font-size: var(--tree-file-fs); }
+/* Hover = цвет выделения с непрозрачностью 50% (тот же тон, только бледнее).
+ * Реализовано через `--sel-color` — тот же токен, что и selected, но
+ * прибавка к фону в 2 раза меньше. Каждый kind задаёт свой --sel-color;
+ * hover-правило использует его без border-radius (форма — только у selected). */
+
+.ctrl-tree-row--activity[data-sprite='agent'] { --sel-color: var(--tree-sel-agent-tone); --sel-radius: var(--tree-pill-r); }
+.ctrl-tree-row--activity[data-sprite='tool']  { --sel-color: var(--tree-sel-tool-tone);  --sel-radius: 0; }
+.ctrl-tree-row--node                          { --sel-color: var(--ink);                 --sel-radius: 0; }
+.ctrl-tree-row--file                          { --sel-color: var(--tree-sel-tool-tone);  --sel-radius: 0; }
+
+.ctrl-tree-row:hover::before,
+.ctrl-tree-row[data-hover-ext]::before {
+  background: color-mix(in oklab, var(--bg-page), var(--sel-color) 13%);
+  border-radius: var(--sel-radius);
+}
+/* data-hover-ext — наведение извне (setHovered): тот же вид, что своя мышь.
+ * Правило выше selected: выделение по каскаду главнее. */
+.ctrl-tree-row[data-selected]::before {
+  background: color-mix(in oklab, var(--bg-page), var(--sel-color) 26%);
+  border-radius: var(--sel-radius);
+}
+.ctrl-tree-row[data-selected] { color: var(--ink); }
+.ctrl-tree-row--node[data-selected] { opacity: 1; }
+
+.ctrl-tree-row__chev {
+  width: var(--tree-chev-w);
+  font-size: var(--tree-chev-fs);
+  color: var(--ink-dim);
+  text-align: center;
+  flex: none;
+  transition: none;
+  transform: rotate(0deg);
+}
+.ctrl-tree-row[data-expanded] .ctrl-tree-row__chev { transform: rotate(90deg); }
+.ctrl-tree-row__label {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* ── Морф activity ↔ node — один параметр --morph-t на row ─────
+ * Два слоя внутри строки:
+ *   [data-role='from'] — opacity 1→0, scale 1→0.5 (уходящий)
+ *   [data-role='to']   — opacity 0→1, scale 2→1 (приходящий)
+ * transition:none явно — плавность из пружины --morph-t.
+ * transform-origin в центре спрайт-слота, чтобы иконка не «прыгала». */
+.ctrl-tree-row--morph {
+  --morph-t: 0;
+  position: absolute;
+  overflow: hidden;
+}
+.ctrl-tree-morph__layer {
+  position: absolute;
+  inset: 0;
+  transition: none;
+  transform-origin: calc(var(--tree-left-base) + var(--tree-indent) * var(--level, 0) + var(--tree-chev-w) + var(--tree-gap) + var(--tree-sprite-sz) / 2) center;
+  pointer-events: none;
+}
+.ctrl-tree-morph__layer[data-role='from'] {
+  opacity: calc(1 - var(--morph-t));
+  transform: scale(calc(1 - var(--morph-t) * 0.5));
+}
+.ctrl-tree-morph__layer[data-role='to'] {
+  opacity: var(--morph-t);
+  transform: scale(calc(2 - var(--morph-t)));
+}
+.ctrl-tree-row--activity { font-size: var(--tree-row-fs); }
+.ctrl-tree-row__sprite {
+  position: relative;
+  width:  var(--tree-sprite-sz);
+  height: var(--tree-sprite-sz);
+  overflow: visible;
+  flex: none;
+}
+.ctrl-tree-row__sprite::before,
+.ctrl-tree-row__sprite::after {
+  content: '';
+  position: absolute;
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  pointer-events: none;
+}
+.ctrl-tree-row--activity[data-sprite='agent'] .ctrl-tree-row__sprite::before,
+.ctrl-tree-row--activity[data-sprite='agent'] .ctrl-tree-row__sprite::after {
+  left:  -116.7%;
+  top:   -69.2%;
+  width: 290%;
+  height: calc(290% * 306 / 319);
+  background-image: url('../assets/sprites/sphere.png');
+}
+.ctrl-tree-row--activity[data-sprite='agent'] .ctrl-tree-row__sprite::after {
+  background-image: url('../assets/sprites/sphere_glare.png');
+  opacity: 0.1;
+}
+.ctrl-tree-row--activity[data-sprite='tool'] .ctrl-tree-row__sprite::before,
+.ctrl-tree-row--activity[data-sprite='tool'] .ctrl-tree-row__sprite::after {
+  left:  -206.7%;
+  top:   -95.0%;
+  width: 445%;
+  height: calc(445% * 238 / 383);
+  background-image: url('../assets/sprites/box.png');
+}
+.ctrl-tree-row--activity[data-sprite='tool'] .ctrl-tree-row__sprite::after {
+  background-image: url('../assets/sprites/box_glare.png');
+  opacity: 0.1;
+}
+
+/* ── node ─────────────────────────────────────────────────── */
+.ctrl-tree-row.ctrl-tree-row--node {
+  padding: 0 var(--tree-row-pad-x);
+  font-size: var(--tree-node-fs);
+  line-height: 1;
+  color: var(--ink-dim);
+  opacity: 0.85;
+}
+.ctrl-tree-row.ctrl-tree-row--node,
+.ctrl-tree-row.ctrl-tree-row--node * {
+  font-size: var(--tree-node-fs);
+  line-height: 1;
+}
+.ctrl-tree-row__glyph-slot {
+  width: var(--tree-sprite-sz);
+  height: var(--tree-sprite-sz);
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ctrl-tree-row__glyph {
+  width: var(--tree-node-glyph);
+  height: var(--tree-node-glyph);
+  background: var(--ink-dim);
+  border-radius: var(--tree-glyph-r-agent);
+}
+.ctrl-tree-row--node[data-sprite='tool'] .ctrl-tree-row__glyph { border-radius: var(--tree-glyph-r-tool); }
+
+/* ── file ─────────────────────────────────────────────────── */
+.ctrl-tree-row.ctrl-tree-row--file {
+  font-family: var(--font-mono);
+  font-size: var(--tree-file-fs);
+}
+.ctrl-tree-row__ficon {
+  width: var(--tree-file-icon);
+  height: var(--tree-file-icon);
+  background-color: currentColor;
+  color: var(--ink-mut);
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  -webkit-mask-position: center;  mask-position: center;
+  -webkit-mask-size: contain;     mask-size: contain;
+  flex: none;
+}
+.ctrl-tree-row--file[data-ext='dir']  .ctrl-tree-row__ficon { color: var(--own-tone-strong); -webkit-mask-image: url('../assets/file-icons/folder.svg'); mask-image: url('../assets/file-icons/folder.svg'); }
+.ctrl-tree-row--file[data-ext='py']   .ctrl-tree-row__ficon { -webkit-mask-image: url('../assets/file-icons/code.svg');   mask-image: url('../assets/file-icons/code.svg');   }
+.ctrl-tree-row--file[data-ext='yaml'] .ctrl-tree-row__ficon { -webkit-mask-image: url('../assets/file-icons/config.svg'); mask-image: url('../assets/file-icons/config.svg'); }
+.ctrl-tree-row--file[data-ext='md']   .ctrl-tree-row__ficon { -webkit-mask-image: url('../assets/file-icons/doc.svg');    mask-image: url('../assets/file-icons/doc.svg');    }
+.ctrl-tree-row--file[data-ext='diff'] .ctrl-tree-row__ficon { -webkit-mask-image: url('../assets/file-icons/diff.svg');   mask-image: url('../assets/file-icons/diff.svg');   }
+.ctrl-tree-row--file[data-ext='png']  .ctrl-tree-row__ficon { -webkit-mask-image: url('../assets/file-icons/image.svg');  mask-image: url('../assets/file-icons/image.svg');  }
+.ctrl-tree-row--file[data-ext='file'] .ctrl-tree-row__ficon { -webkit-mask-image: url('../assets/file-icons/file.svg');   mask-image: url('../assets/file-icons/file.svg');   }
+
+/* ── spacer ───────────────────────────────────────────────── */
+.ctrl-tree-spacer {
+  height: var(--tree-spacer-h);
+  pointer-events: none;
+}
+
+/* ── layers для комнат ───────────────────────────────────── */
+.ctrl-tree-row,
+.ctrl-tree-spacer {
+  z-index: 2;
+}
+/* Layers */
+.ctrl-tree__guides,
+.ctrl-tree__fill,
+.ctrl-tree__frame,
+.ctrl-tree__hits {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.ctrl-tree__fill   { z-index: 1; }
+/* guides выше fill и frame, но ниже строк (2) — увидеть линию внутри комнаты
+ * важнее, чем перекрыть её сеткой. Строки с текстом всё равно перекрывают. */
+.ctrl-tree__guides { z-index: 2; pointer-events: none; }
+.ctrl-tree__frame  { z-index: 3; }
+.ctrl-tree__hits   { z-index: 4; pointer-events: none; }
+
+.ctrl-tree-guide {
+  position: absolute;
+  width: var(--line-w);
+  background: color-mix(in oklab, var(--ink), transparent 85%);
+  pointer-events: none;
+}
+
+.ctrl-tree-box-fill,
+.ctrl-tree-box-frame {
+  position: absolute;
+  box-sizing: border-box;
+  --room-color: var(--tree-room-default);
+  --grid-angle: 0deg;
+}
+.ctrl-tree-box-fill {
+  background: color-mix(in oklab, var(--bg-page), var(--room-color) 9%);
+  overflow: hidden;
+}
+.ctrl-tree-box-fill::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    repeating-linear-gradient(
+      var(--grid-angle),
+      transparent 0 calc(var(--tree-room-grid-step) - var(--tree-room-grid-line)),
+      color-mix(in oklab, transparent, var(--room-color) 10%)
+        calc(var(--tree-room-grid-step) - var(--tree-room-grid-line)) var(--tree-room-grid-step)
+    ),
+    repeating-linear-gradient(
+      calc(var(--grid-angle) + 90deg),
+      transparent 0 calc(var(--tree-room-grid-step) - var(--tree-room-grid-line)),
+      color-mix(in oklab, transparent, var(--room-color) 10%)
+        calc(var(--tree-room-grid-step) - var(--tree-room-grid-line)) var(--tree-room-grid-step)
+    );
+}
+.ctrl-tree-box-frame {
+  border: var(--line-w) solid color-mix(in oklab, var(--line), var(--room-color) 55%);
+  background: transparent;
+}
+
+/* Hover (своя мышь над кромкой или setHovered('box')) — на полпути между
+ * покоем (9%) и выделением (18%). Выше selected по каскаду: выделение главнее. */
+.ctrl-tree-box-fill[data-hover] {
+  background: color-mix(in oklab, var(--bg-page), var(--room-color) 13%);
+}
+.ctrl-tree-box-frame[data-hover] {
+  border-color: color-mix(in oklab, color-mix(in oklab, var(--line), var(--room-color) 55%), var(--room-color) 50%);
+}
+
+/* Selected — фон и рамка комнаты насыщеннее. */
+.ctrl-tree-box-fill[data-selected] {
+  background: color-mix(in oklab, var(--bg-page), var(--room-color) 18%);
+}
+.ctrl-tree-box-frame[data-selected] {
+  border-color: var(--room-color);
+}
+
+.ctrl-tree-hit {
+  position: absolute;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+/* ── Скроллбар ────────────────────────────────────────────────
+ * Свой контрол-атом: l4/scrollbar.js + l4/scrollbar.css. Дерево только
+ * монтирует его в свой контейнер и задаёт вертикальные отбивки.
+ *
+ * Пигмент — ИСКЛЮЧЕНИЕ из каскада own-hue, ровно то же, что у --sel-color
+ * строк: TreeView не принадлежит конкретной активности (он ни агентный,
+ * ни инструментальный — он про все сразу), поэтому наследовать чей-то
+ * тон ему не от кого. Внутри панели активности тот же атом красится
+ * её тоном штатно — правило действует на месте применения, не в атоме.
+ * var(--ink) берём прямо здесь, а не через токен в :root — иначе тема
+ * замораживается на светлом значении (см. шапку l2/tokens.css). */
+.ctrl-tree .ctrl-scrollbar__thumb {
+  background: color-mix(in oklab, transparent, var(--ink) 32%);
+}
+.ctrl-tree .ctrl-scrollbar__thumb:hover {
+  background: color-mix(in oklab, transparent, var(--ink) 46%);
+}
+.ctrl-tree .ctrl-scrollbar__thumb[data-drag] {
+  background: color-mix(in oklab,
+    color-mix(in oklab, transparent, var(--ink) 46%), var(--press-ink) var(--press-mix));
+}
+/* Жёлоб тоже нейтрален по той же причине. */
+.ctrl-tree .ctrl-scrollbar__groove {
+  background: color-mix(in oklab, transparent, var(--ink) 6%);
+}
+

@@ -51,6 +51,14 @@ class OwnLibsTest(FmaosTestCase):
         self.assertEqual(own_libs.own_library_names(self.root), frozenset({'demolib'}))
         self.assertEqual(self.third_party('modules/demo/.safe_shell/cmd.py'), ['numpy', 'stranger'])
 
+    def test_worker_module_is_known_only_in_service_folders(self):
+        """`provider_settings` рождает строка запуска воркера (v26.113): в служебной подпапке модуля — свой, в коде
+        процесса системы — сторонний (там его нет)."""
+        self.write('modules/demo/.safe_shell/cmd.py', 'import provider_settings\n')
+        self.write('modules/demo/state.py', 'import provider_settings\n')
+        self.assertEqual(self.third_party('modules/demo/.safe_shell/cmd.py'), [])
+        self.assertEqual(self.third_party('modules/demo/state.py'), ['provider_settings'])
+
     def test_nothing_foreign_is_allowed_yet(self):
         self.assertEqual(own_libs.ALLOWED_FOREIGN, {})
 

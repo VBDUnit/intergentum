@@ -106,8 +106,8 @@ class FitSession(ImageSession):
         # Доводчик — путь картинки в модель: снимок с пометкой EXIF «повернуть» ставится прямо (решение владельца
         # 27.10, п. 16 (б)); тулы и скрипты видят файл как есть, если не включён автоповорот при декодировании.
         orientation = ops.exif_orientation(data) if source is not None and source.name == 'jpeg' else None
-        turned = orientation in ops.EXIF_TURNS
-        sideways = turned and ops.EXIF_TURNS[orientation][0] % 2 == 1
+        turned = orientation in ops.EXIF_TURNED
+        sideways = orientation in ops.EXIF_SIDEWAYS
         stored_w, stored_h = measures.width_px, measures.height_px
         if sideways:
             measures = dataclasses.replace(measures, width_px=stored_h, height_px=stored_w)
@@ -128,7 +128,7 @@ class FitSession(ImageSession):
                     scale *= 2
             image = microimg.decode(data, scale=scale)
             if turned:
-                image = ops.upright(image, orientation)
+                image = microimg.upright(image, orientation)
         quality = parameters['quality']
         while True:
             current = image.frames[0].meta

@@ -1,0 +1,443 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* MessageRow — пузырь сообщения в ленте.
+ *
+ * НЕЗАВИСИМЫЕ оси, их нельзя слепить:
+ *   геометрия (отступ / прижатие к краю) — от СТОРОНЫ (data-side: start|end)
+ *   шапка с именем                       — от «своё/чужое» (data-own)
+ *   пигмент и форма                      — от ПРИРОДЫ АВТОРА
+ * Сторону ставит лента: своё — на стороне ownSide, чужое — на противоположной
+ * (Л-7: у ленты активности своё слева, у ленты человека — справа).
+ * Чужое от агента и чужое от тула стоят на одном отступе, но выглядят
+ * по-разному. Слепив оси, получим телегу, где цвет кодирует владение.
+ *
+ * Форма от природы автора — именованный класс исключений из каскада,
+ * токены --nature-* в l2/tokens.css. См. комментарий там.
+ *
+ * Литералов нет: геометрия — --msg-*, пигмент и форма — --nature-*. */
+
+.ctrl-msg {
+  display: flex;
+  box-sizing: border-box;
+  padding-bottom: var(--msg-gap);
+  /* Горизонтальные отступы живут здесь, а не на контейнере ленты:
+   * окно Reel абсолютное, а абсолютные смещения отсчитываются от
+   * padding-box хоста — padding ленты на строки не влияет.
+   * Справа всегда жёлоб под скроллбар: резервируется ПОСТОЯННО, а не
+   * по факту появления бара — иначе появление бара меняло бы ширину
+   * контента, а значит все переносы и все измеренные высоты. */
+  padding-left:  var(--feed-pad-x);
+  padding-right: var(--feed-gutter);
+}
+/* Внутри группы одного автора зазор меньше — группа читается как блок. */
+.ctrl-msg[data-group='mid'] { padding-bottom: var(--msg-group-gap); }
+
+/* Сторона end — прижато вправо, отступ слева; start — прижато влево,
+ * отступ справа. Отступ стороны прибавляется К базовому, а не заменяет его;
+ * жёлоб под скроллбар справа остаётся при любой стороне. Ширина пузыря
+ * от стороны не зависит — смена ownSide переносов и высот не меняет. */
+.ctrl-msg[data-side='end'] {
+  justify-content: flex-end;
+  padding-left: calc(var(--feed-pad-x) + var(--msg-indent));
+}
+.ctrl-msg[data-side='start'] {
+  justify-content: flex-start;
+  padding-right: calc(var(--feed-gutter) + var(--msg-indent));
+}
+
+/* Узкая лента: вместо отступов — выравнивание по краю. Жёлоб остаётся.
+ * Порог считает JS от СОБСТВЕННОЙ ширины ленты (медиа-запрос видит окно,
+ * а лента — панель, которую тянут за угол; в графе — ресайз ноды). */
+.ctrl-feed[data-narrow] .ctrl-msg[data-side='end']   { padding-left:  var(--feed-pad-x); }
+.ctrl-feed[data-narrow] .ctrl-msg[data-side='start'] { padding-right: var(--feed-gutter); }
+
+/* Анимация появления: ТОЛЬКО opacity и transform — layout не трогается,
+   высота сразу настоящая. Если анимировать высоту, Reel будет перемерять
+   и пересобирать окно каждый кадр — тот же класс дрожи, что лечили дважды.
+   Пузырь выезжает со СВОЕЙ стороны (end — справа, start — слева) — по той же
+   оси, что даёт отступ. Признак data-fresh снимает клиент после первого показа. */
+@keyframes ctrl-msg-in-end {
+  from { opacity: 0; transform: translate(var(--msg-in-dx), var(--msg-in-dy)); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes ctrl-msg-in-start {
+  from { opacity: 0; transform: translate(calc(-1 * var(--msg-in-dx)), var(--msg-in-dy)); }
+  to   { opacity: 1; transform: none; }
+}
+.ctrl-msg[data-fresh] .ctrl-msg__bubble {
+  animation: ctrl-msg-in-start var(--msg-in-dur) var(--msg-in-ease) both;
+}
+.ctrl-msg[data-fresh][data-side='end'] .ctrl-msg__bubble {
+  animation-name: ctrl-msg-in-end;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ctrl-msg[data-fresh] .ctrl-msg__bubble { animation: none; }
+}
+
+.ctrl-msg__bubble {
+  position: relative;
+  box-sizing: border-box;
+  max-width: var(--msg-max-w);
+  min-width: var(--msg-min-w);
+  padding: var(--msg-pad);
+  /* Фиксированный line-height в целых px — высота = строк × line-height. */
+  line-height: var(--feed-line-h);
+  font-family: var(--font-body);
+  font-size: var(--sz-sm);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* Пузырь подстраивается под содержимое, но у песочницы своей ширины нет:
+   её 100% от «сжатого по содержимому» пузыря схлопывается в min-width.
+   Пузырь с песочницей берёт максимальную ширину сразу. */
+.ctrl-msg__bubble:has(.ctrl-iframe-host) {
+  width: var(--msg-max-w);
+}
+
+/* Природа автора: агент тёплый круглый, инструмент холодный квадратный. */
+/* Л-31. Тон: --msg-tone (автор, от хозяина через toneOf) главнее тона
+ * природы. Форма — по-прежнему от природы. Доля тона в пузыре — --msg-k:
+ * без тона автора — как было (24 % / 20 %); с ним своё насыщеннее (30 %),
+ * чужое бледнее (18 %). */
+.ctrl-msg[data-toned] .ctrl-msg__bubble { --msg-k: 18%; }
+.ctrl-msg[data-toned][data-own] .ctrl-msg__bubble { --msg-k: 30%; }
+.ctrl-msg[data-nature='agent'] .ctrl-msg__bubble {
+  background: color-mix(in oklab, var(--bg-panel), var(--msg-tone, var(--nature-agent-tone)) var(--msg-k, 24%));
+  border-radius: var(--nature-agent-radius);
+  /* Проброс природы внутрь: слоты чанков читают --chunk-tone/-radius
+     и про сообщение не знают. Без этого они брали тон и форму
+     СРЕДЫ, и в холодном квадратном туловом пузыре оказывалась
+     тёплая скруглённая кнопка. */
+  --chunk-tone: var(--msg-tone, var(--nature-agent-tone));
+  --chunk-radius: var(--nature-agent-radius);
+}
+.ctrl-msg[data-nature='tool'] .ctrl-msg__bubble {
+  background: color-mix(in oklab, var(--bg-panel), var(--msg-tone, var(--nature-tool-tone)) var(--msg-k, 20%));
+  border-radius: var(--nature-tool-radius);
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+  --chunk-tone: var(--msg-tone, var(--nature-tool-tone));
+  --chunk-radius: var(--nature-tool-radius);
+}
+/* LOD 1: агентский пузырь скругляется ВДВОЕ сильнее. На мелком плане форма
+   читается раньше текста, и круглость — главный признак природы агента;
+   инструмент остаётся квадратным на любом LOD. Через --chunk-radius это же
+   доезжает до всего внутри пузыря — кнопок, цитаты, крутилки, чанков. */
+.ctrl-msg[data-nature='agent'][data-lod-view='1'] .ctrl-msg__bubble {
+  border-radius: calc(var(--nature-agent-radius) * 2);
+  --chunk-radius: calc(var(--nature-agent-radius) * 2);
+}
+
+.ctrl-msg__hdr {
+  display: flex;
+  align-items: baseline;
+  gap: var(--msg-hdr-gap);
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+  color: var(--ink-mut);
+}
+/* Шапка есть только у первого сообщения группы. Своим шапка не пишется —
+ * различие несёт сторона, а имя своей активности и так в заголовке.
+ * От стороны шапка не зависит: при ownSide 'left' своё слева и без шапки,
+ * чужое справа и с шапкой. */
+.ctrl-msg[data-group='mid'] .ctrl-msg__hdr,
+.ctrl-msg[data-own]        .ctrl-msg__hdr { display: none; }
+
+.ctrl-msg__who { color: var(--own-tone-strong); }
+.ctrl-msg[data-nature='tool'] .ctrl-msg__who { color: var(--nature-tool-tone); }
+/* Имя автора — его тоном, притемнённым к чернилам темы: светлые тона
+ * (жёлтый, голубой) иначе не читаются на фоне. */
+.ctrl-msg[data-toned] .ctrl-msg__who { color: color-mix(in oklab, var(--msg-tone), var(--ink) 35%); }
+
+.ctrl-msg__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--msg-chunk-gap);
+}
+
+/* Ожидание ответа (0 чанков): свой ряд, а не крутилка прямо в теле.
+   Тело — flex-колонка, и inline-flex с непереносимой подписью внутри колонки
+   вылезала за край пузыря, а пузырь при этом не расширялся — и подвал
+   со временем наезжал на текст. Ряд занимает всю ширину и держит высоту
+   строки, поэтому верстка не зависит от внутреннего устройства крутилки. */
+.ctrl-msg__wait {
+  display: flex;
+  align-items: center;
+  min-height: var(--feed-line-h);
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Подвал пузыря: произвольный бледный текст по ПРОТИВОПОЛОЖНОМУ краю.
+   text-align: end даёт справа при LTR и слева при RTL автоматически — никакой
+   логики направления в JS не нужно. Содержание — забота клиента: либа
+   не знает ни про время, ни про локаль, ни про часовые пояса. */
+/* Подвал: подпись и кнопки действий в ОДНОМ ряду. Кнопки были absolute и
+   налезали и на время, и на текст; в потоке они разводятся сами,
+   без констант под ширину даты. */
+.ctrl-msg__foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--msg-op-gap);
+  margin-top: var(--msg-cap-gap);
+}
+.ctrl-msg__cap {
+  font-family: var(--font-mono);
+  font-size: var(--msg-cap-fs);
+  line-height: var(--msg-cap-fs);
+  color: var(--ink-dim);
+}
+.ctrl-msg__cap[data-empty] { display: none; }
+
+/* Карандашик правки: в разметке всегда, виден только у editable-строки
+   под курсором. Стоит в углу пузыря, контент не сдвигает. */
+.ctrl-msg__pen {
+  position: absolute;
+  top: var(--msg-pen-inset);
+  right: var(--msg-pen-inset);
+  width: var(--msg-pen-sz);
+  height: var(--msg-pen-sz);
+  padding: 0;
+  border: none;
+  /* Цвет и форма — ОТ ПРИРОДЫ СООБЩЕНИЯ (--chunk-tone/-radius проброшены
+     пузырём), а не от оси своё/чужое: иначе в холодном квадратном
+     туловом пузыре сидел тёплый скруглённый карандаш. */
+  border-radius: var(--chunk-radius, var(--radius-sm));
+  background: color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), transparent 78%);
+  /* Глиф — ЧЕРНИЛА из природы, а не сам тинт: тинт поверх своего же
+     разбелённого фона давал 1.6:1 при норме 3:1 для иконки-контрола,
+     а карандашик — единственная афордансность входа в правку. Hue остаётся
+     в глифе — природа узнаётся. */
+  color: color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), var(--ink) 45%);
+  font-size: var(--sz-xs);
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+}
+.ctrl-msg[data-editable] .ctrl-msg__bubble:hover .ctrl-msg__pen,
+.ctrl-msg[data-editable] .ctrl-msg__pen:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+.ctrl-msg__pen:hover {
+  background: color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), transparent 60%);
+}
+
+/* Действия над сообщением: ответить и переслать. Правило то же, что
+   у карандаша: в разметке всегда, видны по наведению на пузырь, цвет и
+   форма — ОТ ПРИРОДЫ (--chunk-tone/-radius), не от оси своё/чужое.
+   Кнопка появляется только если клиент дал её обработчик. */
+.ctrl-msg__ops {
+  display: flex;
+  gap: var(--msg-op-gap);
+}
+.ctrl-msg__op {
+  width: 0;
+  height: var(--msg-op-sz);
+  padding: 0;
+  overflow: hidden;
+  border: none;
+  border-radius: var(--chunk-radius, var(--radius-sm));
+  background: color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), transparent 78%);
+  color: color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), var(--ink) 45%);
+  font-size: var(--msg-op-fs);
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  flex: none;
+}
+/* Каждая кнопка независима: отвечать можно там, где пересылать нельзя.
+   Невидимые схлопываются по ширине, а не исчезают: иначе появление по
+   наведению дёргало бы подвал и сдвигало время. */
+.ctrl-msg:not([data-can-reply])   .ctrl-msg__op:nth-child(1),
+.ctrl-msg:not([data-can-forward]) .ctrl-msg__op:nth-child(2) { display: none; }
+.ctrl-msg[data-can-reply]   .ctrl-msg__bubble:hover .ctrl-msg__op:nth-child(1),
+.ctrl-msg[data-can-forward] .ctrl-msg__bubble:hover .ctrl-msg__op:nth-child(2),
+.ctrl-msg__op:focus-visible {
+  width: var(--msg-op-sz);
+  opacity: 1;
+  pointer-events: auto;
+}
+.ctrl-msg__op:hover {
+  background: color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), transparent 60%);
+}
+/* Нажатие: плотнее на шаг вдвое от наведения, без сдвига — ряд подвала
+   не шевелится. */
+.ctrl-msg__op:active {
+  background: color-mix(in oklab,
+    color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), transparent 60%),
+    var(--press-ink) var(--press-mix));
+}
+.ctrl-msg__pen:active {
+  background: color-mix(in oklab,
+    color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), transparent 60%),
+    var(--press-ink) var(--press-mix));
+}
+
+/* Цитата — на кого отвечаем. Одна строка с обрезкой: высота строки
+   ленты обязана оставаться предсказуемой, а длинная цитата её бы раздула. */
+.ctrl-msg__quote {
+  display: none;
+  margin-bottom: var(--msg-quote-pad);
+  padding-inline-start: var(--msg-quote-pad);
+  border-inline-start: var(--msg-quote-bar) solid
+    color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), transparent 40%);
+  font-size: var(--sz-xs);
+  line-height: var(--feed-line-h);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ctrl-msg[data-reply] .ctrl-msg__quote { display: block; }
+/* Курсор только когда клик живой: оригинала могло не остаться в ленте
+   (сжатие контекста), и обещать переход в никуда нельзя. */
+.ctrl-msg__quote[data-live] { cursor: pointer; }
+.ctrl-msg__quote[data-live]:hover .ctrl-msg__quote-text { color: var(--ink); }
+.ctrl-msg__quote:focus-visible {
+  outline: var(--line-w) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.ctrl-msg__quote-who {
+  color: color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), var(--ink) 45%);
+  margin-inline-end: var(--msg-quote-pad);
+}
+.ctrl-msg__quote-text { color: var(--ink-mut); }
+
+/* Отметка пересылки — НАД всем прочим, как в мессенджерах: сначала
+   «от кого пришло», потом автор и содержимое. */
+.ctrl-msg__fwd {
+  display: none;
+  font-family: var(--font-mono);
+  font-size: var(--msg-cap-fs);
+  line-height: var(--feed-line-h);
+  color: var(--ink-dim);
+}
+.ctrl-msg[data-forwarded] .ctrl-msg__fwd { display: block; }
+
+/* LOD 1 = «текст пропадает, геометрия остаётся» — как у всех атомов.
+   Цитата и отметка пересылки — тоже текст: гасим visibility, а не display,
+   чтобы высота пузыря не скакала при смене LOD. */
+.ctrl-msg[data-lod-view='1'] .ctrl-msg__quote,
+.ctrl-msg[data-lod-view='1'] .ctrl-msg__fwd { visibility: hidden; }
+
+/* ── Строка в режиме правки ─────────────────────────────
+   Ширина пузыря та же, что у сообщения — чтобы при входе в правку
+   лента не прыгала по горизонтали.
+
+   Внутри пузыря ПРИРОДА перекрывает ось своё/чужое: композер — общий
+   атом и рисуется тонами среды, а в туловом сообщении он обязан быть
+   холодным и квадратным. Подменяем токены на поддереве — каскад сам
+   донесёт их до атомов, крутилки и кнопок. */
+.ctrl-msg--edit .ctrl-msg__bubble {
+  /* ВАЖНО: --chunk-tone это ТИНТ для подкраски пузыря, а --own-tone-strong —
+     ЧЕРНИЛЬНЫЙ акцент, по которому считан контраст с текстом. Подставить
+     тинт на место чернил значит обесцветить всё, что на него опиралось
+     (в светлой теме кнопка «ок» давала 2.2:1 вместо привычных 3.6:1).
+     Поэтому чернила выводим из природы, а не алиасим тинт. */
+  --own-tone-strong: color-mix(in oklab, var(--chunk-tone), var(--ink) 45%);
+  --own-tone:     color-mix(in oklab, var(--chunk-tone), transparent 55%);
+  --own-tone-mut: color-mix(in oklab, var(--chunk-tone), transparent 82%);
+  --radius-sm: var(--chunk-radius);
+  --radius-xs: var(--chunk-radius);
+}
+.ctrl-msg--edit .ctrl-msg__body { padding: 0; }
+
+.ctrl-msg__acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--msg-act-gap);
+  margin-top: var(--msg-act-gap);
+}
+/* Кнопки действий правки. Размер шрифта как у атома Button (--sz-sm),
+   а не мельче: мелкий текст требует большего контраста. */
+.ctrl-msg__act {
+  font-family: var(--font-body);
+  font-size: var(--sz-sm);
+  padding: var(--msg-act-pad);
+  border-radius: var(--chunk-radius, var(--radius-sm));
+  border: var(--line-w) solid var(--own-tone);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+.ctrl-msg__act[data-primary] {
+  background: var(--own-tone-strong);
+  border-color: var(--own-tone-strong);
+  color: var(--bg-panel);
+}
+.ctrl-msg__act:hover { border-color: var(--own-tone-strong); }
+
+/* Пустое сообщение — валидный элемент (слот ответа тула: 0 чанков).
+   Индикация живости — единый Spinner, а не свой текст. */
+.ctrl-msg__empty {
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+  color: var(--ink-dim);
+}
+/* LOD 1/0 на крутилке внутри пузыря выставляет сам MessageRow (data-lod-view),
+   поэтому правило «текста нет» её не скрывает: ожидание видно всегда. */
+
+/* LOD 1 — пузыри есть, текста нет. ВЫСОТА СОХРАНЯЕТСЯ — пузырь остаётся
+ * такого же размера, а не сжимается в строку. Заодно это дешевле:
+ * высоты при смене LOD не меняются, значит ни перемера, ни пересборки
+ * окна переключение не требует. */
+.ctrl-feed[data-lod='1'] .ctrl-msg__body,
+.ctrl-feed[data-lod='1'] .ctrl-msg__cap,
+.ctrl-feed[data-lod='1'] .ctrl-msg__hdr { visibility: hidden; }
+
+/* ── Свёрнутая группа служебных ────────────────────────────────
+ * Синтетический стабильный якорь: группа определяется НАЧАЛОМ, не
+ * диапазоном (НЕЛЬЗЯ-7), поэтому пополнение её не пересобирает. */
+.ctrl-msg-svc {
+  display: flex;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 0 var(--feed-gutter) var(--msg-gap) var(--feed-pad-x);
+}
+.ctrl-msg-svc__plate {
+  display: flex;
+  align-items: center;
+  gap: var(--msg-svc-gap);
+  padding: var(--msg-svc-pad);
+  border-radius: var(--radius-round);
+  background: color-mix(in oklab, transparent, var(--ink) 7%);
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+  color: var(--ink-mut);
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--chunk-fb-press-out) linear;
+}
+.ctrl-msg-svc__plate:hover {
+  background: color-mix(in oklab, transparent, var(--ink) 12%);
+}
+.ctrl-msg-svc__plate:active {
+  background: color-mix(in oklab,
+    color-mix(in oklab, transparent, var(--ink) 12%), var(--press-ink) var(--press-mix));
+  transition-duration: 0ms;
+}
+.ctrl-msg-svc__plate:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+/* Шеврон крутится transform-ом — layout не трогается. */
+.ctrl-msg-svc__chev {
+  display: inline-block;
+  transition: transform var(--msg-svc-chev-dur) ease-out;
+}
+.ctrl-msg-svc[data-expanded] .ctrl-msg-svc__chev {
+  transform: rotate(90deg);
+}
+
+/* Развёрнутая служебка: та же строка сообщения, но тише остальных —
+   она служебная и не должна конкурировать с разговором. */
+.ctrl-msg[data-service] .ctrl-msg__bubble {
+  background: color-mix(in oklab, transparent, var(--ink) 5%);
+  color: var(--ink-mut);
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+}

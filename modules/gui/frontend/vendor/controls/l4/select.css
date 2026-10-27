@@ -1,0 +1,71 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+.ctrl-select {
+  display: inline-flex; align-items: center; justify-content: space-between;
+  gap: var(--sp-3);
+  min-width: 160px;
+  padding: 8px 12px;
+  font-family: var(--font-body);
+  font-size: var(--sz-sm);
+  color: var(--ink);
+  background: var(--bg-elev);
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 120ms linear;
+}
+.ctrl-select:hover { border-color: var(--own-tone-strong); }
+/* Нажатие — общее правило либы: тело плотнее и кромка тоже. */
+.ctrl-select:active {
+  background: color-mix(in oklab, var(--bg-elev), var(--press-ink) var(--press-mix));
+  border-color: color-mix(in oklab, var(--own-tone-strong), var(--press-ink) var(--press-mix));
+}
+.ctrl-select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.ctrl-select[disabled] { opacity: 0.5; pointer-events: none; cursor: not-allowed; }
+.ctrl-select[data-open] { border-color: var(--own-tone-strong); }
+
+.ctrl-select__label { flex: 1; text-align: left; }
+.ctrl-select__label[data-placeholder='yes'] { color: var(--ink-dim); }
+.ctrl-select__chev {
+  font-size: var(--sz-xs);
+  color: var(--ink-mut);
+}
+
+/* Панель — глобальная, живёт в body, позиционируется fixed через transform */
+.ctrl-select__panel {
+  min-width: 160px;
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--bg-elev);
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 4px 0;
+  z-index: 9998;
+  font-family: var(--font-body);
+  font-size: var(--sz-sm);
+  color: var(--ink);
+}
+.ctrl-select__item {
+  display: flex; align-items: center;
+  gap: var(--sp-2);
+  padding: 6px 12px;
+  cursor: pointer;
+  user-select: none;
+}
+.ctrl-select__item[data-hover]    { background: var(--own-tone-mut); color: var(--own-ink); }
+.ctrl-select__item[data-selected] { color: var(--own-ink); font-weight: 500; }
+.ctrl-select__item[data-selected]::before {
+  content: '·';
+  color: var(--own-tone-strong);
+  margin-left: -6px;
+}
+.ctrl-select__item[data-disabled] { opacity: 0.4; pointer-events: none; }
+
+.ctrl-select__item-icon {
+  width: 14px; height: 14px;
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  -webkit-mask-position: center;  mask-position: center;
+  -webkit-mask-size: contain;     mask-size: contain;
+}

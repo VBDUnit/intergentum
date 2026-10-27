@@ -14,13 +14,16 @@
 "use strict";
 
 (() => {
-  const ZOOM_STEP = 1.15;
-  const ZOOM_MIN = 0.01;
-  const ZOOM_MAX = 256;
-  const SMOOTH_UNTIL = 2;
-  const GRID_FROM = 10;
-  const GRID_FULL = 20;
-  const GRID_ALPHA = 0.35;
+  // Числа показа — из `[options.view]` манифеста (viewer.toml); не задано или не число — умолчание здесь.
+  const OPTIONS = ViewerBridge.options();
+  const option = (key, fallback) => (Number.isFinite(OPTIONS[key]) && OPTIONS[key] > 0 ? OPTIONS[key] : fallback);
+  const ZOOM_STEP = Math.max(option("zoom_step", 1.15), 1.01);
+  const ZOOM_MIN = option("zoom_min", 0.01);
+  const ZOOM_MAX = Math.max(option("zoom_max", 256), ZOOM_MIN);
+  const SMOOTH_UNTIL = option("smooth_until", 2);
+  const GRID_FROM = option("grid_from", 10);
+  const GRID_FULL = Math.max(option("grid_full", 20), GRID_FROM + 1);
+  const GRID_ALPHA = Math.min(option("grid_alpha", 0.35), 1);
 
   const stage = document.getElementById("stage");
   const picture = document.getElementById("picture");
@@ -98,11 +101,11 @@
   const MESSAGES = {
     ru: { not_image: "Это не картинка.", not_raster: "Векторную картинку здесь не показать.",
           not_metafile: "Это не emf и не wmf.", no_frame: "Такого кадра нет.", broken: "Файл картинки повреждён.",
-          raw_needs_meta: "Сырые пиксели без сведений о размере пока не показать.",
+          raw_needs_meta: "У сырых пикселей нет сведений о размере — показать нечем.",
           other: "Картинку не удалось показать." },
     en: { not_image: "This is not an image.", not_raster: "This vector image cannot be shown here.",
           not_metafile: "This is not an emf or wmf file.", no_frame: "There is no such frame.",
-          broken: "The image file is damaged.", raw_needs_meta: "Raw pixels without size details cannot be shown yet.",
+          broken: "The image file is damaged.", raw_needs_meta: "These raw pixels carry no size details, so they cannot be shown.",
           other: "The image could not be shown." },
   };
 

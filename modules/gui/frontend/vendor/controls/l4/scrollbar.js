@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+// Scrollbar — вертикальная полоса прокрутки. Порода «жёлоб и плитка»:
+// трек — жёлоб, тумб — вытянутая плитка. Сосед Slider/Toggle/Progress.
+//
+// Нативный скролл в либе не используется (см. l1/virt.js): контейнеры
+// стоят на overflow:hidden, контент двигает transform. Этот контрол —
+// единственная видимая рукоятка к той механике.
+//
+// Opts: {total, viewport, value, page, disabled, onInput(y)}
+//   total    — полная высота контента (px)
+//   viewport — высота видимой области (px)
+//   value    — текущая позиция (px), клампуется в [0, total − viewport]
+//   page     — шаг при клике в жёлоб; по умолчанию viewport
+//   onInput  — новая позиция при драге/клике; писать value обязан клиент
+//
+// Фазы: высоту трека в кэш кладёт ResizeObserver (после раскладки — чтение
+// ничего не принуждает, Л-18), write красит из кэша. Ни одного layout-чтения
+// в кадре тикера. Без наблюдателя — прежний путь через measure.
+//
+// Где тумб (Л-21) — для хозяина, который решает «эта точка моя?» (кромка
+// ресайза ноды графа под тумбом):
+//   sb.rect()               → {track, thumb} в экранных px | null (скрыт)
+//   sb.hit(x, y, slop = 0)  → 'thumb' | 'track' | null
+// Звать из обработчиков указателя, НЕ из такта. Одно чтение — прямоугольник
+// трека; тумб считается из opts на ТЕКУЩИЙ момент (не из последней записи в
+// DOM — та отстаёт на кадр при прокрутке и стриме) и масштабируется по
+// экранной высоте трека (зум графа).
+
+import {Pool}    from '../l1/pool.js';
+import {Ticker}  from '../l1/ticker.js';
+import {Capture} from '../l1/capture.js';
+
+const mounted = new Set();
+const byTrack = new WeakMap();
+const ro = (typeof ResizeObserver === 'function')
+  ? new ResizeObserver((entries) => {
+      for (const e of entries) { const c = byTrack.get(e.target); if (c) { c._roSeen = true; c._measure(true); } }
+    })
+  : null;
+// Запасной путь: без наблюдателя или пока он не ответил этому скроллбару
+// (первый кадр; скрытое окно, где наблюдатель молчит).
+Ticker.register('measure', () => { for (const c of mounted) if (!c._roSeen) c._measure(); });
+Ticker.register('write',   () => { for (const c of mounted) c._write(); });
+
+function factory() {
+  const node = document.createElement('div');
+  node.className = 'ctrl-scrollbar';
+  const track = document.createElement('div');
+  track.className = 'ctrl-scrollbar__groove ctrl-groove';
+  const thumb = document.createElement('div');
+  thumb.className = 'ctrl-scrollbar__thumb ctrl-tile';
+  track.appendChild(thumb);
+  node.appendChild(track);
+
+  // Кэш геометрии трека — заполняется в measure, читается в write.
+  let trackH = 0, thumbMin = 0;
+  // Последнее записанное в DOM — чтобы не трогать стиль без нужды.
+  let lastH = -1, lastY = -1, lastVis = null;
+  let dragging = false, dragStartClientY = 0, dragStartValue = 0;
+
+  const ctrl = {
+    node, track, thumb, opts: null, _handlers: {},
+
+    get _max() {
+      const o = this.opts;
+      if (!o) return 0;
+      return Math.max(0, o.total - o.viewport);
+    },
+
+    // fromRO — колбэк наблюдателя: раскладка свежая, тумб красим сразу,
+    // иначе этот кадр нарисовал бы его по старой высоте трека.
+    _measure(fromRO) {
+      const h = track.clientHeight;
+      if (thumbMin === 0 && h > 0) {
+        thumbMin = parseFloat(getComputedStyle(thumb).minHeight) || 0;
+      }
+      if (h !== trackH) {
+        trackH = h;
+        // Трек только что получил реальную высоту (был display:none или
+        // первый кадр) — без кадра тумб остался бы неразмеченным.
+        if (fromRO) this._write(); else Ticker.request();
+      }
+    },
+
+    // Геометрия тумба в локальных px трека — одна формула для записи и для rect().
+    _geom() {
+      const o = this.opts;
+      if (!o || !(o.viewport > 0 && o.total > o.viewport) || trackH <= 0) return null;
+      let h = Math.floor(trackH * o.viewport / o.total);
+      if (h < thumbMin) h = thumbMin;
+      if (h > trackH)   h = trackH;
+      const max = this._max;
+      const frac = max > 0 ? Math.min(1, Math.max(0, o.value / max)) : 0;
+      return {h, y: Math.round((trackH - h) * frac)};
+    },
+
+    _write() {
+      const o = this.opts;
+      if (!o) return;
+      const vis = o.viewport > 0 && o.total > o.viewport;
+      if (vis !== lastVis) {
+        lastVis = vis;
+        node.dataset.visible = vis ? 'true' : 'false';
+      }
+      const g = this._geom();
+      if (!g) return;
+      if (g.h !== lastH) { lastH = g.h; thumb.style.height = g.h + 'px'; }
+      if (g.y !== lastY) { lastY = g.y; thumb.style.transform = 'translateY(' + g.y + 'px)'; }
+    },
+
+    rect() {
+      if (!this.opts || !node.isConnected) return null;
+      const g = this._geom();
+      if (!g) return null;
+      const r = track.getBoundingClientRect();
+      if (!(r.width > 0 && r.height > 0)) return null;     // display:none у предков
+      const k = r.height / trackH;                          // экранный масштаб (зум графа)
+      return {
+        track: {left: r.left, top: r.top, width: r.width, height: r.height},
+        thumb: {left: r.left, top: r.top + g.y * k, width: r.width, height: g.h * k},
+      };
+    },
+
+    hit(x, y, slop) {
+      const s = Math.max(0, +slop || 0);
+      const R = this.rect();
+      if (!R) return null;
+      const inside = (b) => x >= b.left - s && x <= b.left + b.width + s && y >= b.top - s && y <= b.top + b.height + s;
+      if (inside(R.thumb)) return 'thumb';
+      // Трек — без допуска по вертикали за его концами: там уже чужое.
+      const t = R.track;
+      if (x >= t.left - s && x <= t.left + t.width + s && y >= t.top && y <= t.top + t.height) return 'track';
+      return null;
+    },
+
+    _emit(v) {
+      const o = this.opts;
+      if (!o || !o.onInput) return;
+      const max = this._max;
+      o.onInput(v < 0 ? 0 : (v > max ? max : v));
+    },
+
+    mount(host, opts) {
+      host.appendChild(node);
+      mounted.add(this);
+      if (ro) { byTrack.set(track, this); ro.observe(track); }
+
+      const onThumbDown = (e) => {
+        const o = this.opts;
+        if (!o || o.disabled) return;
+        // Политика ввода общая с лентой (§23): в графе лент много, и пока
+        // идёт панорамирование или масштаб мелок, тумб обязан пропускать жест
+        // выше, а не брать его себе. Иначе тык по узкой полоске в мелкой ноде
+        // начинает таскать ленту вместо графа.
+        if (o.claimPointer && o.claimPointer(e, this) === false) return;
+        e.preventDefault();
+        e.stopPropagation();
+        dragging = true;
+        dragStartClientY = e.clientY;
+        dragStartValue = o.value;
+        thumb.dataset.drag = '';
+        Capture.hold(node);
+        try { thumb.setPointerCapture(e.pointerId); } catch (_) {}
+      };
+      const onMove = (e) => {
+        if (!dragging) return;
+        const o = this.opts;
+        if (!o) return;
+        // Ход тумба → ход контента: масштаб (max / свободный ход трека).
+        const usable = Math.max(1, trackH - thumb.clientHeight);
+        const k = this._max / usable;
+        this._emit(dragStartValue + (e.clientY - dragStartClientY) * k);
+      };
+      const onUp = (e) => {
+        if (!dragging) return;
+        dragging = false;
+        thumb.removeAttribute('data-drag');
+        Capture.release(node);
+        try { thumb.releasePointerCapture(e.pointerId); } catch (_) {}
+      };
+      // Клик в жёлоб — страница в сторону клика.
+      const onTrackDown = (e) => {
+        const o = this.opts;
+        if (!o || o.disabled || dragging) return;
+        if (o.claimPointer && o.claimPointer(e, this) === false) return;
+        e.preventDefault();
+        const r = thumb.getBoundingClientRect();
+        const page = o.page || o.viewport;
+        this._emit(o.value + (e.clientY < r.top ? -page : page));
+      };
+
+      thumb.addEventListener('pointerdown',   onThumbDown);
+      thumb.addEventListener('pointermove',   onMove);
+      thumb.addEventListener('pointerup',     onUp);
+      thumb.addEventListener('pointercancel', onUp);
+      track.addEventListener('pointerdown',   onTrackDown);
+      this._handlers = {onThumbDown, onMove, onUp, onTrackDown};
+
+      this.update(opts);
+    },
+
+    update(opts) {
+      const prev = this.opts;
+      this.opts = Object.assign(
+        {total: 0, viewport: 0, value: 0, page: 0, disabled: false, claimPointer: null},
+        prev || {}, opts || {});
+      const o = this.opts;
+      if (o.disabled) node.setAttribute('disabled', ''); else node.removeAttribute('disabled');
+      // Геометрия тумба пишется только в write, так что смена состояния обязана
+      // просить кадр сама. НО только при реальном изменении: клиент вправе
+      // звать update() каждый кадр (так делает TreeView), и безусловный request
+      // превратил бы это в самоподдерживающуюся петлю — тикер не заснёт никогда.
+      if (!prev ||
+          prev.total    !== o.total    ||
+          prev.viewport !== o.viewport ||
+          prev.value    !== o.value    ||
+          prev.disabled !== o.disabled) {
+        Ticker.request();
+      }
+    },
+
+    unmount() {
+      mounted.delete(this);
+      if (ro) ro.unobserve(track);
+      this._roSeen = false;
+      const h = this._handlers;
+      if (h.onThumbDown) {
+        thumb.removeEventListener('pointerdown',   h.onThumbDown);
+        thumb.removeEventListener('pointermove',   h.onMove);
+        thumb.removeEventListener('pointerup',     h.onUp);
+        thumb.removeEventListener('pointercancel', h.onUp);
+        track.removeEventListener('pointerdown',   h.onTrackDown);
+      }
+      this._handlers = {};
+      dragging = false;
+      if (node.parentNode) node.parentNode.removeChild(node);
+    },
+
+    reset() {
+      this.unmount();
+      this.opts = null;
+      trackH = 0; lastH = -1; lastY = -1; lastVis = null;
+      thumb.removeAttribute('style');
+      thumb.removeAttribute('data-drag');
+      node.removeAttribute('disabled');
+      delete node.dataset.visible;
+    },
+  };
+  return ctrl;
+}
+
+Pool.define('scrollbar', factory);
+
+export const Scrollbar = {
+  lease() { return Pool.lease('scrollbar'); },
+  release(c) { Pool.release('scrollbar', c); },
+};

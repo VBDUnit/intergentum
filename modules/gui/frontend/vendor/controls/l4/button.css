@@ -1,0 +1,116 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* Button. Никаких box-shadow/filter/backdrop-filter в анимируемых
+ * свойствах. Транзишн — только по opacity. */
+
+.ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: 8px 14px;
+  min-height: 32px;
+  font-family: var(--font-body);
+  font-size: var(--sz-sm);
+  font-weight: 500;
+  line-height: 1;
+  color: var(--own-ink);
+  background: var(--own-tone-mut);
+  border: var(--line-w) solid transparent;
+  border-radius: var(--radius-sm);
+  user-select: none;
+  transition: opacity 120ms linear;
+}
+.ctrl-btn:hover  { background: var(--own-tone); }
+/* Нажатие — плотнее, а не сдвиг вниз (единое правило, --press-* в tokens.css). */
+.ctrl-btn:active {
+  background: color-mix(in oklab, var(--own-tone), var(--press-ink) var(--press-mix));
+}
+.ctrl-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.ctrl-btn[disabled] {
+  opacity: 0.4;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+.ctrl-btn[data-busy] {
+  cursor: progress;
+  pointer-events: none;
+}
+.ctrl-btn[data-busy] .ctrl-btn__label {
+  animation: ctrl-btn-pulse 1.2s ease-in-out infinite;
+}
+
+/* Варианты */
+.ctrl-btn[data-variant='primary'] {
+  background: var(--own-tone-strong);
+  color: var(--own-ink-inv);
+}
+.ctrl-btn[data-variant='primary']:hover {
+  background: var(--own-ink);
+}
+.ctrl-btn[data-variant='primary']:active {
+  background: color-mix(in oklab, var(--own-ink), var(--press-ink) var(--press-mix));
+}
+
+.ctrl-btn[data-variant='ghost'] {
+  background: transparent;
+  color: var(--ink);
+  border-color: var(--line);
+}
+.ctrl-btn[data-variant='ghost']:hover {
+  background: var(--own-tone-mut);
+  border-color: var(--own-tone);
+}
+.ctrl-btn[data-variant='ghost']:active {
+  background: color-mix(in oklab, var(--own-tone-mut), var(--press-ink) var(--press-mix));
+  border-color: var(--own-tone);
+}
+
+.ctrl-btn[data-variant='icon'] {
+  padding: 6px;
+  min-width: 32px;
+  background: transparent;
+  color: var(--ink-mut);
+}
+.ctrl-btn[data-variant='icon']:hover {
+  background: var(--own-tone-mut);
+  color: var(--own-ink);
+}
+.ctrl-btn[data-variant='icon']:active {
+  background: color-mix(in oklab, var(--own-tone-mut), var(--press-ink) var(--press-mix));
+  color: var(--own-ink);
+}
+
+.ctrl-btn[data-variant='danger'] {
+  background: var(--danger);
+  color: var(--danger-ink);
+}
+/* Нажатие у КАЖДОГО варианта своё и стоит ПОСЛЕ его же :hover.
+   Общего .ctrl-btn:active не хватало: у вариантов :hover специфичнее, а мышью
+   нажать не наведя нельзя — то есть нажатие не видно вообще. У danger то же
+   по порядку: базовое правило объявлено ниже при равной специфичности.
+   Заодно у danger появляется наведение — его не было вовсе. */
+.ctrl-btn[data-variant='danger']:hover {
+  background: color-mix(in oklab, var(--danger), var(--ink) 12%);
+}
+.ctrl-btn[data-variant='danger']:active {
+  background: color-mix(in oklab, var(--danger), var(--press-ink) var(--press-mix));
+}
+
+.ctrl-btn__icon {
+  display: inline-block;
+  width: 16px; height: 16px;
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  -webkit-mask-position: center;  mask-position: center;
+  -webkit-mask-size: contain;     mask-size: contain;
+}
+.ctrl-btn__label { display: inline-block; }
+
+@keyframes ctrl-btn-pulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.45; }
+}

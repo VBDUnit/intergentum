@@ -1,0 +1,49 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* Toggle — узкая версия семьи «жёлоб и плитка».
+ * Жёлоб — короткий, плитка внутри жёлоба, ездит от 0 до 1 по --t. */
+
+.ctrl-toggle {
+  --t: 0;
+  --tile-sz: 14px;
+
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 4px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  user-select: none;
+  font: inherit;
+  color: var(--ink);
+}
+.ctrl-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.ctrl-toggle[disabled] { opacity: 0.4; cursor: not-allowed; pointer-events: none; }
+
+/* Собственный жёлоб — толще стандартного (14 + 4 = 18), с рамкой */
+.ctrl-toggle__groove {
+  --groove-h: 18px;
+  width: 34px;
+  border: var(--line-w) solid var(--line);
+  flex-shrink: 0;
+  box-sizing: content-box;
+}
+
+/* Плитка внутри жёлоба, ездит по --t.
+ * Ширина хода: 34 (внутр) − 2 (border) − 2·2 (inset) − 14 (tile) = 14px.
+ * left=2px + t*14px, top центрируется. */
+.ctrl-toggle__thumb {
+  top: calc(50% - var(--tile-sz) / 2);
+  left: calc(2px + var(--t) * (100% - var(--tile-sz) - 4px));
+  border-width: var(--line-w);
+}
+
+.ctrl-toggle__label {
+  font-size: var(--sz-sm);
+  line-height: 1;
+}

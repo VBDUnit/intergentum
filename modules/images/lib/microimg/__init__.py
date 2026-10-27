@@ -114,7 +114,7 @@ __all__ = [
     "set_backend", "backend_info", "NativeCoreError", "NATIVE_ABI",
     # effects: tone / geometry / channel ops / threshold / analysis / clone
     "apply_curve", "brightness", "contrast", "levels",
-    "rotate90", "flip_h", "flip_v",
+    "rotate90", "flip_h", "flip_v", "upright",
     "fill_channels", "extract_channel", "insert_channel",
     "split_channels", "merge_channels", "force_opaque", "scrub_transparent",
     "channel_stats", "count_hidden_pixels", "content_bounds", "crop", "trim", "Rect", "threshold", "threshold_adaptive",
@@ -168,6 +168,17 @@ def _map_frames(image, fn):
     if isinstance(image, Frame):
         return fn(image)
     raise TypeError("expected a Frame or Animation")
+
+
+def _without_orientation(details):
+    """format_details minus the EXIF orientation mark: after a lossless turn or
+    mirror the mark no longer describes these pixels, and a reader that trusted
+    it would turn the picture a second time."""
+    if "exif_orientation" not in details:
+        return details
+    d = dict(details)
+    del d["exif_orientation"]
+    return d
 
 
 def _reframe(fr, w, h, pf, buf):
@@ -255,11 +266,15 @@ def probe(data, limits=DEFAULT, homeostasis=None):
 
 
 @_imageerror_backstop
-def decode(data, limits=DEFAULT, want_format=None, scale=1, gamma="off", homeostasis=None):
+def decode(data, limits=DEFAULT, want_format=None, scale=1, gamma="off", homeostasis=None,
+           auto_orient=False):
     """Decode to an Animation (a PNG/JPEG still is a one-frame, eternal Animation).
 
     scale (1|2|4|8) and gamma ("off"|"full") select a reduced-resolution JPEG
     decode; they apply to JPEG only (PNG requires scale=1, gamma="off").
+
+    auto_orient=True stands the picture upright by its EXIF orientation, exactly
+    as upright() does (default False: the pixels as stored).
 
     homeostasis: pass a shared organism to spend ONE collective vegetative budget
     across several decode calls (e.g. decoding many images in a batch); if None,
@@ -273,7 +288,10 @@ def decode(data, limits=DEFAULT, want_format=None, scale=1, gamma="off", homeost
     # image's bytes are handed to the caller without leaving the shared organism's
     # cortisol permanently raised. Covers the error path too.
     with org.scope():
-        return dec().decode(data, limits, want_format, org, scale, gamma)
+        anim = dec().decode(data, limits, want_format, org, scale, gamma)
+        if auto_orient:
+            anim = upright(anim, homeostasis=org)
+        return anim
 
 
 @_imageerror_backstop
@@ -579,18 +597,24 @@ def _resolve_chanval(fmt, v):
     return v
 
 
-def _effect(image, raw, *args, limits=DEFAULT, org=None, px_divisor=4096, parallel=None):
+def _effect(image, raw, *args, limits=DEFAULT, org=None, px_divisor=4096, parallel=None,
+            geometry=False):
     """Map a pure (w,h,fmt,data) transform over frames, WITH the shared
     vegetative charge at the common point: one organism threaded
     through all frames of the task; each frame charges serotonin
     (coarse sweep) + cortisol (output buffer) up front via
     charge_transform. Per-op cost tuned by px_divisor. `parallel` is an optional
-    per-call ParallelConfig override (used by the raw ops that parallelize)."""
+    per-call ParallelConfig override (used by the raw ops that parallelize).
+    geometry=True (a turn / mirror) drops the EXIF orientation mark."""
     org = org if org is not None else Homeostasis(limits)
     def one(fr):
         charge_transform(org, fr.width, fr.height, fr.pixel_format, px_divisor)
         w, h, pf, d = raw((fr.width, fr.height, fr.pixel_format, fr.data), *args,
                           org=org, parallel=parallel)
+        if geometry:
+            return make_frame(w, h, pf, d, duration_ms=fr.duration_ms,
+                              pixel_aspect=fr.pixel_aspect, dpi_x=fr.dpi_x, dpi_y=fr.dpi_y,
+                              format_details=_without_orientation(fr.format_details))
         return _reframe(fr, w, h, pf, d)
     return _map_frames(image, _net_zero(org, one))
 
@@ -669,7 +693,8 @@ def levels(image, in_black=0.0, in_white=1.0, out_black=0.0, out_white=1.0, gamm
 
 def rotate90(image, times=1, limits=DEFAULT, homeostasis=None):
     """Rotate by times*90 degrees clockwise, lossless. 90/270 swap width/height
-    and invert pixel aspect / dpi axes."""
+    and invert pixel aspect / dpi axes. The EXIF orientation mark is dropped from
+    the result (it no longer describes the turned pixels); times=0 keeps it."""
     t = int(times) % 4
     org = homeostasis if homeostasis is not None else Homeostasis(limits)
     if t == 0:
@@ -688,20 +713,81 @@ def rotate90(image, times=1, limits=DEFAULT, homeostasis=None):
             pa = Fraction(pa.denominator, pa.numerator) if pa.numerator else pa
             dx, dy = dy, dx
         return make_frame(w, h, pf, d, duration_ms=fr.duration_ms, pixel_aspect=pa,
-                          dpi_x=dx, dpi_y=dy, format_details=fr.format_details)
+                          dpi_x=dx, dpi_y=dy,
+                          format_details=_without_orientation(fr.format_details))
     return _map_frames(image, _net_zero(org, one))
 
 
 def flip_h(image, limits=DEFAULT, homeostasis=None):
-    """Mirror left<->right (lossless, any format)."""
+    """Mirror left<->right (lossless, any format). Drops the EXIF orientation mark."""
     homeostasis = armed(homeostasis, limits)   # never a free public op
-    return _effect(image, _rot_flip_raw, "fliph", limits=limits, org=homeostasis)
+    return _effect(image, _rot_flip_raw, "fliph", limits=limits, org=homeostasis,
+                   geometry=True)
 
 
 def flip_v(image, limits=DEFAULT, homeostasis=None):
-    """Mirror top<->bottom (lossless, any format)."""
+    """Mirror top<->bottom (lossless, any format). Drops the EXIF orientation mark."""
     homeostasis = armed(homeostasis, limits)   # never a free public op
-    return _effect(image, _rot_flip_raw, "flipv", limits=limits, org=homeostasis)
+    return _effect(image, _rot_flip_raw, "flipv", limits=limits, org=homeostasis,
+                   geometry=True)
+
+
+# EXIF orientation (tag 0x0112) -> the lossless steps that stand the picture
+# upright, in order; the same table as Pillow's ImageOps.exif_transpose.
+_UPRIGHT_STEPS = {
+    1: (),
+    2: ("fliph",),                 # mirrored
+    3: ("180",),
+    4: ("flipv",),                 # mirrored upside down
+    5: ("fliph", "270"),           # transpose: mirror, then 270 clockwise
+    6: ("90",),                    # held turned: 90 clockwise
+    7: ("fliph", "90"),            # transverse: mirror, then 90 clockwise
+    8: ("270",),
+}
+
+
+def upright(image, orientation=None, limits=DEFAULT, homeostasis=None):
+    """Stand a photo upright by its EXIF orientation (1..8), lossless. With
+    orientation=None each frame's own mark is used (format_details
+    'exif_orientation', read from JPEG); a frame without one is left as it is.
+    The result's mark is 1, so a second upright() changes nothing. 5..8 swap
+    width/height (and pixel aspect / dpi axes). An orientation outside 1..8 is
+    a ValueError."""
+    if orientation is not None:
+        if isinstance(orientation, bool) or not isinstance(orientation, int):
+            raise TypeError("upright: orientation must be an int 1..8 or None")
+        if orientation not in _UPRIGHT_STEPS:
+            raise ValueError("upright: orientation must be 1..8")
+    org = armed(homeostasis, limits)   # never a free public op
+
+    def one(fr):
+        org.stress(1)                          # a no-op still costs 1
+        o = orientation
+        if o is None:
+            o = fr.format_details.get("exif_orientation")
+            if o not in _UPRIGHT_STEPS:
+                o = 1
+        steps = _UPRIGHT_STEPS[o]
+        details = fr.format_details
+        if "exif_orientation" in details:
+            details = dict(details)
+            details["exif_orientation"] = 1    # the picture now stands as marked
+        if not steps:
+            return make_frame(fr.width, fr.height, fr.pixel_format, fr.data,
+                              duration_ms=fr.duration_ms, pixel_aspect=fr.pixel_aspect,
+                              dpi_x=fr.dpi_x, dpi_y=fr.dpi_y, format_details=details)
+        img = (fr.width, fr.height, fr.pixel_format, fr.data)
+        for mode in steps:
+            charge_transform(org, img[0], img[1], img[2])
+            img = _rot_flip_raw(img, mode, org=org)
+        pa, dx, dy = fr.pixel_aspect, fr.dpi_x, fr.dpi_y
+        if o >= 5:                             # a quarter turn swaps the axes
+            pa = Fraction(pa.denominator, pa.numerator) if pa.numerator else pa
+            dx, dy = dy, dx
+        w, h, pf, d = img
+        return make_frame(w, h, pf, d, duration_ms=fr.duration_ms, pixel_aspect=pa,
+                          dpi_x=dx, dpi_y=dy, format_details=details)
+    return _map_frames(image, _net_zero(org, one))
 
 
 def fill_channels(image, b=None, g=None, r=None, a=None, limits=DEFAULT, homeostasis=None):
@@ -1084,10 +1170,10 @@ def try_probe(data, limits=DEFAULT, homeostasis=None):
 
 
 def try_decode(data, limits=DEFAULT, want_format=None, scale=1, gamma="off",
-               homeostasis=None):
+               homeostasis=None, auto_orient=False):
     homeostasis = armed(homeostasis, limits)   # never a free public op
     return _guard(decode, data, limits, want_format, scale, gamma,
-                  homeostasis=homeostasis)
+                  homeostasis=homeostasis, auto_orient=auto_orient)
 
 
 def try_decode_png(data, limits=DEFAULT, want_format=None, homeostasis=None):

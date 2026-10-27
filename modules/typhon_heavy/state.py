@@ -6,6 +6,7 @@
 
 Каталог пакетов пересобирается целиком и подменяется одним присваиванием (читатели — тела тулов и резолвер описания —
 берут ссылку один раз и работают с неизменяемым снимком)."""
+from sync.async_floor import AsyncLock
 from sync.atomic import Atomic
 
 CTX = None
@@ -19,6 +20,10 @@ HOST = None
 CATALOG = None
 #: Путь к ядру файловой системы песочницы (`external_environment/chunk_core.py`).
 CORE_PATH = None
+#: Настройки модулей-поставщиков `{модуль: {секция: …}}`, объявленные библиотеке (`providers.py`, арх II.4.7, v26.113),
+#: и замок сборов (по одному: встречные сборы не кладут прежние значения поверх новых).
+PROVIDER_SETTINGS = {}
+PROVIDER_JOBS = None
 #: Имена собственных регистраций по видам — снимаются в `unload` в обратном порядке.
 PUBLIC_FUNCTIONS = ()
 TOOLS = ()
@@ -27,6 +32,7 @@ SUBSCRIPTIONS = ()
 
 def reset():
     global CTX, SETTINGS, TEXTS, TEXT_INDEX, HOST, CATALOG, CORE_PATH, PUBLIC_FUNCTIONS, TOOLS, SUBSCRIPTIONS
+    global PROVIDER_SETTINGS, PROVIDER_JOBS
     CTX = None
     SETTINGS = None
     TEXTS = {}
@@ -34,6 +40,8 @@ def reset():
     HOST = None
     CATALOG = None
     CORE_PATH = None
+    PROVIDER_SETTINGS = {}
+    PROVIDER_JOBS = AsyncLock('typhon_heavy.provider_jobs')
     PUBLIC_FUNCTIONS = ()
     TOOLS = ()
     SUBSCRIPTIONS = ()

@@ -1260,7 +1260,9 @@ class PlayDirection(Enum):
 class FrameMeta:
     """Everything about one frame except its pixels. duration_ms: -1 = eternal
     (still), 0 = minimal possible duration, N = milliseconds. pixel_aspect is a
-    width:height Fraction (almost always 1). dpi_* and format_details optional."""
+    width:height Fraction (almost always 1). dpi_* and format_details optional.
+    format_details is a READ-ONLY mapping (types.MappingProxyType), not a dict:
+    read it like a dict, take dict(...) for a copy to change."""
     width: int
     height: int
     pixel_format: str
@@ -1319,7 +1321,8 @@ class AnimMeta:
     frame_metas mirrors each frame's meta (no pixel data) so the entire layout
     and per-frame sizes/timing are visible up front. loop_count: 0 = forever.
     total_duration_ms is the plain sum of frame durations (-1 if any frame is
-    eternal); playback direction does not scale it."""
+    eternal); playback direction does not scale it. format_details is a
+    READ-ONLY mapping (types.MappingProxyType), not a dict."""
     frame_count: int
     direction: PlayDirection
     loop_count: int

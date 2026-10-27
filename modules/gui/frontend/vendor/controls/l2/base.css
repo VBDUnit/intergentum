@@ -1,0 +1,72 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* base.css — глобальный ресет + типографика. Никаких utility-классов,
+ * никаких grid-систем. Только базовые нормы. Всё остальное — в CSS
+ * конкретных контролов. */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  height: 100%;
+}
+
+body {
+  font-family: var(--font-body);
+  font-size: var(--sz-md);
+  line-height: var(--lh-body);
+  color: var(--ink);
+  background: var(--bg-page);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-weight: 500;
+  line-height: var(--lh-tight);
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+input, textarea, select {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  outline: none;
+}
+
+a {
+  color: var(--own-tone-strong);
+  text-decoration: none;
+}
+a:hover { color: var(--own-ink); }
+
+::selection {
+  background: var(--own-tone);
+  color: var(--own-ink);
+}
+
+/* Утилита для мелких служебных надписей — заглавные с трекингом,
+ * как «12 · ACTIVITY» / «СВОЙСТВА» в референсах. */
+.label {
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-dim);
+}
+
+.mono { font-family: var(--font-mono); }

@@ -1,0 +1,59 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* Expander («Свиток», Л-26). Оси: тема — токены цвета; форма — --radius-*
+ * (в cold 0 на любом LOD); LOD — data-lod. Глубина — --exp-depth: ступень
+ * отступа и чуть плотнее фон, без рамки в рамке. */
+
+.ctrl-exp {
+  --exp-pad: 10px;
+  --exp-step: 14px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--ink) calc(3% + var(--exp-depth, 0) * 2.5%), transparent);
+  font-family: var(--font-body);
+  font-size: var(--sz-sm);
+  color: var(--ink);
+}
+/* Отступ вложенного — отступ тела родителя; фон — ступень плотнее. */
+.ctrl-exp + .ctrl-exp { margin-top: 6px; }
+
+.ctrl-exp__head { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 6px 0 2px; }
+.ctrl-exp__toggle {
+  flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 6px; align-self: stretch;
+  padding: 6px 4px; border-radius: var(--radius-xs); cursor: pointer; user-select: none; outline: none;
+}
+.ctrl-exp__toggle:focus-visible { box-shadow: 0 0 0 2px var(--own-tone-strong); }
+@media (hover: hover) { .ctrl-exp[data-lod='2'] .ctrl-exp__toggle:hover .ctrl-exp__title { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); } }
+/* Стрелка — на уровне строки заголовка, а не по центру заголовка с подсказкой:
+ * высота её рамки = высоте строки подписи (--exp-lh), значок — по её центру. */
+.ctrl-exp { --exp-lh: 1.4em; }
+.ctrl-exp__chev {
+  flex: none; width: 14px; height: var(--exp-lh); display: inline-block; color: var(--ink-mut);
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M4 5.5l3 3 3-3' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px 14px no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M4 5.5l3 3 3-3' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px 14px no-repeat;
+}
+.ctrl-exp[data-collapsed] .ctrl-exp__chev { transform: rotate(-90deg); }
+.ctrl-exp__txt { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ctrl-exp__title { font-weight: 600; line-height: var(--exp-lh); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.ctrl-exp__hint { color: var(--ink-mut); font-size: 0.92em; overflow-wrap: anywhere; }
+.ctrl-exp__actions { flex: none; display: flex; align-items: center; gap: 4px; }
+.ctrl-exp__actions:empty { display: none; }
+.ctrl-exp__body { padding: 2px var(--exp-pad) var(--exp-pad) calc(var(--exp-pad) + 10px); }
+.ctrl-exp__body[hidden] { display: none; }
+
+/* Высота свитка на всех LOD одна и та же: на LOD 1–0 ничего не выкидывается
+ * из раскладки (display: none), а только становится невидимым — раскладка
+ * сама «знает» высоту, кэш не нужен. Развёрнутость на LOD 1–0 не меняется.
+ * LOD 1: только заголовок — кнопки и подсказка невидимы; не сворачивается. */
+.ctrl-exp[data-lod='1'] .ctrl-exp__actions,
+.ctrl-exp[data-lod='1'] .ctrl-exp__hint { visibility: hidden; }
+.ctrl-exp[data-lod='1'] .ctrl-exp__toggle { cursor: default; }
+/* LOD 0: силуэт — плашка свитка в том же размере и полоса на месте подписи;
+ * содержимое невидимо, но занимает своё место. */
+.ctrl-exp[data-lod='0'] .ctrl-exp__head > *,
+.ctrl-exp[data-lod='0'] .ctrl-exp__body { visibility: hidden; }
+.ctrl-exp[data-lod='0'] .ctrl-exp__head { position: relative; }
+.ctrl-exp[data-lod='0'] .ctrl-exp__head::after {
+  content: ''; position: absolute; left: 10px; top: 50%; width: min(40%, 160px); height: 0.7em; margin-top: -0.35em;
+  border-radius: var(--radius-round); background: color-mix(in oklab, var(--ink) 16%, transparent);
+}

@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+/* РЕЕСТР МОДЕЛЕЙ ЛЕНТ — одна модель (feed-model.js) на активность, общая для всех мест показа.
+
+   - Счётчик ссылок: место показа берёт модель (acquire) и отдаёт (release). Отданная модель живёт ещё LINGER_MS:
+     граф прокрутили туда-обратно — нода вернулась к готовой ленте, без новой подписки и без «пустой ленты» на кадр
+     (иначе не восстановить позицию прокрутки). Висящих без мест — не больше LINGER_CAP (старые закрываются первыми).
+   - Такт стрима: подписчик часов; пока есть что допечатывать — такт каждый кадр, иначе часы спят.
+   - Кто автор (who): природа и подпись по зеркалу (activity-look.js — одно место с графом и деревом). Автор уже умер
+     и ушёл из зеркала — хвост id, природа «агент».
+   - Тела вложений (bodies.js) и мешок загрузок (uploads.js) — тоже здесь: общие для всех лент; типы чанков либы
+     регистрируются при создании. */
+
+import { Clock } from '../../core/clock.js';
+import { activityLook, shortId } from '../activity-look.js';
+import { KIND } from '../../world/world.js';
+import { createFeedModel } from './feed-model.js';
+import { createBodies } from './bodies.js';
+import { installChunkTypes } from './chunk-types.js';
+import { createUploads } from './uploads.js';
+
+const LINGER_MS = 20000;
+const LINGER_CAP = 48;
+
+export function createFeedModels(mirror, commands = null, colors = null) {
+  const entries = new Map();     // id активности → { model, refs, idleSince }
+  const bodies = createBodies(mirror);
+  const uploads = commands ? createUploads(commands) : null;   // мешок загрузок (вложения из поля ввода)
+  installChunkTypes(bodies);
+
+  function who(id) {
+    const a = mirror.byId.get(id);
+    if (a === undefined) return { nature: 'agent', name: shortId(id) };
+    return { nature: mirror.A.kind[a] === KIND.TOOL ? 'tool' : 'agent', name: activityLook(mirror.A, a).title };
+  }
+
+  function sweep(now) {
+    const idle = [];
+    for (const [id, e] of entries) if (e.refs === 0) idle.push([id, e]);
+    idle.sort((x, y) => x[1].idleSince - y[1].idleSince);
+    for (let k = 0; k < idle.length; k++) {
+      const [id, e] = idle[k];
+      if (now - e.idleSince >= LINGER_MS || idle.length - k > LINGER_CAP) { e.model.close(); entries.delete(id); }
+    }
+  }
+
+  const offClock = Clock.add({
+    name: 'feeds', order: 15,                       // после зеркала (10), до представлений (20)
+    tick(now) {
+      for (const e of entries.values()) if (e.model.pending()) e.model.tick(now);
+      if (entries.size) sweep(now);
+    },
+    nextDueMs() {
+      let idle = false;
+      for (const e of entries.values()) { if (e.model.pending()) return 0; if (e.refs === 0) idle = true; }
+      return idle ? 1000 : Infinity;
+    },
+  });
+
+  return {
+    bodies, uploads, who,
+    colors,                      // цвета активностей (activity-color.js): тон ленты — цвет её активности
+    /* Модель ленты активности (подписка на зеркало — при первом взятии). */
+    acquire(id) {
+      let e = entries.get(id);
+      if (!e) {
+        e = { model: createFeedModel({ open: (fn) => mirror.openFeed(id, fn), who }), refs: 0, idleSince: 0 };
+        entries.set(id, e);
+      }
+      e.refs++;
+      return e.model;
+    },
+    release(id) {
+      const e = entries.get(id);
+      if (!e || e.refs === 0) return;
+      if (--e.refs === 0) { e.idleSince = performance.now(); Clock.wake(); }
+    },
+    stats() {
+      let live = 0, idle = 0, streams = 0;
+      for (const e of entries.values()) { if (e.refs) live++; else idle++; if (e.model.pending()) streams++; }
+      return { live, idle, streams };
+    },
+    destroy() { offClock(); for (const e of entries.values()) e.model.close(); entries.clear(); },
+  };
+}

@@ -11,6 +11,7 @@ from kernel.acts.model import ACT_RUN_AFTER, ASYNC_ACT_RUN_AFTER
 from kernel.modules.model import FUNCTION_NON_ATOMIC
 from kernel.rules import CheckContext
 from tests._support.frames import as_module
+from tests._support.waiting import wait_until_async
 from tests.stand.safe_shell._support import MODULE, ShellStandCase
 
 ASSERTIONS = {'safe_shell.line_uses_only_listed', 'safe_shell.line_is_single_listed', 'safe_shell.line_has_no_constructs'}
@@ -105,10 +106,25 @@ class RunTest(ShellStandCase):
         self.assertIn('patch', set(self.module_state.COMMANDS))
         self.put('x.txt', b'one\ntwo\nthree\n')
         self.put('x.diff', b'--- a/x.txt\n+++ b/x.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n')
-        text = self.text_of(await self.call(f'patch -p1 -d {self.work} < {self.work}/x.diff', 'patch',
+        text = self.text_of(await self.call(f'cd {self.work} && patch -p1 < x.diff', 'cd, patch',
                                             paths=f'{self.work} rw'))
         self.assertIn('[exit code: 0]', text, text)
         self.assertEqual(self.read('x.txt'), b'one\nTWO\nthree\n')
+
+    async def test_redirections_from_a_missing_file_after_cd_and_dev_null(self):
+        """SafeShell 0.4.2: `<` из несуществующего файла — сразу «No such file or directory», код 1; `<` после `cd` —
+        путь от текущей папки; `/dev/null` в перенаправлениях — запись поглощается, чтение пусто."""
+        self.put('x.txt', b'one\ntwo\n')
+        work = self.work
+        text = self.text_of(await self.call(f'wc -l < {work}/nope.txt', 'wc', paths=f'{work} rw'))
+        self.assertIn('No such file or directory', text, text)
+        self.assertNotIn('[exit code: 0]', text, text)
+        text = self.text_of(await self.call(f'cd {work} && wc -l < x.txt', 'cd, wc', paths=f'{work} rw'))
+        self.assertIn('[exit code: 0]', text, text)
+        self.assertIn('2', text, text)
+        text = self.text_of(await self.call('echo hidden > /dev/null && wc -l < /dev/null', 'echo, wc'))
+        self.assertIn('[exit code: 0]', text, text)
+        self.assertNotIn('hidden', text, text)
 
     async def test_provider_settings_reach_the_worker_at_start(self):
         """v26.113: воркер при подъёме получает настройки модулей-поставщиков состава модулем `provider_settings`
@@ -125,11 +141,32 @@ class RunTest(ShellStandCase):
         root = os.path.dirname(os.path.dirname(importlib.import_module(f'modules.{MODULE}.lib.safeshell').__file__))
         command, _env = self.module_state.DOOR.worker_launch({'package_root': root, 'module': 'safeshell'})
         prelude = command[2].split('runpy.run_module')[0]
-        probe = prelude + 'import provider_settings; print(provider_settings.get("safe_shell")["pool"]["size"], ' \
-                          'provider_settings.get("nobody"))'
+        probe = prelude + ('import provider_settings as p\n'
+                           'mine = p.get("safe_shell"); mine["pool"]["size"] = -1\n'
+                           'try:\n    p.SETTINGS["safe_shell"]["x"] = 1; frozen = False\n'
+                           'except TypeError:\n    frozen = True\n'
+                           'print(p.get("safe_shell")["pool"]["size"], p.get("nobody"), frozen)')
         result = subprocess.run([sys.executable, '-I', '-c', probe], capture_output=True, text=True, timeout=60)
-        self.assertEqual(result.stdout.split(), [str(self.module_state.SETTINGS.pool.size), '{}'], result.stderr)
+        self.assertEqual(result.stdout.split(), [str(self.module_state.SETTINGS.pool.size), '{}', 'True'],
+                         result.stderr)
         self.assertIn('provider_settings', host.PROVIDER_PRELUDE)
+
+    async def test_changed_provider_settings_start_a_new_worker_generation(self):
+        """v26.113 и SafeShell 0.4.1: смена настроек поставщика — новое поколение воркеров (`Host.renew`) при том же
+        составе; новые значения — в блоке для воркеров."""
+        await self.call('echo hi', 'echo')
+        state = self.module_state
+        before, size = state.HOST.generation, state.SETTINGS.pool.size
+        modules = self.kernel.modules
+        await modules.kernel_update_module_settings_async(MODULE, {('pool', 'size'): size + 1})
+        try:
+            await wait_until_async(lambda: state.HOST.generation > before, seconds=30)
+            self.assertEqual(state.PROVIDER_SETTINGS[MODULE]['pool']['size'], size + 1)
+            self.assertEqual(state.HOST.paths, list(state.COMMAND_PATHS))
+            self.assertIn('[exit code: 0]', self.text_of(await self.call('echo again', 'echo')))
+        finally:
+            await modules.kernel_update_module_settings_async(MODULE, {('pool', 'size'): size})
+            await wait_until_async(lambda: state.PROVIDER_SETTINGS[MODULE]['pool']['size'] == size, seconds=30)
 
     async def test_files_under_declared_paths_through_acts(self):
         self.put('a.txt', b'one\ntwo\nthree\n')

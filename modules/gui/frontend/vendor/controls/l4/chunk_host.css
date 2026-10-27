@@ -1,0 +1,110 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* ChunkHost — слот чанка: тело нужного типа плюс плашка-превью.
+ *
+ * Высоту слота НЕ задаёт CSS: её называет измеритель комплекса, а тело
+ * ставит само. CSS отвечает за кроссфейд превью и за диагностику.
+ *
+ * Литералов нет: геометрия — токены --chunk-*, пигменты из каскада. */
+
+.ctrl-chunk {
+  position: relative;
+  display: block;
+}
+
+/* Превью: плашка до готовности тела. Уходит по opacity — layout не трогаем. */
+.ctrl-chunk__preview {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--chunk-prev-pad-x);
+  border-radius: var(--chunk-radius, var(--radius-sm));
+  background: var(--own-tone-mut);
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+  color: var(--ink-mut);
+  opacity: 1;
+  transition: opacity var(--chunk-prev-fade) linear;
+  pointer-events: none;
+}
+.ctrl-chunk__preview[data-gone] { opacity: 0; }
+
+/* Недоверенный источник (iframe-комплекс) виден по кромке: это не украшение,
+   а признак того, что контент приехал снаружи и живёт в песочнице. */
+.ctrl-chunk[data-trust='iframe'] {
+  border-left: var(--chunk-trust-bar) solid color-mix(in oklab, transparent, var(--ink) 22%);
+  padding-left: var(--chunk-trust-pad);
+}
+
+/* Интерактивный чанк (§23): внутри живут контролы — 3D-модель,
+   картинка под панораму, чанк-форма. Общее правило LOD 1 гасит указатель
+   у тела (мелко, целиться невозможно) — но для интерактивного это не мелкий
+   декор, а его суть: вращение модели обязано работать и на среднем LOD.
+   На LOD 0 тела нет вовсе — там и гасить нечего. */
+[data-lod='1'] .ctrl-chunk[data-interactive],
+[data-lod='1'] .ctrl-chunk[data-interactive] .ctrl-chunk__body {
+  pointer-events: auto;
+}
+
+/* Fallback: тип не зарегистрирован. Не глухая плашка, а ссылка на скачивание:
+   показать нечем, но файл отдать можно. Имя = идентификатор чанка.
+
+   Тон и форма — из --chunk-tone/-radius, которые задаёт вмещающий контейнер
+   (у ленты — пузырь по природе автора). Фоллбэки — для случая, когда
+   чанк живёт вне сообщения. Сам чанк про сообщение не знает. */
+.ctrl-chunk-fb {
+  display: flex;
+  align-items: center;
+  gap: var(--chunk-fb-gap);
+  height: var(--chunk-fb-h);
+  padding: 0 var(--chunk-prev-pad-x);
+  border: var(--line-w) dashed color-mix(in oklab, transparent, var(--ink) 26%);
+  border-radius: var(--chunk-radius, var(--radius-sm));
+  box-sizing: border-box;
+  cursor: pointer;
+  color: var(--chunk-tone, var(--own-tone-strong));
+}
+.ctrl-chunk-fb:hover {
+  border-color: var(--chunk-tone, var(--own-tone-strong));
+  background: color-mix(in oklab, transparent, var(--chunk-tone, var(--own-tone-strong)) 12%);
+}
+/* Нажатие ощущается плотностью, а не сдвигом (единое правило либы).
+   Переход только на отпускание — отклик резче, возврат мягче. */
+.ctrl-chunk-fb {
+  transition: background var(--chunk-fb-press-out) linear;
+}
+.ctrl-chunk-fb:active {
+  background: color-mix(in oklab,
+    color-mix(in oklab, transparent, var(--chunk-tone, var(--own-tone-strong)) 18%),
+    var(--press-ink) var(--press-mix));
+  transition-duration: 0ms;
+}
+.ctrl-chunk-fb:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+/* Нет адреса и нет обработчика — не врём про возможность скачать. */
+.ctrl-chunk-fb[data-dead] {
+  cursor: default;
+  color: var(--ink-dim);
+  pointer-events: none;
+}
+.ctrl-chunk-fb__arrow {
+  font-family: var(--font-mono);
+  font-size: var(--sz-sm);
+  line-height: 1;
+}
+.ctrl-chunk-fb[data-dead] .ctrl-chunk-fb__arrow { visibility: hidden; }
+.ctrl-chunk-fb__label {
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+}
+.ctrl-chunk-fb__name {
+  font-family: var(--font-mono);
+  font-size: var(--sz-xs);
+  color: var(--ink-mut);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -3,8 +3,7 @@
 # Просмотрщик изображений (арх images §6 `.gui/viewers`; решение владельца 26.10): масштаб к курсору, панорама,
 # «вписать — 1:1», сетка пикселей, подпись. Бекенд — публичная функция модуля `render_image_view`: png для форматов,
 # которых браузер не покажет, svg для emf/wmf, кадр анимации, сведения. Сырьё конвейера (bgra8 и родня) — по размерам
-# и формату из меты `images.raw`, которую бекенду отдаёт `api` gui (арх gui §8, v26.112); пока `api` меты не даёт —
-# ожидаемый отказ `raw_needs_meta`.
+# и формату из меты `images.raw`, которую бекенду отдаёт `api.meta()` gui (арх gui §8, v26.114).
 name = "image_viewer"
 types = [
     "image/png", "image/apng", "image/jpeg", "image/gif", "image/bmp", "image/dib", "image/tga", "image/qoi",
@@ -15,4 +14,17 @@ types = [
 backend = "render_image_view"
 scripts = ["bridge.js", "view.js"]
 styles = ["view.css"]
-options = { interactive = true, wants_wheel = true }
+
+[options]
+interactive = true
+wants_wheel = true
+
+# Числа просмотрщика — кадру как есть (`viewer.options`, арх gui §8, v26.114); после перезапуска.
+[options.view]
+zoom_step = 1.15        # шаг масштаба на щелчок колеса и клавишу + / -
+zoom_min = 0.01         # самый мелкий масштаб
+zoom_max = 256          # самый крупный масштаб
+smooth_until = 2        # до этого масштаба картинка сглаживается, выше — ближайший сосед
+grid_from = 10          # с этого масштаба проявляется сетка пикселей
+grid_full = 20          # с этого — сетка в полную силу
+grid_alpha = 0.35       # непрозрачность сетки в полную силу

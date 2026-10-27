@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+/* ЛЕНТА КАК КОМПОНЕНТ — Feed либы над моделью ленты активности.
+
+   Один и тот же компонент — в ноде графа и во вкладке правой панели. Экземпляр живёт в пуле у места показа
+   и ходит между активностями: bind(id) — взять модель ленты из реестра (feed-models.js) и подключиться к ней стоком,
+   unbind() — отдать. Показ и скрытие — договор жизненного цикла либы (l1/lifecycle.js); ключ состояния даёт место
+   показа (у графа — `graph/<id активности>`: id ноды движка меняет поколение за жизнь тела, активность — нет).
+
+   Своё и чужое (Р-1): своё — сообщения самой активности — слева без шапки; чужое (человек через тул gui, другие
+   активности, ядро) — справа с шапкой. Служебное (автор — ядро) сворачивается в плашку «N служебных» (Р-2).
+   Текст — отрисованный markdown (Р-4: так у либы по умолчанию).
+
+   Поле ввода (Р-3 — и у агента, и у тула) — composer-box.js: отправка, вложения через мешок загрузок. Черновик
+   (текст и загрузки) переживает уход ноды с экрана. Поле показывается только на полном LOD и только когда нужно:
+   мышь над нодой, в поле фокус или черновик. Выезжает поверх низа ленты, а лента отодвигается заслонкой либы
+   (feed.setInsets — Л-13): каждый кадр выезда заслонка = видимая высота поля, прижатый хвост едет за кромкой поля,
+   стрим растёт над полем. Высоту самой ленты не меняем (либа узнала бы её на кадр позже — лента дёргалась бы).
+
+   Тон контролов — по природе активности: у агента тёплые, у тула холодные (data-nature; форму — скругление или
+   квадрат — ставит движок через data-shape слота).
+
+   Кромка ноды над тумбом прокрутки — ленте (claimsPoint, Д-27 / Л-21): тумб тащится, остальная кромка — ресайз ноды.
+
+   Колесо: решает граф (engine.wheelPolicy → canScroll). Лента берёт колесо, пока ей есть куда крутить; у края —
+   если последним колесом крутили ленту, колесо остаётся у неё (упор, граф не зумится), иначе — камера. Сброс —
+   мышь ушла с ноды или нажатие. Над полем ввода — пока полю есть куда крутить.
+
+   Круглая кнопка «к последним» — в длинной ленте (больше TO_END_MIN сообщений), когда она не у нижнего края.
+
+   Ресайз ноды: лента перекладывается сразу, каждый кадр (решение владельца); строки не перемонтируются — либа
+   переносит их по новой ширине в том же кадре (Л-17, reel.relayout).
+
+   Завершившаяся активность (вкладка правой панели; владелец, 13.10.2026): setEnded(текст, подпись неотправленного) —
+   вместо поля ввода строка «Агент b завершил работу в …». Черновик из поля не пропадает: встаёт в конец ленты своим
+   сообщением, серым, с припиской «(не отправлено…)». Такие сообщения — только у этого места показа, не в модели. */
+
+import { Feed } from '../../../vendor/controls/l4/feed.js';
+import { Lifecycle } from '../../../vendor/controls/l1/lifecycle.js';
+import { Ticker } from '../../../vendor/controls/l1/ticker.js';
+import { format, bindAttr } from '../../core/lang/index.js';
+import { feedTexts } from './texts.js';
+import { isServiceMessage } from './chunks.js';
+import { createComposerBox, discardDraft } from './composer-box.js';
+
+const TO_END_MIN = 50;            // сообщений, начиная с которых есть кнопка «к последним»
+const HIDE_INPUT_MS = 350;        // мышь ушла — поле уезжает не сразу
+const DOCK_MS = 160;              // выезд поля ввода
+const drafts = new Map();     // ключ места показа → черновик поля ввода (пережил уход ноды с экрана)
+let unsentSeq = 0;
+
+/* Текст черновика: текстовые чанки и вложения по имени («[вложение: …]» — подпись даёт место показа через unsent). */
+function draftText(d) {
+  const parts = [];
+  for (const c of d.chunks || []) {
+    if (c.type === 'text') { if (c.text && c.text.trim()) parts.push(c.text.trim()); }
+    else parts.push('📎 ' + (c.name || c.fileName || c.id || ''));
+  }
+  return parts.join('\n');
+}
+
+/* Подвал: время сообщения; не сегодня — с датой. Язык — центра языка (лента зовёт заново при смене языка). */
+function caption(m) {
+  const us = m.meta && m.meta.timeUs;
+  if (!us) return '';
+  return format.moment(us / 1000);
+}
+
+/* models — реестр лент (feed-models.js: модели, тела, мешок загрузок); send(id активности, чанки) →
+   Promise<{status, reason, text}> — отправка (нет — поля ввода нет); inputMode — 'hover' (нода графа: поле по
+   наведению) | 'always' (правая панель: поле видно всегда). */
+export function createFeedView(models, { send = null, inputMode = 'hover' } = {}) {
+  const el = document.createElement('div');
+  el.className = 'fv';
+  const feedHost = document.createElement('div');
+  feedHost.className = 'fv__feed';
+  el.appendChild(feedHost);
+  let act = null, model = null, detach = null;
+  let key = null, shown = false, waiting = null, lod = 2;
+
+  const feed = new Feed({
+    host: feedHost,
+    isOwn: (m) => m.author === act,
+    // цвет пузыря — цвет автора (Л-31): ссылка на переменную корня ленты, значение пишет authorTone
+    toneOf: (m) => authorTone(m.author),
+    ownSide: 'left',
+    isService: isServiceMessage,
+    caption,
+    // узкого режима либы нет: ширина пузыря — одна плавная функция от ширины ленты (.fv .ctrl-feed в app.css)
+    narrowPx: 0,
+    // «Скачать» у вложения без просмотрщика: тело — из зеркала по запросу
+    onDownload: (chunk, name) => {
+      if (chunk && chunk.ref) models.bodies.download(chunk.ref, chunk.name || name, chunk.mime)
+        .catch((e) => console.warn('[лента] тело не пришло:', e && e.message));
+    },
+    // Колесо уже разрешил граф (canScroll ниже) — дошло до ленты, значит её.
+    input: {
+      wheelMode: 'own',
+      claimPointer: (e) => !(e.target && e.target.closest && e.target.closest('.ctrl-chunk[data-interactive]')),
+    },
+  });
+
+  el.__feed = feed;   // для отладки из консоли: document.querySelector('.fv').__feed.debugScroll()
+
+  // --- поле ввода: выезжает снизу поверх ленты, лента отодвигается заслонкой (setInsets — та же доля каждый кадр) ---
+  const dock = document.createElement('div');
+  dock.className = 'fv__dock';
+  el.appendChild(dock);
+  let hover = false, hideTimer = 0;
+  let box = null;
+  let dockEl = null, ended = false;   // dockEl — что сейчас выезжает снизу: поле ввода или строка «завершил работу»
+  if (send) box = createComposerBox(dock, { send: (chunks) => send(act, chunks), uploads: models.uploads, onState: syncDock });
+  // активность завершилась: вместо поля — строка (dockEl — что сейчас выезжает снизу: поле или эта строка)
+  const endEl = document.createElement('div');
+  endEl.className = 'fv__ended';
+  endEl.hidden = true;
+  dock.appendChild(endEl);
+  dockEl = box ? box.el : null;
+  const extras = [];   // свои сообщения этого места (неотправленный черновик) — после ленты модели
+  let modelLen = 0;
+  function busy() { return ended ? true : !!box && box.busy(); }
+  let dockT = 0, dockTarget = 0, dockRaf = 0, dockH = 0;   // доля выезда 0…1, цель, кадр анимации, высота поля
+  function syncDock() {
+    const open = !!dockEl && lod === 2 && (inputMode === 'always' || hover || busy());
+    if (open) {
+      clearTimeout(hideTimer); hideTimer = 0;
+      if (!('input' in el.dataset)) { el.dataset.input = ''; dockH = dockEl.offsetHeight; slideDock(1); }
+      return;
+    }
+    if (!('input' in el.dataset) || hideTimer) return;
+    hideTimer = setTimeout(() => {
+      hideTimer = 0;
+      if (!(dockEl && lod === 2 && (inputMode === 'always' || hover || busy()))) { delete el.dataset.input; slideDock(0); }
+    }, HIDE_INPUT_MS);
+  }
+  // Выезд: поле — сдвигом, лента — заслонкой той же высоты, в одном кадре (Л-13: хвост едет за кромкой поля).
+  const ease = (x) => 1 - (1 - x) * (1 - x) * (1 - x);
+  function applyDock() {
+    if (!dockEl) return;
+    const e = ease(dockT), h = Math.round(e * dockH);
+    dockEl.style.transform = e < 1 ? `translateY(${((1 - e) * 100).toFixed(2)}%)` : 'none';
+    dockEl.style.opacity = String(e);
+    feed.setInsets({ bottom: h });
+    el.style.setProperty('--dock-h', h + 'px');
+  }
+  function slideDock(target, instant = false) {
+    dockTarget = target;
+    if (instant) { cancelAnimationFrame(dockRaf); dockRaf = 0; dockT = target; applyDock(); return; }
+    if (dockRaf) return;
+    let last = performance.now();
+    const step = (now) => {
+      const dt = Math.max(0, now - last); last = now;
+      const d = dt / DOCK_MS;
+      dockT = dockTarget > dockT ? Math.min(dockTarget, dockT + d) : Math.max(dockTarget, dockT - d);
+      applyDock();
+      dockRaf = dockT !== dockTarget ? requestAnimationFrame(step) : 0;
+    };
+    dockRaf = requestAnimationFrame(step);
+  }
+  el.addEventListener('pointerenter', () => { hover = true; syncDock(); });
+  el.addEventListener('pointerleave', () => { hover = false; wheelOwner = null; syncDock(); });
+  el.addEventListener('pointerdown', () => { wheelOwner = null; }, true);
+
+  // --- колесо у края: чьё оно (canScroll) ---
+  let wheelOwner = null;   // 'feed' — последним колесом крутили ленту; 'camera' — граф
+
+  // --- кнопка «к последним» ---
+  const toEnd = document.createElement('button');
+  toEnd.type = 'button';
+  toEnd.className = 'fv__to-end';
+  toEnd.appendChild(document.createElement('span'));
+  bindAttr(toEnd, ['title', 'aria-label'], feedTexts.toEnd);
+  toEnd.addEventListener('click', () => feed.scrollToEnd());
+  feedHost.appendChild(toEnd);
+  let offToEnd = null;
+  function syncToEnd() {
+    const r = feed.reel;
+    const want = lod === 2 && !waiting && feed.msgs.length > TO_END_MIN && r && !r.stick;
+    if (want) toEnd.dataset.on = ''; else delete toEnd.dataset.on;
+  }
+
+  // --- поле выросло (вторая-третья строка, надпись) — заслонка той же высоты ---
+  const dockRo = new ResizeObserver(() => {
+    if (!dockEl || !('input' in el.dataset)) return;
+    const h = dockEl.offsetHeight;
+    if (h !== dockH) { dockH = h; if (!dockRaf) applyDock(); }
+  });
+  if (box) dockRo.observe(box.el);
+  dockRo.observe(endEl);
+
+  // Сток модели: операции один в один — API Feed.
+  // Свои сообщения (extras) стоят после ленты модели: модель о них не знает, её индексы — до них.
+  const sink = {
+    reset(list) {
+      modelLen = list.length;
+      feed.setMessages(extras.length ? list.concat(extras) : list);
+      if (waiting) { const w = waiting; waiting = null; Lifecycle.show(feed, w.key, w.ctx); }
+    },
+    append(items) {
+      if (!extras.length) feed.append(items);
+      else items.forEach((m, k) => feed.insertAt(modelLen + k, m));
+      modelLen += items.length;
+    },
+    insert(i, m) { feed.insertAt(i, m); modelLen++; },
+    remove(i, n) { feed.removeAt(i, n); modelLen -= n; },
+    changed(id) { feed.changed(id); },
+    tail(id, text) { feed.appendTail(id, text); },
+  };
+
+  // тон ленты — цвет активности (меты gui.color или подобранный); поменялся — перекраситься
+  function paintHue() {
+    const h = act && models.colors ? models.colors.hue(act) : null;
+    if (h == null) el.style.removeProperty('--own-hue'); else el.style.setProperty('--own-hue', String(h));
+  }
+  // Цвета авторов сообщений: у автора — номер в этой ленте, у корня ленты — переменная --a-<номер> с его цветом. Строка
+  // либы держит ссылку var(--a-<номер>) — перекраска автора = запись одной переменной, строки не трогаются. Служебные
+  // авторы (~…) и авторы без цвета (GUI) — тон природы, как было.
+  const authorNo = new Map();             // id автора → номер
+  function authorTone(id) {
+    if (!models.colors || !id || id[0] === '~') return null;
+    let n = authorNo.get(id);
+    if (n === undefined) {
+      const tone = models.colors.tone(id);
+      if (!tone) return null;
+      n = authorNo.size;
+      authorNo.set(id, n);
+      el.style.setProperty('--a-' + n, tone);
+    }
+    return 'var(--a-' + n + ')';
+  }
+  function paintAuthors(ids) {
+    for (const [id, n] of authorNo) {
+      if (ids && !ids.includes(id)) continue;
+      const tone = models.colors.tone(id);
+      if (tone) el.style.setProperty('--a-' + n, tone);
+    }
+  }
+  function forgetAuthors() { for (const n of authorNo.values()) el.style.removeProperty('--a-' + n); authorNo.clear(); }
+  const offColors = models.colors ? models.colors.watch((ids) => { if (act && (!ids || ids.includes(act))) paintHue(); paintAuthors(ids); }) : null;
+
+  const setLod = (l) => { lod = l; el.dataset.lod = String(l); syncDock(); };
+
+  return {
+    el, feed,
+    get activityId() { return act; },
+
+    /* Поле ввода сейчас выехало (или выезжает). */
+    inputShown() { return 'input' in el.dataset; },
+
+    /* Файлы — вложениями в поле ввода (брошены на ноду или во вкладку). → true — встали; false — поля нет сейчас:
+       нет отправки, активность завершилась, мелкий LOD. Поле выезжает: черновик держит его открытым. */
+    attachFiles(files) {
+      if (!box || ended || lod !== 2 || !act) return false;
+      if (!box.attachFiles(files)) return false;
+      syncDock();
+      return true;
+    },
+
+    bind(id) {
+      if (act === id) return;
+      this.unbind();
+      act = id;
+      el.dataset.nature = models.who(id).nature;
+      paintHue();
+      model = models.acquire(id);
+      detach = model.attach(sink);           // готовая лента придёт сразу (reset)
+    },
+    unbind() {
+      if (!act) return;
+      if (shown) this.onHide();
+      detach(); models.release(act);
+      act = null; model = null; detach = null;
+      el.style.removeProperty('--own-hue');
+      forgetAuthors();
+      extras.length = 0; modelLen = 0;
+      this.setEnded(null);
+      feed.setMessages([]);                   // не держать чужие сообщения в пуле
+    },
+
+    /* Активность завершилась: text — строка вместо поля ввода (null — снова поле); unsent(текст черновика) → текст
+       сообщения «не отправлено» (черновик был — встаёт в конец ленты серым). */
+    setEnded(text, unsent) {
+      if (text == null) {
+        if (!ended) return;
+        ended = false; endEl.hidden = true;
+        if (box) { box.el.hidden = false; dockEl = box.el; }
+        delete el.dataset.input; dockT = 0; syncDock();
+        return;
+      }
+      endEl.textContent = text;
+      if (ended) return;
+      ended = true;
+      if (box) {
+        const d = shown ? box.draft() : drafts.get(key);
+        if (key) drafts.delete(key);
+        const body = d ? draftText(d) : '';
+        if (body && unsent) {
+          const m = { id: `unsent:${++unsentSeq}`, author: '~unsent', nature: 'unsent', name: '', editable: false,
+            chunks: [{ type: 'text', id: `unsent:${unsentSeq}#0`, text: unsent(body) }], meta: { timeUs: Date.now() * 1000 } };
+          m.chars = m.chunks[0].text.length;
+          extras.push(m);
+          feed.insertAt(modelLen + extras.length - 1, m);
+        }
+        discardDraft(d);
+        box.el.hidden = true;
+      }
+      endEl.hidden = false; dockEl = endEl;
+      delete el.dataset.input; dockT = 0;
+      syncDock();
+    },
+
+    /* Договор жизненного цикла: placeKey — ключ места показа (состояние прокрутки, раскрытые группы, черновик).
+       Лента ещё не пришла — показ откладывается до неё: восстанавливать позицию в пустой ленте нечего. */
+    onShow(placeKey, ctx = {}) {
+      key = placeKey; shown = true;
+      setLod(ctx.lod != null ? ctx.lod : 2);
+      if (box && !ended) { box.restore(drafts.get(key) || null); drafts.delete(key); }
+      const c = { ...ctx, lod };
+      if (model && model.ready) Lifecycle.show(feed, key, c);
+      else waiting = { key, ctx: c };
+      if (!offToEnd) offToEnd = Ticker.register('relax', syncToEnd);
+      syncDock();
+    },
+    onHide() {
+      if (!shown) return;
+      shown = false;
+      hover = false; wheelOwner = null;
+      clearTimeout(hideTimer); hideTimer = 0; delete el.dataset.input; slideDock(0, true);
+      if (offToEnd) { offToEnd(); offToEnd = null; }
+      delete toEnd.dataset.on;
+      if (box && !ended) { const d = box.draft(); if (d) drafts.set(key, d); }
+      if (waiting) { waiting = null; return; }
+      Lifecycle.hide(feed, key);
+    },
+    onLODChanged(l) {
+      setLod(l);
+      if (waiting) waiting.ctx.lod = l;
+      else Lifecycle.lod(feed, l);
+    },
+
+    /* Кромка ноды (Д-27): точка над тумбом прокрутки — ленте (тумб тащат), остальная кромка — ресайзу ноды. Трек не
+       забираем: он во всю высоту — кромка перестала бы ресайзиться. Тачу и перу — запас (тумб узкий). */
+    claimsPoint(info) {
+      if (lod !== 2 || !shown || !feed.hitScrollbar) return false;
+      const slop = info.pointerType === 'mouse' ? 2 : 8;
+      return feed.hitScrollbar(info.clientX, info.clientY, slop) === 'thumb';
+    },
+
+    /* Есть ли куда крутить колесом в эту сторону (полный LOD): над полем ввода — полю, иначе ленте. Край — колесо
+       уходит камере. */
+    canScroll(e) {
+      if (lod !== 2 || !shown || !e || !e.deltaY) return false;
+      if (box && e.target && box.el.contains(e.target)) {
+        const sc = e.target.closest ? e.target.closest('[contenteditable="true"]') : null;
+        if (!sc) return false;
+        return e.deltaY < 0 ? sc.scrollTop > 0 : sc.scrollTop + sc.clientHeight < sc.scrollHeight - 1;
+      }
+      if (waiting) return false;
+      const r = feed.reel;
+      if (!r || !r.count) return false;
+      // Формула края — как у wheelMode 'edge' либы (видимая высота — за вычетом заслонок); публичной ручки «есть куда
+      // крутить» у либы пока нет.
+      const atTop = r.first === 0 && r.winY <= 0.5 && e.deltaY < 0;
+      const atBot = r.last >= r.count - 1 && r.winY >= r.winH - r.visibleHeight - 0.5 && e.deltaY > 0;
+      if (!(atTop || atBot)) { wheelOwner = 'feed'; return true; }
+      if (wheelOwner === 'feed') return true;      // упор: колесо остаётся у ленты, граф не зумится
+      wheelOwner = 'camera';
+      return false;
+    },
+
+    destroy() {
+      this.unbind();
+      if (offColors) offColors();
+      dockRo.disconnect();
+      if (box) box.destroy();
+      feed.destroy();
+    },
+  };
+}
+
+/* Забыть сохранённое в месте показа (активность умерла — её позиция и черновик больше не нужны). */
+export function forgetFeedView(placeKey) {
+  Lifecycle.forget(placeKey);
+  discardDraft(drafts.get(placeKey));
+  drafts.delete(placeKey);
+}

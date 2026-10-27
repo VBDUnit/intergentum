@@ -43,7 +43,7 @@ __all__ = (
     'exists', 'isdir', 'isfile', 'getsize', 'abspath', 'listdir', 'stat', 'utime', 'makedirs', 'remove', 'walk',
     'make_temp_dir', 'temp_root', 'TemporaryDirectory', 'remove_tree', 'copy_tree',
     'pipe', 'close_fd', 'write_fd', 'read_fd', 'flush_stdout', 'posix_fallocate_or_none', 'replace_posix_fallocate',
-    'run_process', 'start_process', 'seeded_random', 'token_hex', 'evaluate',
+    'which', 'run_process', 'start_process', 'seeded_random', 'token_hex', 'evaluate',
 )
 
 
@@ -121,6 +121,11 @@ def env_override(name, value):
 def environ_with(**extra):
     """Копия окружения процесса с добавками — для `env=` дочернего процесса (`dict(os.environ, **extra)`)."""
     return dict(os.environ, **extra)
+
+
+def which(name):
+    """Полный путь программы по `PATH` или `None` (`shutil.which`) — тест решает, есть ли чем запускать."""
+    return shutil.which(name)
 
 
 def run_process(argv, **kwargs):

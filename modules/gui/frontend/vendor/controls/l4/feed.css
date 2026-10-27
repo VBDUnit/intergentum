@@ -1,0 +1,49 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* Reel/Feed — каркас ленты: контейнер и окно. Строки — l4/message.css.
+ *
+ * Литералов нет: геометрия — токены --feed-*, форма — --radius-* из
+ * data-shape, пигменты — из каскада own-hue. */
+
+.ctrl-feed {
+  position: relative;
+  overflow: hidden;
+  height: 100%;
+  min-height: var(--feed-min-h);
+  background: color-mix(in oklab, var(--bg-panel), var(--bg-page) 22%);
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--radius-lg);
+  /* НИКАКОГО горизонтального padding здесь. Окно Reel — position:absolute
+   * с left:0/right:0, а абсолютные смещения отсчитываются от PADDING-BOX,
+   * а не от content-box — то есть padding контейнера на окно не действует
+   * вовсе. Замерено: при padding-right 14px окно занимало весь padding-box,
+   * и пузырь data-own доходил до самого края, залезая под трек.
+   * Отступы и жёлоб живут на СТРОКАХ (message.css) — они единственные
+   * дети окна, так что там это точно. */
+  padding: 0;
+  box-sizing: border-box;
+}
+
+/* LOD 0 — ничего нет: вся область просмотра это просто прямоугольник
+ * (решение автора). Содержимое скрыто, высоты не нужны. */
+.ctrl-feed[data-lod='0'] { background: var(--own-tone-mut); }
+.ctrl-feed[data-lod='0'] > * { visibility: hidden; }
+
+/* ── Перетаскивание (Л-35) ──
+ * Перетаскиваемая лента: на таче браузер не уводит долгое нажатие в
+ * прокрутку страницы и выноску; курсор «взять» над пузырём. */
+.ctrl-feed[data-draggable] .ctrl-msg { touch-action: none; -webkit-touch-callout: none; }
+.ctrl-feed[data-draggable][data-lod='2'] .ctrl-msg__bubble { cursor: grab; }
+/* Исходник, пока хозяин ведёт копию: место остаётся, сам — бледный. */
+.ctrl-msg[data-drag-source] { opacity: 0.35; }
+/* Копия в слое хозяина: несёт классы ленты (селекторы по ленте работают),
+ * но не её рамку и фон — только строка, один в один. */
+.ctrl-feed.ctrl-drag-ghost {
+  min-height: 0; overflow: visible;
+  background: none; border: 0; border-radius: 0;
+  cursor: grabbing;
+}
+.ctrl-drag-ghost__frame {
+  background: color-mix(in oklab, var(--ink) 7%, transparent);
+  border-radius: var(--radius-sm);
+}

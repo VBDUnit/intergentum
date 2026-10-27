@@ -1,0 +1,66 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* ImageChunk — просмотрщик картиночного чанка.
+ *
+ * Высоту бокса пишет JS (результат measure()) — CSS её НЕ решает, иначе было бы
+ * два источника истины и расхождение с лентой высот. CSS отвечает только за
+ * материал: кроп, скругление из каскада, плашка-заглушка, кроссфейд появления.
+ *
+ * Литералов нет: геометрия — токены --chunk-img-*, форма — --radius-* из
+ * data-shape, пигмент заглушки — из --own-hue. */
+
+.ctrl-chunk-img {
+  position: relative;
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--chunk-radius, var(--radius-sm));
+  /* Геометрию держит браузер: aspect-ratio из собственных w/h чанка
+   * (JS ставит --ar одним числом и больше в высоту не лезет). Место
+   * занято до единого байта картинки, поэтому подъехавшее изображение
+   * ничего не сдвигает. Кламп сверху — max-height, аспект ему уступает. */
+  aspect-ratio: var(--ar, 16 / 9);
+  max-height: var(--chunk-img-max-h);
+  background: var(--own-tone-mut);
+  /* Курсор говорит, что здесь есть действие: клик приглушает картинку
+     (состояние в банке, переживает уезд строки в пул). */
+  cursor: pointer;
+}
+
+.ctrl-chunk-img__body {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* Кроссфейд появления — только opacity, layout не трогаем. */
+  opacity: 0;
+  transition: opacity var(--chunk-img-fade) linear;
+}
+/* Кадрировка по двойному клику: состояние живёт в банке по id чанка,
+   поэтому переживает уезд строки в пул. Геометрию не меняет — высота
+   та же, значит лента не дёргается. */
+.ctrl-chunk-img[data-fit='contain'] .ctrl-chunk-img__body { object-fit: contain; }
+.ctrl-chunk-img[data-ready] .ctrl-chunk-img__body { opacity: 1; }
+
+/* Приглушенный вид по клику: только opacity — композитор, геометрия та же,
+   значит лента не дёргается. Видно на любом содержимом — в отличие от
+   прежнего cover/contain, которое на почти квадратном кадре не читалось. */
+.ctrl-chunk-img[data-dim] .ctrl-chunk-img__body { opacity: 0.5; }
+
+/* LOD 0 — плашка-силуэт: картинки нет вовсе, только тон из каскада.
+   Аспект отключён — высота фиксированная. */
+.ctrl-chunk-img[data-lod-view='0'] .ctrl-chunk-img__body { display: none; }
+.ctrl-chunk-img[data-lod-view='0'] {
+  aspect-ratio: auto;
+  height: var(--chunk-img-lod0-h);
+  background: var(--own-tone);
+}
+
+/* Кадрировка LOD 1 — сжатая полоса: кроп по центру верхней части кадра. */
+.ctrl-chunk-img[data-lod-view='1'] {
+  aspect-ratio: auto;
+  height: var(--chunk-img-lod1-h);
+}
+.ctrl-chunk-img[data-lod-view='1'] .ctrl-chunk-img__body {
+  object-position: center 35%;
+}
