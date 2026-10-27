@@ -28,7 +28,8 @@ def candidates(server, mcp_name, settings):
     rename = settings.tools.rename.get(server, {}).get(mcp_name)
     if rename:
         return (rename,), True
-    prefix = settings.configs.prefix.get(server)
+    entry = settings.servers.get(server)
+    prefix = entry.prefix if entry is not None else ''
     if prefix:
         return (prefix + to_system_name(mcp_name),), True
     base = to_system_name(mcp_name)

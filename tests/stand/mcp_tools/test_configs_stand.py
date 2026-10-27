@@ -39,7 +39,7 @@ class NamingTest(McpStandCase):
     SERVERS = {'ref': server_entry(), 'gh': server_entry('--no-extras'), 'clash': server_entry()}
     SETTINGS_TAIL = ('\n[tools.rename.ref]\necho = "say"\n'
                      '\n[tools.rename.clash]\nadd = "say"\n'
-                     '\n[configs.prefix]\ngh = "gh_"\n')
+                     '\n[servers.gh]\nprefix = "gh_"\n')
     WAIT_FOR = ('say', 'gh_echo', 'gh_get_weather')
 
     async def test_rename_prefix_and_person_clash(self):
@@ -123,3 +123,32 @@ class VariablesTest(McpStandCase):
         finished, texts, _ = await self.call('echo', text='с входом')
         self.assertEqual(texts[-1], 'с входом', finished.error_text)
         self.assertTrue(any(m.get('method') == 'tools/call' for m in self.received()), 'лог — по подставленному пути')
+
+
+class ServersTest(McpStandCase):
+    """Свиток «Серверы» (`[servers.<сервер>]`): строку модуль заводит сам — включён, из какого файла, состояние; тумблер
+    выключает сервер поверх конфига (тулы снимаются), включает обратно; служебная запись состояния реакций не будит."""
+
+    def text(self):
+        with open(os.path.join(module_dir(), 'settings.toml'), encoding='utf-8') as stream:
+            return stream.read()
+
+    async def switch(self, value):
+        with as_module('tester'):
+            await self.kernel.modules.kernel_update_module_settings_async(
+                'mcp_tools', {('servers.ref', 'enabled'): value})
+
+    async def test_rows_status_and_switch(self):
+        ok = await self.wait_for(lambda: '[servers.ref]' in self.text() and 'running, tools: ' in self.text())
+        self.assertTrue(ok, self.text()[-800:])
+        self.assertIn('source = "mcp.json"', self.text())
+        await self.switch(False)
+        self.assertTrue(await self.wait_for(lambda: not self.kernel.tools.kernel_tool_exists_atomic('echo')),
+                        'выключенный сервер — тулы сняты')
+        self.assertTrue(await self.wait_for(lambda: 'switched off here' in self.text()))
+        await self.switch(True)
+        await self.wait_tools('echo')
+        finished, texts, _ = await self.call('echo', text='снова')
+        self.assertEqual(texts[-1], 'снова')
+        self.assertTrue(await self.wait_for(lambda: 'running, tools: ' in self.text()))
+        self.assert_no_warnings(self.kernel)
