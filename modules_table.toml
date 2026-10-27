@@ -9,6 +9,7 @@
 critical = true
 
 [basic_tools.files]
+".gui/rights/settings.yaml" = "5800c22e8f31e1a6ddd51e6646d74d77"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "common.py" = "39e86cfa4108a1b319968b24a94a5cca"
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"

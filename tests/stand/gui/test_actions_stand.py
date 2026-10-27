@@ -50,9 +50,11 @@ class RightsTest(ActionsCase):
     async def test_rights_printed_for_registered_own_tools(self):
         rights = [message for message in self.gui_feed() if self.meta(message).get('type') == 'tool']
         heads = sorted(message.chunks[0].text.split('\n')[0] for message in rights)
-        self.assertEqual(heads, ['tool: cancel_wait', 'tool: change_language', 'tool: send_message',
-                                 'tool: send_message_interroom', 'tool: send_to_all', 'tool: send_to_all_interroom'],
-                         'create_agent не зарегистрирован (модуля ролей нет) — права на него нет')
+        self.assertEqual(heads, ['tool: cancel_wait', 'tool: change_language', 'tool: read_settings', 'tool: send_message',
+                                 'tool: send_message_interroom', 'tool: send_to_all', 'tool: send_to_all_interroom',
+                                 'tool: write_secret_setting', 'tool: write_settings'],
+                         'create_agent не зарегистрирован (модуля ролей нет) — права на него нет; тулы настроек — '
+                         'из .gui/rights базовых тулов (решение архитектора 27.10)')
         emitter = self.kernel.activities.kernel_get_activity_info_atomic(self.activity_id).emitter_id
         self.assertTrue(all(message.author == emitter != self.activity_id for message in rights),
                         'автор права — эмиттер GUI (у корня комнаты — сама комната), не получательница')
