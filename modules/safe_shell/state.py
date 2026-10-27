@@ -4,6 +4,7 @@
 перезапуск, нет): контекст, настройки, готовые варианты текстов, дверь хоста, доступ к файлам, хост библиотеки,
 состав команд (пути файлов и их сведения — пересобираются при старте) и имена своих регистраций для снятия в
 `unload`."""
+from sync.async_floor import AsyncLock
 from sync.atomic import Atomic
 
 CTX = None
@@ -26,6 +27,8 @@ COMMAND_LIBS = ()
 #: (`providers.py`, арх §0.5, v26.113).
 COMMAND_PROVIDERS = ()
 PROVIDER_SETTINGS = {}
+#: Сбор настроек поставщиков — по одному: встречные сборы не кладут прежние значения поверх новых.
+PROVIDER_JOBS = None
 ASSERTIONS = ()
 PUBLIC_FUNCTIONS = ()
 TOOLS = ()
@@ -35,6 +38,7 @@ SUBSCRIPTIONS = ()
 def reset():
     global CTX, SETTINGS, TEXTS, TEXT_INDEX, DOOR, ACCESS, HOST, COMMAND_PATHS, COMMANDS, COMMAND_LIBS, ASSERTIONS
     global PUBLIC_FUNCTIONS, TOOLS, SUBSCRIPTIONS, COMMAND_PROVIDERS, PROVIDER_SETTINGS
+    global PROVIDER_JOBS
     CTX = None
     SETTINGS = None
     TEXTS = {}
@@ -47,7 +51,14 @@ def reset():
     COMMAND_LIBS = ()
     COMMAND_PROVIDERS = ()
     PROVIDER_SETTINGS = {}
+    PROVIDER_JOBS = AsyncLock('safe_shell.provider_jobs')
     ASSERTIONS = ()
     PUBLIC_FUNCTIONS = ()
     TOOLS = ()
     SUBSCRIPTIONS = ()
+
+
+def alive():
+    """Предикат актуальности ожиданий модуля (Правило 3): контекст модуля жив — ждать ещё осмысленно."""
+    ctx = CTX
+    return ctx is not None and ctx.is_alive

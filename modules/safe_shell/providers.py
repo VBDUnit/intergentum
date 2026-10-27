@@ -13,7 +13,9 @@
 поставщика — пустой словарь), `provider_settings.SETTINGS` — всё целиком. Ставит его строка запуска воркера
 (`host.ActsHost.worker_launch`) до запуска библиотеки.
 
-Смена настроек поставщика (`module_settings_changed_atomic`) — новые значения для воркеров, поднятых после неё."""
+Смена настроек поставщика (`module_settings_changed_atomic`) — как смена состава: новое поколение воркеров
+(`Host.renew` библиотеки, SafeShell 0.4.1) — простаивающие прежнего гасятся при следующем взятии, занятые доживают
+свой прогон."""
 import tomllib
 
 from kernel.serialization import kernel_serialize_value_non_atomic
@@ -34,14 +36,19 @@ async def collect(modules):
 
 
 async def refresh():
-    """Собрать настройки поставщиков нынешнего состава и отдать двери хоста — для воркеров, поднятых после этого."""
-    providers = state.COMMAND_PROVIDERS
-    state.PROVIDER_SETTINGS = await collect(providers)
-    state.DOOR.set_provider_settings(kernel_serialize_value_non_atomic(state.PROVIDER_SETTINGS))
+    """Собрать настройки поставщиков нынешнего состава и отдать двери хоста — для воркеров, поднятых после этого.
+    Возвращает, изменились ли они. Сборы — по одному (`state.PROVIDER_JOBS`): прочитанное раньше не ляжет поверх
+    прочитанного позже."""
+    async with state.PROVIDER_JOBS.held(state.alive):
+        found = await collect(state.COMMAND_PROVIDERS)
+        changed = found != state.PROVIDER_SETTINGS
+        state.PROVIDER_SETTINGS = found
+        state.DOOR.set_provider_settings(kernel_serialize_value_non_atomic(found))
+    return changed
 
 
 async def on_settings_changed(payload):
-    """Изменились настройки модуля: поставщик состава — собрать заново."""
-    if payload.module in state.COMMAND_PROVIDERS:
-        await refresh()
+    """Изменились настройки модуля: поставщик состава — собрать заново; значения другие — новое поколение воркеров."""
+    if payload.module in state.COMMAND_PROVIDERS and await refresh() and state.HOST is not None:
+        state.HOST.renew()
     return None

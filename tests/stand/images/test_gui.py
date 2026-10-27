@@ -83,6 +83,8 @@ class ViewerTest(ImagesGuiStandCase):
             self.assertIsNotNone(entry, content_type)
             self.assertEqual(entry['viewer'], VIEWER)
             self.assertTrue(entry['interactive'] and entry['wants_wheel'] and entry['backend'])
+            self.assertEqual(entry['view']['zoom_step'], 1.15, '[options.view] — кадру как есть (gui v26.114)')
+            self.assertEqual((entry['view']['grid_from'], entry['view']['grid_full']), (10, 20))
         contributions = self.gui.CONTRIBUTIONS
         self.assertIn(IMAGES, {about.module for about in contributions.about})
         self.assertTrue(any(module == IMAGES for module, _ in contributions.subtitles))
@@ -117,7 +119,36 @@ class ViewerTest(ImagesGuiStandCase):
                                                                                 extension='bin')
         self.assertEqual(await public.render_image_view(str(raw.id), 'png', {}, viewer_api(raw)),
                          ('application/x-fmaos-record', {'error': 'raw_needs_meta'}),
-                         'сырьё — по мете images.raw; пока api gui меты не даёт — ожидаемый отказ')
+                         'сырьё без меты images.raw — показать нечем: ожидаемый отказ')
+
+    async def test_raw_pixels_are_shown_by_the_meta_from_the_gui_api(self):
+        """Решение владельца 27.10, gui v26.114: `api.meta()` отдаёт мету чанка — бекенд показывает сырьё конвейера по
+        размерам и формату из `images.raw` (кадры — `images.frame_bounds`)."""
+        from kernel.entities.meta import AREA_SEMILOCAL
+        from tests._support.frames import as_module
+        public = importlib.import_module('modules.images.public.viewer')
+        viewer_api = importlib.import_module('modules.gui.server.viewers').ViewerApi
+        lib = importlib.import_module('modules.images.lib.microimg')
+        pixels = bytes((200, 100, 50, 255)) * (6 * 4)
+        chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(pixels + pixels,
+                                                                                  type_hint='image/bgra8', extension='raw')
+        with as_module(IMAGES):
+            chunk.meta.set(AREA_SEMILOCAL, 'images.raw', {'width_px': 6, 'height_px': 4, 'pixel_format': 'bgra8',
+                                                          'loop_count': 0, 'direction': 'forward'})
+            chunk.meta.set(AREA_SEMILOCAL, 'images.frame_bounds', [[0, 100], [len(pixels), 100]])
+        api = viewer_api(chunk)
+        kind, info = await public.render_image_view(str(chunk.id), 'info', {}, api)
+        self.assertEqual((info['width_px'], info['height_px'], info['frame_count'], info['format']), (6, 4, 2, 'bgra8'))
+        content_type, data = await public.render_image_view(str(chunk.id), 'frame', {'index': 1}, api)
+        self.assertEqual(content_type, 'image/png')
+        frame = lib.decode(data).frames[0]
+        self.assertEqual((frame.meta.width, frame.meta.height), (6, 4))
+        content_type, _data = await public.render_image_view(str(chunk.id), 'png', {}, api)
+        self.assertEqual(content_type, 'image/apng')
+        with as_module(IMAGES):
+            chunk.meta.set(AREA_SEMILOCAL, 'images.raw', {'width_px': 7, 'height_px': 4, 'pixel_format': 'bgra8'})
+        self.assertEqual(await public.render_image_view(str(chunk.id), 'png', {}, viewer_api(chunk)),
+                         ('application/x-fmaos-record', {'error': 'raw_needs_meta'}), 'мета расходится с телом')
 
 
 if __name__ == '__main__':

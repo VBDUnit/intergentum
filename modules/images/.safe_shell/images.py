@@ -39,6 +39,10 @@ from safeshell.executor import CommandFailure
 # ═════════════════════════ паспорт машины ═════════════════════════
 
 ВЕРСИЯ_IM = "Version: ImageMagick 6.9.12-98 Q16 x86_64 18038 https://legacy.imagemagick.org"
+ВЕРСИЯ_APNGASM = "APNG Assembler 2.91"
+ВЕРСИЯ_APNGDIS = "APNG Disassembler 2.9"
+ВЕРСИЯ_JP2A = ("jp2a 1.1.1\nCopyright 2006-2016 Christian Stigen Larsen\nand 2020 Christoph Raitzig\n"
+               "Distributed under the GNU General Public License (GPL) v2.\n")
 ПРЕФИКС = {"convert": "convert-im6.q16", "identify": "identify-im6.q16",
            "compare": "compare-im6.q16",
            "montage": "montage-im6.q16", "composite": "composite-im6.q16"}
@@ -50,6 +54,65 @@ def _mi():
     """microimg — в рабочем процессе. `lib/` модуля кладёт в путь импорта воркер оболочки."""
     import microimg
     return microimg
+
+
+# ═════════════════════════ настройки модуля ═════════════════════════
+
+def _настройка_модуля(раздел, ключ, по_умолчанию):
+    """ЕДИНСТВЕННОЕ место, откуда читаются настройки модуля изображений
+    (`modules/images/settings.toml`). Канон v26.112–113: в воркер оболочки их отдаёт модуль
+    `provider_settings` — словарь секций; нет поставщика — `{}`.
+
+    Нет самого модуля `provider_settings` (ImportError) — значение по умолчанию. Читается при
+    каждом обращении: оператор сменил настройку — новый воркер видит новое значение."""
+    try:
+        import provider_settings
+    except ImportError:
+        return по_умолчанию
+    секции = provider_settings.get("images")
+    секция = секции.get(раздел, {}) if isinstance(секции, dict) else {}
+    return секция.get(ключ, по_умолчанию) if isinstance(секция, dict) else по_умолчанию
+
+
+def _автоповорот():
+    """Выпрямлять ли снимок по пометке EXIF при декодировании. По умолчанию — да (решение
+    владельца, п. 16): модели забывают про пометку и получают фото боком."""
+    return bool(_настройка_модуля("decode", "auto_orient", True))
+
+
+# ═════════════════════════ ориентация EXIF ═════════════════════════
+
+# Значение тега 0x0112 → имя ImageMagick (identify -verbose, %[orientation]).
+ОРИЕНТАЦИЯ_IM = {1: "TopLeft", 2: "TopRight", 3: "BottomRight", 4: "BottomLeft",
+                 5: "LeftTop", 6: "RightTop", 7: "RightBottom", 8: "LeftBottom"}
+
+# Как выпрямить — как `ImageOps.exif_transpose` Pillow: (поворот по часовой ×90°, отражение).
+# ⚠ Копия таблицы модуля (`ops.upright`/`EXIF_TURNS`): импортировать модуль отсюда нельзя.
+# Лучше, если автор microimg даст `upright` в либе — тогда одна правда на всех.
+ПОВОРОТ_EXIF = {2: (0, "h"), 3: (2, None), 4: (0, "v"), 5: (1, "h"), 6: (1, None),
+                7: (1, "v"), 8: (3, None)}
+
+
+def _ориентация(кадр):
+    """Пометка EXIF кадра (1…8) или None. Либа кладёт её в format_details (mappingproxy)."""
+    детали = getattr(кадр, "format_details", None) or {}
+    о = детали.get("exif_orientation") if hasattr(детали, "get") else None
+    return о if о in ОРИЕНТАЦИЯ_IM else None
+
+
+def _выпрямить(кадр, о):
+    """Кадр по пометке о → прямой кадр. Без пометки или при 1 — тот же кадр."""
+    if о not in ПОВОРОТ_EXIF:
+        return кадр
+    mi = _mi()
+    раз, отражение = ПОВОРОТ_EXIF[о]
+    if раз:
+        кадр = mi.rotate90(кадр, раз)
+    if отражение == "h":
+        кадр = mi.flip_h(кадр)
+    elif отражение == "v":
+        кадр = mi.flip_v(кадр)
+    return кадр
 
 
 class Отказ(Exception):
@@ -500,6 +563,9 @@ def декодировать(прог, имя, данные, кадры=None, р
                 масштаб = _масштаб_jpeg(mi, данные, размер_jpeg)
             анимация = mi.decode(данные, scale=масштаб) if масштаб > 1 else mi.decode(данные)
             итог = [(к, вид) for к in анимация.frames]
+            if вид in ("png", "apng"):
+                # IM 6 читает у APNG только картинку по умолчанию — как обычный PNG.
+                итог = итог[:1]
             for i, (к, в) in enumerate(итог):
                 if анимация.is_animated:
                     итог[i] = (к, в)
@@ -709,10 +775,13 @@ def _слова(ctx, булевы=()):
 # ═════════════════════════ язык ImageMagick: исполнение ═════════════════════════
 
 class Картинка:
-    __slots__ = ("кадр", "формат", "имя", "задержка", "байт", "серая")
+    __slots__ = ("кадр", "формат", "имя", "задержка", "байт", "серая", "ориентация")
 
     def __init__(self, кадр, формат="png", имя="", задержка=None, байт=None, серая=False):
         self.байт = байт
+        # Пометка EXIF, ещё НЕ применённая к пикселям (None — применять нечего). После
+        # выпрямления пометка считается снятой, даже если в format_details она осталась.
+        self.ориентация = None
         # Серый тип IM (xc:gray, xc:white…): пиксели хранятся цветными, чтобы цветное
         # рисование по ним не теряло цвет; серой картинка становится на выводе, если
         # серыми остались все пиксели. Рисование и текст тип сбрасывают — как у IM.
@@ -826,7 +895,12 @@ class Машина:
         данные = данные_файла(файл)
         for кадр, вид in декодировать(self.прог, файл, данные, кадры, self.н["jpeg_size"]):
             задержка = (кадр.duration_ms // 10) if (кадр.duration_ms or 0) > 0 else None
-            self.список.append(Картинка(кадр, вид, файл, задержка, len(данные)))
+            о = _ориентация(кадр)
+            if о and _автоповорот():
+                кадр, о = _выпрямить(кадр, о), None
+            картинка = Картинка(кадр, вид, файл, задержка, len(данные))
+            картинка.ориентация = о
+            self.список.append(картинка)
 
     def _синтетика(self, вид, арг):
         mi = self.mi
@@ -1046,7 +1120,12 @@ class Машина:
             self._рисовать(значение)
         elif имя == "-annotate":
             raise AssertionError("annotate разбирается выше: ему нужно второе слово")
-        elif имя in ("-strip", "-coalesce", "-auto-orient", "-quiet", "-depth", "-units",
+        elif имя == "-auto-orient":
+            # Нужен, когда автоповорот выключен настройкой; иначе снимок уже прямой.
+            for к in self.список:
+                if к.ориентация:
+                    к.кадр, к.ориентация = _выпрямить(к.кадр, к.ориентация), None
+        elif имя in ("-strip", "-coalesce", "-quiet", "-depth", "-units",
                      "-interlace", "-sampling-factor", "-density", "-limit", "-dispose",
                      "-ping", "-verbose"):
             if имя == "-depth":
@@ -1907,7 +1986,8 @@ def _формат_identify(шаблон, имя, вид, детали, кадр,
     свойства = {"colorspace": "Gray" if серый else "sRGB", "type": "Grayscale" if серый else "TrueColor",
                 "width": str(кадр.width), "height": str(кадр.height),
                 "fx:w": str(кадр.width), "fx:h": str(кадр.height),
-                "magick": замены["m"], "filename": замены["f"], "size": замены["b"]}
+                "magick": замены["m"], "filename": замены["f"], "size": замены["b"],
+                "orientation": ОРИЕНТАЦИЯ_IM.get(_ориентация(кадр), "Undefined")}
     итог = []
     i = 0
     while i < len(шаблон):
@@ -2029,7 +2109,9 @@ def _подробно(имя, вид, детали, кадр, размер_фа�
                    "      min: %d  (%.6g)" % (мин, мин / максимум),
                    "      max: %d (%.6g)" % (макс, макс / максимум),
                    "      mean: %.6g (%.6g)" % (среднее, среднее / максимум)]
-    строки += ["  Filesize: %s" % _размер_файла(размер_файла),
+    # Размеры — как файл записан (как IM); пометка «как держали камеру» — отдельной строкой.
+    строки += ["  Orientation: %s" % ОРИЕНТАЦИЯ_IM.get(_ориентация(кадр), "Undefined"),
+               "  Filesize: %s" % _размер_файла(размер_файла),
                "  Number pixels: %d" % пикселей, ""]
     return "\n".join(строки)
 
@@ -2068,6 +2150,8 @@ class Compare(_Файлы):
         try:
             a = декодировать(прог, a_имя, взять(_файл_из_слова(a_имя) or "-"))[0][0]
             b = декодировать(прог, b_имя, взять(_файл_из_слова(b_имя) or "-"))[0][0]
+            if _автоповорот():
+                a, b = _выпрямить(a, _ориентация(a)), _выпрямить(b, _ориентация(b))
             значения, маска_кадр = _сравнить(a, b, допуск)
             if метрика:
                 ctx.write_error(_метрика(метрика.upper(), значения, прог) )
@@ -2244,6 +2328,353 @@ def _замостить(mi, кадр, ш, в):
         for x in range(0, ш, кадр.width):
             g.alpha_blit(плитка, x, y)
     return холст.to_frame()
+
+
+# ═════════════════════════ apngasm ═════════════════════════
+
+СПРАВКА_APNGASM = (
+    "\n%s\n\n"
+    "Usage   : apngasm output.png frame001.png [options]\n"
+    "          apngasm output.png frame*.png   [options]\n\n"
+    "Options :\n"
+    "1 10    : frame delay is 1/10 sec. (default)\n"
+    "-l2     : 2 loops (default is 0, forever)\n"
+    "-f      : skip the first frame\n"
+    "-hs##   : input is horizontal strip of ## frames (example: -hs12)\n"
+    "-vs##   : input is vertical strip of ## frames   (example: -vs12)\n"
+    "-kp     : keep palette\n"
+    "-kc     : keep color type\n"
+    "-z0     : zlib compression\n"
+    "-z1     : 7zip compression (default)\n"
+    "-z2     : Zopfli compression\n"
+    "-i##    : number of iterations (default -i15)\n" % ВЕРСИЯ_APNGASM)
+
+
+def _имя_последовательности(имя):
+    """`frames/f01.png` → ("frames/f", "01", ".png"). Номер — цифры перед расширением."""
+    папка, файл = posixpath.split(имя)
+    точка = файл.rfind(".")
+    основа, расш = (файл[:точка], файл[точка:]) if точка > 0 else (файл, "")
+    м = re.search(r"(\d*)$", основа)
+    return posixpath.join(папка, основа[:м.start()]), м.group(1), расш
+
+
+def _задержка_из_txt(данные):
+    """`delay=3/10` (файл кадра .txt у apngasm) → (3, 10) или None."""
+    м = re.search(rb"delay\s*=\s*(\d+)\s*/\s*(\d+)", данные or b"")
+    if м and int(м.group(2)):
+        return int(м.group(1)), int(м.group(2))
+    return None
+
+
+@command(
+    "apngasm",
+    description="Assemble an animated PNG (APNG) from numbered PNG frames: "
+                "apngasm out.png frame01.png [delay_num delay_den] [-l loops].",
+    differences=["-f leaves the first frame out of the file"],
+    result_codes=(0,),
+    flags=[
+        Flag("-l", param="loops", takes_value=True, description="Number of loops, 0 = forever: -l2"),
+        Flag("-f", param="skip_first", description="Skip the first frame"),
+        # Опции apngasm склеены со значением: -hs12, -vs12, -kp, -kc. Склейку движок даёт
+        # только однобуквенным флагам — значит, как у getopt: -h/-v/-k с хвостом s12, p, c.
+        Flag("-h", param="h_tail", takes_value=True, description="Input is a horizontal strip of N frames: -hs12"),
+        Flag("-v", param="v_tail", takes_value=True, description="Input is a vertical strip of N frames: -vs12"),
+        Flag("-k", param="k_tail", takes_value=True, repeatable=True,
+             description="Keep the palette (-kp) or the color type (-kc)"),
+        Flag("-z", param="compression", takes_value=True, description="Compression: -z0 zlib, -z1 7zip, -z2 Zopfli"),
+        Flag("-i", param="iterations", takes_value=True, description="Number of iterations: -i15"),
+    ],
+)
+class Apngasm(_Файлы):
+    @main
+    async def run(self, ctx, *words, loops=None, skip_first=False, h_tail=None, v_tail=None,
+                  k_tail=None, compression=None, iterations=None):
+        mi = _mi()
+        вывод = []
+        hstrip = h_tail[1:] if h_tail and h_tail.startswith("s") else None
+        vstrip = v_tail[1:] if v_tail and v_tail.startswith("s") else None
+
+        def готово(код):
+            ctx.write("".join(вывод))
+            return код
+        слова = [с.text for с in ctx.written if с.kind == "plain"]
+        if len(слова) < 2:
+            вывод.append(СПРАВКА_APNGASM)
+            return готово(1)
+        выход, первый = слова[0], слова[1]
+        числа = [int(с) for с in слова[2:] if с.isdigit()]
+        числитель, знаменатель = (числа + [1, 10][len(числа):])[:2] if числа else (1, 10)
+        if len(числа) == 1:
+            числитель, знаменатель = числа[0], 10
+        сжатие = int(compression) if compression and compression.isdigit() else 1
+        проходы = int(iterations) if iterations and iterations.isdigit() else 15
+        повторы = int(loops) if loops and loops.isdigit() else 0
+        способ = {0: "ZLIB"}.get(сжатие) or ("%s with %d iterations"
+                                             % ("ZOPFLI" if сжатие == 2 else "7ZIP", проходы))
+        вывод.append("\n%s using %s\n\n" % (ВЕРСИЯ_APNGASM, способ))
+        сведения = await ctx.channel.call("info", [первый])
+        if not сведения[0] or сведения[0].get("directory"):
+            вывод.append("Error: can't open the file '%s'" % первый)
+            return готово(1)
+        кадры, задержки = [], []
+        полоса = hstrip or vstrip
+        if полоса:
+            вывод.append("loading %s\n" % первый)
+            данные = (await ctx.channel.call("read", [первый]))[0].get("bytes")
+            картинка = _png_кадр(mi, данные)
+            if картинка is None:
+                вывод.append("Error: can't load '%s'\n" % первый)
+                return готово(1)
+            n = max(1, int(полоса) if str(полоса).isdigit() else 1)
+            ш, в = картинка.width, картинка.height
+            if hstrip:
+                шк = ш // n
+                кадры = [mi.crop(картинка, (i * шк, 0, шк, в)) for i in range(n)] if шк else [картинка]
+            else:
+                вк = в // n
+                кадры = [mi.crop(картинка, (0, i * вк, ш, вк)) for i in range(n)] if вк else [картинка]
+            задержки = [(числитель, знаменатель)] * len(кадры)
+            начало = 0 if skip_first else 1
+            всего = len(кадры) - (1 if skip_first else 0)
+        else:
+            основа, цифры, расш = _имя_последовательности(первый)
+            номер = int(цифры) if цифры else 0
+            ширина = len(цифры)
+
+            def имя_номер(k):
+                return "%s%s%s" % (основа, str(k).zfill(ширина), расш)
+            имена = []
+            while True:
+                пачка = [имя_номер(номер + len(имена) + j) for j in range(32)]
+                есть = await ctx.channel.call("info", пачка)
+                for имя, св in zip(пачка, есть):
+                    if not св or св.get("directory"):
+                        break
+                    имена.append(имя)
+                else:
+                    continue
+                break
+            if not имена:
+                имена = [имя_номер(номер)]
+            начало = 0 if skip_first else 1
+            всего = len(имена) - (1 if skip_first else 0)
+            txt = [основа + str(номер + k).zfill(ширина) + ".txt" for k in range(len(имена))]
+            ответы = await ctx.channel.call("read", имена + txt)
+            for k, имя in enumerate(имена):
+                вывод.append("loading %s (%d of %d)\n" % (имя, k + начало, всего))
+                кадр = _png_кадр(mi, ответы[k].get("bytes"))
+                if кадр is None:
+                    вывод.append("Error: can't load '%s'\n" % имя)
+                    return готово(1)
+                if кадры and (кадр.width, кадр.height) != (кадры[0].width, кадры[0].height):
+                    вывод.append("Error at %s: different image size\n" % txt[k])
+                    return готово(1)
+                кадры.append(кадр)
+                задержки.append(_задержка_из_txt(ответы[len(имена) + k].get("bytes"))
+                                or (числитель, знаменатель))
+        for k in range(len(кадры)):
+            вывод.append("saving %s (frame %d of %d)\n" % (выход, k + начало, всего))
+        if skip_first and len(кадры) > 1:
+            кадры, задержки = кадры[1:], задержки[1:]
+        готовые = [mi.make_frame(к.width, к.height, к.pixel_format, к.data,
+                                 duration_ms=max(1, round(1000 * ч / з)))
+                   for к, (ч, з) in zip(кадры, задержки)]
+        анимация = mi.build_animation(готовые, loop_count=повторы)
+        беда = (await ctx.channel.call("write", [{"path": выход, "bytes": bytes(mi.encode_png(анимация))}]))[0]
+        if беда:
+            вывод.append("Error: can't save to file '%s'\n" % выход)
+            return готово(1)
+        вывод.append("all done\n")
+        return готово(0)
+
+
+def _png_кадр(mi, данные):
+    """Байты PNG → первый кадр; не PNG или битый — None (apngasm читает только PNG)."""
+    if not данные or bytes(данные[:8]) != b"\x89PNG\r\n\x1a\n":
+        return None
+    try:
+        return mi.decode(bytes(данные)).frames[0]
+    except Exception:
+        return None
+
+
+# ═════════════════════════ apngdis ═════════════════════════
+
+@command(
+    "apngdis",
+    description="Split an animated PNG (APNG) into frames: apngdis anim.png [name] writes "
+                "apngframe1.png, apngframe1.txt (delay) ... next to the file.",
+    result_codes=(0,),
+    flags=[],
+)
+class Apngdis(_Файлы):
+    @main
+    async def run(self, ctx, *words):
+        mi = _mi()
+        слова = [с.text for с in ctx.written if с.kind == "plain"]
+        вывод = ["\n%s\n\n" % ВЕРСИЯ_APNGDIS]
+        if not слова:
+            вывод.append("Usage: apngdis anim.png [name]\n")
+            ctx.write("".join(вывод))
+            return 1
+        вход = слова[0]
+        приставка = слова[1] if len(слова) > 1 else "apngframe"
+        вывод.append("Reading '%s'...\n" % вход)
+        ответ = (await ctx.channel.call("read", [вход]))[0]
+        данные = ответ.get("bytes")
+        кадры = None
+        if данные and bytes(данные[:8]) == b"\x89PNG\r\n\x1a\n":
+            try:
+                кадры = list(mi.decode(bytes(данные)).frames)
+            except Exception:
+                кадры = None
+        if not кадры:
+            вывод.append("load_apng() failed: '%s'\n" % вход)
+            ctx.write("".join(вывод))
+            return 1
+        папка = posixpath.dirname(вход)
+        ширина = len(str(len(кадры)))
+        задания = []
+        for i, кадр in enumerate(кадры, 1):
+            вывод.append("extracting frame %d of %d\n" % (i, len(кадры)))
+            основа = posixpath.join(папка, "%s%s" % (приставка, str(i).zfill(ширина)))
+            мс = кадр.duration_ms if (кадр.duration_ms or 0) > 0 else 100
+            доля = _дробь(мс)
+            задания.append({"path": основа + ".png", "bytes": bytes(mi.encode_png(кадр))})
+            задания.append({"path": основа + ".txt", "bytes": ("delay=%d/%d\n" % доля).encode()})
+        беды = await ctx.channel.call("write", задания)
+        if any(беды):
+            вывод.append("Error: can't save '%s'\n" % next(з["path"] for з, б in zip(задания, беды) if б))
+            ctx.write("".join(вывод))
+            return 1
+        вывод.append("all done\n")
+        ctx.write("".join(вывод))
+        return 0
+
+
+def _дробь(мс):
+    """Задержка в мс → дробь секунды, как её пишет apngasm: 100 → 1/10, 250 → 1/4."""
+    from fractions import Fraction
+    д = Fraction(int(мс), 1000)
+    return д.numerator, д.denominator
+
+
+# ═════════════════════════ jp2a ═════════════════════════
+
+ПАЛИТРА_JP2A = "   ...',;:clodxkO0KXNWM"
+СПРАВКА_JP2A = ("\n" + ВЕРСИЯ_JP2A + "\nUsage: jp2a [ options ] [ file(s) | URL(s) ]\n\n"
+                "Convert files or URLs from JPEG/PNG format to ASCII.\n")
+
+
+@command(
+    "jp2a",
+    description="Draw a JPEG or PNG picture as text characters (ASCII art): jp2a --width=80 photo.jpg.",
+    differences=["the scaler is its own: the same picture, other characters here and there"],
+    result_codes=(0,),
+    flags=[
+        Flag("--width", param="width", takes_value=True, description="Output width; height follows the aspect ratio"),
+        Flag("--height", param="height", takes_value=True, description="Output height; width follows the aspect ratio"),
+        Flag("--size", param="size", takes_value=True, description="Output width and height: --size=80x25"),
+        Flag("-i", "--invert", param="invert", description="Invert: for a light background"),
+        Flag("--background", param="background", takes_value=True, description="dark (default) or light"),
+        Flag("--chars", param="chars", takes_value=True, description="Characters from black to white"),
+        Flag("-b", "--border", param="border", description="Draw a border around the picture"),
+        Flag("-x", "--flipx", param="flipx", description="Flip left to right"),
+        Flag("-y", "--flipy", param="flipy", description="Flip upside down"),
+        Flag("--output", param="output", takes_value=True, description="Write to this file"),
+        Flag("-V", "--version", param="version", description="Print the version"),
+    ],
+)
+class Jp2a(_Файлы):
+    @main
+    async def run(self, ctx, *words, width=None, height=None, size=None, invert=False,
+                  background=None, chars=None, border=False, flipx=False, flipy=False,
+                  output=None, version=False):
+        mi = _mi()
+        if version:
+            ctx.write(ВЕРСИЯ_JP2A)
+            return 0
+        for имя, значение in (("--width", width), ("--height", height)):
+            if значение is not None and not str(значение).isdigit():
+                ctx.write_error("Unknown option %s=%s\n" % (имя, значение) + СПРАВКА_JP2A)
+                return 1
+        if size is not None and not re.fullmatch(r"\d+x\d+", size):
+            ctx.write_error("Unknown option --size=%s\n" % size + СПРАВКА_JP2A)
+            return 1
+        палитра = ПАЛИТРА_JP2A if chars is None else chars
+        if len(палитра) < 2:
+            ctx.write_error("You must specify at least two characters in --chars.\n")
+            return 1
+        светлый = bool(invert) or (background or "").lower() == "light"
+        файлы = [с.text for с in ctx.written if с.kind == "plain"]
+        if not файлы:
+            ctx.write_error("No files specified.\n" + СПРАВКА_JP2A)
+            return 1
+        прочитано = await _прочитать_всё(ctx, [ф for ф in файлы if ф != "-"])
+        текст, ошибки, код = [], [], 0
+        for ф in файлы:
+            данные = ctx.data if ф == "-" else прочитано.get(ф)
+            if данные is None or isinstance(данные, tuple):
+                ошибки.append("Can't open %s\n" % ф)
+                код = 1
+                continue
+            данные = bytes(данные)
+            if not (данные[:3] == b"\xff\xd8\xff" or данные[:8] == b"\x89PNG\r\n\x1a\n"):
+                голова = (данные + b"\0\0")[:2]
+                ошибки.append("Not a JPEG file: starts with 0x%02x 0x%02x\nNot a PNG file: Wrong signature\n"
+                              % (голова[0], голова[1]))
+                код = 1
+                continue
+            кадр = mi.decode(данные).frames[0]
+            if _автоповорот():
+                кадр = _выпрямить(кадр, _ориентация(кадр))
+            ш, в = _размер_jp2a(кадр.width, кадр.height, width, height, size)
+            if ш < 1 or в < 1:
+                continue
+            кадр = mi.resize(кадр, ш, в, method="area")
+            if flipx:
+                кадр = mi.flip_h(кадр)
+            if flipy:
+                кадр = mi.flip_v(кадр)
+            # to_ascii: тёмное — к концу палитры, если не invert. У jp2a чёрное — ЛЕВЫЙ символ,
+            # поэтому по умолчанию invert=True; светлый фон — наоборот.
+            рисунок = mi.to_ascii(кадр, cols=ш, aspect=False, ramp=палитра, invert=not светлый)
+            строки = рисунок.split("\n")[:в]
+            if border:
+                строки = ["+" + "-" * ш + "+"] + ["|" + с + "|" for с in строки] + ["+" + "-" * ш + "+"]
+            текст.append("\n".join(строки) + "\n")
+        итог = "".join(текст)
+        if output is not None:
+            беда = (await ctx.channel.call("write", [{"path": output, "bytes": итог.encode()}]))[0]
+            if беда:
+                ошибки.append("Could not open '%s' for writing.\n" % output)
+                код = 1
+        else:
+            ctx.write(итог)
+        if ошибки:
+            ctx.write_error("".join(ошибки))
+        return код
+
+
+def _размер_jp2a(ш, в, ширина, высота, размер):
+    """Размер в символах, как у jp2a: символ вдвое выше своей ширины; без размера — вписать
+    в 80×23 (терминала у оболочки нет, jp2a тогда берёт 80×24 без последней строки)."""
+    if размер:
+        a, b = размер.split("x")
+        return int(a), int(b)
+    if (ширина is not None and int(ширина) == 0) or (высота is not None and int(высота) == 0):
+        return 0, 0                                   # как у jp2a: пустой вывод, без ошибки
+    if ширина and int(ширина) > 0 and высота and int(высота) > 0:
+        return int(ширина), int(высота)
+    if ширина and int(ширина) > 0:
+        return int(ширина), max(1, int(int(ширина) * в / ш / 2 + 0.5))
+    if высота and int(высота) > 0:
+        return max(1, int(int(высота) * 2 * ш / в + 0.5)), int(высота)
+    по_высоте = int(23 * 2 * ш / в + 0.5)
+    if по_высоте <= 80:
+        return max(1, по_высоте), 23
+    return 80, max(1, int(80 * в / ш / 2 + 0.5))
 
 
 # ═════════════════════════ montage ═════════════════════════
