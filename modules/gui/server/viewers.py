@@ -78,6 +78,12 @@ class ViewerApi:
     async def read_async(self, offset, size):
         return bytes(await self._chunk.read_async(offset, size))
 
+    def meta(self):
+        """Мета чанка снимком: полное имя ключа (`ключ` / `*модуль/ключ` / `модуль/ключ`) → значение (решение архитектора
+        27.10). Видимость — по правилам меты: глобальные и полулокальные — все, локальные — только свои; «свои» — того,
+        от чьего имени идёт вызов (публичная функция поставщика — его модуль; `backend.py` — модуль gui)."""
+        return {key.full: value for key, value in self._chunk.meta.pairs()}
+
     async def read_all_async(self, limit=None):
         data = await (self._chunk.read_all_async(limit) if limit is not None else self._chunk.read_all_async())
         return bytes(data)

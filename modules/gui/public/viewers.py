@@ -23,7 +23,13 @@ from sync.collections_concurrent import ConcurrentDict
 from modules.gui import state
 
 MODULE = 'gui'
-OPTION_KEYS = ('interactive', 'wants_wheel', 'event_tool')
+OPTION_KEYS = ('interactive', 'wants_wheel', 'event_tool', 'view')
+#: Свободный раздел `view` (решение архитектора 27.10): числа и слова просмотрщика, gui его не разбирает, а целиком отдаёт
+#: кадру (`viewer.options`). Только простые значения — раздел не канал для кода; пределы — чтобы не стал хранилищем.
+VIEW_MAX_KEYS = 64
+VIEW_MAX_KEY = 64
+VIEW_MAX_LIST = 256
+VIEW_MAX_TEXT = 1024
 
 
 class ViewerTypeTakenError(ValueError):
@@ -77,8 +83,42 @@ def options_of(options):
     if unknown:
         raise ValueError(f'неизвестные опции просмотрщика: {", ".join(unknown)}')
     out = {'interactive': bool(options.get('interactive', False)), 'wants_wheel': bool(options.get('wants_wheel', False)),
-           'event_tool': options.get('event_tool') if isinstance(options.get('event_tool'), str) else None}
+           'event_tool': options.get('event_tool') if isinstance(options.get('event_tool'), str) else None,
+           'view': view_of(options.get('view'))}
     return tuple(sorted(out.items()))
+
+
+def _simple(value, where):
+    if isinstance(value, bool) or isinstance(value, (int, float)):
+        return value
+    if isinstance(value, str):
+        if len(value) > VIEW_MAX_TEXT:
+            raise ValueError(f'{where}: строка длиннее {VIEW_MAX_TEXT}')
+        return value
+    raise ValueError(f'{where}: только числа, строки, логические и списки из них')
+
+
+def view_of(view):
+    """Раздел `view` манифеста → кортеж пар `(ключ, значение)` по ключу; значение — число, строка, логическое или
+    кортеж из них. Нет раздела — пусто; не словарь, вложенный словарь, лишнее — ошибка."""
+    if view is None:
+        return ()
+    if not isinstance(view, dict):
+        raise ValueError('view — раздел ключ = значение')
+    if len(view) > VIEW_MAX_KEYS:
+        raise ValueError(f'view: больше {VIEW_MAX_KEYS} ключей')
+    out = []
+    for key, value in view.items():
+        if not isinstance(key, str) or not key or len(key) > VIEW_MAX_KEY:
+            raise ValueError(f'view: ключ «{key}» — непустая строка до {VIEW_MAX_KEY} знаков')
+        if isinstance(value, (list, tuple)):
+            if len(value) > VIEW_MAX_LIST:
+                raise ValueError(f'view.{key}: список длиннее {VIEW_MAX_LIST}')
+            value = tuple(_simple(item, f'view.{key}') for item in value)
+        else:
+            value = _simple(value, f'view.{key}')
+        out.append((key, value))
+    return tuple(sorted(out))
 
 
 def reset():
@@ -92,15 +132,17 @@ def _announce():
 
 
 def registry_value():
-    """Реестр для фронтенда: тип → `{viewer, interactive, wants_wheel, backend}` (`event_tool` — до обратного канала
-    не отдаётся)."""
+    """Реестр для фронтенда: тип → `{viewer, interactive, wants_wheel, backend, view}` (`view` — свободный раздел
+    манифеста, кадру как есть; `event_tool` — до обратного канала не отдаётся)."""
     out = {}
     for content_type, viewer_id in state.VIEWER_TYPES.snapshot():
         found, viewer = state.VIEWERS.try_get(viewer_id)
         if found:
             options = dict(viewer.options)
             out[content_type] = {'viewer': viewer_id, 'interactive': options['interactive'],
-                                 'wants_wheel': options['wants_wheel'], 'backend': viewer.has_backend}
+                                 'wants_wheel': options['wants_wheel'], 'backend': viewer.has_backend,
+                                 'view': {key: list(value) if isinstance(value, tuple) else value
+                                          for key, value in options.get('view', ())}}
     return out
 
 
