@@ -170,6 +170,10 @@ def feed_changes(payload):
     if isinstance(payload, MessagesPayload):
         activity_id = payload.activity_id
         out = [(activity_id, FeedChange(FEED_REMOVED, removed)) for removed in payload.removed_ids]
+        if payload.item_anchor_ids:                    # замена с сохранёнными: новые — между ними, якорь у каждой
+            for (item_activity, message), anchor in zip(payload.items, payload.item_anchor_ids, strict=True):
+                out.append((item_activity, FeedChange(FEED_INSERTED, message.id, message, anchor)))
+            return tuple(out)
         anchor = payload.anchor_id
         for item_activity, message in payload.items:
             out.append((item_activity, FeedChange(FEED_INSERTED, message.id, message, anchor)))
@@ -2427,7 +2431,9 @@ class KernelActivityManager(KernelSubsystem):
 
     @atomic_operation('activities.replace_feed_range')
     def kernel_replace_feed_range_atomic(self, activity_id, from_message_id, to_message_id, new_messages):
-        """Замена диапазона по якорным id включительно; якорь исчез или порядок обратный — отказ целиком."""
+        """Замена диапазона по якорным id включительно; якорь исчез или порядок обратный — отказ целиком. Элемент
+        `new_messages` — новое сообщение либо id сообщения куска, которое остаётся живым на своём месте (сохраняемое):
+        убираются только остальные, новые встают между сохранёнными в порядке списка."""
         return self._replace_range(REPLACE_RANGE, self._activity(activity_id), from_message_id, to_message_id,
                                    new_messages)
 
@@ -2448,7 +2454,58 @@ class KernelActivityManager(KernelSubsystem):
             raise FeedRangeError(f'якорь {missing.value} исчез из ленты {activity_id.value}: замена диапазона отвергнута')
         if end < start:
             raise FeedRangeError(f'якоря диапазона в обратном порядке: {from_message_id.value} после {to_message_id.value}')
-        return self._replace_span(pair, activity, start, end - start + 1, new_messages)
+        layout = tuple(new_messages)
+        if any(isinstance(item, MessageId) for item in layout):
+            return self._replace_span_keeping(pair, activity, start, end - start + 1, layout)
+        return self._replace_span(pair, activity, start, end - start + 1, layout)
+
+    def _replace_span_keeping(self, pair, activity, start, count, layout):
+        """Замена куска с сохранёнными (ТЗ `module_compress`, Я1; решение архитектора 27.10): `layout` — порядок
+        результата, элемент — новое сообщение или id сообщения куска, которое остаётся тем же живым объектом на своём
+        месте. Убираются только прочие сообщения куска; новые встают между сохранёнными в порядке раскладки. Id, которого
+        в куске нет (законно удалён или перенесён), пропускается; сохраняемые в куске в другом порядке, чем в раскладке, —
+        отказ. Одна пара событий той же замены куска; во «после» — якорь у каждой вставки (`item_anchor_ids`)."""
+        old = activity._feed.messages()[start:start + count]
+        in_span = {message.id: offset for offset, message in enumerate(old)}
+        kept, seen, new_messages = [], set(), []
+        for item in layout:
+            if isinstance(item, MessageId):
+                if item in seen:
+                    raise FeedRangeError(f'сообщение {item.value} указано в раскладке замены дважды')
+                seen.add(item)
+                if item in in_span:
+                    kept.append(item)
+            else:
+                new_messages.append(self._check_new_message(item))
+        offsets = [in_span[message_id] for message_id in kept]
+        if offsets != sorted(offsets):
+            raise FeedRangeError(f'сохраняемые сообщения куска ленты {activity.id.value} в раскладке не в своём порядке: '
+                                 f'переставлять их замена не умеет')
+        kept_set = set(kept)
+        removed_ids = tuple(message.id for message in old if message.id not in kept_set)
+        new_messages = tuple(new_messages)
+        self._emit_before(pair, lambda: MessagesPayload(activity_id=activity.id,
+                                                        items=tuple((activity.id, m) for m in new_messages),
+                                                        message_ids=removed_ids))
+        for message_id in removed_ids:
+            self._take_out(activity, message_id)
+        position, anchors = start, []
+        for item in layout:
+            if isinstance(item, MessageId):
+                if item in kept_set:
+                    position = activity._feed.index_of(item) + 1
+                continue
+            self._place(activity, item, position)
+            anchors.append(self._id_before(activity, position))
+            position += 1
+        new_ids = tuple(message.id for message in new_messages)
+        self._mutations.increment()
+        self._emit_after(pair, lambda: MessagesPayload(activity_id=activity.id,
+                                                       items=tuple((activity.id, m) for m in new_messages),
+                                                       message_ids=new_ids, removed_ids=removed_ids,
+                                                       anchor_id=self._id_before(activity, start),
+                                                       item_anchor_ids=tuple(anchors)))
+        return new_ids
 
     @atomic_operation('activities.replace_messages_by_meta')
     def kernel_replace_messages_by_meta_atomic(self, activity_id, meta_key, new_messages, stop_when_key_not_found=True,

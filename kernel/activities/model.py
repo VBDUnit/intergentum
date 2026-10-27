@@ -113,6 +113,9 @@ class MessagesPayload(EventPayload):
     #: в начале ленты); ТЗ 1.15и, вердикт по пачкам — зеркалу нужно знать, что убрать и куда класть новые.
     removed_ids: tuple = ()
     anchor_id: Identifier | None = None
+    #: У замены куска с сохранёнными (ТЗ `module_compress`, Я1): якорь каждой вставки по порядку `items` — новые
+    #: встают между сохранёнными, цепочкой от `anchor_id` их не уложить. Пусто — цепочка, как у прочих пачек.
+    item_anchor_ids: tuple = ()
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
