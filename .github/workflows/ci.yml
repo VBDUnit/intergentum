@@ -47,6 +47,11 @@ jobs:
           python -c "import sys; print(sys.version)"
           python -c "import sys; print('GIL enabled:', getattr(sys, '_is_gil_enabled', lambda: True)())"
 
+      # Табель модулей в коммите — свежий: тесты пересчитывают его сами перед прогоном и устаревший не поймают, а
+      # система на машине пользователя с устаревшим не стартует (перечни файлов не сойдутся). Поэтому — до пересчёта.
+      - name: Табель модулей против папок
+        run: python tools/modules_table.py --check
+
       - name: Реестры
         run: python tools/update_registries.py
 

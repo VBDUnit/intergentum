@@ -33,9 +33,10 @@ def _settings(ctx):
 
 
 def _assertions(ctx):
-    from modules.roles.assertions import names
-    state.ASSERTIONS = tuple(name for name, *_ in names.ASSERTIONS)
-    for name, body, schema_, description, prose in names.ASSERTIONS:
+    from modules.roles.assertions import names, tunnel
+    assertions = names.ASSERTIONS + tunnel.ASSERTIONS
+    state.ASSERTIONS = tuple(name for name, *_ in assertions)
+    for name, body, schema_, description, prose in assertions:
         ctx.kernel_register_assertion_atomic(name, body, schema_, True, description, prose=prose)
 
 
@@ -89,7 +90,9 @@ def _grants_subscriptions(ctx):
 
 
 def init(ctx):
+    from modules.roles import tunnel_gc
     state.reset()
+    tunnel_gc.reset()
     state.CTX = ctx
     _settings(ctx)
     _assertions(ctx)
@@ -102,6 +105,8 @@ def init(ctx):
 
 def unload(ctx):
     from kernel.tools import ToolInUseError
+    from modules.roles import tunnel_gc
+    tunnel_gc.reset()
     for subscription in state.SUBSCRIPTIONS:
         ctx.kernel_unsubscribe_atomic(subscription)
     for handler in state.REQUEST_HANDLERS:

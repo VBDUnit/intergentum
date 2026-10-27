@@ -72,6 +72,28 @@ class PaletteTest(GuiCase):
         drop = await self.call_async('gui_palette_drop', 'roles', 'coding', self.gui_id.value, self.context)
         self.assertEqual(drop, {'calls': [{'tool': 'create_agent', 'args': {'role': 'coding'}}]})
 
+    async def test_identifier_objects_from_gui_are_compared_by_their_text(self):
+        """Письмо сессии ролей 27.10: GUI отдаёт кандидатов и цель броска объектами-идентификаторами ядра, а
+        `context['gui']` — строкой; сравнение — по тексту id, не по типу."""
+        allowed = await self.call_async('gui_palette_targets', 'roles', 'coding',
+                                        [self.worker, self.gui_id, self.room_id], self.context)
+        self.assertEqual(sorted(str(item) for item in allowed['allow']), sorted([self.worker.value, self.gui_id.value]))
+        on_gui = await self.call_async('gui_palette_drop', 'roles', 'coding', self.gui_id, self.context)
+        self.assertEqual(on_gui, {'calls': [{'tool': 'create_agent', 'args': {'role': 'coding'}}]})
+        on_agent = await self.call_async('gui_palette_drop', 'roles', 'coding', self.worker, self.context)
+        self.assertEqual(on_agent, {'calls': [{'tool': 'assign_role_interroom',
+                                               'args': {'target_activity_id': self.worker.value, 'role': 'coding'}}]})
+
+    async def test_gui_gets_rights_on_the_tools_its_calls_print(self):
+        """Письмо сессии ролей 27.10: `calls` палитры и вкладки «Права» печатают межкомнатные тулы ролей лентой
+        GUI-активности — права на них модуль приносит сам, `.gui/rights/roles.yaml` (канон v26.95)."""
+        import os
+        path = self.gui_file('rights', 'roles.yaml')
+        with open(path, encoding='utf-8') as stream:
+            rights = self.kernel.kernel_parse_strict_yaml_non_atomic(stream.read())[0]
+        self.assertEqual(sorted(right['tool'] for right in rights), ['assign_role_interroom', 'revoke_role_interroom'])
+        self.assertTrue(os.path.isfile(path))
+
     async def test_drop_elsewhere_is_an_error_in_the_window_language(self):
         ru = dict(self.context, language='ru')
         drop = await self.call_async('gui_palette_drop', 'roles', 'coding', self.room_id.value, ru)

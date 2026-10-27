@@ -19,7 +19,7 @@ from kernel.activities.errors import MessageNotFoundError
 from kernel.acts.names import LOCAL_TIME_ACT_NAME
 from kernel.entities.activity import PAYLOAD_ARGUMENT, ToolLaunchParams
 from kernel.entities.chunks import Chunk, TextChunk
-from kernel.entities.identifiers import Identifier
+from kernel.entities.identifiers import AgentActivityId, Identifier, RoomId, ToolActivityId
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.entities.predicates import COND_EXISTS, MessagePredicate, SearchOptions
@@ -132,13 +132,15 @@ def restored(ctx, activity_id, tool_name, arguments):
 
 async def _run(ctx, links):
     now = _now(ctx)
-    activity_id = ctx.kernel_get_current_activity_atomic().id
+    me = ctx.kernel_get_current_activity_atomic()
+    activity_id = me.id
+    context = CheckContext(now=now, caller=me.emitter_id)     # «мой» для activity.* — вызвавший (решение 27.10)
     variables = {}
     try:
         for link in links:
             for name, right, rule, root, count in jobs(ctx, activity_id, link, variables):
                 try:
-                    result = await ctx.kernel_check_assertion_tree_async(rule.tree, root, CheckContext(now=now))
+                    result = await ctx.kernel_check_assertion_tree_async(rule.tree, root, context)
                 except AssertionCheckError as error:
                     raise _Refusal(texts.text('check.error', tool=link.tool, argument=name, detail=str(error)))
                 if result is not True:
@@ -154,7 +156,7 @@ def check_sync(ctx, activity_id, links, *, cached_only):
     Не проверено — дерево с асинхронными узлами, а при `cached_only` (под замком) ещё и право не в кеше или дерево не
     объявлено синхронным: разбирать и гонять тяжёлое под замком нельзя. «Сейчас» — из грубых часов ядра (`_now_coarse`):
     публичные функции зовут и тулы без флага внешнего взаимодействия, акт времени им запрещён."""
-    now = _now_coarse(ctx)
+    context = CheckContext(now=_now_coarse(ctx), caller=_caller_id(activity_id))
     variables = {}
     try:
         for link in links:
@@ -163,7 +165,7 @@ def check_sync(ctx, activity_id, links, *, cached_only):
                 if tree.has_async_nodes or (cached_only and not tree.is_sync_allowed):
                     return False, None, ''
                 try:
-                    result = tree.check(root, CheckContext(now=now))
+                    result = tree.check(root, context)
                 except AssertionCheckError as error:
                     raise _Refusal(texts.text('check.error', tool=link.tool, argument=name, detail=str(error)))
                 if result is not True:
@@ -173,6 +175,11 @@ def check_sync(ctx, activity_id, links, *, cached_only):
     except _Refusal as refusal:
         return True, False, refusal.text
     return True, True, ''
+
+
+def _caller_id(activity_id):
+    """Вызывающий для утверждений `activity.*` — активность, от чьего имени проверяется вызов (id; иное — нет)."""
+    return activity_id if isinstance(activity_id, (AgentActivityId, ToolActivityId, RoomId)) else None
 
 
 class NotCached(Exception):
@@ -214,7 +221,7 @@ def targets(ctx, activity_id, tool, refs, argument, candidates, known):
     Нет ограничения — нельзя ничего (решение архитектора 21.10; концепт «Этап 2»): переданный аргумент без ограничения
     невалиден при любом значении. Значит, у обязательного — никто; у необязательного — только то, что тело получит,
     если аргумент не указывать: его умолчание из `ToolInfo` (нет умолчания — никто)."""
-    now = _now_coarse(ctx)
+    context = CheckContext(now=_now_coarse(ctx), caller=_caller_id(activity_id))
     variables = {}
     out = []
     for candidate in candidates:
@@ -225,7 +232,7 @@ def targets(ctx, activity_id, tool, refs, argument, candidates, known):
             for _name, _right, rule, root, _count in jobs(ctx, activity_id, link, variables, known=known):
                 if rule.tree.has_async_nodes:
                     continue
-                if rule.tree.check(root, CheckContext(now=now)) is not True:
+                if rule.tree.check(root, context) is not True:
                     suitable = False
                     break
         except _Refusal as refusal:

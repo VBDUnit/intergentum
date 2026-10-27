@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Установка, снятие и опознание роли (ТЗ 2.5 §2.7; решения архитектора 22.10 Ро2, Ро3, Ро11).
 
-Роли в ядре нет — есть сообщения ленты с ключом `role_filepath`. Установка: набор собирается вне замка
-(`build/assemble.py`), финал — ОДНА атомарная операция ядра «заменить все сообщения с `role_filepath` по всей ленте
+Роли в ядре нет — есть сообщения ленты с ключом `role_filepath`. Установка лежит поверх Grant-API (`grants.py`,
+решение архитектора 27.10): набор собирается вне замка (`build/assemble.py`), финал — ОДНА атомарная операция ядра «заменить все сообщения с `role_filepath` по всей ленте
 набором; не нашлось — положить набор в начало ленты». Недостроенной личности не бывает ни мгновения; две
 одновременные установки — победила последняя целиком (сборка между ними может разойтись как угодно — GIL может быть
 выключен, — но замена неделима). Сообщения с `extended_tool` без `role_filepath` переживают смену (задумано).
@@ -42,13 +42,15 @@ async def set_async(ctx, activity_id, role, params=None, *, author=None, if_chan
                                        window=window.of_agent(ctx, activity_id))
     if if_changed and current(ctx, activity_id) == (built.name, built.path, built.params, built.additional):
         return Installed(built.name, built.path, False)
-    ctx.kernel_replace_messages_by_meta_atomic(activity_id, KEY_PATH, built.messages, False, insert_at=0)
+    from modules.roles import grants
+    grants.replace_role_pack(ctx, activity_id, built.messages)
     return Installed(built.name, built.path, True)
 
 
 def remove(ctx, activity_id):
     """Снять роль одной операцией → было ли что снимать."""
-    return bool(ctx.kernel_replace_messages_by_meta_atomic(activity_id, KEY_PATH, (), False))
+    from modules.roles import grants
+    return bool(grants.replace_role_pack(ctx, activity_id, ()))
 
 
 def current(ctx, activity_id):

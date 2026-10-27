@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Публичная функция `recognizer_parse_right(message)` (ТЗ 2.5 §5; решение архитектора 22.10: разбор права — зона
 распознавателя, формат — его приложение): живое сообщение-право или его снимок → `tool`, запрет, слабость (метой),
-`description` тула, «имя аргумента → описание»; не право (нет `type=tool`, нет шапки, битый текст) — `None`. Деревья
+`description` тула, «имя аргумента → описание», «имя аргумента → {constraint, uses}» — текст дерева как в праве (для
+Grant-API ролей, решение архитектора 27.10); не право (нет `type=tool`, нет шапки, битый текст) — `None`. Деревья
 наружу не отдаются. Класс — неатомарная синхронная; разбор — тем же кешем «id сообщения + поколение», что у проверок."""
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
@@ -46,7 +47,8 @@ class ParseRightTest(RecognizerStandCase):
     async def test_right(self):
         parsed = self.parse(self.put(RIGHT))
         self.assertEqual(parsed, {'tool': 'read_file', 'deny': False, 'extended': False, 'description': 'Read a file.',
-                                  'arguments': {'path': 'Where to read.'}})
+                                  'arguments': {'path': 'Where to read.'},
+                                  'constraints': {'path': {'constraint': 'assert: const.true\n', 'uses': ()}}})
 
     async def test_snapshot_message_is_accepted(self):
         message = self.put(RIGHT, extended=True)
@@ -56,7 +58,8 @@ class ParseRightTest(RecognizerStandCase):
 
     async def test_deny(self):
         self.assertEqual(self.parse(self.put('tool: read_file\ndeny: true\n')),
-                         {'tool': 'read_file', 'deny': True, 'extended': False, 'description': '', 'arguments': {}})
+                         {'tool': 'read_file', 'deny': True, 'extended': False, 'description': '', 'arguments': {},
+                          'constraints': {}})
 
     async def test_not_a_right(self):
         self.assertIsNone(self.parse(self.put(RIGHT, typed=False)), 'нет type=tool')

@@ -19,6 +19,7 @@
 со снимком контекста. До сигнала «цикл запущен» асинхронные обработчики копятся и стравливаются по
 порядку (вердикт архитектора, 1.4).
 """
+import asyncio
 import dataclasses
 import inspect
 import re
@@ -40,6 +41,7 @@ from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from sync.atomic import Atomic
 from kernel.registry import EntityRegistry
+from sync.collections_concurrent import ConcurrentDict
 from sync.collections_rw import ReadWriteDict, ReadWriteList
 from kernel.tasks import schedule_or_defer_kernel_task
 from sync.tasks import TaskHandle
@@ -95,6 +97,11 @@ class KernelEventManager(KernelSubsystem):
         self._cascades_cut = Atomic(0)
         self._substitutions = Atomic(0)
         self._echoes = Atomic(0)
+        # Живые задачи асинхронных обработчиков: номер → (владелец, ручка); владельцы, чьи обработчики закрыты
+        # выгрузкой (запуск 27.10: обработчик переживал выгрузку модуля и шёл через погашенный контекст).
+        self._in_flight = ConcurrentDict('events.async_in_flight')
+        self._in_flight_ids = Atomic(0)
+        self._closed_owners = ConcurrentDict('events.closed_owners')
 
     def _start(self):
         # Производные типы объявленных операций: скоуп из постфикса операции, владелец — ядро.
@@ -112,6 +119,18 @@ class KernelEventManager(KernelSubsystem):
         if not callable(resolver):
             raise TypeError('resolver — вызываемый «владелец → критичен ли»')
         self._criticality = resolver
+
+    def close_handlers_of(self, owner, spare=None):
+        """Выгрузка владельца (арх 060 «Выгрузка при завершении системы»): его асинхронные обработчики закрыты —
+        поставленные, но не начатые, выходят первой строкой; идущие получают отмену, кроме задачи `spare` (в ней идёт
+        сама выгрузка: обработчик владельца позвал остановку системы). Вернуть ручки отменённых — дождаться их конца
+        решает вызывающий (менеджер модулей)."""
+        self._closed_owners.set(owner, True)
+        handles = tuple(handle for (who, handle) in self._in_flight.values_snapshot()
+                        if who == owner and (spare is None or handle.task is not spare))
+        for handle in handles:
+            handle.cancel()
+        return handles
 
     def pending_async_count(self):
         """Сколько задач ждёт сигнала «цикл запущен» — очередь отложенных ядра (дверь `kernel/tasks.py`)."""
@@ -217,6 +236,7 @@ class KernelEventManager(KernelSubsystem):
             if not self._kinds.contains(emitted):
                 raise SubscriptionError(f'в emits подписки на «{name}» назван несуществующий тип «{emitted}»')
         owner = self._owner()
+        self._closed_owners.try_remove(owner)          # новая подписка владельца — новая жизнь его обработчиков
         if any(sub.handler is handler for sub in state.subs.snapshot()):
             raise SubscriptionError(f'обработчик {handler.__name__} уже подписан на «{name}» (владелец «{owner}»): '
                                     f'подписка не идемпотентна — двойное срабатывание не должно прятаться')
@@ -482,8 +502,10 @@ class KernelEventManager(KernelSubsystem):
                 echoes.append(sub.owner)
                 self._echoes.increment()
                 continue
+            number = self._in_flight_ids.increment()
             handle = TaskHandle(f'{sub.owner}:{getattr(sub.handler, "__name__", "?")}@{name}',
-                                on_done=self._make_done_callback(sub, name), handles_failure=True)
+                                on_done=self._make_done_callback(sub, name, number), handles_failure=True)
+            self._in_flight.set(number, (sub.owner, handle))
             # Цикла ещё нет — дверь ядра копит до сигнала «цикл запущен»; есть — ставит; работает без сигнала — прицепляет.
             schedule_or_defer_kernel_task(self._kernel, handle, self._run_handler, (sub, payload, name),
                                           context=context, reason=f'эмите «{name}»')
@@ -491,6 +513,8 @@ class KernelEventManager(KernelSubsystem):
         return tuple(tasks)
 
     async def _run_handler(self, sub, payload, name):
+        if self._closed_owners.contains(sub.owner):
+            return EMPTY_RESULT                     # владелец выгружается: работа обработчика бессмысленна
         # Кадр «задача» уже поставлен обёрткой задач ядра; здесь — кадр обработчика (форма читается по стеку).
         with frame_scope(ActionFrame(kind=FRAME_HANDLER, module=sub.owner, entity=name)):
             result = await sub.handler(payload)
@@ -502,11 +526,15 @@ class KernelEventManager(KernelSubsystem):
                          f'{"подмену" if result.substitutions else ""} — игнорировано: из асинхронной формы нельзя')
         return result
 
-    def _make_done_callback(self, sub, name):
+    def _make_done_callback(self, sub, name, number):
         def on_done(handle):
+            self._in_flight.try_remove(number)
             # Перехват ошибки фоновой задачи (080 слой 2): виновник — владелец подписки; вызывающего у задачи нет —
-            # доклад и всё. Ядро без воронки (тесты подсистемы) — оповещение, как до неё.
+            # доклад и всё. Ядро без воронки (тесты подсистемы) — оповещение, как до неё. Отмена при выгрузке
+            # владельца — не ошибка обработчика.
             if handle.error is None:
+                return
+            if isinstance(handle.error, asyncio.CancelledError) and self._closed_owners.contains(sub.owner):
                 return
             from kernel.errors.boundary import report_boundary
             from kernel.errors.kinds import ErrorKind

@@ -69,7 +69,8 @@ class KernelRulesEngine(KernelSubsystem):
                                     render_async=lambda text: kernel.kernel_render_text_async(
                                         text, None, RULES_PARAMETERS),
                                     show_templates=settings.rules_reasons_show_templates,
-                                    language=lambda: kernel.language, multimodal=self._multimodal)
+                                    language=lambda: kernel.language, multimodal=self._multimodal,
+                                    activities=lambda: kernel.activities)
         self._global_act = None
         #: Какие пары «утверждение — язык» уже дали предупреждение об отсутствии языка прозы (раз на пару).
         self._prose_warned = ConcurrentDict('rules.prose_warned')

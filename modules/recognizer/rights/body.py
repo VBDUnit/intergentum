@@ -28,10 +28,12 @@ class RightParseError(ValueError):
 
 @dataclasses.dataclass(frozen=True)
 class ArgumentRule:
-    """Ограничение одного аргумента: дерево движка, заявленные доп-переменные, проза автора права."""
+    """Ограничение одного аргумента: дерево движка, заявленные доп-переменные, проза автора права, текст дерева как в
+    праве (`None` — ограничения нет; Grant-API ролей отдаёт его «как есть»)."""
     tree: object
     uses: tuple
     description: str
+    constraint: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -106,7 +108,7 @@ def _rule(ctx, name, spec):
             tree = ctx.kernel_parse_assertion_tree_non_atomic(constraint, 'yaml', name=f'{name}', strict=True)
         except (AssertionTreeError, ValueError) as error:
             raise RightParseError(f'аргумент «{name}»: дерево ограничения не загрузилось: {error}') from None
-    return ArgumentRule(tree, tuple(item.casefold() for item in uses), _text(spec.get('description')))
+    return ArgumentRule(tree, tuple(item.casefold() for item in uses), _text(spec.get('description')), constraint)
 
 
 def _text(value):

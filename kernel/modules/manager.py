@@ -12,6 +12,7 @@
 `unload(ctx)` → остатки журнала контекста в обратном порядке → страховочная зачистка по владельцу → карантин →
 контекст погашен. Политика ошибок — заглушка до захода 16 (ТЗ §1 п.14).
 """
+import asyncio
 import copy
 import dataclasses
 import inspect
@@ -62,6 +63,7 @@ from kernel.tools.errors import ToolInUseError, ToolNotFoundError
 from sync import settings as sync_settings
 from sync.async_floor import AsyncAutoResetEvent
 from sync.atomic import Atomic
+from sync.collections_concurrent import ConcurrentDict
 from kernel.errors.boundary import report_boundary
 from kernel.errors.kinds import ErrorKind
 from sync.base import deadline_sanity
@@ -174,6 +176,9 @@ class KernelModuleManager(KernelSubsystem):
         self._wait_public_calls = settings.modules_unload_wait_public_calls
         self._quantum = settings.tools_wait_quantum
         self._calls_changed = AsyncAutoResetEvent(name='modules.calls_changed')
+        #: Живые фоновые задачи модулей: номер → (модуль, ручка) — до `unload(ctx)` их отменяют и дожидаются.
+        self._module_tasks = ConcurrentDict('modules.tasks')
+        self._module_task_ids = Atomic(0)
         #: Записи `settings.toml` модулей — одна процедура с замком на путь (ТЗ 1.15ж, пакет 1.12).
         self._settings_files = TomlFileUpdater(kernel, 'modules.settings_files')
         #: Наблюдатель файлов настроек (ТЗ `TZ_kernel_settings_live` К3): изменение → событие, решает модуль.
@@ -619,6 +624,7 @@ class KernelModuleManager(KernelSubsystem):
             await self._prepare_unload(record, deadline)
             await self._drain_entities(record, deadline)
             await self._drain_public_calls(record, deadline)
+            await self._drain_tasks(record)
             error_text, error, carry_on = self._call_protocol(record, 'unload', ErrorKind.MODULE_UNLOAD_ERROR,
                                                               record.context)
             if error_text is not None and self._kernel.errors_or_none is None:
@@ -653,7 +659,7 @@ class KernelModuleManager(KernelSubsystem):
             # Отмена лишь просьба: доходит до задачи на её следующем `await`. Пока она не закончилась, подготовка идёт
             # параллельно с `unload` — дождаться её конца (отмена — один шаг цикла, уборка модуля — его дело; срок —
             # квант, вечного ожидания нет). Найдено на 3.13: после отмены выгрузка не отдавала цикл ни разу.
-            await self._settle_cancelled(handle, name)
+            await self._settle_cancelled(handle, f'{PREPARE_UNLOAD} модуля «{name}»')
             if self._kernel.is_alive():
                 self._notify(SEVERITY_WARNING, 'modules.unload_timeout',
                              f'модуль «{name}»: {PREPARE_UNLOAD} не завершилась за {self._unload_timeout} с — '
@@ -668,15 +674,29 @@ class KernelModuleManager(KernelSubsystem):
                 report_boundary(self._kernel, error, ErrorKind.MODULE_UNLOAD_ERROR, culprit=name,
                                 where=f'{PREPARE_UNLOAD} модуля «{name}»')
 
-    async def _settle_cancelled(self, handle, name):
-        """Дождаться конца отменённой задачи подготовки не дольше кванта; задача, глотающая отмену, — ERROR и дальше."""
+    async def _drain_tasks(self, record):
+        """Перед `unload(ctx)`: асинхронные обработчики модуля закрыты (идущие отменены, не начатые выйдут первой
+        строкой), его фоновые задачи отменены; дождаться их конца — каждую не дольше кванта (запуск 27.10: обработчики
+        и задачи переживали выгрузку и шли через погашенный контекст). Отмена — не ошибка модуля."""
+        name = record.name
+        # Выгрузка сама может идти в задаче этого модуля (bootstrap зовёт остановку по концу канала) — её не отменять.
+        current = asyncio.current_task()
+        handles = list(self._kernel.events.close_handlers_of(name, spare=current))
+        for who, handle in self._module_tasks.values_snapshot():
+            if who == name and handle.task is not current:
+                handle.cancel()
+                handles.append(handle)
+        for handle in handles:
+            await self._settle_cancelled(handle, f'задача «{handle.name}» модуля «{name}»')
+
+    async def _settle_cancelled(self, handle, what):
+        """Дождаться конца отменённой задачи не дольше кванта; задача, глотающая отмену, — ERROR и дальше."""
         try:
             await handle.result_within_async(self._quantum_value(), system_acts.monotonic, alive=self._kernel.is_alive)
         except WaitExhaustedError:
             if self._kernel.is_alive():
                 self._notify(SEVERITY_ERROR, 'modules.unload_failed',
-                             f'{PREPARE_UNLOAD} модуля «{name}» не закончилась и после отмены — выгрузка продолжается '
-                             f'рядом с ней')
+                             f'{what} не закончилась и после отмены — выгрузка продолжается рядом с ней')
         except BaseException:
             if not handle.is_done():
                 raise                                      # отменяют саму выгрузку — не наша задача
@@ -1013,7 +1033,9 @@ class KernelModuleManager(KernelSubsystem):
     def _spawn_module_task(self, module, fn, args, name, awaited):
         """Постановка задачи модуля без проверки состояния (стадия подготовки к выгрузке ставит её модулю,
         который уже «выгружается»)."""
-        handle = TaskHandle(f'{module}:{name}')
+        number = self._module_task_ids.increment()
+        handle = TaskHandle(f'{module}:{name}', on_done=lambda done: self._module_tasks.try_remove(number))
+        self._module_tasks.set(number, (module, handle))
         if awaited:
             handle.set_failure_handler(lambda failed: None)        # исход разбирает ожидающий
         else:

@@ -17,7 +17,7 @@ from kernel.activities.errors import ActivityNotFoundError
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.tools import RoomAgentRootCreateParameters
-from modules.roles import install, state, texts
+from modules.roles import grants, state, texts
 from modules.roles.build import assemble
 from modules.roles.build.errors import RoleBuildError
 from modules.roles.tools import agents
@@ -65,7 +65,7 @@ async def setup_async(root_id, arguments):
     if state.EPOCH.get() != epoch:
         return None
     try:
-        ctx.kernel_replace_messages_by_meta_atomic(root_id, install.KEY_PATH, built.messages, False, insert_at=0)
+        grants.replace_role_pack(ctx, root_id, built.messages)
         notes = await agents.adjust_async(ctx, root_id, agents.aim(arguments.get('provider'), arguments.get('model'),
                                                                    params))
         task_text = await agents.task_text_async(ctx, built, task) if task else None

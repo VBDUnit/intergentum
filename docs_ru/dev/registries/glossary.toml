@@ -1563,7 +1563,6 @@ setting = [
     "fuzzy.margin",
     "fuzzy.suggest_count",
     "fuzzy.threshold",
-    "gc.suspects_threshold",
     "gc.tick_min",
     "generation.cancel_powerless_policy",
     "generation.chunk_tokens",
@@ -1975,6 +1974,7 @@ notification = [
     "clipboard.platform_tool_missing",
     "clipboard.watcher_orphan_healed",
     "compress.addition_invalid",
+    "compress.addition_not_resilient",
     "compress.anchor_lost",
     "compress.duration_exceeded",
     "compress.meta_merge_conflict",
@@ -2238,7 +2238,7 @@ event_semantic = 44
 event_derived = 173
 event_module = 26
 meta_key = 91
-setting = 504
-notification = 232
+setting = 503
+notification = 233
 module = 43
 conflicts = 46

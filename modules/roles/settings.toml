@@ -86,3 +86,15 @@ missing_policy = "keep"
 #@ help = { ru = "Какая мета делает сообщение правом для события «права изменились»: «ключ» — есть ключ, «ключ=значение» — ключ с этим значением.", en = "Which meta makes a message a right for the «grants changed» event: «key» — the key is present, «key=value» — the key has this value." }
 #@ default = ["type=tool", "type=who_can_launch_tools", "extended_tool"]
 markers = ["type=tool", "type=who_can_launch_tools", "extended_tool"]
+
+[gc]
+#@ title = { ru = "Такт сборщика туннелей, мин", en = "Tunnel collector tick, min" }
+#@ help = { ru = "Как часто сборщик проверяет права предков на туннели к умершим активностям (их пишет расширение ограничений). Без туннелей сборщик не запускается.", en = "How often the collector checks ancestor rights for tunnels to dead activities (written by the constraint extension). Without tunnels the collector does not start." }
+#@ min = 1
+#@ default = 10
+tick_min = 10
+#@ title = { ru = "Порог подозреваемых", en = "Suspects threshold" }
+#@ help = { ru = "Сколько id туннелей, которых нет в этом мире, можно копить без проверки по всему дереву миров (она берёт мировой лок).", en = "How many tunnel ids absent from this world may accumulate before a check across the whole world tree (it takes the world lock)." }
+#@ min = 1
+#@ default = 64
+suspects_threshold = 64
