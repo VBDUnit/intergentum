@@ -494,3 +494,34 @@ class WatcherJournalTest(_Base):
                                                             SEVERITY_WARNING)]
         self.assertTrue(any(JOURNAL_FS_WATCHER in text for text in auto), auto)
         self.assertEqual(self.notifications(self.kernel, 'modules.journal_gap'), ())
+
+
+#: Ворота затенения «такт застрял»: такт входит в `fs.watch.next` и ждёт, пока тест не откроет (тела затенения — без
+#: замыканий: только глобалы модуля).
+STUCK = {'entered': None, 'gate': None}
+
+
+async def _shadow_next_stuck(talon, *, original):
+    STUCK['entered'].set()
+    await STUCK['gate'].wait()
+    return await original(talon)
+
+
+class WatcherShutdownTest(_Base):
+    """Запуск системы 27.10: при завершении такт наблюдателя, начатый до остановки, доходил до актов уже после
+    снятия менеджера актов — ERROR `file_watch.tick_failed` («акт sys.time.monotonic не зарегистрирован»). Такт в
+    полёте при завершении — отменяется и дожидается асинхронной финализацией наблюдателя, до снятия актов."""
+
+    @unittest.skipUnless(LINUX, 'нативный бекенд проверяется на Linux (inotify)')
+    async def test_a_tick_in_flight_is_finished_before_the_acts_go(self):
+        STUCK['entered'], STUCK['gate'] = asyncio.Event(), asyncio.Event()
+        with as_module('shadowing'):
+            self.kernel.acts.kernel_shadow_act_atomic(act_names.async_twin(act_names.FS_WATCH_NEXT_ACT_NAME),
+                                                      _shadow_next_stuck)
+        self.watcher()
+        await asyncio.wait_for(STUCK['entered'].wait(), 30)
+        await asyncio.wait_for(self.kernel.kernel_shutdown_async(0), 30)
+        timer = self.kernel.file_watch._timer
+        self.assertTrue(timer.handle.is_done(), 'такт в полёте завершён до конца остановки ядра')
+        STUCK['gate'].set()
+        await asyncio.sleep(4 * TICK_MS / 1000)
