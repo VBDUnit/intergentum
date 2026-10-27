@@ -15,7 +15,7 @@
 | События производные | 173 |
 | События модулей | 26 |
 | Ключи меты | 91 |
-| Настройки | 504 |
+| Настройки | 503 |
 | Оповещения | 232 |
 | Модули | 43 |
 | **Конфликты** | **46** |
@@ -85,7 +85,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_change_free_message_meta_atomic` | docs_ru/canon/architecture/kernel/architecture_011_meta.md, docs_ru/dev/events_catalog_scopes.md | kernel/activities/manager.py:401 |  |
 | `kernel_change_message_meta_atomic` | docs_ru/canon/architecture/kernel/architecture_011_meta.md, docs_ru/dev/events_catalog_scopes.md | kernel/activities/manager.py:2000, kernel/modules/context.py:804, kernel/modules/protocol.py:252 |  |
 | `kernel_change_module_meta_atomic` | docs_ru/canon/architecture/kernel/architecture_011_meta.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/manager.py:198 |  |
-| `kernel_check_activities_exist_long_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_roles.md | kernel/modules/context.py:1243, kernel/modules/protocol.py:429, kernel/world_lock/manager.py:291 |  |
+| `kernel_check_activities_exist_long_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/modules/context.py:1243, kernel/modules/protocol.py:429, kernel/world_lock/manager.py:291 |  |
 | `kernel_check_assertion_tree_async` | docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md | kernel/modules/context.py:1285, kernel/modules/protocol.py:457, kernel/rules/engine.py:258 |  |
 | `kernel_check_file_access_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md, docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/blocks/manager.py:1063, kernel/modules/context.py:725, kernel/modules/protocol.py:227 |  |
 | `kernel_check_protected_file_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/manager.py:840 |  |
@@ -1640,7 +1640,6 @@ _из §13 арх-доков модулей_
 | `fuzzy.margin` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `fuzzy.suggest_count` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `fuzzy.threshold` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
-| `gc.suspects_threshold` | docs_ru/canon/architecture/modules/architecture_module_roles.md | — |  |
 | `gc.tick_min` | docs_ru/canon/architecture/modules/architecture_module_roles.md | — |  |
 | `generation.cancel_powerless_policy` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `generation.chunk_tokens` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |

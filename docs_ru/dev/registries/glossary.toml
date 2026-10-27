@@ -1563,7 +1563,6 @@ setting = [
     "fuzzy.margin",
     "fuzzy.suggest_count",
     "fuzzy.threshold",
-    "gc.suspects_threshold",
     "gc.tick_min",
     "generation.cancel_powerless_policy",
     "generation.chunk_tokens",
@@ -2238,7 +2237,7 @@ event_semantic = 44
 event_derived = 173
 event_module = 26
 meta_key = 91
-setting = 504
+setting = 503
 notification = 232
 module = 43
 conflicts = 46
