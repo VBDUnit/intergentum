@@ -21,7 +21,7 @@
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "6593a3bf04dc12b074bd811a87949951"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
-"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "f058d2e95c51fb28628429f2141eef77"
+"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "5fff9060d4e484c3f00f7cbd7b54be30"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "db3492fce1e1e3d39c69ace874f5bab4"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "096c4c5ff1b5c177d390c0ce52a8c520"
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "c924efc6baa5641caf30e579de199bfc"
@@ -856,4 +856,9 @@ files = 153
 [[history]]
 date = "2026-10-27"
 verdict = "v26.124: запуск системы 27.10 — при выгрузке модуля после ожидания тулов/эффекторов/вызовов ядро закрывает его асинхронные обработчики и отменяет фоновые задачи kernel_spawn_task_non_atomic, ждёт каждую не дольше кванта (иначе ERROR modules.unload_failed), отмена не докладывается; затем unload"
+files = 153
+
+[[history]]
+date = "2026-10-27"
+verdict = "v26.125: решение архитектора 27.10 — md5 текстовых файлов модуля с переводом строк, приведённым к \\n (\\r\\n → \\n), бинарь байт в байт; текст/бинарь — по спискам расширений либы module_hash, иначе по содержимому (строгий UTF-8 без нулей)"
 files = 153
