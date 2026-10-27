@@ -320,9 +320,10 @@ critical = true
 "texts.py" = "7d4e0fb64ba85c79d3ff226e1658d1c2"
 "transports/__init__.py" = "021ded31ab91b36d2a75bdaec876887a"
 "transports/base.py" = "9eb80f321687eb98cc55eb7aa860a907"
+"transports/command.py" = "5e82089a4f92ae9008c85fb498c0b616"
 "transports/http.py" = "0e9d7edd312b9102fe35266849a9d4e7"
 "transports/legacy_sse.py" = "bd518b490cd396f78b32e1b14480cbb3"
-"transports/stdio.py" = "8b5f7ef4139249d057a05943b195d012"
+"transports/stdio.py" = "48394694caa74bd014e16f6ba2fca3eb"
 
 [net]
 critical = true
