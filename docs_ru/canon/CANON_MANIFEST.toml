@@ -56,7 +56,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "d2e0b51c64c868b6e4259480ae21c73b"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "2e16814db4edc1ba336d02863e3c2a2c"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "3aa252d568d95fd0830e13afd38fe474"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "b74beeb65380e3d93edc53d9f07a24d6"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "170e6ce5d052e298b12c948f4d08af9d"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "0c374f828a250c2f060867f07c225eae"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "2ff593db96cb10ebf4c3dad087755ea9"
@@ -776,4 +776,9 @@ files = 153
 [[history]]
 date = "2026-10-27"
 verdict = "v26.108: решение архитектора 27.10, вариант (а) — новое значение секрета текстом настроек не пишется (SettingsSecretTextError), задаётся одной дверью kernel_set_settings_secret_async; тул write_secret_setting базовых тулов (секретный аргумент, only_direct_resolution, таймаут 190); write_settings отказывает с подсказкой; концепт 060 и базовых тулов, приложение разметки §7, арх gui"
+files = 153
+
+[[history]]
+date = "2026-10-27"
+verdict = "v26.109: решение архитектора 27.10 — общие операции gui для просмотрщиков (viewer.call с op gui.info / gui.body / gui.asset отвечает сам модуль gui, с бекенд-частью и без)"
 files = 153
