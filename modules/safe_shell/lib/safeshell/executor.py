@@ -457,17 +457,23 @@ class Executor:
     async def _run_program(
         self, program: Program, state: RunState
     ) -> tuple[Stream | None, int]:
-        last: Stream | None = None
+        # ⚠ Выход КАЖДОГО цепочки копится, а не заменяет прежний: в настоящей
+        # оболочке `echo a; echo b` печатает обе строки. Прежде здесь держали
+        # только последний, и `identify a.png && identify b.png` отдавал агенту
+        # одну картинку - он решал, что первая команда ничего не сделала.
+        части: list[Stream | None] = []
         code = 0
         for chain in program.chains:
-            last, code = await self._run_chain(chain, state)
+            value, code = await self._run_chain(chain, state)
+            части.append(value)
             state.exit_code = code
-        return last, code
+        return _склеить(части), code
 
     async def _run_chain(
         self, chain: Chain, state: RunState
     ) -> tuple[Stream | None, int]:
         value, code = await self._run_pipeline(chain.first, state)
+        части: list[Stream | None] = [value]
         state.exit_code = code
         for connective, pipeline in chain.rest:
             # §6.5: связки работают по коду. Ненулевой код конвейер не обрывает,
@@ -476,9 +482,11 @@ class Executor:
                 continue
             if connective == "||" and code == 0:
                 continue
+            # Невыполненный конвейер вывода не даёт; выполненный - дописывает.
             value, code = await self._run_pipeline(pipeline, state)
+            части.append(value)
             state.exit_code = code
-        return value, code
+        return _склеить(части), code
 
     async def _run_pipeline(
         self, pipeline: Pipeline, state: RunState
@@ -1121,3 +1129,27 @@ def _refusal(err: LexError, state: RunState | None = None) -> RunResult:
             "incomplete": err.incomplete,
         },
     )
+
+
+def _склеить(части: list[Stream | None]) -> Stream | None:
+    """Выходы выполненных конвейеров - подряд, в порядке выполнения.
+
+    `None` (присваивание, ничего не выводившее) пропускается; если выводить
+    было нечего вовсе - `None`, как прежде.
+
+    ⚠ Подсказка типа (§1.3) у склейки: у единственного непустого куска - его;
+    у нескольких - общая, если она у всех одна, иначе снимается. Склейка
+    картинки с текстом - не картинка, и называть её так значило бы соврать
+    следующему, кто подсказке поверит.
+    """
+    есть = [ч for ч in части if ч is not None]
+    if not есть:
+        return None
+    if len(есть) == 1:
+        return есть[0]
+    непустые = [ч for ч in есть if ч.data]
+    if not непустые:
+        return Stream(b"", есть[-1].hint)
+    подсказки = {ч.hint for ч in непустые}
+    подсказка = подсказки.pop() if len(подсказки) == 1 else None
+    return Stream(b"".join(ч.data for ч in непустые), подсказка)

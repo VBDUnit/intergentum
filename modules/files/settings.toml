@@ -329,3 +329,27 @@ name = "Ъ:\\"
 size = 134217728
 cluster = 4096
 visible = false
+
+#@ title = { ru = "Дерево файлов в снимках", en = "File tree in snapshots" }
+#@ help = { ru = "Иерархия рабочей папки и публичных дисков едет в кадрах снимков мира: имена, размеры, время — без содержимого файлов. Интерфейс видит по ней дерево слева, запись мира — какие файлы были в момент X.", en = "The hierarchy of the working folder and public disks travels in world snapshot frames: names, sizes, times — never file contents. The interface shows the tree on the left from it, the world record — which files existed at moment X." }
+[snapshot_tree]
+#@ title = { ru = "Бюджет дерева в кадре", en = "Tree budget in a frame" }
+#@ help = { ru = "Сколько места дерево занимает в кадре, на все корни вместе. Корни — всегда; не влезло — у папки «ещё N».", en = "How much room the tree takes in a frame, for all roots together. Roots always fit; what does not fit shows as «N more» at its folder." }
+#@ type = "size"
+#@ unit = "B"
+#@ default = 4194304
+budget_bytes = 4194304
+#@ title = { ru = "Записей в модели дерева", en = "Entries in the tree model" }
+#@ help = { ru = "Сколько записей модуль держит в памяти; сверх — только счётчики «ещё N».", en = "How many entries the module keeps in memory; beyond that — only «N more» counters." }
+#@ default = 500000
+max_entries = 500000
+#@ title = { ru = "Журнал изменений дерева", en = "Tree change journal" }
+#@ help = { ru = "Сколько операций помнить для отстающих контекстов съёмки; отставший сильнее получает дерево заново.", en = "How many operations to keep for lagging capture contexts; one lagging further gets the tree anew." }
+#@ default = 100000
+journal_limit = 100000
+#@ title = { ru = "Забыть контекст съёмки через", en = "Forget a capture context after" }
+#@ help = { ru = "Контекст, который столько не снимал кадров, забывается; если вернётся — получит дерево заново.", en = "A context that took no frames for this long is forgotten; if it comes back it gets the tree anew." }
+#@ type = "duration"
+#@ unit = "s"
+#@ default = 600
+context_idle_sec = 600

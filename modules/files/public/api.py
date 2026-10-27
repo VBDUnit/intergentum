@@ -195,6 +195,8 @@ def set_working_directory_pf(path):
     if not _is_dir(target):
         raise FileNotFoundError(f'not a folder: {target}')
     state.CTX.kernel_global_set_atomic(WORKING_DIR_VARIABLE, target)
+    from modules.files import tree_scan
+    tree_scan.roots_changed()                           # корень дерева файлов в кадрах — новая рабочая папка
     return previous if found else None
 
 

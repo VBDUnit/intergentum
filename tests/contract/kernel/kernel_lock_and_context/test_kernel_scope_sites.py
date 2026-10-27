@@ -11,7 +11,8 @@ from kernel.action_context import (FRAME_MODULE_FUNCTION, KERNEL_IDENTITY, KERNE
 class KernelScopeSitesTest(unittest.TestCase):
     def test_listed_site_acts_as_the_kernel(self):
         self.assertEqual(KERNEL_SCOPE_SITES, frozenset(('rooms.remote_body', 'tools.restore_execution',
-                                                        'globals.apply_mirrored', 'serialization.restore_meta')))
+                                                        'globals.apply_mirrored', 'serialization.restore_meta',
+                                                        'multimodal.adopt_result')))
         with frame_scope(ActionFrame(kind=FRAME_MODULE_FUNCTION, module='visitor')):
             with acting_as_kernel_scope('rooms.remote_body'):
                 self.assertEqual(current_identity(), KERNEL_IDENTITY)

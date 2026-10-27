@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Дополнение модуля изображений к политике сжатия (арх images §6 «.compress»; арх compress §3а): цели и вклады-действия
+# по номерам фаз, своих фаз и лимитов нет. Фаза 1 — каждую картинку уменьшить (структура цела); фаза 2 — собрать в
+# коллаж с подписями (рекурсия даёт старение: коллаж на следующем сжатии — обычная картинка). Фаза 3 — от политики.
+# Параметры эффекторов — в поле `parameters` самого действия (арх compress §3, v26.113), значения — [compress] модуля
+# по умолчанию (settings.toml); ключи — по паспорту эффектора.
+
+[meta]
+name = "images"
+description = "Images shrink first, then merge into captioned collages"
+source = "images"
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "processor_image_fit"
+chunk_assertion = { assert = "image.is_raster" }
+priority = 100.0
+parameters = { factor = 2, max_side = 1000, max_pixels = 1000000 }
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 2
+
+[contributions.action]
+kind = "MERGE_TO_ONE"
+effector = "processor_image_collage"
+chunk_assertion = { assert = "image.is_raster" }
+priority = 100.0
+result_caption_template = "[collage of earlier images: {{chunk.names}}]"
+placeholder_template = "[image moved into a collage]"
+parameters = { canvas_pixels = 1000000 }
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_image_area"
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 1000001, max = 9223372036854775807 }

@@ -231,3 +231,26 @@ class Tenfold(SingleShotSession):
 class HasDigit(SingleShotSession):
     def process(self, input, parameters):
         return {'value': any(char.isdigit() for char in input.text)}
+
+
+class MetaDecoder(AsyncSingleShotSession):
+    """«Декодер» с метой результата (сырьё несёт размеры в мете): ключ полулокальный, писатель — тело эффектора."""
+
+    async def process(self, input, parameters):
+        from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
+        chunk = DetachedBinaryChunk(await _body(input), type_hint='test/raw')
+        chunk.meta.set(AREA_SEMILOCAL, 'demo.width', 3)
+        chunk.meta.set(AREA_GLOBAL, 'demo_tag', 'raw')
+        return chunk
+
+
+class MetaText(SingleShotSession):
+    """Текстовый результат с метой — и вход как есть, если параметр `same`."""
+
+    def process(self, input, parameters):
+        from kernel.entities.meta import AREA_SEMILOCAL
+        if parameters['same']:
+            return input
+        chunk = TextChunk(input.text.upper(), type_hint='text/plain')
+        chunk.meta.set(AREA_SEMILOCAL, 'demo.mark', 1)
+        return chunk

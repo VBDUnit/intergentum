@@ -756,6 +756,7 @@ assertion = [
     "path.on_real",
     "path.on_virtual",
     "path.starts_with",
+    "roles.activity_id_is",
     "str.alternation_as_list",
     "str.as_number",
     "str.at_least_n_words",
@@ -1489,9 +1490,7 @@ setting = [
     "configs.discover",
     "configs.file_required.<путь>",
     "configs.files",
-    "configs.lift.<сервер>",
     "configs.lift_default",
-    "configs.prefix.<сервер>",
     "configs.watch",
     "connections.<имя>.params",
     "connections.<имя>.provider",
@@ -1838,6 +1837,9 @@ setting = [
     "server.port",
     "server.tls_cert",
     "server.users",
+    "servers.<сервер>",
+    "servers.<сервер>.lift",
+    "servers.<сервер>.prefix",
     "shells.allow_wsl",
     "shells.extra",
     "shells.windows_default",
@@ -2229,14 +2231,14 @@ kernel_function = 373
 kernel_class = 32
 global_variable = 5
 act = 153
-assertion = 223
+assertion = 224
 effector = 43
 tool = 240
 event_semantic = 44
 event_derived = 173
 event_module = 26
 meta_key = 91
-setting = 503
+setting = 504
 notification = 232
 module = 43
 conflicts = 46

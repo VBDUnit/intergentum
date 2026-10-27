@@ -94,7 +94,7 @@ def _subscriptions(ctx):
     """Жизнь приватных дисков: учёт держателей — синхронно под замком ядра, снос томов — задачей после удаления."""
     from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
     from kernel.snapshots.model import SNAPSHOT_LOADED
-    from modules.files import vdisk_shared, vdisk_snapshots
+    from modules.files import tree_scan, vdisk_shared, vdisk_snapshots
     from modules.files.handlers import vdisk_lifecycle as life
     pairs = [(name, life.on_activity_created, FORM_SYNC) for name in life.CREATED]
     pairs += [(life.DELETED, life.on_activity_deleted, FORM_SYNC),
@@ -102,11 +102,20 @@ def _subscriptions(ctx):
               (life.ROOM_DELETED, life.on_room_deleted, FORM_SYNC),
               (life.DELETED, life.reap, FORM_ASYNC_TASK), (life.ROOM_DELETED, life.reap, FORM_ASYNC_TASK),
               (SNAPSHOT_LOADED, vdisk_snapshots.apply_pending, FORM_ASYNC_TASK),
+              (SNAPSHOT_LOADED, tree_scan.rescan_all, FORM_ASYNC_TASK),
               (vdisk_shared.BROADCAST_ARRIVED, vdisk_shared.on_wave, FORM_ASYNC_TASK),
-              (vdisk_shared.ALL_MODULES_LOADED, vdisk_shared.on_ready, FORM_ASYNC_TASK)]
+              (vdisk_shared.ALL_MODULES_LOADED, vdisk_shared.on_ready, FORM_ASYNC_TASK),
+              (vdisk_shared.ALL_MODULES_LOADED, tree_scan.start, FORM_ASYNC_TASK)]
     state.SUBSCRIPTIONS = tuple(ctx.kernel_subscribe_atomic(name, handler, form, 0) for name, handler, form in pairs)
     state.REQUEST_HANDLERS = (ctx.kernel_register_request_handler_atomic(vdisk_shared.GLOBAL_KIND,
                                                                          vdisk_shared.on_global),)
+
+
+def _tree(ctx):
+    """Модель дерева файлов для кадров снимков (письмо gui 27.10) — память; наблюдатели и обходы — когда загрузились
+    все модули (`tree_scan.start`)."""
+    from modules.files import tree_scan
+    state.TREE = tree_scan.create_model()
 
 
 def _startup_disks(ctx):
@@ -207,6 +216,7 @@ def init(ctx):
     _working_dir(ctx)
     _tools(ctx)
     _startup_disks(ctx)
+    _tree(ctx)
     _subscriptions(ctx)
     return None
 
@@ -230,7 +240,8 @@ def unload(ctx):
         ctx.kernel_delete_effector_atomic(name)
     for name in reversed(state.ASSERTIONS):
         ctx.kernel_delete_assertion_atomic(name)
-    from modules.files import vdisks
+    from modules.files import tree_scan, vdisks
+    tree_scan.stop()                            # наблюдатели закрыты, снос томов ниже сверку корней не зовёт
     # CANON-QUESTION: арх §2 — «unload: финальные дампы по save_policy», но unload синхронный, а дамп — асинхронный
     # акт (арх §10): при выгрузке тома сносятся без сохранения.
     for volume in state.VDISK_DYING.values_snapshot() + state.VDISKS.values_snapshot():
@@ -244,19 +255,21 @@ def unload(ctx):
 
 
 def get_i_state(ctx, capture, tool_activities):
-    """Виртуальные диски (лентовые точки живут в лентах, алиасы регистрируются заново)."""
-    from modules.files import vdisk_snapshots
-    return vdisk_snapshots.i_state(capture)
+    """Виртуальные диски и дерево файлов (ключ `tree`); лентовые точки живут в лентах, алиасы регистрируются заново."""
+    from modules.files import tree_model, tree_scan, vdisk_snapshots
+    return tree_model.combine(vdisk_snapshots.i_state(capture), tree_scan.i_state(capture))
 
 
 def get_p_state(ctx, capture, tool_activities, prev_i, prev_p_list):
-    from modules.files import vdisk_snapshots
-    return vdisk_snapshots.p_state(capture, prev_i, prev_p_list)
+    from modules.files import tree_model, tree_scan, vdisk_snapshots
+    return tree_model.combine(vdisk_snapshots.p_state(capture, prev_i, prev_p_list),
+                              tree_scan.p_state(capture, prev_i, prev_p_list))
 
 
 def restore_state(ctx, i_state, p_state_list, load_params):
-    from modules.files import vdisk_snapshots
+    from modules.files import tree_scan, vdisk_snapshots
     vdisk_snapshots.restore(i_state, p_state_list)
+    tree_scan.restore()
     return None
 
 

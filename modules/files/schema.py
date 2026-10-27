@@ -268,6 +268,21 @@ class VdisksSettings:
 
 
 @dataclasses.dataclass
+class SnapshotTreeSettings:
+    # Дерево файлов в кадрах снимков (письмо gui 27.10): бюджет кадра, потолок модели, журнал, забвение контекстов.
+    budget_bytes: int = 4 * 1024 * 1024
+    max_entries: int = 500000
+    journal_limit: int = 100000
+    context_idle_sec: int = 600
+
+    def __post_init__(self):
+        _range('snapshot_tree', 'budget_bytes', self.budget_bytes, 64 * 1024, 1024 ** 3)
+        _range('snapshot_tree', 'max_entries', self.max_entries, 1000, 10 ** 8)
+        _range('snapshot_tree', 'journal_limit', self.journal_limit, 1000, 10 ** 8)
+        _range('snapshot_tree', 'context_idle_sec', self.context_idle_sec, 10, 7 * 24 * 3600)
+
+
+@dataclasses.dataclass
 class FilesSettings:
     working_dir: WorkingDirSettings = dataclasses.field(default_factory=WorkingDirSettings)
     feed_projection: FeedProjectionSettings = dataclasses.field(default_factory=FeedProjectionSettings)
@@ -280,3 +295,4 @@ class FilesSettings:
     binary: BinarySettings = dataclasses.field(default_factory=BinarySettings)
     fuzzy: FuzzySettings = dataclasses.field(default_factory=FuzzySettings)
     vdisks: VdisksSettings = dataclasses.field(default_factory=VdisksSettings)
+    snapshot_tree: SnapshotTreeSettings = dataclasses.field(default_factory=SnapshotTreeSettings)
