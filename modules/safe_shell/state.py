@@ -19,6 +19,9 @@ HOST = None
 #: заменяются целиком одним присваиванием (читатели видят либо прежний, либо новый состав).
 COMMAND_PATHS = ()
 COMMANDS = {}
+#: Папки `lib/` модулей, давших файлы команд (порядок состава): воркер кладёт их в путь импорта — файл команд зовёт
+#: библиотеку своего модуля по короткому имени (`import microimg`), без своего поиска пути.
+COMMAND_LIBS = ()
 ASSERTIONS = ()
 PUBLIC_FUNCTIONS = ()
 TOOLS = ()
@@ -26,7 +29,7 @@ SUBSCRIPTIONS = ()
 
 
 def reset():
-    global CTX, SETTINGS, TEXTS, TEXT_INDEX, DOOR, ACCESS, HOST, COMMAND_PATHS, COMMANDS, ASSERTIONS
+    global CTX, SETTINGS, TEXTS, TEXT_INDEX, DOOR, ACCESS, HOST, COMMAND_PATHS, COMMANDS, COMMAND_LIBS, ASSERTIONS
     global PUBLIC_FUNCTIONS, TOOLS, SUBSCRIPTIONS
     CTX = None
     SETTINGS = None
@@ -37,6 +40,7 @@ def reset():
     HOST = None
     COMMAND_PATHS = ()
     COMMANDS = {}
+    COMMAND_LIBS = ()
     ASSERTIONS = ()
     PUBLIC_FUNCTIONS = ()
     TOOLS = ()

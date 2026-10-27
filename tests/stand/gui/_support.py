@@ -18,6 +18,7 @@ import unittest.mock
 
 from tests._support.frames import as_module
 from tests.base import ROOT
+from tests._support.fixtures import forget_foreign_packages
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase
 
 __all__ = ('GuiStandCase', 'MODULE', 'NET', 'PROBE', 'INDEX', 'SCRIPT', 'BIG', 'as_module')
@@ -82,6 +83,7 @@ class GuiStandCase(SnapshotsAsyncContractCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS)
+        forget_foreign_packages(module_set())
         self.report = self.kernel.modules.kernel_load_modules_non_atomic(module_set(), self.TABLE)
         self.wire = importlib.import_module('modules.net.wire')
         self.state = importlib.import_module('modules.gui.state')

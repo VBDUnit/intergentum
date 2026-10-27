@@ -1,0 +1,119 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Стенд вклада модуля изображений в интерфейс (`.gui`): настоящие модули `gui` и `images` и подставной `net` стенда
+gui в одном наборе. Скан gui находит просмотрщик, о модуле и субтитры без предупреждений; реестр просмотрщиков
+отдаёт типы картинок с бекендом; бекенд — публичная функция модуля — отвечает через `api` gui (тело чанка окнами).
+Фронт-часть просмотрщика (песочная страница) здесь не исполняется — браузера на стенде нет.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
+import importlib
+import os
+import shutil
+import tempfile
+import unittest
+import unittest.mock
+
+from tests.base import ROOT
+from tests._support.fixtures import forget_foreign_packages
+from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase
+
+GUI = 'gui'
+NET = 'net'
+IMAGES = 'images'
+NET_DIR = os.path.join(ROOT, 'tests', '_dummies', 'gui_stand', NET)
+VIEWER = 'images.image_viewer'
+_SET = []
+
+
+def gui_and_images():
+    """Папка набора: копии gui (с пустым фронтендом) и images, подставной net — одна на процесс тестов."""
+    if not _SET:
+        import atexit
+        folder = tempfile.mkdtemp(prefix='fmaos-images-gui-')
+        atexit.register(shutil.rmtree, folder, True)
+        ignore = shutil.ignore_patterns('__pycache__', 'tests')
+        for name in (GUI, IMAGES):
+            shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name), ignore=ignore)
+        shutil.copytree(NET_DIR, os.path.join(folder, NET), ignore=ignore)
+        frontend = os.path.join(folder, GUI, 'frontend')
+        os.makedirs(frontend, exist_ok=True)
+        with open(os.path.join(frontend, 'index.html'), 'wb') as stream:
+            stream.write(b'<!doctype html><title>images gui stand</title>')
+        _SET.append(folder)
+    return _SET[0]
+
+
+class ImagesGuiStandCase(SnapshotsAsyncContractCase):
+    TABLE = {GUI: {'critical': True}, NET: {'critical': True}, IMAGES: {'critical': True}}
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        patcher = unittest.mock.patch('webbrowser.open', return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.kernel = self.make_snapshot_kernel()
+        self.addAsyncCleanup(self._shutdown_pool)
+        forget_foreign_packages(gui_and_images())
+        self.kernel.modules.kernel_load_modules_non_atomic(gui_and_images(), self.TABLE)
+        self.gui = importlib.import_module('modules.gui.state')
+        self.assertTrue(await self.wait_for(lambda: self.gui.CONTRIBUTIONS is not None), 'скан .gui не прошёл')
+        self.lib = importlib.import_module(f'modules.{IMAGES}.lib.microimg')
+
+    async def _shutdown_pool(self):
+        await self.kernel.multimodal.shutdown_pool_async(emergency=True)
+
+
+class ViewerTest(ImagesGuiStandCase):
+    @staticmethod
+    def tga(width, height, bgr):
+        """Несжатый TGA 24 бита снизу вверх — руками: кодировщика tga у библиотеки нет."""
+        header = bytes((0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, width & 255, width >> 8, height & 255, height >> 8, 24, 0))
+        return header + bytes(bgr) * (width * height)
+
+    async def test_scan_takes_viewer_about_and_subtitles(self):
+        for code in ('gui.viewer_manifest_invalid', 'gui.gui_file_invalid'):
+            found = [n for n in self.notifications(self.kernel, code) if n.payload.get('module') == IMAGES]
+            self.assertEqual(found, [], code)
+        viewers = importlib.import_module('modules.gui.public.viewers')
+        registry = viewers.registry_value()
+        for content_type in ('image/png', 'image/svg+xml', 'image/emf', 'image/tga', 'image/x-icon'):
+            entry = registry.get(importlib.import_module('modules.images.state').CTX
+                                 .kernel_normalize_type_hint_atomic(content_type))
+            self.assertIsNotNone(entry, content_type)
+            self.assertEqual(entry['viewer'], VIEWER)
+            self.assertTrue(entry['interactive'] and entry['wants_wheel'] and entry['backend'])
+        contributions = self.gui.CONTRIBUTIONS
+        self.assertIn(IMAGES, {about.module for about in contributions.about})
+        self.assertTrue(any(module == IMAGES for module, _ in contributions.subtitles))
+        self.assertTrue(any(module == IMAGES for module, _ in contributions.announcements))
+
+    async def test_backend_turns_tga_into_png_through_the_gui_api(self):
+        chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
+            self.tga(6, 4, (1, 2, 3)), type_hint='image/tga', extension='tga')
+        api = importlib.import_module('modules.gui.server.viewers').ViewerApi(chunk)
+        public = importlib.import_module('modules.images.public.viewer')
+        content_type, data = await public.render_image_view(str(chunk.id), 'png', {}, api)
+        self.assertEqual(content_type, 'image/png')
+        self.assertEqual(data[:8], b'\x89PNG\r\n\x1a\n')
+        kind, info = await public.render_image_view(str(chunk.id), 'info', {}, api)
+        self.assertEqual((info['width_px'], info['height_px'], info['frame_count']), (6, 4, 1))
+
+    async def test_expected_refusals_are_answers_not_exceptions(self):
+        """Не картинка, нет кадра — ответ-структура с кодом (договор gui: исключение бекенда — поломка, 502 и
+        оповещение); тело чанка кадр берёт сам операцией `gui.body`, у бекенда её нет."""
+        public = importlib.import_module('modules.images.public.viewer')
+        viewer_api = importlib.import_module('modules.gui.server.viewers').ViewerApi
+        text = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(b'just text', type_hint=None,
+                                                                                 extension='bin')
+        self.assertEqual(await public.render_image_view(str(text.id), 'png', {}, viewer_api(text)),
+                         ('application/x-fmaos-record', {'error': 'not_image'}))
+        tga = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
+            self.tga(6, 4, (1, 2, 3)), type_hint='image/tga', extension='tga')
+        self.assertEqual(await public.render_image_view(str(tga.id), 'frame', {'index': 5}, viewer_api(tga)),
+                         ('application/x-fmaos-record', {'error': 'no_frame'}))
+        self.assertNotIn('body', public.OPS)
+
+
+if __name__ == '__main__':
+    unittest.main()

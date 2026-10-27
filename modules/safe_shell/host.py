@@ -7,9 +7,12 @@
 
 - процессы — акты ядра `proc.*` / `stdio.*` (талоны — в карантине ядра, от имени модуля);
 - данные запуска воркера — `sys.executable`, `sys.env.get`; запуск через `runpy` с путём либы первым — не `-m`
-  (пакет с именем либы в текущем каталоге системы исполнился бы вместо неё);
+  (пакет с именем либы в текущем каталоге системы исполнился бы вместо неё); следом в путь — папки `lib/` модулей,
+  давших команды (`set_import_paths`): файл команд зовёт библиотеку своего модуля по короткому имени;
 - файлы команд — загрузка по пути `importlib.util` (решение архитектора 20.10: код служебных подпапок модулей
-  грузится по пути, загружаемый файл сам под линтером);
+  грузится по пути, загружаемый файл сам под линтером); чужой файл объявляет команды через библиотеку по её
+  короткому имени (`from safeshell.declaration import command`), как в воркере, где она лежит первой в пути, — здесь
+  то же имя ведёт в копию модуля (`_library_alias`), тот же объект модуля, а не вторая загрузка;
 - часы — грубые рабочие часы ядра, сон — секундомер ядра; ожидание с пределом — в задаче вызывающего, срок стережёт
   один сторож на хост (выгружающемуся модулю ядро новых задач не даёт, а двери зовут и из подготовки к выгрузке);
 - фон — задачи модуля (`kernel_spawn_task_non_atomic`), условие и замок — `AsyncMonitor` слоя `sync/`.
@@ -23,11 +26,14 @@ import asyncio
 import importlib.util
 import itertools
 import os
+import sys
 
 from kernel.acts import names as act_names
 from kernel.clock import ClockWaitAbandonedError
 from sync.async_floor import AsyncManualResetEvent, AsyncMonitor, AsyncQueue
 from sync.collections_rw import ReadWriteDict
+from modules.safe_shell.lib import safeshell
+from modules.safe_shell.lib.safeshell import declaration, executor
 
 #: Байт за одно чтение насоса: размер трубы ОС по умолчанию (Linux — 64 КиБ); больше за раз всё равно не придёт.
 PUMP_CHUNK = 65536
@@ -42,6 +48,8 @@ INHERITED_ENV = ('SYSTEMROOT',)
 #: Префикс имён модулей, под которыми грузятся файлы команд: имя обязано быть своим у каждого файла (реестр отличает
 #: классы файла от импортированных по `__module__`).
 COMMAND_MODULE_PREFIX = 'safe_shell_command_'
+#: Короткое имя библиотеки, под которым чужие файлы команд её импортируют (в воркере оно настоящее).
+LIBRARY_NAME = 'safeshell'
 
 _END = object()
 
@@ -170,6 +178,7 @@ class ActsHost:
         self._deadline_ids = itertools.count(1)
         self._wake = AsyncManualResetEvent('safe_shell.deadlines.wake')
         self._watchdog = None
+        self._import_paths = ()
 
     def _alive(self):
         return self._ctx.is_alive
@@ -238,6 +247,12 @@ class ActsHost:
         if code is not None:
             handle.reaped = True
 
+    def set_import_paths(self, paths):
+        """Папки, которые воркеры, запущенные после этого, кладут в путь импорта следом за библиотекой (папки `lib/`
+        модулей, давших команды). Уже запущенные воркеры доживают со своим путём: состав сменился — библиотека гасит
+        простаивающие процессы прежнего состава сама."""
+        self._import_paths = tuple(paths)
+
     def worker_launch(self, launch):
         executable = self._act(act_names.EXECUTABLE_ACT_NAME).run().value
         env = {'PYTHONPATH': launch['package_root']}
@@ -247,6 +262,7 @@ class ActsHost:
                 env[name] = value
         env.update(launch.get('env') or {})
         bootstrap = (f'import sys, runpy; sys.path[0] = {launch["package_root"]!r}; '
+                     f'sys.path[1:1] = {list(self._import_paths)!r}; '
                      f'runpy.run_module({launch["module"]!r}, run_name="__main__", alter_sys=True)')
         return [executable, '-c', bootstrap], env
 
@@ -255,6 +271,7 @@ class ActsHost:
     def load_command_file(self, path):
         """Файл команды по пути — модулем под своим именем у каждого файла; нет файла — `FileNotFoundError`, упал при
         загрузке — его исключение как есть (реестр библиотеки превратит его в отказ регистрации с причиной)."""
+        _library_alias()
         name = f'{COMMAND_MODULE_PREFIX}{next(self._loaded)}_{os.path.splitext(os.path.basename(path))[0]}'
         spec = importlib.util.spec_from_file_location(name, path)
         if spec is None or spec.loader is None:
@@ -335,3 +352,12 @@ class ActsHost:
     def make_lock(self):
         """Замок (`async with`) — то же условие слоя `sync/` без ожидания сигналов."""
         return _Condition(self._alive, 'safe_shell.lock')
+
+
+def _library_alias():
+    """Короткое имя библиотеки и её подмодулей в `sys.modules` — псевдонимы модулей копии, которой пользуется реестр
+    (объявление команды, найденное по короткому имени, обязано быть тем же классом, что видит реестр, — вторая
+    загрузка дала бы другой). Ставится перед каждой загрузкой файла: имя ведёт в текущую копию."""
+    prefix = safeshell.__name__
+    for module in (safeshell, declaration, executor):
+        sys.modules[LIBRARY_NAME + module.__name__[len(prefix):]] = module

@@ -218,7 +218,7 @@ class PublicTest(ShellStandCase):
 class CompositionTest(ShellStandCase):
     async def test_conflicting_file_is_refused_and_reported(self):
         from modules.safe_shell import catalog
-        paths, commands = catalog.compose((('intruder', catalog.builtin_paths()[0]),))
+        paths, commands, libs = catalog.compose((('intruder', catalog.builtin_paths()[0]),))
         self.assertEqual(paths, catalog.builtin_paths())
         self.assertEqual(len(self.notifications(self.kernel, 'safe_shell.command_conflict')), 1)
 

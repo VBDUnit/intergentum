@@ -14,6 +14,7 @@ import shutil
 import tempfile
 
 from tests.base import ROOT
+from tests._support.fixtures import forget_foreign_packages
 from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
 
 __all__ = ('HAS_IMAGES', 'HeavyStandCase', 'MODULE', 'TOOL', 'module_set')
@@ -56,6 +57,7 @@ class HeavyStandCase(ToolsAsyncContractCase):
         table = {MODULE: {'critical': True}}
         if HAS_IMAGES:
             table[IMAGES] = {'critical': False}
+        forget_foreign_packages(module_set())
         self.kernel.modules.kernel_load_modules_non_atomic(module_set(), table)
         self.room_id, self.root = self.room(self.kernel)
         self.module_state = importlib.import_module(f'modules.{MODULE}.state')

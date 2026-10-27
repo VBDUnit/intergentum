@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+[[line]]
+ru = "Нарисуй схему процесса из этих шагов"
+en = "Draw a flow diagram of these steps"
+
+[[line]]
+ru = "Построй график по этим данным"
+en = "Plot a chart from this data"
+
+[[line]]
+ru = "Подпиши картинку и поставь водяной знак"
+en = "Caption the picture and add a watermark"
+
+[[line]]
+ru = "Собери из этих кадров анимацию"
+en = "Make an animation from these frames"

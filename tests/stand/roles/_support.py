@@ -16,6 +16,7 @@ import tempfile
 
 from tests._support.frames import as_module
 from tests.base import ROOT
+from tests._support.fixtures import forget_foreign_packages
 from tests.contract.kernel.tools_manager._support import TOOL_FINISHED, A, ToolsAsyncContractCase, as_activity
 
 __all__ = ('RolesStandCase', 'A', 'as_module', 'as_activity', 'MODULE', 'SHELF', 'TESTER', 'role_text', 'Outcome')
@@ -274,6 +275,7 @@ class RolesStandCase(ToolsAsyncContractCase):
         self.kernel = self.make_tools_kernel()
         self.acts = self.kernel.activities
         self.tools = self.kernel.tools
+        forget_foreign_packages(module_set())
         self.kernel.modules.kernel_load_modules_non_atomic(module_set(), self.TABLE)
         with as_module(TESTER):
             self.kernel.globals.kernel_global_set_atomic('working_dir', self.workdir)

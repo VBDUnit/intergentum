@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Бекенд-часть просмотрщика изображений (решение владельца 26.10; договор gui — арх gui §8, v26.109). Только рендер
+для показа, ничего не меняет.
+
+Тело чанка кадр берёт сам общей операцией gui `gui.body`; браузер показывает png, jpeg, gif, apng, bmp, ico и svg (svg
+— через `<img>`: скрипты и внешние ссылки в таком режиме не исполняются, очистка не нужна). Бекенд нужен для того, чего
+браузер не покажет:
+- `op = "png"` — tga, qoi, pcx, pnm, xbm, xpm, tiff, dib → png (декодер и png-кодировщик модуля в пуле воркеров;
+  анимация — apng);
+- `op = "svg"` — emf и wmf → svg (конвертер модуля в пуле);
+- `op = "frame"` (`args.index`) — один кадр анимации png (покадровый просмотр);
+- `op = "info"` — размеры, число кадров и их длительности словарём.
+
+Ожидаемый отказ (не картинка, вектор там, где нужен растр, нет такого кадра, битый файл) — ответ-структура
+`{'error': код}`: кадр показывает человеку свою надпись по коду. Исключение — только поломка (неизвестная `op` —
+ошибка вызывающего кода): gui отвечает 502 и пишет оповещение (договор gui, ответ 27.10 п. 8)."""
+from kernel.multimodal import EffectorExecutionError
+from modules.images import formats, measure, raw, state
+from modules.images.tools.common import effector, save
+from modules.images.lib import microimg
+
+OPS = ('png', 'svg', 'frame', 'info')
+STRUCT = 'application/x-fmaos-record'
+#: Коды ожидаемых отказов — кадр знает их и пишет человеку на языке окна.
+NOT_IMAGE, NOT_RASTER, NOT_METAFILE, NO_FRAME, BROKEN = 'not_image', 'not_raster', 'not_metafile', 'no_frame', 'broken'
+
+
+class _Refused(Exception):
+    """Ожидаемый отказ показа: код для кадра."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+async def _chunk(api):
+    data = bytes(await api.read_all_async())
+    return state.CTX.kernel_create_binary_chunk_from_bytes_atomic(data, type_hint=api.type_hint, extension='bin'), data
+
+
+def _format(data):
+    fmt = formats.recognize(data[:formats.HEAD])
+    if fmt is None:
+        raise _Refused(NOT_IMAGE)
+    return fmt
+
+
+async def _decoded(chunk, data):
+    fmt = _format(data)
+    if fmt.vector:
+        raise _Refused(NOT_RASTER)
+    decoded = await effector(f'decoder_image_{fmt.name}').invoke_async(chunk)
+    return await raw.read(decoded)
+
+
+async def _bytes(chunk):
+    return bytes(await chunk.read_all_async())
+
+
+async def _render(op, args, api):
+    chunk, data = await _chunk(api)
+    if op == 'info':
+        fmt = _format(data)
+        m = measure.from_data(data)
+        durations = []
+        if not fmt.vector and m.frame_count > 1:
+            durations = [frame.duration_ms for frame in microimg.probe(data).frame_metas]
+        return STRUCT, {'width_px': m.width_px, 'height_px': m.height_px, 'frame_count': m.frame_count,
+                        'durations_ms': durations, 'format': m.format}
+    if op == 'svg':
+        if _format(data).name not in ('emf', 'wmf'):
+            raise _Refused(NOT_METAFILE)
+        made = await effector('converter_image_metafile_to_svg').invoke_async(chunk)
+        return 'image/svg+xml', await _bytes(made)
+    image = await _decoded(chunk, data)
+    if op == 'frame':
+        index = int(args.get('index', 0))
+        if not 0 <= index < image.meta.frame_count:
+            raise _Refused(NO_FRAME)
+        image = microimg.still_animation(image.frames[index])
+    encoded = await save(image, None, 'apng' if image.meta.frame_count > 1 else 'png')
+    return encoded.type_hint, await _bytes(encoded)
+
+
+async def render_image_view(chunk_id, op, args, api):
+    """Публичная функция (асинхронная): `(content_type, payload)` — байты для браузера либо словарь."""
+    if op not in OPS:
+        raise ValueError(f'op is one of {", ".join(OPS)}, got {op!r}')
+    try:
+        return await _render(op, args, api)
+    except _Refused as refusal:
+        return STRUCT, {'error': refusal.code}
+    except (microimg.ImageError, EffectorExecutionError):
+        return STRUCT, {'error': BROKEN}
+
+
+FUNCTIONS = (('render_image_view', render_image_view,
+              'Бекенд просмотрщика изображений: png для форматов, которых браузер не показывает, svg для emf/wmf, '
+              'кадр анимации, сведения.'),)
