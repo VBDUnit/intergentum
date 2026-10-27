@@ -199,7 +199,7 @@ async-аргументов одного вызова = ОДИН вопрос (в
 | `[server].tls_cert` / `tls_key` | text | пути серт-пары → HTTPS | пути | пусто |
 | `[server].open_browser` | bool | открывать браузер при старте | — | **true** (**[🔧 v26.98]** решение 22.10) |
 | `[server].users` | список | именованные токены {name, token} | — | пусто (один автотокен) |
-| `[rights].tools` | список | **[🔧 v26.83: решение архитектора 23.10]** тулы, на которые gui при старте выдаёт себе права (через модуль ролей, сила — `[rights].strength`): те, что он зовёт сам | имена тулов | `send_message`, `send_message_interroom`, `send_to_all`, `send_to_all_interroom`, `cancel_wait`, `change_language` |
+| `[rights].tools` | список | **[🔧 v26.83: решение архитектора 23.10]** тулы, на которые gui при старте выдаёт себе права (через модуль ролей, сила — `[rights].strength`): те, что он зовёт сам | имена тулов | `send_message`, `send_message_interroom`, `send_to_all`, `send_to_all_interroom`, `cancel_wait`, `change_language`, `create_agent` (**[🔧 v26.107: решение архитектора 27.10 — «Создать агента» зовёт сам интерфейс]**) |
 | `[rights].strength` | enum | **[🔧 v26.82: решение архитектора 23.10]** сила прав, которые gui выдаёт себе сам (`.gui/rights/` модулей и `[rights].tools`; **[🔧 v26.83]**): `strong` — всегда сильное; `weak` — всегда слабое (`extended_tool`); `room_root` — сильное, если эта GUI-активность — корень комнаты, иначе слабое | strong / weak / room_root | **room_root** |
 | `[stream].fps` | int | **[🔧 v26.104: решение архитектора 26.10]** сколько раз в секунду мир снимается и уходит в браузеры (тихий мир — пульс 4 байта) | 1…20 | **10** |
 | `[stream].ring_size` | int | кольцо докатки (событий) | ≥16 | 512 |
