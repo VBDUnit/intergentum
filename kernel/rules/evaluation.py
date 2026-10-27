@@ -81,6 +81,21 @@ class CheckLevel:
         return manager
 
     @property
+    def activities(self):
+        """Менеджер активностей — родословная для утверждений `activity.*` (решение архитектора 27.10); нет —
+        `AssertionUnavailableError`."""
+        provider = getattr(self.env, 'activities', None)
+        manager = provider() if provider is not None else None
+        if manager is None:
+            raise AssertionUnavailableError('менеджера активностей нет в этом окружении — утверждение о родословной '
+                                            'проверить нечем')
+        return manager
+
+    @property
+    def caller(self):
+        return self.context.caller
+
+    @property
     def wants_reason(self):
         return self.reason_depth != 0
 
