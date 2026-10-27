@@ -4,7 +4,7 @@
 # Расхождение хеша — отказ прогона: канон меняется вердиктом архитектора, а не по дороге.
 
 [files]
-"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "3e6b50b482edcc5783682775dd9aa72d"
+"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "028c7e55a689a8a105f72d80cfc58f71"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "ee2d980c3179b42916a564b117781b12"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "0473ed4adca0acda11d1f7969951e7a3"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "e439f85ab1a2cb6aa71c6683b1ed684c"
@@ -56,7 +56,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "d2e0b51c64c868b6e4259480ae21c73b"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "2e16814db4edc1ba336d02863e3c2a2c"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "3aa252d568d95fd0830e13afd38fe474"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "b74beeb65380e3d93edc53d9f07a24d6"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "170e6ce5d052e298b12c948f4d08af9d"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "0c374f828a250c2f060867f07c225eae"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "2ff593db96cb10ebf4c3dad087755ea9"
@@ -69,7 +69,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_loop_guard.md" = "07b80328b67040eeab9769f3597e8765"
 "docs_ru/canon/architecture/modules/architecture_module_mail.md" = "163f5d9473d24bbf8cd888243b256cf5"
 "docs_ru/canon/architecture/modules/architecture_module_mcp_server.md" = "6c70c67bb91404aacf3d69c8ca0c70f6"
-"docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md" = "c07f787636effdd4c97f878a8f9ebc96"
+"docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md" = "34a8203f1de0bacadd83ac142be74071"
 "docs_ru/canon/architecture/modules/architecture_module_messengers.md" = "8a1c8df9760f0a59f231706a3ef7dde9"
 "docs_ru/canon/architecture/modules/architecture_module_net.md" = "74d2c08ce5d9f7f0c453481bd1f1b289"
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
@@ -107,7 +107,7 @@
 "docs_ru/canon/concept/kernel/concept_085_generation_sync.md" = "5b6b3bf62517cf490ad60c456ffb64a8"
 "docs_ru/canon/concept/kernel/concept_090_snapshots.md" = "992986ccccf9ca40e1f855b7d1869798"
 "docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "b30de81eed70a8ed2b9aa1191becd6ac"
-"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "562c2209c8f10646b8e4ba2d5b764b1b"
+"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "628992359c55c6b4967a2d078bd49699"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
 "docs_ru/canon/concept/modules/concept_module_audio.md" = "3c520312d1c8e50d3ce0c5e0c60d7a23"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "9b39278d4e2d76e1622948e1ac516eaf"
@@ -136,7 +136,7 @@
 "docs_ru/canon/concept/modules/concept_module_loop_guard.md" = "5a4dd8efbb9d017d6823aaa2be8fe94c"
 "docs_ru/canon/concept/modules/concept_module_mail.md" = "1952e3bf066d38b7a91ee3c235025619"
 "docs_ru/canon/concept/modules/concept_module_mcp_server.md" = "4469e44f13aabaec17bb4c0435501393"
-"docs_ru/canon/concept/modules/concept_module_mcp_tools.md" = "6fc66a0ee070512ee69c930cf6577d09"
+"docs_ru/canon/concept/modules/concept_module_mcp_tools.md" = "3e4908dc90d34529397b9bcb78ac76cc"
 "docs_ru/canon/concept/modules/concept_module_messengers.md" = "11aeaff6cf374edf76a6af8119da5989"
 "docs_ru/canon/concept/modules/concept_module_net.md" = "71af446525d850e8f18da87340996958"
 "docs_ru/canon/concept/modules/concept_module_peripherals.md" = "dacc668cac69f476c44d6d40a597e09c"
@@ -776,4 +776,14 @@ files = 153
 [[history]]
 date = "2026-10-27"
 verdict = "v26.108: решение архитектора 27.10, вариант (а) — новое значение секрета текстом настроек не пишется (SettingsSecretTextError), задаётся одной дверью kernel_set_settings_secret_async; тул write_secret_setting базовых тулов (секретный аргумент, only_direct_resolution, таймаут 190); write_settings отказывает с подсказкой; концепт 060 и базовых тулов, приложение разметки §7, арх gui"
+files = 153
+
+[[history]]
+date = "2026-10-27"
+verdict = "v26.109: решение архитектора 27.10 — общие операции gui для просмотрщиков (viewer.call с op gui.info / gui.body / gui.asset отвечает сам модуль gui, с бекенд-частью и без)"
+files = 153
+
+[[history]]
+date = "2026-10-27"
+verdict = "v26.110: модуль mcp_tools по этапам М1–М8 и ответам архитектора В1–В9 — адаптеры (ContinueYamlAdapter, CodexTomlAdapter, JSON с комментариями), init через all_modules_loaded, имена и аргументы аватаров, mcp.tool/mcp.config/mcp.output_schema/mcp_tools.progress, акты proc.spawn/stdio/net/sys и gui.browser.open, коды mcp_tools.*, пороги [limits.overflow], ингибитор, журнал сервера, resource_link через resources/read, бинарь в памяти, политика подъёма, /, Streamable HTTP/SSE, OAuth 2.1, наблюдатель файлов ядра, поиск чужих клиентов, настройки и подписки; таймаут аватаров 600; реестр 120; концепт"
 files = 153
