@@ -17,7 +17,8 @@
 - главная комната ещё не поднята — параллельную корневую раньше неё создавать нельзя (навык `modules` §12а);
 - модель не ответила в срок `[sampling].timeout_sec` или ответ длиннее `[limits].max_llm_answer_len`.
 
-Мультимодальные части запроса (картинки, звук) модели пока не передаются — в тексте запроса их место отмечено.
+Картинки и звук запроса едут в сообщении агенту бинарными чанками с подсказкой типа; показать ли их модели — решает
+инференс по политикам контент-модулей (модуль MCP о типах контента не знает).
 """
 from kernel.clock import ClockWaitAbandonedError
 from kernel.entities.activity import AgentActivityParams
@@ -25,8 +26,10 @@ from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.modules import FUNCTION_ATOMIC
+from kernel.notifications import SEVERITY_WARNING
 from modules.mcp_tools import state
 from modules.mcp_tools.feedback import limits
+from modules.mcp_tools.lib.mcpwire import content as wire_content
 from modules.mcp_tools.servers.connection import RequestRefused
 from sync.async_floor import AsyncManualResetEvent
 
@@ -52,28 +55,69 @@ def inference_available(ctx):
                for info in ctx.kernel_get_module_public_functions_atomic(INFERENCE))
 
 
-def _content_text(content):
-    blocks = content if isinstance(content, list) else [content]
-    out = []
-    for block in blocks:
-        if isinstance(block, dict) and block.get('type') == 'text' and isinstance(block.get('text'), str):
-            out.append(block['text'])
-        elif isinstance(block, dict):
-            out.append(f'[{block.get("type", "?")}: не передано модели]')
-    return '\n'.join(out)
+#: Виды блоков запроса к модели, которые едут бинарным чанком (спека: `image`, `audio` — `data` base64 + `mimeType`).
+BINARY_BLOCKS = ('image', 'audio')
 
 
-def prompt_text(params):
-    """Запрос сервера → текст первого сообщения агента."""
+def prompt_parts(params):
+    """Запрос сервера → части первого сообщения агента по порядку: строки текста и тройки
+    `('binary', base64, mimeType)` для картинок и звука. Роль — подписью перед содержимым сообщения."""
     parts = []
     system = params.get('systemPrompt')
     if isinstance(system, str) and system.strip():
         parts.append(f'System: {system.strip()}')
     for message in params.get('messages') or ():
-        if isinstance(message, dict):
-            role = message.get('role') if isinstance(message.get('role'), str) else 'user'
-            parts.append(f'{role.capitalize()}: {_content_text(message.get("content"))}')
-    return '\n\n'.join(parts)
+        if not isinstance(message, dict):
+            continue
+        role = message.get('role') if isinstance(message.get('role'), str) else 'user'
+        content = message.get('content')
+        blocks = content if isinstance(content, list) else [content]
+        parts.append(f'{role.capitalize()}:')
+        for block in blocks:
+            if not isinstance(block, dict):
+                continue
+            kind = block.get('type')
+            if kind == 'text' and isinstance(block.get('text'), str):
+                parts.append(block['text'])
+            elif kind in BINARY_BLOCKS and isinstance(block.get('data'), str):
+                parts.append(('binary', block['data'], block.get('mimeType') if isinstance(block.get('mimeType'), str)
+                              else None))
+            else:
+                parts.append(f'[{kind or "?"}: не передано модели]')
+    return parts
+
+
+def prompt_text(parts):
+    """Текстовая часть запроса — для лимита длины и проверки «не пуст»."""
+    return '\n'.join(part for part in parts if isinstance(part, str))
+
+
+def prompt_chunks(ctx, server, parts, limit):
+    """Части → чанки сообщения: соседние строки — один текстовый чанк, картинка и звук — бинарный чанк с подсказкой
+    типа из `mimeType` (показать ли его модели — решает инференс по политикам контент-модулей). Блок больше `limit`
+    байт — текстовая заглушка и WARNING `mcp_tools.binary_dropped`."""
+    chunks, text = [], []
+
+    def flush():
+        if text:
+            chunks.append(TextChunk('\n'.join(text)))
+            text.clear()
+    for part in parts:
+        if isinstance(part, str):
+            text.append(part)
+            continue
+        _, data, mime_type = part
+        size = wire_content.decoded_size(data)
+        if size > limit:
+            ctx.kernel_notify_atomic(SEVERITY_WARNING, 'mcp_tools.binary_dropped',
+                                     f'сервер MCP {server!r}: вложение запроса к модели {size} байт сверх {limit}')
+            text.append(f'[вложение {size} байт отброшено: сверх лимита]')
+            continue
+        flush()
+        hint = ctx.kernel_normalize_type_hint_atomic(mime_type) if mime_type else None
+        chunks.append(ctx.kernel_create_binary_chunk_from_bytes_atomic(wire_content.decode_base64(data), type_hint=hint))
+    flush()
+    return tuple(chunks)
 
 
 def on_meta_changed(payload):
@@ -108,7 +152,8 @@ async def on_create_message(connection, request):
     ctx = connection.ctx
     settings = connection.settings
     params = request.params or {}
-    text = prompt_text(params)
+    parts = prompt_parts(params)
+    text = prompt_text(parts)
     await connection.inhibit_async(limits.LLM)
     try:
         connection.limiter.check(limits.LLM, len(text), settings.limits.max_llm_request_len)
@@ -135,7 +180,8 @@ async def on_create_message(connection, request):
         # агент не отвечает), и генерация начинается уже с лимитом ответа.
         ctx.kernel_call_module_function_atomic(INFERENCE, ADJUST, agent_id, {MAX_TOKENS: limit})
         state.SAMPLING_WAITS.set(agent_id.value, event)
-        ctx.kernel_add_message_atomic(agent_id, Message((TextChunk(text),), author=room_id))
+        chunks = prompt_chunks(ctx, connection.server.name, parts, settings.limits.max_binary_in_bytes)
+        ctx.kernel_add_message_atomic(agent_id, Message(chunks, author=room_id))
         try:
             arrived = await ctx.kernel_create_stopwatch_atomic(settings.sampling.timeout_sec).wait_async(
                 event, sanity=lambda: ctx.kernel_find_activity_atomic(agent_id) is not None)

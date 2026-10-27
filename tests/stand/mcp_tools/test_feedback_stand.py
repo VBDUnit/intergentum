@@ -4,6 +4,7 @@
 первым и последним, чужой токен отброшен; лимиты — сверх потолка уведомление отброшено с предупреждением, на
 N-м превышении сервер остановлен; без модуля инференса возможность `sampling` не объявляется, и сервер получает
 отказ. Запросы к модели с настоящим инференсом — `scenario_sampling.py`."""
+import importlib
 import json
 
 from tests.stand.mcp_tools._support import McpStandCase, server_entry
@@ -106,3 +107,38 @@ class InhibitorOffTest(InhibitorTest):
     async def test_pauses_grow_over_the_free_number(self):
         self.assertLess(await self.timed_log_call(), 1.5)
         self.assertEqual(len(self.logs()), self.COUNT)
+
+
+class SamplingContentTest(McpStandCase):
+    """Запрос сервера к модели с картинкой: текст — текстовым чанком, картинка — бинарным с подсказкой типа на своём
+    месте; сверх лимита — заглушка и WARNING."""
+    SERVERS = {}
+    WAIT_FOR = ()
+    PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+
+    def parts(self):
+        sampling = importlib.import_module('modules.mcp_tools.feedback.sampling')
+        return sampling, sampling.prompt_parts({'systemPrompt': 'Be brief.', 'messages': [
+            {'role': 'user', 'content': [{'type': 'text', 'text': 'What is on it?'},
+                                         {'type': 'image', 'data': self.PNG, 'mimeType': 'image/png'}]},
+            {'role': 'assistant', 'content': {'type': 'text', 'text': 'A dot.'}}]})
+
+    async def test_image_becomes_a_binary_chunk(self):
+        sampling, parts = self.parts()
+        ctx = importlib.import_module('modules.mcp_tools.state').CTX
+        chunks = sampling.prompt_chunks(ctx, 'ref', parts, 1 << 20)
+        self.assertEqual(len(chunks), 3)
+        self.assertEqual(chunks[0].text, 'System: Be brief.\nUser:\nWhat is on it?')
+        self.assertFalse(hasattr(chunks[1], 'text'), 'картинка — бинарным чанком')
+        self.assertIn('png', str(chunks[1].type_hint).lower())
+        self.assertEqual(chunks[2].text, 'Assistant:\nA dot.')
+        self.assertNotIn('png', sampling.prompt_text(parts).lower(), 'лимит длины — по тексту, без base64')
+        self.assert_no_warnings(self.kernel)
+
+    async def test_oversized_image_is_dropped(self):
+        sampling, parts = self.parts()
+        ctx = importlib.import_module('modules.mcp_tools.state').CTX
+        chunks = sampling.prompt_chunks(ctx, 'ref', parts, 10)
+        self.assertEqual(len(chunks), 1)
+        self.assertIn('отброшено', chunks[0].text)
+        self.assertIn('mcp_tools.binary_dropped', [n.code for n in self.kernel.notifications.ring_snapshot()])
