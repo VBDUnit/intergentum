@@ -1242,7 +1242,9 @@ _EMPTY_DETAILS = MappingProxyType({})
 
 
 def _empty_details():
-    # Умолчание фабрикой: до Python 3.12 у mappingproxy нет __hash__, и dataclasses считает его изменяемым.
+    """Default for format_details. A factory, not a plain default: before Python
+    3.12 a mappingproxy has no __hash__, and dataclasses refuses an unhashable
+    default as "mutable" -- the class would not even be defined on 3.11."""
     return _EMPTY_DETAILS
 
 
