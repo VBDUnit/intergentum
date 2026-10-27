@@ -104,27 +104,19 @@ def flop(image):
     return microimg.flip_h(as_animation(image))
 
 
-#: Пометка EXIF «как держали камеру» (тег 0x0112) → (поворот по часовой ×90°, отразить по горизонтали до поворота);
-#: 1 и неизвестное — картинка уже прямая. Таблица — как `exif_transpose` у Pillow.
-EXIF_TURNS = {2: (0, True), 3: (2, False), 4: (2, True), 5: (3, True), 6: (1, False), 7: (1, True), 8: (3, False)}
+#: Пометки EXIF «как держали камеру» (тег 0x0112), при которых снимок лежит не прямо, и те из них, где стороны
+#: меняются местами (5…8 — поворот на четверть). Ставит прямо либа: `microimg.upright` (1.2.0+).
+EXIF_TURNED = frozenset((2, 3, 4, 5, 6, 7, 8))
+EXIF_SIDEWAYS = frozenset((5, 6, 7, 8))
 
 
 def exif_orientation(data):
     """Пометка EXIF о повороте снимка по шапке файла (сейчас её отдаёт только jpeg) либо `None`."""
     meta = microimg.probe(data)
     for details in (meta.format_details, meta.frame_metas[0].format_details if meta.frame_metas else None):
-        if details is not None and details.get('exif_orientation') is not None:      # словарь либо mappingproxy
+        if details is not None and details.get('exif_orientation') is not None:      # словарь только для чтения
             return details['exif_orientation']
     return None
-
-
-def upright(image, orientation):
-    """Поставить снимок прямо по пометке EXIF: зрячая модель видит то же, что человек на экране."""
-    turns, mirror = EXIF_TURNS.get(orientation, (0, False))
-    image = as_animation(image)
-    if mirror:
-        image = microimg.flip_h(image)
-    return microimg.rotate90(image, turns) if turns else image
 
 
 def extent(image, width, height, background=(0, 0, 0, 0), x=0, y=0):

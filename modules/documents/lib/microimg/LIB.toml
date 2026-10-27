@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-# копия той же версии, что в modules/images/lib/microimg
 name = "microimg"
-version = ""    # проставляет либописатель
-source_repo = ""    # проставляет либописатель
-status = "ready"    # ready / checking / in_progress / frozen
+version = "1.3.0"
+source_repo = "поставка microimg 1.3.0 (27.10.2026)"
+source_commit = ""
+status = "ready"
 mirrors = []
 binary_paths = []

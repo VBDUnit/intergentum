@@ -8,22 +8,22 @@
 | archivelib | archives |  |  | ready | да |  |
 | microbarcode | documents | 1.0 |  | ready | да |  |
 | microdoc | documents |  |  | in_progress | да |  |
-| microimg | documents |  |  | ready | да | ДА |
+| microimg | documents | 1.3.0 | поставка microimg 1.3.0 (27.10.2026) | ready | да |  |
 | microplotlib | documents |  |  | ready | да |  |
 | microqrdetect | documents | 0.1 |  | checking | да |  |
 | patchlib | files | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
 | vbdisk | files | 0.14.0 | поставка vbdisk 0.14.0 (23.10.2026) | ready | да |  |
 | markup | gui | 0.1.0 | оригинал — modules/gui/lib/markup | in_progress | да |  |
-| microimg | images | 1.1.0 |  | ready | да | ДА |
+| microimg | images | 1.3.0 | поставка microimg 1.3.0 (27.10.2026) | ready | да |  |
 | httpwire | inference | 0.4.0 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
 | mcpwire | mcp_tools | 0.1.0 | оригинал — modules/mcp_tools/lib/mcpwire | in_progress | да |  |
 | httpwire | net | 0.4.0 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
 | facade_kit | python_scripts | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026), файл typhon_heavy/facade_kit.py | ready | да |  |
 | milieu_fs | python_scripts | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026), папка facades/ | ready | да |  |
 | patchlib | safe_shell | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
-| safeshell | safe_shell | 0.4.1 | поставка SafeShell 0.4.1 (27.10.2026) | ready | да |  |
+| safeshell | safe_shell | 0.4.2 | поставка SafeShell 0.4.2 (27.10.2026) | ready | да |  |
 | milieu_fs | typhon_heavy | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026), папка facades/ | ready | да |  |
-| typhon_heavy | typhon_heavy | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026) | ready | да |  |
+| typhon_heavy | typhon_heavy | 0.8.0 | поставка TyphonHeavy 0.8.0 (27.10.2026) | ready | да |  |
 | typhon_light | typhon_light | 0.6.6 | поставка TyphonLight 0.6.6 (21.10.2026) | ready | да |  |
 
 ## Ожидаемые либы (план; переезжают в таблицу по мере появления папок)

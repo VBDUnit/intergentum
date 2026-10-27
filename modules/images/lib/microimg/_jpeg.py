@@ -1063,9 +1063,58 @@ def decode_jpeg(data, limits=_core.DEFAULT, want_format=None, scale=1, gamma="of
                             scale, native, want_format, h)
 
 
+def _tri_row(c, n):
+    """One row of samples doubled by the triangle filter, x4 scale: each output
+    sample is 3 parts of its own source sample and 1 part of the neighbour on its
+    side (edges repeat). `c` is a list of ints; returns 2*n ints."""
+    left = [c[0]] + c[:n - 1]
+    right = c[1:n] + [c[n - 1]]
+    out = [0] * (2 * n)
+    out[0::2] = [3 * a + b for a, b in zip(c, left)]
+    out[1::2] = [3 * a + b for a, b in zip(c, right)]
+    return out
+
+
+def _upsample_plane(plane, pw, rh, rv, cw, ch, aw, ah, h):
+    """A subsampled plane (cw x ch real samples, row stride pw) brought to aw x ah
+    with the triangle filter: JFIF sites a chroma sample at the CENTRE of the
+    luma samples it covers, so a full-resolution sample lies 1/4 of a chroma
+    step from its own chroma sample and 3/4 from the neighbour -- weights 3:1 per
+    doubled axis (bilinear interpolation between the sample centres). rh / rv
+    are 1 or 2 (the doubling per axis). Returns a bytearray of aw*ah."""
+    out = h.alloc_bytes(aw * ah)
+    h.stress(1 + (aw * ah) // 256)                 # the whole pass, coarse
+    rows = [list(plane[r * pw:r * pw + cw]) for r in range(ch)]
+    if rh == 2:                                    # horizontal first, once per source row
+        rows = [_tri_row(r, cw)[:aw] for r in rows]
+    else:
+        rows = [r[:aw] for r in rows]
+    shift = (2 if rh == 2 else 0) + (2 if rv == 2 else 0)
+    bias = (1 << shift) >> 1
+    for y in range(ah):
+        if rv == 2:
+            near = y >> 1
+            far = near - 1 if not (y & 1) else near + 1
+            if near >= ch:
+                near = ch - 1
+            if far < 0:
+                far = 0
+            elif far >= ch:
+                far = ch - 1
+            vals = [(3 * u + v + bias) >> shift for u, v in zip(rows[near], rows[far])]
+        else:
+            vals = [(v + bias) >> shift for v in rows[y if y < ch else ch - 1]]
+        o = y * aw
+        out[o:o + aw] = bytes(vals)
+    return out
+
+
 def _assemble_output(planes, plane_w, sof, color_space, store_full, out_w, out_h,
                      W, H, Hmax, Vmax, gamma_full_reduce, scale, native, want_format, h):
-    """Nearest chroma upsample + colour convert of decoded sample planes -> BGR8.
+    """Chroma upsample + colour convert of decoded sample planes -> BGR8. A plane
+    subsampled 2:1 in either axis is upsampled with the triangle filter (centred
+    chroma siting, as JFIF defines it); other ratios, and planes at most two
+    samples wide, take the nearest sample.
     For store_full we convert at full resolution; gamma_full_reduce then averages
     that in linear light down to ceil(W/scale). Shared by baseline + progressive."""
     aw = W if store_full else out_w
@@ -1117,6 +1166,25 @@ def _assemble_output(planes, plane_w, sof, color_space, store_full, out_w, out_h
         pw0, pw1, pw2 = pw[0], pw[1], pw[2]
         no_sub = (hc[0] == Hmax and hc[1] == Hmax and hc[2] == Hmax and
                   vc[0] == Vmax and vc[1] == Vmax and vc[2] == Vmax)
+        if not no_sub and all(Hmax in (c, 2 * c) and Vmax in (v, 2 * v)
+                              for c, v in zip(hc, vc)) and \
+                all(-(-aw * c // Hmax) > 2 for c in hc):
+            # 2:1 subsampling (4:2:0, 4:2:2, 4:4:0): triangle-filter every
+            # subsampled plane to full size, then convert as if not subsampled.
+            # A plane only 1-2 samples wide has no neighbour to weigh and keeps
+            # the nearest sample (as libjpeg does: the same pixels as Pillow).
+            p = list(p); pw = list(pw)
+            for i in range(3):
+                rh, rv = Hmax // hc[i], Vmax // vc[i]
+                if rh == 1 and rv == 1:
+                    continue
+                cw = min(-(-aw // rh), pw[i])
+                ch = min(-(-ah // rv), len(p[i]) // pw[i])
+                p[i] = _upsample_plane(p[i], pw[i], rh, rv, cw, ch, aw, ah, h)
+                pw[i] = aw
+            p0, p1, p2 = p[0], p[1], p[2]
+            pw0, pw1, pw2 = pw[0], pw[1], pw[2]
+            no_sub = True
         if not no_sub:
             # precompute per-component column index (avoids a // per pixel)
             cx0 = [(x * hc[0]) // Hmax for x in range(aw)]
