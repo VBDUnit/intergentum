@@ -264,6 +264,14 @@ async def set_tool_grant(activity_id, tool_name, grant_spec, mode, extended=Fals
     raise GrantError(f'право на «{tool_name}»: лента менялась все {CAS_ATTEMPTS} попыток подряд — запись не легла')
 
 
+def replace_role_pack(ctx, activity_id, messages):
+    """Ролевая пачка — тем же слоем (установка роли лежит поверх Grant-API): одной атомарной операцией ядра заменить
+    все сообщения с `role_filepath` по всей ленте набором (вместе с пачками навыков под этой ролью); не нашлось —
+    положить набор в начало ленты; пустой набор — снять. Вернуть вынутые сообщения."""
+    return ctx.kernel_replace_messages_by_meta_atomic(activity_id, ROLE_PATH_KEY, tuple(messages), False,
+                                                      insert_at=0 if messages else None)
+
+
 def remove_tool_grant(activity_id, tool_name, markers=()):
     """Снять право с этими метками → было ли; ролевое — отказ (его снимает установка роли)."""
     ctx = state.CTX
