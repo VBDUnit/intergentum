@@ -132,8 +132,22 @@ PROTECTED_SYNC_ACT_NAMES = (PROTECTED_READ_ACT_NAME, PROTECTED_READ_GENERATION_A
 PROTECTED_LOCK_ACT_NAME = 'protected.lock'
 PROTECTED_UNLOCK_ACT_NAME = 'protected.unlock'
 PROTECTED_LOCK_ACT_NAMES = (PROTECTED_LOCK_ACT_NAME, PROTECTED_UNLOCK_ACT_NAME)
+#: Хранилища ключей ОС для главного ключа (решение архитектора 24.10: все три ОС); только синхронные — их зовёт шаг
+#: записи или чтения хранилища, у асинхронных дверей он уже в пуле слоя.
+PROTECTED_DPAPI_PROTECT_ACT_NAME = 'protected.keystore.dpapi.protect'
+PROTECTED_DPAPI_UNPROTECT_ACT_NAME = 'protected.keystore.dpapi.unprotect'
+PROTECTED_KEYCHAIN_STORE_ACT_NAME = 'protected.keystore.keychain.store'
+PROTECTED_KEYCHAIN_LOAD_ACT_NAME = 'protected.keystore.keychain.load'
+PROTECTED_KEYCHAIN_REMOVE_ACT_NAME = 'protected.keystore.keychain.remove'
+PROTECTED_SECRET_SERVICE_STORE_ACT_NAME = 'protected.keystore.secret_service.store'
+PROTECTED_SECRET_SERVICE_LOAD_ACT_NAME = 'protected.keystore.secret_service.load'
+PROTECTED_SECRET_SERVICE_REMOVE_ACT_NAME = 'protected.keystore.secret_service.remove'
+PROTECTED_KEYSTORE_ACT_NAMES = (PROTECTED_DPAPI_PROTECT_ACT_NAME, PROTECTED_DPAPI_UNPROTECT_ACT_NAME,
+                                PROTECTED_KEYCHAIN_STORE_ACT_NAME, PROTECTED_KEYCHAIN_LOAD_ACT_NAME,
+                                PROTECTED_KEYCHAIN_REMOVE_ACT_NAME, PROTECTED_SECRET_SERVICE_STORE_ACT_NAME,
+                                PROTECTED_SECRET_SERVICE_LOAD_ACT_NAME, PROTECTED_SECRET_SERVICE_REMOVE_ACT_NAME)
 PROTECTED_ACT_NAMES = (PROTECTED_SYNC_ACT_NAMES + tuple(f'{name}_async' for name in PROTECTED_SYNC_ACT_NAMES)
-                       + PROTECTED_LOCK_ACT_NAMES)
+                       + PROTECTED_LOCK_ACT_NAMES + PROTECTED_KEYSTORE_ACT_NAMES)
 
 # --- домен `watch`: наблюдение за файлами ОС (приватные; менеджер блоков и наблюдатель настроек менеджера модулей) ---
 WATCH_BEGIN_ACT_NAME = 'watch.begin'

@@ -71,7 +71,7 @@ class BatchAndOrderTest(_PumpMixin, ChannelsContractCase):
         # Вставки в середину — не добавления: они едут вторым уровнем с якорем (ТЗ 1.15и; test_feed_changes.py).
         adding = {f'after_{operation}' for name, _scope, operation in declared_operation_events()
                   if name.startswith('after_') and any(part in operation for part in
-                                                       ('add_message', 'add_multi', 'replace_or_add',
+                                                       ('add_message', 'add_universe_message', 'add_multi', 'replace_or_add',
                                                         'tool_call_message'))}
         self.assertEqual(set(MESSAGE_ADDED_EVENTS), adding)
         self.assertEqual(len(set(MESSAGE_ADDED_EVENTS)), len(MESSAGE_ADDED_EVENTS))

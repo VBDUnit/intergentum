@@ -14,9 +14,10 @@
 держателя): прочитать текущую версию, изменить, проверить лимиты, запечатать свежими случайными байтами, положить
 одним актом `protected.commit`. Поверх файла, который не читается ни в одной версии, не пишется никогда.
 
-Главный ключ — 32 случайных байта в файле рядом с системой (`protected_settings_key_path`; по умолчанию —
+Главный ключ — 32 случайных байта; его запись — файл рядом с системой (`protected_settings_key_path`; по умолчанию —
 `local.bin` рядом с `kernel_table.toml`); создаётся под своим замком при первой записи, если его нет и у модуля нет
-файла хранилища. Хранилища ключей ОС — следующий этап ТЗ."""
+файла хранилища. Сам ключ хранит хранилище ключей ОС (Windows — DPAPI, macOS — связка ключей, Linux — Secret
+Service), а файл — блоб или имя элемента; нет хранилища или оно не отвечает — ключ лежит в файле как есть, с WARNING."""
 import contextlib
 import os
 
@@ -24,6 +25,7 @@ from kernel.acts import names as act_names
 from kernel.launch_config import SYSTEM_ROOT
 from kernel.lib import module_hash
 from kernel.lib.cipher import suite
+from kernel.acts.errors import ActRefusedRuntimeError
 from kernel.modules.errors import (ProtectedSettingsCorruptedError, ProtectedSettingsKeyError,
                                    ProtectedSettingsLimitError)
 from kernel.notifications import SEVERITY_CRITICAL, SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
@@ -38,12 +40,25 @@ KEY_FILE = 'local.bin'
 KEY_LOCK_SUFFIX = '.lock'
 #: Временный файл записи ключа (тело акта `protected.key_write`: временный файл, сброс, подмена).
 TMP_SUFFIX = '.tmp'
-#: Запись файла ключа: сигнатура, версия, способ хранения (0 — ключ как есть; хранилища ОС — следующий этап), ключ.
+#: Запись файла ключа: сигнатура, версия, способ хранения, данные способа. Способ пишется при создании ключа, и
+#: читается ключ тем же способом — без угадывания (черновик архитектуры §7).
 KEY_MAGIC = suite.MAGIC
 KEY_VERSION = 1
-KEY_PLAIN = 0
 KEY_HEADER_BYTES = len(KEY_MAGIC) + 2
-KEY_RECORD_BYTES = KEY_HEADER_BYTES + suite.MASTER_BYTES
+#: Ключ как есть (запасной путь: хранилища ключей ОС нет) — данные: 32 байта ключа.
+KEY_PLAIN = 0
+#: Windows, DPAPI учётной записи — данные: блоб DPAPI с ключом.
+KEY_DPAPI = 1
+#: macOS, связка ключей — данные: имя учётной записи элемента (ASCII).
+KEY_KEYCHAIN = 2
+#: Linux, Secret Service — данные: значение атрибута `id` элемента (ASCII).
+KEY_SECRET_SERVICE = 3
+KEY_METHODS = (KEY_PLAIN, KEY_DPAPI, KEY_KEYCHAIN, KEY_SECRET_SERVICE)
+#: Имя службы элемента в связке ключей и атрибут `application` в Secret Service — нейтральное (решение 24.10).
+KEYSTORE_SERVICE = 'settings-key'
+KEYSTORE_LABEL = 'settings key'
+#: Способ по ОС (`sys.platform`: система); иной ОС — сразу запасной путь.
+_OS_METHODS = {'Windows': KEY_DPAPI, 'Darwin': KEY_KEYCHAIN, 'Linux': KEY_SECRET_SERVICE}
 
 
 def check_path(path, max_chars):
@@ -110,10 +125,16 @@ class ProtectedStore:
         #: Объекты приватных актов `protected.*` — берутся при старте менеджера модулей от имени ядра (как у менеджера
         #: блоков): от имени модуля приватный акт не находится по построению.
         self._acts = {}
+        #: Способ хранения нового ключа по ОС (`bind_acts`); запасной путь объявляется один раз на процесс.
+        self._os_method = KEY_PLAIN
+        self._unprotected_reported = Atomic(0)
 
     def bind_acts(self, acts):
         self._acts = {name: acts.kernel_get_act_atomic(name)
-                      for name in act_names.PROTECTED_SYNC_ACT_NAMES + act_names.PROTECTED_LOCK_ACT_NAMES}
+                      for name in act_names.PROTECTED_SYNC_ACT_NAMES + act_names.PROTECTED_LOCK_ACT_NAMES
+                      + act_names.PROTECTED_KEYSTORE_ACT_NAMES}
+        system = acts.kernel_get_act_atomic(act_names.PLATFORM_ACT_NAME).run().value.system
+        self._os_method = _OS_METHODS.get(system, KEY_PLAIN)
 
     @property
     def _settings(self):
@@ -146,15 +167,65 @@ class ProtectedStore:
     # --- ключ ---
 
     def _read_key(self):
+        """Главный ключ или `None` — файла ключа нет. Ключ не раскрывается (формат, чужая учётная запись, хранилище
+        ОС недоступно или элемент пропал) — `ProtectedSettingsKeyError`: новый ключ поверх не создаётся."""
         path = self.key_path()
         data = self._act(act_names.PROTECTED_KEY_READ_ACT_NAME).run(path).value
         if data is None:
             return None
-        if (len(data) != KEY_RECORD_BYTES or data[:len(KEY_MAGIC)] != KEY_MAGIC
-                or data[len(KEY_MAGIC)] != KEY_VERSION or data[len(KEY_MAGIC) + 1] != KEY_PLAIN):
-            raise ProtectedSettingsKeyError(f'файл главного ключа {path} не читается (формат): новый ключ поверх не '
-                                            f'создаётся, защищённые настройки модулей недоступны')
-        return data[KEY_HEADER_BYTES:]
+        if (len(data) < KEY_HEADER_BYTES or data[:len(KEY_MAGIC)] != KEY_MAGIC or data[len(KEY_MAGIC)] != KEY_VERSION
+                or data[len(KEY_MAGIC) + 1] not in KEY_METHODS):
+            raise self._key_unreadable(path, 'формат файла')
+        method, payload = data[len(KEY_MAGIC) + 1], data[KEY_HEADER_BYTES:]
+        try:
+            if method == KEY_PLAIN:
+                key = payload
+            elif method == KEY_DPAPI:
+                key = self._act(act_names.PROTECTED_DPAPI_UNPROTECT_ACT_NAME).run(payload).value
+            elif method == KEY_KEYCHAIN:
+                key = self._act(act_names.PROTECTED_KEYCHAIN_LOAD_ACT_NAME).run(
+                    KEYSTORE_SERVICE, payload.decode('ascii')).value
+            else:
+                key = self._act(act_names.PROTECTED_SECRET_SERVICE_LOAD_ACT_NAME).run(
+                    self._attributes(payload.decode('ascii'))).value
+        except (ActRefusedRuntimeError, UnicodeDecodeError) as error:
+            raise self._key_unreadable(path, str(error)) from None
+        if key is None or len(key) != suite.MASTER_BYTES:
+            raise self._key_unreadable(path, 'в хранилище ключей ОС нет элемента ключа или он не того размера')
+        return key
+
+    @staticmethod
+    def _key_unreadable(path, reason):
+        return ProtectedSettingsKeyError(f'главный ключ защищённых настроек ({path}) не раскрывается: {reason}; новый '
+                                         f'ключ поверх не создаётся, защищённые настройки модулей недоступны')
+
+    @staticmethod
+    def _attributes(item_id):
+        return {'application': KEYSTORE_SERVICE, 'id': item_id}
+
+    def _seal_key(self, key):
+        """Запись файла ключа: хранилищем ключей ОС, где оно есть и отвечает; иначе — ключ как есть с WARNING раз
+        на процесс."""
+        method = self._os_method
+        try:
+            if method == KEY_DPAPI:
+                return KEY_DPAPI, self._act(act_names.PROTECTED_DPAPI_PROTECT_ACT_NAME).run(key).value
+            if method in (KEY_KEYCHAIN, KEY_SECRET_SERVICE):
+                item_id = self._kernel.kernel_random_bytes_atomic(16).hex()
+                if method == KEY_KEYCHAIN:
+                    self._act(act_names.PROTECTED_KEYCHAIN_STORE_ACT_NAME).run(KEYSTORE_SERVICE, item_id, key)
+                else:
+                    self._act(act_names.PROTECTED_SECRET_SERVICE_STORE_ACT_NAME).run(
+                        KEYSTORE_LABEL, self._attributes(item_id), key)
+                return method, item_id.encode('ascii')
+        except ActRefusedRuntimeError as error:
+            reason = str(error)
+        else:
+            reason = 'на этой ОС хранилища ключей нет'
+        if self._unprotected_reported.increment() == 0:
+            self._notify(SEVERITY_WARNING, 'modules.protected_settings_key_unprotected',
+                         f'главный ключ защищённых настроек лежит файлом без защиты ОС: {reason}')
+        return KEY_PLAIN, key
 
     def _key_lost(self, module):
         if self._key_lost_reported.increment() == 0:
@@ -171,10 +242,12 @@ class ProtectedStore:
             key = self._read_key()
             if key is None:
                 key = self._kernel.kernel_random_bytes_atomic(suite.MASTER_BYTES)
-                record = KEY_MAGIC + bytes((KEY_VERSION, KEY_PLAIN)) + key
-                self._act(act_names.PROTECTED_KEY_WRITE_ACT_NAME).run(path, record)
+                method, payload = self._seal_key(key)
+                self._act(act_names.PROTECTED_KEY_WRITE_ACT_NAME).run(
+                    path, KEY_MAGIC + bytes((KEY_VERSION, method)) + payload)
                 self._notify(SEVERITY_INFO, 'modules.protected_settings_key_created',
-                             'создан главный ключ защищённых настроек (файлом)')
+                             f'создан главный ключ защищённых настроек (способ {method}: '
+                             f'{"файлом" if method == KEY_PLAIN else "хранилищем ключей ОС"})')
             return key
 
     # --- чтение ---

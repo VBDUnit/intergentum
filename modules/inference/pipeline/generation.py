@@ -23,7 +23,7 @@ from modules.inference.build import sampling
 from modules.inference.metrics import bank
 from modules.inference.pipeline import gate, retry
 from modules.inference.pipeline.answer import AnswerWriter
-from modules.inference.providers import knowledge, selection
+from modules.inference.providers import knowledge, manager, selection
 from modules.inference.providers.families import base as families
 from modules.inference.public import events
 
@@ -204,7 +204,8 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
     begin = ctx.kernel_get_act_atomic(BEGIN)
     try:
         talon = (await begin.run_async(provider.family, provider.dialect, provider.base_url, model,
-                                       serialize(request, quirks), options, provider.token)).value
+                                       serialize(request, quirks), options,
+                                       await manager.token_async(ctx, provider))).value
     except OSError as error:
         return retry.classify(error, quirks), error, None, anchor
     epoch = state.EPOCH.get()

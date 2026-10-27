@@ -3,6 +3,9 @@
 """Общее для конвейера: ключи меты (реестр 120) и чтение меты снимка сообщения."""
 SCANNED_KEY = 'recognizer.scanned'
 IMPORT_KEY = 'import'
+#: Метка потока «отсюда ушло наружу» сообщению вызова — из `auto_export_mark` тула (концепт 044, реестр 120).
+EXPORT_KEY = 'export'
+AUTO_EXPORT_MARK_KEY = 'auto_export_mark'
 ANSWER_KEY = 'answer'
 TYPE_KEY = 'type'
 TYPE_TOOL = 'tool'
@@ -22,6 +25,10 @@ ARGS_KEY = 'recognizer.args'
 REFUSED_KEY = 'recognizer.refused'
 REMARK_DEBT_KEY = 'recognizer.remark_debt'
 MALFORMED_KEY = 'recognizer.malformed_suspect'
+#: Прерывание тула чужим сообщением под слотом (канон v26.100): мета тула и метка сообщения-сигнала в его ленте.
+INTERRUPT_ON_NEWER_KEY = 'interrupt_on_newer_message'
+INTERRUPT_KEY = 'recognizer.interrupt'
+INTERRUPT_COMMAND = '/interrupt'
 AUTHOR_OVERRIDE_USER = 'user'
 
 

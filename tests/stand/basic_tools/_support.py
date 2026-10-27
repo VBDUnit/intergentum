@@ -23,13 +23,16 @@ from tests.base import ROOT
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase
 from tests.contract.kernel.tools_manager._support import A, as_activity
 
-__all__ = ('BasicToolsStandCase', 'A', 'as_module', 'as_activity', 'MODULE', 'TESTER', 'BEFORE_DELETE', 'OUTCOME_RESULT',
+__all__ = ('BasicToolsStandCase', 'A', 'as_module', 'as_activity', 'MODULE', 'SECRET_OWNER', 'TESTER', 'BEFORE_DELETE', 'OUTCOME_RESULT',
            'OUTCOME_ERROR', 'OUTCOME_STOPPED', 'TOOL_FINISHED', 'Outcome')
 
 MODULE = 'basic_tools'
 TESTER = 'tester'
 BEFORE_DELETE = 'before_kernel_delete_activity_atomic'
 SOURCE_DIR = os.path.join(ROOT, 'modules', MODULE)
+#: Модуль-фикстура с секретными полями в `settings.toml` — адресат тула `write_secret_setting`.
+SECRET_OWNER = 'secret_owner'
+SECRET_OWNER_DIR = os.path.join(ROOT, 'tests', '_dummies', 'modules_manager', 'settings_secrets', SECRET_OWNER)
 #: Период грубых часов ядра в стенде: секундомеры ожиданий тикают быстро, тест видит каждый такт.
 CLOCK_PERIOD_MS = 50
 _SET = []
@@ -45,6 +48,7 @@ def module_set():
         atexit.register(shutil.rmtree, folder, True)
         shutil.copytree(SOURCE_DIR, os.path.join(folder, MODULE), ignore=shutil.ignore_patterns('__pycache__', 'tests'))
         _add_stand_guard(os.path.join(folder, MODULE, 'settings.toml'))
+        shutil.copytree(SECRET_OWNER_DIR, os.path.join(folder, SECRET_OWNER), ignore=shutil.ignore_patterns('__pycache__'))
         _SET.append(folder)
     return _SET[0]
 

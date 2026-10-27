@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Права GUI-активности на тулы настроек (канон v26.95; решение архитектора 27.10): окно настроек читает и пишет
+# файлы настроек, секрет задаёт одним полем. Тулы — only_direct_resolution: работают, только если право сильное
+# (GUI — корень своей комнаты); у вложенного GUI окно настроек недоступно — так задумано.
+- tool: read_settings
+  arguments:
+    target:
+      constraint: |
+        assert: const.true
+- tool: write_settings
+  arguments:
+    target:
+      constraint: |
+        assert: const.true
+    content:
+      constraint: |
+        assert: const.true
+    expect:
+      constraint: |
+        assert: const.true
+- tool: write_secret_setting
+  arguments:
+    target:
+      constraint: |
+        assert: const.true
+    field:
+      constraint: |
+        assert: const.true
+    value:
+      constraint: |
+        assert: const.true

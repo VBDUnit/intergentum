@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Фикстура секретных полей (ТЗ TZ_kernel_protected_settings §2.8): ключ-секрет, секреты в наборе сущностей.
+#@ type = "secret"
+api_token = ""
+plain = "visible"
+
+[module]
+name = "secret_owner"
+
+#@ type = "entities"
+#@ template.token = { type = "secret", default = "" }
+[providers]
+
+[providers.alpha]
+url = "https://alpha.invalid"
+token = "sk-hand-1992-alpha"   # вписан руками: ядро забирает при загрузке
+
+[providers.beta]
+url = "https://beta.invalid"
+token = ""

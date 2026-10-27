@@ -77,6 +77,20 @@ class TomlFileUpdater:
                 after()
             return info
 
+    def replace_bytes_at_load(self, path, data):
+        """Записать байты той же процедурой синхронно и без замка пути — только при загрузке модулей, до `init`: у
+        файла ещё нет писателей (секреты, вписанные руками, ядро забирает и затирает в файле — ТЗ
+        `TZ_kernel_protected_settings` §2.8)."""
+        get = self._kernel.acts.kernel_get_act_atomic
+        temporary = path + TEMPORARY_SUFFIX
+        try:
+            get(act_names.FS_FILE_WRITE_ACT_NAME).run(temporary, data, True)
+            get(act_names.FS_FILE_RENAME_ACT_NAME).run(temporary, path)
+        except BaseException:
+            if get(act_names.FS_FILE_EXISTS_ACT_NAME).run(temporary).value:
+                get(act_names.FS_FILE_DELETE_ACT_NAME).run(temporary)
+            raise
+
     async def _rewrite_async(self, path, changes):
         data = await self.read_bytes_async(path)
         text = data.decode('utf-8-sig') if data is not None else ''

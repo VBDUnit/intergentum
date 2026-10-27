@@ -202,7 +202,8 @@ class SettingsListTest(ReachCase):
         self.assertEqual(names[0], 'kernel')
         self.assertIn('gui', names)
         self.assertIn('basic_tools', names)
-        self.assertEqual((value['read'], value['write']), (False, False), 'права на тулы настроек у GUI нет')
+        self.assertEqual((value['read'], value['write']), (True, True),
+                         'права на тулы настроек — из .gui/rights базовых тулов (решение архитектора 27.10)')
         self.assertEqual({item['pending'] for item in value['files']}, {None}, 'без чтения не известно')
         icons = {item['name']: (item['icon_type'], item['icon']) for item in value['files']}
         self.assertEqual(icons['gui_probe'][0], 'image/svg+xml', 'иконка настроек модуля из его .gui')

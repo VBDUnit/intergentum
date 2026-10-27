@@ -14,8 +14,9 @@ from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from modules.basic_tools import state
 from modules.basic_tools import texts
-from modules.basic_tools.common import (MODULE, argument, find, in_my_room, is_agent, is_tool_or_room, mark, me,
-                                            message_text, own_marks, parse_id, parse_positive)
+from modules.basic_tools.common import (INTERRUPT_ON_NEWER_KEY, MODULE, argument, find, in_my_room, is_agent,
+                                            is_interrupt, is_tool_or_room, mark, me, message_text, own_marks,
+                                            parse_id, parse_positive)
 from sync.async_floor import AsyncManualResetEvent
 from sync.base import running_loop_or_none
 
@@ -31,7 +32,7 @@ class Waiting:
     """Ждущее тело: цель, своя лента, событие побудки и две ячейки — «смерть цели + снимок последнего непустого»
     и «отмена оператором + причина» (заполняют синхронные обработчики модуля, будят из потока цикла)."""
 
-    __slots__ = ('target_id', 'own_id', 'loop', 'event', 'death', 'cancel')
+    __slots__ = ('target_id', 'own_id', 'loop', 'event', 'death', 'cancel', 'interrupted')
 
     def __init__(self, target_id, own_id):
         self.target_id = target_id
@@ -40,6 +41,8 @@ class Waiting:
         self.event = AsyncManualResetEvent(name='basic_tools.wait')
         self.death = None
         self.cancel = None
+        #: Под слотом ответа появилось чужое сообщение — сигнал модуля распознавания (канон v26.100).
+        self.interrupted = False
 
     def wake(self):
         if self.loop is not None:
@@ -141,6 +144,8 @@ async def wait_for(me_activity, target, total, *, progress_id=None, already=0, w
     try:
         if not state.CTX.kernel_activity_exists_atomic(target.id) and waiting.death is None:
             return texts.text('already_finished', target=target.id.value)
+        if any(is_interrupt(message) for message in state.CTX.kernel_get_feed_messages_non_atomic(me_activity.id)):
+            return texts.text('interrupted')         # сигнал лёг раньше, чем ждун встал в индекс
         remaining = None if total is None else max(0, total - already)
         stopwatch = state.CTX.kernel_create_stopwatch_atomic(remaining)
         interval = state.SETTINGS.wait.progress_interval_sec
@@ -152,6 +157,8 @@ async def wait_for(me_activity, target, total, *, progress_id=None, already=0, w
             woke = await slice_watch.wait_async(waiting.event)
             if waiting.death is not None:
                 return answer_finished(target.id, waiting.death)
+            if waiting.interrupted:
+                return texts.text('interrupted')
             if waiting.cancel is not None:
                 if waiting.cancel is UNLOADING:
                     return texts.text('unloading')
@@ -224,6 +231,8 @@ async def wait_tool(target_activity_id, timeout_sec=None):
     return await _wait_impl(target_activity_id, timeout_sec, 'tool')
 
 
+#: Чужое сообщение под слотом ответа прерывает ожидание (канон v26.100): агент, который ждёт, не глохнет.
+INTERRUPTIBLE = ((INTERRUPT_ON_NEWER_KEY, True),)
 EXPECTED_KINDS = {'wait_activity': None, 'wait_agent': 'agent', 'wait_tool': 'tool'}
 ARGUMENTS = (argument('target_activity_id', 'id активности своей комнаты, которую ждать',
                       'id of the activity of your room to wait for'),
@@ -233,16 +242,16 @@ WAIT_ACTIVITY = dict(
     name='wait_activity',
     description={'ru': 'Дождаться завершения активности своей комнаты и получить её последнее непустое сообщение.',
                  'en': 'Wait until an activity of your room finishes and get its last non-empty message.'},
-    arguments=ARGUMENTS, required=True, default_timeout=0)
+    arguments=ARGUMENTS, required=True, default_timeout=0, meta=INTERRUPTIBLE)
 WAIT_AGENT = dict(
     name='wait_agent',
     description={'ru': 'Дождаться завершения агента своей комнаты и получить его последнее непустое сообщение.',
                  'en': 'Wait until an agent of your room finishes and get its last non-empty message.'},
-    arguments=ARGUMENTS, required=True, default_timeout=0)
+    arguments=ARGUMENTS, required=True, default_timeout=0, meta=INTERRUPTIBLE)
 WAIT_TOOL = dict(
     name='wait_tool',
     description={'ru': 'Дождаться завершения тула или комнаты своей комнаты и получить последнее непустое сообщение.',
                  'en': 'Wait until a tool or a room of your room finishes and get the last non-empty message.'},
-    arguments=ARGUMENTS, required=True, default_timeout=0)
+    arguments=ARGUMENTS, required=True, default_timeout=0, meta=INTERRUPTIBLE)
 
 TOOLS = ((WAIT_ACTIVITY, wait_activity), (WAIT_AGENT, wait_agent), (WAIT_TOOL, wait_tool))

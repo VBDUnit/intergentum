@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль подключения внешних тулов MCP (архитектура модуля mcp_tools §13; ТЗ модуля §4.2).
+
+[module]
+name = "mcp_tools"
+
+#@ title = { ru = "Конфиги серверов", en = "Server configs" }
+[configs]
+#@ title = { ru = "Файлы конфигов", en = "Config files" }
+#@ help = { ru = "Файлы со списком серверов MCP в любом поддержанном формате (mcp.json LM Studio и Claude, VS Code, Zed, Continue, Codex). Путь без папки — в папке модуля. Порядок — приоритет: при совпадении имён тулов имя достаётся файлу ближе к началу.", en = "Files listing MCP servers in any supported format (LM Studio and Claude mcp.json, VS Code, Zed, Continue, Codex). A path without a folder is in the module folder. Order is priority: when tool names clash, the name goes to the file closer to the start." }
+#@ default = ["mcp.json"]
+files = ["mcp.json"]
+
+#@ title = { ru = "Обязательность по файлам", en = "Required by file" }
+#@ help = { ru = "Путь файла → true или false: обязательны ли по умолчанию тулы серверов этого файла (точечные пометки сильнее).", en = "File path → true or false: whether tools of this file's servers are required by default (pinpoint marks win)." }
+[configs.file_required]
+
+#@ title = { ru = "Префиксы серверов", en = "Server prefixes" }
+#@ help = { ru = "Имя сервера → префикс имён всех его тулов (gh_ → gh_search_issues). Совпадение имени с чужим тулом — ошибка регистрации: префикс задал человек, ему и чинить.", en = "Server name → prefix for all its tool names (gh_ → gh_search_issues). A clash with another tool is a registration error: a person set the prefix, a person fixes it." }
+[configs.prefix]
+
+#@ title = { ru = "Тулы-аватары", en = "Avatar tools" }
+[tools]
+#@ title = { ru = "Обязательны по умолчанию", en = "Required by default" }
+#@ help = { ru = "Показывать ли модели описания тулов MCP всегда (как в классических агентных системах) или только по раскрытию группы сервера.", en = "Whether the model always sees MCP tool descriptions (as in classic agent systems) or only when the server group is expanded." }
+#@ default = true
+required_default = true
+#@ title = { ru = "Порог опциональности", en = "Optional threshold" }
+#@ help = { ru = "Сервер с числом тулов больше этого — его тулы опциональные в группе сервера (экономия контекста); точечные пометки сильнее порога.", en = "A server with more tools than this has its tools optional in the server group (saves context); pinpoint marks win over the threshold." }
+#@ default = 20
+optional_over = 20
+#@ title = { ru = "Таймаут вызова, с", en = "Call timeout, s" }
+#@ help = { ru = "Потолок жизни одного вызова тула MCP (класс «сетевые сессии»). 0 — без срока. Отдельный тул — секция [tool_timeouts].", en = "Lifetime cap of one MCP tool call (\"network sessions\" class). 0 — no limit. A single tool — the [tool_timeouts] section." }
+#@ default = 600
+timeout_sec = 600
+
+#@ title = { ru = "Обязательность тулов", en = "Tool required marks" }
+#@ help = { ru = "Таблица [tools.required.<сервер>]: имя тула MCP → true или false. Сильнее всех прочих правил.", en = "Table [tools.required.<server>]: MCP tool name → true or false. Wins over all other rules." }
+[tools.required]
+
+#@ title = { ru = "Свои имена тулов", en = "Custom tool names" }
+#@ help = { ru = "Таблица [tools.rename.<сервер>]: имя тула MCP → основное имя аватара в системе (не алиас).", en = "Table [tools.rename.<server>]: MCP tool name → the avatar's main name in the system (not an alias)." }
+[tools.rename]
+
+#@ title = { ru = "Протокол", en = "Protocol" }
+[protocol]
+#@ title = { ru = "Версии протокола", en = "Protocol versions" }
+#@ help = { ru = "Какие версии MCP разрешены, по предпочтению: первая предлагается серверу, ответ вне списка — разрыв.", en = "Allowed MCP versions by preference: the first is offered to the server, an answer outside the list — disconnect." }
+#@ default = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+#@ title = { ru = "Ожидание ответа сервера, с", en = "Server answer wait, s" }
+#@ help = { ru = "Сколько ждать ответа на служебные запросы: рукопожатие, списки тулов, ресурсов и промптов. Вызов тула ждёт до своего таймаута.", en = "How long to wait for service requests: handshake, tool, resource and prompt lists. A tool call waits until its own timeout." }
+#@ default = 60
+request_timeout_sec = 60
+#@ title = { ru = "Потолок сообщения, МБ", en = "Message cap, MB" }
+#@ help = { ru = "Самое длинное сообщение от сервера; длиннее — отбрасывается с предупреждением.", en = "The longest message from a server; longer ones are dropped with a warning." }
+#@ default = 64
+max_frame_mb = 64
+#@ title = { ru = "Потолок ждущих запросов", en = "Pending requests cap" }
+#@ help = { ru = "Сколько запросов одного сервера могут ждать ответа одновременно.", en = "How many requests to one server may await an answer at once." }
+#@ default = 1000
+max_pending = 1000
+
+#@ title = { ru = "Локальные серверы (stdio)", en = "Local servers (stdio)" }
+[stdio]
+#@ title = { ru = "Вежливая остановка, с", en = "Polite stop, s" }
+#@ help = { ru = "Сколько ждать выхода сервера после закрытия его входа, прежде чем снять процесс вместе с потомками.", en = "How long to wait for a server to exit after its input closes before killing the process with its children." }
+#@ default = 5
+kill_grace_sec = 5
+#@ title = { ru = "Наследуемое окружение", en = "Inherited environment" }
+#@ help = { ru = "Переменные окружения системы, которые получает сервер сверх своих из конфига. Остальное окружение (ключи, токены) серверу не отдаётся.", en = "System environment variables a server gets on top of its own from the config. The rest (keys, tokens) is not given to the server." }
+#@ default = ["HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER", "APPDATA", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "PROCESSOR_ARCHITECTURE", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "USERNAME", "USERPROFILE", "PROGRAMFILES"]
+inherit_env = ["HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER", "APPDATA", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "PROCESSOR_ARCHITECTURE", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "USERNAME", "USERPROFILE", "PROGRAMFILES"]
+#@ title = { ru = "Хвост stderr, КБ", en = "stderr tail, KB" }
+#@ help = { ru = "Сколько последних килобайт диагностики сервера (stderr) показать агенту, когда сервер упал. 0 — не показывать.", en = "How many last kilobytes of server diagnostics (stderr) to show the agent when the server dies. 0 — none." }
+#@ default = 4
+stderr_tail_kb = 4
+
+#@ title = { ru = "Лимиты", en = "Limits" }
+[limits]
+#@ title = { ru = "Бинарный ответ, байт", en = "Binary answer, bytes" }
+#@ help = { ru = "Потолок одного бинарного блока ответа (картинка, звук, файл); больше — заглушка вместо блока и предупреждение.", en = "Cap of one binary answer block (image, audio, file); larger — a placeholder instead and a warning." }
+#@ default = 67108864
+max_binary_in_bytes = 67108864

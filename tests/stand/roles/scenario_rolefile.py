@@ -64,7 +64,7 @@ class RoleFileTest(RolesStandCase):
         self.refused(role_text('coding').replace('name: coding\n', ''))
 
     async def test_broken_yaml(self):
-        self.refused(role_text('coding', extra='deny: [a, b]'))
+        self.refused(role_text('coding', extra='deny: &a x'))
 
     async def test_no_header(self):
         self.refused('You are a role without a header.\n')

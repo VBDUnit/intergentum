@@ -133,6 +133,8 @@ class BootstrapStandCase(ProcessRoomStandCase):
         global_settings = os.path.join(folder, 'global_settings.toml')
         with open(global_settings, 'w', encoding='utf-8') as stream:
             stream.write(f'block_swap_dir = {toml_value(swap)}\nkernel_language = "en"\n')
+            # Главный ключ защищённых настроек — в папке набора, не рядом с `kernel_table.toml` репозитория.
+            stream.write(f'protected_settings_key_path = {toml_value(os.path.join(folder, "local.bin"))}\n')
             for key, value in (settings_extra or {}).items():
                 stream.write(f'{key} = {toml_value(value)}\n')
         return target, global_settings

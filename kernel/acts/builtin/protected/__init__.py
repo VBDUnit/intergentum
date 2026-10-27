@@ -18,12 +18,15 @@ import os
 
 from kernel.acts import names as act_names
 from kernel.acts.builtin._shared import check_bytes, check_path, diag, step_sanity
+from kernel.acts.builtin.protected import keystore
 from kernel.acts.errors import ActRefusedValueError
 from kernel.acts.model import KIND_BARE, PRIVATE, SYNC, ASYNC, ActArgument
 from sync.shared_memory import FileRangeMutex, LockFile
 from sync.threads import run_blocking
 
 READ = ('filesystem', 'local')
+#: Хранилища ключей ОС: учётная запись пользователя и её службы (DPAPI, связка ключей, Secret Service по шине).
+KEYSTORE = ('system', 'local')
 WRITE = ('filesystem', 'local', 'irreversible')
 #: Дедлайн одного блокирующего шага в пуле: 60 с — на порядки больше записи файла хранилища (его предел — единицы
 #: мегабайт) даже на медленном диске; вечного ожидания не существует.
@@ -269,6 +272,35 @@ def _acts(kernel=None):
                    KIND_BARE, PRIVATE),
            ActSpec(act_names.PROTECTED_UNLOCK_ACT_NAME, unlock, READ, (ActArgument('talon', kind='talon'),), SYNC,
                    'отпустить замок записи по талону', KIND_BARE, PRIVATE))
+        + _keystore_acts(ActSpec)
+    )
+
+
+def _keystore_acts(ActSpec):
+    D = ActArgument('data', kind='bytes')
+    S = ActArgument('service', kind='str')
+    A = ActArgument('account', kind='str')
+    ATTRIBUTES = ActArgument('attributes', kind='dict')
+
+    def spec(name, body, categories, description, arguments):
+        return ActSpec(name, body, categories, arguments, SYNC, description, KIND_BARE, PRIVATE)
+    return (
+        spec(act_names.PROTECTED_DPAPI_PROTECT_ACT_NAME, keystore.dpapi_protect, KEYSTORE,
+             'Windows: обернуть байты защитой учётной записи (DPAPI) → блоб', (D,)),
+        spec(act_names.PROTECTED_DPAPI_UNPROTECT_ACT_NAME, keystore.dpapi_unprotect, KEYSTORE,
+             'Windows: раскрыть блоб DPAPI → байты', (D,)),
+        spec(act_names.PROTECTED_KEYCHAIN_STORE_ACT_NAME, keystore.keychain_store, KEYSTORE,
+             'macOS: положить байты в связку ключей пользователя', (S, A, D)),
+        spec(act_names.PROTECTED_KEYCHAIN_LOAD_ACT_NAME, keystore.keychain_load, KEYSTORE,
+             'macOS: байты из связки ключей или None', (S, A)),
+        spec(act_names.PROTECTED_KEYCHAIN_REMOVE_ACT_NAME, keystore.keychain_remove, KEYSTORE,
+             'macOS: удалить элемент связки (был ли)', (S, A)),
+        spec(act_names.PROTECTED_SECRET_SERVICE_STORE_ACT_NAME, keystore.secret_service_store, KEYSTORE,
+             'Linux: положить байты в Secret Service', (ActArgument('label', kind='str'), ATTRIBUTES, D)),
+        spec(act_names.PROTECTED_SECRET_SERVICE_LOAD_ACT_NAME, keystore.secret_service_load, KEYSTORE,
+             'Linux: байты из Secret Service по атрибутам или None', (ATTRIBUTES,)),
+        spec(act_names.PROTECTED_SECRET_SERVICE_REMOVE_ACT_NAME, keystore.secret_service_remove, KEYSTORE,
+             'Linux: удалить элементы Secret Service по атрибутам (было ли)', (ATTRIBUTES,)),
     )
 
 

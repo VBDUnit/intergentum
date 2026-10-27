@@ -42,7 +42,7 @@ from kernel.workers import events as _worker_events  # noqa: F401 — объяв
 from kernel.entities.random import process_random, process_random_bytes
 from kernel.lib import base_codecs
 from kernel.lib.encoding import detect_text_encoding
-from kernel.lib import strict_yaml
+from kernel.lib import yaml
 from kernel.lib.paths import sanitize_path
 from kernel.lib.repetition import find_repetition
 from kernel.lib import similarity, wildcards
@@ -699,15 +699,40 @@ class Kernel:
     def kernel_parse_strict_yaml_non_atomic(self, text):
         """Утилита ядра (040 §6.3; ТЗ `TZ_kernel_strict_yaml_door`): документы строгого YAML кортежем — тем же парсером,
         что разбирает эталонную печать вызова тула и первое сообщение инструментальной активности. Битый текст —
-        `ValueError` со строкой и колонкой; не строка — `TypeError`. Дверь для модулей к либе `kernel.lib.strict_yaml`."""
-        return tuple(strict_yaml.loads(text))
+        `ValueError` со строкой и колонкой; не строка — `TypeError`. Внутри — YAML ядра со строгим профилем
+        (`schema='strict'`, ТЗ «полный YAML в ядре» §5): кавычки и flow читаются, якоря, ссылки, теги — ошибка."""
+        return yaml.load_all(text, schema='strict')
 
     def kernel_dump_strict_yaml_non_atomic(self, value, *, documents=False):
         """Утилита ядра (040 §6.3; ТЗ 2.5 §6 К-2): структура → текст строгого YAML — пара к
         `kernel_parse_strict_yaml_non_atomic`, тот же писатель, что у эталонной печати вызова тула; разбор текста
         возвращает ту же структуру. `documents=True` — список документов через `---`. Чистая: замка не берёт, лент не
-        трогает. Дверь для модулей к либе `kernel.lib.strict_yaml`."""
-        return strict_yaml.dumps(value, documents=documents)
+        трогает. Внутри — YAML ядра со строгим профилем."""
+        return yaml.dump_all(value, schema='strict') if documents else yaml.dump(value, schema='strict')
+
+    def kernel_load_yaml_non_atomic(self, text, *, schema=None, documents=False):
+        """Утилита ядра (040 §6.3; ТЗ «полный YAML в ядре» §3): текст YAML 1.2 (str или bytes) → значение; `documents`
+        — все документы кортежем. Схема: `None` — по директиве `%YAML` (1.1 → `yaml11`), иначе ядерная 1.2; явно —
+        `core`, `json`, `failsafe`, `yaml11`, `strict`. Незнакомый тег — `Tagged`; битый текст — `YamlError`
+        (`ValueError`: строка, позиция, ступень), потолок — `YamlLimitError`. Чистая."""
+        return yaml.load_all(text, schema=schema) if documents else yaml.load(text, schema=schema)
+
+    def kernel_dump_yaml_non_atomic(self, value, *, schema=None, documents=False, indent=2, width=100,
+                                    sort_keys=False):
+        """Утилита ядра (040 §6.3): значение → текст YAML (с завершающим переводом строки); `documents` — список
+        документов через `---`. Одна структура — всегда одни и те же байты (стабильный вывод). Чистая."""
+        if documents:
+            return yaml.dump_all(value, schema=schema, indent=indent, width=width, sort_keys=sort_keys)
+        return yaml.dump(value, schema=schema, indent=indent, width=width, sort_keys=sort_keys)
+
+    def kernel_load_yaml_document_non_atomic(self, text, *, schema=None):
+        """Утилита ядра (040 §6.3): документ YAML для круговой правки — живой объект `Document` (`value`, `get`,
+        `set`, `delete`, `insert` по пути; методы без ввода-вывода): нетронутое при записи — байт в байт."""
+        return yaml.load_document(text, schema=schema)
+
+    def kernel_dump_yaml_document_non_atomic(self, document):
+        """Утилита ядра (040 §6.3): текст документа круговой правки с прежними комментариями и форматированием."""
+        return yaml.dump_document(document)
 
     def kernel_detect_text_encoding_non_atomic(self, sample):
         """Утилита ядра (арх 040 §6.3): `(имя кодека, уверенность 0–1)` по образцу до 2 КБ; дверь для модулей

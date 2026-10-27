@@ -16,8 +16,13 @@
 с видом: создан / изменён / удалён / переименован (пара `IN_MOVED_FROM`/`IN_MOVED_TO` по `cookie` в одном чтении),
 переполнение очереди → `rescan`.
 
-Многопоточность: карты хаба — под его `Lock`; разбор чтения — под замком, раздача получателям — после, вне замка
-(получатель вправе подписать новую подпапку, не попадая в замок хаба повторно). Получатели только кладут события в
+Многопоточность: карты хаба — под его `Lock`, и замок этот держится микросекунды по построению: под ним — только
+словарь подписок и один системный вызов (`inotify_add_watch` / `inotify_rm_watch`); разбор прочитанных байтов — до
+замка, раздача получателям — после, вне замка (получатель вправе подписать новую подпапку, не попадая в замок хаба
+повторно). Подписку ставят и снимают и из потока цикла событий (такт наблюдателя настроек, закрытие наблюдателей при
+выгрузке): короткий замок цикл законно дожидается — как замки коллекций слоя (`floor_check=False`, арх 006 §3), — а
+не падает «нарушением этажа», когда читатель как раз разбирает своё. Слот хаба процесса — без замка: хаб создаётся вне
+слота и ставится сравнением-и-обменом; проигравший создатель гасит свой лишний хаб. Получатели только кладут события в
 `ConcurrentQueue` своего наблюдателя.
 """
 import ctypes
@@ -27,6 +32,7 @@ import struct
 
 from kernel.acts.builtin.watch.watchers import RESCAN, FileSystemWatcherBase, TreeWatcherBase
 from kernel.acts.results import WATCH_CREATED, WATCH_DELETED, WATCH_MODIFIED, WATCH_RENAMED, WATCH_RESCAN, WatchEvent
+from sync.atomic import Atomic
 from sync.base import LEVEL_DEFAULT, holders_alive_sanity
 from sync.locks import Lock
 from sync.threads import spawn_thread
@@ -90,7 +96,8 @@ class _InotifyHub:
         if self._fd < 0:
             errno = ctypes.get_errno()
             raise OSError(errno, f'inotify_init1: {os.strerror(errno)}')
-        self._lock = Lock('watcher:inotify-hub', level=LEVEL_DEFAULT)
+        # Короткий по построению (см. шапку): поток цикла берёт его законно, как замки коллекций слоя.
+        self._lock = Lock('watcher:inotify-hub', level=LEVEL_DEFAULT, floor_check=False)
         self._sinks = {}                 # wd → {номер: получатель}
         self._serial = 0
         self._stopping = False
@@ -151,17 +158,26 @@ class _InotifyHub:
         finally:
             os.close(fd)
 
+    def stop_unused(self):
+        """Погасить хаб, у которого нет и не будет подписок (проиграл гонку за слот процесса)."""
+        with self._lock.held(holders_alive_sanity(self._lock)):
+            if not self._sinks:
+                self._stopping = True
+
     def _route(self, data):
-        """Разбор чтения под замком → список (получатель, аргументы) для раздачи вне замка."""
-        out = []
+        """Разбор чтения → список (получатель, аргументы) для раздачи вне замка: байты — до замка, под замком — только
+        поиск получателей в словаре."""
+        events = []
         offset = 0
         size = _EVENT_HEADER.size
+        while offset + size <= len(data):
+            wd, mask, cookie, length = _EVENT_HEADER.unpack_from(data, offset)
+            raw = data[offset + size:offset + size + length]
+            offset += size + length
+            events.append((wd, mask, cookie, os.fsdecode(raw.split(b'\0', 1)[0]) if length else ''))
+        out = []
         with self._lock.held(holders_alive_sanity(self._lock)):
-            while offset + size <= len(data):
-                wd, mask, cookie, length = _EVENT_HEADER.unpack_from(data, offset)
-                raw = data[offset + size:offset + size + length]
-                offset += size + length
-                name = os.fsdecode(raw.split(b'\0', 1)[0]) if length else ''
+            for wd, mask, cookie, name in events:
                 if mask & IN_Q_OVERFLOW:
                     for sinks in self._sinks.values():
                         out.extend((sink, (-1, mask, cookie, '')) for sink in sinks.values())
@@ -177,19 +193,26 @@ class _InotifyHub:
         return out
 
 
-#: Хаб процесса и замок его замены (хаб гаснет без подписок, следующая подписка рождает новый).
-_HUB_LOCK = Lock('watcher:inotify-hub-slot', level=LEVEL_DEFAULT)
-_HUB = [None]
+#: Хаб процесса (хаб гаснет без подписок, следующая подписка рождает новый); замена — сравнением-и-обменом.
+_HUB = Atomic(None)
+
+
+def _live_hub():
+    """Живой хаб процесса: нет или гаснет — создать вне слота и поставить; проиграл гонку — свой погасить."""
+    while True:
+        hub = _HUB.get()
+        if hub is not None and not hub.stopping:
+            return hub
+        fresh = _InotifyHub()
+        if _HUB.compare_exchange(hub, fresh) is hub:
+            return fresh
+        fresh.stop_unused()
 
 
 def _subscribe(path, mask, sink):
     """Подписка у живого хаба процесса (гаснущий — заменить новым)."""
     while True:
-        with _HUB_LOCK.held(holders_alive_sanity(_HUB_LOCK)):
-            hub = _HUB[0]
-            if hub is None or hub.stopping:
-                hub = _InotifyHub()
-                _HUB[0] = hub
+        hub = _live_hub()
         try:
             return hub, hub.add(path, mask, sink)
         except _HubStopping:
@@ -198,9 +221,8 @@ def _subscribe(path, mask, sink):
 
 def hub_count():
     """Сколько живых экземпляров inotify держит процесс через хаб (0 или 1) — для тестов и диагностики."""
-    with _HUB_LOCK.held(holders_alive_sanity(_HUB_LOCK)):
-        hub = _HUB[0]
-        return 0 if hub is None or hub.stopping else 1
+    hub = _HUB.get()
+    return 0 if hub is None or hub.stopping else 1
 
 
 class InotifyWatcher(FileSystemWatcherBase):

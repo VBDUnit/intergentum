@@ -35,6 +35,9 @@ class ServiceAuthor(enum.Enum):
     """Служебные авторы — сообщения не от активности (арх 010 §7)."""
 
     STDIN = 'stdin'
+    #: Автор выше любой активности и любого мира (канон v26.97): ставит только ядро дверью
+    #: `kernel_add_universe_message_atomic`; модуль своим кодом его не подставляет.
+    UNIVERSE = 'universe'
 
 
 def check_author(author):

@@ -59,6 +59,11 @@ class SettingsTextError(ModuleSettingsError):
         self.line = line
 
 
+class SettingsSecretTextError(SettingsTextError):
+    """Текст настроек не принят из-за секретного поля: новое значение (секрет текстом не задаётся — только дверью
+    секретного поля, решение 27.10) либо маска у незаданного."""
+
+
 class SettingsChangedError(ModuleSettingsError):
     """Файл настроек изменился с момента чтения: штамп `expect` не совпал с текущим (`current`); файл не тронут."""
 
@@ -99,3 +104,9 @@ class ProtectedSettingsCorruptedError(ProtectedSettingsError):
 
 class ProtectedSettingsKeyError(ProtectedSettingsError):
     """Главный ключ защищённых настроек потерян или не читается: файлы модулей не читаются и не перезаписываются."""
+
+
+class ProtectedSettingsUnavailableError(ProtectedSettingsError):
+    """Защищённые настройки недоступны этой дверью (ТЗ `TZ_kernel_protected_settings` §2.5): мир в контейнере — своего
+    хранилища нет, синхронные двери отказывают («зовите `_async`»); мир-родитель не отвечает, не представился, отключил
+    ответы контейнерам (`protected_settings_containers`) или запрос не вскрывается."""

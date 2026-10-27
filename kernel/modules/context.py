@@ -128,7 +128,8 @@ CONTEXT_SHAPED_DOORS = frozenset(('kernel_notify_atomic', 'kernel_get_module_set
                                   'kernel_delete_protected_setting_non_atomic',
                                   'kernel_list_protected_settings_non_atomic', 'kernel_get_protected_setting_async',
                                   'kernel_set_protected_setting_async', 'kernel_delete_protected_setting_async',
-                                  'kernel_list_protected_settings_async', 'kernel_reset_protected_settings_async'))
+                                  'kernel_list_protected_settings_async', 'kernel_reset_protected_settings_async',
+                                  'kernel_get_settings_secret_non_atomic', 'kernel_get_settings_secret_async'))
 
 
 def _registration(method):
@@ -255,13 +256,18 @@ class ModuleContext:
     @async_door
     async def kernel_read_settings_text_async(self, target):
         """Текст файла настроек модуля (`target` — имя) либо ядра (`None`) целиком со штампом (заход К-1; тулы
-        настроек базовых тулов). Текст отдаётся как есть, без маскирования (вердикт 19.10: маски нет)."""
+        настроек базовых тулов). Секретные поля — маской `"•••"` у заданного, `""` у незаданного (решение 26.10)."""
         return await self._invoke_async(self._manager.kernel_read_settings_text_async, target)
 
     @async_door
     async def kernel_write_settings_text_async(self, target, text, *, expect=None):
         """Записать файл настроек целиком; `expect` — штамп чтения («пиши, только если файл ещё такой»)."""
         return await self._invoke_async(self._manager.kernel_write_settings_text_async, target, text, expect=expect)
+
+    @async_door
+    async def kernel_set_settings_secret_async(self, target, path, value):
+        """Задать одно секретное поле `settings.toml` модуля `target`; `""` — стереть (решение 27.10)."""
+        return await self._invoke_async(self._manager.kernel_set_settings_secret_async, target, path, value)
 
     @async_door
     async def kernel_update_module_settings_async(self, changes):
@@ -307,6 +313,15 @@ class ModuleContext:
     async def kernel_reset_protected_settings_async(self):
         """Сбросить свои защищённые настройки целиком (решение архитектора 24.10)."""
         return await self._invoke_async(self._manager.kernel_reset_protected_settings_async, self._name)
+
+    @non_atomic_door
+    def kernel_get_settings_secret_non_atomic(self, path):
+        """Секрет своего `settings.toml` по пути ключа → `(задан, значение)` (ТЗ `TZ_kernel_protected_settings` §2.8)."""
+        return self._invoke(self._manager.kernel_get_settings_secret_non_atomic, self._name, path)
+
+    @async_door
+    async def kernel_get_settings_secret_async(self, path):
+        return await self._invoke_async(self._manager.kernel_get_settings_secret_async, self._name, path)
 
     @non_atomic_door
     def kernel_spawn_task_non_atomic(self, fn, *args, name, awaited=False):
@@ -508,6 +523,24 @@ class ModuleContext:
     @non_atomic_door
     def kernel_dump_strict_yaml_non_atomic(self, value, *, documents=False):
         return self._invoke(self._kernel.kernel_dump_strict_yaml_non_atomic, value, documents=documents)
+
+    @non_atomic_door
+    def kernel_load_yaml_non_atomic(self, text, *, schema=None, documents=False):
+        return self._invoke(self._kernel.kernel_load_yaml_non_atomic, text, schema=schema, documents=documents)
+
+    @non_atomic_door
+    def kernel_dump_yaml_non_atomic(self, value, *, schema=None, documents=False, indent=2, width=100,
+                                    sort_keys=False):
+        return self._invoke(self._kernel.kernel_dump_yaml_non_atomic, value, schema=schema, documents=documents,
+                            indent=indent, width=width, sort_keys=sort_keys)
+
+    @non_atomic_door
+    def kernel_load_yaml_document_non_atomic(self, text, *, schema=None):
+        return self._invoke(self._kernel.kernel_load_yaml_document_non_atomic, text, schema=schema)
+
+    @non_atomic_door
+    def kernel_dump_yaml_document_non_atomic(self, document):
+        return self._invoke(self._kernel.kernel_dump_yaml_document_non_atomic, document)
 
     @async_door
     async def kernel_expand_includes_async(self, text, base_path, options=None, cache=None):
@@ -735,6 +768,11 @@ class ModuleContext:
     @atomic_door
     def kernel_add_message_atomic(self, activity_id, message):
         return self._invoke(self._kernel.activities.kernel_add_message_atomic, activity_id, message)
+
+    @atomic_door
+    def kernel_add_universe_message_atomic(self, activity_id, message):
+        """В конец ленты от служебного автора `universe` (канон v26.97): сообщение без автора-активности."""
+        return self._invoke(self._kernel.activities.kernel_add_universe_message_atomic, activity_id, message)
 
     @atomic_door
     def kernel_add_message_if_absent_atomic(self, activity_id, message):

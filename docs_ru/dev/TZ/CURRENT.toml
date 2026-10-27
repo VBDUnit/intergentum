@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "tools"                                    # оснастка: проверка .gitignore защищённых настроек
-tz = "TZ_kernel_protected_settings"               # TZ_phase2/TZ_kernel_protected_settings.md
+area = "modules"                                  # права GUI на тулы настроек; аргумент format у тулов листинга files
+tz = "modules_gui_rights_and_format"               # без ТЗ: решения архитектора 27.10 (1а, 2б, 3.1б, format)

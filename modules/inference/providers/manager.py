@@ -3,8 +3,16 @@
 """Провайдеры (арх §3; ТЗ 2.2 §1.1 п.5): `Provider` — композиция осей «семейство × диалект» и «размещение» (движок —
 фаза 4), без наследования; `ProviderManager` — имена без учёта регистра, умолчание, выбор провайдера агенту.
 
-Пригоден включённый провайдер, у облачного — с токеном. Выбор агенту — цепочка селекторов (`selection.py`)."""
+Пригоден включённый провайдер, у облачного — с токеном. Выбор агенту — цепочка селекторов (`selection.py`).
+
+Токен провайдера — секретное поле `settings.toml` (`#@ type = "secret"`): ядро держит его в защищённых настройках модуля
+(ТЗ ядра `TZ_kernel_protected_settings` §2.8), в копии настроек — `""`. Задан ли он — узнаётся при сборке провайдеров
+(как и прочие настройки — к старту модуля: впервые заданный токен вступает после перезапуска); значение заданного
+берётся в момент запроса (`token_async`) — заменённый токен действует сразу. Поле без разметки секрета — обычная
+настройка: непустое значение копии и есть токен."""
 import dataclasses
+
+from kernel.modules import ProtectedSettingsUnavailableError
 
 PLACEMENT_CLOUD = 'cloud'
 
@@ -16,7 +24,11 @@ class Provider:
     dialect: str
     placement: str
     base_url: str
-    token: str
+    #: Имя секции `[providers.<имя>]` как в файле — путь секрета токена.
+    section: str
+    #: Токен — значение неразмеченного поля; размеченное — `""` (берётся `token_async`).
+    plain_token: str
+    token_set: bool
     enabled: bool
     advertise: bool
     models: tuple
@@ -28,15 +40,40 @@ class Provider:
 
     @property
     def usable(self):
-        return self.enabled and (self.placement != PLACEMENT_CLOUD or bool(self.token))
+        return self.enabled and (self.placement != PLACEMENT_CLOUD or self.token_set)
 
     def stamp(self, model):
         """Штамп провайдера и модели для меты чанков (`inference.provider_stamp`)."""
         return f'{self.name}/{model}'
 
 
+def token_path(section):
+    return ('providers', section, 'token')
+
+
+def token_set(ctx, section, plain):
+    """Задан ли токен провайдера: неразмеченное непустое поле — да; иначе — есть ли секрет. Мир в контейнере
+    синхронно секрет не видит (он у мира-родителя) — считается заданным, значение придёт асинхронно."""
+    if plain:
+        return True
+    try:
+        return ctx.kernel_get_settings_secret_non_atomic(token_path(section))[0]
+    except ProtectedSettingsUnavailableError:
+        return True
+
+
+async def token_async(ctx, provider):
+    """Токен провайдера для запроса (секретным аргументом акта); не задан — `""` сразу, без похода в хранилище."""
+    if provider.plain_token:
+        return provider.plain_token
+    if not provider.token_set:
+        return ''
+    found, value = await ctx.kernel_get_settings_secret_async(token_path(provider.section))
+    return value if found and isinstance(value, str) else ''
+
+
 class ProviderManager:
-    def __init__(self, settings):
+    def __init__(self, settings, ctx):
         self._providers = {}
         for name, section in settings.providers.items():
             key = name.casefold()
@@ -44,7 +81,8 @@ class ProviderManager:
                 raise ValueError(f'провайдер «{name}» описан дважды (имена — без учёта регистра)')
             self._providers[key] = Provider(
                 name=key, family=section.family, dialect=section.dialect, placement=section.placement,
-                base_url=section.base_url, token=section.token, enabled=section.enabled, advertise=section.advertise,
+                base_url=section.base_url, section=name, plain_token=section.token,
+                token_set=token_set(ctx, name, section.token), enabled=section.enabled, advertise=section.advertise,
                 models=tuple(section.models), default_model=section.default_model, streaming=section.streaming,
                 economy=section.economy, sampling=dict(section.sampling), extra=dict(section.extra))
         self.default = settings.default_provider.casefold() if settings.default_provider else ''

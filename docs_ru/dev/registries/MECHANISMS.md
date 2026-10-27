@@ -221,6 +221,17 @@
 | `free_variables` | `kernel/lib/callables.py` | Имена переменных, которые функция захватила из объемлющей области (замыкание); пусто — не захватывает. |
 | `is_nested` | `kernel/lib/callables.py` | Функция объявлена внутри другой функции: путь к ней снаружи не ведёт. |
 | `is_lambda` | `kernel/lib/callables.py` | Функция — лямбда: имени, по которому её найти, нет. |
+| `DBusWireError` | `kernel/lib/dbus.py` | Сигнатура, значение или байты не по спецификации D-Bus. |
+| `split_signature` | `kernel/lib/dbus.py` | Сигнатура → список полных типов. |
+| `marshal` | `kernel/lib/dbus.py` | Значения по сигнатуре → байты; выравнивание — от начала сообщения (`offset` — позиция первого байта). |
+| `unmarshal` | `kernel/lib/dbus.py` | Байты от `offset` → `(список значений, позиция после)`; выравнивание — от начала `data`. |
+| `Message` | `kernel/lib/dbus.py` | — |
+| `build_message` | `kernel/lib/dbus.py` | Сообщение целиком: заголовок, поля, выравнивание до 8, тело. |
+| `method_call` | `kernel/lib/dbus.py` | — |
+| `method_return` | `kernel/lib/dbus.py` | — |
+| `error_message` | `kernel/lib/dbus.py` | — |
+| `parse_message` | `kernel/lib/dbus.py` | Первое сообщение из `data` → `(Message, сколько байт занято)`; байтов на целое сообщение мало — `None`. |
+| `auth_external` | `kernel/lib/dbus.py` | Строка авторизации `EXTERNAL`: uid процесса десятичным текстом в шестнадцатеричной записи байт. |
 | `detect_text_encoding` | `kernel/lib/encoding.py` | `(имя кодека, уверенность)` по первым `SAMPLE_BYTES` байтам образца. |
 | `diff_stamps` | `kernel/lib/file_stamps.py` | Словари «путь → отпечаток» до и после → кортеж `(путь, вид)` в порядке путей: был — нет — `deleted`, не было — |
 | `is_protected_store_file` | `kernel/lib/module_hash.py` | Имя файла защищённых настроек модуля (без папки)? Регистр — как есть: вызывающий приводит его сам. |
@@ -242,10 +253,6 @@
 | `parse_toml` | `kernel/lib/settings_text.py` | `tomllib.loads` с одним типом ошибки наружу: `(значения, None)` либо `(None, (сообщение, строка))`. |
 | `edit_distance` | `kernel/lib/similarity.py` | Расстояние правки; `limit` — отсечение (больше — `limit + 1`); `transpositions` — перестановка соседних одной |
 | `similarity` | `kernel/lib/similarity.py` | Сходство `1 − расстояние / длина длинной` (0…1); ниже `threshold` точное значение не нужно — расстояние |
-| `StrictYamlError` | `kernel/lib/strict_yaml.py` | Текст вне строгого подмножества или неверная структура; `line` и `column` — с единицы. |
-| `loads` | `kernel/lib/strict_yaml.py` | Разобрать текст в список документов (пустые документы — только комментарии — опускаются). |
-| `format_pair` | `kernel/lib/strict_yaml.py` | Одна пара «ключ: значение» верхнего уровня (без завершающего перевода строки) — для сборки текста по частям. |
-| `dumps` | `kernel/lib/strict_yaml.py` | Структура → текст подмножества (с завершающим переводом строки); `documents=True` — список документов |
 | `cased` | `kernel/lib/text_normalize.py` | Регистр: `lower`, `upper` или `casefold` (вид для сравнения без учёта регистра: «ß» → «ss»). |
 | `replaced_in_order` | `kernel/lib/text_normalize.py` | Замены подстрок по очереди: каждая пара применяется к результату предыдущей. |
 | `translated_at_once` | `kernel/lib/text_normalize.py` | Одновременные замены (типографика): на каждой позиции — длиннейшее совпадение, цепочек нет (а→б, б→в |

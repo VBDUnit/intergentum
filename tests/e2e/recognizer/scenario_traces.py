@@ -29,7 +29,7 @@ COMPANIONS = ('recognizer', 'forwarding', 'basic_tools')
 TABLE = {name: {'critical': True} for name in ('inference',) + COMPANIONS}
 #: Аргументы тулов трасс: у права каждого — ограничение const.true (нет ограничения — нельзя ничего).
 TOOL_ARGUMENTS = {'echo': ('text',), 'hold': (), 'nest': (), 'secret_op': (), 'finish_task': ('answer',),
-                  'run_in_background': ()}
+                  'run_in_background': (), 'long_wait': ()}
 TRACE_SECONDS = 15.0
 _COPIED = []
 
@@ -71,6 +71,7 @@ class TracesCase(InferenceStandCase):
         self.register_tool('hold', self._hold)
         self.register_tool('nest', self._nest)
         self.register_tool('secret_op')
+        self.register_tool('long_wait', self._long_wait, meta=(('interrupt_on_newer_message', True),))
 
     def load_modules(self):
         load_modules(self.kernel, _module_set(), TABLE)
@@ -88,6 +89,17 @@ class TracesCase(InferenceStandCase):
         while not self.gate:
             await self.wait_for(lambda: self.gate, 0.05)
         return 'ok'
+
+    async def _long_wait(self):
+        """Тул, который просит прервать его чужим сообщением под слотом (канон v26.100): ждёт сигнала распознавателя
+        `/interrupt` с его меткой в своей ленте."""
+        me = self.kernel.tools.kernel_get_current_activity_atomic().id
+
+        def signalled():
+            return [m for m in self.feed(me)
+                    if self.meta_of(m).get('recognizer.interrupt') is True and self.text_of(m) == '/interrupt']
+        self.assertTrue(await self.wait_for(signalled, TRACE_SECONDS), 'сигнал прерывания пришёл')
+        return 'прервано'
 
     async def _nest(self):
         """Тул-в-туле (110 §4): право себе — в своей ленте, вызов — своей репликой; результат — заполненный слот."""
@@ -169,6 +181,14 @@ class Traces110Test(TracesCase):
         self.gate.append(True)
         await self.run_to_end(agent)
         self.assertIn(self.trace['queued'], repr(self.request(1)), 'накопленное вошло в контекст одним махом')
+
+    async def test_interrupt_on_newer_message(self):
+        """Агент ждёт; ему пишут — ожидание прервано: результат в слоте, новое под ним, генерация видит оба."""
+        agent = self.start()
+        self.assertTrue(await self.wait_for(lambda: 'answer:long_wait:' in self.marks(agent), TRACE_SECONDS), 'слот стоит')
+        self.add(agent, self.trace['queued'], author=self.root)
+        await self.run_to_end(agent)
+        self.assertIn(self.trace['queued'], repr(self.request(1)), 'новое сообщение вошло в контекст')
 
     async def test_tool_in_tool(self):
         await self.run_to_end(self.start())

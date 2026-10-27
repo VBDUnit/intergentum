@@ -1,0 +1,210 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Эталонный сервер MCP по stdio для стенда модуля `mcp_tools` — отдельный процесс на stdlib, без системы.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+
+Ключи запуска: `--version ДАТА` — какой версией отвечать на рукопожатие (по умолчанию — предложенной клиентом);
+`--noise` — строка мусора в stdout до первого ответа; `--fail-init` — ответить ошибкой на `initialize`;
+`--die-on-start` — написать в stderr и выйти сразу; `--many N` — ещё N простых тулов; `--log ПУТЬ` — журнал
+полученных сообщений (строками JSON) для проверок стенда; `--no-extras` — без ресурсов и промптов; `--delay С` —
+задержать ответ на рукопожатие; `--ignore-stdin-end` — не выходить по концу входа (проверка снятия деревом).
+"""
+import argparse
+import base64
+import json
+import sys
+import threading
+import time
+
+PNG = base64.b64encode(b'\x89PNG\r\n\x1a\n' + b'\x00' * 16).decode('ascii')
+
+TOOLS = [
+    {'name': 'echo', 'description': 'Echo the text back.',
+     'inputSchema': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': 'What to echo'}},
+                     'required': ['text']},
+     'annotations': {'readOnlyHint': True}},
+    {'name': 'add', 'description': 'Add two integers.',
+     'inputSchema': {'type': 'object', 'properties': {'a': {'type': 'integer'}, 'b': {'type': 'integer', 'minimum': 0}},
+                     'required': ['a', 'b']}},
+    {'name': 'fail', 'description': 'Report a tool-level error.',
+     'inputSchema': {'type': 'object', 'properties': {'message': {'type': 'string'}}}},
+    {'name': 'crash', 'description': 'Kill the server.', 'inputSchema': {'type': 'object'}},
+    {'name': 'slow', 'description': 'Sleep until cancelled or the time runs out.',
+     'inputSchema': {'type': 'object', 'properties': {'seconds': {'type': 'number'}}, 'required': ['seconds']}},
+    {'name': 'image', 'description': 'Return a tiny image.', 'inputSchema': {'type': 'object'}},
+    {'name': 'get-weather', 'description': '',
+     'inputSchema': {'type': 'object', 'properties': {'city-name': {'type': 'string'}, 'tool': {'type': 'string'}}}},
+    {'name': 'mixed', 'description': 'Structured arguments.',
+     'inputSchema': {'type': 'object', 'properties': {
+         'items': {'type': 'array', 'items': {'type': 'integer'}}, 'flag': {'type': 'boolean'},
+         'opts': {'$ref': '#/$defs/opts'}, 'mode': {'enum': ['fast', 'safe']}},
+         '$defs': {'opts': {'type': 'object', 'properties': {'depth': {'type': 'integer'}}}}}},
+    {'name': 'ask_client', 'description': 'Ping the client and an unknown method, report answers.',
+     'inputSchema': {'type': 'object'}},
+    {'name': 'weird', 'description': 'Return an unknown content block.', 'inputSchema': {'type': 'object'}},
+]
+
+
+class Server:
+    def __init__(self, options):
+        self.options = options
+        self.lock = threading.Lock()
+        self.cancelled = set()
+        self.pending = {}
+        self.next_id = 0
+        self.log = open(options.log, 'a', encoding='utf-8') if options.log else None
+        self.tools = list(TOOLS) + [{'name': f'extra_{i}', 'description': f'Extra tool {i}.',
+                                     'inputSchema': {'type': 'object'}} for i in range(options.many)]
+
+    def send(self, obj):
+        with self.lock:
+            sys.stdout.write(json.dumps(obj) + '\n')
+            sys.stdout.flush()
+
+    def record(self, obj):
+        if self.log is not None:
+            with self.lock:
+                self.log.write(json.dumps(obj) + '\n')
+                self.log.flush()
+
+    def result(self, request_id, result):
+        self.send({'jsonrpc': '2.0', 'id': request_id, 'result': result})
+
+    def ask(self, method):
+        """Запрос клиенту из потока тула: ответ ждётся событием (читает главный поток)."""
+        with self.lock:
+            self.next_id += 1
+            request_id = f's{self.next_id}'
+            event = threading.Event()
+            self.pending[request_id] = [event, None]
+        self.send({'jsonrpc': '2.0', 'id': request_id, 'method': method})
+        event.wait(10)
+        return self.pending.pop(request_id)[1]
+
+    def call(self, request_id, name, args):
+        if name == 'echo':
+            return {'content': [{'type': 'text', 'text': args.get('text', '')}]}
+        if name == 'add':
+            total = args['a'] + args['b']
+            return {'content': [{'type': 'text', 'text': str(total)}], 'structuredContent': {'sum': total}}
+        if name == 'fail':
+            return {'content': [{'type': 'text', 'text': args.get('message', 'failed')}], 'isError': True}
+        if name == 'crash':
+            sys.stderr.write('boom: crash requested\n')
+            sys.stderr.flush()
+            sys.stdout.flush()
+            import os
+            os._exit(3)
+        if name == 'slow':
+            deadline = time.monotonic() + float(args['seconds'])
+            while time.monotonic() < deadline:
+                if request_id in self.cancelled:
+                    sys.stderr.write(f'cancelled {request_id}\n')
+                    sys.stderr.flush()
+                    return None
+                time.sleep(0.02)
+            return {'content': [{'type': 'text', 'text': 'slept'}]}
+        if name == 'image':
+            return {'content': [{'type': 'text', 'text': 'here'}, {'type': 'image', 'data': PNG, 'mimeType': 'image/png'}]}
+        if name == 'get-weather':
+            return {'content': [{'type': 'text', 'text': f'weather in {args.get("city-name")} / {args.get("tool")}'}]}
+        if name == 'mixed':
+            return {'content': [{'type': 'text', 'text': json.dumps(args, sort_keys=True)}]}
+        if name == 'ask_client':
+            ping = self.ask('ping')
+            other = self.ask('nosuch/method')
+            return {'content': [{'type': 'text', 'text': json.dumps({'ping': ping, 'other': other}, sort_keys=True)}]}
+        if name == 'weird':
+            return {'content': [{'type': 'hologram', 'data': 'x'}]}
+        if name.startswith('extra_'):
+            return {'content': [{'type': 'text', 'text': name}]}
+        raise KeyError(name)
+
+    def run_tool(self, message):
+        params = message.get('params') or {}
+        try:
+            result = self.call(message['id'], params.get('name'), params.get('arguments') or {})
+        except KeyError as error:
+            self.send({'jsonrpc': '2.0', 'id': message['id'], 'error': {'code': -32602, 'message': f'unknown tool {error}'}})
+            return
+        if result is not None:
+            self.result(message['id'], result)
+
+    def handle(self, message):
+        self.record(message)
+        method = message.get('method')
+        if method is None:
+            entry = self.pending.get(message.get('id'))
+            if entry is not None:
+                entry[1] = message.get('result') if 'result' in message else {'error': message.get('error')}
+                entry[0].set()
+            return
+        if 'id' not in message:
+            if method == 'notifications/cancelled':
+                self.cancelled.add((message.get('params') or {}).get('requestId'))
+            return
+        if method == 'initialize':
+            time.sleep(self.options.delay)
+            if self.options.fail_init:
+                self.send({'jsonrpc': '2.0', 'id': message['id'], 'error': {'code': -32603, 'message': 'init refused'}})
+                return
+            version = self.options.version or message['params']['protocolVersion']
+            capabilities = {'tools': {'listChanged': True}}
+            if not self.options.no_extras:
+                capabilities.update({'resources': {}, 'prompts': {}})
+            self.result(message['id'], {'protocolVersion': version, 'capabilities': capabilities,
+                                        'serverInfo': {'name': 'reference', 'version': '1.2.3'}})
+        elif method == 'tools/list':
+            cursor = (message.get('params') or {}).get('cursor')
+            start = int(cursor) if cursor else 0
+            page = self.tools[start:start + 5]
+            result = {'tools': page}
+            if start + 5 < len(self.tools):
+                result['nextCursor'] = str(start + 5)
+            self.result(message['id'], result)
+        elif method == 'resources/list':
+            self.result(message['id'], {'resources': [{'uri': 'file:///readme', 'name': 'readme',
+                                                       'description': 'The readme'}]})
+        elif method == 'prompts/list':
+            self.result(message['id'], {'prompts': [{'name': 'review', 'description': 'Review code'}]})
+        elif method == 'tools/call':
+            threading.Thread(target=self.run_tool, args=(message,), daemon=True).start()
+        elif method == 'ping':
+            self.result(message['id'], {})
+        else:
+            self.send({'jsonrpc': '2.0', 'id': message['id'], 'error': {'code': -32601, 'message': 'no such method'}})
+
+    def serve(self):
+        if self.options.die_on_start:
+            sys.stderr.write('fatal: cannot start\n')
+            sys.stderr.flush()
+            return 2
+        if self.options.noise:
+            sys.stdout.write('Server starting... (not JSON)\n')
+            sys.stdout.flush()
+        for line in sys.stdin:
+            line = line.strip()
+            if line:
+                self.handle(json.loads(line))
+        while self.options.ignore_stdin_end:
+            time.sleep(0.1)
+        return 0
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--version')
+    parser.add_argument('--noise', action='store_true')
+    parser.add_argument('--fail-init', action='store_true')
+    parser.add_argument('--die-on-start', action='store_true')
+    parser.add_argument('--no-extras', action='store_true')
+    parser.add_argument('--many', type=int, default=0)
+    parser.add_argument('--log')
+    parser.add_argument('--delay', type=float, default=0.0)
+    parser.add_argument('--ignore-stdin-end', action='store_true')
+    return Server(parser.parse_args()).serve()
+
+
+if __name__ == '__main__':
+    sys.exit(main())

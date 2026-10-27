@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Стенд модуля базовых тулов, часть «модуль» (ТЗ 2.6 часть II §5): загрузка, 24 регистрации с флагами и таймаутами
-по §1, описания на двух языках, две подписки ожиданий и четыре обработчика запросов (волн и подписок на них нет), две
+"""Стенд модуля базовых тулов, часть «модуль» (ТЗ 2.6 часть II §5): загрузка, 25 регистраций с флагами и таймаутами
+по §1 (25-я — `write_secret_setting`, решение архитектора 27.10), описания на двух языках, две подписки ожиданий и четыре обработчика запросов (волн и подписок на них нет), две
 публичные функции, выгрузка без автоснятий."""
 from kernel.activities.manager import MESSAGE_ADDED_EVENTS
 from kernel.channels import BROADCAST_ARRIVED
@@ -16,16 +16,16 @@ TIMEOUTS = {
     'send_to_parent_interroom': 300, 'send_to_descendant': 95, 'list_descendants': 95, 'search_feed': 190, 'edit_message': 95, 'delete_message': 95,
     'edit_message_interroom': 300, 'delete_message_interroom': 300, 'wait_activity': 0, 'wait_agent': 0,
     'wait_tool': 0, 'run_in_background': 95, 'change_language': 190, 'read_settings': 190, 'write_settings': 300,
-    'tool_room': 0,
+    'write_secret_setting': 190, 'tool_room': 0,
 }
 REQUIRED = {'send_message', 'cancel_wait', 'send_to_parent', 'send_to_parent_agent', 'send_to_parent_tool',
             'send_to_descendant', 'wait_activity', 'wait_agent', 'wait_tool', 'run_in_background', 'tool_room'}
 ONLY_DIRECT = {'send_message_interroom', 'send_to_all_interroom', 'edit_message_interroom', 'delete_message_interroom',
-               'change_language', 'read_settings', 'write_settings'}
+               'change_language', 'read_settings', 'write_settings', 'write_secret_setting'}
 #: Настроечные тулы — внешние до вердикта по канон-вопросу (двери настроек ядра зовут файловые акты под ограничением вызвавшего).
 #: Все `_interroom` — внешнее взаимодействие (вердикт 19.10: комната бывает в другом процессе) плюс тулы настроек.
 EXTERNAL = {'send_message_interroom', 'send_to_all_interroom', 'edit_message_interroom', 'delete_message_interroom',
-            'send_to_parent_interroom', 'change_language', 'read_settings', 'write_settings'}
+            'send_to_parent_interroom', 'change_language', 'read_settings', 'write_settings', 'write_secret_setting'}
 FEED_EDITING = {'search_feed', 'edit_message', 'delete_message', 'edit_message_interroom', 'delete_message_interroom'}
 WRAPS = {'run_in_background', 'tool_room'}
 
@@ -40,9 +40,9 @@ class ModuleLifecycleTest(BasicToolsStandCase):
         self.assertEqual((info.state, info.critical), (STATE_LOADED, True))
         self.assert_no_warnings(self.kernel)
 
-    async def test_twenty_four_registrations_with_flags_and_timeouts(self):
+    async def test_twenty_five_registrations_with_flags_and_timeouts(self):
         tools = self.module_tools()
-        self.assertEqual(set(tools), set(TIMEOUTS), 'состав — ровно 24 тула таблицы §1')
+        self.assertEqual(set(tools), set(TIMEOUTS), 'состав — ровно 25 тулов таблицы §1')
         self.assertEqual({name: info.default_timeout for name, info in tools.items()}, TIMEOUTS)
         self.assertEqual({name for name, info in tools.items() if info.required}, REQUIRED)
         self.assertEqual({name for name, info in tools.items() if dict(info.meta).get('only_direct_resolution') is True},
@@ -63,7 +63,8 @@ class ModuleLifecycleTest(BasicToolsStandCase):
         self.assertEqual(names('write_settings'), ['target', 'content', 'expect'], 'секретного аргумента нет (вердикт 5)')
         self.assertEqual(names('run_in_background'), [], 'нагрузка — следующий вызов под `tool`')
         self.assertEqual(names('tool_room'), ['isolation'])
-        self.assertFalse(any(argument.secret for info in tools.values() for argument in info.arguments))
+        self.assertEqual({(info.name, argument.name) for info in tools.values() for argument in info.arguments
+                          if argument.secret}, {('write_secret_setting', 'value')}, 'секрет — только значение секрета')
 
     async def test_subscriptions_and_request_handlers(self):
         def mine(event):

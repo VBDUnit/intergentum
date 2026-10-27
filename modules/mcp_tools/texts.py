@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Тексты модуля MCP для агентов (ответы и ошибки аватаров) на языке системы: глобальная переменная `kernel_language`;
+нет языка в банке — английский. Тексты описаний тулов MCP не переводятся: у MCP-сервера один язык, и он его."""
+from modules.mcp_tools import state
+
+LANGUAGE_VARIABLE = 'kernel_language'
+DEFAULT_LANGUAGE = 'en'
+
+BANK = {
+    'tool_description': {'ru': 'Тул {tool} MCP-сервера {server}.', 'en': 'Tool {tool} of the MCP server {server}.'},
+    'argument_description': {'ru': 'Аргумент {argument} тула MCP.', 'en': 'Argument {argument} of the MCP tool.'},
+    'server_down': {'ru': 'сервер MCP {server} упал: {reason}', 'en': 'MCP server {server} is down: {reason}'},
+    'server_not_liftable': {'ru': 'сервер MCP {server} недоступен, поднять его модуль не может: {reason}',
+                            'en': 'MCP server {server} is unavailable and cannot be started by the module: {reason}'},
+    'server_start_failed': {'ru': 'сервер MCP {server} не поднялся: {reason}',
+                            'en': 'MCP server {server} failed to start: {reason}'},
+    'stderr': {'ru': 'последнее, что сервер написал в stderr:\n{tail}',
+               'en': 'the last the server wrote to stderr:\n{tail}'},
+    'tool_gone': {'ru': 'тул {tool} больше не предоставляется сервером MCP {server}',
+                  'en': 'tool {tool} is no longer provided by the MCP server {server}'},
+    'remote_error': {'ru': 'Сервер MCP ответил ошибкой {code}: {message}',
+                     'en': 'The MCP server answered with error {code}: {message}'},
+    'tool_error': {'ru': 'Тул MCP сообщил об ошибке:', 'en': 'The MCP tool reported an error:'},
+    'bad_arguments': {'ru': 'Аргументы не подходят под схему тула MCP: {issues}',
+                      'en': 'The arguments do not match the MCP tool schema: {issues}'},
+    'chunks_later': {'ru': 'аргумент {argument}: передача вложений тулам MCP пока не поддержана',
+                     'en': 'argument {argument}: passing attachments to MCP tools is not supported yet'},
+    'empty_result': {'ru': 'Тул MCP ничего не вернул.', 'en': 'The MCP tool returned nothing.'},
+    'binary_dropped': {'ru': '[бинарный ответ {size} байт отброшен: сверх лимита {limit} байт]',
+                       'en': '[binary answer of {size} bytes dropped: over the {limit} bytes limit]'},
+    'unknown_block': {'ru': '[блок ответа MCP вида {kind}: {raw}]', 'en': '[MCP answer block of kind {kind}: {raw}]'},
+    'resource_link': {'ru': 'ссылка на ресурс: {uri}', 'en': 'resource link: {uri}'},
+    'call_timeout': {'ru': 'сервер MCP {server} не ответил за {seconds} с', 'en': 'MCP server {server} did not answer in {seconds} s'},
+    'aborted_by_restore': {'ru': 'Вызов MCP-тула {tool} сервера {server} прерван восстановлением из снимка: внешний '
+                                 'сервер мог успеть выполнить действие, автоповтор небезопасен. Проверь состояние и '
+                                 'повтори при нужде.',
+                           'en': 'The call of MCP tool {tool} of server {server} was interrupted by a snapshot restore: '
+                                 'the external server may have done the action already, an automatic retry is unsafe. '
+                                 'Check the state and repeat if needed.'},
+}
+
+
+def language():
+    found, value = state.CTX.kernel_global_try_get_atomic(LANGUAGE_VARIABLE)
+    return value if found and isinstance(value, str) and value in BANK['server_down'] else DEFAULT_LANGUAGE
+
+
+def text(_key, **values):
+    """Строка банка на языке системы с подстановкой."""
+    bank = BANK[_key]
+    template = bank.get(language()) or bank[DEFAULT_LANGUAGE]
+    return template.format(**values) if values else template
+
+
+def both(_key, **values):
+    """Словарь языков `{ru, en}` для описаний регистрации."""
+    return {language: template.format(**values) for language, template in BANK[_key].items()}
