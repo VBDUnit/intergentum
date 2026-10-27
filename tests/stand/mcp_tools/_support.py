@@ -13,6 +13,7 @@ import sys
 import tempfile
 
 from tests._support.frames import as_module
+from tests._support.module_packages import load_modules
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import TOOL_FINISHED, ToolsAsyncContractCase
 
@@ -116,7 +117,7 @@ class McpStandCase(ToolsAsyncContractCase):
             write_file(name, text)
         self.kernel = self.make_tools_kernel()
         table = {name: {'critical': True} for name in [MODULE] + COMPANIONS}
-        self.kernel.modules.kernel_load_modules_non_atomic(module_set(), table)
+        load_modules(self.kernel, module_set(), table)
         # Штатная выгрузка в конце: модуль останавливает серверы (иначе процессы ждут сборщика).
         self.addAsyncCleanup(self.kernel.kernel_shutdown_async, 0)
         self.room_id, self.root = self.room(self.kernel)

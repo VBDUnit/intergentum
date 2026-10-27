@@ -6,20 +6,24 @@
 папки (серверам — `notifications/roots/list_changed`), лимиты и сроки новых соединений. Что после перезапуска:
 свои имена и префиксы уже зарегистрированных аватаров. Невалидные
 значения не принимаются: прежние остаются, оператору — WARNING."""
+import dataclasses
+
 from kernel.notifications import SEVERITY_WARNING
 from modules.mcp_tools import schema, state
 
 MODULE = 'mcp_tools'
 #: Обработчик сам событий не порождает: пересинхронизация и уведомления — задачей модуля.
 EMITS = ()
-#: Служебные поля, которые пишет сам модуль (состояние серверов и импортов, откуда сервер, название клиента): их
-#: правка — отражение, не воля человека; реакций на неё нет (иначе запись состояния будила бы пересинхронизацию).
-BOOKKEEPING = ('status', 'source', 'title')
 
 
-def _bookkeeping_only(changed):
-    return bool(changed) and all(key.rpartition('.')[2] in BOOKKEEPING and
-                                 key.split('.', 1)[0] in ('servers', 'imports') for key in changed)
+def _without_bookkeeping(settings):
+    """Настройки без служебных полей, которые пишет сам модуль (состояние серверов и импортов, откуда сервер,
+    название клиента): их правка — отражение, не воля человека, и реакций на неё нет (иначе запись состояния будила бы
+    пересинхронизацию). Сравнение — с тем, что модуль уже принял, а не по ключам события: событие от записи состояния
+    может нести и чужую правку, сделанную в файле в ту же минуту, — по ключам она потерялась бы."""
+    servers = {name: dataclasses.replace(entry, status='', source='') for name, entry in settings.servers.items()}
+    imports = {name: dataclasses.replace(entry, status='', title='') for name, entry in settings.imports.items()}
+    return dataclasses.replace(settings, servers=servers, imports=imports)
 
 
 def _switches(settings):
@@ -42,7 +46,7 @@ async def on_settings_changed(payload):
     if manager is None:
         return None
     manager.settings = settings
-    if previous is not None and _bookkeeping_only(payload.changed):
+    if previous is not None and _without_bookkeeping(previous) == _without_bookkeeping(settings):
         return None
     from modules.mcp_tools.configs import loading
     from modules.mcp_tools.handlers import watch

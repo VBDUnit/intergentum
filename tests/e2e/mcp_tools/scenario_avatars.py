@@ -17,6 +17,7 @@ import os
 import unittest
 
 from tests._support import world
+from tests._support.module_packages import load_modules
 from tests.base import ROOT
 from tests.e2e.recognizer import scenario_role_traces, scenario_traces
 from tests.e2e.recognizer.scenario_traces import TRACE_SECONDS, TracesCase
@@ -89,7 +90,7 @@ class McpAvatarTraceTest(TracesCase):
                         'аватары не появились')
 
     def load_modules(self):
-        self.kernel.modules.kernel_load_modules_non_atomic(_module_set(), TABLE)
+        load_modules(self.kernel, _module_set(), TABLE)
 
     async def test_agent_calls_avatars_by_role_rights(self):
         with as_module('tester'):
