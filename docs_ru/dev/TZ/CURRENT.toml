@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # microimg 1.3.0: импорт на Python 3.11
-tz = "module_images_py311"                         # письмо головной сессии 27.10
+area = "tools"                                    # sync_libs --check: паспорт релиз-пакета вне сверки
+tz = "tools_sync_libs_check"                       # находка при правке microimg под 3.11, 27.10
