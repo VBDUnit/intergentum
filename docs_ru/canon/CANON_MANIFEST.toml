@@ -4,7 +4,7 @@
 # Расхождение хеша — отказ прогона: канон меняется вердиктом архитектора, а не по дороге.
 
 [files]
-"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "56f8758d5a936d0963afaf458c9b4305"
+"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "3e6b50b482edcc5783682775dd9aa72d"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "ee2d980c3179b42916a564b117781b12"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "0473ed4adca0acda11d1f7969951e7a3"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "e439f85ab1a2cb6aa71c6683b1ed684c"
@@ -21,7 +21,7 @@
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "292cad7687c09132137d4984d7320b50"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
-"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "697062560099f932dd9c68d9e8a18bd8"
+"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "749c952b9dbd847eadca9fe440a2179f"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "db3492fce1e1e3d39c69ace874f5bab4"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "096c4c5ff1b5c177d390c0ce52a8c520"
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "c924efc6baa5641caf30e579de199bfc"
@@ -31,7 +31,7 @@
 "docs_ru/canon/architecture/kernel/architecture_stack_overview.md" = "0ccb498f49b194178134ee790b86e64b"
 "docs_ru/canon/architecture/modules/appendix_budget_guard_research_tokens.md" = "9e6401ff13c9613262dd040ffd9c2aa5"
 "docs_ru/canon/architecture/modules/appendix_draft_agent_model_selection_methodology.md" = "0b3a82e78ed7e7cc85dfd5fdd0c4b91c"
-"docs_ru/canon/architecture/modules/appendix_gui_settings_markup.md" = "8046cb7a35bc9c8bf1b2a721c3e5c096"
+"docs_ru/canon/architecture/modules/appendix_gui_settings_markup.md" = "5fdab640aca470dd63fbf9e82e187c3f"
 "docs_ru/canon/architecture/modules/appendix_idle_guard_research_dead_agents.md" = "66d5db5940194f10a1c564065c112b50"
 "docs_ru/canon/architecture/modules/appendix_inference_thinking_blocks_policy.md" = "5815a50466606a8532c548d5486496e5"
 "docs_ru/canon/architecture/modules/appendix_loop_guard_domain_spec.md" = "c2db6e08fed63bb1ce295430124c9215"
@@ -45,7 +45,7 @@
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
 "docs_ru/canon/architecture/modules/architecture_module_archives.md" = "2ac19e854fefe335d94d2946cf4d74b2"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "a6725eaa5e0dd878d55b3f1dd41f9d0c"
-"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "00b7f1661524b2d326a07dbb720f3a6d"
+"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "c60bbd9cb74044ddb6f9352222dfae9e"
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "020b9c5281ef7b87f614610036c36895"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "13d6e7a729bdc2577b81aa12b0caddb3"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "33b2375cd013255d7cc269182a30d1a2"
@@ -56,7 +56,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "d2e0b51c64c868b6e4259480ae21c73b"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "2e16814db4edc1ba336d02863e3c2a2c"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "3aa252d568d95fd0830e13afd38fe474"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "4644206acc69ce52fca0372f4ce00842"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "b74beeb65380e3d93edc53d9f07a24d6"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "0c374f828a250c2f060867f07c225eae"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "2ff593db96cb10ebf4c3dad087755ea9"
@@ -99,7 +99,7 @@
 "docs_ru/canon/concept/kernel/concept_043_kernel_multimodal.md" = "213a151781cdb18df24198d0466cb0a7"
 "docs_ru/canon/concept/kernel/concept_044_kernel_tools.md" = "aa123442f440b466fcd0f910079d1b3b"
 "docs_ru/canon/concept/kernel/concept_050_events.md" = "baa9e623c804ef4c9c80cf6d0c3e5e26"
-"docs_ru/canon/concept/kernel/concept_060_modules.md" = "fc52d0f027f08f6bb03d5765691fcaa1"
+"docs_ru/canon/concept/kernel/concept_060_modules.md" = "636836e0cace98e7fd545e5cfe63b68f"
 "docs_ru/canon/concept/kernel/concept_070_lifecycle.md" = "56e016587f581542a67f98219b932947"
 "docs_ru/canon/concept/kernel/concept_075_stdio_protocol.md" = "7c9ac14a02e5cda81c4dbf9a84217140"
 "docs_ru/canon/concept/kernel/concept_078_binary_serialization.md" = "06ba69e3d50ac8733d323284f7daaba8"
@@ -111,7 +111,7 @@
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
 "docs_ru/canon/concept/modules/concept_module_audio.md" = "3c520312d1c8e50d3ce0c5e0c60d7a23"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "9b39278d4e2d76e1622948e1ac516eaf"
-"docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "8461a7b45fab9bcfac62ed8a77b8bc83"
+"docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "7bded2614f0816d67a1811d55393d02d"
 "docs_ru/canon/concept/modules/concept_module_bootstrap.md" = "1de4a3e6f2192259153022be04f7daeb"
 "docs_ru/canon/concept/modules/concept_module_budget_control.md" = "76ea17f519f55c97312cf1ace79c9681"
 "docs_ru/canon/concept/modules/concept_module_clipboard.md" = "aeb8eac6aed8250dad6eae55638950fd"
@@ -771,4 +771,9 @@ files = 153
 [[history]]
 date = "2026-10-27"
 verdict = "v26.107: решение архитектора 27.10 — create_agent в своих тулах GUI ([rights].tools): «Создать агента» зовёт сам интерфейс"
+files = 153
+
+[[history]]
+date = "2026-10-27"
+verdict = "v26.108: решение архитектора 27.10, вариант (а) — новое значение секрета текстом настроек не пишется (SettingsSecretTextError), задаётся одной дверью kernel_set_settings_secret_async; тул write_secret_setting базовых тулов (секретный аргумент, only_direct_resolution, таймаут 190); write_settings отказывает с подсказкой; концепт 060 и базовых тулов, приложение разметки §7, арх gui"
 files = 153
