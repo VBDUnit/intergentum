@@ -2,6 +2,9 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # Модуль подключения внешних тулов MCP (архитектура модуля mcp_tools §13; ТЗ модуля §4.2).
 
+#@ title = { ru = "Внешние тулы MCP", en = "External MCP tools" }
+#@ help = { ru = "Модуль подключает серверы MCP и регистрирует их тулы как обычные тулы системы. Важно: подключить тул — ещё не дать его агентам. Чтобы агент мог вызвать тул сервера, ему нужны права на этот тул (или на всю группу тулов сервера — она называется именем сервера). Права на тулы прописываются в ролях и навыках, модуль MCP прав не выдаёт.", en = "The module connects MCP servers and registers their tools as ordinary system tools. Important: connecting a tool does not yet give it to agents. For an agent to call a server's tool it needs rights to that tool (or to the server's whole tool group — named after the server). Tool rights are written in roles and skills; the MCP module grants no rights." }
+
 [module]
 name = "mcp_tools"
 
