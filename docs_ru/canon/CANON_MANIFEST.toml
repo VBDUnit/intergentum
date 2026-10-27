@@ -69,7 +69,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_loop_guard.md" = "07b80328b67040eeab9769f3597e8765"
 "docs_ru/canon/architecture/modules/architecture_module_mail.md" = "163f5d9473d24bbf8cd888243b256cf5"
 "docs_ru/canon/architecture/modules/architecture_module_mcp_server.md" = "6c70c67bb91404aacf3d69c8ca0c70f6"
-"docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md" = "34a8203f1de0bacadd83ac142be74071"
+"docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md" = "32afb11664490231ebaefbfb77efdeff"
 "docs_ru/canon/architecture/modules/architecture_module_messengers.md" = "8a1c8df9760f0a59f231706a3ef7dde9"
 "docs_ru/canon/architecture/modules/architecture_module_net.md" = "74d2c08ce5d9f7f0c453481bd1f1b289"
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
@@ -806,4 +806,9 @@ files = 153
 [[history]]
 date = "2026-10-27"
 verdict = "v26.114: письмо сессии gui 27.10 — options.view уточнён (viewer.options, простые значения, пределы), api.meta() бекенд-части и правила видимости/кеша, пара подписки palette_items_changed атомарная (решение 23.10), id в палитрах — объекты ядра против строки context.gui; documents — «тело и мета»; навыки modules/gui.md, viewers.md"
+files = 153
+
+[[history]]
+date = "2026-10-27"
+verdict = "v26.115: mcp_tools — окно настроек по письму сессии: [servers.<сервер>] (enabled, status, source, lift, prefix) вместо [configs].prefix.<сервер> и [configs.lift].<сервер>; title у [imports.<клиент>]; состояние серверов словами, запись только изменившегося, имена серверов A-Za-z0-9_-; вкладки окна"
 files = 153
