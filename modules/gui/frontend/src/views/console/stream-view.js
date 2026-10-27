@@ -11,7 +11,7 @@ import { Bus } from '../../core/bus.js';
 import { instrumentView, el, kb, ms } from './instrument.js';
 import { GRAPH_STORY, GRAPH_STORY_ON } from '../graph/graph-commands.js';
 
-const SCENARIOS = [['empty', 'пусто'], ['calm', 'спокойно ~100'], ['busy', 'неспокойно ~100'], ['storm', 'буря'], ['longfeeds', 'длинные ленты'], ['stress30k', '30 тыс.']];
+const SCENARIOS = [['empty', 'пусто'], ['calm', 'спокойно ~100'], ['busy', 'неспокойно ~100'], ['storm', 'буря'], ['chain', 'цепочка ×20'], ['longfeeds', 'длинные ленты'], ['stress30k', '30 тыс.']];
 const STREAMING = [['changed', 'склейка (CHANGED)'], ['appended', 'чанки (APPENDED)']];
 
 const ENGINE_DEBUG_KEY = 'r26.engineDebug';   // тот же ключ читает vendor/engine/engine/debug-flag.js

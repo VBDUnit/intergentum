@@ -427,6 +427,7 @@ export function createMockSource(opts = {}) {
     const list = [...acts.values()];
     const agents = list.filter((a) => a.kind === 'agent');
     if (life) life.step();
+    else if (sc.chain) chainStep();
     else births(parents());
     // смерти по сроку: тулы рулетки и служебные тулы связей (тулы жизни агентов ведёт она сама — срок у них бесконечный);
     // агенты и комнаты — изредка, только в рулетке
@@ -483,6 +484,33 @@ export function createMockSource(opts = {}) {
       }
     }
     if (rnd() < sc.notifyRate) pending.push(B.notification(nowUs(), pick(['INFO', 'WARNING']), 'mock.tick', 'mock', words(5)));
+  }
+
+  // Сценарий «цепочка» (scenarios.js): ветка агентов, каждый создан предыдущим; постояла — исчезла; пауза — снова.
+  const chain = { phase: 'grow', wait: 0, list: [], asked: 0 };
+  function chainStep() {
+    const c = sc.chain;
+    if (chain.wait > 0) { chain.wait--; return; }
+    if (chain.phase === 'grow') {
+      if (chain.list.length >= c.count) { chain.phase = 'hold'; chain.wait = c.holdTicks; return; }
+      if (chain.asked > chain.list.length) return;                 // прошлый ещё не родился
+      const parent = chain.list.length ? chain.list[chain.list.length - 1] : gui;
+      if (!parent || !acts.has(parent.id)) { chain.list = []; chain.asked = 0; return; }
+      const n = chain.list.length + 1;
+      if (parent !== gui) {
+        const m = addMessage(parent, [textChunk(`вызов create_agent: звено ${n}`)]);
+        pending.push(B.messageAdded(parent.id, msgRec(m)));
+      }
+      chain.asked++;
+      agentByTool(parent, [textChunk(`Задача: звено ${n} — создай следующего`)], { born: (a) => chain.list.push(a) });
+      chain.wait = c.everyTicks - 1;
+      return;
+    }
+    if (chain.phase === 'hold') {
+      for (const a of chain.list.slice().reverse()) kill(a);       // с самого глубокого: ветка тает снизу вверх
+      chain.list = []; chain.asked = 0;
+      chain.phase = 'grow'; chain.wait = c.pauseTicks;
+    }
   }
 
   // Рулетка рождений (все сценарии, кроме живых): мать — случайная из живых агентов и GUI, вид ребёнка — случайный.
