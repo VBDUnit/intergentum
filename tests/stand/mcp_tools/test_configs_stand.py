@@ -43,16 +43,18 @@ class NamingTest(McpStandCase):
     WAIT_FOR = ('say', 'gh_echo', 'gh_get_weather')
 
     async def test_rename_prefix_and_person_clash(self):
-        self.assertFalse(self.kernel.tools.kernel_tool_exists_atomic('mcp_say'), 'имя человека не разводится')
         def clash_reported():
             return any(n.code == 'mcp_tools.config_error' and "'clash'" in str(n.payload) and "'add'" in str(n.payload)
                        for n in self.notifications(self.kernel))
-        # Сервер clash — третий по порядку конфигов: его аватары регистрируются после ref и gh, ждать — его доклада.
+        # Сервер clash — третий по порядку конфигов и может подняться позже ref и gh (`WAIT_FOR` их не ждёт): ждать
+        # его доклада и его тула `echo` явно, не полагаясь на порядок тулов в проходе синхронизации.
         self.assertTrue(await self.wait_for(clash_reported), 'конфликт имени человека доложен')
+        await self.wait_tools('echo')
+        self.assertFalse(self.kernel.tools.kernel_tool_exists_atomic('mcp_say'), 'имя человека не разводится')
+        self.assertEqual(dict(self.tool('echo').meta)['mcp.config'], 'clash', 'сервер clash взял свободное имя echo')
         self.assertEqual(dict(self.tool('say').meta)['mcp.tool'], 'echo')
         finished, texts, _ = await self.call('say', text='hi')
         self.assertEqual(texts[-1], 'hi')
-        self.assertTrue(self.kernel.tools.kernel_tool_exists_atomic('echo'), 'сервер clash взял свободное имя echo')
 
 
 class RequiredTest(McpStandCase):
