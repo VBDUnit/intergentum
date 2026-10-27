@@ -1,0 +1,27 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* DiffView — разница двух текстов (М-1, этап М5). Цвета — фиксированные
+ * тона через color-mix с прозрачным: на светлой и тёмной теме читаются. */
+
+.ctrl-diff {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px;
+  background: var(--line);
+  width: 100%; height: 100%;
+  --diff-add: hsl(140 55% 42%);
+  --diff-del: hsl(355 65% 52%);
+}
+.ctrl-diff[data-mode='unified'] { grid-template-columns: 1fr; }
+.ctrl-diff__pane { position: relative; min-width: 0; overflow: hidden; }
+.ctrl-diff__side { position: absolute; inset: 0; }
+.ctrl-diff .syn-num { white-space: pre; }
+
+.syn-d-add, .syn-d-chg-b { background: color-mix(in oklab, var(--diff-add) 13%, transparent); }
+.syn-d-del, .syn-d-chg-a { background: color-mix(in oklab, var(--diff-del) 13%, transparent); }
+.syn-d-add .syn-gut, .syn-d-chg-b .syn-gut { box-shadow: inset -3px 0 0 var(--diff-add); }
+.syn-d-del .syn-gut, .syn-d-chg-a .syn-gut { box-shadow: inset -3px 0 0 var(--diff-del); }
+.syn-dw-add { background: color-mix(in oklab, var(--diff-add) 34%, transparent); border-radius: 2px; }
+.syn-dw-del { background: color-mix(in oklab, var(--diff-del) 34%, transparent); border-radius: 2px; text-decoration: line-through; text-decoration-color: color-mix(in oklab, var(--diff-del) 70%, transparent); }
+.ctrl-diff .syn-foldpill::after { content: ' без изменений'; }

@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+/* ПОДБОР ЦВЕТА АКТИВНОСТИ — чистые функции (без DOM): переводы sRGB ↔ OKLCH, подбор оттенка в лад с предком и
+   соседями, чтение меты gui.color. Пользуется activity-color.js; проверяется тестами (tests/frontend/activity-settings.test.mjs). */
+
+import { seedOf } from '../core/rng.js';
+
+// диапазоны оттенков OKLCH: тёплые — красно-оранжевый … жёлтый, холодные — бирюза … сине-фиолетовый
+export const WARM = [20, 82], COLD = [195, 285];
+const STEP = 13, MIN_GAP = 9;           // шаг отступа от соседа и наименьший зазор между соседями, градусы
+export const L_THEME = { dark: 0.72, light: 0.6 }, L_MID = 0.66;
+const C_MIN = 0.05, C_MAX = 0.13;       // спокойная насыщенность; серый (C < 0.02) остаётся серым
+
+export const META_COLOR = 'gui.color';
+
+// --- цвет: sRGB ↔ OKLCH ---
+const lin = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+const gam = (v) => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055);
+
+export function hexToOklch(hex) {
+  const m = /^#?([0-9a-f]{6})/i.exec(String(hex || ''));
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  const r = lin(((n >> 16) & 255) / 255), g = lin(((n >> 8) & 255) / 255), b = lin((n & 255) / 255);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const mm = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const L = 0.2104542553 * l + 0.793617785 * mm - 0.0040720468 * s;
+  const A = 1.9779984951 * l - 2.428592205 * mm + 0.4505937099 * s;
+  const B = 0.0259040371 * l + 0.7827717662 * mm - 0.808675766 * s;
+  return { l: L, c: Math.hypot(A, B), h: ((Math.atan2(B, A) * 180) / Math.PI + 360) % 360 };
+}
+
+function oklchToRgb(L, C, h) {
+  const a = C * Math.cos((h * Math.PI) / 180), b = C * Math.sin((h * Math.PI) / 180);
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ];
+}
+// в охват sRGB — уменьшая насыщенность (оттенок и светлота на месте)
+export function oklchToHex(L, C, h) {
+  let c = C, rgb = oklchToRgb(L, c, h);
+  for (let k = 0; k < 24 && rgb.some((v) => v < -1e-4 || v > 1 + 1e-4); k++) { c *= 0.9; rgb = oklchToRgb(L, c, h); }
+  return '#' + rgb.map((v) => Math.round(Math.min(1, Math.max(0, gam(Math.min(1, Math.max(0, v))))) * 255).toString(16).padStart(2, '0')).join('');
+}
+export function hslHue(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  if (d < 1e-6) return 0;
+  const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return Math.round((h * 60 + 360) % 360);
+}
+
+// --- подбор ---
+// id → 32 бита, одинаково во всех окнах (core/rng.js, генератор «чистой комнаты»)
+const hash = (s) => seedOf(s);
+const frac = (h, k) => (((h >>> k) & 1023) / 1023);
+const gap = (x, y) => { const d = Math.abs(x - y) % 360; return Math.min(d, 360 - d); };
+// оттенок в диапазон: внутри — как есть; снаружи — ближайший край
+function clampHue(h, [a, b]) {
+  if (h >= a && h <= b) return h;
+  return gap(h, a) <= gap(h, b) ? a : b;
+}
+// отражение внутри диапазона (отступы от соседа не выходят за край)
+function fold(h, [a, b]) {
+  const w = b - a;
+  let x = ((h - a) % (2 * w) + 2 * w) % (2 * w);
+  return a + (x <= w ? x : 2 * w - x);
+}
+
+/* Подобрать { h, c } для активности: nature — 'agent' | 'tool'; parent — { h, nature } предка или null; taken —
+   оттенки уже раскрашенных соседей той же природы. */
+export function pickColor(id, nature, parent, taken) {
+  const hh = hash(id);
+  const range = nature === 'tool' ? COLD : WARM;
+  let base;
+  if (!parent) base = range[0] + frac(hh, 3) * (range[1] - range[0]);
+  else if (parent.nature === nature || nature !== 'tool') base = clampHue(parent.h, range) + (frac(hh, 5) - 0.5) * 24;
+  else {
+    // тул от агента: то же место в холодном ряду, что у предка в тёплом (мягкая дополнительная пара)
+    const t = (clampHue(parent.h, WARM) - WARM[0]) / (WARM[1] - WARM[0]);
+    base = COLD[0] + t * (COLD[1] - COLD[0]) + (frac(hh, 5) - 0.5) * 16;
+  }
+  base = fold(base, range);
+  let h = base;
+  for (let k = 0; k < 16; k++) {
+    const off = k === 0 ? 0 : Math.ceil(k / 2) * STEP * (k % 2 ? 1 : -1);
+    const cand = fold(base + off, range);
+    if (taken.every((x) => gap(x, cand) >= MIN_GAP)) { h = cand; break; }
+  }
+  const c = (nature === 'tool' ? 0.09 : 0.11) + (frac(hh, 13) - 0.5) * 0.03;
+  return { h, c };
+}
+
+// мета → { h, c } | null
+export function readStored(meta) {
+  if (!meta) return null;
+  for (const e of meta) {
+    if (e[1] !== META_COLOR || e[2] !== 'gui') continue;
+    const v = e[3];
+    if (typeof v === 'number' && Number.isFinite(v)) return { h: ((v % 360) + 360) % 360, c: 0.11, raw: oklchToHex(L_MID, 0.11, v) };
+    const o = hexToOklch(v);
+    if (o) return { h: o.h, c: o.c, raw: String(v).toUpperCase() };
+  }
+  return null;
+}
+
+// цвет на экран: светлота — темы, насыщенность — в спокойных пределах
+export function screen(col, L) {
+  const c = col.c < 0.02 ? 0 : Math.min(C_MAX, Math.max(C_MIN, col.c));
+  return oklchToHex(L, c, col.h);
+}
+

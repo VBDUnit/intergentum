@@ -1,0 +1,19 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+.ctrl-tooltip {
+  position: fixed;
+  top: 0; left: 0;
+  max-width: 260px;
+  padding: 4px 8px;
+  font-family: var(--font-body);
+  font-size: var(--sz-xs);
+  line-height: 1.4;
+  color: var(--bg-page);
+  background: var(--ink);
+  border-radius: var(--radius-sm);
+  pointer-events: none;
+  user-select: none;
+  white-space: pre-wrap;
+  z-index: 9999;
+  transform: translate(0, 0);
+}

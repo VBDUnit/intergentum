@@ -1,0 +1,61 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* Семья «жёлоб и плитка» — общий CSS-корень тройки Toggle/Slider/Progress
+ * («Словарь форм»). Родство трёх контролов видно с одного взгляда:
+ * все стоят на одном жёлобе, у всех одинаковая плитка. Правка одного
+ * параметра ниже отражается на всех троих.
+ *
+ * Смена --own-hue / data-shape / data-lod у предка автоматически
+ * переформовывает жёлоб, заливку и плитку каскадом — ни строчки JS. */
+
+.ctrl-groove {
+  --groove-h: 6px;
+  --tile-sz: 14px;
+
+  position: relative;
+  height: var(--groove-h);
+  /* Жёлоб красится тоном АКТИВНОСТИ, а не нейтральным --bg-sunk: подложка
+   * принадлежит той же активности, что и заливка. С --bg-sunk под синим
+   * акцентом оставалась жёлто-коричневая полоса. */
+  background: var(--own-sunk);
+  border-radius: var(--radius-round);
+}
+
+.ctrl-groove__fill {
+  position: absolute;
+  top: 0; left: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--own-tone-strong);
+  border-radius: var(--radius-round);
+  /* Рост заливки — clip-path, НЕ scaleX. Горизонтальное масштабирование
+   * сплющивает border-radius: радиус по X умножается на t, по Y остаётся —
+   * вместо полукруглого торца получается овал (видно на любом t<1).
+   * inset-клип режет полноразмерный пилюльный прямоугольник, и round даёт
+   * клип-шейпу свой радиус → торец всегда правильный полукруг.
+   * Композитное свойство, layout не трогает. При t=0 клип нулевой
+   * ширины — заливка не видна, подпорка через opacity больше не нужна
+   * (а она ещё и делала частичную заливку полупрозрачной: t=0.5 → opacity 0.5). */
+  clip-path: inset(0 calc((1 - var(--t, 0)) * 100%) 0 0 round var(--radius-round));
+}
+
+.ctrl-tile {
+  position: absolute;
+  width: var(--tile-sz);
+  height: var(--tile-sz);
+  background: var(--bg-page);
+  border: 2px solid var(--own-tone-strong);
+  border-radius: var(--radius-round);
+  box-sizing: border-box;
+}
+/* Нажатие плитки — общее правило либы (--press-* в tokens.css). Живёт
+   здесь, в корне породы: тумблер и слайдер — родня, и разными
+   правилами они бы разъехались. Плитка слайдера держит плотность всё
+   время перетаскивания, как тумб скроллбара. */
+.ctrl-tile:active,
+[data-drag] > .ctrl-tile,
+.ctrl-slider[data-drag] .ctrl-tile,
+.ctrl-toggle:active .ctrl-tile {
+  background: color-mix(in oklab, var(--bg-page), var(--press-ink) var(--press-mix));
+  border-color: color-mix(in oklab, var(--own-tone-strong), var(--press-ink) var(--press-mix));
+}

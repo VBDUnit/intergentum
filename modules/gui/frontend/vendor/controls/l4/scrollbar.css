@@ -1,0 +1,50 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* Scrollbar — вертикальный член семьи «жёлоб и плитка» (_family.css).
+ * Жёлоб повёрнут: ширина вместо высоты. Плитка вытянута по длине —
+ * её высоту пишет JS в px (единственное, что нельзя выразить каскадом:
+ * зависит от отношения viewport/total).
+ *
+ * Литералов нет: все числа — токены --sb-* из l2/tokens.css. */
+
+.ctrl-scrollbar {
+  position: absolute;
+  right: var(--sb-inset);
+  top: 0;
+  bottom: 0;
+  width: var(--sb-w);
+  z-index: var(--sb-z);
+}
+.ctrl-scrollbar[data-visible='false'] { display: none; }
+.ctrl-scrollbar[disabled] { opacity: var(--op-disabled); pointer-events: none; }
+
+/* Жёлоб вертикальный: перебиваем горизонтальную геометрию породы.
+ * Подложка — породный --bg-sunk из .ctrl-groove, не перекрываем. */
+.ctrl-scrollbar__groove {
+  position: absolute;
+  inset: 0;
+  height: auto;
+  width: var(--sb-w);
+}
+
+.ctrl-scrollbar__thumb {
+  top: 0;
+  left: 0;
+  width: var(--sb-w);
+  height: var(--sb-thumb-min);
+  min-height: var(--sb-thumb-min);
+  /* Плитка скроллбара — не кнопка: без обводки, тело тонированное
+   * тоном активности (реестр §9: «Scrollbar — тонкий, own-hue»).
+   * Ссылаемся на var(--own-tone) ПРЯМО здесь, как породные соседи:
+   * промежуточный токен в :root заморозил бы тему (вложенный var()
+   * резолвится в точке определения — см. шапку l2/tokens.css). */
+  border: none;
+  background: var(--own-tone);
+  cursor: pointer;
+}
+.ctrl-scrollbar__thumb:hover      { background: var(--own-tone-strong); }
+/* Тащат — тот же признак нажатия, что у кнопок: тумб остаётся
+   «продавленным» всё время перетаскивания, а не только под курсором. */
+.ctrl-scrollbar__thumb[data-drag] {
+  background: color-mix(in oklab, var(--own-tone-strong), var(--press-ink) var(--press-mix));
+}

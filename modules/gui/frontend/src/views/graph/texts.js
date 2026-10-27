@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+/* Тексты графа и содержимого нод.
+   Подписи самих нод — не здесь: это данные (от бекенда — саммари и имя тула, Р-3). */
+
+import { defineTexts } from '../../core/lang/index.js';
+
+export const graphTexts = defineTexts('graph', {
+  title:    { en: 'Graph', ru: 'Граф' },
+  overview: { en: 'Overview', ru: 'Общий план' },
+  // заголовок ноды агента: {id} — хвост id активности, как в дереве (владелец, 19.10.2026)
+  agentKind: { en: 'Agent {id}', ru: 'Агент {id}' },
+  // Shift — оторванные ноды не трогать (патч 32 движка)
+  // ориентация укладки (патч 33): что это и какая сейчас (владелец, 15.10.2026); по щелчку — другая, граф упорядочивается
+  orientToDown:  { en: 'Where to place subagents: to the right of their parent or below it. Now: to the right\nClick to switch — the graph will be rearranged',
+                   ru: 'Как располагать субагентов: справа от родителя или под ним. Сейчас: справа\nЩелчок — переключить, граф упорядочится заново' },
+  orientToRight: { en: 'Where to place subagents: to the right of their parent or below it. Now: below\nClick to switch — the graph will be rearranged',
+                   ru: 'Как располагать субагентов: справа от родителя или под ним. Сейчас: внизу\nЩелчок — переключить, граф упорядочится заново' },
+  arrange:  { en: 'Arrange all, including nodes not aligned with their parent\nShift+click — leave those where they are', ru: 'Упорядочить всё, включая ноды, которые не выравниваются относительно родителя\nShift+щелчок — их оставить на месте' },
+});
+
+// приветственная плашка GUI-ноды
+export const guiTexts = defineTexts('gui', {
+  hello:       { en: 'Hello!', ru: 'Привет!' },
+  task:        { en: 'What shall we do?', ru: 'Что будем делать?' },
+  attach:      { en: 'Attach a file', ru: 'Прикрепить файл' },
+  createAgent: { en: 'Create agent', ru: 'Создать агента' },
+  // провайдер инференса по умолчанию не выбран — плашка просит выбрать
+  chooseProvider: { en: 'To let agents think, choose an inference provider', ru: 'Чтобы агенты могли думать, выберите провайдера инференса' },
+  noProviders: { en: 'No inference providers yet — add one in the settings', ru: 'Провайдеров инференса пока нет — добавьте в настройках' },
+  configureProviders: { en: 'Configure providers', ru: 'Настроить провайдеров' },
+  providerFailed: { en: 'Did not work: {reason}.', ru: 'Не вышло: {reason}.' },
+  'reason.no_provider': { en: 'no such provider', ru: 'такого провайдера нет' },
+  // агентов уже много — пустой старт нельзя: просьба, не ошибка
+  enterTask: { en: 'Enter a task for the agent', ru: 'Введите задачу для агента' },
+  // «Написать всем»: {n} — сколько получателей
+  writeAll: { en: 'Write to all ({n})', ru: 'Написать всем ({n})' },
+  notSent: { en: 'Not sent: {reason}.', ru: 'Не отправлено: {reason}.' },
+  // часть получателей не получила; кому — подсказкой
+  sentPart: { en: 'Delivered to {sent} of {total}', ru: 'Доставлено {sent} из {total}' },
+  // агент не создан: {reason} — одна из причин ниже
+  notCreated: { en: 'Agent not created: {reason}.', ru: 'Агент не создан: {reason}.' },
+  // подсказка выключенной «Создать агента»: у GUI нет права на тул создания агента
+  noCreateRight: { en: 'This interface has no right to create agents', ru: 'У этого интерфейса нет права создавать агентов' },
+  removeFile: { en: 'Remove', ru: 'Убрать' },
+  // вложение не загрузилось: {name} — имя файла, {reason} — причина
+  uploadFailed: { en: '{name} was not uploaded: {reason}.', ru: '{name} не загрузился: {reason}.' },
+  'reason.upload_missing': { en: 'the backend no longer has an attachment — attach it again', ru: 'вложения у бекенда больше нет — прикрепите заново' },
+  'reason.upload_too_large': { en: 'the file is too large', ru: 'файл слишком большой' },
+  'reason.empty_task': { en: 'the task is empty', ru: 'задача пустая' },
+  'reason.no_gui': { en: 'the GUI session has finished', ru: 'сессия GUI завершилась' },
+  'reason.bad_empty_task': { en: 'the first-message template in the GUI settings is broken', ru: 'шаблон первого сообщения в настройках GUI битый' },
+  'reason.empty_message': { en: 'the message is empty', ru: 'сообщение пустое' },
+  'reason.no_right': { en: 'no right to write', ru: 'нет права писать' },
+  'reason.activity_gone': { en: 'the recipient has finished', ru: 'получатель завершил работу' },
+  'reason.timeout': { en: 'the backend did not answer', ru: 'бекенд не ответил' },
+  'reason.other': { en: '{text}', ru: '{text}' },
+});
+
+// бросок элемента палитры на ноду: реплики у курсора
+export const dropTexts = defineTexts('drop', {
+  no:      { en: 'Cannot drop here', ru: 'Сюда нельзя' },
+  already: { en: 'Already there', ru: 'Уже есть' },
+  failed:  { en: 'Did not work: {reason}', ru: 'Не вышло: {reason}' },
+  noFiles: { en: 'Files cannot be attached here now', ru: 'Сюда сейчас файлы не вложить' },
+});
+
+// режиссёр камеры (views/graph/director.js): кнопка и субтитры — на языке интерфейса; {a}, {b} — подписи активностей
+export const directorTexts = defineTexts('director', {
+  button: { en: 'Director: the camera watches the work of agents and tools on its own\nTouch the camera — it turns off',
+            ru: 'Режиссёр: камера сама обозревает работу агентов и тулов\nТронете камеру — выключится' },
+  // в мире одна активность — GUI
+  guiOnly:  { en: 'The system is waiting for the user', ru: 'Система ждёт пользователя' },
+  // мир был из одной активности — родилась новая (первый новенький)
+  bornAgent: { en: '{a} is born', ru: 'Родился {a}' },
+  bornTool:  { en: 'The {a} tool is launched', ru: 'Запущен тул {a}' },
+  solo:     { en: '{a} is at work', ru: '{a} — в работе' },
+  soloTool: { en: '{a} calls {tool}', ru: '{a} вызывает {tool}' },
+  dialog:   { en: '{a} and {b} are talking', ru: '{a} и {b} переписываются' },
+  brood:    { en: '{a} hands out tasks — new agents: {n}', ru: '{a} раздаёт задачи — новых агентов: {n}' },
+  crowd:    { en: 'Busy room — active agents: {n}', ru: 'Оживление в комнате — активных агентов: {n}' },
+  overview: { en: 'Overview', ru: 'Общий план' },
+  calm:     { en: 'All quiet', ru: 'Всё тихо' },
+  // герой плана завершился, пока его показывали (владелец, 21.10.2026)
+  gone:     { en: 'Oh — {a} is already done', ru: 'А нет, {a} уже всё' },
+  wait:     { en: '{a} is waiting for {b}', ru: '{a} ждёт: {b}' },
+  link:     { en: '{a} and {b} are linked — they may write to each other', ru: '{a} и {b} связаны — могут писать друг другу' },
+});

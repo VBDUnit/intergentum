@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+// Дерево файлов: макет модуля files → настоящие кадры → модель в воркере. Сверка модели с тем,
+// что макет включил в дерево (бюджет, «ещё N», обрезка имён), после сотен P-кадров; fs_list / fs_read.
+import { createMockSource } from '../../modules/gui/frontend/src/stream/mock/mock-source.js';
+import { createWorld, takeChanges } from '../../modules/gui/frontend/src/world/world.js';
+import { applyFrameBytes } from '../../modules/gui/frontend/src/world/apply.js';
+import { dirListing, rootsListing } from '../../modules/gui/frontend/src/world/files.js';
+import { encodeCommand, decodeReply } from '../../modules/gui/frontend/src/stream/command/codec.js';
+import { INTENT } from '../../modules/gui/frontend/src/stream/command/schema.js';
+import { mockCommands } from './mock-commands.mjs';
+
+let failed = 0;
+const check = (ok, what, extra = '') => { if (!ok) failed++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}${extra ? ' — ' + extra : ''}`); };
+
+for (const budget of [4 * 1024 * 1024, 48 * 1024]) {
+  const frames = [];
+  const src = createMockSource({ scenario: 'calm', seed: 11, manual: true, fsBudget: budget });
+  const mc = mockCommands(src);
+  await src.start((u8) => frames.push(u8), mc.onNotice);
+  const w = createWorld();
+  const fs = src.debugFs();
+  let req = 0;
+  const cmd = (intent, args) => mc.cmd(intent, args);
+  async function run(n) {
+    for (let i = 0; i < n; i++) {
+      if (frames.length === 0) src.pump();
+      const r = await applyFrameBytes(w, frames.shift());
+      if (!r.ok) { check(false, 'кадр применён', JSON.stringify(r)); return; }
+      takeChanges(w);
+    }
+  }
+  function compare(label) {
+    const F = w.files;
+    const { included, more } = fs.debugIncluded();
+    const byId = fs.debugById();
+    const problems = [];
+    if (F.live !== included.size) problems.push(`записей ${F.live}, у макета ${included.size}`);
+    for (const id of included) {
+      const n = byId.get(id), s = F.bySid.get(id);
+      if (s === undefined) { problems.push(`нет ${id}`); continue; }
+      const pid = F.parent[s] >= 0 ? F.id[F.parent[s]] : 0;
+      if (pid !== n.parent) problems.push(`${id}: родитель ${pid} ≠ ${n.parent}`);
+      if (F.name[s] !== fs.debugShownName(n)) problems.push(`${id}: имя`);
+      if (F.size[s] !== n.size && n.kind === 'f') problems.push(`${id}: размер`);
+      if ((F.more[s] || 0) !== (more.get(id) || 0)) problems.push(`${id}: ещё ${F.more[s]} ≠ ${more.get(id) || 0}`);
+      if (problems.length > 5) break;
+    }
+    check(problems.length === 0, `${label}: модель = дерево макета (${F.live} записей, бюджет ${budget})`, problems.slice(0, 5).join('; '));
+  }
+  await run(1);
+  compare('I');
+  const F = w.files;
+  check(F.used <= budget, 'занято не больше бюджета', `${F.used} из ${budget}`);
+  const cut = [...fs.debugIncluded().more.keys()].length > 0;
+  check(budget < 1e6 ? cut : !cut, budget < 1e6 ? 'малый бюджет — дерево обрезано, есть «ещё N»' : 'большой бюджет — дерево целиком');
+  // длинные имена обрезаны до 512 с флагом cut
+  let long = 0;
+  for (let s = 0; s < F.top; s++) if (F.name[s] && (F.flags[s] & 4)) { long++; if (F.name[s].length !== 512 || !F.name[s].endsWith('…')) check(false, 'обрезанное имя — 512 символов с «…»'); }
+  if (budget > 1e6) check(long >= 2, 'длинные имена пришли обрезанными с флагом', `${long}`);
+  await run(600);
+  compare('после 600 P-кадров');
+  fs.debugMountDisk();
+  await run(3);
+  compare('диск подключён');
+  check(rootsListing(F).some((r) => r.kind === 'v'), 'корень-диск в дереве');
+  // уточнение: fs_list по корню — все дети с полными именами
+  const root = rootsListing(F)[0];
+  const L = await cmd(INTENT.FS_LIST, { id: root.id });
+  const kids = fs.debugById().get(root.id).children.length;
+  check(L.status === 'done' && L.value.entries.length === kids && L.value.total === kids, 'fs_list корня — все дети', `${L.value && L.value.entries.length} из ${kids}`);
+  const docs = L.value.entries.find((e) => e[3] === 'docs');
+  const D = await cmd(INTENT.FS_LIST, { id: docs[0] });
+  check(D.value.entries.some((e) => e[3].length > 512), 'fs_list — длинные имена целиком');
+  const dataEntry = L.value.entries.find((e) => e[3] === 'data');
+  const listing = dirListing(F, dataEntry[0]);
+  const full = await cmd(INTENT.FS_LIST, { id: dataEntry[0] });
+  if (budget < 1e6) check(listing && full.value.entries.length > listing.entries.length, 'не влезшее в бюджет — есть в fs_list', `${listing && listing.entries.length} в кадре, ${full.value.entries.length} всего`);
+  const md = D.value.entries.find((e) => e[2] === 'f' && e[3].endsWith('.md'));
+  const R = await cmd(INTENT.FS_READ, { id: md[0] });
+  check(R.status === 'done' && R.value.bytes.length > 0 && R.value.hint === 'text/markdown', 'fs_read текста');
+  const png = (await cmd(INTENT.FS_LIST, { id: L.value.entries.find((e) => e[3] === 'assets')[0] })).value.entries.find((e) => e[3].endsWith('.png'));
+  const P = await cmd(INTENT.FS_READ, { id: png[0] });
+  check(P.value.bytes[1] === 0x50 && P.value.hint === 'image/png', 'fs_read картинки — PNG');
+  check((await cmd(INTENT.FS_LIST, { id: md[0] })).reason === 'not_dir', 'fs_list файла — not_dir');
+  check((await cmd(INTENT.FS_READ, { id: 999999 })).reason === 'not_found', 'fs_read неизвестного — not_found');
+  const link = L.value.entries.find((e) => e[2] === 'l');
+  check((await cmd(INTENT.FS_READ, { id: link[0] })).reason === 'denied', 'ссылка — denied');
+  src.stop();
+}
+
+console.log(failed ? `\nПРОВАЛЕНО: ${failed}` : '\nвсё прошло');
+process.exit(failed ? 1 : 0);

@@ -1,0 +1,118 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* RichMd — WYSIWYG-вид md (М-1, этап М3). Строки те же, что у SyntaxView;
+ * здесь — как они выглядят документом. Цвета — токены либы и палитра --syn-*. */
+
+.ctrl-rmd {
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.55;
+  --rmd-pad: 2.5ch;
+}
+.ctrl-rmd .syn-gut { width: var(--rmd-pad); }
+.ctrl-rmd .syn-line { padding-right: 3ch; }
+.ctrl-rmd .syn-mark, .ctrl-rmd .syn-escape { color: inherit; }
+
+/* Заголовки. Высоту строки меряют по .syn-line (узлу строки её ставит Virt),
+ * поэтому отступы — на .syn-line, иначе они не попадут в замер и обрежутся. */
+.ctrl-rmd .syn-l-h1 { font-size: 1.85em; font-weight: 700; line-height: 1.3; }
+.ctrl-rmd .syn-l-h2 { font-size: 1.45em; font-weight: 700; line-height: 1.3; }
+.ctrl-rmd .syn-l-h3 { font-size: 1.2em;  font-weight: 650; }
+.ctrl-rmd .syn-l-h1 .syn-line { padding-top: 0.35em; padding-bottom: 0.1em; }
+.ctrl-rmd .syn-l-h2 .syn-line { padding-top: 0.3em; padding-bottom: 0.08em; }
+.ctrl-rmd .syn-l-h3 .syn-line { padding-top: 0.2em; }
+.ctrl-rmd .syn-l-h4, .ctrl-rmd .syn-l-h5, .ctrl-rmd .syn-l-h6 { font-weight: 650; }
+.ctrl-rmd .syn-l-h6 { color: var(--ink-mut); }
+.ctrl-rmd .syn-heading { color: inherit; font-weight: inherit; }
+.ctrl-rmd .syn-row[class*='syn-l-h'] .syn-gut { align-items: center; }
+
+/* Инлайн */
+.ctrl-rmd .syn-strong { color: inherit; font-weight: 700; }
+.ctrl-rmd .syn-em { color: inherit; font-style: italic; }
+.ctrl-rmd .syn-code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  color: var(--syn-code);
+  background: var(--syn-code-bg);
+  border-radius: 3px;
+  padding: 0.05em 0.2em;
+}
+.ctrl-rmd .syn-link { color: var(--syn-link); text-decoration: underline; cursor: text; }
+
+/* Цитата */
+.ctrl-rmd .syn-l-quote { color: var(--syn-quote); }
+.ctrl-rmd .syn-l-quote .syn-clip { border-left: 3px solid color-mix(in oklab, var(--ink) 22%, transparent); padding-left: 1.2ch; }
+
+/* Списки: маркер — украшение, уровень — отступ */
+.ctrl-rmd .syn-row[data-list] .syn-clip { padding-left: calc(var(--rmd-indent, 0) * 2.5ch + 2.6ch); position: relative; }
+.rmd-bullet {
+  position: absolute;
+  margin-left: -2.4ch;
+  width: 2.2ch;
+  text-align: right;
+  color: var(--ink-mut);
+  user-select: none;
+  pointer-events: none;
+}
+.syn-row[data-list='ul'] .rmd-bullet { text-align: center; }
+.rmd-task {
+  display: inline-block;
+  width: 1em; height: 1em;
+  margin: 0 0.45em 0 0;
+  vertical-align: -0.15em;
+  border: 1.5px solid var(--ink-mut);
+  border-radius: 3px;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.rmd-task[data-on] { background: var(--own-tone-strong); border-color: var(--own-tone-strong); }
+.rmd-task[data-on]::after {
+  content: ''; display: block;
+  width: 0.28em; height: 0.55em;
+  margin: 0.05em auto 0;
+  border: solid var(--own-ink-inv); border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+/* Код блоком: строки-ограждения — тонкие полосы с языком */
+.ctrl-rmd .syn-l-fence-body .syn-clip {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background: var(--syn-code-bg);
+  padding: 0 1.2ch;
+}
+.ctrl-rmd .syn-l-fence-body .syn-code { background: none; padding: 0; color: var(--ink); font-size: 1em; }
+.ctrl-rmd .syn-row[data-rk='fence'] .syn-clip { font-size: 0.72em; color: var(--ink-dim); }
+.ctrl-rmd .syn-row[data-rk='fence'] .syn-lang { font-style: normal; color: var(--ink-mut); }
+
+/* Таблица: ряды — сетка с одинаковыми колонками; разделитель — линия */
+.ctrl-rmd .syn-row[data-rk='trow'] .syn-line {
+  display: grid;
+  grid-template-columns: repeat(var(--rmd-cols, 2), minmax(0, 1fr));
+  border-bottom: 1px solid var(--line);
+}
+.ctrl-rmd .syn-row[data-rk='trow'][data-head] .syn-line { font-weight: 650; background: color-mix(in oklab, var(--ink) 5%, transparent); }
+.ctrl-rmd .syn-row[data-rk='trow'] .syn-line::after { content: none; }
+.rmd-td { padding: 0.15em 0.8ch; min-width: 0; overflow-wrap: anywhere; border-right: 1px solid var(--line); min-height: 1.55em; }
+.rmd-td:last-child { border-right: 0; }
+.ctrl-rmd .syn-row[data-rk='tdelim'] .syn-line { font-size: 0.3em; line-height: 1; }
+
+/* --- и картинки */
+.rmd-hr { display: inline-block; width: 100%; height: 0; border-top: 1px solid var(--line); vertical-align: middle; }
+.ctrl-rmd .syn-row[data-rk='hr'] .syn-line::after { content: none; }
+.rmd-img { display: inline-block; max-width: 100%; vertical-align: bottom; border-radius: 4px; }
+.rmd-img img { display: block; max-width: 100%; height: auto; border-radius: 4px; }
+/* Л-23: картинка без собственного размера и без размера от хозяина —
+ * запасная ширина (фиксированная: процент снова замкнул бы круг в 0). */
+.rmd-img img.rmd-img--nosize { width: 24em; }
+.rmd-img[data-st='wait'] {
+  width: 12em; height: 6em;
+  background: color-mix(in oklab, var(--ink) 7%, transparent);
+}
+.rmd-img[data-st='none'] {
+  padding: 0 0.6ch;
+  font-size: 0.85em;
+  color: var(--ink-mut);
+  background: color-mix(in oklab, var(--ink) 7%, transparent);
+}
+.rmd-img.syn-sel, .rmd-hr.syn-sel { outline: 2px solid var(--syn-sel); }

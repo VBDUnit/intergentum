@@ -1,0 +1,471 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* Токены: типографика, спейсинги, радиусы, цвета тем, own-hue система.
+ * L2 — чистый CSS. Ни один JS-контрол не знает конкретных цифр отсюда:
+ * всё через var(--*). Смена LOD/геометрии/темы = смена data-атрибута
+ * на предке, ниже переменные пересчитываются каскадом бесплатно.
+ *
+ * Цветовая модель — HSL. Референс дизайна использует HSL, все браузеры
+ * поддерживают лениво-подставляемые var() внутри hsl() предсказуемо.
+ *
+ * ──────────────────────────────────────────────────────────────────
+ * ВАЖНО про --own-hue.
+ * Производные тона (--own-tone, --own-ink и т.п.) определяются на
+ * элементе с [data-theme=*]. Их значение содержит var(--own-hue).
+ * Chrome/Safari при инспекции показывают, что --own-tone в потомках
+ * инспектируется уже с зашитым hue — то есть var() внутри
+ * пользовательского свойства резолвится в точке ОПРЕДЕЛЕНИЯ, а не
+ * использования (это отличается от того, как оно работает для
+ * обычных свойств вроде background).
+ *
+ * Практическое следствие: --own-hue должен переопределяться на
+ * элементе, который **является предком** узла с [data-theme=*].
+ * По умолчанию мы задаём --own-hue на :root — этого достаточно для
+ * глобальной смены оттенка. Для per-cell оттенка в будущем
+ * (например, окрасить каждую активность своим hue) нужно либо
+ * (а) вынести определения --own-tone на тот же уровень, где ставится
+ * --own-hue, либо (б) объявить --own-hue через @property (см. ниже) —
+ * типизированные custom-properties Chrome резолвит корректно в точке
+ * использования.
+ * ────────────────────────────────────────────────────────────────── */
+
+@property --own-hue {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 24;
+}
+
+/* PT Root UI — © 2018 Paratype, Inc., ParaType Ltd. SIL OFL 1.1,
+   лицензия: assets/fonts/OFL_PT_Root_UI.txt */
+@font-face {
+  font-family: 'PT Root UI'; font-weight: 300; font-style: normal;
+  src: url('../assets/fonts/pt-root-ui-light.ttf') format('truetype');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'PT Root UI'; font-weight: 400; font-style: normal;
+  src: url('../assets/fonts/pt-root-ui-regular.ttf') format('truetype');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'PT Root UI'; font-weight: 500; font-style: normal;
+  src: url('../assets/fonts/pt-root-ui-medium.ttf') format('truetype');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'PT Root UI'; font-weight: 700; font-style: normal;
+  src: url('../assets/fonts/pt-root-ui-bold.ttf') format('truetype');
+  font-display: swap;
+}
+/* Martian Mono — © 2020 The Martian Mono Project Authors
+   (https://github.com/evilmartians/mono). SIL OFL 1.1,
+   лицензия: assets/fonts/OFL_Martian_Mono.txt */
+@font-face {
+  font-family: 'Martian Mono'; font-weight: 400; font-style: normal;
+  src: url('../assets/fonts/martian-mono.ttf') format('truetype');
+  font-display: swap;
+}
+
+:root {
+  /* Типографика */
+  --font-body: 'PT Root UI', system-ui, sans-serif;
+  --font-mono: 'Martian Mono', ui-monospace, monospace;
+  /* Хват сплиттера в покое (Л-22): 1 — виден всегда, 0 — только при
+   * наведении и пока тащат. */
+  --splitter-grip-rest: 1;
+  --sz-xs: 11px;
+  --sz-sm: 13px;
+  --sz-md: 15px;
+  --sz-lg: 18px;
+  --sz-xl: 24px;
+  --sz-2xl: 36px;
+  --lh-tight: 1.25;
+  --lh-body: 1.5;
+
+  /* Спейсинги */
+  --sp-0: 0px;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  --sp-7: 48px;
+
+  /* Толщина штрихов */
+  --line-w: 1px;
+
+  /* Own-hue: 24 = агентная (тёплая), 200 = инструментальная (холодная).
+   * Насыщенность и светлоты живут в теме — там где определяется --own-tone. */
+  --own-hue: 24;
+
+  /* Полюсы состояний — фиксированные hue-сдвиги (НЕЛЬЗЯ-12).
+   * Danger/warn/success НЕ имеют собственных «фирменных» пигментов —
+   * они получаются той же формулой семьи, что и --own-tone-*, но с
+   * другим hue. Так «опасность» всегда родная теме, а не бутстрап-красный. */
+  --hue-danger:  0;
+  --hue-warn:    45;
+  --hue-success: 145;
+
+  /* Ф1(v4) hue-полюсы для комнат/семантики (из R26 Design §7). */
+  --h-terra:  hsl(24 85% 55%);
+  --h-azure:  hsl(220 70% 55%);
+  --h-cyan:   hsl(190 65% 50%);
+  --h-teal:   hsl(170 55% 45%);
+  --h-violet: hsl(280 55% 55%);
+  --h-gold:   hsl(45 75% 55%);
+
+  /* TreeView — пиксельная спецификация из R26 Design §10.
+   * Все числа зафиксированы токенами; смена одного числа тянет всё дерево.
+   * В l4/*.css литералов быть не должно — только var(--tree-*). */
+  --tree-panel-pad:    6px 8px;
+  --tree-panel-radius: 12px;
+  --tree-row-fs:       13px;         /* activities */
+  --tree-file-fs:      10px;         /* files */
+  --tree-row-gap:      3px;          /* межстрочный gap: в референсе воздушнее */
+  --tree-node-gap:     6px;          /* узелок — свой gap */
+  --tree-row-pad:      4px 6px;      /* из R26 §15, плюс воздух по референсу */
+  --tree-node-pad:     0 6px;
+  --tree-file-pad:     4px 6px;
+  --tree-gap:          6px;          /* из R26 §15 (был 7) */
+  --tree-chev-w:       8px;
+  --tree-chev-fs:      10px;
+  --tree-sprite-sz:    12px;
+  --tree-node-glyph:   5px;
+  --tree-node-fs:      10.5px;
+  --tree-indent:       18px;         /* = 11 margin + 1 border + 6 padding */
+  --tree-left-base:    8px;          /* rowLeft = base + indent*visualIndent */
+  --tree-guide-x:      17px;         /* смещение guide-line: parent_row_left + 17 = child_row_left − 1 */
+  --tree-box-hit:      3px;          /* толщина hit-полосы кромки */
+  --tree-box-pad-v:    5px;          /* визуальный gap: 1 air + 3 hit + 1 air, frame по центру hit */
+  --tree-room-shift:   14px;         /* сдвиг рамки от rowLeft(anchor) */
+  --tree-room-grid-step: 14px;
+  --tree-room-grid-line: 1px;
+  --tree-pill-r:       7px;
+
+  /* ФОРМА И ПИГМЕНТ ПО ПРИРОДЕ АВТОРА — именованный класс исключений
+   * из каскада (НЕЛЬЗЯ-11 говорит: форма — свойство СРЕДЫ, радиус из
+   * data-shape предка). Здесь наоборот: форма и тон кодируют ПРИРОДУ
+   * автора — агент тёплый и круглый, инструмент холодный и квадратный, и
+   * внутри ОДНОЙ среды соседние сущности имеют разную форму.
+   * Каскад --own-hue их сознательно не крутит. Потребители: выделение
+   * строки в TreeView и пузырь сообщения в Feed. Третий такой случай
+   * берёт эти же токены, а не заводит третье исключение. */
+  --nature-agent-tone:   oklch(0.72 0.13 60);
+  --nature-tool-tone:    oklch(0.65 0.10 245);
+  --nature-agent-radius: 10px;
+  --nature-tool-radius:  0;
+
+  /* Feed · MessageRow — пузырь сообщения (шаг 2). */
+  --msg-max-w:      78%;    /* как в мессенджерах: по контенту, но не шире */
+  --msg-min-w:      92px;   /* короткое сообщение не сжимается в полоску */
+  --msg-pad:        6px 10px;
+  --msg-gap:        8px;    /* между группами */
+  --msg-group-gap:  2px;    /* внутри группы одного автора */
+  --msg-indent:     34px;   /* сдвиг «своего» на широкой ленте */
+  --msg-hdr-gap:    6px;
+  --msg-chunk-gap:  4px;
+  --msg-svc-pad:    4px 10px;
+  --msg-svc-gap:    6px;
+  --msg-svc-chev-dur: 140ms;
+  --msg-cap-gap:    2px;
+  --msg-cap-fs:     6px;    /* подпись в подвале — вдвое мельче --sz-xs */
+  --msg-pen-sz:     16px;   /* карандашик правки */
+  --msg-pen-inset:  4px;
+  --msg-op-sz:      11px;   /* кнопки ответа/пересылки: мельче карандаша,
+                               чтобы сесть в подвал и не налезать на текст */
+  --msg-op-fs:      8px;
+  --msg-op-gap:     3px;
+  --msg-quote-bar:  2px;    /* полоска цитаты слева */
+  --msg-quote-pad:  5px;
+  --msg-act-gap:    6px;    /* «ок» / «отмена» в режиме правки */
+  --msg-act-pad:    3px 10px;
+  /* Появление нового сообщения: только opacity и transform. */
+  --msg-in-dur:     180ms;
+  --msg-in-dx:      10px;
+  --msg-in-dy:      6px;
+  --msg-in-ease:    cubic-bezier(0.22, 0.7, 0.3, 1);
+
+  /* TextChunk — геометрия текстового чанка и markdown. */
+  --txt-block-gap:   6px;
+  --txt-code-pad-x:  3px;
+  --txt-pre-pad:     6px 8px;
+  --txt-quote-pad:   8px;
+  --txt-li-pad:      12px;
+  --txt-open-bar:    2px;
+  --txt-td-min:      48px;
+  --txt-td-gap:      1px;
+  --txt-td-pad-x:    6px;
+  /* Складки (thinking / спойлеры) */
+  --fold-gap:        6px;
+  --fold-pad-x:      8px;
+  --fold-pad-y:      4px;
+  --fold-pad:        var(--fold-pad-y) var(--fold-pad-x);
+  --fold-dur:        120ms;
+  --fold-blink:      1100ms;
+
+  /* Подсветка поиска (M4): общая для ленты, НЕ по природе автора —
+   * иначе попадания разных цветов и глаз их не собирает. */
+  --hl-bg:      oklch(0.86 0.16 92);
+  --hl-bg-cur:  oklch(0.78 0.19 62);
+  --hl-ink:     oklch(0.22 0.02 92);
+  --hl-ring:    oklch(0.55 0.20 55);
+
+  /* IframeHost — слот стороннего просмотрщика. */
+  --iframe-min-h:      90px;
+  --iframe-max-h:      320px;   /* кламп желаемой высоты от приложения */
+  --iframe-poster-gap: 4px;
+
+  /* Composer — поле ввода мультимодального сообщения. */
+  --comp-pad-x:      10px;
+  --comp-pad-y:      8px;
+  --comp-min-h:      60px;
+  --comp-max-h:      180px;   /* дальше свой (нативный) скролл внутри поля */
+  --comp-list-pad:   18px;
+  --comp-code-pad:   3px;
+  --comp-atom-h:     18px;
+  --comp-atom-pad:   5px;
+  --comp-thumb-h:    36px;    /* кап эскиза: миниатюра не ломает ритм строки */
+  --comp-spin-sz:    8px;     /* крутилка загрузки в своём жёлобе справа */
+
+  /* Spinner — единый контрол ожидания. */
+  --spin-sz:         16px;
+  --spin-sz-1:       11px;   /* LOD 1 — мельче, без подписи */
+  --spin-w:          2px;    /* толщина обода */
+  --spin-gap:        6px;
+  --spin-dur:        900ms;
+  --spin-dot:        6px;    /* LOD 0 — точка-силуэт */
+  --spin-pulse:      1100ms;
+  /* ChunkHost — слот чанка, превью, fallback, диагностика. */
+  --chunk-prev-pad-x:  8px;
+  --chunk-prev-fade:   140ms;
+  --chunk-trust-bar:   2px;
+  --chunk-trust-pad:   6px;
+  --chunk-fb-h:        26px;
+  --chunk-fb-gap:      6px;
+  --chunk-fb-press-out: 110ms;
+  /* Глиф узелка: агент круглый, инструмент квадратный (spec §IV).
+   * Как и --sel-radius, это семантика природы узла, а не data-shape среды,
+   * но литералам в CSS атомов места нет (НЕЛЬЗЯ-11) — токены. */
+  --tree-glyph-r-agent: 50%;
+  --tree-glyph-r-tool:  0;
+
+  /* Пигменты выделения строк — кодируют ПРИРОДУ узла, а не тему и не hue:
+   * агент тёплый+круглый, инструмент холодный+квадратный (spec §VII).
+   * Каскад --own-hue их сознательно не крутит — семантическое
+   * исключение. За тему отвечает микс с --bg-page на месте. */
+  --tree-sel-agent-tone: var(--nature-agent-tone);
+  --tree-sel-tool-tone:  var(--nature-tool-tone);
+  --tree-room-default:   oklch(0.70 0.10 60);
+
+  /* Scrollbar — свой скролл (нативный в либе не используется).
+   * Порода «жёлоб и плитка», вертикальная. */
+  --sb-w:              10px;
+  --sb-inset:          2px;
+  --sb-thumb-min:      20px;
+
+  /* ImageChunk — геометрия картиночного чанка. Высоту считает измеритель
+   * (l4/chunk_image.js) из этих чисел и аспекта чанка; CSS её не решает. */
+  --chunk-img-max-h:   420px;   /* кламп полного вида (LOD 2) */
+  --chunk-img-lod1-h:  120px;   /* сжатая полоса */
+  --chunk-img-lod0-h:  26px;    /* плашка-силуэт */
+  --chunk-img-fade:    140ms;   /* кроссфейд появления */
+
+  /* Feed — лента сообщений (шаг 1: каркас Reel). */
+  --feed-min-h:     240px;
+  --feed-pad-x:     10px;
+  /* Жёлоб под скроллбар резервируется ВСЕГДА, а не по факту появления бара.
+   * Иначе появление бара меняет ширину контента → все переносы и все
+   * измеренные высоты становятся ложью. Резерв стоит один раз. */
+  --feed-gutter:    14px;
+  --feed-line-h:    20px;   /* ЦЕЛЫЕ px — высота = строк × line-height */
+  --sb-z:              10;       /* поверх строк, комнат и hit-полос */
+  --op-disabled:       0.4;      /* общий для контролов в disabled */
+
+  /* Выделение — семантика форм: агент тёплый+круглый, тул холодный+квадратный.
+   * Это исключение из каскада тем/shape (осознанно). */
+  /* --link-hi/--link — акценты вертикальных линий и «дохлых» глифов
+   * Определяем в теме. */
+}
+[data-theme='light'] {
+  --link:    oklch(0.45 0.014 90 / 0.55);
+  --link-hi: oklch(0.30 0.016 90 / 0.90);
+  --sel:       oklch(0.55 0.11 245 / 0.20);
+  --sel-agent: oklch(0.62 0.16 60 / 0.22);
+  --tree-grid-op: 1;
+}
+[data-theme='dark'] {
+  --link:    oklch(0.93 0.010 90 / 0.30);
+  --link-hi: oklch(0.965 0.008 90 / 0.95);
+  --sel:       oklch(0.72 0.10 245 / 0.20);
+  --sel-agent: oklch(0.74 0.15 60 / 0.20);
+  --tree-grid-op: 0.5;
+}
+
+/* Тема light — задана и на :root по умолчанию, и явно по data-theme=light */
+:root,
+[data-theme='light'] {
+  --bg-page:  hsl(40 30% 96%);
+  --bg-panel: hsl(38 28% 92%);
+  --bg-sunk:  hsl(36 25% 88%);
+  --bg-elev:  hsl(40 30% 98%);
+
+  --ink:      hsl(30 20% 15%);
+  --ink-mut:  hsl(30 12% 38%);
+  --ink-dim:  hsl(30 10% 58%);
+  --line:     hsl(35 15% 80%);
+
+  /* Тон, наследуемый через --own-hue */
+  --own-tone-mut:    hsl(var(--own-hue) 60% 88%);
+  --own-tone:        hsl(var(--own-hue) 60% 75%);
+  --own-tone-strong: hsl(var(--own-hue) 60% 48%);
+  /* Проваленный фон — ТОЖЕ из каскада. Жёлоб тумблера/слайдера/
+   * прогресса/скроллбара принадлежит активности так же, как его заливка:
+   * нейтральный --bg-sunk оставлял жёлто-коричневую подложку под синим
+   * акцентом. Объявлено здесь, рядом с --own-tone-*, а НЕ в :root — вложенный
+   * var(--own-hue) резолвится в точке определения (см. шапку файла). */
+  --own-sunk:        hsl(var(--own-hue) 26% 90%);
+  /* Нажатие: единое правило на все нажимаемые элементы либы.
+   * НЕ сдвиг вниз: сдвиг противоречит нашему же правилу «геометрия не
+   * шевелится» и плодит композитные слои у контролов, которых в графе
+   * будут десятки тысяч. Нажатие — состояние «сейчас сработает», а тон
+   * у нас и так несёт всю информацию.
+   *
+   * Шаг ВДВОЕ от наведения — лестница покой → наведение → нажатие читается
+   * однозначно. В светлой теме подмешиваем чёрный, в тёмной — белый
+   * (буквальное затемнение на тёмном фоне сделало бы кнопку невидимой;
+   * смысл один — «плотнее относительно фона»). */
+  --press-ink:       #000;
+  --press-mix:       14%;
+  --own-ink:         hsl(var(--own-hue) 40% 22%);
+  --own-ink-inv:     hsl(var(--own-hue) 30% 98%);
+
+  --focus-ring: hsl(var(--own-hue) 70% 55%);
+  --danger:     hsl(var(--hue-danger) 60% 48%);
+  --danger-ink: hsl(var(--hue-danger) 30% 98%);
+}
+
+[data-theme='dark'] {
+  --bg-page:  hsl(30 8% 12%);
+  --bg-panel: hsl(30 8% 16%);
+  --bg-sunk:  hsl(30 8% 9%);
+  --bg-elev:  hsl(30 8% 20%);
+
+  --ink:      hsl(30 8% 92%);
+  --ink-mut:  hsl(30 6% 68%);
+  --ink-dim:  hsl(30 6% 48%);
+  --line:     hsl(30 6% 26%);
+
+  --own-tone-mut:    hsl(var(--own-hue) 30% 20%);
+  --own-tone:        hsl(var(--own-hue) 40% 40%);
+  --own-tone-strong: hsl(var(--own-hue) 60% 62%);
+  --own-sunk:        hsl(var(--own-hue) 18% 14%);
+  /* В тёмной теме нажатие СВЕТЛИТ, а не темнит. */
+  --press-ink:       #fff;
+  --own-ink:         hsl(var(--own-hue) 55% 82%);
+  --own-ink-inv:     hsl(var(--own-hue) 20% 12%);
+
+  --focus-ring: hsl(var(--own-hue) 70% 65%);
+  --danger:     hsl(var(--hue-danger) 60% 62%);
+  --danger-ink: hsl(var(--hue-danger) 20% 12%);
+}
+
+/* Геометрия: warm = скруглённое (агентное), cold = квадратное (инструментальное).
+ * --radius-round — «максимальное скругление» для пилюль/кружков (тумблер,
+ * бегунок слайдера, бейдж). В cold полюс — жёсткий квадрат, во всём. */
+[data-shape='warm'] {
+  --radius:       10px;
+  --radius-xs:    3px;
+  --radius-sm:    6px;
+  --radius-lg:    14px;
+  --radius-round: 999px;
+}
+[data-shape='cold'] {
+  --radius:       0px;
+  --radius-xs:    0px;
+  --radius-sm:    0px;
+  --radius-lg:    0px;
+  --radius-round: 0px;
+}
+
+/* LOD 1 в warm — скругления в 2 раза сильнее; LOD 0 — в 3 раза (там
+ * силуэт совсем мелкий, скругления должны читаться в первую очередь).
+ * В cold — по-прежнему 0. */
+[data-shape='warm'] [data-lod='1'],
+[data-shape='warm'][data-lod='1'] {
+  --radius:       22px;
+  --radius-xs:    7px;
+  --radius-sm:    14px;
+  --radius-lg:    32px;
+}
+[data-shape='warm'] [data-lod='0'],
+[data-shape='warm'][data-lod='0'] {
+  --radius:       32px;
+  --radius-xs:    10px;
+  --radius-sm:    20px;
+  --radius-lg:    48px;
+}
+
+/* LOD 0/1: скрываем рамки у контролов-инпутов (textfield/textarea/select).
+ * На мелком плане рамка — визуальный шум; данные внутри остаются
+ * читаемыми. При фокусе рамка возвращается (правило :focus-within
+ * в CSS контрола перекрывает лод-правило). */
+[data-lod='0'] .ctrl-textfield,
+[data-lod='1'] .ctrl-textfield,
+[data-lod='0'] .ctrl-textarea,
+[data-lod='1'] .ctrl-textarea,
+[data-lod='0'] .ctrl-select,
+[data-lod='1'] .ctrl-select {
+  border-color: transparent;
+}
+
+/* LOD 1: у инпутов текст тоже пропадает (в отличие от базового
+ * контракта). LOD 1 демонстрируется в мелком масштабе — данные
+ * инпутов на нём нечитаемы, оставляем только габарит. */
+[data-lod='1'] .ctrl-textfield__input,
+[data-lod='1'] .ctrl-textarea__input,
+[data-lod='1'] .ctrl-select__label { visibility: hidden; }
+
+/* LOD 1: у выключенного тумблера пропадает контур бегунка —
+ * иначе на мелком плане пустой кружок с обводкой доминирует и
+ * читается сильнее чем сам жёлоб. */
+[data-lod='1'] .ctrl-toggle[data-checked='off'] .ctrl-toggle__thumb {
+  border-color: transparent;
+}
+
+/* LOD 1: полоски (жёлоба Slider/Progress) в 2 раза толще —
+ * компенсация мелкого масштаба (LOD 1 обычно scale 50% и ниже),
+ * детали должны быть гипертрофированы. Тумблер оставляем как есть
+ * (у него жёлоб и так плотный из-за бегунка). */
+[data-lod='1'] .ctrl-slider__groove,
+[data-lod='1'] .ctrl-progress__groove { --groove-h: 12px; }
+
+/* LOD 0/1 — контролы неинтерактивны. Они «далеко» (обычно нода в графе,
+ * отдалённая на scale ≤ 50%): попасть по бегунку слайдера физически
+ * невозможно, случайные клики только вредят. Силуэт LOD 0 остаётся
+ * кликабельным — это ручка узла, а не сам контрол. */
+[data-lod='1'] .lod-body { pointer-events: none; }
+
+/* LOD: 0 = силуэт, 1 = сжатый, 2 = полный.
+ * Контролы должны иметь .lod-body и .lod-silhouette. */
+[data-lod='0'] .lod-body,
+[data-lod='0'] .lod-body-full,
+[data-lod='0'] .lod-body-compact { display: none !important; }
+[data-lod='0'] .lod-silhouette { display: block; }
+
+[data-lod='1'] .lod-body-full { display: none !important; }
+[data-lod='1'] .lod-silhouette { display: none; }
+[data-lod='1'] .lod-body-compact { display: block; }
+
+[data-lod='2'] .lod-silhouette { display: none; }
+[data-lod='2'] .lod-body-compact { display: none; }
+[data-lod='2'] .lod-body-full { display: block; }
+
+/* LOD 1 у атомарных контролов = «текст пропадает».
+ * visibility: hidden (не display: none) — текст исчезает, но габарит
+ * контрола сохраняется таким же, как в LOD 2. Данные (значение
+ * TextField/TextArea/Select) НЕ трогаем — это данные, не декор. */
+[data-lod='1'] .ctrl-btn__label,
+[data-lod='1'] .ctrl-chip__label,
+[data-lod='1'] .ctrl-toggle__label,
+[data-lod='1'] .ctrl-tabs__tab-text { visibility: hidden; }

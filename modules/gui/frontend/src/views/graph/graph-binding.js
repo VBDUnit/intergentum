@@ -1,0 +1,353 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+/* ГРАФ НА МОДЕЛИ — привязка зеркала модели к движку графа.
+
+   Что берёт: изменения зеркала (mirror.watch: created / died / attr / gone; I-кадр приходит ими же) и таблицу активностей A.
+   Движок создан в режиме хозяина (hostLifecycle): ни одного решения о существовании тела он сам не принимает —
+   все решения у модели мира (у неё данные и одни часы), привязка только исполняет:
+   - рождение → demiurge.spawn / spawnRoom + ребро от эмиттера;
+   - смерть (нода или комната) → kill: нода сдувается в бусину, у комнаты вспыхивает рамка; бусина висит, сама не тает;
+   - узелок дотаял (флаг FADING — шаг 1 растворения, world.js) → dissolve: бусина гаснет, запись и лента в модели ещё
+     живы; движок освободил тело (onNodeFreed, Д-26) → mirror.freed — модель отпускает запись (шаг 2), потом приходит
+     gone. От кончиков: движок отказывает растворить тело с живым ребёнком, такое тело ждёт в списке и растворяется,
+     когда уйдут дети;
+   - уход из модели без шага 1 (I-кадр не принёс, страховка по времени, сброс мира) → dissolve;
+   - оживление (ушёл узелок и в той же пачке пришла активность с тем же id) → dissolve бусины без гашения
+     (fadeMs: 0; индекс движок освобождает через 2–3 такта — новое тело берёт другой) и обычное рождение.
+   Позиций не задаёт (укладка — движок).
+
+   Соответствие:
+   - комната (вид room) → spawnRoom({ tone, label, emitter: нода эмиттера, parentRoom: тело внешней комнаты });
+   - корневая активность комнаты → spawn с parentId = -1 и roomId = комната (движок сам делает её внутренним
+     корнем комнаты);
+   - прочие → spawn с parentId = нода эмиттера, если эмиттер в той же комнате (иначе — внутренний корень);
+   - ребро addEdge(источник, нода, 0 агент | 1 тул): источник — эмиттер активности (в любой комнате), а у корневой
+     комнаты — эмиттер самой комнаты (корневая в модели эмиттера не имеет: его имеет комната). Так же делает сам
+     движок в spawnStress: ребро от ноды-эмиттера внешней комнаты к корню вложенной;
+   - GUI-активность (тул launch_gui модуля gui) → пресет 'gui'.
+   Эмиттер, пришедший позже ребёнка (ссылка разрешилась в модели потом), даёт только ребро.
+
+   Ограничение движка: родителя тела не сменить. Если ушёл узелок, у которого в движке остались живые дети (I-кадр
+   или оживление с живыми потомками — редкость), он висит бусиной до ухода детей; ожившая активность рождается
+   отдельным телом, рёбра к детям — по разрешившимся ссылкам модели.
+
+   Изменения копятся из такта зеркала. В такте графа (до engine.frame) накопленное уходит в движок ОДНОЙ командой
+   через его очередь (demiurge.enqueue({op: 'exec'})): у движка единый вход событий — команды исполняются шагом 2
+   его тика, а не в любой точке. Прямые вызовы spawn/kill снаружи тика — второй вход, так нельзя (testfeed.js). */
+
+import { isGuiActivity, activityLook, roomTone, guiMeta, shortId } from '../activity-look.js';
+import { t, Lang } from '../../core/lang/index.js';
+import { graphTexts } from './texts.js';
+import { KIND, AF } from '../../world/world.js';
+import { NOTICE } from '../../stream/command/schema.js';
+
+const KIND_TOOL = KIND.TOOL, KIND_ROOM = KIND.ROOM, ALIVE = AF.ALIVE, FADING = AF.FADING;
+
+// Размер нод агента и тула при рождении (логические единицы) — настройка модуля gui [nodes] (владелец, 15.10.2026),
+// бекенд шлёт её уведомлением look; до него — умолчания ниже (агент: пресет движка 280×373 — ширина +20%, высота +30%,
+// владелец 13.10.2026; тул — пресет движка). Ставится ручкой setNodeSize сразу после spawn — «размер разворота»; уже
+// живые ноды не трогаем (их мог растянуть человек).
+export const NODE_SIZE = { agent: [Math.round(280 * 1.2), Math.round(373 * 1.3)], tool: [220, 293] };
+// Наименьший размер плашки GUI при ресайзе (владелец, 14.10.2026: мельче — заголовок, поле, «Создать агента» и строка
+// ошибки налезают друг на друга). Логические единицы; пресет плашки — 805×397.
+export const GUI_MIN_W = 440, GUI_MIN_H = 330;
+
+export function createGraphBinding(engine, mirror, colors = null) {
+  const d = engine.demiurge;
+  const A = mirror.A;
+  // Лимиты ресайза (ручка движка, ставятся при рождении тела): плашке GUI — свой минимум, остальным — по умолчанию.
+  const defLimits = window.R26.Demiurge.defaultResizeLimits(engine.cfg);
+  d.resizeLimits = (info) => (info.kind === 'gui' ? [GUI_MIN_W, GUI_MIN_H, defLimits[2], defLimits[3]] : defLimits);
+  let nodeOf = new Int32Array(1024).fill(-1);     // слот активности → индекс тела движка
+  let sgenOf = new Uint32Array(1024);             // поколение слота на момент рождения ноды
+  let edgeOf = new Uint8Array(1024);              // ребро от эмиттера уже есть
+  let slotOf = new Int32Array(1024).fill(-1);     // индекс тела движка → слот активности
+  let bornOf = new Float64Array(1024);            // индекс тела → порядковый номер рождения (родитель всегда раньше детей)
+  let born = 0;
+  const size = { agent: NODE_SIZE.agent.slice(), tool: NODE_SIZE.tool.slice() };
+  const okSize = (v) => Array.isArray(v) && v.length === 2 && v.every((x) => Number.isFinite(x) && x >= 40 && x <= 4000);
+  const offLook = mirror.listen('notice', ({ kind, value }) => {
+    if (kind !== NOTICE.LOOK || !value) return;
+    if (okSize(value.agent_size)) size.agent = value.agent_size.slice();
+    if (okSize(value.tool_size)) size.tool = value.tool_size.slice();
+  });
+  // Тело опознаём по индексу: в режиме хозяина движок тел сам не освобождает (только dissolve и clearWorld), индекс
+  // наш до растворения. «i.gen» движка для этого не годится: поколение тела меняется и при жизни (kill в рождении).
+  const pending = { created: new Set(), died: new Set(), attr: new Set(), gone: [], freed: false, world: false };   // I-кадр (resets) — те же gone / created / attr
+  const stats = { spawned: 0, killed: 0, dissolved: 0, undissolved: 0, goneUnbound: 0, lost: 0, edges: 0, worlds: 0, instant: 0, freed: 0 };
+
+  const off = mirror.watch((ch) => {
+    if (ch.world) {
+      // новый мир: всё прежнее сносится целиком (clearWorld в flush), уход старых активностей не нужен
+      pending.world = true;
+      pending.gone.length = 0; pending.died.clear(); pending.attr.clear();
+      for (const a of ch.created) pending.created.add(a);
+      for (const a of ch.died) pending.died.add(a);
+      for (const a of ch.attr) pending.attr.add(a);
+      return;
+    }
+    for (const g of ch.gone) pending.gone.push(g);
+    for (const a of ch.created) pending.created.add(a);
+    for (const a of ch.died) pending.died.add(a);
+    for (const a of ch.attr) pending.attr.add(a);
+  });
+
+  function grow(arr, n, fill) {
+    if (n < arr.length) return arr;
+    const next = new arr.constructor(Math.max(n + 1, arr.length * 2));
+    if (fill !== undefined) next.fill(fill);
+    next.set(arr);
+    return next;
+  }
+
+  // Тело наше, пока движок отвечает, что у активности это тело. В режиме хозяина движок тел сам не освобождает; если
+  // освободил (нарушение договора — ошибка движка), индекс может уже принадлежать чужой активности: такое тело не
+  // трогаем (ни kill, ни dissolve — попали бы в чужое), считаем пропажу, активность получит новое тело при ensure.
+  const actOf = [];                               // индекс тела → id активности (на момент рождения)
+  let lostWarned = false;
+  const ours = (i, id) => i >= 0 && id != null && actOf[i] === id && engine.bodyOfActivity(id) === i;
+  function lost(i, id, what) {
+    stats.lost++;
+    if (!lostWarned) { lostWarned = true; console.error(`[graph] тело ${i} активности ${id} пропало у движка без команды хозяина (${what}); такие тела не трогаем — см. stats.lost`); }
+  }
+  const live = (a) => a >= 0 && a < nodeOf.length && nodeOf[a] >= 0 && sgenOf[a] === A.sgen[a] && A.present[a] && ours(nodeOf[a], A.id[a]);
+  const node = (a) => (live(a) ? nodeOf[a] : -1);
+
+  function bind(a, i) {
+    nodeOf = grow(nodeOf, a, -1); sgenOf = grow(sgenOf, a); edgeOf = grow(edgeOf, a);
+    slotOf = grow(slotOf, i, -1); bornOf = grow(bornOf, i);
+    nodeOf[a] = i; sgenOf[a] = A.sgen[a]; edgeOf[a] = 0; slotOf[i] = a; bornOf[i] = ++born; actOf[i] = A.id[a];
+    stats.spawned++;
+  }
+
+  // Родить ноду активности; эмиттер и комната — раньше (рекурсия по ссылкам, глубина ≤ высоты дерева).
+  function ensure(a, guard) {
+    if (live(a)) return nodeOf[a];
+    if (!A.present[a] || guard > 64) return -1;
+    const room = A.room[a] >= 0 ? ensure(A.room[a], guard + 1) : -1;
+    const em = A.emitter[a] >= 0 && A.present[A.emitter[a]] ? ensure(A.emitter[a], guard + 1) : -1;
+    if (A.kind[a] === KIND_ROOM) {
+      const i = d.spawnRoom({ tone: roomTone(A, a), label: A.toolName[a] || shortId(A.id[a]), emitter: em >= 0 ? em : undefined,
+        parentRoom: room >= 0 ? room : undefined, activityId: A.id[a], instant });
+      bind(a, i);
+      return i;
+    }
+    const sameRoom = em >= 0 && A.room[A.emitter[a]] === A.room[a];
+    const gui = isGuiActivity(A, a), look = activityLook(A, a);
+    const i = d.spawn({
+      preset: gui ? 'gui' : A.kind[a] === KIND_TOOL ? 'tool' : 'agent',
+      parentId: sameRoom ? em : -1,
+      roomId: room,
+      // подпись — данные (activity-look.js): у тула заголовка нет, вид = имя тула; у агента — хвост id
+      label: A.kind[a] === KIND_TOOL && !gui ? '' : look.title,
+      kind: kindOf(a, look),
+      activityId: A.id[a],
+      // цвет ноды — цвет активности (activity-color.js); у GUI — свой золотой движка
+      tone: !gui && colors ? colors.tone(A.id[a]) || undefined : undefined,
+      instant,
+    });
+    bind(a, i);
+    if (!gui && i >= 0) { const s = A.kind[a] === KIND_TOOL ? size.tool : size.agent; engine.setNodeSize(i, s[0], s[1], { animate: false }); }
+    tryEdge(a, guard);
+    metaLook(a);
+    if (!(A.flags[a] & ALIVE)) { d.kill(i); stats.killed++; killedAtBirth.add(a); }
+    return i;
+  }
+
+  // Вид ноды из меты модуля gui (настройки «Внешний вид», полулокальная мета; ставится при рождении и при смене меты):
+  //   gui.detached — нода оторвана от укладки (true), нет / false — в укладке (setDetached, патч 32; комнаты не отрываются);
+  //   gui.link_to_emitter — линия к эмиттеру: shown | hidden | attached | hover; нет — attached (владелец, 15.10.2026):
+  //     «только если присоединена» — видна, пока нода в укладке, у оторванной скрыта. Движку — его режим
+  //     (setEmitterLink): attached в укладке → null (умолчание движка, cfg.emitterLinkDefault = 'shown').
+  // Движку отдаётся только изменившееся (sent: id активности → { detached, link } — отданные значения).
+  const LINK_MODES = new Set(['shown', 'hidden', 'hover']);
+  const sent = new Map();
+  function metaLook(a) {
+    const i = node(a);
+    if (i < 0) return;
+    const id = A.id[a];
+    const detached = guiMeta(A, a, 'gui.detached') === true;
+    const v = guiMeta(A, a, 'gui.link_to_emitter');
+    const link = LINK_MODES.has(v) ? v : detached ? 'hidden' : null;
+    const was = sent.get(id) || { detached: false, link: null };
+    if (was.detached !== detached) engine.setDetached(i, detached);
+    if (was.link !== link) engine.setEmitterLink(i, link);
+    if (detached || link) sent.set(id, { detached, link }); else sent.delete(id);
+  }
+
+  // Откуда ведёт ребро в ноду активности: её эмиттер; у корневой комнаты — эмиттер комнаты. → слот или −1.
+  function edgeSource(a) {
+    const e = A.emitter[a];
+    if (e >= 0 && A.present[e] && e !== a) return e;
+    const r = A.room[a];
+    if (r >= 0 && A.present[r] && A.root[r] === a) {
+      const re = A.emitter[r];
+      if (re >= 0 && A.present[re] && A.kind[re] !== KIND_ROOM) return re;
+    }
+    return -1;
+  }
+
+  function tryEdge(a, guard) {
+    if (!live(a) || edgeOf[a] || A.kind[a] === KIND_ROOM) return;
+    const src = edgeSource(a);
+    if (src < 0) return;
+    const em = ensure(src, guard + 1);
+    if (em < 0) return;
+    d.addEdge(em, nodeOf[a], A.kind[a] === KIND_TOOL ? 1 : 0);
+    edgeOf[a] = 1;
+    stats.edges++;
+  }
+
+  function kill(a) {
+    const bound = a >= 0 && a < nodeOf.length ? nodeOf[a] : -1;
+    const i = node(a);
+    if (i < 0) { if (bound >= 0 && sgenOf[a] === A.sgen[a] && A.present[a]) lost(bound, A.id[a], 'kill'); return; }
+    if (d.kill(i)) stats.killed++;
+  }
+
+  // Отдать накопленное движку одной командой (исполнится шагом 2 ближайшего тика). → было ли что отдавать.
+  let queued = false;
+  // Снос мира — вне тика движка (из такта графа до engine.frame): clearWorld из команды такта откладывается до конца
+  // тика и снёс бы рождения той же команды. Снос убирает и очередь команд движка — недоисполненная наша команда
+  // тоже уходит, её изменения относились к старому миру.
+  function clearWorld() {
+    pending.world = false;
+    engine.clearWorld();
+    queued = false;
+    nodeOf.fill(-1); slotOf.fill(-1); edgeOf.fill(0); undissolved.clear(); fading.clear(); actOf.length = 0; sent.clear();
+    loading = true;
+    for (let a = 0; a < A.cap; a++) if (A.present[a]) pending.created.add(a);   // всё, что есть в новом мире
+    stats.worlds++;
+  }
+
+  function flush() {
+    if (pending.world) clearWorld();
+    if (queued || !hasPending()) return false;
+    queued = true;
+    d.enqueue({ op: 'exec', run: () => { queued = false; apply(); } });
+    engine.wakeUpDude();
+    return true;
+  }
+
+  function hasPending() {
+    return pending.world || pending.freed || pending.gone.length > 0 || pending.created.size > 0 || pending.died.size > 0 || pending.attr.size > 0;
+  }
+
+  // Шаг 1 растворения: узелок помечен FADING — гасим бусину. Тела нет (не родилось, пропало) — модели «освобождено»
+  // сразу. fading — слоты, по которым dissolve уже попрошен (флаг держится до gone).
+  const fading = new Set();
+  function startFade(a) {
+    if (fading.has(a)) return;
+    fading.add(a);
+    const i = a < nodeOf.length && nodeOf[a] >= 0 && sgenOf[a] === A.sgen[a] ? nodeOf[a] : -1;
+    if (i < 0) { fading.delete(a); mirror.freed(a, A.sgen[a]); return; }
+    dissolveBody(i, A.id[a]);
+  }
+  // Шаг 2: движок погасил и освободил тело — модель отпускает запись. Тела оживлений и ушедших без шага 1 здесь уже
+  // отвязаны (slotOf = −1) — молчим.
+  engine.onNodeFreed = (id, info) => {
+    const i = info.i, a = i >= 0 && i < slotOf.length ? slotOf[i] : -1;
+    if (a < 0 || actOf[i] !== info.activityId) return;
+    slotOf[i] = -1; nodeOf[a] = -1; undissolved.delete(i); fading.delete(a);
+    stats.freed++;
+    if (A.present[a] && (A.flags[a] & FADING)) mirror.freed(a, A.sgen[a]);
+    pending.freed = true;                          // ждавшие ухода детей — попробовать снова
+  };
+
+  // Растворить тело. Отказ движка (у тела живой ребёнок) — тело ждёт в undissolved, пока не уйдут дети.
+  const undissolved = new Map();                  // индекс тела → id активности: ушли из модели, движок пока не растворил
+  // Оживление (тот же id снова в мире) переназначает id на новое тело — старая бусина тогда уже не «наша» по id;
+  // её растворяем в той же пачке до рождения нового (см. apply), поэтому проверка ours() её не задевает.
+  function dissolveBody(i, id, fadeMs) {
+    if (!ours(i, id)) { undissolved.delete(i); lost(i, id, 'dissolve'); return; }
+    if (d.dissolve(i, fadeMs === 0 ? { fadeMs: 0 } : undefined)) { undissolved.delete(i); stats.dissolved++; }
+    else undissolved.set(i, id);
+  }
+
+  // Применить накопленное — изнутри тика движка.
+  // Загрузка мира (первая пачка после создания привязки или после сноса мира) — рождения instant: тела сразу
+  // развёрнуты и уложены, без узелков, вспышек и полётов. Дальше — обычные рождения.
+  let loading = true, instant = false;
+  const killedAtBirth = new Set();               // слоты, убитые в ensure этой пачки (родились мёртвыми)
+  function apply() {
+    killedAtBirth.clear();
+    instant = loading && pending.created.size > 0;
+    if (instant) loading = false;
+    const hadGone = pending.gone.length > 0 || pending.freed;
+    pending.freed = false;
+    if (pending.gone.length) {
+      // оживление: id ушедшего пришёл снова в этой же пачке — бусину убрать сразу
+      const back = new Set();
+      for (const a of pending.created) if (A.present[a]) back.add(A.id[a]);
+      // от кончиков: тела растворяем в порядке, обратном рождению (ребёнок рождён позже родителя) — движок не
+      // откажет из-за ребёнка, который уходит в этой же пачке
+      const bodies = [];
+      for (const g of pending.gone) {
+        const a = g.slot;
+        sent.delete(g.id);
+        fading.delete(a);
+        if (a >= nodeOf.length || nodeOf[a] < 0) { stats.goneUnbound++; continue; }
+        const i = nodeOf[a];
+        slotOf[i] = -1; nodeOf[a] = -1;
+        bodies.push({ i, id: g.id, fast: back.has(g.id) });
+      }
+      bodies.sort((x, y) => bornOf[y.i] - bornOf[x.i]);
+      for (const b of bodies) dissolveBody(b.i, b.id, b.fast ? 0 : undefined);
+      pending.gone.length = 0;
+    }
+    // тела, ждавшие ухода детей, — после того как ушедшие дети растворены (дети уходят только через gone);
+    // повторяем, пока есть успехи
+    for (let progress = hadGone; progress && undissolved.size;) {
+      const before = undissolved.size;
+      for (const [i, id] of [...undissolved].sort((x, y) => bornOf[y[0]] - bornOf[x[0]])) dissolveBody(i, id);
+      progress = undissolved.size < before;
+    }
+    for (const a of pending.created) ensure(a, 0);
+    // узелок, пришедший уже гаснущим (загрузка мира, снос), — сразу на шаг 1
+    for (const a of pending.created) if (A.present[a] && (A.flags[a] & FADING)) startFade(a);
+    // родилась уже мёртвой — убита в ensure; второй kill в такте рождения ломает рождение у движка (12.10.2026:
+    // spawn + kill + kill → тело освобождается без dissolve)
+    for (const a of pending.died) if (!killedAtBirth.has(a)) kill(a);
+    killedAtBirth.clear();
+    for (const a of pending.attr) {
+      if (A.present[a] && (A.flags[a] & FADING)) { startFade(a); continue; }
+      // ссылка разрешилась позже (эмиттер, комната, корневая): ребро, если его ещё нет; у комнаты — ребро её корневой
+      if (A.kind[a] === KIND_ROOM) { const r = A.root[a]; if (r >= 0) tryEdge(r, 0); }
+      else { tryEdge(a, 0); metaLook(a); }
+    }
+    pending.created.clear(); pending.died.clear(); pending.attr.clear();
+    stats.undissolved = undissolved.size;
+    if (instant) stats.instant++;
+    instant = false;
+  }
+
+  // Заголовок ноды: у агента — «Агент 1b» на языке интерфейса (слово — интерфейс, хвост id — данные); у тула — имя
+  // тула, у GUI — своё (activity-look.js). Язык сменился — заголовки агентов на лету.
+  function kindOf(a, look = activityLook(A, a)) {
+    return A.kind[a] === KIND.AGENT ? t(graphTexts.agentKind, { id: shortId(A.id[a]) }) : look.kind;
+  }
+  const offLang = Lang.watch(() => {
+    for (let a = 0; a < nodeOf.length; a++) if (A.kind[a] === KIND.AGENT) { const i = node(a); if (i >= 0) engine.setNodeLook(i, { kind: kindOf(a) }); }
+  });
+
+  // Цвет активности поменялся (мета gui.color, тема) — вид ноды на лету. ids null — все тела.
+  const offColors = colors ? colors.watch((ids) => {
+    const each = (a) => { const i = node(a); if (i >= 0 && !isGuiActivity(A, a)) engine.setNodeLook(i, { tone: colors.tone(A.id[a]) }); };
+    if (ids) { for (const id of ids) { const a = mirror.byId.get(id); if (a !== undefined) each(a); } }
+    else for (let a = 0; a < nodeOf.length; a++) if (nodeOf[a] >= 0 && A.present[a] && A.kind[a] !== KIND_ROOM) each(a);
+  }) : null;
+
+  // Начальная загрузка: всё, что уже есть в зеркале.
+  for (let a = 0; a < A.cap; a++) if (A.present[a]) pending.created.add(a);
+
+  return {
+    flush,
+    stats,
+    hasPending: () => !queued && hasPending(),
+    // id активности → индекс тела движка (или −1); бусина — тоже тело активности
+    nodeOfActivity(id) { return engine.bodyOfActivity(id); },
+    /* Активность тела (или null): своё тело — по записи рождения. */
+    activityOfNode(i) { const id = actOf[i]; return ours(i, id) ? id : null; },
+    destroy() { off(); offLook(); offLang(); if (offColors) offColors(); engine.onNodeFreed = null; },
+  };
+}
