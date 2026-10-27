@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # Стоковая политика сжатия (арх compress, справочный блок §3а): знает только текст — единственный тип ядра.
 # Тактика прочих типов приезжает дополнениями из папок .compress их модулей (extensible: true).
-# Фазы — по канон-шкале: 1 — замены на месте, 2 — дайджест, 3 — потери.
+# Фазы — по канон-шкале: 1 — замены на месте, 2 — дайджест, 3 — потери (середина каждого длинного текста вырезается;
+# склейку перед обрезкой в одну фазу не ставить: результат слияния до конца итерации другим действиям закрыт).
 # LLM-действиям нужен эффектор processor_any_llm (модуль инференсных эффекторов); без него они пропускаются
 # (processor: skip_action — заглушка вместо всего текста была бы хуже любой обрезки), и сжатие идёт алгоритмом фазы 3.
 
@@ -139,15 +140,6 @@ phases:
     max_iterations: 10
     max_useless_iterations: 5
     actions:
-      - meta: { name: join_texts }
-        kind: MERGE_TO_ONE
-        chunk_assertion: { assert: chunk.is_text_with_length_in_range, min: 0, max: 2147483647 }
-        effector: processor_text_concat
-        parameters: { separator: "\n\n" }
-        batch_limits:
-          - analyzer: analyzer_text_length
-            aggregator: { kind: SUM, type: int }
-            overflow_assertion: { assert: num.greater_than, value: 400000 }
       - meta: { name: cut_middle }
         kind: REPLACE_EACH
         chunk_assertion: { assert: chunk.is_text_with_length_in_range, min: 2000, max: 2147483647 }

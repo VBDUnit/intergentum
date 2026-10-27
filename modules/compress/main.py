@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Модуль сжатия — `compress` (арх `architecture_module_compress.md`; ТЗ `module_compress`).
 
-Машина политик сжатия над набором сообщений. `init`: состояние → настройки. Функций состояния нет: операция сжатия
-либо влилась в ленту, либо не начиналась (транзакционность заменяет снапшот-контракт, арх §4)."""
+Машина политик сжатия над набором сообщений. `init`: состояние → настройки → публичные функции. Функций состояния
+нет: операция сжатия либо влилась в ленту, либо не начиналась (транзакционность заменяет снапшот-контракт, арх §4)."""
 import os
 
 from modules.compress import schema, state
@@ -15,15 +15,25 @@ def _settings(ctx):
     state.SETTINGS = ctx.kernel_get_module_settings_atomic(schema.CompressSettings)
 
 
+def _public_functions(ctx):
+    from modules.compress.public import api
+    for name, function, function_class, description in api.FUNCTIONS:
+        ctx.kernel_register_public_function_atomic(name, function, description, function_class)
+        state.PUBLIC.append(name)
+
+
 def init(ctx):
     state.reset()
     state.CTX = ctx
     state.FOLDER = FOLDER
     _settings(ctx)
+    _public_functions(ctx)
     return None
 
 
 def unload(ctx):
+    for name in reversed(state.PUBLIC):
+        ctx.kernel_unregister_public_function_atomic(name)
     state.reset()
     return None
 

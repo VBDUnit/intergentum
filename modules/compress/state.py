@@ -9,11 +9,14 @@ CTX = None
 SETTINGS = None
 FOLDER = None
 WARNED = ConcurrentDict()
+#: Имена зарегистрированных публичных функций — для снятия в `unload` (пишется только в `init`).
+PUBLIC = []
 
 
 def reset():
-    global CTX, SETTINGS, FOLDER, WARNED
+    global CTX, SETTINGS, FOLDER, WARNED, PUBLIC
     CTX = None
     SETTINGS = None
     FOLDER = None
     WARNED = ConcurrentDict()
+    PUBLIC = []

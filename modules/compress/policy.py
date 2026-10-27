@@ -37,9 +37,6 @@ REPLACE_EACH = 'REPLACE_EACH'
 MERGE_TO_ONE = 'MERGE_TO_ONE'
 DELETE = 'DELETE'
 ACTION_KINDS = (REPLACE_EACH, MERGE_TO_ONE, DELETE)
-META_MERGE_NONE = 'none'
-META_MERGE_CAREFUL = 'careful'
-META_MERGES = (META_MERGE_NONE, META_MERGE_CAREFUL)
 SAME_AS_TARGET = 'same_as_target'
 DEFAULT_PRIORITY = 100.0
 DEFAULT_MAX_USELESS = 5
@@ -106,7 +103,6 @@ class CompressionAction:
     per_chunk_caption_template: str | None = None
     result_caption_template: str | None = None
     result_meta_pairs: dict = dataclasses.field(default_factory=dict)
-    meta_merge: str = META_MERGE_NONE
     keep_if_meta: bool = False
     keep_if_meta_template: str = DEFAULT_KEEP_IF_META
     model_selector: object = None
@@ -303,7 +299,7 @@ def _triplet(value, path):
 
 _ACTION_FIELDS = ('meta', 'on_missing', 'chunk_assertion', 'batch_limits', 'kind', 'effector', 'parameters', 'priority',
                   'placeholder_template', 'per_chunk_caption_template', 'result_caption_template', 'result_meta_pairs',
-                  'meta_merge', 'keep_if_meta', 'keep_if_meta_template', 'model_selector')
+                  'keep_if_meta', 'keep_if_meta_template', 'model_selector')
 
 
 def _action(value, path):
@@ -339,7 +335,6 @@ def _action(value, path):
         per_chunk_caption_template=_optional_text(table, 'per_chunk_caption_template', path),
         result_caption_template=_optional_text(table, 'result_caption_template', path),
         result_meta_pairs=_dict_field(table, 'result_meta_pairs', path),
-        meta_merge=_choice(table.get('meta_merge', META_MERGE_NONE), _join(path, 'meta_merge'), META_MERGES),
         keep_if_meta=_flag(table.get('keep_if_meta', False), _join(path, 'keep_if_meta')),
         keep_if_meta_template=keep_template, model_selector=selector, meta=_dict_field(table, 'meta', path))
 

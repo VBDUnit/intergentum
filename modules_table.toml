@@ -41,11 +41,15 @@ critical = true
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "aggregators.py" = "11fc5441b52808ec3abb115366e5fa42"
 "catalog.py" = "d646030c102964366baef2131dfaf678"
-"main.py" = "c5d03fc2b9e2efbdf60180f2f67f875b"
-"policies/default.yaml" = "ba0c1368e36be2c47b1b9af777e796dd"
-"policy.py" = "8a0c4d0b8380a829aec28d0bad84ead3"
+"main.py" = "30fee7f34092e896dbec5d10e093c544"
+"policies/default.yaml" = "65a14f715ed96832bff815ede06e8bb4"
+"policy.py" = "e2e742280a81fea371d99c7a7bf52354"
+"public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"public/api.py" = "31afbfd01accdf464c5f9343b608ad0d"
+"report.py" = "e71f109367011c15bf7eaddd8e303a31"
+"runner.py" = "89c2c991e8fb65c2e5ad0c8deba48134"
 "schema.py" = "12c202c48b871d9613fc77732185de1b"
-"state.py" = "e46b9153c559869056e4cb08c4720399"
+"state.py" = "cbc4a12af6de8c7627f99f7eca177231"
 
 [files]
 critical = true

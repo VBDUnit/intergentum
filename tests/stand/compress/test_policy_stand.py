@@ -91,8 +91,7 @@ class ParseTest(CompressStandCase):
         self.assertFalse(policy.extensible)
         self.assertEqual(policy.phases[0].max_useless_iterations, 5)
         action = policy.phases[0].actions[0]
-        self.assertEqual((action.kind, action.effector, action.priority, action.meta_merge), ('DELETE', None, 100.0,
-                                                                                              'none'))
+        self.assertEqual((action.kind, action.effector, action.priority), ('DELETE', None, 100.0))
         self.assertFalse(action.keep_if_meta)
         self.assertIn('|', action.keep_if_meta_template, 'плашка вариативная')
 
@@ -105,7 +104,7 @@ class ParseTest(CompressStandCase):
         self.bad({'phases': [{'max_iterations': 1, 'actions': [_action(kind='MERGE_TO_ONE')]}]}, 'эффектор обязателен')
         self.bad({'phases': [{'max_iterations': 1, 'actions': [_action(kind='SQUASH')]}]}, 'phases[0].actions[0].kind')
         self.bad({'phases': [{'max_iterations': 1, 'actions': [_action(priority='high')]}]}, 'приоритет')
-        self.bad({'phases': [{'max_iterations': 1, 'actions': [_action(meta_merge='all')]}]}, 'meta_merge')
+        self.bad({'phases': [{'max_iterations': 1, 'actions': [_action(meta_merge='careful')]}]}, 'незнакомые поля')
         self.bad({'phases': [{'max_iterations': 1, 'actions': [_action(model_selector=5)]}]}, 'model_selector')
         self.bad({**POLICY, 'on_missing': {'assertion': 'assume_zero'}}, 'on_missing.assertion')
         limit = copy.deepcopy(ACTION['batch_limits'][0])
