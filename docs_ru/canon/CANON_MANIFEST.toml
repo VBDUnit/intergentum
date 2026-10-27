@@ -21,7 +21,7 @@
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "6593a3bf04dc12b074bd811a87949951"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
-"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "749c952b9dbd847eadca9fe440a2179f"
+"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "f058d2e95c51fb28628429f2141eef77"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "db3492fce1e1e3d39c69ace874f5bab4"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "096c4c5ff1b5c177d390c0ce52a8c520"
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "c924efc6baa5641caf30e579de199bfc"
@@ -851,4 +851,9 @@ files = 153
 [[history]]
 date = "2026-10-27"
 verdict = "v26.123: решения архитектора 27.10 по этапу С1 сжатия — parameters у TargetMetric и BatchLimitTriplet, keep_if_meta_template, priority «больше — раньше», NaN — в верхний край, код compress.addition_not_resilient, схема ключей файла политики закрыта"
+files = 153
+
+[[history]]
+date = "2026-10-27"
+verdict = "v26.124: запуск системы 27.10 — при выгрузке модуля после ожидания тулов/эффекторов/вызовов ядро закрывает его асинхронные обработчики и отменяет фоновые задачи kernel_spawn_task_non_atomic, ждёт каждую не дольше кванта (иначе ERROR modules.unload_failed), отмена не докладывается; затем unload"
 files = 153
