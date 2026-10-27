@@ -8,14 +8,14 @@
 | Классы ядра | 32 |
 | Глобальные переменные ядерного сегмента | 5 |
 | Акты внешнего взаимодействия | 153 |
-| Утверждения | 223 |
+| Утверждения | 224 |
 | Эффекторы | 43 |
 | Тулы | 240 |
 | События смысловые | 44 |
 | События производные | 173 |
 | События модулей | 26 |
 | Ключи меты | 91 |
-| Настройки | 503 |
+| Настройки | 504 |
 | Оповещения | 232 |
 | Модули | 43 |
 | **Конфликты** | **46** |
@@ -805,6 +805,7 @@ _`<неймспейс>.<проверка>`_
 | `path.on_real` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `path.on_virtual` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `path.starts_with` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
+| `roles.activity_id_is` | docs_ru/canon/architecture/modules/architecture_module_roles.md | — |  |
 | `str.alternation_as_list` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
 | `str.as_number` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
 | `str.at_least_n_words` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
@@ -1566,9 +1567,7 @@ _из §13 арх-доков модулей_
 | `configs.discover` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — |  |
 | `configs.file_required.<путь>` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — | семейство |
 | `configs.files` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — |  |
-| `configs.lift.<сервер>` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — | семейство |
 | `configs.lift_default` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — |  |
-| `configs.prefix.<сервер>` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — | семейство |
 | `configs.watch` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — |  |
 | `connections.<имя>.params` | docs_ru/canon/architecture/modules/architecture_module_external_db.md | — | семейство |
 | `connections.<имя>.provider` | docs_ru/canon/architecture/modules/architecture_module_external_db.md | — | семейство |
@@ -1915,6 +1914,9 @@ _из §13 арх-доков модулей_
 | `server.port` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `server.tls_cert` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `server.users` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
+| `servers.<сервер>` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — | семейство |
+| `servers.<сервер>.lift` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — | семейство |
+| `servers.<сервер>.prefix` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — | семейство |
 | `shells.allow_wsl` | docs_ru/canon/architecture/modules/architecture_module_shell_commands.md | — |  |
 | `shells.extra` | docs_ru/canon/architecture/modules/architecture_module_shell_commands.md | — |  |
 | `shells.windows_default` | docs_ru/canon/architecture/modules/architecture_module_shell_commands.md | — |  |

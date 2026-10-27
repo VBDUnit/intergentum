@@ -44,7 +44,8 @@ class RegistryTest(ViewersCase):
     async def test_scan_registers_good_and_reports_broken(self):
         registry = self.hello_of(self.stream)['viewers']
         self.assertEqual(registry['text_x_probe'], {'viewer': f'{PROBE}.probe_view', 'interactive': True,
-                                                    'wants_wheel': False, 'backend': True})
+                                                    'wants_wheel': False, 'backend': True,
+                                                    'view': {'zoom_step': 1.15, 'smooth': False, 'names': ['a', 'b']}})
         self.assertEqual(registry['text_x_probe_fn']['viewer'], f'{PROBE}.fn_view')
         self.assertNotIn('text_x_probe_none', registry, 'тип — нормализованной подсказкой (арх gui §4)')
         broken = {(n.payload['module'], n.payload['folder']) for n in
@@ -126,6 +127,29 @@ class CallTest(ViewersCase):
         before = len(backend.CALLS)
         await self.call(f'{PROBE}.probe_view', chunk.id.value, 'page', {'page': 3})
         self.assertEqual(len(backend.CALLS), before, 'тот же вопрос по неизменному чанку — из кеша')
+
+    async def test_view_section_accepts_only_simple_values(self):
+        viewers = importlib.import_module('modules.gui.public.viewers')
+        self.assertEqual(dict(viewers.options_of({'view': {'a': 1, 'b': ['x', 2]}}))['view'], (('a', 1), ('b', ('x', 2))))
+        for bad in ({'a': {'nested': 1}}, {'a': [[1]]}, {'': 1}, 'text', {'a': None}):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                viewers.options_of({'view': bad})
+
+    async def test_api_gives_chunk_meta_by_visibility(self):
+        """Мета чанка бекенд-части (решение архитектора 27.10): видимая тому, от чьего имени идёт вызов."""
+        from kernel.entities.meta import AREA_GLOBAL, AREA_LOCAL
+        chunk = self.chunk(b'xyz', 'text/x-probe-fn')
+        with as_module(PROBE):
+            chunk.meta.set(AREA_GLOBAL, 'width_px', 640)
+            chunk.meta.set(AREA_LOCAL, 'raw', 'bgra8')
+        with as_module('tester'):
+            chunk.meta.set(AREA_LOCAL, 'secret', 'чужое')
+        await self.seen(chunk)
+        response = await self.call(f'{PROBE}.fn_view', chunk.id.value, 'meta')
+        meta = kernel_deserialize_non_atomic(response.body)[0][0].fields[2]['meta']
+        self.assertEqual(meta.get('width_px'), 640)
+        self.assertEqual(meta.get(f'{PROBE}/raw'), 'bgra8', 'свой локальный ключ поставщику виден')
+        self.assertNotIn('tester/secret', meta, 'чужой локальный — нет')
 
     async def test_public_function_backend_gets_the_api(self):
         chunk = self.chunk(b'xyz', 'text/x-probe-fn')

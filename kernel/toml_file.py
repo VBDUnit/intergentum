@@ -7,12 +7,19 @@
 временный файл рядом и переименовать поверх исходного (`fs.file.rename` — `os.replace`: смерть процесса посреди записи
 не оставляет пустого файла настроек; упавшее переименование — временный файл убран, исходный цел). Записи в один путь
 сериализованы `AsyncLock` слоя по пути: чтение-правка-запись двумя вызовами вперемешку затёрло бы одну из них;
-`after` — обратный вызов под тем же замком (обновить кеш в том же порядке, в каком легли записи). Акты зовутся под
+`after` — обратный вызов под тем же замком (обновить кеш в том же порядке, в каком легли записи).
+
+Чужая правка не теряется (решение архитектора 27.10, вариант (а)): замок пути сериализует только наши записи, а
+человек в редакторе его не берёт. Поэтому перед переименованием `update_async` сверяет файл с прочитанным — содержимое
+и отпечаток `fs.file.info` (размер, момент изменения); изменился — временный файл убран, файл перечитан, правка
+повторена поверх нового. Сверка и переименование идут подряд без `await`: остаток окна — между двумя синхронными
+актами, не между чтением и записью. Файл меняется снаружи на каждой из `REWRITE_ATTEMPTS` попыток — `TomlUpdateError`,
+файл не тронут. Акты зовутся под
 кадром вызывающего (вердикт 5.4б): события актов называют того, кто тронул файл; модуль без права на файловые акты
 настройки не перепишет — свойство скоупа, не дырка; затенение `fs.file.write` видит запись временного файла.
 """
 from kernel.acts import names as act_names
-from kernel.lib.toml_update import update_values
+from kernel.lib.toml_update import TomlUpdateError, update_values
 from sync.async_floor import AsyncLock
 from sync.collections_concurrent import ConcurrentDict
 
@@ -20,6 +27,8 @@ __all__ = ('TomlFileUpdater', 'TEMPORARY_SUFFIX')
 
 #: Суффикс временного файла рядом с целевым; остаток после смерти процесса перезаписывается следующей записью.
 TEMPORARY_SUFFIX = '.1992.tmp'
+#: Сколько раз `update_async` перечитывает файл, который меняют снаружи посреди записи, прежде чем отказать.
+REWRITE_ATTEMPTS = 8
 
 
 class TomlFileUpdater:
@@ -92,19 +101,40 @@ class TomlFileUpdater:
             raise
 
     async def _rewrite_async(self, path, changes):
-        data = await self.read_bytes_async(path)
-        text = data.decode('utf-8-sig') if data is not None else ''
-        updated = update_values(text, changes)
-        await self._replace_async(path, updated.encode('utf-8'))
+        for _attempt in range(REWRITE_ATTEMPTS):
+            before = self.file_info(path)
+            data = await self.read_bytes_async(path)
+            text = data.decode('utf-8-sig') if data is not None else ''
+            updated = update_values(text, changes)
+            if await self._replace_async(path, updated.encode('utf-8'), expected=(data, before)):
+                return
+        raise TomlUpdateError(f'{path}: файл меняется снаружи на каждой из {REWRITE_ATTEMPTS} попыток записи — значения '
+                              f'не записаны, файл не тронут; повторите позже')
 
-    async def _replace_async(self, path, data):
+    def _unchanged(self, path, data, before):
+        """Файл тот же, что был прочитан: содержимое и отпечаток (синхронными актами — без `await` до переименования)."""
+        now = self.file_info(path)
+        if now is None or before is None:
+            return now is None and before is None and data is None
+        if (now.size, now.modified) != (before.size, before.modified):
+            return False
+        current = self._kernel.acts.kernel_get_act_atomic(act_names.FS_FILE_READ_ACT_NAME).run(path).value
+        return bytes(current) == data
+
+    async def _replace_async(self, path, data, *, expected=None):
+        """Временный файл и переименование поверх; `expected=(прочитанное, отпечаток)` — переименовать, только если
+        файл с тех пор не менялся: иначе временный файл убран, `False`."""
         get = self._kernel.acts.kernel_get_act_atomic
         temporary = path + TEMPORARY_SUFFIX
         try:
             await get(act_names.async_twin(act_names.FS_FILE_WRITE_ACT_NAME)).run_async(temporary, data, True)
+            if expected is not None and not self._unchanged(path, *expected):
+                get(act_names.FS_FILE_DELETE_ACT_NAME).run(temporary)
+                return False
             get(act_names.FS_FILE_RENAME_ACT_NAME).run(temporary, path)
         except BaseException:
             if get(act_names.FS_FILE_EXISTS_ACT_NAME).run(temporary).value:
                 get(act_names.FS_FILE_DELETE_ACT_NAME).run(temporary)
             raise
         self._written.set(path, True)
+        return True

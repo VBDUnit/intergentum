@@ -74,6 +74,8 @@ async def gui_palette_drop(palette, item, activity, context):
 
 async def gui_probe_viewer_render(chunk_id, op, args, api):
     """Бекенд просмотрщика публичной функцией (арх gui §8): `api` — от gui."""
+    if op == 'meta':
+        return 'struct', {'meta': api.meta()}
     return 'text/plain', f'fn {op} {api.size}'.encode()
 
 

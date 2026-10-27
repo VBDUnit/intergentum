@@ -2,10 +2,15 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # Модуль подключения внешних тулов MCP (архитектура модуля mcp_tools §13; ТЗ модуля §4.2).
 
+#@ title = { ru = "Внешние тулы MCP", en = "External MCP tools" }
+#@ tabs = [ { id = "servers", ru = "Серверы", en = "Servers" }, { id = "tools", ru = "Тулы", en = "Tools" }, { id = "access", ru = "Вход и секреты", en = "Sign-in and secrets" }, { id = "protection", ru = "Защита", en = "Protection" }, { id = "connection", ru = "Подключение", en = "Connection" } ]
+#@ help = { ru = "Модуль подключает серверы MCP и регистрирует их тулы как обычные тулы системы. Важно: подключить тул — ещё не дать его агентам. Чтобы агент мог вызвать тул сервера, ему нужны права на этот тул (или на всю группу тулов сервера — она называется именем сервера). Права на тулы прописываются в ролях и навыках, модуль MCP прав не выдаёт.", en = "The module connects MCP servers and registers their tools as ordinary system tools. Important: connecting a tool does not yet give it to agents. For an agent to call a server's tool it needs rights to that tool (or to the server's whole tool group — named after the server). Tool rights are written in roles and skills; the MCP module grants no rights." }
+
 [module]
 name = "mcp_tools"
 
 #@ title = { ru = "Конфиги серверов", en = "Server configs" }
+#@ tab = "servers"
 [configs]
 #@ title = { ru = "Файлы конфигов", en = "Config files" }
 #@ help = { ru = "Файлы со списком серверов MCP в любом поддержанном формате (mcp.json LM Studio и Claude, VS Code, Zed, Continue, Codex). Путь без папки — в папке модуля. Порядок — приоритет: при совпадении имён тулов имя достаётся файлу ближе к началу.", en = "Files listing MCP servers in any supported format (LM Studio and Claude mcp.json, VS Code, Zed, Continue, Codex). A path without a folder is in the module folder. Order is priority: when tool names clash, the name goes to the file closer to the start." }
@@ -22,26 +27,37 @@ watch = true
 discover = true
 
 #@ title = { ru = "Поднимать упавшие серверы", en = "Restart fallen servers" }
-#@ help = { ru = "Что делать, когда сервер упал или не поднялся, а агент зовёт его тул. when_possible — поднять заново, если транспорт умеет: локальный процесс запускается заново, сетевой сервер — новым подключением; never — не поднимать, вызов получает ошибку до перезапуска системы или правки конфига. Отдельному серверу — раздел configs.lift.", en = "What to do when a server fell or did not start and an agent calls its tool. when_possible — start it again if the transport can: a local process is started again, a network server gets a new connection; never — do not, the call gets an error until the system restarts or the config changes. For a single server — the configs.lift section." }
+#@ help = { ru = "Что делать, когда сервер упал или не поднялся, а агент зовёт его тул. when_possible — поднять заново, если транспорт умеет: локальный процесс запускается заново, сетевой сервер — новым подключением; never — не поднимать, вызов получает ошибку до перезапуска системы или правки конфига. Отдельному серверу — его строка в свитке «Серверы».", en = "What to do when a server fell or did not start and an agent calls its tool. when_possible — start it again if the transport can: a local process is started again, a network server gets a new connection; never — do not, the call gets an error until the system restarts or the config changes. For a single server — its row in the Servers section." }
 #@ values = ["when_possible", "never"]
+#@ labels.when_possible = { ru = "Поднимать, если можно", en = "Restart when possible" }
+#@ labels.never = { ru = "Не поднимать", en = "Never" }
 #@ default = "when_possible"
 lift_default = "when_possible"
 
-#@ title = { ru = "Подъём по серверам", en = "Restart by server" }
-#@ help = { ru = "Имя сервера → when_possible или never (сильнее общей настройки).", en = "Server name → when_possible or never (wins over the common setting)." }
-[configs.lift]
-
 #@ title = { ru = "Обязательность по файлам", en = "Required by file" }
 #@ help = { ru = "Путь файла → true или false: обязательны ли по умолчанию тулы серверов этого файла (точечные пометки сильнее).", en = "File path → true or false: whether tools of this file's servers are required by default (pinpoint marks win)." }
+#@ collapsed = true
 [configs.file_required]
 
-#@ title = { ru = "Префиксы серверов", en = "Server prefixes" }
-#@ help = { ru = "Имя сервера → префикс имён всех его тулов (gh_ → gh_search_issues). Совпадение имени с чужим тулом — ошибка регистрации: префикс задал человек, ему и чинить.", en = "Server name → prefix for all its tool names (gh_ → gh_search_issues). A clash with another tool is a registration error: a person set the prefix, a person fixes it." }
-[configs.prefix]
+#@ title = { ru = "Серверы", en = "Servers" }
+#@ help = { ru = "Все серверы подключённых файлов — по строке на сервер; строку модуль заводит сам. «Включён» — тумблер поверх конфига (чужой файл модуль не правит): выключенный сервер останавливается, его тулы снимаются. «Состояние» модуль держит сам. «Подъём» — пусто: общая настройка, иначе своя для сервера. «Префикс» — приставка к именам всех тулов сервера (gh_ → gh_search_issues), вступает после перезапуска; совпадение с чужим тулом — ошибка регистрации: префикс задал человек, ему и чинить.", en = "All servers of the connected files — a row per server; the module adds the row itself. Enabled is a switch over the config (the module never edits someone else's file): a switched-off server stops, its tools are removed. The module keeps the status itself. Restart — empty: the common setting, otherwise the server's own. Prefix — prepended to all the server's tool names (gh_ → gh_search_issues), applies after a restart; a clash with another tool is a registration error: a person set the prefix, a person fixes it." }
+#@ tab = "servers"
+#@ type = "entities"
+#@ item = { ru = "сервер", en = "server" }
+#@ template.enabled = { type = "bool", default = true, title = { ru = "Включён", en = "Enabled" } }
+#@ template.status = { default = "", readonly = true, title = { ru = "Состояние", en = "Status" } }
+#@ template.source = { default = "", readonly = true, title = { ru = "Из файла", en = "From file" } }
+#@ template.lift = { default = "", values = ["", "when_possible", "never"], labels = { "" = { ru = "Как у всех", en = "As for all" }, when_possible = { ru = "Поднимать, если можно", en = "Restart when possible" }, never = { ru = "Не поднимать", en = "Never" } }, title = { ru = "Подъём", en = "Restart" } }
+#@ template.prefix = { default = "", title = { ru = "Префикс тулов", en = "Tool prefix" }, apply = "restart" }
+[servers]
 
 #@ title = { ru = "Конфиги других клиентов", en = "Other clients' configs" }
 #@ help = { ru = "Клиенты MCP, найденные на этой машине (LM Studio, Claude, Cursor, VS Code, …). Модуль заводит запись выключенной; включите — серверы клиента подключатся по ссылке на его файл (файл модуль только читает).", en = "MCP clients found on this machine (LM Studio, Claude, Cursor, VS Code, …). The module adds a disabled entry; enable it — the client's servers connect by a link to its file (the module only reads the file)." }
+#@ tab = "servers"
 #@ type = "entities"
+#@ item = { ru = "клиент", en = "client" }
+#@ label = "title"
+#@ template.title = { default = "", readonly = true, title = { ru = "Клиент", en = "Client" } }
 #@ template.enabled = { type = "bool", default = false, title = { ru = "Подключить", en = "Connect" } }
 #@ template.path = { default = "", title = { ru = "Файл", en = "File" } }
 #@ template.status = { default = "", readonly = true, title = { ru = "Состояние", en = "Status" } }
@@ -52,9 +68,11 @@ lift_default = "when_possible"
 #@ type = "entities"
 #@ template.value = { type = "secret", default = "" }
 #@ template.description = { default = "", readonly = true }
+#@ tab = "access"
 [inputs]
 
 #@ title = { ru = "Тулы-аватары", en = "Avatar tools" }
+#@ tab = "tools"
 [tools]
 #@ title = { ru = "Обязательны по умолчанию", en = "Required by default" }
 #@ help = { ru = "Показывать ли модели описания тулов MCP всегда (как в классических агентных системах) или только по раскрытию группы сервера.", en = "Whether the model always sees MCP tool descriptions (as in classic agent systems) or only when the server group is expanded." }
@@ -79,17 +97,22 @@ resolve_resource_links = true
 
 #@ title = { ru = "Обязательность тулов", en = "Tool required marks" }
 #@ help = { ru = "Таблица [tools.required.<сервер>]: имя тула MCP → true или false. Сильнее всех прочих правил.", en = "Table [tools.required.<server>]: MCP tool name → true or false. Wins over all other rules." }
+#@ collapsed = true
 [tools.required]
 
 #@ title = { ru = "Свои имена тулов", en = "Custom tool names" }
 #@ help = { ru = "Таблица [tools.rename.<сервер>]: имя тула MCP → основное имя аватара в системе (не алиас).", en = "Table [tools.rename.<server>]: MCP tool name → the avatar's main name in the system (not an alias)." }
+#@ collapsed = true
 [tools.rename]
 
 #@ title = { ru = "Восстановление вызовов из снимка", en = "Restoring calls from a snapshot" }
 #@ help = { ru = "Таблица [tools.restore.<сервер>]: имя тула MCP → restart (повторить вызов) или abort (прервать с честным текстом). Сильнее аннотаций сервера.", en = "Table [tools.restore.<server>]: MCP tool name → restart (repeat the call) or abort (interrupt with an honest text). Wins over the server annotations." }
+#@ collapsed = true
 [tools.restore]
 
 #@ title = { ru = "Протокол", en = "Protocol" }
+#@ tab = "connection"
+#@ advanced = true
 [protocol]
 #@ title = { ru = "Версии протокола", en = "Protocol versions" }
 #@ help = { ru = "Какие версии MCP разрешены, по предпочтению: первая предлагается серверу, ответ вне списка — разрыв.", en = "Allowed MCP versions by preference: the first is offered to the server, an answer outside the list — disconnect." }
@@ -109,6 +132,7 @@ max_frame_mb = 64
 max_pending = 1000
 
 #@ title = { ru = "Локальные серверы (stdio)", en = "Local servers (stdio)" }
+#@ tab = "connection"
 [stdio]
 #@ title = { ru = "Вежливая остановка, с", en = "Polite stop, s" }
 #@ help = { ru = "Сколько ждать выхода сервера после закрытия его входа, прежде чем снять процесс вместе с потомками.", en = "How long to wait for a server to exit after its input closes before killing the process with its children." }
@@ -124,6 +148,7 @@ inherit_env = ["HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER", "APPDATA", "H
 stderr_tail_kb = 4
 
 #@ title = { ru = "Сетевые серверы (HTTP)", en = "Network servers (HTTP)" }
+#@ tab = "connection"
 [http]
 #@ title = { ru = "Молчание потока, с", en = "Stream silence, s" }
 #@ help = { ru = "Сколько ждать очередных байт ответа сервера (потоки SSE, долгие вызовы). Дольше — поток считается оборванным. 0 — срок сетевого модуля.", en = "How long to wait for the next bytes of a server answer (SSE streams, long calls). Longer — the stream counts as broken. 0 — the network module's deadline." }
@@ -148,9 +173,11 @@ reconnect_sec = 5
 #@ template.client_secret = { type = "secret", default = "" }
 #@ template.client_auth = { default = "client_secret_post", values = ["client_secret_post", "client_secret_basic"] }
 #@ template.scope = { default = "" }
+#@ tab = "access"
 [auth]
 
 #@ title = { ru = "Вход OAuth", en = "OAuth sign-in" }
+#@ tab = "access"
 [oauth]
 #@ title = { ru = "Входить по OAuth", en = "Sign in with OAuth" }
 #@ help = { ru = "Сервер ответил 401 и токена в настройках нет — модуль начинает вход OAuth: ссылку для браузера получает человек (оповещение и ответ вызова), выданные токены хранит ядро в защищённых настройках модуля.", en = "A server answered 401 and the settings hold no token — the module starts an OAuth sign-in: a person gets the browser link (a notification and the call's answer), the kernel keeps the issued tokens in the module's protected settings." }
@@ -182,6 +209,7 @@ open_browser = true
 listener_idle_sec = 3600
 
 #@ title = { ru = "Лимиты", en = "Limits" }
+#@ tab = "protection"
 [limits]
 #@ title = { ru = "Уведомлений за жизнь сервера", en = "Notifications per server life" }
 #@ help = { ru = "Сколько уведомлений (прогресс) примет модуль от одного запуска сервера. 0 — без потолка.", en = "How many notifications (progress) the module takes from one server run. 0 — no cap." }
@@ -229,6 +257,7 @@ max_binary_in_bytes = 67108864
 max_binary_out_bytes = 8388608
 
 #@ title = { ru = "Что делать при превышениях", en = "What to do on overflows" }
+#@ collapsed = true
 [limits.overflow]
 #@ title = { ru = "Игнорировать после", en = "Ignore after" }
 #@ help = { ru = "После стольких превышений лимита вид (уведомления, запросы к модели, запросы) у сервера больше не принимается вовсе. 0 — никогда.", en = "After this many overflows the kind (notifications, model requests, requests) is no longer accepted from the server at all. 0 — never." }
@@ -239,9 +268,9 @@ ignore_after = 0
 #@ default = 0
 kill_after = 0
 
-#@ title = { ru = "Запросы сервера к модели", en = "Server requests to the model" }
 #@ title = { ru = "Ингибитор частых запросов", en = "Frequent request inhibitor" }
 #@ help = { ru = "Защита от сервера, который засыпает систему уведомлениями и запросами. Пока сервер шлёт не чаще бесплатного числа в минуту, ингибитор ничего не делает — при нормальной работе его не видно. Сверх этого числа каждое следующее уведомление или запрос ждёт паузу перед обработкой: step_sec × log2(1 + сколько лишних), но не дольше max_pause_sec. Первый лишний — step_sec, восьмой — втрое дольше, тысячный — вдесятеро. Запрос ждёт перед ответом, уведомление — перед чтением следующих сообщений сервера: сломанный или враждебный сервер тормозит сам себя вместо отказов. Так же устроено замедление у веб-серверов (slow down) и «смола» почтовых серверов (tarpit). Лимиты из раздела limits остаются: они отказывают, если ингибитор не помог.", en = "Protection from a server that floods the system with notifications and requests. While a server sends no more than the free number per minute, the inhibitor does nothing — in normal work it is invisible. Above that number every next notification or request waits a pause before it is handled: step_sec × log2(1 + how many extra), but no longer than max_pause_sec. The first extra one waits step_sec, the eighth three times longer, the thousandth ten times. A request waits before its answer, a notification before the server's next messages are read: a broken or hostile server slows itself down instead of getting refusals. Web servers' slow-down and mail servers' tarpit work the same way. The limits section stays: it refuses when the inhibitor did not help." }
+#@ tab = "protection"
 [inhibitor]
 #@ title = { ru = "Включён", en = "Enabled" }
 #@ help = { ru = "Выключено — пауз нет вовсе, остаются только лимиты.", en = "Off — no pauses at all, only the limits stay." }
@@ -269,6 +298,7 @@ step_sec = 2.0
 max_pause_sec = 30
 
 #@ title = { ru = "Журнал серверов", en = "Server logs" }
+#@ tab = "protection"
 [logging]
 #@ title = { ru = "Пересылать журнал", en = "Forward logs" }
 #@ help = { ru = "Строки журнала сервера (notifications/message) — оповещениями системы с уровнем строки. Выключено — серверу не шлётся уровень, строки только считаются в лимиты уведомлений.", en = "Server log lines (notifications/message) become system notifications at the line's level. Off — no level is sent to the server, lines only count toward the notification limits." }
@@ -280,6 +310,8 @@ forward = true
 #@ default = "warning"
 level = "warning"
 
+#@ title = { ru = "Запросы сервера к модели", en = "Server requests to the model" }
+#@ tab = "tools"
 [sampling]
 #@ title = { ru = "Потолок ответа, токенов", en = "Answer cap, tokens" }
 #@ help = { ru = "Лимит ответа агента на запрос сервера (регулировка инференса); запрос с меньшим maxTokens — меньше.", en = "Answer limit of the agent on a server request (inference regulation); a request with a smaller maxTokens — smaller." }
@@ -291,6 +323,7 @@ max_tokens_per_answer = 4096
 timeout_sec = 300
 
 #@ title = { ru = "Корневые папки для серверов", en = "Root folders for servers" }
+#@ tab = "tools"
 [roots]
 #@ title = { ru = "Папки", en = "Folders" }
 #@ help = { ru = "Какие папки серверы MCP могут считать своими (roots). Пусто — рабочая папка системы. Виртуальные диски не отдаются.", en = "Which folders MCP servers may treat as theirs (roots). Empty — the system working folder. Virtual disks are not given." }
