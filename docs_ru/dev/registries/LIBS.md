@@ -8,13 +8,13 @@
 | archivelib | archives |  |  | ready | да |  |
 | microbarcode | documents | 1.0 |  | ready | да |  |
 | microdoc | documents |  |  | in_progress | да |  |
-| microimg | documents | 1.3.0 | поставка microimg 1.3.0 (27.10.2026) | ready | да |  |
+| microimg | documents | 1.3.1 | поставка microimg release_6 (1.3.1), 27.10 | ready | да |  |
 | microplotlib | documents |  |  | ready | да |  |
 | microqrdetect | documents | 0.1 |  | checking | да |  |
 | patchlib | files | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
 | vbdisk | files | 0.14.0 | поставка vbdisk 0.14.0 (23.10.2026) | ready | да |  |
 | markup | gui | 0.1.0 | оригинал — modules/gui/lib/markup | in_progress | да |  |
-| microimg | images | 1.3.0 | поставка microimg 1.3.0 (27.10.2026) | ready | да |  |
+| microimg | images | 1.3.1 | поставка microimg release_6 (1.3.1), 27.10 | ready | да |  |
 | httpwire | inference | 0.4.0 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
 | mcpwire | mcp_tools | 0.1.0 | оригинал — modules/mcp_tools/lib/mcpwire | in_progress | да |  |
 | httpwire | net | 0.4.0 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
