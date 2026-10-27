@@ -13,7 +13,8 @@
    и сервера авторизации, клиент (заданный `[auth.<сервер>].client_id` / секретом `client_secret` либо
    динамическая регистрация — запомненный по адресу возврата), общий приёмник возврата модуля (`callback.py`),
    ссылка входа с PKCE. Ссылку получает человек: браузер этой машины открывается на ней сам
-   (`[oauth].open_browser`, акт `mcp_tools.browser.open`), плюс WARNING `mcp_tools.oauth_login_required` и текст
+   (`[oauth].open_browser`, акт модуля gui `gui.browser.open`; систему запустили без gui — браузер не открывается),
+   плюс WARNING `mcp_tools.oauth_login_required` и текст
    отказа вызова (агент передаст её человеку). Запрос, получивший `401`,
    отказывает сразу со ссылкой — вход не держит ни подъём серверов, ни вызов.
 3. Браузер вернулся с кодом — обмен на токены, токены — в защищённые настройки модуля (прямые двери ядра,
@@ -29,7 +30,6 @@ from kernel.acts.errors import ActNotRegisteredError, ActRefusedError
 from kernel.clock import ClockWaitAbandonedError
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from modules.mcp_tools import state, texts
-from modules.mcp_tools.acts import BROWSER_OPEN
 from modules.mcp_tools.auth.static import StaticHeaders
 from modules.mcp_tools.lib.mcpwire import oauth as wire
 from modules.mcp_tools.lib.mcpwire import urls
@@ -37,6 +37,8 @@ from modules.mcp_tools.transports.base import HINTS
 from sync.async_floor import AsyncManualResetEvent
 
 REQUEST = 'net.http_client.request'
+#: Акт модуля gui: открыть системный браузер. Нет gui — систему запустили без интерфейса, браузер не нужен.
+BROWSER_OPEN = 'gui.browser.open'
 STORE = 'oauth'
 #: Байт случайности на `state` и на секрет PKCE (32 байта → 43 символа base64url: минимум RFC 7636).
 RANDOM_BYTES = 32
@@ -200,6 +202,15 @@ class LoginFlow:
         data = self.ctx.kernel_get_act_atomic(act_names.ENTROPY_ACT_NAME).run(RANDOM_BYTES, hints=HINTS).value
         return self.ctx.kernel_encode_base_non_atomic(data, 'base64url', padding=False)
 
+    def _open_browser(self):
+        """Открыть браузер на ссылке входа актом gui; gui не загружен — не открывать (ссылка и так у человека:
+        оповещение и ответ вызова). Не открылся — то же."""
+        try:
+            act = self.ctx.kernel_get_act_atomic(BROWSER_OPEN)
+        except ActNotRegisteredError:
+            return False
+        return bool(act.run(self.url, hints=HINTS).value)
+
     def arrive(self, code, refused):
         """Приёмник: браузер вернулся — с кодом или с отказом сервера авторизации."""
         self._code, self._refused = code, refused
@@ -231,7 +242,7 @@ class LoginFlow:
             ctx.kernel_notify_atomic(SEVERITY_WARNING, 'mcp_tools.oauth_login_required',
                                      f'сервер MCP {server.name!r} требует входа: откройте ссылку {self.url}')
             if self.settings.oauth.open_browser:
-                ctx.kernel_get_act_atomic(BROWSER_OPEN).run(self.url, hints=HINTS)      # не открылся — есть ссылка
+                self._open_browser()
             self.ready.set()
             arrived = await ctx.kernel_create_stopwatch_atomic(self.settings.oauth.login_timeout_sec).wait_async(
                 self._arrived, sanity=lambda: ctx.is_alive)

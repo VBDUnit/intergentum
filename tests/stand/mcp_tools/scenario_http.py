@@ -165,7 +165,7 @@ class OAuthTest(HttpStandCase):
     FLAGS = ('--oauth', '--token-uses', '4', '--no-get')
     WAIT_FOR = ()
     REDIRECT_PORT = free_port()
-    OVERRIDES = {('oauth', 'redirect_port'): REDIRECT_PORT, ('oauth', 'open_browser'): False}
+    OVERRIDES = {('oauth', 'redirect_port'): REDIRECT_PORT}
 
     async def test_sign_in_and_refresh(self):
         import asyncio
@@ -201,7 +201,7 @@ class OAuthTwoServersTest(HttpStandCase):
     FLAGS = ('--oauth', '--no-get')
     WAIT_FOR = ()
     REDIRECT_PORT = free_port()
-    OVERRIDES = {('oauth', 'redirect_port'): REDIRECT_PORT, ('oauth', 'open_browser'): False}
+    OVERRIDES = {('oauth', 'redirect_port'): REDIRECT_PORT}
 
     def servers(self):
         url = f'http://127.0.0.1:{self.port}{self.PATH}'
@@ -235,7 +235,7 @@ class OAuthTwoServersTest(HttpStandCase):
 class OAuthIdleTest(OAuthTest):
     """Слушатель возврата закрывается после простоя (вопрос В9): вход прошёл, через `listener_idle_sec` порт закрыт."""
     REDIRECT_PORT = free_port()
-    OVERRIDES = {('oauth', 'redirect_port'): REDIRECT_PORT, ('oauth', 'open_browser'): False,
+    OVERRIDES = {('oauth', 'redirect_port'): REDIRECT_PORT,
                  ('oauth', 'listener_idle_sec'): 2}
 
     async def test_sign_in_and_refresh(self):

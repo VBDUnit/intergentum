@@ -173,7 +173,7 @@ login_timeout_sec = 600
 #@ default = "Agent tools over MCP"
 client_name = "Agent tools over MCP"
 #@ title = { ru = "Открывать браузер", en = "Open the browser" }
-#@ help = { ru = "Когда серверу нужен вход, модуль сам открывает браузер этой машины на странице входа. На машине без рабочего стола браузер не открывается — ссылка всё равно приходит оповещением и в ответе вызова.", en = "When a server needs a sign-in, the module opens this machine's browser on the sign-in page itself. On a machine without a desktop no browser opens — the link still comes as a notification and in the call's answer." }
+#@ help = { ru = "Когда серверу нужен вход, модуль сам открывает браузер этой машины на странице входа — через модуль интерфейса gui. Систему запустили без gui — браузер не открывается, ссылка всё равно приходит оповещением и в ответе вызова.", en = "When a server needs a sign-in, the module opens this machine's browser on the sign-in page itself — through the gui interface module. The system runs without gui — no browser opens, the link still comes as a notification and in the call's answer." }
 #@ default = true
 open_browser = true
 #@ title = { ru = "Простой слушателя возврата, с", en = "Redirect listener idle, s" }

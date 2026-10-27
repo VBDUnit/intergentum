@@ -166,20 +166,3 @@ class NoLiftTest(McpStandCase):
         self.assertIn('cannot be started by the module', again.error_text)
         self.assertFalse(manager.record('ref').connection.alive())
 
-
-class BrowserActTest(McpStandCase):
-    """Акт `mcp_tools.browser.open` (вопрос В8): зарегистрирован модулем; на Linux без рабочего стола браузер не
-    открывается (иначе `webbrowser` занял бы терминал текстовым браузером) — честное `False`."""
-    WAIT_FOR = ()
-
-    async def test_headless_linux_does_not_open(self):
-        import contextlib
-        import sys
-        from tests._support import world
-        if not sys.platform.startswith('linux'):
-            self.skipTest('проверка безголового Linux')
-        act = self.kernel.acts.kernel_get_act_atomic('mcp_tools.browser.open')
-        with contextlib.ExitStack() as stack:
-            stack.enter_context(world.env_override('DISPLAY', None))
-            stack.enter_context(world.env_override('WAYLAND_DISPLAY', None))
-            self.assertIs(act.run('http://127.0.0.1:1/never').value, False)
