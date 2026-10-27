@@ -45,7 +45,10 @@ class LifecycleTest(McpStandCase):
         self.assertEqual(finished.outcome, 'error')
         self.assertIn('MCP server ref is down', finished.error_text)
         self.assertIn('boom: crash requested', finished.error_text, 'хвост stderr — агенту')
-        self.assertIn(SERVER_DOWN, [n.code for n in self.notifications(self.kernel)])
+        self.assertEqual(finished.error_code, SERVER_DOWN, 'штатный отказ тела со своим кодом')
+        codes = [n.code for n in self.notifications(self.kernel)]
+        self.assertEqual(codes.count(SERVER_DOWN), 1, 'одно падение при вызове — одно оповещение')
+        self.assertNotIn('errors.reported', codes, 'падение чужого сервера — не поломка модуля')
         finished, texts, _ = await self.call('echo', text='again')
         self.assertEqual((finished.outcome, texts[-1]), ('result', 'again'), 'подъём при вызове')
         self.assertNotEqual(self.pid(), first)
@@ -77,17 +80,40 @@ class LifecycleTest(McpStandCase):
         self.assertNotIn('modules.registration_auto_removed', codes)
         self.assertNotIn(SERVER_DOWN, codes, 'штатная остановка — не падение')
 
-    async def test_restore_body_aborts_honestly(self):
+    async def test_restore_cascade(self):
+        from kernel.entities.chunks import TextChunk
+        from kernel.entities.message import Message
         from kernel.tools import RestoredBodyError
+        from tests.stand.mcp_tools._support import as_module
         main = importlib.import_module('modules.mcp_tools.main')
-        tool_activity = type('Activity', (), {'tool_name': 'echo'})()
-        body = main.restore_tool_state(None, tool_activity, None, (), None)
+        snapshot = importlib.import_module('modules.mcp_tools.snapshot')
+        state = importlib.import_module('modules.mcp_tools.state')
+        meta = dict(self.tool('echo').meta)
+        self.assertEqual(snapshot.fate(meta, state.SETTINGS), 'restart', 'readOnlyHint — рестарт')
+        self.assertEqual(snapshot.fate(dict(self.tool('add').meta), state.SETTINGS), 'abort', 'без аннотаций — обрыв')
+        self.assertEqual(snapshot.fate(None, state.SETTINGS), 'abort', 'аватара нет — обрыв')
+        state.SETTINGS.tools.restore['ref'] = {'echo': 'abort', 'add': 'restart'}
+        state.SETTINGS.tools.trust_annotations = False
+        try:
+            self.assertEqual(snapshot.fate(meta, state.SETTINGS), 'abort', 'точечная настройка сильнее аннотаций')
+            self.assertEqual(snapshot.fate(dict(self.tool('add').meta), state.SETTINGS), 'restart')
+        finally:
+            state.SETTINGS.tools.restore.clear()
+            state.SETTINGS.tools.trust_annotations = True
+        ctx = state.CTX
+        activity = type('Activity', (), {'tool_name': 'add', 'id': self.root, 'arguments': (('a', '1'),)})()
+        body = main.restore_tool_state(ctx, activity, None, (), None)
         with self.assertRaises(RestoredBodyError) as caught:
             await body()
         self.assertIn('automatic retry is unsafe', str(caught.exception))
-        self.assertIsNone(main.get_tool_i_state(None, None, tool_activity))
-        self.assertIsNone(main.get_tool_p_state(None, None, tool_activity, None, []))
-
+        self.assertIn("ref", str(caught.exception))
+        with as_module('tester'):
+            self.kernel.activities.kernel_add_message_atomic(self.root, Message((TextChunk('args'),), author=self.root))
+            self.kernel.activities.kernel_add_message_atomic(self.root, Message((TextChunk('out'),), author=self.root))
+        self.assertIsNone(await main.restore_tool_state(ctx, activity, None, (), None)(), 'выход в ленте — void')
+        self.assertIn('mcp_tools.restore_anomaly_output_present', [n.code for n in self.notifications(self.kernel)])
+        self.assertIsNone(main.get_tool_i_state(ctx, None, activity))
+        self.assertIsNone(main.get_tool_p_state(ctx, None, activity, None, []))
 
 class StubbornServerTest(McpStandCase):
     """Сервер, не выходящий по концу входа, снимается деревом после вежливой паузы."""
@@ -124,3 +150,19 @@ class StartFailuresTest(McpStandCase):
         failed = [n for n in self.notifications(self.kernel) if n.code == 'mcp_tools.server_start_failed']
         self.assertEqual(len(failed), 4)
         self.assertFalse(self.kernel.tools.kernel_tool_exists_atomic('mcp_echo'), 'аватары только от живого')
+
+
+class NoLiftTest(McpStandCase):
+    """Политика подъёма `never` (вопрос В1): упавший сервер не поднимается — вызов получает отказ «поднять модуль не
+    может», процесс новый не запускается."""
+    OVERRIDES = {('configs', 'lift_default'): 'never'}
+
+    async def test_fallen_server_stays_down(self):
+        manager = importlib.import_module('modules.mcp_tools.state').MANAGER
+        finished, _, _ = await self.call('crash')
+        self.assertEqual(finished.outcome, 'error')
+        again, _, _ = await self.call('echo', text='again')
+        self.assertEqual((again.outcome, again.error_code), ('error', 'mcp_tools.server_unavailable'))
+        self.assertIn('cannot be started by the module', again.error_text)
+        self.assertFalse(manager.record('ref').connection.alive())
+

@@ -18,6 +18,7 @@ import tempfile
 from kernel.entities.chunks import BinaryChunk
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
+from tests._support.module_packages import load_modules
 from tests._support.frames import as_module
 from tests._support.waiting import wait_until_async
 from tests.base import ROOT
@@ -69,7 +70,7 @@ class FilesStandCase(ToolsAsyncContractCase):
         await super().asyncSetUp()
         self.kernel = self.make_tools_kernel(**self.KERNEL_OVERRIDES)
         folder, self.workspace = module_set()
-        self.kernel.modules.kernel_load_modules_non_atomic(folder, {MODULE: {'critical': True}})
+        load_modules(self.kernel, folder, {MODULE: {'critical': True}})
         self.addAsyncCleanup(self.kernel.kernel_shutdown_async)    # выгрузка модуля: тома снимаются
         self.room_id, self.root = self.room(self.kernel)
         self.module_state = importlib.import_module(f'modules.{MODULE}.state')

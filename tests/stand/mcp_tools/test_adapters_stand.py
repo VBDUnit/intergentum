@@ -125,3 +125,21 @@ class AdaptersTest(McpStandCase):
                                                            'c': {'command': 'x', 'args': ['2']}}}))
         self.assertTrue(servers['a'].same_launch(servers['b']), 'пометки не меняют способ подключения')
         self.assertFalse(servers['a'].same_launch(servers['c']))
+
+
+class WindowsCommandTest(McpStandCase):
+    """Поиск команды на Windows (`transports/command.py`): `npx` → `npx.cmd` по `PATH` и `PATHEXT`; с путём или
+    расширением — как есть; не нашлось — как есть."""
+    SERVERS = {}
+    WAIT_FOR = ()
+
+    async def test_resolve(self):
+        resolve = importlib.import_module('modules.mcp_tools.transports.command').resolve
+        files = {'C:\\Program Files\\nodejs\\npx.cmd', 'C:\\Tools\\uvx.exe', 'C:\\Tools\\npx.cmd'}
+        path = 'C:\\Windows;"C:\\Program Files\\nodejs";;C:\\Tools'
+        self.assertEqual(resolve('npx', path, '.COM;.EXE;.BAT;.CMD', files.__contains__),
+                         'C:\\Program Files\\nodejs\\npx.cmd', 'первый каталог PATH, где нашлось')
+        self.assertEqual(resolve('uvx', path, None, files.__contains__), 'C:\\Tools\\uvx.exe', 'PATHEXT по умолчанию')
+        for command in ('npx.cmd', 'C:\\x\\npx', 'nosuch', ''):
+            with self.subTest(command=command):
+                self.assertEqual(resolve(command, path, None, files.__contains__), command)

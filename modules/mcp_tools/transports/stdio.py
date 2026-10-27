@@ -16,6 +16,7 @@ stdout, stderr — его диагностика.
 """
 from kernel.acts import names as act_names
 from kernel.clock import ClockWaitAbandonedError
+from modules.mcp_tools.transports import command
 from modules.mcp_tools.transports.base import HINTS, Transport, TransportClosedError
 from sync.async_floor import AsyncManualResetEvent
 
@@ -27,6 +28,7 @@ PUMP_WAIT = 10.0
 #: Срок дождаться уборки процесса и конца насосов после снятия деревом, секунды: убитый сигналом процесс ОС прибирает
 #: за миллисекунды; не прибрался — талон остаётся карантину ядра (сирота прибирается при выгрузке).
 KILL_REAP_WAIT = 5.0
+WINDOWS = 'Windows'
 
 
 class StdioTransport(Transport):
@@ -56,9 +58,19 @@ class StdioTransport(Transport):
         env.update(self.server.env_dict())
         return env
 
+    def _command(self, env):
+        """Команда сервера; на Windows без пути и расширения — найденная по `PATH` и `PATHEXT` (`command.py`)."""
+        if self.act(act_names.PLATFORM_ACT_NAME).run(hints=HINTS).value.system != WINDOWS:
+            return self.server.command
+        exists = self.act(act_names.FS_FILE_EXISTS_ACT_NAME)
+        pathext = self.act(act_names.ENV_GET_ACT_NAME).run('PATHEXT', hints=HINTS).value     # хозяина: серверу не нужен
+        return command.resolve(self.server.command, env.get('PATH'), pathext,
+                               lambda candidate: bool(exists.run(candidate, hints=HINTS).value))
+
     async def open_async(self):
-        argv = [self.server.command] + list(self.server.args)
-        self._talons = self.act(act_names.PROC_SPAWN_ACT_NAME).run(argv, self.server.cwd or None, self._environment(),
+        env = self._environment()
+        argv = [self._command(env)] + list(self.server.args)
+        self._talons = self.act(act_names.PROC_SPAWN_ACT_NAME).run(argv, self.server.cwd or None, env,
                                                                     True, hints=HINTS).value
         self.ctx.kernel_spawn_task_non_atomic(self._pump_stdout, name=f'mcp: stdout сервера {self.server.name}')
         self.ctx.kernel_spawn_task_non_atomic(self._pump_stderr, name=f'mcp: stderr сервера {self.server.name}')
@@ -79,7 +91,7 @@ class StdioTransport(Transport):
                 if data is None:
                     return
                 if data:
-                    sink(data)
+                    await sink(data)
         finally:
             if ctx.is_alive:
                 await self.act(act_names.STDIO_READ_FINISH_ACT_NAME).run_async(reader, hints=HINTS)
@@ -97,10 +109,10 @@ class StdioTransport(Transport):
                 self.on_closed('сервер закрыл свой вывод' if not rest
                                else f'сервер закрыл вывод посреди сообщения ({rest} байт не дошли)')
 
-    def _feed(self, data):
+    async def _feed(self, data):
         items = self.framer.feed(data)
         if items:
-            self.on_items(items)
+            await self.on_items(items)
 
     async def _pump_stderr(self):
         try:
@@ -108,7 +120,7 @@ class StdioTransport(Transport):
         finally:
             self._pumped[1].set()
 
-    def _keep_tail(self, data):
+    async def _keep_tail(self, data):
         limit = self.settings.stdio.stderr_tail_kb * 1024
         if limit <= 0:
             return

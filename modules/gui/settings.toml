@@ -52,12 +52,12 @@ open_browser = true
 #@ title = { ru = "Трансляция", en = "Streaming" }
 #@ advanced = true
 [stream]
-#@ title = { ru = "Такт трансляции", en = "Streaming tick" }
-#@ help = { ru = "Как часто мир снимается и уходит в браузеры. Не меньше 50 мс.", en = "How often the world is captured and sent to browsers. At least 50 ms." }
-#@ type = "duration"
-#@ unit = "ms"
-#@ default = 500
-tick_ms = 500
+#@ title = { ru = "Кадров в секунду", en = "Frames per second" }
+#@ help = { ru = "Сколько раз в секунду мир снимается и уходит в браузеры. Когда в мире тихо, уходит только короткий пульс. От 1 до 20.", en = "How many times per second the world is captured and sent to browsers. When the world is quiet, only a short pulse goes out. From 1 to 20." }
+#@ min = 1
+#@ max = 20
+#@ default = 10
+fps = 10
 #@ title = { ru = "Кольцо докатки", en = "Catch-up ring" }
 #@ help = { ru = "Сколько последних записей потока помнит сервер, чтобы переподключённый браузер догнал без полного снимка. Не меньше 16.", en = "How many last stream records the server keeps so a reconnected browser catches up without a full snapshot. At least 16." }
 #@ default = 512
@@ -213,8 +213,8 @@ allow_meta_edit = true
 #@ help.ru = "На какие тулы GUI-активность выдаёт себе права при старте (через модуль ролей): тулы, которыми интерфейс действует сам. Права на тулы чужих механик приносят их модули (.gui/rights)."
 #@ help.en = "Tools the GUI activity grants itself rights to at start: the tools the interface acts with itself. Rights to tools of other mechanics come from their modules (.gui/rights)."
 #@ type = "list"
-#@ default = ["send_message", "send_message_interroom", "send_to_all", "send_to_all_interroom", "cancel_wait", "change_language"]
-tools = ["send_message", "send_message_interroom", "send_to_all", "send_to_all_interroom", "cancel_wait", "change_language"]
+#@ default = ["send_message", "send_message_interroom", "send_to_all", "send_to_all_interroom", "cancel_wait", "change_language", "create_agent"]
+tools = ["send_message", "send_message_interroom", "send_to_all", "send_to_all_interroom", "cancel_wait", "change_language", "create_agent"]
 #@ title = { ru = "Сила своих прав", en = "Strength of own rights" }
 #@ help.ru = "Права, которые интерфейс выдаёт себе сам (через модуль ролей). Сильное действует само, слабое — только при сильном выше по родословной. «По положению» — сильное, если интерфейс — корень своей комнаты, иначе слабое."
 #@ help.en = "Rights the interface grants itself (through the roles module). A strong one works by itself, a weak one — only with a strong one higher in the lineage. «By position» — strong if the interface is the root of its room, weak otherwise."

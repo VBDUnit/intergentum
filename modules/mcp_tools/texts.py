@@ -15,6 +15,13 @@ BANK = {
                             'en': 'MCP server {server} is unavailable and cannot be started by the module: {reason}'},
     'server_start_failed': {'ru': 'сервер MCP {server} не поднялся: {reason}',
                             'en': 'MCP server {server} failed to start: {reason}'},
+    'oauth_login': {'ru': 'сервер MCP {server} требует входа (401). Передайте человеку ссылку — пусть откроет её в '
+                          'браузере и войдёт, затем повторите вызов: {url}',
+                    'en': 'MCP server {server} needs a sign-in (401). Give a person this link to open in a browser and '
+                          'sign in, then repeat the call: {url}'},
+    'oauth_failed': {'ru': 'сервер MCP {server} требует входа (401), вход OAuth не удался: {reason}',
+                     'en': 'MCP server {server} needs a sign-in (401), the OAuth sign-in failed: {reason}'},
+    'oauth_slow': {'ru': 'сервер авторизации не ответил вовремя', 'en': 'the authorization server did not answer in time'},
     'stderr': {'ru': 'последнее, что сервер написал в stderr:\n{tail}',
                'en': 'the last the server wrote to stderr:\n{tail}'},
     'tool_gone': {'ru': 'тул {tool} больше не предоставляется сервером MCP {server}',
@@ -24,13 +31,23 @@ BANK = {
     'tool_error': {'ru': 'Тул MCP сообщил об ошибке:', 'en': 'The MCP tool reported an error:'},
     'bad_arguments': {'ru': 'Аргументы не подходят под схему тула MCP: {issues}',
                       'en': 'The arguments do not match the MCP tool schema: {issues}'},
-    'chunks_later': {'ru': 'аргумент {argument}: передача вложений тулам MCP пока не поддержана',
-                     'en': 'argument {argument}: passing attachments to MCP tools is not supported yet'},
+    'encoding_refused': {'ru': 'аргумент {argument}: сервер ждёт кодировку {encoding}, модуль отдаёт только base64',
+                         'en': 'argument {argument}: the server expects the {encoding} encoding, the module sends base64 only'},
+    'one_chunk': {'ru': 'аргумент {argument}: нужно ровно одно вложение, передано {count}',
+                  'en': 'argument {argument}: exactly one attachment is needed, {count} given'},
+    'binary_out_too_big': {'ru': 'аргумент {argument}: вложение {size} байт превышает лимит MCP-транспорта {limit} байт; '
+                                 'сервер локальный — сохрани файлом и передай путь',
+                           'en': 'argument {argument}: the attachment of {size} bytes exceeds the MCP transport limit of '
+                                 '{limit} bytes; for a local server save it as a file and pass the path'},
+    'structured_invalid': {'ru': '(структура ответа не по схеме сервера: {issues})',
+                           'en': '(the answer structure does not match the server schema: {issues})'},
     'empty_result': {'ru': 'Тул MCP ничего не вернул.', 'en': 'The MCP tool returned nothing.'},
     'binary_dropped': {'ru': '[бинарный ответ {size} байт отброшен: сверх лимита {limit} байт]',
                        'en': '[binary answer of {size} bytes dropped: over the {limit} bytes limit]'},
     'unknown_block': {'ru': '[блок ответа MCP вида {kind}: {raw}]', 'en': '[MCP answer block of kind {kind}: {raw}]'},
     'resource_link': {'ru': 'ссылка на ресурс: {uri}', 'en': 'resource link: {uri}'},
+    'progress': {'ru': 'Прогресс: {progress}{total}{message}', 'en': 'Progress: {progress}{total}{message}'},
+    'sampling_refused': {'ru': 'запрос к модели отклонён: {reason}', 'en': 'model request refused: {reason}'},
     'call_timeout': {'ru': 'сервер MCP {server} не ответил за {seconds} с', 'en': 'MCP server {server} did not answer in {seconds} s'},
     'aborted_by_restore': {'ru': 'Вызов MCP-тула {tool} сервера {server} прерван восстановлением из снимка: внешний '
                                  'сервер мог успеть выполнить действие, автоповтор небезопасен. Проверь состояние и '

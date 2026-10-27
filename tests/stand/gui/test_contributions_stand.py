@@ -235,10 +235,10 @@ class LiveSettingsTest(ContributionsCase):
 
     async def test_out_of_range_is_rejected(self):
         try:
-            await self.change({('stream', 'tick_ms'): 10})
+            await self.change({('stream', 'fps'): 50})
             ok = await self.wait_for(lambda: self.notifications(self.kernel, code='gui.settings_rejected'), 10)
             self.assertTrue(ok)
-            self.assertEqual(self.state.SETTINGS.stream.tick_ms, 500)
+            self.assertEqual(self.state.SETTINGS.stream.fps, 10)
         finally:
-            await self.change({('stream', 'tick_ms'): 500})
+            await self.change({('stream', 'fps'): 10})
             await self.wait_for(lambda: len(self.notifications(self.kernel, code='gui.settings_rejected')) >= 1, 2)

@@ -13,6 +13,7 @@ import os
 import shutil
 import tempfile
 
+from tests._support.module_packages import load_modules
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
 
@@ -56,7 +57,7 @@ class HeavyStandCase(ToolsAsyncContractCase):
         table = {MODULE: {'critical': True}}
         if HAS_IMAGES:
             table[IMAGES] = {'critical': False}
-        self.kernel.modules.kernel_load_modules_non_atomic(module_set(), table)
+        load_modules(self.kernel, module_set(), table)
         self.room_id, self.root = self.room(self.kernel)
         self.module_state = importlib.import_module(f'modules.{MODULE}.state')
         self.work = os.path.realpath(self.tmp_dir())

@@ -7,8 +7,10 @@
 вызовов) → аргументы из текста агента по схеме свойств → проверка по `inputSchema` → `tools/call` с токеном прогресса
 → ответ: блоки содержимого в текст и чанки.
 
-Что агенту — текстом ответа, а что — ошибкой активности: сервер упал, не поднялся или недоступен — ошибка (исключение
-`McpCallError`: активность завершается исходом «ошибка» с честным «сервер MCP упал», агент видит систематичность);
+Что агенту — текстом ответа, а что — ошибкой активности: сервер упал, не поднялся или недоступен — штатный отказ тела
+со своим кодом (`ToolFailedError` ядра: исход «ошибка», в ленту — честное «сервер MCP упал», оператору — оповещение
+`mcp_tools.server_down` / `server_unavailable` / `bad_answer` уровня WARNING, не доклад о поломке модуля; агент
+видит систематичность);
 отказ по вине вызова — ответ сервера ошибкой JSON-RPC, `isError: true` тула, аргументы не по схеме — текст ответа
 (это результат вызова, а не поломка). Отмена активности (таймаут, удаление) отменяет ожидание, и серверу уходит
 `notifications/cancelled`.
@@ -16,7 +18,10 @@
 Проверка `pattern` схем — у сервера: регулярные выражения от чужой стороны системе исполнять можно только своим
 движком регулярок, а сервер свою схему проверит сам; локально проверяются типы, перечни, диапазоны, длины.
 """
+from kernel.entities.chunks import TextChunk
+from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.notifications import SEVERITY_WARNING
+from kernel.tools import ToolFailedError
 from modules.mcp_tools import state, texts
 from modules.mcp_tools.lib import mcpwire
 from modules.mcp_tools.lib.mcpwire import content as wire_content, jsonrpc, schema as wire_schema, tools as wire_tools
@@ -28,8 +33,16 @@ from modules.mcp_tools.servers.manager import ServerUnavailableError
 RAW_EXCERPT = 2000
 
 
-class McpCallError(RuntimeError):
-    """Вызов MCP-тула не состоялся по вине сервера (упал, не поднялся, ответил не протоколом): текст — для агента."""
+SERVER_DOWN = 'mcp_tools.server_down'
+SERVER_UNAVAILABLE = 'mcp_tools.server_unavailable'
+BAD_ANSWER = 'mcp_tools.bad_answer'
+#: Мета текстового чанка ссылки на ресурс, который не вытянут (арх §6).
+RESOURCE_URI_META = 'mcp.resource_uri'
+
+
+def _failed(code, server, tool, text):
+    """Отказ вызова по вине сервера: текст — агенту, оповещение — без содержимого вызова (Redaction §14а)."""
+    return ToolFailedError(code, text, notice=f'сервер MCP {server!r}, тул {tool!r}: {code}')
 
 
 async def body(**arguments):
@@ -39,15 +52,18 @@ async def body(**arguments):
     avatar = manager.avatar(name)
     record = manager.record(avatar.plan.server) if avatar is not None else None
     if record is None:
-        raise McpCallError(texts.text('tool_gone', tool=name, server=avatar.plan.server if avatar else '?'))
+        server = avatar.plan.server if avatar is not None else '?'
+        raise _failed(SERVER_UNAVAILABLE, server, name, texts.text('tool_gone', tool=name, server=server))
     try:
         connection = await manager.ensure_ready_async(record)
     except ServerUnavailableError as error:
-        raise McpCallError(str(error)) from None
-    params, problem = _arguments(avatar, arguments)
+        raise _failed(SERVER_UNAVAILABLE, record.config.name, name, str(error)) from None
+    params, problem = await _arguments_async(ctx, avatar, arguments)
     if problem is not None:
         return problem
-    token = ctx.kernel_get_current_activity_atomic().id.value
+    activity_id = ctx.kernel_get_current_activity_atomic().id
+    token = activity_id.value
+    connection.progress.set(token, activity_id)       # уведомления прогресса — только по токенам своих вызовов
     try:
         result = await connection.request_async(
             wire_tools.TOOLS_CALL, wire_tools.call_params(avatar.plan.mcp_name, params, progress_token=token))
@@ -56,17 +72,56 @@ async def body(**arguments):
     except (ServerDownError, OSError) as error:
         details = connection.details
         reason = str(error) + ('\n' + texts.text('stderr', tail=details) if details else '')
-        raise McpCallError(texts.text('server_down', server=record.config.name, reason=reason)) from None
+        raise _failed(SERVER_DOWN, record.config.name, name,
+                      texts.text('server_down', server=record.config.name, reason=reason)) from None
+    finally:
+        connection.progress.try_remove(token)
     try:
         call = wire_tools.CallResult.from_obj(result)
     except mcpwire.McpWireError as error:
-        raise McpCallError(texts.text('server_down', server=record.config.name,
-                                      reason=f'ответ tools/call не по протоколу: {error}')) from None
-    return _answer(ctx, record.config.name, call)
+        raise _failed(BAD_ANSWER, record.config.name, name, texts.text(
+            'server_down', server=record.config.name, reason=f'ответ tools/call не по протоколу: {error}')) from None
+    await _resolve_links_async(connection, call)
+    return _answer(ctx, avatar, record.config.name, call)
 
 
-def _arguments(avatar, arguments):
-    """Текст аргументов агента → (объект `arguments` для `tools/call`, `None`) или (`None`, текст отказа агенту)."""
+async def _chunk_bytes(chunk, limit):
+    """Тело чанка-вложения: текстовый — UTF-8, бинарный — чтением тела (не больше `limit` байт)."""
+    if hasattr(chunk, 'text'):
+        return chunk.text.encode('utf-8')
+    if chunk.size > limit:
+        return None
+    return await chunk.read_all_async(limit=limit)
+
+
+async def _binary_argument(ctx, avatar, name, spec, chunks):
+    """Вложения агента → base64 по схеме свойства (арх §6 «Выход»): один чанк — строка, массив — список; сверх
+    `[limits].max_binary_out_bytes` в сумме — отказ до отправки; медиатип схемы не совпал с подсказкой типа чанка —
+    WARNING и отправка (решит сервер). → (значение, `None`) или (`None`, причина)."""
+    if spec.encoding != 'base64':
+        return None, texts.text('encoding_refused', argument=name, encoding=spec.encoding)
+    if not spec.multiple and len(chunks) != 1:
+        return None, texts.text('one_chunk', argument=name, count=len(chunks))
+    limit = state.SETTINGS.limits.max_binary_out_bytes
+    encoded, total = [], 0
+    for chunk in chunks:
+        data = await _chunk_bytes(chunk, max(limit - total, 0))
+        if data is None or total + len(data) > limit:
+            size = chunk.size if data is None else total + len(data)
+            return None, texts.text('binary_out_too_big', argument=name, size=size, limit=limit)
+        total += len(data)
+        if spec.media_type and not hasattr(chunk, 'text'):
+            expected = ctx.kernel_normalize_type_hint_atomic(spec.media_type)
+            if chunk.type_hint and expected and chunk.type_hint != expected:
+                ctx.kernel_notify_atomic(SEVERITY_WARNING, 'mcp_tools.binary_dropped',
+                                         f'аватар {avatar.name!r}, аргумент {name!r}: тип вложения {chunk.type_hint} '
+                                         f'не тот, что ждёт схема ({spec.media_type}) — отправлено как есть')
+        encoded.append(wire_content.encode_base64(data))
+    return (encoded if spec.multiple else encoded[0]), None
+
+
+async def _arguments_async(ctx, avatar, arguments):
+    """Аргументы агента → (объект `arguments` для `tools/call`, `None`) или (`None`, текст отказа агенту)."""
     schema = avatar.plan.descriptor.input_schema
     params = {}
     issues = []
@@ -76,7 +131,9 @@ def _arguments(avatar, arguments):
             issues.append(f'{name}: неизвестный аргумент')
             continue
         if spec.binary:
-            issues.append(texts.text('chunks_later', argument=name))
+            params[prop], problem = await _binary_argument(ctx, avatar, name, spec, tuple(value))
+            if problem is not None:
+                return None, problem
             continue
         try:
             params[prop] = wire_schema.coerce(prop, value, spec.schema, root=schema)
@@ -114,7 +171,9 @@ def _block(ctx, server, block):
             return block.text
         return _binary(ctx, server, block, block.blob, block.mime_type)
     if isinstance(block, wire_content.ResourceLink):
-        return texts.text('resource_link', uri=block.uri)
+        chunk = TextChunk(texts.text('resource_link', uri=block.uri))
+        chunk.meta.set(AREA_SEMILOCAL, RESOURCE_URI_META, block.uri)
+        return chunk
     raw = jsonrpc.encode_json(block.raw).decode('utf-8')
     kind = block.raw.get('type') if isinstance(block.raw, dict) else None
     ctx.kernel_notify_atomic(SEVERITY_WARNING, 'mcp_tools.unknown_content_block',
@@ -122,10 +181,56 @@ def _block(ctx, server, block):
     return texts.text('unknown_block', kind=kind, raw=raw[:RAW_EXCERPT])
 
 
-def _answer(ctx, server, call):
+def _structured(ctx, avatar, server, call, items):
+    """Структурный ответ (`structuredContent`, Р7): проверка по `outputSchema` тула; несоответствие — WARNING и
+    пометка агенту (ответ не теряется); блоков текста нет — структура текстом JSON."""
+    schema = avatar.plan.descriptor.output_schema
+    if schema is not None:
+        try:
+            issues = [str(issue) for issue in wire_schema.validate(call.structured, schema).issues]
+        except mcpwire.SchemaError as error:
+            issues = [f'схема ответа не читается: {error}']
+        if issues:
+            ctx.kernel_notify_atomic(SEVERITY_WARNING, 'mcp_tools.structured_invalid',
+                                     f'сервер MCP {server!r}, тул {avatar.plan.mcp_name!r}: структура ответа не по '
+                                     f'outputSchema ({len(issues)} несоответствий)')
+            items.append(texts.text('structured_invalid', issues='; '.join(issues[:5])))
+    if not any(isinstance(item, str) for item in items):
+        items.insert(0, jsonrpc.encode_json(call.structured).decode('utf-8'))
+
+
+async def _resolve_links_async(connection, call):
+    """Ссылки на ресурсы (`resource_link`) — сразу телом: `resources/read` у того же сервера, содержимое встаёт на
+    место ссылки (текст — текстовым чанком, `blob` — бинарным). Не тянется: сервер не объявил ресурсы, настройка
+    `[tools].resolve_resource_links` выключена, объявленный размер больше `[limits].max_binary_in_bytes`, сервер
+    отказал или не ответил — остаётся ссылка (текст с метой `mcp.resource_uri`)."""
+    settings = state.SETTINGS
+    if not settings.tools.resolve_resource_links or not connection.info.supports('resources'):
+        return None
+    blocks = []
+    for block in call.content:
+        blocks.extend(await _read_link_async(connection, settings, block)
+                      if isinstance(block, wire_content.ResourceLink) else (block,))
+    call.content = tuple(blocks)
+    return None
+
+
+async def _read_link_async(connection, settings, link):
+    """Ссылка → блоки содержимого ресурса; не тянется — сама ссылка."""
+    if isinstance(link.size, int) and link.size > settings.limits.max_binary_in_bytes:
+        return (link,)
+    try:
+        result = await connection.request_async(wire_tools.RESOURCES_READ, {'uri': link.uri},
+                                                timeout=settings.protocol.request_timeout_sec)
+        return wire_tools.read_contents(result) or (link,)
+    except (mcpwire.RemoteError, mcpwire.McpWireError, ServerDownError, OSError):
+        return (link,)                  # ссылка остаётся ссылкой: агенту хватит адреса
+
+
+def _answer(ctx, avatar, server, call):
     items = [_block(ctx, server, block) for block in call.content]
-    if not items and call.structured is not None:
-        items.append(jsonrpc.encode_json(call.structured).decode('utf-8'))
+    if call.structured is not None:
+        _structured(ctx, avatar, server, call, items)
     if not items:
         items.append(texts.text('empty_result'))
     if call.is_error:

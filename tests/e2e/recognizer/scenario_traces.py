@@ -17,6 +17,7 @@ import unittest
 from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.entities.message import Message
+from tests._support.module_packages import load_modules
 from tests._support import world
 from tests.base import ROOT
 from tests.stand.inference import _support as inference_stand
@@ -73,7 +74,7 @@ class TracesCase(InferenceStandCase):
         self.register_tool('long_wait', self._long_wait, meta=(('interrupt_on_newer_message', True),))
 
     def load_modules(self):
-        self.kernel.modules.kernel_load_modules_non_atomic(_module_set(), TABLE)
+        load_modules(self.kernel, _module_set(), TABLE)
 
     def _forward_stub(self, payload):
         return None                                      # пересылка в трассах настоящая

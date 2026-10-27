@@ -157,6 +157,30 @@ class CallTest(ViewersCase):
             self.state.SETTINGS.viewer.call_timeout_s = 60
         self.assertEqual(response.status, 504)
 
+    async def test_standard_ops_answer_without_a_backend(self):
+        """Общие операции gui (решение архитектора 27.10): просмотрщик без своей бекенд-части берёт байты чанка и свои
+        файлы у gui."""
+        chunk = self.chunk(b'0123456789', 'image/png')
+        await self.seen(chunk)
+        with as_module(PROBE):
+            self.kernel.modules.kernel_call_module_function_atomic('gui', 'gui_register_chunk_viewer',
+                                                                   'text/x-plain-view', '.gui/viewers/fn_view', {})
+        viewer = f'{PROBE}.fn_view'
+        info = await self.call(viewer, chunk.id.value, 'gui.info')
+        record = kernel_deserialize_non_atomic(info.body)[0][0]
+        self.assertEqual(record.fields[2], {'size': 10, 'type': 'image/png'})
+        whole = await self.call(viewer, chunk.id.value, 'gui.body')
+        self.assertEqual((whole.status, whole.headers['content-type'], whole.body), (200, 'image/png', b'0123456789'))
+        window = await self.call(viewer, chunk.id.value, 'gui.body', {'offset': 3, 'size': 4})
+        self.assertEqual(window.body, b'3456')
+        self.assertEqual((await self.call(viewer, chunk.id.value, 'gui.body', {'offset': -1})).status, 400)
+        asset = await self.call(f'{PROBE}.probe_view', chunk.id.value, 'gui.asset', {'name': 'logo.svg'})
+        self.assertEqual((asset.status, asset.headers['content-type']), (200, 'image/svg+xml'))
+        self.assertEqual((await self.call(f'{PROBE}.probe_view', chunk.id.value, 'gui.asset',
+                                          {'name': '../backend.py'})).status, 404, 'за папку assets не выйти')
+        self.assertEqual((await self.call(viewer, chunk.id.value, 'gui.nope')).status, 404)
+        self.assertEqual((await self.call(viewer, 'chunk_nope', 'gui.body')).status, 404)
+
     async def test_viewer_without_backend_is_404(self):
         chunk = self.chunk(b'x', 'text/x-probe')
         await self.seen(chunk)

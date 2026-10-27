@@ -50,11 +50,11 @@ class RightsTest(ActionsCase):
     async def test_rights_printed_for_registered_own_tools(self):
         rights = [message for message in self.gui_feed() if self.meta(message).get('type') == 'tool']
         heads = sorted(message.chunks[0].text.split('\n')[0] for message in rights)
-        self.assertEqual(heads, ['tool: cancel_wait', 'tool: change_language', 'tool: read_settings', 'tool: send_message',
-                                 'tool: send_message_interroom', 'tool: send_to_all', 'tool: send_to_all_interroom',
-                                 'tool: write_secret_setting', 'tool: write_settings'],
-                         'create_agent не зарегистрирован (модуля ролей нет) — права на него нет; тулы настроек — '
-                         'из .gui/rights базовых тулов (решение архитектора 27.10)')
+        self.assertEqual(heads, ['tool: cancel_wait', 'tool: change_language', 'tool: create_agent', 'tool: read_settings',
+                                 'tool: send_message', 'tool: send_message_interroom', 'tool: send_to_all',
+                                 'tool: send_to_all_interroom', 'tool: write_secret_setting', 'tool: write_settings'],
+                         'свои тулы GUI ([rights].tools; create_agent — тул модуля ролей) и тулы настроек — из '
+                         '.gui/rights базовых тулов (решения архитектора 27.10)')
         emitter = self.kernel.activities.kernel_get_activity_info_atomic(self.activity_id).emitter_id
         self.assertTrue(all(message.author == emitter != self.activity_id for message in rights),
                         'автор права — эмиттер GUI (у корня комнаты — сама комната), не получательница')
@@ -122,10 +122,10 @@ class SendMessageTest(ActionsCase):
         self.assertEqual((result['status'], result['reason']), ('refused', 'denied'), result)
         self.assertNotIn('нельзя', self.texts_of(self.agent_id))
 
-    async def test_create_agent_without_a_right_is_denied(self):
+    async def test_create_agent_by_own_right(self):
         result = await self.result_of('create_agent', task='что-нибудь')
-        self.assertEqual((result['status'], result['reason']), ('refused', 'denied'),
-                         'права на create_agent у GUI нет: модуль ролей не принёс его в .gui/rights')
+        self.assertEqual((result['status'], result['reason']), ('done', None),
+                         'create_agent — свой тул GUI ([rights].tools, решение архитектора 27.10): право есть')
 
     async def test_unknown_tool_is_unrecognized(self):
         outcome = await self.server.calls.run('no_such_tool', (('x', '1'),))

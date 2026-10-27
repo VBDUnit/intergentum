@@ -146,7 +146,7 @@ class CapsTest(ReachCase):
     async def test_hello_has_caps_and_changes_come_as_notices(self):
         caps = self.hello_of(self.stream)['caps']
         self.assertEqual(caps, {'cancel_waits': True, 'draw_links': False, 'erase_links': False, 'empty_task': True,
-                                'create_agent': False, 'send_message': True,
+                                'create_agent': True, 'send_message': True,
                                 'note_one': False, 'note_two': False})
         for _ in range(self.state.SETTINGS.create_agent.empty_max):
             self.agent()
@@ -160,11 +160,11 @@ class CapsTest(ReachCase):
             for _ in range(5):
                 await self.broadcaster.tick()
             self.assertEqual(asked, [], 'такт прав не спрашивает')
-            self.grant(self.activity_id, 'create_agent', ('role', 'task', 'attachments'))
             from modules.gui.handlers import links
             await links.on_grants_changed(self.activity_id)            # «права изменились» у самой GUI
-            self.assertTrue(await self.until(lambda: {'create_agent': True} in self.notices('caps')),
-                            self.notices('caps'))
+            # create_agent — свой тул GUI (право с порога), поэтому смены значения нет: проверяется, что событие
+            # переспрашивает права, а не такт
+            self.assertTrue(await self.until(lambda: bool(asked)), 'событие прав переспрашивает распознаватель')
         finally:
             self.server.reach.recognizer = original
 
@@ -205,6 +205,10 @@ class SettingsListTest(ReachCase):
         self.assertEqual((value['read'], value['write']), (True, True),
                          'права на тулы настроек — из .gui/rights базовых тулов (решение архитектора 27.10)')
         self.assertEqual({item['pending'] for item in value['files']}, {None}, 'без чтения не известно')
+        icons = {item['name']: (item['icon_type'], item['icon']) for item in value['files']}
+        self.assertEqual(icons['gui_probe'][0], 'image/svg+xml', 'иконка настроек модуля из его .gui')
+        self.assertTrue(icons['gui_probe'][1].startswith(b'<svg'))
+        self.assertEqual(icons['basic_tools'], (None, None), 'нет иконки — окно рисует обычную шестерёнку')
 
     async def test_read_and_write_wait_for_verdicts(self):
         self.assertEqual((await self.intent('read_settings', target='gui'))[:2], ('refused', 'unavailable'))
