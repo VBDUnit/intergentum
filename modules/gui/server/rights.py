@@ -96,6 +96,8 @@ async def grant(ctx, activity_id):
         return 0
     is_strong = strong(ctx, activity_id)
     batches = [(OWN, '[rights].tools', _own_rights(ctx))]
+    # Права модулей — из скана `.gui`; GUI, поднятая стартом системы, приходит сюда раньше, чем он кончился.
+    await state.SCANNED.wait(lambda: ctx.kernel_find_activity_atomic(activity_id) is not None)
     contributions = state.CONTRIBUTIONS
     batches += [(module, name, rights) for module, name, rights in (contributions.rights if contributions else ())]
     count = 0

@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль изображений (архитектура модуля images §13). Потолков на «вредный вход» здесь нет: это забота библиотеки.
+# Пределы ниже — цели уменьшения (куда доводить) и бюджет контекста.
+
+[module]
+name = "images"
+
+[native]
+#@ title = { ru = "Нативное ускорение", en = "Native acceleration" }
+#@ help = { ru = "Собранное ядро библиотеки в процессах-воркерах (кодеки, доводка, коллаж). Выключено — чистый Python, результат тот же байт в байт, только медленнее. Меняется после перезапуска.", en = "The library's compiled core in worker processes (codecs, fitting, collage). Off means pure Python: byte-identical results, only slower. Takes effect after a restart." }
+#@ default = true
+enabled = true
+
+[rotate]
+#@ title = { ru = "Заливка углов при повороте", en = "Corner fill on rotation" }
+#@ help = { ru = "Цвет открывшихся углов, если у картинки нет прозрачности и фон не задан.", en = "Colour of the uncovered corners when the image has no alpha and no background is given." }
+#@ default = "black"
+fill = "black"
+
+[decode]
+#@ title = { ru = "Ставить фото прямо в скриптах и командах", en = "Turn photos upright in scripts and commands" }
+#@ help = { ru = "Фасад Pillow в скриптах и команды оболочки при декодировании поворачивают снимок по пометке EXIF «как держали камеру» — модель не получит фото боком. Выключите, если скрипту нужен файл как есть. Доводчик под модель ставит фото прямо всегда, тулы берут файл как есть.", en = "The Pillow facade in scripts and the shell commands turn a photo upright by its EXIF «how the camera was held» mark when decoding — the model never gets it sideways. Turn off if a script needs the file as it is. The fitter for the model always turns photos upright; tools take the file as it is." }
+#@ default = true
+auto_orient = true
+
+[jpeg]
+#@ title = { ru = "Качество JPEG по умолчанию", en = "Default JPEG quality" }
+#@ min = 1
+#@ max = 100
+#@ default = 85
+default_quality = 85
+
+[limits_image]
+#@ title = { ru = "Предел стороны под модель, пикселей", en = "Side limit for the model, pixels" }
+#@ help = { ru = "Если карточка модели не называет свой.", en = "When the model card names none." }
+#@ default = 2000
+max_side = 2000
+#@ title = { ru = "Предел площади под модель, пикселей", en = "Area limit for the model, pixels" }
+#@ default = 4000000
+max_pixels = 4000000
+#@ title = { ru = "Формат под модель по умолчанию", en = "Default format for the model" }
+#@ type = "choice"
+#@ options = ["png", "jpeg"]
+#@ default = "png"
+default_format = "png"
+#@ title = { ru = "Предел байт под модель", en = "Byte limit for the model" }
+#@ help = { ru = "0 — без предела.", en = "0 means no limit." }
+#@ default = 0
+max_bytes = 0
+
+[compress]
+#@ title = { ru = "Полотно коллажа при сжатии ленты, пикселей", en = "Collage canvas when compressing a feed, pixels" }
+#@ default = 1000000
+canvas_pixels = 1000000
+#@ title = { ru = "Во сколько раз уменьшать на первой фазе", en = "Shrink factor of the first phase" }
+#@ min = 2
+#@ max = 8
+#@ default = 2
+shrink_factor = 2
+#@ title = { ru = "Предел стороны при сжатии, пикселей", en = "Side limit when compressing, pixels" }
+#@ default = 1000
+max_side = 1000
+#@ title = { ru = "Предел площади при сжатии, пикселей", en = "Area limit when compressing, pixels" }
+#@ default = 1000000
+max_pixels = 1000000
+
+[tokens]
+#@ title = { ru = "Пикселей на токен", en = "Pixels per token" }
+#@ help = { ru = "Грубая цена картинки в контексте модели: площадь после доводки, делённая на это число.", en = "A rough price of an image in the model context: the area after fitting divided by this number." }
+#@ default = 750
+pixels_per_token = 750
+#@ title = { ru = "Символов на токен у svg", en = "Characters per token for svg" }
+#@ default = 4
+chars_per_token = 4
+#@ title = { ru = "Токенов у плашки", en = "Tokens of a stub" }
+#@ help = { ru = "Цена картинки, которая модели не показывается, а идёт плашкой (emf, wmf).", en = "The price of an image that is not shown to the model but goes as a stub (emf, wmf)." }
+#@ default = 20
+stub_tokens = 20
+
+[tools]
+#@ title = { ru = "Фильтр масштаба по умолчанию", en = "Default resize filter" }
+#@ type = "choice"
+#@ options = ["lanczos", "box"]
+#@ default = "lanczos"
+resize_filter = "lanczos"
+#@ title = { ru = "Ширина ascii-арта, символов", en = "Ascii art width, characters" }
+#@ default = 100
+ascii_cols = 100
+#@ title = { ru = "Режим ascii-арта", en = "Ascii art mode" }
+#@ type = "choice"
+#@ options = ["block3", "block5", "brightness"]
+#@ default = "block3"
+ascii_mode = "block3"
+#@ title = { ru = "Толщина линий рисования, пикселей", en = "Drawing line width, pixels" }
+#@ default = 1
+line_width = 1
+#@ title = { ru = "Размер текста, пикселей", en = "Text size, pixels" }
+#@ default = 16
+text_size = 16
+#@ title = { ru = "Отступ подложки текста, пикселей", en = "Text plate padding, pixels" }
+#@ default = 4
+text_bg_pad = 4
+#@ title = { ru = "Непрозрачность подложки текста", en = "Text plate opacity" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.75
+text_bg_opacity = 0.75
+#@ title = { ru = "Длительность кадра анимации, мс", en = "Animation frame duration, ms" }
+#@ default = 100
+frame_duration_ms = 100
+#@ title = { ru = "Непрозрачность водяного знака", en = "Watermark opacity" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.3
+watermark_opacity = 0.3

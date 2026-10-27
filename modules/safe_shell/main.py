@@ -43,9 +43,12 @@ def _tools(ctx):
 
 def _subscriptions(ctx):
     from kernel.events import FORM_ASYNC_TASK
-    from kernel.modules import ALL_MODULES_LOADED
+    from kernel.modules import ALL_MODULES_LOADED, MODULE_SETTINGS_CHANGED
+    from modules.safe_shell import providers
     from modules.safe_shell.handlers import lifecycle
-    state.SUBSCRIPTIONS = (ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, lifecycle.on_all_loaded, FORM_ASYNC_TASK),)
+    state.SUBSCRIPTIONS = (ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, lifecycle.on_all_loaded, FORM_ASYNC_TASK),
+                           ctx.kernel_subscribe_atomic(MODULE_SETTINGS_CHANGED, providers.on_settings_changed,
+                                                       FORM_ASYNC_TASK))
 
 
 def init(ctx):
@@ -55,7 +58,7 @@ def init(ctx):
     state.TEXTS = texts.load(ctx, os.path.dirname(__file__), state.SETTINGS.texts)
     state.DOOR = host.ActsHost(ctx)
     state.ACCESS = access.FsAccess(ctx)
-    state.COMMAND_PATHS, state.COMMANDS = catalog.compose()
+    state.COMMAND_PATHS, state.COMMANDS, state.COMMAND_LIBS = catalog.compose()
     state.HOST = shell.open_host()
     _assertions(ctx)
     _public_functions(ctx)

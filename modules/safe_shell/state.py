@@ -19,6 +19,13 @@ HOST = None
 #: заменяются целиком одним присваиванием (читатели видят либо прежний, либо новый состав).
 COMMAND_PATHS = ()
 COMMANDS = {}
+#: Папки `lib/` модулей, давших файлы команд (порядок состава): воркер кладёт их в путь импорта — файл команд зовёт
+#: библиотеку своего модуля по короткому имени (`import microimg`), без своего поиска пути.
+COMMAND_LIBS = ()
+#: Модули-поставщики состава (чьи файлы команд вошли) и их настройки `{модуль: {секция: …}}` — воркеру при старте
+#: (`providers.py`, арх §0.5, v26.113).
+COMMAND_PROVIDERS = ()
+PROVIDER_SETTINGS = {}
 ASSERTIONS = ()
 PUBLIC_FUNCTIONS = ()
 TOOLS = ()
@@ -26,8 +33,8 @@ SUBSCRIPTIONS = ()
 
 
 def reset():
-    global CTX, SETTINGS, TEXTS, TEXT_INDEX, DOOR, ACCESS, HOST, COMMAND_PATHS, COMMANDS, ASSERTIONS
-    global PUBLIC_FUNCTIONS, TOOLS, SUBSCRIPTIONS
+    global CTX, SETTINGS, TEXTS, TEXT_INDEX, DOOR, ACCESS, HOST, COMMAND_PATHS, COMMANDS, COMMAND_LIBS, ASSERTIONS
+    global PUBLIC_FUNCTIONS, TOOLS, SUBSCRIPTIONS, COMMAND_PROVIDERS, PROVIDER_SETTINGS
     CTX = None
     SETTINGS = None
     TEXTS = {}
@@ -37,6 +44,9 @@ def reset():
     HOST = None
     COMMAND_PATHS = ()
     COMMANDS = {}
+    COMMAND_LIBS = ()
+    COMMAND_PROVIDERS = ()
+    PROVIDER_SETTINGS = {}
     ASSERTIONS = ()
     PUBLIC_FUNCTIONS = ()
     TOOLS = ()

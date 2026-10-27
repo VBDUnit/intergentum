@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Дополнение модуля изображений к политике инференса (арх images §6; арх inference «Уровни и дополнения»): как готовить
+# картинку под провайдера. Инференс типов не знает — правила приезжают отсюда. Векторные правила — раньше общих.
+# Результат действия прогоняется политикой заново: доводку получает и картинка, отрендеренная чужим модулем.
+
+[meta]
+name = "images"
+description = "Images for the model: vectors as text or a stub, raw pixels to png, blind models get ascii, seeing models get the image fitted to their limits"
+
+[[conversion]]
+# svg — это xml: модель поймёт код фигуры лучше мутного растра.
+when = "chunk.type == 'image/svg+xml'"
+action = "pass_through_as_text"
+
+[[conversion]]
+# emf/wmf — бинарные метафайлы, текстом не отдать; растеризует агент явно (image_render_vector).
+when = "chunk.type == 'image/emf' OR chunk.type == 'image/wmf'"
+action = "stub"
+
+[[conversion]]
+# Сырьё конвейера — сначала в png; результат прогонится снова и попадёт в доводку.
+when = "chunk.type == 'image/bgra8' OR chunk.type == 'image/bgra16' OR chunk.type == 'image/gray8' OR chunk.type == 'image/gray16'"
+action = "convert_direct(encoder_image_png)"
+
+[[conversion]]
+# Слепой провайдер: растровую картинку — в ascii-текст (цепочка декодер → конвертер строится маршрутизатором).
+when = "chunk.type startswith 'image/' AND NOT model.modalities contains 'image'"
+action = "convert_auto(text/plain)"
+
+[[conversion]]
+# Зрячий провайдер: довести до его пределов (размер, площадь, байты, формат); уже в пределах — тот же чанк (терминал).
+when = "chunk.type startswith 'image/' AND model.modalities contains 'image'"
+action = "convert_direct(processor_image_fit, limits={{model.limits.image}})"

@@ -12,11 +12,11 @@
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "06cb6435dcee903fc2f1e0fd1f395447"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "b83a645748df7ee52705aae31276d9d7"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "80e9600182353808639da8f358b24710"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "1bd90c190ab0539db5358433643f45b4"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "ac29baa7e3e3f70958eeddb7c5b9d6d1"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "79047da1dffdf13320d5a3a6182ef798"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "00f8fdda194d6f4e9b78a2556b27f802"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
-"docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "667ce3bd9f1db3bfdb4a32312b2c0720"
+"docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "089985a0cb3598d54ec95926afff51d8"
 "docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "9e7dc619da62fe667d41dc8275f84a80"
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "6593a3bf04dc12b074bd811a87949951"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
@@ -69,20 +69,20 @@
 "docs_ru/canon/architecture/modules/architecture_module_loop_guard.md" = "07b80328b67040eeab9769f3597e8765"
 "docs_ru/canon/architecture/modules/architecture_module_mail.md" = "163f5d9473d24bbf8cd888243b256cf5"
 "docs_ru/canon/architecture/modules/architecture_module_mcp_server.md" = "6c70c67bb91404aacf3d69c8ca0c70f6"
-"docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md" = "34a8203f1de0bacadd83ac142be74071"
+"docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md" = "32afb11664490231ebaefbfb77efdeff"
 "docs_ru/canon/architecture/modules/architecture_module_messengers.md" = "8a1c8df9760f0a59f231706a3ef7dde9"
 "docs_ru/canon/architecture/modules/architecture_module_net.md" = "74d2c08ce5d9f7f0c453481bd1f1b289"
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "56b9bebcdd4e7d3a15b3d3073b0cc3b2"
-"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "4ce4fd30269b9afdf7570475f2f15f54"
+"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "dd2e19634162b4b55eb8d7ba8a77d885"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "dc5250e93e86a05377e0031606c35968"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
-"docs_ru/canon/architecture/modules/architecture_module_roles.md" = "f729e561004ddc5950ab20a19cc4d718"
+"docs_ru/canon/architecture/modules/architecture_module_roles.md" = "090d5d40e499baa815060f604339eaa9"
 "docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "47313c03d5580e4cbd577eef40bdfba7"
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "b7c0c44cb9646a09cb995ba96a054ff6"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "2fa34b132837ce3158b16075780991cb"
-"docs_ru/canon/architecture/modules/architecture_module_skills.md" = "696e0c7dd2329eba15c29dd393fb3d5c"
+"docs_ru/canon/architecture/modules/architecture_module_skills.md" = "583c15af971a4c40b7f450313fa65999"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "099d8b52899b89bde77c5abc0ebd25c1"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "65fbcc73078faca1f50e2259c40dd844"
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "be20bcc1edc1f1ef58585079b682a8e7"
@@ -806,4 +806,19 @@ files = 153
 [[history]]
 date = "2026-10-27"
 verdict = "v26.114: письмо сессии gui 27.10 — options.view уточнён (viewer.options, простые значения, пределы), api.meta() бекенд-части и правила видимости/кеша, пара подписки palette_items_changed атомарная (решение 23.10), id в палитрах — объекты ядра против строки context.gui; documents — «тело и мета»; навыки modules/gui.md, viewers.md"
+files = 153
+
+[[history]]
+date = "2026-10-27"
+verdict = "v26.115: mcp_tools — окно настроек по письму сессии: [servers.<сервер>] (enabled, status, source, lift, prefix) вместо [configs].prefix.<сервер> и [configs.lift].<сервер>; title у [imports.<клиент>]; состояние серверов словами, запись только изменившегося, имена серверов A-Za-z0-9_-; вкладки окна"
+files = 153
+
+[[history]]
+date = "2026-10-27"
+verdict = "v26.116: решения архитектора 27.10 — утверждение туннелей Grant-API — модуля ролей roles.activity_id_is(ids) (арх roles §11), ядерное activity_id_is снято из 040; в CheckContext (042 §5) поле caller — вызывающая активность, кладёт распознаватель; tool-grants навыка — ровно секция tools:/deny: роли, разбор recognizer_parse_right"
+files = 153
+
+[[history]]
+date = "2026-10-27"
+verdict = "v26.117: решения архитектора 27.10 — Grant-API базовый слой прав; право адресуется парой «тул + метки» (markers) в get/set/remove, у списка — markers; служебные метки пишет только Grant-API; role_filepath в markers — только путь текущей роли; ролевую пачку правит только установка роли; recognizer_parse_right отдаёт constraints как есть"
 files = 153

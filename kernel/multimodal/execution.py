@@ -129,7 +129,9 @@ class EffectorExecution:
         if isinstance(chunk, DetachedBinaryChunk):
             if chunk.temperature != 'hot':
                 raise EffectorExecutionError(f'эффектор «{effector.name}»: тело результата — байты, не файл')
-            chunk = self._manager.make_binary_chunk(chunk)
+            chunk = self._manager.make_binary_chunk(chunk, effector.owner)
+        elif isinstance(chunk, (TextChunk, BinaryChunk)):
+            chunk = self._manager.adopt_result_chunk(chunk, effector.owner)
         if not isinstance(chunk, (TextChunk, BinaryChunk)):
             raise EffectorExecutionError(f'эффектор «{effector.name}»: результат — чанк, набор чанков или структура, '
                                          f'получено {type(chunk).__name__}')

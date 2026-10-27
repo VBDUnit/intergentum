@@ -4,6 +4,7 @@
 регистраций, живые серверы исполнений `launch_gui`, словарь автотокенов, память связей (ожидания и кеш смысла тулов —
 восстановимы наблюдением). Реестр просмотрщиков придёт со своим шагом; в снимок из этого едет только реестр просмотрщиков (`get_i_state`), а конфиг
 исполнения — I-состоянием тула (`snapshot.py`)."""
+from sync.async_floor import AsyncManualResetEvent
 from sync.collections_concurrent import ConcurrentDict
 
 CTX = None
@@ -17,6 +18,9 @@ SERVERS = ConcurrentDict(name='gui-servers')
 PORTS = ConcurrentDict(name='gui-ports')
 #: Вклады модулей из `.gui` (неизменяемый `Contributions`; пересборка подменяет целиком). `None` — скана ещё не было.
 CONTRIBUTIONS = None
+#: Скан `.gui` закончен (удачно или нет): права модулей из `.gui/rights` GUI-активность берёт только после него —
+#: `launch_gui` при старте системы поднимается параллельно скану и иначе выдал бы себе права без них.
+SCANNED = AsyncManualResetEvent(name='gui-contributions-scanned')
 #: Свои публичные функции и подписки — `unload` снимает их в обратном порядке.
 FUNCTIONS = ()
 SUBSCRIPTIONS = ()
@@ -35,7 +39,7 @@ VIEWER_TYPES = ConcurrentDict(name='gui-viewer-types')
 
 def reset():
     global CTX, SETTINGS, ACTS, TOOLS, SERVERS, PORTS, TOKEN_WORDS, CONTRIBUTIONS, FUNCTIONS, SUBSCRIPTIONS, PALETTE_SUBSCRIPTIONS
-    global LINKS, GRANTS_SUBSCRIPTION, VIEWERS, VIEWER_TYPES
+    global LINKS, GRANTS_SUBSCRIPTION, VIEWERS, VIEWER_TYPES, SCANNED
     CTX = None
     SETTINGS = None
     ACTS = ()
@@ -44,6 +48,7 @@ def reset():
     PORTS = ConcurrentDict(name='gui-ports')
     TOKEN_WORDS = None
     CONTRIBUTIONS = None
+    SCANNED = AsyncManualResetEvent(name='gui-contributions-scanned')
     FUNCTIONS = ()
     SUBSCRIPTIONS = ()
     PALETTE_SUBSCRIPTIONS = ()

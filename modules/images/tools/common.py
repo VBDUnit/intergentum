@@ -1,0 +1,133 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Общее у тулов изображений (арх §7): разбор входа, конвейер «декодер → операции → кодировщик», отказы текстом.
+
+Конвейер канона 043: декодирование и кодирование — эффекторами модуля в пуле воркеров (кодеки в процессе системы не
+исполняются), операции над пикселями — функциями `ops` в потоке слоя `sync`. Результат — новый чанк в формате входа,
+если мы его пишем (png, apng, jpeg, gif), иначе png; анимация остаётся анимацией (gif — gif, остальное — apng).
+
+Отказы по вине вызвавшего (не картинка, вектор без растеризации, кривой аргумент, битый файл, слишком тяжёлая задача) —
+текстом ответа, не исключением (навык tools §15): исключение остаётся для поломки самого тула."""
+import functools
+
+from kernel.entities.meta import AREA_SEMILOCAL
+from kernel.multimodal import EffectorExecutionError
+from modules.images import formats, measure, raw, state, texts, work
+from modules.images.lib import microimg
+
+GROUP = 'image'
+GROUP_DRAW = 'image_draw'
+GROUP_RENDER = 'image_render'
+#: Таймаут жизни тулов обработки по умолчанию, секунды (оператор переопределяет в `[tool_timeouts]`).
+DEFAULT_TIMEOUT = 300
+#: Общая для семейства тулов инструкция (навык tools §5, `additionalmessages`): асимметрию чтения и записи агент
+#: узнаёт ДО работы, а не отказом после (концепт images «На чём стоит»).
+ADDITIONAL_MESSAGES = (
+    'Image tools read png, apng, jpeg, gif, bmp, dib, tga, qoi, pnm, pcx, ico, tiff, xbm, xpm and the vectors svg, '
+    'emf, wmf, but write only png, apng, jpeg and gif: a result keeps its format when it is one of these four, '
+    'otherwise it becomes png; an animation stays an animation. Vectors are processed only after image_render_vector '
+    'turns them into png. Every tool returns a new image and leaves its input as it was.',
+)
+#: Метки потоков (арх §7 «общее для всех тулов») и общая инструкция семейства.
+META = (('auto_export_mark', ('filesystem',)), ('auto_import_mark', ('filesystem',)),
+        ('additionalmessages', ADDITIONAL_MESSAGES))
+_HEAVY = ('Burnout', 'CortisolOverflow', 'LimitExceededError')
+
+
+class Refusal(Exception):
+    """Отказ по вине вызвавшего: текст для агента."""
+
+
+def refusing(body):
+    """Обёртка тела тула: отказы и ошибки входа — текстом ответа."""
+    @functools.wraps(body)
+    async def wrapped(**arguments):
+        try:
+            return await body(**arguments)
+        except Refusal as refusal:
+            return str(refusal)
+        except microimg.LimitExceededError:
+            return texts.text('too_heavy')
+        except microimg.ImageError as error:
+            return texts.text('broken_any', error=error)
+        except EffectorExecutionError as error:
+            message = str(error)
+            if any(marker in message for marker in _HEAVY):
+                return texts.text('too_heavy')
+            return texts.text('failed', error=message)
+        except ValueError as error:
+            return texts.text('bad_argument', error=error)
+    return wrapped
+
+
+def single(chunks, argument='image'):
+    if not chunks or len(chunks) != 1:
+        raise Refusal(texts.text('one_image', argument=argument, count=len(chunks or ())))
+    return chunks[0]
+
+
+def kind_of(chunk):
+    """Формат чанка по байтам: `formats.Format`, `'raw'` или отказ «не картинка»."""
+    if chunk.type_hint in formats.RAW_HINTS:
+        return 'raw'
+    fmt = formats.recognize(measure.head_of(chunk))
+    if fmt is None:
+        raise Refusal(texts.text('not_image', name=chunk.visible_name))
+    return fmt
+
+
+def effector(name):
+    return state.CTX.kernel_get_effector_atomic(name)
+
+
+async def load(chunk, *, allow_vector=False):
+    """Чанк-картинка → `(анимация либы, формат)`; вектор — отказ «растеризуйте сначала»."""
+    fmt = kind_of(chunk)
+    if fmt == 'raw':
+        return await raw.read(chunk), fmt
+    if fmt.vector and not allow_vector:
+        raise Refusal(texts.text('vector_first', name=chunk.visible_name, format=fmt.title))
+    decoded = await effector(f'decoder_image_{fmt.name}').invoke_async(chunk)
+    return await raw.read(decoded), fmt
+
+
+def raw_chunk(image):
+    """Картинка либы → сырой чанк ядра (мета — `images.raw`, `images.frame_bounds`, писатель — модуль)."""
+    detached = raw.to_chunk(image)
+    chunk = state.CTX.kernel_create_binary_chunk_from_bytes_atomic(bytes(detached.try_read(0, detached.size)),
+                                                                   type_hint=detached.type_hint, extension='raw')
+    for key in (raw.RAW_KEY, raw.BOUNDS_KEY):
+        _found, value = detached.meta.find_visible(key)
+        chunk.meta.set(AREA_SEMILOCAL, key, value)
+    return chunk
+
+
+def output_format(image, source):
+    animated = image.meta.frame_count > 1
+    name = source.name if isinstance(source, formats.Format) else None
+    if animated:
+        return 'gif' if name == 'gif' else 'apng'
+    return name if name in ('png', 'jpeg', 'gif') else 'png'
+
+
+async def save(image, source, target=None):
+    """Картинка либы → закодированный чанк: формат входа, если мы его пишем, иначе png (анимация — apng или gif)."""
+    target = target or output_format(image, source)
+    return await effector(f'encoder_image_{target}').invoke_async(raw_chunk(image))
+
+
+async def transform(chunks, operation, *args, **kwargs):
+    """Один вход → операция `ops` в потоке → кодировщик: общий путь тулов «картинка → картинка»."""
+    chunk = single(chunks)
+    image, fmt = await load(chunk)
+    made = await work.in_thread(functools.partial(operation, image, *args, **kwargs))
+    return await save(made, fmt)
+
+
+def argument_text(ru, en):
+    return {'ru': ru, 'en': en}
+
+
+def descriptor(name, description, arguments, *, group=GROUP, timeout=DEFAULT_TIMEOUT, aliases=()):
+    return dict(name=name, description=description, arguments=tuple(arguments), group=group, external=False,
+                meta=META, required=False, default_timeout=timeout, aliases=tuple(aliases))

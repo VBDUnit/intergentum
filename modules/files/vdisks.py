@@ -309,8 +309,9 @@ def adopt(name, mount, library, summary, *, sort, owner, children_visible, visib
         delete(volume)                                  # хозяин умер, пока диск создавался: держать некому
         raise FileNotFoundError(f'the owner of the disk {name!r} is gone')
     if sort == GLOBAL:                                  # том головного процесса: остальные подключатся волной
-        from modules.files import vdisk_shared
+        from modules.files import tree_scan, vdisk_shared
         vdisk_shared.announce_created(volume)
+        tree_scan.roots_changed()                       # публичный диск — корень дерева файлов в кадрах
     return volume
 
 
@@ -343,6 +344,9 @@ def delete(volume):
         _run(ACT_DELETE, volume.library)                # у подключения — только отцепиться
     except FileNotFoundError:
         pass                                            # том уже снесён — цель достигнута
+    if volume.sort == GLOBAL:
+        from modules.files import tree_scan
+        tree_scan.roots_changed()
     if volume.sort == GLOBAL and not volume.remote:
         from modules.files import vdisk_shared
         vdisk_shared.announce_deleted(volume)
@@ -356,6 +360,9 @@ def modify(volume, changes):
     if updated.sort == PRIVATE and updated.children_visible != volume.children_visible and not track(updated):
         state.VDISKS.try_remove(updated.mount)              # держателей не осталось — снос, как по смерти
         state.VDISK_DYING.set(updated.mount, updated)
+    if updated.sort == GLOBAL and updated.visible != volume.visible:
+        from modules.files import tree_scan
+        tree_scan.roots_changed()
     return updated
 
 

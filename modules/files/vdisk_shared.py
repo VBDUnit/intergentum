@@ -173,6 +173,8 @@ def attach(offer):
     if not state.VDISKS.try_add(volume.mount, volume):
         ctx.kernel_get_act_atomic(vdisks.ACT_DELETE).run(volume.library)    # гонка двух подключений — отцепиться
         return state.VDISKS.try_get(volume.mount)[1]
+    from modules.files import tree_scan
+    tree_scan.roots_changed()                           # публичный диск — корень дерева файлов в кадрах
     return volume
 
 

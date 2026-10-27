@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Изображения", en = "Images" }
+summary = { ru = "Картинки в ленте: система узнаёт их по байтам, показывает, обрабатывает, рисует диаграммы и графики, ужимает при переполнении и готовит под модель — зрячей картинкой, слепой текстом.", en = "Images in the feed: the system recognises them by their bytes, shows, processes, draws diagrams and charts, shrinks them when the feed overflows and prepares them for the model — a picture for a seeing model, text for a blind one." }

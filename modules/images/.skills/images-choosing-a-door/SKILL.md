@@ -1,0 +1,35 @@
+---
+# SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+name: images-choosing-a-door
+description: Three ways to reach the same image library — flat image_* tools, ImageMagick-style shell commands, and a Pillow-style script — and when to use which. Use when you have more than one of them and are unsure which to pick.
+---
+
+# Choosing a way to work with images
+
+The same image library sits behind three doors. Use the ones you were given; if you have several, pick by the task.
+
+## Flat tools (`image_resize`, `image_crop`, `image_draw_text`, …)
+
+Use for one or two plain steps: resize, crop, rotate, a caption, a rectangle, info about a picture. Nothing to get
+wrong in syntax; each call returns the picture so you can look at it.
+
+## Shell commands (`convert`, `identify`, `compare`, `montage`, `rsvg-convert`)
+
+Use for a short pipeline in one line, the way you would write ImageMagick 6:
+`convert in.png -resize 50% -rotate 90 out.png`, `identify photo.jpg`, `montage a.png b.png -tile 2x out.png`.
+Unknown flags get a clear message; if a flag is not supported, do that step with a tool instead.
+
+## Script (`run_python` with the Pillow-style package)
+
+Use for loops and logic: "for each picture…", "if wider than…", drawing many shapes from data, pixel-level work.
+Write it as you would with Pillow: `Image.open`, `img.resize`, `ImageDraw.Draw(img)`, `img.save`.
+
+## Rules of thumb
+
+- One or two operations → tool.
+- A linear chain of standard operations → command.
+- Loops, conditions, computed geometry → script.
+- Diagrams and charts from a description or data → `image_render_diagram`, `image_render_chart` (no command or
+  script equivalent needed).
+- Whatever you choose, look at the result before moving on.

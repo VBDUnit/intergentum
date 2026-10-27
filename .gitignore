@@ -230,6 +230,9 @@ tests/_out/
 !tests/_dummies/**/lib/
 # то же у папки сборки запроса модуля (`modules/<имя>/build/`): правило `build/` выше проглотило бы код.
 !modules/*/build/
+# нативные ядра наших либ (`modules/<имя>/lib/<либа>/native/`, перечень — `LIB.toml` `binary_paths`): правило `*.so` выше
+# проглотило бы собранное из нашего исходника ускорение.
+!modules/*/lib/*/native/*.so
 
 # Защищённые настройки модулей и главный ключ — данные пользователя, не код (ТЗ TZ_kernel_protected_settings §2.6;
 # проверка — tools/check_ignored.py)
