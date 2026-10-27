@@ -300,3 +300,94 @@ class McpwireTest(McpStandCase):
         for text, kind in (('seven', {'type': 'integer'}), ('"x"', {'type': 'number'}), ('1', {'enum': [True]})):
             with self.subTest(text=text), self.assertRaises(self.wire.ArgumentError):
                 coerce('a', text, kind)
+
+
+class OAuthWireTest(McpStandCase):
+    """`mcpwire.oauth`: процент-кодирование, вызов `WWW-Authenticate`, адреса метаданных, разбор ответов, PKCE
+    (эталон RFC 7636 приложение B), формы обмена и обновления."""
+    SERVERS = {}
+    WAIT_FOR = ()
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.oauth = importlib.import_module('modules.mcp_tools.lib.mcpwire.oauth')
+
+    async def test_forms_and_quoting(self):
+        oauth = self.oauth
+        self.assertEqual(oauth.quote('a b/ж~'), 'a%20b%2F%D0%B6~')
+        fields = {'redirect_uri': 'http://127.0.0.1:1/callback?x=1&y', 'текст': 'да нет+', 'пусто': ''}
+        self.assertEqual(oauth.decode_form(oauth.encode_form(fields)), fields)
+        self.assertEqual(oauth.decode_form('a=1+2&b=%zz&c'), {'a': '1 2', 'b': '%zz', 'c': ''})
+        self.assertEqual(oauth.encode_form((('a', 1), ('b', None))), 'a=1')
+        self.assertEqual(oauth.parse_callback('/callback?code=c%2B1&state=s#frag'), ('/callback', {'code': 'c+1',
+                                                                                                   'state': 's'}))
+
+    async def test_challenge(self):
+        parse = self.oauth.parse_challenge
+        self.assertEqual(parse('Bearer resource_metadata="https://a/x", scope="r w", error=invalid_token'),
+                         {'resource_metadata': 'https://a/x', 'scope': 'r w', 'error': 'invalid_token'})
+        self.assertEqual(parse('Bearer realm="a\\"b"'), {'realm': 'a"b'})
+        self.assertEqual(parse('Basic realm="x"'), {})
+        self.assertEqual(parse(None), {})
+
+    async def test_metadata_addresses(self):
+        oauth = self.oauth
+        self.assertEqual(oauth.resource_candidates('https://h:1/mcp/', 'https://h:1/meta'),
+                         ['https://h:1/meta', 'https://h:1/.well-known/oauth-protected-resource/mcp',
+                          'https://h:1/.well-known/oauth-protected-resource'])
+        self.assertEqual(oauth.resource_candidates('https://h'), ['https://h/.well-known/oauth-protected-resource'])
+        self.assertEqual(oauth.metadata_candidates('https://as/tenant'),
+                         ['https://as/.well-known/oauth-authorization-server/tenant',
+                          'https://as/.well-known/openid-configuration/tenant',
+                          'https://as/tenant/.well-known/openid-configuration'])
+        self.assertEqual(oauth.metadata_candidates('https://as'),
+                         ['https://as/.well-known/oauth-authorization-server',
+                          'https://as/.well-known/openid-configuration'])
+        self.assertEqual(oauth.canonical_resource('HTTPS://Host:8/mcp/#x'), 'https://host:8/mcp')
+
+    async def test_answers(self):
+        oauth = self.oauth
+        self.assertEqual(oauth.resource_metadata(b'{"resource":"https://h/mcp","authorization_servers":["https://as"],'
+                                                 b'"scopes_supported":["a","b"]}', 'https://h/mcp/'),
+                         (('https://as',), ('a', 'b')))
+        for body in (b'{"resource":"https://other/mcp","authorization_servers":["https://as"]}',
+                     b'{"authorization_servers":[]}', b'[]', b'not json'):
+            with self.subTest(body=body), self.assertRaises(oauth.OAuthError):
+                oauth.resource_metadata(body, 'https://h/mcp')
+        meta = b'{"authorization_endpoint":"https://as/a","token_endpoint":"https://as/t"}'
+        self.assertEqual(oauth.server_metadata(meta)['token_endpoint'], 'https://as/t')
+        with self.assertRaises(oauth.OAuthError):
+            oauth.server_metadata(b'{"authorization_endpoint":"a","token_endpoint":"t",'
+                                  b'"code_challenge_methods_supported":["plain"]}')
+        self.assertEqual(oauth.token_response(b'{"access_token":"x","token_type":"bearer","refresh_token":"r"}'),
+                         {'access_token': 'x', 'refresh_token': 'r'})
+        with self.assertRaises(oauth.OAuthError) as caught:
+            oauth.token_response(b'{"error":"invalid_grant","error_description":"old"}')
+        self.assertEqual(caught.exception.error, 'invalid_grant')
+        with self.assertRaises(oauth.OAuthError):
+            oauth.token_response(b'{"access_token":"x","token_type":"mac"}')
+        self.assertEqual(oauth.registration_response(b'{"client_id":"c","client_secret":"s"}'),
+                         {'client_id': 'c', 'client_secret': 's', 'auth_method': 'client_secret_basic'})
+
+    async def test_pkce_and_requests(self):
+        oauth = self.oauth
+        self.assertEqual(oauth.pkce_challenge('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'),
+                         'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM')
+        url = oauth.authorization_url('https://as/a?p=1', 'cid', 'http://127.0.0.1:9/callback', 'ch', 'st',
+                                      'https://h/mcp', 'r w')
+        self.assertTrue(url.startswith('https://as/a?p=1&response_type=code&client_id=cid'))
+        self.assertIn('code_challenge_method=S256', url)
+        self.assertIn('resource=https%3A%2F%2Fh%2Fmcp', url)
+        self.assertIn('scope=r%20w', url)
+        headers, body = oauth.code_request({'client_id': 'cid', 'auth_method': 'none'}, 'code', 'http://r', 'v',
+                                           'https://h/mcp')
+        self.assertEqual(oauth.decode_form(body.decode()), {'grant_type': 'authorization_code', 'code': 'code',
+                                                             'redirect_uri': 'http://r', 'code_verifier': 'v',
+                                                             'resource': 'https://h/mcp', 'client_id': 'cid'})
+        headers, body = oauth.refresh_request({'client_id': 'cid', 'client_secret': 's',
+                                               'auth_method': 'client_secret_basic'}, 'rt', 'https://h/mcp')
+        self.assertEqual(headers['Authorization'], 'Basic Y2lkOnM=')
+        self.assertNotIn('client_id', oauth.decode_form(body.decode()))
+        registration = json.loads(oauth.registration_request('имя', 'http://r'))
+        self.assertEqual((registration['redirect_uris'], registration['token_endpoint_auth_method']), (['http://r'],
+                                                                                                        'none'))

@@ -16,9 +16,12 @@ from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.clock import ClockWaitAbandonedError
 from kernel.tools import ToolChanges, ToolNotFoundError
 from modules.mcp_tools.avatars import building
+from modules.mcp_tools.configs import variables
+from modules.mcp_tools.feedback import logs
 from modules.mcp_tools.lib import mcpwire
 from modules.mcp_tools.servers.connection import ServerConnection
 from modules.mcp_tools.transports import TRANSPORTS
+from modules.mcp_tools.servers.rerun import Rerun
 from sync.collections_rw import ReadWriteDict
 
 DOWN = 'down'
@@ -32,7 +35,7 @@ class ServerUnavailableError(ConnectionError):
 
 
 class ServerRecord:
-    __slots__ = ('config', 'file', 'state', 'connection', 'lifting', 'failure')
+    __slots__ = ('config', 'file', 'state', 'connection', 'lifting', 'failure', 'resyncs')
 
     def __init__(self, config, file):
         self.config = config
@@ -41,11 +44,15 @@ class ServerRecord:
         self.connection = None
         self.lifting = None
         self.failure = None
+        self.resyncs = Rerun()
 
-    @property
-    def liftable(self):
+    def liftable(self, settings):
+        """Поднимать ли сервер после падения или неудачного старта (вопрос В1): политика `[configs].lift.<сервер>`
+        (иначе `[configs].lift_default`) — `never` или `when_possible`; «возможно» — если транспорт умеет: локальный
+        процесс запускается заново, сетевой сервер — новым подключением и рукопожатием."""
         transport = TRANSPORTS.get(self.config.transport)
-        return transport is not None and transport.liftable
+        policy = settings.configs.lift.get(self.config.name, settings.configs.lift_default)
+        return transport is not None and transport.liftable and policy != 'never'
 
 
 class McpServerManager:
@@ -57,6 +64,7 @@ class McpServerManager:
         self.records = ReadWriteDict('mcp_tools.servers')
         self.avatars = ReadWriteDict('mcp_tools.avatars')
         self.order = ()
+        self._reloads = Rerun()
 
     def _sane(self):
         return self.ctx.is_alive
@@ -119,8 +127,9 @@ class McpServerManager:
                 await previous.close_async()
             connection = None
             try:
-                connection = ServerConnection(self.ctx, record.config, self.settings)
+                connection = self._connection(await variables.resolve_async(self.ctx, record.config, self.settings))
                 await connection.start_async()
+                await logs.set_level_async(connection)
             except (OSError, mcpwire.McpWireError, mcpwire.RemoteError) as error:
                 reason = str(error) or type(error).__name__
                 details = connection.transport.failure_details() if connection is not None else ''
@@ -139,15 +148,81 @@ class McpServerManager:
         finally:
             record.lifting = None
 
+    def _connection(self, config):
+        """Соединение с обработчиками обратной связи: прогресс — всегда; запросы к модели — если в системе есть
+        инференс (тогда же возможность `sampling` объявляется серверу). `config` — запись с подставленными
+        переменными (`configs.variables`)."""
+        from modules.mcp_tools.feedback import progress, roots, sampling
+        from modules.mcp_tools.lib.mcpwire import session as wire_session, tools as wire_tools
+        can_sample = sampling.inference_available(self.ctx)
+        # TODO(М7, элицитация): возможность `elicitation` не объявляется — механика «задать вопрос» в системе ещё не
+        # решена архитектором (дизайн-записка `design_mcp_tools_concept_mapping.md` §9); `elicitation/create` получает
+        # «метод не поддерживается».
+        connection = ServerConnection(self.ctx, config, self.settings, wire_session.client_capabilities(
+            roots=True, roots_list_changed=True, sampling=can_sample))
+        connection.notifications.register(wire_tools.PROGRESS, progress.on_progress)
+        connection.notifications.register(wire_tools.LOG_MESSAGE, logs.on_log)
+        for method in (wire_tools.TOOLS_LIST_CHANGED, wire_tools.RESOURCES_LIST_CHANGED,
+                       wire_tools.PROMPTS_LIST_CHANGED):
+            connection.notifications.register(method, self._on_list_changed)
+        connection.requests.register(wire_tools.ROOTS_LIST, roots.on_list_roots)
+        if can_sample:
+            connection.requests.register(wire_tools.SAMPLING_CREATE, sampling.on_create_message)
+        return connection
+
+    def resync(self, record):
+        """Пересинхронизация аватаров живого сервера задачей модуля (правка настроек, «список изменился»)."""
+        if record.resyncs.request():
+            self.ctx.kernel_spawn_task_non_atomic(self._resync_async, record,
+                                                  name=f'mcp: пересинхронизация {record.config.name}')
+        return None
+
+    def _on_list_changed(self, connection, notification):
+        """Сервер сказал, что его тулы (ресурсы, промпты) изменились: пересинхронизация аватаров задачей модуля;
+        уведомления, пришедшие во время пересинхронизации, сливаются в одну следующую."""
+        record = self.record(connection.server.name)
+        if record is None or record.connection is not connection:
+            return None
+        connection.stale = True
+        return self.resync(record)
+
+    async def _resync_async(self, record):
+        # Соединение — текущее на каждом проходе: сервер могли переподнять между запросом и проходом.
+        finished = False
+        try:
+            while True:
+                mark = record.resyncs.begin()
+                await self.ctx.kernel_wait_world_resumed_async()
+                connection = record.connection
+                if connection is None or not connection.alive():
+                    return None
+                try:
+                    if connection.stale:
+                        connection.stale = False
+                        await connection.refresh_async()
+                except (OSError, mcpwire.McpWireError, mcpwire.RemoteError) as error:
+                    self.ctx.kernel_notify_atomic(SEVERITY_WARNING, 'mcp_tools.list_failed',
+                                                  f'сервер MCP {record.config.name!r}: пересинхронизация не удалась '
+                                                  f'({type(error).__name__})')
+                    return None
+                self._sync(record, connection)
+                if record.resyncs.finish(mark):
+                    finished = True
+                    return None
+        finally:
+            if not finished:
+                record.resyncs.abandon()
+
     async def ensure_ready_async(self, record):
         """Живое соединение сервера. Мёртвый и поднимаемый — подъём (общий для одновременных вызовов) и
         синхронизация аватаров; не поднимаемый или не поднялся — `ServerUnavailableError` с текстом для агента."""
         connection = record.connection
         if connection is not None and connection.alive():
             return connection
-        if connection is not None and not record.liftable:
+        if (connection is not None or record.state == FAILED) and not record.liftable(self.settings):
+            reason = connection.failure if connection is not None else record.failure
             raise ServerUnavailableError(self._text('server_not_liftable', server=record.config.name,
-                                                    reason=connection.failure or ''))
+                                                    reason=reason or ''))
         connection, failure = await self._begin_lift(record, sync=True).result_async(self._sane)
         if connection is None:
             raise ServerUnavailableError(failure)
@@ -192,6 +267,150 @@ class McpServerManager:
             await self.ctx.kernel_delete_tool_async(name)
         except ToolNotFoundError:
             return None
+        return None
+
+    async def roots_changed_async(self):
+        """Корневые папки изменились: каждому живому серверу — `notifications/roots/list_changed`."""
+        from modules.mcp_tools.lib.mcpwire import tools as wire_tools
+        for name in self.order:
+            record = self.record(name)
+            connection = record.connection if record is not None else None
+            if connection is not None and connection.alive():
+                await connection.notify_async(wire_tools.ROOTS_LIST_CHANGED)
+        return None
+
+    # --- пересборка набора серверов (импорт на ходу, слежение за файлами) ---
+
+    def schedule_reload(self):
+        """Перечитать конфиги и пересобрать набор серверов задачей модуля; запросы во время пересборки сливаются в
+        одну следующую."""
+        if self._reloads.request():
+            self.ctx.kernel_spawn_task_non_atomic(self._reload_async, name='mcp: пересборка серверов')
+        return None
+
+    async def _reload_async(self):
+        from modules.mcp_tools import state
+        from modules.mcp_tools.configs import loading
+        finished = False
+        try:
+            while True:
+                mark = self._reloads.begin()
+                await self.ctx.kernel_wait_world_resumed_async()     # инициатива: на паузе копится, не исполняется
+                errors = {}
+                entries = loading.read_configs(self.ctx, state.ADAPTERS, loading.config_files(self.settings), errors)
+                await self.reconfigure_async(entries)
+                await self.update_import_status_async(entries, errors)
+                if self._reloads.finish(mark):
+                    finished = True
+                    return None
+        except ClockWaitAbandonedError:
+            return None
+        finally:
+            if not finished:
+                self._reloads.abandon()
+
+    async def reconfigure_async(self, entries):
+        """Набор серверов ← записи конфигов. Пропавший — остановка и снятие аватаров; новый — подъём и регистрация в
+        порядке конфигов; сменивший способ подключения или включённость — переподъём; сменивший только пометки —
+        пересинхронизация аватаров."""
+        wanted, order = {}, []
+        for file, config in entries:
+            if config.name in wanted:
+                self.ctx.kernel_notify_atomic(SEVERITY_ERROR, 'mcp_tools.config_error',
+                                              f'{file}: сервер {config.name!r} уже описан в файле '
+                                              f'{wanted[config.name][0]} — запись пропущена')
+                continue
+            wanted[config.name] = (file, config)
+            order.append(config.name)
+        for name in self.order:
+            if name not in wanted:
+                record = self.record(name)
+                self.records.try_remove(name)
+                if record is not None:
+                    await self._retire_async(record, drop_avatars=True)
+        lifts = []
+        for name in order:
+            file, config = wanted[name]
+            record = self.record(name)
+            if record is None:
+                record = ServerRecord(config, file)
+                self.records.set(name, record)
+                if not config.disabled:
+                    lifts.append(record)
+                continue
+            relaunch = not record.config.same_launch(config) or record.config.disabled != config.disabled
+            record.config, record.file = config, file
+            if relaunch:
+                await self._retire_async(record, drop_avatars=config.disabled)
+                if not config.disabled:
+                    lifts.append(record)
+            elif record.connection is not None and record.connection.alive():
+                self.resync(record)
+        self.order = tuple(order)
+        handles = [(record, self._begin_lift(record, sync=False)) for record in lifts]
+        for record, handle in handles:
+            connection, _ = await handle.result_async(self._sane)
+            if connection is not None:
+                self._sync(record, connection)
+        return None
+
+    async def _retire_async(self, record, *, drop_avatars):
+        connection, record.connection, record.state = record.connection, None, DOWN
+        if connection is not None:
+            await connection.close_async()
+        if drop_avatars:
+            for avatar in self.avatars.values_snapshot():
+                if avatar.plan.server == record.config.name:
+                    self.avatars.try_remove(avatar.key)
+                    self.ctx.kernel_spawn_task_non_atomic(self._delete_async, avatar.name,
+                                                          name=f'mcp: снятие аватара {avatar.name}')
+
+    async def update_import_status_async(self, entries, errors):
+        """Состояние сущностей импорта (`[imports.<клиент>].status`, только чтение для человека): подключено N
+        серверов / ошибка / найдено и выключено. Пишется, только если изменилось."""
+        changes = {}
+        for name, entry in self.settings.imports.items():
+            if entry.enabled:
+                count = sum(1 for file, _config in entries if file == entry.path)
+                status = f'ошибка: {errors[entry.path]}' if entry.path in errors else f'подключено серверов: {count}'
+            else:
+                status = 'найдено, выключено'
+            if status != entry.status:
+                changes[(f'imports.{name}', 'status')] = status
+        if changes:
+            await self.ctx.kernel_update_module_settings_async(changes)
+
+    async def discover_async(self):
+        """Поиск клиентов MCP на машине (Р4): новый найденный — выключенная сущность `[imports.<клиент>]` с путём.
+        Чужие файлы при этом не читаются."""
+        from modules.mcp_tools import sources
+        changes = {}
+        for source, path in sources.discover(self.ctx, sources.places(self.ctx)):
+            if source.name not in self.settings.imports:
+                section = f'imports.{source.name}'
+                changes.update({(section, 'enabled'): False, (section, 'path'): path,
+                                (section, 'status'): 'найдено, выключено'})
+        if changes:
+            await self.ctx.kernel_update_module_settings_async(changes)
+        return None
+
+    def retry_inputs(self):
+        """Настройки изменились: серверы, не поднявшиеся без значений входов `${input:…}`, пробуют снова (значение
+        могли вписать; секрет в копии настроек не виден, поэтому пробуют все такие)."""
+        for record in self.enabled():
+            if record.state == FAILED and record.lifting is None and \
+                    any(kind == 'input' for kind, _name in variables.references(record.config)):
+                self._begin_lift(record, sync=True)
+        return None
+
+    def lift_after_login(self, name):
+        """Вход OAuth выполнен: сервер, который не поднялся из-за `401`, поднимается заново и синхронизирует аватары
+        (живое соединение уже предъявляет новый токен — его не трогаем)."""
+        record = self.record(name)
+        if record is None or record.config.disabled:
+            return None
+        if record.connection is None or not record.connection.alive():
+            self._begin_lift(record, sync=True)
         return None
 
     # --- остановка ---

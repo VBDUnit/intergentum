@@ -10,6 +10,7 @@ import importlib
 import unittest
 
 from kernel.rules import CheckContext
+from tests._support.module_packages import load_modules
 from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
 from tests.stand.shell_commands._support import MODULE, TOOL, ShellStandCase, module_set
 
@@ -139,7 +140,7 @@ class NoShellTest(ToolsAsyncContractCase):
         self._orig = self._env.discover
         self._env.discover = lambda ctx, settings: None
         self.kernel = self.make_tools_kernel()
-        self.kernel.modules.kernel_load_modules_non_atomic(module_set(), {MODULE: {'critical': True}})
+        load_modules(self.kernel, module_set(), {MODULE: {'critical': True}})
 
     async def asyncTearDown(self):
         self._env.discover = self._orig

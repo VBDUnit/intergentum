@@ -15,7 +15,7 @@ import unittest
 import unittest.mock
 
 from tests.base import ROOT
-from tests._support.fixtures import forget_foreign_packages
+from tests._support.module_packages import load_modules
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase
 
 GUI = 'gui'
@@ -54,8 +54,7 @@ class ImagesGuiStandCase(SnapshotsAsyncContractCase):
         self.addCleanup(patcher.stop)
         self.kernel = self.make_snapshot_kernel()
         self.addAsyncCleanup(self._shutdown_pool)
-        forget_foreign_packages(gui_and_images())
-        self.kernel.modules.kernel_load_modules_non_atomic(gui_and_images(), self.TABLE)
+        load_modules(self.kernel, gui_and_images(), self.TABLE)
         self.gui = importlib.import_module('modules.gui.state')
         self.assertTrue(await self.wait_for(lambda: self.gui.CONTRIBUTIONS is not None), 'скан .gui не прошёл')
         self.lib = importlib.import_module(f'modules.{IMAGES}.lib.microimg')

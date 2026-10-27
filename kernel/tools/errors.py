@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Ошибки менеджера тулов — диагностируемые, с именем тула и причиной (концепт 044; арх 044)."""
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 
 
 class ToolError(Exception):
@@ -51,3 +52,25 @@ class RestoredBodyError(ToolError, RuntimeError):
     """Тело, которое ядро подставило при воскрешении из снимка (1.15в; записка §8.4), штатно завершает активность
     исходом «ошибка»: текст — замечание в ленту и `error_text` события «завершила исполнение»; обвязка не считает
     это падением тела модуля (оповещения `tools.body_error` нет)."""
+
+
+class ToolFailedError(ToolError, RuntimeError):
+    """Штатный отказ тела тула со своим кодом (решение архитектора 26.10, письмо сессии `mcp_tools`): вызов не
+    состоялся по причине, которую тело знает и называет, — внешний сервер упал, ресурс недоступен. Не поломка кода
+    модуля, поэтому доклада воронки `tool_body_error` нет. Обвязка завершает активность исходом «ошибка»: в ленту —
+    ровно `text` (на языке, который выбрал тул), в событие «завершила исполнение» — `error_text=text` и
+    `error_code=code`, оператору — оповещение `code` уровня `severity` от имени модуля-владельца.
+
+    `code` — «модуль.событие», первый сегмент — имя модуля-владельца тула (как у `kernel_notify_atomic` модуля);
+    `severity` — INFO / WARNING / ERROR (CRITICAL — не про один вызов); `notice` — текст оповещения для оператора
+    (без содержимого вызова: оповещения видят оператор и GUI); не дан — «тул, активность, код». Код или уровень не по
+    форме — это уже ошибка самого тела: обвязка докладывает её как `tool_body_error`."""
+
+    SEVERITIES = (SEVERITY_INFO, SEVERITY_WARNING, SEVERITY_ERROR)
+
+    def __init__(self, code, text, *, severity=SEVERITY_WARNING, notice=None):
+        self.code = code
+        self.text = text
+        self.severity = severity
+        self.notice = notice
+        super().__init__(text)

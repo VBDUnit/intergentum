@@ -20,6 +20,7 @@ import unittest
 from kernel.entities.chunks import BinaryChunk
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
+from tests._support.module_packages import load_modules
 from tests._support.frames import as_module
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
@@ -59,7 +60,7 @@ class ExecutorsSeeFeedPoints(ToolsAsyncContractCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.kernel = self.make_tools_kernel()
-        self.kernel.modules.kernel_load_modules_non_atomic(module_set(), {name: {'critical': True} for name in MODULES})
+        load_modules(self.kernel, module_set(), {name: {'critical': True} for name in MODULES})
         self.room_id, self.root = self.room(self.kernel)
         with as_module('tester'):
             chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(

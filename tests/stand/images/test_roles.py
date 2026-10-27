@@ -11,7 +11,7 @@ import shutil
 import tempfile
 import unittest
 
-from tests._support.fixtures import forget_foreign_packages
+from tests._support.module_packages import load_modules
 from tests._support.frames import as_module
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
@@ -38,9 +38,7 @@ class RolesTest(ToolsAsyncContractCase):
         await super().asyncSetUp()
         self.kernel = self.make_tools_kernel()
         self.addAsyncCleanup(self._shutdown_pool)
-        forget_foreign_packages(roles_and_images())
-        self.kernel.modules.kernel_load_modules_non_atomic(
-            roles_and_images(), {ROLES: {'critical': True}, IMAGES: {'critical': True}})
+        load_modules(self.kernel, roles_and_images(), {ROLES: {'critical': True}, IMAGES: {'critical': True}})
 
     async def _shutdown_pool(self):
         await self.kernel.multimodal.shutdown_pool_async(emergency=True)

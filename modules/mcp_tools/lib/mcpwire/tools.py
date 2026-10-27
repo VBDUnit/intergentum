@@ -6,12 +6,13 @@
 `CallResult` — ответ `tools/call`: блоки содержимого, `structuredContent`, `isError`. Страницы списков — с курсором
 `nextCursor`; собирает страницы вызывающий (каждая — отдельный запрос).
 """
-from .content import blocks_from_list
+from .content import EmbeddedResource, _text as text_field, blocks_from_list
 from .errors import McpWireError
 
 TOOLS_LIST = 'tools/list'
 TOOLS_CALL = 'tools/call'
 RESOURCES_LIST = 'resources/list'
+RESOURCES_READ = 'resources/read'
 PROMPTS_LIST = 'prompts/list'
 PROGRESS = 'notifications/progress'
 LOG_MESSAGE = 'notifications/message'
@@ -114,6 +115,20 @@ def named_page(result, key):
         if isinstance(name, str) and name:
             out.append(dict(item, name=name))
     return tuple(out), cursor
+
+
+def read_contents(result):
+    """Ответ `resources/read` → кортеж `EmbeddedResource` (у каждой части — `uri`, `mimeType`, `text` или `blob`)."""
+    if not isinstance(result, dict) or not isinstance(result.get('contents'), list):
+        raise McpWireError('ответ resources/read: contents — список')
+    out = []
+    for item in result['contents']:
+        if not isinstance(item, dict):
+            raise McpWireError('ответ resources/read: часть — объект')
+        out.append(EmbeddedResource(text_field(item, 'uri'), text_field(item, 'mimeType', False),
+                                    text_field(item, 'text', False), text_field(item, 'blob', False),
+                                    meta=item.get('_meta')))
+    return tuple(out)
 
 
 def list_params(cursor=None):

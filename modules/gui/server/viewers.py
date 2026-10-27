@@ -12,6 +12,9 @@
   кадрах этого интерфейса — 404; иначе вызов бекенда со сроком `[viewer].call_timeout_s` (вышел — 504). Ответ:
   байты — как есть с их типом; структура — записью `VIEWER_RESULT` типом `application/x-fmaos-record`. Поломка бекенда
   — 502 с текстом без стека и WARNING `gui.viewer_backend_failed` (просмотрщик, `op`; без содержимого запроса).
+  Операции на `gui.` (`gui.info`, `gui.body`, `gui.asset`) отвечает сам gui любому просмотрщику, с бекенд-частью и без
+  (решение архитектора 27.10): у кода песочницы нет ни сети, ни токена, а просмотрщику без бекенд-части нужны байты
+  чанка и свои файлы.
 
 Бекенд — `backend.py` в папке просмотрщика (`async def render(chunk_id, op, args, api)`; модуль — доверенный код,
 gui импортирует файл сам, лениво) либо публичная функция модуля-поставщика (`options.backend`, асинхронная; обязательная
@@ -33,6 +36,7 @@ from modules.gui import state
 from modules.gui.public import viewers as registry
 from modules.gui.server import channel
 from modules.gui.server.live import body_content_type
+from modules.gui.server.static import mime_of
 
 PREFIX = '/api/viewer/'
 INFO_ACT = 'fs.file.info_async'
@@ -48,6 +52,13 @@ DOCUMENT_HEADERS = {'content-type': TEXT, 'cache-control': 'no-cache', 'x-conten
                     'content-security-policy': 'sandbox'}
 ANSWER_HEADERS = {'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox'}
 HEADER_SESSION = 'x-session'
+#: Общие операции, которые gui отвечает сам любому просмотрщику; имена на `gui.` бекенд-частям не достаются.
+STANDARD_PREFIX = 'gui.'
+STANDARD_INFO = 'gui.info'
+STANDARD_BODY = 'gui.body'
+STANDARD_ASSET = 'gui.asset'
+#: Потолок одного ответа общей операции: больше — окнами.
+STANDARD_BODY_MAX = 64 * 1024 * 1024
 
 
 class ViewerApi:
@@ -216,6 +227,8 @@ class ViewerRoutes:
             request_id, chunk_id, op, args = read_call(bytes(body))
         except BadCall as error:
             return await self._text(request, 400, str(error))
+        if op.startswith(STANDARD_PREFIX):
+            return await self._standard(request, viewer, request_id, chunk_id, op, args)
         if not viewer.has_backend:
             return await self._text(request, 404, 'viewer has no backend')
         chunk = self._server.broadcaster.chunk_by_id(chunk_id)
@@ -239,6 +252,48 @@ class ViewerRoutes:
         else:
             content_type, data = cached
         await self._answer(request, 200, data, dict(ANSWER_HEADERS, **{'content-type': content_type}))
+
+    # --- общие операции gui (решение архитектора 27.10) ---
+
+    async def _standard(self, request, viewer, request_id, chunk_id, op, args):
+        """Операции, которые gui отвечает сам любому просмотрщику, с бекенд-частью и без: просмотрщику без своей
+        бекенд-части нужны байты чанка и свои файлы, а сети и токена у кода песочницы нет.
+        - `gui.info` — сведения о чанке: `{size, type}`;
+        - `gui.body` (`offset`, `size` — по желанию) — тело чанка (окно), типом из подсказки чанка; больше
+          `STANDARD_BODY_MAX` за раз — 413, читать окнами;
+        - `gui.asset` (`name`) — файл из `assets/` просмотрщика (путь — с якорем, выйти за папку нельзя)."""
+        if op == STANDARD_ASSET:
+            name = args.get('name')
+            path = self._static.resolve(name, os.path.join(viewer.folder, ASSETS)) if isinstance(name, str) and name \
+                else None
+            if path is None:
+                return await self._text(request, 404, 'no such asset')
+            try:
+                info = await self._run(INFO_ACT, path)
+                if info[3] or info[0] > STANDARD_BODY_MAX:
+                    return await self._text(request, 404 if info[3] else 413, 'asset is not a file or too large')
+                data = await self._run(READ_ACT, path)
+            except OSError:                                 # нет файла, нет прав — ответ мира
+                return await self._text(request, 404, 'no such asset')
+            return await self._answer(request, 200, bytes(data),
+                                      dict(ANSWER_HEADERS, **{'content-type': mime_of(path)}))
+        chunk = self._server.broadcaster.chunk_by_id(chunk_id)
+        if chunk is None:
+            return await self._text(request, 404, 'chunk not available')
+        if op == STANDARD_INFO:
+            content_type, data = self._shape(request_id, ('struct', {'size': chunk.size, 'type': chunk.type_hint}))
+            return await self._answer(request, 200, data, dict(ANSWER_HEADERS, **{'content-type': content_type}))
+        if op == STANDARD_BODY:
+            offset, size = args.get('offset', 0), args.get('size')
+            if type(offset) is not int or offset < 0 or (size is not None and (type(size) is not int or size < 0)):
+                return await self._text(request, 400, 'gui.body: offset и size — целые не меньше нуля')
+            length = max(0, chunk.size - offset) if size is None else min(size, max(0, chunk.size - offset))
+            if length > STANDARD_BODY_MAX:
+                return await self._text(request, 413, f'gui.body: больше {STANDARD_BODY_MAX} байт за раз — окнами')
+            data = bytes(await chunk.read_async(offset, length)) if length else b''
+            return await self._answer(request, 200, data,
+                                      dict(ANSWER_HEADERS, **{'content-type': body_content_type(chunk.type_hint)}))
+        return await self._text(request, 404, f'unknown standard op {op}')
 
     @staticmethod
     def _shape(request_id, result):
@@ -289,8 +344,11 @@ def load_backend(viewer):
 
 def assemble(index, styles, scripts):
     """Строка документа: стили — в `<head>`, скрипты — перед `</body>`; нет тегов — в начало и в конец."""
-    style_block = ''.join(f'<style>\n{text.replace("</style", "<\\/style")}\n</style>\n' for text in styles)
-    script_block = ''.join(f'<script>\n{text.replace("</script", "<\\/script")}\n</script>\n' for text in scripts)
+    # Замены — вне выражений f-строк: обратная косая там допустима только с Python 3.12.
+    styles = [text.replace('</style', '<\\/style') for text in styles]
+    scripts = [text.replace('</script', '<\\/script') for text in scripts]
+    style_block = ''.join(f'<style>\n{text}\n</style>\n' for text in styles)
+    script_block = ''.join(f'<script>\n{text}\n</script>\n' for text in scripts)
     lower = index.lower()
     head = lower.find('</head>')
     document = index[:head] + style_block + index[head:] if head >= 0 else style_block + index

@@ -14,7 +14,7 @@ import unittest
 
 from tests._support.frames import as_module
 from tests.base import ROOT
-from tests._support.fixtures import forget_foreign_packages
+from tests._support.module_packages import load_modules
 from tests.stand.safe_shell import _support as shell_support
 from tests.stand.safe_shell._support import ShellStandCase
 
@@ -39,9 +39,8 @@ class ImagesCommandsStandCase(ShellStandCase):
     async def asyncSetUp(self):
         await super(ShellStandCase, self).asyncSetUp()
         self.kernel = self.make_tools_kernel()
-        forget_foreign_packages(both_modules())
-        self.kernel.modules.kernel_load_modules_non_atomic(
-            both_modules(), {shell_support.MODULE: {'critical': True}, IMAGES: {'critical': True}})
+        load_modules(self.kernel, both_modules(),
+                     {shell_support.MODULE: {'critical': True}, IMAGES: {'critical': True}})
         self.room_id, self.root = self.room(self.kernel)
         self.module = importlib.import_module(f'modules.{shell_support.MODULE}.main')
         self.module_state = importlib.import_module(f'modules.{shell_support.MODULE}.state')

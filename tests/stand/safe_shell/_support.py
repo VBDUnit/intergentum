@@ -11,8 +11,8 @@ import os
 import shutil
 import tempfile
 
+from tests._support.module_packages import load_modules
 from tests.base import ROOT
-from tests._support.fixtures import forget_foreign_packages
 from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
 
 __all__ = ('ShellStandCase', 'MODULE')
@@ -38,8 +38,7 @@ class ShellStandCase(ToolsAsyncContractCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.kernel = self.make_tools_kernel()
-        forget_foreign_packages(module_set())
-        self.kernel.modules.kernel_load_modules_non_atomic(module_set(), {MODULE: {'critical': True}})
+        load_modules(self.kernel, module_set(), {MODULE: {'critical': True}})
         self.room_id, self.root = self.room(self.kernel)
         self.module = importlib.import_module(f'modules.{MODULE}.main')
         self.module_state = importlib.import_module(f'modules.{MODULE}.state')

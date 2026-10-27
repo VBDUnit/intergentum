@@ -13,6 +13,7 @@
 import os
 
 from kernel.entities.meta import AREA_GLOBAL
+from tests._support.module_packages import load_modules
 from tests._support import world
 from tests.base import ROOT
 from tests.stand.inference import _support as inference_stand
@@ -46,7 +47,7 @@ def _module_set():
 
 class RightsDeclarationTest(_FeedBuilder):
     def load_modules(self):
-        self.kernel.modules.kernel_load_modules_non_atomic(_module_set(), TABLE)
+        load_modules(self.kernel, _module_set(), TABLE)
 
     def right(self, agent, text):
         return self.add(agent, text, author=self.root, meta=((AREA_GLOBAL, TYPE, 'tool'),))

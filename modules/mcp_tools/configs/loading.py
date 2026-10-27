@@ -20,8 +20,22 @@ def resolve(path):
     return path if os.path.isabs(path) else os.path.join(MODULE_DIR, path)
 
 
-def read_configs(ctx, registry, files):
-    """→ список пар (путь как в настройках, `ServerConfig`) в порядке файлов и записей."""
+def config_files(settings):
+    """Файлы конфигов по порядку приоритета: свои (`[configs].files`), затем включённые импорты чужих клиентов в
+    порядке реестра источников (Р4: чужой файл читается, только если человек включил его сущность)."""
+    from modules.mcp_tools.sources import SOURCES
+    files = list(settings.configs.files)
+    order = {source.name: index for index, source in enumerate(SOURCES)}
+    for name, entry in sorted(settings.imports.items(), key=lambda item: (order.get(item[0], len(order)), item[0])):
+        if entry.enabled and entry.path and entry.path not in files:
+            files.append(entry.path)
+    return files
+
+
+def read_configs(ctx, registry, files, errors=None):
+    """→ список пар (путь как в настройках, `ServerConfig`) в порядке файлов и записей; `errors` — словарь, куда
+    положить причину по каждому непрочитанному файлу (статус импорта)."""
+    errors = {} if errors is None else errors
     entries = []
     reader = ctx.kernel_get_act_atomic(act_names.FS_FILE_READ_ACT_NAME)
     for path in files:
@@ -31,12 +45,15 @@ def read_configs(ctx, registry, files):
             text = raw.decode('utf-8-sig')
             _, servers = parse_config(registry, text, os.path.basename(full), path)
         except OSError as error:
-            ctx.kernel_notify_atomic(SEVERITY_ERROR, 'mcp_tools.config_error', f'{path}: не прочитан ({type(error).__name__})')
+            errors[path] = f'не прочитан ({type(error).__name__})'
+            ctx.kernel_notify_atomic(SEVERITY_ERROR, 'mcp_tools.config_error', f'{path}: {errors[path]}')
             continue
         except UnicodeDecodeError:
+            errors[path] = 'не UTF-8'
             ctx.kernel_notify_atomic(SEVERITY_ERROR, 'mcp_tools.config_error', f'{path}: не UTF-8')
             continue
         except ConfigError as error:
+            errors[path] = error.reason
             ctx.kernel_notify_atomic(SEVERITY_ERROR, 'mcp_tools.config_error', str(error))
             continue
         for server in servers:

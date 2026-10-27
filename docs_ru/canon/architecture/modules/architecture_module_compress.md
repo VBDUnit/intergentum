@@ -189,6 +189,7 @@ CompressionAction
 ├── kind: ActionKind                       # REPLACE_EACH | MERGE_TO_ONE | DELETE
 ├── priority: float64                      # [🔧 v26.53-e] порядок внутри фазы при обогащении (деф. 100.0; §3а)
 ├── effector: str|None                     # эффектор-операция 043; для DELETE не исполняется
+├── parameters: dict                       # [🔧 v26.113] параметры эффектора 043 — передаются ему при каждом вызове (деф. пусто)
 ├── placeholder_template: str|None         # для MERGE_TO_ONE и DELETE: текст вместо изъятого чанка
 ├── per_chunk_caption_template: str|None   # для REPLACE_EACH: подпись после каждого чанка
 ├── result_caption_template: str|None      # для MERGE_TO_ONE: подпись рядом с результатом
@@ -197,6 +198,8 @@ CompressionAction
 ├── keep_if_meta: bool                     # [🔧 v26, В1] DELETE при непустой meta → плашка вместо удаления (шаблон, вариативность, непустой)
 └── model_selector: ModelSelector|None     # [🔧 v26, В3] same_as_target | явный селектор — аргументом LLM-эффектору для его служебной комнаты
 ```
+
+**[🔧 v26.113: решение архитектора 27.10]** **Параметры эффектора — в самом действии** (`parameters`): кто называет эффектор (политика или дополнение `.compress` модуля), тот там же пишет, с какими параметрами его применять (например, у картинок — `factor`, `max_side`, `max_pixels`, `canvas_pixels`). Ключи — по паспорту эффектора (`043`): лишний ключ — ошибка исполнения эффектора, не парсера. В `meta` действия параметры не кладутся.
 
 **`BatchLimitTriplet`** — триплет ограничения пачки (тот самый класс):
 ```

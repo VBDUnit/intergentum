@@ -7,7 +7,7 @@ import re
 from kernel.tools import OUTCOME_RESULT
 from tests.stand.gui._support import MODULE, GuiStandCase, as_module
 
-TOKEN = re.compile(r'^[a-z0-9]{3,}-[abcdefghjkmnpqrstuvwxyz23456789]{5}[!@$*~_.]$')
+TOKEN = re.compile(r'^[a-z0-9]{3,}-[abcdefghjkmnpqrstuvwxyz23456789]{2}[@$*~_][abcdefghjkmnpqrstuvwxyz23456789]{3}$')
 
 
 class RegistrationTest(GuiStandCase):

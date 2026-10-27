@@ -82,7 +82,7 @@
 | `upload_start` | Ф | `name, hint, size` | мешок | `{upload: id}` | `upload_too_large` (текст `window` — превышен предел окна), `bad_command` | Э6 |
 | `upload_part` | Ф | `upload, offset, bytes` | мешок | `{}` | `upload_missing`, `upload_offset` (текст — сколько уже принято), `upload_too_large` (больше объявленного — загрузка выброшена) | Э6 |
 | `upload_discard` | Ф | `upload` | мешок | `{}` | — | Э6 |
-| `settings_list` | Ф | — | файлы настроек: ядро и загруженные модули; права GUI на тулы настроек | `{files: [{name, kind: kernel\|module, pending}], read, write}` (`pending` — `None`: без чтения не известно) | — | Э8 |
+| `settings_list` | Ф | — | файлы настроек: ядро и загруженные модули; права GUI на тулы настроек | `{files: [{name, kind: kernel\|module, pending, icon, icon_type}], read, write}` (`pending` — `None`: без чтения не известно; `icon` — байты иконки настроек модуля из `.gui/settings_icon.svg\|png`, `icon_type` — её тип; нет — `None`, окно рисует обычную шестерёнку; иконка показывается как есть, без перекраски) | — | Э8 |
 | `read_settings` | Т | `target, limit` | тул `read_settings`; маска секретов | как в ТЗ §13 (В1) | `denied`, `bad_settings` | Э8 — ждёт В1 и В11, до них `unavailable` |
 | `write_settings` | Т | `target, text \| upload, expect` | обратная подстановка маски → тул `write_settings` | как в ТЗ §13 (В1) | `changed`, `denied`, `secret_missing`, `bad_settings` | Э8 — ждёт В1 и В11, до них `unavailable` |
 | `about` | Ф | `language` | рассказы модулей и строки субтитров из реестра вкладов | `{modules: [{module, title, summary, lines}]}` | — | Э4 |
@@ -107,6 +107,10 @@
 - `POST /api/viewer/<id>/call` (заголовок `X-Session`) — тело `VIEWER_CALL`; ответ: 200 (байты со своим типом либо
   `VIEWER_RESULT`), 400 (тело не запись), 403 (сессии нет), 404 (нет просмотрщика / бекенда / чанка в кадрах этого
   интерфейса), 502 (бекенд упал; текст без стека), 504 (вышел `[viewer].call_timeout_s`).
+- **Общие операции gui** (решение архитектора 27.10) — `op` на `gui.` отвечает сам gui любому просмотрщику, с бекенд-частью
+  и без (имена на `gui.` бекенд-частям не достаются): `gui.info` → `VIEWER_RESULT` `{size, type}`; `gui.body`
+  (`offset`, `size` — по желанию) → байты тела чанка (окно) типом из подсказки; `gui.asset` (`name`) → файл из `assets/`
+  просмотрщика (путь с якорем). Больше 64 МиБ за раз — 413 (читать окнами); неизвестная операция, нет файла — 404.
 
 ## 6. Уведомления (`NOTICE.kind`)
 
