@@ -16,7 +16,7 @@
 | События модулей | 26 |
 | Ключи меты | 91 |
 | Настройки | 503 |
-| Оповещения | 232 |
+| Оповещения | 233 |
 | Модули | 43 |
 | **Конфликты** | **46** |
 
@@ -35,7 +35,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 
 | Имя | Док | Код | Примечание |
 |---|---|---|---|
-| `kernel_accept_module_settings_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/context.py:251, kernel/modules/manager.py:360, kernel/modules/protocol.py:34 |  |
+| `kernel_accept_module_settings_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/context.py:251, kernel/modules/manager.py:365, kernel/modules/protocol.py:34 |  |
 | `kernel_account_cold_read_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:1009 |  |
 | `kernel_act_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:407, kernel/modules/context.py:610, kernel/modules/protocol.py:181 |  |
 | `kernel_activities_exist_by_text_atomic` | — | kernel/activities/manager.py:673 |  |
@@ -62,9 +62,9 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_broadcast_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_interroom.md, docs_ru/canon/concept/kernel/concept_040_kernel.md | kernel/channels/manager.py:399, kernel/modules/context.py:1204, kernel/modules/protocol.py:422 |  |
 | `kernel_broadcast_received_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | kernel/channels/manager.py:514 |  |
 | `kernel_build_chain_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | kernel/modules/context.py:1408, kernel/modules/protocol.py:506, kernel/multimodal/manager.py:392 |  |
-| `kernel_call_module_function_async` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:439, kernel/modules/manager.py:1439, kernel/modules/protocol.py:112 |  |
-| `kernel_call_module_function_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:431, kernel/modules/manager.py:1409, kernel/modules/protocol.py:108 |  |
-| `kernel_call_module_function_non_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:435, kernel/modules/manager.py:1427, kernel/modules/protocol.py:110 |  |
+| `kernel_call_module_function_async` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:439, kernel/modules/manager.py:1461, kernel/modules/protocol.py:112 |  |
+| `kernel_call_module_function_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:431, kernel/modules/manager.py:1431, kernel/modules/protocol.py:108 |  |
+| `kernel_call_module_function_non_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:435, kernel/modules/manager.py:1449, kernel/modules/protocol.py:110 |  |
 | `kernel_cas_add_message_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:1907, kernel/modules/context.py:936, kernel/modules/protocol.py:314 |  |
 | `kernel_cas_append_chunk_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:2038, kernel/modules/context.py:981, kernel/modules/protocol.py:335 |  |
 | `kernel_cas_attach_chunk_by_id_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:2146, kernel/modules/context.py:996, kernel/modules/protocol.py:342 |  |
@@ -84,16 +84,16 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_change_chunk_meta_atomic` | docs_ru/canon/architecture/kernel/architecture_011_meta.md, docs_ru/dev/events_catalog_scopes.md | kernel/activities/manager.py:407 |  |
 | `kernel_change_free_message_meta_atomic` | docs_ru/canon/architecture/kernel/architecture_011_meta.md, docs_ru/dev/events_catalog_scopes.md | kernel/activities/manager.py:401 |  |
 | `kernel_change_message_meta_atomic` | docs_ru/canon/architecture/kernel/architecture_011_meta.md, docs_ru/dev/events_catalog_scopes.md | kernel/activities/manager.py:2000, kernel/modules/context.py:804, kernel/modules/protocol.py:252 |  |
-| `kernel_change_module_meta_atomic` | docs_ru/canon/architecture/kernel/architecture_011_meta.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/manager.py:198 |  |
+| `kernel_change_module_meta_atomic` | docs_ru/canon/architecture/kernel/architecture_011_meta.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/manager.py:203 |  |
 | `kernel_check_activities_exist_long_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/modules/context.py:1243, kernel/modules/protocol.py:429, kernel/world_lock/manager.py:291 |  |
 | `kernel_check_assertion_tree_async` | docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md | kernel/modules/context.py:1285, kernel/modules/protocol.py:457, kernel/rules/engine.py:258 |  |
 | `kernel_check_file_access_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md, docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/blocks/manager.py:1063, kernel/modules/context.py:725, kernel/modules/protocol.py:227 |  |
-| `kernel_check_protected_file_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/manager.py:840 |  |
+| `kernel_check_protected_file_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/manager.py:860 |  |
 | `kernel_check_stdio_handle_is_captured_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/channels/manager.py:814, kernel/modules/context.py:1251, kernel/modules/protocol.py:433 |  |
 | `kernel_clear_world_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
 | `kernel_clear_world_long_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:1412 |  |
-| `kernel_close_all_fs_watchers_of_atomic` | — | kernel/file_watch/manager.py:132 |  |
-| `kernel_close_fs_watcher_atomic` | — | kernel/file_watch/manager.py:126 |  |
+| `kernel_close_all_fs_watchers_of_atomic` | — | kernel/file_watch/manager.py:152 |  |
+| `kernel_close_fs_watcher_atomic` | — | kernel/file_watch/manager.py:146 |  |
 | `kernel_collect_includes_async` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_roles.md | kernel/kernel.py:657, kernel/modules/context.py:468, kernel/modules/protocol.py:123 |  |
 | `kernel_collect_leaked_holds_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:1216, kernel/modules/context.py:729, kernel/modules/protocol.py:229 |  |
 | `kernel_collect_messages_ascending_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_hints.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md, docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | kernel/activities/manager.py:1817, kernel/modules/context.py:808, kernel/modules/protocol.py:254 |  |
@@ -118,7 +118,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_create_block_from_remote_async` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:458 |  |
 | `kernel_create_capture_context_atomic` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_recorder.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/context.py:352, kernel/modules/protocol.py:73, kernel/snapshots/manager.py:286 |  |
 | `kernel_create_feed_projection_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | kernel/channels/manager.py:839, kernel/modules/context.py:1263, kernel/modules/protocol.py:437 |  |
-| `kernel_create_fs_watcher_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md, docs_ru/canon/concept/modules/concept_module_files.md | kernel/file_watch/manager.py:102, kernel/modules/context.py:1186, kernel/modules/protocol.py:420 |  |
+| `kernel_create_fs_watcher_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md, docs_ru/canon/concept/modules/concept_module_files.md | kernel/file_watch/manager.py:122, kernel/modules/context.py:1186, kernel/modules/protocol.py:420 |  |
 | `kernel_create_launched_room_atomic` | docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | kernel/activities/manager.py:1064, kernel/modules/context.py:828, kernel/modules/protocol.py:445 |  |
 | `kernel_create_room_async` | docs_ru/canon/architecture/kernel/architecture_030_room.md | — |  |
 | `kernel_create_room_from_snapshot_long_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/context.py:382, kernel/modules/protocol.py:85, kernel/snapshots/manager.py:669 |  |
@@ -137,10 +137,10 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_delete_assertion_atomic` | docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/context.py:1289, kernel/modules/protocol.py:459, kernel/rules/engine.py:210 |  |
 | `kernel_delete_effector_async` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | kernel/modules/context.py:1412, kernel/modules/protocol.py:508, kernel/multimodal/manager.py:293 |  |
 | `kernel_delete_effector_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | kernel/modules/context.py:1418, kernel/modules/protocol.py:510, kernel/multimodal/manager.py:244 |  |
-| `kernel_delete_event_kind_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/events/manager.py:159, kernel/modules/context.py:703, kernel/modules/protocol.py:221 |  |
-| `kernel_delete_event_kinds_of_atomic` | — | kernel/events/manager.py:173 |  |
-| `kernel_delete_protected_setting_async` | — | kernel/modules/context.py:305, kernel/modules/manager.py:934, kernel/modules/protocol.py:50 |  |
-| `kernel_delete_protected_setting_non_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:289, kernel/modules/manager.py:906, kernel/modules/protocol.py:42 |  |
+| `kernel_delete_event_kind_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/events/manager.py:178, kernel/modules/context.py:703, kernel/modules/protocol.py:221 |  |
+| `kernel_delete_event_kinds_of_atomic` | — | kernel/events/manager.py:192 |  |
+| `kernel_delete_protected_setting_async` | — | kernel/modules/context.py:305, kernel/modules/manager.py:954, kernel/modules/protocol.py:50 |  |
+| `kernel_delete_protected_setting_non_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:289, kernel/modules/manager.py:926, kernel/modules/protocol.py:42 |  |
 | `kernel_delete_room_contents_atomic` | — | kernel/activities/manager.py:1638 |  |
 | `kernel_delete_room_contents_long_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
 | `kernel_delete_room_if_exists_long_atomic` | — | kernel/activities/manager.py:1617 |  |
@@ -164,12 +164,12 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_dump_yaml_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | kernel/kernel.py:720, kernel/modules/context.py:532, kernel/modules/protocol.py:155 |  |
 | `kernel_edit_distance_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_files.md | kernel/kernel.py:687, kernel/modules/context.py:512, kernel/modules/protocol.py:145 |  |
 | `kernel_effector_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | kernel/modules/context.py:1424, kernel/modules/protocol.py:512, kernel/multimodal/manager.py:361 |  |
-| `kernel_emit_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_041_external_acts.md, docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:322, kernel/modules/context.py:668, kernel/modules/protocol.py:205 |  |
-| `kernel_emit_lazy_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:330, kernel/modules/context.py:672, kernel/modules/protocol.py:207 |  |
-| `kernel_emit_lazy_non_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:342, kernel/modules/context.py:676, kernel/modules/protocol.py:209 |  |
-| `kernel_emit_non_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_041_external_acts.md, docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:336, kernel/modules/context.py:680, kernel/modules/protocol.py:211 |  |
+| `kernel_emit_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_041_external_acts.md, docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:342, kernel/modules/context.py:668, kernel/modules/protocol.py:205 |  |
+| `kernel_emit_lazy_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:350, kernel/modules/context.py:672, kernel/modules/protocol.py:207 |  |
+| `kernel_emit_lazy_non_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:362, kernel/modules/context.py:676, kernel/modules/protocol.py:209 |  |
+| `kernel_emit_non_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_041_external_acts.md, docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:356, kernel/modules/context.py:680, kernel/modules/protocol.py:211 |  |
 | `kernel_encode_base_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/kernel.py:769, kernel/modules/context.py:488, kernel/modules/protocol.py:133 |  |
-| `kernel_event_kind_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:189, kernel/modules/context.py:684, kernel/modules/protocol.py:213 |  |
+| `kernel_event_kind_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:208, kernel/modules/context.py:684, kernel/modules/protocol.py:213 |  |
 | `kernel_exchange_message_content_and_meta_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/dev/events_catalog_scopes.md | kernel/activities/manager.py:2281, kernel/modules/context.py:1063, kernel/modules/protocol.py:368 |  |
 | `kernel_exchange_message_content_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/dev/events_catalog_scopes.md | kernel/activities/manager.py:2275, kernel/modules/context.py:1058, kernel/modules/protocol.py:367 |  |
 | `kernel_expand_includes_async` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/kernel.py:662, kernel/modules/context.py:546, kernel/modules/protocol.py:162 |  |
@@ -221,7 +221,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_get_effectors_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | kernel/modules/context.py:1452, kernel/modules/protocol.py:526, kernel/multimodal/manager.py:381 |  |
 | `kernel_get_emitter_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_hints.md | kernel/activities/manager.py:700, kernel/modules/context.py:906, kernel/modules/protocol.py:300 |  |
 | `kernel_get_error_counters_atomic` | docs_ru/canon/architecture/kernel/architecture_080_errors.md | kernel/errors/manager.py:100, kernel/modules/context.py:234, kernel/modules/protocol.py:30 |  |
-| `kernel_get_event_kinds_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:193, kernel/modules/context.py:688, kernel/modules/protocol.py:215 |  |
+| `kernel_get_event_kinds_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:212, kernel/modules/context.py:688, kernel/modules/protocol.py:215 |  |
 | `kernel_get_feed_generation_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_autocompress.md | kernel/activities/manager.py:768, kernel/modules/context.py:926, kernel/modules/protocol.py:310 |  |
 | `kernel_get_feed_generations_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_autocompress.md, docs_ru/canon/architecture/modules/architecture_module_compress.md | kernel/activities/manager.py:1727, kernel/modules/context.py:910, kernel/modules/protocol.py:302 |  |
 | `kernel_get_feed_length_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_hints.md | kernel/activities/manager.py:1686, kernel/modules/context.py:914, kernel/modules/protocol.py:304 |  |
@@ -236,20 +236,20 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_get_message_generation_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:774, kernel/modules/context.py:930, kernel/modules/protocol.py:312 |  |
 | `kernel_get_message_tokens_non_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | kernel/modules/context.py:1460, kernel/modules/protocol.py:530, kernel/multimodal/manager.py:422 |  |
 | `kernel_get_messages_tokens_non_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | kernel/modules/context.py:1464, kernel/modules/protocol.py:532, kernel/multimodal/manager.py:425 |  |
-| `kernel_get_module_hashes_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:403, kernel/modules/manager.py:969, kernel/modules/protocol.py:94 |  |
-| `kernel_get_module_info_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:415, kernel/modules/manager.py:958, kernel/modules/protocol.py:100 |  |
-| `kernel_get_module_meta_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:423, kernel/modules/manager.py:980, kernel/modules/protocol.py:104 |  |
-| `kernel_get_module_names_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:407, kernel/modules/manager.py:829, kernel/modules/protocol.py:96 |  |
-| `kernel_get_module_public_functions_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:427, kernel/modules/manager.py:1338, kernel/modules/protocol.py:106 |  |
-| `kernel_get_module_settings_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | kernel/modules/context.py:246, kernel/modules/manager.py:987, kernel/modules/protocol.py:32 |  |
-| `kernel_get_modules_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:419, kernel/modules/manager.py:962, kernel/modules/protocol.py:102 |  |
+| `kernel_get_module_hashes_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:403, kernel/modules/manager.py:989, kernel/modules/protocol.py:94 |  |
+| `kernel_get_module_info_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:415, kernel/modules/manager.py:978, kernel/modules/protocol.py:100 |  |
+| `kernel_get_module_meta_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:423, kernel/modules/manager.py:1000, kernel/modules/protocol.py:104 |  |
+| `kernel_get_module_names_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:407, kernel/modules/manager.py:849, kernel/modules/protocol.py:96 |  |
+| `kernel_get_module_public_functions_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:427, kernel/modules/manager.py:1360, kernel/modules/protocol.py:106 |  |
+| `kernel_get_module_settings_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | kernel/modules/context.py:246, kernel/modules/manager.py:1007, kernel/modules/protocol.py:32 |  |
+| `kernel_get_modules_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:419, kernel/modules/manager.py:982, kernel/modules/protocol.py:102 |  |
 | `kernel_get_or_register_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:302, kernel/modules/context.py:633, kernel/modules/protocol.py:197 |  |
-| `kernel_get_protected_setting_async` | — | kernel/modules/context.py:297, kernel/modules/manager.py:919, kernel/modules/protocol.py:46 |  |
-| `kernel_get_protected_setting_non_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:280, kernel/modules/manager.py:895, kernel/modules/protocol.py:38 |  |
+| `kernel_get_protected_setting_async` | — | kernel/modules/context.py:297, kernel/modules/manager.py:939, kernel/modules/protocol.py:46 |  |
+| `kernel_get_protected_setting_non_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:280, kernel/modules/manager.py:915, kernel/modules/protocol.py:38 |  |
 | `kernel_get_running_tools_atomic` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | kernel/modules/context.py:1349, kernel/modules/protocol.py:484, kernel/tools/manager.py:714 |  |
-| `kernel_get_settings_secret_async` | docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/modules/architecture_module_inference.md | kernel/modules/context.py:323, kernel/modules/manager.py:1161, kernel/modules/protocol.py:58 |  |
-| `kernel_get_settings_secret_non_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:318, kernel/modules/manager.py:1156, kernel/modules/protocol.py:56 |  |
-| `kernel_get_subscriptions_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:315, kernel/modules/context.py:692, kernel/modules/protocol.py:217 |  |
+| `kernel_get_settings_secret_async` | docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/modules/architecture_module_inference.md | kernel/modules/context.py:323, kernel/modules/manager.py:1183, kernel/modules/protocol.py:58 |  |
+| `kernel_get_settings_secret_non_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:318, kernel/modules/manager.py:1178, kernel/modules/protocol.py:56 |  |
+| `kernel_get_subscriptions_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:335, kernel/modules/context.py:692, kernel/modules/protocol.py:217 |  |
 | `kernel_get_swap_state_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:1498, kernel/modules/context.py:733, kernel/modules/protocol.py:231 |  |
 | `kernel_get_template_data_names_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/kernel.py:644, kernel/modules/context.py:566, kernel/modules/protocol.py:171 |  |
 | `kernel_get_template_lod_branch_counts_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_roles.md | kernel/kernel.py:651, kernel/modules/context.py:570, kernel/modules/protocol.py:173 |  |
@@ -282,16 +282,16 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_is_file_used_by_block_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:1058, kernel/modules/context.py:737, kernel/modules/protocol.py:233 |  |
 | `kernel_is_snapshot_loading_atomic` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_idle_guard.md, docs_ru/canon/architecture/modules/architecture_module_inference.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md | kernel/modules/context.py:393, kernel/modules/protocol.py:90, kernel/snapshots/manager.py:740 |  |
 | `kernel_is_world_paused_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/dev/events_catalog_scopes.md | kernel/globals/manager.py:541, kernel/modules/context.py:1159, kernel/modules/protocol.py:411 |  |
-| `kernel_list_protected_settings_async` | — | kernel/modules/context.py:309, kernel/modules/manager.py:941, kernel/modules/protocol.py:52 |  |
-| `kernel_list_protected_settings_non_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:293, kernel/modules/manager.py:911, kernel/modules/protocol.py:44 |  |
-| `kernel_load_modules_non_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/manager.py:242 |  |
+| `kernel_list_protected_settings_async` | — | kernel/modules/context.py:309, kernel/modules/manager.py:961, kernel/modules/protocol.py:52 |  |
+| `kernel_list_protected_settings_non_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:293, kernel/modules/manager.py:931, kernel/modules/protocol.py:44 |  |
+| `kernel_load_modules_non_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/manager.py:247 |  |
 | `kernel_load_yaml_document_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/kernel.py:728, kernel/modules/context.py:538, kernel/modules/protocol.py:158 |  |
 | `kernel_load_yaml_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | kernel/kernel.py:713, kernel/modules/context.py:528, kernel/modules/protocol.py:153 |  |
 | `kernel_mark_block_corrupted_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:787 |  |
 | `kernel_mark_chunk_corrupted_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:656 |  |
 | `kernel_match_wildcard_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_files.md | kernel/kernel.py:680, kernel/modules/context.py:508, kernel/modules/protocol.py:143 |  |
 | `kernel_materialize_snapshot_async` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | kernel/modules/context.py:373, kernel/modules/protocol.py:81, kernel/snapshots/manager.py:650 |  |
-| `kernel_module_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:411, kernel/modules/manager.py:834, kernel/modules/protocol.py:98 |  |
+| `kernel_module_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:411, kernel/modules/manager.py:854, kernel/modules/protocol.py:98 |  |
 | `kernel_normalize_type_hint_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_043_multimodal.md, docs_ru/canon/architecture/modules/architecture_module_archives.md, docs_ru/canon/architecture/modules/architecture_module_documents.md, docs_ru/canon/architecture/modules/architecture_module_gui.md, docs_ru/canon/architecture/modules/architecture_module_images.md, docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md, docs_ru/canon/architecture/modules/architecture_module_universal_access.md | kernel/modules/context.py:1468, kernel/modules/protocol.py:534, kernel/multimodal/manager.py:448 |  |
 | `kernel_notify_atomic` | docs_ru/canon/concept/kernel/concept_040_kernel.md | kernel/modules/context.py:238, kernel/modules/protocol.py:24, kernel/notifications.py:76 |  |
 | `kernel_open_world_channel_non_atomic` | — | kernel/channels/manager.py:249 |  |
@@ -312,7 +312,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_random_float_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/kernel.py:762, kernel/modules/context.py:484, kernel/modules/protocol.py:131 |  |
 | `kernel_read_block_async` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:860 |  |
 | `kernel_read_frame_passport_hash_non_atomic` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | kernel/modules/context.py:397, kernel/modules/protocol.py:92, kernel/snapshots/manager.py:747 |  |
-| `kernel_read_settings_text_async` | docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md, docs_ru/canon/architecture/modules/architecture_module_safe_shell.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | kernel/modules/context.py:257, kernel/modules/manager.py:1204, kernel/modules/protocol.py:62 |  |
+| `kernel_read_settings_text_async` | docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md, docs_ru/canon/architecture/modules/architecture_module_safe_shell.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | kernel/modules/context.py:257, kernel/modules/manager.py:1226, kernel/modules/protocol.py:62 |  |
 | `kernel_read_snapshot_async` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | kernel/modules/context.py:369, kernel/modules/protocol.py:79, kernel/snapshots/manager.py:762 |  |
 | `kernel_rebuild_room_mirror_long_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | kernel/snapshots/manager.py:731 |  |
 | `kernel_reclassify_block_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:800 |  |
@@ -321,9 +321,9 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_register_assertion_atomic` | docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/context.py:1304, kernel/modules/protocol.py:465, kernel/rules/engine.py:164 |  |
 | `kernel_register_cold_block_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:545 |  |
 | `kernel_register_effector_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/context.py:1473, kernel/modules/protocol.py:536, kernel/multimodal/manager.py:224 |  |
-| `kernel_register_event_kind_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:140, kernel/modules/context.py:697, kernel/modules/protocol.py:219 |  |
+| `kernel_register_event_kind_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:159, kernel/modules/context.py:697, kernel/modules/protocol.py:219 |  |
 | `kernel_register_link_block_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:540 |  |
-| `kernel_register_public_function_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:335, kernel/modules/manager.py:1289, kernel/modules/protocol.py:68 |  |
+| `kernel_register_public_function_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:335, kernel/modules/manager.py:1311, kernel/modules/protocol.py:68 |  |
 | `kernel_register_remote_block_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:482 |  |
 | `kernel_register_request_handler_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md | kernel/channels/manager.py:589, kernel/modules/context.py:1215, kernel/modules/protocol.py:424 |  |
 | `kernel_register_simple_tool_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | kernel/modules/context.py:1373, kernel/modules/protocol.py:494, kernel/tools/manager.py:379 |  |
@@ -353,7 +353,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_request_async` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/channels/manager.py:769 |  |
 | `kernel_request_module_async` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md | kernel/channels/manager.py:640, kernel/modules/context.py:1227, kernel/modules/protocol.py:426 |  |
 | `kernel_request_temperature_async` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:578 |  |
-| `kernel_reset_protected_settings_async` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:313, kernel/modules/manager.py:949, kernel/modules/protocol.py:54 |  |
+| `kernel_reset_protected_settings_async` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:313, kernel/modules/manager.py:969, kernel/modules/protocol.py:54 |  |
 | `kernel_restore_execution_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | kernel/tools/manager.py:1204 |  |
 | `kernel_resume_world_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_recorder.md, docs_ru/dev/events_catalog_scopes.md | kernel/globals/manager.py:533, kernel/modules/context.py:1155, kernel/modules/protocol.py:409 |  |
 | `kernel_retire_effectors_of_async` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | kernel/multimodal/manager.py:328 |  |
@@ -369,20 +369,20 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_serialize_value_non_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md | kernel/serialization/writer.py:308 |  |
 | `kernel_set_global_variable_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/concept/kernel/concept_040_kernel.md | kernel/globals/manager.py:517 |  |
 | `kernel_set_main_room_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | kernel/activities/manager.py:1463 |  |
-| `kernel_set_protected_setting_async` | — | kernel/modules/context.py:301, kernel/modules/manager.py:926, kernel/modules/protocol.py:48 |  |
-| `kernel_set_protected_setting_non_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:285, kernel/modules/manager.py:901, kernel/modules/protocol.py:40 |  |
+| `kernel_set_protected_setting_async` | — | kernel/modules/context.py:301, kernel/modules/manager.py:946, kernel/modules/protocol.py:48 |  |
+| `kernel_set_protected_setting_non_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:285, kernel/modules/manager.py:921, kernel/modules/protocol.py:40 |  |
 | `kernel_set_room_shell_state_atomic` | — | kernel/activities/manager.py:1701 |  |
-| `kernel_set_settings_secret_async` | docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/modules/appendix_gui_settings_markup.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md, docs_ru/canon/architecture/modules/architecture_module_gui.md | kernel/modules/context.py:268, kernel/modules/manager.py:1164, kernel/modules/protocol.py:60 |  |
+| `kernel_set_settings_secret_async` | docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/modules/appendix_gui_settings_markup.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md, docs_ru/canon/architecture/modules/architecture_module_gui.md | kernel/modules/context.py:268, kernel/modules/manager.py:1186, kernel/modules/protocol.py:60 |  |
 | `kernel_set_snapshot_long_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/context.py:378, kernel/modules/protocol.py:83, kernel/snapshots/manager.py:656 |  |
 | `kernel_set_tool_enabled_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | kernel/modules/context.py:1393, kernel/modules/protocol.py:500, kernel/tools/manager.py:534 |  |
 | `kernel_shadow_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:443, kernel/modules/context.py:650, kernel/modules/protocol.py:201 |  |
 | `kernel_shutdown_async` | docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md, docs_ru/canon/architecture/kernel/architecture_080_errors.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md, docs_ru/dev/events_catalog_scopes.md | kernel/kernel.py:505, kernel/modules/context.py:444, kernel/modules/protocol.py:114 |  |
 | `kernel_spawn_self_process_async` | docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md | kernel/rooms/launch.py:62 |  |
-| `kernel_spawn_task_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/kernel/architecture_080_errors.md | kernel/modules/context.py:327, kernel/modules/manager.py:999, kernel/modules/protocol.py:66 |  |
+| `kernel_spawn_task_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/kernel/architecture_080_errors.md | kernel/modules/context.py:327, kernel/modules/manager.py:1019, kernel/modules/protocol.py:66 |  |
 | `kernel_start_broadcast_atomic` | — | kernel/channels/manager.py:412 |  |
 | `kernel_stop_tool_executions_of_atomic` | — | kernel/tools/manager.py:561 |  |
 | `kernel_string_similarity_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_files.md | kernel/kernel.py:694, kernel/modules/context.py:516, kernel/modules/protocol.py:147 |  |
-| `kernel_subscribe_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:199, kernel/modules/context.py:710, kernel/modules/protocol.py:223 |  |
+| `kernel_subscribe_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:218, kernel/modules/context.py:710, kernel/modules/protocol.py:223 |  |
 | `kernel_take_deferred_files_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:1248 |  |
 | `kernel_tool_exists_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | kernel/modules/context.py:1397, kernel/modules/protocol.py:502, kernel/tools/manager.py:640 |  |
 | `kernel_try_capture_stdio_handle_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | kernel/channels/manager.py:824, kernel/modules/context.py:1256, kernel/modules/protocol.py:435 |  |
@@ -392,21 +392,21 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_unblock_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md, docs_ru/canon/architecture/modules/architecture_module_process_manager.md, docs_ru/canon/concept/modules/concept_module_process_manager.md | kernel/acts/manager.py:371, kernel/modules/context.py:599, kernel/modules/protocol.py:185 |  |
 | `kernel_unblock_acts_of_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:393 |  |
 | `kernel_unload_module_async` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | — |  |
-| `kernel_unregister_all_public_functions_of_atomic` | — | kernel/modules/manager.py:1333 |  |
-| `kernel_unregister_public_function_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:343, kernel/modules/manager.py:1319, kernel/modules/protocol.py:71 |  |
+| `kernel_unregister_all_public_functions_of_atomic` | — | kernel/modules/manager.py:1355 |  |
+| `kernel_unregister_public_function_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:343, kernel/modules/manager.py:1341, kernel/modules/protocol.py:71 |  |
 | `kernel_unregister_request_handler_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/channels/manager.py:615, kernel/modules/context.py:1221, kernel/modules/protocol.py:425 |  |
 | `kernel_unregister_request_handlers_of_atomic` | — | kernel/channels/manager.py:630 |  |
 | `kernel_unshadow_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:480, kernel/modules/context.py:656, kernel/modules/protocol.py:203 |  |
 | `kernel_unshadow_all_of_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:494 |  |
-| `kernel_unsubscribe_all_of_atomic` | — | kernel/events/manager.py:301 |  |
-| `kernel_unsubscribe_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:279, kernel/modules/context.py:716, kernel/modules/protocol.py:225 |  |
-| `kernel_update_module_settings_async` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:273, kernel/modules/manager.py:1036, kernel/modules/protocol.py:36 |  |
+| `kernel_unsubscribe_all_of_atomic` | — | kernel/events/manager.py:321 |  |
+| `kernel_unsubscribe_atomic` | docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:299, kernel/modules/context.py:716, kernel/modules/protocol.py:225 |  |
+| `kernel_update_module_settings_async` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/modules/context.py:273, kernel/modules/manager.py:1058, kernel/modules/protocol.py:36 |  |
 | `kernel_update_tool_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | kernel/modules/context.py:1401, kernel/modules/protocol.py:504, kernel/tools/manager.py:438 |  |
 | `kernel_wait_activity_gone_async` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:1647, kernel/modules/context.py:1092, kernel/modules/protocol.py:379 |  |
 | `kernel_wait_world_resumed_async` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/globals/manager.py:562, kernel/modules/context.py:1163, kernel/modules/protocol.py:413 |  |
 | `kernel_world_lock_acquire_async` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md, docs_ru/canon/architecture/modules/architecture_module_interroom.md | kernel/modules/context.py:1234, kernel/modules/protocol.py:427, kernel/world_lock/manager.py:240 |  |
 | `kernel_world_lock_release_async` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/modules/context.py:1239, kernel/modules/protocol.py:428, kernel/world_lock/manager.py:268 |  |
-| `kernel_write_settings_text_async` | docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md | kernel/modules/context.py:263, kernel/modules/manager.py:1228, kernel/modules/protocol.py:64 |  |
+| `kernel_write_settings_text_async` | docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md | kernel/modules/context.py:263, kernel/modules/manager.py:1250, kernel/modules/protocol.py:64 |  |
 | `kernel_write_snapshot_async` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md | kernel/modules/context.py:365, kernel/modules/protocol.py:77, kernel/snapshots/manager.py:758 |  |
 
 ## Классы ядра
@@ -426,15 +426,15 @@ _префикс `Kernel` — привилегия ядра_
 | `KernelConfig` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/config.py:84 |  |
 | `KernelConfigError` | — | kernel/config.py:45 |  |
 | `KernelErrorManager` | docs_ru/canon/architecture/kernel/architecture_080_errors.md | kernel/errors/manager.py:61 |  |
-| `KernelEventManager` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:81 |  |
+| `KernelEventManager` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_050_events.md | kernel/events/manager.py:83 |  |
 | `KernelExternalActsManager` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_041_external_acts.md, docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/concept/kernel/concept_040_kernel.md | kernel/acts/manager.py:77 |  |
 | `KernelFileSystemWatcher` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/file_watch/watcher.py:126 |  |
-| `KernelFileWatch` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/file_watch/manager.py:46 |  |
+| `KernelFileWatch` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/file_watch/manager.py:48 |  |
 | `KernelGateError` | — | kernel/atomic.py:67 |  |
 | `KernelGlobalVariablesManager` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md | kernel/globals/manager.py:84 |  |
 | `KernelIntegrityError` | — | kernel/integrity.py:31 |  |
 | `KernelLock` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md, docs_ru/canon/architecture/kernel/architecture_010_message.md, docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_041_external_acts.md, docs_ru/canon/architecture/kernel/architecture_043_multimodal.md, docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_hints.md, docs_ru/canon/concept/kernel/concept_085_generation_sync.md, docs_ru/dev/events_catalog_scopes.md | kernel/lock.py:95 |  |
-| `KernelModuleManager` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/manager.py:154 |  |
+| `KernelModuleManager` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_050_events.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/manager.py:156 |  |
 | `KernelMultimodalManager` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | kernel/multimodal/manager.py:63 |  |
 | `KernelNotAliveError` | — | kernel/kernel.py:74 |  |
 | `KernelNotifications` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/notifications.py:65 |  |
@@ -2055,6 +2055,7 @@ _коды из §14а арх-доков модулей_
 | `clipboard.platform_tool_missing` | docs_ru/canon/architecture/modules/architecture_module_clipboard.md | — |  |
 | `clipboard.watcher_orphan_healed` | docs_ru/canon/architecture/modules/architecture_module_clipboard.md | — |  |
 | `compress.addition_invalid` | docs_ru/canon/architecture/modules/architecture_module_compress.md | — |  |
+| `compress.addition_not_resilient` | docs_ru/canon/architecture/modules/architecture_module_compress.md | — |  |
 | `compress.anchor_lost` | docs_ru/canon/architecture/modules/architecture_module_compress.md | — |  |
 | `compress.duration_exceeded` | docs_ru/canon/architecture/modules/architecture_module_compress.md | — |  |
 | `compress.meta_merge_conflict` | docs_ru/canon/architecture/modules/architecture_module_compress.md | — |  |
@@ -2318,12 +2319,12 @@ _канонические имена по именам арх-доков_
 - `kernel_activities_exist_by_text_atomic` — есть в коде (kernel/activities/manager.py:673), нет в доках
 - `kernel_begin_block_read_atomic` — есть в коде (kernel/blocks/manager.py:816), нет в доках
 - `kernel_cas_remove_unchanged_message_atomic` — есть в коде (kernel/activities/manager.py:1957), нет в доках
-- `kernel_close_all_fs_watchers_of_atomic` — есть в коде (kernel/file_watch/manager.py:132), нет в доках
-- `kernel_close_fs_watcher_atomic` — есть в коде (kernel/file_watch/manager.py:126), нет в доках
+- `kernel_close_all_fs_watchers_of_atomic` — есть в коде (kernel/file_watch/manager.py:152), нет в доках
+- `kernel_close_fs_watcher_atomic` — есть в коде (kernel/file_watch/manager.py:146), нет в доках
 - `kernel_delete_all_acts_of_atomic` — есть в коде (kernel/acts/manager.py:331), нет в доках
 - `kernel_delete_all_tools_of_atomic` — есть в коде (kernel/tools/manager.py:614), нет в доках
-- `kernel_delete_event_kinds_of_atomic` — есть в коде (kernel/events/manager.py:173), нет в доках
-- `kernel_delete_protected_setting_async` — есть в коде (kernel/modules/context.py:305, kernel/modules/manager.py:934, kernel/modules/protocol.py:50), нет в доках
+- `kernel_delete_event_kinds_of_atomic` — есть в коде (kernel/events/manager.py:192), нет в доках
+- `kernel_delete_protected_setting_async` — есть в коде (kernel/modules/context.py:305, kernel/modules/manager.py:954, kernel/modules/protocol.py:50), нет в доках
 - `kernel_delete_room_contents_atomic` — есть в коде (kernel/activities/manager.py:1638), нет в доках
 - `kernel_delete_room_if_exists_long_atomic` — есть в коде (kernel/activities/manager.py:1617), нет в доках
 - `kernel_deserialize_first_non_atomic` — есть в коде (kernel/serialization/reader.py:303), нет в доках
@@ -2332,7 +2333,7 @@ _канонические имена по именам арх-доков_
 - `kernel_find_chunk_anywhere_long_atomic` — есть в коде (kernel/activities/manager.py:1398), нет в доках
 - `kernel_get_effector_atomic` — есть в коде (kernel/modules/context.py:1456, kernel/modules/protocol.py:528, kernel/multimodal/manager.py:385), нет в доках
 - `kernel_get_feed_state_atomic` — есть в коде (kernel/activities/manager.py:1716), нет в доках
-- `kernel_get_protected_setting_async` — есть в коде (kernel/modules/context.py:297, kernel/modules/manager.py:919, kernel/modules/protocol.py:46), нет в доках
+- `kernel_get_protected_setting_async` — есть в коде (kernel/modules/context.py:297, kernel/modules/manager.py:939, kernel/modules/protocol.py:46), нет в доках
 - `kernel_global_add_atomic` — есть в коде (kernel/globals/manager.py:501, kernel/modules/context.py:1099, kernel/modules/protocol.py:381), нет в доках
 - `kernel_global_compare_exchange_atomic` — есть в коде (kernel/globals/manager.py:509, kernel/modules/context.py:1103, kernel/modules/protocol.py:383), нет в доках
 - `kernel_global_decrement_atomic` — есть в коде (kernel/globals/manager.py:497, kernel/modules/context.py:1107, kernel/modules/protocol.py:385), нет в доках
@@ -2347,15 +2348,15 @@ _канонические имена по именам арх-доков_
 - `kernel_global_try_get_atomic` — есть в коде (kernel/globals/manager.py:469, kernel/modules/context.py:1147, kernel/modules/protocol.py:405), нет в доках
 - `kernel_handle_loop_exception_non_atomic` — есть в коде (kernel/errors/manager.py:171), нет в доках
 - `kernel_handle_uncaught_exception_non_atomic` — есть в коде (kernel/errors/manager.py:164), нет в доках
-- `kernel_list_protected_settings_async` — есть в коде (kernel/modules/context.py:309, kernel/modules/manager.py:941, kernel/modules/protocol.py:52), нет в доках
+- `kernel_list_protected_settings_async` — есть в коде (kernel/modules/context.py:309, kernel/modules/manager.py:961, kernel/modules/protocol.py:52), нет в доках
 - `kernel_open_world_channel_non_atomic` — есть в коде (kernel/channels/manager.py:249), нет в доках
 - `kernel_retire_tools_of_async` — есть в коде (kernel/tools/manager.py:591), нет в доках
 - `kernel_run_under_world_lock_long_atomic` — есть в коде (kernel/world_lock/manager.py:310), нет в доках
 - `kernel_send_globals_snapshot_atomic` — есть в коде (kernel/channels/manager.py:286), нет в доках
-- `kernel_set_protected_setting_async` — есть в коде (kernel/modules/context.py:301, kernel/modules/manager.py:926, kernel/modules/protocol.py:48), нет в доках
+- `kernel_set_protected_setting_async` — есть в коде (kernel/modules/context.py:301, kernel/modules/manager.py:946, kernel/modules/protocol.py:48), нет в доках
 - `kernel_set_room_shell_state_atomic` — есть в коде (kernel/activities/manager.py:1701), нет в доках
 - `kernel_start_broadcast_atomic` — есть в коде (kernel/channels/manager.py:412), нет в доках
 - `kernel_stop_tool_executions_of_atomic` — есть в коде (kernel/tools/manager.py:561), нет в доках
-- `kernel_unregister_all_public_functions_of_atomic` — есть в коде (kernel/modules/manager.py:1333), нет в доках
+- `kernel_unregister_all_public_functions_of_atomic` — есть в коде (kernel/modules/manager.py:1355), нет в доках
 - `kernel_unregister_request_handlers_of_atomic` — есть в коде (kernel/channels/manager.py:630), нет в доках
-- `kernel_unsubscribe_all_of_atomic` — есть в коде (kernel/events/manager.py:301), нет в доках
+- `kernel_unsubscribe_all_of_atomic` — есть в коде (kernel/events/manager.py:321), нет в доках

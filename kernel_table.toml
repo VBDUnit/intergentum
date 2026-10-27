@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "e41a5a9cd507f9ca03cb76c4df8baee6"
+kernel_hash = "061b7f21fd11a7125804d27e35442758"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -102,11 +102,11 @@ kernel_hash = "e41a5a9cd507f9ca03cb76c4df8baee6"
 "kernel/events/cascade.py" = "3a16c0cf092b0d9913edc6f1e6119085"
 "kernel/events/declared.py" = "a273ea7c9529c41d5536e20eef30165a"
 "kernel/events/errors.py" = "ff790fcdc70c6d121395bd7f72c1c350"
-"kernel/events/manager.py" = "5bc991039a41997d64448e1144e4dfef"
+"kernel/events/manager.py" = "927aa2d08efd95cb8baad36124a8d645"
 "kernel/events/model.py" = "03e3dea885e2670ada043f1ab64c30d0"
 "kernel/file_watch/__init__.py" = "5d51dace73988e3c9a6c6eef7bb1fbe6"
 "kernel/file_watch/errors.py" = "4487450acbcd9f2ee17306120e498eea"
-"kernel/file_watch/manager.py" = "014d8ba4d22a1d5bdee664b8d7bbd16c"
+"kernel/file_watch/manager.py" = "d27895ba28bae98b4b5bd977c49657de"
 "kernel/file_watch/watcher.py" = "199e7d07ffc432ab8191915055abed9f"
 "kernel/globals/__init__.py" = "b9429610e42c9fa75ead26dc1b518a56"
 "kernel/globals/errors.py" = "e7316e4d644e2d0be107b2340e09942d"
@@ -179,7 +179,7 @@ kernel_hash = "e41a5a9cd507f9ca03cb76c4df8baee6"
 "kernel/modules/doors.py" = "ea43a18d6f838ac5170b66d6c95972dd"
 "kernel/modules/errors.py" = "ae4b5c5ec04becc1bf73f81465467e15"
 "kernel/modules/loader.py" = "3512a11b09dd1a50223fe30e69ddd882"
-"kernel/modules/manager.py" = "891b912f323c0e9a582cc189bf27ffb7"
+"kernel/modules/manager.py" = "dfc4b08fbb7e832ce6a9942613a8ecab"
 "kernel/modules/model.py" = "67c5cf06a2a58aea18f0b65fbb0dac6f"
 "kernel/modules/protected.py" = "899ccafb663ba6f5aec44cac25daded0"
 "kernel/modules/protected_container.py" = "adb95c8aeba42811526586b40d4d51d7"

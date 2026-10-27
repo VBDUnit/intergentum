@@ -11,6 +11,7 @@ from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from tests.contract.kernel.modules_manager._support import (ModulesAsyncContractCase, ModulesContractCase, as_module,
                                                             journal, module_state)
 from tests.contract.kernel.tools_manager._support import TOOL_FINISHED
+from tests._support import world
 from tests.contract.sync._support import DEADLINE
 
 EVENTS = (MODULE_LOADING, MODULE_LOADED, MODULE_UNLOADING, MODULE_UNLOADED, ALL_MODULES_LOADED, SYSTEM_SHUTTING_DOWN)
@@ -241,3 +242,57 @@ class LoadingStateTest(ModulesContractCase):
         self.load(kernel, 'events')
         self.assertEqual(seen, [('ev_first', STATE_LOADING, STATE_LOADING), ('ev_second', STATE_LOADING, STATE_LOADING)])
         self.assertEqual(self.info(kernel, 'ev_first').state, STATE_LOADED)
+
+
+class InFlightAtUnloadTest(ModulesAsyncContractCase):
+    """Запуск системы 27.10: при раннем завершении (stdin закрыт сразу) асинхронные обработчики «все модули загружены»
+    у gui и files ещё шли, когда их модули выгрузились, — продолжали работу через погашенный контекст и сыпали ERROR
+    `errors.reported`. Незавершённые асинхронные обработчики модуля и его фоновые задачи до `unload(ctx)` отменяются
+    и дожидаются; отмена — не ошибка модуля."""
+
+    async def test_async_handler_and_task_of_a_module_do_not_outlive_its_unload(self):
+        from kernel.events import FORM_ASYNC_TASK
+        from kernel.notifications import SEVERITY_ERROR
+        kernel = self.make_modules_kernel()
+        self.load(kernel, 'leaky')
+        ctx = module_state('leaky').CTX
+        gate, reached, after = asyncio.Event(), asyncio.Event(), []
+
+        async def running(payload):
+            reached.set()
+            await gate.wait()
+            after.append('running')
+            ctx.kernel_notify_atomic(SEVERITY_INFO, 'leaky.after_gate', 'идущий обработчик после выгрузки')
+
+        async def not_started(payload):
+            after.append('not_started')
+            ctx.kernel_notify_atomic(SEVERITY_INFO, 'leaky.after_gate', 'не начатый обработчик после выгрузки')
+
+        async def task():
+            await gate.wait()
+            after.append('task')
+            ctx.kernel_notify_atomic(SEVERITY_INFO, 'leaky.after_gate', 'задача после выгрузки')
+        with as_module('leaky'):
+            ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, running, FORM_ASYNC_TASK)
+            ctx.kernel_subscribe_atomic(SYSTEM_SHUTTING_DOWN, not_started, FORM_ASYNC_TASK)
+        ctx.kernel_spawn_task_non_atomic(task, name='gate_task')
+        kernel.modules._finish_loading_atomic()                 # «все модули загружены» ещё раз: обработчик пошёл
+        await asyncio.wait_for(reached.wait(), DEADLINE)
+        await asyncio.wait_for(kernel.kernel_shutdown_async(0), DEADLINE)
+        gate.set()
+        await asyncio.sleep(0.05)
+        self.assertEqual(after, [], 'ни идущий и ни не начатый обработчик, ни задача не пережили выгрузку модуля')
+        errors = [n for n in self.notifications(kernel, 'errors.reported', SEVERITY_ERROR)]
+        self.assertEqual(errors, [], 'отмена при выгрузке — не ошибка модуля')
+
+    async def test_shutdown_called_from_the_module_own_task_is_not_cancelled_by_its_unload(self):
+        """Остановку часто зовёт сам модуль своей задачей (bootstrap — по концу канала): выгрузка этого модуля не
+        отменяет задачу, в которой она сама идёт."""
+        kernel = self.make_modules_kernel()
+        self.load(kernel, 'leaky')
+        ctx = module_state('leaky').CTX
+
+        async def stop():
+            return await kernel.kernel_shutdown_async(0)
+        handle = ctx.kernel_spawn_task_non_atomic(stop, name='stop', awaited=True)
+        self.assertEqual(await handle.result_within_async(DEADLINE, world.monotonic), 0)
