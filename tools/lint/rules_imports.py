@@ -8,12 +8,14 @@
 наружу), `modules/<модуль>/acts/` (тела актов модуля — его дверь наружу, навык `modules` §2), `tools/` и `tests/` (оснастка разработки: вердикт архитектора фазы 0, заход 01).
 """
 import ast
+import os
 import sys
 
+from tools import own_libs
 from tools.lint import outside_world_whitelist as whitelist
 from tools.lint.core import (
     AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_LAUNCH, AREA_MODULE_LIBS, AREA_MODULES, AREA_SYNC, AREA_TESTS, ALL_AREAS,
-    SYSTEM_AREAS,
+    ROOT, SYSTEM_AREAS,
     Rule, Violation, dotted, import_nodes, is_module_act_body_rel, is_under,
 )
 
@@ -407,15 +409,30 @@ def _check_kernel_scope_outside_kernel(unit):
     return out
 
 
+def _repository_root(unit):
+    """Корень дерева, которому принадлежит файл: путь файла без его относительного пути."""
+    path = os.path.normpath(unit.path)
+    rel = os.path.normpath(unit.rel)
+    return path[:-len(rel)] if path.endswith(rel) else ROOT
+
+
 def _check_third_party(unit):
+    """Своя библиотека (папка `modules/<модуль>/lib/<имя>/` с паспортом `LIB.toml`) — не сторонний импорт и по
+    короткому имени: служебные подпапки модулей исполняются в чужих процессах, где она лежит в пути импорта (решение
+    владельца 27.10; признак — `tools/own_libs.py`). Чужая — нарушение, кроме перечня разрешённых владельцем."""
     out = []
     stdlib = set(sys.stdlib_module_names)
+    root_dir = None
     for node, name in _imports(unit.tree):
         root = name.split('.')[0]
         if root == unit.lib_name:
             continue                      # либа по своему абсолютному имени — диагноз даёт lib_self_contained
-        if root and root not in stdlib and root not in REPO_PACKAGES:
-            out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_THIRD_PARTY, root))
+        if not root or root in stdlib or root in REPO_PACKAGES:
+            continue
+        root_dir = root_dir or _repository_root(unit)
+        if own_libs.import_allowed(root_dir, root):
+            continue
+        out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_THIRD_PARTY, root))
     return out
 
 
@@ -694,7 +711,8 @@ RULE_DETACHED_WHERE_ALLOWED = Rule(
     _check_detached_where_allowed)
 RULE_THIRD_PARTY = Rule(
     'third_party_import', SRC_060, ALL_AREAS,
-    'сторонний импорт: зависимостей у системы ровно ноль — либа своя или её нет',
+    'сторонний импорт: зависимостей у системы ровно ноль — либа своя (папка lib/ модуля с LIB.toml) или её нет; '
+    'чужие — только из перечня, разрешённого владельцем (tools/own_libs.py)',
     _check_third_party)
 RULE_SERIALIZER = Rule(
     'forbidden_serializer', SRC_078, SYSTEM_AREAS,

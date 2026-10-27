@@ -69,8 +69,8 @@ def _fold(i_state, p_states):
     """Итог цепочки своих состояний → `(параметры томов, {точка: последнее содержимое})`."""
     volumes, images = [], {}
     for part in (i_state,) + tuple(p_states):
-        if part is None:
-            continue
+        if part is None or 'volumes' not in part:
+            continue                                    # кадр без дисков (только дерево файлов): диски не менялись
         volumes = part['volumes']
         images.update(part['images'])
     return volumes, images

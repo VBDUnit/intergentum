@@ -88,10 +88,48 @@ class RunTest(ShellStandCase):
         self.assertEqual(self.meta_of(answer, 'safe_shell.commands_used'), ['echo', 'wc'])
         self.assert_no_warnings(self.kernel)
 
+    async def test_chain_gives_the_output_of_every_link(self):
+        """SafeShell 0.3.1: вывод каждого выполненного конвейера цепочки — по порядку, как в bash; код — последнего."""
+        text = self.text_of(await self.call('echo a && echo b; echo c', 'echo'))
+        self.assertIn('a\nb\nc\n', text)
+        self.assertIn('[exit code: 0]', text)
+
     async def test_command_outside_the_list_is_refused(self):
         text = self.text_of(await self.call('echo hello | wc -c', 'echo'))
         self.assertNotIn('[exit code: 0]', text)
         self.assertIn('wc', text)
+
+    async def test_patch_is_a_command_file_of_the_module_over_its_patchlib_copy(self):
+        """SafeShell 0.4.0: `patch` — не встроенная, а файл команд самого модуля (`.safe_shell/patch.py`) над копией
+        patchlib в `lib/` модуля (одна версия с модулем файлов)."""
+        self.assertIn('patch', set(self.module_state.COMMANDS))
+        self.put('x.txt', b'one\ntwo\nthree\n')
+        self.put('x.diff', b'--- a/x.txt\n+++ b/x.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n')
+        text = self.text_of(await self.call(f'patch -p1 -d {self.work} < {self.work}/x.diff', 'patch',
+                                            paths=f'{self.work} rw'))
+        self.assertIn('[exit code: 0]', text, text)
+        self.assertEqual(self.read('x.txt'), b'one\nTWO\nthree\n')
+
+    async def test_provider_settings_reach_the_worker_at_start(self):
+        """v26.113: воркер при подъёме получает настройки модулей-поставщиков состава модулем `provider_settings`
+        (сам safe_shell — поставщик: его `.safe_shell/patch.py` в составе); секция ядра `[module]` не едет."""
+        import importlib
+        import subprocess
+        import sys
+        await self.call('echo hi', 'echo')                      # мир собран, состав и настройки поставщиков — готовы
+        self.assertIn(MODULE, self.module_state.COMMAND_PROVIDERS)
+        settings = self.module_state.PROVIDER_SETTINGS[MODULE]
+        self.assertNotIn('module', settings)
+        self.assertEqual(settings['pool']['size'], self.module_state.SETTINGS.pool.size)
+        host = importlib.import_module(f'modules.{MODULE}.host')
+        root = os.path.dirname(os.path.dirname(importlib.import_module(f'modules.{MODULE}.lib.safeshell').__file__))
+        command, _env = self.module_state.DOOR.worker_launch({'package_root': root, 'module': 'safeshell'})
+        prelude = command[2].split('runpy.run_module')[0]
+        probe = prelude + 'import provider_settings; print(provider_settings.get("safe_shell")["pool"]["size"], ' \
+                          'provider_settings.get("nobody"))'
+        result = subprocess.run([sys.executable, '-I', '-c', probe], capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.stdout.split(), [str(self.module_state.SETTINGS.pool.size), '{}'], result.stderr)
+        self.assertIn('provider_settings', host.PROVIDER_PRELUDE)
 
     async def test_files_under_declared_paths_through_acts(self):
         self.put('a.txt', b'one\ntwo\nthree\n')
@@ -218,7 +256,7 @@ class PublicTest(ShellStandCase):
 class CompositionTest(ShellStandCase):
     async def test_conflicting_file_is_refused_and_reported(self):
         from modules.safe_shell import catalog
-        paths, commands = catalog.compose((('intruder', catalog.builtin_paths()[0]),))
+        paths, commands, libs = catalog.compose((('intruder', catalog.builtin_paths()[0]),))
         self.assertEqual(paths, catalog.builtin_paths())
         self.assertEqual(len(self.notifications(self.kernel, 'safe_shell.command_conflict')), 1)
 

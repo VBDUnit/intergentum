@@ -17,7 +17,10 @@ import asyncio
 import dataclasses
 
 from kernel import system_acts
-from kernel.action_context import FRAME_EFFECTOR, action_context_snapshot, current_identity, identity_of
+from kernel.action_context import (FRAME_EFFECTOR, KERNEL_IDENTITY, acting_as_kernel_scope, action_context_snapshot,
+                                   current_identity, identity_of)
+from kernel.entities.chunks import BinaryChunk, TextChunk
+from kernel.entities.meta import AREA_GLOBAL
 from kernel.atomic import atomic_operation
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.events import EventPayload, declare_operation_events
@@ -124,13 +127,54 @@ class KernelMultimodalManager(KernelSubsystem):
         return {'max_bytes': self._settings.multimodal_structure_max_bytes,
                 'max_depth': self._settings.multimodal_structure_max_depth}
 
-    def make_binary_chunk(self, detached):
-        """Бинарный чанк стороны без ядра (тело — байты) → чанк ядра с теми же подсказкой и расширением."""
+    def make_binary_chunk(self, detached, owner=None):
+        """Бинарный чанк стороны без ядра (тело — байты) → чанк ядра с теми же подсказкой, расширением и метой.
+        `owner` — модуль-владелец эффектора, родившего чанк: он писатель меты результата (решение владельца 26.10)."""
         if not isinstance(detached, DetachedBinaryChunk):
             raise TypeError(f'ожидается чанк стороны без ядра, получено {type(detached).__name__}')
         data = bytes(detached.try_read(0, detached.size))
-        return self._kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
+        chunk = self._kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
             data, type_hint=detached.type_hint, extension=detached.extension)
+        pairs = self._owned_pairs(detached, owner)
+        if pairs:
+            self._initialize(chunk, pairs)
+        return chunk
+
+    def adopt_result_chunk(self, chunk, owner):
+        """Результат эффектора с метой (текстовый, или бинарный, приехавший из воркера) → свежий чанк над тем же
+        содержимым с той же метой от имени владельца эффектора. Тело в воркере пишет мету под ядром, в процессе — под
+        кадром вызывающего: ни то, ни другое не писатель. Переписываются только такие ключи; чанк, у которого их нет
+        (вход, возвращённый как есть, чужая мета), отдаётся как есть. Бинарный — второй чанк над тем же блоком."""
+        if chunk._id is not None:
+            return chunk                  # уже адресованный чанк (вход, возвращённый как есть) — не результат
+        pairs = self._owned_pairs(chunk, owner)
+        if pairs is None:
+            return chunk
+        if isinstance(chunk, TextChunk):
+            fresh = TextChunk(chunk.text, type_hint=chunk.type_hint, extension=chunk.extension)
+        else:
+            fresh = BinaryChunk(chunk._block, chunk._blocks, type_hint=chunk.type_hint, extension=chunk.extension)
+        self._initialize(fresh, pairs)
+        return fresh
+
+    @staticmethod
+    def _owned_pairs(source, owner):
+        """Записи меты результата (сырьё несёт в мете ширину, высоту, кадры — навык effectors §5) с владельцем
+        `owner` у ключей, записанных телом эффектора (под ядром или под вызывающим); `None` — таких ключей нет."""
+        writers = (KERNEL_IDENTITY, current_identity())
+        pairs, changed = [], False
+        for key, value in source.meta.all_pairs_raw():
+            key_owner = key.owner
+            if owner is not None and key.area != AREA_GLOBAL and key_owner in writers and key_owner != owner:
+                key_owner, changed = owner, True
+            pairs.append((key.area, key.name, key_owner, value))
+        return tuple(pairs) if changed or isinstance(source, DetachedBinaryChunk) else None
+
+    @staticmethod
+    def _initialize(chunk, pairs):
+        if pairs:
+            with acting_as_kernel_scope('multimodal.adopt_result'):
+                chunk.meta.initialize_raw(pairs)
 
     def _quantum(self):
         return sync_settings.current().quantum
