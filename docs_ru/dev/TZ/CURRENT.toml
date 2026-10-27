@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # CheckContext.caller (канон v26.116)
-tz = "kernel_check_context_caller"                # без ТЗ: канон v26.116, решения архитектора 27.10
+area = "modules"                                  # распознаватель — CheckContext.caller; Grant-API ролей целиком
+tz = "modules_grant_api"                          # без ТЗ: канон v26.116–v26.117, решения архитектора 27.10
