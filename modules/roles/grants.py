@@ -74,15 +74,21 @@ def _activity_id(value):
         raise GrantError(f'активность «{value}»: {error}') from None
 
 
-def _parser(ctx):
-    """Разбор права у распознавателя по процедуре 060: загружен ли, есть ли функция, тот ли класс."""
+def recognizer_function(ctx, name, function_class):
+    """Публичная функция распознавателя по процедуре 060: загружен ли, есть ли функция, тот ли класс — её имя."""
     if not ctx.kernel_module_exists_atomic(RECOGNIZER):
-        raise GrantError('разбирать права некому: модуль распознавания вызовов тулов не загружен')
+        raise GrantError('модуль распознавания вызовов тулов не загружен: права разбирать и проверять некому')
     functions = {item.name: item for item in ctx.kernel_get_module_public_functions_atomic(RECOGNIZER)}
-    function = functions.get(PARSE_RIGHT)
-    if function is None or function.function_class != FUNCTION_NON_ATOMIC:
-        raise GrantError(f'разбирать права некому: у распознавателя нет {PARSE_RIGHT} нужного класса')
-    return lambda message: ctx.kernel_call_module_function_non_atomic(RECOGNIZER, PARSE_RIGHT, message)
+    function = functions.get(name)
+    if function is None or function.function_class != function_class:
+        raise GrantError(f'у распознавателя нет {name} нужного класса')
+    return name
+
+
+def _parser(ctx):
+    """Разбор права у распознавателя (`recognizer_parse_right`)."""
+    name = recognizer_function(ctx, PARSE_RIGHT, FUNCTION_NON_ATOMIC)
+    return lambda message: ctx.kernel_call_module_function_non_atomic(RECOGNIZER, name, message)
 
 
 def _own_pairs(message):

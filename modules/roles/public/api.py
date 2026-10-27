@@ -5,7 +5,7 @@
 Функции имени — атомарно-быстрые и чистые (разбор короткой строки): соседям не нужно ни считать точки в имени роли
 самим, ни знать конвенцию. `roles_list` — асинхронная: поиск читает диск при каждом вызове."""
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
-from modules.roles import catalog, grants, install, names, rolefile, state
+from modules.roles import catalog, extend, grants, install, names, rolefile, state
 from modules.roles.public import describe, gui
 from modules.roles.build import assemble
 
@@ -118,6 +118,15 @@ FUNCTIONS = (
      'Grant-API: снять право на тул с этими метками → было ли; ролевое — отказ (его снимает установка роли).'),
     ('roles_get_tool_grants_list', grants.get_tool_grants_list, FUNCTION_NON_ATOMIC,
      'Grant-API: все права ленты активности по порядку (ToolGrant с метками).'),
+    ('roles_extend_tool_argument_limit', extend.extend, FUNCTION_ASYNC,
+     'Grant-API: разрешить активности ещё значение аргумента (или условие — дерево структурой с assert): все её права '
+     'на тул расширяются, у предков с правом на тул — туннелем «(наше И вызывающий — она)»; права нет — создаётся '
+     'сильное, прочим аргументам ограничения даёт others(имя); запрет по цепочке — отказ.'),
+    ('roles_check_extend_tool_argument_limit', extend.check_extend, FUNCTION_NON_ATOMIC,
+     'Grant-API: пробный прогон расширения без записи → None (получилось бы) или причина отказа.'),
+    ('roles_retract_tool_argument_limit', extend.retract, FUNCTION_NON_ATOMIC,
+     'Grant-API: отозвать то, что раздало расширение (только наши конструкции) → RetractOutcome: retracted / '
+     'still_allowed / retracted_no_guarantee (условие) / refused.'),
     ('roles_find_by', roles_find_by, FUNCTION_NON_ATOMIC,
      'Агенты с ролью (имя без учёта регистра или путь к файлу) в комнате: mode current — её жильцы, nested — и '
      'вложенных комнат процесса, all — всё дерево комнат процесса; процессные комнаты не сканируются → кортеж id, не '
