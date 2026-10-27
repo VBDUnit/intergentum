@@ -60,3 +60,15 @@ class FromModuleTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ReleasePackageTest(unittest.TestCase):
+    def test_version_comes_from_the_passport_inside_the_release_package(self):
+        """Релиз-пакет либы (microimg 1.3.0): паспорт внутри пакета, `__version__` нет — версия из паспорта, метка
+        источника — из аргумента."""
+        holder = world.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        write(os.path.join(holder.name, 'wire', 'LIB.toml'), passport('1.3.0'))
+        write(os.path.join(holder.name, 'wire', '__init__.py'), 'VALUE = 3\n')
+        meta = sync_libs.source_meta(holder.name, 'wire', 'поставка wire 1.3.0')
+        self.assertEqual((meta['version'], meta['source_repo']), ('1.3.0', 'поставка wire 1.3.0'))

@@ -91,10 +91,13 @@ class ReadByName(ReadsFiles):
             part = await ctx.channel.call(
                 "read_chunk", {"path": name, "offset": offset, "size": CHUNK}
             )
+            # ⚠ Отказ - ошибкой ОС, а не текстом каталога: движок печатает
+            # его как bash, `имя: No such file or directory`. Текст каталога
+            # («There is no ... here») у `<` не похож ни на одну оболочку.
             if part.get("error") == "missing":
-                raise refuse(CommandMessage.NO_SUCH_NAME, name=name)
+                raise FileNotFoundError(2, "No such file or directory")
             if part.get("error") == "directory":
-                raise refuse(CommandMessage.IS_A_DIRECTORY, name=name)
+                raise IsADirectoryError(21, "Is a directory")
             chunk = part.get("bytes") or b""
             if not chunk:
                 break

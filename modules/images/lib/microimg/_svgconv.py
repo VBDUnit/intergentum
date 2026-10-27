@@ -503,7 +503,8 @@ class EmfToSvg(GdiToSvg):
             raise MalformedError("EMF: bad header size")
         l = self._i32(data, 8); t = self._i32(data, 12)
         r = self._i32(data, 16); b = self._i32(data, 20)
-        self._set_viewbox(l, t, r - l, b - t)
+        # rclBounds is INCLUSIVE-inclusive (MS-EMF 2.2.9): (0,0)-(3,2) is 4x3
+        self._set_viewbox(l, t, r - l + 1, b - t + 1)
         return self._run(data, hsize)
 
     def _next_record(self, data, off):

@@ -10,7 +10,7 @@
 typhon_heavy.regex и т.д.), но в публичный интерфейс не входит.
 """
 
-__version__ = "0.7.1"
+__version__ = "0.8.0"
 
 from .errors import TyphonError, ErrorKind, Position
 from .evaluator import RunResult
@@ -20,6 +20,7 @@ from .api import (run, run_async, analyze, analyze_async, aclose, set_process_io
                   register_facade,
                   unregister_facade, help_group, help_members,
                   registered_types, registered_libraries, catalog, catalog_async, create, allow_facade_directory, allow_core_directory,
+                  set_provider_settings, get_provider_settings,
                   get_facades_prompt,
                   get_language_prompt, get_language_and_facades_prompt)
 from .analyze import AnalyzeResult
@@ -45,6 +46,7 @@ __all__ = [
     "configure", "get_configuration", "set_pool_limits", "set_timeouts", "set_memory_limits",
     "register_facade", "unregister_facade", "help_group", "help_members",
     "registered_types", "registered_libraries", "catalog", "catalog_async", "create", "allow_facade_directory", "allow_core_directory",
+    "set_provider_settings", "get_provider_settings",
     "get_facades_prompt", "get_language_prompt", "get_language_and_facades_prompt",
     "TyphonCustomType", "typhon_type", "typhon_visible", "typhon_release", "Milieu",
     "Facade", "Group", "TyphonHeavyRunParameters",

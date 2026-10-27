@@ -53,16 +53,25 @@ COMMAND_MODULE_PREFIX = 'safe_shell_command_'
 LIBRARY_NAME = 'safeshell'
 #: Начало строки запуска воркера после пути импорта: настройки модулей-поставщиков (блок 078 литералом байтов в
 #: строке запуска — не текстовая форма данных, а сами байты блока) разворачиваются копией 078 библиотеки и становятся
-#: модулем `provider_settings` раньше, чем запустится воркер библиотеки (арх §0.5, v26.113).
-PROVIDER_PRELUDE = ('import types\n'
+#: модулем `provider_settings` раньше, чем запустится воркер библиотеки (арх §0.5, v26.113). Форма — как в исполнителе
+#: TyphonHeavy 0.8.0: `SETTINGS` заморожен вглубь (таблицы — только для чтения, списки — кортежи), `get(модуль)` отдаёт
+#: свежую изменяемую копию — код команд, правящий своё, не портит общее.
+PROVIDER_PRELUDE = ('import copy as _copy, types\n'
                     'from safeshell import serial as _serial\n'
                     '_provider = types.ModuleType("provider_settings")\n'
-                    '_provider.SETTINGS = _serial.load({blob!r})\n'
-                    'def _provider_get(module, _settings=_provider.SETTINGS):\n'
-                    '    return _settings.get(module, {{}})\n'
+                    '_raw = _serial.load({blob!r})\n'
+                    'def _freeze(value):\n'
+                    '    if isinstance(value, dict):\n'
+                    '        return types.MappingProxyType({{key: _freeze(item) for key, item in value.items()}})\n'
+                    '    if isinstance(value, (list, tuple)):\n'
+                    '        return tuple(_freeze(item) for item in value)\n'
+                    '    return value\n'
+                    '_provider.SETTINGS = _freeze(_raw)\n'
+                    'def _provider_get(module, _settings=_raw, _copy=_copy):\n'
+                    '    return _copy.deepcopy(_settings.get(module, {{}}))\n'
                     '_provider.get = _provider_get\n'
                     'sys.modules["provider_settings"] = _provider\n'
-                    'del types, _serial, _provider, _provider_get\n')
+                    'del _copy, types, _serial, _provider, _raw, _freeze, _provider_get\n')
 
 _END = object()
 

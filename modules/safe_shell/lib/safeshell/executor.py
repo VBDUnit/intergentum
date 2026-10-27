@@ -514,7 +514,21 @@ class Executor:
         for index, item in enumerate(prepared):
             self._check_cancelled()
             if index == 0:
-                value = await self._read_input(item)
+                прочитано = await self._read_input(item, state)
+                if isinstance(прочитано, bytes):
+                    # ⚠ Как bash: вход не открылся - команда не запускается,
+                    # код 1, причина в поток ошибок.
+                    code = 1
+                    outcomes.append((item, LinkOutcome(
+                        stream=Stream.nothing(),
+                        hint_said=False,
+                        diagnostic=[прочитано],
+                        variables={},
+                        location=state.location,
+                    )))
+                    value = Stream.nothing()
+                    break
+                value = прочитано
             # ⚠ Право на запись проверяется ДО запуска звена, как в bash:
             # перенаправление открывается прежде команды, и если не открылось -
             # команда не запускается вовсе. Иначе `rm x > запрещённое` удалил
@@ -743,19 +757,44 @@ class Executor:
 
     # -- вызов -------------------------------------------------------------
 
-    async def _read_input(self, item: "_Prepared") -> Stream:
+    async def _read_input(
+        self, item: "_Prepared", state: RunState
+    ) -> Stream | bytes:
+        """Вход звена по `<`: поток - или текст отказа (bytes).
+
+        ⚠ Здесь жили те же два дефекта, что когда-то в `_store`, и починены так
+        же (0.4.2, письмо сессии модуля изображений):
+
+        Роль чтения получала НОВОЕ ПУСТОЕ состояние вместо текущего - и после
+        `cd` `<` искал имя не там, откуда смотрит агент.
+
+        Роль звалась мимо перехвата исключений. Отказ (нет файла) поднимался
+        наружу, задача прогона падала, результат не уходил - и хост ждал до
+        срока. `wc -l < нет.txt` висел вместо мгновенного отказа.
+        """
         for redirect, target in item.targets:
             if redirect.kind is RedirectKind.IN:
+                if target == DEV_NULL:
+                    return Stream.nothing()
                 if self.services.read is None:
                     raise StreamError(
                         MessageId.NO_READER, item.command.pos
                     )
                 context = self.make_context(
-                    Stream.nothing(), RunState(), self.services.read.name
+                    Stream.nothing(), state, self.services.read.name
                 )
-                _, value = await _call(
-                    self.services.read, context, [target or ""], {}
-                )
+                try:
+                    code, value = await _call(
+                        self.services.read, context, [target or ""], {}
+                    )
+                except Cancelled:
+                    raise
+                except Exception as ошибка:  # noqa: BLE001
+                    return _отказ_чтения(target or "", ошибка)
+                if code != 0:
+                    # Роль вызывающего вправе отказать кодом, а не исключением.
+                    return (b"".join(context.taken().diagnostic)
+                            or f"{target}: No such file or directory\n".encode(ENCODING))
                 # ⚠ Байты как есть: конверсии больше нет. Прежде здесь
                 # чтение приводилось к виду, которого ждала команда, и
                 # `grep шаблон < картинка` отказывал.
@@ -920,6 +959,10 @@ class Executor:
         перенаправления наружу, задача прогона падала, результат не уходил, и
         хост ждал вечно. Проявилось с правилами доступа: `echo x > ro/f`.
         """
+        if target == DEV_NULL:
+            # Поглощается молча: это не файл хозяина, и правила доступа его
+            # не касаются.
+            return
         if self.services.write is None:
             raise StreamError(
                 MessageId.NO_WRITER, item.command.pos, operator=operator
@@ -957,6 +1000,8 @@ class Executor:
                 RedirectKind.OUT, RedirectKind.APPEND, RedirectKind.ALL_OUT,
                 RedirectKind.ERR, RedirectKind.ERR_APPEND,
             ):
+                continue
+            if target == DEV_NULL:
                 continue
             дописать = redirect.kind in (RedirectKind.APPEND, RedirectKind.ERR_APPEND)
             context = self.make_context(Stream.nothing(), state, роль.name)
@@ -1032,6 +1077,24 @@ def _отказ_записи(target: str, ошибка: Exception) -> bytes:
     if причина.startswith("[Errno") and "] " in причина:
         причина = причина.split("] ", 1)[1]
     return f"{target}: {причина or 'Permission denied'}\n".encode(ENCODING)
+
+
+def _отказ_чтения(target: str, ошибка: Exception) -> bytes:
+    """Текст отказа `<` - как у bash: `имя: причина`.
+
+    Отказ команды-роли (`CommandFailure`) несёт свой текст - он и идёт. Прочее -
+    как отказ записи: причина ОС без пути, имя - то, что написал агент.
+    """
+    текст = getattr(ошибка, "text", None)
+    if isinstance(ошибка, CommandFailure) and текст:
+        return (текст if текст.endswith("\n") else текст + "\n").encode(ENCODING)
+    return _отказ_записи(target, ошибка)
+
+
+#: `/dev/null` - не файл хозяина, а устройство оболочки: запись поглощается,
+#: чтение пусто, правила доступа не участвуют. Модели пишут `2>/dev/null`
+#: постоянно, и каждая такая строка была отказом.
+DEV_NULL = "/dev/null"
 
 
 #: Рода отказов файловой системы, которые приходят с хоста (`host._род_отказа`).

@@ -142,6 +142,11 @@ def source_meta(source, lib, label=None):
         if label:
             meta['source_repo'] = label
         return meta
+    if os.path.isfile(os.path.join(source_package(source, lib), PASSPORT)):
+        meta = read_passport(source_package(source, lib))     # релиз-пакет либы с паспортом внутри (microimg 1.3.0)
+        if label:
+            meta['source_repo'] = label
+        return meta
     init = os.path.join(source_package(source, lib), '__init__.py')
     version = ''
     if os.path.isfile(init):
