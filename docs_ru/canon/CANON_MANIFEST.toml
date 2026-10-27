@@ -75,10 +75,10 @@
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "56b9bebcdd4e7d3a15b3d3073b0cc3b2"
-"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "4ce4fd30269b9afdf7570475f2f15f54"
+"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "dd2e19634162b4b55eb8d7ba8a77d885"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "dc5250e93e86a05377e0031606c35968"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
-"docs_ru/canon/architecture/modules/architecture_module_roles.md" = "664862c86ed0f35d886703c7f55ae775"
+"docs_ru/canon/architecture/modules/architecture_module_roles.md" = "090d5d40e499baa815060f604339eaa9"
 "docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "47313c03d5580e4cbd577eef40bdfba7"
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "b7c0c44cb9646a09cb995ba96a054ff6"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "2fa34b132837ce3158b16075780991cb"
@@ -816,4 +816,9 @@ files = 153
 [[history]]
 date = "2026-10-27"
 verdict = "v26.116: решения архитектора 27.10 — утверждение туннелей Grant-API — модуля ролей roles.activity_id_is(ids) (арх roles §11), ядерное activity_id_is снято из 040; в CheckContext (042 §5) поле caller — вызывающая активность, кладёт распознаватель; tool-grants навыка — ровно секция tools:/deny: роли, разбор recognizer_parse_right"
+files = 153
+
+[[history]]
+date = "2026-10-27"
+verdict = "v26.117: решения архитектора 27.10 — Grant-API базовый слой прав; право адресуется парой «тул + метки» (markers) в get/set/remove, у списка — markers; служебные метки пишет только Grant-API; role_filepath в markers — только путь текущей роли; ролевую пачку правит только установка роли; recognizer_parse_right отдаёт constraints как есть"
 files = 153
