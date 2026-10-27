@@ -9,7 +9,8 @@ from kernel.modules.errors import (ModuleContextDeadError, ModuleContextTransfer
                                    ProtectedSettingsUnavailableError,
                                    ModuleNotLoadedError, ModuleSettingsError, ModuleUnloadingError,
                                    ModulesAlreadyLoadedError, PublicFunctionClassError, PublicFunctionNotFoundError,
-                                   PublicFunctionRegistrationError, SettingsChangedError, SettingsTextError)
+                                   PublicFunctionRegistrationError, SettingsChangedError, SettingsSecretTextError,
+                                   SettingsTextError)
 from kernel.modules.manager import KernelModuleManager
 from kernel.modules.model import (ALL_MODULES_LOADED, FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_CLASSES,
                                   FUNCTION_NON_ATOMIC, LIFECYCLE_EVENTS, MODULE_LOADED, MODULE_LOADING,
@@ -31,7 +32,7 @@ __all__ = (
     'JOURNAL_KINDS', 'ModuleError', 'ModuleLoadError', 'ModulesAlreadyLoadedError', 'ModuleNotLoadedError',
     'ModuleUnloadingError', 'PublicFunctionNotFoundError', 'PublicFunctionClassError',
     'PublicFunctionRegistrationError', 'ModuleContextDeadError', 'ModuleContextTransferError', 'ModuleSettingsError',
-    'SettingsTextError', 'SettingsChangedError', 'SettingsStamp', 'SettingsText', 'SettingsWriteOutcome',
+    'SettingsTextError', 'SettingsSecretTextError', 'SettingsChangedError', 'SettingsStamp', 'SettingsText', 'SettingsWriteOutcome',
     'FUNCTION_ATOMIC', 'FUNCTION_NON_ATOMIC', 'FUNCTION_ASYNC', 'FUNCTION_CLASSES', 'PROTOCOL_FUNCTIONS',
     'OPTIONAL_FUNCTIONS', 'PREPARE_UNLOAD',
     'STATE_DISCOVERED', 'STATE_DISABLED', 'STATE_LOADING', 'STATE_FAILED', 'STATE_LOADED', 'STATE_UNLOADING', 'STATE_UNLOADED',

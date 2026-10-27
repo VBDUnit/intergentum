@@ -43,7 +43,7 @@ from kernel.modules.context import (JOURNAL_ACT, JOURNAL_ASSERTION, JOURNAL_CAPT
                                     JOURNAL_FS_WATCHER, JOURNAL_REQUEST_HANDLER, JOURNAL_RUN_HOLD, JOURNAL_ACT_BLOCK, JOURNAL_STDIO_HANDLE,
                                     JOURNAL_PUBLIC_FUNCTION, JOURNAL_SHADOW, JOURNAL_SUBSCRIPTION, JOURNAL_TOOL,
                                     ModuleContext)
-from kernel.modules.errors import (ProtectedSettingsError, ProtectedSettingsFileError, ModuleContextTransferError, ModuleLoadError, ModuleNotLoadedError, SettingsChangedError, SettingsTextError,
+from kernel.modules.errors import (ProtectedSettingsError, ProtectedSettingsFileError, ModuleContextTransferError, ModuleLoadError, ModuleNotLoadedError, SettingsChangedError, SettingsSecretTextError, SettingsTextError,
                                    ModuleSettingsError, ModuleUnloadingError, ModulesAlreadyLoadedError,
                                    PublicFunctionClassError, PublicFunctionNotFoundError,
                                    PublicFunctionRegistrationError)
@@ -1161,6 +1161,27 @@ class KernelModuleManager(KernelSubsystem):
     async def kernel_get_settings_secret_async(self, name, path):
         return await self.kernel_get_protected_setting_async(name, settings_secrets.secret_path(path))
 
+    async def kernel_set_settings_secret_async(self, target, path, value):
+        """Задать одно секретное поле `settings.toml` модуля `target` (решение архитектора 27.10, вариант (а)): `path` —
+        путь ключа, как у `kernel_get_settings_secret_*`; `value` — строка, `""` — стереть. Поле обязано быть в файле
+        и размечено секретом; маска — не значение. Значение — в защищённые настройки, в файле остаётся `""` (вписанное
+        туда руками ядро сперва забирает и затирает). Действует сразу, без перезапуска. Значение в тексте ошибок не
+        повторяется."""
+        key_path = settings_secrets.secret_path(path)[1:]
+        if not isinstance(value, str):
+            raise TypeError(f'значение секрета настроек — строка, получено {type(value).__name__}')
+        dotted = '.'.join(key_path)
+        if value == settings_secrets.MASK:
+            raise ModuleSettingsError(f'настройки модуля «{target}»: у секрета «{dotted}» маска вместо значения — '
+                                      f'маска значит «не менять», задайте значение явно')
+        text = (await self._harvest_secrets_async(target))[0]
+        leaf = next((leaf for leaf in settings_secrets.leaves(text)
+                     if tuple(str(part) for part in leaf.path) == key_path), None)
+        if leaf is None:
+            raise ModuleSettingsError(f'настройки модуля «{target}»: поля «{dotted}» нет в файле либо оно не размечено '
+                                      f'секретом (#@ type = "secret")')
+        await self._put_secret_async(target, leaf.path, value)
+
     # --- текст файла настроек целиком (заход К-1 ТЗ 2.6; арх 060 «Двери контекста»; записка 17.10) ---
 
     def _settings_text_path(self, target):
@@ -1234,17 +1255,24 @@ class KernelModuleManager(KernelSubsystem):
                     raise SettingsChangedError(f'файл настроек «{path}» изменился с момента чтения — запись отменена', now)
         found = settings_secrets.leaves(text)
         if found:
-            # Секреты (ТЗ §2.8): маска — не менять (у незаданного — отказ), `""` — стереть, иное — в хранилище; в файл —
-            # `""`. Штамп сверяется до хранилища: отвергнутая запись секретов не трогает.
+            # Секреты (ТЗ §2.8; решение 27.10, вариант (а)): маска — не менять (у незаданного — отказ), `""` —
+            # стереть, новое значение — отказ: текст настроек расходится открытым (лента, снимки, трассы), секрет
+            # задаётся одной дверью поля. В файл — `""`. Штамп сверяется до хранилища: отвергнутая запись секретов не
+            # трогает.
             tree = await self._secrets_tree_async(target)
             for leaf in found:
+                name = '.'.join(str(part) for part in leaf.path)
                 if leaf.value == settings_secrets.MASK and not settings_secrets.is_set(tree, leaf.path):
-                    name = '.'.join(str(part) for part in leaf.path)
-                    raise SettingsTextError(f'у секрета «{name}» стоит маска, а значения нет — введите значение явно')
+                    raise SettingsSecretTextError(f'у секрета «{name}» стоит маска, а значения нет — задайте значение дверью '
+                                            f'секретного поля')
+                if leaf.value not in ('', settings_secrets.MASK):
+                    raise SettingsSecretTextError(f'у секрета «{name}» в тексте новое значение — текстом настроек секрет '
+                                            f'не задаётся (текст расходится открытым), только дверью секретного поля; '
+                                            f'в тексте оставьте маску «не менять» либо "" — стереть')
             check()
             for leaf in found:
-                if leaf.value != settings_secrets.MASK and (leaf.value or settings_secrets.is_set(tree, leaf.path)):
-                    await self._put_secret_async(target, leaf.path, leaf.value)
+                if leaf.value == '' and settings_secrets.is_set(tree, leaf.path):
+                    await self._put_secret_async(target, leaf.path, '')
             text = settings_secrets.blank(text, found)
             values = parse_toml(text)[0]
         for section in ('module',):

@@ -256,13 +256,18 @@ class ModuleContext:
     @async_door
     async def kernel_read_settings_text_async(self, target):
         """Текст файла настроек модуля (`target` — имя) либо ядра (`None`) целиком со штампом (заход К-1; тулы
-        настроек базовых тулов). Текст отдаётся как есть, без маскирования (вердикт 19.10: маски нет)."""
+        настроек базовых тулов). Секретные поля — маской `"•••"` у заданного, `""` у незаданного (решение 26.10)."""
         return await self._invoke_async(self._manager.kernel_read_settings_text_async, target)
 
     @async_door
     async def kernel_write_settings_text_async(self, target, text, *, expect=None):
         """Записать файл настроек целиком; `expect` — штамп чтения («пиши, только если файл ещё такой»)."""
         return await self._invoke_async(self._manager.kernel_write_settings_text_async, target, text, expect=expect)
+
+    @async_door
+    async def kernel_set_settings_secret_async(self, target, path, value):
+        """Задать одно секретное поле `settings.toml` модуля `target`; `""` — стереть (решение 27.10)."""
+        return await self._invoke_async(self._manager.kernel_set_settings_secret_async, target, path, value)
 
     @async_door
     async def kernel_update_module_settings_async(self, changes):

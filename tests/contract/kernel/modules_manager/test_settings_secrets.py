@@ -3,14 +3,15 @@
 """Секретные поля файлов настроек (ТЗ `TZ_kernel_protected_settings` §2.8; решение архитектора 26.10, вариант (б)):
 поле с разметкой `type = "secret"` на диске открытым текстом не живёт — значение в защищённых настройках модуля,
 в файле `""`. Текст настроек из двери ядра (тул `read_settings`, окно gui) несёт маску `"•••"` у заданного секрета;
-запись текста (тул `write_settings`, окно gui): маска — не менять, `""` — стереть, иное — в хранилище. Вписанное руками
-ядро забирает при загрузке модуля и при чтении текста. Копия настроек у модуля — секреты всегда `""`; значение — дверью
+запись текста (тул `write_settings`, окно gui): маска — не менять, `""` — стереть, новое значение — отказ (решение
+архитектора 27.10, вариант (а): текст настроек ложится в ленту открытым — секрет задаётся одной дверью поля
+`kernel_set_settings_secret_async`). Вписанное руками ядро забирает при загрузке модуля и при чтении текста. Копия настроек у модуля — секреты всегда `""`; значение — дверью
 `kernel_get_settings_secret_*`.
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**"""
 import os
 
-from kernel.modules import SettingsTextError
+from kernel.modules import ModuleNotLoadedError, ModuleSettingsError, SettingsSecretTextError
 from tests._support import world
 from tests.contract.kernel.modules_manager._support import (ModulesAsyncContractCase, module_state, set_dir,
                                                             writable_set_folder)
@@ -82,18 +83,20 @@ class ReadTextTest(_SecretsCase):
 
 
 class WriteTextTest(_SecretsCase):
-    async def test_new_values_go_to_the_store_masks_keep_empty_clears(self):
-        text = (await self.text()).text
-        text = text.replace('api_token = ""', 'api_token = "new-0905"')
-        text = text.replace('[providers.beta]\nurl = "https://beta.invalid"\ntoken = ""',
-                            '[providers.beta]\nurl = "https://beta.invalid"\ntoken = "beta-1992"')
+    async def test_new_value_in_the_text_is_refused_and_nothing_is_touched(self):
+        before = self.file()
+        text = (await self.text()).text.replace('api_token = ""', 'api_token = "new-0905"')
+        with self.assertRaises(SettingsSecretTextError) as caught:
+            await self.write(text)
+        self.assertIn('api_token', str(caught.exception))
+        self.assertNotIn('new-0905', str(caught.exception), 'значение в тексте ошибки не повторяется')
+        self.assertEqual(self.file(), before, 'файл не тронут')
+        self.assertEqual(self.ctx.kernel_get_settings_secret_non_atomic(('api_token',)), (False, None))
+
+    async def test_masks_keep_and_empty_clears(self):
+        text = (await self.text()).text.replace('plain = "visible"', 'plain = "kept-1992"')
         outcome = await self.write(text)
-        self.assertEqual(outcome.pending, (), 'секреты действуют сразу — не ждут перезапуска')
-        for needle in ('new-0905', 'beta-1992', MASK, HAND):
-            self.assertNotIn(needle, self.file())
-        self.assertEqual(self.ctx.kernel_get_settings_secret_non_atomic(('api_token',)), (True, 'new-0905'))
-        self.assertEqual(self.ctx.kernel_get_settings_secret_non_atomic(('providers', 'beta', 'token')),
-                         (True, 'beta-1992'))
+        self.assertEqual(outcome.pending, ('plain',))
         self.assertEqual(self.ctx.kernel_get_settings_secret_non_atomic(('providers', 'alpha', 'token')),
                          (True, HAND), 'маска — не менять')
         cleared = (await self.text()).text.replace(f'token = "{MASK}"   # вписан', 'token = ""   # вписан')
@@ -104,7 +107,7 @@ class WriteTextTest(_SecretsCase):
     async def test_mask_without_a_value_is_refused(self):
         before = self.file()
         text = (await self.text()).text.replace('api_token = ""', f'api_token = "{MASK}"')
-        with self.assertRaises(SettingsTextError):
+        with self.assertRaises(SettingsSecretTextError):
             await self.write(text)
         self.assertEqual(self.file(), before, 'файл не тронут')
 
@@ -112,6 +115,52 @@ class WriteTextTest(_SecretsCase):
         text = (await self.text()).text.replace('plain = "visible"', 'plain = "changed"')
         outcome = await self.write(text)
         self.assertEqual(outcome.pending, ('plain',))
+
+
+class SetSecretDoorTest(_SecretsCase):
+    """Одно секретное поле — одной дверью: значение в хранилище, в файле `""`, наружу — маска."""
+
+    async def set(self, path, value, target=OWNER):
+        return await self.kernel.modules.kernel_set_settings_secret_async(target, path, value)
+
+    async def test_value_goes_to_the_store_file_stays_empty(self):
+        before = self.file()
+        await self.set(('providers', 'beta', 'token'), 'beta-1992')
+        self.assertEqual(self.file(), before, 'файл не тронут: в нём и так ""')
+        self.assertEqual(self.ctx.kernel_get_settings_secret_non_atomic(('providers', 'beta', 'token')),
+                         (True, 'beta-1992'))
+        self.assertIn('[providers.beta]\nurl = "https://beta.invalid"\ntoken = "•••"', (await self.text()).text)
+
+    async def test_empty_clears(self):
+        await self.set(('providers', 'alpha', 'token'), '')
+        self.assertEqual(self.ctx.kernel_get_settings_secret_non_atomic(('providers', 'alpha', 'token')),
+                         (False, None))
+
+    async def test_door_value_wins_over_one_typed_into_the_file(self):
+        world.write_text(self.path, self.file().replace('api_token = ""', 'api_token = "typed-0905"'))
+        await self.set(('api_token',), 'door-0x7c8')
+        self.assertEqual(self.ctx.kernel_get_settings_secret_non_atomic(('api_token',)), (True, 'door-0x7c8'))
+        self.assertIn('api_token = ""', self.file(), 'вписанное руками стёрто, не осталось открытым')
+
+    async def test_context_door_targets_any_module(self):
+        await self.ctx.kernel_set_settings_secret_async(OWNER, ('api_token',), 'ctx-1992')
+        self.assertEqual(self.ctx.kernel_get_settings_secret_non_atomic(('api_token',)), (True, 'ctx-1992'))
+
+    async def test_refusals(self):
+        before = self.file()
+        for path in (('plain',), ('providers', 'gamma', 'token'), ('providers', 'beta', 'url'), ('module', 'name')):
+            with self.subTest(path=path), self.assertRaises(ModuleSettingsError) as caught:
+                await self.set(path, 'x-1992')
+            self.assertNotIn('x-1992', str(caught.exception))
+        with self.assertRaises(ModuleSettingsError):
+            await self.set(('api_token',), MASK)
+        with self.assertRaises(ModuleNotLoadedError):
+            await self.set(('api_token',), 'x', target='no_such_module_0905')
+        for path, value in ((('api_token',), 1992), ('api_token', 'x'), ((), 'x')):
+            with self.subTest(path=path, value=value), self.assertRaises(TypeError):
+                await self.set(path, value)
+        self.assertEqual(self.file(), before)
+        self.assertEqual(self.ctx.kernel_get_settings_secret_non_atomic(('api_token',)), (False, None))
 
 
 class UpdateInPlaceTest(_SecretsCase):
