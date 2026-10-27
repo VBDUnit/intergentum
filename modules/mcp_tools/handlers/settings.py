@@ -36,6 +36,7 @@ async def on_settings_changed(payload):
             previous.configs.watch != settings.configs.watch:
         watch.rewatch(ctx)
         manager.schedule_reload()
+    manager.retry_inputs()
     for record in manager.enabled():
         connection = record.connection
         if connection is not None and connection.alive():

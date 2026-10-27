@@ -133,7 +133,7 @@ class StreamableHttpTransport(Transport):
                         self._last_event_id = framer.last_event_id
                     messages = [item for item in items if not isinstance(item, framing.SseEvent)]
                     if messages:
-                        self.on_items(messages)
+                        await self.on_items(messages)
                 if piece['done']:
                     return
         except (OSError, ActRefusedError, framing.FramingError):
@@ -183,7 +183,7 @@ class StreamableHttpTransport(Transport):
             return None
         items = self.framer.decode(body)
         if items:
-            self.on_items(items)
+            await self.on_items(items)
         return None
 
     async def _listen_async(self):

@@ -16,6 +16,8 @@ from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.clock import ClockWaitAbandonedError
 from kernel.tools import ToolChanges, ToolNotFoundError
 from modules.mcp_tools.avatars import building
+from modules.mcp_tools.configs import variables
+from modules.mcp_tools.feedback import logs
 from modules.mcp_tools.lib import mcpwire
 from modules.mcp_tools.servers.connection import ServerConnection
 from modules.mcp_tools.transports import TRANSPORTS
@@ -44,10 +46,13 @@ class ServerRecord:
         self.failure = None
         self.resyncs = Rerun()
 
-    @property
-    def liftable(self):
+    def liftable(self, settings):
+        """Поднимать ли сервер после падения или неудачного старта (вопрос В1): политика `[configs].lift.<сервер>`
+        (иначе `[configs].lift_default`) — `never` или `when_possible`; «возможно» — если транспорт умеет: локальный
+        процесс запускается заново, сетевой сервер — новым подключением и рукопожатием."""
         transport = TRANSPORTS.get(self.config.transport)
-        return transport is not None and transport.liftable
+        policy = settings.configs.lift.get(self.config.name, settings.configs.lift_default)
+        return transport is not None and transport.liftable and policy != 'never'
 
 
 class McpServerManager:
@@ -122,8 +127,9 @@ class McpServerManager:
                 await previous.close_async()
             connection = None
             try:
-                connection = self._connection(record)
+                connection = self._connection(await variables.resolve_async(self.ctx, record.config, self.settings))
                 await connection.start_async()
+                await logs.set_level_async(connection)
             except (OSError, mcpwire.McpWireError, mcpwire.RemoteError) as error:
                 reason = str(error) or type(error).__name__
                 details = connection.transport.failure_details() if connection is not None else ''
@@ -142,16 +148,17 @@ class McpServerManager:
         finally:
             record.lifting = None
 
-    def _connection(self, record):
+    def _connection(self, config):
         """Соединение с обработчиками обратной связи: прогресс — всегда; запросы к модели — если в системе есть
-        инференс (тогда же возможность `sampling` объявляется серверу)."""
+        инференс (тогда же возможность `sampling` объявляется серверу). `config` — запись с подставленными
+        переменными (`configs.variables`)."""
         from modules.mcp_tools.feedback import progress, roots, sampling
         from modules.mcp_tools.lib.mcpwire import session as wire_session, tools as wire_tools
         can_sample = sampling.inference_available(self.ctx)
-        connection = ServerConnection(self.ctx, record.config, self.settings, wire_session.client_capabilities(
+        connection = ServerConnection(self.ctx, config, self.settings, wire_session.client_capabilities(
             roots=True, roots_list_changed=True, sampling=can_sample))
         connection.notifications.register(wire_tools.PROGRESS, progress.on_progress)
-        connection.notifications.register(wire_tools.LOG_MESSAGE, progress.on_log)
+        connection.notifications.register(wire_tools.LOG_MESSAGE, logs.on_log)
         for method in (wire_tools.TOOLS_LIST_CHANGED, wire_tools.RESOURCES_LIST_CHANGED,
                        wire_tools.PROMPTS_LIST_CHANGED):
             connection.notifications.register(method, self._on_list_changed)
@@ -209,9 +216,10 @@ class McpServerManager:
         connection = record.connection
         if connection is not None and connection.alive():
             return connection
-        if connection is not None and not record.liftable:
+        if (connection is not None or record.state == FAILED) and not record.liftable(self.settings):
+            reason = connection.failure if connection is not None else record.failure
             raise ServerUnavailableError(self._text('server_not_liftable', server=record.config.name,
-                                                    reason=connection.failure or ''))
+                                                    reason=reason or ''))
         connection, failure = await self._begin_lift(record, sync=True).result_async(self._sane)
         if connection is None:
             raise ServerUnavailableError(failure)
@@ -381,6 +389,15 @@ class McpServerManager:
                                 (section, 'status'): 'найдено, выключено'})
         if changes:
             await self.ctx.kernel_update_module_settings_async(changes)
+        return None
+
+    def retry_inputs(self):
+        """Настройки изменились: серверы, не поднявшиеся без значений входов `${input:…}`, пробуют снова (значение
+        могли вписать; секрет в копии настроек не виден, поэтому пробуют все такие)."""
+        for record in self.enabled():
+            if record.state == FAILED and record.lifting is None and \
+                    any(kind == 'input' for kind, _name in variables.references(record.config)):
+                self._begin_lift(record, sync=True)
         return None
 
     def lift_after_login(self, name):

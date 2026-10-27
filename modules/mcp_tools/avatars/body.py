@@ -18,6 +18,8 @@
 Проверка `pattern` схем — у сервера: регулярные выражения от чужой стороны системе исполнять можно только своим
 движком регулярок, а сервер свою схему проверит сам; локально проверяются типы, перечни, диапазоны, длины.
 """
+from kernel.entities.chunks import TextChunk
+from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.notifications import SEVERITY_WARNING
 from kernel.tools import ToolFailedError
 from modules.mcp_tools import state, texts
@@ -34,6 +36,8 @@ RAW_EXCERPT = 2000
 SERVER_DOWN = 'mcp_tools.server_down'
 SERVER_UNAVAILABLE = 'mcp_tools.server_unavailable'
 BAD_ANSWER = 'mcp_tools.bad_answer'
+#: Мета текстового чанка ссылки на ресурс, который не вытянут (арх §6).
+RESOURCE_URI_META = 'mcp.resource_uri'
 
 
 def _failed(code, server, tool, text):
@@ -77,6 +81,7 @@ async def body(**arguments):
     except mcpwire.McpWireError as error:
         raise _failed(BAD_ANSWER, record.config.name, name, texts.text(
             'server_down', server=record.config.name, reason=f'ответ tools/call не по протоколу: {error}')) from None
+    await _resolve_links_async(connection, call)
     return _answer(ctx, avatar, record.config.name, call)
 
 
@@ -166,7 +171,9 @@ def _block(ctx, server, block):
             return block.text
         return _binary(ctx, server, block, block.blob, block.mime_type)
     if isinstance(block, wire_content.ResourceLink):
-        return texts.text('resource_link', uri=block.uri)
+        chunk = TextChunk(texts.text('resource_link', uri=block.uri))
+        chunk.meta.set(AREA_SEMILOCAL, RESOURCE_URI_META, block.uri)
+        return chunk
     raw = jsonrpc.encode_json(block.raw).decode('utf-8')
     kind = block.raw.get('type') if isinstance(block.raw, dict) else None
     ctx.kernel_notify_atomic(SEVERITY_WARNING, 'mcp_tools.unknown_content_block',
@@ -190,6 +197,34 @@ def _structured(ctx, avatar, server, call, items):
             items.append(texts.text('structured_invalid', issues='; '.join(issues[:5])))
     if not any(isinstance(item, str) for item in items):
         items.insert(0, jsonrpc.encode_json(call.structured).decode('utf-8'))
+
+
+async def _resolve_links_async(connection, call):
+    """Ссылки на ресурсы (`resource_link`) — сразу телом: `resources/read` у того же сервера, содержимое встаёт на
+    место ссылки (текст — текстовым чанком, `blob` — бинарным). Не тянется: сервер не объявил ресурсы, настройка
+    `[tools].resolve_resource_links` выключена, объявленный размер больше `[limits].max_binary_in_bytes`, сервер
+    отказал или не ответил — остаётся ссылка (текст с метой `mcp.resource_uri`)."""
+    settings = state.SETTINGS
+    if not settings.tools.resolve_resource_links or not connection.info.supports('resources'):
+        return None
+    blocks = []
+    for block in call.content:
+        blocks.extend(await _read_link_async(connection, settings, block)
+                      if isinstance(block, wire_content.ResourceLink) else (block,))
+    call.content = tuple(blocks)
+    return None
+
+
+async def _read_link_async(connection, settings, link):
+    """Ссылка → блоки содержимого ресурса; не тянется — сама ссылка."""
+    if isinstance(link.size, int) and link.size > settings.limits.max_binary_in_bytes:
+        return (link,)
+    try:
+        result = await connection.request_async(wire_tools.RESOURCES_READ, {'uri': link.uri},
+                                                timeout=settings.protocol.request_timeout_sec)
+        return wire_tools.read_contents(result) or (link,)
+    except (mcpwire.RemoteError, mcpwire.McpWireError, ServerDownError, OSError):
+        return (link,)                  # ссылка остаётся ссылкой: агенту хватит адреса
 
 
 def _answer(ctx, avatar, server, call):

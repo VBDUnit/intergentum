@@ -30,7 +30,8 @@ class ServerConfig:
     сетевых — `url`, `headers`. `disabled` — запись выключена в своём клиенте. `required` — пометка обязательности
     всех тулов сервера (`None` — не сказано), `required_tools` — пометки по тулам. `extra` — поля, которых модель не
     знает, как были (кортеж пар); `unknown` — имена из них, незнакомые ни одному клиенту (о них — доклад); `source` —
-    откуда запись."""
+    откуда запись; `inputs` — объявленные файлом входы VS Code (пары «id → описание») для подстановки `${input:id}`
+    (`configs.variables`)."""
 
     name: str
     transport: str
@@ -46,6 +47,7 @@ class ServerConfig:
     extra: tuple = ()
     unknown: tuple = ()
     source: str = ''
+    inputs: tuple = ()
 
     def env_dict(self):
         return dict(self.env)

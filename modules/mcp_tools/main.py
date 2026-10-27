@@ -23,6 +23,13 @@ def _settings(ctx):
     state.SETTINGS = schema.check(ctx.kernel_get_module_settings_atomic(schema.McpToolsSettings))
 
 
+def _acts(ctx):
+    from modules.mcp_tools import acts
+    for name, body, categories, arguments, sync, description in acts.ACTS:
+        ctx.kernel_register_act_atomic(name, body, categories, arguments, sync, description)
+    state.ACTS = tuple(name for name, *_ in acts.ACTS)
+
+
 def _configs(ctx):
     from modules.mcp_tools.configs import adapters, loading
     from modules.mcp_tools.servers.manager import McpServerManager
@@ -89,6 +96,7 @@ def init(ctx):
     state.reset()
     state.CTX = ctx
     _settings(ctx)
+    _acts(ctx)
     _configs(ctx)
     _subscriptions(ctx)
     _watchers(ctx)
@@ -123,6 +131,8 @@ def unload(ctx):
                 pass        # живое исполнение держит имя до своего конца — остаток снимет ядро по журналу
             except ToolNotFoundError:
                 pass        # уже снят асинхронным удалением пропавшего MCP-тула
+    for name in reversed(state.ACTS):
+        ctx.kernel_delete_act_atomic(name)
     state.reset()
     return None
 

@@ -110,7 +110,7 @@ class LegacySseTransport(Transport):
                         else:
                             items.append(item)
                     if items:
-                        self.on_items(items)
+                        await self.on_items(items)
                 if piece['done']:
                     return
         except (OSError, ActRefusedError, framing.FramingError) as error:

@@ -21,6 +21,16 @@ watch = true
 #@ default = true
 discover = true
 
+#@ title = { ru = "Поднимать упавшие серверы", en = "Restart fallen servers" }
+#@ help = { ru = "Что делать, когда сервер упал или не поднялся, а агент зовёт его тул. when_possible — поднять заново, если транспорт умеет: локальный процесс запускается заново, сетевой сервер — новым подключением; never — не поднимать, вызов получает ошибку до перезапуска системы или правки конфига. Отдельному серверу — раздел configs.lift.", en = "What to do when a server fell or did not start and an agent calls its tool. when_possible — start it again if the transport can: a local process is started again, a network server gets a new connection; never — do not, the call gets an error until the system restarts or the config changes. For a single server — the configs.lift section." }
+#@ values = ["when_possible", "never"]
+#@ default = "when_possible"
+lift_default = "when_possible"
+
+#@ title = { ru = "Подъём по серверам", en = "Restart by server" }
+#@ help = { ru = "Имя сервера → when_possible или never (сильнее общей настройки).", en = "Server name → when_possible or never (wins over the common setting)." }
+[configs.lift]
+
 #@ title = { ru = "Обязательность по файлам", en = "Required by file" }
 #@ help = { ru = "Путь файла → true или false: обязательны ли по умолчанию тулы серверов этого файла (точечные пометки сильнее).", en = "File path → true or false: whether tools of this file's servers are required by default (pinpoint marks win)." }
 [configs.file_required]
@@ -36,6 +46,13 @@ discover = true
 #@ template.path = { default = "", title = { ru = "Файл", en = "File" } }
 #@ template.status = { default = "", readonly = true, title = { ru = "Состояние", en = "Status" } }
 [imports]
+
+#@ title = { ru = "Входы серверов", en = "Server inputs" }
+#@ help = { ru = "Значения, которые конфиг сервера подставляет как ${input:id} (так их спрашивает VS Code). Модуль заводит запись сам, когда серверу нужно значение, — впишите его в value; значение хранит ядро в защищённых настройках модуля, в файле — пусто.", en = "Values a server config substitutes as ${input:id} (VS Code asks for them this way). The module adds the entry itself when a server needs a value — fill in value; the kernel keeps it in the module's protected settings, the file stays empty." }
+#@ type = "entities"
+#@ template.value = { type = "secret", default = "" }
+#@ template.description = { default = "", readonly = true }
+[inputs]
 
 #@ title = { ru = "Тулы-аватары", en = "Avatar tools" }
 [tools]
@@ -55,6 +72,10 @@ timeout_sec = 600
 #@ help = { ru = "Тул, который сервер пометил readOnlyHint или idempotentHint, при восстановлении из снимка вызывается заново; иначе — прерывается.", en = "A tool the server marked readOnlyHint or idempotentHint is called again on a snapshot restore; otherwise interrupted." }
 #@ default = true
 trust_annotations = true
+#@ title = { ru = "Тянуть ресурсы по ссылкам", en = "Fetch linked resources" }
+#@ help = { ru = "Сервер ответил ссылкой на свой ресурс (resource_link) — модуль сразу читает его у сервера (resources/read) и кладёт содержимое в ответ: текст текстом, остальное бинарным вложением. Выключено, сервер не отдал или ресурс больше лимита бинарного ответа — в ответе остаётся ссылка.", en = "A server answered with a link to its resource (resource_link) — the module reads it from the server right away (resources/read) and puts the content into the answer: text as text, the rest as a binary attachment. Off, not given by the server, or larger than the binary answer limit — the answer keeps the link." }
+#@ default = true
+resolve_resource_links = true
 
 #@ title = { ru = "Обязательность тулов", en = "Tool required marks" }
 #@ help = { ru = "Таблица [tools.required.<сервер>]: имя тула MCP → true или false. Сильнее всех прочих правил.", en = "Table [tools.required.<server>]: MCP tool name → true or false. Wins over all other rules." }
@@ -151,6 +172,14 @@ login_timeout_sec = 600
 #@ help = { ru = "Имя, под которым модуль регистрируется на сервере авторизации (его увидит человек на странице входа).", en = "The name the module registers under at the authorization server (a person sees it on the sign-in page)." }
 #@ default = "Agent tools over MCP"
 client_name = "Agent tools over MCP"
+#@ title = { ru = "Открывать браузер", en = "Open the browser" }
+#@ help = { ru = "Когда серверу нужен вход, модуль сам открывает браузер этой машины на странице входа. На машине без рабочего стола браузер не открывается — ссылка всё равно приходит оповещением и в ответе вызова.", en = "When a server needs a sign-in, the module opens this machine's browser on the sign-in page itself. On a machine without a desktop no browser opens — the link still comes as a notification and in the call's answer." }
+#@ default = true
+open_browser = true
+#@ title = { ru = "Простой слушателя возврата, с", en = "Redirect listener idle, s" }
+#@ help = { ru = "Слушатель возврата (порт redirect_port) закрывается, если столько секунд не было ни одного входа; следующий вход откроет его снова. С запасом над сроком входа: человек успевает войти, а порт не висит открытым часами.", en = "The redirect listener (redirect_port) closes after this many seconds without any sign-in; the next sign-in opens it again. Well above the sign-in time: a person has time to sign in, and the port does not hang open for hours." }
+#@ default = 3600
+listener_idle_sec = 3600
 
 #@ title = { ru = "Лимиты", en = "Limits" }
 [limits]
@@ -211,6 +240,46 @@ ignore_after = 0
 kill_after = 0
 
 #@ title = { ru = "Запросы сервера к модели", en = "Server requests to the model" }
+#@ title = { ru = "Ингибитор частых запросов", en = "Frequent request inhibitor" }
+#@ help = { ru = "Защита от сервера, который засыпает систему уведомлениями и запросами. Пока сервер шлёт не чаще бесплатного числа в минуту, ингибитор ничего не делает — при нормальной работе его не видно. Сверх этого числа каждое следующее уведомление или запрос ждёт паузу перед обработкой: step_sec × log2(1 + сколько лишних), но не дольше max_pause_sec. Первый лишний — step_sec, восьмой — втрое дольше, тысячный — вдесятеро. Запрос ждёт перед ответом, уведомление — перед чтением следующих сообщений сервера: сломанный или враждебный сервер тормозит сам себя вместо отказов. Так же устроено замедление у веб-серверов (slow down) и «смола» почтовых серверов (tarpit). Лимиты из раздела limits остаются: они отказывают, если ингибитор не помог.", en = "Protection from a server that floods the system with notifications and requests. While a server sends no more than the free number per minute, the inhibitor does nothing — in normal work it is invisible. Above that number every next notification or request waits a pause before it is handled: step_sec × log2(1 + how many extra), but no longer than max_pause_sec. The first extra one waits step_sec, the eighth three times longer, the thousandth ten times. A request waits before its answer, a notification before the server's next messages are read: a broken or hostile server slows itself down instead of getting refusals. Web servers' slow-down and mail servers' tarpit work the same way. The limits section stays: it refuses when the inhibitor did not help." }
+[inhibitor]
+#@ title = { ru = "Включён", en = "Enabled" }
+#@ help = { ru = "Выключено — пауз нет вовсе, остаются только лимиты.", en = "Off — no pauses at all, only the limits stay." }
+#@ default = true
+enabled = true
+#@ title = { ru = "Бесплатных уведомлений в минуту", en = "Free notifications per minute" }
+#@ help = { ru = "Сколько уведомлений (прогресс, журнал) сервер шлёт в минуту без всякой паузы.", en = "How many notifications (progress, log) a server sends per minute with no pause at all." }
+#@ default = 300
+free_notifications_per_min = 300
+#@ title = { ru = "Бесплатных запросов в минуту", en = "Free requests per minute" }
+#@ help = { ru = "Сколько любых запросов сервера к системе в минуту обходятся без паузы.", en = "How many server requests of any kind per minute go without a pause." }
+#@ default = 60
+free_requests_per_min = 60
+#@ title = { ru = "Бесплатных запросов к модели в минуту", en = "Free model requests per minute" }
+#@ help = { ru = "Сколько запросов сервера к модели (sampling) в минуту обходятся без паузы.", en = "How many server requests to the model (sampling) per minute go without a pause." }
+#@ default = 5
+free_llm_per_min = 5
+#@ title = { ru = "Шаг паузы, с", en = "Pause step, s" }
+#@ help = { ru = "Множитель логарифма: пауза = шаг × log2(1 + лишних).", en = "The logarithm's factor: pause = step × log2(1 + extra)." }
+#@ default = 2.0
+step_sec = 2.0
+#@ title = { ru = "Потолок паузы, с", en = "Pause cap, s" }
+#@ help = { ru = "Дольше этого пауза не бывает, сколько бы сервер ни слал.", en = "A pause never gets longer than this, however much a server sends." }
+#@ default = 30
+max_pause_sec = 30
+
+#@ title = { ru = "Журнал серверов", en = "Server logs" }
+[logging]
+#@ title = { ru = "Пересылать журнал", en = "Forward logs" }
+#@ help = { ru = "Строки журнала сервера (notifications/message) — оповещениями системы с уровнем строки. Выключено — серверу не шлётся уровень, строки только считаются в лимиты уведомлений.", en = "Server log lines (notifications/message) become system notifications at the line's level. Off — no level is sent to the server, lines only count toward the notification limits." }
+#@ default = true
+forward = true
+#@ title = { ru = "Уровень журнала", en = "Log level" }
+#@ help = { ru = "С какого уровня сервер шлёт строки (logging/setLevel).", en = "From which level the server sends lines (logging/setLevel)." }
+#@ values = ["debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"]
+#@ default = "warning"
+level = "warning"
+
 [sampling]
 #@ title = { ru = "Потолок ответа, токенов", en = "Answer cap, tokens" }
 #@ help = { ru = "Лимит ответа агента на запрос сервера (регулировка инференса); запрос с меньшим maxTokens — меньше.", en = "Answer limit of the agent on a server request (inference regulation); a request with a smaller maxTokens — smaller." }

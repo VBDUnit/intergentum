@@ -150,3 +150,36 @@ class StartFailuresTest(McpStandCase):
         failed = [n for n in self.notifications(self.kernel) if n.code == 'mcp_tools.server_start_failed']
         self.assertEqual(len(failed), 4)
         self.assertFalse(self.kernel.tools.kernel_tool_exists_atomic('mcp_echo'), 'аватары только от живого')
+
+
+class NoLiftTest(McpStandCase):
+    """Политика подъёма `never` (вопрос В1): упавший сервер не поднимается — вызов получает отказ «поднять модуль не
+    может», процесс новый не запускается."""
+    OVERRIDES = {('configs', 'lift_default'): 'never'}
+
+    async def test_fallen_server_stays_down(self):
+        manager = importlib.import_module('modules.mcp_tools.state').MANAGER
+        finished, _, _ = await self.call('crash')
+        self.assertEqual(finished.outcome, 'error')
+        again, _, _ = await self.call('echo', text='again')
+        self.assertEqual((again.outcome, again.error_code), ('error', 'mcp_tools.server_unavailable'))
+        self.assertIn('cannot be started by the module', again.error_text)
+        self.assertFalse(manager.record('ref').connection.alive())
+
+
+class BrowserActTest(McpStandCase):
+    """Акт `mcp_tools.browser.open` (вопрос В8): зарегистрирован модулем; на Linux без рабочего стола браузер не
+    открывается (иначе `webbrowser` занял бы терминал текстовым браузером) — честное `False`."""
+    WAIT_FOR = ()
+
+    async def test_headless_linux_does_not_open(self):
+        import contextlib
+        import sys
+        from tests._support import world
+        if not sys.platform.startswith('linux'):
+            self.skipTest('проверка безголового Linux')
+        act = self.kernel.acts.kernel_get_act_atomic('mcp_tools.browser.open')
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(world.env_override('DISPLAY', None))
+            stack.enter_context(world.env_override('WAYLAND_DISPLAY', None))
+            self.assertIs(act.run('http://127.0.0.1:1/never').value, False)

@@ -5,8 +5,9 @@
 `mcp_`), каскад обязательности и порог `optional_over`, мусор в выводе сервера, битые и повторные записи."""
 import importlib
 import json
+import os
 
-from tests.stand.mcp_tools._support import PYTHON, SERVER, McpStandCase, server_entry
+from tests.stand.mcp_tools._support import PYTHON, SERVER, STAND_DEADLINE, McpStandCase, as_module, module_dir, server_entry
 
 VSCODE = json.dumps({'servers': {'vs': {'type': 'stdio', 'command': PYTHON, 'args': [SERVER, '--no-extras']}}})
 ZED = '// zed settings\n' + json.dumps({'context_servers': {'zed': {'command': {'path': PYTHON, 'args': [SERVER]}}}})
@@ -90,3 +91,35 @@ class NoiseAndBrokenTest(McpStandCase):
         self.assertTrue(any('уже описан' in text for text in errors))
         manager = importlib.import_module('modules.mcp_tools.state').MANAGER
         self.assertEqual(manager.order, ('ref',))
+
+
+class VariablesTest(McpStandCase):
+    """Подстановка переменных (вопрос В2): `${env:ИМЯ}` — из окружения хозяина; `${input:id}` без значения — сервер не
+    поднимается, запись `[inputs.<id>]` заводится сама; значение вписано — следующий вызов поднимает сервер с ним."""
+    WAIT_FOR = ()
+
+    def servers(self):
+        return {'ref': server_entry('--delay', '${env:MCP_STAND_DELAY}', '--log', '${input:log_path}')}
+
+    async def asyncSetUp(self):
+        import contextlib
+        from tests._support import world
+        stack = contextlib.ExitStack()
+        stack.enter_context(world.env_override('MCP_STAND_DELAY', '0'))
+        self.addCleanup(stack.close)
+        await super().asyncSetUp()
+
+    async def test_env_and_inputs(self):
+        manager = importlib.import_module('modules.mcp_tools.state').MANAGER
+        ok = await self.wait_for(lambda: manager.record('ref').state == 'failed', STAND_DEADLINE)
+        self.assertTrue(ok)
+        self.assertIn('log_path', manager.record('ref').failure)
+        with open(os.path.join(module_dir(), 'settings.toml'), encoding='utf-8') as stream:
+            self.assertIn('[inputs.log_path]', stream.read())
+        with as_module('tester'):
+            await self.kernel.modules.kernel_update_module_settings_async(
+                'mcp_tools', {('inputs.log_path', 'value'): self.log_path()})
+        await self.wait_tools('echo')
+        finished, texts, _ = await self.call('echo', text='с входом')
+        self.assertEqual(texts[-1], 'с входом', finished.error_text)
+        self.assertTrue(any(m.get('method') == 'tools/call' for m in self.received()), 'лог — по подставленному пути')

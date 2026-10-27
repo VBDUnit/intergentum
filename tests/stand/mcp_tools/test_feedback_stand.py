@@ -46,3 +46,63 @@ class LimitsTest(McpStandCase):
         import importlib
         record = importlib.import_module('modules.mcp_tools.state').MANAGER.record('ref')
         return record.connection is None or not record.connection.alive()
+
+
+class ServerLogTest(McpStandCase):
+    """Журнал сервера (вопрос В4): после рукопожатия — `logging/setLevel` с уровнем настроек; строки журнала —
+    оповещения ядра `mcp_tools.server_log` с уровнем строки; выключено — уровень не шлётся, оповещений нет."""
+
+    def servers(self):
+        return {'ref': server_entry('--log', self.log_path())}
+
+    async def test_log_lines_become_notifications(self):
+        from kernel.notifications import SEVERITY_ERROR
+        levels = [m['params']['level'] for m in self.received() if m.get('method') == 'logging/setLevel']
+        self.assertEqual(levels, ['warning'])
+        finished, _, _ = await self.call('log', count='2', level='error')
+        self.assertEqual(finished.outcome, 'result')
+        ok = await self.wait_for(lambda: len(self.logs()) == 2)
+        self.assertTrue(ok, self.logs())
+        self.assertEqual({n.severity for n in self.logs()}, {SEVERITY_ERROR})
+        self.assertIn("'ref' [ref]: log line 1", str(self.logs()[-1].payload))
+
+    def logs(self):
+        return [n for n in self.kernel.notifications.ring_snapshot() if n.code == 'mcp_tools.server_log']
+
+
+class ServerLogOffTest(ServerLogTest):
+    OVERRIDES = {('logging', 'forward'): False}
+
+    async def test_log_lines_become_notifications(self):
+        self.assertFalse([m for m in self.received() if m.get('method') == 'logging/setLevel'])
+        await self.call('log', count='2', level='error')
+        self.assertEqual(self.logs(), [])
+
+
+class InhibitorTest(McpStandCase):
+    """Логарифмический ингибитор (вопрос В3): сверх бесплатного числа уведомлений в минуту чтение канала ждёт паузу —
+    вызов, за которым сервер шлёт поток журнала, заметно медленнее; выключен — пауз нет. Уведомления не теряются."""
+    OVERRIDES = {('inhibitor', 'free_notifications_per_min'): 3, ('inhibitor', 'step_sec'): 0.5}
+    COUNT = 7
+
+    async def timed_log_call(self):
+        import time
+        started = time.monotonic()
+        finished, texts, _ = await self.call('log', count=str(self.COUNT), level='warning')
+        self.assertEqual(texts[-1], 'logged')
+        return time.monotonic() - started
+
+    def logs(self):
+        return [n for n in self.kernel.notifications.ring_snapshot() if n.code == 'mcp_tools.server_log']
+
+    async def test_pauses_grow_over_the_free_number(self):
+        self.assertGreater(await self.timed_log_call(), 2.0)
+        self.assertEqual(len(self.logs()), self.COUNT, 'уведомления дошли все, только позже')
+
+
+class InhibitorOffTest(InhibitorTest):
+    OVERRIDES = {**InhibitorTest.OVERRIDES, ('inhibitor', 'enabled'): False}
+
+    async def test_pauses_grow_over_the_free_number(self):
+        self.assertLess(await self.timed_log_call(), 1.5)
+        self.assertEqual(len(self.logs()), self.COUNT)

@@ -55,6 +55,9 @@ TOOLS = [
     {'name': 'roots', 'description': 'Ask the client for its roots.', 'inputSchema': {'type': 'object'}},
     {'name': 'grow', 'description': 'Add a tool and tell the client.', 'inputSchema': {'type': 'object'}},
     {'name': 'shrink', 'description': 'Remove the added tool and tell the client.', 'inputSchema': {'type': 'object'}},
+    {'name': 'links', 'description': 'Answer with links to resources.', 'inputSchema': {'type': 'object'}},
+    {'name': 'log', 'description': 'Write log messages to the client, then finish.',
+     'inputSchema': {'type': 'object', 'properties': {'count': {'type': 'integer'}, 'level': {'type': 'string'}}}},
     {'name': 'sample', 'description': 'Ask the client model a question.',
      'inputSchema': {'type': 'object', 'properties': {'question': {'type': 'string'}}, 'required': ['question']}},
 ]
@@ -101,6 +104,15 @@ class Server:
         return self.pending.pop(request_id)[1]
 
     def call(self, request_id, name, args):
+        if name == 'links':
+            return {'content': [{'type': 'resource_link', 'uri': uri, 'name': uri.rpartition('/')[2]}
+                                for uri in ('file:///readme', 'file:///photo.png', 'file:///missing')]}
+        if name == 'log':
+            for number in range(int(args.get('count', 1))):
+                self.send({'jsonrpc': '2.0', 'method': 'notifications/message',
+                           'params': {'level': args.get('level', 'warning'), 'logger': 'ref',
+                                      'data': f'log line {number}'}})
+            return {'content': [{'type': 'text', 'text': 'logged'}]}
         if name == 'echo':
             return {'content': [{'type': 'text', 'text': args.get('text', '')}]}
         if name == 'add':
@@ -210,7 +222,7 @@ class Server:
             version = self.options.version or message['params']['protocolVersion']
             capabilities = {'tools': {'listChanged': True}}
             if not self.options.no_extras:
-                capabilities.update({'resources': {}, 'prompts': {}})
+                capabilities.update({'resources': {}, 'prompts': {}, 'logging': {}})
             self.result(message['id'], {'protocolVersion': version, 'capabilities': capabilities,
                                         'serverInfo': {'name': 'reference', 'version': '1.2.3'}})
         elif method == 'tools/list':
@@ -224,6 +236,17 @@ class Server:
         elif method == 'resources/list':
             self.result(message['id'], {'resources': [{'uri': 'file:///readme', 'name': 'readme',
                                                        'description': 'The readme'}]})
+        elif method == 'resources/read':
+            uri = (message.get('params') or {}).get('uri')
+            if uri == 'file:///readme':
+                self.result(message['id'], {'contents': [{'uri': uri, 'mimeType': 'text/plain', 'text': 'read me'}]})
+            elif uri == 'file:///photo.png':
+                self.result(message['id'], {'contents': [{'uri': uri, 'mimeType': 'image/png', 'blob': PNG}]})
+            else:
+                self.send({'jsonrpc': '2.0', 'id': message['id'],
+                           'error': {'code': -32002, 'message': 'resource not found'}})
+        elif method == 'logging/setLevel':
+            self.result(message['id'], {})
         elif method == 'prompts/list':
             self.result(message['id'], {'prompts': [{'name': 'review', 'description': 'Review code'}]})
         elif method == 'tools/call':

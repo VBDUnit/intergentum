@@ -73,6 +73,39 @@ class RootsTest(McpStandCase):
         self.assertIn('file:///home/y', texts[-1])
 
 
+class ResourceLinksTest(McpStandCase):
+    """Ссылки на ресурсы (вопрос В5): текст и картинка вытянуты `resources/read` в чанки; ресурс, которого нет, —
+    ссылка с метой `mcp.resource_uri`."""
+
+    def servers(self):
+        return {'ref': server_entry('--log', self.log_path())}
+
+    async def test_links_are_read_or_kept(self):
+        finished, _, messages = await self.call('links')
+        self.assertEqual(finished.outcome, 'result', finished.error_text)
+        chunks = messages[-1].chunks
+        self.assertEqual([getattr(chunk, 'text', None) for chunk in chunks][0], 'read me')
+        self.assertFalse(hasattr(chunks[1], 'text'), 'картинка — бинарным чанком')
+        self.assertIn('file:///missing', chunks[2].text)
+        meta = {key.name: value for key, value in chunks[2].meta.all_pairs_raw()}
+        self.assertEqual(meta.get('mcp.resource_uri'), 'file:///missing', meta)
+        reads = [m for m in self.received() if m.get('method') == 'resources/read']
+        self.assertEqual(len(reads), 3)
+        self.assert_no_warnings(self.kernel)
+
+
+class ResourceLinksOffTest(McpStandCase):
+    OVERRIDES = {('tools', 'resolve_resource_links'): False}
+
+    def servers(self):
+        return {'ref': server_entry('--log', self.log_path())}
+
+    async def test_links_stay_links(self):
+        _, _, messages = await self.call('links')
+        self.assertTrue(all('resource' in chunk.text for chunk in messages[-1].chunks))
+        self.assertFalse([m for m in self.received() if m.get('method') == 'resources/read'])
+
+
 class ListChangedTest(McpStandCase):
     async def test_tools_list_changed_resyncs_avatars(self):
         await self.call('grow')

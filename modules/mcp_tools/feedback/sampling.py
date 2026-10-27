@@ -109,6 +109,7 @@ async def on_create_message(connection, request):
     settings = connection.settings
     params = request.params or {}
     text = prompt_text(params)
+    await connection.inhibit_async(limits.LLM)
     try:
         connection.limiter.check(limits.LLM, len(text), settings.limits.max_llm_request_len)
     except limits.Refused as refused:

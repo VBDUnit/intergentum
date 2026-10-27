@@ -79,7 +79,7 @@ class StdioTransport(Transport):
                 if data is None:
                     return
                 if data:
-                    sink(data)
+                    await sink(data)
         finally:
             if ctx.is_alive:
                 await self.act(act_names.STDIO_READ_FINISH_ACT_NAME).run_async(reader, hints=HINTS)
@@ -97,10 +97,10 @@ class StdioTransport(Transport):
                 self.on_closed('сервер закрыл свой вывод' if not rest
                                else f'сервер закрыл вывод посреди сообщения ({rest} байт не дошли)')
 
-    def _feed(self, data):
+    async def _feed(self, data):
         items = self.framer.feed(data)
         if items:
-            self.on_items(items)
+            await self.on_items(items)
 
     async def _pump_stderr(self):
         try:
@@ -108,7 +108,7 @@ class StdioTransport(Transport):
         finally:
             self._pumped[1].set()
 
-    def _keep_tail(self, data):
+    async def _keep_tail(self, data):
         limit = self.settings.stdio.stderr_tail_kb * 1024
         if limit <= 0:
             return

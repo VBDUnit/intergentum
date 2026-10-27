@@ -49,13 +49,3 @@ def on_progress(connection, notification):
 
 def _number(value):
     return int(value) if isinstance(value, float) and value.is_integer() else value
-
-
-def on_log(connection, notification):
-    """Обработчик `notifications/message` (журнал сервера): к вызову не привязан, содержимое оператору нельзя
-    (Redaction §14а) — только учёт в лимитах уведомлений (вопрос В4 ночного файла)."""
-    try:
-        connection.limiter.check(limits.NOTIFICATION)
-    except limits.Refused:
-        pass                                        # превышение уже доложено лимитами; журнал и так не хранится
-    return None

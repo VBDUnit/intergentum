@@ -15,6 +15,8 @@ SAMPLING_WAITS = None
 RESTORED_ROOMS = None
 #: Наблюдатели файлов конфигов (ресурсы модуля: закрываются при выгрузке и при смене списка).
 WATCHERS = ()
+#: Свои акты модуля (имена — для снятия в `unload`).
+ACTS = ()
 #: Идущие входы OAuth: имя сервера → поток входа (один на сервер).
 OAUTH_FLOWS = None
 #: Общее для входов OAuth: приёмник возврата (`'receiver'`), идущие обновления токенов (`('refresh', сервер)`).
@@ -23,7 +25,7 @@ OAUTH_SHARED = None
 
 def reset():
     global CTX, SETTINGS, ADAPTERS, MANAGER, SUBSCRIPTIONS, SAMPLING_WAITS, RESTORED_ROOMS, WATCHERS, OAUTH_FLOWS, \
-        OAUTH_SHARED
+        OAUTH_SHARED, ACTS
     from sync.collections_rw import ReadWriteDict
     CTX = None
     SETTINGS = None
@@ -33,5 +35,6 @@ def reset():
     SAMPLING_WAITS = ReadWriteDict('mcp_tools.sampling_waits')
     RESTORED_ROOMS = ReadWriteDict('mcp_tools.restored_rooms')
     WATCHERS = ()
+    ACTS = ()
     OAUTH_FLOWS = ReadWriteDict('mcp_tools.oauth_flows')
     OAUTH_SHARED = ReadWriteDict('mcp_tools.oauth_shared')

@@ -7,14 +7,22 @@
 постоянный (зарегистрированный клиент годен, пока адрес возврата тот же). Возврат разводится по `state` — у каждого
 потока входа свой; чужой или устаревший `state` — страница ошибки, поток не трогается.
 
-Слушатель поднимается первым входом и живёт до выгрузки модуля (`close_async` из подготовки к выгрузке): закрывать
-его по концу последнего входа значило бы гонку с входом, который начался в ту же минуту. Слушает только адрес
-возврата (по умолчанию 127.0.0.1). Подъём — задача модуля, общая для одновременных входов; не вышел (порт занят) —
-причина отдаётся входам, следующий вход пробует заново.
+Слушатель поднимается первым входом и закрывается после простоя `[oauth].listener_idle_sec` (час: с запасом над
+сроком входа) — или при выгрузке модуля. Слушает только адрес возврата (по умолчанию 127.0.0.1). Подъём — задача
+модуля, общая для одновременных входов; не вышел (порт занят) — причина отдаётся входам, следующий вход пробует
+заново.
+
+Простой без гонок: вход берёт приёмник в аренду (`acquire_async` … `release`), счётчик аренд — `Atomic`. Сторож
+простоя закрывает слушатель, только если аренд ноль и простой вышел, и только атомарным переходом счётчика 0 → −1
+(«закрывается»): вход, пришедший в эту минуту, ждёт конца закрытия и поднимает слушатель заново, а не получает
+закрытый.
 """
 from kernel.acts.errors import ActRefusedError
+from kernel.clock import ClockWaitAbandonedError
 from modules.mcp_tools.lib.mcpwire import oauth as wire
 from modules.mcp_tools.transports.base import HINTS
+from sync.async_floor import AsyncManualResetEvent
+from sync.atomic import Atomic
 from sync.collections_rw import ReadWriteDict
 
 LISTEN = 'net.http_server.listen'
@@ -30,8 +38,11 @@ PAGE_DONE = ('<!doctype html><meta charset="utf-8"><title>OK</title>'
              '<p>Вход выполнен, окно можно закрыть.</p><p>Signed in, you can close this window.</p>')
 PAGE_FAILED = ('<!doctype html><meta charset="utf-8"><title>Error</title>'
                '<p>Вход не выполнен: {reason}</p><p>Sign-in failed: {reason}</p>')
-#: Ключ единственного подъёма в словаре подъёмов.
+#: Ключи словаря задач приёмника: единственный подъём, единственный сторож простоя.
 START = 'start'
+WATCH = 'watch'
+#: Счётчик аренд в состоянии «закрывается».
+CLOSING = -1
 
 
 def _escape(text):
@@ -45,6 +56,53 @@ class CallbackReceiver:
         self._starts = ReadWriteDict('mcp_tools.oauth_listener')     # START → задача подъёма (одна на раз)
         self._talon = None
         self._closed = False
+        self._leases = Atomic(0)
+        self._last_release = Atomic(None)
+        self._settled = AsyncManualResetEvent('mcp_tools.oauth_listener_settled')    # не идёт закрытие
+        self._settled.set()
+
+    async def acquire_async(self):
+        """Взять приёмник в аренду на время входа; идёт закрытие по простою — дождаться его конца."""
+        while True:
+            leases = self._leases.get()
+            if leases == CLOSING:
+                await self._settled.wait(lambda: self.ctx.is_alive)
+                continue
+            if self._leases.compare_exchange(leases, leases + 1) == leases:
+                return None
+
+    def release(self, settings):
+        """Вернуть аренду; последняя — запустить сторожа простоя (один на приёмник)."""
+        self._last_release.set(self.ctx.kernel_get_coarse_time_atomic().work)
+        if self._leases.decrement() == 1:
+            self._starts.get_or_add(WATCH, lambda: self.ctx.kernel_spawn_task_non_atomic(
+                self._watch_idle_async, settings.oauth.listener_idle_sec, name='mcp: простой слушателя OAuth'))
+
+    async def _watch_idle_async(self, idle):
+        """Сторож простоя: спит до конца простоя; аренд нет и простой вышел — закрыть (0 → −1 → закрыть → 0), иначе
+        спать дальше. Запись о себе сторож убирает, пока счётчик в «закрывается»: ни один `release` не увидит
+        уходящего сторожа вместо нового."""
+        never = AsyncManualResetEvent('mcp_tools.oauth_idle')
+        try:
+            while self.ctx.is_alive and not self._closed:
+                last = self._last_release.get()
+                left = idle - (self.ctx.kernel_get_coarse_time_atomic().work - last) if last is not None else idle
+                if left > 0 or self._leases.compare_exchange(0, CLOSING) != 0:
+                    await self.ctx.kernel_create_stopwatch_atomic(max(left, 1.0)).wait_async(
+                        never, sanity=lambda: self.ctx.is_alive and not self._closed)
+                    continue
+                self._settled.clear()
+                try:
+                    self._starts.try_remove(WATCH)
+                    await self._close_listener_async()
+                    self._starts.try_remove(START)
+                finally:
+                    self._leases.set(0)
+                    self._settled.set()
+                return None
+        except ClockWaitAbandonedError:
+            self._starts.try_remove(WATCH)
+        return None
 
     async def address_async(self, settings):
         """Адрес возврата; слушатель поднят (этим вызовом или раньше). Не поднялся — `OSError` с причиной."""
@@ -125,6 +183,9 @@ class CallbackReceiver:
 
     async def close_async(self):
         self._closed = True
+        await self._close_listener_async()
+
+    async def _close_listener_async(self):
         talon, self._talon = self._talon, None
         if talon is not None:
             try:

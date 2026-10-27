@@ -165,7 +165,7 @@ class OAuthTest(HttpStandCase):
     FLAGS = ('--oauth', '--token-uses', '4', '--no-get')
     WAIT_FOR = ()
     REDIRECT_PORT = free_port()
-    OVERRIDES = {('oauth', 'redirect_port'): REDIRECT_PORT}
+    OVERRIDES = {('oauth', 'redirect_port'): REDIRECT_PORT, ('oauth', 'open_browser'): False}
 
     async def test_sign_in_and_refresh(self):
         import asyncio
@@ -201,7 +201,7 @@ class OAuthTwoServersTest(HttpStandCase):
     FLAGS = ('--oauth', '--no-get')
     WAIT_FOR = ()
     REDIRECT_PORT = free_port()
-    OVERRIDES = {('oauth', 'redirect_port'): REDIRECT_PORT}
+    OVERRIDES = {('oauth', 'redirect_port'): REDIRECT_PORT, ('oauth', 'open_browser'): False}
 
     def servers(self):
         url = f'http://127.0.0.1:{self.port}{self.PATH}'
@@ -229,6 +229,24 @@ class OAuthTwoServersTest(HttpStandCase):
         for name in ('echo', 'mcp_echo'):
             finished, texts, _ = await self.call(name, text=name)
             self.assertEqual(texts[-1], name, finished.error_text)
+
+
+
+class OAuthIdleTest(OAuthTest):
+    """Слушатель возврата закрывается после простоя (вопрос В9): вход прошёл, через `listener_idle_sec` порт закрыт."""
+    REDIRECT_PORT = free_port()
+    OVERRIDES = {('oauth', 'redirect_port'): REDIRECT_PORT, ('oauth', 'open_browser'): False,
+                 ('oauth', 'listener_idle_sec'): 2}
+
+    async def test_sign_in_and_refresh(self):
+        import socket
+        await super().test_sign_in_and_refresh()
+
+        def closed():
+            with socket.socket() as probe:
+                return probe.connect_ex(('127.0.0.1', self.REDIRECT_PORT)) != 0
+        self.assertFalse(closed(), 'сразу после входа слушатель ещё открыт')
+        self.assertTrue(await self.wait_for(closed, STAND_DEADLINE), 'простой вышел — порт закрыт')
 
 
 if __name__ == '__main__':

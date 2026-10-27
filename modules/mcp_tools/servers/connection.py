@@ -15,6 +15,7 @@
 from kernel.clock import ClockWaitAbandonedError
 from kernel.notifications import SEVERITY_WARNING
 from modules.mcp_tools.feedback import limits
+from modules.mcp_tools.feedback.inhibitor import Inhibitor, pause_async
 from modules.mcp_tools.lib import mcpwire
 from modules.mcp_tools.lib.mcpwire import framing, session as wire_session, tools as wire_tools, versions
 from modules.mcp_tools.lib.mcpwire.errors import INTERNAL_ERROR
@@ -50,7 +51,8 @@ class RequestRefused(Exception):
 class ServerConnection:
     """`capabilities` — что клиент объявляет серверу (`client_capabilities`); `requests` и `notifications` —
     обработчики запросов и уведомлений сервера по методу (ставит менеджер серверов); `progress` — токены прогресса
-    идущих вызовов → активность вызова; `limiter` — лимиты обратной связи этой жизни сервера."""
+    идущих вызовов → активность вызова; `limiter` — лимиты обратной связи этой жизни сервера; `inhibitor` —
+    логарифмический ингибитор (пауза зачастившему серверу)."""
 
     def __init__(self, ctx, server, settings, capabilities=None):
         self.ctx = ctx
@@ -78,6 +80,7 @@ class ServerConnection:
         self.capabilities = capabilities or {}
         self.progress = ReadWriteDict(f'mcp_tools.progress.{server.name}')
         self.limiter = limits.Limiter(ctx, server.name, settings, self._kill)
+        self.inhibitor = Inhibitor(ctx, settings)
 
     @property
     def liftable(self):
@@ -181,7 +184,13 @@ class ServerConnection:
 
     # --- входящее ---
 
-    def _on_items(self, items):
+    async def inhibit_async(self, kind):
+        """Пауза ингибитора перед обработкой запроса вида `kind`; смерть соединения её прерывает."""
+        await pause_async(self.ctx, self.inhibitor.pause(kind), self.dead, lambda: self.ctx.is_alive)
+
+    async def _on_items(self, items):
+        """Принятые кадры → обработка по одному; после уведомления сверх бесплатного числа — пауза ингибитора до
+        следующего кадра (насос транспорта ждёт этот вызов — сервер упирается в свой канал)."""
         for item in items:
             if isinstance(item, framing.BadFrame):
                 self.bad_frames += 1
@@ -190,7 +199,9 @@ class ServerConnection:
                                                   f'сервер MCP {self.server.name!r} пишет в канал не протокол '
                                                   f'(код {item.code}: {item.reason}); такие строки пропускаются')
                 continue
-            self._dispatch(self.session.receive(item))
+            pause = self._dispatch(self.session.receive(item))
+            if pause:
+                await pause_async(self.ctx, pause, self.dead, lambda: self.ctx.is_alive)
 
     def _dispatch(self, event):
         if isinstance(event, wire_session.Reply):
@@ -202,11 +213,14 @@ class ServerConnection:
             handler = self.notifications.get(event.notification.method)
             if handler is not None:
                 handler(self, event.notification)
+            return self.inhibitor.pause(limits.NOTIFICATION)
+        return 0.0
 
     async def _answer(self, request):
         """Запрос сервера: лимиты вида `request`, затем обработчик метода (`ping` — сам); нет обработчика — «метод не
         поддерживается»; отказ обработчика — ответ-ошибка с его кодом."""
         try:
+            await self.inhibit_async(limits.REQUEST)
             self.limiter.check(limits.REQUEST)
             handler = self.requests.get(request.method)
             if request.method == wire_session.PING:

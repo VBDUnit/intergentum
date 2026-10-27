@@ -12,8 +12,9 @@
 2. Нет или обновить не вышло — поток входа (`LoginFlow`, один на сервер на всё время входа): метаданные ресурса
    и сервера авторизации, клиент (заданный `[auth.<сервер>].client_id` / секретом `client_secret` либо
    динамическая регистрация — запомненный по адресу возврата), общий приёмник возврата модуля (`callback.py`),
-   ссылка входа с PKCE. Ссылку получает человек: WARNING
-   `mcp_tools.oauth_login_required` и текст отказа вызова (агент передаст её человеку). Запрос, получивший `401`,
+   ссылка входа с PKCE. Ссылку получает человек: браузер этой машины открывается на ней сам
+   (`[oauth].open_browser`, акт `mcp_tools.browser.open`), плюс WARNING `mcp_tools.oauth_login_required` и текст
+   отказа вызова (агент передаст её человеку). Запрос, получивший `401`,
    отказывает сразу со ссылкой — вход не держит ни подъём серверов, ни вызов.
 3. Браузер вернулся с кодом — обмен на токены, токены — в защищённые настройки модуля (прямые двери ядра,
    навык `modules` §7а путь 2: выданный сервером токен — не настройка), сервер поднимается заново, аватары
@@ -28,6 +29,7 @@ from kernel.acts.errors import ActNotRegisteredError, ActRefusedError
 from kernel.clock import ClockWaitAbandonedError
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from modules.mcp_tools import state, texts
+from modules.mcp_tools.acts import BROWSER_OPEN
 from modules.mcp_tools.auth.static import StaticHeaders
 from modules.mcp_tools.lib.mcpwire import oauth as wire
 from modules.mcp_tools.lib.mcpwire import urls
@@ -211,9 +213,12 @@ class LoginFlow:
         ctx, server = self.ctx, self.server
         callbacks = receiver(ctx)
         expected = None
+        leased = False
         try:
             params = wire.parse_challenge(challenge)
             plan = await self._discover_async(params)
+            await callbacks.acquire_async()
+            leased = True
             redirect = await callbacks.address_async(self.settings)
             client = await self._client_async(plan, redirect)
             verifier = self._random()
@@ -225,6 +230,8 @@ class LoginFlow:
                                               plan['scope'])
             ctx.kernel_notify_atomic(SEVERITY_WARNING, 'mcp_tools.oauth_login_required',
                                      f'сервер MCP {server.name!r} требует входа: откройте ссылку {self.url}')
+            if self.settings.oauth.open_browser:
+                ctx.kernel_get_act_atomic(BROWSER_OPEN).run(self.url, hints=HINTS)      # не открылся — есть ссылка
             self.ready.set()
             arrived = await ctx.kernel_create_stopwatch_atomic(self.settings.oauth.login_timeout_sec).wait_async(
                 self._arrived, sanity=lambda: ctx.is_alive)
@@ -255,6 +262,8 @@ class LoginFlow:
             self.ready.set()
             if expected is not None:
                 callbacks.forget(expected)
+            if leased:
+                callbacks.release(self.settings)
             flows = state.OAUTH_FLOWS
             if flows is not None:
                 found, current = flows.try_get(server.name)
