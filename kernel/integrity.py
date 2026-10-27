@@ -4,8 +4,9 @@
 записка `design_snapshots_and_world_lock.md` §4): «папка + правило включения + ожидаемый перечень → отчёт».
 
 Один класс для двух клиентов: менеджер модулей сверяет папки модулей с табелем, `Kernel` при сборке — папки `kernel/`
-и `sync/` с таблицей `kernel_table.toml`. Перечень файлов — актами `fs.dir.list`, хеш файла — актом `fs.binary.hash`
-(потоково внутри акта, тело файла в ОЗУ не поднимается); алгоритм выбора путей и сравнения — чистая либа
+и `sync/` с таблицей `kernel_table.toml`. Перечень файлов — актами `fs.dir.list`, хеш бинарного файла — актом
+`fs.binary.hash` (потоково внутри акта, тело файла в ОЗУ не поднимается), текстового — окнами сессии чтения с переводом
+строк, приведённым к `\n` (канон v26.125: выписанное git на Windows с `\r\n` сходится с перечнем по `\n`); алгоритм выбора путей и сравнения — чистая либа
 `kernel/lib/module_hash.py`, общая с dev-инструментами `tools/module_hash.py` и `tools/kernel_table.py`.
 
 Хеш ядра — `digest(перечень)`: md5 канонического текста «путь=хеш» по строкам в порядке путей. Перечень ядра считается
@@ -35,11 +36,31 @@ class KernelIntegrityError(RuntimeError):
 class IntegrityChecker:
     """Перечень папки по правилу включения и сверка с ожидаемым — через менеджер актов данного ядра."""
 
-    __slots__ = ('_lister', '_hasher')
+    __slots__ = ('_lister', '_hasher', '_open', '_read', '_close')
 
     def __init__(self, acts):
         self._lister = acts.kernel_get_act_atomic(act_names.FS_DIR_LIST_ACT_NAME)
         self._hasher = acts.kernel_get_act_atomic(act_names.FS_BINARY_HASH_ACT_NAME)
+        self._open = acts.kernel_get_act_atomic(act_names.FS_FILE_SESSION_OPEN_ACT_NAME)
+        self._read = acts.kernel_get_act_atomic(act_names.FS_FILE_SESSION_READ_ACT_NAME)
+        self._close = acts.kernel_get_act_atomic(act_names.FS_FILE_SESSION_CLOSE_ACT_NAME)
+
+    def file_digest(self, path):
+        """md5 файла по правилу либы (арх 060 «Детерминизм», канон v26.125): бинарь по имени — актом хеша, потоково
+        внутри акта, байт в байт; текст и неизвестное — окнами сессии чтения в `FileDigest` (перевод строк текста
+        приводится к `\\n`, неизвестное решает содержимое)."""
+        if module_hash.kind_by_name(path) == module_hash.KIND_BINARY:
+            return self._hasher.run(path, module_hash.ALGORITHM).value
+        digest = module_hash.FileDigest(path)
+        talon = self._open.run(path, 'read').value
+        try:
+            while True:
+                chunk = self._read.run(talon, module_hash.READ_WINDOW).value
+                if not chunk:
+                    return digest.hexdigest()
+                digest.update(chunk)
+        finally:
+            self._close.run(talon)
 
     def walk(self, folder):
         """Все файлы папки рекурсивно как относительные пути с `/`; каталоги-исключения не обходятся."""
@@ -61,7 +82,7 @@ class IntegrityChecker:
         """Перечень «путь → md5» папки по правилу включения со строкой правила под `RULE_KEY`."""
         out = {module_hash.RULE_KEY: module_hash.rule_digest(include, exclude)}
         for rel in module_hash.select(self.walk(folder), include, exclude):
-            out[rel] = self._hasher.run(os.path.join(folder, *rel.split('/')), module_hash.ALGORITHM).value
+            out[rel] = self.file_digest(os.path.join(folder, *rel.split('/')))
         return out
 
     def check(self, folder, include, exclude, expected):

@@ -9,7 +9,6 @@
 `[module].hash_include` / `hash_exclude` из `settings.toml` модуля — учитываются; строка правила — под ключом
 `[rule]`. `--toml` печатает готовую таблицу `[<имя>.files]` для табеля. Оснастка разработки: файлы читает сама.
 """
-import hashlib
 import os
 import sys
 import tomllib
@@ -43,10 +42,11 @@ def _entries(folder):
 
 
 def _digest(path):
-    digest = hashlib.new(module_hash.ALGORITHM)
+    """md5 файла по правилу либы (канон v26.125: у текста перевод строк приведён к `\\n`, бинарь — байт в байт)."""
+    digest = module_hash.FileDigest(path)
     with open(path, 'rb') as f:
         while True:
-            chunk = f.read(1 << 20)
+            chunk = f.read(module_hash.READ_WINDOW)
             if not chunk:
                 return digest.hexdigest()
             digest.update(chunk)
