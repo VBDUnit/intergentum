@@ -59,6 +59,11 @@ class SettingsTextError(ModuleSettingsError):
         self.line = line
 
 
+class SettingsSecretTextError(SettingsTextError):
+    """Текст настроек не принят из-за секретного поля: новое значение (секрет текстом не задаётся — только дверью
+    секретного поля, решение 27.10) либо маска у незаданного."""
+
+
 class SettingsChangedError(ModuleSettingsError):
     """Файл настроек изменился с момента чтения: штамп `expect` не совпал с текущим (`current`); файл не тронут."""
 
