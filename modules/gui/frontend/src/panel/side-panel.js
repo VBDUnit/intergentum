@@ -283,6 +283,8 @@ export function createSidePanel(ctx) {
     mount,
     defineKind(kind, desc) { kinds.set(kind, desc); },
     open,
+    /* Содержимое открытой вкладки (что вернул create вида) или null. */
+    contentOf(kind, id) { const t = tabs.get(keyOf(kind, id)); return t ? t.content : null; },
     pin, close, activate,
     /* Цвет вкладки поменялся (цвет активности) — перечитать у вида tone(id). */
     retone(kind, id) { const t = tabs.get(keyOf(kind, id)); if (t && t.tabEl) paintTone(t); },

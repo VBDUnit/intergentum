@@ -300,5 +300,16 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
   c.onHide = () => { c.node = null; };
   c.onLODChanged = setLod;
   c.canScroll = () => ta.scrollHeight > ta.clientHeight + 1;
+  // файлы из ОС, брошенные на ноду GUI (file-drop.js) — вложениями к задаче, как через скрепку; на мелком LOD и в выборе
+  // провайдера — нельзя (поля задачи не видно)
+  // поле задачи плашки видно всегда на полном LOD (кроме выбора провайдера) — нода не «нюхает» перенос
+  c.inputShown = () => !setup && !ta.readOnly;
+  c.attachFiles = (list) => {
+    if (!uploads || setup || ta.readOnly) return false;
+    for (const file of list) addFile(file);
+    hush();
+    ta.focus();
+    return true;
+  };
   return c;
 }

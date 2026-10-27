@@ -39,6 +39,7 @@ import { createDirector } from './director.js';
 import { GraphRec } from './graph-rec.js';
 import { createInView } from './in-view.js';
 import { installDropTarget } from './drop-target.js';
+import { createFileDrop } from './file-drop.js';
 import { installHiddenSync } from './hidden-sync.js';
 import { placeVbdMark } from '../../app/vbd-mark.js';
 
@@ -111,8 +112,9 @@ export function createGraphView(params, ctx) {
         content = installNodeContent(engine, mirror, { feeds: ctx.feeds, commands: ctx.commands, reach: ctx.reach, links: ctx.links, panel: ctx.panel, clipIcon: ASSETS + 'gui/clip.svg' });
         inView = createInView(engine);   // кто в кадре — один хозяин события движка: линии связей и цель перетаскивания
         if (ctx.links && engine.overlay) linksLayer = createLinksLayer(engine, binding, mirror, ctx.links, host, userFly, inView);   // связи
-        // бросок элемента палитры на ноду (движок — Д-34)
-        if (ctx.palettes) dropTarget = installDropTarget({ engine, host, binding, inView, content, palettes: ctx.palettes, wake: () => { engine.wakeUpDude(); Clock.wake(); } });
+        // бросок на ноду (движок — Д-34): элемент палитры; файлы из ОС — вложениями в поле ввода ноды (file-drop.js)
+        const files = ctx.feeds && ctx.feeds.uploads ? createFileDrop({ mirror, content, panel: ctx.panel }) : null;
+        if (ctx.palettes || files) dropTarget = installDropTarget({ engine, host, binding, inView, content, palettes: ctx.palettes, files, wake: () => { engine.wakeUpDude(); Clock.wake(); } });
         if (linksLayer) linkDraw = installLinkDraw({ engine, host, binding, mirror, links: ctx.links, layer: linksLayer, commands: ctx.commands });
         // значок в шапке ноды → меню активности (ручка движка Д-12). Курсор-палец — движок.
         if (ctx.activityMenu) {

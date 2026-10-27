@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* ГРАФ — ЦЕЛЬ ПЕРЕТАСКИВАНИЯ элемента палитры (движок — Д-34).
+/* ГРАФ — ЦЕЛЬ ПЕРЕТАСКИВАНИЯ: элемент палитры или файлы из ОС (движок — Д-34).
 
    Перенос ведёт слой приложения (core/drag-layer.js); граф — одна из целей:
    - начали — модуль отвечает, на кого из НОД В КАДРЕ можно положить (palette_targets с кандидатами; хаб in-view.js);
@@ -8,14 +8,21 @@
      нельзя). В кадр въехали новые (камеру сдвинули, автопрокрутка у края) — досылаем пачкой (engine.addDropTargets).
      На 10 000 нод про все не спрашиваем (владелец, 17.10);
    - двигается — указатель движку (engine.dragPointer: автопан у края видимой части, пан пробелом и средней кнопкой, зум
-     колесом); нода под курсором (engine.nodeAt) «нюхает» его: содержимое ноды тянется к курсору, если можно, и
+     колесом); нода под курсором (engine.nodeAt), если её поле ввода закрыто, «нюхает» его: содержимое ноды тянется к курсору, если можно, и
      отворачивается, если нельзя («кошке невкусную еду под нос»), — сдвиг k·ln(1 + d / d0), пружиной; нода, на которую
      можно, под курсором ещё и подсвечена — эффект тел движка 'highlight' (addNodeEffect; не setHighlight — та одна на
      мир и занята наведением из дерева);
    - отпустили — переспросить модуль про эту ноду (за время переноса могло поменяться) и только потом бросок:
      palette_drop (вызовы тулов печатает модуль gui). Итог «уже было» (already) — реплика у курсора («уже умею» —
      текстом модуля); анимацию — придумать (§9).
-   Узелки и комнаты целями не бывают (nodeAt их не отдаёт). */
+   Узелки и комнаты целями не бывают (nodeAt их не отдаёт).
+
+   Файлы из ОС (слой перетаскивания, payload { kind: 'files' }) — тот же путь: кандидаты, «нюханье», подсветка, автопан.
+   Кто может принять — решает фронтенд сам и сразу (спрашивать модуль не о чем): живой агент или тул — у его ленты
+   есть поле ввода; GUI-нода — у плашки поле задачи с вложениями. Права на отправку проверит бекенд при отправке, как
+   у скрепки. Отпустили на ноду — файлы встают вложениями в её поле ввода (не отправляются): лента ноды на полном LOD —
+   прямо в ней; нода мелкая или содержимое не показано — лента активности открывается в правой панели и файлы — туда.
+   Над открытым полем ввода файл принимает само поле (слой бросок не трогает). */
 
 import { DragLayer } from '../../core/drag-layer.js';
 import { t } from '../../core/lang/index.js';
@@ -25,8 +32,8 @@ import { dropTexts as DT } from './texts.js';
 const SNIFF = { K: 24, D0: 40, MAX: 56, SPRING: 0.22 };   // ×3–4 к первой пробе (владелец, 19.10)
 const ASK_MS = 120;   // досылка кандидатов — пачкой, не чаще
 
-export function installDropTarget({ engine, host, binding, inView, content, palettes, wake }) {
-  let s = null;   // { key, item, allow: Set, asked: Set, pend: Set, timer, over, x, y }
+export function installDropTarget({ engine, host, binding, inView, content, palettes, files, wake }) {
+  let s = null;   // { kind, key, item, allow: Set, asked: Set, pend: Set, timer, over, x, y }
   // подсветка ноды под курсором (dragover): тело и хэндл эффекта движка
   let hl = { b: -1, h: -1 };
   function lightTo(act) {
@@ -41,13 +48,16 @@ export function installDropTarget({ engine, host, binding, inView, content, pale
   // точка над ОТКРЫТОЙ частью графа: не за краем и не под панелью поверх графа (setViewInsets) — ноды под панелью не цели
   const overGraph = (x, y, r) => { const ins = engine.getViewInsets(); return x >= ins.left && y >= ins.top && x <= r.width - ins.right && y <= r.height - ins.bottom; };
 
-  // кандидаты → модуль → можно; ответ на прошлую сессию — мимо
+  // кандидаты → кто может принять (палитра — модуль, файлы — сразу) → можно; ответ на прошлую сессию — мимо
+  const allowed = (sess, list) => (sess.kind === 'files'
+    ? Promise.resolve(new Set(list.filter((a) => files.accepts(a))))
+    : palettes.targets(sess.key, sess.item, list));
   function ask(acts) {
     const sess = s;
     const list = acts.filter((a) => a && !sess.asked.has(a));
     if (!list.length) return;
     for (const a of list) sess.asked.add(a);
-    palettes.targets(sess.key, sess.item, list).then((ok) => {
+    allowed(sess, list).then((ok) => {
       if (s !== sess) return;
       const refs = [];
       for (const a of ok) { sess.allow.add(a); const r = refOf(a); if (r) refs.push(r); }
@@ -66,8 +76,12 @@ export function installDropTarget({ engine, host, binding, inView, content, pale
   // --- «нюханье» ---
   const sniffs = new Map();   // el → { x, y, tx, ty }
   let raf = 0;
+  // Поле ввода ноды открыто — содержимое не «нюхает»: сдвиг увёл бы поле из виду, а в него как раз несут файл
+  // (владелец, 27.10). Подсветка остаётся.
+  const inputShown = (act) => { const c = content.contentOf(act); return !!(c && c.inputShown && c.inputShown()); };
   function sniffTo(act) {
     for (const v of sniffs.values()) { v.tx = 0; v.ty = 0; }
+    if (act && inputShown(act)) act = null;
     const el = act ? content.elOf(act) : null, i = act ? binding.nodeOfActivity(act) : -1;
     if (el && i >= 0 && s) {
       const r = engine.screenRectOf(i);
@@ -97,8 +111,8 @@ export function installDropTarget({ engine, host, binding, inView, content, pale
 
   const off = DragLayer.addTarget({
     start(payload, cx, cy) {
-      if (!payload || payload.kind !== 'palette') return;
-      s = { key: payload.key, item: payload.item, allow: new Set(), asked: new Set(), pend: new Set(), timer: 0, over: null, x: cx, y: cy };
+      if (!payload || !((payload.kind === 'palette' && palettes) || (payload.kind === 'files' && files))) return;
+      s = { kind: payload.kind, payload, key: payload.key, item: payload.item, allow: new Set(), asked: new Set(), pend: new Set(), timer: 0, over: null, x: cx, y: cy };
       engine.setDropTargets({ allow: [] });
       ask(inViewActs(inView.ids()));
       wake();
@@ -114,12 +128,24 @@ export function installDropTarget({ engine, host, binding, inView, content, pale
       lightTo(s.over);
       wake();
     },
+    // файлы из ОС: можно ли бросить в эту точку (курсор «копировать» или «нельзя» у браузера)
+    accepts(cx, cy) {
+      if (!s || s.kind !== 'files') return false;
+      const [x, y, r] = hostXY(cx, cy);
+      if (!overGraph(x, y, r)) return false;
+      const act = actOf(engine.nodeAt(x, y));
+      return !!act && files.accepts(act);
+    },
     async drop(cx, cy) {
       if (!s) return null;
       const sess = s, [x, y, r] = hostXY(cx, cy);
       if (!overGraph(x, y, r)) return null;   // не над открытой частью графа — не моё
       const act = actOf(engine.nodeAt(x, y));
       if (!act) return { ok: false };
+      if (sess.kind === 'files') {
+        if (!files.accepts(act)) return { ok: false, note: t(DT.no) };
+        return files.deliver(act, sess.payload.files) ? { ok: true } : { ok: false, note: t(DT.noFiles) };
+      }
       const ok = await palettes.targets(sess.key, sess.item, [act]);   // переспрос при отпускании (владелец, 16.10)
       if (!ok.has(act)) return { ok: false, note: t(DT.no) };
       palettes.drop(sess.key, sess.item, act).then((res) => {

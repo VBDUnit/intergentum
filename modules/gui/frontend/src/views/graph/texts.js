@@ -62,6 +62,7 @@ export const dropTexts = defineTexts('drop', {
   no:      { en: 'Cannot drop here', ru: 'Сюда нельзя' },
   already: { en: 'Already there', ru: 'Уже есть' },
   failed:  { en: 'Did not work: {reason}', ru: 'Не вышло: {reason}' },
+  noFiles: { en: 'Files cannot be attached here now', ru: 'Сюда сейчас файлы не вложить' },
 });
 
 // режиссёр камеры (views/graph/director.js): кнопка и субтитры — на языке интерфейса; {a}, {b} — подписи активностей

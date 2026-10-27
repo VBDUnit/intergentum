@@ -166,6 +166,14 @@ export function createComposerBox(host, { send, uploads, onState = () => {} }) {
 
   return {
     el: box,
+    /* Файлы снаружи (брошены на ноду, а не в само поле) — как через «Вложить…»: фокус в поле, атомы, загрузки. */
+    attachFiles(files) {
+      if (!uploads || !files || !files.length) return false;
+      composer.body.focus();
+      attach(files);
+      onState();
+      return true;
+    },
     /* Поле занято — прятать нельзя: в нём фокус, черновик, идёт отправка или висит надпись. */
     busy() {
       return sending || !note.hidden || composer.getLength() > 0 || box.contains(document.activeElement);

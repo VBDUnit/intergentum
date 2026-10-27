@@ -19,13 +19,24 @@
    Тень (владелец, 19.10): элемент «приподнимается» над экраном — под копией тень (спрайт размытого прямоугольника движка,
    32:9, по теме), плавно проявляется и чуть отъезжает вправо-вниз; на броске / отмене — опускается обратно.
 
-   Цели: addTarget({ start(payload), move(x, y), drop(x, y) → результат | Promise | null (не моё), end() }) → отписка.
-   Слушатель без drop — только наблюдает за переносом (линии связей глушат подсказки, links-layer.js).
+   Цели: addTarget({ start(payload), move(x, y), drop(x, y) → результат | Promise | null (не моё), end(),
+   accepts?(x, y) → bool }) → отписка. Слушатель без drop — только наблюдает за переносом (линии связей глушат
+   подсказки, links-layer.js).
+
+   ФАЙЛЫ ИЗ ОС (проводник, рабочий стол) — второй вид переноса, тот же договор целей: payload { kind: 'files', files }.
+   Ведёт его браузер, а не мы: копию рисует ОС, указатель приходит только событиями dragover (колеса и обычных событий
+   мыши во время такого переноса браузер не шлёт — работает автопан у края, зум колесом нет). Слой слушает их на окне:
+   начало — первый dragover с файлами, движение — каждый, бросок — drop (файлы читаются только в нём: payload.files
+   заполняется на броске), конец — бросок, уход за окно, Esc (браузер отменяет перенос) или тишина дольше QUIET_MS.
+   Над открытым полем ввода (.ctrl-composer) файл принимает само поле — слой бросок не трогает. Мимо целей бросок
+   запрещён (dropEffect none): браузер не уйдёт открывать файл вместо страницы. Цели говорят «можно сюда» через
+   accepts(x, y) — по нему браузер показывает курсор «копировать» или «нельзя».
    say(text, x, y) — короткая реплика у точки экрана (реакция «уже умею» и подсказки отказа; анимацию — придумать). */
 
 import { Theme } from './theme.js';
 
 const BACK_MS = 220, FADE_MS = 140, SAY_MS = 1600;
+const QUIET_MS = 1200;   // файлы из ОС: dragover идёт и без движения (раз в ~350 мс); тишина дольше — переноса нет
 // тень: спрайт 32:9 атласа теней движка (vendor/engine/assets/shadow; ядро — прямоугольник под элементом, по альфе)
 const SHADOW = {
   src: (theme) => `vendor/engine/assets/shadow/shadow_${theme === 'light' ? 'light' : 'dark'}_atlas.png`,
@@ -172,6 +183,68 @@ for (const type of ['pointerup', 'mouseup', 'click', 'contextmenu']) {
 function onCancel(e) { if (cur && !cur.sticky && e.pointerId === cur.pointerId) finish(false); }
 function onKey(e) { if (cur && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); } }
 
+// --- файлы из ОС -----------------------------------------------------------------------------------------------------
+let ext = null;   // { payload, x, y, quiet }
+const hasFiles = (dt) => !!dt && Array.prototype.indexOf.call(dt.types || [], 'Files') >= 0;
+// поле ввода, которое примет файл само (у поля либы — свой приём файлов; закрытое поле не в счёт)
+const composerAt = (e) => (e.target && e.target.closest ? e.target.closest('.ctrl-composer') : null);
+function extQuiet() { clearTimeout(ext.quiet); ext.quiet = setTimeout(() => extEnd(), QUIET_MS); }
+function extEnd() {
+  if (!ext) return;
+  clearTimeout(ext.quiet);
+  ext = null;
+  each((t) => t.end && t.end());
+}
+function onExtOver(e) {
+  if (cur || !hasFiles(e.dataTransfer)) return;
+  const x = e.clientX, y = e.clientY;
+  if (!ext) {
+    ext = { payload: { kind: 'files', files: null }, x, y, quiet: 0 };
+    each((t) => t.start && t.start(ext.payload, x, y));
+  }
+  ext.x = x; ext.y = y;
+  extQuiet();
+  if (e.type === 'dragover') each((t) => t.move && t.move(x, y));
+  if (composerAt(e)) return;                                 // поле ввода решает само
+  e.preventDefault();                                        // иначе бросок не придёт, а браузер откроет файл
+  let ok = false;
+  for (const t of targets) { try { if (t.accepts && t.accepts(x, y)) { ok = true; break; } } catch (err) { console.error('[перетаскивание] цель упала:', err); } }
+  e.dataTransfer.dropEffect = ok ? 'copy' : 'none';
+}
+function onExtLeave(e) {
+  // ушёл за окно: relatedTarget пуст (между элементами страницы он есть); вернётся — dragover начнёт заново
+  if (ext && !e.relatedTarget) { clearTimeout(ext.quiet); ext.quiet = setTimeout(() => extEnd(), 80); }
+}
+async function onExtDrop(e) {
+  if (cur || !hasFiles(e.dataTransfer)) return;
+  if (!ext) onExtOver(e);
+  const c = ext;
+  if (composerAt(e)) { extEnd(); return; }                   // взяло поле ввода
+  e.preventDefault();
+  const dt = e.dataTransfer;
+  let list = dt.files && dt.files.length ? Array.from(dt.files) : [];
+  if (!list.length && dt.items) list = Array.from(dt.items).filter((it) => it.kind === 'file').map((it) => it.getAsFile()).filter(Boolean);
+  c.payload.files = list.filter((f) => f && (f.size > 0 || f.type));
+  const x = e.clientX, y = e.clientY;
+  clearTimeout(c.quiet);
+  let res = null;
+  if (c.payload.files.length) {
+    for (const t of targets) {
+      if (!t.drop) continue;
+      try { res = await t.drop(x, y); } catch (err) { console.error('[перетаскивание] цель упала:', err); res = { ok: false }; }
+      if (res) break;
+    }
+  }
+  if (ext === c) extEnd();
+  if (res && res.note) say(res.note, x, y);
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('dragenter', onExtOver, true);
+  window.addEventListener('dragover', onExtOver, true);
+  window.addEventListener('dragleave', onExtLeave, true);
+  window.addEventListener('drop', onExtDrop, true);
+}
+
 // Реплика у точки экрана: всплывает и гаснет (заготовка — анимацию реакции придумать)
 export function say(text, x, y) {
   if (!text) return;
@@ -188,7 +261,7 @@ export function say(text, x, y) {
 
 export const DragLayer = {
   get el() { return el(); },
-  get active() { return cur ? cur.payload : null; },
+  get active() { return cur ? cur.payload : ext ? ext.payload : null; },
   addTarget(t) { targets.add(t); return () => targets.delete(t); },
   /* Источник отдаёт копию. info — { node, pointerId, clientX, clientY, offsetX, offsetY } (у ленты — onDragStart);
      payload — что тащим (цели читают); end(node) — убрать копию у источника; opts.sticky — липкий режим (щелчок). */

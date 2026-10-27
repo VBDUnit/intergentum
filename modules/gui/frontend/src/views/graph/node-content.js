@@ -34,6 +34,9 @@ export function installNodeContent(engine, mirror, opts = {}) {
     c.canScroll = (e) => v.canScroll(e);
     // кромка ноды над тумбом ленты — тумбу, а не ресайзу (Д-27; где тумб — Л-21)
     c.claimsPoint = (info) => v.claimsPoint(info);
+    // файлы из ОС, брошенные на ноду (file-drop.js) — в поле ввода ленты
+    c.attachFiles = (files) => v.attachFiles(files);
+    c.inputShown = () => v.inputShown();
     return c;
   }
 
@@ -70,6 +73,8 @@ export function installNodeContent(engine, mirror, opts = {}) {
   return {
     // корневой элемент содержимого ноды активности (лента или плашка GUI) или null — нода не показана
     elOf(id) { const c = shown.get(id); return c && c.el && c.el.isConnected ? c.el : null; },
+    // содержимое, которое сейчас в ноде активности (лента или плашка GUI), или null
+    contentOf(id) { const c = shown.get(id); return c && c.el && c.el.isConnected ? c : null; },
     destroy() {
       offWatch();
       engine.setContentProvider(null);

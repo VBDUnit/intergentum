@@ -72,6 +72,8 @@ export function defineActivityKind(panel, { mirror, feeds, commands, ended, colo
       if (colors) offs.push(colors.watch((ids) => { if (!ids || ids.includes(id)) panel.retone('activity', id); }));
       return {
         el,
+        // файлы из ОС, брошенные на ноду, которая не может принять сама (file-drop.js), — в поле ввода вкладки
+        attachFiles: (files) => view.attachFiles(files),
         onShow() { view.onShow(`panel/${id}`, { lod: 2 }); },
         onHide() { view.onHide(); },
         destroy() { for (const off of offs) off(); view.destroy(); if (ended) ended.release(id); titles.delete(id); },

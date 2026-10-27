@@ -244,6 +244,18 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
     el, feed,
     get activityId() { return act; },
 
+    /* Поле ввода сейчас выехало (или выезжает). */
+    inputShown() { return 'input' in el.dataset; },
+
+    /* Файлы — вложениями в поле ввода (брошены на ноду или во вкладку). → true — встали; false — поля нет сейчас:
+       нет отправки, активность завершилась, мелкий LOD. Поле выезжает: черновик держит его открытым. */
+    attachFiles(files) {
+      if (!box || ended || lod !== 2 || !act) return false;
+      if (!box.attachFiles(files)) return false;
+      syncDock();
+      return true;
+    },
+
     bind(id) {
       if (act === id) return;
       this.unbind();
