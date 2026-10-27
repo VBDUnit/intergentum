@@ -34,6 +34,19 @@ critical = true
 "tools/wait.py" = "f8679a106522eba32897034b531f30b0"
 "wildcards.py" = "060404016d892bdd59fad3a06a5e862d"
 
+[compress]
+critical = true
+
+[compress.files]
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"aggregators.py" = "11fc5441b52808ec3abb115366e5fa42"
+"catalog.py" = "d646030c102964366baef2131dfaf678"
+"main.py" = "c5d03fc2b9e2efbdf60180f2f67f875b"
+"policies/default.yaml" = "ba0c1368e36be2c47b1b9af777e796dd"
+"policy.py" = "8a0c4d0b8380a829aec28d0bad84ead3"
+"schema.py" = "12c202c48b871d9613fc77732185de1b"
+"state.py" = "e46b9153c559869056e4cb08c4720399"
+
 [files]
 critical = true
 
