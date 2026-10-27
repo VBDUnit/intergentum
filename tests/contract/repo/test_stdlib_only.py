@@ -24,6 +24,7 @@ import unittest
 from tests._support import world
 from tests.base import ROOT, FmaosTestCase
 from tools.lint.core import FIXTURES_PREFIX
+from tools.lint.rules_imports import WORKER_MODULES, in_service_folder
 
 #: Области кода репозитория (`CLAUDE.md`, «Где что лежит»).
 CODE_AREAS = ('sync', 'kernel', 'modules', 'tools', 'tests', 'launch')
@@ -98,6 +99,8 @@ class StdlibOnlyTest(FmaosTestCase):
         for path, rel in _python_files():
             tree = ast.parse(world.read_text(path), filename=rel)
             for root in _imported_roots(tree):
+                if root in WORKER_MODULES and in_service_folder(rel):
+                    continue                    # рождён строкой запуска нашего воркера (правило линтера — одно)
                 if root not in stdlib and root not in REPO_PACKAGES and root not in own:
                     offences.append(f'{rel}: сторонний импорт `{root}`')
         self.assertEqual(offences, [], 'плашка п.5: сторонних библиотек не существует')

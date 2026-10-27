@@ -90,6 +90,11 @@ WORLD_BUILTINS = ('open', 'input', 'eval', 'exec')
 FORBIDDEN_SERIALIZERS = ('pickle', 'marshal', 'shelve')
 #: Пакеты самого репозитория: импорт из них не сторонний.
 REPO_PACKAGES = frozenset(('sync', 'kernel', 'modules', 'tools', 'tests', 'launch'))
+#: Модули, которые рождает строка запуска НАШЕГО воркера, а не пакет на диске: им место только в служебных подпапках
+#: модулей (`modules/<модуль>/.<папка>/`), чей код воркер и исполняет. `provider_settings` — настройки модулей-поставщиков
+#: воркеру при старте (арх safe_shell §0.5, арх typhon_heavy II.4.7, v26.113; ставит `modules/safe_shell/host.py`,
+#: `PROVIDER_PRELUDE`).
+WORKER_MODULES = frozenset(('provider_settings',))
 
 #: ГРАНИЦА ЧУЖОГО ПРОТОКОЛА — единственные места, где легальны `json` и `base64`: их требует не мы, а
 #: чужая сторона. Вердикт архитектора (фаза 0, заход 02): таблица по ПОДПАПКАМ, не по модулям, и каждая
@@ -416,6 +421,12 @@ def _repository_root(unit):
     return path[:-len(rel)] if path.endswith(rel) else ROOT
 
 
+def in_service_folder(rel):
+    """Файл лежит в служебной подпапке модуля (`modules/<модуль>/.<папка>/…`) — код для чужого процесса."""
+    parts = rel.replace('\\', '/').split('/')
+    return len(parts) > 3 and parts[0] == 'modules' and parts[2].startswith('.')
+
+
 def _check_third_party(unit):
     """Своя библиотека (папка `modules/<модуль>/lib/<имя>/` с паспортом `LIB.toml`) — не сторонний импорт и по
     короткому имени: служебные подпапки модулей исполняются в чужих процессах, где она лежит в пути импорта (решение
@@ -428,6 +439,8 @@ def _check_third_party(unit):
         if root == unit.lib_name:
             continue                      # либа по своему абсолютному имени — диагноз даёт lib_self_contained
         if not root or root in stdlib or root in REPO_PACKAGES:
+            continue
+        if root in WORKER_MODULES and in_service_folder(unit.rel):
             continue
         root_dir = root_dir or _repository_root(unit)
         if own_libs.import_allowed(root_dir, root):
@@ -492,7 +505,7 @@ def _check_dynamic_regex(unit):
         if not node.args:
             continue
         pattern = node.args[0]
-        if not (isinstance(pattern, ast.Constant) and isinstance(pattern.value, str)):
+        if not (isinstance(pattern, ast.Constant) and isinstance(pattern.value, (str, bytes))):
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_REGEX, full))
     return out
 
