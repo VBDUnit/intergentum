@@ -5,14 +5,14 @@
 
 [files]
 "docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "8a13a6ccfa1af9f773247370b0454cea"
-"docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "ee2d980c3179b42916a564b117781b12"
+"docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "3d34a98ea7cc982123044206b4139ca2"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "0473ed4adca0acda11d1f7969951e7a3"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "e439f85ab1a2cb6aa71c6683b1ed684c"
 "docs_ru/canon/architecture/kernel/architecture_010_message.md" = "10aee60fbd8f4bd58702be15308af3fc"
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "06cb6435dcee903fc2f1e0fd1f395447"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "b83a645748df7ee52705aae31276d9d7"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "80e9600182353808639da8f358b24710"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "e9815514e1b25d410e83d0285fe5d939"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "913dc3b6936a796522b69e017761b972"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "79047da1dffdf13320d5a3a6182ef798"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "00f8fdda194d6f4e9b78a2556b27f802"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "0fe337bb64fe71fc99bc4c94898b72ee"
@@ -836,4 +836,9 @@ files = 153
 [[history]]
 date = "2026-10-27"
 verdict = "v26.120: решения архитектора 27.10 по туннелям Grant-API — горизонт комнаты (сборщик локален, без мирового лока, порога и эпох; suspects_threshold снят), досье пополняется только при записи туннеля, туннель — одно наше значение/условие со списком id, право от расширения с role_filepath=\"\" (уходит со сменой роли), чистка — CAS-правкой, пустое ограничение → const.false; навыки: на уже имеющийся тул — расширением, на новый — правом пачки"
+files = 153
+
+[[history]]
+date = "2026-10-27"
+verdict = "v26.121: решение архитектора 27.10 — kernel_check_activities_exist_long_atomic снят из ядра (040 §3, §5б; 000): единственный клиент, сборщик туннелей ролей, после v26.120 работает локально; навык kernel-lock — носитель убран"
 files = 153
