@@ -50,7 +50,7 @@ class StaticFiles:
         self._timeout = write_timeout
         self._root = frontend_root(ctx)
 
-    def _resolve(self, relative, root):
+    def resolve(self, relative, root):
         """Путь внутри папки `root` или `None` (выход за якорь, пустой путь)."""
         try:
             return self._ctx.kernel_sanitize_path_atomic(relative, root)
@@ -63,7 +63,7 @@ class StaticFiles:
 
     async def serve_from(self, request, root, relative, extra=None):
         """Ответ файлом из папки `root` (фронтенд, файлы просмотрщиков); `extra` — заголовки сверх обычных."""
-        path = self._resolve(relative, root) if relative else None
+        path = self.resolve(relative, root) if relative else None
         if path is None:
             return False
         try:

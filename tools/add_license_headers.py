@@ -6,6 +6,8 @@
     python tools/add_license_headers.py --check    — только отчёт, ничего не менять (код 1, если есть что менять)
 
 Конфиг — tools/license_header.toml: author, year, license (код), license_docs (документы .md).
+Код с блочными комментариями (.css — `/* … */`, .html — `<!-- … -->`) — та же лицензия кода; .html — после строки
+`<!doctype …>`, если она первая.
 Логика на файл:
   1. Нет SPDX-заголовка -> вставить две строки: код — после shebang/кодировочной строки; .md — после YAML-frontmatter
      (блок между первой строкой `---` и следующей `---`; так frontmatter навыков остаётся первым — Claude Code его читает).
@@ -14,16 +16,20 @@
 Заголовок = две соседние строки-комментария SPDX + Copyright в первых 25 строках (для .md — html-комментарии).
 Запись — во временный файл + атомарное переименование; кодировка и переводы строк сохраняются; результат, не
 отличающийся от исходного, не пишется. Не UTF-8 — пропуск с сообщением.
-Обходятся все папки репозитория, кроме скрытых (на точку; исключение — .claude), .git, __pycache__, node_modules и путей из tools/license_exclude.txt
+Обходятся все папки репозитория, кроме скрытых в корне (на точку; исключения — .claude, .github), .git, __pycache__,
+node_modules и путей из tools/license_exclude.txt; служебные субкаталоги модулей на точку (.gui, .roles, …) обходятся
 (glob-шаблоны относительно корня: LICENSE, NOTICE, CITATION.cff, либы с иной лицензией).
 """
 import os, sys, fnmatch, tomllib, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CODE = {'.py': '#', '.sh': '#', '.toml': '#', '.js': '//', '.ts': '//', '.rs': '//', '.c': '//', '.h': '//', '.cpp': '//'}
+CODE = {'.py': '#', '.sh': '#', '.toml': '#', '.js': '//', '.mjs': '//', '.ts': '//', '.rs': '//', '.c': '//', '.h': '//',
+        '.cpp': '//'}
+#: Код с блочными комментариями: расширение → (начало, конец) комментария одной строки заголовка.
+BLOCK = {'.css': ('/*', ' */'), '.html': ('<!--', ' -->')}
 DOCS = {'.md'}
 SKIP_DIRS = {'.git', '__pycache__', 'node_modules'}
-KEEP_HIDDEN = {'.claude'}   # единственный скрытый каталог репозитория, который обходится
+KEEP_HIDDEN = {'.claude', '.github'}   # скрытые каталоги корня, которые обходятся
 
 def load_conf():
     with open(os.path.join(ROOT, 'tools', 'license_header.toml'), 'rb') as f:
@@ -39,10 +45,13 @@ def load_excludes():
 
 def wanted_files(excludes):
     for dirpath, dirnames, filenames in os.walk(ROOT):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and (not d.startswith('.') or d in KEEP_HIDDEN)]
+        # скрытые каталоги корня (кроме KEEP_HIDDEN) — не наши; служебные субкаталоги модулей на точку (.gui, .roles, …)
+        # — часть модуля, обходятся
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS
+                       and (not d.startswith('.') or d in KEEP_HIDDEN or dirpath != ROOT)]
         for fn in filenames:
             ext = os.path.splitext(fn)[1]
-            if ext not in CODE and ext not in DOCS:
+            if ext not in CODE and ext not in BLOCK and ext not in DOCS:
                 continue
             path = os.path.join(dirpath, fn)
             rel = os.path.relpath(path, ROOT).replace(os.sep, '/')
@@ -53,12 +62,17 @@ def wanted_files(excludes):
 def header_lines(ext, license_id, author, year, nl):
     if ext in DOCS:
         return [f"<!-- SPDX-License-Identifier: {license_id} -->{nl}", f"<!-- Copyright (c) {year} {author} -->{nl}"]
+    if ext in BLOCK:
+        a, b = BLOCK[ext]
+        return [f"{a} SPDX-License-Identifier: {license_id}{b}{nl}", f"{a} Copyright (c) {year} {author}{b}{nl}"]
     c = CODE[ext]
     return [f"{c} SPDX-License-Identifier: {license_id}{nl}", f"{c} Copyright (c) {year} {author}{nl}"]
 
 def is_comment(line, ext):
     s = line.lstrip()
-    return s.startswith('<!--') if ext in DOCS else s.startswith(CODE[ext])
+    if ext in DOCS:
+        return s.startswith('<!--')
+    return s.startswith(BLOCK[ext][0]) if ext in BLOCK else s.startswith(CODE[ext])
 
 def find_header(lines, ext):
     for i, l in enumerate(lines[:25]):
@@ -74,6 +88,8 @@ def insert_at(lines, ext):
                 if lines[j].strip() == '---':
                     return j + 1
         return 0
+    if ext == '.html':
+        return 1 if lines and lines[0].lstrip().lower().startswith('<!doctype') else 0
     i = 0
     while i < len(lines) and i < 2 and (lines[i].startswith('#!') or ('coding' in lines[i] and lines[i].lstrip().startswith('#'))):
         i += 1

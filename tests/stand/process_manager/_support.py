@@ -18,6 +18,7 @@ import tempfile
 import uuid
 
 from kernel.acts import names as act_names
+from tests._support.module_packages import load_modules
 from tests._support import world
 from tests._support.frames import as_module
 from tests.base import ROOT
@@ -57,7 +58,7 @@ class ProcessStandCase(ToolsAsyncContractCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.kernel = self.make_tools_kernel()
-        self.kernel.modules.kernel_load_modules_non_atomic(module_set(), {MODULE: {'critical': True}})
+        load_modules(self.kernel, module_set(), {MODULE: {'critical': True}})
         self.room_id, self.root = self.room(self.kernel)
         self.module = importlib.import_module(f'modules.{MODULE}.main')
         self.module_state = importlib.import_module(f'modules.{MODULE}.state')

@@ -16,6 +16,7 @@ import shutil
 import tempfile
 import unittest.mock
 
+from tests._support.module_packages import load_modules
 from tests._support.frames import as_module
 from tests.base import ROOT
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase
@@ -82,7 +83,7 @@ class GuiStandCase(SnapshotsAsyncContractCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS)
-        self.report = self.kernel.modules.kernel_load_modules_non_atomic(module_set(), self.TABLE)
+        self.report = load_modules(self.kernel, module_set(), self.TABLE)
         self.wire = importlib.import_module('modules.net.wire')
         self.state = importlib.import_module('modules.gui.state')
         self.room_id, self.root = self.room(self.kernel)

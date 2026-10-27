@@ -21,6 +21,7 @@ from kernel.globals.errors import GlobalVariableAccessError
 from kernel.modules import STATE_FAILED, STATE_LOADED, STATE_UNLOADED, ModuleLoadError, ModuleUnloadingError
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.tools.model import OUTCOME_ERROR, OUTCOME_RESULT
+from tests._support.module_packages import load_modules
 from tests.contract.kernel.modules_manager._support import module_state, set_dir
 from tests.contract.kernel.tools_manager._support import TOOL_FINISHED, ToolsAsyncContractCase, as_module
 from tests.contract.sync._support import DEADLINE
@@ -50,7 +51,7 @@ class ZooStandTest(ToolsAsyncContractCase):
         return self.make_tools_kernel(**overrides)
 
     def _load(self, kernel, table=None):
-        return kernel.modules.kernel_load_modules_non_atomic(self.folder, table if table is not None else {})
+        return load_modules(kernel, self.folder, table if table is not None else {})
 
     @staticmethod
     def _state(kernel, name):

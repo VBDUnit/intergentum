@@ -12,6 +12,7 @@ import asyncio
 
 from kernel.launch_config import LaunchConfiguration
 from kernel.tools.model import OUTCOME_ERROR
+from tests._support.module_packages import load_modules
 from tests._support.waiting import CHILD_DEADLINE
 from tests.contract.kernel.process_rooms._support import (ChannelsAsyncContractCase, as_module, text,
                                                           wait_until_async)
@@ -33,7 +34,7 @@ class ProcessRoomStandCase(ChannelsAsyncContractCase):
         launch = LaunchConfiguration.parse([f'--modules={modules}', f'--settings={settings}'])
         overrides.setdefault('globals_cluster_bytes', CLUSTER)
         kernel, _ = self.make_channels_kernel(launch=launch, **overrides)
-        kernel.modules.kernel_load_modules_non_atomic(modules, {})
+        load_modules(kernel, modules, {})
         self.addAsyncCleanup(self._stop, kernel)
         self.assertTrue(await wait_until_async(
             lambda: kernel.modules.kernel_call_module_function_atomic('bootstrap', 'get_root_room') is not None,

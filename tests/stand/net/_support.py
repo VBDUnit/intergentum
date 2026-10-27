@@ -13,6 +13,7 @@ import socket
 import ssl
 import tempfile
 
+from tests._support.module_packages import load_modules
 from tests._support.frames import as_module
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import A, ToolsAsyncContractCase
@@ -149,7 +150,7 @@ class NetStandCase(ToolsAsyncContractCase):
         await super().asyncSetUp()
         write_settings(self.OVERRIDES)
         self.kernel = self.make_tools_kernel()
-        self.kernel.modules.kernel_load_modules_non_atomic(module_set(), {MODULE: {'critical': True}})
+        load_modules(self.kernel, module_set(), {MODULE: {'critical': True}})
         # Штатная выгрузка в конце: `net` закрывает слушатели, соединения и пул (иначе сокеты ждут сборщика).
         self.addAsyncCleanup(self.kernel.kernel_shutdown_async, 0)
         self.room_id, self.root = self.room(self.kernel)
