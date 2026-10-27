@@ -1241,6 +1241,13 @@ from types import MappingProxyType
 _EMPTY_DETAILS = MappingProxyType({})
 
 
+def _empty_details():
+    """Default for format_details. A factory, not a plain default: before Python
+    3.12 a mappingproxy has no __hash__, and dataclasses refuses an unhashable
+    default as "mutable" -- the class would not even be defined on 3.11."""
+    return _EMPTY_DETAILS
+
+
 def _freeze_details(d):
     if isinstance(d, MappingProxyType):
         return d
@@ -1270,7 +1277,7 @@ class FrameMeta:
     pixel_aspect: Fraction = Fraction(1)
     dpi_x: "float | None" = None
     dpi_y: "float | None" = None
-    format_details: "MappingProxyType" = field(default=_EMPTY_DETAILS, compare=False)
+    format_details: "MappingProxyType" = field(default_factory=_empty_details, compare=False)
 
     def __post_init__(self):
         if not isinstance(self.pixel_aspect, Fraction):
@@ -1329,7 +1336,7 @@ class AnimMeta:
     total_duration_ms: int
     frame_metas: "tuple"
     source_format: str
-    format_details: "MappingProxyType" = field(default=_EMPTY_DETAILS, compare=False)
+    format_details: "MappingProxyType" = field(default_factory=_empty_details, compare=False)
 
     def __post_init__(self):
         object.__setattr__(self, "frame_metas", tuple(self.frame_metas))

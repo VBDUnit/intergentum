@@ -66,18 +66,25 @@ async def gui_palette_items(palette, context):
     return [{'id': entry.address, 'title': dict(entry.titles), 'text': dict(entry.description)} for entry in found.roles]
 
 
+def _same(activity, text):
+    """Тот же ли id: GUI отдаёт кандидатов объектами-идентификаторами ядра, а свою ноду в `context['gui']` — строкой
+    (письмо сессии ролей 27.10) — сравнение по тексту id."""
+    return text is not None and str(activity) == str(text)
+
+
 async def gui_palette_targets(palette, item, candidates, context):
     """Цели — агенты (по виду id: нода может быть в другом мире) и нода самой GUI. Быстро: без похода по лентам."""
     gui = (context or {}).get('gui')
     return {'allow': [candidate for candidate in candidates
-                      if candidate == gui or isinstance(_id(candidate), AgentActivityId)]}
+                      if _same(candidate, gui) or isinstance(_id(candidate), AgentActivityId)]}
 
 
 async def gui_palette_drop(palette, item, activity, context):
-    if activity == (context or {}).get('gui'):
+    if _same(activity, (context or {}).get('gui')):
         return {'calls': [{'tool': 'create_agent', 'args': {'role': item}}]}
     if isinstance(_id(activity), AgentActivityId):
-        return {'calls': [{'tool': 'assign_role_interroom', 'args': {'target_activity_id': activity, 'role': item}}]}
+        return {'calls': [{'tool': 'assign_role_interroom',
+                           'args': {'target_activity_id': str(activity), 'role': item}}]}
     return {'error': _text('drop_target', context)}
 
 

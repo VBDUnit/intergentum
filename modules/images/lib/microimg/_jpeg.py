@@ -619,7 +619,8 @@ class _HuffTable:
             raise MalformedError("Huffman table: too many codes")
         # prefix-code validity: codes must not over-subscribe their bit length,
         # otherwise canonical code values overflow and the fast table would index
-        # out of range. This is the standard libjpeg validity check.
+        # out of range. Counted as the Kraft inequality, length by length: the codes
+        # of each length must fit the code space the shorter ones left free.
         acc = 0
         for length in range(1, 17):
             acc = (acc << 1) + counts[length - 1]
@@ -1113,8 +1114,7 @@ def _assemble_output(planes, plane_w, sof, color_space, store_full, out_w, out_h
                      W, H, Hmax, Vmax, gamma_full_reduce, scale, native, want_format, h):
     """Chroma upsample + colour convert of decoded sample planes -> BGR8. A plane
     subsampled 2:1 in either axis is upsampled with the triangle filter (centred
-    chroma siting, as JFIF defines it); other ratios, and planes at most two
-    samples wide, take the nearest sample.
+    chroma siting, as JFIF defines it); other ratios take the nearest sample.
     For store_full we convert at full resolution; gamma_full_reduce then averages
     that in linear light down to ceil(W/scale). Shared by baseline + progressive."""
     aw = W if store_full else out_w
@@ -1167,12 +1167,11 @@ def _assemble_output(planes, plane_w, sof, color_space, store_full, out_w, out_h
         no_sub = (hc[0] == Hmax and hc[1] == Hmax and hc[2] == Hmax and
                   vc[0] == Vmax and vc[1] == Vmax and vc[2] == Vmax)
         if not no_sub and all(Hmax in (c, 2 * c) and Vmax in (v, 2 * v)
-                              for c, v in zip(hc, vc)) and \
-                all(-(-aw * c // Hmax) > 2 for c in hc):
+                              for c, v in zip(hc, vc)):
             # 2:1 subsampling (4:2:0, 4:2:2, 4:4:0): triangle-filter every
             # subsampled plane to full size, then convert as if not subsampled.
-            # A plane only 1-2 samples wide has no neighbour to weigh and keeps
-            # the nearest sample (as libjpeg does: the same pixels as Pillow).
+            # At the plane's edges the edge sample stands in for the missing
+            # neighbour, so any width, even one sample, is handled the same way.
             p = list(p); pw = list(pw)
             for i in range(3):
                 rh, rv = Hmax // hc[i], Vmax // vc[i]

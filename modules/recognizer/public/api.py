@@ -126,7 +126,8 @@ def _view(message):
 
 def recognizer_parse_right(message):
     """Разбор сообщения-права (ТЗ 2.5 §5; решение архитектора 22.10: разбор права — зона распознавателя) → `{tool,
-    deny, extended, description, arguments: {имя: описание}}` или `None` — не право (нет `type=tool`, нет шапки, битый
+    deny, extended, description, arguments: {имя: описание}, constraints: {имя: {constraint, uses}}}` (текст дерева
+    ограничения как в праве — для Grant-API ролей, решение 27.10) или `None` — не право (нет `type=tool`, нет шапки, битый
     текст). Тот же разбор и кеш «id сообщения + поколение», что у проверок вызова; деревья наружу не отдаются. Функция на
     сообщение, а не «все права активности»: вызывающий читает права по своему снимку ленты."""
     meta, text, generation = _view(message)
@@ -141,7 +142,9 @@ def recognizer_parse_right(message):
         return None
     tool, deny = header
     return {'tool': tool, 'deny': deny, 'extended': meta.get(EXTENDED_KEY) is True, 'description': parsed.description,
-            'arguments': {name: rule.description for name, rule in parsed.arguments.items()}}
+            'arguments': {name: rule.description for name, rule in parsed.arguments.items()},
+            'constraints': {name: {'constraint': rule.constraint, 'uses': rule.uses}
+                            for name, rule in parsed.arguments.items()}}
 
 
 FUNCTIONS = (

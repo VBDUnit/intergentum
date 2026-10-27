@@ -23,6 +23,7 @@ import types
 from decimal import Decimal
 
 from kernel.atomic import current_handler_name, current_operation_name, in_atomic_operation, in_sync_handler
+from kernel.entities.identifiers import AgentActivityId, RoomId, ToolActivityId
 from kernel.language import DEFAULT_LANGUAGE, REQUIRED_LANGUAGES, RUSSIAN, pick_text
 from kernel.notifications import SEVERITY_WARNING
 from kernel.rules import evaluation, reasons
@@ -32,6 +33,8 @@ from kernel.rules.errors import (AssertionContextError, AssertionGlobalError, As
 from kernel.rules.schema import (NODE, NODE_REF, NODES, ArgumentRef, LiveTemplate, ParameterValueError, convert,
                                  prose_value)
 
+#: Виды id активности (`CheckContext.caller`).
+ACTIVITY_ID_KINDS = (AgentActivityId, ToolActivityId, RoomId)
 SYNC_KIND = 'sync'
 ASYNC_KIND = 'async'
 # Языки прозы (концепт 042 «Обязательный метод прозы») и язык по умолчанию (арх 042 §3, §5) — из `kernel.language`,
@@ -69,6 +72,9 @@ class CheckContext:
     now: datetime.datetime | None = None
     call_id: object = None
     language: str | None = None                 # `None` — язык системы (`Kernel.language`; приложение 1.10 §7)
+    #: Чей вызов проверяется — id активности (решение архитектора 27.10): утверждения `activity.*` («мой предок /
+    #: потомок»); кладёт проверяющий (распознаватель — вызвавшую активность).
+    caller: object = None
 
     def __post_init__(self):
         if not isinstance(self.reason_depth, int) or isinstance(self.reason_depth, bool):
@@ -80,6 +86,8 @@ class CheckContext:
             raise TypeError(f'now — datetime или None, получено {type(self.now).__name__}')
         if self.language is not None and (not isinstance(self.language, str) or not self.language):
             raise ValueError(f'language — непустая строка-код языка (ru, en, …) или None, получено {self.language!r}')
+        if self.caller is not None and not isinstance(self.caller, ACTIVITY_ID_KINDS):
+            raise TypeError(f'caller — id активности или None, получено {type(self.caller).__name__}')
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -490,11 +498,11 @@ class TreeEnvironment:
     """Что дерево берёт у движка: чтение глобальных, предел объяснения по умолчанию, замер и оповещение."""
 
     __slots__ = ('read_global', 'max_reason_bytes', 'sync_warning', 'clock', 'notify', 'full_render', 'render',
-                 'render_async', 'show_templates', 'language', 'multimodal')
+                 'render_async', 'show_templates', 'language', 'multimodal', 'activities')
 
     def __init__(self, read_global, max_reason_bytes, sync_warning=0.0, clock=None, notify=None, *,
                  full_render=False, render=None, render_async=None, show_templates=True, language=None,
-                 multimodal=None):
+                 multimodal=None, activities=None):
         self.language = language or (lambda: DEFAULT_LANGUAGE)   # язык системы — функция (ядро отдаёт актуальный)
         self.read_global = read_global
         self.max_reason_bytes = max_reason_bytes
@@ -508,6 +516,8 @@ class TreeEnvironment:
         #: Менеджер мультимодального контента — функция (он стартует позже движка) или None: утверждения пользуются
         #: его эффекторами и функциями токенов через `ctx.multimodal` (ТЗ 1.11г §1 п.29).
         self.multimodal = multimodal
+        #: Менеджер активностей — функция или None: утверждения `activity.*` читают родословную через `ctx.activities`.
+        self.activities = activities
 
 
 class AssertionTree:

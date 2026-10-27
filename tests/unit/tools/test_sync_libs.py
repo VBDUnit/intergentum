@@ -72,3 +72,17 @@ class ReleasePackageTest(unittest.TestCase):
         write(os.path.join(holder.name, 'wire', '__init__.py'), 'VALUE = 3\n')
         meta = sync_libs.source_meta(holder.name, 'wire', 'поставка wire 1.3.0')
         self.assertEqual((meta['version'], meta['source_repo']), ('1.3.0', 'поставка wire 1.3.0'))
+
+    def test_check_after_sync_from_release_package_is_clean(self):
+        """Паспорт внутри релиз-пакета в сверке не участвует, как и паспорт копии: сразу после раскладки расхождения нет,
+        после правки кода в источнике — есть."""
+        holder = world.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        root, source = os.path.join(holder.name, 'root'), os.path.join(holder.name, 'release')
+        write(os.path.join(source, 'wire', 'LIB.toml'), passport('1.3.0'))
+        write(os.path.join(source, 'wire', '__init__.py'), 'VALUE = 3\n')
+        write(os.path.join(root, 'modules', 'user', 'lib', 'wire', 'LIB.toml'), passport('1.2.0'))
+        sync_libs.sync('wire', source, root=root, label='поставка wire 1.3.0')
+        self.assertEqual(sync_libs.check(['wire'], source=source, root=root), [])
+        write(os.path.join(source, 'wire', '__init__.py'), 'VALUE = 4\n')
+        self.assertNotEqual(sync_libs.check(['wire'], source=source, root=root), [])

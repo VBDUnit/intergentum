@@ -260,7 +260,7 @@ def check(libs, source=None, root=ROOT, module=None):
                 if d != wanted:
                     problems.append(f'{lib}: копия {os.path.relpath(t, root)} не совпадает с оригиналом в модуле «{module}»')
         elif source is not None:
-            wanted = tree_digest(source_package(source, lib), skip_passport=False)
+            wanted = tree_digest(source_package(source, lib))    # паспорт релиз-пакета — как паспорт копии: не код
             for t, d in digests.items():
                 if d != wanted:
                     problems.append(f'{lib}: копия {os.path.relpath(t, root)} не совпадает с репозиторием либы')

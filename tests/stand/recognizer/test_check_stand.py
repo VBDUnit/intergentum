@@ -195,3 +195,28 @@ class DocumentTest(CheckCase):
         other = handler.on_tool_restoring(ToolRestoringPayload(activity_id=self.agent_id, tool_name='x'))
         self.assertIsNone(other)
         self.release.set()
+
+
+
+SEEN = 'constraint: |\n      assert: stand.caller_seen\n'
+
+
+class CallerTest(CheckCase):
+    """Канон v26.116 (арх 042 §5): распознаватель кладёт в контекст проверки вызвавшую активность
+    (`CheckContext.caller`) — её читают утверждения, которым нужен вызывающий (`roles.activity_id_is`)."""
+
+    async def test_the_caller_of_the_call_reaches_the_assertion(self):
+        seen = []
+
+        def body(argument, ctx):
+            seen.append(ctx.caller)
+            return True
+        with as_module(TESTER):
+            self.kernel.rules.kernel_register_assertion_atomic(
+                'stand.caller_seen', body, (), True, 'запомнить вызывающего',
+                prose={'ru': lambda params: 'вызывающий', 'en': lambda params: 'caller'})
+        self.grant(self.agent_id, 'read_file', argument('path', SEEN))
+        self.say(self.agent_id, call('read_file', '{"path": "a.txt"}'))
+        await self.finished()
+        self.assertEqual(self.started, [{'path': 'a.txt'}])
+        self.assertEqual(set(seen), {self.agent_id}, 'вызывающий — агент, написавший вызов')
