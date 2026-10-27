@@ -5,7 +5,7 @@
 Функции имени — атомарно-быстрые и чистые (разбор короткой строки): соседям не нужно ни считать точки в имени роли
 самим, ни знать конвенцию. `roles_list` — асинхронная: поиск читает диск при каждом вызове."""
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
-from modules.roles import catalog, install, names, rolefile, state
+from modules.roles import catalog, grants, install, names, rolefile, state
 from modules.roles.public import describe, gui
 from modules.roles.build import assemble
 
@@ -106,6 +106,18 @@ FUNCTIONS = (
      'Снять роль активности одной операцией → было ли что снимать; права extended_tool не трогаются.'),
     ('roles_identify', roles_identify, FUNCTION_ATOMIC,
      'Роль активности по её ленте: (имя, путь) или None — без роли.'),
+    ('roles_get_tool_grant', grants.get_tool_grant, FUNCTION_NON_ATOMIC,
+     'Grant-API: право на тул в ленте активности ровно с этими метками (markers — пары «ключ меты, значение»; без '
+     'меток — вольное) → ToolGrant (тул, запрет, сила, ограничения аргументов как есть, метки, носитель, история '
+     'правок) или None.'),
+    ('roles_set_tool_grant', grants.set_tool_grant, FUNCTION_ASYNC,
+     'Grant-API: записать право (формат секции tools: файла роли или {tool, deny: true}) с метками: mode add / '
+     'replace (правка того же сообщения) / upsert; extended — слабое; служебные метки и ролевую пачку не тронуть '
+     '→ id сообщения-права.'),
+    ('roles_remove_tool_grant', grants.remove_tool_grant, FUNCTION_NON_ATOMIC,
+     'Grant-API: снять право на тул с этими метками → было ли; ролевое — отказ (его снимает установка роли).'),
+    ('roles_get_tool_grants_list', grants.get_tool_grants_list, FUNCTION_NON_ATOMIC,
+     'Grant-API: все права ленты активности по порядку (ToolGrant с метками).'),
     ('roles_find_by', roles_find_by, FUNCTION_NON_ATOMIC,
      'Агенты с ролью (имя без учёта регистра или путь к файлу) в комнате: mode current — её жильцы, nested — и '
      'вложенных комнат процесса, all — всё дерево комнат процесса; процессные комнаты не сканируются → кортеж id, не '
