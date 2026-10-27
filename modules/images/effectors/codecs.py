@@ -10,7 +10,7 @@
 from kernel.multimodal import EXECUTION_POOL_ONLY, Converter, Decoder, Encoder, Field
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from modules.images import formats, raw
-from modules.images.effectors.common import CODEC_DURATION, ImageSession, body, cost, native_field
+from modules.images.effectors.common import CODEC_DURATION, ImageSession, body, cost, jpeg_ready, native_field
 from modules.images.lib import microimg
 
 
@@ -73,9 +73,7 @@ class ApngEncodeSession(ImageSession):
 class JpegEncodeSession(ImageSession):
     async def run(self, input, parameters):
         image = _image(await body(input), input)
-        frame = image.frames[0]
-        if frame.meta.pixel_format not in ('bgra8', 'gray8'):
-            frame = microimg.convert(frame, 'bgra8' if frame.meta.pixel_format.startswith('bgra') else 'gray8')
+        frame = jpeg_ready(image.frames[0])
         return DetachedBinaryChunk(microimg.encode_jpeg(frame, quality=parameters['quality']), type_hint='image/jpeg',
                                    extension='jpg')
 

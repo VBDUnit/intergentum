@@ -20,6 +20,16 @@ NATIVE_COST = 40
 PYTHON_COST = 100
 
 
+def jpeg_ready(frame):
+    """Кадр в формате, который пишет кодировщик jpeg: серое — в `gray8`, остальное (цветное с прозрачностью и без:
+    jpeg декодируется в `bgr8`) — в `bgra8`. Прежняя проверка «начинается с bgra» уводила `bgr8` в серое — фото из
+    jpeg после доводчика уходило в модель чёрно-белым."""
+    fmt = frame.meta.pixel_format
+    if fmt in ('bgra8', 'gray8'):
+        return frame
+    return microimg.convert(frame, 'gray8' if fmt.startswith('gray') else 'bgra8')
+
+
 def native_field(enabled):
     """Параметр пулового сеанса «нативное ядро» с умолчанием из настроек модуля."""
     return Field('native', 'bool', default=bool(enabled))

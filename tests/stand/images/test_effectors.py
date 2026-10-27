@@ -92,6 +92,38 @@ class ProcessingStand(ImagesStandCase):
         self.assertLessEqual(frame.width * frame.height, 1000)
         self.assertLessEqual(max(frame.width, frame.height), 100)
 
+    def jpeg_turned(self, width, height, orientation):
+        """jpeg с пометкой EXIF «повернуть» (тег 0x0112) — сегмент APP1 руками сразу за SOI."""
+        import struct
+        frame = self.lib.make_frame(width, height, 'bgra8', b''.join(
+            bytes((0, 0, 255, 255)) * (width // 2) + bytes((255, 0, 0, 255)) * (width - width // 2)
+            for _row in range(height)))
+        data = self.lib.encode_jpeg(frame, quality=95)
+        tiff = b'MM\x00*' + struct.pack('>I', 8) + struct.pack('>H', 1) + struct.pack('>HHIHH', 0x0112, 3, 1,
+                                                                                       orientation, 0) + b'\0\0\0\0'
+        app1 = b'Exif\x00\x00' + tiff
+        return self.chunk(data[:2] + b'\xff\xe1' + struct.pack('>H', len(app1) + 2) + app1 + data[2:], 'image/jpeg',
+                          'jpg')
+
+    async def test_fit_turns_an_exif_rotated_photo_upright(self):
+        """Доводчик — путь картинки в модель: снимок «боком» с пометкой EXIF 6 (повернуть на 90° по часовой) ставится
+        прямо (решение владельца 27.10); красная половина слева уходит наверх."""
+        chunk = self.jpeg_turned(40, 20, 6)
+        result = await within(self.effector('processor_image_fit').invoke_async(chunk, {'max_side': 1000}))
+        self.assertNotEqual(result.id, chunk.id, 'в пределах, но боком — не «как есть»')
+        frame = (await self.image_of(result)).frames[0]
+        self.assertEqual((frame.meta.width, frame.meta.height), (20, 40))
+        if frame.meta.pixel_format != 'bgra8':
+            frame = self.lib.convert(frame, 'bgra8')
+        pixel = lambda x, y: tuple(frame.data[(y * 20 + x) * 4:(y * 20 + x) * 4 + 4])     # b, g, r, a
+        self.assertGreater(pixel(10, 5)[2], 200, 'красная половина — наверху')
+        self.assertGreater(pixel(10, 34)[0], 200, 'синяя — внизу')
+
+    async def test_fit_keeps_an_upright_photo_as_is(self):
+        chunk = self.jpeg_turned(40, 20, 1)
+        result = await within(self.effector('processor_image_fit').invoke_async(chunk, {'max_side': 1000}))
+        self.assertEqual(result.id, chunk.id)
+
     async def test_collage_of_two_images_has_captions_and_fits_the_canvas(self):
         result = await within(self.effector('processor_image_collage').invoke_async(
             [self.png(50, 40), self.png(30, 30, (0, 255, 0, 255))], {'canvas_pixels': 20000}))

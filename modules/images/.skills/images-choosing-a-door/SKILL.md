@@ -1,9 +1,9 @@
 ---
+# SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: images-choosing-a-door
 description: Three ways to reach the same image library — flat image_* tools, ImageMagick-style shell commands, and a Pillow-style script — and when to use which. Use when you have more than one of them and are unsure which to pick.
 ---
-<!-- SPDX-License-Identifier: CC-BY-4.0 -->
-<!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 
 # Choosing a way to work with images
 

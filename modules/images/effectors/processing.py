@@ -9,6 +9,7 @@
   весь план (декод, уменьшение, кодирование) — в одном сеансе воркера. Картинка уже в пределах — доводчик отдаёт
   входной чанк как есть (сигнал остановки рекурсии политики).
 - Генераторы полотна, диаграммы и графика — структура → сырьё `bgra8`."""
+import dataclasses
 import math
 
 from kernel.entities.chunks import TextChunk
@@ -17,7 +18,7 @@ from kernel.multimodal import (EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, A
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from modules.images import formats, measure, ops, raw, render, work
 from modules.images.effectors.common import (CODEC_DURATION, PROCESS_DURATION, ImageSession, body, cost,
-                                             native_field)
+                                             jpeg_ready, native_field)
 from modules.images.lib import microimg
 
 DEPTH = {'image/bgra8': 'image/bgra16', 'image/bgra16': 'image/bgra8', 'image/gray8': 'image/gray16',
@@ -89,10 +90,7 @@ def fit_plan(measures, parameters):
 def _encode(image, fmt, quality):
     animated = image.meta.frame_count > 1
     if fmt == 'jpeg' and not animated:
-        frame = image.frames[0]
-        if frame.meta.pixel_format not in ('bgra8', 'gray8'):
-            frame = microimg.convert(frame, 'bgra8' if frame.meta.pixel_format.startswith('bgra') else 'gray8')
-        return microimg.encode_jpeg(frame, quality=quality), 'image/jpeg', 'jpg'
+        return microimg.encode_jpeg(jpeg_ready(image.frames[0]), quality=quality), 'image/jpeg', 'jpg'
     return microimg.encode_png(image), 'image/apng' if animated else 'image/png', 'png'
 
 
@@ -104,21 +102,33 @@ class FitSession(ImageSession):
         data = await body(input)
         is_raw = input.type_hint in formats.RAW_HINTS
         measures = measure.from_raw(input) if is_raw else measure.from_data(data)
-        width, height = fit_plan(measures, parameters)
         source = None if is_raw else formats.recognize(data[:formats.HEAD])
-        keep = source is not None and (not fmt_name or fmt_name == source.name) and source.writable
+        # Доводчик — путь картинки в модель: снимок с пометкой EXIF «повернуть» ставится прямо (решение владельца
+        # 27.10, п. 16 (б)); тулы и скрипты видят файл как есть, если не включён автоповорот при декодировании.
+        orientation = ops.exif_orientation(data) if source is not None and source.name == 'jpeg' else None
+        turned = orientation in ops.EXIF_TURNS
+        sideways = turned and ops.EXIF_TURNS[orientation][0] % 2 == 1
+        stored_w, stored_h = measures.width_px, measures.height_px
+        if sideways:
+            measures = dataclasses.replace(measures, width_px=stored_h, height_px=stored_w)
+        width, height = fit_plan(measures, parameters)
+        keep = source is not None and (not fmt_name or fmt_name == source.name) and source.writable and not turned
         fits_bytes = parameters['max_bytes'] <= 0 or len(data) <= parameters['max_bytes']
         if keep and (width, height) == (measures.width_px, measures.height_px) and fits_bytes:
             return input
-        target = fmt_name or (source.name if keep and source.name in ('png', 'jpeg') else 'png')
+        same = source is not None and source.writable and source.name in ('png', 'jpeg')
+        target = fmt_name or (source.name if same else 'png')
         if is_raw:
             image = raw.from_bytes(input, data)
         else:
             scale = 1
             if source.name == 'jpeg':
-                while scale < 8 and measures.width_px // (scale * 2) >= width and measures.height_px // (scale * 2) >= height:
+                want_w, want_h = (height, width) if sideways else (width, height)
+                while scale < 8 and stored_w // (scale * 2) >= want_w and stored_h // (scale * 2) >= want_h:
                     scale *= 2
             image = microimg.decode(data, scale=scale)
+            if turned:
+                image = ops.upright(image, orientation)
         quality = parameters['quality']
         while True:
             current = image.frames[0].meta

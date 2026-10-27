@@ -88,10 +88,27 @@ class RunTest(ShellStandCase):
         self.assertEqual(self.meta_of(answer, 'safe_shell.commands_used'), ['echo', 'wc'])
         self.assert_no_warnings(self.kernel)
 
+    async def test_chain_gives_the_output_of_every_link(self):
+        """SafeShell 0.3.1: вывод каждого выполненного конвейера цепочки — по порядку, как в bash; код — последнего."""
+        text = self.text_of(await self.call('echo a && echo b; echo c', 'echo'))
+        self.assertIn('a\nb\nc\n', text)
+        self.assertIn('[exit code: 0]', text)
+
     async def test_command_outside_the_list_is_refused(self):
         text = self.text_of(await self.call('echo hello | wc -c', 'echo'))
         self.assertNotIn('[exit code: 0]', text)
         self.assertIn('wc', text)
+
+    async def test_patch_is_a_command_file_of_the_module_over_its_patchlib_copy(self):
+        """SafeShell 0.4.0: `patch` — не встроенная, а файл команд самого модуля (`.safe_shell/patch.py`) над копией
+        patchlib в `lib/` модуля (одна версия с модулем файлов)."""
+        self.assertIn('patch', set(self.module_state.COMMANDS))
+        self.put('x.txt', b'one\ntwo\nthree\n')
+        self.put('x.diff', b'--- a/x.txt\n+++ b/x.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n')
+        text = self.text_of(await self.call(f'patch -p1 -d {self.work} < {self.work}/x.diff', 'patch',
+                                            paths=f'{self.work} rw'))
+        self.assertIn('[exit code: 0]', text, text)
+        self.assertEqual(self.read('x.txt'), b'one\nTWO\nthree\n')
 
     async def test_files_under_declared_paths_through_acts(self):
         self.put('a.txt', b'one\ntwo\nthree\n')

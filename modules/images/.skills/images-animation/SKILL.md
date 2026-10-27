@@ -1,9 +1,9 @@
 ---
+# SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: images-animation
 description: How animation works here — gif and apng are read frame by frame, motion is written as apng or gif, direction and loops, and why a collage of animations is itself animated. Use when a task touches moving pictures.
 ---
-<!-- SPDX-License-Identifier: CC-BY-4.0 -->
-<!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 
 # Animation
 

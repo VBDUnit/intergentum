@@ -38,6 +38,13 @@ VDISK_WATCHES = None
 #: Соль имён томов в либе на эту загрузку модуля: два процесса системы (и два ядра в одном процессе тестов) не
 #: сталкиваются именами сегментов. Подключение к чужому глобальному диску — по ручке, не по имени.
 VDISK_SALT = ''
+#: Дерево файлов в кадрах снимков (письмо gui 27.10): модель `tree_model.TreeModel`, корни (ключ → `tree_scan.Root`),
+#: очередь работ (события, обходы, сверка корней — по одной), признак «дерево живёт» (с «все модули загружены» до
+#: выгрузки).
+TREE = None
+TREE_ROOTS = None
+TREE_JOBS = None
+TREE_RUNNING = None
 #: Подписки модуля на события и обработчики запросов между мирами (снимает сам модуль в `unload`).
 SUBSCRIPTIONS = ()
 REQUEST_HANDLERS = ()
@@ -79,8 +86,12 @@ PROJECTION = contextvars.ContextVar('files_feed_projection', default=None)
 def reset():
     global CTX, SETTINGS, PLATFORM, POINTS, ALIASES, SHADOWED, ACTS, ASSERTIONS, EFFECTORS, PUBLIC_FUNCTIONS, TOOLS, \
         TOOL_BODIES, TOOL_CONTRACTS, FILE_LOCKS, VDISKS, VDISK_HOLDERS, VDISK_DYING, VDISK_DUMPS, VDISK_RESTORE, \
-        VDISK_SALT, VDISK_WATCHES, SUBSCRIPTIONS, REQUEST_HANDLERS
+        VDISK_SALT, VDISK_WATCHES, SUBSCRIPTIONS, REQUEST_HANDLERS, TREE, TREE_ROOTS, TREE_JOBS, TREE_RUNNING
     CTX = None
+    TREE = None
+    TREE_ROOTS = ReadWriteDict('files.tree_roots')
+    TREE_JOBS = AsyncLock('files.tree_jobs')
+    TREE_RUNNING = Atomic(0)
     SETTINGS = None
     PLATFORM = None
     POINTS = ()

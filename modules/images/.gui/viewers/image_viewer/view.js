@@ -31,7 +31,9 @@
   const frameLabel = document.getElementById("frame-label");
   const playButton = document.getElementById("play");
 
-  const view = { scale: 1, x: 0, y: 0, fitted: true };
+  // fitted — масштаб следит за окном; enlarged — «вписать» с увеличением, иначе не крупнее 1:1 (маленькая иконка
+  // открывается как есть, а не в 1000%; решение владельца 27.10).
+  const view = { scale: 1, x: 0, y: 0, fitted: true, enlarged: false };
   let source = null;        // { url, vector, width, height }
   let pixels = null;        // ImageData кадра на экране (для цвета под курсором)
   let animation = null;     // { url, count, durations, index, playing }
@@ -154,6 +156,7 @@
     animation = null;
     framesBar.hidden = true;
     view.fitted = true;
+    view.enlarged = false;
     try {
       const chunk = await ViewerBridge.body();
       const kind = kindOf(chunk.bytes, chunk.contentType);
@@ -184,7 +187,7 @@
   function publishState() {
     clearTimeout(stateTimer);
     stateTimer = setTimeout(() => ViewerBridge.setState({
-      scale: view.scale, x: view.x, y: view.y, fitted: view.fitted,
+      scale: view.scale, x: view.x, y: view.y, fitted: view.fitted, enlarged: view.enlarged,
       frame: animation && !animation.playing ? animation.index : null,
     }), STATE_DELAY_MS);
   }
@@ -193,6 +196,7 @@
     if (!restored || !source) return;
     const state = restored;
     restored = null;
+    if (state.fitted && state.enlarged) fit(true);
     if (!state.fitted && typeof state.scale === "number") {
       view.scale = Math.min(Math.max(state.scale, ZOOM_MIN), ZOOM_MAX);
       view.x = Number(state.x) || 0;
@@ -260,10 +264,16 @@
 
   // ---------- масштаб и панорама ----------
 
-  function fit() {
+  function fitScale() {
+    const box = stage.getBoundingClientRect();
+    return Math.min(box.width / source.width, box.height / source.height);
+  }
+
+  function fit(enlarge = view.enlarged) {
     if (!source) return;
     const box = stage.getBoundingClientRect();
-    const scale = Math.min(box.width / source.width, box.height / source.height);
+    const scale = enlarge ? fitScale() : Math.min(fitScale(), 1);
+    view.enlarged = enlarge;
     view.scale = Math.min(Math.max(scale, ZOOM_MIN), ZOOM_MAX);
     view.x = (box.width - source.width * view.scale) / 2;
     view.y = (box.height - source.height * view.scale) / 2;
@@ -400,7 +410,12 @@
 
   stage.addEventListener("dblclick", (event) => {
     const at = local(event);
-    if (view.fitted) oneToOne(at.x, at.y); else fit();
+    // открыто «не крупнее 1:1» → вписать с увеличением (если картинка меньше окна), иначе 1:1; дальше — назад
+    if (view.fitted && !view.enlarged) {
+      if (fitScale() > 1) fit(true); else oneToOne(at.x, at.y);
+    } else {
+      fit(false);
+    }
   });
 
   window.addEventListener("keydown", (event) => {
@@ -408,7 +423,7 @@
     const cx = pointer ? pointer.x : box.width / 2;
     const cy = pointer ? pointer.y : box.height / 2;
     if (event.key === "0" || event.key === "1") oneToOne(cx, cy);
-    else if (event.key === "f" || event.key === "F") fit();
+    else if (event.key === "f" || event.key === "F") fit(true);
     else if (event.key === "+" || event.key === "=") zoomAt(view.scale * ZOOM_STEP, cx, cy);
     else if (event.key === "-") zoomAt(view.scale / ZOOM_STEP, cx, cy);
     else if (event.key === " " && animation) togglePlay();

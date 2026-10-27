@@ -1,9 +1,9 @@
 ---
+# SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: images-basics
 description: How to work with pictures here — which formats can be read and which can be written, the order of operations that keeps quality, and the make-look-fix loop. Use before processing, converting or saving any image.
 ---
-<!-- SPDX-License-Identifier: CC-BY-4.0 -->
-<!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 
 # Working with images
 

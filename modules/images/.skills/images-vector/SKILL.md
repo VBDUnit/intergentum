@@ -1,9 +1,9 @@
 ---
+# SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: images-vector
 description: How vector pictures (svg, emf, wmf) behave — svg reaches you as its source text, emf and wmf as a file note, and a picture appears only when you render it explicitly. Use when a task involves svg, emf or wmf.
 ---
-<!-- SPDX-License-Identifier: CC-BY-4.0 -->
-<!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 
 # Vector pictures
 

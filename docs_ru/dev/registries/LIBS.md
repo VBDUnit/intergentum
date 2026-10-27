@@ -20,7 +20,8 @@
 | httpwire | net | 0.4.0 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
 | facade_kit | python_scripts | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026), файл typhon_heavy/facade_kit.py | ready | да |  |
 | milieu_fs | python_scripts | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026), папка facades/ | ready | да |  |
-| safeshell | safe_shell | 0.2.0 | поставка SafeShell 0.2.0 (20.10.2026) | ready | да |  |
+| patchlib | safe_shell | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
+| safeshell | safe_shell | 0.4.0 | поставка SafeShell 0.4.0 (27.10.2026) | ready | да |  |
 | milieu_fs | typhon_heavy | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026), папка facades/ | ready | да |  |
 | typhon_heavy | typhon_heavy | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026) | ready | да |  |
 | typhon_light | typhon_light | 0.6.6 | поставка TyphonLight 0.6.6 (21.10.2026) | ready | да |  |
