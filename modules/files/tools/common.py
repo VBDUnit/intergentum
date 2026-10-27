@@ -8,7 +8,10 @@
 пришло снаружи). Сжатие большого ответа — пометкой-шаблоном `compress.result_prompt` (тул сам не жмёт).
 
 Отказ по вине вызвавшего — ТЕКСТОМ ответа (навык `tools` §15): тело поднимает `Refusal(текст)`, обёртка `answers`
-возвращает текст; ответ мира от актов (`OSError`) — тоже текстом с путём. Прочее — баг тела: пусть падает."""
+возвращает текст; ответ мира от актов (`OSError`) — тоже текстом с путём. Прочее — баг тела: пусть падает.
+
+Ответ данными (решение архитектора 27.10): у тула с аргументом `format` значение `yaml` — ответ одним YAML-отображением
+(дверь ядра `kernel_dump_yaml_non_atomic`), отказ и ответ мира — `{refused: текст}`; по умолчанию — `text`, как был."""
 import contextlib
 import contextvars
 import functools
@@ -34,6 +37,10 @@ RESTART = 'restart'
 ABORT = 'abort'
 #: Тело запущено повтором после загрузки снимка (рестарт со сверкой: `delete_file` «нет пути» → удалён).
 RESTARTED = contextvars.ContextVar('files_tool_restarted', default=False)
+#: Вид ответа (аргумент `format`): текст для модели (по умолчанию) либо YAML — данные для программ.
+FORMAT_TEXT = 'text'
+FORMAT_YAML = 'yaml'
+FORMATS = (FORMAT_TEXT, FORMAT_YAML)
 
 VIRTUAL_NOTE = {
     'ru': ' Двойник только для виртуальных носителей: вложения ленты (/mnt/feed, /mnt/temp, /mnt/results) и '
@@ -63,16 +70,37 @@ def refuse(key, **values):
 
 
 def answers(body):
-    """Тело тула: `Refusal` и ответ мира `OSError` → текст ответа агенту; остальное — как есть (баг тела)."""
+    """Тело тула: `Refusal` и ответ мира `OSError` → текст ответа агенту (при `format=yaml` — `{refused: текст}`);
+    остальное — как есть (баг тела)."""
     @functools.wraps(body)
     async def wrapper(**arguments):
         try:
             return await body(**arguments)
         except Refusal as refusal:
-            return refusal.text
+            return _refused(refusal.text, arguments.get('format'))
         except OSError as error:
-            return world_text(error)
+            return _refused(world_text(error), arguments.get('format'))
     return wrapper
+
+
+def _refused(text, form):
+    return as_yaml({'refused': text}) if _is_yaml(form) else text
+
+
+def _is_yaml(value):
+    return value is not None and str(value).strip().casefold() == FORMAT_YAML
+
+
+def as_format(value):
+    """Аргумент `format` → `FORMAT_TEXT` / `FORMAT_YAML`; пусто — текст; иное — отказ текстом."""
+    if value is None or not str(value).strip():
+        return FORMAT_TEXT
+    return as_choice('format', value, FORMATS)
+
+
+def as_yaml(data):
+    """Данные ответа → текст YAML дверью ядра (одна структура — всегда одни и те же байты)."""
+    return state.CTX.kernel_dump_yaml_non_atomic(data)
 
 
 @contextlib.asynccontextmanager
@@ -106,6 +134,11 @@ def argument(name, ru, en, *, optional=False, default=None, kind='text', secret=
     return ToolArgument(name, kind, {'ru': ru, 'en': en}, optional=optional, secret=secret,
                         default=None if default is None else str(default).lower() if isinstance(default, bool) else
                         str(default))
+
+
+def format_argument():
+    return argument('format', 'вид ответа: text — текст (по умолчанию), yaml — данные для программ',
+                    'answer form: text — text (default), yaml — data for programs', optional=True, default=FORMAT_TEXT)
 
 
 def context_argument():

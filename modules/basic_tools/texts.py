@@ -105,6 +105,17 @@ BANK = {
     'settings_stale': {'ru': 'файл изменился с момента чтения — перечитай', 'en': 'the file changed since it was read — re-read it'},
     'settings_not_toml': {'ru': 'текст не TOML: {error}', 'en': 'the text is not TOML: {error}'},
     'bad_stamp': {'ru': 'аргумент expect — штамп из ответа read_settings', 'en': 'argument expect is the stamp from a read_settings answer'},
+    'settings_secret_in_text': {'ru': 'секрет текстом настроек не задаётся — он лёг бы в ленту открытым ({error}); задай его '
+                                      'тулом write_secret_setting, а в тексте оставь маску «•••» (не менять) или "" (стереть)',
+                                'en': 'a secret is not set through the settings text — it would lie in the feed in the open '
+                                      '({error}); set it with the tool write_secret_setting and leave the mask «•••» (keep) '
+                                      'or "" (erase) in the text'},
+    'secret_written': {'ru': 'записано: секрет «{field}» модуля «{target}» — действует сразу',
+                       'en': 'written: secret «{field}» of module «{target}» — in effect at once'},
+    'secret_erased': {'ru': 'стёрто: секрет «{field}» модуля «{target}»', 'en': 'erased: secret «{field}» of module «{target}»'},
+    'secret_kernel': {'ru': 'у ядра секретных полей нет — target: имя модуля', 'en': 'the kernel has no secret fields — target: a module name'},
+    'secret_bad_field': {'ru': 'field — путь поля через точку, например providers.lmstudio.token',
+                         'en': 'field is the dotted path of the field, e.g. providers.lmstudio.token'},
     'none': {'ru': 'нет', 'en': 'none'},
 }
 

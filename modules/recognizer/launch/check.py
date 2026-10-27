@@ -26,15 +26,13 @@ from kernel.entities.predicates import COND_EXISTS, MessagePredicate, SearchOpti
 from kernel.rules import CheckContext
 from kernel.rules.errors import AssertionCheckError
 from modules.recognizer import state, texts
-from modules.recognizer.launch.common import FORWARD_GROUP_KEY
+from modules.recognizer.launch.common import EXPORT_KEY, FORWARD_GROUP_KEY, IMPORT_KEY
 from modules.recognizer.rights import body as bodies
 from modules.recognizer.rights import machine
 
 DOCUMENT_KEY = 'recognizer.deferred_checks'
 #: Чанк документа в первом сообщении активности: отдельный YAML-документ после разделителя.
 DOCUMENT_PREFIX = '\n---\n'
-IMPORT_KEY = 'import'
-EXPORT_KEY = 'export'
 #: Значение `import`, по которому подсчёт идёт и по ветке автора сообщения (концепт «imports и exports»).
 IMPORT_FROM_ACTIVITY = 'activity'
 LIST_SEPARATOR = ';'

@@ -4,7 +4,9 @@
 
 В stdlib есть только читатель `tomllib`, и после `loads` комментариев уже нет — поэтому запись идёт по ТЕКСТУ:
 найти секцию `[имя]`, найти строку `ключ = …`, заменить значение (хвостовой комментарий остаётся), недостающий ключ
-дописать в конец секции, недостающую секцию — в конец файла. Значения — скаляры и списки скаляров; таблицы, `None`
+дописать в конец секции, недостающую секцию — в конец файла. Имя секции — путь ключей TOML (`providers.alpha` —
+вложенная таблица; пробелы вокруг точек, ключи в кавычках): адрес изменения и заголовки файла сравниваются путями, и
+самопроверка идёт по тому же пути; путь разбирает сам `tomllib` (`[имя]` читается во вложенный словарь). Значения — скаляры и списки скаляров; таблицы, `None`
 и многострочные значения не переписываются (`TomlUpdateError`). Результат проверяется обратным чтением `tomllib`:
 структура обязана равняться исходной с применёнными изменениями — иначе ошибка, текст не отдаётся.
 
@@ -40,6 +42,30 @@ def _section_name(stripped):
     return stripped[1:-1].strip()
 
 
+def _section_path(name):
+    """Имя секции → путь ключей (`''` — корень): `providers."b.c"` → `('providers', 'b.c')`. Разбирает `tomllib`;
+    не имя секции — `TomlUpdateError`."""
+    if name == '':
+        return ()
+    try:
+        node = tomllib.loads(f'[{name}]\n')
+    except tomllib.TOMLDecodeError as error:
+        raise TomlUpdateError(f'[{name}]: не имя секции TOML ({error})') from None
+    path = []
+    while node:
+        (key, node), = node.items()
+        path.append(key)
+    return tuple(path)
+
+
+def _header_path(stripped):
+    """Путь заголовка строки `[…]` (не TOML — `None`: такую строку правщик не трогает)."""
+    try:
+        return _section_path(_section_name(stripped))
+    except TomlUpdateError:
+        return None
+
+
 def _key_of(stripped):
     """Ключ строки `ключ = значение` (голый или в кавычках) или `None`."""
     if '=' not in stripped or stripped.startswith('#'):
@@ -71,14 +97,15 @@ def _comment_tail(rest):
 
 def _apply(lines, section, key, text):
     """Заменить или добавить `key = text` в секции `section` (`''` — корневая); вернуть новые строки."""
+    path = _section_path(section)
     headers = [index for index, line in enumerate(lines) if _is_section_header(line.strip())]
-    same = [index for index in headers if _section_name(lines[index].strip()) == section]
+    same = [index for index in headers if _header_path(lines[index].strip()) == path]
     if len(same) > 1:
         raise TomlUpdateError(f'[{section}]: секция объявлена больше одного раза — по месту не обновить')
     if section and not same:
         if lines and lines[-1].strip():
             lines.append('')
-        lines.extend([f'[{section}]', f'{format_key(key)} = {text}'])
+        lines.extend([f'[{".".join(format_key(part) for part in path)}]', f'{format_key(key)} = {text}'])
         return lines
     starts = {section: same[0]} if same else {}
     begin = starts[section] + 1 if section else 0
@@ -123,9 +150,11 @@ def update_values(text, changes):
         if isinstance(value, dict):
             raise TomlUpdateError(f'{path}: таблицы по месту не переписываются')
         lines = _apply(lines, section, key, _scalar_text(path, value))
-        target = expected.setdefault(section, {}) if section else expected
-        if not isinstance(target, dict):
-            raise TomlUpdateError(f'[{section}]: не таблица')
+        target = expected
+        for part in _section_path(section):
+            target = target.setdefault(part, {})
+            if not isinstance(target, dict):
+                raise TomlUpdateError(f'[{section}]: не таблица')
         target[key] = list(value) if isinstance(value, tuple) else value
     out = '\n'.join(lines) + ('\n' if trailing_newline or lines else '')
     try:

@@ -139,6 +139,83 @@ class ListingTest(ToolsCase):
         self.assertIn('много', answer)
 
 
+
+#: Тулы листинга с необязательным аргументом `format` (решение архитектора 27.10: ответ данными — по просьбе, YAML).
+LISTING = ('list_files', 'list_directories', 'get_file_info', 'get_directory_info', 'directory_tree')
+
+
+class ListingYamlTest(ToolsCase):
+    """`format=yaml` — ответ данными: одно YAML-отображение; отказ — `{refused: текст}`; по умолчанию — текст."""
+
+    async def yaml(self, name, **arguments):
+        answer = await self.call(name, format='yaml', **arguments)
+        value = self.kernel.kernel_load_yaml_non_atomic(answer)
+        self.assertIsInstance(value, dict, answer)
+        return value
+
+    async def test_registration_has_an_optional_format_defaulting_to_text(self):
+        for name in LISTING + tuple('virt_' + name for name in LISTING):
+            with self.subTest(name):
+                arguments = {argument.name: argument for argument in self.kernel.tools.kernel_get_tool_info_atomic(name).arguments}
+                self.assertIn('format', arguments)
+                self.assertTrue(arguments['format'].optional)
+                self.assertEqual(arguments['format'].default, 'text')
+
+    async def test_files_and_directories(self):
+        self.put('a.py', 'x')
+        self.put('b.md', 'yy')
+        self.put('sub/c.py', 'z')
+        files = await self.yaml('list_files', path=self.rel(), filter='*.py;*.md')
+        self.assertTrue(files['path'].endswith(self.rel()), files)
+        self.assertEqual(files['files'], [{'name': 'a.py', 'size': 1}, {'name': 'b.md', 'size': 2}])
+        self.assertNotIn('note', files)
+        dirs = await self.yaml('list_directories', path=self.rel())
+        self.assertEqual(dirs['directories'], ['sub'])
+        empty = await self.yaml('list_files', path=self.rel('sub'), filter='*.txt')
+        self.assertEqual(empty['files'], [])
+
+    async def test_similar_folder_is_said_in_a_note(self):
+        self.put('documents/x.txt', 'x')
+        found = await self.yaml('list_files', path=self.rel('documets'))
+        self.assertIn('documents', found['note'])
+        self.assertEqual([entry['name'] for entry in found['files']], ['x.txt'])
+
+    async def test_info(self):
+        self.put('dir/f.txt', 'f')
+        info = await self.yaml('get_file_info', path=self.rel('dir/f.txt'))
+        self.assertEqual(info['size'], 1)
+        self.assertRegex(info['stamp'], r'\d+:1')
+        for key in ('path', 'modified', 'created', 'mode'):
+            self.assertIn(key, info)
+        folder = await self.yaml('get_directory_info', path=self.rel('dir'))
+        self.assertEqual(folder['count'], 1)
+
+    async def test_tree_is_nested(self):
+        self.put('t/a/deep/x.txt', 'x')
+        self.put('t/b.txt', 'b')
+        tree = await self.yaml('directory_tree', path=self.rel('t'))
+        self.assertEqual(tree['entries'], [
+            {'name': 'a', 'kind': 'dir', 'entries': [
+                {'name': 'deep', 'kind': 'dir', 'entries': [{'name': 'x.txt', 'kind': 'file'}]}]},
+            {'name': 'b.txt', 'kind': 'file'}])
+        self.assertNotIn('cut_at', tree)
+        shallow = await self.yaml('directory_tree', path=self.rel('t'), max_depth='1')
+        self.assertEqual(shallow['entries'][0], {'name': 'a', 'kind': 'dir'}, 'глубже потолка — без entries')
+        self.assertEqual(shallow['depth_limit'], 1)
+        cut = await self.yaml('directory_tree', path=self.rel('t'), max_entries='2')
+        self.assertEqual(cut['cut_at'], 2)
+
+    async def test_refusal_is_yaml_too_and_a_bad_format_is_text(self):
+        self.put('dir/f.txt', 'f')
+        refused = await self.yaml('get_file_info', path=self.rel('dir'))
+        self.assertEqual(set(refused), {'refused'})
+        self.assertIn('dir', refused['refused'])
+        bad = await self.call('list_files', path=self.rel(), format='json')
+        self.assertIn('format', bad)
+        self.assertIn('json', bad)
+        text = await self.call('list_files', path=self.rel('dir'))
+        self.assertIn('f.txt  (1 B)', text, 'по умолчанию — текст, как был')
+
 class ReadingTest(ToolsCase):
     async def test_read_file_with_numbers_and_limit(self):
         self.put('a.txt', 'one\ntwo\nthree\n')

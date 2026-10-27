@@ -28,8 +28,8 @@ from modules.recognizer.detector import loose_json
 from modules.recognizer.detector.model import (FAIL_TRUNCATED, ZONE_FENCE, ZONE_QUOTE, ZONE_THINKING_CLOSED,
                                                ZONE_THINKING_OPEN)
 from modules.recognizer.launch import answers, attachments, check, interrupt, secret_args
-from modules.recognizer.launch.common import (EXTENDED_KEY, MALFORMED_KEY, SCANNED_KEY, TYPE_KEY, TYPE_TOOL,
-                                             mark_scanned)
+from modules.recognizer.launch.common import (AUTO_EXPORT_MARK_KEY, EXPORT_KEY, EXTENDED_KEY, MALFORMED_KEY,
+                                             SCANNED_KEY, TYPE_KEY, TYPE_TOOL, mark_scanned)
 from modules.recognizer.remarks import notes, samples
 from modules.recognizer.rights import machine
 from modules.recognizer.scoring import outcome as outcomes
@@ -53,6 +53,7 @@ class _Turn:
         self.aliases = state.SETTINGS.detector.allow_aliases
         self.rights = machine.snapshot(ctx, activity_id)
         self._accessible = None
+        self.message = message
         self.anchor = message.id
 
     @property
@@ -306,7 +307,32 @@ def _execute(turn, chain, index, params, links):
         return False
     if interrupt.wants(ctx, params.tool_name):
         interrupt.watch(turn.activity_id, slot.id, created)
+    _mark_export(turn, params.tool_name)
     return True
+
+
+def _mark_export(turn, tool_name):
+    """Запущенный вызов — сообщению вызова `export` = метки `auto_export_mark` тула (концепт 044, реестр 120): только
+    при запуске (отказанный наружу ничего не отдал); с уже стоящими и метками соседних вызовов — без повторов, по порядку
+    появления."""
+    found = turn.ctx.kernel_find_tool_atomic(tool_name, False)
+    marks = _marks(dict(found[0].meta).get(AUTO_EXPORT_MARK_KEY)) if found is not None else ()
+    if not marks:
+        return
+    meta = turn.message.meta
+    current = _marks(meta.try_get(AREA_GLOBAL, EXPORT_KEY)[1])
+    merged = current + tuple(mark for mark in dict.fromkeys(marks) if mark not in current)
+    if merged != current:
+        meta.set(AREA_GLOBAL, EXPORT_KEY, list(merged))
+
+
+def _marks(value):
+    """Значение метки потока → кортеж меток: строка — одна, список или кортеж — по порядку, иное — ничего."""
+    if isinstance(value, str):
+        return (value,) if value else ()
+    if isinstance(value, (list, tuple)):
+        return tuple(item for item in value if isinstance(item, str) and item)
+    return ()
 
 
 def _refuse(turn, tool, index, call_id, text, reason):
