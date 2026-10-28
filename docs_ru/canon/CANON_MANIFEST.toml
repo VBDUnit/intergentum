@@ -21,7 +21,7 @@
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "6971ce83bb2885c59c21a74e8ce11e37"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
-"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "3d58f82e2d9b9445d4de9cfae41f155a"
+"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "8f199e9a8348104ca0ebbc11d7660927"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "8d7fdcd0c28e6a2d7f1051b3ffd16dcc"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "096c4c5ff1b5c177d390c0ce52a8c520"
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "c924efc6baa5641caf30e579de199bfc"
@@ -69,7 +69,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_loop_guard.md" = "07b80328b67040eeab9769f3597e8765"
 "docs_ru/canon/architecture/modules/architecture_module_mail.md" = "163f5d9473d24bbf8cd888243b256cf5"
 "docs_ru/canon/architecture/modules/architecture_module_mcp_server.md" = "6c70c67bb91404aacf3d69c8ca0c70f6"
-"docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md" = "b45bcfaf2b89dab2efedb47df61f2d04"
+"docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md" = "503e1ca160f23e60e77c93554a567dd2"
 "docs_ru/canon/architecture/modules/architecture_module_messengers.md" = "8a1c8df9760f0a59f231706a3ef7dde9"
 "docs_ru/canon/architecture/modules/architecture_module_net.md" = "74d2c08ce5d9f7f0c453481bd1f1b289"
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
@@ -891,4 +891,9 @@ files = 153
 [[history]]
 date = "2026-10-28"
 verdict = "v26.131: решения архитектора 28.10 (ТЗ TZ_kernel_settings_storage_and_timers) — settings.toml модуля и kernel/settings.toml — умолчания поставки (входят в хеш), текущие — в папке настроек пользователя (--settings_dir / по ОС), settings_storage changes|full_copy; объект Settings и пять дверей (kernel_read_settings_async, kernel_write_settings_async, kernel_set_settings_secret_async, kernel_read_default_settings_async, kernel_get_settings_dir_atomic), текстовых дверей нет; запись без порчи protected.*; секреты только «задан»; паспорт [module] — из умолчаний, кроме disabled; AsyncPeriodicTimer.stop_async (006); модули: read/write_settings копией, change_language, safe_shell/typhon_heavy Settings.values(), files, mcp_tools"
+files = 153
+
+[[history]]
+date = "2026-10-28"
+verdict = "v26.132: дополнение ТЗ §10 настроек (решение архитектора 28.10) — событие изменения настроек выпускает дверь записи сразу и только при другой разнице, защита от рекурсии в ядре, смена секрета — событие с путём в changed; set тем же значением — не изменение; kernel_write_settings_async(rebase=True) — встречная запись не отказ, трёхстороннее слияние набора сущностей; mcp_tools пишет с rebase=True"
 files = 153
