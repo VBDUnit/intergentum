@@ -20,6 +20,9 @@ from modules.images import formats, measure, ops, raw, render, work
 from modules.images.effectors.common import (CODEC_DURATION, PROCESS_DURATION, ImageSession, body, cost,
                                              jpeg_ready, native_field)
 from modules.images.lib import microimg
+# Укладчик коллажа либа наружу не отдаёт — берём её же функции, чтобы расчёт раскладки совпал с рисованием (у автора
+# microimg попрошен публичный расчёт раскладки или режим «вписать в полотно»).
+from modules.images.lib.microimg._collage import _PAD as _CAPTION_PAD, _caption_block, choose_layout
 
 DEPTH = {'image/bgra8': 'image/bgra16', 'image/bgra16': 'image/bgra8', 'image/gray8': 'image/gray16',
          'image/gray16': 'image/gray8'}
@@ -143,24 +146,80 @@ class FitSession(ImageSession):
                 width, height = max(1, int(width * 0.8)), max(1, int(height * 0.8))
 
 
+#: Кегль подписей коллажа (умолчание `microimg.collage`): тот же и в расчёте раскладки, и в рисовании.
+_CAPTION_SIZE = 14
+#: Шагов подбора масштаба коллажа: двоичный поиск по масштабу, точность — доли процента стороны.
+COLLAGE_SCALE_STEPS = 18
+
+
+def collage_target(areas, canvas_pixels, shrink_factor):
+    """Площадь коллажа (решения 28.10): полотно `canvas_pixels`, и слияние любой пачки, даже из одной картинки,
+    уменьшает — не больше суммы площадей входов / `shrink_factor²`; `canvas_pixels` ≤ 0 — без предела полотна."""
+    if shrink_factor < 1:
+        raise ValueError(f'collage: shrink_factor is 1 or more, got {shrink_factor}')
+    limit = sum(areas) / (shrink_factor * shrink_factor)
+    return min(limit, canvas_pixels) if canvas_pixels > 0 else limit
+
+
+def collage_scale(sizes, captions, target, caption_pos):
+    """Масштаб картинок коллажа по решению владельца 28.10: полотно — `target` пикселей; раскладка ячеек с сохранением
+    пропорций и местом под подписи считается укладчиком либы (тот же, что рисует коллаж), и масштаб — наибольший, при
+    котором уложенное полотно влезает в `target`. Потом каждая картинка уменьшается до своей ячейки и рисуется."""
+    total = sum(w * h for w, h in sizes)
+    if total <= 0 or target <= 0:
+        return 1.0
+    aspect = (3 / 4) * (sum(w for w, _ in sizes) / len(sizes)) / (sum(h for _, h in sizes) / len(sizes))
+
+    def area(scale):
+        cells = []
+        for (width, height), caption in zip(sizes, captions):
+            cell_w, cell_h = max(1, int(width * scale)), max(1, int(height * scale))
+            if caption and caption_pos in ('under', 'above'):
+                block = _caption_block(caption, cell_w - 2 * _CAPTION_PAD, _CAPTION_SIZE, None, None)
+                cell_h += block[1] + 2 * _CAPTION_PAD if block else 0
+            cells.append((cell_w, cell_h))
+        _, _, used_w, used_h = choose_layout(cells, 0, aspect)
+        return used_w * used_h
+
+    high = min(1.0, math.sqrt(target / total))
+    if area(high) <= target:
+        return high
+    low = 0.0
+    for _ in range(COLLAGE_SCALE_STEPS):
+        middle = (low + high) / 2
+        if area(middle) <= target:
+            low = middle
+        else:
+            high = middle
+    return low
+
+
 class CollageSession(ImageSession):
+    """Сначала раскладка под полотно, потом уменьшение каждой картинки до её ячейки, потом холст (решения 28.10) —
+    огромной промежуточной картинки нет, уменьшение одно."""
+
     async def run(self, input, parameters):
         chunks = input if isinstance(input, (list, tuple)) else [input]
-        images, names = [], {}
-        captions = list(parameters['captions'])
-        for index, chunk in enumerate(chunks):
+        given = list(parameters['captions'])
+        decoded = []
+        for chunk in chunks:
             data = await body(chunk)
-            image = raw.from_bytes(chunk, data) if chunk.type_hint in formats.RAW_HINTS else microimg.decode(data)
+            decoded.append(raw.from_bytes(chunk, data) if chunk.type_hint in formats.RAW_HINTS else microimg.decode(data))
+        captions = [given[index] if index < len(given) else chunk.visible_name for index, chunk in enumerate(chunks)]
+        sizes = [(image.frames[0].meta.width, image.frames[0].meta.height) for image in decoded]
+        target = collage_target([w * h for w, h in sizes], parameters['canvas_pixels'], parameters['shrink_factor'])
+        scale = collage_scale(sizes, captions, target, parameters['caption_pos'])
+        images, names = [], {}
+        for image, caption, (width, height) in zip(decoded, captions, sizes):
+            cell = max(1, int(width * scale)), max(1, int(height * scale))
+            if cell != (width, height):
+                image = ops.resize(image, *cell)
             image = image if image.meta.frame_count > 1 else image.frames[0]
             images.append(image)
-            names[id(image)] = captions[index] if index < len(captions) else chunk.visible_name
+            names[id(image)] = caption
         made = microimg.collage(images, caption=lambda image: names.get(id(image), ''),
-                                caption_pos=parameters['caption_pos'])
+                                caption_pos=parameters['caption_pos'], caption_size=_CAPTION_SIZE)
         image = ops.as_animation(made)
-        first = image.frames[0].meta
-        if parameters['canvas_pixels'] > 0 and first.width * first.height > parameters['canvas_pixels']:
-            scale = math.sqrt(parameters['canvas_pixels'] / (first.width * first.height))
-            image = ops.resize(image, max(1, int(first.width * scale)), max(1, int(first.height * scale)))
         encoded = microimg.encode_png(image)
         hint = 'image/apng' if image.meta.frame_count > 1 else 'image/png'
         return DetachedBinaryChunk(encoded, type_hint=hint, extension='png')
@@ -211,6 +270,7 @@ def effectors(settings):
         Processor(name='processor_image_collage', session=CollageSession, types=RASTER_INPUTS,
                   parameters=(native_field(native), Field('canvas_pixels', 'int',
                                                           default=settings.compress.canvas_pixels),
+                              Field('shrink_factor', 'int', default=settings.compress.shrink_factor),
                               Field('captions', 'list', default=[]),
                               Field('caption_pos', 'str', default='under')),
                   lossy=True, **pooled),
