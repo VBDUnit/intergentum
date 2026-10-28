@@ -33,6 +33,8 @@ MIME = {
 OCTET = 'application/octet-stream'
 ISOLATION = {'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp',
              'x-content-type-options': 'nosniff'}
+#: Публичные файлы фронтенда — песочнице вида модуля (происхождение «null»): модульные скрипты грузятся с CORS.
+PUBLIC = {'access-control-allow-origin': '*', 'cross-origin-resource-policy': 'cross-origin'}
 
 
 def frontend_root(ctx):
@@ -58,8 +60,10 @@ class StaticFiles:
             return None
 
     async def serve(self, request, relative):
-        """Ответ файлом фронтенда; нет файла — `False` (вызывающий отвечает 404)."""
-        return await self.serve_from(request, self._root, relative or INDEX)
+        """Ответ файлом фронтенда; нет файла — `False` (вызывающий отвечает 404). Файлы фронтенда — без токена и не
+        тайна (решение архитектора 23.10): вид модуля в песочнице (чужое происхождение) берёт отсюда наши контролы,
+        поэтому разрешено чтение с любого происхождения."""
+        return await self.serve_from(request, self._root, relative or INDEX, PUBLIC)
 
     async def serve_from(self, request, root, relative, extra=None):
         """Ответ файлом из папки `root` (фронтенд, файлы просмотрщиков); `extra` — заголовки сверх обычных."""

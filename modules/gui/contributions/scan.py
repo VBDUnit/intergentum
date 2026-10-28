@@ -73,6 +73,22 @@ class Palette:
 
 
 @dataclasses.dataclass(frozen=True)
+class ToolView:
+    """Свой вид ноды тула (`.gui/tool_views/<имя>/`, решение владельца 28.10): `view.js` — модуль скрипта с
+    `mount(host, api)`; окно поднимает его вместо чата у тулов модуля по маскам `tools`."""
+    module: str
+    name: str
+    folder: str
+    tools: tuple
+    title: dict | None = None
+    wants_wheel: bool = False
+
+    @property
+    def id(self):
+        return f'{self.module}.{self.name}'
+
+
+@dataclasses.dataclass(frozen=True)
 class About:
     module: str
     title: dict
@@ -95,6 +111,8 @@ class Contributions:
     rights: tuple = ()
     #: Просмотрщики из `.gui/viewers/<имя>/`: кортежи `(типы, Viewer)`.
     viewers: tuple = ()
+    #: Виды нод тулов из `.gui/tool_views/<имя>/`.
+    tool_views: tuple = ()
     #: Иконки настроек модулей из `.gui/settings_icon.svg|png`: модуль → `(тип, байты)`.
     settings_icons: dict = dataclasses.field(default_factory=dict)
 
@@ -439,6 +457,42 @@ class Scanner:
         types = tuple(self._ctx.kernel_normalize_type_hint_atomic(item) for item in types)
         return types, Viewer(module, name, path, options, backend, backend_file, lists['scripts'], lists['styles'])
 
+    async def _tool_views(self, module, folder):
+        """Виды нод тулов модуля: подпапка на вид с `view.toml` и `view.js`. Маски `tools` — только тулы этого же
+        модуля: маска, под которую попал чужой тул, — вид негоден. Негодный — WARNING `gui.gui_file_invalid`."""
+        if not await self._is_dir(folder):
+            return []
+        out = []
+        for entry in sorted(await self._run(LIST_ACT, folder)):
+            name, is_file = entry[0], entry[2]
+            if is_file:
+                continue
+            path = os.path.join(folder, name)
+            try:
+                out.append(await self._tool_view(module, name, path))
+            except (ValueError, OSError) as error:
+                self._invalid(module, os.path.join('tool_views', name), error)
+        return out
+
+    async def _tool_view(self, module, name, path):
+        manifest = _toml(await self._read_text(os.path.join(path, 'view.toml')))
+        tools = _masks(manifest.get('tools'))
+        if not tools:
+            raise InvalidContribution('tools — непустой список масок имён своих тулов')
+        for mask in tools:
+            foreign = sorted(info.name for info in self._ctx.kernel_find_tools_atomic(mask, 256) if info.owner != module)
+            if foreign:
+                raise InvalidContribution(f'маска «{mask}» задевает чужой тул «{foreign[0]}»')
+        if not await self._exists(os.path.join(path, 'view.js')):
+            raise InvalidContribution('нет view.js')
+        title = manifest.get('title')
+        if title is not None:
+            title = text_bank(title, 'title')
+        wants_wheel = manifest.get('wants_wheel', False)
+        if not isinstance(wants_wheel, bool):
+            raise InvalidContribution('wants_wheel — true или false')
+        return ToolView(module, name, path, tools, title, wants_wheel)
+
     def _viewer_invalid(self, module, name, reason):
         self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.viewer_manifest_invalid',
                                        {'module': module, 'folder': name, 'reason': str(reason)})
@@ -462,7 +516,7 @@ class Scanner:
     async def scan(self):
         found = Contributions()
         tabs, menus, palettes, about, subtitles, announcements, bank, rights = [], [], [], [], [], [], {}, []
-        viewers = []
+        viewers, tool_views = [], []
         settings_icons = {}
         for info in self._ctx.kernel_get_modules_atomic(STATE_LOADED):
             root = os.path.join(info.path, GUI_DIR)
@@ -512,6 +566,7 @@ class Scanner:
             rights += await self._each(module, os.path.join(root, 'rights'), '.yaml', right)
 
             viewers += await self._viewers(module, os.path.join(root, 'viewers'))
+            tool_views += await self._tool_views(module, os.path.join(root, 'tool_views'))
             icon = await self._settings_icon(module, root)
             if icon is not None:
                 settings_icons[module] = icon
@@ -536,4 +591,4 @@ class Scanner:
                                    palettes=tuple(sorted(palettes, key=lambda p: (p.order, p.module, p.palette))),
                                    about=tuple(about), subtitles=tuple(subtitles), announcements=tuple(announcements),
                                    texts=bank, rights=tuple(rights), viewers=tuple(viewers),
-                                   settings_icons=settings_icons)
+                                   tool_views=tuple(tool_views), settings_icons=settings_icons)

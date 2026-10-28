@@ -34,3 +34,5 @@ async def on_settings_changed(payload):
     for server in state.SERVERS.values_snapshot():
         server.broadcaster.queue_notice('look', look)
         server.reach.rights_changed()                     # `[actions]` на ходу — тул отправки мог смениться
+    from modules.gui.server import tool_views
+    tool_views.announce()                                 # `[views].trusted` на ходу — окно переподнимет виды

@@ -94,3 +94,16 @@ export const directorTexts = defineTexts('director', {
   wait:     { en: '{a} is waiting for {b}', ru: '{a} ждёт: {b}' },
   link:     { en: '{a} and {b} are linked — they may write to each other', ru: '{a} и {b} связаны — могут писать друг другу' },
 });
+
+// вид ноды тула (tool-views.js): переключатель «вид / чат»
+export const toolViewTexts = defineTexts('toolView', {
+  toChat: { en: 'Chat', ru: 'Чат' },
+  toView: { en: 'View', ru: 'Вид' },
+  toChatHint: { en: 'Show the tool feed as a chat', ru: 'Показать ленту тула чатом' },
+  toViewHint: { en: 'Show the tool view', ru: 'Показать вид тула' },
+});
+
+// внимание к ноде (attention.js, тул set_attention): подсказка значка у края экрана
+export const attentionTexts = defineTexts('attention', {
+  marker: { en: '{name} asks for attention', ru: '{name} просит внимания' },
+});

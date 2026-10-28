@@ -29,6 +29,7 @@ import { Bus } from '../../core/bus.js';
 import { Theme } from '../../core/theme.js';
 import { createGraphBinding } from './graph-binding.js';
 import { createNodeHighlight } from './node-highlight.js';
+import { createAttention } from './attention.js';
 import { flySecTo } from './fly.js';
 import { createLinksLayer } from './links-layer.js';
 import { installLinkDraw } from './link-draw.js';
@@ -55,6 +56,7 @@ export function createGraphView(params, ctx) {
   const mirror = ctx && ctx.mirror;
 
   let highlight = null;
+  let attention = null;
   let engine = null, binding = null, content = null, linksLayer = null, linkDraw = null, offClock = null, offBus = [], visible = false;
   let keyZoom = null, theses = null;
   let inView = null, dropTarget = null, hiddenSync = null, cam = null, director = null, offDirClock = null;
@@ -115,6 +117,7 @@ export function createGraphView(params, ctx) {
       if (mirror) {
         binding = createGraphBinding(engine, mirror, ctx.colors);
         highlight = createNodeHighlight(engine, binding, mirror, FROM);   // подсветка извне и маркер открытых настроек
+        attention = createAttention(engine, binding, mirror);             // внимание к ноде (тул set_attention): мигание и значок у края
         content = installNodeContent(engine, mirror, { feeds: ctx.feeds, commands: ctx.commands, reach: ctx.reach, links: ctx.links, panel: ctx.panel, clipIcon: ASSETS + 'gui/clip.svg' });
         inView = createInView(engine);   // кто в кадре — один хозяин события движка: линии связей и цель перетаскивания
         if (ctx.links && engine.overlay) linksLayer = createLinksLayer(engine, binding, mirror, ctx.links, host, userFly, inView);   // связи
@@ -211,6 +214,7 @@ export function createGraphView(params, ctx) {
       const step = (now) => {
         if (binding) binding.flush();
         if (highlight) highlight.sync();
+        if (attention) attention.sync();
         const ticked = engine.frame(now);
         if (linksLayer) linksLayer.tick(now);
         return ticked;
@@ -267,6 +271,7 @@ export function createGraphView(params, ctx) {
       if (director) director.destroy();
       if (cam) cam.destroy();
       if (highlight) highlight.destroy();
+      if (attention) { attention.destroy(); attention = null; }
       if (binding) binding.destroy();
       if (content) content.destroy();
       if (engine) { GraphRec.detach(engine); engine.detach(); }

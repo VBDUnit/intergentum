@@ -576,3 +576,15 @@ html[data-carrying], html[data-carrying] * { cursor: grabbing !important; }
    Крупнее и читаемее стандартной (владелец, 21.10.2026): шрифт как у основного текста, шире, мягкая тень, скругление. */
 .ctrl-tooltip { max-width: 360px; padding: 7px 11px; font-size: var(--sz-sm); line-height: 1.45; border-radius: 8px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.2); }
+
+/* вид ноды тула (views/graph/tool-views.js): вид модуля и запасной чат, переключатель в углу */
+.tview { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.tview__host { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; }
+.tview__chat { position: relative; flex: 1 1 auto; min-height: 0; }
+.tview__frame { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
+.tview__poster { padding: 10px 12px; color: var(--ink-mut); font-size: 13px; }
+.tview__toggle { position: absolute; bottom: 4px; left: 6px; z-index: 3; padding: 1px 8px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--bg-elev);
+  color: var(--ink-mut); font: inherit; font-size: 11px; cursor: pointer; opacity: 0.7; }
+.tview__toggle:hover { opacity: 1; }
+.tview__host[data-lod="0"] ~ .tview__toggle, .tview__host[data-lod="1"] ~ .tview__toggle { display: none; }

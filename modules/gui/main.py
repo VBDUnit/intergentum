@@ -50,10 +50,11 @@ def _public_functions(ctx):
 
 
 def _tools(ctx):
-    from modules.gui.tools import launch_gui
-    for name, descriptor, body in launch_gui.TOOLS:
+    from modules.gui.tools import ask_user, launch_gui, set_attention
+    tools = launch_gui.TOOLS + ask_user.TOOLS + set_attention.TOOLS
+    for name, descriptor, body in tools:
         ctx.kernel_register_tool_atomic(body=body, **descriptor(state.SETTINGS))
-    state.TOOLS = tuple(name for name, *_ in launch_gui.TOOLS)
+    state.TOOLS = tuple(name for name, *_ in tools)
 
 
 #: События ядра для связей (производные операций — арх gui, «Подписки»).
@@ -64,10 +65,11 @@ AGENT_CREATED = 'after_kernel_create_agent_activity_atomic'
 
 
 def _subscriptions(ctx):
-    from kernel.events import FORM_ASYNC_TASK
+    from kernel.activities import MESSAGE_ADDED_EVENTS
+    from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
     from kernel.modules import ALL_MODULES_LOADED, MODULE_SETTINGS_CHANGED
     from kernel.snapshots import SNAPSHOT_LOADED
-    from modules.gui.handlers import contributions, links, settings
+    from modules.gui.handlers import ask, contributions, links, settings
     state.SUBSCRIPTIONS = (
         ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, contributions.on_all_modules_loaded, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(MODULE_SETTINGS_CHANGED, settings.on_settings_changed, FORM_ASYNC_TASK),
@@ -76,7 +78,8 @@ def _subscriptions(ctx):
         ctx.kernel_subscribe_atomic(TOOL_ACTIVITY_CREATED, links.on_tool_activity_created, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(ACTIVITY_DELETED, links.on_activity_deleted, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(ROOM_DELETED, links.on_room_deleted, FORM_ASYNC_TASK),
-        ctx.kernel_subscribe_atomic(AGENT_CREATED, links.on_agent_created, FORM_ASYNC_TASK))
+        ctx.kernel_subscribe_atomic(AGENT_CREATED, links.on_agent_created, FORM_ASYNC_TASK),
+        *(ctx.kernel_subscribe_atomic(event, ask.on_message_added, FORM_SYNC, 0) for event in MESSAGE_ADDED_EVENTS))
 
 
 def init(ctx):

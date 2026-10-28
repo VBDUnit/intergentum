@@ -35,11 +35,14 @@ GRANTS_SUBSCRIPTION = None
 #: Реестр просмотрщиков (`public/viewers.py`): id → `Viewer`; тип контента → id. Едет в снимок.
 VIEWERS = ConcurrentDict(name='gui-viewers')
 VIEWER_TYPES = ConcurrentDict(name='gui-viewer-types')
+#: Ждущие ответа человека тела `ask_user`: id своей активности → ждун (будит синхронный обработчик «сообщение
+#: добавлено»). Восстановимо: тело после вливания снимка встаёт заново.
+ASK_WAITERS = ConcurrentDict(name='gui-ask-waiters')
 
 
 def reset():
     global CTX, SETTINGS, ACTS, TOOLS, SERVERS, PORTS, TOKEN_WORDS, CONTRIBUTIONS, FUNCTIONS, SUBSCRIPTIONS, PALETTE_SUBSCRIPTIONS
-    global LINKS, GRANTS_SUBSCRIPTION, VIEWERS, VIEWER_TYPES, SCANNED
+    global LINKS, GRANTS_SUBSCRIPTION, VIEWERS, VIEWER_TYPES, SCANNED, ASK_WAITERS
     CTX = None
     SETTINGS = None
     ACTS = ()
@@ -56,3 +59,4 @@ def reset():
     GRANTS_SUBSCRIPTION = None
     VIEWERS = ConcurrentDict(name='gui-viewers')
     VIEWER_TYPES = ConcurrentDict(name='gui-viewer-types')
+    ASK_WAITERS = ConcurrentDict(name='gui-ask-waiters')

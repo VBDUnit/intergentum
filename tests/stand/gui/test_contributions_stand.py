@@ -51,7 +51,7 @@ class ScanTest(ContributionsCase):
         self.assertEqual(found.texts, {'gui_probe.hello': {'ru': 'Привет', 'en': 'Hello'}})
         invalid = self.notifications(self.kernel, code='gui.gui_file_invalid')
         self.assertEqual(sorted((n.payload['module'], n.payload['file']) for n in invalid),
-                         [(PROBE, 'broken.toml'), (PROBE, 'subtitles/lines.toml')])
+                         [(PROBE, 'broken.toml'), (PROBE, 'subtitles/lines.toml'), (PROBE, 'tool_views/grabby')])
         bad = next(n for n in invalid if n.payload['file'] == 'subtitles/lines.toml')
         self.assertIn('sunset', bad.payload['reason'], 'строка с незнакомым признаком кадра не берётся, остальные — да')
 

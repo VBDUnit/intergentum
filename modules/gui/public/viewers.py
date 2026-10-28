@@ -132,8 +132,10 @@ def _announce():
 
 
 def registry_value():
-    """Реестр для фронтенда: тип → `{viewer, interactive, wants_wheel, backend, view}` (`view` — свободный раздел
-    манифеста, кадру как есть; `event_tool` — до обратного канала не отдаётся)."""
+    """Реестр для фронтенда: тип → `{viewer, interactive, wants_wheel, backend, view, native}` (`view` — свободный
+    раздел манифеста, кадру как есть; `event_tool` — до обратного канала не отдаётся; `native` — модуль в
+    `[views].trusted`: окно может поднять просмотрщик в своей странице, без песочницы — решение владельца 28.10)."""
+    trusted = set(state.SETTINGS.views.trusted) if state.SETTINGS is not None else set()
     out = {}
     for content_type, viewer_id in state.VIEWER_TYPES.snapshot():
         found, viewer = state.VIEWERS.try_get(viewer_id)
@@ -142,7 +144,8 @@ def registry_value():
             out[content_type] = {'viewer': viewer_id, 'interactive': options['interactive'],
                                  'wants_wheel': options['wants_wheel'], 'backend': viewer.has_backend,
                                  'view': {key: list(value) if isinstance(value, tuple) else value
-                                          for key, value in options.get('view', ())}}
+                                          for key, value in options.get('view', ())},
+                                 'native': viewer.module in trusted}
     return out
 
 

@@ -13,6 +13,8 @@
 import { createFeedView, forgetFeedView } from '../feed/feed-view.js';
 import { createGuiPlate } from './gui-plate.js';
 import { INTENT } from '../../link/commands.js';
+import { KIND } from '../../world/world.js';
+import { createToolViewControl } from './tool-views.js';
 
 const PLACE = 'graph';
 
@@ -24,6 +26,16 @@ export function installNodeContent(engine, mirror, opts = {}) {
   const send = opts.commands ? (id, chunks) => opts.commands.send(INTENT.SEND_MESSAGE, { activity: id, chunks }) : null;
 
   // --- агент и тул: лента ------------------------------------------------------------------------------------
+
+  function toolViewOf(id) {
+    const views = mirror.toolViews;
+    if (!views || !opts.commands) return null;
+    const a = mirror.byId.get(id);
+    if (a === undefined || mirror.A.kind[a] !== KIND.TOOL) return null;
+    const tool = mirror.A.toolName[a];
+    const view = views.match(tool);
+    return view ? { view, tool } : null;
+  }
 
   function makeFeed() {
     const v = createFeedView(feeds, { send });
@@ -55,6 +67,14 @@ export function installNodeContent(engine, mirror, opts = {}) {
         return g;
       }
       if (info.kind === 'room' || !info.activityId || !feeds) return null;
+      // тул со своим видом (.gui/tool_views модуля-владельца) — вид вместо чата, чат — запасной
+      const view = toolViewOf(info.activityId);
+      if (view) {
+        const tv = createToolViewControl({ view: view.view, activityId: info.activityId, toolName: view.tool, mirror,
+          commands: opts.commands, views: mirror.toolViews, makeChat: makeFeed });
+        shown.set(info.activityId, tv); tv.activityId = info.activityId;
+        return tv;
+      }
       const c = pool.pop() || makeFeed();
       c.view.bind(info.activityId);
       shown.set(info.activityId, c); c.activityId = info.activityId;
@@ -62,6 +82,7 @@ export function installNodeContent(engine, mirror, opts = {}) {
     },
     release(c) {
       if (shown.get(c.activityId) === c) shown.delete(c.activityId);
+      if (c.isToolView) { c.destroy(); return; }
       if (c.greet) { c.unbind(); gPool.push(c); return; }
       c.view.unbind();
       pool.push(c);

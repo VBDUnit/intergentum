@@ -10,7 +10,7 @@
 `users`: секретный аргумент в записи — заглушка, пользователи берутся из настроек."""
 from modules.gui import state
 from modules.gui.server.config import ServerConfig
-from modules.gui.tools import launch_gui
+from modules.gui.tools import ask_user, launch_gui
 
 SECRET_ARGUMENTS = ('users',)
 
@@ -25,6 +25,12 @@ def tool_p_state(ctx, capture, tool_activity, prev_i, prev_p_list):
 
 
 def tool_restore_body(ctx, tool_activity, i_state, p_states, load_params):
+    if tool_activity.tool_name == ask_user.NAME:
+        arguments = dict(tool_activity.arguments)
+
+        async def ask_again():                     # вопрос уже в ленте: тело ждёт ответ дальше, второй раз не спрашивает
+            return await ask_user.body(**arguments)
+        return ask_again
     if tool_activity.tool_name != launch_gui.NAME:
         raise LookupError(f'модуль gui: тула «{tool_activity.tool_name}» у модуля нет — восстанавливать нечего')
     if i_state is not None:

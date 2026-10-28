@@ -18,7 +18,8 @@
 //   {type:'reply', req, status, reason, text, value}  — ответ бекенда на команду (разобран из 078)
 //   {type:'notice', kind, value}  — уведомление модуля gui без запроса (разобрано из 078)
 
-import { createWorld, takeChanges, sweepGhosts, nextGhostDueMs, freeGhost, AF, AD, MD, CHUNK, BODY, chunkText } from './world.js';
+import { createWorld, takeChanges, sweepGhosts, nextGhostDueMs, freeGhost, AF, AD, MD, CHUNK, BODY, chunkText, plainValue } from './world.js';
+import { META_AREA } from '../stream/frame/schema.js';
 import { applyFrameBytes } from './apply.js';
 import { dirListing, rootsListing } from './files.js';
 import { createMockSource } from '../stream/mock/mock-source.js';
@@ -286,8 +287,17 @@ export function createCore(post) {
     const M = w.M;
     return {
       slot: m, sgen: M.sgen[m], id: M.id[m], authorKind: M.authorKind[m], author: M.author[m], timeUs: M.time[m], gen: M.gen[m],
-      chunks: M.chunks[m].map(plainChunk),
+      chunks: M.chunks[m].map(plainChunk), meta: plainMeta(M.meta[m]),
     };
+  }
+
+  // Мета сообщения для главного потока: глобальная и полулокальная (чужой локальной интерфейсу не видно), значения —
+  // обычными объектами. Нужна видам нод тулов (вид читает ленту своего тула вместе с метой).
+  function plainMeta(map) {
+    if (!map) return [];
+    const out = [];
+    for (const e of map.values()) if (e.area !== META_AREA.LOCAL) out.push({ area: e.area, name: e.name, owner: e.owner, value: plainValue(e.value) });
+    return out;
   }
 
   // Хвост: чанки с tailChunk; у первого из них — только текст с tailByte (байты, не символы: режем арену).

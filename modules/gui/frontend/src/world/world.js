@@ -147,7 +147,7 @@ function takeGlobals(w) {
 
 // Состояние модуля в кадре для главного потока: последнее значение (P поверх I), словари 078 — обычными объектами.
 // Смысл значения — дело модуля; фронтенду нужно состояние своего модуля gui (язык ядра после перезапуска и т.п.).
-function plainValue(v) {
+export function plainValue(v) {
   if (Array.isArray(v)) return v.map(plainValue);
   if (v && typeof v === 'object' && v.t === T.DICT) { const o = {}; v.keys.forEach((k, i) => { o[String(k)] = plainValue(v.values[i]); }); return o; }
   return v;

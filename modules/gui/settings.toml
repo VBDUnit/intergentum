@@ -188,6 +188,29 @@ role = "concierge"
 #@ apply = "hot"
 nav_hint = true
 
+#@ title = { ru = "Виды модулей", en = "Module views" }
+#@ advanced = true
+[views]
+#@ title = { ru = "Доверенные модули интерфейса", en = "Interface-trusted modules" }
+#@ help.ru = "Чьи виды нод тулов и просмотрщики контента окно поднимает прямо в своей странице — быстрее и нашими контролами. Виды остальных модулей живут в песочнице. Не путать с критическими модулями ядра."
+#@ help.en = "Whose tool node views and content viewers the window runs right in its own page — faster and with our controls. Views of other modules live in a sandbox. Not the same as the kernel's critical modules."
+#@ default = ["gui"]
+#@ apply = "hot"
+trusted = ["gui"]
+
+#@ title = { ru = "Вопрос человеку", en = "Question to the human" }
+[ask_user]
+#@ title = { ru = "Сколько ждать ответа", en = "How long to wait for an answer" }
+#@ help.ru = "Сколько тул ask_user ждёт ответа человека. Не дождался — честно отвечает агенту, что человек не ответил."
+#@ help.en = "How long the ask_user tool waits for the human's answer. If no answer comes, it honestly tells the agent so."
+#@ type = "duration"
+#@ unit = "s"
+#@ min = 10
+#@ max = 604800
+#@ default = 1800
+#@ apply = "hot"
+timeout_s = 1800
+
 #@ title = { ru = "Размер нод при рождении", en = "Node size at birth" }
 #@ help = { ru = "Логические единицы. Уже живые ноды не меняются.", en = "Logical units. Live nodes are not changed." }
 #@ advanced = true

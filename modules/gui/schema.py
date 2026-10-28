@@ -117,6 +117,19 @@ class CanvasSettings:
 
 
 @dataclasses.dataclass
+class ViewsSettings:
+    #: Модули, чьи виды (вид ноды тула, просмотрщик контента) окно поднимает прямо в своей странице, без песочницы
+    #: (решение владельца 28.10): своё — быстрее и с нашими контролами; остальные — в песочнице.
+    trusted: list[str] = dataclasses.field(default_factory=lambda: ['gui'])
+
+
+@dataclasses.dataclass
+class AskUserSettings:
+    #: Сколько тул `ask_user` ждёт ответа человека (вечного ожидания не бывает): дольше — честный ответ «не ответил».
+    timeout_s: int = 1800
+
+
+@dataclasses.dataclass
 class OperatorSettings:
     allow_meta_edit: bool = True
 
@@ -133,6 +146,8 @@ class GuiSettings:
     create_agent: CreateAgentSettings = dataclasses.field(default_factory=CreateAgentSettings)
     nodes: NodesSettings = dataclasses.field(default_factory=NodesSettings)
     canvas: CanvasSettings = dataclasses.field(default_factory=CanvasSettings)
+    views: ViewsSettings = dataclasses.field(default_factory=ViewsSettings)
+    ask_user: AskUserSettings = dataclasses.field(default_factory=AskUserSettings)
     operator: OperatorSettings = dataclasses.field(default_factory=OperatorSettings)
     rights: RightsSettings = dataclasses.field(default_factory=RightsSettings)
     actions: ActionsSettings = dataclasses.field(default_factory=ActionsSettings)
@@ -158,6 +173,7 @@ RANGES = (
     ('nodes.agent_h', 1, None),
     ('nodes.tool_w', 1, None),
     ('nodes.tool_h', 1, None),
+    ('ask_user.timeout_s', 10, 7 * 24 * 3600),
 )
 
 

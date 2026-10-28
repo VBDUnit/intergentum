@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Пробник: вид, маска которого задевает чужой тул (launch_gui модуля gui), — негоден.
+tools = ["launch_*"]

@@ -45,7 +45,8 @@ class RegistryTest(ViewersCase):
         registry = self.hello_of(self.stream)['viewers']
         self.assertEqual(registry['text_x_probe'], {'viewer': f'{PROBE}.probe_view', 'interactive': True,
                                                     'wants_wheel': False, 'backend': True,
-                                                    'view': {'zoom_step': 1.15, 'smooth': False, 'names': ['a', 'b']}})
+                                                    'view': {'zoom_step': 1.15, 'smooth': False, 'names': ['a', 'b']},
+                                                    'native': False})
         self.assertEqual(registry['text_x_probe_fn']['viewer'], f'{PROBE}.fn_view')
         self.assertNotIn('text_x_probe_none', registry, 'тип — нормализованной подсказкой (арх gui §4)')
         broken = {(n.payload['module'], n.payload['folder']) for n in

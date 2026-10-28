@@ -117,3 +117,35 @@ async def grant(ctx, activity_id):
                 ctx.kernel_add_message_atomic(activity_id, _signed(message, emitter))
             count += 1
     return count
+
+
+async def grant_tools(ctx, activity_id, tools, *, strong=True):
+    """Права «можно всё» на свои тулы `tools` в ленту активности `activity_id` — для тулов модуля gui, которые сами
+    печатают вызовы (`ask_user` → `set_attention`): тот же путь, что у GUI-активности (модуль ролей по обязательной
+    процедуре, автор — эмиттер, у активности без эмиттера — `universe`). → сколько сообщений-прав легло (0 — прав нет)."""
+    function_class = _build_class(ctx)
+    if function_class not in (FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC):
+        return 0
+    rights = []
+    for name in tools:
+        try:
+            rights.append(own_right(ctx.kernel_get_tool_info_atomic(name)))
+        except ToolNotFoundError:
+            continue
+    if not rights:
+        return 0
+    emitter = ctx.kernel_get_activity_info_atomic(activity_id).emitter_id
+    if emitter is None and not hasattr(ctx, UNIVERSE_DOOR):
+        return 0
+    try:
+        messages = await _build(ctx, function_class, rights, strong)
+    except ValueError as error:
+        ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.gui_file_invalid',
+                                 {'module': OWN, 'file': 'rights (tools)', 'reason': str(error)})
+        return 0
+    for message in messages:
+        if emitter is None:
+            getattr(ctx, UNIVERSE_DOOR)(activity_id, message)
+        else:
+            ctx.kernel_add_message_atomic(activity_id, _signed(message, emitter))
+    return len(messages)
