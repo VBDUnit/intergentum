@@ -34,6 +34,9 @@ class LimitsSettings:
     nesting: int = 32
     pipeline_links: int = 64
     commands_per_line: int = 256
+    # Окно копирования файла (`cp`): читается и пишется кусками такого размера — большой файл в память целиком не
+    # поднимается.
+    copy_window_bytes: int = 1048576
 
     def __post_init__(self):
         _in_range('limits', 'tool_timeout_sec', self.tool_timeout_sec, 10, 86400)
@@ -42,6 +45,7 @@ class LimitsSettings:
         _in_range('limits', 'nesting', self.nesting, 4, 128)
         _in_range('limits', 'pipeline_links', self.pipeline_links, 2, 256)
         _in_range('limits', 'commands_per_line', self.commands_per_line, 4, 1024)
+        _in_range('limits', 'copy_window_bytes', self.copy_window_bytes, 65536, 67108864)
 
 
 @dataclasses.dataclass

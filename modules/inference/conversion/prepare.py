@@ -72,14 +72,10 @@ async def content_type_async(ctx, chunk):
 
 async def typed_async(ctx, chunk, content_type):
     """Чанк, чья подсказка совпадает с типом по байтам: эффекторы принимают вход по подсказке. Иначе — копия с верной
-    подсказкой (байты целиком)."""
-    # CANON-QUESTION: двери «копия бинарного чанка с другой подсказкой на том же блоке» у ядра нет — копия читает
-    # байты целиком (вопрос 3 ТЗ 2.2г).
+    подсказкой на том же блоке (байты не читаются и не копируются)."""
     if is_text(chunk) or (chunk.type_hint or '').casefold() == content_type:
         return chunk
-    data = await chunk.read_all_async()
-    return ctx.kernel_create_binary_chunk_from_bytes_atomic(bytes(data), type_hint=content_type,
-                                                           extension=chunk.extension)
+    return ctx.kernel_copy_chunk_atomic(chunk, type_hint=content_type)
 
 
 def _resolve(path, data):

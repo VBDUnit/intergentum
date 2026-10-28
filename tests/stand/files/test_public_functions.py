@@ -125,6 +125,29 @@ if __name__ == '__main__':
 
 
 class BinaryPublicFunctionsTest(FilesStandCase):
+    async def test_a_real_file_is_not_read_whole_by_an_act(self):
+        """Настоящий файл — дверью ядра «чанк из файла»: актом читается только шапка для распознавания, тело поднимает
+        менеджер блоков (без второй копии байтов в ОЗУ)."""
+        path = os.path.join(self.workspace, 'pf_big.bin')
+        data = bytes(range(256)) * 400
+        with open(path, 'wb') as handle:
+            handle.write(data)
+        sizes = []
+
+        def keep(payload):
+            if payload.act.startswith('fs.binary.read'):
+                sizes.append(payload.arguments[2])
+            return None
+
+        self.subscribe(self.kernel, 'async_act_run_before_non_atomic', keep, module='watcher')
+        with as_module('tester'):
+            chunk = await self.kernel.modules.kernel_call_module_function_async('files', 'read_binary_file_pf_async',
+                                                                               path)
+        self.assertEqual(bytes(await chunk.read_all_async()), data)
+        self.assertEqual(chunk.visible_name, 'pf_big.bin')
+        self.assertTrue(sizes, 'шапка читается актом')
+        self.assertLess(max(sizes), len(data), f'тело актом не читается целиком: {sizes}')
+
     async def test_round_trip_both_forms(self):
         path = os.path.join(self.workspace, 'pf_round.bin')
         data = bytes(range(256)) * 10

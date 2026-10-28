@@ -91,14 +91,35 @@ async def read_binary_file_pf_async(path):
     return await read_chunk(target, await _async(act_names.FS_FILE_INFO_ACT_NAME, target))
 
 
+def _real_path(path):
+    """Настоящий путь файла — или `None` у лентовой точки и виртуального тома; гейты реального пути — те же, что у
+    затенённых актов (`router.gate_real`): дверь ядра «чанк из файла» читает файл мимо них."""
+    target = router.target_of(path)
+    if target.place is not None or target.volume is not None:
+        return None
+    router.gate_real(target, False)
+    return target.path
+
+
 async def read_chunk(target, found):
     """Ядро: канонический путь и его сведения → бинарный чанк с подсказкой типа по ручке менеджера (арх §7: не
-    распознан или неоднозначен — без подсказки)."""
+    распознан или неоднозначен — без подсказки). Настоящий файл — дверью ядра «чанк из файла»: тело поднимает менеджер
+    блоков (одно чтение, без второй копии байтов; температуру решает он); лентовая точка и виртуальный том — байтами
+    затенённых актов."""
     _not_dir(target, found)
+    # CANON-QUESTION: потолок `[binary].max_size` (арх §7, §13) ставит отказ и настоящему файлу, хотя дверь ядра
+    # подняла бы гигантский файл ссылкой без копии в ОЗУ — снять ли потолок для настоящих файлов (отчёт захода)?
     _check_size(target, found.size)
-    data = await _async(act_names.FS_BINARY_READ_ACT_NAME, target, 0, found.size)
-    detection = await state.CTX.kernel_detect_content_type_or_ambiguity_async(_probe(data), _named(target)[1])
-    return _chunk_of(target, data, detection.content_type)
+    real = _real_path(target)
+    if real is None:
+        data = await _async(act_names.FS_BINARY_READ_ACT_NAME, target, 0, found.size)
+        detection = await state.CTX.kernel_detect_content_type_or_ambiguity_async(_probe(data), _named(target)[1])
+        return _chunk_of(target, data, detection.content_type)
+    head = await _async(act_names.FS_BINARY_READ_ACT_NAME, target, 0, state.SETTINGS.binary.probe_size)
+    identifier, extension = _named(target)
+    detection = await state.CTX.kernel_detect_content_type_or_ambiguity_async(_probe(head), extension)
+    return await state.CTX.kernel_create_binary_chunk_from_file_async(real, type_hint=detection.content_type,
+                                                                     extension=extension, identifier=identifier)
 
 
 # --- тип контента ---

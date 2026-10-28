@@ -19,8 +19,9 @@ LINK_KINDS = {'dir': 'directory'}
 
 
 class FsAccess:
-    def __init__(self, ctx):
+    def __init__(self, ctx, copy_window):
         self._ctx = ctx
+        self._window = copy_window
 
     def _run(self, name, *args):
         return self._ctx.kernel_get_act_atomic(name).run(*args).value
@@ -63,13 +64,27 @@ class FsAccess:
         self._run(act_names.FS_FILE_RENAME_ACT_NAME, source, destination)
         return None
 
+    def _copy_file(self, source, destination):
+        """Файл — окнами `[limits].copy_window_bytes`: первое окно перезаписывает цель, дальше — дописывание; большой
+        файл в память целиком не поднимается."""
+        offset = 0
+        while True:
+            piece = bytes(self._run(act_names.FS_BINARY_READ_ACT_NAME, source, offset, self._window))
+            if offset == 0:
+                self._run(act_names.FS_BINARY_WRITE_ACT_NAME, destination, piece, True)
+            elif piece:
+                self._run(act_names.FS_BINARY_APPEND_ACT_NAME, destination, piece)
+            offset += len(piece)
+            if len(piece) < self._window:
+                return
+
     def copy(self, source, destination, recursive=False):
         """Копия файла — чтение и запись актами; папки (только при `recursive`) — обходом: актов копирования нет."""
         details = self.info(source)
         if details is None:
             raise FileNotFoundError(2, 'No such file or directory', source)
         if not details['directory']:
-            self._run(act_names.FS_FILE_WRITE_ACT_NAME, destination, self._run(act_names.FS_FILE_READ_ACT_NAME, source))
+            self._copy_file(source, destination)
             return None
         if not recursive:
             raise IsADirectoryError(21, 'Is a directory', source)

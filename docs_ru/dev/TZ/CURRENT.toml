@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # обобщённая копия чанка: kernel_copy_chunk_atomic
-tz = "TZ_kernel_copy_chunk"                       # решение владельца 28.10, вариант (б)
+area = "modules"                                  # переход на kernel_copy_chunk_atomic; файлы без подъёма в ОЗУ
+tz = "TZ_kernel_copy_chunk"                       # решение владельца 28.10

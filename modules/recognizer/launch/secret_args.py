@@ -71,7 +71,7 @@ def hide(ctx, activity_id, message, records):
             text = current[index].text
             for start, end, replacement in sorted(edits, reverse=True):
                 text = text[:start] + replacement + text[end:]
-            new[index] = ctx.kernel_copy_chunk_with_content_atomic(current[index], text)
+            new[index] = ctx.kernel_copy_chunk_atomic(current[index], content=text)
         exchanged, _ = ctx.kernel_compare_exchange_message_content_atomic(activity_id, message.id, tuple(new), current,
                                                                          comparison=SAME_CHUNKS)
         if exchanged:

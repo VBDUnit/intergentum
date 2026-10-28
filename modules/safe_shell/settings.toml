@@ -36,6 +36,12 @@ pipeline_links = 64
 #@ help = { ru = "От 4 до 1024.", en = "From 4 to 1024." }
 #@ default = 256
 commands_per_line = 256
+#@ title = { ru = "Окно копирования файла, байт", en = "File copy window, bytes" }
+#@ help = { ru = "cp читает и пишет файл кусками такого размера: большой файл в память целиком не поднимается. От 65536 до 67108864.", en = "cp reads and writes a file in pieces of this size: a large file is never lifted into memory whole. From 65536 to 67108864." }
+#@ type = "size"
+#@ unit = "B"
+#@ default = 1048576
+copy_window_bytes = 1048576
 
 [commands]
 #@ title = { ru = "Служебная подпапка команд у модулей", en = "Service folder of commands in modules" }

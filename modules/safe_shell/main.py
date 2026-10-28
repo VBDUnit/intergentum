@@ -57,7 +57,7 @@ def init(ctx):
     state.SETTINGS = ctx.kernel_get_module_settings_atomic(schema.SafeShellSettings)
     state.TEXTS = texts.load(ctx, os.path.dirname(__file__), state.SETTINGS.texts)
     state.DOOR = host.ActsHost(ctx)
-    state.ACCESS = access.FsAccess(ctx)
+    state.ACCESS = access.FsAccess(ctx, state.SETTINGS.limits.copy_window_bytes)
     state.COMMAND_PATHS, state.COMMANDS, state.COMMAND_LIBS = catalog.compose()
     state.HOST = shell.open_host()
     _assertions(ctx)
