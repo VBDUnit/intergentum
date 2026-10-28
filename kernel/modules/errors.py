@@ -51,19 +51,6 @@ class ModuleSettingsError(ModuleError):
     """Настройки модуля: не по схеме, запись секции ядра, таблица по месту."""
 
 
-class SettingsTextError(ModuleSettingsError):
-    """Текст настроек не принят: не TOML (`line` — строка ошибки, если разбор её назвал) либо не текст."""
-
-    def __init__(self, message, line=None):
-        super().__init__(message)
-        self.line = line
-
-
-class SettingsSecretTextError(SettingsTextError):
-    """Текст настроек не принят из-за секретного поля: новое значение (секрет текстом не задаётся — только дверью
-    секретного поля, решение 27.10) либо маска у незаданного."""
-
-
 class SettingsValueError(ModuleSettingsError):
     """Значение настройки не принято по разметке умолчаний: ключа нет, тип, пределы, варианты, шаблон сущности,
     секция ядра, секрет значением, поле только для чтения. `path` — путь ключа."""

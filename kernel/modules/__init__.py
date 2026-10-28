@@ -9,8 +9,7 @@ from kernel.modules.errors import (ModuleContextDeadError, ModuleContextTransfer
                                    ProtectedSettingsUnavailableError,
                                    ModuleNotLoadedError, ModuleSettingsError, ModuleUnloadingError,
                                    ModulesAlreadyLoadedError, PublicFunctionClassError, PublicFunctionNotFoundError,
-                                   PublicFunctionRegistrationError, SettingsChangedError, SettingsSecretTextError, SettingsValueError,
-                                   SettingsTextError)
+                                   PublicFunctionRegistrationError, SettingsChangedError, SettingsValueError)
 from kernel.modules.manager import KernelModuleManager
 from kernel.modules.model import (ALL_MODULES_LOADED, FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_CLASSES,
                                   FUNCTION_NON_ATOMIC, LIFECYCLE_EVENTS, MODULE_LOADED, MODULE_LOADING,
@@ -35,7 +34,7 @@ __all__ = (
     'JOURNAL_KINDS', 'ModuleError', 'ModuleLoadError', 'ModulesAlreadyLoadedError', 'ModuleNotLoadedError',
     'ModuleUnloadingError', 'PublicFunctionNotFoundError', 'PublicFunctionClassError',
     'PublicFunctionRegistrationError', 'ModuleContextDeadError', 'ModuleContextTransferError', 'ModuleSettingsError',
-    'SettingsTextError', 'SettingsSecretTextError', 'SettingsChangedError', 'SettingsValueError', 'SettingsStamp', 'SettingsWriteOutcome',
+    'SettingsChangedError', 'SettingsValueError', 'SettingsStamp', 'SettingsWriteOutcome',
     'Settings', 'SettingsNode', 'SettingsSection', 'SETTINGS_STORAGE_CHANGES', 'SETTINGS_STORAGE_FULL_COPY',
     'FUNCTION_ATOMIC', 'FUNCTION_NON_ATOMIC', 'FUNCTION_ASYNC', 'FUNCTION_CLASSES', 'PROTOCOL_FUNCTIONS',
     'OPTIONAL_FUNCTIONS', 'PREPARE_UNLOAD',

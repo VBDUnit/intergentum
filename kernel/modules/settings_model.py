@@ -146,7 +146,7 @@ class Settings:
         out = []
         self._walk(self._values, (), out)
         for path in sorted(self._spares):
-            if self.get(path, _MISSING) is _MISSING:
+            if _lookup(self._values, path) is _MISSING:
                 out.append(self._node(path, None))
         return tuple(out)
 
@@ -306,12 +306,7 @@ class Settings:
         return self._markup.get(path, {})
 
     def _default_of(self, path):
-        node = self._defaults
-        for part in path:
-            if not isinstance(node, dict) or part not in node:
-                return _MISSING
-            node = node[part]
-        return node
+        return _lookup(self._defaults, path)
 
     def _is_present(self, path):
         node = self._present
@@ -445,6 +440,17 @@ def _dotted(path):
 
 def _name(target):
     return 'ядра' if target is None else f'модуля «{target}»'
+
+
+def _lookup(tree, path):
+    """Значение по пути в дереве словарей либо `_MISSING` (у `get` этот же маркер — «умолчания вызывающий не дал»,
+    поэтому «нет ключа» внутри объекта ищется здесь, не через `get`)."""
+    node = tree
+    for part in path:
+        if not isinstance(node, dict) or part not in node:
+            return _MISSING
+        node = node[part]
+    return node
 
 
 def _assign(tree, path, value):

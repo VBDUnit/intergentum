@@ -167,3 +167,34 @@ class KernelTargetTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+SPARE_DEFAULTS = '''plain = 1
+
+#@ key = "spare_0905"
+#@ title = { ru = "Про запас", en = "Spare" }
+
+other = 2
+'''
+
+
+class SpareKeysTest(unittest.TestCase):
+    """Ключ «про запас» (разметка без значения): узел есть всегда; без значения в текущем файле — в конце, `None`."""
+
+    def build(self, current):
+        return build_settings(target='demo', defaults_text=SPARE_DEFAULTS, current_values=current, storage='changes',
+                              defaults_path='/repo/demo/settings.toml', current_path='/cfg/demo/settings.toml',
+                              stamp=None, changed_since_start=False)[0]
+
+    def test_absent_spare_is_the_last_node_without_a_value(self):
+        nodes = self.build({}).nodes()
+        self.assertEqual([node.path for node in nodes], [('plain',), ('other',), ('spare_0905',)])
+        spare = nodes[-1]
+        self.assertEqual((spare.value, spare.default, spare.changed), (None, None, False))
+        self.assertEqual(spare.markup['title'], {'ru': 'Про запас', 'en': 'Spare'})
+
+    def test_spare_given_in_the_current_file_is_an_ordinary_node(self):
+        nodes = self.build({'spare_0905': 'x1992'}).nodes()
+        spares = [node for node in nodes if node.path == ('spare_0905',)]
+        self.assertEqual(len(spares), 1, 'узел ключа — один')
+        self.assertEqual((spares[0].value, spares[0].changed), ('x1992', True))
