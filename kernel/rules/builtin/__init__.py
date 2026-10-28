@@ -3,7 +3,7 @@
 """Поставщик встроенных утверждений ядра (каталог 042_builtin): спецификации, которые движок регистрирует при
 старте тем же путём, что и модульные, от имени ядра. `const.*`, `bool.not`, `error.*` — классы движка
 (`kernel/rules/model.py`), регистрируются им самим."""
-from kernel.rules.builtin import any_bool_assertion, dict_list, msg_chunk, num_dt_bytes, str_, str_norm
+from kernel.rules.builtin import activity, any_bool_assertion, dict_list, msg_chunk, num_dt_bytes, str_, str_norm
 
 SPECS = (any_bool_assertion.SPECS + str_.SPECS + str_norm.SPECS + msg_chunk.SPECS + num_dt_bytes.SPECS +
-         dict_list.SPECS)
+         dict_list.SPECS + activity.SPECS)

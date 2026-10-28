@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "6435f4f1674c63d80ab5042139714704"
+kernel_hash = "c886522bce75c61a55ccd467f5b3d73e"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -221,8 +221,9 @@ kernel_hash = "6435f4f1674c63d80ab5042139714704"
 "kernel/rooms/manager.py" = "b34dd4d9476618e518b4d3421c4013a9"
 "kernel/rooms/remote.py" = "0a6b73594ad7bbeef87a38f16e4ffead"
 "kernel/rules/__init__.py" = "095d4755b0c0e312ef75b6a887778bfd"
-"kernel/rules/builtin/__init__.py" = "9a4b4dbdf7b4eb7b5b1ead14b1312ba2"
+"kernel/rules/builtin/__init__.py" = "af6c5788d303c2501d55f614bc4d6e0b"
 "kernel/rules/builtin/_base.py" = "ebd9cf13ea339912a6a4c1e57259ef9a"
+"kernel/rules/builtin/activity.py" = "fc81d3317144824138740ee50d4b3a4f"
 "kernel/rules/builtin/any_bool_assertion.py" = "158b0b1d9834e5b9931b874548f306d2"
 "kernel/rules/builtin/dict_list.py" = "b6f8f2f31055cd92018e480a38812648"
 "kernel/rules/builtin/msg_chunk.py" = "cbf6cfc1ed3096aa41da6b6373443176"
