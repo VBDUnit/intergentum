@@ -117,7 +117,8 @@ You are the web research agent in a multi-agent system. ...
 | роль | право | зачем |
 |---|---|---|
 | каждая | `get_alive_parent_id` (корень своей комнаты — `get_alive_parent_id_interroom`) и `send_message` с ограничением адресата `activity.is_ancestor_of_caller` (межкомнатно — `send_message_interroom`) | узнать создателя и спросить его |
-| верхняя (консьерж, корень своей комнаты) | `send_message_interroom` с ограничением `activity.is_ancestor_of_caller` и `across_rooms = true`: родитель корня в пределах комнаты — сама комната, а активность интерфейса живёт в комнате выше; письмо (можно с `variants`) увидит человек | спросить человека |
+| верхняя (консьерж) | тот же `send_message`: консьержа создаёт GUI-активность тулом `create_agent` в своей комнате — его родитель и есть она; письмо (можно с `variants`) увидит человек | спросить человека |
+| корень своей комнаты (её создаёт `create_agent_room`) | `get_alive_parent_id_interroom` и `send_message_interroom` с ограничением `activity.is_ancestor_of_caller` и `across_rooms = true`: родитель корня в пределах комнаты — сама комната, создатель — в комнате выше | спросить создателя |
 | кто создаёт агентов (`create_agent`, `create_agent_extended`, `create_agent_room`) | `send_message` с ограничением `activity.is_descendant_of_caller` — **всегда парой** | ответить детям, доспросить |
 | каждая | `finish_task` | вернуть итог |
 
