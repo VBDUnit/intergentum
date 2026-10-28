@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # субтитры модулей files и images без точки в конце
-tz = "subtitles_no_period"                        # без ТЗ: правило навыка modules/gui.md §2.2, решение архитектора 28.10
+area = "kernel"                                   # настройки в папке пользователя, объект настроек, остановка таймеров
+tz = "kernel_settings_storage_and_timers"          # docs_ru/dev/TZ/TZ_phase3/TZ_kernel_settings_storage_and_timers.md
