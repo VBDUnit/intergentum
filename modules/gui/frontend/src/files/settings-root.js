@@ -10,7 +10,7 @@
 
    Свежесть: модуль файлов за этими файлами не следит (они вне его корней), правок о них в кадрах нет. Пока модуль gui не
    присылает их сам (вопрос к бекенду, §4), список переспрашивается раз в POLL_MS, пока страница видна. Затереть чужую
-   правку нельзя и так: запись идёт с expect.
+   правку нельзя и так: запись — изменениями, тул кладёт их на свежие настройки.
 
    createSettingsRoot({ commands, onChange }) → { roots(), isRoot(id), has(id), entriesOf(id), entries(), refresh(), destroy() } */
 
@@ -28,7 +28,8 @@ const collator = () => new Intl.Collator(Lang.current() || undefined, { numeric:
 
 /* Ответ settings_list модуля gui (протокол, §5): { files: [{ name, kind: 'kernel' | 'module', pending, icon, icon_type }],
    read, write } — корня и записей дерева в нём нет: собираются здесь. id файла — «settings:<имя>», подпись — имя
-   (подписи модулей на языках придут вместе с чтением настроек), доступ — право на чтение настроек у GUI-активности.
+   (подписи модулей на языках придут вместе с чтением настроек), доступ — право на чтение настроек у GUI-активности,
+   writable — право на запись.
    Ответ уже в форме дерева ({ root, files: [записи] }) — как есть. */
 const ROOT_ID = 'settings';
 function normalize(v) {
@@ -36,7 +37,7 @@ function normalize(v) {
   const files = (v.files || []).map((f) => ({
     id: 'settings:' + f.name, parent: ROOT_ID, kind: 'f', name: f.name, size: 0, ctime: 0, mtime: 0, flags: 0,
     role: { kind: 'settings', of: f.kind === 'kernel' ? 'kernel' : f.name, name: f.name },
-    title: f.title || f.name, path: f.path || null, pending: !!f.pending, access: v.read !== false,
+    title: f.title || f.name, path: f.path || null, pending: !!f.pending, access: v.read !== false, writable: v.write !== false,
     icon: f.icon || null, icon_type: f.icon_type || null,
   }));
   return { root: { id: ROOT_ID, name: 'settings' }, files };
@@ -56,7 +57,7 @@ export function createSettingsRoot({ commands, onChange }) {
     const v = normalize(r.value);
     const nroot = { id: v.root.id, parent: null, kind: 's', name: v.root.name || 'settings', size: 0, mtime: 0, flags: 0, dir: true, more: 0 };
     const nlist = (v.files || []).map((f) => ({ ...f, dir: false, more: 0 }));
-    const nsig = nroot.id + '|' + nlist.map((f) => `${f.id}:${f.mtime}:${f.size}:${f.pending ? 1 : 0}:${f.access ? 1 : 0}`).join(',');
+    const nsig = nroot.id + '|' + nlist.map((f) => `${f.id}:${f.mtime}:${f.size}:${f.pending ? 1 : 0}:${f.access ? 1 : 0}:${f.writable ? 1 : 0}`).join(',');
     if (nsig === sig) return;
     sig = nsig; root = nroot; list = nlist;
     onChange();

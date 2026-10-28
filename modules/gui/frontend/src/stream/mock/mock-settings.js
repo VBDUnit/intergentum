@@ -12,6 +12,8 @@
 
 import { STATUS } from '../command/schema.js';
 import { parse as parseToml } from '../../files/settings/toml-cst.js';
+import { buildModel } from '../../files/settings/model.js';
+import { dottedKey } from '../../files/settings/object-model.js';
 
 const ROOT = 'settings';
 const enc = new TextEncoder();
@@ -305,6 +307,46 @@ name = "recognizer"
 ` },
 ];
 
+// Текст файла макета + правки окна → копия настроек той же формы, что у настоящего модуля gui (protocol.md, read_settings)
+function shapeOf(n) {
+  const m = buildModel(n.text);
+  const over = n.over || new Map(), secrets = n.secrets || new Map();
+  const settings = [], sections = [];
+  if (!m.ok) return { target: n.id.slice('settings:'.length), changed_since_start: false, header: {}, sections, settings };
+  const sectionMk = (s) => { const mk = {}; for (const k of ['title', 'help', 'tab', 'collapsed', 'advanced', 'order']) if (s[k] != null && s[k] !== false && !(s[k] && s[k].ref)) mk[k] = s[k]; return mk; };
+  const fieldEntry = (f) => {
+    const key = dottedKey(f.path);
+    if (f.type === 'secret') return { key, path: f.path, markup: f.mk || {}, secret: true, secret_set: secrets.has(key) ? secrets.get(key) : !!f.value };
+    const value = over.has(key) ? over.get(key) : (f.value === undefined ? null : f.value);
+    const def = f.def === undefined ? null : f.def;
+    return { key, path: f.path, markup: f.mk || {}, value, default: def, changed: def === null ? over.has(key) : JSON.stringify(value) !== JSON.stringify(def) };
+  };
+  (function walk(list) {
+    for (const c of list) {
+      if (c.kind === 'section') {
+        if (!c.root && c.path.length && !c.path.some((p) => p === 'module')) sections.push({ path: c.path, markup: sectionMk(c) });
+        walk(c.children);
+      } else if (c.kind === 'field') {
+        if (c.path[0] === 'module' && c.path.join('.') !== 'module.disabled') continue;
+        settings.push(fieldEntry(c));
+      } else if (c.kind === 'entities') {
+        const key = dottedKey(c.path);
+        let value = c.aot ? [] : {};
+        for (const e of c.entities) {
+          const obj = {};
+          for (const f of e.fields) if (f.node) obj[f.key.join('.')] = f.type === 'secret' ? '' : f.value;
+          if (c.aot) value.push(obj); else value[e.name] = obj;
+        }
+        if (over.has(key)) value = over.get(key);
+        const markup = { type: 'entities', template: c.template };
+        for (const k of ['title', 'help', 'item', 'label', 'unique', 'tab']) if (c[k] != null) markup[k] = c[k];
+        settings.push({ key, path: c.path, markup, value, default: c.def === undefined ? [] : c.def, changed: over.has(key) });
+      }
+    }
+  })(m.page.root.children);
+  return { target: n.id.slice('settings:'.length), changed_since_start: !!n.over && n.over.size > 0, header: m.page.mk || {}, sections, settings };
+}
+
 // noProvider — провайдер инференса по умолчанию не выбран (как после установки)
 export function createMockSettings({ nowUs, noProvider }) {
   const started = nowUs();
@@ -348,15 +390,41 @@ export function createMockSettings({ nowUs, noProvider }) {
       n.mtime = Math.max(nowUs(), n.mtime + 1);
       return { status: STATUS.DONE, value: { mtime: n.mtime, size: n.size, expect: expectOf(n) } };
     },
-    // значение настройки модуля по пути ('create_agent.empty_task') из ТЕКУЩЕГО текста файла (оператор мог поправить);
-    // файла нет / TOML битый / ключа нет → undefined
+    // значение настройки модуля по пути ('create_agent.empty_task'): правка окна поверх ТЕКУЩЕГО текста файла
+    // (оператор мог поправить); файла нет / TOML битый / ключа нет → undefined
     value(id, path) {
       const n = byId.get(id);
+      if (n && n.over && n.over.has(path)) return n.over.get(path);
       const r = n ? parseToml(n.text) : null;
       if (!r || !r.ok) return undefined;
       let v = r.data;
       for (const k of path.split('.')) { if (!v || typeof v !== 'object') return undefined; v = v[k]; }
       return v;
+    },
+    // Копия настроек — как ответ команды read_settings настоящего модуля gui (тул read_settings, full = true):
+    // разметка — из текста файла (макет держит текст), правки окна — поверх (over), секреты — только «задан ли»
+    read({ target }) {
+      const n = byId.get('settings:' + target);
+      if (!n) return { status: STATUS.REFUSED, reason: 'bad_settings', text: 'refused: no such module' };
+      if (!n.access) return { status: STATUS.REFUSED, reason: 'denied' };
+      return { status: STATUS.DONE, value: shapeOf(n) };
+    },
+    write({ target, changes }) {
+      const n = byId.get('settings:' + target);
+      if (!n) return { status: STATUS.REFUSED, reason: 'bad_settings' };
+      if (!n.access) return { status: STATUS.REFUSED, reason: 'denied' };
+      if (!Array.isArray(changes) || !changes.length) return { status: STATUS.REFUSED, reason: 'bad_changes' };
+      n.over = n.over || new Map();
+      for (const [k, v] of changes) { if (v === null) n.over.delete(k); else n.over.set(k, v); }
+      n.mtime = Math.max(nowUs(), n.mtime + 1);
+      return { status: STATUS.DONE, text: 'written', value: { settings: shapeOf(n) } };
+    },
+    writeSecret({ target, field, value }) {
+      const n = byId.get('settings:' + target);
+      if (!n) return { status: STATUS.REFUSED, reason: 'bad_settings' };
+      n.secrets = n.secrets || new Map();
+      n.secrets.set(field, !!value);
+      return { status: STATUS.DONE, text: value ? 'secret written' : 'secret erased', value: { settings: shapeOf(n) } };
     },
     // стенд: «правка снаружи» — оператор поправил файл руками
     debugTouch(id) {

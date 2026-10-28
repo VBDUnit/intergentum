@@ -1,38 +1,177 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Окно настроек ядра и модулей (арх gui, «Настройки»; ТЗ gui §13; `protocol.md` §5).
+"""Окно настроек ядра и модулей (арх gui, «Настройки», канон v26.131–v26.133; ТЗ gui §13; `protocol.md` §5).
 
-Сделано сейчас:
-- **`settings_list`** (функция): файлы настроек — ядро и загруженные модули; `read` / `write` — есть ли у GUI-активности
-  право на тулы `read_settings` / `write_settings` (`recognizer_is_tool_allowed`; нет распознавателя или тула — нет);
-  `pending` — ждёт ли файл перезапуска: без чтения не известно (`None`); `icon` / `icon_type` — иконка настроек модуля
-  из его `.gui/settings_icon.svg|png` (нет — `None`: окно рисует обычную шестерёнку; иконку окно показывает картинкой
-  как есть, не перекрашивая — золото остаётся золотом).
-- **Маска секретов** — `mask_for_browser` / `unmask_from_browser` поверх либы `lib/markup` (канон
-  `appendix_gui_settings_markup.md` §7): в браузер секреты уходят маской `•••`, при записи маска значит «не менять».
+Файлов модуль gui не трогает: всё — тулами настроек модуля базовых тулов лентой своей GUI-активности.
 
-Не сделано и ждёт решений архитектора (ТЗ §20): чтение и запись тулами `read_settings` / `write_settings` — формат
-ответа тула как данные (В1: единая конвенция ответов тулов) и секреты в собственной ленте GUI, которая уходит в браузер
-кадрами (В11). До них намерения `read_settings` / `write_settings` — `unavailable`."""
+- **`settings_list`** (функция): файлы настроек — ядро и загруженные модули; `read` / `write` — есть ли у
+  GUI-активности право на тулы `read_settings` / `write_settings` (`recognizer_is_tool_allowed`; нет распознавателя
+  или тула — нет); `icon` / `icon_type` — иконка настроек модуля из его `.gui/settings_icon.svg|png`.
+- **`read_settings`** (команда-тул): тул `read_settings(target, full = true)` — копия настроек YAML-ом со всей
+  разметкой на всех языках (канон v26.133). Ответ тула разбирается дверью ядра и уходит фронтенду списками в порядке
+  файла: ключ строкой (как в ответе тула), путь частями, разметка, значение, умолчание, «изменено», класс применения
+  (у ядра); у секрета — только «задан ли» (значения в копии нет — ядро). Секции — с разметкой, шапка файла — как есть.
+- **`write_settings`** (команда-тул): изменения списком пар «ключ → значение» (`None` — вернуть умолчание) → тул
+  `write_settings(target, changes)` YAML-словарём. Тул пишет изменения поверх свежих настроек (свою копию читает сам),
+  поэтому «изменилось между чтением и записью» окну не грозит. Итог тула — текст для модели; применилось ли, gui
+  узнаёт не по тексту, а перечитыванием: каждое изменение сверяется со свежей копией. Всё легло — `done` и свежие
+  настройки; нет — `refused` / `not_applied`, текст тула и свежие настройки.
+- **`write_secret_setting`** (команда-тул): одно секретное поле (`field` — ключ строкой, как в ответе чтения), значение
+  — секретным аргументом тула `write_secret_setting` (распознаватель прячет его в ленте); `""` — стереть. Проверка —
+  так же перечитыванием: «задан ли» стал таким, как просили.
+
+Как узнать «задан ли» у секрета: ответ тула пишет признак словом на языке системы («задан» / «set»). Пока у ответа
+`full` нет признака значением (вопрос к сессии базовых тулов), слово сверяется с обоими языками; незнакомое — «не
+известно» (`None`)."""
 from kernel.modules import STATE_LOADED
 
 from modules.gui import state
-from modules.gui.lib import markup
-from modules.gui.server.commands import FUNCTION, Refused
+from modules.gui.server.calls import DONE, REFUSED
+from modules.gui.server.commands import FUNCTION, TOOL, Refused
+from modules.gui.server.channel import notice
 
 KERNEL = 'kernel'
 READ_TOOL = 'read_settings'
 WRITE_TOOL = 'write_settings'
+SECRET_TOOL = 'write_secret_setting'
 IS_ALLOWED = 'recognizer_is_tool_allowed'
+QUOTE = '"'
+#: Признак «секрет задан» в ответе тула чтения — словом языка системы (банк текстов модуля базовых тулов).
+SECRET_SET_WORDS = frozenset(('set', 'задан'))
+SECRET_UNSET_WORDS = frozenset(('not set', 'не задан'))
+
+
+def split_key(key):
+    """Ключ ответа тула («части через точку; часть с точкой — в двойных кавычках») → кортеж частей. Неверный ключ —
+    `ValueError`."""
+    parts, current, quoted, closed = [], [], False, False
+    for char in key:
+        if char == QUOTE:
+            if quoted:
+                closed = True
+            elif current:
+                raise ValueError(f'кавычка посреди части ключа «{key}»')
+            quoted = not quoted
+        elif char == '.' and not quoted:
+            parts.append(''.join(current))
+            current, closed = [], False
+        elif closed:
+            raise ValueError(f'после закрывающей кавычки в ключе «{key}» — не точка')
+        else:
+            current.append(char)
+    if quoted:
+        raise ValueError(f'незакрытая кавычка в ключе «{key}»')
+    parts.append(''.join(current))
+    if not all(parts):
+        raise ValueError(f'пустая часть ключа «{key}»')
+    return tuple(parts)
+
+
+def secret_flag(word):
+    """Слово «задан / не задан» ответа тула → `True` / `False`; незнакомое — `None`."""
+    word = str(word).strip().casefold()
+    if word in SECRET_SET_WORDS:
+        return True
+    if word in SECRET_UNSET_WORDS:
+        return False
+    return None
+
+
+def _plain(value):
+    """Значение из YAML → то, что уходит фронтенду 078 как есть (кортежи — списками)."""
+    if isinstance(value, dict):
+        return {str(key): _plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    return value
+
+
+def window_shape(answer):
+    """Разобранный ответ тула чтения (`full = true`) → форма для окна. Не тот ответ — `ValueError`."""
+    if not isinstance(answer, dict) or not isinstance(answer.get('settings'), dict):
+        raise ValueError('ответ тула — не копия настроек')
+    settings = []
+    for key, entry in answer['settings'].items():
+        if not isinstance(entry, dict):
+            raise ValueError(f'ключ «{key}»: не словарь')
+        item = {'key': str(key), 'path': list(split_key(str(key))), 'markup': _plain(entry.get('markup') or {})}
+        if 'secret' in entry:
+            item['secret'] = True
+            item['secret_set'] = secret_flag(entry['secret'])
+        else:
+            item.update(value=_plain(entry.get('value')), default=_plain(entry.get('default')),
+                        changed=bool(entry.get('changed')))
+            if entry.get('apply') is not None:
+                item['apply'] = str(entry['apply'])
+            if isinstance(entry.get('secrets'), dict):
+                item['secrets'] = {str(name): secret_flag(word) for name, word in entry['secrets'].items()}
+        settings.append(item)
+    sections = [{'path': list(split_key(str(section['path']))), 'markup': _plain(section.get('markup') or {})}
+                for section in answer.get('sections') or () if isinstance(section, dict) and section.get('path')]
+    return {'target': str(answer.get('target') or ''), 'changed_since_start': bool(answer.get('changed_since_start')),
+            'header': _plain(answer.get('header') or {}), 'sections': sections, 'settings': settings}
+
+
+def coerced(shape, key, value):
+    """Целое из браузера там, где настройка дробная, — дробным (в JS у 1.0 и 1 одно представление, на проводе — целое).
+    Дробная — значение или умолчание копии дробные либо разметка `type = "float"`."""
+    if type(value) is not int or shape is None:
+        return value
+    entry = next((item for item in shape['settings'] if item['key'] == key), None)
+    if entry is not None and (isinstance(entry.get('value'), float) or isinstance(entry.get('default'), float)
+                              or (entry.get('markup') or {}).get('type') == 'float'):
+        return float(value)
+    return value
+
+
+def applied(shape, key, value):
+    """Легло ли изменение: `None` — ключ вернулся к умолчанию; иначе значение свежей копии равно просимому."""
+    entry = next((item for item in shape['settings'] if item['key'] == key), None)
+    if entry is None or entry.get('secret'):
+        return False
+    if value is None:
+        return not entry.get('changed')
+    return _same(entry.get('value'), _plain(value))
+
+
+def _same(a, b):
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a is b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return a == b
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_same(a[key], b[key]) for key in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def secret_state(shape, key):
+    """Задан ли секрет по ключу: поле верхнего уровня или поле сущности набора (`набор.имя.поле`)."""
+    path = split_key(key)
+    for entry in shape['settings']:
+        if entry['key'] == key and entry.get('secret'):
+            return entry.get('secret_set')
+        if entry.get('secrets') and tuple(entry['path']) == path[:len(entry['path'])]:
+            rest = path[len(entry['path']):]
+            for name, flag in entry['secrets'].items():
+                if split_key(name) == rest:
+                    return flag
+    return None
 
 
 class SettingsWindow:
     def __init__(self, ctx, server):
         self._ctx = ctx
         self._server = server
+        #: Последняя прочитанная копия по цели — как понять, что целое из браузера на деле дробное (`coerced`).
+        self._last = {}
 
     def register(self, commands):
         commands.add('settings_list', FUNCTION, self.settings_list)
+        commands.add('read_settings', TOOL, self.read_settings)
+        commands.add('write_settings', TOOL, self.write_settings)
+        commands.add('write_secret_setting', TOOL, self.write_secret_setting)
 
     def _allowed(self, tool):
         if not self._ctx.kernel_tool_exists_atomic(tool):
@@ -48,20 +187,89 @@ class SettingsWindow:
             files.append({'name': info.name, 'kind': 'module', 'pending': None, 'icon': icon, 'icon_type': icon_type})
         return {'files': files, 'read': self._allowed(READ_TOOL), 'write': self._allowed(WRITE_TOOL)}
 
+    # --- команды-тулы ---
 
-def mask_for_browser(text):
-    """Текст файла настроек → текст для браузера: секреты маской. Текст не TOML — отказ `bad_settings` с местом."""
-    try:
-        return markup.mask(text)
-    except markup.MarkupSyntaxError as error:
-        raise Refused('bad_settings', str(error)) from None
+    @staticmethod
+    def _target(args):
+        target = args.get('target')
+        if not isinstance(target, str) or not target.strip():
+            raise Refused('bad_target')
+        return target.strip()
 
+    def _accept(self, command, job):
+        """Итог — личным уведомлением `command_result` в сессию-источник (как у прочих команд-тулов)."""
+        async def run():
+            status, reason, text, value = await job()
+            payload = {'request': command.request_id, 'status': status, 'reason': reason, 'text': text, 'value': value}
+            self._server.broadcaster.send_personal(command.session, notice(None, 'command_result', payload))
+        self._server.spawn(run(), f'gui-command:{command.request_id}')
+        return None
 
-def unmask_from_browser(new_text, old_text):
-    """Текст из браузера → текст для записи: маска — прежнее значение. Маска без прежнего значения — `secret_missing`."""
-    try:
-        return markup.unmask(new_text, old_text)
-    except markup.MaskWithoutValueError as error:
-        raise Refused('secret_missing', str(error)) from None
-    except markup.MarkupSyntaxError as error:
-        raise Refused('bad_settings', str(error)) from None
+    async def _read(self, target):
+        """Тул чтения → (форма для окна | None, итог вызова)."""
+        outcome = await self._server.calls.run(READ_TOOL, (('target', target), ('full', 'true')))
+        if outcome.status != DONE:
+            return None, outcome
+        try:
+            shape = window_shape(self._ctx.kernel_load_yaml_non_atomic(outcome.text))
+        except ValueError:                          # ответ тула — не YAML-копия: отказ тула текстом
+            return None, outcome
+        self._last[target] = shape
+        return shape, outcome
+
+    async def read_settings(self, args, command):
+        target = self._target(args)
+
+        async def job():
+            shape, outcome = await self._read(target)
+            if shape is None:
+                return (outcome.status if outcome.status != DONE else REFUSED,
+                        outcome.reason or 'bad_settings', outcome.text, None)
+            return DONE, None, None, shape
+        return self._accept(command, job)
+
+    async def write_settings(self, args, command):
+        target = self._target(args)
+        pairs = args.get('changes')
+        if not isinstance(pairs, (list, tuple)) or not pairs:
+            raise Refused('bad_changes')
+        changes = {}
+        for pair in pairs:
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2 or not isinstance(pair[0], str):
+                raise Refused('bad_changes')
+            try:
+                split_key(pair[0])
+            except ValueError as error:
+                raise Refused('bad_changes', str(error)) from None
+            changes[pair[0]] = coerced(self._last.get(target), pair[0], _plain(pair[1]))
+        text = self._ctx.kernel_dump_yaml_non_atomic(changes)
+
+        async def job():
+            outcome = await self._server.calls.run(WRITE_TOOL, (('target', target), ('changes', text)))
+            if outcome.status != DONE:
+                return outcome.status, outcome.reason, outcome.text, None
+            shape, _ = await self._read(target)
+            if shape is not None and all(applied(shape, key, value) for key, value in changes.items()):
+                return DONE, None, outcome.text, {'settings': shape}
+            return REFUSED, 'not_applied', outcome.text, {'settings': shape}
+        return self._accept(command, job)
+
+    async def write_secret_setting(self, args, command):
+        target = self._target(args)
+        field, value = args.get('field'), args.get('value')
+        if not isinstance(field, str) or not isinstance(value, str):
+            raise Refused('bad_changes')
+        try:
+            split_key(field)
+        except ValueError as error:
+            raise Refused('bad_changes', str(error)) from None
+
+        async def job():
+            outcome = await self._server.calls.run(SECRET_TOOL, (('target', target), ('field', field), ('value', value)))
+            if outcome.status != DONE:
+                return outcome.status, outcome.reason, outcome.text, None
+            shape, _ = await self._read(target)
+            if shape is not None and secret_state(shape, field) is bool(value):
+                return DONE, None, outcome.text, {'settings': shape}
+            return REFUSED, 'not_applied', outcome.text, {'settings': shape}
+        return self._accept(command, job)

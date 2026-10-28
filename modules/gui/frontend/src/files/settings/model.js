@@ -27,7 +27,7 @@ import { parse } from './toml-cst.js';
 
 // секции, которые читает ядро (навык modules §7): модулю не отдаются; разметку к ним знает GUI
 export const KERNEL_SECTIONS = new Set(['module', 'tool_timeouts']);
-const KERNEL_MK = {
+export const KERNEL_MK = {
   module: { title: { ref: 'settingsForm.k.module' }, collapsed: true, kernel: true },
   'module.name': { title: { ref: 'settingsForm.k.name' }, readonly: true },
   'module.priority': { title: { ref: 'settingsForm.k.priority' }, help: { ref: 'settingsForm.k.priorityHelp' }, type: 'int' },
@@ -84,7 +84,7 @@ const typeOf = (v) => {
   if (v && typeof v === 'object') return 'raw';
   return 'string';
 };
-function inferType(mk, node, val) {
+export function inferType(mk, node, val) {
   if (mk.type) return mk.type;
   if (Array.isArray(mk.values)) return 'enum';
   if (mk.default !== undefined) {

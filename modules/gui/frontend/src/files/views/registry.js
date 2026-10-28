@@ -9,11 +9,11 @@
 
    Вид объявляет условие по осям (или список условий — подходит любое) — декларативно, без функций-угадаек:
      registerView({ id, title, match: { role, kind, root, path, ext, mime, text } | [ … ], needs: 'text' | 'bytes' |
-       'none', fallback, priority, covers: [id вида, которого этот заменяет в «Открыть как…»], create(ctx) })
+       'none' | 'settings' (копия настроек — тул read_settings), fallback, priority, covers: [id вида, которого этот заменяет в «Открыть как…»], create(ctx) })
    Выигрывает самое конкретное условие: вес — сумма весов его полей (WEIGHT), при равенстве — priority.
 
    Выбор в два шага (text и mime известны только после чтения):
-     plan(desc) → 'text' | 'bytes' | 'none' — что читать первым;
+     plan(desc) → 'text' | 'bytes' | 'none' | 'settings' — что читать первым;
      choose(desc) → { view, list } — вид и все подходящие («Открыть как…»).
    Неизвестная ось: text — «может быть» (текст всегда можно попробовать прочитать), mime — «нет» (тип узнаём только
    байтами, а текстовым файлам байты не читаем).
@@ -100,6 +100,7 @@ export function plan(d) {
   if (!r.length) return 'bytes';
   const top = r[0];
   if (top.view.needs === 'none' && top.ok === 'yes') return 'none';
+  if (top.view.needs === 'settings' && top.ok === 'yes') return 'settings';
   if (top.ok === 'yes' && top.view.needs === 'bytes') return 'bytes';
   return 'text';
 }

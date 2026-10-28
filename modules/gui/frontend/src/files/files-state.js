@@ -55,6 +55,12 @@ export function createFilesState(mirror, commands) {
   const extra = createSettingsRoot({ commands, onChange: () => { remember(extra.entries()); emit(); } });
   const allRoots = () => { const x = extra.roots(); return x.length ? [...M.roots, ...x] : M.roots; };
 
+  // цель тулов настроек по записи корня «Настройки»: имя модуля или kernel
+  const settingsTarget = (id) => {
+    const e = known.get(id);
+    if (e && e.role && e.role.kind === 'settings') return e.role.name;
+    return String(id).replace(/^settings:/, '');
+  };
   const extraOpen = new Set();       // корень «Настройки» по умолчанию свёрнут: раскрыл — помним
   function isOpen(id) {
     if (extra.isRoot(id)) return extraOpen.has(id);
@@ -168,15 +174,14 @@ export function createFilesState(mirror, commands) {
     entriesOf, isOpen, toggle,
     open(id) { if (!isOpen(id)) toggle(id); },
     entry(id) { return known.get(id) || null; },
-    // Текст файла. Обычный — тулами модуля файлов (fs_read_text / fs_write_text), файл настроек — тулами настроек
-    // (read_settings / write_settings: файловым тулам эти файлы закрыты, канон К-Н1). Выбор — только здесь.
-    readText(id, limit) {
-      return extra.has(id) ? commands.send(INTENT.READ_SETTINGS, { target: id, limit }) : commands.send(INTENT.FS_READ_TEXT, { id, limit });
-    },
-    writeText(args) {
-      const { id, ...rest } = args;
-      return extra.has(id) ? commands.send(INTENT.WRITE_SETTINGS, { target: id, ...rest }) : commands.send(INTENT.FS_WRITE_TEXT, args);
-    },
+    // Текст файла — тулами модуля файлов (fs_read_text / fs_write_text).
+    readText(id, limit) { return commands.send(INTENT.FS_READ_TEXT, { id, limit }); },
+    writeText(args) { return commands.send(INTENT.FS_WRITE_TEXT, args); },
+    // Настройки ядра и модулей — копией, не текстом (канон v26.131): тулы настроек лентой GUI-активности. target —
+    // имя модуля или kernel (по записи корня «Настройки»)
+    readSettings(id) { return commands.send(INTENT.READ_SETTINGS, { target: settingsTarget(id) }); },
+    writeSettings(id, changes) { return commands.send(INTENT.WRITE_SETTINGS, { target: settingsTarget(id), changes }); },
+    writeSecret(id, field, value) { return commands.send(INTENT.WRITE_SECRET_SETTING, { target: settingsTarget(id), field, value }); },
     // Файлы настроек (корень «Настройки»): все и файл модуля по имени
     settingsFiles() { return extra.entries().filter((e) => !e.dir); },
     settingsFileOf(module) { return extra.entries().find((e) => e.role && e.role.of === 'module' && e.role.name === module) || null; },
