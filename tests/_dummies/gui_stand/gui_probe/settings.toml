@@ -4,3 +4,20 @@
 
 [module]
 name = "gui_probe"
+
+#@ title = { ru = "Доступ", en = "Access" }
+[access]
+#@ type = "secret"
+#@ title = { ru = "Токен пробника", en = "Probe token" }
+#@ default = ""
+token = ""
+
+#@ type = "entities"
+#@ title = { ru = "Соседи", en = "Peers" }
+#@ template.url = { default = "" }
+#@ template.token = { type = "secret", default = "" }
+[peers]
+
+[peers.one]
+url = "a"
+token = ""

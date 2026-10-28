@@ -61,15 +61,19 @@ check(rp.status === 'refused' && rp.reason === 'not_text', 'картинка —
 const big = await send(INTENT.FS_WRITE_TEXT, { id: readme.id, text: 'x'.repeat(10 * 1024 * 1024 + 1) });
 check(big.status === 'refused' && big.reason === 'too_large', 'больше 10 МБ — too_large');
 
-// Файлы настроек (канон К-Н1): файловым тулам закрыты, тулы настроек — текст целиком с expect, как у текстовых
+// Файлы настроек: файловым тулам закрыты; тулы настроек — копия и изменения (канон v26.131), target — имя модуля
 const sf = await send(INTENT.FS_READ_TEXT, { id: 'settings:gui', limit: 1e6 });
 check(sf.status === 'refused' && sf.reason === 'settings_file', 'файл настроек файловым тулом — отказ settings_file', JSON.stringify(sf));
-const rs = await send(INTENT.READ_SETTINGS, { target: 'settings:gui', limit: 1e6 });
-check(rs.status === 'done' && rs.value.text.includes('[create_agent]') && rs.value.expect, 'read_settings — текст файла и expect');
-const ws = await send(INTENT.WRITE_SETTINGS, { target: 'settings:gui', text: rs.value.text + '\n# правка\n', expect: rs.value.expect });
-check(ws.status === 'done' && ws.value.expect !== rs.value.expect, 'write_settings — записано, новый expect');
-const wc = await send(INTENT.WRITE_SETTINGS, { target: 'settings:gui', text: 'x = 1', expect: rs.value.expect });
-check(wc.status === 'refused' && wc.reason === 'changed', 'write_settings со старым expect — changed');
+const rs = await send(INTENT.READ_SETTINGS, { target: 'gui' });
+const fps = rs.value && rs.value.settings.find((e) => e.key === 'create_agent.empty_max');
+check(rs.status === 'done' && fps && Array.isArray(fps.path) && fps.markup, 'read_settings — копия: ключ, путь, разметка', JSON.stringify(fps));
+const ws = await send(INTENT.WRITE_SETTINGS, { target: 'gui', changes: [['create_agent.empty_max', 7]] });
+const after = ws.value && ws.value.settings.settings.find((e) => e.key === 'create_agent.empty_max');
+check(ws.status === 'done' && after.value === 7 && after.changed, 'write_settings — изменение легло, свежая копия');
+const wr = await send(INTENT.WRITE_SETTINGS, { target: 'gui', changes: [['create_agent.empty_max', null]] });
+check(wr.status === 'done' && !wr.value.settings.settings.find((e) => e.key === 'create_agent.empty_max').changed, 'null — вернуть умолчание');
+const wb = await send(INTENT.WRITE_SETTINGS, { target: 'gui', changes: [] });
+check(wb.status === 'refused' && wb.reason === 'bad_changes', 'пустые изменения — bad_changes');
 
 src.stop();
 if (failed) { console.log(`\n${failed} FAIL`); process.exit(1); }

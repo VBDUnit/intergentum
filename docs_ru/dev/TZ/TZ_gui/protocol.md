@@ -83,8 +83,9 @@
 | `upload_part` | Ф | `upload, offset, bytes` | мешок | `{}` | `upload_missing`, `upload_offset` (текст — сколько уже принято), `upload_too_large` (больше объявленного — загрузка выброшена) | Э6 |
 | `upload_discard` | Ф | `upload` | мешок | `{}` | — | Э6 |
 | `settings_list` | Ф | — | файлы настроек: ядро и загруженные модули; права GUI на тулы настроек | `{files: [{name, kind: kernel\|module, pending, icon, icon_type}], read, write}` (`pending` — `None`: без чтения не известно; `icon` — байты иконки настроек модуля из `.gui/settings_icon.svg\|png`, `icon_type` — её тип; нет — `None`, окно рисует обычную шестерёнку; иконка показывается как есть, без перекраски) | — | Э8 |
-| `read_settings` | Т | `target, limit` | тул `read_settings`; маска секретов | как в ТЗ §13 (В1) | `denied`, `bad_settings` | Э8 — ждёт В1 и В11, до них `unavailable` |
-| `write_settings` | Т | `target, text \| upload, expect` | обратная подстановка маски → тул `write_settings` | как в ТЗ §13 (В1) | `changed`, `denied`, `secret_missing`, `bad_settings` | Э8 — ждёт В1 и В11, до них `unavailable` |
+| `read_settings` | Т | `target` | тул `read_settings(target, full = true)` (канон v26.133); YAML ответа разбирает бекенд | `{target, changed_since_start, header, sections: [{path, markup}], settings: [{key, path, markup, value, default, changed, apply?, secrets?} \| {key, path, markup, secret: true, secret_set}]}` — в порядке файла; `key` — как в ответе тула, `path` — части | `denied`, `bad_target`, `bad_settings` (ответ тула — не копия: отказ тула, текст в `text`) | Э8 |
+| `write_settings` | Т | `target, changes: [[key, value \| null]]` | тул `write_settings(target, changes)` YAML-словарём; применилось ли — перечитыванием тулом чтения | `{settings}` — свежие настройки той же формы, что у `read_settings`; `text` — ответ тула | `denied`, `bad_target`, `bad_changes`, `not_applied` (тул не записал или записал не то — в `text` его ответ, в `value.settings` — свежие) | Э8 |
+| `write_secret_setting` | Т | `target, field, value` | тул `write_secret_setting` (значение — секретным аргументом); `""` — стереть; проверка — перечитыванием | `{settings}` | `denied`, `bad_target`, `bad_changes`, `not_applied` | Э8 |
 | `about` | Ф | `language` | рассказы модулей и строки субтитров из реестра вкладов; `title`, `summary` — на языке окна; строка субтитров — на всех языках с условием кадра (канон v26.103) | `{modules: [{module, title, summary, lines: [{ru, en, when?}]}]}` | — | Э4 |
 | `announcements` | Ф | `language` | анонсы из реестра вкладов | `{lines: [...]}` | — | Э4 |
 | `link_targets`, `link_add`, `link_remove` | — | — | модуль graphs отложен | — | `unavailable` | — |
@@ -137,5 +138,6 @@
 `bad_empty_task`, `upload_missing`, `upload_too_large`, `upload_offset`, `language_unsupported`, `not_waiting`,
 `changed`, `timeout`, `out_of_room` (выбран обычный тул, а цель в другой комнате), `unrecognized` (под вызовом нет
 ответа распознавателя: его нет или вызов не опознан — например, тула нет), `no_answer` (тул кончился, слот не заполнен —
-пересылки нет), `bad_settings` (текст настроек — не TOML; в `text` — строка и причина), `secret_missing` (маска у
-секрета, у которого нет прежнего значения), `upload_incomplete` (вложение не догрузилось за `[uploads].wait_s`). Новый код — строкой сюда; фронтенд показывает незнакомый код текстом `text`.
+пересылки нет), `bad_settings` (ответ тула чтения настроек — не копия настроек: отказ тула, текст в `text`),
+`bad_target` (цель настроек — не строка), `bad_changes` (изменения настроек — не список пар «ключ → значение» или
+ключ неверный), `not_applied` (тул настроек не записал или записал не то), `upload_incomplete` (вложение не догрузилось за `[uploads].wait_s`). Новый код — строкой сюда; фронтенд показывает незнакомый код текстом `text`.
