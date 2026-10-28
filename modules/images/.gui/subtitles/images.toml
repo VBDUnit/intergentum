@@ -1,34 +1,34 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 [[line]]
-ru = "Картинку система узнаёт по первым байтам, а не по имени файла."
-en = "The system recognises an image by its first bytes, not by the file name."
+ru = "Картинку система узнаёт по первым байтам, а не по имени файла"
+en = "The system recognises an image by its first bytes, not by the file name"
 when = [["media"]]
 
 [[line]]
-ru = "Модели без зрения картинка приходит текстовым наброском из символов."
-en = "A model without vision gets the picture as a sketch made of characters."
+ru = "Модели без зрения картинка приходит текстовым наброском из символов"
+en = "A model without vision gets the picture as a sketch made of characters"
 when = [["media"]]
 
 [[line]]
-ru = "Модели со зрением картинку доводят до её пределов: размер, формат, объём."
-en = "For a model with vision the picture is fitted to its limits: size, format, bytes."
+ru = "Модели со зрением картинку доводят до её пределов: размер, формат, объём"
+en = "For a model with vision the picture is fitted to its limits: size, format, bytes"
 when = [["media"]]
 
 [[line]]
-ru = "Когда лента переполнена, старые картинки уменьшаются, а потом собираются в коллаж с подписями."
-en = "When the feed overflows, old pictures shrink and then gather into a captioned collage."
+ru = "Когда лента переполнена, старые картинки уменьшаются, а потом собираются в коллаж с подписями"
+en = "When the feed overflows, old pictures shrink and then gather into a captioned collage"
 
 [[line]]
-ru = "Коллаж из анимаций сам анимирован: кадры всех картинок идут одновременно."
-en = "A collage of animations is animated itself: the frames of every picture play together."
+ru = "Коллаж из анимаций сам анимирован: кадры всех картинок идут одновременно"
+en = "A collage of animations is animated itself: the frames of every picture play together"
 
 [[line]]
-ru = "С картинкой можно работать тулами, командами в духе ImageMagick или скриптом в духе Pillow."
-en = "Pictures can be handled with tools, ImageMagick-style commands or a Pillow-style script."
+ru = "С картинкой можно работать тулами, командами в духе ImageMagick или скриптом в духе Pillow"
+en = "Pictures can be handled with tools, ImageMagick-style commands or a Pillow-style script"
 when = [["tool"]]
 
 [[line]]
-ru = "Прочитать можно семнадцать форматов, записать — четыре: png, apng, jpeg и gif."
-en = "Seventeen formats can be read and four written: png, apng, jpeg and gif."
+ru = "Прочитать можно семнадцать форматов, записать — четыре: png, apng, jpeg и gif"
+en = "Seventeen formats can be read and four written: png, apng, jpeg and gif"
 when = [["media"]]
