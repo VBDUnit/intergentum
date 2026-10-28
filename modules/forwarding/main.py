@@ -28,9 +28,11 @@ def _stub_bank(ctx):
 def _subscriptions(ctx):
     from kernel.events import FORM_SYNC
     from modules.forwarding.handlers import on_activity_deleting
-    # Рефлекс рождает пары событий замены слота и добавления сообщения; обратно к удалению — только через смерть
-    # другой активности (асинхронно, затухает: каждая умирает один раз) — см. докстринг обработчика.
+    # Рефлекс рождает пары событий замены слота, декремента `compress.disable` на слоте и добавления сообщения; обратно
+    # к удалению — только через смерть другой активности (асинхронно, затухает: каждая умирает один раз) — см.
+    # докстринг обработчика.
     emits = ('before_kernel_replace_or_add_message_atomic', 'after_kernel_replace_or_add_message_atomic',
+             'before_kernel_change_message_meta_atomic', 'after_kernel_change_message_meta_atomic',
              'before_kernel_add_message_atomic', 'after_kernel_add_message_atomic')
     state.SUBSCRIPTION = ctx.kernel_subscribe_atomic(BEFORE_ACTIVITY_DELETED, on_activity_deleting.on_activity_deleting,
                                                      FORM_SYNC, 0, emits=emits)
