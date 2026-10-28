@@ -239,3 +239,47 @@ class EntityRebaseTest(_SecretsCase):
         self.assertEqual(fresh['alpha']['url'], 'https://alpha-human-1992.invalid', 'правка человека цела')
         self.assertEqual(fresh['beta']['url'], 'https://beta-mine.invalid')
         self.assertEqual(fresh['gamma']['url'], 'https://gamma-0905.invalid')
+
+
+class SecretEventTest(_SecretsCase):
+    """ТЗ §10 п.5: смена секрета — изменение настроек модуля: событие с путём ключа в `changed`, без значения; то же
+    значение — без события."""
+
+    OVERRIDES = {'kernel_clock_period_ms': 50}
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        from kernel.events import FORM_SYNC
+        from kernel.modules.model import MODULE_SETTINGS_CHANGED
+        from tests._support.frames import as_module
+        self.kernel.kernel_attach_event_loop_non_atomic()
+        self.events = []
+        with as_module('tester'):
+            self.kernel.events.kernel_subscribe_atomic(MODULE_SETTINGS_CHANGED, self.events.append, FORM_SYNC)
+
+    def mine(self):
+        return [event for event in self.events if event.module == OWNER]
+
+    async def test_secret_door_raises_the_event_once_per_real_change(self):
+        await self.kernel.modules.kernel_set_settings_secret_async(OWNER, ('api_token',), 'door-1992')
+        self.assertEqual([event.changed for event in self.mine()], [('api_token',)])
+        self.assertEqual(self.mine()[0].values['api_token'], '', 'значения секрета в событии нет')
+        self.assertNotIn('door-1992', repr(self.mine()[0].values))
+        await self.kernel.modules.kernel_set_settings_secret_async(OWNER, ('api_token',), 'door-1992')
+        self.assertEqual(len(self.mine()), 1, 'то же значение — события нет')
+        await self.kernel.modules.kernel_set_settings_secret_async(OWNER, ('api_token',), '')
+        self.assertEqual(len(self.mine()), 2, 'стёрт — событие')
+
+    async def test_hand_typed_secret_raises_the_event(self):
+        from tests._support.waiting import wait_until_async
+        world.makedirs(self.store_dir, exist_ok=True)
+        world.write_text(self.path, 'api_token = "typed-0905"\n')
+        self.assertTrue(await wait_until_async(lambda: any('api_token' in e.changed for e in self.mine()), 9))
+        self.assertEqual(self.secret('api_token'), (True, 'typed-0905'))
+
+    async def test_clear_secret_in_the_copy_raises_the_event(self):
+        await self.kernel.modules.kernel_set_settings_secret_async(OWNER, ('api_token',), 'to-clear-1992')
+        settings = await self.kernel.modules.kernel_read_settings_async(OWNER)
+        settings.clear_secret('api_token')
+        await self.kernel.modules.kernel_write_settings_async(settings)
+        self.assertEqual([event.changed for event in self.mine()], [('api_token',), ('api_token',)])

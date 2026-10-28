@@ -242,6 +242,9 @@ class KernelModuleManager(KernelSubsystem):
         #: Слияние и сравнение с прошлым — по одному (дверь записи и наблюдатель): иначе слияние по старым файлам
         #: могло бы лечь в «виденное» позже свежего и выпустить устаревшее событие (ТЗ §10 п.1).
         self._settings_refresh = AsyncLock('modules.settings_refresh')
+        #: Сменённые секреты по цели (`{модуль: frozenset путей «секция.ключ»}`) — до ближайшего слияния: в слитых
+        #: значениях у секрета всегда `""`, сравнение их смены не видит (ТЗ §10 п.5).
+        self._secret_changes = ConcurrentDict('modules.settings_secret_changes')
         #: Наблюдатель файлов настроек (ТЗ `TZ_kernel_settings_live` К3): изменение → событие, решает модуль.
         self._settings_watch = SettingsWatcher(kernel, self._settings_store, self._settings_file_changed_async,
                                                self._notify)
@@ -401,12 +404,13 @@ class KernelModuleManager(KernelSubsystem):
             if record is None or record.state != STATE_LOADED:
                 return
             await self._harvest_current_secrets_async(target)
+        secrets = self._secret_changes.try_remove(target)[1] or frozenset() if target is not None else frozenset()
         settings = (await run_blocking(functools.partial(self._build_settings, target, with_current=True, caller=KERNEL_IDENTITY,
                                        report=True), sanity=self._settings_sanity()))[0]
         values = settings.values()
         found, previous = self._settings_seen.try_get(key)
         previous = previous if found else {}
-        if values == previous:
+        if values == previous and not secrets:
             return
         self._settings_seen.set(key, copy.deepcopy(values))
         if target is None:
@@ -415,7 +419,12 @@ class KernelModuleManager(KernelSubsystem):
             await self._kernel.config.apply_file_values_async(changed)
             self._kernel_settings_changed_atomic(values, previous)
         else:
-            self._module_settings_changed_atomic(target, values, previous)
+            self._module_settings_changed_atomic(target, values, previous, secrets)
+
+    def _note_secret_changes(self, name, paths):
+        dotted = frozenset('.'.join(str(part) for part in path) for path in paths)
+        if dotted:
+            self._secret_changes.add_or_update(name, dotted, lambda before: before | dotted)
 
     @atomic_operation('modules.kernel_settings_changed')
     def _kernel_settings_changed_atomic(self, values, previous):
@@ -424,7 +433,7 @@ class KernelModuleManager(KernelSubsystem):
             module=KERNEL_SETTINGS_TARGET, values=copy.deepcopy(values), changed=changed))
 
     @atomic_operation('modules.module_settings_changed')
-    def _module_settings_changed_atomic(self, name, values, previous):
+    def _module_settings_changed_atomic(self, name, values, previous, secrets=frozenset()):
         """Файл модуля изменился: паспорт `[module]` — только перезапуском (WARNING, ничего не применяется);
         `[tool_timeouts]` — ядра, применяется сразу; остальное — событием, копию модуль подменит сам («принял»)."""
         record = self._registry.get(name.casefold())
@@ -448,7 +457,7 @@ class KernelModuleManager(KernelSubsystem):
                 self._kernel.tools.set_module_timeout_overrides(name, timeouts)
         own_before = {key: value for key, value in previous.items() if key not in KERNEL_SECTIONS}
         own_after = {key: value for key, value in values.items() if key not in KERNEL_SECTIONS}
-        changed = tuple(sorted(_changed_keys(own_before, own_after)))
+        changed = tuple(sorted(set(_changed_keys(own_before, own_after)) | set(secrets)))
         if changed:
             self._kernel.events.kernel_emit_atomic(MODULE_SETTINGS_CHANGED, ModuleSettingsChangedPayload(
                 module=name, values=copy.deepcopy(own_after), changed=changed))
@@ -1275,8 +1284,7 @@ class KernelModuleManager(KernelSubsystem):
                 if not rebase:
                     raise
                 copy_ = await self._rebased_async(copy_)
-        if outcome.applied or outcome.pending:
-            await self._settings_file_changed_async(copy_.target)
+        await self._settings_file_changed_async(copy_.target)
         return outcome
 
     async def _rebased_async(self, copy_):
@@ -1370,7 +1378,7 @@ class KernelModuleManager(KernelSubsystem):
         except UnicodeDecodeError:
             return                                   # не UTF-8 — обнаружение уже отказало бы в разборе
         self._refuse_secrets_in_defaults(candidate.name, defaults_text)
-        self._harvest_current_secrets(candidate.name, defaults_text, defaults_path, candidate.path)
+        self._harvest_current_secrets(candidate.name, defaults_text, defaults_path, candidate.path, note=False)
         current = self._current_values(candidate.name)
         settings, merged = build_settings(
             target=candidate.name, defaults_text=defaults_text, current_values=current, storage=self._storage(),
@@ -1390,8 +1398,9 @@ class KernelModuleManager(KernelSubsystem):
                          f'модуль «{name}»: в файле умолчаний вписаны секреты ({keys}) — не используются; задайте их в '
                          f'окне настроек (секрет в поставке — открытым текстом в репозитории)')
 
-    def _harvest_current_secrets(self, name, defaults_text, defaults_path, module_path):
-        """Секреты, вписанные руками в текущий файл модуля: в защищённые настройки, в файле — `""`. Синхронно."""
+    def _harvest_current_secrets(self, name, defaults_text, defaults_path, module_path, note=True):
+        """Секреты, вписанные руками в текущий файл модуля: в защищённые настройки, в файле — `""`. Синхронно. `note` —
+        отметить сменённые (значение не то, что в хранилище) для события изменения настроек; при загрузке — нет."""
         path = self._settings_store.current_path(name)
         try:
             text = self._settings_store.read_text(path)
@@ -1406,9 +1415,15 @@ class KernelModuleManager(KernelSubsystem):
             return
         folder = self._protected_folder(name, module_path)
 
+        changed = []
+
         def change(tree):
+            changed.clear()
             for leaf_path, value in typed:
-                tree = protected.set_at(tree, settings_secrets.store_path(leaf_path), value)
+                store_path = settings_secrets.store_path(leaf_path)
+                if protected.get_at(tree, store_path) != (True, value):
+                    changed.append(leaf_path)
+                tree = protected.set_at(tree, store_path, value)
             return tree, None
         try:
             self._protected.update(name, folder, change, sync=False)
@@ -1425,6 +1440,8 @@ class KernelModuleManager(KernelSubsystem):
             return update_values(current_text, {(settings_section(leaf_path), leaf_path[-1]): ''
                                                 for leaf_path in blanks})
         self._settings_store.commit(name, defaults_path, defaults_text, render, None)
+        if note:
+            self._note_secret_changes(name, changed)
         keys = ', '.join('.'.join(str(part) for part in leaf_path) for leaf_path, _value in typed)
         self._notify(SEVERITY_INFO, 'modules.settings_secret_harvested',
                      f'модуль «{name}»: секреты, вписанные в текущие настройки ({keys}), убраны в защищённые настройки '
@@ -1444,8 +1461,13 @@ class KernelModuleManager(KernelSubsystem):
         return tree if found and isinstance(tree, dict) else {}
 
     async def _put_secret_async(self, name, key_path, value):
-        """Секрет в хранилище: строка — положить, `""` — стереть."""
+        """Секрет в хранилище: строка — положить, `""` — стереть. То же, что уже там, — ничего; сменённый отмечается для
+        события изменения настроек (ТЗ §10 п.5)."""
         path = settings_secrets.store_path(key_path)
+        found, stored = await self.kernel_get_protected_setting_async(name, path)
+        if (found and stored == value) or (not found and value == ''):
+            return
+        self._note_secret_changes(name, (key_path,))
         if value == '':
             await self.kernel_delete_protected_setting_async(name, path)
         else:
@@ -1474,6 +1496,7 @@ class KernelModuleManager(KernelSubsystem):
             raise ModuleSettingsError(f'настройки модуля «{target}»: поля «{dotted}» нет в настройках либо оно не '
                                       f'размечено секретом (#@ type = "secret")')
         await self._put_secret_async(target, key_path, value)
+        await self._settings_file_changed_async(target)
 
     # --- публичные функции (арх 060 «Публичные функции модуля») ---
 
