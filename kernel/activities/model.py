@@ -57,7 +57,7 @@ def chunk_equal(current, comparand, comparison):
         return False
     if comparison.extension and current.extension != comparand.extension:
         return False
-    if comparison.meta and dict(current.meta.all_pairs_raw()) != dict(comparand.meta.all_pairs_raw()):
+    if comparison.meta and dict(current.meta.all_value_pairs_raw()) != dict(comparand.meta.all_value_pairs_raw()):
         return False
     return True
 

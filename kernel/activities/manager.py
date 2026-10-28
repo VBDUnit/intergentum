@@ -55,8 +55,8 @@ from kernel.entities.identifiers import (AgentActivityId, ChunkId, Identifier, M
                                          ToolActivityId, custom_tail, new_identifier_with_custom_tail)
 from kernel.entities.message import ChunkStub, Message, MessageSnapshot, ServiceAuthor
 from kernel.entities.meta import (AREA_GLOBAL, CARRIER_ACTIVITY, CARRIER_CHUNK, CARRIER_MESSAGE, DOOR_DETACHED, OP_REPLACE_OWN,
-                                  OP_SET, OP_TRY_DELETE, Meta, MetaMutation, meta_route, set_leak_reporter,
-                                  set_meta_route)
+                                  OP_SET, OP_TRY_DELETE, Meta, MetaMutation, MetaScopeHeldError, meta_route,
+                                  set_leak_reporter, set_meta_route)
 from kernel.entities.predicates import (COND_EQUALS, COND_EXISTS, MessagePredicate, SearchOptions,
                                          check_predicate)
 from kernel.entities.random import process_random_bytes
@@ -226,7 +226,7 @@ class _MessageBinding:
 
 def _writable_triples(meta, owner):
     """Мета, которую `owner` вправе писать, тройками `(область, имя, значение)`: глобальное и своё."""
-    return tuple((key.area, key.name, value) for key, value in meta.all_pairs_raw()
+    return tuple((key.area, key.name, value) for key, value in meta.all_value_pairs_raw()
                  if key.area == AREA_GLOBAL or key.owner == owner)
 
 
@@ -524,7 +524,8 @@ class KernelActivityManager(KernelSubsystem):
                                identifier=identifier)
         else:
             copy = TextChunk(chunk.text, type_hint=chunk.type_hint, extension=chunk.extension, identifier=identifier)
-        copy.meta.initialize_raw(tuple((key.area, key.name, key.owner, value) for key, value in chunk.meta.all_pairs_raw()))
+        copy.meta.initialize_raw(tuple((key.area, key.name, key.owner, value)
+                                       for key, value in chunk.meta.all_value_pairs_raw()))
         return copy
 
     def _unique_chunk(self, feed, chunk, claims=None):
@@ -622,7 +623,7 @@ class KernelActivityManager(KernelSubsystem):
                                identifier=identifier)
         else:
             raise TypeError(f'чанк — TextChunk/BinaryChunk, получено {type(chunk).__name__}')
-        pairs = chunk.meta.all_pairs_raw()
+        pairs = chunk.meta.all_value_pairs_raw()          # скоупы — у словаря, где их открыли: копия их не несёт
         if pairs:
             copy.meta.initialize_raw(tuple((key.area, key.name, key.owner, value) for key, value in pairs))
         return copy
@@ -2268,6 +2269,7 @@ class KernelActivityManager(KernelSubsystem):
         if meta_mode == MERGE_STRICT:
             # Строгий режим отказывает ДО изменений: проверка коллизий без записи.
             self._merge_meta_dry_run(message.meta, source_message.meta, owner)
+        self._refuse_held(message.meta, source_message.meta, meta_mode, owner)
         return self._change(pair, activity, message, f'replace content ({meta_mode})', apply,
                             data=True, meta=meta_mode != KEEP_META)
 
@@ -2333,6 +2335,8 @@ class KernelActivityManager(KernelSubsystem):
             if source_meta is not None:
                 return self._merge_meta(message.meta, source_meta, REPLACE_ALL, owner)
             return None
+        if source_meta is not None:
+            self._refuse_held(message.meta, source_meta, REPLACE_ALL, owner)
         self._change(pair, activity, message, pair[0].removeprefix('before_kernel_'), apply, data=True,
                      meta=source_meta is not None)
         return True, previous_chunks, previous_meta
@@ -2364,12 +2368,12 @@ class KernelActivityManager(KernelSubsystem):
         """Отбор для слияния меты без записи: `(writable, invisible, current, collisions)` — пары источника, на
         которые у `owner` есть право записи; число чужих; действующая мета по полному имени; коллизии значений."""
         writable, invisible = [], 0
-        for key, value in source_meta.all_pairs_raw():
+        for key, value in source_meta.all_value_pairs_raw():
             if key.area == AREA_GLOBAL or key.owner == owner:
                 writable.append((key, value))
             else:
                 invisible += 1
-        current = {key.full: value for key, value in target.all_pairs_raw()}
+        current = {key.full: value for key, value in target.all_value_pairs_raw()}
         collisions = [(key, value) for key, value in writable if key.full in current and current[key.full] != value]
         return writable, invisible, current, collisions
 
@@ -2377,6 +2381,29 @@ class KernelActivityManager(KernelSubsystem):
     def _refuse_strict(collisions):
         names = ', '.join(key.name for key, _ in collisions)
         raise MetaModeError(f'строгое слияние меты: коллизии по ключам {names} — операция не выполнена')
+
+    def _refuse_held(self, target, source_meta, mode, owner):
+        """До любых правок операции (чанки меняются раньше меты): ключ, который слияние перепишет или снимет, держат
+        живые скоупы — `MetaScopeHeldError` целиком (решение архитектора 28.10). Хранилище меты откажет и само — эта
+        проверка нужна, чтобы отказ не застал чанки уже заменёнными."""
+        if mode == KEEP_META:
+            return
+        held = {key.full: key for key in target.held_keys_raw()}
+        if not held:
+            return
+        writable, _invisible, current, collisions = self._merge_plan(target, source_meta, owner)
+        touched = {key.full for key, _ in writable}
+        if mode == MERGE_KEEP:
+            touched -= {key.full for key, _ in collisions}
+        if mode in (REPLACE_ALL, PUBLIC_REPLACE_REST_MERGE):
+            touched |= {full for full, key in held.items()
+                        if (key.area == AREA_GLOBAL or key.owner == owner)
+                        and (mode == REPLACE_ALL or key.area == AREA_GLOBAL)}
+        names = sorted(held[full].name for full in touched if full in held)
+        if names:
+            raise MetaScopeHeldError(f'замена содержимого ({mode}) переписала бы ключи меты {names}, которые держат '
+                                     f'живые скоупы: операция не выполнена — чужая защита пропала бы посреди скоупа '
+                                     f'(арх 011 §4)')
 
     def _merge_meta_dry_run(self, target, source_meta, owner):
         collisions = self._merge_plan(target, source_meta, owner)[3]
@@ -2395,6 +2422,7 @@ class KernelActivityManager(KernelSubsystem):
         if existing is None:
             return self._add(REPLACE_OR_ADD, activity_id, message, None)
         owner = _identity()
+        self._refuse_held(existing.meta, message.meta, MERGE_SILENT, owner)
 
         def apply():
             claims = _NameClaims(activity._feed, existing.chunks_non_atomic())

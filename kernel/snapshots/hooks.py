@@ -77,7 +77,9 @@ class SnapshotHooks:
 
     # --- мета (под замком ключа меты; репортёр) ---
 
-    def report_meta(self, meta, area, name, owner, found, old, keep, new):
+    def report_meta(self, meta, area, name, owner, found, old, keep, new, raw=None):
+        if raw is not None:                     # журнал пишет хранилище как есть: с записями скоупов (`MetaChange.raw`)
+            found, old, keep, new = raw
         carrier = meta.carrier
         if carrier is None:
             carrier = _carrier_of(meta.container())
