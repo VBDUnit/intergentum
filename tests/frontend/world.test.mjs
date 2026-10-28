@@ -7,6 +7,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createWorld, chunkText, takeChanges, sweepGhosts, freeGhost, AF, KIND, GHOST_FADE_MS, GHOST_FREE_MS, BODY } from '../../modules/gui/frontend/src/world/world.js';
 import { applyFrameBytes } from '../../modules/gui/frontend/src/world/apply.js';
+import { metaSet, metaValueOf } from '../../modules/gui/frontend/src/world/world.js';
+import { T } from '../../modules/gui/frontend/src/stream/codec078/format.js';
 
 import { GOLDEN as dir } from './paths.mjs';
 const bin = (n) => new Uint8Array(readFileSync(join(dir, `case_${n}.bin`)));
@@ -98,6 +100,21 @@ for (const name of ['frame_with_deferred_bodies', 'frame_with_body_heads']) {
   sweepGhosts(w, 1000 + 3 * GHOST_FADE_MS + 3 + GHOST_FREE_MS);
   check(!w.A.used[room], 'нет «освобождено» за GHOST_FREE_MS — уходит сама (страховка)');
   check(w.M.live === 0 && w.C.live === 0, 'сообщения и чанки освобождены');
+}
+
+// Записи скоупа в значении меты (спецификация кадра; решение архитектора 28.10): интерфейс видит значение без них
+{
+  const scope = { t: T.DICT, keys: ['kernel.scope', 'epoch', 'across_epochs', 'entered'], values: [true, 'e1', false, null] };
+  const plain = { t: T.DICT, keys: ['epoch'], values: ['e1'] };
+  check(metaValueOf(5).value === 5 && metaValueOf(5).has, 'скоупа нет — значение как есть');
+  check(metaValueOf([3, scope]).value === 3, 'значение и запись скоупа — значение без записи');
+  check(!metaValueOf([scope, scope]).has, 'ключ только со скоупами — «нет»');
+  const list = [plain, plain];
+  check(metaValueOf(list).value === list, 'список словарей без метки — обычное значение');
+  let m = metaSet(null, 'global', 'compress.disable', null, [1, scope]);
+  check(m && m.size === 1 && [...m.values()][0].value === 1, 'metaSet кладёт значение без записей');
+  m = metaSet(m, 'global', 'compress.disable', null, [scope]);
+  check(m === null, 'metaSet: ключ только со скоупами — убран');
 }
 
 console.log(failed ? `\n${failed} fail` : '\nвсё ok');

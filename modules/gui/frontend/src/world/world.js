@@ -567,9 +567,34 @@ export function unrefBody(w, s) {
 
 export const metaKey = (area, name, owner) => `${area}\u0000${name}\u0000${owner ?? ''}`;
 
-export function metaSet(map, area, name, owner, value) {
+/* Записи скоупа ключа меты (спецификация кадра, «значение ключа меты в кадре — хранилище как есть»; решение
+   архитектора 28.10): у ключа, который держат скоупы, в кадре список, где записи скоупа — словари с меткой
+   'kernel.scope' = true, а кроме них не больше одного элемента — само значение. Записи — данные ядра: интерфейс, как и
+   модуль, видит значение без них; ключ только со скоупами — «нет». Метка — единственный признак: список словарей без
+   неё — обычное значение. → { has, value } */
+const SCOPE_MARK = 'kernel.scope';
+
+function isScopeRecord(v) {
+  if (!v || v.t !== T.DICT) return false;
+  const i = v.keys.indexOf(SCOPE_MARK);
+  return i >= 0 && v.values[i] === true;
+}
+
+export function metaValueOf(raw) {
+  if (!Array.isArray(raw) || !raw.some(isScopeRecord)) return { has: true, value: raw };
+  const rest = raw.filter((v) => !isScopeRecord(v));
+  return rest.length ? { has: true, value: rest[0] } : { has: false, value: undefined };
+}
+
+export function metaSet(map, area, name, owner, raw) {
+  const { has, value } = metaValueOf(raw);
+  const key = metaKey(area, name, owner);
+  if (!has) {
+    if (map) { map.delete(key); if (map.size === 0) return null; }
+    return map;
+  }
   const m = map || new Map();
-  m.set(metaKey(area, name, owner), { area, name, owner, value });
+  m.set(key, { area, name, owner, value });
   return m;
 }
 
