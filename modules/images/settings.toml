@@ -53,7 +53,8 @@ max_bytes = 0
 #@ title = { ru = "Полотно коллажа при сжатии ленты, пикселей", en = "Collage canvas when compressing a feed, pixels" }
 #@ default = 1000000
 canvas_pixels = 1000000
-#@ title = { ru = "Во сколько раз уменьшать на первой фазе", en = "Shrink factor of the first phase" }
+#@ title = { ru = "Во сколько раз уменьшать по стороне при сжатии", en = "Shrink factor per side when compressing" }
+#@ help = { ru = "Умолчание эффектора коллажа: каждое слияние уменьшает площадь хотя бы в квадрат этого числа.", en = "Default of the collage effector: every merge cuts the area at least by the square of this number." }
 #@ min = 2
 #@ max = 8
 #@ default = 2

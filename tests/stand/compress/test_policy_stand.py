@@ -60,11 +60,12 @@ class DefaultPolicyTest(CompressStandCase):
 
     async def test_stock_effectors_named_by_the_policy_exist_except_the_llm(self):
         policy = await code('catalog').resolve_async(self.ctx, None)
-        named = {target.analyzer for target in policy.targets}
+        self.assertEqual([target.tokens for target in policy.targets], [True], 'цель — токены любого чанка дверью ядра')
+        named = {target.analyzer for target in policy.targets if not target.tokens}
         for phase in policy.phases:
             for action in phase.actions:
                 named.add(action.effector)
-                named.update(limit.analyzer for limit in action.batch_limits)
+                named.update(limit.analyzer for limit in action.batch_limits if not limit.tokens)
         missing = {name for name in named if not self.ctx.kernel_effector_exists_atomic(name)}
         self.assertEqual(missing, {'processor_any_llm'})
 
@@ -110,6 +111,22 @@ class ParseTest(CompressStandCase):
         limit = copy.deepcopy(ACTION['batch_limits'][0])
         limit['aggregator'] = {'kind': 'AVG'}
         self.bad({'phases': [{'max_iterations': 1, 'actions': [_action(batch_limits=[limit])]}]}, 'вид обобщения')
+
+    async def test_measure_is_an_analyzer_or_the_kernel_tokens_door(self):
+        """Решение архитектора 28.10: цель и триплет мерят анализатором либо дверью ядра «токены чанка» — ровно одно."""
+        model = code('policy')
+        target = {'chunk_assertion': 'const.true', 'tokens': True, 'aggregator': {'kind': 'SUM'}, 'target_value': 10}
+        policy = model.parse_policy({**POLICY, 'targets': [target]})
+        self.assertEqual((policy.targets[0].tokens, policy.targets[0].analyzer), (True, None))
+        limit = {'tokens': True, 'aggregator': {'kind': 'SUM'}, 'overflow_assertion': ACTION['batch_limits'][0][
+            'overflow_assertion']}
+        policy = model.parse_policy({'phases': [{'max_iterations': 1, 'actions': [_action(batch_limits=[limit])]}]})
+        self.assertTrue(policy.phases[0].actions[0].batch_limits[0].tokens)
+        self.bad({**POLICY, 'targets': [{**target, 'analyzer': 'analyzer_text_tokens'}]}, 'ровно одно из двух')
+        self.bad({**POLICY, 'targets': [{key: value for key, value in target.items() if key != 'tokens'}]},
+                 'ровно одно из двух')
+        self.bad({**POLICY, 'targets': [{**target, 'parameters': {'x': 1}}]}, 'параметров нет')
+        self.bad({**POLICY, 'targets': [{**target, 'tokens': 'yes'}]}, 'targets[0].tokens')
 
     async def test_registries_are_not_consulted_when_parsing(self):
         model = code('policy')

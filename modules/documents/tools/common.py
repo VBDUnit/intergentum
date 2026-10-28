@@ -4,8 +4,9 @@
 
 Тулы зовут свои эффекторы (разбор, сборка и рисование — в пуле воркеров), своей работы с байтами документа у них нет.
 Отказы по вине вызвавшего (не документ, страницы вне документа, кривой аргумент, битый файл, слишком тяжёлая задача) —
-текстом ответа, не исключением (навык tools §15): исключение остаётся для поломки самого тула. Внешнего мира тулы не
-касаются: вход и выход — чанки ленты (`external=False`); метки потоков — по меткам файловой системы (арх §7)."""
+текстом ответа, не исключением (навык tools §15): исключение остаётся для поломки самого тула. Вход и выход — чанки
+ленты, но содержимое документа пришло извне и уходит к агенту: внешнее взаимодействие — да (`external=True`), метки
+потоков — по меткам файловой системы (арх §7)."""
 import functools
 
 from kernel.multimodal import EffectorExecutionError
@@ -139,5 +140,5 @@ def argument_text(ru, en):
 
 
 def descriptor(name, description, arguments, *, group=GROUP, timeout=DEFAULT_TIMEOUT, aliases=(), meta=()):
-    return dict(name=name, description=description, arguments=tuple(arguments), group=group, external=False,
+    return dict(name=name, description=description, arguments=tuple(arguments), group=group, external=True,
                 meta=META + tuple(meta), required=False, default_timeout=timeout, aliases=tuple(aliases))

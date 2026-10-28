@@ -71,23 +71,26 @@ POLICY_MISSING_DEFAULT = MissingBehavior(stub_template=DEFAULT_STUB, **RESILIENT
 
 @dataclasses.dataclass(frozen=True)
 class TargetMetric:
-    """Целевая метрика: какие чанки (утверждение), чем мерить (анализатор с параметрами), как обобщить, до скольки."""
+    """Целевая метрика: какие чанки (утверждение), чем мерить (анализатор с параметрами либо `tokens` — дверь ядра
+    «токены чанка»), как обобщить, до скольки."""
     chunk_assertion: object
-    analyzer: str
+    analyzer: str | None
     aggregator: aggregators.Aggregator
     target_value: object
     parameters: dict = dataclasses.field(default_factory=dict)
     meta: dict = dataclasses.field(default_factory=dict)
     source: str | None = None
+    tokens: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
 class BatchLimitTriplet:
-    """Триплет ограничения пачки: анализатор (с параметрами), обобщение, утверждение «пачка переполнена»."""
-    analyzer: str
+    """Триплет ограничения пачки: анализатор (с параметрами) либо `tokens`, обобщение, утверждение «пачка переполнена»."""
+    analyzer: str | None
     aggregator: aggregators.Aggregator
     overflow_assertion: object
     parameters: dict = dataclasses.field(default_factory=dict)
+    tokens: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -271,10 +274,26 @@ def parse_missing(value, path, *, complete=False):
     return behavior.over(POLICY_MISSING_DEFAULT) if complete else behavior
 
 
+def _measure(table, path):
+    """Чем мерить чанк: `(анализатор, параметры, tokens)`. Ровно одно из двух — имя эффектора-анализатора либо
+    `tokens: true` (дверь ядра «токены чанка» наравне с анализатором; решение архитектора 28.10); у двери параметров
+    нет."""
+    tokens = _flag(table.get('tokens', False), _join(path, 'tokens'))
+    if tokens == ('analyzer' in table):
+        raise PolicyError(path, 'чем мерить — ровно одно из двух: analyzer (имя анализатора) или tokens: true '
+                                '(дверь ядра «токены чанка»)')
+    if tokens:
+        if 'parameters' in table:
+            raise PolicyError(_join(path, 'parameters'), 'у двери ядра «токены чанка» параметров нет')
+        return None, {}, True
+    return (_text(table['analyzer'], _join(path, 'analyzer')), _dict_field(table, 'parameters', path), False)
+
+
 def _target(value, path):
     table = _table(value, path)
-    _known(table, path, ('meta', 'chunk_assertion', 'analyzer', 'parameters', 'aggregator', 'target_value'))
+    _known(table, path, ('meta', 'chunk_assertion', 'analyzer', 'tokens', 'parameters', 'aggregator', 'target_value'))
     aggregator = _aggregator(_required(table, 'aggregator', path), _join(path, 'aggregator'))
+    analyzer, parameters, tokens = _measure(table, path)
     raw = _required(table, 'target_value', path)
     try:
         target_value = aggregators.parse_number(raw, aggregator.type)
@@ -282,19 +301,19 @@ def _target(value, path):
         raise PolicyError(_join(path, 'target_value'), str(error)) from None
     return TargetMetric(chunk_assertion=_assertion(_required(table, 'chunk_assertion', path),
                                                    _join(path, 'chunk_assertion')),
-                        analyzer=_text(_required(table, 'analyzer', path), _join(path, 'analyzer')),
-                        aggregator=aggregator, target_value=target_value,
-                        parameters=_dict_field(table, 'parameters', path), meta=_dict_field(table, 'meta', path))
+                        analyzer=analyzer, aggregator=aggregator, target_value=target_value,
+                        parameters=parameters, tokens=tokens, meta=_dict_field(table, 'meta', path))
 
 
 def _triplet(value, path):
     table = _table(value, path)
-    _known(table, path, ('analyzer', 'parameters', 'aggregator', 'overflow_assertion'))
-    return BatchLimitTriplet(analyzer=_text(_required(table, 'analyzer', path), _join(path, 'analyzer')),
+    _known(table, path, ('analyzer', 'tokens', 'parameters', 'aggregator', 'overflow_assertion'))
+    analyzer, parameters, tokens = _measure(table, path)
+    return BatchLimitTriplet(analyzer=analyzer,
                              aggregator=_aggregator(_required(table, 'aggregator', path), _join(path, 'aggregator')),
                              overflow_assertion=_assertion(_required(table, 'overflow_assertion', path),
                                                            _join(path, 'overflow_assertion')),
-                             parameters=_dict_field(table, 'parameters', path))
+                             parameters=parameters, tokens=tokens)
 
 
 _ACTION_FIELDS = ('meta', 'on_missing', 'chunk_assertion', 'batch_limits', 'kind', 'effector', 'parameters', 'priority',

@@ -255,6 +255,33 @@ class ImagesTest(CompressStandCase):
         return self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
             self.lib.encode_png(frame), type_hint='image/png', extension='png')
 
+    async def test_tokens_target_takes_pictures_in_through_the_kernel_door(self):
+        """Цель «токены любого чанка» (дверь ядра) видит картинки через их `get_*_tokens`: одни картинки — уже повод
+        сжимать, хотя политика о картинках не знает ничего."""
+        message = Message((self.png(2000, 1500),))
+        before = self.kernel.multimodal.kernel_get_chunk_tokens_non_atomic(message.chunks_non_atomic()[0])
+        self.assertGreater(before, 0)
+        policy = {'meta': {'name': 'tokens'}, 'extensible': True, 'targets': [{
+            'chunk_assertion': 'const.true', 'tokens': True, 'aggregator': {'kind': 'SUM'},
+            'target_value': before - 1}],
+            'phases': [{'max_iterations': 3, 'actions': []}]}
+        out, report = await code('public.api').compress_messages((message,), policy)
+        self.assertTrue(report['success'], report)
+        after = self.kernel.multimodal.kernel_get_chunk_tokens_non_atomic(out[0].chunks_non_atomic()[0])
+        self.assertLess(after, before)
+        self.assertEqual(report['missing'], [])
+
+    async def test_type_without_a_tokens_analyzer_is_a_missing_analyzer(self):
+        chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(b'\x00\x01' * 10, extension='bin')
+        policy = {'meta': {'name': 'tokens'}, 'on_missing': {'analyzer': 'assume_zero'}, 'targets': [{
+            'chunk_assertion': 'const.true', 'tokens': True, 'aggregator': {'kind': 'SUM'}, 'target_value': 0}],
+            'phases': [{'max_iterations': 1, 'actions': []}]}
+        _out, report = await code('public.api').compress_messages((Message((chunk,)),), policy)
+        self.assertTrue(report['success'], 'не посчитать — ноль по инструкции')
+        self.assertEqual([item[:2] for item in report['missing']],
+                         [['analyzer', 'kernel_get_chunk_tokens_non_atomic']])
+        self.assertTrue(self.notices('compress.missing_entity'))
+
     async def test_big_picture_shrinks_by_the_images_addition(self):
         policy = {'meta': {'name': 'pictures'}, 'extensible': True, 'targets': [{
             'chunk_assertion': {'assert': 'image.is_raster'}, 'analyzer': 'analyzer_image_area',
