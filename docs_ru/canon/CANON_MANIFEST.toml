@@ -4,7 +4,7 @@
 # Расхождение хеша — отказ прогона: канон меняется вердиктом архитектора, а не по дороге.
 
 [files]
-"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "787712392f8a552b933a624ad79e778d"
+"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "114df800fecdd43ed698fd919e3254f1"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "3d34a98ea7cc982123044206b4139ca2"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "0473ed4adca0acda11d1f7969951e7a3"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "e439f85ab1a2cb6aa71c6683b1ed684c"
@@ -12,13 +12,13 @@
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "06cb6435dcee903fc2f1e0fd1f395447"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "b83a645748df7ee52705aae31276d9d7"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "80e9600182353808639da8f358b24710"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "913dc3b6936a796522b69e017761b972"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "9a44b771f22ea12bdf5efacd60101d9f"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "79047da1dffdf13320d5a3a6182ef798"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "00f8fdda194d6f4e9b78a2556b27f802"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "074fcdcec860875f82ff6b61d21e1ca7"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "95668f8c58a346443cd3a6f60af076fa"
 "docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "9e7dc619da62fe667d41dc8275f84a80"
-"docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "6593a3bf04dc12b074bd811a87949951"
+"docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "6971ce83bb2885c59c21a74e8ce11e37"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "5fff9060d4e484c3f00f7cbd7b54be30"
@@ -27,7 +27,7 @@
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "c924efc6baa5641caf30e579de199bfc"
 "docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "9be444a08a45bee222a15a1dbbb34610"
 "docs_ru/canon/architecture/kernel/architecture_085_generation_sync.md" = "5b5f9003a43b0417ba98eeeec9887ada"
-"docs_ru/canon/architecture/kernel/architecture_090_snapshots.md" = "0ba8b925c49e78392c5c625bf6973c07"
+"docs_ru/canon/architecture/kernel/architecture_090_snapshots.md" = "e94031d04eb50877875beeab11253687"
 "docs_ru/canon/architecture/kernel/architecture_stack_overview.md" = "0ccb498f49b194178134ee790b86e64b"
 "docs_ru/canon/architecture/modules/appendix_budget_guard_research_tokens.md" = "9e6401ff13c9613262dd040ffd9c2aa5"
 "docs_ru/canon/architecture/modules/appendix_draft_agent_model_selection_methodology.md" = "0b3a82e78ed7e7cc85dfd5fdd0c4b91c"
@@ -44,12 +44,12 @@
 "docs_ru/canon/architecture/modules/appendix_research_model_routing_selection.md" = "a09020c452dd5637e47cfe5a449cc50e"
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
 "docs_ru/canon/architecture/modules/architecture_module_archives.md" = "2ac19e854fefe335d94d2946cf4d74b2"
-"docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "a6725eaa5e0dd878d55b3f1dd41f9d0c"
+"docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "3e921c5deeea0beb4ac30bf3c21a7227"
 "docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "ca22bbc39758fd59ddb49444f51c5a6a"
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "020b9c5281ef7b87f614610036c36895"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "13d6e7a729bdc2577b81aa12b0caddb3"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "33b2375cd013255d7cc269182a30d1a2"
-"docs_ru/canon/architecture/modules/architecture_module_compress.md" = "16566fd9f87a1dc2c030b515e39c982c"
+"docs_ru/canon/architecture/modules/architecture_module_compress.md" = "eb8f56c9255b48d81d8cb5732a1a51f1"
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "e7af301baf8a64d4b002085f20ec5e24"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "c28da43971974c2c8bf715270ca47360"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
@@ -110,12 +110,12 @@
 "docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "1a05f28bd7d7d2f4c1de7a0479934a55"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
 "docs_ru/canon/concept/modules/concept_module_audio.md" = "3c520312d1c8e50d3ce0c5e0c60d7a23"
-"docs_ru/canon/concept/modules/concept_module_autocompress.md" = "9b39278d4e2d76e1622948e1ac516eaf"
+"docs_ru/canon/concept/modules/concept_module_autocompress.md" = "fe2518c2eec7c1fdbfff2b1f5eed8f9c"
 "docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "feb9673ed3e15d19894239250f4036fa"
 "docs_ru/canon/concept/modules/concept_module_bootstrap.md" = "1de4a3e6f2192259153022be04f7daeb"
 "docs_ru/canon/concept/modules/concept_module_budget_control.md" = "76ea17f519f55c97312cf1ace79c9681"
 "docs_ru/canon/concept/modules/concept_module_clipboard.md" = "aeb8eac6aed8250dad6eae55638950fd"
-"docs_ru/canon/concept/modules/concept_module_compress.md" = "6800c09635a025f3e37585197fbf4548"
+"docs_ru/canon/concept/modules/concept_module_compress.md" = "751b606227238871abb1cab89d8daf92"
 "docs_ru/canon/concept/modules/concept_module_content_conversion.md" = "4e65df3c960e3efaa675dab899d40341"
 "docs_ru/canon/concept/modules/concept_module_documents.md" = "a49b7ebb6b8f70c6344726ea50328531"
 "docs_ru/canon/concept/modules/concept_module_download.md" = "25252dbd1e2e976d1d2ec89d305a1a42"
@@ -881,4 +881,9 @@ files = 153
 [[history]]
 date = "2026-10-28"
 verdict = "v26.129: решение архитектора 28.10 — утверждение activity.is_ancestor_of_caller не выходит за свой мир (across_worlds и асинхронный подъём v26.128 отменены; миры изолированы); оба утверждения activity.* синхронные"
+files = 153
+
+[[history]]
+date = "2026-10-28"
+verdict = "v26.130: сжатие Я1-бис и этапы С2–С5, Я2 ядра (решения архитектора 27–28.10) — 040: пара (id, чанки) в замене куска, edited_items; концепт: meta_merge снят (мета не переносится), место и автор результата слияния, пачка не пустая; арх: compress_feed с якорями, compress_context(target_activity_id?, policy?) рестарт, декларативный путь через подмену body, [gui].min_messages, [result].default_prompt, compress.effector_failed, рендер параметров эффектора, вне ленты; 044/090: ToolCreatePayload.body, tool_activity_restoring_atomic у каждой воскрешаемой, launch_checked; таймаут compress_context 900"
 files = 153
