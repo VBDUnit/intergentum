@@ -52,7 +52,9 @@ class CompressStandCase(ToolsAsyncContractCase):
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        self.kernel = self.make_tools_kernel()
+        # Шапка блока — 4096 байт, как в поставке (решение архитектора 28.10: «шапка всегда 4096»): синхронные
+        # утверждения модуля изображений читают из неё сигнатуру.
+        self.kernel = self.make_tools_kernel(block_header_size=4096)
         load_modules(self.kernel, module_set(), {name: {'critical': True} for name in self.MODULES})
         self.addAsyncCleanup(self.kernel.kernel_shutdown_async, 0)
         self.ctx = code('state').CTX                    # контекст модуля — его двери ядра для кода модуля в тестах

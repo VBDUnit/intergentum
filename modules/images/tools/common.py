@@ -129,5 +129,5 @@ def argument_text(ru, en):
 
 
 def descriptor(name, description, arguments, *, group=GROUP, timeout=DEFAULT_TIMEOUT, aliases=()):
-    return dict(name=name, description=description, arguments=tuple(arguments), group=group, external=False,
+    return dict(name=name, description=description, arguments=tuple(arguments), group=group, external=True,
                 meta=META, required=False, default_timeout=timeout, aliases=tuple(aliases))

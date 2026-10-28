@@ -36,6 +36,8 @@ _TEMPLATE_OPTIONS = TextRenderOptions(substitute_globals=True, substitute_varian
 #: `{{chunk.meta.*}}` — так промпт ответа тула доходит до LLM); фигурные скобки текста промпта не трогаются.
 _PARAMETER_OPTIONS = TextRenderOptions(substitute_globals=False, substitute_variants=False, missing_policy='empty')
 TEMPLATE_MARK = '{{'
+#: Имя двери ядра «токены чанка» в отчёте и оповещениях — когда цель или триплет мерит `tokens: true`.
+TOKENS_DOOR = 'kernel_get_chunk_tokens_non_atomic'
 _EFFECTOR_ERRORS = (EffectorExecutionError, StructureError)
 
 
@@ -238,7 +240,7 @@ class CompressionRun:
             overflow = False
             for limit, overflow_tree, accumulated in limits:
                 for chunk in chunks:
-                    value = await self._measure_async(limit.analyzer, limit.parameters, chunk, behavior, where)
+                    value = await self._measure_async(limit, chunk, behavior, where)
                     accumulated = limit.aggregator.fold(accumulated, value)
                 grown.append((limit, overflow_tree, accumulated))
                 total = limit.aggregator.result(accumulated)
@@ -366,20 +368,23 @@ class CompressionRun:
             self._effector_failed(action.effector, where, error)
             return None
 
-    async def _measure_async(self, analyzer, parameters, chunk, behavior, where):
-        """Значение анализатора на чанке (с кешем: чанк неизменяем). Нет анализатора — по инструкции; сбой —
-        неизмеримое (верхний край диапазона у обобщения)."""
-        key = (analyzer, repr(sorted(parameters.items())) if parameters else '', id(chunk))
+    async def _measure_async(self, source, chunk, behavior, where):
+        """Значение метрики на чанке (с кешем: чанк неизменяем) по цели или триплету `source`: анализатором либо
+        дверью ядра «токены чанка» (`tokens`, наравне с анализатором — решение архитектора 28.10). Нет анализатора
+        (у двери — «не посчитать»: у типа нет анализатора токенов) — по инструкции; сбой — неизмеримое (верхний край
+        диапазона у обобщения)."""
+        analyzer, parameters = source.analyzer, source.parameters
+        key = (TOKENS_DOOR if source.tokens else analyzer, repr(sorted(parameters.items())) if parameters else '',
+               id(chunk))
         cached = self._measures.get(key)
         if cached is not None and cached[0] is chunk:
             return cached[1]
-        if not self._ctx.kernel_effector_exists_atomic(analyzer):
-            self._missing('analyzer', analyzer, where, behavior.analyzer)
-            if behavior.analyzer in (model.SKIP_ACTION, model.SKIP_PHASE) and where != 'targets':
-                raise _Skip(behavior.analyzer)
-            if behavior.analyzer == model.FAIL_POLICY:
-                raise PolicyFailed(f'нет анализатора {analyzer} ({where})')
-            value = 0
+        if source.tokens:
+            value = self._ctx.kernel_get_chunk_tokens_non_atomic(chunk)
+            if value < 0:
+                value = self._absent(TOKENS_DOOR, behavior, where)
+        elif not self._ctx.kernel_effector_exists_atomic(analyzer):
+            value = self._absent(analyzer, behavior, where)
         else:
             try:
                 answer = await self._ctx.kernel_get_effector_atomic(analyzer).invoke_async(chunk, dict(parameters))
@@ -393,6 +398,15 @@ class CompressionRun:
                 value = float('nan')
         self._measures[key] = (chunk, value)
         return value
+
+    def _absent(self, analyzer, behavior, where):
+        """Мерить нечем — инструкция нештатной ситуации для анализатора: значение (`assume_zero` — 0) либо сигнал."""
+        self._missing('analyzer', analyzer, where, behavior.analyzer)
+        if behavior.analyzer in (model.SKIP_ACTION, model.SKIP_PHASE) and where != 'targets':
+            raise _Skip(behavior.analyzer)
+        if behavior.analyzer == model.FAIL_POLICY:
+            raise PolicyFailed(f'нет анализатора {analyzer} ({where})')
+        return 0
 
     def _tree(self, source, behavior, where):
         """Дерево утверждения на прогон (из структуры политики). Нет утверждения — инструкция нештатной ситуации:
@@ -460,8 +474,7 @@ class CompressionRun:
                     continue
                 for chunk in entry.chunks:
                     if await self._check_async(tree, chunk, behavior):
-                        value = await self._measure_async(target.analyzer, target.parameters, chunk, behavior,
-                                                          'targets')
+                        value = await self._measure_async(target, chunk, behavior, 'targets')
                         accumulated = target.aggregator.fold(accumulated, value)
             values.append(target.aggregator.result(accumulated))
         return values

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-# Стоковая политика сжатия (арх compress, справочный блок §3а): знает только текст — единственный тип ядра.
+# Стоковая политика сжатия (арх compress, справочный блок §3а): действия знает только для текста — единственного типа ядра.
 # Тактика прочих типов приезжает дополнениями из папок .compress их модулей (extensible: true).
 # Фазы — по канон-шкале: 1 — замены на месте, 2 — дайджест, 3 — потери (середина каждого длинного текста вырезается;
 # склейку перед обрезкой в одну фазу не ставить: результат слияния до конца итерации другим действиям закрыт).
@@ -18,10 +18,12 @@ on_missing:
   analyzer: assume_zero
   processor: replace_with_stub
 
+# Цель — токены ЛЮБОГО чанка: дверь ядра «токены чанка» сама находит анализатор токенов типа (`get_<тип>_tokens`
+# контент-модулей), поэтому картинки и прочие типы входят в цель без упоминания здесь (решение архитектора 28.10).
 targets:
-  - meta: { name: text_tokens }
-    chunk_assertion: { assert: chunk.is_text_with_length_in_range, min: 0, max: 2147483647 }
-    analyzer: analyzer_text_tokens
+  - meta: { name: tokens }
+    chunk_assertion: { assert: const.true }
+    tokens: true
     aggregator: { kind: SUM, type: int }
     target_value: 20000
 

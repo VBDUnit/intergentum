@@ -142,6 +142,21 @@ class ProcessingStand(ImagesStandCase):
         self.assertNotEqual(shrunk.id, collage.id)
         self.assertLessEqual(after.width * 2, before.width + 1)
 
+    async def test_collage_puts_the_whole_batch_on_one_canvas(self):
+        """Решение архитектора 28.10: все картинки пачки — в один коллаж не больше полотна, каждая уменьшена до ячейки."""
+        result = await within(self.effector('processor_image_collage').invoke_async(
+            [self.png(400, 300) for _ in range(6)], {'canvas_pixels': 120000, 'captions': [''] * 6}))
+        frame = (await self.image_of(result)).frames[0].meta
+        self.assertLessEqual(frame.width * frame.height, 120000)
+        self.assertGreater(frame.width * frame.height, 120000 // 3, 'полотно занято картинками, а не пустотой')
+
+    async def test_collage_of_one_image_still_shrinks(self):
+        """Любое слияние уменьшает (решение 28.10): пачка из одной картинки — в shrink_factor раз по стороне."""
+        result = await within(self.effector('processor_image_collage').invoke_async(
+            [self.png(400, 300)], {'canvas_pixels': 1000000, 'shrink_factor': 2, 'captions': ['']}))
+        frame = (await self.image_of(result)).frames[0].meta
+        self.assertEqual((frame.width, frame.height), (200, 150))
+
     async def test_apply_runs_steps_in_one_pass(self):
         raw_chunk = await within(self.effector('decoder_image_png').invoke_async(self.png(20, 10)))
         made = await within(self.effector('processor_image_apply').invoke_async(raw_chunk, {'steps': [
