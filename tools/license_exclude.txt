@@ -3,6 +3,8 @@ LICENSE
 NOTICE
 CITATION.cff
 # либы с иной лицензией (если появятся): modules/<имя>/lib/<либа>/**
+# глифы формул microplotlib — производные DejaVu Math: «Apache-2.0 AND Bitstream-Vera», уведомление в шапке файла
+modules/*/lib/microplotlib/_fontdata_math.py
 # генерируемые реестры — заголовок не вставляется (перезаписываются оркестратором)
 docs_ru/dev/registries/*
 # фикстура правила license_header: файл намеренно без заголовка, фиксеру его не дописывать

@@ -71,6 +71,9 @@ class HostMethods:
     real_path(path) -> str
         The canonical absolute path (symbolic links resolved). Without this
         method the path is used as given.
+    join_path(folder, name) -> str
+        The path of entry `name` (as scan_dir listed it) inside `folder`, in the
+        door's own path syntax. Without this method: folder + "/" + name.
 
     WORKER PROCESSES (optional: without them everything runs in this process)
     cpu_count() -> int | None

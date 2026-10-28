@@ -26,7 +26,6 @@ Vegetative (the fonts folder is input anybody may have written into):
     Burnout / CortisolOverflow are never swallowed.
 """
 import struct
-from os import path as _path                  # pure path string functions only
 from collections import namedtuple, OrderedDict
 
 from . import host as _host
@@ -49,6 +48,15 @@ _P_NAME_TABLE = 5_000_000        # a 'name' table: 1-50 KB, heavy ~500 KB (many 
 _P_DIR_ENTRIES = 50_000          # files in the font folders: 100-600, heavy 3-5k (Linux)
 _ENTRY_BYTES = 512               # a kept directory entry, rounded toward danger
 
+
+
+def _entry_path(door, folder, name):
+    """The path of a listed entry: the door's own syntax when it says, else "/"
+    (which every operating system the default door runs on accepts)."""
+    j = getattr(door, "join_path", None)
+    if j is not None:
+        return j(folder, name)
+    return folder.rstrip("/\\") + "/" + name
 
 def font_dirs():
     """The folders searched, in order (the host door decides them)."""
@@ -190,7 +198,7 @@ def _walk(dirs, org):
             kept.append(ent)
         kept.sort(key=lambda e: e[0])                # a deterministic order
         for name, kind, size, mtime in kept:
-            path = _path.join(d, name)
+            path = _entry_path(door, d, name)
             if kind == "dir":
                 with org.descend():                  # depth, before descending
                     visit(path)

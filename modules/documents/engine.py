@@ -1,0 +1,634 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Работа с библиотеками модуля — только в процессах-воркерах пула (эффекторы модуля `pool_only`, арх §9: «разбор и
+сборка форматов исполняются в пуле, упавший разбор не роняет процесс»).
+
+Здесь нет ядра: вход — байты и простые значения, выход — байты и простые значения; чанки собирают сеансы эффекторов.
+Библиотеки — свои копии из `lib/` (импорт лениво, в воркере): семейство microdoc (`microread` — чтение и скрытое,
+`microooxml` — создание и правка office, `microdocx` — docx по ГОСТ, `micropdf` — pdf по ГОСТ, `microviz` — рисование
+всех четырёх форматов), `microplotlib` (графики и формулы), `microbarcode` (коды), `microqrdetect` (чтение QR),
+`microimg` (растр svg, коллаж, декод фото). Дверь хоста — дверь библиотек по умолчанию: соседок они находят в той же
+папке `lib/`, мир воркера — их среда.
+
+Между библиотеками — только байты (README семейства §3). Одна сборка поставщиков (`REGISTRY` microviz, слитый с
+microread) даёт документу сразу содержимое, вид и правку."""
+import csv
+import io
+
+#: Метки находок скрытого (`microread`, `findings_markdown` / `findings_html`): так помечено замаскированное.
+HIDDEN_MARKERS = ('[!] СКРЫТЫЙ КОНТЕНТ — тип:', '<hidden category="masked"')
+FORMATS_OFFICE = ('docx', 'pptx', 'xlsx')
+PIXELS_PER_INCH = 72
+
+
+class Refusal(Exception):
+    """Ожидаемый отказ (вход не тот, возможности нет): текст для агента — по ключу банка текстов модуля и
+    значениям; сеанс эффектора отдаёт его структурой, тул — словами."""
+
+    def __init__(self, key, **values):
+        super().__init__(key)
+        self.key = key
+        self.values = values
+
+
+# --- библиотеки и сборка ---
+
+_REGISTRY = []
+_FONTS = []
+
+
+def libs():
+    from modules.documents.lib import microdocx, microooxml, micropdf, microread, microviz
+    return microread, microooxml, microdocx, micropdf, microviz
+
+
+def registry():
+    """Сборка поставщиков: вид и правка microviz + содержимое и расшифровка microread (одна на процесс)."""
+    if not _REGISTRY:
+        microread, _ooxml, _docx, _pdf, microviz = libs()
+        microviz.REGISTRY.merge(microread.REGISTRY)       # сливает на месте: существующие поставщики не вытесняются
+        _REGISTRY.append(microviz.REGISTRY)
+    return _REGISTRY[0]
+
+
+def setup(system_fonts):
+    """Источники шрифтов процесса для рисования: системные (и их метрические двойники) или только встроенные."""
+    wanted = bool(system_fonts)
+    if _FONTS and _FONTS[0] == wanted:
+        return
+    _read, _ooxml, _docx, micropdf, microviz = libs()
+    microviz.font_sources(system=wanted)
+    micropdf.font_sources(system=wanted)
+    _FONTS[:] = [wanted]
+
+
+def open_viz(data, password=None):
+    """Документ с содержимым, видом и правкой (зашифрованный office — сначала расшифровка чтением)."""
+    microread, _ooxml, _docx, _pdf, microviz = libs()
+    if password:
+        plain = microread.open(data, password=password)
+        if plain.format != 'pdf':
+            data, password = plain.bytes, None
+    return microviz.open(data, password=password, registry=registry())
+
+
+def error_kind(error):
+    """Род ошибки библиотеки: `malformed`, `unsupported`, `limit` или `None` (не ошибка библиотеки)."""
+    names = [klass.__name__ for klass in type(error).__mro__]
+    if 'LimitExceededError' in names or 'Burnout' in names or 'VegetativeError' in names:
+        return 'limit'
+    if 'MalformedError' in names or 'InputError' in names or 'CodeError' in names or 'ImageError' in names:
+        return 'malformed'
+    if 'UnsupportedError' in names:
+        return 'unsupported'
+    return None
+
+
+# --- страницы ---
+
+def page_indexes(spec, count):
+    """Страницы «1-3,5» (с единицы) → номера с нуля по порядку; пусто — все. Вне документа — отказ."""
+    if count <= 0:
+        return []
+    spec = (spec or '').strip()
+    if not spec or spec.casefold() == 'all':
+        return list(range(count))
+    picked = []
+    for part in spec.replace(' ', '').split(','):
+        if not part:
+            continue
+        if '-' in part:
+            low, _, high = part.partition('-')
+            first = int(low) if low else 1
+            last = int(high) if high else count
+        else:
+            first = last = int(part)
+        if first < 1 or last > count or first > last:
+            raise Refusal('pages_out', spec=spec, count=count)
+        picked.extend(index for index in range(first - 1, last) if index not in picked)
+    return picked
+
+
+# --- чтение ---
+
+def _spec_end(spec):
+    """Наибольший номер в «1-3,5» (для границы разбора; открытый конец «4-» — без верхней границы)."""
+    numbers = [int(part) for part in spec.replace('-', ',').replace(' ', '').split(',') if part.isdigit()]
+    return max(numbers, default=0)
+
+
+def _read_limits(hidden, marks):
+    microread = libs()[0]
+    return microread.Limits(hidden=microread.HiddenConfig().all(microread.Mode(hidden)), hidden_marks=marks,
+                            block_mode='page')
+
+
+def read(data, *, fmt='markdown', pages='', hidden='ignore', password=None):
+    """Содержимое документа: `{'text', 'format', 'blocks', 'hidden_found'}`. Части — блоки чтения по страницам (pdf —
+    страница, pptx — слайд, xlsx — таблица листа, docx — до явного разрыва)."""
+    microread = libs()[0]
+    marks = 'html' if fmt == 'html' else 'markdown'
+    doc = microread.open(data, password=password, limits=_read_limits(hidden, marks))
+    texts = [block.markdown for block in doc.blocks if isinstance(block, microread.TextBlock)]
+    # Блоки чтения docx режутся по явным разрывам и могут не совпасть с числом страниц раскладки: лишнее — мимо.
+    chosen = [texts[index] for index in page_indexes(pages, max(len(texts), _spec_end(pages))) if index < len(texts)] \
+        if pages else texts
+    text = '\n\n'.join(chosen)
+    if fmt == 'html':
+        text = registry().need('markup', 'markdown').to_html(text, None, doc.organism)
+    found = hidden != 'ignore' and any(marker in text for marker in HIDDEN_MARKERS)
+    return {'text': text, 'format': doc.format, 'blocks': len(texts), 'hidden_found': found}
+
+
+def _table_rows(lines):
+    rows = []
+    for line in lines:
+        cells = line.strip().strip('|').split('|')
+        cells = [cell.strip().replace('**', '') for cell in cells]
+        if all(set(cell) <= set('-: ') for cell in cells):
+            continue        # строка-разделитель markdown
+        rows.append(cells)
+    return rows
+
+
+def markdown_tables(text):
+    """Таблицы markdown в тексте → списки строк ячеек (по порядку)."""
+    tables, current = [], []
+    for line in text.splitlines():
+        if line.lstrip().startswith('|'):
+            current.append(line)
+        elif current:
+            tables.append(_table_rows(current))
+            current = []
+    if current:
+        tables.append(_table_rows(current))
+    return [table for table in tables if table]
+
+
+def tables(data, *, pages='', table_format='markdown', password=None):
+    """Таблицы документа: `{'tables': [текст таблицы], 'format'}`; markdown — как в чтении, csv — по таблице."""
+    content = read(data, fmt='markdown', pages=pages, password=password)
+    found = markdown_tables(content['text'])
+    if table_format == 'csv':
+        made = []
+        for rows in found:
+            buffer = io.StringIO()
+            csv.writer(buffer, lineterminator='\n').writerows(rows)
+            made.append(buffer.getvalue())
+        return {'tables': made, 'format': content['format']}
+    made = []
+    for rows in found:
+        lines = ['| ' + ' | '.join(rows[0]) + ' |', '|' + ' --- |' * len(rows[0])]
+        lines += ['| ' + ' | '.join(row) + ' |' for row in rows[1:]]
+        made.append('\n'.join(lines))
+    return {'tables': made, 'format': content['format']}
+
+
+def images(data, *, limit, password=None):
+    """Картинки документа в исходном виде: `[(байты, подсказка типа)]`, не больше `limit`; и сколько всего."""
+    microread = libs()[0]
+    doc = microread.open(data, password=password)
+    found = [(bytes(block.data), block.format_hint) for block in doc.images]
+    return found[:limit], len(found)
+
+
+def info(data, password=None):
+    """Сведения о документе: формат, страниц (листов, слайдов), зашифрован ли, есть ли картинки, есть ли таблицы."""
+    microread = libs()[0]
+    try:
+        doc = microread.open(data, password=password)
+    except Exception as error:
+        if error_kind(error) == 'unsupported' and password is None and _looks_encrypted(data):
+            return {'format': _sniff(data), 'pages': None, 'encrypted': True, 'has_media': None, 'has_tables': None}
+        raise
+    view = open_viz(doc.bytes if doc.format != 'pdf' else data, password=password if doc.format == 'pdf' else None)
+    text = doc.markdown()
+    return {'format': doc.format, 'pages': len(view.pages), 'encrypted': bool(doc.encrypted or _pdf_encrypted(data)),
+            'has_media': bool(doc.images), 'has_tables': bool(markdown_tables(text))}
+
+
+def _looks_encrypted(data):
+    return data[:8] == b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1' or (data[:5] == b'%PDF-' and _pdf_encrypted(data))
+
+
+def _pdf_encrypted(data):
+    return data[:5] == b'%PDF-' and b'/Encrypt' in data[-65536:]
+
+
+def _sniff(data):
+    return 'pdf' if data[:5] == b'%PDF-' else 'office'
+
+
+# --- поиск ---
+
+def search(text, query, *, whole_word=False, match_case=False, fold_yo=True, snippet=160, limit=50):
+    """Совпадения подстроки в тексте: `[(позиция, фрагмент)]`; `е` и `ё` — одна буква, если `fold_yo`."""
+    def norm(value):
+        if fold_yo:
+            value = value.replace('ё', 'е').replace('Ё', 'Е')
+        return value if match_case else value.casefold()
+    hay, needle = norm(text), norm(query)
+    if len(hay) != len(text):
+        hay = ''.join(norm(char) if len(norm(char)) == 1 else char for char in text)
+    found, start = [], 0
+    while needle and len(found) < limit:
+        at = hay.find(needle, start)
+        if at < 0:
+            break
+        start = at + 1
+        if whole_word:
+            before = hay[at - 1] if at > 0 else ' '
+            after = hay[at + len(needle)] if at + len(needle) < len(hay) else ' '
+            if before.isalnum() or before == '_' or after.isalnum() or after == '_':
+                continue
+        half = max(0, (snippet - len(query)) // 2)
+        found.append((at, text[max(0, at - half):at + len(query) + half].replace('\n', ' ')))
+    return found
+
+
+# --- создание ---
+
+def create(content, *, to, markup='markdown', profile=None, images=None, objects=None):
+    """Документ из markdown или псевдо-HTML: office с вёрсткой (html) — microooxml; docx из markdown — microdocx;
+    pdf — micropdf. Байты."""
+    _read, microooxml, microdocx, micropdf, _viz = libs()
+    source = {'html': content} if markup == 'html' else {'markdown': content}
+    if to == 'pdf':
+        return micropdf.create('pdf', profile=profile, images=images or None, **source).bytes
+    if to in ('pptx', 'xlsx') and markup != 'html':
+        raise Refusal('markdown_office', format=to)
+    if to == 'docx' and markup != 'html' and not objects:
+        lib = microdocx if not images else microooxml
+        return lib.create('docx', profile=profile, images=images or None, **source).bytes
+    return microooxml.create(to, profile=profile, images=images or None, objects=objects or None, **source).bytes
+
+
+def chart_object(spec):
+    """Диаграмма Office из описания `{type, series: [[имя, значения | [[категория, значение]]]], title, legend,
+    stacked}`."""
+    microooxml = libs()[1]
+    chart = microooxml.Chart(spec.get('type') or 'bar', title=spec.get('title') or None)
+    for name, values in spec['series']:
+        points = [tuple(pair) for pair in values] if values and isinstance(values[0], (list, tuple)) \
+            else [(str(i + 1), v) for i, v in enumerate(values)]
+        chart.add_series(str(name), points)
+    if spec.get('legend'):
+        chart.set_legend(spec['legend'])
+    if spec.get('stacked'):
+        chart.set_stacked(True)
+    return chart
+
+
+def office_with_chart(spec, to):
+    chart = chart_object(spec)
+    caption = spec.get('caption') or ''
+    if to == 'pptx':
+        html = f'<presentation><slide>{_h1(caption)}<chart ref="c"/></slide></presentation>'
+    elif to == 'xlsx':
+        html = f'<workbook><sheet name="Chart">{_p(caption)}<chart ref="c"/></sheet></workbook>'
+    else:
+        html = f'{_p(caption)}<chart ref="c"/>'
+    return create(html, to=to, markup='html', objects={'c': chart})
+
+
+def office_with_shape(spec, to):
+    style = spec.get('style') or ''
+    attrs = f'geom="{_attr(spec["shape"])}" style="left:2cm;top:2cm;width:6cm;height:3cm;{_attr(style)}"'
+    shape = f'<shape {attrs}>{_text(spec.get("text") or "")}</shape>'
+    html = f'<presentation><slide>{shape}</slide></presentation>' if to == 'pptx' else shape
+    return create(html, to=to, markup='html')
+
+
+def _attr(value):
+    return str(value).replace('&', '&amp;').replace('"', '&quot;').replace('<', '&lt;')
+
+
+def _text(value):
+    return str(value).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+
+
+def _h1(value):
+    return f'<h1>{_text(value)}</h1>' if value else ''
+
+
+def _p(value):
+    return f'<p>{_text(value)}</p>' if value else ''
+
+
+# --- правка ---
+
+def edit(data, steps, password=None):
+    """Правка на месте (docx, xlsx; порядок слайдов pptx): шаги `{op, …}` по очереди, всё прочее — байт в байт.
+    Возвращает `(байты, [итог шага])`."""
+    doc = open_viz(data, password=password)
+    if 'edit' not in doc.capabilities:
+        raise Refusal('edit_format', format=doc.format)
+    commands, done = doc.edit, []
+    for step in steps:
+        op = step['op']
+        if op == 'replace_text':
+            count = commands.replace_text(step['old'], step['new'], count=int(step.get('count', 0)))
+            if not count:
+                raise Refusal('edit_not_found', text=step['old'])
+            done.append(count)
+        elif op == 'set_cell':
+            commands.set_cell(step['sheet'] or _first_sheet(data, password), step['cell'], step['value'])
+            done.append(step['cell'])
+        elif op == 'append_row':
+            commands.append_row(step['sheet'] or _first_sheet(data, password), list(step['values']))
+            done.append(len(step['values']))
+        elif op == 'delete_row':
+            commands.delete_row(step['sheet'] or _first_sheet(data, password), int(step['row']))
+            done.append(step['row'])
+        elif op == 'insert_paragraph':
+            commands.insert_paragraph(int(step['index']), step['text'], style=step.get('style'))
+            done.append(step['index'])
+        elif op == 'delete_paragraph':
+            commands.delete_paragraph(int(step['index']))
+            done.append(step['index'])
+        elif op == 'move_paragraph':
+            commands.move_paragraph(int(step['from']), int(step['to']))
+            done.append(step['to'])
+        elif op == 'delete_slide':
+            commands.delete_slide(int(step['index']))
+            done.append(step['index'])
+        elif op == 'move_slide':
+            commands.move_slide(int(step['from']), int(step['to']))
+            done.append(step['to'])
+        else:
+            raise Refusal('edit_op', op=op)
+    return doc.save(), doc.format, done
+
+
+def _first_sheet(data, password=None):
+    """Первый лист книги с данными — для адреса ячейки без имени листа («B2»): заголовок листа в чтении microread
+    («### <лист> · A1:B9»). Не нашли — отказ: адрес с листом («Лист1!B2»)."""
+    microread = libs()[0]
+    for line in microread.open(data, password=password).markdown().splitlines():
+        if line.startswith('### ') and ' · ' in line:
+            return line[4:].rsplit(' · ', 1)[0].strip()
+    raise Refusal('edit_sheet')
+
+
+# --- рисование страниц ---
+
+def page_count(data, password=None):
+    return len(open_viz(data, password=password).pages)
+
+
+def render(data, *, pages='', dpi=150, out='png', glyphs='text', background=None, limit=0, password=None):
+    """Страницы → `[(байты, подсказка, номер с единицы)]` и число страниц. Растр — png или bmp, вектор — svg
+    (буквы текстом или кривыми). Фон — подложка под прозрачную страницу pdf."""
+    doc = open_viz(data, password=password)
+    count = len(doc.pages)
+    picked = page_indexes(pages, count)
+    if limit and len(picked) > limit:
+        raise Refusal('too_many_pages', count=len(picked), limit=limit)
+    made = []
+    for index in picked:
+        page = doc.pages[index]
+        if out == 'svg':
+            made.append((page.svg(glyphs=glyphs).encode('utf-8'), 'image/svg+xml', index + 1))
+            continue
+        raster = page.render(dpi=dpi)
+        if out == 'bmp' and background is None:
+            made.append((raster.bmp(), 'image/bmp', index + 1))
+            continue
+        frame = _frame(raster, background)
+        made.append((_encode(frame, out), 'image/bmp' if out == 'bmp' else 'image/png', index + 1))
+    return made, count
+
+
+NAMED_COLORS = {'white': (255, 255, 255, 255), 'black': (0, 0, 0, 255), 'transparent': (0, 0, 0, 0)}
+
+
+def color(text):
+    """Цвет фона → `(r, g, b, a)`: `white`, `black`, `transparent` или `#rrggbb[aa]`."""
+    value = str(text).strip().casefold()
+    if value in NAMED_COLORS:
+        return NAMED_COLORS[value]
+    digits = value[1:] if value.startswith('#') else ''
+    if len(digits) in (6, 8) and all(char in '0123456789abcdef' for char in digits):
+        parts = tuple(int(digits[i:i + 2], 16) for i in range(0, len(digits), 2))
+        return parts if len(parts) == 4 else parts + (255,)
+    raise Refusal('bad_color', value=text)
+
+
+def _frame(raster, background=None):
+    """Растр страницы → кадр microimg; с фоном — страница поверх заливки (у pdf своего фона нет)."""
+    from modules.documents.lib import microimg
+    frame = microimg.make_frame(raster.width, raster.height, 'bgra8', bytes(raster.bgra))
+    if background is None:
+        return frame
+    canvas = microimg.Canvas(raster.width, raster.height, 'bgra8')
+    graphics = canvas.graphics()
+    graphics.fill(color(background))
+    graphics.alpha_blit(microimg.Canvas.from_frame(frame), 0, 0)
+    return canvas.to_frame()
+
+
+def _encode(frame, out):
+    from modules.documents.lib import microimg
+    if out == 'bmp':
+        return microimg.encode_bmp(frame)
+    return microimg.encode_png(frame)
+
+
+def overview(data, *, pages='', thumb_width=160, columns=0, limit=0, password=None):
+    """Обзорный лист: мелкие страницы, сшитые коллажем с подписями номеров (сшивает своя копия microimg)."""
+    from modules.documents.lib import microimg
+    doc = open_viz(data, password=password)
+    count = len(doc.pages)
+    picked = page_indexes(pages, count)
+    if limit and len(picked) > limit:
+        raise Refusal('too_many_pages', count=len(picked), limit=limit)
+    frames, captions = [], []
+    for index in picked:
+        page = doc.pages[index]
+        width_pt = page.size[0] or 1
+        raster = page.render(dpi=max(8, thumb_width * PIXELS_PER_INCH / width_pt))
+        frames.append(_frame(raster, 'white'))
+        captions.append(str(index + 1))
+    cols = columns or min(len(frames), 6) or 1
+    rows = -(-len(frames) // cols)
+    names = {id(frame): caption for frame, caption in zip(frames, captions)}
+    sheet = microimg.collage(frames, cols=cols, rows=rows, gap=6, background=(255, 255, 255, 255),
+                             caption=lambda image: names.get(id(image), ''), caption_pos='bottom-left')
+    return microimg.encode_png(sheet), len(picked), count
+
+
+# --- графики, формулы, коды ---
+
+def svg_to_png(svg, width=0):
+    """svg → png своей копией microimg (растр того, что нарисовали графики, формулы и коды)."""
+    from modules.documents.lib import microimg
+    canvas = microimg.render_svg(svg, fit_max=max(2048, width or 0))
+    frame = canvas.to_frame()
+    if width and frame.meta.width and frame.meta.width != width:
+        height = max(1, round(frame.meta.height * width / frame.meta.width))
+        frame = microimg.resize(frame, width, height, method='area' if width < frame.meta.width else 'bilinear')
+    return microimg.encode_png(frame)
+
+
+def formula(tex, *, size=24):
+    """TeX → svg и замечания разбора (формула с огрехом рисуется, как это делает TeX, замечания — отдельно)."""
+    from modules.documents.lib import microplotlib
+    notes = []
+    svg = microplotlib.math_to_svg(tex, size=size, notes=notes)
+    return svg, notes
+
+
+PLOT_2D = ('plot', 'scatter', 'bar', 'barh', 'hist', 'pie', 'box', 'violin', 'step', 'errorbar', 'fill_between',
+           'stackplot', 'imshow', 'heatmap', 'contour', 'contourf', 'hexbin', 'quiver')
+PLOT_3D = ('surface', 'wireframe', 'scatter3d', 'bar3d', 'plot3d')
+PLOT_STAT = ('line', 'bar', 'hist', 'kde', 'scatter')
+
+
+def _series(data):
+    """Данные графика: `{x, y, …}` — один ряд; `{series: [{name, x, y, …}]}` — несколько; `[числа]` — один ряд y."""
+    if isinstance(data, list):
+        return [{'y': data}]
+    if 'series' in data:
+        return list(data['series'])
+    return [data]
+
+
+def plot(spec):
+    """График (2D, 3D, статистика) → svg и предупреждения фигуры."""
+    from modules.documents.lib import microplotlib
+    kind, chart = spec['kind'], spec['type']
+    with microplotlib.Session(theme=spec.get('theme') or 'clean') as plt:
+        if kind == 'stat':
+            _stat(plt, chart, spec)
+        else:
+            projection = {'polar': 'polar', 'spherical': '3d', 'cartesian': '3d'}.get(spec.get('projection') or '')
+            if kind == '3d':
+                projection = '3d'
+            figure = plt.figure()
+            axes = figure.add_subplot(111, projection=projection) if projection else plt.gca()
+            if spec.get('projection') == 'log':
+                axes.set_yscale('log')
+            for series in _series(spec['data']):
+                _draw(axes, kind, chart, series, spherical=spec.get('projection') == 'spherical')
+            _labels(axes, spec)
+        svg = plt.savefig('chart.svg')
+        warnings = list(plt.gcf().warnings)
+    return svg, warnings
+
+
+def _labels(axes, spec):
+    if spec.get('title'):
+        axes.set_title(spec['title'])
+    if spec.get('xlabel'):
+        axes.set_xlabel(spec['xlabel'])
+    if spec.get('ylabel'):
+        axes.set_ylabel(spec['ylabel'])
+    if spec.get('legend'):
+        axes.legend()
+
+
+def _draw(axes, kind, chart, s, spherical=False):
+    label = {'label': s['name']} if s.get('name') else {}
+    x, y = s.get('x'), s.get('y')
+    if x is None and y is not None and chart not in ('hist', 'pie', 'box', 'violin', 'imshow', 'heatmap'):
+        x = list(range(len(y)))
+    if kind == '3d':
+        z = s.get('z')
+        if chart in ('surface', 'wireframe') and spherical:
+            axes.plot_surface_spherical(s['r'], s['theta'], s['phi'], wireframe=chart == 'wireframe')
+        elif chart == 'surface':
+            axes.plot_surface(z)
+        elif chart == 'wireframe':
+            axes.plot_wireframe(z)
+        elif chart == 'scatter3d':
+            axes.scatter3D(x, y, z, **label)
+        elif chart == 'bar3d':
+            axes.bar3d(x, y, [0] * len(z), dz=z)
+        else:
+            axes.plot3D(x, y, z, **label)
+        return
+    if chart in ('plot', 'step', 'scatter'):
+        getattr(axes, chart)(x, y, **label)
+    elif chart in ('bar', 'barh'):
+        getattr(axes, chart)([str(item) for item in x], y, **label)
+    elif chart == 'hist':
+        axes.hist(y if y is not None else s['values'], **label)
+    elif chart == 'pie':
+        axes.pie(y if y is not None else s['values'], labels=s.get('labels') or x)
+    elif chart == 'box':
+        axes.boxplot(s.get('values') or [y])
+    elif chart == 'violin':
+        axes.violinplot(s.get('values') or [y])
+    elif chart == 'errorbar':
+        axes.errorbar(x, y, yerr=s.get('yerr'), **label)
+    elif chart == 'fill_between':
+        axes.fill_between(x, s.get('y1', y), s.get('y2', 0), **label)
+    elif chart == 'stackplot':
+        axes.stackplot(x, *s['ys'])
+    elif chart in ('imshow', 'heatmap'):
+        getattr(axes, chart)(s['z'] if 'z' in s else y)
+    elif chart in ('contour', 'contourf'):
+        getattr(axes, chart)(x, y, s['z'])
+    elif chart == 'hexbin':
+        axes.hexbin(x, y)
+    elif chart == 'quiver':
+        axes.quiver(x, y, s['u'], s['v'])
+
+
+def _stat(plt, chart, spec):
+    columns = {name: values for name, values in spec['data']['columns']}
+    function = {'line': 'lineplot', 'bar': 'barplot', 'hist': 'histplot', 'kde': 'kdeplot',
+                'scatter': 'scatterplot'}[chart]
+    extra = {}
+    if spec.get('ci') not in (None, ''):
+        extra['errorbar'] = ('ci', float(spec['ci']))
+    arguments = {key: spec[key] for key in ('x', 'y', 'hue') if spec.get(key)}
+    getattr(plt.sns, function)(data=columns, **arguments, **extra)
+    _labels(plt.gca(), spec)
+
+
+def code(spec):
+    """QR или штрихкод → svg."""
+    from modules.documents.lib import microbarcode
+    symbology = (spec.get('symbology') or 'qr').casefold()
+    if symbology in ('qr', 'qrcode'):
+        options = {'ecc': spec.get('ecc') or 'M'}
+        for key in ('version', 'shape', 'eye_shape', 'gradient', 'frame'):
+            if spec.get(key) not in (None, ''):
+                options[key] = spec[key]
+        if spec.get('logo') not in (None, ''):
+            options['logo'] = float(spec['logo'])
+        return microbarcode.qr(spec['data'], **options)
+    builder = {'code128': microbarcode.code128, 'code-128': microbarcode.code128, 'ean13': microbarcode.ean13,
+               'ean-13': microbarcode.ean13, 'ean': microbarcode.ean13, 'ean8': microbarcode.ean8,
+               'ean-8': microbarcode.ean8, 'upca': microbarcode.upca, 'upc-a': microbarcode.upca,
+               'upc': microbarcode.upca}.get(symbology)
+    if builder is None:
+        raise Refusal('symbology', value=symbology)
+    return builder(spec['data'])
+
+
+def read_qr(data, *, region=None, max_pixels=1_000_000, max_version=20):
+    """QR на фотографии: `[{text, version, ecc, box}]` — пусто, если кода нет. `region` — доли `x,y,w,h`; кадр
+    больше `max_pixels` уменьшается интегрированием (наивный ресайз даёт муар на решётке модулей)."""
+    from modules.documents.lib import microimg, microqrdetect
+    frame = microimg.decode(data, auto_orient=True).frames[0]
+    width, height = frame.meta.width, frame.meta.height
+    left = top = 0
+    if region:
+        fx, fy, fw, fh = region
+        left, top = int(fx * width), int(fy * height)
+        crop_w, crop_h = max(1, int(fw * width)), max(1, int(fh * height))
+        frame = microimg.crop(frame, (left, top, crop_w, crop_h))
+        width, height = crop_w, crop_h
+    scale = 1.0
+    if width * height > max_pixels > 0:
+        scale = (max_pixels / (width * height)) ** 0.5
+        width, height = max(1, int(width * scale)), max(1, int(height * scale))
+        frame = microimg.resize(frame, width, height, method='area')
+    if frame.meta.pixel_format != 'bgra8':
+        frame = microimg.convert(frame, 'bgra8')
+    found = microqrdetect.read(bytes(frame.data), width, height, 'bgra8', max_version=max_version)
+    if not found:
+        return []
+    return [{'text': found.text, 'version': found.version, 'ecc': found.ecc, 'region': region}]

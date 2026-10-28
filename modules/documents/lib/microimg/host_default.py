@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# external-environment
 """The default host door: plain stdlib. Used when the host gave no door of its own
 (the library's tests, ordinary Python, a script sandbox). Loaded lazily, on the
 first call that needs the world -- never at import of the library.
@@ -408,6 +409,9 @@ class DefaultHost:
 
     def real_path(self, path):
         return os.path.realpath(path)
+
+    def join_path(self, folder, name):
+        return os.path.join(folder, name)
 
     # worker processes
     def cpu_count(self):

@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-# чтение QR с фотографий
 name = "microqrdetect"
-version = "0.1"
-source_repo = ""    # проставляет либописатель
-status = "checking"    # ready / checking / in_progress / frozen
+version = "1.1.0"
+source_repo = "поставка microqrdetect 1.1.0, 28.10"
+source_commit = ""
+status = "ready"
 mirrors = []
 binary_paths = []
