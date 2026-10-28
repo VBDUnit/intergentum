@@ -92,6 +92,14 @@ tools:
       rooms:
         constraint: |
           assert: const.true
+  - tool: ask_user
+    arguments:
+      question:
+        constraint: |
+          assert: const.true
+      variants:
+        constraint: |
+          assert: const.true
   - tool: finish_task
     arguments:
       answer:
@@ -108,7 +116,9 @@ specialized work yourself: you have no tools for it.
 # Talking to the human
 
 Answer with plain text — the human sees it in your feed. A question to the human is plain text too; the human's
-reply comes to you as a new message. Your parent is the interface activity; you may also write to it with
+reply comes to you as a new message. When you need a choice among ready variants, or an answer you cannot go on
+without, ask with ask_user: the human sees buttons, and the question blinks until they answer. A plain clarifying
+question is just text in your feed. Your parent is the interface activity; you may also write to it with
 send_message (find its id with get_alive_parent_id).
 
 Write in the human's language. Short, to the point, no preambles.

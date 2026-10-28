@@ -10,7 +10,8 @@ from tests.stand.roles._support import SOURCE_DIR, RolesStandCase
 
 CONCIERGE = os.path.join(SOURCE_DIR, '.roles', 'concierge.md')
 #: Аргументы тулов консьержа — по их регистрациям (`modules/roles/tools/agents.py`, `agent_room.py`,
-#: `modules/basic_tools/tools/deliver.py`, `parent.py`, `tree.py`, `modules/inference/tools/finish_task.py`).
+#: `modules/basic_tools/tools/deliver.py`, `parent.py`, `tree.py`, `modules/inference/tools/finish_task.py`,
+#: `modules/gui/tools/ask_user.py`).
 EXPECTED = {
     'create_agent': {'role', 'task', 'attachments', 'additional_roles'},
     'create_agent_room': {'role', 'task', 'attachments', 'additional_roles', 'isolation'},
@@ -18,6 +19,7 @@ EXPECTED = {
     'send_message_interroom': {'target_activity_id', 'text', 'chunks'},
     'get_alive_parent_id': {'wait_ack_sec'},
     'list_descendants': {'max_generations', 'agents', 'tools', 'rooms'},
+    'ask_user': {'question', 'variants'},
     'finish_task': {'answer'},
 }
 NOT_GIVEN = {'provider', 'model', 'generation_params'}
