@@ -72,7 +72,7 @@ from ._svg import render_svg
 from ._effects import Curve, Brightness, Contrast, Levels, Gamma
 from ._analysis import ChannelStats, HiddenPixels, ContentBounds, Rect
 from ._ascii import convolve, sobel, blur, binarize, to_ascii
-from ._collage import collage
+from ._collage import collage, plan_collage, CollagePlan, CollageCell
 from ._parallel import (ParallelConfig, set_parallel_config, get_parallel_config,
                         shutdown_pool, logical_cores, parallel_downscale, reset_shrink)
 
@@ -98,7 +98,7 @@ __all__ = [
     # drawing / watermarking
     "Canvas", "Graphics", "pack_color", "watermark", "add_caption", "tile_watermark",
     "render_svg",
-    "convolve", "sobel", "blur", "binarize", "to_ascii", "collage",
+    "convolve", "sobel", "blur", "binarize", "to_ascii", "collage", "plan_collage", "CollagePlan", "CollageCell",
     "fill", "fill_rect", "draw_line", "fill_ellipse", "blit", "alpha_blit", "blend_rect",
     "draw_polyline", "draw_rect", "draw_ellipse", "choose_ellipse_segments",
     "flatten_path", "parse_svg_path", "draw_path", "draw_arc", "bounds", "path_bounds", "fill_polygon", "fill_path",
