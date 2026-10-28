@@ -214,6 +214,7 @@ kernel_function = [
     "kernel_get_protected_setting_async",
     "kernel_get_protected_setting_non_atomic",
     "kernel_get_running_tools_atomic",
+    "kernel_get_settings_dir_atomic",
     "kernel_get_settings_secret_async",
     "kernel_get_settings_secret_non_atomic",
     "kernel_get_subscriptions_atomic",
@@ -278,7 +279,9 @@ kernel_function = [
     "kernel_random_bytes_atomic",
     "kernel_random_float_atomic",
     "kernel_read_block_async",
+    "kernel_read_default_settings_async",
     "kernel_read_frame_passport_hash_non_atomic",
+    "kernel_read_settings_async",
     "kernel_read_settings_text_async",
     "kernel_read_snapshot_async",
     "kernel_rebuild_room_mirror_long_atomic",
@@ -373,6 +376,7 @@ kernel_function = [
     "kernel_wait_world_resumed_async",
     "kernel_world_lock_acquire_async",
     "kernel_world_lock_release_async",
+    "kernel_write_settings_async",
     "kernel_write_settings_text_async",
     "kernel_write_snapshot_async",
 ]
@@ -468,7 +472,6 @@ act = [
     "fs.watch.begin",
     "fs.watch.finish",
     "fs.watch.next",
-    "global_settings.toml",
     "hw.audio.play",
     "hw.camera.capture",
     "hw.devices.list",
@@ -524,7 +527,6 @@ act = [
     "protected.unlock",
     "settings.bin",
     "settings.lock",
-    "settings.toml",
     "shttp.request.send",
     "shttp.server.begin",
     "shttp.server.finish",
@@ -1580,6 +1582,7 @@ setting = [
     "grants_changed.markers",
     "grouping.overflow",
     "grouping.token_budget",
+    "gui.min_messages",
     "guid_check.enabled",
     "guid_check.templates",
     "hash.algorithm",
@@ -1792,6 +1795,7 @@ setting = [
     "reset.tick_period",
     "resources.<имя>.copies",
     "resources.<имя>.vector",
+    "result.default_prompt",
     "rights.cache_size",
     "rights.strength",
     "rights.tools",
@@ -1977,7 +1981,7 @@ notification = [
     "compress.addition_not_resilient",
     "compress.anchor_lost",
     "compress.duration_exceeded",
-    "compress.meta_merge_conflict",
+    "compress.effector_failed",
     "compress.missing_entity",
     "compress.result_prompt_bad_template",
     "documents.codec_crashed",
@@ -2227,10 +2231,10 @@ module = [
 ]
 
 [counts]
-kernel_function = 373
+kernel_function = 377
 kernel_class = 32
 global_variable = 5
-act = 153
+act = 151
 assertion = 226
 effector = 43
 tool = 237
@@ -2238,7 +2242,7 @@ event_semantic = 44
 event_derived = 173
 event_module = 26
 meta_key = 92
-setting = 503
+setting = 505
 notification = 233
 module = 43
-conflicts = 46
+conflicts = 48

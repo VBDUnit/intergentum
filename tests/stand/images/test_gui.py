@@ -87,7 +87,7 @@ class ViewerTest(ImagesGuiStandCase):
             self.assertEqual((entry['view']['grid_from'], entry['view']['grid_full']), (10, 20))
         contributions = self.gui.CONTRIBUTIONS
         self.assertIn(IMAGES, {about.module for about in contributions.about})
-        self.assertTrue(any(module == IMAGES for module, _ in contributions.subtitles))
+        self.assertTrue(any(entry[0] == IMAGES for entry in contributions.subtitles))
         self.assertTrue(any(module == IMAGES for module, _ in contributions.announcements))
 
     async def test_backend_turns_tga_into_png_through_the_gui_api(self):
