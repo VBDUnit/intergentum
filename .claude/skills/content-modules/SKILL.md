@@ -78,7 +78,7 @@ modules/<тип>/
     converters.py             # converter_<тип>_<что>
     processors.py             # processor_<тип>_apply (один на все операции) и processor_<тип>_fit (доводчик)
     generators.py             # generator_<тип>_<что>
-    extractors.py             # обработчики-извлекатели (Processor с мультивыходом) — extractor_<нормализованный тип>; у контейнерных и составных
+    extractors.py             # разбор контейнера — немаршрутизируемые конвертеры converter_<тип>_extract (решение 28.10; навык effectors §3); у контейнерных и составных
     external_environment/     # код внешней среды: классы сеансов, которые процесс системы не импортирует (только воркер); паспорт ссылается на них ExternalClass — `effectors` §7
   tools/                      # по родам работы: info.py, transform.py, draw.py, overlay.py, recognize.py ...
   handlers/  public/          # как у любого модуля
