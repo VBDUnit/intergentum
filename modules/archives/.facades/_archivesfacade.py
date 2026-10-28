@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # external-environment
-"""Фасад над archivelib 2.1.0: архивы и кодировки в обличье модулей Python.
+"""Фасад над archivelib 2.1.1: архивы и кодировки в обличье модулей Python.
 
 **Что это.** Склейка между TyphonHeavy и библиотекой `archivelib`. Алгоритмов здесь нет:
 разбор, распаковка, сборка zip и кодировки — вызовы библиотеки. Фасад выбирает вызов,

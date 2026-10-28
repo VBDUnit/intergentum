@@ -157,6 +157,55 @@ class ProcessingStand(ImagesStandCase):
         frame = (await self.image_of(result)).frames[0].meta
         self.assertEqual((frame.width, frame.height), (200, 150))
 
+    def gif(self, count, width=60, height=40):
+        """Анимированный gif: `count` кадров разного цвета по 100 мс."""
+        frames = [self.lib.make_frame(width, height, 'bgra8', bytes((index * 9 % 256, 40, 200, 255)) * (width * height),
+                                      duration_ms=100) for index in range(count)]
+        return self.chunk(self.lib.encode_gif(self.lib.build_animation(frames)), 'image/gif', 'gif')
+
+    async def test_storyboard_picks_frames_evenly_first_and_last_always(self):
+        processing = __import__('modules.images.effectors.processing', fromlist=['storyboard_picks'])
+        self.assertEqual(processing.storyboard_picks(5, 16), [0, 1, 2, 3, 4])
+        picks = processing.storyboard_picks(100, 16)
+        self.assertEqual((len(picks), picks[0], picks[-1]), (16, 0, 99))
+        self.assertEqual(picks, sorted(set(picks)))
+        self.assertEqual(processing.storyboard_picks(7, 1), [0])
+        self.assertEqual(processing.storyboard_caption('{index}/{total} · {time} s', 3, 40, 300), '4/40 · 0.30 s')
+
+    async def test_storyboard_of_a_gif_is_one_still_grid_in_the_canvas(self):
+        result = await within(self.effector('processor_image_storyboard').invoke_async(
+            self.gif(40), {'canvas_pixels': 200000}))
+        self.assertEqual(result.type_hint, 'image/png')
+        image = await self.image_of(result)
+        self.assertEqual(image.meta.frame_count, 1, 'раскадровка — неподвижная картинка')
+        meta = image.frames[0].meta
+        self.assertLessEqual(meta.width * meta.height, 200000)
+        self.assertGreater(meta.width * meta.height, 200000 // 3, 'полотно занято кадрами, а не пустотой')
+
+    async def test_storyboard_caps_frames_by_the_setting(self):
+        """40 кадров при пределе 4 — сетка 2×2. Кадр 60×40 уже подписи — увеличен вдвое (120×80): два в ряд с
+        промежутком — 248."""
+        processing = __import__('modules.images.effectors.processing', fromlist=['STORYBOARD_GAP'])
+        result = await within(self.effector('processor_image_storyboard').invoke_async(
+            self.gif(40), {'max_frames': 4, 'canvas_pixels': 1000000}))
+        meta = (await self.image_of(result)).frames[0].meta
+        self.assertEqual(meta.width, 240 + processing.STORYBOARD_GAP, 'два кадра в ряд')
+        self.assertLess(meta.height, meta.width * 2, 'два ряда, а не столбик')
+
+    async def test_storyboard_grid_is_rows_of_frames_in_order(self):
+        processing = __import__('modules.images.effectors.processing', fromlist=['storyboard_plan'])
+        for count, size in ((16, (400, 300)), (9, (300, 500)), (16, (1920, 1080)), (3, (120, 120))):
+            captions = [f'{index + 1}/{count} · 0.00 s' for index in range(count)]
+            plan = processing.storyboard_plan([size] * count, captions, 1000000)
+            cells = [cell.image[:2] for cell in plan.cells]
+            self.assertEqual(cells, sorted(cells, key=lambda point: (point[1], point[0])), (count, size))
+            self.assertEqual(len({x for x, _y in cells}), __import__('math').ceil(count ** 0.5), (count, size))
+
+    async def test_storyboard_fits_the_byte_limit(self):
+        result = await within(self.effector('processor_image_storyboard').invoke_async(
+            self.gif(16, 200, 150), {'canvas_pixels': 1000000, 'max_bytes': 20000}))
+        self.assertLessEqual(result.size, 20000)
+
     async def test_apply_runs_steps_in_one_pass(self):
         raw_chunk = await within(self.effector('decoder_image_png').invoke_async(self.png(20, 10)))
         made = await within(self.effector('processor_image_apply').invoke_async(raw_chunk, {'steps': [

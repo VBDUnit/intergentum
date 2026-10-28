@@ -14,6 +14,7 @@ import errno
 import zlib
 
 from kernel.acts import names as act_names
+from kernel.entities.chunks import BinaryChunk
 from modules.files import feed, router, state, textio
 from modules.files.public import api
 
@@ -37,7 +38,8 @@ async def _async(name, *args):
 def _check_size(path, size):
     limit = state.SETTINGS.binary.max_size
     if size > limit:
-        raise OSError(errno.EFBIG, f'the file is {size} bytes, above the {limit}-byte chunk ceiling', path)
+        raise OSError(errno.EFBIG, f'the file would be {size} bytes, above the {limit}-byte ceiling of rebuilding a '
+                                   f'file in memory on an edit that changes its length', path)
 
 
 def _named(path):
@@ -77,10 +79,23 @@ def _whole_body(chunk):
 # --- чтение в чанк ---
 
 def read_binary_file_pf(path):
+    """Синхронная форма: ленточная точка — копией чанка; виртуальный том — байтами (том и так в ОЗУ); настоящий файл —
+    байтами в пределах `[binary].max_size` (двери «чанк из файла» без `async` нет: больше синхронно не поднять, не
+    протащив файл в ОЗУ целиком — такой читает форма `_async`)."""
     target = canonical(path)
     found = _sync(act_names.FS_FILE_INFO_ACT_NAME, target)
     _not_dir(target, found)
-    _check_size(target, found.size)
+    where = router.target_of(target)
+    if where.place is not None:
+        hit = _feed_chunk(where, target)
+        if hit is not None:
+            chunk, extension, identifier = hit
+            detection = state.CTX.kernel_detect_content_type_or_ambiguity_non_atomic(chunk, extension)
+            return state.CTX.kernel_copy_chunk_atomic(chunk, type_hint=detection.content_type, extension=extension,
+                                                      identifier=identifier)
+    elif where.volume is None and found.size > state.SETTINGS.binary.max_size:
+        raise OSError(errno.EFBIG, f'the file is {found.size} bytes, above the {state.SETTINGS.binary.max_size}-byte '
+                                   f'ceiling of the synchronous form: read it with read_binary_file_pf_async', target)
     data = _sync(act_names.FS_BINARY_READ_ACT_NAME, target, 0, found.size)
     detection = state.CTX.kernel_detect_content_type_or_ambiguity_non_atomic(_probe(data), _named(target)[1])
     return _chunk_of(target, data, detection.content_type)
@@ -91,34 +106,42 @@ async def read_binary_file_pf_async(path):
     return await read_chunk(target, await _async(act_names.FS_FILE_INFO_ACT_NAME, target))
 
 
-def _real_path(path):
-    """Настоящий путь файла — или `None` у лентовой точки и виртуального тома; гейты реального пути — те же, что у
-    затенённых актов (`router.gate_real`): дверь ядра «чанк из файла» читает файл мимо них."""
-    target = router.target_of(path)
-    if target.place is not None or target.volume is not None:
+def _feed_chunk(where, path):
+    """Бинарный чанк ленточной точки под путём → `(чанк, расширение, id)` либо `None` (текстовый — читается
+    байтами)."""
+    found = feed.find_in_feed(feed.activity_of(where.place), where.place.name, where.place.path)
+    if found is None:
+        raise FileNotFoundError(errno.ENOENT, 'No such file or directory', path)
+    if not isinstance(found.chunk, BinaryChunk):
         return None
-    router.gate_real(target, False)
-    return target.path
+    identifier, extension = _named(path)
+    return found.chunk, extension, identifier
 
 
 async def read_chunk(target, found):
     """Ядро: канонический путь и его сведения → бинарный чанк с подсказкой типа по ручке менеджера (арх §7: не
-    распознан или неоднозначен — без подсказки). Настоящий файл — дверью ядра «чанк из файла»: тело поднимает менеджер
-    блоков (одно чтение, без второй копии байтов; температуру решает он); лентовая точка и виртуальный том — байтами
-    затенённых актов."""
+    распознан или неоднозначен — без подсказки). Потолка размера нет: ленточная точка — уже чанк (копия на том же блоке,
+    байты не копируются); виртуальный том и так в ОЗУ (байтами затенённых актов); настоящий файл — дверью ядра «чанк из
+    файла» (тело поднимает менеджер блоков, температуру решает он; больше порога вечной холодности — ссылка на файл без
+    копии). Гейты реального пути модуля — до двери: она читает мимо затенённых актов."""
     _not_dir(target, found)
-    # CANON-QUESTION: потолок `[binary].max_size` (арх §7, §13) ставит отказ и настоящему файлу, хотя дверь ядра
-    # подняла бы гигантский файл ссылкой без копии в ОЗУ — снять ли потолок для настоящих файлов (отчёт захода)?
-    _check_size(target, found.size)
-    real = _real_path(target)
-    if real is None:
+    where = router.target_of(target)
+    if where.place is not None:
+        hit = _feed_chunk(where, target)
+        if hit is not None:
+            chunk, extension, identifier = hit
+            detection = await state.CTX.kernel_detect_content_type_or_ambiguity_async(chunk, extension)
+            return state.CTX.kernel_copy_chunk_atomic(chunk, type_hint=detection.content_type, extension=extension,
+                                                      identifier=identifier)
+    if where.place is not None or where.volume is not None:
         data = await _async(act_names.FS_BINARY_READ_ACT_NAME, target, 0, found.size)
         detection = await state.CTX.kernel_detect_content_type_or_ambiguity_async(_probe(data), _named(target)[1])
         return _chunk_of(target, data, detection.content_type)
+    router.gate_real(where, False)
     head = await _async(act_names.FS_BINARY_READ_ACT_NAME, target, 0, state.SETTINGS.binary.probe_size)
     identifier, extension = _named(target)
     detection = await state.CTX.kernel_detect_content_type_or_ambiguity_async(_probe(head), extension)
-    return await state.CTX.kernel_create_binary_chunk_from_file_async(real, type_hint=detection.content_type,
+    return await state.CTX.kernel_create_binary_chunk_from_file_async(where.path, type_hint=detection.content_type,
                                                                      extension=extension, identifier=identifier)
 
 
@@ -225,8 +248,8 @@ async def edit_binary_file_pf_async(chunk, path, offset, length=None):
 
 
 async def edit_chunk(chunk, target, found, offset, length):
-    """Ядро: длины равны — запись окнами на месте; иначе файл собирается заново (голова + чанк + хвост) в пределах
-    `[binary].max_size`."""
+    """Ядро: длины равны — запись окнами на месте; иначе файл собирается заново в памяти (голова + чанк + хвост) в
+    пределах `[binary].max_size` — потолка пересборки при правке."""
     _not_dir(target, found)
     span = _span(found, offset, length, chunk.size, target)
     if span == chunk.size:

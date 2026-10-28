@@ -11,24 +11,18 @@
 Ожидаемый отказ (не архив, нужен пароль, битый) — ответ-структура `{'error': код}`: кадр пишет человеку свою надпись
 по коду. Исключение — только поломка (неизвестная `op`).
 
-Тело чанка gui отдаёт только чтением (`api.read_all_async`), самого чанка — нет: архив для оглавления копируется в
-память процесса (как у просмотрщика документов)."""
+Анализатору идёт сам чанк из кадра (`api.chunk`, ответ сессии gui 28.10): тело в память не копируется."""
 from modules.archives import engine, formats, state
 
 OPS = ('tree', 'info')
 STRUCT = 'application/x-fmaos-record'
 
 
-async def _chunk(api):
-    data = bytes(await api.read_all_async())
-    return state.CTX.kernel_create_binary_chunk_from_bytes_atomic(data, type_hint=api.type_hint, extension='bin')
-
-
 async def render_archive_view(chunk_id, op, args, api):
     """Публичная функция (асинхронная): `(content_type, словарь)`."""
     if op not in OPS:
         raise ValueError(f'op is one of {", ".join(OPS)}, got {op!r}')
-    chunk = await _chunk(api)
+    chunk = api.chunk
     if await formats.recognize_chunk(chunk) is None:
         return STRUCT, {'error': engine.NOT_ARCHIVE}
     found = await state.CTX.kernel_get_effector_atomic('analyzer_archive_structure').invoke_async(

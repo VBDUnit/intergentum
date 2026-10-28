@@ -121,34 +121,27 @@ class AssertionsStand(ArchivesStandCase):
 class ViewerStand(ArchivesStandCase):
     async def test_tree_and_info_by_public_function(self):
         viewer = importlib.import_module(f'modules.{MODULE}.public.viewer')
-
-        class Api:
-            def __init__(self, data):
-                self.data, self.type_hint, self.size = data, 'application/zip', len(data)
-
-            async def read_all_async(self, limit=None):
-                return self.data
-
-        data = zip_bytes({'docs/readme.txt': b'hello', 'b.txt': b'b'})
-        kind, info = await viewer.render_archive_view('chunk', 'info', {}, Api(data))
+        api_of = importlib.import_module('modules.gui.server.viewers').ViewerApi
+        archive = self.chunk(zip_bytes({'docs/readme.txt': b'hello', 'b.txt': b'b'}), 'application/zip', 'zip')
+        kind, info = await viewer.render_archive_view('chunk', 'info', {}, api_of(archive))
         self.assertEqual((info['format'], info['file_count'], info['size_bytes']), ('zip', 2, 6))
-        kind, tree = await viewer.render_archive_view('chunk', 'tree', {}, Api(data))
+        kind, tree = await viewer.render_archive_view('chunk', 'tree', {}, api_of(archive))
         self.assertEqual({member['name'] for member in tree['members']}, {'docs/readme.txt', 'b.txt'})
-        kind, refused = await viewer.render_archive_view('chunk', 'tree', {}, Api(b'nope'))
+        kind, refused = await viewer.render_archive_view('chunk', 'tree', {}, api_of(self.chunk(b'nope')))
         self.assertEqual(refused, {'error': 'not_archive'})
         self.assertTrue(PASSWORD)
 
 
 class PoliticsStand(ArchivesStandCase):
-    async def test_inference_addition_is_a_stub_by_type_from_bytes(self):
+    async def test_archives_reach_the_model_as_a_stub_without_own_rules(self):
+        """Правил инференса у модуля нет (решение владельца 28.10): ни один эффектор не маршрутизируется, стоковый
+        финал инференса («маршрутизатор в съедобный тип, не вышло — плашка») кладёт плашку сам."""
         import os
-        import tomllib
+        from kernel.multimodal import MultimodalError
         from tests.base import ROOT
-        with open(os.path.join(ROOT, 'modules', MODULE, '.inference_politics', 'archives.toml'), 'rb') as handle:
-            politics = tomllib.load(handle)
-        (rule,) = politics['conversion']
-        self.assertEqual(rule['action'], 'stub')
-        tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(rule['when'], format='structure', strict=True)
-        context = CheckContext(reason_depth=0, language='en')
-        self.assertIs(tree.check({'type': 'application/vnd.rar'}, context), True)
-        self.assertIsNot(tree.check({'type': 'image/png'}, context), True)
+        self.assertFalse(os.path.exists(os.path.join(ROOT, 'modules', MODULE, '.inference_politics')))
+        formats = importlib.import_module(f'modules.{MODULE}.formats')
+        for hint in formats.HINTS:
+            for target in ('text/plain', 'image/png'):
+                with self.assertRaises(MultimodalError, msg=f'{hint} → {target}'):
+                    self.kernel.multimodal.kernel_find_route_non_atomic(hint, target)

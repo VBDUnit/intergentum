@@ -4,7 +4,8 @@
 
 - Конвертеры битности, цветности и в ascii — над сырьём, в процессе системы (тяжёлое — в потоке слоя `sync`).
 - `processor_image_apply` — один обработчик на все операции с инструкцией `steps` (канон 043), за один проход.
-- `processor_image_fit` (доводчик под пределы) и `processor_image_collage` — в пуле воркеров: им нужны декод и
+- `processor_image_fit` (доводчик под пределы), `processor_image_collage` и `processor_image_storyboard`
+  (раскадровка анимации в неподвижную сетку) — в пуле воркеров: им нужны декод и
   кодирование, а кодеки исполняются только вне процесса системы, и звать другие эффекторы эффектор не может — поэтому
   весь план (декод, уменьшение, кодирование) — в одном сеансе воркера. Картинка уже в пределах — доводчик отдаёт
   входной чанк как есть (сигнал остановки рекурсии политики).
@@ -169,6 +170,94 @@ class CollageSession(ImageSession):
         return DetachedBinaryChunk(encoded, type_hint=hint, extension='png')
 
 
+def storyboard_picks(total, limit):
+    """Номера кадров раскадровки (с 0): все, если их не больше `limit`; иначе `limit` штук равномерно с пропусками —
+    первый и последний всегда."""
+    if total <= limit:
+        return list(range(total))
+    if limit == 1:
+        return [0]
+    return sorted({round(step * (total - 1) / (limit - 1)) for step in range(limit)})
+
+
+def storyboard_caption(template, index, total, start_ms):
+    return template.format(index=index + 1, total=total, time=f'{start_ms / 1000:.2f}')
+
+
+#: Раскадровка: полотно не меньше `STORYBOARD_FLOOR` пикселей; ячейка кадра не уже `STORYBOARD_CELL` — подпись под
+#: кадром влезает в строку-две (кадр уже — увеличивается целым множителем ближайшим соседом, не больше
+#: `STORYBOARD_ZOOM`; меньше при сжатии по байтам — полотно дальше не уменьшается); сжатая сетка не влезла в
+#: `max_bytes` — полотно уменьшается в `STORYBOARD_STEP` раз.
+STORYBOARD_FLOOR = 100_000
+STORYBOARD_CELL = 120
+STORYBOARD_ZOOM = 8
+STORYBOARD_STEP = 0.7
+#: Промежуток между ячейками сетки, пикселей: соседние кадры не сливаются в одну картинку.
+STORYBOARD_GAP = 8
+#: Сколько раз уточнять раскладку: соотношение сторон сетки считается по ячейке прошлой раскладки.
+STORYBOARD_PASSES = 3
+
+
+def storyboard_plan(sizes, captions, canvas):
+    """Раскладка либы (`plan_collage`) в ровную сетку близкую к квадрату, кадры по порядку строками. Упаковщик либы
+    ставит прямоугольники под заданное соотношение сторон полотна; соотношение сетки — по ячейке (кадр с полосой
+    подписи), а высоту полосы знает только раскладка с подписями — поэтому раскладка уточняется."""
+    cols = math.ceil(math.sqrt(len(sizes)))
+    rows = math.ceil(len(sizes) / cols)
+    plan = microimg.plan_collage(sizes, captions, caption_pos='under', cols=cols, rows=rows, gap=STORYBOARD_GAP,
+                                 max_pixels=canvas)
+    for _ in range(STORYBOARD_PASSES):
+        x, y, width, _height = plan.cells[0].image
+        _cx, cy, _cw, ch = plan.cells[0].caption
+        cell_height = cy + ch - y
+        aspect = cols * (width + STORYBOARD_GAP) / (rows * (cell_height + STORYBOARD_GAP))
+        plan = microimg.plan_collage(sizes, captions, caption_pos='under', gap=STORYBOARD_GAP, max_pixels=canvas,
+                                     target_aspect=aspect)
+    return plan
+
+
+class StoryboardSession(ImageSession):
+    """Раскадровка анимации (письмо головной сессии 28.10, решение владельца): кадры одной анимации по порядку — в
+    неподвижную сетку близкую к квадрату, под каждым подпись по шаблону. Кадров больше `max_frames` — берутся
+    равномерно с пропусками; сетка с подписями — в `canvas_pixels`; сжатая больше `max_bytes` — полотно уменьшается.
+    Раскладку и уменьшение каждого кадра сразу до ячейки делает либа (`collage` над неподвижными кадрами — в отличие от
+    коллажа анимаций, кадры не проигрываются параллельно)."""
+
+    async def run(self, input, parameters):
+        if parameters['max_frames'] < 1:
+            raise ValueError(f'storyboard: max_frames is 1 or more, got {parameters["max_frames"]}')
+        if parameters['canvas_pixels'] < STORYBOARD_FLOOR:
+            raise ValueError(f'storyboard: canvas_pixels is {STORYBOARD_FLOOR} or more, got '
+                             f'{parameters["canvas_pixels"]}')
+        data = await body(input)
+        image = raw.from_bytes(input, data) if input.type_hint in formats.RAW_HINTS else microimg.decode(data)
+        frames = image.frames
+        starts, clock = [], 0
+        for frame in frames:
+            starts.append(clock)
+            clock += max(0, frame.meta.duration_ms)
+        picks = storyboard_picks(len(frames), parameters['max_frames'])
+        chosen = [frames[index] for index in picks]
+        captions = [storyboard_caption(parameters['caption'], index, len(frames), starts[index]) for index in picks]
+        width, height = chosen[0].meta.width, chosen[0].meta.height
+        if width < STORYBOARD_CELL:
+            zoom = min(STORYBOARD_ZOOM, math.ceil(STORYBOARD_CELL / width))
+            width, height = width * zoom, height * zoom
+            chosen = [microimg.resize(frame, width, height, method='nearest') for frame in chosen]
+        sizes = [(frame.meta.width, frame.meta.height) for frame in chosen]
+        canvas = parameters['canvas_pixels']
+        while True:
+            plan = storyboard_plan(sizes, captions, canvas)
+            made = microimg.collage(chosen, caption=captions, caption_pos='under', plan=plan)
+            encoded = microimg.encode_png(ops.as_animation(made))
+            smaller = int(canvas * STORYBOARD_STEP)
+            limit = parameters['max_bytes']
+            if limit <= 0 or len(encoded) <= limit or smaller < STORYBOARD_FLOOR \
+                    or plan.cells[0].image[2] * STORYBOARD_STEP ** 0.5 < STORYBOARD_CELL:
+                return DetachedBinaryChunk(encoded, type_hint='image/png', extension='png')
+            canvas = smaller
+
+
 class CanvasSession(AsyncSingleShotSession):
     async def process(self, input, parameters):
         return raw.to_chunk(await work.in_thread(render.canvas, input))
@@ -217,6 +306,13 @@ def effectors(settings):
                               Field('shrink_factor', 'int', default=settings.compress.shrink_factor),
                               Field('captions', 'list', default=[]),
                               Field('caption_pos', 'str', default='under')),
+                  lossy=True, **pooled),
+        Processor(name='processor_image_storyboard', session=StoryboardSession, types=RASTER_INPUTS,
+                  parameters=(native_field(native),
+                              Field('max_frames', 'int', default=settings.storyboard.max_frames),
+                              Field('canvas_pixels', 'int', default=settings.storyboard.canvas_pixels),
+                              Field('max_bytes', 'int', default=settings.storyboard.max_bytes),
+                              Field('caption', 'str', default=settings.storyboard.caption)),
                   lossy=True, **pooled),
     ]
     raw8 = ('image/bgra8',)

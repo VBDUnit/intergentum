@@ -203,8 +203,8 @@ sample_size = 2048
 
 #@ title = { ru = "Бинарные файлы", en = "Binary files" }
 [binary]
-#@ title = { ru = "Потолок чтения файла во вложение", en = "Ceiling of reading a file into an attachment" }
-#@ help = { ru = "Файл больше — read_binary_file откажет и посоветует работать с ним по пути.", en = "A larger file — read_binary_file refuses and advises working with it by path." }
+#@ title = { ru = "Потолок файла в памяти", en = "Ceiling of a file in memory" }
+#@ help = { ru = "Где файл собирается в памяти целиком — правка с изменением длины (edit_binary_file) и синхронное чтение настоящего файла во вложение из кода модулей, — больше — отказ. Тул read_binary_file потолка не имеет: тело поднимает ядро.", en = "Where a file is assembled in memory whole — an edit that changes the length (edit_binary_file) and a synchronous read of a real file into an attachment from module code — larger is refused. The read_binary_file tool has no ceiling: the kernel lifts the body." }
 #@ type = "size"
 #@ unit = "B"
 #@ default = 134217728
