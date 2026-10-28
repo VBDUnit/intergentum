@@ -10,7 +10,7 @@ svg — когда результат идёт в документ. Имена �
 from kernel.tools import ToolArgument
 from modules.documents import engine, texts
 from modules.documents.tools.common import (GROUP, GROUP_PLOT, Refusal, argument_text, choice, descriptor, effector,
-                                            integer, parse_yaml, refusing, single)
+                                            flag, integer, parse_yaml, refusing, single)
 
 FORMAT = ('png', 'svg')
 #: Поля ряда графика: ключи структуры менеджера — свои, `snake_case` (имена рядов — значением поля `name`).
@@ -106,13 +106,13 @@ def _region(text):
 
 
 @refusing
-async def read_qr(image, region='', max_pixels='1000000', max_version='20'):
+async def read_qr(image, region='', max_pixels='1000000', max_version='20', all='false'):
     chunk = single(image, 'image')
     made = await effector('converter_document_qr_read').invoke_async(
         chunk, {'region': _region(region), 'max_pixels': integer(max_pixels, 'max_pixels', 10000),
-                'max_version': integer(max_version, 'max_version', 1, 40)})
+                'max_version': integer(max_version, 'max_version', 1, 40), 'every': flag(all, 'all')})
     found = made.text.strip()
-    return texts.text('qr_found', text=found) if found else texts.text('no_qr')
+    return texts.text('qr_found', count=found.count('QR version '), text=found) if found else texts.text('no_qr')
 
 
 def tools(settings):
@@ -210,10 +210,15 @@ def tools(settings):
              ToolArgument('type', 'text', argument_text('code128, ean13, ean8 или upca', 'code128, ean13, ean8 or upca'),
                           optional=True, default='code128')), group=GROUP), generate_barcode),
         (descriptor('read_qr', {
-            'ru': 'Прочитать QR-код с фотографии или картинки: под углом, в тени, с шумом. Читаются QR-коды. region '
-                  '— примерная область «x,y,w,h» в долях кадра: быстрее и точнее, когда код маленький.',
-            'en': 'Read a QR code from a photo or picture: tilted, shaded, noisy. QR codes are read. region is the '
-                  'rough area "x,y,w,h" as fractions of the frame: faster and more accurate when the code is small.'},
+            'ru': 'Прочитать QR-код с фотографии или картинки: под углом, в тени, с шумом. Читаются QR-коды. По '
+                  'каждому — содержимое, версия, коррекция и положение box «x,y,w,h» в пикселях: им можно вырезать '
+                  'или обвести код тулами картинок. region — примерная область «x,y,w,h» в долях кадра: быстрее и '
+                  'точнее, когда код маленький. all=true — все коды на снимке (в несколько раз дольше).',
+            'en': 'Read a QR code from a photo or picture: tilted, shaded, noisy. QR codes are read. For each: the '
+                  'content, version, error correction and position box "x,y,w,h" in pixels — crop or outline the code '
+                  'with the image tools by it. region is the rough area "x,y,w,h" as fractions of the frame: faster '
+                  'and more accurate when the code is small. all=true reads every code in the picture (several '
+                  'times slower).'},
             (ToolArgument('image', 'chunks', argument_text('одна картинка', 'one image')),
              ToolArgument('region', 'text', argument_text('область x,y,w,h в долях 0–1', 'area x,y,w,h as 0–1 '
                                                                                         'fractions'), optional=True,
@@ -222,5 +227,7 @@ def tools(settings):
                                                                                                'many pixels'),
                           optional=True, default='1000000'),
              ToolArgument('max_version', 'text', argument_text('предел версии QR', 'highest QR version'),
-                          optional=True, default='20')), group=GROUP), read_qr),
+                          optional=True, default='20'),
+             ToolArgument('all', 'text', argument_text('true — все коды на снимке', 'true: every code in the picture'),
+                          optional=True, default='false')), group=GROUP), read_qr),
     )

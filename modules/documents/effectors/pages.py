@@ -6,7 +6,8 @@
 один на вход, поэтому три паспорта; канон называл один обработчик — вход и выход у обработчика одного типа, к правке
 канона). Вход — pdf, docx, pptx, xlsx (`microviz` 1.0.1 рисует все четыре; решение владельца 27.10). Выход — по чанку
 на страницу. `converter_document_overview` — обзорный лист: мелкие страницы, сшитые своей копией microimg с номерами.
-`converter_document_qr_read` — QR на фотографии → текст найденного (пусто — кода нет)."""
+`converter_document_qr_read` — QR на фотографии → по каждому коду строка сведений (версия, коррекция, положение в
+пикселях исходного кадра) и содержимое; пусто — кода нет; `every` — все коды кадра."""
 from kernel.entities.chunks import TextChunk
 from kernel.multimodal import EXECUTION_POOL_ONLY, Converter, Field
 from modules.documents import formats
@@ -37,8 +38,15 @@ class QrReadSession(DocumentSession):
         from modules.documents import engine
         region = tuple(parameters['region']) if parameters['region'] else None
         found = engine.read_qr(await body(input), region=region, max_pixels=parameters['max_pixels'],
-                               max_version=parameters['max_version'])
-        return TextChunk('\n'.join(item['text'] for item in found), type_hint='text/plain')
+                               max_version=parameters['max_version'], every=parameters['every'])
+        return TextChunk('\n\n'.join(_describe(item) for item in found), type_hint='text/plain')
+
+
+def _describe(item):
+    """Найденный код текстом: строка сведений (версия, коррекция, положение `x,y,w,h` в пикселях), затем содержимое."""
+    box = item['box']
+    where = f'; box {box[0]},{box[1]},{box[2]},{box[3]}' if box else ''
+    return f'QR version {item["version"]}, error correction {item["ecc"]}{where}\n{item["text"]}'
 
 
 def effectors(settings):
@@ -60,5 +68,6 @@ def effectors(settings):
     made.append(Converter(name='converter_document_qr_read', session=QrReadSession,
                           pairs={hint: 'text/plain' for hint in PHOTO_HINTS},
                           parameters=(Field('region', 'list', default=[]), Field('max_pixels', 'int', default=1000000),
-                                      Field('max_version', 'int', default=20)), **common))
+                                      Field('max_version', 'int', default=20), Field('every', 'bool', default=False)),
+                          **common))
     return made

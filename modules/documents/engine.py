@@ -608,9 +608,28 @@ def code(spec):
     return builder(spec['data'])
 
 
-def read_qr(data, *, region=None, max_pixels=1_000_000, max_version=20):
-    """QR на фотографии: `[{text, version, ecc, box}]` — пусто, если кода нет. `region` — доли `x,y,w,h`; кадр
-    больше `max_pixels` уменьшается интегрированием (наивный ресайз даёт муар на решётке модулей)."""
+def merge_pdf(parts):
+    """Склейка pdf по порядку: `parts` — `[(байты, страницы «2-4,7» | '' — все)]` → байты pdf."""
+    micropdf = libs()[3]
+    return micropdf.merge_pdf([(data, pages or None) for data, pages in parts])
+
+
+def split_pdf(data, ranges):
+    """Разбивка pdf: `ranges` — `['1-3', '4-z']`; пусто — по странице на файл → `[байты pdf]`."""
+    micropdf = libs()[3]
+    return micropdf.split_pdf(data, list(ranges) if ranges else None)
+
+
+def office_to_pdf(data):
+    """docx, pptx, xlsx → pdf: текст текстом со встроенными шрифтами (ищется и копируется)."""
+    microviz = libs()[4]
+    return microviz.convert_to_pdf(data, glyphs='text')
+
+
+def read_qr(data, *, region=None, max_pixels=1_000_000, max_version=20, every=False):
+    """QR на фотографии: `[{text, version, ecc, box}]` — пусто, если кода нет; `box` — `(x, y, w, h)` в пикселях
+    исходного кадра. `region` — доли `x,y,w,h`; кадр больше `max_pixels` уменьшается интегрированием (наивный ресайз
+    даёт муар на решётке модулей). `every` — все коды кадра (в несколько раз дольше, чем первый найденный)."""
     from modules.documents.lib import microimg, microqrdetect
     frame = microimg.decode(data, auto_orient=True).frames[0]
     width, height = frame.meta.width, frame.meta.height
@@ -628,7 +647,19 @@ def read_qr(data, *, region=None, max_pixels=1_000_000, max_version=20):
         frame = microimg.resize(frame, width, height, method='area')
     if frame.meta.pixel_format != 'bgra8':
         frame = microimg.convert(frame, 'bgra8')
-    found = microqrdetect.read(bytes(frame.data), width, height, 'bgra8', max_version=max_version)
-    if not found:
-        return []
-    return [{'text': found.text, 'version': found.version, 'ecc': found.ecc, 'region': region}]
+    pixels = bytes(frame.data)
+    if every:
+        found = microqrdetect.read_all(pixels, width, height, 'bgra8', max_version=max_version)
+    else:
+        one = microqrdetect.read(pixels, width, height, 'bgra8', max_version=max_version)
+        found = [one] if one else []
+    return [{'text': item.text, 'version': item.version, 'ecc': item.ecc,
+             'box': _original_box(item.box, scale, left, top)} for item in found]
+
+
+def _original_box(box, scale, left, top):
+    """Прямоугольник кода в пикселях уменьшенного и вырезанного кадра → в пикселях исходного."""
+    if box is None:
+        return None
+    x, y, w, h = box
+    return (left + round(x / scale), top + round(y / scale), round(w / scale), round(h / scale))

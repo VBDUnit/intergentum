@@ -13,9 +13,9 @@ from tests.stand.documents._support import MODULE, DocumentsStandCase
 TOOLS = ('read_document', 'extract_tables', 'get_metadata', 'search_document', 'extract_images', 'create_document',
          'create_document_gost', 'convert_document', 'edit_document', 'add_office_chart', 'add_office_shape',
          'render_page', 'render_pages', 'render_pages_overview', 'plot_chart', 'plot_3d', 'plot_stat',
-         'render_formula', 'generate_qr', 'generate_barcode', 'read_qr')
+         'render_formula', 'generate_qr', 'generate_barcode', 'read_qr', 'merge_pdf', 'split_pdf')
 #: Решения владельца 27.10: этих тулов в первой версии нет.
-ABSENT = ('merge_pdf', 'split_pdf', 'find_documents', 'insert_svg')
+ABSENT = ('find_documents', 'insert_svg')
 
 
 class ModuleStand(DocumentsStandCase):
@@ -33,7 +33,8 @@ class ModuleStand(DocumentsStandCase):
                      'converter_application_pdf_extract', 'analyzer_document_is_content', 'analyzer_application_pdf_is_content',
                      'generator_document_office', 'generator_document_pdf', 'generator_document_chart',
                      'generator_document_formula', 'generator_document_code', 'converter_document_render_png',
-                     'converter_document_qr_read', 'processor_document_apply'):
+                     'converter_document_qr_read', 'processor_document_apply', 'processor_document_pdf_merge',
+                     'processor_document_pdf_split', 'converter_document_to_pdf'):
             self.assertIn(name, state.EFFECTORS)
         for name in state.ASSERTIONS:
             self.assertTrue(self.kernel.rules.kernel_assertion_exists_atomic(name), name)
@@ -53,4 +54,5 @@ class ModuleStand(DocumentsStandCase):
         self.assertIsNone(main.get_p_state(None, None, (), None, ()))
         self.assertTrue(snapshot.ABORT <= set(TOOLS))
         self.assertEqual(snapshot.ABORT, {'create_document', 'create_document_gost', 'convert_document',
-                                          'edit_document', 'add_office_chart', 'add_office_shape'})
+                                          'edit_document', 'add_office_chart', 'add_office_shape', 'merge_pdf',
+                                          'split_pdf'})

@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Тулы создания и правки (арх §7): `create_document`, `create_document_gost`, `convert_document`, `edit_document`,
-`add_office_chart`, `add_office_shape`. Порождают файл — снапшот-контракт «обрыв»: повтор после загрузки снимка сделал
+`add_office_chart`, `add_office_shape`, `merge_pdf`, `split_pdf`. Порождают файл — снапшот-контракт «обрыв»: повтор после загрузки снимка сделал
 бы его второй раз.
 
 Решения владельца 27.10: в готовый документ библиотеки умеют только текст (замена, ячейки, абзацы, порядок слайдов) —
-диаграмма и автофигура Office кладутся в новый документ, `insert_svg` и вложения правки не регистрируются; перевода
-office → pdf в первой версии нет. Адрес правки `at` (арх §18 TODO — форма выбрана здесь, в отчёт архитектору):
+диаграмма и автофигура Office кладутся в новый документ, `insert_svg` и вложения правки не регистрируются. Склейка,
+разбивка pdf и перевод office → pdf — с семейства microdoc 1.2.0 (решение владельца 28.10). Адрес правки `at` (арх §18 TODO — форма выбрана здесь, в отчёт архитектору):
 `text:<что заменить>` — во всех форматах; xlsx — `<лист>!<ячейка>`, `<ячейка>`, `<лист>!append`, `<лист>!row:<N>`;
 docx — `paragraph:<N>`; pptx — `slide:<N>`."""
 from kernel.tools import ToolArgument
@@ -88,12 +88,40 @@ async def convert_document(file_path, to):
     if fmt.name == target:
         raise Refusal(texts.text('same_format', name=chunk.visible_name, format=fmt.name))
     if target == 'pdf':
-        raise Refusal(texts.text('office_to_pdf'))
+        return await effector('converter_document_to_pdf').invoke_async(chunk)
     markup = 'html' if target in ('html', 'pptx', 'xlsx') else 'markdown'
     made = await extractor(fmt).invoke_async(chunk, {'part': 'content', 'format': markup, 'hidden': 'ignore'})
     if target in ('markdown', 'html'):
         return _text_file(made[0].text, target)
     return await _office(target, made[0].text, markup)
+
+
+async def _pdf(chunk):
+    if await formats.recognize_chunk(chunk) is not formats.PDF:
+        raise Refusal(texts.text('not_pdf', name=chunk.visible_name))
+    return chunk
+
+
+def _ranges(value):
+    """Диапазоны страниц через «;»: «1-3; ; 2-4» → ['1-3', '', '2-4'] (пусто — все страницы)."""
+    return [part.strip() for part in value.split(';')] if value.strip() else []
+
+
+@refusing
+async def merge_pdf(inputs, pages=''):
+    if not inputs:
+        raise Refusal(texts.text('one_file', argument='inputs', count=0))
+    chunks = [await _pdf(chunk) for chunk in inputs]
+    picks = _ranges(pages)
+    if len(picks) > len(chunks):
+        raise Refusal(texts.text('pages_count', count=len(chunks)))
+    return await effector('processor_document_pdf_merge').invoke_async(chunks, {'pages': picks})
+
+
+@refusing
+async def split_pdf(file_path, pages=''):
+    chunk = await _pdf(single(file_path))
+    return list(await effector('processor_document_pdf_split').invoke_async(chunk, {'ranges': _ranges(pages)}))
 
 
 def _number(value):
@@ -202,14 +230,34 @@ def tools(settings):
                           optional=True, default=settings.gost.default_style))), create_document_gost),
         (descriptor('convert_document', {
             'ru': 'Перевести документ в другой формат: в markdown или html (файлом), pdf → docx, текст markdown или '
-                  'html → docx, pptx, xlsx, pdf. Вёрстка при переводе упрощается. Перевода docx, pptx и xlsx в pdf '
-                  'пока нет — страницы можно отрисовать render_pages.',
+                  'html → docx, pptx, xlsx, pdf. Вёрстка при переводе упрощается — кроме docx, pptx и xlsx → pdf: '
+                  'там страницы как в документе, текст остаётся текстом (ищется и копируется).',
             'en': 'Convert a document to another format: to markdown or html (as a file), pdf → docx, markdown or '
-                  'html text → docx, pptx, xlsx, pdf. Layout is simplified on the way. docx, pptx and xlsx cannot be '
-                  'converted to pdf yet — render the pages with render_pages.'},
+                  'html text → docx, pptx, xlsx, pdf. Layout is simplified on the way — except docx, pptx and xlsx → '
+                  'pdf: pages stay as in the document and text stays text (searchable and copyable).'},
             (ToolArgument('file_path', 'chunks', argument_text('документ или текстовый файл', 'a document or a text file')),
              ToolArgument('to', 'text', argument_text('markdown, html, docx, pptx, xlsx или pdf',
                                                       'markdown, html, docx, pptx, xlsx or pdf')))), convert_document),
+        (descriptor('merge_pdf', {
+            'ru': 'Склеить несколько pdf в один по порядку файлов. pages — какие страницы брать из каждого, через «;» '
+                  'по порядку файлов: «; 2-4» — первый целиком, из второго 2–4; «z» — последняя, «r2» — вторая с '
+                  'конца. Закладки и ссылки внутри страниц сохраняются; теги и вложенные файлы — нет.',
+            'en': 'Merge several pdf files into one in the order given. pages says which pages to take from each, '
+                  'separated by ";" in file order: "; 2-4" takes the first whole and pages 2-4 of the second; "z" is '
+                  'the last page, "r2" the second from the end. Bookmarks and links inside pages are kept; tags and '
+                  'embedded files are not.'},
+            (ToolArgument('inputs', 'chunks', argument_text('pdf-файлы по порядку, по одному на строке',
+                                                            'pdf files in order, one per line')),
+             ToolArgument('pages', 'text', argument_text('страницы каждого через «;»', 'pages of each, separated by ;'),
+                          optional=True, default=''))), merge_pdf),
+        (descriptor('split_pdf', {
+            'ru': 'Разбить pdf на части — по файлу на часть. pages — части через «;»: «1-3; 4-z» — два файла; '
+                  '«2,5» — один файл из страниц 2 и 5. Пусто — по файлу на каждую страницу.',
+            'en': 'Split a pdf into parts, one file per part. pages lists the parts separated by ";": "1-3; 4-z" '
+                  'gives two files; "2,5" gives one file of pages 2 and 5. Empty gives one file per page.'},
+            (ToolArgument('file_path', 'chunks', argument_text('один pdf', 'one pdf')),
+             ToolArgument('pages', 'text', argument_text('части через «;»', 'parts separated by ;'), optional=True,
+                          default=''))), split_pdf),
         (descriptor('edit_document', {
             'ru': 'Поправить готовый docx или xlsx на месте — всё прочее оформление остаётся как было. at — что '
                   'править: «text:<старый текст>» — заменить его на content (и в pptx); xlsx: «Лист1!B2» или «B2» — '

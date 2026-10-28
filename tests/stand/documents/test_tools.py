@@ -80,8 +80,24 @@ class MakingStand(DocumentsStandCase):
         self.assertIn('Срок договора', (await self.body(markdown[0])).decode())
         docx = await self.answer('convert_document', file_path=(self.pdf(),), to='docx')
         self.assertEqual(docx[0].type_hint, DOCX)
-        refused = await self.text('convert_document', file_path=(self.docx(),), to='pdf')
-        self.assertIn('render_pages', refused)
+        pdf = await self.answer('convert_document', file_path=(self.docx(),), to='pdf')
+        self.assertEqual(pdf[0].type_hint, PDF)
+        self.assertIn('Срок договора', self.engine.read(await self.body(pdf[0]))['text'])
+
+    async def test_merge_and_split_pdf(self):
+        one, two = self.pdf('# Один\n\nпервый'), self.pdf('# Два\n\nвторой')
+        merged = await self.answer('merge_pdf', inputs=(one, two))
+        self.assertEqual(merged[0].type_hint, PDF)
+        data = await self.body(merged[0])
+        self.assertEqual(self.engine.page_count(data), 2)
+        text = self.engine.read(data)['text']
+        self.assertLess(text.index('первый'), text.index('второй'))
+        parts = await self.answer('split_pdf', file_path=(self.chunk(data, PDF, 'pdf'),))
+        self.assertEqual([part.type_hint for part in parts], [PDF, PDF])
+        self.assertIn('второй', self.engine.read(await self.body(parts[1]))['text'])
+        picked = await self.answer('merge_pdf', inputs=(self.chunk(data, PDF, 'pdf'),), pages='z')
+        self.assertEqual(self.engine.page_count(await self.body(picked[0])), 1)
+        self.assertIn('not a pdf', await self.text('merge_pdf', inputs=(one, self.docx())))
 
     async def test_edit_in_place(self):
         chunks = await self.answer('edit_document', file_path=(self.docx(),), at='text:один год', content='два года')
@@ -133,5 +149,8 @@ class DrawingStand(DocumentsStandCase):
         ean = await self.answer('generate_barcode', data='400638133393', type='ean13')
         self.assertIn(b'<svg', await self.body(ean[0]))
         picture = self.chunk(self.engine.svg_to_png((await self.body(qr[0])).decode(), 600), 'image/png', 'png')
-        self.assertIn('https://example.com/x', await self.text('read_qr', image=(picture,)))
+        found = await self.text('read_qr', image=(picture,))
+        self.assertIn('https://example.com/x', found)
+        self.assertIn('box ', found)
+        self.assertIn('https://example.com/x', await self.text('read_qr', image=(picture,), all='true'))
         self.assertIn('YAML', await self.text('plot_chart', data='{not: yaml', type='plot'))

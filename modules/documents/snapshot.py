@@ -8,7 +8,7 @@ from modules.documents.tools import create, draw, read, render
 
 GROUPS = (read, create, render, draw)
 ABORT = frozenset(('create_document', 'create_document_gost', 'convert_document', 'edit_document', 'add_office_chart',
-                   'add_office_shape'))
+                   'add_office_shape', 'merge_pdf', 'split_pdf'))
 
 
 def _bodies():

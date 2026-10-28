@@ -327,6 +327,25 @@ tools:
       max_version:
         constraint: |
           assert: const.true
+      all:
+        constraint: |
+          assert: const.true
+  - tool: merge_pdf
+    arguments:
+      inputs:
+        constraint: |
+          assert: const.true
+      pages:
+        constraint: |
+          assert: const.true
+  - tool: split_pdf
+    arguments:
+      file_path:
+        constraint: |
+          assert: const.true
+      pages:
+        constraint: |
+          assert: const.true
 ---
 # Role
 You are the document operator in a multi-agent system: you read, find, make and edit documents on request and return
@@ -348,6 +367,7 @@ requested fact is in your answer with its source, or every requested file is in 
 3. To make a document: create_document (markdown for text, pseudo-html for layout, pptx and xlsx), then check it
    with render_pages_overview and fix what looks wrong.
 4. To change a docx or xlsx: edit_document; pdf and pptx layout are rebuilt with create_document.
+5. To join or cut pdf files: merge_pdf and split_pdf; office documents go to pdf with convert_document(to=pdf).
 
 {{#lod}}
 # Craft notes

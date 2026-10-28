@@ -44,28 +44,34 @@
 - Утверждения (9): `document.is_content`, `document.is_pdf` (синхронные), `document.is_{docx,pptx,xlsx}` (синхронно,
   когда шапка назвала части, иначе асинхронно), `document.is_encrypted`, `document.page_count_in_range`,
   `document.has_tables`, `document.measure` (асинхронные, анализатором в пуле).
-- Тулы (21): `read_document`, `extract_tables`, `get_metadata`, `search_document`, `extract_images`,
+- Тулы (23): `read_document`, `extract_tables`, `get_metadata`, `search_document`, `extract_images`,
   `create_document`, `create_document_gost`, `convert_document`, `edit_document`, `add_office_chart`,
   `add_office_shape`, `render_page`, `render_pages`, `render_pages_overview`, `plot_chart`, `plot_3d`, `plot_stat`,
-  `render_formula`, `generate_qr`, `generate_barcode`, `read_qr`. Отказы по вине вызвавшего — текстом.
+  `render_formula`, `generate_qr`, `generate_barcode`, `read_qr`, `merge_pdf`, `split_pdf`. Отказы по вине вызвавшего —
+  текстом.
 - Публичная функция `render_document_view` — бекенд просмотрщика (`info`, `page`, `thumbs`).
 - Папки: `.inference_politics/documents.toml` (всегда плашка), `.compress/documents.compress.toml` (выжимка чтений
   чужим `processor_any_llm`), `.gui/viewers/document_viewer/` (pdf и три office; страницы по мере прокрутки,
   масштаб), `.gui/about.toml`, `.gui/announcements/`, `.roles/operator.md` (`documents.operator`).
 
+**Склейка, разбивка, office → pdf, положение QR (решение владельца 28.10, на либах поставки 28.10):** тулы
+`merge_pdf` (`inputs`, `pages` — страницы каждого через «;») и `split_pdf` (`file_path`, `pages` — части через «;»,
+пусто — по странице); `convert_document(to=pdf)` для docx, pptx, xlsx (текст текстом, шрифты встроены); `read_qr` по
+каждому коду отдаёт версию, коррекцию и положение `box` x,y,w,h в пикселях исходной картинки, `all=true` — все коды
+кадра. Эффекторы `processor_document_pdf_merge`, `processor_document_pdf_split`, `converter_document_to_pdf` (пул),
+у `converter_document_qr_read` — параметр `every`. Тулов теперь 23.
+
 **Снапшот-контракты:** рестарт — чтение, рисование страниц, графики, формулы, коды, `read_qr`; обрыв —
 `create_document`, `create_document_gost`, `convert_document`, `edit_document`, `add_office_chart`,
-`add_office_shape`. Состояния модуля в кадре нет.
+`add_office_shape`, `merge_pdf`, `split_pdf`. Состояния модуля в кадре нет.
 
 ## 2. Не сделано (и почему)
 
-- `merge_pdf`, `split_pdf`, команды `pdfunite`/`pdfseparate`/`qpdf` — склейка и разбивка появились в `micropdf` 1.1.0
-  (поставка 28.10), тулы ещё не заведены — следующий шаг.
+- Команды `pdfunite`/`pdfseparate`/`qpdf` и `libreoffice --convert-to pdf` — за фасадописателем (тулы `merge_pdf`,
+  `split_pdf` и перевод office → pdf сделаны, см. §1).
 - `find_documents` — нет модуля универсального доступа (решение владельца).
 - `insert_svg`, вложения у `edit_document`, вставка диаграммы и автофигуры в готовый файл — либы правят готовый
   документ только текстом (решение владельца: новым документом; вставка заказана).
-- office → pdf в `convert_document` — появилось в `microviz` 1.2.0 (`convert_to_pdf`), в тул ещё не заведено —
-  следующий шаг. Там же: положение кода и чтение нескольких кодов в `microqrdetect` 1.1.0 (`Found.box`, `read_all`).
 - Запасные имена аргументов — механика ядра отдельным заходом (решение владельца).
 - `.skills/` — по канону отдельный такт контента (§18): не делал.
 - Аргумент `antialias` у рисования страниц: сглаживание у либы всегда включено, выключателя нет — аргумента нет.
@@ -105,6 +111,15 @@
    исследованию (§4); моя гипотеза записана в его ТЗ, владелец просил её проверить. До итогов маршрутизатор и модуль
    картинок не трогаю.
 
+10. **Конвенция ролей ушла вперёд кода.** Канон v26.128 и навык ролей: вопрос создателю — `get_alive_parent_id` и
+   `send_message` с ограничением «мой предок»; `send_to_parent` и `ask_user` сняты. В коде модулей базовых тулов и
+   ролей пока прежнее: `get_alive_parent_id` нет, настройка `[convention]` модуля ролей ждёт `send_to_parent`. Роль
+   оператора документов оставил как есть (в прозе — `send_to_parent`, права на него не выдавались и раньше), чтобы не
+   выдать права на несуществующий тул. Переведу роль, когда тулы появятся в коде; так же — роль оператора картинок.
+11. **Файл команд кодов (`.safe_shell/codes.py`, поставка фасадописателя) берёт время сам** (`time.monotonic` — для
+   строки `zbarimg` «scanned … in N seconds»): линтер считает это внешней средой мимо актов. Файл не правил (он
+   поставщика); просьба к фасадописателю — брать время у хоста оболочки или печатать без замера.
+
 ## 4. Что нашёл в канонах и коде
 
 - Канон 043 противоречит сам себе: «обработчик всегда возвращает контент того же типа» и «извлекатель — обработчик,
@@ -140,7 +155,7 @@
 ## 6. Тесты
 
 - `tests/stand/documents/`: двери (`qrencode` → `zbarimg` через настоящий `safe_shell`; фасады документов,
-  matplotlib и кодов через настоящий `typhon_heavy`), модуль (регистрации, чистая выгрузка, контракты снимка), тулы (все 21 на настоящем пуле),
+  matplotlib и кодов через настоящий `typhon_heavy`), модуль (регистрации, чистая выгрузка, контракты снимка), тулы (все 23 на настоящем пуле),
   утверждения и распознавание, политики, роль (настоящий модуль ролей), просмотрщик (настоящий gui), враждебный вход
   (битый пакет, zip-бомба 640 МиБ) — зелёные на 3.11 и 3.13.
 - Ядро: `test_converter_pairs` и весь `multimodal_manager`; `tests/contract/repo`, `tests/unit/tools`, стенды gui,

@@ -9,16 +9,19 @@
 - `generator_document_chart` и `generator_document_formula` — график и формула → svg или png (растр — своя копия
   microimg), пул (решение владельца 27.10: честный тяжёлый график считается секунды);
 - `generator_document_code` — QR и штрихкод → svg, в процессе (миллисекунды, чужих форматов не разбирает);
-- `processor_document_apply` — правка на месте списком шагов `steps` (docx, xlsx; порядок слайдов pptx), пул.
+- `processor_document_apply` — правка на месте списком шагов `steps` (docx, xlsx; порядок слайдов pptx), пул;
+- `processor_document_pdf_merge` — набор pdf → один pdf (страницы каждого — `pages`, по порядку), пул;
+- `processor_document_pdf_split` — pdf → набор pdf (`ranges`; пусто — по странице), пул;
+- `converter_document_to_pdf` — docx, pptx, xlsx → pdf (текст текстом, шрифты встроены), пул.
 
 Картинки для вставки приходят во входе генератора байтами (`images`: ссылка → байты) — в пределах потолка структуры
 менеджера мультимодальности. Имена рядов и столбцов задаёт агент на любом языке, а ключи структуры менеджера — только
 `snake_case` латиницей: такие данные едут списком пар «имя — значения» (`columns`, `series`), ключи словарей — свои."""
-from kernel.multimodal import (EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, Field, Generator, Processor, Schema,
-                               SingleShotSession)
+from kernel.multimodal import (EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, Converter, Field, Generator, Processor,
+                               Schema, SingleShotSession)
 from modules.documents import formats
 from modules.documents.effectors.common import (CODE_DURATION, DRAW_DURATION, PARSE_DURATION, DocumentSession, binary,
-                                                body)
+                                                body, fonts_field)
 
 OFFICE_INPUT = Schema((Field('content', 'str', default=''), Field('markup', 'str', default='markdown'),
                        Field('format', 'str'), Field('profile', 'any', default=None), Field('images', 'dict', default={}),
@@ -95,8 +98,30 @@ class ApplySession(DocumentSession):
         return binary(data, formats.BY_NAME[fmt].hint, fmt)
 
 
+class MergeSession(DocumentSession):
+    async def run(self, input, parameters):
+        from modules.documents import engine
+        chunks = list(input) if isinstance(input, (list, tuple)) else [input]
+        pages = list(parameters['pages']) + [''] * (len(chunks) - len(parameters['pages']))
+        data = engine.merge_pdf([(await body(chunk), spec) for chunk, spec in zip(chunks, pages)])
+        return binary(data, formats.PDF.hint, 'pdf')
+
+
+class SplitSession(DocumentSession):
+    async def run(self, input, parameters):
+        from modules.documents import engine
+        return [binary(part, formats.PDF.hint, 'pdf')
+                for part in engine.split_pdf(await body(input), parameters['ranges'])]
+
+
+class ToPdfSession(DocumentSession):
+    async def run(self, input, parameters):
+        from modules.documents import engine
+        return binary(engine.office_to_pdf(await body(input)), formats.PDF.hint, 'pdf')
+
+
 def effectors(settings):
-    """Паспорта: генераторы документов → графики, формулы, коды → правка."""
+    """Паспорта: генераторы документов → графики, формулы, коды → правка → склейка, разбивка, перевод в pdf."""
     pool = dict(execution=EXECUTION_POOL_ONLY, routable=False)
     plot = settings.plot
     picture = (Field('format', 'str', default=plot.default_format), Field('width', 'int', default=plot.chart_width))
@@ -114,4 +139,12 @@ def effectors(settings):
                   max_duration=CODE_DURATION),
         Processor(name='processor_document_apply', session=ApplySession, types=formats.OFFICE_HINTS,
                   parameters=(Field('steps', 'list'),), max_duration=PARSE_DURATION, **pool),
+        Processor(name='processor_document_pdf_merge', session=MergeSession, types=(formats.PDF.hint,),
+                  parameters=(Field('pages', 'list', default=[]),), max_duration=PARSE_DURATION, **pool),
+        Processor(name='processor_document_pdf_split', session=SplitSession, types=(formats.PDF.hint,),
+                  parameters=(Field('ranges', 'list', default=[]),), max_duration=PARSE_DURATION, **pool),
+        Converter(name='converter_document_to_pdf', session=ToPdfSession,
+                  pairs={hint: formats.PDF.hint for hint in formats.OFFICE_HINTS},
+                  parameters=(fonts_field(settings.render.system_fonts),), lossy=True, max_duration=PARSE_DURATION,
+                  **pool),
     ]
