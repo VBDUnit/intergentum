@@ -70,15 +70,9 @@ TyphonHeavy/Python    для фасада — НЕ обязателен
 
 **Обязательные анализаторы токенов** — `get_<подсказка>_tokens`, по одному на каждую подсказку выше (§9). Оценка намеренно грубая — по сигнатуре и размеру чанка: в инференс архив уходит плашкой, и его цена в контексте почти постоянна.
 
-### `.inference_politics` — архивы не транслируются
+### `.inference_politics` — нет **[🔧 v26.139: решение владельца 28.10]**
 
-```
-[[conversion]]
-when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["application/zip", "application/x-tar", "application/x-7z-compressed", "application/vnd.rar", "application/gzip", "application/x-bzip2", "application/x-xz", "application/x-cpio", "application/x-archive"] } }
-action = "stub"
-```
-
-**[🔧 v26.138: по коду модуля инференса 28.10]** Условие — дерево утверждений по полю `type` (тип по байтам, арх инференса §7.3), а не по подсказке: подсказка у вложенного архива — «двоичные данные».
+Архивы модели не транслируются: ни один эффектор модуля не маршрутизируется (`routable = false`), и стоковый финал инференса сам кладёт плашку с именем файла. Содержимое агент получает тулами модуля. **Инвариант** — как у документов: эффекторы модуля не маршрутизируются, пока модуль не хочет, чтобы его тип доезжал до модели сам; сделать конвертер маршрутизируемым — решение канона.
 
 ⚠ **Всегда заглушка.** Архив — контейнер, разворачивать его в промпт бессмысленно и разорительно: содержимое агент получает тулами, когда оно нужно.
 
@@ -475,21 +469,21 @@ unrar t a.rar        проверить
 
 ## 9. Эффекторы (канон `043`)
 
-**Именование** — `<вид>_archive_<операция|формат>` (конвенция `043`). Обязательные формы без вариантов: извлекатель — `extractor_<нормализованный тип>`, анализатор токенов — `get_<нормализованная подсказка>_tokens`.
+**Именование** — `<вид>_archive_<операция|формат>` (конвенция `043`). Обязательные формы без вариантов: разбор архива — `converter_<нормализованный тип>_extract` **[🔧 v26.139]**, анализатор токенов — `get_<нормализованная подсказка>_tokens`.
 
 ### Список эффекторов модуля
 
 | имя | вид | вход → выход | execution | routable | lossy | cost | async |
 |---|---|---|---|---|---|---|---|
-| `extractor_application_zip` | Processor (мультивыход) | `application/zip` → члены архива их собственных типов | `pool_only` | false | false | 100 | да |
-| `extractor_application_x_tar` | Processor (мультивыход) | `application/x-tar` → члены архива | `pool_only` | false | false | 100 | да |
-| `extractor_application_x_7z_compressed` | Processor (мультивыход) | `application/x-7z-compressed` → члены архива | `pool_only` | false | false | 100 | да |
-| `extractor_application_vnd_rar` | Processor (мультивыход) | `application/vnd.rar` → члены архива | `pool_only` | false | false | 100 | да |
-| `extractor_application_gzip` | Processor (мультивыход) | `application/gzip` → вложенный поток | `pool_only` | false | false | 100 | да |
-| `extractor_application_x_bzip2` | Processor (мультивыход) | `application/x-bzip2` → вложенный поток | `pool_only` | false | false | 100 | да |
-| `extractor_application_x_xz` | Processor (мультивыход) | `application/x-xz` → вложенный поток | `pool_only` | false | false | 100 | да |
-| `extractor_application_x_cpio` | Processor (мультивыход) | `application/x-cpio` → члены архива | `pool_only` | false | false | 100 | да |
-| `extractor_application_x_archive` | Processor (мультивыход) | `application/x-archive` (ar) → члены архива | `pool_only` | false | false | 100 | да |
+| `converter_application_zip_extract` | Converter (немаршрутизируемый; выход — поток членов) | `application/zip` → члены: подсказка `application/octet-stream` и настоящее расширение из имени члена (тип узнают по байтам; В2) | `pool_only` | false | false | 100 | да |
+| `converter_application_x_tar_extract` | Converter (немаршрутизируемый; выход — поток членов) | `application/x-tar` → члены: подсказка `application/octet-stream` и настоящее расширение из имени члена (тип узнают по байтам; В2) | `pool_only` | false | false | 100 | да |
+| `converter_application_x_7z_compressed_extract` | Converter (немаршрутизируемый; выход — поток членов) | `application/x-7z-compressed` → члены: подсказка `application/octet-stream` и настоящее расширение из имени члена (тип узнают по байтам; В2) | `pool_only` | false | false | 100 | да |
+| `converter_application_vnd_rar_extract` | Converter (немаршрутизируемый; выход — поток членов) | `application/vnd.rar` → члены: подсказка `application/octet-stream` и настоящее расширение из имени члена (тип узнают по байтам; В2) | `pool_only` | false | false | 100 | да |
+| `converter_application_gzip_extract` | Converter (немаршрутизируемый; выход — поток членов) | `application/gzip` → члены: подсказка `application/octet-stream` и настоящее расширение из имени члена (тип узнают по байтам; В2) | `pool_only` | false | false | 100 | да |
+| `converter_application_x_bzip2_extract` | Converter (немаршрутизируемый; выход — поток членов) | `application/x-bzip2` → члены: подсказка `application/octet-stream` и настоящее расширение из имени члена (тип узнают по байтам; В2) | `pool_only` | false | false | 100 | да |
+| `converter_application_x_xz_extract` | Converter (немаршрутизируемый; выход — поток членов) | `application/x-xz` → члены: подсказка `application/octet-stream` и настоящее расширение из имени члена (тип узнают по байтам; В2) | `pool_only` | false | false | 100 | да |
+| `converter_application_x_cpio_extract` | Converter (немаршрутизируемый; выход — поток членов) | `application/x-cpio` → члены: подсказка `application/octet-stream` и настоящее расширение из имени члена (тип узнают по байтам; В2) | `pool_only` | false | false | 100 | да |
+| `converter_application_x_archive_extract` | Converter (немаршрутизируемый; выход — поток членов) | `application/x-archive` (ar) → члены: подсказка `application/octet-stream` и настоящее расширение из имени члена (тип узнают по байтам; В2) | `pool_only` | false | false | 100 | да |
 | `encoder_archive_zip` **[🔧 v26.136]** | Encoder (универсальный вход — В1) | набор чанков любых типов → `application/zip` (либа пишет только zip) | `pool_only` | false | false | 100 | да |
 | `analyzer_archive_integrity` **[🔧 v26.136]** | Analyzer | архив → отчёт целостности (целы / битые / нужен пароль) | `pool_only` | false | — | — | да |
 | `analyzer_archive_is_content` и форматные `analyzer_<подсказка формата>_is_content` (`zip`, `rar`, `7z`…) **[🔧 v26.74: решение владельца 23.10]** | Analyzer | любой бинарный → `{'value', 'extensions'}` | `in_process_only` | false | — | — | нет (синхронный, только шапка) |
@@ -511,7 +505,7 @@ get_application_x_archive_tokens
 
 **Все эффекторы модуля — `routable=false`.** Выход растёт со входом: маршрутизатор при трансляции провайдеру развернул бы архив прямо в промпт. Эффекторы зовутся явно — универсальным доступом по имени и правилами политик через `convert_direct`.
 
-**Извлекатель — `Processor` с мультивыходом.** Универсальный доступ находит его по имени из сигнатуры байтов. Выход — **члены архива чанками их собственных типов** в исходном виде: docx выходит docx-чанком, png — png-чанком, вложенный архив — архивным чанком. Поэтому поиск по документам (`find_documents`) ищет и внутри архивов: он открывает файлы через `open`, а `open` находит извлекатель архива по имени.
+**Разбор архива — немаршрутизируемый конвертер `converter_<тип>_extract` с потоком на выходе** **[🔧 v26.139: решение архитектора 28.10 — «извлекателя» среди видов эффекторов нет]**. Универсальный доступ находит его по имени из сигнатуры байтов. Выход — **члены архива чанками их собственных типов** в исходном виде: docx выходит docx-чанком, png — png-чанком, вложенный архив — архивным чанком. Поэтому поиск по документам (`find_documents`) ищет и внутри архивов: он открывает файлы через `open`, а `open` находит конвертер разбора архива по имени.
 
 **Кодеки и анализаторы оглавления исполняются в пуле, асинхронно.** Оглавление zip лежит в конце файла, tar и cpio читаются проходом по заголовкам членов — это разбор за пределами первых байт, он изолирован от процесса.
 
