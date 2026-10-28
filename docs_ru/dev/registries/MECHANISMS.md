@@ -178,6 +178,7 @@
 | `spawn_detached_kernel_task` | `kernel/tasks.py` | Задача ядра с отсоединённым контекстом (`detached_context`): для постановки из-под замка и из таймеров |
 | `schedule_or_defer_detached_kernel_task` | `kernel/tasks.py` | `schedule_or_defer_kernel_task` с отсоединённым контекстом (`detached_context`): одна дверь для постановки из |
 | `schedule_or_defer_kernel_task` | `kernel/tasks.py` | Поставить `fn(*args)` задачей ядра сейчас, если цикл известен; иначе — прицепиться к работающему циклу |
+| `stop_kernel_timer_async` | `kernel/tasks.py` | Штатная остановка таймера подсистемы (`_shutdown_async`; ТЗ `TZ_kernel_settings_storage_and_timers` §5): такт |
 
 ## Помощники тел актов
 

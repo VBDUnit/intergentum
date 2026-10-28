@@ -18,10 +18,8 @@
 при выгрузке ядро закрывает его наблюдателей само. Потолок живых наблюдателей на модуль — `fs_watch_limit`.
 """
 #: MECHANISM: Наблюдатель файловой системы ядра
-import asyncio
 import os
 
-from kernel import system_acts
 from kernel.action_context import (FRAME_TASK, ActionFrame, action_context_snapshot, current_identity, frame_scope,
                                    module_of_identity)
 from kernel.acts import names as act_names
@@ -32,7 +30,7 @@ from kernel.file_watch.watcher import KernelFileSystemWatcher, WriteNote
 from kernel.acts.errors import ActRefusedError, ActVetoedError, TalonError
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
-from kernel.tasks import spawn_detached_kernel_task
+from kernel.tasks import spawn_detached_kernel_task, stop_kernel_timer_async
 from sync.atomic import Atomic
 from sync.collections_concurrent import ConcurrentDict, ConcurrentQueue
 from sync.collections_rw import ReadWriteDict
@@ -82,21 +80,10 @@ class KernelFileWatch(KernelSubsystem):
 
     async def _shutdown_async(self):
         """Такт в полёте — до снятия актов (запуск 27.10: остановка таймера флагом не останавливает начатый такт, и он
-        доходил до актов уже после снятия их менеджера). Остановить таймер, отменить идущий такт и дождаться его:
-        отменённый такт сворачивается на ближайшем ожидании, раньше одного периода; не свернулся за период —
-        `WaitExhaustedError` наверх, остановка ядра докладывает её и доводится до конца."""
-        timer = self._timer
-        if timer is None or timer.handle is None:
-            return
-        timer.stop()
-        handle = timer.handle
-        handle.cancel()
-        try:
-            await handle.result_within_async(self._period, system_acts.monotonic, alive=self._kernel.is_alive)
-        except asyncio.CancelledError:
-            if not handle.is_done():
-                raise                                   # отменяют саму остановку, а не такт
-        # Такт до отмены успел упасть — его ошибку уже доложил `on_error`; здесь она не нужна второй раз.
+        доходил до актов уже после снятия их менеджера): таймер останавливается, идущий такт отменяется и дожидается не
+        дольше периода (`stop_kernel_timer_async`); не свернулся — `WaitExhaustedError` наверх, остановка ядра
+        докладывает её и доводится до конца."""
+        await stop_kernel_timer_async(self._kernel, self._timer)
 
     def _shutdown(self):
         timer = self._timer

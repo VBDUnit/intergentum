@@ -103,9 +103,27 @@ class AsyncPeriodicTimer:
         self._event.set_from_thread(loop)
 
     def stop(self):
-        """Остановить: флаг плюс побудка; задача завершается на ближайшей точке проверки."""
+        """Остановить: флаг плюс побудка; задача завершается на ближайшей точке проверки. Идущий вызов не ждётся —
+        там, где после остановки снимается то, чем вызов пользуется, нужен `stop_async`."""
         self._stopped = True
         self.poke()
+
+    async def stop_async(self, *, within, clock, alive=None, quantum=None):
+        """Остановить, отменить идущий вызов и дождаться конца задачи квантами не дольше `within` секунд по часам
+        `clock` (и пока `alive()`, если дан): владелец снимает свои ресурсы после — вызов их уже не застанет.
+        Часы и предикат даёт вызывающий: слой сам в мир не ходит. Отменённый вызов сворачивается на ближайшем
+        ожидании; не свернулся к сроку — `WaitExhaustedError` (решает вызывающий). Отменяют саму остановку — отмена
+        летит наверх. Не запущен или уже завершён — только флаг остановки."""
+        self.stop()
+        handle = self._handle
+        if handle is None or handle.is_done():
+            return
+        handle.cancel()
+        try:
+            await handle.result_within_async(within, clock, quantum, alive=alive)
+        except asyncio.CancelledError:
+            if not handle.is_done():
+                raise                                   # отменяют саму остановку, а не вызов таймера
 
     # --- задача ---
 

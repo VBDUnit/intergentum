@@ -219,6 +219,9 @@ class KernelModuleManager(KernelSubsystem):
         self._settings_watch.start(loop)
         return 0
 
+    async def _shutdown_async(self):
+        await self._settings_watch.stop_async()
+
     def _shutdown(self):
         self._settings_watch.stop()
         if meta_route(CARRIER_MODULE) == self.kernel_change_module_meta_atomic:

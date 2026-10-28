@@ -14,6 +14,7 @@ ReadDirectoryChangesW, иначе опрос отпечатков; своего 
 пропадает), прочитать файл актом, разобрать TOML, сравнить с прошлым прочитанным. Такты не накладываются (таймер), поэтому
 сравнение «прошлое → новое» последовательно по построению; прошлое хранится в RW-словаре слоя.
 """
+from kernel import system_acts
 from kernel.acts import names as act_names
 from kernel.lib.settings_text import parse_toml, split_text
 from kernel.notifications import SEVERITY_WARNING
@@ -29,13 +30,15 @@ RESCAN = '*'
 
 class SettingsWatcher:
     """Наблюдение за файлами настроек одного ядра: пути → цель (имя модуля либо `None` — файл ядра) и прошлые значения.
-    `on_change(target, values)` — асинхронная реакция владельца (менеджера модулей) на изменённый разобранный файл."""
+    `on_change(target, values)` — асинхронная реакция владельца (менеджера модулей) на изменённый разобранный файл;
+    `clock` — монотонные часы остановки (по умолчанию — акт ядра; тест без ядра даёт часы поставщика мира)."""
 
-    def __init__(self, kernel, files, on_change, notify):
+    def __init__(self, kernel, files, on_change, notify, *, clock=None):
         self._kernel = kernel
         self._files = files                       # `TomlFileUpdater` менеджера: чтение байтов файла актами
         self._on_change = on_change
         self._notify = notify
+        self._clock = clock if clock is not None else system_acts.monotonic
         self._watched = ReadWriteDict('modules.settings_watch')   # путь → [цель, прошлые значения]
         self._talon = None
         #: Объекты приватных актов наблюдения — берутся один раз при старте менеджера под идентичностью ядра (как у
@@ -56,9 +59,20 @@ class SettingsWatcher:
     def start(self, loop):
         self._timer.start(loop, spawn=spawn_detached_kernel_task)
 
+    async def stop_async(self):
+        """Штатная остановка: такт в полёте отменяется и дожидается (не дольше периода), и только потом закрывается
+        наблюдение — иначе такт, начатый до остановки, доходил до закрытого наблюдения и реагировал на изменения уже
+        после остановки (ТЗ `TZ_kernel_settings_storage_and_timers` §5)."""
+        await self._timer.stop_async(within=self._timer.period, clock=self._clock, alive=self._kernel.is_alive)
+        self._close()
+
     def stop(self):
+        """Синхронная остановка (ядро без цикла, `Kernel.shutdown()`): такт не ждётся — его ждать негде."""
         if self._timer.is_running():
             self._timer.stop()
+        self._close()
+
+    def _close(self):
         talon, self._talon = self._talon, None
         if talon is not None and self._acts is not None:
             self._act(act_names.WATCH_FINISH_ACT_NAME).run(talon)

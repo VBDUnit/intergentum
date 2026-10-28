@@ -30,7 +30,7 @@ from kernel.atomic import atomic_operation
 from kernel.clock.errors import ClockWaitAbandonedError
 from kernel.notifications import SEVERITY_ERROR
 from kernel.subsystem import KernelSubsystem
-from kernel.tasks import spawn_detached_kernel_task
+from kernel.tasks import spawn_detached_kernel_task, stop_kernel_timer_async
 from sync.async_floor import AsyncManualResetEvent
 from sync.collections_concurrent import ConcurrentQueue
 from sync.timers import AsyncPeriodicTimer
@@ -163,6 +163,9 @@ class KernelClock(KernelSubsystem):
     def _on_event_loop_attached(self, loop):
         self._timer.start(loop, spawn=spawn_detached_kernel_task)
         return 0
+
+    async def _shutdown_async(self):
+        await stop_kernel_timer_async(self._kernel, self._timer)
 
     def _shutdown(self):
         timer = self._timer

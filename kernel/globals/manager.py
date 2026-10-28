@@ -47,7 +47,7 @@ from kernel.globals.sequence import PARENT, MirrorSequencer
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from kernel import language as language_module
-from kernel.tasks import spawn_detached_kernel_task
+from kernel.tasks import spawn_detached_kernel_task, stop_kernel_timer_async
 from sync.async_floor import AsyncManualResetEvent
 from sync.atomic import Atomic
 from sync.base import deadline_sanity, in_loop_thread
@@ -158,6 +158,10 @@ class KernelGlobalVariablesManager(KernelSubsystem):
         if self.is_root:
             self._maintenance = spawn_thread(self._maintenance_loop, sanity=self._maintenance_wanted,
                                              name='globals.maintenance')
+
+    async def _shutdown_async(self):
+        for timer in (self._timer, self._pause_timer):
+            await stop_kernel_timer_async(self._kernel, timer)
 
     def _shutdown(self):
         for timer in (self._timer, self._pause_timer):

@@ -125,3 +125,13 @@ def schedule_or_defer_kernel_task(kernel, handle, fn, args, *, context, reason):
             return handle
     schedule_kernel_task(handle, fn, args, loop, context)
     return handle
+
+
+async def stop_kernel_timer_async(kernel, timer):
+    """Штатная остановка таймера подсистемы (`_shutdown_async`; ТЗ `TZ_kernel_settings_storage_and_timers` §5): такт
+    в полёте отменяется и дожидается не дольше периода таймера — синхронная финализация после этого снимает акты и
+    ресурсы, которых такт уже не застанет. Часы — акт ядра, актуальность — «ядро живо». Нет таймера — ничего."""
+    if timer is None:
+        return
+    from kernel import system_acts                      # двери времени стоят на актах, акты — на задачах ядра
+    await timer.stop_async(within=timer.period, clock=system_acts.monotonic, alive=kernel.is_alive)

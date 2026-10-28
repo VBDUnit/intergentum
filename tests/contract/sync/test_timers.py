@@ -4,11 +4,15 @@
 
 Контракт: обратный вызов зовётся по истечении периода (`woken=False`) и досрочно по `poke()` (`woken=True`);
 вызовы не накладываются; `stop()` завершает задачу; исключение обратного вызова отдаётся `on_error`, таймер
-живёт дальше; `sanity` = «нет» останавливает таймер сам; ожидание квантовано (квант меньше периода).
+живёт дальше; `sanity` = «нет» останавливает таймер сам; ожидание квантовано (квант меньше периода);
+`stop_async` останавливает, отменяет идущий вызов и дожидается его квантами не дольше срока (ТЗ
+`TZ_kernel_settings_storage_and_timers` §5).
 """
 import asyncio
 
 from sync.async_floor import AsyncAutoResetEvent, AsyncManualResetEvent
+from sync.base import WaitExhaustedError
+from sync.os_world import os_world
 from sync.threads import spawn_thread
 from sync.timers import AsyncPeriodicTimer
 from tests.contract.sync._support import QUANTUM, SyncAsyncContractCase, deadline_sanity
@@ -161,6 +165,115 @@ class TimerContractTest(SyncAsyncContractCase):
             AsyncPeriodicTimer(1.0, ok, name='t', sanity=None)
         with self.assertRaises(TypeError):
             AsyncPeriodicTimer(1.0, ok, name='', sanity=deadline_sanity())
+
+    async def test_stop_async_cancels_a_callback_in_flight_and_waits_for_it(self):
+        """Вызов в полёте при остановке отменяется на ближайшем ожидании, и `stop_async` возвращается после его конца."""
+        seen = []
+        entered = AsyncManualResetEvent(name='entered')
+        never = AsyncManualResetEvent(name='never')
+
+        async def stuck(woken):
+            entered.set()
+            try:
+                await never.wait(deadline_sanity(), QUANTUM)
+            except asyncio.CancelledError:
+                seen.append('cancelled')
+                raise
+
+        timer = AsyncPeriodicTimer(LONG_PERIOD, stuck, name='t', sanity=deadline_sanity(), quantum=QUANTUM)
+        handle = timer.start(asyncio.get_running_loop())
+        timer.poke()
+        await entered.wait(deadline_sanity(), QUANTUM)
+        await timer.stop_async(within=LONG_PERIOD, clock=os_world().monotonic)
+        self.assertTrue(handle.is_done())
+        self.assertEqual(seen, ['cancelled'])
+        self.assertFalse(timer.is_running())
+
+    async def test_stop_async_on_an_idle_timer_returns_at_once(self):
+        recorder = _Recorder()
+        timer = AsyncPeriodicTimer(LONG_PERIOD, recorder, name='t', sanity=deadline_sanity(), quantum=QUANTUM)
+        handle = timer.start(asyncio.get_running_loop())
+        await timer.stop_async(within=LONG_PERIOD, clock=os_world().monotonic)
+        self.assertTrue(handle.is_done())
+        self.assertEqual(recorder.calls, [])
+
+    async def test_stop_async_before_start_and_twice_is_quiet(self):
+        recorder = _Recorder()
+        timer = AsyncPeriodicTimer(LONG_PERIOD, recorder, name='t', sanity=deadline_sanity(), quantum=QUANTUM)
+        await timer.stop_async(within=LONG_PERIOD, clock=os_world().monotonic)
+        self.assertTrue(timer.is_stopped())
+        with self.assertRaises(RuntimeError):
+            timer.start(asyncio.get_running_loop())
+        await timer.stop_async(within=LONG_PERIOD, clock=os_world().monotonic)
+
+    async def test_stop_async_gives_up_on_a_callback_that_ignores_cancel(self):
+        """Вызов, проглотивший отмену и ждущий дальше, не держит остановку вечно: срок вышел — `WaitExhaustedError`."""
+        entered = AsyncManualResetEvent(name='entered')
+        release = AsyncManualResetEvent(name='release')
+
+        async def stubborn(woken):
+            entered.set()
+            while not release.is_set():
+                try:
+                    await release.wait(deadline_sanity(), QUANTUM)
+                except asyncio.CancelledError:
+                    continue
+
+        timer = AsyncPeriodicTimer(LONG_PERIOD, stubborn, name='t', sanity=deadline_sanity(), quantum=QUANTUM)
+        handle = timer.start(asyncio.get_running_loop())
+        timer.poke()
+        await entered.wait(deadline_sanity(), QUANTUM)
+        with self.assertRaises(WaitExhaustedError):
+            await timer.stop_async(within=4 * QUANTUM, clock=os_world().monotonic)
+        release.set()
+        await handle.result_async(deadline_sanity(), QUANTUM)
+
+    async def test_stop_async_respects_alive(self):
+        """`alive` = «нет» — ждать дальше незачем (мир кончился): `WaitExhaustedError`, а не ожидание срока."""
+        entered = AsyncManualResetEvent(name='entered')
+        release = AsyncManualResetEvent(name='release')
+
+        async def stubborn(woken):
+            entered.set()
+            while not release.is_set():
+                try:
+                    await release.wait(deadline_sanity(), QUANTUM)
+                except asyncio.CancelledError:
+                    continue
+
+        timer = AsyncPeriodicTimer(LONG_PERIOD, stubborn, name='t', sanity=deadline_sanity(), quantum=QUANTUM)
+        handle = timer.start(asyncio.get_running_loop())
+        timer.poke()
+        await entered.wait(deadline_sanity(), QUANTUM)
+        with self.assertRaises(WaitExhaustedError):
+            await timer.stop_async(within=LONG_PERIOD, clock=os_world().monotonic, alive=lambda: False)
+        release.set()
+        await handle.result_async(deadline_sanity(), QUANTUM)
+
+    async def test_stop_async_does_not_swallow_its_own_cancel(self):
+        """Отменяют саму остановку (а не вызов таймера) — отмена летит наверх."""
+        entered = AsyncManualResetEvent(name='entered')
+        release = AsyncManualResetEvent(name='release')
+
+        async def stubborn(woken):
+            entered.set()
+            while not release.is_set():
+                try:
+                    await release.wait(deadline_sanity(), QUANTUM)
+                except asyncio.CancelledError:
+                    continue
+
+        timer = AsyncPeriodicTimer(LONG_PERIOD, stubborn, name='t', sanity=deadline_sanity(), quantum=QUANTUM)
+        handle = timer.start(asyncio.get_running_loop())
+        timer.poke()
+        await entered.wait(deadline_sanity(), QUANTUM)
+        stopping = asyncio.ensure_future(timer.stop_async(within=LONG_PERIOD, clock=os_world().monotonic))
+        await asyncio.sleep(2 * QUANTUM)
+        stopping.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await stopping
+        release.set()
+        await handle.result_async(deadline_sanity(), QUANTUM)
 
     async def _stopped(self, timer):
         await timer.handle.result_async(deadline_sanity(), QUANTUM)

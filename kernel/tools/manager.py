@@ -46,7 +46,7 @@ from kernel.events import EventPayload, declare_operation_events
 from kernel.lib import wildcards
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
-from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_detached_kernel_task
+from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_detached_kernel_task, stop_kernel_timer_async
 from kernel.tools import gates, texts
 from kernel.tools.errors import (ExecutionAliveError, NotInToolBodyError, RestoredBodyError, ToolArgumentsError,
                                  ToolDeletingError, ToolDisabledError, ToolFailedError, ToolInUseError,
@@ -190,6 +190,9 @@ class KernelToolManager(KernelSubsystem):
         self._activities = self._kernel.activities
         self._timer = AsyncPeriodicTimer(self._tick, self._tick_async, name='tools.timeouts',
                                          sanity=self._kernel.is_alive, on_error=self._tick_failed)
+
+    async def _shutdown_async(self):
+        await stop_kernel_timer_async(self._kernel, self._timer)
 
     def _shutdown(self):
         timer = self._timer
