@@ -6,5 +6,5 @@
 
 export const APP = Object.freeze({
   name: 'fmaos',          // короткое имя: префиксы, ключи локального хранения
-  title: 'fmaos',         // как показываем человеку
+  title: 'Intergentum',   // как показываем человеку
 });

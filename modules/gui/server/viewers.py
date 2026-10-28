@@ -42,6 +42,9 @@ PREFIX = '/api/viewer/'
 INFO_ACT = 'fs.file.info_async'
 LIST_ACT = 'fs.dir.list_async'
 READ_ACT = 'fs.file.read_async'
+#: Ручки файлов `api` бекенд-части (письмо сессии контента 28.10): окно файла, сведения, папка — обычные акты `fs.*`.
+WINDOW_ACT = 'fs.binary.read_async'
+LIST_ACT = 'fs.dir.list_async'
 INDEX = 'index.html'
 ASSETS = 'assets'
 BACKEND_FILE = 'backend.py'
@@ -62,10 +65,18 @@ STANDARD_BODY_MAX = 64 * 1024 * 1024
 
 
 class ViewerApi:
-    """Что бекенд-часть просмотрщика получает от gui (арх gui §4): сведения о чанке и чтение тела окнами."""
+    """Что бекенд-часть просмотрщика получает от gui (арх gui §4): сведения о чанке и чтение тела окнами; чтение файлов
+    машины окнами (письмо сессии контента 28.10, решение владельца). Файлы — только чтение и только у бекенд-части:
+    фронт-часть в кадре файлов не видит (путь выбирает доверенный код модуля, а не скрипт песочницы).
 
-    def __init__(self, chunk):
+    Файлы — обычными актами `fs.*` (модуль файлов их затеняет: виртуальные диски, алиасы, лентовые точки работают
+    сами). Акты идут от имени того, кто действует сейчас, — по тому же правилу, что мета: публичная функция
+    поставщика — его модуль, `backend.py` — модуль gui. Нет файла, нет прав — `OSError` (ответ мира) летит
+    вызывающему как есть."""
+
+    def __init__(self, chunk, ctx=None):
         self._chunk = chunk
+        self._ctx = ctx if ctx is not None else state.CTX
 
     @property
     def size(self):
@@ -87,6 +98,40 @@ class ViewerApi:
     async def read_all_async(self, limit=None):
         data = await (self._chunk.read_all_async(limit) if limit is not None else self._chunk.read_all_async())
         return bytes(data)
+
+    # --- файлы машины: только чтение ---
+
+    async def _act(self, name, *args):
+        return (await self._ctx.kernel_get_act_atomic(name).run_async(*args)).value
+
+    async def file_info_async(self, path):
+        """Сведения о файле или папке: `{size, modified, is_dir, is_file}`; нет такого — `None`."""
+        try:
+            info = await self._act(INFO_ACT, path)
+        except FileNotFoundError:
+            return None
+        return {'size': info[0], 'modified': info[1], 'is_dir': info[3], 'is_file': info[4]}
+
+    async def read_file_async(self, path, offset=0, size=None):
+        """Окно файла байтами: с `offset`, `size` байт (нет — до конца). Больше `STANDARD_BODY_MAX` за раз — `ValueError`:
+        большое читается окнами, целиком в память не поднимается."""
+        if type(offset) is not int or offset < 0 or (size is not None and (type(size) is not int or size < 0)):
+            raise ValueError('read_file_async: offset и size — целые не меньше нуля')
+        if size is None:
+            info = await self._act(INFO_ACT, path)
+            if info[3]:
+                raise IsADirectoryError(path)
+            size = max(0, info[0] - offset)
+        if size > STANDARD_BODY_MAX:
+            raise ValueError(f'read_file_async: больше {STANDARD_BODY_MAX} байт за раз — читать окнами')
+        if not size:
+            return b''
+        return bytes(await self._act(WINDOW_ACT, path, offset, size))
+
+    async def list_dir_async(self, path):
+        """Содержимое папки: `[{name, is_dir, is_file, size}]` по порядку, как отдал акт."""
+        return [{'name': entry[0], 'is_dir': entry[1], 'is_file': entry[2], 'size': entry[3]}
+                for entry in await self._act(LIST_ACT, path)]
 
 
 class BadCall(ValueError):
@@ -318,7 +363,7 @@ class ViewerRoutes:
                                        {'viewer': viewer.id, 'op': op, 'reason': reason})
 
     async def _render(self, viewer, chunk, chunk_id, op, args):
-        api = ViewerApi(chunk)
+        api = ViewerApi(chunk, self._ctx)
         if viewer.backend_file:
             module = self._backends.get(viewer.id)
             if module is None:

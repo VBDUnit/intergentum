@@ -151,6 +151,26 @@ class CallTest(ViewersCase):
         self.assertEqual(meta.get(f'{PROBE}/raw'), 'bgra8', 'свой локальный ключ поставщику виден')
         self.assertNotIn('tester/secret', meta, 'чужой локальный — нет')
 
+    async def test_backend_reads_machine_files_through_the_api(self):
+        """Ручки файлов `api` (письмо сессии контента 28.10): окно, файл целиком, сведения, папка — актами `fs.*`;
+        нет файла — `None` у сведений."""
+        import os
+        folder = self.tmp_dir('viewer-files-')
+        path = os.path.join(folder, 'neighbour.bin')
+        with open(path, 'wb') as file:
+            file.write(b'0123456789')
+        chunk = self.chunk(b'PRB1', 'text/x-probe')
+        await self.seen(chunk)
+        response = await self.call(f'{PROBE}.probe_view', chunk.id.value, 'file', {'path': path, 'dir': folder})
+        self.assertEqual(response.status, 200, response.body)
+        answer = kernel_deserialize_non_atomic(response.body)[0][0].fields[2]
+        self.assertEqual((answer['window'], answer['whole']), (b'234', b'0123456789'))
+        self.assertEqual((answer['info']['size'], answer['info']['is_file'], answer['info']['is_dir']), (10, True, False))
+        self.assertEqual([entry['name'] for entry in answer['listing']], ['neighbour.bin'])
+        missing = await self.call(f'{PROBE}.probe_view', chunk.id.value, 'file',
+                                  {'path': os.path.join(folder, 'nope'), 'exists': False})
+        self.assertIsNone(kernel_deserialize_non_atomic(missing.body)[0][0].fields[2]['info'])
+
     async def test_public_function_backend_gets_the_api(self):
         chunk = self.chunk(b'xyz', 'text/x-probe-fn')
         await self.seen(chunk)
