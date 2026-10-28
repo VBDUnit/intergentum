@@ -140,6 +140,7 @@ export const INTENT = Object.freeze({
   SETTINGS_LIST: 'settings_list',
   READ_SETTINGS: 'read_settings',
   WRITE_SETTINGS: 'write_settings',
+  WRITE_SECRET_SETTING: 'write_secret_setting',
   // Настройки активности — вкладки от модулей. Шаблон вкладки лежит у модуля
   // (.gui/activity_settings/<вкладка>.toml), значения хранит и правит модуль своими функциями; модуль gui проверяет зону
   // и рубильник оператора и зовёт их. language — язык интерфейса (тексты ошибок и пояснений модуля).
@@ -187,5 +188,5 @@ export const INTENT = Object.freeze({
 export const TOOL_INTENTS = new Set([
   INTENT.CHANGE_LANGUAGE, INTENT.SET_DEFAULT_PROVIDER, INTENT.SEND_MESSAGE, INTENT.CREATE_AGENT, INTENT.MESSAGE_ALL, INTENT.LINK_ADD, INTENT.LINK_REMOVE,
   INTENT.WAIT_CANCEL, INTENT.FS_LIST, INTENT.FS_READ, INTENT.FS_READ_TEXT, INTENT.FS_WRITE_TEXT,
-  INTENT.READ_SETTINGS, INTENT.WRITE_SETTINGS, INTENT.PALETTE_DROP,
+  INTENT.READ_SETTINGS, INTENT.WRITE_SETTINGS, INTENT.WRITE_SECRET_SETTING, INTENT.PALETTE_DROP,
 ]);

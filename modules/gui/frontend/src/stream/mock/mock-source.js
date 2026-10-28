@@ -587,10 +587,7 @@ export function createMockSource(opts = {}) {
     [INTENT.SET_DEFAULT_PROVIDER](args) {
       const name = String(args.provider || '');
       if (!providersNow().some((x) => x.name === name)) return { status: STATUS.REFUSED, reason: 'no_provider' };
-      const r = settings.readText({ id: 'settings:kernel/global' });
-      if (r.status !== STATUS.DONE) return r;
-      const text = r.value.text.replace(/^default_inference_provider = ".*"$/m, `default_inference_provider = "${name}"`);
-      const w = writeText({ id: 'settings:kernel/global', text, expect: r.value.expect });
+      const w = settingsWritten('kernel/global', settings.write({ target: 'kernel/global', changes: [['kernel.default_inference_provider', name]] }));
       return w.status === STATUS.DONE ? { status: STATUS.DONE } : w;
     },
     [INTENT.SEND_MESSAGE]: (args) => sendMessage(args),
@@ -630,8 +627,10 @@ export function createMockSource(opts = {}) {
     [INTENT.FS_READ_TEXT]: noSettings((args) => fs.readText(args)),
     [INTENT.FS_WRITE_TEXT]: noSettings((args) => writeText(args)),
     // тулы настроек (К-Н1): текст файла целиком, те же аргументы и ответы, что у текстовых тулов; target — id файла
-    [INTENT.READ_SETTINGS]: (args) => (settings.has(args.target) ? settings.readText({ ...args, id: args.target }) : { status: STATUS.REFUSED, reason: 'not_found' }),
-    [INTENT.WRITE_SETTINGS]: (args) => (settings.has(args.target) ? writeText({ ...args, id: args.target }) : { status: STATUS.REFUSED, reason: 'not_found' }),
+    // тулы настроек: копия настроек и изменения (канон v26.131), как у настоящего модуля gui; target — имя модуля
+    [INTENT.READ_SETTINGS]: (args) => settings.read(args),
+    [INTENT.WRITE_SETTINGS]: (args) => settingsWritten(args.target, settings.write(args)),
+    [INTENT.WRITE_SECRET_SETTING]: (args) => settings.writeSecret(args),
   };
 
   // Запись текста из редактора: модуль gui зовёт лентой GUI-активности тул write_file модуля
@@ -654,6 +653,21 @@ export function createMockSource(opts = {}) {
     if (r.status === STATUS.DONE && gui && acts.has(gui.id)) soon.push(() => {
       if (!acts.has(gui.id)) return;
       const t = makeAct('tool', { emitter: gui.id, room: gui.room, toolName: settings.has(args.id) ? 'write_settings' : 'write_file' });
+      t.lifeLeft = 6; t.quiet = true;
+      created(t);
+    });
+    return r;
+  }
+
+  // Записали настройки окном: у модуля gui — новый вид нод, у ядра и инференса — провайдеры; в мире — короткий тул у GUI
+  function settingsWritten(target, r) {
+    if (r.status !== STATUS.DONE) return r;
+    const id = 'settings:' + target;
+    if (id === 'settings:gui') { emptyDirty = true; sendLook(); }
+    if (id === 'settings:kernel/global' || id === 'settings:inference') pending.push(B.moduleState('gui', 'p', guiState()));
+    if (gui && acts.has(gui.id)) soon.push(() => {
+      if (!acts.has(gui.id)) return;
+      const t = makeAct('tool', { emitter: gui.id, room: gui.room, toolName: 'write_settings' });
       t.lifeLeft = 6; t.quiet = true;
       created(t);
     });

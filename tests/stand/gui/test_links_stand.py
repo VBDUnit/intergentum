@@ -213,21 +213,3 @@ class SettingsListTest(ReachCase):
         self.assertEqual(icons['gui_probe'][0], 'image/svg+xml', 'иконка настроек модуля из его .gui')
         self.assertTrue(icons['gui_probe'][1].startswith(b'<svg'))
         self.assertEqual(icons['basic_tools'], (None, None), 'нет иконки — окно рисует обычную шестерёнку')
-
-    async def test_read_and_write_wait_for_verdicts(self):
-        self.assertEqual((await self.intent('read_settings', target='gui'))[:2], ('refused', 'unavailable'))
-
-
-class BrowserBorderTest(ReachCase):
-    async def test_refusals_carry_codes(self):
-        from modules.gui.lib.markup import MASK, mask
-        from modules.gui.server.commands import Refused
-        from tests.stand.gui.test_markup_stand import SAMPLE
-        from modules.gui.server.settings_window import mask_for_browser, unmask_from_browser
-        self.assertNotIn('sk-real-1', mask_for_browser(SAMPLE))
-        with self.assertRaises(Refused) as caught:
-            mask_for_browser('a = "open\n')
-        self.assertEqual(caught.exception.reason, 'bad_settings')
-        with self.assertRaises(Refused) as caught:
-            unmask_from_browser(mask(SAMPLE) + f'\n[providers.new]\ntoken = "{MASK}"\n', SAMPLE)
-        self.assertEqual(caught.exception.reason, 'secret_missing')

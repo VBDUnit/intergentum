@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Стенд модуля gui, окно настроек (арх gui «Настройки», канон v26.131–v26.133): чтение — тулом `read_settings` с
+`full = true` лентой GUI-активности, ответ разобран в форму окна (ключи в порядке файла, путь частями, разметка на всех
+языках, умолчание и «изменено»); запись — тулом `write_settings` изменениями, применилось ли — перечитыванием; секрет —
+тулом `write_secret_setting`, значение не возвращается ни в каком ответе; неверный ключ — отказ до тула."""
+import os
+import tomllib
+
+from tests._support.settings import current_settings_path
+from tests.stand.gui._support import MODULE, PROBE
+from tests.stand.gui.test_actions_stand import ActionsCase
+
+FPS = 'stream.fps'
+
+
+class SettingsWindowCase(ActionsCase):
+    def entry(self, shape, key):
+        return next(item for item in shape['settings'] if item['key'] == key)
+
+    def current(self, target):
+        path = current_settings_path(self.settings_dir, target)
+        if not os.path.exists(path):
+            return {}
+        with open(path, 'rb') as stream:
+            return tomllib.load(stream)
+
+
+class ReadTest(SettingsWindowCase):
+    async def test_the_window_gets_the_whole_markup_in_file_order(self):
+        result = await self.result_of('read_settings', target=MODULE)
+        self.assertEqual((result['status'], result['reason']), ('done', None), result)
+        shape = result['value']
+        self.assertEqual((shape['target'], shape['changed_since_start']), (MODULE, False))
+        fps = self.entry(shape, FPS)
+        self.assertEqual(fps['path'], ['stream', 'fps'])
+        self.assertEqual(fps['markup']['title'], {'ru': 'Кадров в секунду', 'en': 'Frames per second'})
+        self.assertEqual((fps['value'], fps['default'], fps['changed']), (10, 10, False))
+        keys = [item['key'] for item in shape['settings']]
+        self.assertLess(keys.index('server.bind'), keys.index(FPS), 'порядок — как в файле')
+        self.assertIn(['stream'], [section['path'] for section in shape['sections']])
+        self.assertEqual(shape['header']['title'], {'ru': 'Интерфейс', 'en': 'Interface'})
+        self.assertEqual(self.calls()[-1].chunks[0].text.split('\n')[0], 'tool: read_settings',
+                         'чтение — вызов тула лентой GUI-активности')
+
+    async def test_unknown_target_is_refused(self):
+        result = await self.result_of('read_settings', target='no_such_module')
+        self.assertEqual(result['status'], 'refused')
+
+
+class WriteTest(SettingsWindowCase):
+    async def test_change_lands_in_the_user_file_and_returns_fresh_settings(self):
+        result = await self.result_of('write_settings', target=MODULE, changes=[[FPS, 12]])
+        self.assertEqual((result['status'], result['reason']), ('done', None), result)
+        fps = self.entry(result['value']['settings'], FPS)
+        self.assertEqual((fps['value'], fps['changed']), (12, True))
+        self.assertEqual(self.current(MODULE).get('stream'), {'fps': 12}, 'в текущем файле пользователя — изменённое')
+        back = await self.result_of('write_settings', target=MODULE, changes=[[FPS, None]])
+        self.assertEqual(back['status'], 'done', back)
+        self.assertFalse(self.entry(back['value']['settings'], FPS)['changed'], 'None — вернуть умолчание')
+
+    async def test_value_out_of_markup_is_not_applied(self):
+        result = await self.result_of('write_settings', target=MODULE, changes=[[FPS, 50]])
+        self.assertEqual((result['status'], result['reason']), ('refused', 'not_applied'), result)
+        self.assertTrue(result['text'], 'текст тула — человеку')
+        self.assertEqual(self.entry(result['value']['settings'], FPS)['value'], 10)
+
+    async def test_bad_key_is_refused_before_the_tool(self):
+        status, reason, _, _ = await self.intent('write_settings', target=MODULE, changes=[['stream."fps', 1]])
+        self.assertEqual((status, reason), ('refused', 'bad_changes'))
+        status, reason, _, _ = await self.intent('write_settings', target=MODULE, changes=[])
+        self.assertEqual((status, reason), ('refused', 'bad_changes'))
+
+
+class SecretTest(SettingsWindowCase):
+    async def test_secret_is_set_and_cleared_and_never_shown(self):
+        before = self.entry((await self.result_of('read_settings', target=PROBE))['value'], 'access.token')
+        self.assertEqual((before.get('secret'), before.get('secret_set')), (True, False))
+        self.assertNotIn('value', before)
+        result = await self.result_of('write_secret_setting', target=PROBE, field='access.token', value='sk-probe-77')
+        self.assertEqual((result['status'], result['reason']), ('done', None), result)
+        entry = self.entry(result['value']['settings'], 'access.token')
+        self.assertEqual((entry['secret'], entry['secret_set']), (True, True))
+        self.assertNotIn('sk-probe-77', repr(result), 'значение секрета не возвращается')
+        self.assertNotIn('sk-probe-77', repr(self.current(PROBE)), 'и в файле пользователя его нет')
+        cleared = await self.result_of('write_secret_setting', target=PROBE, field='access.token', value='')
+        self.assertEqual(cleared['status'], 'done', cleared)
+        self.assertFalse(self.entry(cleared['value']['settings'], 'access.token')['secret_set'])
+
+    async def test_secret_value_through_plain_write_is_not_applied(self):
+        result = await self.result_of('write_settings', target=PROBE, changes=[['access.token', 'open']])
+        self.assertEqual(result['status'], 'refused', result)
+
+
+class KeysTest(SettingsWindowCase):
+    async def test_split_key_and_secret_words(self):
+        from modules.gui.server.settings_window import secret_flag, split_key
+        self.assertEqual(split_key('a.b'), ('a', 'b'))
+        self.assertEqual(split_key('"imports.lmstudio".enabled'), ('imports.lmstudio', 'enabled'))
+        for bad in ('a..b', '"a', 'a"b', '"a"b'):
+            with self.assertRaises(ValueError, msg=bad):
+                split_key(bad)
+        self.assertEqual((secret_flag('задан'), secret_flag('not set'), secret_flag('?')), (True, False, None))
+
+    async def test_whole_number_for_a_float_setting_goes_as_float(self):
+        from modules.gui.server.settings_window import coerced
+        shape = {'settings': [{'key': 'a', 'value': 0.5, 'default': 0.5}, {'key': 'b', 'value': 3, 'default': 3}]}
+        self.assertIsInstance(coerced(shape, 'a', 1), float)
+        self.assertIs(type(coerced(shape, 'b', 1)), int)
+        self.assertIs(coerced(shape, 'a', True), True, 'bool — не число')
+
+
+class EntitiesTest(SettingsWindowCase):
+    async def test_entity_set_is_written_whole_and_keeps_its_secrets(self):
+        """Окно правит набор сущностей целиком; секретное поле в значении набора — пустая строка: «не менять»."""
+        result = await self.result_of('write_secret_setting', target=PROBE, field='peers.one.token', value='sk-peer')
+        self.assertEqual(result['status'], 'done', result)
+        peers = self.entry(result['value']['settings'], 'peers')
+        self.assertEqual(peers['secrets'], {'one.token': True})
+        value = dict(peers['value'])
+        value['one'] = dict(value['one'], url='b')
+        value['two'] = {'url': 'c', 'token': ''}
+        written = await self.result_of('write_settings', target=PROBE, changes=[['peers', value]])
+        self.assertEqual((written['status'], written['reason']), ('done', None), written)
+        peers = self.entry(written['value']['settings'], 'peers')
+        self.assertEqual((peers['value']['one']['url'], peers['value']['two']['url']), ('b', 'c'))
+        self.assertTrue(peers['secrets'].get('one.token'), 'секрет сущности пережил запись набора')

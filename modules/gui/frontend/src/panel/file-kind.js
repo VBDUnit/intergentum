@@ -8,7 +8,8 @@
 
    Видов несколько: два — кнопка-переключатель, как «Разметка / Оформление» у md (подпись — куда переключит, Ctrl+/);
    больше — меню «Открыть как…». Выбор помнится по выигравшему правилу. Текстовые виды работают над одним
-   документом файла (files/file-doc.js): переключение вида не теряет несохранённого и истории отмены.
+   документом файла (files/file-doc.js): переключение вида не теряет несохранённого и истории отмены. Файл настроек —
+   не текст: копия настроек и черновик (files/settings/settings-doc.js), вид один — форма.
 
    Подпись вкладки — имя файла (данные). */
 
@@ -22,8 +23,7 @@ import { createFileDoc } from '../files/file-doc.js';
 import { EDIT_MAX } from '../files/editors.js';
 import { createUploads } from '../views/feed/uploads.js';
 import { describe, plan, choose, remember } from '../files/views/index.js';
-import { parse as parseToml } from '../files/settings/toml-cst.js';
-import { tomlMessage } from '../files/settings/texts.js';
+import { createSettingsDoc } from '../files/settings/settings-doc.js';
 
 const READ_PART = 256 * 1024;
 
@@ -68,7 +68,7 @@ export function defineFileKind(panel, { files, commands }) {
       el.append(head, banner, body);
 
       let loaded = false, alive = true, shown = false;
-      let desc = null, choice = null, cur = null, fdoc = null, textReply = null, bytesReply = null, gen = 0;
+      let desc = null, choice = null, cur = null, fdoc = null, sdoc = null, textReply = null, bytesReply = null, settingsReply = null, gen = 0;
       let asBtn = null;
 
       function syncHead() {
@@ -77,18 +77,25 @@ export function defineFileKind(panel, { files, commands }) {
         name.title = e && e.path ? e.path : '';
         const sz = e ? t(FT.size, { size: format.bytes(e.size), time: format.date(e.mtime / 1000, { dateStyle: 'short', timeStyle: 'medium' }) }) : '';
         // файл настроек: подпись — модуль, настоящий путь — здесь; «после перезапуска» — изменён после старта системы
+        // настройки — копия, не файл: ни размера, ни времени у записи нет; «изменены после старта» — в строке состояния
+        if (e && e.role && e.role.kind === 'settings') { meta.textContent = e.path || ''; return; }
         meta.textContent = e && e.path ? `${e.path} · ${sz}${e.pending ? ' · ' + t(FT.pendingLong) : ''}` : sz;
       }
       const say = (cls, ref) => { const p = document.createElement('div'); p.className = cls; bindText(p, ref); body.replaceChildren(p); return p; };
       function failed(r) {
         if (r.reason === 'not_found') say('panel-file__note', FT.gone);
-        else say('panel-file__note', T(FT.readError, { reason: reasonText(r.reason || r.status) }));
+        else say('panel-file__note', T(FT.readError, { reason: r.text || reasonText(r.reason || r.status) }));
       }
 
       async function readText() {
         const r = await files.readText(id, EDIT_MAX);
         if (r.status === 'done' && r.value) { textReply = r.value; desc.text = true; }
         else if (r.reason === 'not_text') desc.text = false;
+        return r;
+      }
+      async function readSettings() {
+        const r = await files.readSettings(id);
+        if (r.status === 'done' && r.value) settingsReply = r.value;
         return r;
       }
       async function readBytes() {
@@ -101,6 +108,11 @@ export function defineFileKind(panel, { files, commands }) {
         loaded = true;
         desc = describe(files, id, titles.get(id));
         let first = plan(desc);
+        if (first === 'settings') {
+          const r = await readSettings();
+          if (!alive) return;
+          if (!settingsReply) { failed(r); return; }
+        }
         if (first === 'text') {
           const r = await readText();
           if (!alive) return;
@@ -128,6 +140,11 @@ export function defineFileKind(panel, { files, commands }) {
           if (!alive || my !== gen) return;
           if (!textReply) { failed(r); syncAs(); return; }
         }
+        if (view.needs === 'settings' && !settingsReply) {
+          const r = await readSettings();
+          if (!alive || my !== gen) return;
+          if (!settingsReply) { failed(r); syncAs(); return; }
+        }
         if (view.needs === 'bytes' && !bytesReply) {
           const r = await readBytes();
           if (!alive || my !== gen) return;
@@ -136,11 +153,14 @@ export function defineFileKind(panel, { files, commands }) {
         if (view.needs === 'text' && !fdoc) {
           fdoc = createFileDoc({ id, name: desc.name, first: textReply, els: { tools: docTools, status, banner, host: el },
             files, commands, uploads, panel, goTo: (line) => goToLine(line) });
-          // файл настроек: битый TOML не сохраняется ни в каком виде — это модуль, который не стартует
-          if (desc.role && desc.role.kind === 'settings') fdoc.addCheck((text) => { const r = parseToml(text); return r.ok ? null : { line: r.error.line, message: tomlMessage(r.error) }; });
         }
-        el.classList.toggle('panel-file--editor', view.needs === 'text');
-        const inst = view.create({ host: body, tools: viewTools, fdoc, file: { id, name: desc.name, ext: desc.ext },
+        if (view.needs === 'settings' && !sdoc) {
+          const e = files.entry(id);
+          sdoc = createSettingsDoc({ id, first: settingsReply, els: { tools: docTools, status, banner, host: el },
+            files, panel, writable: !(e && e.writable === false) });
+        }
+        el.classList.toggle('panel-file--editor', view.needs === 'text' || view.needs === 'settings');
+        const inst = view.create({ host: body, tools: viewTools, fdoc, sdoc, file: { id, name: desc.name, ext: desc.ext },
           desc, files, commands, panel, bytes: bytesReply,
           // вид просит другой вид (форма с ошибкой разбора → текст к строке)
           switchTo: (vid, line) => { const v = choice && choice.list.find((x) => x.id === vid); if (!v) return; switchTo(v); if (line) setTimeout(() => goToLine(line), 0); } });
@@ -178,7 +198,7 @@ export function defineFileKind(panel, { files, commands }) {
           asBtn.update(o ? { label: viewName(o), title: t(FT.switchHint, { name: viewName(o) }) }
             : { label: t(FT.openAs) + ' ▾', title: t(FT.openAsHint) });
         }
-        row.hidden = !fdoc && !many;
+        row.hidden = !fdoc && !sdoc && !many;
       }
       // Ctrl+/ — переключить (у md свой Ctrl+/ внутри вида: у md один вид, переключателя нет)
       el.addEventListener('keydown', (e) => {
@@ -219,18 +239,19 @@ export function defineFileKind(panel, { files, commands }) {
         },
         onHide() { shown = false; if (cur) cur.inst.onHide(); },
         // несохранённые правки — спросить перед закрытием (панель покажет вкладку)
-        requestClose(done) { if (fdoc) fdoc.requestClose(done); else done(true); },
+        requestClose(done) { if (fdoc) fdoc.requestClose(done); else if (sdoc) sdoc.requestClose(done); else done(true); },
         destroy() {
           alive = false; gen++;
           off(); offLang();
           if (cur) cur.inst.destroy();
           if (fdoc) fdoc.destroy();
+          if (sdoc) sdoc.destroy();
           if (asBtn) { asBtn.unmount(); asBtn.node.remove(); Button.release(asBtn); }
           titles.delete(id);
         },
         // отладка: что выбрано и почему
         get debug() { return { desc, view: cur && cur.view.id, list: choice && choice.list.map((v) => v.id), rule: choice && choice.rule }; },
-        get doc() { return fdoc; },
+        get doc() { return fdoc || sdoc; },
       };
     },
   });

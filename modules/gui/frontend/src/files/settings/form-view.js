@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* ВИД «ИНТЕРФЕЙС» ФАЙЛА НАСТРОЕК — форма по разметке #@.
+/* ВИД «ИНТЕРФЕЙС» ФАЙЛА НАСТРОЕК — форма по разметке #@ над копией настроек (канон v26.131–v26.133).
 
-   Вид реестра видов файла: match { role: 'settings' }, работает над документом файла (file-doc.js), как текстовый
-   вид. Страницу рисует рендерер (form-render.js); здесь — ИСТОЧНИК «текст файла»: модель — из текста, правка в форме —
-   правка текста: контрол меняет значение → edit.js меняет в тексте только его место → правка TextDoc (origin 'form',
-   свой шаг отмены). Модель пересобирается из текста после каждой правки документа (своей, из текстового вида, с диска).
+   Вид реестра видов файла: match { role: 'settings' }, needs 'settings' — работает над документом настроек
+   (settings-doc.js): копия от тула read_settings и черновик человека. Страницу рисует рендерер (form-render.js); здесь —
+   ИСТОЧНИК «копия + черновик»: модель — buildObjectModel(копия, черновик), правка в форме — запись в черновик
+   (набор сущностей — целиком), сохранение — тулом write_settings. Секрет — сразу тулом write_secret_setting. Режима
+   «Текст (TOML)» нет (канон).
 
-   Текст не разбирается (ошибка TOML) — формы нет: плашка «ошибка в строке N» и «Открыть текстом».
-
-   Ошибки значений (вне диапазона, не тот формат) — у поля; файл с ними не сохраняется (проверка документа). Ctrl+Z /
-   Ctrl+Y вне полей ввода — отмена и повтор общей истории документа. */
+   Ошибки значений (вне диапазона, не тот формат) — у поля; с ними не сохраняется. Ctrl+Z / Ctrl+Y вне полей ввода —
+   отмена и повтор черновика. */
 
 import { ContextMenu } from '../../../vendor/controls/l4/contextmenu.js';
 import { Button } from '../../../vendor/controls/l4/button.js';
@@ -18,42 +17,41 @@ import { Tooltip } from '../../../vendor/controls/l4/tooltip.js';
 import { TextField } from '../../../vendor/controls/l4/textfield.js';
 import { t } from '../../core/lang/index.js';
 import { INTENT } from '../../link/commands.js';
-import { settingsTexts as ST, tomlMessage } from './texts.js';
-import { buildModel } from './model.js';
-import { setValue, setVariant, addEntity, removeEntity, renameEntity, duplicateEntity, literal, restoreRaw, removeKey, insertEntityBlock, entityText } from './edit.js';
-import { createFormRender, el } from './form-render.js';
-import { EDIT_MAX } from '../editors.js';
-import { deepEqual } from '../../../vendor/controls/l1/value.js';
-
-const REBUILD_MS = 40;
+import { settingsTexts as ST } from './texts.js';
+import { parse } from './toml-cst.js';
+import { literal } from './edit.js';
+import { buildObjectModel, RESET, setValueWithField, setValueWithAdded, setValueWithout, setValueRenamed, setValueDuplicated } from './object-model.js';
+import { createFormRender, el, fileFieldState } from './form-render.js';
 
 export const settingsFormView = {
   id: 'settings-form',
   title: ST.viewForm,
   match: { role: 'settings' },
-  needs: 'text',
+  needs: 'settings',
+  covers: ['text', 'download'],
   create(ctx) { return createForm(ctx); },
 };
 
 // Поиск по всем настройкам ведёт сюда: id файла → путь поля, к которому прокрутить после показа формы.
 const pendingFocus = new Map();
 
-function createForm({ host, tools, fdoc, file, commands, switchTo, files, panel }) {
-  const doc = fdoc.doc;
-  let model = null, timer = 0, alive = true;
+function createForm({ host, tools, sdoc, file, commands, files, panel }) {
+  let model = null, alive = true;
   const label = (title, fallback) => R.label(title, fallback);
 
-  // --- правка текста ---
-  function applyEdits(edits) {
-    if (!edits || !edits.length || fdoc.readOnly) return;
-    doc.breakGroup();
-    doc.apply(edits, { origin: 'form' });
-    doc.breakGroup();
+  // --- правка: в черновик ---
+  function setField(f, v) {
+    if (sdoc.readOnly) return;
+    if (f.type === 'secret') { sdoc.writeSecret(f.k, v); return; }
+    if (f.set) { sdoc.set(f.set.k, setValueWithField(f.set, f.entity, f.fieldName, v)); return; }
+    sdoc.set(f.k, v);
   }
-  // смещения правок — в нормализованном тексте модели (\n), какими бы ни были переводы строк файла
-  const text = () => doc.getText({ eol: '\n' });
+  function resetField(f) {
+    if (f.set) { setField(f, f.def); return; }
+    sdoc.reset(f.k);
+  }
 
-  // --- варианты для ref: файл настроек модуля-владельца, набор сущностей по имени ---
+  // --- варианты для ref: настройки модуля-владельца, набор сущностей по имени ---
   const refCache = new Map();
   function refOptions(ref) {
     if (!ref) return Promise.resolve(null);
@@ -61,9 +59,9 @@ function createForm({ host, tools, fdoc, file, commands, switchTo, files, panel 
     const [mod, ...rest] = String(ref).split('.');
     const want = rest.join('.');
     const own = files && files.settingsFileOf(mod);
-    const p = (own ? files.readText(own.id, EDIT_MAX) : Promise.resolve({ status: 'refused' })).then((r) => {
+    const p = (own ? files.readSettings(own.id) : Promise.resolve({ status: 'refused' })).then((r) => {
       if (r.status !== 'done' || !r.value) return null;
-      const m = buildModel(r.value.text);
+      const m = buildObjectModel(r.value);
       if (!m.ok) return null;
       for (const set of m.sets.values()) {
         const k = set.path.join('.');
@@ -122,16 +120,26 @@ function createForm({ host, tools, fdoc, file, commands, switchTo, files, panel 
 
   // --- источник для рендерера ---
   const source = {
-    get readOnly() { return fdoc.readOnly; },
-    set(f, v) { applyEdits(setValue(text(), model, f, v)); },
-    setVariant(f, v) { applyEdits(setVariant(text(), model, f, v)); },
-    setRaw(f, s) { if (f.node) applyEdits([{ from: f.node.from, to: f.node.to, text: s }]); },
-    reset(f) { if (f.def !== undefined) applyEdits(setValue(text(), model, f, f.def)); },
+    get readOnly() { return sdoc.readOnly; },
+    set: setField,
+    setVariant: setField,
+    setRaw(f, s) {
+      const r = parse('v = ' + s);
+      if (r.ok) setField(f, r.data.v);
+    },
+    reset: resetField,
     entities: {
-      add(set, name) { applyEdits(addEntity(text(), model, set, name)); },
-      remove(set, e) { applyEdits(removeEntity(text(), model, set, e)); },
-      rename(set, e, n) { applyEdits(renameEntity(text(), model, set, e, n)); },
-      duplicate(set, e, n) { applyEdits(duplicateEntity(text(), model, set, e, n)); },
+      add(set, name) { sdoc.set(set.k, setValueWithAdded(set, name)); },
+      remove(set, e) { sdoc.set(set.k, setValueWithout(set, e)); },
+      rename(set, e, n) { sdoc.set(set.k, setValueRenamed(set, e, n)); },
+      duplicate(set, e, n) { sdoc.set(set.k, setValueDuplicated(set, e, n)); },
+    },
+    // состояние поля: как у файла; у настроек ядра «вступит после перезапуска» — пояснением, пока значение не своё
+    state(f) {
+      const st = fileFieldState(f);
+      if (f.type === 'secret') return { ...st, changed: false, canReset: false };
+      if ((f.changed || f.drafted) && (f.apply === 'restart' || f.apply === 'fixed')) st.note = t(f.apply === 'fixed' ? ST.applyFixed : ST.applyRestart);
+      return st;
     },
     refOptions,
     pickPath: files ? (kind, anchor) => pickPath(kind, anchor) : null,
@@ -142,24 +150,21 @@ function createForm({ host, tools, fdoc, file, commands, switchTo, files, panel 
       const anyMarkup = !!m.page.title || [...m.fields.values()].some((f) => f.title);
       if (!anyMarkup) el('div', 'sform-note', h).textContent = t(ST.noMarkup);
     },
-    error(box, e, keep) {
-      el('div', 'sform-error__text', box).textContent = t(ST.parseError, { line: e.line, message: tomlMessage(e) });
-      const b = Button.lease();
-      b.mount(box, { label: t(ST.toText), variant: 'primary', onClick: () => switchTo && switchTo('text', e.line) });
-      keep({ c: b, Ctor: Button });
+    error(box) {
+      el('div', 'sform-error__text', box).textContent = t(ST.readFailed, { text: '' });
     },
   };
   const R = createFormRender({ host, source });
   const root = R.root;
 
   // --- поиск по всем настройкам ---
-  // Файлы настроек маленькие и их десятки: читаем все при первом поиске, держим, пока форма жива.
+  // Настроек десятки: читаем все при первом поиске, держим, пока форма жива.
   let corpus = null, searchText = '';
   function loadCorpus() {
     if (corpus) return corpus;
     const list = files ? files.settingsFiles() : [];
-    corpus = Promise.all(list.filter((e) => e.access !== false).map((e) => files.readText(e.id, EDIT_MAX)
-      .then((r) => (r.status === 'done' && r.value ? { entry: e, model: buildModel(r.value.text) } : null)).catch(() => null)))
+    corpus = Promise.all(list.filter((e) => e.access !== false).map((e) => files.readSettings(e.id)
+      .then((r) => (r.status === 'done' && r.value ? { entry: e, model: buildObjectModel(r.value) } : null)).catch(() => null)))
       .then((xs) => xs.filter((x) => x && x.model.ok));
     return corpus;
   }
@@ -206,60 +211,28 @@ function createForm({ host, tools, fdoc, file, commands, switchTo, files, panel 
     }
     if (searchText) run(searchText);
   }
-  // --- сводка «было → стало»: значения сейчас против сохранённого файла ---
-  // Наведение на строку — подсветить поле (или карточку сущности), щелчок — отменить это изменение. Отмена — обычная
-  // правка текста (шаг отмены, Ctrl+Z вернёт).
-  let savedSrc = null, savedModel = null, changes = [];
-  const flat = (m) => {
-    const out = new Map();
-    if (!m || !m.ok) return out;
-    const sec = (f) => (f.section && !f.section.root ? label(f.section.title, f.section.path.join('.')) + ' › ' : '');
-    for (const f of m.fields.values()) out.set(R.fieldKey(f), { f, where: sec(f), present: !!f.node, value: f.value });
-    for (const set of m.sets.values()) {
-      for (const e of set.entities) {
-        const ent = `${label(set.title, set.path.join('.'))} › ${e.name ?? '#' + (e.index + 1)} › `;
-        out.set(R.entKey(set, e), { entity: true, set, e, where: ent.slice(0, -3), present: true });
-        for (const f of e.fields) out.set(R.fieldKey(f), { f, ek: R.entKey(set, e), where: ent, present: !!f.node, value: f.value });
-      }
-    }
-    return out;
-  };
-  const show = (x) => (x === undefined ? '—' : typeof x === 'string' ? x : literal(x, typeof x === 'number' && !Number.isInteger(x) ? 'float' : ''));
+
+  // --- сводка «было → стало»: черновик против копии ---
+  // Наведение на строку — подсветить поле (или набор), щелчок — отменить это изменение (шаг отмены, Ctrl+Z вернёт).
+  let changes = [];
+  const show = (x) => (x === undefined || x === null ? '—' : typeof x === 'string' ? x : literal(x, typeof x === 'number' && !Number.isInteger(x) ? 'float' : ''));
   function computeChanges() {
-    const src = fdoc.savedText;
-    if (src !== savedSrc) { savedSrc = src; savedModel = buildModel(src); }
-    const a = flat(savedModel), b = flat(model);
     const out = [];
-    for (const [k, nb] of b) {
-      const na = a.get(k);
-      if (nb.entity) { if (!na) out.push({ kind: 'ent+', key: k, nb, text: `+ ${nb.where}` }); continue; }
-      if (nb.ek && !a.has(nb.ek)) continue;                         // поля новой сущности — её строкой «+»
-      if (!nb.present && !(na && na.present)) continue;
-      if (na && na.present === nb.present && deepEqual(na.value, nb.value)) continue;
-      const secret = nb.f.type === 'secret';
-      const was = na && na.present ? (secret ? '•••' : show(na.value)) : '—';
-      const now = nb.present ? (secret ? '•••' : show(nb.value)) : '—';
-      out.push({ kind: 'value', key: k, na, nb, text: `${nb.where}${label(nb.f.title, nb.f.key.join('.'))}: ${was} → ${now}` });
+    const answer = sdoc.answer;
+    for (const [k, v] of sdoc.draft) {
+      const entry = answer.settings.find((e) => e.key === k);
+      const set = model && model.ok ? [...model.sets.values()].find((x) => x.k === k) : null;
+      if (set) { out.push({ key: k, hl: null, text: t(ST.setChanged, { set: label(set.title, set.path.join('.')) }) }); continue; }
+      const f = model && model.ok ? [...model.fields.values()].find((x) => x.k === k) : null;
+      const where = f && f.section && !f.section.root ? label(f.section.title, f.section.path.join('.')) + ' › ' : '';
+      const name = f ? label(f.title, f.key.join('.')) : k;
+      const was = entry ? show(entry.value) : '—';
+      const now = v === RESET ? show(entry ? entry.default : undefined) : show(v);
+      out.push({ key: k, hl: f ? R.fieldKey(f) : null, text: `${where}${name}: ${was} → ${now}` });
     }
-    for (const [k, na] of a) if (!b.has(k) && na.entity) out.push({ kind: 'ent-', key: k, na, text: `− ${na.where}` });
     changes = out;
     syncChangesBtn();
     if (pop) paintPop();
-  }
-  // отменить одно изменение
-  function revert(c) {
-    const tx = text();
-    if (c.kind === 'value') {
-      const { na, nb } = c;
-      if (na && na.present && nb.present) applyEdits([{ from: nb.f.node.from, to: nb.f.node.to, text: na.f.node.raw }]);
-      else if (na && na.present) applyEdits(restoreRaw(tx, model, nb.f, na.f.node.raw));
-      else applyEdits(removeKey(tx, nb.f));
-    } else if (c.kind === 'ent+') {
-      applyEdits(removeEntity(tx, model, c.nb.set, c.nb.e));
-    } else if (c.kind === 'ent-') {
-      const cs = model.ok && model.sets.get(c.na.set.path.join('.'));
-      if (cs) applyEdits(insertEntityBlock(tx, model, cs, entityText(savedSrc, savedModel, c.na.set, c.na.e)));
-    }
   }
   // всплывающий список изменений — свой (меню либы не умеет «наведение — подсветить»); живёт в body, тема и форма — корня
   let changesBtn = null, pop = null;
@@ -282,11 +255,11 @@ function createForm({ host, tools, fdoc, file, commands, switchTo, files, panel 
       const r = el('button', 'sform-pop__row', pop);
       r.type = 'button';
       r.textContent = c.text;
-      if (fdoc.readOnly) r.disabled = true;
+      if (sdoc.readOnly) r.disabled = true;
       Tooltip.attach(r, t(ST.changeRevert));
-      r.addEventListener('mouseenter', () => R.highlight(c.kind === 'ent-' ? null : c.key));
+      r.addEventListener('mouseenter', () => R.highlight(c.hl));
       r.addEventListener('mouseleave', () => R.highlight(null));
-      r.addEventListener('click', () => { R.highlight(null); revert(c); });
+      r.addEventListener('click', () => { R.highlight(null); sdoc.revert(c.key); });
     }
     const b = changesBtn.node.getBoundingClientRect();
     pop.style.left = Math.max(8, Math.min(b.left, window.innerWidth - pop.offsetWidth - 8)) + 'px';
@@ -309,53 +282,45 @@ function createForm({ host, tools, fdoc, file, commands, switchTo, files, panel 
     changesBtn.update({ label: t(ST.changes, { n: changes.length }), title: t(ST.changesHint) });
   }
 
-  // --- пересборка из текста ---
-  function rebuild() {
-    timer = 0;
+  // --- пересборка из копии и черновика ---
+  function rebuild(force) {
     if (!alive) return;
-    model = buildModel(text());
+    model = buildObjectModel(sdoc.answer, sdoc.draft);
+    R.setModel(model, force);
     computeChanges();
-    R.setModel(model);
   }
-  const schedule = () => { if (!timer) timer = setTimeout(rebuild, REBUILD_MS); };
-  const offDoc = doc.onChange(() => schedule());
-  const offRo = fdoc.onReadOnly(() => { if (model) R.setModel(model, true); });
+  const offDoc = sdoc.onChange(() => rebuild(false));
 
   // ошибки значений не сохраняются
-  const offCheck = fdoc.addCheck(() => {
+  const offCheck = sdoc.addCheck(() => {
     if (!R.invalid.size) return null;
     const first = R.invalid.keys().next().value;
     return { count: R.invalid.size, go: () => R.focusField(first) };
   });
 
-  // отмена и повтор вне полей ввода — общая история документа
+  // отмена и повтор вне полей ввода — история черновика
   root.addEventListener('keydown', (e) => {
     const tag = e.target && e.target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     const k = e.key.toLowerCase();
-    if (k === 'z' && !e.shiftKey) { e.preventDefault(); doc.undo(); }
-    else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); doc.redo(); }
+    if (k === 'z' && !e.shiftKey) { e.preventDefault(); sdoc.undo(); }
+    else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); sdoc.redo(); }
   });
 
-  model = buildModel(text());
-  R.setModel(model, true);
-  computeChanges();
-  // сохранили (текст тот же, сохранённый — новый) — сводка пустеет: сверка ссылкой на строку, дёшево
-  const savedTimer = setInterval(() => { if (fdoc.savedText !== savedSrc) computeChanges(); }, 500);
+  rebuild(true);
   const takePending = () => { if (pendingFocus.has(file.id)) { const k = pendingFocus.get(file.id); pendingFocus.delete(file.id); setTimeout(() => R.focusField(k), 0); } };
   takePending();
 
   return {
-    // вкладка уже была открыта — поиск из другой формы ведёт к полю здесь
-    onShow() { takePending(); },
+    // вкладка уже была открыта — поиск из другой формы ведёт к полю здесь; черновика нет — перечитать
+    onShow() { takePending(); sdoc.reload(); },
     onHide() {},
     focus() { root.focus({ preventScroll: true }); },
     get model() { return model; },
     destroy() {
       alive = false;
-      clearTimeout(timer); clearInterval(savedTimer);
-      offDoc(); offRo(); offCheck();
+      offDoc(); offCheck();
       closePop();
       if (changesBtn) Button.release(changesBtn);
       R.destroy();

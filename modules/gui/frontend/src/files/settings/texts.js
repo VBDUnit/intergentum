@@ -91,6 +91,14 @@ export const settingsTexts = defineTexts('settingsForm', {
   'toml.duplicate': { en: '«{name}» is already defined', ru: '«{name}» уже задан' },
   'toml.closed_table': { en: 'the table «{name}» cannot be extended here', ru: 'таблицу «{name}» здесь дополнить нельзя' },
   'toml.not_table': { en: '«{name}» is not a table', ru: '«{name}» — не таблица' },
+  // окно настроек над копией настроек (канон v26.131): черновик, сохранение тулом write_settings, секрет — сразу
+  notApplied: { en: 'Not saved: {text}', ru: 'Не записано: {text}' },
+  secretFailed: { en: 'The secret was not written: {text}', ru: 'Секрет не записан: {text}' },
+  readFailed: { en: 'Could not read the settings: {text}', ru: 'Не удалось прочитать настройки: {text}' },
+  pendingRestart: { en: 'changed since the system started — some values take effect after a restart', ru: 'изменены после старта системы — часть значений вступит после перезапуска' },
+  applyRestart: { en: 'takes effect after a restart', ru: 'вступит после перезапуска' },
+  applyFixed: { en: 'fixed at start: takes effect after a restart', ru: 'задаётся при старте: вступит после перезапуска' },
+  setChanged: { en: '{set}: entries changed', ru: '{set}: изменены записи' },
   'toml.markup_orphan': { en: 'the markup belongs to nothing (no key under it and no key = …)', ru: 'разметка ни к чему не относится (нет ключа под ней и нет key = …)' },
 });
 
