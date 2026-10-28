@@ -321,24 +321,33 @@ class Processor(Effector):
 
 
 class Converter(Effector):
-    """Конвертер: словарь пар «тип входа → тип выхода»."""
+    """Конвертер: пары «тип входа → тип выхода» — словарь или последовательность пар.
+
+    Последовательностью у одного входа может быть несколько выходов (разбор контейнера: pdf → markdown, pdf → png, …;
+    решение владельца 28.10) — только у немаршрутизируемого: маршрутизатор зовёт звено без ожидаемого выхода, и ребро
+    обязано однозначно следовать из входа (гейт)."""
 
     KIND = KIND_CONVERTER
     __slots__ = ('_pairs',)
 
     def __init__(self, *, pairs=None, **passport):
-        pairs = dict(pairs or {})
-        outputs = []
-        for value in pairs.values():
-            if value not in outputs:
-                outputs.append(value)
-        super().__init__(input_types=tuple(pairs), output_types=tuple(outputs), **passport)
-        self._pairs = {key.casefold() if isinstance(key, str) else key: value.casefold() if isinstance(value, str)
-                       else value for key, value in pairs.items()}
+        items = tuple(pairs.items()) if isinstance(pairs, dict) else tuple(pairs or ())
+        for item in items:
+            if not isinstance(item, tuple) or len(item) != 2:
+                raise TypeError(f'конвертер: пара — кортеж «тип входа, тип выхода», получено {item!r}')
+        unique = []
+        for item in items:
+            if item not in unique:
+                unique.append(item)
+        super().__init__(input_types=tuple(dict.fromkeys(source for source, _ in unique)),
+                         output_types=tuple(dict.fromkeys(target for _, target in unique)), **passport)
+        self._pairs = tuple((source.casefold() if isinstance(source, str) else source,
+                             target.casefold() if isinstance(target, str) else target) for source, target in unique)
 
     @property
     def pairs(self):
-        return dict(self._pairs)
+        """Кортеж пар `(тип входа, тип выхода)` в порядке объявления, без повторов."""
+        return self._pairs
 
 
 class Generator(Effector):

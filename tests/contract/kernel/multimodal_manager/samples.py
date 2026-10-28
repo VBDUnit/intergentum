@@ -185,6 +185,13 @@ class Retype(SingleShotSession):
         return TextChunk(f'{input.text}>{parameters["to"]}', type_hint=parameters['to'])
 
 
+class Unpack(SingleShotSession):
+    """Разбор контейнера в процессе: `test/box` → текст `text/markdown` и вложение типа из параметра `kind`."""
+
+    def process(self, input, parameters):
+        return [TextChunk(input.text, type_hint='text/markdown'), TextChunk('x', type_hint=parameters['kind'])]
+
+
 class AsyncRetype(AsyncSingleShotSession):
     async def process(self, input, parameters):
         return TextChunk(f'{input.text}>{parameters["to"]}', type_hint=parameters['to'])
