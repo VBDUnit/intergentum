@@ -9,6 +9,7 @@
 import os
 import tomllib
 
+from kernel.multimodal import MultimodalError
 from tests.stand.documents._support import MODULE, DocumentsStandCase, module_set
 
 
@@ -18,10 +19,15 @@ class PoliciesStand(DocumentsStandCase):
             return tomllib.load(stream)
 
     async def test_documents_always_reach_the_model_as_a_stub(self):
-        rules = self.load('.inference_politics', 'documents.toml')['conversion']
-        self.assertEqual([rule['action'] for rule in rules], ['stub'])
-        self.assertIn("'application/pdf'", rules[0]['when'])
-        self.assertIn("startswith 'application/vnd.openxmlformats'", rules[0]['when'])
+        """Правил инференса у модуля нет (решение владельца 28.10): ни один эффектор не маршрутизируется, стоковый
+        финал инференса («маршрутизатор в съедобный тип, не вышло — плашка») кладёт плашку сам."""
+        self.assertFalse(os.path.exists(os.path.join(module_set(), MODULE, '.inference_politics')))
+        formats = __import__(f'modules.{MODULE}.formats', fromlist=['ALL_HINTS'])
+        multimodal = self.kernel.multimodal
+        for hint in formats.ALL_HINTS:
+            for target in ('text/plain', 'image/png', 'image/jpeg'):
+                with self.assertRaises(MultimodalError, msg=f'{hint} → {target}'):
+                    multimodal.kernel_find_route_non_atomic(hint, target)
 
     async def test_compress_contributions_parse(self):
         contributions = self.load('.compress', 'documents.compress.toml')['contributions']

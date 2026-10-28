@@ -50,7 +50,8 @@
   `render_formula`, `generate_qr`, `generate_barcode`, `read_qr`, `merge_pdf`, `split_pdf`. Отказы по вине вызвавшего —
   текстом.
 - Публичная функция `render_document_view` — бекенд просмотрщика (`info`, `page`, `thumbs`).
-- Папки: `.inference_politics/documents.toml` (всегда плашка), `.compress/documents.compress.toml` (выжимка чтений
+- Папки: ~~`.inference_politics/documents.toml` (всегда плашка)~~ — снят 28.10 (решение владельца: ни один эффектор
+  модуля не маршрутизируется, плашку кладёт стоковый финал инференса), `.compress/documents.compress.toml` (выжимка чтений
   чужим `processor_any_llm`), `.gui/viewers/document_viewer/` (pdf и три office; страницы по мере прокрутки,
   масштаб), `.gui/about.toml`, `.gui/announcements/`, `.roles/operator.md` (`documents.operator`).
 

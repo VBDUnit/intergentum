@@ -4,7 +4,8 @@
 
 Распознавание отвечает парой «подсказка, расширения» (арх 043 §7а) или отказом `{'value': None}`; сигнатуры — у
 либы (`archivelib.sniff`). Цена в контексте — цена плашки (`[tokens].stub_tokens`): архив уходит модели плашкой с
-именем файла, содержимое агент смотрит тулами (арх §6, `.inference_politics`)."""
+именем файла, содержимое агент смотрит тулами (арх §6). Правил инференса модулю не нужно: ни один его эффектор не
+маршрутизируется, и стоковый финал инференса сам кладёт плашку (решение владельца 28.10)."""
 from kernel.multimodal import (UNIVERSAL_BINARY, Analyzer, AsyncSingleShotSession, Field, Schema, SingleShotSession,
                                SyncAttemptRefusedError)
 from modules.archives import formats

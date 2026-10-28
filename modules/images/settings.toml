@@ -66,6 +66,28 @@ max_side = 1000
 #@ default = 1000000
 max_pixels = 1000000
 
+[storyboard]
+#@ title = { ru = "Кадров в раскадровке, не больше", en = "Frames in a storyboard, at most" }
+#@ help = { ru = "Раскадровка анимации для модели: длинная анимация показывается этим числом кадров, взятых равномерно с пропусками (первый и последний — всегда). 16 — сетка 4×4.", en = "An animation storyboard for the model: a long animation is shown by this many frames taken evenly with skips (the first and the last always). 16 is a 4×4 grid." }
+#@ min = 1
+#@ max = 64
+#@ default = 16
+max_frames = 16
+#@ title = { ru = "Полотно раскадровки, пикселей", en = "Storyboard canvas, pixels" }
+#@ help = { ru = "Площадь всей сетки с подписями; кадры уменьшаются под неё.", en = "The area of the whole grid with captions; frames shrink to fit it." }
+#@ min = 100000
+#@ default = 1000000
+canvas_pixels = 1000000
+#@ title = { ru = "Предел байт раскадровки", en = "Storyboard byte limit" }
+#@ help = { ru = "Сжатая сетка больше — полотно уменьшается, пока не влезет. 0 — без предела.", en = "If the encoded grid is bigger, the canvas shrinks until it fits. 0 means no limit." }
+#@ min = 0
+#@ default = 1500000
+max_bytes = 1500000
+#@ title = { ru = "Подпись кадра", en = "Frame caption" }
+#@ help = { ru = "Шаблон подписи под каждым кадром: {index} — номер кадра в анимации (с 1), {total} — всего кадров, {time} — начало кадра в секундах.", en = "The caption template under every frame: {index} is the frame number in the animation (from 1), {total} the frame count, {time} the frame start in seconds." }
+#@ default = "{index}/{total} · {time} s"
+caption = "{index}/{total} · {time} s"
+
 [tokens]
 #@ title = { ru = "Пикселей на токен", en = "Pixels per token" }
 #@ help = { ru = "Грубая цена картинки в контексте модели: площадь после доводки, делённая на это число.", en = "A rough price of an image in the model context: the area after fitting divided by this number." }

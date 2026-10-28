@@ -7,7 +7,8 @@
 синхронная попытка отказывает, асинхронное тело читает оглавление zip в хвосте файла (окном, без разбора документа).
 
 Цена в контексте — цена плашки (`[tokens].stub_tokens`): документ уходит модели плашкой с именем файла, содержимое
-агент получает тулами (арх §6, `.inference_politics`)."""
+агент получает тулами (арх §6). Правил инференса модулю не нужно: ни один его эффектор не маршрутизируется, и
+стоковый финал инференса сам кладёт плашку (решение владельца 28.10)."""
 from kernel.multimodal import (UNIVERSAL_BINARY, Analyzer, AsyncSingleShotSession, Field, Schema, SingleShotSession,
                                SyncAttemptRefusedError)
 from modules.documents import formats

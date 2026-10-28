@@ -49,6 +49,16 @@ class CompressSettings:
 
 
 @dataclasses.dataclass
+class StoryboardSettings:
+    # Раскадровка анимации для модели (письмо головной сессии 28.10, решение владельца): кадров не больше `max_frames`
+    # (равномерно, с пропусками), сетка с подписями — в `canvas_pixels`, сжатая — в `max_bytes`.
+    max_frames: int = 16
+    canvas_pixels: int = 1_000_000
+    max_bytes: int = 1_500_000
+    caption: str = '{index}/{total} · {time} s'
+
+
+@dataclasses.dataclass
 class TokensSettings:
     # Грубая оценка цены в контексте (навык content-modules §6): площадь после доводки / пикселей на токен.
     pixels_per_token: int = 750
@@ -78,5 +88,6 @@ class ImagesSettings:
     jpeg: JpegSettings = dataclasses.field(default_factory=JpegSettings)
     limits_image: LimitsImageSettings = dataclasses.field(default_factory=LimitsImageSettings)
     compress: CompressSettings = dataclasses.field(default_factory=CompressSettings)
+    storyboard: StoryboardSettings = dataclasses.field(default_factory=StoryboardSettings)
     tokens: TokensSettings = dataclasses.field(default_factory=TokensSettings)
     tools: ToolsSettings = dataclasses.field(default_factory=ToolsSettings)
