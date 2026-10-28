@@ -395,8 +395,7 @@ def _rename_prepare(targets):
     found = feed.check_rename(source, target)
     if feed.name_matches(found.chunk, target.name):
         return source, target, found, True
-    feed.check_edit_size(found, source.path)
-    return source, target, found, False
+    return source, target, found, False                  # тело не читается: потолок правки не нужен
 
 
 def _rename_sync(targets):
@@ -404,7 +403,7 @@ def _rename_sync(targets):
         source, target, found, same = _rename_prepare(targets)
         if same:
             return feed.rename_meta_only(source, target, found)
-        if feed.rename_copy(source, target, found, feed.read_sync(found, source.path)):
+        if feed.rename_copy(source, target, found):
             return None
     raise os_errors.again(targets[0].place.path)
 
@@ -414,7 +413,7 @@ async def _rename_async(targets):
         source, target, found, same = _rename_prepare(targets)
         if same:
             return feed.rename_meta_only(source, target, found)
-        if feed.rename_copy(source, target, found, await feed.read_async(found, source.path)):
+        if feed.rename_copy(source, target, found):
             return None
     raise os_errors.again(targets[0].place.path)
 

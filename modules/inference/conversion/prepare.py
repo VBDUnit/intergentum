@@ -72,14 +72,10 @@ async def content_type_async(ctx, chunk):
 
 async def typed_async(ctx, chunk, content_type):
     """Чанк, чья подсказка совпадает с типом по байтам: эффекторы принимают вход по подсказке. Иначе — копия с верной
-    подсказкой (байты целиком)."""
-    # CANON-QUESTION: двери «копия бинарного чанка с другой подсказкой на том же блоке» у ядра нет — копия читает
-    # байты целиком (вопрос 3 ТЗ 2.2г).
+    подсказкой на том же блоке (байты не читаются и не копируются)."""
     if is_text(chunk) or (chunk.type_hint or '').casefold() == content_type:
         return chunk
-    data = await chunk.read_all_async()
-    return ctx.kernel_create_binary_chunk_from_bytes_atomic(bytes(data), type_hint=content_type,
-                                                           extension=chunk.extension)
+    return ctx.kernel_copy_chunk_atomic(chunk, type_hint=content_type)
 
 
 def _resolve(path, data):
@@ -124,9 +120,24 @@ def _failed(ctx, rule, reason):
             'text': f'правило {rule.label} не исполнено: {reason}; прогон идёт к следующему правилу', 'rule': rule.label})
 
 
-async def _convert_async(ctx, rule, chunk, content_type, data):
+def _route(ctx, content_type, targets):
+    """Самая дешёвая цепочка из `content_type` в один из `targets` (цена маршрутизатора: 1000 × lossy + Σ cost; при
+    равенстве — порядок целей) либо `None`."""
+    best = None
+    for target in targets:
+        try:
+            chain = ctx.kernel_find_route_non_atomic(content_type, target)
+        except MultimodalError:
+            continue                                     # в эту цель маршрута нет
+        if best is None or chain.cost < best.cost:
+            best = chain
+    return best
+
+
+async def _convert_async(ctx, rule, chunk, content_type, data, family):
     """`(вход, результат)` конвертации или `None` — не вышло (правило не сработало). Вход — чанк с подсказкой по
-    байтам: эффектор, вернувший его, вернул «тот же чанк»."""
+    байтам: эффектор, вернувший его, вернул «тот же чанк». `convert_auto` без цели — в ближайший тип, который модель
+    ест; тип уже съедобен — «тот же чанк»."""
     if rule.kind == rules.CONVERT_DIRECT:
         if ctx.kernel_get_effector_atomic(rule.effector) is None:
             _failed(ctx, rule, f'эффектора «{rule.effector}» нет')
@@ -141,12 +152,17 @@ async def _convert_async(ctx, rule, chunk, content_type, data):
             return given, await chain.run_async(given, {rule.effector: parameters})
         except MultimodalError:
             return None                                  # эффектор отказал: тело ядро уже доложило на своей границе
+    targets = (rule.target,) if rule.target else families.accepted_types(family, data['model']['modalities'])
+    if content_type in targets:
+        return chunk, chunk
+    chain = _route(ctx, content_type, targets)
+    if chain is None:
+        return None
     try:
-        chain = ctx.kernel_find_route_non_atomic(content_type, rule.target)
         given = await typed_async(ctx, chunk, content_type)
         return given, await chain.run_async(given)
     except MultimodalError:
-        return None                                      # маршрута нет или цепочка отказала
+        return None                                      # цепочка отказала: тело ядро уже доложило на своей границе
 
 
 async def _final_async(ctx, chunk, content_type, original, family):
@@ -200,7 +216,7 @@ async def _run_async(ctx, original, policy, base, family):
                     'text': f'чанк {original.visible_name}: правило {rule.label} дало error; генерация не запущена',
                     'chunk': original.visible_name, 'rules': list(chain)})
                 raise PolicyChunkError(original, chain, 'правило дало error')
-            converted = await _convert_async(ctx, rule, chunk, content_type, data)
+            converted = await _convert_async(ctx, rule, chunk, content_type, data, family)
             if converted is None:
                 continue
             given, result = converted

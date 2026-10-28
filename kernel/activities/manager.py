@@ -49,7 +49,7 @@ from kernel.entities.activity import (AGENT, ISOLATION_LOCAL, ISOLATIONS, ROOM, 
                                       Activity, AgentActivity, AgentActivityParams, RemoteRoomActivity, RoomActivity,
                                       ToolActivity, ToolLaunchParams, check_meta_pairs)
 from kernel.entities.cas import CasOutcome, check_expected_generation
-from kernel.entities.chunks import BinaryChunk, Chunk, TextChunk, concatenate_text_chunks
+from kernel.entities.chunks import KEEP, BinaryChunk, Chunk, TextChunk, concatenate_text_chunks
 from kernel.entities.feed import Feed, FeedSnapshot
 from kernel.entities.identifiers import (AgentActivityId, ChunkId, Identifier, MessageId, RoomId,
                                          ToolActivityId, custom_tail, new_identifier_with_custom_tail)
@@ -211,6 +211,7 @@ def _without_place(found, entry, chunk, place):
         return found, entry
     rest = entry[1] - {place}
     return bool(rest), ((entry[0], rest) if rest else None)
+
 
 
 class _MessageBinding:
@@ -600,27 +601,34 @@ class KernelActivityManager(KernelSubsystem):
 
     # --- создание чанков (бинарный чанк рождается только здесь: блок — internal) ---
 
-    @atomic_operation('activities.copy_chunk_with_content')
-    def kernel_copy_chunk_with_content_atomic(self, chunk, content, *, identifier=None):
-        """Копия чанка с другим содержимым (ТЗ `TZ_kernel_message_compare_exchange`): текстовый + `str` — текстовый,
-        бинарный + `bytes` — бинарный (новый блок); подсказка типа, расширение и мета — как у исходного, мета с её
-        владельцами переносится как есть (это перенос, не подделка: значения и владельцы не меняются). Видимое имя — то же
-        (решение архитектора 21.10: модель не должна путаться): новый id с прежним хвостом имени (у исходного без своего
-        хвоста — с его прежним id целиком); id исходного ещё не родился — имени никто не видел, родится свой. Явный
-        `identifier` — по воле вызывающего."""
+    @atomic_operation('activities.copy_chunk')
+    def kernel_copy_chunk_atomic(self, chunk, *, content=KEEP, type_hint=KEEP, extension=KEEP, identifier=None):
+        """Копия чанка (ТЗ `TZ_kernel_copy_chunk`; было — `TZ_kernel_message_compare_exchange`): не заданное — как у
+        исходного. Содержимое: текстовый + `str` — текстовый, бинарный + `bytes` — бинарный на новом блоке; не задано —
+        то же (у бинарного — ТОТ ЖЕ блок: байты не читаются и не копируются; флаг «ошибочный», температура и кеши блока —
+        общие, байты-то те же). Вид не меняется. Подсказка типа и расширение — новые или прежние; мета — как есть, с
+        владельцами (это перенос, не подделка: значения и владельцы не меняются). Видимое имя — то же (решение
+        архитектора 21.10: модель не должна путаться): новый id с прежним хвостом имени (у исходного без своего хвоста —
+        с его прежним id целиком); id исходного ещё не родился — имени никто не видел, родится свой. Новое расширение
+        меняет видимое имя — это решение вызывающего. Явный `identifier` — по воле вызывающего."""
         if identifier is None and chunk.identifier_generated:
             tail = custom_tail(chunk.id)
             identifier = new_identifier_with_custom_tail(ChunkId, tail if tail is not None else chunk.id.value)
+        hint = chunk.type_hint if type_hint is KEEP else type_hint
+        suffix = chunk.extension if extension is KEEP else extension
         if isinstance(chunk, TextChunk):
-            if not isinstance(content, str):
+            text = chunk.text if content is KEEP else content
+            if not isinstance(text, str):
                 raise TypeError(f'содержимое текстового чанка — str, получено {type(content).__name__}')
-            copy = TextChunk(content, type_hint=chunk.type_hint, extension=chunk.extension, identifier=identifier)
+            copy = TextChunk(text, type_hint=hint, extension=suffix, identifier=identifier)
         elif isinstance(chunk, BinaryChunk):
-            if not isinstance(content, (bytes, bytearray, memoryview)):
+            if content is KEEP:
+                block = chunk._block
+            elif isinstance(content, (bytes, bytearray, memoryview)):
+                block = self._blocks.kernel_create_block_from_bytes_atomic(bytes(content))
+            else:
                 raise TypeError(f'содержимое бинарного чанка — bytes, получено {type(content).__name__}')
-            block = self._blocks.kernel_create_block_from_bytes_atomic(bytes(content))
-            copy = BinaryChunk(block, self._blocks, type_hint=chunk.type_hint, extension=chunk.extension,
-                               identifier=identifier)
+            copy = BinaryChunk(block, self._blocks, type_hint=hint, extension=suffix, identifier=identifier)
         else:
             raise TypeError(f'чанк — TextChunk/BinaryChunk, получено {type(chunk).__name__}')
         pairs = chunk.meta.all_value_pairs_raw()          # скоупы — у словаря, где их открыли: копия их не несёт

@@ -6,7 +6,8 @@
 четвёрка (`prepare.py`): `chunk`, `type`, `provider`, `model`, `economy`. Нет `when` — правило срабатывает всегда.
 Действие `action` — строка без параметров (`pass_through`, `pass_through_as_text`, `stub`, `drop`, `error`) либо
 таблица `{ kind, effector?, target?, parameters? }` (`convert_direct` — эффектор по имени, `convert_auto` —
-маршрутизатор в `target`, по умолчанию `text/plain`). Параметры — таблица значений либо строка-подстановка целиком
+маршрутизатор в `target`; без `target` — в ближайший тип, который модель ест: текст и нативные типы семейства по её
+модальностям, арх §7.3). Параметры — таблица значений либо строка-подстановка целиком
 (`"{{model.limits.image}}"` — раздел пределов модели и есть параметры эффектора)."""
 import dataclasses
 
@@ -79,9 +80,9 @@ def _action(raw, where):
         if 'target' in raw:
             raise RuleError(f'{where}: target — поле {CONVERT_AUTO}')
         return {'kind': kind, 'effector': effector, 'parameters': parameters}
-    target = raw.get('target', TEXT_PLAIN)
-    if not isinstance(target, str) or not target:
-        raise RuleError(f'{where}: target — подсказка типа строкой')
+    target = raw.get('target', '')
+    if not isinstance(target, str) or ('target' in raw and not target):
+        raise RuleError(f'{where}: target — подсказка типа строкой (нет поля — ближайший тип, который ест модель)')
     if 'effector' in raw or parameters is not None:
         raise RuleError(f'{where}: у {CONVERT_AUTO} нет effector и parameters — цепочку строит маршрутизатор')
     return {'kind': kind, 'target': target.casefold()}
@@ -126,8 +127,8 @@ def parse_addition(ctx, data, source):
     return parse_rules(ctx, data.get(CONVERSION, ()), source)
 
 
-#: Стоковый финал (§7.3: «дефолтная политика — чистая»): текст — как есть; иначе маршрутизатор в текст, не вышло —
-#: заглушка. Ни одного контентного типа он не знает и не называет.
+#: Стоковый финал (§7.3: «дефолтная политика — чистая»): текст — как есть; иначе маршрутизатор в ближайший тип, который
+#: модель ест, не вышло — заглушка. Ни одного контентного типа он не знает и не называет.
 STOCK = (Rule(source='stock', index=1, tree=None, kind=PASS_THROUGH, text_only=True),
-         Rule(source='stock', index=2, tree=None, kind=CONVERT_AUTO, target=TEXT_PLAIN),
+         Rule(source='stock', index=2, tree=None, kind=CONVERT_AUTO),
          Rule(source='stock', index=3, tree=None, kind=STUB))

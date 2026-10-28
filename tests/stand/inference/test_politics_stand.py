@@ -62,6 +62,16 @@ def rule(when, action):
     return '\n'.join(lines) + '\n'
 
 
+def bmp_bytes(width=8, height=6, bgr=(10, 20, 200)):
+    """Простой BMP 24 бита (кодера bmp у модуля картинок нет — файл собирается по спецификации формата)."""
+    row = bytes(bgr) * width
+    row += bytes((4 - len(row) % 4) % 4)
+    pixels = row * height
+    header = struct.pack('<2sIHHI', b'BM', 54 + len(pixels), 0, 0, 54)
+    info = struct.pack('<IiiHHIIiiII', 40, width, height, 1, 24, 0, len(pixels), 2835, 2835, 0, 0)
+    return header + info + pixels
+
+
 def png_size(data):
     """Ширина и высота из заголовка IHDR png."""
     return struct.unpack('>II', bytes(data[16:24]))
@@ -104,6 +114,12 @@ class PoliticsStandCase(InferenceStandCase):
 
     def binary(self, data, hint, extension='bin'):
         return self.acts.kernel_create_binary_chunk_from_bytes_atomic(data, type_hint=hint, extension=extension)
+
+    async def raw_chunk(self, width=16, height=8):
+        """Сырая картинка (`image/bgra8`) — результат настоящего декодера модуля картинок."""
+        png = self.binary(self.png_bytes(width, height), 'image/png', 'png')
+        chain = self.kernel.multimodal.kernel_build_chain_atomic(['decoder_image_png'])
+        return await chain.run_async(png)
 
     async def ask(self, *chunks):
         """Агент, реплика собеседника с чанками → запрос провайдеру."""
@@ -272,14 +288,77 @@ class LevelsTest(PoliticsStandCase):
 
 
 class NotExtensibleTest(PoliticsStandCase):
+    """Без единого правила модулей: стоковый финал — маршрутизатор в ближайший тип, который модель ест (арх §7.3)."""
     SETTINGS_TAIL = SEEING
     OVERRIDES = {('multimodal.policy', 'extensible'): False}
 
-    async def test_additions_are_not_collected(self):
+    async def test_seeing_model_gets_the_picture_by_itself(self):
+        data = self.png_bytes()
+        content = await self.ask(self.binary(data, 'image/png', 'png'))
+        images = self.parts(content, 'image')
+        self.assertEqual([bytes(part['data']) for part in images], [data], 'картинка — картинкой, без правил модулей')
+
+
+class NotExtensibleBlindTest(PoliticsStandCase):
+    OVERRIDES = {('multimodal.policy', 'extensible'): False}
+
+    async def test_blind_model_gets_ascii_by_itself(self):
         chunk = self.binary(self.png_bytes(), 'image/png', 'png')
         content = await self.ask(chunk)
-        self.assertIsInstance(content, str, 'без дополнений типов не знает никто: нативной картинки нет')
-        self.assertNotIn(chunk.visible_name, content, 'стоковый финал — маршрутизатор в текст (ascii)')
+        self.assertIsInstance(content, str)
+        self.assertNotIn(chunk.visible_name, content, 'маршрутизатор сам нашёл «картинка → ascii»')
+        self.assertGreater(len(content.replace('look at', '').strip()), 8)
+
+    async def test_bmp_without_rules_is_routed_too(self):
+        chunk = self.binary(bmp_bytes(), 'image/bmp', 'bmp')
+        content = await self.ask(chunk)
+        self.assertNotIn(chunk.visible_name, content)
+
+
+class NotExtensibleRawTest(PoliticsStandCase):
+    OVERRIDES = {('multimodal.policy', 'extensible'): False}
+
+    async def test_raw_goes_to_ascii_for_a_blind_model(self):
+        raw = await self.raw_chunk()
+        self.assertTrue(raw.type_hint.startswith('image/bgra'), raw.type_hint)
+        content = await self.ask(raw)
+        self.assertIsInstance(content, str)
+        self.assertNotIn(raw.visible_name, content)
+        self.assertGreater(len(content.replace('look at', '').strip()), 8)
+
+
+class NotExtensibleSeeingRawTest(PoliticsStandCase):
+    SETTINGS_TAIL = SEEING
+    OVERRIDES = {('multimodal.policy', 'extensible'): False}
+
+    async def test_raw_is_encoded_for_a_seeing_model(self):
+        content = await self.ask(await self.raw_chunk())
+        images = self.parts(content, 'image')
+        self.assertEqual(len(images), 1, repr(content)[:300])
+        self.assertEqual(images[0]['media_type'], 'image/png', 'без потерь дешевле, чем в текст с потерями')
+        self.assertEqual(png_size(images[0]['data']), (16, 8))
+
+
+class SeeingRawWithLimitsTest(PoliticsStandCase):
+    SETTINGS_TAIL = SEEING + 'limits = { image = { max_side = 4 } }\n'
+
+    async def test_raw_is_encoded_then_fitted(self):
+        content = await self.ask(await self.raw_chunk())
+        images = self.parts(content, 'image')
+        self.assertEqual(len(images), 1, repr(content)[:300])
+        self.assertEqual(images[0]['media_type'], 'image/png')
+        self.assertLessEqual(max(png_size(images[0]['data'])), 4, 'сырьё → png → доводка под пределы модели')
+
+
+class NotExtensibleSeeingBmpTest(PoliticsStandCase):
+    SETTINGS_TAIL = SEEING
+    OVERRIDES = {('multimodal.policy', 'extensible'): False}
+
+    async def test_bmp_becomes_a_deliverable_picture(self):
+        content = await self.ask(self.binary(bmp_bytes(), 'image/bmp', 'bmp'))
+        types = [part['media_type'] for part in self.parts(content, 'image')]
+        self.assertEqual(len(types), 1, repr(content)[:300])
+        self.assertIn(types[0], ('image/png', 'image/jpeg', 'image/gif', 'image/webp'))
 
 
 class OpenAiChatImageTest(PoliticsStandCase):

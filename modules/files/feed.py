@@ -386,7 +386,7 @@ def _apply_on_write(point, message):
 def _replacement(chunk, data, name, path):
     """Новый чанк с тем же видимым именем и новым телом (чанки неизменяемы — кеши по старому id протухают сами)."""
     if isinstance(chunk, BinaryChunk):
-        return state.CTX.kernel_copy_chunk_with_content_atomic(chunk, data)
+        return state.CTX.kernel_copy_chunk_atomic(chunk, content=data)
     identifier, extension = chunk_identifier(name, path)
     return state.CTX.kernel_create_binary_chunk_from_bytes_atomic(data, extension=extension, identifier=identifier)
 
@@ -474,9 +474,11 @@ def rename_meta_only(source, target, found):
     return None
 
 
-def rename_copy(source, target, found, data):
+def rename_copy(source, target, found):
     """Переименование: новый чанк с новым именем и тем же телом на месте прежнего; занятое имя цели — заменяется.
-    → удалось ли (не удалось — источник или цель поменяли под нами; вызывающий начинает заново)."""
+    Бинарный — копия на том же блоке (байты не читаются: переименование гигабайтного вложения бесплатно и не ждёт
+    холодного тела); текстовый — его текст байтами. → удалось ли (не удалось — источник или цель поменяли под нами;
+    вызывающий начинает заново)."""
     existing = find_in_feed(found.activity, target.name, target.path)
     if existing is not None and existing.chunk is not found.chunk:
         if not _remove(existing):
@@ -485,10 +487,11 @@ def rename_copy(source, target, found, data):
         if found is None:
             raise os_errors.not_found(source.path)
     identifier, extension = chunk_identifier(target.name, target.path)
-    if isinstance(found.chunk, BinaryChunk) and extension == found.chunk.extension:
-        chunk = state.CTX.kernel_copy_chunk_with_content_atomic(found.chunk, data, identifier=identifier)
+    if isinstance(found.chunk, BinaryChunk):
+        chunk = state.CTX.kernel_copy_chunk_atomic(found.chunk, extension=extension, identifier=identifier)
     else:
-        chunk = state.CTX.kernel_create_binary_chunk_from_bytes_atomic(data, extension=extension, identifier=identifier)
+        chunk = state.CTX.kernel_create_binary_chunk_from_bytes_atomic(found.chunk.text.encode('utf-8'),
+                                                                       extension=extension, identifier=identifier)
     if not _put(found, chunk):
         return False
     _apply_on_write(target.point, found.message)

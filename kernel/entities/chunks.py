@@ -40,6 +40,11 @@ BODY_TOKEN_BLOCK = 'body'
 BODY_TOKEN_DETACHED = 'detached'
 
 
+
+#: «Как у исходного» — значение по умолчанию параметров копии чанка (`kernel_copy_chunk_atomic`): `None` — законное
+#: значение подсказки и расширения, поэтому «не задано» — отдельный знак.
+KEEP = type('Keep', (), {'__repr__': lambda self: 'KEEP', '__slots__': ()})()
+
 class ChunkFrozenError(AttributeError):
     """Попытка изменить содержимое чанка: нужен новый чанк."""
 

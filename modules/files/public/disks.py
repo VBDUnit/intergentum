@@ -20,7 +20,7 @@ import errno
 from kernel.acts import names as act_names
 from kernel.entities.identifiers import Identifier
 from modules.files import state, vdisk_images, vdisk_shared, vdisks
-from modules.files.public.binary import _async, _chunk_of, canonical
+from modules.files.public.binary import _async, _chunk_of, canonical, write_stream
 
 
 def _owner(sort, owner):
@@ -131,7 +131,8 @@ async def vdisk_load_pf(source, name, encryption_key=None, sort=vdisks.PRIVATE, 
 
 
 async def _copy(source, target, progress):
-    """Файл или дерево `source` → `target` обычными файловыми актами → скопировано байт."""
+    """Файл или дерево `source` → `target` обычными файловыми актами → скопировано байт. Файл — окнами
+    `[feed_io].window_bytes` (`write_stream`): большой файл в память целиком не поднимается."""
     found = await _async(act_names.FS_FILE_INFO_ACT_NAME, source)
     files = []
 
@@ -151,7 +152,8 @@ async def _copy(source, target, progress):
     total = sum(size for _path, _into, size in files)
     done = 0
     for path, into, size in files:
-        await _async(act_names.FS_FILE_WRITE_ACT_NAME, into, await _async(act_names.FS_FILE_READ_ACT_NAME, path), True)
+        await write_stream(into, lambda offset, length, path=path: _async(act_names.FS_BINARY_READ_ACT_NAME, path,
+                                                                        offset, length), size)
         done += size
         if progress is not None:
             progress(done, total)

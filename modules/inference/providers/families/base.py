@@ -18,16 +18,21 @@ FAMILY_DUMMY = 'DUMMY'
 FAMILY_OPENAI_CHAT = 'OPENAI_CHAT'
 
 
-#: Нативно доставляемые типы по семействам; `None` — любой бинарный (дамми: запрос виден тесту как есть).
-NATIVE_TYPES = {FAMILY_DUMMY: None, FAMILY_OPENAI_CHAT: openai_chat.IMAGE_TYPES}
+#: Нативно доставляемые типы по семействам (дамми — как Chat Completions: стенд проверяет тот же путь).
+NATIVE_TYPES = {FAMILY_DUMMY: openai_chat.IMAGE_TYPES, FAMILY_OPENAI_CHAT: openai_chat.IMAGE_TYPES}
+TEXT_PLAIN = 'text/plain'
 
 
 def delivers(family, media_type):
     """Доставит ли семейство вложение этого типа нативно."""
-    if family not in NATIVE_TYPES:
-        return False
-    types = NATIVE_TYPES[family]
-    return types is None or media_type in types
+    return media_type in NATIVE_TYPES.get(family, ())
+
+
+def accepted_types(family, modalities):
+    """Типы, которые модель ест: текст всегда и нативные типы семейства по её модальностям (семейство типа —
+    модальность: `image/png` — `image`)."""
+    native = sorted(kind for kind in NATIVE_TYPES.get(family, ()) if kind.split('/', 1)[0] in modalities)
+    return (TEXT_PLAIN,) + tuple(native)
 
 
 def serialize_dummy(request, quirks):

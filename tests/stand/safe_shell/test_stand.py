@@ -7,7 +7,7 @@ import os
 import types
 import unittest
 
-from kernel.acts.model import ACT_RUN_AFTER, ASYNC_ACT_RUN_AFTER
+from kernel.acts.model import ACT_RUN_AFTER, ACT_RUN_BEFORE, ASYNC_ACT_RUN_AFTER
 from kernel.modules.model import FUNCTION_NON_ATOMIC
 from kernel.rules import CheckContext
 from tests._support.frames import as_module
@@ -179,6 +179,26 @@ class RunTest(ShellStandCase):
         self.assertEqual(self.read('b.txt'), b'two\nthree\n')
         for name in ('proc.spawn', 'fs.binary.read', 'fs.file.write', 'fs.dir.list', 'fs.file.link_info'):
             self.assertIn(name, seen)
+
+    async def test_cp_copies_in_windows_not_whole(self):
+        """`cp` большого файла не поднимает его в память целиком: читает и пишет окнами `[limits].copy_window_bytes`."""
+        data = bytes(range(256)) * (3 * 4096 + 7)
+        self.put('big.bin', data)
+        reads = []
+
+        def keep(payload):
+            if payload.act in ('fs.file.read', 'fs.binary.read'):
+                reads.append((payload.act, payload.arguments[1:], payload.arguments[0]))
+            return None
+
+        self.subscribe(self.kernel, ACT_RUN_BEFORE, keep, module='act-watcher')
+        await self.call(f'cp {self.work}/big.bin {self.work}/copy.bin', 'cp', paths=f'{self.work} rw')
+        self.assertEqual(self.read('copy.bin'), data)
+        window = self.module_state.SETTINGS.limits.copy_window_bytes
+        self.assertTrue(reads, 'копия читает актами')
+        mine = [(act, arguments) for act, arguments, path in reads if path.endswith('big.bin')]
+        self.assertNotIn('fs.file.read', [act for act, _ in mine], f'файл целиком не читается: {mine[:2]}')
+        self.assertTrue(all(arguments[1] <= window for _, arguments in mine), mine[:5])
 
     async def test_undeclared_path_does_not_exist_for_commands(self):
         self.put('secret.txt', b'secret')
