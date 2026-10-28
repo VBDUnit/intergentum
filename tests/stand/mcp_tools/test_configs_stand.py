@@ -97,7 +97,8 @@ class NoiseAndBrokenTest(McpStandCase):
 
 class VariablesTest(McpStandCase):
     """Подстановка переменных (вопрос В2): `${env:ИМЯ}` — из окружения хозяина; `${input:id}` без значения — сервер не
-    поднимается, запись `[inputs.<id>]` заводится сама; значение вписано — следующий вызов поднимает сервер с ним."""
+    поднимается, запись `[inputs.<id>]` заводится сама; значение задано — сервер поднимается с ним (смена секрета —
+событие изменения настроек, ТЗ ядра `TZ_kernel_settings_storage_and_timers` §10 п.5)."""
     WAIT_FOR = ()
 
     def servers(self):
@@ -117,11 +118,12 @@ class VariablesTest(McpStandCase):
         self.assertTrue(ok)
         self.assertIn('log_path', manager.record('ref').failure)
         self.assertIn('[inputs.log_path]', self.current_text())
-        # Значение входа — секрет: человек вписывает его в текущий файл, ядро забирает в защищённые настройки.
-        with open(self.current_path(), encoding='utf-8') as stream:
-            text = stream.read()
-        with open(self.current_path(), 'w', encoding='utf-8') as stream:
-            stream.write(text.replace('value = ""', f'value = "{self.log_path()}"', 1))
+        # Значение входа — секрет: окно настроек задаёт его дверью секретного поля; смену секрета ядро называет
+        # событием изменения настроек (`changed` — путь, значения в событии нет), модуль поднимает сервер снова. Вписать
+        # руками в файл, пока модуль пишет туда состояния, — гонка с редактором (замка он не берёт): путь «вписал
+        # руками» проверяют тесты ядра.
+        await self.kernel.modules.kernel_set_settings_secret_async('mcp_tools', ('inputs', 'log_path', 'value'),
+                                                                   self.log_path())
         await self.wait_tools('echo')
         finished, texts, _ = await self.call('echo', text='с входом')
         self.assertEqual(texts[-1], 'с входом', finished.error_text)

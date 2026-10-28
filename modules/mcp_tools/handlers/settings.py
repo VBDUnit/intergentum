@@ -12,22 +12,29 @@ from kernel.notifications import SEVERITY_WARNING
 from modules.mcp_tools import schema, state
 
 MODULE = 'mcp_tools'
+#: Ключи записей входов `${input:…}` в `changed` события (набор сущностей `[inputs]`).
+INPUTS_PREFIX = 'inputs.'
 #: Обработчик сам событий не порождает: пересинхронизация и уведомления — задачей модуля.
 EMITS = ()
 
 
 def _without_bookkeeping(settings):
-    """Настройки без служебных полей, которые пишет сам модуль (состояние серверов и импортов, откуда сервер,
-    название клиента): их правка — отражение, не воля человека, и реакций на неё нет (иначе запись состояния будила бы
-    пересинхронизацию). Сравнение — с тем, что модуль уже принял, а не по ключам события: событие от записи состояния
-    может нести и чужую правку, сделанную в файле в ту же минуту, — по ключам она потерялась бы."""
+    """Настройки без того, что модуль пишет сам (состояние серверов и импортов, откуда сервер, название клиента, строки,
+    которые он заводит): их правка — отражение, не воля человека, и реакций на неё нет (иначе запись состояния будила бы
+    пересинхронизацию). Строка сервера с начальными значениями (включён, подъём и префикс — общие) действует так же,
+    как её отсутствие, — в сравнение не входит; так же строка выключенного клиента. Сравнение — с тем, что модуль уже
+    принял, а не по ключам события: событие от записи состояния может нести и чужую правку, сделанную в файле в ту же
+    минуту, — по ключам она потерялась бы."""
     servers = {name: dataclasses.replace(entry, status='', source='') for name, entry in settings.servers.items()}
-    imports = {name: dataclasses.replace(entry, status='', title='') for name, entry in settings.imports.items()}
+    servers = {name: entry for name, entry in servers.items() if entry != schema.ServerEntry()}
+    imports = {name: dataclasses.replace(entry, status='', title='') for name, entry in settings.imports.items()
+               if entry.enabled}
     return dataclasses.replace(settings, servers=servers, imports=imports)
 
 
 def _switches(settings):
-    return {name: entry.enabled for name, entry in settings.servers.items()}
+    """Выключенные серверы: нет строки — включён (умолчание строки)."""
+    return {name for name, entry in settings.servers.items() if not entry.enabled}
 
 
 async def on_settings_changed(payload):
@@ -47,6 +54,9 @@ async def on_settings_changed(payload):
         return None
     manager.settings = settings
     if previous is not None and _without_bookkeeping(previous) == _without_bookkeeping(settings):
+        # Значение входа `${input:…}` — секрет: в значениях его нет, смену называет только `changed` события.
+        if any(key.startswith(INPUTS_PREFIX) for key in payload.changed):
+            manager.retry_inputs()
         return None
     from modules.mcp_tools.configs import loading
     from modules.mcp_tools.handlers import watch
