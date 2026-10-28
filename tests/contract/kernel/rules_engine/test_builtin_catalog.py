@@ -377,6 +377,9 @@ CASES = {
     'dt.is_leap_year': [({}, datetime.datetime(2024, 3, 1), True), ({}, datetime.datetime(2026, 3, 1), False),
                         ({}, datetime.datetime(2000, 3, 1), True), ({}, datetime.datetime(1900, 3, 1), False)],
     'dt.now_asserts': 'special',
+    # --- activity (нужны вызывающий и родословная — test_builtin_activity.py) ---
+    'activity.is_ancestor_of_caller': 'special',
+    'activity.is_descendant_of_caller': 'special',
     # --- bytes ---
     'bytes.all_equal': [({'value': 0}, b'\x00\x00', True), ({'value': 0}, b'\x00\x01', False), ({'value': 0}, 'x', False)],
     'bytes.at_least_n_equal': [({'n': 2, 'value': 1}, b'\x01\x00\x01', True), ({'n': 3, 'value': 1}, b'\x01\x00\x01', False)],
