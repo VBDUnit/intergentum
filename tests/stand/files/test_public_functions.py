@@ -124,6 +124,27 @@ if __name__ == '__main__':
     unittest.main()
 
 
+class LargeRealFileTest(FilesStandCase):
+    """Асинхронная форма читает настоящий файл любого размера (тело поднимает ядро; больше порога вечной холодности —
+    ссылка на файл без копии в ОЗУ); синхронная — только в пределах `[binary].max_size` и говорит, что звать."""
+    KERNEL_OVERRIDES = {'block_always_cold_threshold': 8192}
+
+    async def test_async_reads_above_the_ceiling_and_sync_refuses(self):
+        path = os.path.join(self.workspace, 'pf_huge.bin')
+        data = bytes(range(256)) * 80
+        with open(path, 'wb') as handle:
+            handle.write(data)
+        settings = __import__(f'modules.{MODULE}.state', fromlist=['state']).SETTINGS
+        settings.binary.max_size = 4096                  # потолок модуля ниже файла
+        modules = self.kernel.modules
+        with as_module('tester'):
+            chunk = await modules.kernel_call_module_function_async('files', 'read_binary_file_pf_async', path)
+            self.assertEqual(bytes(await chunk.read_all_async()), data)
+            with self.assertRaises(OSError) as refused:
+                modules.kernel_call_module_function_non_atomic('files', 'read_binary_file_pf', path)
+        self.assertIn('read_binary_file_pf_async', str(refused.exception))
+
+
 class BinaryPublicFunctionsTest(FilesStandCase):
     async def test_a_real_file_is_not_read_whole_by_an_act(self):
         """Настоящий файл — дверью ядра «чанк из файла»: актом читается только шапка для распознавания, тело поднимает
