@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Просмотрщик архивов (арх archives §6 `.gui/viewers`, v26.136): ТОЛЬКО ДЕРЕВО — структура, а не содержимое файлов
+# (вердикт архитектора: показ не стоит распаковки недоверенного). Оглавление читает анализатор модуля в пуле воркеров;
+# бекенд — публичная функция модуля `render_archive_view`. Щелчок по члену ничего не распаковывает.
+name = "archive_viewer"
+types = [
+    "application/zip",
+    "application/x-tar",
+    "application/x-7z-compressed",
+    "application/vnd.rar",
+    "application/gzip",
+    "application/x-bzip2",
+    "application/x-xz",
+    "application/x-cpio",
+    "application/x-archive",
+]
+backend = "render_archive_view"
+scripts = ["view.js"]
+styles = ["view.css"]
+
+[options]
+interactive = true
+wants_wheel = false
+
+# Числа просмотрщика — кадру как есть (`viewer.options`); после перезапуска.
+[options.view]
+open_levels = 1         # сколько уровней папок раскрыто сразу
+row_px = 20             # высота строки дерева, пикселей

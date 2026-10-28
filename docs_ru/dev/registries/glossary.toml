@@ -809,6 +809,7 @@ effector = [
     "analyzer_any_typhon_code",
     "analyzer_any_typhon_expression",
     "analyzer_application_pdf_is_content",
+    "analyzer_archive_integrity",
     "analyzer_archive_is_content",
     "analyzer_document_is_content",
     "analyzer_image_is_content",
@@ -818,6 +819,7 @@ effector = [
     "converter_image_depth",
     "converter_image_metafile_to_svg",
     "converter_image_to_ascii",
+    "encoder_archive_zip",
     "encoder_image_apng",
     "encoder_image_gif",
     "encoder_image_jpeg",
@@ -860,8 +862,10 @@ tool = [
     "append_to_file",
     "apply_diff",
     "apply_patch",
+    "archive_create",
     "archive_extract",
     "archive_list",
+    "archive_test",
     "archive_tree",
     "assign_role",
     "assign_role_interroom",
@@ -1497,8 +1501,8 @@ setting = [
     "convention.child_tools",
     "convention.parent_tools",
     "convention.spawn_tools",
-    "create.default_compression",
-    "create.default_type",
+    "create.default_level",
+    "create.default_method",
     "create_agent.empty_max",
     "create_agent.empty_task",
     "create_agent.role",
@@ -1808,7 +1812,6 @@ setting = [
     "runtime.fingerprint",
     "runtime.interpreter",
     "runtime.unbuffered",
-    "safety.allow_unsafe_default",
     "safety.deny_dot_write",
     "sampling.delta_decay",
     "sampling.delta_snap",
@@ -1948,7 +1951,6 @@ setting = [
 
 notification = [
     "archives.broken_member",
-    "archives.codec_crashed",
     "archives.encrypted_no_password",
     "archives.unsafe_member_rejected",
     "autocompress.compress_failed",
@@ -2234,13 +2236,13 @@ kernel_class = 32
 global_variable = 5
 act = 151
 assertion = 226
-effector = 43
-tool = 237
+effector = 45
+tool = 239
 event_semantic = 44
 event_derived = 173
 event_module = 26
 meta_key = 92
-setting = 505
-notification = 233
+setting = 504
+notification = 232
 module = 43
 conflicts = 46

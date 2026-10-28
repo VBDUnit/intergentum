@@ -1,0 +1,11 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+html, body { margin: 0; padding: 0; background: transparent; font: 12px/1.4 system-ui, sans-serif; }
+body.dark { color: #ddd; } body.light { color: #222; }
+#head { padding: 4px 8px; opacity: .75; }
+#tree { padding: 0 8px 8px; overflow: auto; }
+.row { white-space: nowrap; cursor: default; }
+.row.folder { cursor: pointer; font-weight: 600; }
+.row .size { opacity: .6; margin-left: .6em; }
+.row .lock { margin-left: .4em; }
+#message { padding: 8px; opacity: .8; }

@@ -1,0 +1,418 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""
+archivelib.formats.rar.rar3_reader — ридер RAR3 (read-only).
+
+Контейнер, листинг и извлечение RAR 2.9–4.x. Метод store (0x30) — прямая копия;
+сжатые методы (0x31–0x35) распаковывает rar3_decoder. Многотомные архивы (тома
+передаются списком), solid-группы, шифрование -p и -hp.
+"""
+
+from .rar3_blocks import (
+    BLOCK_ARCHIVE, Rar3Block,
+    read_block_header, RAR3_SIGNATURE,
+    BLOCK_FILE, BLOCK_END, BLOCK_SUB, BLOCK_NEWSUB, M_STORE,
+)
+import zlib
+from .rar3_file import parse_file_header
+from .rar3_decoder import rar3_decompress, rar3_decompress_solid
+from .rar3_crypto import derive_key_iv, decrypt_cbc, aligned16
+import struct
+from ..base import Archive, MemberStream, Entry
+from ...safety import MemberKind
+from ...exceptions import CorruptArchive, UnsupportedFeature, PasswordRequired, BadPassword, MemberNotFound
+from ...veg import KIB_SHIFT
+
+# версии алгоритма, которые распаковывает rar3_decoder (29 — RAR 2.9..4.x; 36 —
+# та же схема в заголовках RAR 3.6+)
+_SUPPORTED_UNP_VER = (29, 36)
+from ...safety.content_policy import ContentPolicy, Crc32Checker
+
+
+class Rar3Archive(Archive):
+    """Ридер RAR 2.9/3.x."""
+
+    _FORMAT = "rar3"
+
+    def __init__(self, stream, creature, content_policy=None, password=None,
+                 volumes=None):
+        super().__init__(stream, creature, password=password)
+        self._cp = content_policy or ContentPolicy(strict=True)
+        self._by_name = {}
+        self._file_order = []       # fe в порядке архива (для solid-групп)
+        self._solid_cache = {}      # id группы → распакованный буфер группы
+        # многотомность: список потоков-томов (первый = self._stream)
+        self._volumes = [stream] + (volumes or [])
+        self._arc_flags = None      # флаги блока архива (читаются лениво)
+        self._hp = False            # заголовки зашифрованы (-hp)
+
+    def _archive_flags(self):
+        """Флаги блока архива: он не шифруется даже при -hp, читается без пароля."""
+        if self._arc_flags is None:
+            self._creature.stress(1, "rar3-archive-flags")
+            self._stream.seek(0)
+            if self._stream.read(7) != RAR3_SIGNATURE:
+                raise CorruptArchive("RAR3: bad signature")
+            arc = read_block_header(self._stream, 7, self._creature)
+            self._arc_flags = arc.flags if arc is not None and arc.type == BLOCK_ARCHIVE else 0
+        return self._arc_flags
+
+    @property
+    def is_solid(self):
+        return bool(self._archive_flags() & _MHD_SOLID)
+
+    @property
+    def headers_encrypted(self):
+        return bool(self._archive_flags() & _MHD_PASSWORD)
+
+    def _scan_entries(self):
+        self._stream.seek(0)
+        sig = self._stream.read(7)
+        if sig != RAR3_SIGNATURE:
+            raise CorruptArchive("RAR3: bad signature")
+
+        # ARCHIVE-блок (0x73): проверим флаг шифрования заголовков (0x0080)
+        arc = read_block_header(self._stream, 7, self._creature)
+        if arc is not None and arc.type == BLOCK_ARCHIVE and (arc.flags & _MHD_PASSWORD):
+            self._hp = True
+            return self._scan_encrypted_headers3(arc)
+
+        # многотомный скан: обойти все тома по порядку, склеить split-файлы.
+        # Entry строится после скана: у многотомного члена упакованный размер и
+        # CRC становятся итоговыми только на последнем томе.
+        members = []
+        pending_split = None    # fe, ожидающий продолжения в следующем томе
+        for vol_idx, vol in enumerate(self._volumes):
+            vol.seek(0)
+            vsig = vol.read(7)
+            if vsig != RAR3_SIGNATURE:
+                raise CorruptArchive(
+                    "RAR3: bad signature of volume {0}".format(vol_idx))
+            offset = 7
+            while True:
+                block = read_block_header(vol, offset, self._creature)
+                if block is None or block.type == BLOCK_END:
+                    break
+                if block.type == BLOCK_FILE:
+                    fe = parse_file_header(block, self._creature)
+                    seg = (vol, fe.data_offset, fe.pack_size)
+                    if fe.split_before and pending_split is not None:
+                        # продолжение файла из предыдущего тома — добавить сегмент.
+                        # CRC файла хранится в ПОСЛЕДНЕМ куске (где split_after=false)
+                        pending_split.segments.append(seg)
+                        pending_split.pack_size += fe.pack_size
+                        pending_split.crc = fe.crc
+                    else:
+                        # новый файл
+                        fe.segments = [seg]
+                        self._by_name[fe.name] = fe
+                        self._file_order.append(fe)
+                        members.append(fe)
+                        pending_split = fe
+                    if not fe.split_after:
+                        pending_split = None
+                elif block.type in (BLOCK_SUB, BLOCK_NEWSUB):
+                    pass
+                next_off = block.data_offset + (block.data_size or 0)
+                if next_off <= offset:
+                    raise CorruptArchive("RAR3: block chain does not advance")
+                offset = next_off
+
+        return [_entry_of3(fe) for fe in members]
+
+    def _scan_encrypted_headers3(self, arc):
+        """RAR3 -hp: соль(8) после ARCHIVE-блока, дальше зашифрованные заголовки.
+        Заголовок и данные каждого блока — отдельные CBC (один key/iv), выровнены 16."""
+        if self._password is None:
+            raise PasswordRequired("RAR3: archive headers are encrypted")
+        salt_off = arc.data_offset       # сразу после ARCHIVE-заголовка
+        self._stream.seek(salt_off)
+        salt = self._stream.read(8)
+        key, iv = derive_key_iv(self._password, salt, self._creature)
+        self._enc_key = key
+        self._enc_iv = iv
+
+        enc_start = salt_off + 8
+        # сюда втягивается ВЕСЬ остаток файла. Размер — вход от врага,
+        # поэтому кортизол поднимается ДО чтения, по заявленной длине. Держим
+        # заряженным всё время скана: буфер живёт до конца разбора.
+        self._stream.seek(0, 2)
+        _enc_len = max(self._stream.tell() - enc_start, 0)
+        self._creature.stress_field(_enc_len, "rar3-hp-size")
+        self._creature.charge(_enc_len, "rar3-hp-buf")
+        self._stream.seek(enc_start)
+        enc_all = self._stream.read()
+
+        entries = []
+        pos = 0
+        guard = 0
+        while pos + 16 <= len(enc_all):
+            guard += 1
+            # упорство вместо капа (см. RAR5 decrypt_headers_hp)
+            self._creature.stress(1 + (guard >> 6), "rar3-hp-header")
+            # расшифровать очередной блок-заголовок (свой CBC с iv)
+            chunk = enc_all[pos:pos + 512]
+            dec = decrypt_cbc(key, iv, chunk)
+            if len(dec) < 7:
+                break
+            crc, btype, flags, hsize = _unpack_block_head(dec)
+            if btype == BLOCK_END or hsize < 7:
+                break
+            # полный заголовок: hsize (+add_size если флаг)
+            add_size = 0
+            if flags & 0x8000:
+                add_size = _u32(dec, 7)
+            header_plain = dec[:hsize]
+            # выровненная длина зашифрованного заголовка
+            enc_hdr_len = aligned16(hsize)
+            data_enc_off = pos + enc_hdr_len
+            if btype == BLOCK_FILE:
+                fe = self._parse_encrypted_file(header_plain, add_size,
+                                                data_enc_off)
+                self._by_name[fe.name] = fe
+                entries.append(_entry_of3(fe, hp=True))
+            # следующий блок: после заголовка + выровненных данных
+            enc_data_len = aligned16(add_size) if add_size else 0
+            pos = data_enc_off + enc_data_len
+        self._enc_all = enc_all
+        if not entries:
+            raise BadPassword("RAR3: wrong password (headers could not be decrypted)")
+        return entries
+
+    def _parse_encrypted_file(self, header_plain, add_size, data_enc_off):
+        """Разобрать расшифрованный FILE-заголовок RAR3 → Rar3FileEntry-подобный."""
+        blk = _make_block(header_plain, add_size, data_enc_off)
+        fe = parse_file_header(blk, self._creature)
+        fe._enc_data_off = data_enc_off      # смещение зашифр. данных в enc_all
+        return fe
+
+
+    def open_member(self, name):
+        self._get_entries()
+        fe = self._by_name.get(name)
+        if fe is None:
+            raise MemberNotFound(name)
+        if fe.is_dir:
+            raise CorruptArchive("RAR3: {0!r} is a directory".format(name))
+        if fe.method != M_STORE and fe.unp_ver not in _SUPPORTED_UNP_VER:
+            raise UnsupportedFeature(
+                "RAR3: compression version {0} is not supported".format(fe.unp_ver))
+        if fe.encrypted:
+            if self._password is None:
+                raise PasswordRequired("RAR3: member {0!r} is encrypted".format(name))
+            if fe._enc_data_off is not None:
+                # -hp: данные — отдельный CBC тем же ключом, в буфере enc_all
+                enc = self._enc_all[fe._enc_data_off:fe._enc_data_off + aligned16(fe.pack_size)]
+                packed = decrypt_cbc(self._enc_key, self._enc_iv, enc, self._creature)
+            else:
+                # -p: ключ из пароля и соли файла
+                key, iv = derive_key_iv(self._password, fe.salt, self._creature)
+                packed = decrypt_cbc(key, iv, self._read_pack(fe), self._creature)
+            packed = packed[:fe.pack_size]
+            try:
+                if fe.method == M_STORE:
+                    out = packed[:fe.unp_size]
+                else:
+                    out = rar3_decompress(packed, fe.unp_size, self._creature)
+            except CorruptArchive:
+                raise BadPassword("RAR3: wrong password or damaged data ({0!r})".format(name))
+            if len(out) != fe.unp_size:
+                raise BadPassword("RAR3: wrong password or damaged data ({0!r})".format(name))
+            if fe.crc is not None and (zlib.crc32(out) & 0xFFFFFFFF) != fe.crc \
+                    and self._cp.verify_crc:
+                raise BadPassword("RAR3: wrong password ({0!r})".format(name))
+            return _Rar3MemStream(_entry_of3(fe, self._hp), self._creature, out)
+
+        if fe.method == M_STORE:
+            self._creature.stress(1, "rar3-open-store")
+            crc = Crc32Checker(fe.crc, name, self._cp)
+            return _Rar3StoreStream(
+                _entry_of3(fe, self._hp), self._creature, self._stream,
+                fe.data_offset, fe.pack_size, crc)
+
+        if fe.solid:
+            out = self._extract_solid(fe, name)
+            return _Rar3MemStream(_entry_of3(fe, self._hp), self._creature, out)
+        # методы 0x31-0x35: Unpack29 (LZ; PPMd-блоки → отдельный слой)
+        self._creature.stress(1 + (fe.pack_size >> 16), "rar3-read-pack")
+        packed = self._read_pack(fe)
+        out = rar3_decompress(packed, fe.unp_size, self._creature)
+        if fe.crc is not None:
+            if (zlib.crc32(out) & 0xFFFFFFFF) != fe.crc and self._cp.verify_crc:
+                raise CorruptArchive("RAR3: CRC mismatch for {0!r}".format(name))
+        return _Rar3MemStream(_entry_of3(fe, self._hp), self._creature, out)
+
+    def _read_pack(self, fe):
+        """Прочитать pack-данные файла, склеив сегменты из всех томов (multi-volume)."""
+        # pack_size заявлен заголовком (вход врага). Кортизол ДО чтения —
+        # иначе гигантский заявленный размер материализуется в память молча.
+        segs = getattr(fe, "segments", None)
+        total = fe.pack_size if not segs else sum(sz for (_v, _o, sz) in segs)
+        self._creature.charge(total, "rar3-pack-read")
+        try:
+            if not segs:
+                self._stream.seek(fe.data_offset)
+                return self._stream.read(fe.pack_size)
+            parts = []
+            for vol, off, size in segs:
+                vol.seek(off)
+                parts.append(vol.read(size))
+            return b"".join(parts)
+        finally:
+            self._creature.release(total)
+
+    def _extract_solid(self, fe, name):
+        """Извлечь файл из solid-группы.
+
+        Группа (от члена без флага solid до последнего члена с ним) распаковывается
+        при первом обращении целиком, одним непрерывным потоком, и кэшируется —
+        иначе чтение файлов по порядку распаковывало бы группу заново для каждого.
+        В LZ-поток идут только сжатые члены с данными: каталоги данных не имеют,
+        а store-члены копируются как есть и состояние распаковщика не трогают.
+        """
+        order = self._file_order
+        try:
+            idx = order.index(fe)
+        except ValueError:
+            raise MemberNotFound(name)
+        start = idx
+        while start > 0 and order[start].solid:
+            start -= 1
+        end = idx
+        while end + 1 < len(order) and order[end + 1].solid:
+            end += 1
+
+        cache = self._solid_cache.get(start)
+        if cache is not None:
+            return cache[idx]
+
+        packed_parts = []
+        sizes = []
+        lz_members = []
+        total = 0
+        for k in range(start, end + 1):
+            g = order[k]
+            self._creature.stress(1, "rar3-solid-member")
+            if g.is_dir or g.method == M_STORE or g.pack_size == 0:
+                continue
+            if g.unp_ver not in _SUPPORTED_UNP_VER:
+                raise UnsupportedFeature(
+                    "RAR3: compression version {0} is not supported".format(g.unp_ver))
+            packed_parts.append(self._read_pack(g))
+            sizes.append(g.unp_size)
+            lz_members.append(k)
+            total += g.unp_size
+
+        self._creature.stress(2 + (total >> 20), "rar3-solid-decompress")
+        full = rar3_decompress_solid(packed_parts, sizes, self._creature) if lz_members else b""
+
+        parts = {}
+        pos = 0
+        held = 0
+        for k in range(start, end + 1):
+            g = order[k]
+            if k in lz_members:
+                piece = full[pos:pos + g.unp_size]
+                pos += g.unp_size
+            elif g.is_dir:
+                piece = b""
+            else:
+                piece = self._read_pack(g)[:g.unp_size]
+                held += len(piece)
+            if g.crc is not None and self._cp.verify_crc and not g.is_dir:
+                if (zlib.crc32(piece) & 0xFFFFFFFF) != g.crc:
+                    raise CorruptArchive(
+                        "RAR3 solid: CRC mismatch for {0!r}".format(g.name))
+            parts[k] = piece
+        # кэш держит распакованную группу, пока открыт архив: кортизол по факту
+        # положенного, без учёта дельт
+        self._creature.charge(len(full) + held, "rar3-solid-cache")
+        self._solid_cache[start] = parts
+        return parts[idx]
+
+
+# флаги блока архива RAR 3.x
+_MHD_SOLID = 0x0008
+_MHD_PASSWORD = 0x0080
+
+
+def _entry_of3(fe, hp=False):
+    """Entry члена RAR 3.x. Метод: store или общий алгоритм RAR 2.9 (LZ или
+    PPMd выбираются внутри потока, заголовок их не различает)."""
+    name = fe.name.rstrip("/") if fe.is_dir else fe.name
+    if fe.is_dir:
+        return Entry(name=name, size_hint=fe.unp_size, is_dir=True,
+                     kind=MemberKind.DIR, mtime=fe.mtime or 0, packed_size=0,
+                     encrypted=hp)
+    return Entry(name=name, size_hint=fe.unp_size, is_dir=False,
+                 kind=MemberKind.FILE, mtime=fe.mtime or 0,
+                 packed_size=fe.pack_size,
+                 method="store" if fe.method == M_STORE else "rar3",
+                 crc32=fe.crc, encrypted=bool(fe.encrypted) or hp)
+
+
+class _Rar3StoreStream(MemberStream):
+    """Store (метод 0x30): данные лежат как есть, отдаём с проверкой CRC."""
+
+    def __init__(self, entry, creature, stream, offset, size, crc_checker):
+        super().__init__(entry, creature)
+        self._stream = stream
+        self._offset = offset
+        self._remaining = size
+        self._crc = crc_checker
+        self._pos = 0
+
+    def _read_chunk(self, size):
+        if self._remaining <= 0:
+            self._crc.finalize()
+            return b""
+        n = min(size, self._remaining)
+        self._stream.seek(self._offset + self._pos)
+        data = self._stream.read(n)
+        if not data:
+            self._crc.finalize()
+            return b""
+        self._creature.stress(1, "rar3-store-chunk")
+        self._creature.stress(len(data) >> KIB_SHIFT, "rar3-store-bytes")
+        self._pos += len(data)
+        self._remaining -= len(data)
+        self._crc.update(data)
+        if self._remaining <= 0:
+            self._crc.finalize()
+        return data
+
+
+class _Rar3MemStream(MemberStream):
+    """Готовые распакованные данные RAR3 в памяти."""
+
+    def __init__(self, entry, creature, data):
+        super().__init__(entry, creature)
+        self._data = data
+        self._off = 0
+
+    def _read_chunk(self, size):
+        if self._off >= len(self._data):
+            return b""
+        chunk = self._data[self._off:self._off + size]
+        self._off += len(chunk)
+        self._creature.stress(1, "rar3-mem-chunk")
+        self._creature.stress(len(chunk) >> KIB_SHIFT, "rar3-mem")
+        return chunk
+
+
+def _unpack_block_head(dec):
+    """crc16(2) + type(1) + flags(2) + size(2) из расшифрованного заголовка."""
+    return struct.unpack("<HBHH", dec[:7])
+
+
+def _u32(dec, off):
+    return struct.unpack("<I", dec[off:off + 4])[0]
+
+
+def _make_block(header_plain, add_size, data_offset):
+    """Собрать Rar3Block из расшифрованного заголовка RAR3."""
+    crc, btype, flags, hsize = struct.unpack("<HBHH", header_plain[:7])
+    return Rar3Block(
+        crc=crc, type=btype, flags=flags, head_size=hsize,
+        data_size=add_size, header_offset=0, data_offset=data_offset,
+        raw=header_plain)
