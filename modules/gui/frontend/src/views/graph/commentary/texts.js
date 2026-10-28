@@ -36,6 +36,11 @@ const EV = {
       { one: '{a}: reinforcements — {n} new subagent', other: '{a}: reinforcements — {n} new subagents' }],
     ['{a} делегирует: родилось {n}', '{a} delegates: {n} born'],
   ],
+  ask: [
+    ['{a} задался вопросом и ждёт ответа пользователя', '{a} has a question and waits for the user to answer'],
+    ['{a} спрашивает пользователя тулом {tool} и ждёт ответа', '{a} asks the user with the {tool} tool and waits for the answer'],
+    ['{a} ждёт, что ответит пользователь', '{a} waits for the user to answer'],
+  ],
   dialog: [
     ['{a} написал — адресат {b}', '{a} wrote — to {b}'],
     ['{a} и {b} переписываются', '{a} and {b} are talking'],

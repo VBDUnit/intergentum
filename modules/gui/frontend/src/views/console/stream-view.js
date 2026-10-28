@@ -52,6 +52,8 @@ export const createStreamView = instrumentView({
       const a = ctx.panel && ctx.panel.active;
       if (a && a.kind === 'file') mirror.mockDebug('fs_touch', { id: a.id });
     }, 'ghost');
+    // вопрос человеку от случайного агента (тул ask_user: вид ноды, мигание, значок у края)
+    add(row2, 'спросить человека', () => mirror.mockDebug('ask_user', {}), 'ghost');
     // субтитры режиссёра (отладка, на случай отката «рассказа»): рассказ о системе / только события
     const row3 = el('div', 'inst-row');
     row3.appendChild(el('span', 'inst-label', 'субтитры режиссёра'));

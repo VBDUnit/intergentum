@@ -10,7 +10,7 @@ import { STATUS } from '../command/schema.js';
 
 const LINES = [
   { ru: 'Это демо-мир: агенты здесь не думают, а читают стихи', en: 'This is a demo world: the agents here do not think, they read poems' },
-  { ru: 'Стихи в демо — общественное достояние, на двух языках', en: 'The poems in the demo are in the public domain, in two languages' },
+  { ru: 'В демо агенты не думают, лишь печатают стихи', en: 'In the demo the agents do not think, they only print poems' },
   { ru: 'Провайдер demo.lyrics выдуман: модель здесь — сборник стихов', en: 'The demo.lyrics provider is made up: the model here is a book of poems', when: [['agent']] },
   { ru: 'Демо-тулы ничего не делают: они просто отвечают через пару тактов', en: 'Demo tools do nothing: they just answer after a couple of ticks', when: [['tool']] },
   { ru: 'В демо субагенты рождаются по рулетке, а не по замыслу', en: 'In the demo subagents are born by roulette, not by design', when: [['birth'], ['kin']] },

@@ -51,6 +51,7 @@ import { createCommentator } from './commentary/commentator.js';
 import { pickTitle } from '../../files/settings/model.js';
 import { pickIdiom, shotMs, SHOT_MIN_S, createOperator, BEAD_WORLD } from './director-shots.js';
 import { NODE_SIZE } from './graph-binding.js';
+import { attentionOf } from './attention.js';
 
 // ── жар ──
 const HALF_MS = 9000;                 // полураспад жара
@@ -61,6 +62,7 @@ const BROOD_MS = 30000;               // «только что родились�
 const P3_MS = 10000, P3_BURST = 3;    // внезапное: ≥ P3_BURST рождений у одного родителя за P3_MS
 // ── области ──
 const MIN = { solo: 2.5, dialog: 3, brood: 2, crowdAgent: 1.2 };
+const ASK_BASE = 6;                   // тул задался вопросом к человеку — тихо, но важно: кандидат всегда, и заметный
 const WAIT_BASE = 3;                  // ожидание — кандидат всегда (базовый жар), очки скромнее активных областей
 const LINK_MIN_WORLD = 900;            // связь короче (между центрами, в мире) — не сцена: дуга низкая, боке и параллакса нет
 const LINK_BASE = 2;                  // связь без переписки — тоже кандидат (базовый жар), скромнее ожидания
@@ -126,14 +128,18 @@ export function rankRegions(snap) {
   const toolsOf = new Map();
   for (const x of snap.tools) { if (!toolsOf.has(x.emitter)) toolsOf.set(x.emitter, []); toolsOf.get(x.emitter).push(x.id); }
 
-  // solo — агент и его самые горячие тулы
+  // solo — агент и его самые горячие тулы; тул агента задался вопросом к человеку — герой плана он (snap.asking)
   for (const g of snap.agents) {
     const ha = heat(g.id);
     const tools = (toolsOf.get(g.id) || []).map((id) => [id, heat(id)]).sort((p, q) => q[1] - p[1]).slice(0, SOLO_TOOLS).filter((p) => p[1] > 0.05);
-    const h = ha + 0.5 * tools.reduce((s, p) => s + p[1], 0);
+    const ask = (toolsOf.get(g.id) || []).find((id) => snap.asking && snap.asking.has(id)) || null;
+    let h = ha + 0.5 * tools.reduce((s, p) => s + p[1], 0);
+    if (ask) h += ASK_BASE;
     if (h < MIN.solo) continue;
-    const hot = tools.length && tools[0][1] > ha * 0.5 ? tools[0][0] : null;
-    push('solo', 'solo:' + g.id, [g.id, ...tools.map((p) => p[0])], h, { a: g.id, tool: hot });
+    const hot = ask || (tools.length && tools[0][1] > ha * 0.5 ? tools[0][0] : null);
+    const ids = [g.id, ...tools.map((p) => p[0])];
+    if (ask && !ids.includes(ask)) ids.push(ask);
+    push('solo', 'solo:' + g.id, ids, h, { a: g.id, tool: hot, ask: !!ask });
   }
   // dialog — пара по импульсам
   for (const [a, b, hp] of snap.pairs) {   // a — кто писал последним (автор), b — кому
@@ -244,14 +250,19 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
 
   // ── снимок для слоя 1 ──
   function snapshot(now) {
-    const agents = [], tools = [], cards = [];
+    const agents = [], tools = [], cards = [], asking = new Set();   // asking — тулы, задавшиеся вопросом к человеку
     for (let a = 0; a < A.cap; a++) {
       if (!alive(a)) continue;
       const id = A.id[a];
       if (!isCard(id)) continue;   // узелки и тела, ещё летящие к месту, — не герои обычных сцен
       cards.push(id);
       if (A.kind[a] === KIND.AGENT) agents.push({ id, room: idOf(A.room[a]) });
-      else if (A.kind[a] === KIND.TOOL) { const e = idOf(A.emitter[a]); if (e) tools.push({ id, emitter: e }); }
+      else if (A.kind[a] === KIND.TOOL) {
+        const e = idOf(A.emitter[a]);
+        if (e) tools.push({ id, emitter: e });
+        const at = attentionOf(A.meta[a]);
+        if (at && at.icon === 'question') asking.add(id);
+      }
     }
     const live = new Set(agents.map((g) => g.id));
     const pl = [];
@@ -283,7 +294,7 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
         if (p && q) links.push([l.a, l.b, Math.hypot(q.x - p.x, q.y - p.y) / k]);   // длина в мире
       }
     }
-    return { now, agents, tools, cards, pairs: pl, broods, waits, links, heat: (id) => heat.get(id, now), shownAt: (k) => shown.get(k), pos };
+    return { now, agents, tools, asking, cards, pairs: pl, broods, waits, links, heat: (id) => heat.get(id, now), shownAt: (k) => shown.get(k), pos };
   }
 
   // ── субтитры ──
@@ -307,6 +318,7 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
     if (r.type === 'gui') return t(DT.guiOnly);
     const i = r.info;
     if (r.type === 'solo' && i.born) return t(i.born === 'agent' ? DT.bornAgent : DT.bornTool, { a: label(i.a) });
+    if (r.type === 'solo' && i.ask) return t(DT.ask, { a: label(i.a), tool: toolName(i.tool) });
     if (r.type === 'solo') return i.tool ? t(DT.soloTool, { a: label(i.a), tool: toolName(i.tool) }) : t(DT.solo, { a: label(i.a) });
     if (r.type === 'dialog') return t(DT.dialog, { a: label(i.a), b: label(i.b) });
     if (r.type === 'link') return t(DT.link, { a: label(i.a), b: label(i.b) });
@@ -335,7 +347,7 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
   // параметры подписи области — лениво (подписи активностей — на текущем языке)
   function paramsOf(r) {
     const i = r.info || {};
-    if (r.type === 'solo') return { a: label(i.a), tool: i.tool ? toolName(i.tool) : undefined };
+    if (r.type === 'solo') return { a: label(i.a), tool: i.tool ? toolName(i.tool) : undefined, ask: !!i.ask };
     if (r.type === 'brood') return { a: label(i.a), n: i.n };
     if (r.type === 'crowd') return { n: i.n };
     if (r.type === 'dialog' || r.type === 'link' || r.type === 'wait') return { a: label(i.a), b: label(i.b) };
