@@ -1618,6 +1618,7 @@ setting = [
     "limits.command_body_max",
     "limits.commands_per_line",
     "limits.connect_timeout_s",
+    "limits.copy_window_bytes",
     "limits.cortisol_cap_bytes",
     "limits.default_max_bytes_total",
     "limits.default_max_tokens_total",
@@ -2243,7 +2244,7 @@ event_semantic = 44
 event_derived = 173
 event_module = 26
 meta_key = 92
-setting = 504
+setting = 505
 notification = 232
 module = 43
-conflicts = 47
+conflicts = 46
