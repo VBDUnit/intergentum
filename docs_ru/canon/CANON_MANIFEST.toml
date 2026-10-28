@@ -45,7 +45,7 @@
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
 "docs_ru/canon/architecture/modules/architecture_module_archives.md" = "2ac19e854fefe335d94d2946cf4d74b2"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "3e921c5deeea0beb4ac30bf3c21a7227"
-"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "fc40c2be847fa8715b3d7c9f43d75ad8"
+"docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "86458905186ed4bf3b0e2964b220c05d"
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "020b9c5281ef7b87f614610036c36895"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "13d6e7a729bdc2577b81aa12b0caddb3"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "33b2375cd013255d7cc269182a30d1a2"
@@ -896,4 +896,9 @@ files = 153
 [[history]]
 date = "2026-10-28"
 verdict = "v26.132: дополнение ТЗ §10 настроек (решение архитектора 28.10) — событие изменения настроек выпускает дверь записи сразу и только при другой разнице, защита от рекурсии в ядре, смена секрета — событие с путём в changed; set тем же значением — не изменение; kernel_write_settings_async(rebase=True) — встречная запись не отказ, трёхстороннее слияние набора сущностей; mcp_tools пишет с rebase=True"
+files = 153
+
+[[history]]
+date = "2026-10-28"
+verdict = "v26.133: read_settings — аргумент full (полная копия для окна настроек gui: разметка всех языков, умолчания, секции, шапка; письмо сессии gui 28.10, решение владельца (а))"
 files = 153
