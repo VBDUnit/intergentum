@@ -52,7 +52,7 @@ from kernel.modules.context import (JOURNAL_ACT, JOURNAL_ASSERTION, JOURNAL_CAPT
 from kernel.modules.errors import (ProtectedSettingsError, ProtectedSettingsFileError, ModuleContextTransferError, ModuleLoadError, ModuleNotLoadedError,
                                    ModuleSettingsError, ModuleUnloadingError, ModulesAlreadyLoadedError,
                                    PublicFunctionClassError, PublicFunctionNotFoundError,
-                                   PublicFunctionRegistrationError)
+                                   PublicFunctionRegistrationError, SettingsChangedError)
 from kernel.modules.model import (ALL_MODULES_LOADED, KERNEL_SETTINGS_TARGET, MODULE_SETTINGS_CHANGED, ModuleSettingsChangedPayload, FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_CLASSES, PREPARE_UNLOAD, SettingsWriteOutcome,
                                   FUNCTION_NON_ATOMIC, KERNEL_SECTIONS, MODULE_LOADED, MODULE_LOADING,
                                   MODULE_UNLOADED, MODULE_UNLOADING, SETTINGS_FILE, STATE_DISABLED, STATE_DISCOVERED, STATE_LOADING,
@@ -65,7 +65,7 @@ from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_detached_kernel_task
 from kernel.tools.errors import ToolInUseError, ToolNotFoundError
 from sync import settings as sync_settings
-from sync.async_floor import AsyncAutoResetEvent
+from sync.async_floor import AsyncAutoResetEvent, AsyncLock
 from sync.atomic import Atomic
 from sync.collections_concurrent import ConcurrentDict
 from kernel.errors.boundary import report_boundary
@@ -83,6 +83,32 @@ CHANGE_MODULE_META = declare_operation_events('kernel_change_module_meta_atomic'
 
 #: Значения нет (не путать с `None` — у настроек ядра это законное значение).
 _ABSENT = object()
+
+
+def _merge_entities(origin, mine, fresh):
+    """Трёхстороннее слияние набора сущностей: `origin` — набор при чтении копии, `mine` — в копии, `fresh` — на
+    диске сейчас. Сущность и поле, которых копия не меняла, — из свежего; изменённые копией — из копии; удалённая
+    копией сущность удаляется."""
+    out = copy.deepcopy(fresh)
+    for name in set(origin) | set(mine):
+        before, after = origin.get(name), mine.get(name)
+        if before == after:
+            continue
+        if after is None:
+            out.pop(name, None)
+            continue
+        if not isinstance(after, dict) or not isinstance(before, dict) or not isinstance(out.get(name), dict):
+            out[name] = copy.deepcopy(after)
+            continue
+        entity = out[name]
+        for field in set(before) | set(after):
+            if before.get(field, _ABSENT) == after.get(field, _ABSENT):
+                continue
+            if field in after:
+                entity[field] = copy.deepcopy(after[field])
+            else:
+                entity.pop(field, None)
+    return out
 
 
 def _leaf_paths(tree, path=()):
@@ -213,6 +239,9 @@ class KernelModuleManager(KernelSubsystem):
         self._settings_store = SettingsStore(kernel, self._notify)
         #: Слитые значения целей, с которыми сравнивается следующее изменение файлов (`None` — ядро).
         self._settings_seen = ConcurrentDict('modules.settings_seen')
+        #: Слияние и сравнение с прошлым — по одному (дверь записи и наблюдатель): иначе слияние по старым файлам
+        #: могло бы лечь в «виденное» позже свежего и выпустить устаревшее событие (ТЗ §10 п.1).
+        self._settings_refresh = AsyncLock('modules.settings_refresh')
         #: Наблюдатель файлов настроек (ТЗ `TZ_kernel_settings_live` К3): изменение → событие, решает модуль.
         self._settings_watch = SettingsWatcher(kernel, self._settings_store, self._settings_file_changed_async,
                                                self._notify)
@@ -359,8 +388,13 @@ class KernelModuleManager(KernelSubsystem):
         return settings.values()
 
     async def _settings_file_changed_async(self, target):
-        """Файл цели изменился: слить заново и, если значения другие, — у ядра применить своё (`KernelConfig`), затем
-        событие; у модуля — событие под замком."""
+        """Файл цели изменился (наблюдатель) либо его записала дверь: слить заново и, если значения другие, — у ядра
+        применить своё (`KernelConfig`), затем событие; у модуля — событие под замком. Значения те же — ничего: лишних
+        событий и рекурсии модуль на своей же записи не получает (ТЗ §10 п.1)."""
+        async with self._settings_refresh.held(self._kernel.is_alive):
+            await self._refresh_settings_async(target)
+
+    async def _refresh_settings_async(self, target):
         key = KERNEL_SETTINGS_TARGET if target is None else target
         if target is not None:
             record = self._registry.get(target.casefold())
@@ -1220,15 +1254,48 @@ class KernelModuleManager(KernelSubsystem):
         caller = current_identity()
         return (await run_blocking(functools.partial(self._build_settings, target, with_current=False, caller=caller), sanity=self._settings_sanity()))[0]
 
-    async def kernel_write_settings_async(self, settings):
+    async def kernel_write_settings_async(self, settings, *, rebase=False):
         """Записать изменённую копию: только изменённые в ней ключи, всегда в папку пользователя. Копия снимается на
         входе; изменения перепроверяются по свежим умолчаниям; штамп — сверяется с диском под замком записи
         (`SettingsChangedError`). Ядро: валидаторы `KernelSettings`, вето, `live` — сразу, `restart` — после перезапуска,
-        `fixed` — отказ. Модуль: всё — `pending`, применяет модуль по событию. Вернуть `SettingsWriteOutcome`."""
+        `fixed` — отказ. Модуль: всё — `pending`, применяет модуль по событию. Вернуть `SettingsWriteOutcome`.
+
+        После записи дверь сразу сливает файлы и, если значения другие, выпускает событие изменения настроек — не
+        дожидаясь наблюдателя (ТЗ §10 п.1). `rebase=True` — встречная запись не отказ: копия читается заново, изменения
+        ложатся на неё, запись повторяется; повтор бывает, только если кто-то успел записать (ТЗ §10 п.3)."""
         if not isinstance(settings, Settings):
             raise TypeError(f'дверь записи настроек принимает копию Settings (из двери чтения), получено '
                             f'{type(settings).__name__}')
         copy_ = settings.copy()
+        while True:
+            try:
+                outcome = await self._write_settings_once_async(copy_)
+                break
+            except SettingsChangedError:
+                if not rebase:
+                    raise
+                copy_ = await self._rebased_async(copy_)
+        if outcome.applied or outcome.pending:
+            await self._settings_file_changed_async(copy_.target)
+        return outcome
+
+    async def _rebased_async(self, copy_):
+        """Изменения копии — на свежие настройки цели. Набор сущностей копия хранит целиком, поэтому на свежий набор
+        кладётся только его разница с прочитанным (по сущностям и полям): чужая правка соседней сущности, сделанная
+        между чтением и записью, остаётся."""
+        changes = copy_.pending_changes()
+        fresh = await self.kernel_read_settings_async(copy_.target)
+        for path, value in changes.values.items():
+            if fresh.entity_root(path) == path and isinstance(value, dict):
+                value = _merge_entities(changes.origins.get(path) or {}, value, fresh.get(path, {}))
+            fresh.set(path, value)
+        for path in changes.resets:
+            fresh.reset(path)
+        for path in changes.cleared:
+            fresh.clear_secret(path)
+        return fresh
+
+    async def _write_settings_once_async(self, copy_):
         target = copy_.target
         changes = copy_.pending_changes()
         caller = current_identity()

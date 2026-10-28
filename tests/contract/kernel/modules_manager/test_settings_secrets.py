@@ -218,3 +218,24 @@ class EntityWriteTest(_SecretsCase):
         again = await self.kernel.modules.kernel_read_settings_async(OWNER)
         self.assertEqual(again.get(('providers', 'delta', 'url')), 'https://delta-1992.invalid')
         self.assertIn('alpha', again.get('providers'), 'сущности поставки в наборе остались')
+
+
+class EntityRebaseTest(_SecretsCase):
+    """ТЗ §10 п.3: `rebase` у набора сущностей кладёт на свежий набор только разницу копии (по сущностям и полям) —
+    правка человека в соседней сущности, сделанная между чтением и записью, не затирается."""
+
+    async def test_rebase_keeps_a_neighbour_entity_change(self):
+        modules = self.kernel.modules
+        mine = await modules.kernel_read_settings_async(OWNER)
+        human = await modules.kernel_read_settings_async(OWNER)
+        human.set(('providers', 'alpha', 'url'), 'https://alpha-human-1992.invalid')
+        await modules.kernel_write_settings_async(human)
+        table = mine.get('providers')
+        table['gamma'] = {'url': 'https://gamma-0905.invalid'}
+        mine.set('providers', table)
+        mine.set(('providers', 'beta', 'url'), 'https://beta-mine.invalid')
+        await modules.kernel_write_settings_async(mine, rebase=True)
+        fresh = (await modules.kernel_read_settings_async(OWNER)).get('providers')
+        self.assertEqual(fresh['alpha']['url'], 'https://alpha-human-1992.invalid', 'правка человека цела')
+        self.assertEqual(fresh['beta']['url'], 'https://beta-mine.invalid')
+        self.assertEqual(fresh['gamma']['url'], 'https://gamma-0905.invalid')

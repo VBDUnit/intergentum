@@ -113,6 +113,27 @@ class CopySemanticsTest(unittest.TestCase):
         self.assertEqual(settings.pending_changes().values, {('port',): 7000})
 
 
+class SameValueTest(unittest.TestCase):
+    """ТЗ §10 п.2: `set` тем же значением — не изменение."""
+
+    def test_same_value_leaves_no_pending_change(self):
+        settings = make({'port': 9000})
+        settings.set('port', 9000)
+        settings.set(('limits', 'max'), 5)
+        changes = settings.pending_changes()
+        self.assertEqual((changes.values, changes.resets, changes.cleared), ({}, frozenset(), frozenset()))
+
+    def test_a_real_change_is_kept(self):
+        settings = make()
+        settings.set('port', 1992)
+        self.assertEqual(settings.pending_changes().values, {('port',): 1992})
+
+    def test_same_value_is_still_checked(self):
+        settings = make()
+        with self.assertRaises(SettingsValueError):
+            settings.set('status', '')                 # readonly, вызывающий — не владелец
+
+
 class ChecksTest(unittest.TestCase):
     def test_unknown_key(self):
         with self.assertRaises(SettingsValueError):

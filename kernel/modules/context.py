@@ -267,9 +267,10 @@ class ModuleContext:
         return await self._invoke_async(self._manager.kernel_read_default_settings_async, target)
 
     @async_door
-    async def kernel_write_settings_async(self, settings):
-        """Записать изменённую копию настроек (из двери чтения) — только изменённые ключи, в папку пользователя."""
-        return await self._invoke_async(self._manager.kernel_write_settings_async, settings)
+    async def kernel_write_settings_async(self, settings, *, rebase=False):
+        """Записать изменённую копию настроек (из двери чтения) — только изменённые ключи, в папку пользователя;
+        `rebase=True` — встречную запись не отказывать, а наложить изменения на свежие настройки."""
+        return await self._invoke_async(self._manager.kernel_write_settings_async, settings, rebase=rebase)
 
     @async_door
     async def kernel_set_settings_secret_async(self, target, path, value):

@@ -36,7 +36,9 @@ KERNEL_SECTION_MODULE = 'module'
 MODULE_DISABLED_PATH = (KERNEL_SECTION_MODULE, 'disabled')
 
 #: Что изменено в копии: значения по путям, сброшенные к умолчанию пути, стёртые секреты.
-PendingChanges = namedtuple('PendingChanges', 'values resets cleared')
+#: Изменения копии: `values` — заданные значения, `resets`, `cleared`; `origins` — значение каждого заданного пути на
+#: момент чтения (для трёхстороннего слияния при `rebase`, ТЗ §10 п.3).
+PendingChanges = namedtuple('PendingChanges', 'values resets cleared origins')
 
 _MISSING = object()
 _NUMBER_TYPES = ('int', 'float', 'percent', 'size', 'duration')
@@ -78,7 +80,7 @@ class Settings:
 
     __slots__ = ('_target', '_stamp', '_defaults_path', '_current_path', '_changed_since_start', '_storage', '_header',
                  '_defaults', '_values', '_present', '_markup', '_sections', '_entities', '_spares', '_secret_patterns',
-                 '_secrets_set', '_apply_class', '_caller', '_set', '_resets', '_cleared')
+                 '_secrets_set', '_apply_class', '_caller', '_set', '_resets', '_cleared', '_origins')
 
     # --- только чтение ---
 
@@ -177,8 +179,15 @@ class Settings:
     # --- изменения ---
 
     def set(self, path, value):
+        """Задать значение (проверка по разметке — всегда); то же значение, что уже в копии, — не изменение: до двери
+        записи такая копия не доходит (ТЗ `TZ_kernel_settings_storage_and_timers` §10 п.2)."""
         path = _path(path)
         self.check_value(path, value)
+        before = _lookup(self._values, path)
+        if before == value:
+            return
+        if path not in self._origins:
+            self._origins[path] = None if before is _MISSING else copy.deepcopy(before)
         _assign(self._values, path, copy.deepcopy(value))
         self._set[path] = copy.deepcopy(value)
         self._resets.discard(path)
@@ -202,7 +211,8 @@ class Settings:
         self._cleared.add(path)
 
     def pending_changes(self):
-        return PendingChanges(copy.deepcopy(self._set), frozenset(self._resets), frozenset(self._cleared))
+        return PendingChanges(copy.deepcopy(self._set), frozenset(self._resets), frozenset(self._cleared),
+                              copy.deepcopy(self._origins))
 
     def copy(self):
         twin = object.__new__(Settings)
@@ -375,7 +385,7 @@ def build_settings(*, target, defaults_text, current_values, storage, defaults_p
                        ('_entities', frozenset(entities)), ('_spares', frozenset(spares)),
                        ('_secret_patterns', frozenset(patterns)),
                        ('_secrets_set', frozenset(secrets_set)), ('_apply_class', apply_class), ('_caller', caller),
-                       ('_set', {}), ('_resets', set()), ('_cleared', set())):
+                       ('_set', {}), ('_resets', set()), ('_cleared', set()), ('_origins', {})):
         object.__setattr__(settings, name, item)
     return settings, result
 

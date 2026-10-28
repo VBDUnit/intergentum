@@ -38,6 +38,9 @@ class Settings:
 
 
 class LiveSettingsCase(ModulesAsyncContractCase):
+    #: Период грубых часов ядра — такт наблюдателя настроек.
+    PERIOD = PERIOD_MS
+
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.folder = writable_set_folder('settings_write')
@@ -45,7 +48,7 @@ class LiveSettingsCase(ModulesAsyncContractCase):
         self.settings_dir = self.tmp_dir()
         self.kernel_path = os.path.join(self.settings_dir, 'kernel', 'settings.toml')
         self.kernel = self.make_modules_kernel(launch=LaunchConfiguration(settings_dir=self.settings_dir),
-                                               kernel_language='ru', kernel_clock_period_ms=PERIOD_MS)
+                                               kernel_language='ru', kernel_clock_period_ms=self.PERIOD)
         self.kernel.modules.kernel_load_modules_non_atomic(self.folder, {})
         self.kernel.kernel_attach_event_loop_non_atomic()
         self.ctx = module_state(MODULE).CTX
@@ -175,3 +178,70 @@ class KernelFileTest(LiveSettingsCase):
         self.put('kernel_language = "en"\n', self.kernel_path)
         await self.changed('kernel')
         self.assertEqual(self.kernel.config.kernel_config_pending_atomic(), {'kernel_language': 'en'})
+
+
+class DoorEventTest(LiveSettingsCase):
+    """ТЗ §10 п.1 (решение архитектора 28.10, вопрос 1 (а)): событие изменения настроек выпускает сама дверь записи —
+    сразу, не дожидаясь такта наблюдателя (часы здесь медленные: наблюдатель за тест не тикнет); значения те же —
+    события нет; наблюдатель следом повтора не даёт."""
+
+    #: Медленные часы: наблюдатель за тест не тикнет — событие может прийти только от двери.
+    PERIOD = 60_000
+
+    async def write(self, target, changes, **flags):
+        with as_module('tester'):
+            settings = await self.kernel.modules.kernel_read_settings_async(target)
+            for path, value in changes.items():
+                settings.set(path, value)
+            return await self.kernel.modules.kernel_write_settings_async(settings, **flags)
+
+    async def test_the_write_door_raises_the_event_at_once_and_only_on_a_real_change(self):
+        await self.write(MODULE, {('limits', 'max_items'): 1992})
+        mine = [e for e in self.events if e.module == MODULE]
+        self.assertEqual(len(mine), 1, 'событие — от двери, до такта наблюдателя')
+        self.assertEqual(mine[0].changed, ('limits.max_items',))
+        self.assertEqual(mine[0].values['limits']['max_items'], 1992)
+        await self.write(MODULE, {('limits', 'max_items'): 1992})
+        self.assertEqual(len([e for e in self.events if e.module == MODULE]), 1, 'то же значение — события нет')
+
+    async def test_the_watcher_after_the_door_stays_silent(self):
+        await self.write(MODULE, {('limits', 'ratio'): 0.25})
+        await self.kernel.modules._settings_file_changed_async(MODULE)      # как такт наблюдателя по этому файлу
+        self.assertEqual(len([e for e in self.events if e.module == MODULE]), 1)
+
+    async def test_kernel_target_raises_its_event_through_the_door(self):
+        await self.write(None, {('kernel_language',): 'en'})
+        kernel_events = [e for e in self.events if e.module != MODULE]
+        self.assertEqual(len(kernel_events), 1)
+        self.assertIn('kernel_language', kernel_events[0].changed)
+
+
+class RebaseTest(LiveSettingsCase):
+    """ТЗ §10 п.3 (вопрос 2): флаг `rebase` двери записи — встречная запись не отказ: изменения копии ложатся на
+    свежие настройки."""
+
+    async def test_stale_copy_is_refused_without_the_flag_and_rebased_with_it(self):
+        from kernel.modules import SettingsChangedError
+        modules = self.kernel.modules
+        with as_module('tester'):
+            stale = await modules.kernel_read_settings_async(MODULE)
+            other = await modules.kernel_read_settings_async(MODULE)
+            other.set(('limits', 'label'), 'other-0905')
+            await modules.kernel_write_settings_async(other)
+            stale.set(('limits', 'max_items'), 1992)
+            with self.assertRaises(SettingsChangedError):
+                await modules.kernel_write_settings_async(stale.copy())
+            await modules.kernel_write_settings_async(stale, rebase=True)
+            fresh = await modules.kernel_read_settings_async(MODULE)
+        self.assertEqual((fresh.get(('limits', 'max_items')), fresh.get(('limits', 'label'))), (1992, 'other-0905'),
+                         'обе записи на месте: своя легла поверх чужой')
+
+    async def test_context_door_takes_the_flag(self):
+        stale = await self.ctx.kernel_read_settings_async(MODULE)
+        other = await self.ctx.kernel_read_settings_async(MODULE)
+        other.set(('limits', 'label'), 'ctx-1992')
+        await self.ctx.kernel_write_settings_async(other)
+        stale.set(('limits', 'ratio'), 0.75)
+        await self.ctx.kernel_write_settings_async(stale, rebase=True)
+        fresh = await self.ctx.kernel_read_settings_async(MODULE)
+        self.assertEqual((fresh.get(('limits', 'ratio')), fresh.get(('limits', 'label'))), (0.75, 'ctx-1992'))

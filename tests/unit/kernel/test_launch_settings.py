@@ -7,28 +7,27 @@
 import contextlib
 import io
 import os
-import tempfile
 import unittest
 
 from kernel.launch_config import LaunchConfiguration
 from launch.main import _settings
 from launch.small_file_reader import SmallFileReader
+from tests._support import world
 
 
 class LaunchSettingsTest(unittest.TestCase):
     def settings(self, current):
-        folder = tempfile.mkdtemp(prefix='launch-settings-')
-        self.addCleanup(__import__('shutil').rmtree, folder, True)
-        os.makedirs(os.path.join(folder, 'kernel'))
-        with open(os.path.join(folder, 'kernel', 'settings.toml'), 'w', encoding='utf-8') as stream:
-            stream.write(current)
+        folder = world.make_temp_dir('launch-settings-')
+        self.addCleanup(world.remove_tree, folder, True)
+        world.makedirs(os.path.join(folder, 'kernel'))
+        world.write_text(os.path.join(folder, 'kernel', 'settings.toml'), current)
         trace, errors = io.StringIO(), io.StringIO()
         with contextlib.redirect_stderr(errors):
             result = _settings(LaunchConfiguration(settings_dir=folder), SmallFileReader(max_bytes=1 << 20, trace=trace))
         return result, errors.getvalue()
 
     def test_spare_keys_of_the_current_file_apply(self):
-        swap = os.path.join(tempfile.gettempdir(), 'swap-1992')
+        swap = os.path.join(world.temp_root(), 'swap-1992')
         settings, trace = self.settings(f'block_swap_dir = "{swap}"\nkernel_language = "ru"\n')
         self.assertEqual(settings.block_swap_dir, swap)
         self.assertEqual(settings.kernel_language, 'ru')

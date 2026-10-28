@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "0d32250adf748bf2017611490a3941b5"
+kernel_hash = "05dc922ac9c57842005ad5b62460c029"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -176,19 +176,19 @@ kernel_hash = "0d32250adf748bf2017611490a3941b5"
 "kernel/lib/yaml/strict.py" = "b7a80fe26fd1667ef24e317f9ec313a3"
 "kernel/lock.py" = "96b71b60f907678dbc6c14a588f2f333"
 "kernel/modules/__init__.py" = "de18570274d5b89acafa5ceeff198a5c"
-"kernel/modules/context.py" = "f1475c85ef2dfe678d6b590eaf317279"
+"kernel/modules/context.py" = "2f9ee4bfb43b07bf56ea55aa7554e94f"
 "kernel/modules/discovery.py" = "b4ce05fa98e7365f52c9deef2ad51e1f"
 "kernel/modules/doors.py" = "ea43a18d6f838ac5170b66d6c95972dd"
 "kernel/modules/errors.py" = "75e33b42c9a7d97cd194ab4d5626910a"
 "kernel/modules/loader.py" = "3512a11b09dd1a50223fe30e69ddd882"
-"kernel/modules/manager.py" = "b33628bdc33cbdeb72de12cd2d83db6b"
+"kernel/modules/manager.py" = "c6d28ce443d5d9371f92e959758e0965"
 "kernel/modules/model.py" = "652bf550e765f5073031fa18f72bba74"
 "kernel/modules/protected.py" = "445b040b90dfa6802b609f04d7bcce51"
 "kernel/modules/protected_container.py" = "adb95c8aeba42811526586b40d4d51d7"
 "kernel/modules/protected_remote.py" = "a87fb23f797c6627821377a103cc0036"
-"kernel/modules/protocol.py" = "95a0113e4c273bfe0257a127a74e4e5d"
+"kernel/modules/protocol.py" = "b61aea9ed38806e41b9001fea0418add"
 "kernel/modules/remote.py" = "3a8ec5c1a2a46eec9c07636ca1d555ca"
-"kernel/modules/settings_model.py" = "88f954cd5fb4bbce0118b77fb6984973"
+"kernel/modules/settings_model.py" = "b1da882bae355a8876b0c0c2a1cb977e"
 "kernel/modules/settings_secrets.py" = "fdbb0c9aa398f09a379a7d893cac4aab"
 "kernel/modules/settings_store.py" = "f4dfb260a748b1cd201e7c155cb300ed"
 "kernel/modules/settings_watch.py" = "b5678d0dc50105e27b5e156cfb53ba82"
