@@ -17,7 +17,7 @@
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "00f8fdda194d6f4e9b78a2556b27f802"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "074fcdcec860875f82ff6b61d21e1ca7"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "95668f8c58a346443cd3a6f60af076fa"
-"docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "4897c8ec57baeae71d9a6776e6d7a189"
+"docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "0a52138ed94edec8c9d118649335d629"
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "6971ce83bb2885c59c21a74e8ce11e37"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
@@ -96,7 +96,7 @@
 "docs_ru/canon/concept/kernel/concept_040_kernel.md" = "b3076b1572eb5e28c9cde99c99bf713b"
 "docs_ru/canon/concept/kernel/concept_041_external_acts.md" = "5b2a0b55f91fcfd732f8b1cd5f40a825"
 "docs_ru/canon/concept/kernel/concept_042_kernel_rules_engine.md" = "dd859720779707dd2ee750d1050e23d7"
-"docs_ru/canon/concept/kernel/concept_043_kernel_multimodal.md" = "9c8e111bd710067ef3b533f9ea2a84a8"
+"docs_ru/canon/concept/kernel/concept_043_kernel_multimodal.md" = "0fb7c8cef75802dd45a1775ef3da9e16"
 "docs_ru/canon/concept/kernel/concept_044_kernel_tools.md" = "6ab6658998dd0f4751930ffe068867a0"
 "docs_ru/canon/concept/kernel/concept_050_events.md" = "baa9e623c804ef4c9c80cf6d0c3e5e26"
 "docs_ru/canon/concept/kernel/concept_060_modules.md" = "0346ddc2d481a57924b536b704db1975"
@@ -931,4 +931,9 @@ files = 153
 [[history]]
 date = "2026-10-28"
 verdict = "v26.139: решения архитектора/владельца 28.10 — «извлекателя» среди видов эффекторов нет (шесть видов, по слову на вид): разбор контейнера — немаршрутизируемый конвертер converter_<тип>_extract (у входа несколько выходов только при routable=false) — концепт и арх 043, документы, архивы, универсальный доступ, навыки; .inference_politics документов и архивов сняты (стоковый финал инференса сам кладёт плашку; инвариант — эффекторы не маршрутизируются, пока модуль не хочет доставки)"
+files = 153
+
+[[history]]
+date = "2026-10-28"
+verdict = "v26.140: решение архитектора 28.10 — в концепте и арх 043 отдельный абзац: извлекатель — частный случай конвертера, упаковка в контейнер — тоже конвертер; видов эффекторов ровно шесть"
 files = 153
