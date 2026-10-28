@@ -2,7 +2,14 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Чтение снимка ленты для сборки (арх §7.1): мета сообщения — по имени ключа в любой видимой области (писатели ключей
 разные: `type` — глобальный, `answer` — полулокальный распознавателя, `inference.field` — полулокальный инференса);
-слот — канон 110 §1 в проекции инференса (0 чанков + `answer`); текст чанков — с вложениями видимой формой (010 §6)."""
+слот — канон 110 §1 в проекции инференса (0 чанков + `answer`); текст чанков — по формам политики конвертации
+(арх §7.3; `conversion/prepare.py`), без формы — текстовый как есть, бинарный видимой формой (010 §6).
+
+Содержимое реплики — строка, если вложений нет (запрос текстовой модели байт в байт прежний), иначе список частей:
+`{'type': 'text', 'text'}` и нативные вложения `{'type': <семейство типа — image, audio…>, 'media_type', 'data',
+'name'}`; соседние тексты склеиваются переводом строки."""
+
+from modules.inference.conversion.prepare import FORM_DROP, FORM_NATIVE
 
 ANSWER_KEY = 'answer'
 TYPE_KEY = 'type'
@@ -54,12 +61,52 @@ def is_slot(message, values=None):
     return not message.chunks and values.get(ANSWER_KEY) is True
 
 
-def chunk_text(chunk):
-    """Текст чанка для модели: текстовый — сам текст, бинарный и заглушка — видимое имя."""
+def chunk_text(chunk, forms=None):
+    """Текст чанка для модели: форма политики (нативное вложение здесь — видимым именем), без формы — текстовый как
+    есть, бинарный видимым именем; выброшенный — `None`."""
+    form = forms.get(str(chunk.id)) if forms else None
+    if form is not None:
+        if form.kind == FORM_DROP:
+            return None
+        return form.name if form.kind == FORM_NATIVE else form.text
     text = getattr(chunk, 'text', None)
     return text if text is not None else chunk.visible_name
 
 
-def plain_text(message):
-    """Текст сообщения «мира»: чанки подряд, вложения — видимым именем, разделитель — перевод строки."""
-    return '\n'.join(chunk_text(chunk) for chunk in message.chunks)
+def plain_text(message, forms=None):
+    """Текст сообщения: чанки подряд, разделитель — перевод строки; нативные вложения — видимым именем."""
+    return '\n'.join(text for text in (chunk_text(chunk, forms) for chunk in message.chunks) if text is not None)
+
+
+def content(message, forms=None):
+    """Содержимое реплики «мира»: строка без нативных вложений, иначе список частей."""
+    parts = []
+    texts = []
+    for chunk in message.chunks:
+        form = forms.get(str(chunk.id)) if forms else None
+        if form is not None and form.kind == FORM_NATIVE:
+            if texts:
+                parts.append({'type': 'text', 'text': '\n'.join(texts)})
+                texts = []
+            parts.append({'type': form.media_type.split('/', 1)[0], 'media_type': form.media_type, 'data': form.data,
+                          'name': form.name})
+            continue
+        text = chunk_text(chunk, forms)
+        if text is not None:
+            texts.append(text)
+    if not parts:
+        return '\n'.join(texts)
+    if texts:
+        parts.append({'type': 'text', 'text': '\n'.join(texts)})
+    return parts
+
+
+def joined(first, second, glue='\n\n'):
+    """Склейка двух содержимых реплики (строк или списков частей)."""
+    if isinstance(first, str) and isinstance(second, str):
+        return first + glue + second
+    head = [{'type': 'text', 'text': first}] if isinstance(first, str) else list(first)
+    tail = [{'type': 'text', 'text': second}] if isinstance(second, str) else list(second)
+    if head and tail and head[-1]['type'] == 'text' and tail[0]['type'] == 'text':
+        return head[:-1] + [{'type': 'text', 'text': head[-1]['text'] + glue + tail[0]['text']}] + tail[1:]
+    return head + tail

@@ -224,3 +224,24 @@ economy_default_cloud = 1
 #@ title = { ru = "Уровень экономии локальных по умолчанию", en = "Default economy level, local" }
 #@ default = 0
 economy_default_local = 0
+
+#@ title = { ru = "Подготовка вложений для модели", en = "Preparing attachments for the model" }
+#@ help = { ru = "Как картинки и другие вложения беседы попадают к модели: правила оператора, затем правила модулей содержимого (папки .inference_politics), затем стоковые.", en = "How pictures and other attachments of the conversation reach the model: operator rules, then the rules of content modules (.inference_politics folders), then the stock ones." }
+#@ advanced = true
+[multimodal.policy]
+#@ title = { ru = "Брать правила модулей", en = "Use module rules" }
+#@ help = { ru = "Выкл — правила из папок .inference_politics модулей не собираются: остаются правила оператора и стоковые (вложения — заглушками).", en = "Off — rules from the .inference_politics folders of modules are not collected: only operator and stock rules remain (attachments as stubs)." }
+#@ default = true
+extensible = true
+#@ title = { ru = "Проходов подготовки на вложение", en = "Preparation passes per attachment" }
+#@ help = { ru = "Результат конвертации проходит правила заново; больше проходов — ошибка конфигурации правил.", en = "A conversion result goes through the rules again; more passes are a rule configuration error." }
+#@ default = 4
+max_passes = 4
+#@ title = { ru = "Помнить подготовленных вложений", en = "Prepared attachments to remember" }
+#@ help = { ru = "Сколько подготовленных форм вложений держать в памяти, чтобы не конвертировать заново при каждом ответе.", en = "How many prepared attachment forms to keep in memory so as not to convert them again for every answer." }
+#@ default = 6546
+cache_entries = 6546
+#@ title = { ru = "Правила оператора", en = "Operator rules" }
+#@ help = { ru = "Список правил [[conversion]]: when — дерево утверждений над вложением и моделью, action — что сделать. Стоят раньше правил модулей.", en = "A list of [[conversion]] rules: when — an assertion tree over the attachment and the model, action — what to do. They come before the module rules." }
+#@ default = []
+conversion = []

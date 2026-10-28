@@ -13,6 +13,9 @@ from kernel.acts import names as act_names
 DIALECTS_FILE = os.path.join('data', 'dialects.toml')
 #: Консервативное окно контекста, когда о модели не известно ничего (арх §4.1 слой 4).
 DEFAULT_CONTEXT_WINDOW = 8192
+#: Консервативные модальности входа, когда о модели не известно ничего: только текст — картинку модель получает,
+#: только если оператор или карточка сказали, что она видит.
+DEFAULT_MODALITIES = ('text',)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -48,6 +51,9 @@ class ModelInfo:
     sampling_sources: dict = dataclasses.field(default_factory=dict)
     #: Адрес карточки производителя, давшей выборку; пусто — карточка не подошла.
     card_source: str = ''
+    #: Модальности входа и разделы пределов контента по модальностям (§4.1; разделы инференс не интерпретирует).
+    modalities: tuple = DEFAULT_MODALITIES
+    limits: dict = dataclasses.field(default_factory=dict)
 
 
 def load_dialects(ctx, folder):
@@ -176,4 +182,6 @@ def model_info(settings, quirks, model, cards=()):
                                       else quirks.tools_placement),
                      continuation_style=(override.continuation_style if override and override.continuation_style
                                          else 'none'),
-                     sampling=sampling, sampling_sources=sources, card_source=card.source if card else '')
+                     sampling=sampling, sampling_sources=sources, card_source=card.source if card else '',
+                     modalities=tuple(override.modalities) if override and override.modalities else DEFAULT_MODALITIES,
+                     limits=dict(override.limits) if override else {})

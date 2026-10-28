@@ -11,11 +11,17 @@
 реплик — `reasoning_content` только там, где диалект требует эха. Порядок ключей фиксирован кодом: один запрос — одни
 байты (кеш-инвариант §7.2).
 
+Вложения: реплика со списком частей — `content` частями `text` и `image_url` (data-URL base64; доставляемые типы —
+`IMAGE_TYPES`), без вложений — строкой, как была. Ответ тула картинку нести не может (Chat Completions принимает в
+`role=tool` только текст): у него остаётся текст и имена вложений, а сами картинки уходят репликой пользователя сразу
+после ответов тулов — каждая с подписью своим именем.
+
 Парсер потока: строки `data:` копятся до пустой строки (граница события SSE), комментарии `:` пропускаются, `[DONE]` —
 конец; дельта `choices[0].delta` — текст `content`, рассуждения `reasoning_content` / `reasoning`, `tool_calls[i]` —
 накопление `id` / `function.name` / `function.arguments` по индексу; вызовы уходят наружу собранными, по порядку
 индексов, когда пришла причина конца (`finish_reason`) или конец потока; аргументы не разобрались — сырой вызов.
 Событие `{"error": …}` в теле — терминальная ошибка потока; поток кончился без конца — обрыв сети."""
+import base64
 import json
 
 from modules.inference.providers.errors import StreamBodyError
@@ -30,6 +36,8 @@ USAGE_PATHS = (('input', ('prompt_tokens',)), ('output', ('completion_tokens',))
 #: Ключи рассуждений в дельте: DeepSeek, vLLM, LM Studio — `reasoning_content`; OpenRouter — `reasoning`.
 REASONING_KEYS = ('reasoning_content', 'reasoning')
 ROLE_TOOL = 'tool'
+#: Картинки, которые Chat Completions принимает частью `image_url` (data-URL).
+IMAGE_TYPES = frozenset(('image/png', 'image/jpeg', 'image/gif', 'image/webp'))
 
 
 #: Способы `continuation` у OpenAI-совместимых движков (арх §17а): полуответ — последней репликой ассистента;
@@ -48,8 +56,17 @@ def serialize(request, quirks):
     messages = []
     if request.get('system'):
         messages.append({'role': 'system', 'content': request['system']})
+    pending = []
     for item in request.get('messages', ()):
+        if item['role'] != ROLE_TOOL and pending:
+            messages.append({'role': 'user', 'content': pending})
+            pending = []
+        if item['role'] == ROLE_TOOL and not isinstance(item.get('content', ''), str):
+            pending += [part for attachment in item['content'] if attachment['type'] != 'text'
+                        for part in _content([{'type': 'text', 'text': attachment['name']}, attachment])]
         messages.append(_message(item, quirks))
+    if pending:
+        messages.append({'role': 'user', 'content': pending})
     style = request.get('continuation')
     if style == 'prefix_flag':
         messages[-1]['prefix'] = True
@@ -74,11 +91,32 @@ def serialize(request, quirks):
     return _dumps(body)
 
 
+def _content(content):
+    """Содержимое реплики: строка как есть; части — `text` и `image_url` с data-URL."""
+    if isinstance(content, str):
+        return content
+    out = []
+    for part in content:
+        if part['type'] == 'text':
+            out.append({'type': 'text', 'text': part['text']})
+        else:
+            encoded = base64.b64encode(part['data']).decode('ascii')
+            out.append({'type': 'image_url', 'image_url': {'url': f'data:{part["media_type"]};base64,{encoded}'}})
+    return out
+
+
+def _tool_text(content):
+    """Текст ответа тула: строка как есть; у частей — тексты и имена вложений (сами вложения едут репликой после)."""
+    if isinstance(content, str):
+        return content
+    return '\n'.join(part['text'] if part['type'] == 'text' else part['name'] for part in content)
+
+
 def _message(item, quirks):
     role = item['role']
     if role == ROLE_TOOL:
-        return {'role': ROLE_TOOL, 'tool_call_id': item['tool_call_id'], 'content': item.get('content', '')}
-    out = {'role': role, 'content': item.get('content', '')}
+        return {'role': ROLE_TOOL, 'tool_call_id': item['tool_call_id'], 'content': _tool_text(item.get('content', ''))}
+    out = {'role': role, 'content': _content(item.get('content', ''))}
     calls = item.get('tool_calls')
     if calls:
         out['tool_calls'] = [{'id': call['id'], 'type': 'function',

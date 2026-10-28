@@ -6,13 +6,15 @@
 лента агента точно, `/mnt/temp/` и `/mnt/results/` — лента самого тула (единое правило с распознавателем, `044`).
 Вне области — честная ошибка текстом.
 
-Вид для модели: текстовый чанк — его текст; бинарный — маршрутизатор `043` в `text/plain` (карточки моделей этого
-захода знают только текст); пути нет — честный ответ, что вложение этой модели не открыть.
+Вид для модели: текстовый чанк — его текст; бинарный — маршрутизатор `043` в `text/plain` от типа по байтам (подсказка
+бывает пустой и лживой: вынутый из архива файл приходит «двоичными данными»; ТЗ 2.2г §1 п.9); пути нет — честный ответ,
+что вложение этой модели не открыть.
 
 Снапшот-контракт — рестарт (чтение и конвертация идемпотентны); таймаут — 3600 с (`APPENDIX_tool_timeouts`)."""
 from kernel.multimodal import EffectorRouteError
 from kernel.tools import ToolArgument
 from modules.inference import state
+from modules.inference.conversion import prepare
 
 NAME = 'open_attachment'
 TIMEOUT = 3600
@@ -69,13 +71,14 @@ async def body(file_id):
     text = getattr(chunk, 'text', None)
     if text is not None:
         return text
+    content_type = await prepare.content_type_async(ctx, chunk)
     try:
-        chain = ctx.kernel_find_route_non_atomic(chunk.type_hint or '', TEXT_TYPE)
+        chain = ctx.kernel_find_route_non_atomic(content_type, TEXT_TYPE)
     except EffectorRouteError:
         chain = None
     if chain is None:
-        return f'Attachment {file_id} ({chunk.type_hint or "unknown type"}) cannot be opened for this model.'
-    result = await chain.run_async(chunk)
+        return f'Attachment {file_id} ({content_type}) cannot be opened for this model.'
+    result = await chain.run_async(await prepare.typed_async(ctx, chunk, content_type))
     converted = getattr(result, 'text', None)
     return converted if converted is not None else result
 

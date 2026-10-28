@@ -1,0 +1,263 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Прогон политики конвертации по чанкам диапазона (арх §7.3–§7.4; ТЗ 2.2г §1 п.2–7): каждый чанк → готовая форма
+для сборщика запроса — текст, нативное вложение, заглушка (видимая форма исходного чанка) или ничего.
+
+Данные условия — словарь-четвёрка: `chunk` — сам чанк (утверждения `chunk.*` и распознавания контент-модулей работают
+по нему как есть), `type` — тип по байтам (дверь распознавания ядра; не распознан или неоднозначен — подсказка чанка),
+`provider`, `model` (`name`, `modalities`, `limits`), `economy`. Правила — по порядку уровней, первое сработавшее
+применяется. Результат `convert_*` — новый чанк, он прогоняется заново; терминалы — действия без конвертации и «эффектор
+вернул тот же чанк» (как `pass_through`). Конвертация не вышла (маршрута нет, эффектор отказал) — правило не сработало,
+прогон идёт к следующему. Потолок проходов — `[multimodal.policy].max_passes`: превышен — ERROR
+`inference.policy_pass_cap` с цепочкой правил, генерация не запускается (как у действия `error`).
+
+Кеш форм — по ключу «id чанка, состав модулей, провайдер, модель, уровень экономии» (чанки неизменяемы): хранит
+итоговый чанк, байты нативного вложения читаются при каждой сборке (менеджер блоков вправе охладить тело). В снимок не
+входит."""
+import dataclasses
+import re
+
+from kernel.entities.chunks import TextChunk
+from kernel.multimodal import MultimodalError
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
+from modules.inference import state
+from modules.inference.conversion import levels, rules
+from modules.inference.providers.families import base as families
+
+PASS_CAP = 'inference.policy_pass_cap'
+CHUNK_ERROR = 'inference.policy_chunk_error'
+ACTION_FAILED = 'inference.policy_action_failed'
+FORM_TEXT = 'text'
+FORM_NATIVE = 'native'
+FORM_STUB = 'stub'
+FORM_DROP = 'drop'
+OCTET_STREAM = 'application/octet-stream'
+#: Подстановка `{{путь}}` в параметрах действия (статичный шаблон кода).
+_SUBSTITUTION = re.compile(r'\{\{\s*([A-Za-z_][\w.]*)\s*\}\}')
+#: Свойства чанка, видимые подстановкой `{{chunk.*}}`.
+CHUNK_FIELDS = ('type_hint', 'size', 'visible_name', 'extension')
+
+
+@dataclasses.dataclass(frozen=True)
+class Form:
+    """Готовая форма чанка для сборщика: вид, текст (у текста и заглушки), подсказка типа и байты (у нативного), имя —
+    видимая форма исходного чанка."""
+    kind: str
+    text: str = ''
+    media_type: str = ''
+    data: bytes = b''
+    name: str = ''
+
+
+class PolicyChunkError(Exception):
+    """Чанк получил `error` — правилом или потолком проходов: генерация по этому диапазону не запускается."""
+
+    def __init__(self, chunk, chain, reason):
+        super().__init__(f'чанк {chunk.visible_name}: {reason} (правила: {", ".join(chain) or "—"})')
+        self.chain = tuple(chain)
+
+
+def is_text(chunk):
+    return isinstance(chunk, TextChunk)
+
+
+async def content_type_async(ctx, chunk):
+    """Тип чанка для политики: у бинарного — по байтам, не распознан или неоднозначен — подсказка."""
+    hint = (chunk.type_hint or '').casefold()
+    if is_text(chunk):
+        return hint or rules.TEXT_PLAIN
+    detection = await ctx.kernel_detect_content_type_or_ambiguity_async(chunk, chunk.extension)
+    return detection.content_type or hint or OCTET_STREAM
+
+
+async def typed_async(ctx, chunk, content_type):
+    """Чанк, чья подсказка совпадает с типом по байтам: эффекторы принимают вход по подсказке. Иначе — копия с верной
+    подсказкой (байты целиком)."""
+    # CANON-QUESTION: двери «копия бинарного чанка с другой подсказкой на том же блоке» у ядра нет — копия читает
+    # байты целиком (вопрос 3 ТЗ 2.2г).
+    if is_text(chunk) or (chunk.type_hint or '').casefold() == content_type:
+        return chunk
+    data = await chunk.read_all_async()
+    return ctx.kernel_create_binary_chunk_from_bytes_atomic(bytes(data), type_hint=content_type,
+                                                           extension=chunk.extension)
+
+
+def _resolve(path, data):
+    parts = path.split('.')
+    value = data
+    for index, part in enumerate(parts):
+        if index == 1 and parts[0] == 'chunk':
+            return getattr(value, part, None) if part in CHUNK_FIELDS else None
+        value = value.get(part) if isinstance(value, dict) else None
+        if value is None:
+            return None
+    return value
+
+
+def _substitute(value, data):
+    if isinstance(value, dict):
+        return {key: _substitute(item, data) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_substitute(item, data) for item in value]
+    if not isinstance(value, str) or '{{' not in value:
+        return value
+    whole = _SUBSTITUTION.fullmatch(value.strip())
+    if whole:
+        return _resolve(whole.group(1), data)
+    return _SUBSTITUTION.sub(lambda found: str(_resolve(found.group(1), data)), value)
+
+
+def parameters_of(rule, data):
+    """Параметры эффектора правила с подстановками; молчащий раздел (`{{model.limits.image}}` без записи) — пустая
+    таблица: пределы доводчика по умолчанию. Не таблица — `None` (правило не исполнимо)."""
+    if rule.parameters is None:
+        return {}
+    value = _substitute(rule.parameters, data)
+    if value is None:
+        return {}
+    return value if isinstance(value, dict) else None
+
+
+def _failed(ctx, rule, reason):
+    if state.POLITICS_WARNED.try_add((rule.label, reason), True):
+        ctx.kernel_notify_atomic(SEVERITY_WARNING, ACTION_FAILED, {
+            'text': f'правило {rule.label} не исполнено: {reason}; прогон идёт к следующему правилу', 'rule': rule.label})
+
+
+async def _convert_async(ctx, rule, chunk, content_type, data):
+    """`(вход, результат)` конвертации или `None` — не вышло (правило не сработало). Вход — чанк с подсказкой по
+    байтам: эффектор, вернувший его, вернул «тот же чанк»."""
+    if rule.kind == rules.CONVERT_DIRECT:
+        if ctx.kernel_get_effector_atomic(rule.effector) is None:
+            _failed(ctx, rule, f'эффектора «{rule.effector}» нет')
+            return None
+        parameters = parameters_of(rule, data)
+        if parameters is None:
+            _failed(ctx, rule, 'параметры после подстановки — не таблица')
+            return None
+        try:
+            chain = ctx.kernel_build_chain_atomic([rule.effector])
+            given = await typed_async(ctx, chunk, content_type)
+            return given, await chain.run_async(given, {rule.effector: parameters})
+        except MultimodalError:
+            return None                                  # эффектор отказал: тело ядро уже доложило на своей границе
+    try:
+        chain = ctx.kernel_find_route_non_atomic(content_type, rule.target)
+        given = await typed_async(ctx, chunk, content_type)
+        return given, await chain.run_async(given)
+    except MultimodalError:
+        return None                                      # маршрута нет или цепочка отказала
+
+
+async def _final_async(ctx, chunk, content_type, original, family):
+    """Терминал «отдать как есть»: текст — текстом; бинарный — нативно, если семейство умеет этот тип, иначе
+    заглушкой."""
+    if is_text(chunk):
+        return Form(FORM_TEXT, text=chunk.text)
+    if families.delivers(family, content_type):
+        return Form(FORM_NATIVE, media_type=content_type, name=original.visible_name)
+    return Form(FORM_STUB, text=original.visible_name, name=original.visible_name)
+
+
+async def _as_text_async(chunk):
+    if is_text(chunk):
+        return Form(FORM_TEXT, text=chunk.text)
+    try:
+        return Form(FORM_TEXT, text=bytes(await chunk.read_all_async()).decode('utf-8'))
+    except UnicodeDecodeError:
+        return None
+
+
+async def _run_async(ctx, original, policy, base, family):
+    """Прогон одного чанка → `(форма, итоговый чанк)`."""
+    chunk = original
+    chain = []
+    passes = 0
+    limit = state.SETTINGS.multimodal.policy.max_passes
+    while True:
+        content_type = await content_type_async(ctx, chunk)
+        data = dict(base, chunk=chunk, type=content_type)
+        produced = None
+        for rule in policy:
+            if rule.text_only and not is_text(chunk):
+                continue
+            if rule.tree is not None and await ctx.kernel_check_assertion_tree_async(rule.tree, data) is not True:
+                continue
+            if rule.kind == rules.PASS_THROUGH:
+                return await _final_async(ctx, chunk, content_type, original, family), chunk
+            if rule.kind == rules.PASS_THROUGH_AS_TEXT:
+                form = await _as_text_async(chunk)
+                if form is None:
+                    continue                             # не текст UTF-8: правило не сработало
+                return form, chunk
+            if rule.kind == rules.STUB:
+                return Form(FORM_STUB, text=original.visible_name, name=original.visible_name), chunk
+            if rule.kind == rules.DROP:
+                return Form(FORM_DROP, name=original.visible_name), chunk
+            if rule.kind == rules.ERROR:
+                chain.append(rule.label)
+                ctx.kernel_notify_atomic(SEVERITY_ERROR, CHUNK_ERROR, {
+                    'text': f'чанк {original.visible_name}: правило {rule.label} дало error; генерация не запущена',
+                    'chunk': original.visible_name, 'rules': list(chain)})
+                raise PolicyChunkError(original, chain, 'правило дало error')
+            converted = await _convert_async(ctx, rule, chunk, content_type, data)
+            if converted is None:
+                continue
+            given, result = converted
+            chain.append(rule.label)
+            if result.id == given.id:
+                return await _final_async(ctx, given, content_type, original, family), given
+            produced = result
+            break
+        if produced is None:                             # стоковый финал кончается заглушкой — сюда не доходим
+            return Form(FORM_STUB, text=original.visible_name, name=original.visible_name), chunk
+        passes += 1
+        if passes > limit:
+            ctx.kernel_notify_atomic(SEVERITY_ERROR, PASS_CAP, {
+                'text': f'чанк {original.visible_name}: рекурсивный прогон политики превысил max_passes = {limit}; '
+                        f'чанк — ошибка, генерация не запущена', 'chunk': original.visible_name, 'rules': list(chain)})
+            raise PolicyChunkError(original, chain, f'превышен потолок проходов {limit}')
+        chunk = produced
+
+
+def model_card(info):
+    return {'name': info.name, 'modalities': list(info.modalities), 'limits': dict(info.limits)}
+
+
+async def prepare_async(ctx, messages, provider, info, economy):
+    """Формы чанков диапазона `messages` → словарь «id чанка → `Form`» (у нативных — с байтами). `error` у чанка —
+    `PolicyChunkError` (оповещение уже сделано)."""
+    modules = levels.composition(ctx)
+    policy = await levels.effective_async(ctx, provider.name, modules)
+    base = {'provider': provider.name, 'model': model_card(info), 'economy': economy}
+    capacity = state.SETTINGS.multimodal.policy.cache_entries
+    out = {}
+    for message in messages:
+        for chunk in message.chunks:
+            key = str(chunk.id)
+            if key in out:
+                continue
+            cache_key = (key, modules, provider.name, info.name, economy)
+            found, entry = state.POLITICS_FORMS.try_get(cache_key)
+            if found:
+                form, final = entry
+            else:
+                form, final = await _run_async(ctx, chunk, policy, base, provider.family)
+                _remember(cache_key, (form, final), capacity)
+            if form.kind == FORM_NATIVE:
+                form = dataclasses.replace(form, data=bytes(await final.read_all_async()))
+            out[key] = form
+    return out
+
+
+def _remember(key, value, capacity):
+    """Ограниченный кеш: старые записи вытесняются первыми (очередь ключей)."""
+    if capacity <= 0:
+        return
+    if state.POLITICS_FORMS.try_add(key, value):
+        state.POLITICS_ORDER.enqueue(key)
+    while state.POLITICS_FORMS.size() > capacity:
+        ok, oldest = state.POLITICS_ORDER.try_dequeue()
+        if not ok:
+            break
+        state.POLITICS_FORMS.try_remove(oldest)

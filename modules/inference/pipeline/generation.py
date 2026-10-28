@@ -20,6 +20,7 @@ from modules.inference import state
 from modules.inference.agents import regulations, self_info
 from modules.inference.build import request as request_builder
 from modules.inference.build import sampling
+from modules.inference.conversion import prepare
 from modules.inference.metrics import bank
 from modules.inference.pipeline import gate, retry
 from modules.inference.pipeline.answer import AnswerWriter
@@ -174,7 +175,11 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
     info = knowledge.model_info(state.SETTINGS, quirks, model, state.CARDS)
     if state.SETTINGS.agents.tell_self:
         self_info.tell(ctx, agent_id, regs, provider, model)
-    request, reason, anchor, messages = _build(ctx, agent_id, provider, model, quirks, info, failed_at)
+    try:
+        request, reason, anchor, messages = await _build_async(ctx, agent_id, regs, provider, model, quirks, info,
+                                                               failed_at)
+    except prepare.PolicyChunkError:
+        return None                                      # чанк диапазона — ошибка политики: громко уже сказано
     if request is None and reason == request_builder.REASON_CONTINUATION_UNAVAILABLE:
         return KIND_EMPTY, None, None, anchor            # как пустой ответ: по тому же полуответу — не повторять
     if request is None:
@@ -294,22 +299,33 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
             await ctx.kernel_get_act_atomic(FINISH).run_async(talon, mode)
 
 
-def _build(ctx, agent_id, provider, model, quirks, info, failed_at):
-    """Сборка по снимку ленты → `(запрос, причина, якорь, снимок)`. Политика `continuation` (арх §17а): оборванный ответ в хвосте доделывается; способа у
+async def _forms_async(ctx, messages, regs, provider, info):
+    """Формы чанков ленты по политике конвертации (арх §7.3): уровень экономии — регулировка агента, иначе провайдера."""
+    found, economy = regs.try_get(regulations.ECONOMY)
+    if not found:
+        economy = regulations.provider_economy(provider)
+    return await prepare.prepare_async(ctx, messages, provider, info, economy)
+
+
+async def _build_async(ctx, agent_id, regs, provider, model, quirks, info, failed_at):
+    """Сборка по снимку ленты → `(запрос, причина, якорь, снимок)`; чанки сперва проходят политику конвертации (её
+    `error` — `PolicyChunkError`). Политика `continuation` (арх §17а): оборванный ответ в хвосте доделывается; способа у
     модели нет — `[generation].continuation_fallback`: `error` — полуответ цел, ERROR (раз на полуответ: тот же якорь
     не повторяется), `restart` — полуответ прочь, сборка заново."""
     generation = state.SETTINGS.generation
     continuation = generation.retry_policy == POLICY_CONTINUATION
     messages = ctx.kernel_get_feed_snapshot_non_atomic(agent_id).messages
+    forms = await _forms_async(ctx, request_builder.in_range(messages), regs, provider, info)
     request, reason, anchor = request_builder.build(ctx, messages, agent_id, provider, model, quirks, info,
-                                                    state.SETTINGS, continuation=continuation)
+                                                    state.SETTINGS, continuation=continuation, forms=forms)
     if reason != request_builder.REASON_CONTINUATION_UNAVAILABLE:
         return request, reason, anchor, messages
     if generation.continuation_fallback == FALLBACK_RESTART:
         ctx.kernel_remove_message_atomic(agent_id, anchor)
         messages = ctx.kernel_get_feed_snapshot_non_atomic(agent_id).messages
-        return (*request_builder.build(ctx, messages, agent_id, provider, model, quirks, info, state.SETTINGS),
-                messages)
+        forms = await _forms_async(ctx, request_builder.in_range(messages), regs, provider, info)
+        return (*request_builder.build(ctx, messages, agent_id, provider, model, quirks, info, state.SETTINGS,
+                                       forms=forms), messages)
     if failed_at != anchor:
         ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.continuation_unavailable',
                                  f'оборванный ответ не доделать: у модели {provider.name}/{model} нет способа '

@@ -28,6 +28,8 @@ def _providers(ctx):
     state.DIALECTS = knowledge.load_dialects(ctx, FOLDER)
     state.SAMPLING = knowledge.load_sampling(ctx, FOLDER)
     state.CARDS = knowledge.load_cards(ctx, FOLDER, state.SETTINGS, state.SAMPLING)
+    from modules.inference.conversion import levels
+    state.POLICY_GLOBAL, state.POLICY_PROVIDERS = levels.load_operator(ctx, state.SETTINGS)
     from modules.inference.public import gui
     state.GUI_TEMPLATE, state.GUI_TEXTS = gui.load(ctx, FOLDER)
     state.PROVIDERS = ProviderManager(state.SETTINGS, ctx)

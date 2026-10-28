@@ -22,6 +22,9 @@ class ProviderSettings:
     economy: int | None = None
     sampling: dict[str, typing.Any] = dataclasses.field(default_factory=dict)
     extra: dict[str, typing.Any] = dataclasses.field(default_factory=dict)
+    #: Пер-провайдерная политика мультимодальности оператора (арх §7.3, уровень 1): секции по именам политик
+    #: (`conversion` — список правил); правила разбирает модуль (`conversion/rules.py`).
+    multimodal: dict[str, typing.Any] = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass
@@ -32,6 +35,10 @@ class ModelSettings:
     continuation_style: str = ''
     #: Рекомендованная выборка — запись оператора про модель (слой выше карточки, арх §7.1а).
     sampling: dict[str, float] = dataclasses.field(default_factory=dict)
+    #: Модальности входа (арх справочный §4.1); пусто — консервативное умолчание «только текст».
+    modalities: list[str] = dataclasses.field(default_factory=list)
+    #: Разделы пределов контента по модальностям (`limits.image` …) — непрозрачные словари для эффекторов (§7.3).
+    limits: dict[str, typing.Any] = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass
@@ -124,6 +131,20 @@ class AgentsSettings:
 
 
 @dataclasses.dataclass
+class PolicySettings:
+    """Глобальная политика конвертации оператора (арх §7.3 уровень 2, §13 `[multimodal.policy]`)."""
+    extensible: bool = True
+    max_passes: int = 4
+    cache_entries: int = 0x1992
+    conversion: list[dict[str, typing.Any]] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass
+class MultimodalSettings:
+    policy: PolicySettings = dataclasses.field(default_factory=PolicySettings)
+
+
+@dataclasses.dataclass
 class InferenceSettings:
     default_provider: str = 'lmstudio'
     providers: dict[str, ProviderSettings] = dataclasses.field(default_factory=dict)
@@ -136,3 +157,4 @@ class InferenceSettings:
     metrics: MetricsSettings = dataclasses.field(default_factory=MetricsSettings)
     knowledge: KnowledgeSettings = dataclasses.field(default_factory=KnowledgeSettings)
     sampling: SamplingSettings = dataclasses.field(default_factory=SamplingSettings)
+    multimodal: MultimodalSettings = dataclasses.field(default_factory=MultimodalSettings)

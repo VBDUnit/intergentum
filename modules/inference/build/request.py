@@ -27,9 +27,12 @@ REASON_CONTINUATION_UNAVAILABLE = 'continuation_unavailable'
 CONTINUABLE = frozenset(('network', 'watchdog', 'unload', 'pause_overflow'))
 
 
-def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, continuation=False):
+def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, continuation=False, forms=None):
     """`(запрос, None, якорь)` либо `(None, причина, None)`; якорь — id последнего сообщения диапазона (после него
     ляжет ответ). `messages` — снимки сообщений ленты агента по порядку.
+
+    `forms` — формы чанков по политике конвертации (`conversion/prepare.py`; арх §7.3), без них — текст как есть,
+    вложения видимой формой.
 
     `continuation` (политика ретрая, арх §17а): диапазон кончается оборванным ответом агента — запрос его доделывает
     (`request['continuation']` — способ карточки модели; якорь — сам полуответ, ответ пишется в него); способа нет —
@@ -59,23 +62,23 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
                 _right(ctx, agent_id, message, rights[1], declarations, out, render)
             continue
         if kind == TYPE_NAMES_BATCH:
-            names_batch.append(view.plain_text(message))
+            names_batch.append(view.plain_text(message, forms))
             continue
         if kind == TYPE_SYSTEM:
-            system_parts.append(view.plain_text(message))
+            system_parts.append(view.plain_text(message, forms))
             continue
         if values.get(view.ANSWER_KEY) is True:
-            out.append(_text_result(message, values, render))  # ответ без вызова в диапазоне — текстом
+            out.append(_text_result(message, values, render, forms))  # ответ без вызова в диапазоне — текстом
             continue
         override = values.get(view.OVERRIDE_KEY)
         own = view.is_own(message, agent_id, values)
         if isinstance(override, str) and override and override != TOOL_MARKER and not own:
-            out.append(_override(message, override, quirks))
+            out.append(_override(message, override, quirks, forms))
             continue
         if own:
-            out.extend(_assistant(ctx, messages, index, own_stamp, quirks, render, consumed))
+            out.extend(_assistant(ctx, messages, index, own_stamp, quirks, render, consumed, forms))
             continue
-        out.append({'role': ROLE_USER, 'content': view.plain_text(message)})
+        out.append({'role': ROLE_USER, 'content': view.content(message, forms)})
     if quirks.merge_consecutive:
         out = _merge_users(out)
     if not out:
@@ -110,6 +113,18 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
     return request, None, anchor
 
 
+def in_range(messages):
+    """Сообщения диапазона сборки, которые увидит модель: до первого незаполненного слота, без скрытых."""
+    out = []
+    for message in messages:
+        values = view.meta(message)
+        if view.is_slot(message, values):
+            break
+        if values.get(view.HIDDEN_KEY) is not True:
+            out.append(message)
+    return out
+
+
 def _continuable(agent_id, message, values):
     """Оборванный ответ самого агента, который `continuation` доделывает: обрыв — не по просьбе; вызовов в нём нет
     (шаг 1: полуответ с вызовом — правилом пар, шаг 2)."""
@@ -139,13 +154,15 @@ def _right(ctx, agent_id, message, checked, declarations, out, render):
         declarations.append(item)
 
 
-def _override(message, override, quirks):
+def _override(message, override, quirks, forms):
     if override == ROLE_SYSTEM and quirks.mid_system != 'native':
-        return {'role': ROLE_USER, 'content': view.plain_text(message)}
-    return {'role': override, 'content': view.plain_text(message)}
+        return {'role': ROLE_USER, 'content': view.content(message, forms)}
+    if override == ROLE_SYSTEM:
+        return {'role': override, 'content': view.plain_text(message, forms)}
+    return {'role': override, 'content': view.content(message, forms)}
 
 
-def _assistant(ctx, messages, index, own_stamp, quirks, render, consumed):
+def _assistant(ctx, messages, index, own_stamp, quirks, render, consumed, forms):
     """Реплика агента из чанков по полям; вызовы — по правилу пар; ответы полной пары — нативной ролью."""
     message = messages[index]
     calls = pairs.native_calls(message)
@@ -169,7 +186,9 @@ def _assistant(ctx, messages, index, own_stamp, quirks, render, consumed):
             continue
         if field == view.FIELD_TOOL_CALLS and structured:
             continue
-        content.append(view.chunk_text(chunk))
+        text = view.chunk_text(chunk, forms)
+        if text is not None:
+            content.append(text)
     reply = {'role': ROLE_ASSISTANT, 'content': '\n'.join(content)}
     if reasoning is not None:
         reply['reasoning'], reply['reasoning_signature'] = reasoning
@@ -181,25 +200,25 @@ def _assistant(ctx, messages, index, own_stamp, quirks, render, consumed):
     for position, answer, values in block:
         consumed.add(position)
         result = {'role': ROLE_TOOL, 'tool_call_id': ids[str(values.get(view.RECOGNIZER_CALL_ID_KEY))],
-                  'content': view.plain_text(answer)}
+                  'content': view.content(answer, forms)}
         if values.get(view.RECOGNIZER_REFUSED_KEY) is True and quirks.tool_result_error_flag:
             result['is_error'] = True
         out.append(result)
     return out
 
 
-def _text_result(message, values, render):
+def _text_result(message, values, render, forms):
     tool = values.get(view.RECOGNIZER_TOOL_KEY) or '?'
     args = values.get(view.RECOGNIZER_ARGS_KEY)
     prefix = render.tool_result_prefix.format(tool=tool, args=f' ({args})' if args else '')
-    return {'role': ROLE_USER, 'content': f'{prefix}\n{view.plain_text(message)}'}
+    return {'role': ROLE_USER, 'content': view.joined(prefix, view.content(message, forms), '\n')}
 
 
 def _merge_users(items):
     out = []
     for item in items:
         if out and item['role'] == ROLE_USER and out[-1]['role'] == ROLE_USER and len(item) == 2 and len(out[-1]) == 2:
-            out[-1] = {'role': ROLE_USER, 'content': out[-1]['content'] + '\n\n' + item['content']}
+            out[-1] = {'role': ROLE_USER, 'content': view.joined(out[-1]['content'], item['content'])}
         else:
             out.append(item)
     return out

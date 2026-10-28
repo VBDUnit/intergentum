@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Дополнение модуля изображений к политике инференса в формате инференса (ТЗ 2.2г §1 п.2): условие `when` — дерево
+# утверждений движка ядра над словарём-четвёркой (`chunk`, `type` — тип по байтам, `provider`, `model`, `economy`),
+# действие `action` — строка или таблица. Это предложение модулю изображений: стенд инференса кладёт его поверх
+# копии модуля, сам файл модуля меняет его сессия.
+
+[meta]
+name = "images"
+description = "Images for the model: vectors as text or a stub, raw pixels to png, blind models get ascii, seeing models get the image fitted to their limits"
+
+[[conversion]]
+# svg — это xml: модель поймёт код фигуры лучше мутного растра.
+when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["image/svg+xml"] } }
+action = "pass_through_as_text"
+
+[[conversion]]
+# emf/wmf — бинарные метафайлы, текстом не отдать; растеризует агент явно (image_render_vector).
+when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["image/emf", "image/wmf"] } }
+action = "stub"
+
+[[conversion]]
+# Сырьё конвейера — сначала в png; результат прогонится снова и попадёт в доводку.
+when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["image/bgra8", "image/bgra16", "image/gray8", "image/gray16"] } }
+action = { kind = "convert_direct", effector = "encoder_image_png" }
+
+[[conversion]]
+# Слепой провайдер: растровую картинку — в ascii-текст (цепочку декодер → конвертер строит маршрутизатор).
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "image/" } },
+    { assert = "bool.none", inners = [
+        { assert = "dict.value_asserts", key = "model", inner = { assert = "dict.value_asserts", key = "modalities", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["image"] } } } },
+    ] },
+] }
+action = { kind = "convert_auto", target = "text/plain" }
+
+[[conversion]]
+# Зрячий провайдер: довести до его пределов (сторона, площадь, байты, формат); уже в пределах — тот же чанк (терминал).
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "image/" } },
+    { assert = "dict.value_asserts", key = "model", inner = { assert = "dict.value_asserts", key = "modalities", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["image"] } } } },
+] }
+action = { kind = "convert_direct", effector = "processor_image_fit", parameters = "{{model.limits.image}}" }

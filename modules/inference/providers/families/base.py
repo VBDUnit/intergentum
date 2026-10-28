@@ -6,13 +6,28 @@
 
 Нейтральный запрос (результат сборщика §7.1): `{'model', 'system', 'tools'?, 'messages'}`; сообщение —
 `{'role', 'content'}` и, где нужно, `tool_calls` (`[{'id', 'name', 'arguments'}]`), `tool_call_id`, `is_error`,
-`reasoning`, `reasoning_signature`."""
+`reasoning`, `reasoning_signature`. `content` — строка либо, с нативными вложениями, список частей (`build/view.py`).
+
+Политика трансляции (арх §7.3), минимум этого захода: какие типы семейство доставляет нативно — base64-инлайном в
+запросе; прочее политика конвертации отдаёт заглушкой."""
 import json
 
 from modules.inference.providers.families import openai_chat
 
 FAMILY_DUMMY = 'DUMMY'
 FAMILY_OPENAI_CHAT = 'OPENAI_CHAT'
+
+
+#: Нативно доставляемые типы по семействам; `None` — любой бинарный (дамми: запрос виден тесту как есть).
+NATIVE_TYPES = {FAMILY_DUMMY: None, FAMILY_OPENAI_CHAT: openai_chat.IMAGE_TYPES}
+
+
+def delivers(family, media_type):
+    """Доставит ли семейство вложение этого типа нативно."""
+    if family not in NATIVE_TYPES:
+        return False
+    types = NATIVE_TYPES[family]
+    return types is None or media_type in types
 
 
 def serialize_dummy(request, quirks):

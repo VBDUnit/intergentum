@@ -7,11 +7,13 @@
 генерации — одна догоняющая. Ручки задач — для отмены при удалении агента (ТЗ 2.2 И9). Открытые потоки (агент →
 `StreamRecord`) — признак «генерация идёт» для прерывания снаружи и пища сторожа (§6.4). Эпоха — номер жизни мира в
 глазах модуля: вливание снимка её сдвигает, и задача прошлой жизни в новую ленту не пишет (§8б). Банки метрик агентов
-и счётчики провайдеров — оперативная память (арх §9: в снимок не входят); подписки публичных событий — `EVENTS`."""
+и счётчики провайдеров — оперативная память (арх §9: в снимок не входят); подписки публичных событий — `EVENTS`.
+Политика конвертации (арх §7.3): правила оператора, разобранные в `init`; дополнения модулей по составу модулей;
+подготовленные формы чанков — ограниченный кеш с очередью вытеснения (в снимок не входят)."""
 import collections
 
 from sync.atomic import Atomic
-from sync.collections_concurrent import ConcurrentDict
+from sync.collections_concurrent import ConcurrentDict, ConcurrentQueue
 
 BUSY = 'busy'
 RECHECK = 'recheck'
@@ -66,12 +68,19 @@ WATCHDOG = None
 CLOSING = Atomic(0)
 #: Права не читаются (нет распознавателя или его разбора): предупреждено ли уже в этой жизни модуля.
 RIGHTS_BLIND = Atomic(0)
+POLICY_GLOBAL = ()
+POLICY_PROVIDERS = {}
+POLITICS_ADDITIONS = ConcurrentDict('inference-politics-additions')
+POLITICS_WARNED = ConcurrentDict('inference-politics-warned')
+POLITICS_FORMS = ConcurrentDict('inference-politics-forms')
+POLITICS_ORDER = ConcurrentQueue('inference-politics-order')
 
 
 def reset():
     global CTX, SETTINGS, PROVIDERS, DIALECTS, LOCKS, TASKS, SUBSCRIPTIONS, ACTS, TOOLS, FUNCTIONS, EVENTS, BANKS
     global PROVIDER_STATS, SAMPLING, CARDS, DROPPED, DISCOVERED, DISCOVERY_FAILED, STREAMS, GUI_TEMPLATE, GUI_TEXTS, EPOCH, WATCHDOG_HITS
     global ORPHANS, PAUSED, RESUME_WAITER, RESTORED, WATCHDOG, CLOSING, RIGHTS_BLIND
+    global POLICY_GLOBAL, POLICY_PROVIDERS, POLITICS_ADDITIONS, POLITICS_WARNED, POLITICS_FORMS, POLITICS_ORDER
     CTX = None
     SETTINGS = None
     PROVIDERS = None
@@ -102,3 +111,9 @@ def reset():
     WATCHDOG = None
     CLOSING = Atomic(0)
     RIGHTS_BLIND = Atomic(0)
+    POLICY_GLOBAL = ()
+    POLICY_PROVIDERS = {}
+    POLITICS_ADDITIONS = ConcurrentDict('inference-politics-additions')
+    POLITICS_WARNED = ConcurrentDict('inference-politics-warned')
+    POLITICS_FORMS = ConcurrentDict('inference-politics-forms')
+    POLITICS_ORDER = ConcurrentQueue('inference-politics-order')

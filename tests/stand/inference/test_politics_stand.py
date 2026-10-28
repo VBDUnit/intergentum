@@ -1,0 +1,340 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Политика конвертации на стенде (ТЗ 2.2г; арх инференса §7.3, §7.4, §13, §14а): уровни (провайдер → глобальная →
+дополнения `.inference_politics/` → стоковый финал), действия, рекурсивный прогон и его потолок, подстановка пределов
+модели, тип по байтам, нативная картинка в запросе и ascii-набросок для слепой модели, `open_attachment` по байтам.
+
+Набор стенда — копии модулей inference и images (эффекторы картинок, пул воркеров настоящий) и пробного модуля
+`politics_probe` (только папка `.inference_politics`, её файлы стенд пишет перед каждым ядром). Файл политики картинок
+в копии заменён предложением в формате инференса (`fixtures/politics/images.toml`): сам файл модуля меняет его сессия.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
+import base64
+import importlib
+import json
+import os
+import shutil
+import struct
+import tempfile
+
+from kernel.entities.chunks import TextChunk
+from tests.base import ROOT
+from tests._support.module_packages import load_modules
+from tests._support.waiting import within
+from tests.stand.inference import _support
+from tests.stand.inference._support import InferenceStandCase, MODULE, settings_text
+
+PROBE = 'politics_probe'
+IMAGES = 'images'
+FOLDER = '.inference_politics'
+PROBE_SOURCE = os.path.join(ROOT, 'tests', '_dummies', 'inference', PROBE)
+IMAGES_POLICY = os.path.join(ROOT, 'tests', 'stand', 'inference', 'fixtures', 'politics', 'images.toml')
+SEEING = '[models."dummy-model"]\nmodalities = ["text", "image"]\n'
+_SET = []
+
+
+def politics_set():
+    """Набор стенда: копии inference, images и пробного модуля — одна на процесс тестов."""
+    if not _SET:
+        import atexit
+        folder = tempfile.mkdtemp(prefix='fmaos-inference-politics-')
+        atexit.register(shutil.rmtree, folder, True)
+        ignore = shutil.ignore_patterns('__pycache__', 'tests')
+        for name, source in ((MODULE, _support.SOURCE_DIR), (IMAGES, os.path.join(ROOT, 'modules', IMAGES)),
+                             (PROBE, PROBE_SOURCE)):
+            shutil.copytree(source, os.path.join(folder, name), ignore=ignore)
+        shutil.copyfile(IMAGES_POLICY, os.path.join(folder, IMAGES, FOLDER, 'images.toml'))
+        _SET.append(folder)
+    return _SET[0]
+
+
+def type_is(*types):
+    return {'assert': 'dict.value_asserts', 'key': 'type', 'inner': {'assert': 'str.value_in', 'values': list(types)}}
+
+
+def rule(when, action):
+    """Правило `[[conversion]]` строкой TOML."""
+    lines = ['[[conversion]]']
+    if when is not None:
+        lines.append(f'when = {_support.toml_value(when)}')
+    lines.append(f'action = {_support.toml_value(action)}')
+    return '\n'.join(lines) + '\n'
+
+
+def png_size(data):
+    """Ширина и высота из заголовка IHDR png."""
+    return struct.unpack('>II', bytes(data[16:24]))
+
+
+class PoliticsStandCase(InferenceStandCase):
+    #: Файлы дополнений пробного модуля: имя → текст.
+    ADDITIONS = {}
+    SETTINGS_TAIL = ''
+
+    async def asyncSetUp(self):
+        folder = os.path.join(politics_set(), PROBE, FOLDER)
+        shutil.rmtree(folder, ignore_errors=True)
+        os.makedirs(folder)
+        for name, text in self.ADDITIONS.items():
+            with open(os.path.join(folder, name), 'w', encoding='utf-8') as stream:
+                stream.write(text)
+        await super().asyncSetUp()
+        self.lib = importlib.import_module(f'modules.{IMAGES}.lib.microimg')
+
+    def load_modules(self):
+        self.addAsyncCleanup(self._shutdown_pool)
+        load_modules(self.kernel, politics_set(), {MODULE: {'critical': True}, IMAGES: {'critical': True},
+                                                   PROBE: {'critical': True}})
+
+    async def _shutdown_pool(self):
+        await within(self.kernel.multimodal.shutdown_pool_async(emergency=True))
+
+    @staticmethod
+    def write_settings(script=(), **kwargs):
+        with open(os.path.join(politics_set(), MODULE, 'settings.toml'), 'w', encoding='utf-8') as stream:
+            stream.write(settings_text(script, **kwargs))
+
+    # --- картинки ---
+
+    def png_bytes(self, width=8, height=6, color=(200, 20, 10, 255)):
+        r, g, b, a = color
+        frame = self.lib.make_frame(width, height, 'bgra8', bytes((b, g, r, a)) * (width * height))
+        return self.lib.encode_png(frame)
+
+    def binary(self, data, hint, extension='bin'):
+        return self.acts.kernel_create_binary_chunk_from_bytes_atomic(data, type_hint=hint, extension=extension)
+
+    async def ask(self, *chunks):
+        """Агент, реплика собеседника с чанками → запрос провайдеру."""
+        agent = self.agent()
+        self.add(agent, chunks=(TextChunk('look at'),) + chunks)
+        await self.settle(agent, seconds=30.0)
+        return self.request()['messages'][-1]['content']
+
+    @staticmethod
+    def parts(content, kind):
+        return [part for part in content if part['type'] == kind] if isinstance(content, list) else []
+
+    @staticmethod
+    def text(content):
+        if isinstance(content, str):
+            return content
+        return '\n'.join(part['text'] for part in content if part['type'] == 'text')
+
+    def loud(self, code):
+        return [n.payload for n in self.notifications(self.kernel, code=code)]
+
+
+class SeeingModelTest(PoliticsStandCase):
+    SETTINGS_TAIL = SEEING
+
+    async def test_png_goes_natively(self):
+        data = self.png_bytes()
+        chunk = self.binary(data, 'image/png', 'png')
+        content = await self.ask(chunk)
+        images = self.parts(content, 'image')
+        self.assertEqual(len(images), 1, f'картинка — частью сообщения: {content!r}')
+        self.assertEqual(images[0]['media_type'], 'image/png')
+        self.assertEqual(bytes(images[0]['data']), data, 'в пределах — тот же чанк, байт в байт')
+        self.assertEqual(images[0]['name'], chunk.visible_name)
+        self.assertIn('look at', self.text(content))
+
+    async def test_lying_hint_is_overruled_by_bytes(self):
+        content = await self.ask(self.binary(self.png_bytes(), 'application/octet-stream'))
+        images = self.parts(content, 'image')
+        self.assertEqual([part['media_type'] for part in images], ['image/png'], repr(content))
+
+    async def test_text_only_request_keeps_string_content(self):
+        agent = self.agent()
+        self.add(agent, 'plain words')
+        await self.settle(agent)
+        self.assertEqual(self.request()['messages'][-1]['content'], 'plain words', 'без вложений — строка, как было')
+
+
+class SeeingModelLimitsTest(PoliticsStandCase):
+    SETTINGS_TAIL = SEEING + 'limits = { image = { max_side = 4 } }\n'
+
+    async def test_image_is_fitted_to_the_model_limits(self):
+        content = await self.ask(self.binary(self.png_bytes(16, 8), 'image/png', 'png'))
+        images = self.parts(content, 'image')
+        self.assertEqual(len(images), 1, repr(content)[:500])
+        width, height = png_size(images[0]['data'])
+        self.assertLessEqual(max(width, height), 4, 'предел модели приехал доводчику подстановкой')
+
+
+class BlindModelTest(PoliticsStandCase):
+    async def test_png_becomes_ascii_text(self):
+        chunk = self.binary(self.png_bytes(), 'image/png', 'png')
+        content = await self.ask(chunk)
+        self.assertIsInstance(content, str, 'слепой модели — только текст')
+        self.assertNotIn(chunk.visible_name, content, 'не заглушка, а набросок')
+        self.assertGreater(len(content.replace('look at', '').strip()), 8, repr(content))
+
+    async def test_unknown_binary_is_a_stub(self):
+        chunk = self.binary(b'PROBE ' + bytes((0xFF,)) * 34, 'application/x-probe', 'dat')
+        content = await self.ask(chunk)
+        self.assertIn(chunk.visible_name, content)
+
+
+class ActionsTest(PoliticsStandCase):
+    SETTINGS_TAIL = SEEING
+    ADDITIONS = {
+        'a_actions.toml': rule(type_is('application/x-stub'), 'stub') + rule(type_is('application/x-drop'), 'drop')
+        + rule(type_is('application/x-text'), 'pass_through_as_text')
+        + rule(type_is('application/x-missing'), {'kind': 'convert_direct', 'effector': 'processor_nothing_here'}),
+    }
+
+    async def test_stub_drop_and_text(self):
+        stub = self.binary(b'stub bytes', 'application/x-stub')
+        drop = self.binary(b'drop bytes', 'application/x-drop')
+        text = self.binary('<svg>круг</svg>'.encode('utf-8'), 'application/x-text')
+        content = await self.ask(stub, drop, text)
+        self.assertIn(stub.visible_name, content)
+        self.assertNotIn(drop.visible_name, content)
+        self.assertNotIn('drop bytes', content)
+        self.assertIn('<svg>круг</svg>', content)
+
+    async def test_missing_effector_is_loud_and_falls_to_the_next_rule(self):
+        chunk = self.binary(b'whatever', 'application/x-missing')
+        content = await self.ask(chunk)
+        self.assertIn(chunk.visible_name, content, 'дальше — стоковый финал: заглушка')
+        self.assertTrue(self.loud('inference.policy_action_failed'))
+
+    async def test_svg_of_the_images_addition_goes_as_text(self):
+        content = await self.ask(self.binary(b'<svg xmlns="http://www.w3.org/2000/svg"/>', 'image/svg+xml', 'svg'))
+        self.assertIn('<svg xmlns', self.text(content))
+
+
+class ErrorActionTest(PoliticsStandCase):
+    ADDITIONS = {'err.toml': rule(type_is('application/x-error'), 'error')}
+
+    async def test_error_does_not_start_the_generation(self):
+        agent = self.agent()
+        self.add(agent, chunks=(self.binary(b'x', 'application/x-error'),))
+        await self.quiet(1.0)
+        self.assertEqual(self.requests, [])
+        self.assertTrue(self.loud('inference.policy_chunk_error'))
+
+
+class RecursionTest(PoliticsStandCase):
+    SETTINGS_TAIL = SEEING
+    # png → jpeg пробным правилом; jpeg — дальше правилом картинок (доводка, в пределах — тот же чанк)
+    ADDITIONS = {'a_jpeg.toml': rule(type_is('image/png'), {'kind': 'convert_direct', 'effector': 'processor_image_fit',
+                                                            'parameters': {'format': 'jpeg'}})}
+
+    async def test_the_result_is_run_through_the_policy_again(self):
+        content = await self.ask(self.binary(self.png_bytes(), 'image/png', 'png'))
+        self.assertEqual([part['media_type'] for part in self.parts(content, 'image')], ['image/jpeg'], repr(content))
+
+
+class PassCapTest(PoliticsStandCase):
+    SETTINGS_TAIL = SEEING
+    ADDITIONS = {'a_loop.toml': rule(type_is('image/png'), {'kind': 'convert_direct', 'effector': 'processor_image_fit',
+                                                            'parameters': {'format': 'jpeg'}})
+                 + rule(type_is('image/jpeg'), {'kind': 'convert_direct', 'effector': 'processor_image_fit',
+                                                'parameters': {'format': 'png'}})}
+
+    async def test_ping_pong_hits_the_cap(self):
+        agent = self.agent()
+        self.add(agent, chunks=(self.binary(self.png_bytes(), 'image/png', 'png'),))
+        ok = await self.wait_for(lambda: self.loud('inference.policy_pass_cap'), 30.0)
+        self.assertTrue(ok, 'потолок проходов — громко')
+        payload = self.loud('inference.policy_pass_cap')[0]
+        self.assertGreaterEqual(len(payload['rules']), 4, payload)
+        self.assertEqual(self.requests, [], 'чанк → error: генерация не запущена')
+
+
+class LevelsTest(PoliticsStandCase):
+    SETTINGS_TAIL = SEEING
+    OVERRIDES = {('multimodal.policy', 'conversion'): [{'when': type_is('application/x-a'), 'action': 'stub'}]}
+    PROVIDER = 'multimodal = ' + _support.toml_value({'conversion': [{'when': type_is('application/x-b'),
+                                                                      'action': 'drop'}]})
+    ADDITIONS = {
+        'b.toml': rule(type_is('application/x-a', 'application/x-b'), 'pass_through_as_text'),
+        'c_broken.toml': '[[conversion]]\nwhen = { assert = "no.such_assertion" }\naction = "stub"\n',
+        'd_bad_action.toml': '[[conversion]]\naction = "explode"\n',
+    }
+
+    async def test_operator_beats_the_addition_and_the_provider_beats_global(self):
+        a = self.binary(b'alpha', 'application/x-a')
+        b = self.binary(b'bravo', 'application/x-b')
+        content = await self.ask(a, b)
+        self.assertIn(a.visible_name, content, 'глобальная политика оператора перебила дополнение')
+        self.assertNotIn('alpha', content)
+        self.assertNotIn(b.visible_name, content, 'политика провайдера раньше глобальной')
+        self.assertNotIn('bravo', content)
+
+    async def test_a_broken_addition_is_loud_and_skipped(self):
+        await self.ask(self.binary(self.png_bytes(), 'image/png', 'png'))
+        paths = sorted(os.path.basename(payload['path']) for payload in self.loud('inference.politics_addition_invalid'))
+        self.assertEqual(paths, ['c_broken.toml', 'd_bad_action.toml'])
+
+
+class NotExtensibleTest(PoliticsStandCase):
+    SETTINGS_TAIL = SEEING
+    OVERRIDES = {('multimodal.policy', 'extensible'): False}
+
+    async def test_additions_are_not_collected(self):
+        chunk = self.binary(self.png_bytes(), 'image/png', 'png')
+        content = await self.ask(chunk)
+        self.assertIsInstance(content, str, 'без дополнений типов не знает никто: нативной картинки нет')
+        self.assertNotIn(chunk.visible_name, content, 'стоковый финал — маршрутизатор в текст (ascii)')
+
+
+class OpenAiChatImageTest(PoliticsStandCase):
+    async def test_image_part_is_a_data_url(self):
+        families = importlib.import_module(f'modules.{MODULE}.providers.families.openai_chat')
+        knowledge = importlib.import_module(f'modules.{MODULE}.providers.knowledge')
+        data = self.png_bytes()
+        request = {'model': 'm', 'system': '', 'messages': [{'role': 'user', 'content': [
+            {'type': 'text', 'text': 'look at'},
+            {'type': 'image', 'media_type': 'image/png', 'data': data, 'name': 'a.png'}]}]}
+        body = json.loads(families.serialize(request, knowledge.DialectQuirks(name='generic')))
+        parts = body['messages'][0]['content']
+        self.assertEqual(parts[0], {'type': 'text', 'text': 'look at'})
+        self.assertEqual(parts[1]['type'], 'image_url')
+        self.assertEqual(parts[1]['image_url']['url'],
+                         'data:image/png;base64,' + base64.b64encode(data).decode('ascii'))
+
+    async def test_tool_result_images_follow_as_a_user_reply(self):
+        families = importlib.import_module(f'modules.{MODULE}.providers.families.openai_chat')
+        knowledge = importlib.import_module(f'modules.{MODULE}.providers.knowledge')
+        data = self.png_bytes()
+        image = {'type': 'image', 'media_type': 'image/png', 'data': data, 'name': 'a.png'}
+        request = {'model': 'm', 'system': '', 'messages': [
+            {'role': 'assistant', 'content': '', 'tool_calls': [{'id': 'c1', 'name': 't', 'arguments': {}}]},
+            {'role': 'tool', 'tool_call_id': 'c1', 'content': [{'type': 'text', 'text': 'see'}, image]},
+            {'role': 'user', 'content': 'and?'}]}
+        body = json.loads(families.serialize(request, knowledge.DialectQuirks(name='generic')))
+        roles = [message['role'] for message in body['messages']]
+        self.assertEqual(roles, ['assistant', 'tool', 'user', 'user'], 'картинка ответа тула — репликой после него')
+        self.assertEqual(body['messages'][1]['content'], 'see\na.png', 'у ответа тула — только текст')
+        self.assertEqual(body['messages'][2]['content'][-1]['type'], 'image_url')
+
+    async def test_plain_content_stays_a_string(self):
+        families = importlib.import_module(f'modules.{MODULE}.providers.families.openai_chat')
+        knowledge = importlib.import_module(f'modules.{MODULE}.providers.knowledge')
+        request = {'model': 'm', 'system': '', 'messages': [{'role': 'user', 'content': 'hi'}]}
+        body = json.loads(families.serialize(request, knowledge.DialectQuirks(name='generic')))
+        self.assertEqual(body['messages'][0]['content'], 'hi')
+
+
+class OpenAttachmentByBytesTest(PoliticsStandCase):
+    async def test_a_png_with_an_octet_hint_opens_as_ascii(self):
+        agent = self.agent()
+        chunk = self.binary(self.png_bytes(), 'application/octet-stream')
+        self.add(agent, chunks=(TextChunk('see'), chunk))
+        await self.settle(agent, seconds=30.0)
+        tool = self.launch(agent, 'open_attachment', (('file_id', chunk.visible_name),))
+        self.put_slot(agent, tool, tool='open_attachment')
+
+        def text():
+            for message in self.feed(agent):
+                if self.meta_of(message).get('answer') is True and message.author == tool and message.chunks:
+                    return self.text_of(message)
+            return None
+        ok = await self.wait_for(lambda: text() is not None, 30.0)
+        self.assertTrue(ok, self.dump(agent))
+        self.assertNotIn('cannot be opened', text())
+        self.assertGreater(len(text().strip()), 8)

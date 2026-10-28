@@ -66,9 +66,16 @@ def _script_step(request, options):
     return script[min(turn, len(script) - 1)]
 
 
+def _text(content):
+    """Текст содержимого реплики: строка как есть, у списка частей — текстовые части."""
+    if isinstance(content, str):
+        return content
+    return '\n'.join(part['text'] for part in content if part.get('type') == 'text')
+
+
 def _chatbot_step(request, options, rng):
     messages = request.get('messages', ())
-    last = next((m.get('content', '') for m in reversed(messages) if m.get('role') == 'user'), '')
+    last = next((_text(m.get('content', '')) for m in reversed(messages) if m.get('role') == 'user'), '')
     step = [{'content': CHATBOT_REPLY.format(text=last[:92])}]
     tools = request.get('tools') or ()
     if tools and rng.random() < float(options.get('tool_call_probability', 0)):
@@ -82,6 +89,6 @@ def _chatbot_step(request, options, rng):
 
 
 def _estimate(request, portions):
-    sent = sum(len(_WORDS.findall(str(m.get('content', '')))) for m in request.get('messages', ()))
+    sent = sum(len(_WORDS.findall(_text(m.get('content', '')))) for m in request.get('messages', ()))
     received = sum(len(_WORDS.findall(e.get('text', ''))) for portion in portions for e in portion)
     return {'input': sent, 'output': received}
