@@ -49,7 +49,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "020b9c5281ef7b87f614610036c36895"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "13d6e7a729bdc2577b81aa12b0caddb3"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "33b2375cd013255d7cc269182a30d1a2"
-"docs_ru/canon/architecture/modules/architecture_module_compress.md" = "c735e56e693bb29c407a176281a4c4cc"
+"docs_ru/canon/architecture/modules/architecture_module_compress.md" = "732e81d2a874cc10e11bb8927a1a40c2"
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "e7af301baf8a64d4b002085f20ec5e24"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "c28da43971974c2c8bf715270ca47360"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
@@ -906,4 +906,9 @@ files = 153
 [[history]]
 date = "2026-10-28"
 verdict = "v26.134: сжатие, решение архитектора 28.10 — цель и триплет мерят analyzer либо tokens: true (дверь ядра kernel_get_chunk_tokens_non_atomic), «не посчитать» — как нет анализатора; стоковая политика — токены любого чанка ≤ 20000, действия только для текста"
+files = 153
+
+[[history]]
+date = "2026-10-28"
+verdict = "v26.135: сжатие — стоковая политика, фаза 3: склейка коротких текстов (processor_text_concat, порог 2000, пачка до 16000) → обрезка середины длинных"
 files = 153
