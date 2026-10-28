@@ -1235,12 +1235,15 @@ class KernelModuleManager(KernelSubsystem):
         fresh, defaults_text = await run_blocking(functools.partial(self._build_settings, target, with_current=False, caller=caller), sanity=self._settings_sanity())
         values, resets = {}, set()
         for path, value in changes.values.items():
-            fresh.check_value(path, value)
             root = copy_.entity_root(path)
-            if root is not None and root != path:
+            if root is not None:
                 values[root] = copy_.get(root)               # набор сущностей хранится целиком
             else:
                 values[path] = value
+        # Перепроверка — тем, что ляжет в файл: набор сущностей — целиком (его сущности могут жить только в текущем
+        # файле или быть заведены в этой же копии — свежие умолчания их не знают).
+        for path, value in values.items():
+            fresh.check_value(path, value)
         for path in changes.resets:
             fresh.reset(path)
             resets.add(path)

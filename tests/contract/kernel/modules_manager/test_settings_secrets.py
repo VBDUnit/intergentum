@@ -189,3 +189,32 @@ class ChildWorldDoesNotHarvestTest(ModulesAsyncContractCase):
         kernel.modules.kernel_load_modules_non_atomic(folder, {})
         self.assertIn('child-sees-1992', world.read_text(path), 'файл ребёнок не трогает')
         self.assertEqual(module_state(OWNER).CTX.kernel_get_module_settings_atomic()['api_token'], '')
+
+
+class EntityWriteTest(_SecretsCase):
+    """Набор сущностей (`[providers]`): поле сущности, которой нет в умолчаниях — заведённой в этой же копии или
+    раньше, в текущем файле, — пишется так же, как поле сущности поставки (ТЗ `TZ_kernel_settings_storage_and_timers`
+    §3.2: набор сущностей хранится целиком)."""
+
+    async def test_new_entity_and_its_field_in_one_copy(self):
+        settings = await self.kernel.modules.kernel_read_settings_async(OWNER)
+        table = settings.get('providers')
+        table['gamma'] = {'url': 'https://gamma.invalid'}
+        settings.set('providers', table)
+        settings.set(('providers', 'gamma', 'url'), 'https://gamma-0905.invalid')
+        await self.kernel.modules.kernel_write_settings_async(settings)
+        again = await self.kernel.modules.kernel_read_settings_async(OWNER)
+        self.assertEqual(again.get(('providers', 'gamma', 'url')), 'https://gamma-0905.invalid')
+
+    async def test_field_of_an_entity_that_lives_only_in_the_current_file(self):
+        settings = await self.kernel.modules.kernel_read_settings_async(OWNER)
+        table = settings.get('providers')
+        table['delta'] = {'url': 'https://delta.invalid'}
+        settings.set('providers', table)
+        await self.kernel.modules.kernel_write_settings_async(settings)
+        settings = await self.kernel.modules.kernel_read_settings_async(OWNER)
+        settings.set(('providers', 'delta', 'url'), 'https://delta-1992.invalid')
+        await self.kernel.modules.kernel_write_settings_async(settings)
+        again = await self.kernel.modules.kernel_read_settings_async(OWNER)
+        self.assertEqual(again.get(('providers', 'delta', 'url')), 'https://delta-1992.invalid')
+        self.assertIn('alpha', again.get('providers'), 'сущности поставки в наборе остались')
