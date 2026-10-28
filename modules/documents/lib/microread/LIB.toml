@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+name = "microread"
+version = "1.2.0"
+source_repo = "поставка семейства microdoc 1.2.0, 28.10"
+source_commit = ""
+status = "ready"
+mirrors = []
+binary_paths = []

@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Схема настроек модуля документов (арх §13) — валидирует ядро (`kernel_get_module_settings_atomic(schema)`).
+
+Потолков на вредный вход нет (арх §13): этим занимаются библиотеки. Кэпы — про объём ответа агенту."""
+import dataclasses
+
+
+@dataclasses.dataclass
+class ReadSettings:
+    default_format: str = 'markdown'
+    hidden_mode: str = 'ignore'
+
+
+@dataclasses.dataclass
+class GostSettings:
+    default_style: str = 'gost-7.32'
+
+
+@dataclasses.dataclass
+class RenderSettings:
+    default_dpi: int = 150
+    max_pages_per_call: int = 20
+    thumb_width: int = 160
+    # Шрифты, названные документом, с машины (или метрические двойники); выключено — встроенные гарнитуры.
+    system_fonts: bool = True
+
+
+@dataclasses.dataclass
+class PlotSettings:
+    default_format: str = 'png'
+    default_theme: str = 'clean'
+    formula_dpi: int = 200
+    chart_width: int = 1200
+
+
+@dataclasses.dataclass
+class SearchSettings:
+    max_images: int = 50
+    snippet_chars: int = 160
+    max_matches: int = 50
+
+
+@dataclasses.dataclass
+class CompressSettings:
+    max_images_in_answer: int = 10
+
+
+@dataclasses.dataclass
+class TokensSettings:
+    # Документ уходит модели плашкой (арх §6): цена в контексте — плашка, не содержимое.
+    stub_tokens: int = 40
+
+
+@dataclasses.dataclass
+class DocumentsSettings:
+    read: ReadSettings = dataclasses.field(default_factory=ReadSettings)
+    gost: GostSettings = dataclasses.field(default_factory=GostSettings)
+    render: RenderSettings = dataclasses.field(default_factory=RenderSettings)
+    plot: PlotSettings = dataclasses.field(default_factory=PlotSettings)
+    search: SearchSettings = dataclasses.field(default_factory=SearchSettings)
+    compress: CompressSettings = dataclasses.field(default_factory=CompressSettings)
+    tokens: TokensSettings = dataclasses.field(default_factory=TokensSettings)

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Дополнение модуля документов к политике инференса (арх documents §6): документы НЕ транслируются — всегда плашка с
+# именем файла, pdf-исключения нет. Двухсотстраничный docx в контексте съел бы бюджет, плоская трансляция теряет
+# структуру, а агенту чаще нужна операция, а не чтение всего: содержимое он получает тулами (read_document,
+# search_document, extract_tables). Плашку рисует инференс сам — штатное `stub`, видимая форма чанка.
+
+[meta]
+name = "documents"
+description = "Documents (pdf, docx, pptx, xlsx) reach the model as a stub with the file name; the content is read with tools"
+
+[[conversion]]
+when = "chunk.type == 'application/pdf' OR chunk.type startswith 'application/vnd.openxmlformats'"
+action = "stub"

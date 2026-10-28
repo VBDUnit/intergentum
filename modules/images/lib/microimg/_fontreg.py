@@ -36,7 +36,6 @@ the first insert wins and both results are identical.
 
 import math
 import hashlib as _hashlib
-from os import fspath as _fspath, path as _path     # pure path functions only
 from collections import OrderedDict
 
 from . import host as _host
@@ -206,10 +205,30 @@ def _read_font_file(f, path, size, org):
     return data
 
 
+def _as_path(p):
+    """A path argument as str or bytes: as given, or what its __fspath__ returns
+    (the path-like protocol, so pathlib paths work without importing os)."""
+    if isinstance(p, (str, bytes)):
+        return p
+    f = getattr(type(p), "__fspath__", None)
+    if f is None:
+        raise TypeError("font path must be str, bytes or path-like, not %s"
+                        % type(p).__name__)
+    r = f(p)
+    if not isinstance(r, (str, bytes)):
+        raise TypeError("__fspath__ of %s returned %s" % (type(p).__name__, type(r).__name__))
+    return r
+
+
+def _last_part(path):
+    """The file name of a path, for a label only (both separators count)."""
+    return path.replace("\\", "/").rsplit("/", 1)[-1]
+
+
 class _FileSource:
     def __init__(self, path, index, org):
         org.stress(1)
-        path = _fspath(path)
+        path = _as_path(path)
         if isinstance(path, bytes):
             path = path.decode("utf-8", "surrogateescape")
         org.strangeness(len(path), _P_PATH_CHARS)   # a caller string: fear its length
@@ -220,7 +239,7 @@ class _FileSource:
             size, mtime = int(f.size), int(getattr(f, "mtime_ns", 0))
         self.path = real
         self.face_id = ("file", self.path, self.index, size, mtime)
-        self.label = _path.basename(self.path) + ("#%d" % index if index else "")
+        self.label = _last_part(self.path) + ("#%d" % index if index else "")
 
     def open(self, org):
         with _open_regular(self.path) as f:

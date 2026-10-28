@@ -1,0 +1,10540 @@
+# -*- coding: utf-8 -*-
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""microooxml — богатый экспорт PPTX, XLSX и DOCX. Чистый stdlib.
+
+Одна либа на три формата Office. Псевдо-HTML -> готовый .pptx/.xlsx/.docx с
+детерминированными байтами. БЕЗ встраивания шрифтов (Office берёт системные),
+поэтому лёгкая; для PDF со шрифтами есть отдельный micropdf.
+
+Общий фундамент трёх форматов: упаковка (детерминированный ZIP + отношения),
+тема (палитра из 12 слотов + шрифты), DrawingML (фигуры, градиенты, тени,
+повороты, прозрачность, группы, картинки, таблицы). Отличаются лишь обёртки:
+PresentationML (слайды, макеты, заметки), SpreadsheetML (листы, формулы,
+sharedStrings), WordprocessingML (абзацы, фигуры, колонтитулы, секции).
+
+Вход = псевдо-HTML (синтаксис примитивов, не эмуляция браузера):
+  <presentation><slide><h1>..</h1><ul><li>..</li></ul></slide></presentation>
+  <workbook><sheet name=".."><md at="A1">| .. |</md></sheet></workbook>
+  <document><header/><h1>..</h1><shape .../><section/></document>
+
+Умеет: три макета слайдов и заметки докладчика; таблицы Excel с формулами
+(=SUM(..)), типами ячеек, слияниями (^/<), sharedStrings; оформление листа
+через CSS-селекторы-ДИАПАЗОНЫ (A1, B:B, 4:4, *) с каскадом по специфичности;
+фигуры и колонтитулы Word; картинки через <blob> (base85/base64/SVG/data:).
+
+Враждебная поверхность: вход публичный, от мусора до бомб. Структура САМА жжёт
+серотонин (§канон): диапазон A1:XFD1048576 не разворачивается в 17 млрд ячеек,
+а оценивается одним умножением; бездонная вложенность групп/списков гибнет
+эмерджентно. Гормоны — целые (int fixed-point), геометрия — float. Нигде нет
+`if размер > X`.
+
+Несёт КОПИИ ядра гомеостаза и HTML-IR внутри — самодостаточна, ноль внешних
+зависимостей.
+
+Публично: export (единая точка, fmt='pptx'|'xlsx'|'docx' или автоопределение),
+export_pptx, export_xlsx, export_docx, sniff_format, Theme + ядро.
+"""
+
+from contextlib import contextmanager
+from dataclasses import dataclass
+import array
+import base64
+import binascii
+import hashlib
+import io
+import math
+import math as _math
+import re
+import re as _re
+import struct
+import struct as _struct
+import struct as _wml_struct
+import types
+import zipfile
+import zipfile as _zipfile
+import zlib
+import zlib as _wml_zlib
+import zlib as _zlib
+
+from .host import HostMethods, set_host, get_host, host_or_default, host_library, host_warn, locked, HostLock, FONTS_LOCK, fonts_locked
+
+# ---- core_errors ----
+class MicroError(Exception):
+    """Корень всех ошибок семейства."""
+
+
+class MalformedError(MicroError):
+    """Структура входа битая или не соответствует формату."""
+
+
+class UnsupportedError(MicroError):
+    """Формат валиден, но подвид сознательно не реализован."""
+
+
+class LimitExceededError(MicroError):
+    """Исчерпан кортизол/серотонин — ожидаемый исход на враждебном входе."""
+
+
+class ExtractionError(MicroError):
+    """Прочий сбой."""
+
+
+class ImageError(MicroError):
+    """Маркер домена картинок: второй родитель картиночных ошибок."""
+
+
+class ImageMalformedError(ImageError, MalformedError):
+    """Картинка (или путь SVG) битая: и битый вход, и ошибка картинки."""
+
+
+class ImageUnsupportedError(ImageError, UnsupportedError):
+    """Подвид картинки / формат пикселей не реализован."""
+
+
+class ImageLimitExceededError(ImageError, LimitExceededError):
+    """Предел на картинке (размер, память, работа) превышен."""
+
+
+#: Ошибки ВХОДА: всё, чем битый документ может обернуться в разборе и
+#: раскладке, — для мест «битое пропустить и записать, но не упасть».
+#: Ошибок ПРОГРАММИСТА (TypeError, AttributeError, NameError) здесь нет
+#: намеренно: широкий `except Exception` глотал и их и прятал забытое
+#: существо (вызов без него -> TypeError -> «битая таблица» без следа).
+#: Истощения (LimitExceededError) нет тоже: паника различима (§28).
+INPUT_ERRORS = (MalformedError, UnsupportedError, ExtractionError,
+                ValueError, LookupError, ArithmeticError, EOFError, OSError,
+                _struct.error, _zlib.error)
+
+
+#: Всё, чем zipfile отвечает на битый архив (найдено порчей входа: кроме
+#: BadZipFile — ValueError «negative seek» от мусорного смещения заголовка,
+#: struct.error, NotImplementedError «compression/version», RuntimeError у
+#: зашифрованного члена, OverflowError) — ОДИН список на семейство: каждый
+#: такой ответ превращается в MalformedError.
+ZIP_ERRORS = (_zipfile.BadZipFile, _zipfile.LargeZipFile, _zlib.error,
+              _struct.error, EOFError, OSError, ValueError,
+              NotImplementedError, RuntimeError, OverflowError)
+
+
+def own_error(exc):
+    """Ошибка СОСЕДНЕЙ либы семейства -> такая же ошибка ЭТОЙ либы.
+
+    У каждой либы свои классы (объекты между либами не ходят), поэтому
+    исключение, пришедшее через границу (microooxml зовёт microdocx за
+    профилем ГОСТ), не ловится `except <эта либа>.MicroError`. Иерархия у
+    семейства одна — перевод по ИМЕНИ класса в цепочке наследования; вид
+    паники сохраняется (§28: истощение остаётся истощением). Источник —
+    в `__cause__` (вызывающий пишет `raise own_error(e) from e`)."""
+    names = {c.__name__ for c in type(exc).__mro__}
+    for cls in (LimitExceededError, MalformedError, UnsupportedError):
+        if cls.__name__ in names:
+            return cls(str(exc))
+    return ExtractionError(str(exc))
+
+# ---- core_limits ----
+@dataclass(frozen=True)
+class Limits:
+    # --- кортизол: максимум пиковой одновременно живой памяти, байт ---
+    max_memory: int = 512 * 1024 * 1024
+
+    # --- серотонин: стартовый бюджет работы ---
+    # ПЛОСКАЯ база, НЕ зависит от размера входа. У документа нет «холста» (не
+    # обязаны тронуть каждый байт): честная работа масштабируется числом
+    # структурных операций, а они дёшевы и десятки миллионов их влезают в плоскую
+    # базу. Большой честный документ проходит из дешевизны операции, НЕ из
+    # раздутого под размер запаса. Честный гигант -> публичный множитель.
+    # Вывод базы: честный элемент ~7 тиков; честно-тяжёлое ~10М элементов ~70М
+    # тиков; база = 70М x ~3.6 запас. 10x (700М) -> смерть -> множитель. Плоский
+    # флуд дохнет на полу-в-1 на ~36М элементов НЕЗАВИСИМО от размера входа.
+    serotonin_base: int = 256_000_000
+    # множитель запаса (рычаг честного гиганта; публичный параметр API).
+    serotonin_mult: float = 1.0
+
+    # упорство (сенсибилизация по номеру операции) - страховка под раздутый
+    # множителем бюджет; на дефолте пол топит флуд раньше. До гейта - ноль (гейт
+    # держит горячий путь дешёвым). За гейтом - (N/гейт)^степень, лавиной.
+    # Точка смерти под любым множителем ~ единицы x10^8 операций (доминирует степень).
+    persist_gate: int = 100_000_000
+    persist_pow: int = 4
+
+    # штраф за вложенность: НИЖЕ порога nest_floor штраф не растёт (честная
+    # глубина 5-15, честная глубокая 30-50 не должна платить); ВЫШЕ - растёт как
+    # (nest_num/nest_den)^(depth-floor). При 1.11 база 256М выжигает к ~180 уровню
+    # (кольцо/бездна гибнут эмерджентно задолго до питоновской стены стека ~1000).
+    # Считается в целых (fixed-point), без накопления float-погрешности.
+    nest_floor: int = 24
+    nest_num: int = 111
+    nest_den: int = 100
+
+
+DEFAULT = Limits()
+
+# ---- core_budget ----
+_PEN_SCALE = 1000          # масштаб fixed-point для штрафа вложенности
+_PEN_CAP = 10 ** 15        # потолок штрафа, чтобы целое не разрослось
+
+
+class DescendScope:
+    """`with DescendScope(budget):` — уровень вложенности существа вокруг
+    участка: descend на входе (глубина платится ДО раскрытия, канон §15),
+    ascend на выходе — и при ошибке. ОДНА абстракция для всех рекурсивных
+    обходов семейства (ссылки PDF, функции, пространства цвета, выражения
+    слоёв, subr шрифтов; RenderOrg.descend() отдаёт её же)."""
+
+    _VEG_MACHINERY = True                # сам механизм оплаты (канон §20)
+    __slots__ = ("_budget",)
+
+    def __init__(self, budget):
+        self._budget = budget
+
+    def __enter__(self):
+        self._budget.descend()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self._budget.ascend()
+        return False
+
+
+def nested(budget, fn, *args):
+    """fn(*args) уровнем глубже (DescendScope): шаг рекурсивного обхода —
+    вложенная функция, пространство цвета, подвыражение, ссылка-родитель."""
+    with DescendScope(budget):
+        return fn(*args)
+
+
+def _as_cost(x):
+    """Цена из формулы -> целое (канон §2: гормоны — int). Дробь — вверх
+    (в сторону опасности), inf/nan/насыщение — 10^18 (страж §14), не число
+    — ошибка программиста, громко (TypeError)."""
+    if isinstance(x, bool):
+        return int(x)
+    x = float(x)
+    if x != x or x > 1e18:
+        return 10 ** 18
+    return int(_math.ceil(x)) if x > 0 else 0
+
+
+class Budget:
+    """Единый объект бюджета, тащится насквозь. Без потоков, без глобалок."""
+
+    __slots__ = ("_ticks", "_ceil", "_live", "_peak",
+                 "_num", "_den", "_pstack", "_nfloor",
+                 "_opcount", "_pgate", "_ppow", "_pden")
+
+    def __init__(self, limits, serotonin_mult=None):
+        # серотонин: ПЛОСКАЯ база x множитель. От размера входа НЕ зависит -
+        # эмерджентная защита (канон вегетативки), а не калька холста.
+        mult = limits.serotonin_mult if serotonin_mult is None else serotonin_mult
+        mult = float(mult)
+        if mult < 0.0:
+            mult = 0.0
+        self._ticks = int(int(limits.serotonin_base) * mult)
+        # кортизол. Потолок — терпимость зверя: задаётся ЗДЕСЬ, при рождении,
+        # и больше НЕ ДВИГАЕТСЯ — ни ужатием «под ожидаемое», ни возвратом
+        # (канон §27; урок expect_decode из microimg: подвижный потолок —
+        # это скрытый кап). Множитель поднимает ОБА гормона: честный гигант
+        # с множителем получает и серотонин, и память (канон §17, §27).
+        self._ceil = int(int(limits.max_memory) * mult)
+        self._live = 0
+        self._peak = 0
+        # штраф вложенности
+        self._num = int(limits.nest_num)
+        self._den = int(limits.nest_den)
+        self._nfloor = int(limits.nest_floor)
+        self._pstack = [_PEN_SCALE]   # стек штрафов; вершина - текущий
+        # упорство: глобальный счётчик операций + параметры сенсибилизации
+        self._opcount = 0
+        self._pgate = int(limits.persist_gate)
+        self._ppow = int(limits.persist_pow)
+        self._pden = self._pgate ** self._ppow   # (N/гейт)^p = N^p // гейт^p
+
+    # -------------------- серотонин --------------------
+    def stress(self, n):
+        """Списать стресс ДО операции. Два раздельных списания со своими чеками
+        (правило 3 канона: списал-чек-списал-чек, не суммировать).
+
+        Списание 1 - собственный вес операции со штрафом вложенности, пол не ниже
+        n и не ниже 1 (правило 1: даже пустая операция стоит >=1).
+        Списание 2 - упорство: сенсибилизация по номеру операции, до гейта ноль.
+        """
+        self._opcount += 1
+        if n.__class__ is not int:              # дробь/inf/nan из формулы — в целое
+            n = _as_cost(n)
+        # §14: величина больше всего запаса — смерть ДО умножения на штраф
+        # (гигантское целое из чужого числа не перемножается вовсе)
+        if n > self._ticks:
+            self._ticks = -1
+            raise LimitExceededError("serotonin exhausted: work/suspicion budget")
+        # --- списание 1: собственный вес ---
+        pen = self._pstack[-1]
+        cost = (n * pen) // _PEN_SCALE
+        if cost < n:           # на глубине 0 pen=SCALE -> cost=n; ниже не опускаемся
+            cost = n
+        if cost < 1:           # пол-в-единицу: ни одна операция не бесплатна
+            cost = 1
+        self._ticks -= cost
+        if self._ticks < 0:
+            raise LimitExceededError("serotonin exhausted: work/suspicion budget")
+        # --- списание 2: упорство (страховка; гейт держит горячий путь дешёвым) ---
+        nop = self._opcount
+        if nop > self._pgate:
+            extra = (nop ** self._ppow) // self._pden
+            if extra:
+                self._ticks -= extra
+                if self._ticks < 0:
+                    raise LimitExceededError(
+                        "serotonin exhausted: persistence (operation flood)")
+
+    def stress_field(self, raw_len):
+        """Зарядить серотонин ПО ДЛИНЕ поля ДО разбора его значения.
+
+        Для полей под контролем атакующего (гигантский числовой литерал, поле
+        длины): сначала платим за длину (видно дёшево), и лишь если бюджет
+        пережил - парсим само значение. Литерал на миллион цифр отлетит до того,
+        как мы попробуем собрать из него длинное целое.
+        """
+        self.stress(raw_len)
+
+    # -------------------- вложенность --------------------
+    def descend(self):
+        """Войти на уровень глубже. Глубже = подозрительнее = дороже, но только
+        ВЫШЕ порога nest_floor (честная умеренная вложенность - даром)."""
+        self.stress(2)                      # сам факт углубления чего-то стоит
+        depth = len(self._pstack) - 1       # глубина, на которой стоим сейчас
+        if depth >= self._nfloor:
+            nxt = (self._pstack[-1] * self._num) // self._den
+            if nxt > _PEN_CAP:
+                nxt = _PEN_CAP
+            if nxt < self._pstack[-1]:
+                nxt = self._pstack[-1]
+            self._pstack.append(nxt)
+        else:
+            self._pstack.append(self._pstack[-1])   # ниже порога штраф не растёт
+
+    def ascend(self):
+        """Выйти на уровень выше. Точное восстановление прошлого штрафа (стек)."""
+        if len(self._pstack) > 1:
+            self._pstack.pop()
+
+    # -------------------- кортизол --------------------
+    @property
+    def ceiling(self):
+        """Потолок кортизола (терпимость зверя, неподвижна с рождения) —
+        только чтение: кешам, которые соразмеряют себя с существом."""
+        return self._ceil
+
+    def charge(self, n):
+        """Зарезервировать n живых байт ДО выделения. Превышение -> LimitExceededError."""
+        if n.__class__ is not int:
+            n = _as_cost(n)
+        if n < 0:
+            raise MalformedError("negative allocation size")
+        new_live = self._live + n
+        if new_live > self._ceil:
+            raise LimitExceededError(
+                "cortisol exceeded: live memory budget "
+                "({0} > {1})".format(new_live, self._ceil))
+        self._live = new_live
+        if new_live > self._peak:
+            self._peak = new_live
+
+    def release(self, n):
+        """Освободить n живых байт (парный к charge)."""
+        self._live -= n
+        if self._live < 0:
+            self._live = 0
+
+    def settle(self, baseline, keep=0):
+        """Свести живую память к baseline + keep (транзакционное освобождение).
+        Операция-транзакция (export/...) в конце вызывает settle, чтобы отпустить
+        внутренние буферы разом (после возврата результата они мертвы). Пик НЕ
+        трогается. Только уменьшает live, никогда не увеличивает."""
+        target = baseline + keep
+        if self._live > target:
+            self._live = target if target >= 0 else 0
+
+    # `tighten_to_relative` (сужение потолка кортизола «под ожидаемый размер»)
+    # УДАЛЁН: подвижный потолок — скрытый кап, запрещён каноном по букве и по
+    # духу. Защита от бомбы — аванс по заявленному размеру ДО выделения
+    # (канон §25), а не поджатие потолка.
+
+    # -------------------- отчётность --------------------
+    @property
+    def memory_peak(self):
+        return self._peak
+
+    @property
+    def memory_ceiling(self):
+        """Потолок кортизола — только ЧТЕНИЕ; задан при рождении и статичен."""
+        return self._ceil
+
+    @property
+    def memory_live(self):
+        return self._live
+
+    @property
+    def ticks_left(self):
+        return self._ticks
+
+
+def budget_or_new(budget, serotonin_mult=None):
+    """Существо публичного входа: переданное вызывающим или НОВОЕ (канон §8:
+    процесс без существа не бывает; ТЗ §4.2: рождают только публичные
+    входы). Внутри семейства существо передаётся всегда — здесь только
+    граница библиотеки (microcrypto, png_image создания PDF)."""
+    if budget is not None:
+        return budget
+    return Budget(DEFAULT, serotonin_mult)
+
+# ---- core_buffer ----
+class ChargedBuffer:
+    """Растущий байтовый буфер под кортизолом - ЕДИНСТВЕННЫЙ санкционированный
+    способ растить большой буфер. extend() заряжает кортизол ПЕРЕД ростом."""
+
+    __slots__ = ("_b", "_buf", "_charged")
+
+    def __init__(self, budget):
+        self._b = budget
+        self._buf = bytearray()
+        self._charged = 0
+
+    def extend(self, chunk):
+        n = len(chunk)
+        self._b.charge(n)
+        self._charged += n
+        self._buf.extend(chunk)
+
+    def __len__(self):
+        return len(self._buf)
+
+    def take_charged(self):
+        """Вернуть содержимое как bytes, ЗАРЯЖЕННЫЕ под кортизол; внутренний
+        буфер при этом освобождается. Итог: результат заряжен ровно на свою
+        длину, владелец обязан его потом release-нуть (или передать в блок).
+
+        В момент копирования живут и буфер, и копия - заряжаем копию ДО неё,
+        так пик отражает реальные 2x (честно, без под-заряда)."""
+        n = len(self._buf)
+        self._b.charge(n)            # резерв под копию ДО её создания
+        result = bytes(self._buf)    # теперь живут буфер(charged) + копия(charged)
+        # освобождаем буфер
+        self._b.release(self._charged)
+        self._charged = 0
+        self._buf = bytearray()
+        return result                # заряжен на n; владелец отвечает за release(n)
+
+# ---- core_helpers ----
+def _small_int(s, default=0, maxlen=9):
+    """Ограниченный парс числа из недоверенного атрибута БЕЗ бюджета (§14):
+    короткое десятичное -> int, иначе default. Не зовём int() на длинной строке
+    (квадратичный парс на Python<3.11; ValueError-лимит на 3.11+). Уже-int -> как есть."""
+    if isinstance(s, int):
+        return s
+    if not isinstance(s, str):
+        return default
+    t = s.strip()
+    neg = t[:1] == "-"
+    digits = t[1:] if neg else t
+    if digits and len(digits) <= maxlen and digits.isdigit():
+        return int(t)
+    return default
+
+
+def _int(s):
+    try:
+        if len(s) > 18:        # настоящий EMU/индекс короткий; длинное - мусор,
+            return 0           # int() на нём не зовём (квадратичный парс)
+        return int(s)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _gated_int(budget, s, smell, base=10):
+    """Раздел 14 канона: гейт по длине ДО int() атакуемой строки. До smell
+    символов - даром (int короткой строки дёшев); выше - КВАДРАТИЧНЫЙ заряд
+    (зеркалит квадратичность int()), длинный литерал гаснет на гейте раньше
+    парса. Не полагаемся на стену CPython sys.set_int_max_str_digits (4300).
+    smell - длина «нормального» числа для этого поля из его СМЫСЛА."""
+    over = len(s) - smell
+    if over > 0:
+        budget.stress(over * over)
+    return int(s, base)
+
+
+_EXC_BASE = 1.0003          # основание лавины (float, §19-D)
+_EXC_CAP = 10 ** 15         # насыщение: выше не заряжаем (страж бесконечности §14)
+
+
+def _excess_stress(budget, n, soft):
+    """Лавинный серотонин за превышение мягкого порога soft: (1.0003)^(n-soft).
+    Считается СТРОГО на float (§19-D: аппаратный O(1); Decimal/bignum ЗАПРЕЩЁН -
+    показатель-гигант разнёс бы произвольную точность в бомбу). Показатель гейтится
+    по битам ДО возведения (§14). Вызывается по маргиналу - сумма растёт экспоненциально
+    по размеру, миллиард вершин гаснет задолго до линейного исчерпания."""
+    if n <= soft:
+        return
+    over = n - soft
+    if over.bit_length() > 40:            # §14: over > ~10^12 -> заведомо за гранью,
+        budget.stress(_EXC_CAP)           # сразу максимум, БЕЗ float(гигант)/возведения
+        return
+    try:
+        val = _EXC_BASE ** float(over)    # аппаратный float, строго O(1)
+    except OverflowError:
+        val = float("inf")
+    if not val < _EXC_CAP:                # inf/nan/насыщение -> потолок (§14 страж)
+        val = _EXC_CAP
+    budget.stress(int(val) if val >= 1.0 else 1)
+
+
+def xml_escape(text):
+    """Экранировать спецсимволы XML в текстовом содержимом.
+
+    Живёт в ЯДРЕ, а не в ooxml: ею пользуются слои ниже ooxml (HTML-IR в
+    micropdf и microdocx). Когда она лежала в ooxml_xml, а ir_md брал её
+    оттуда, сборка micropdf/microdocx (IR без ooxml) падала NameError.
+
+    Одно место вместо пяти одинаковых копий `_esc` в разных модулях: при
+    склейке в одно пространство имён они перекрывали друг друга, и правка
+    одной копии не влияла на остальные.
+    """
+    return (str(text).replace("&", "&amp;")
+            .replace("<", "&lt;").replace(">", "&gt;"))
+
+
+def xml_attr(text):
+    """Экранировать ЗНАЧЕНИЕ АТРИБУТА XML: как xml_escape + обе кавычки.
+
+    xml_escape — для текста: кавычки там допустимы, а в значении атрибута
+    ломают документ. Имена шрифтов, ссылки и прочее из пользовательского
+    ввода в атрибуты — только через эту функцию."""
+    return (xml_escape(text).replace('"', "&quot;").replace("'", "&apos;"))
+
+
+def short_int(raw, maxlen=20):
+    """`int(str(raw).strip())` с проверкой ШИРИНЫ ПОЛЯ по схеме (канон §25).
+
+    Замена на месте для числовых атрибутов разметки: бросает ValueError так
+    же, как `int()`, поэтому окружающие `try/except ValueError` не меняются.
+
+    Это НЕ кеп на работу, а валидация фиксированной ширины поля (§25: «поля
+    фиксированной ширины ограничены самой шириной»). Числовые атрибуты OOXML
+    типизированы схемой — ST_TwipsMeasure, ST_Coordinate (EMU),
+    ST_DecimalNumber и т.п. — это целые до 64 бит: не длиннее 20 знаков со
+    знаком. Строка длиннее — нарушение схемы, битый вход, как «12abc»:
+    ValueError без вызова int() (парс длинной строки сам квадратичен, §14).
+    Работа при этом не ограничивается ничем — ограничено лишь, что считать
+    числом этого поля.
+
+    Прежде по умолчанию стояло 12 знаков — на глаз, а не по схеме: законные
+    EMU до 14+ цифр отвергались. Это и был кеп; ширина — 20.
+    """
+    if isinstance(raw, int):
+        return raw
+    text = str(raw).strip()
+    if len(text) > maxlen:
+        raise ValueError("numeric attribute too long: %d chars" % len(text))
+    return int(text)
+
+
+def finite_float(raw, maxlen=32):
+    """`float(raw)` с гейтом по длине и без бесконечностей (канон §14).
+
+    ValueError, как у `float()`: для строки длиннее `maxlen` и для
+    inf/nan («1e999» -> inf ушла бы в координаты и int() растеризатора).
+    """
+    text = str(raw).strip()
+    if len(text) > maxlen:
+        raise ValueError("numeric attribute too long: %d chars" % len(text))
+    value = float(text)
+    if value != value or value in (float("inf"), float("-inf")):
+        raise ValueError("non-finite numeric attribute")
+    return value
+
+
+def implied_start_point(commands):
+    """Начальная точка пути, который НЕ начинается с `moveto`.
+
+    Живёт в ЯДРЕ: ею пользуются и разборщик путей ooxml (ooxml_svgrender), и
+    растеризатор путей (render_draw). Когда она лежала в ooxml_svgrender, а
+    render_draw брал её оттуда, сборка micropdf (render без ooxml) падала
+    NameError при рендере ЛЮБОГО PDF — рендер PDF не работал вовсе.
+
+    По спецификации SVG путь обязан начинаться с moveto, но генераторы это
+    нарушают: движок формул выдаёт точку многоточия путём из одних `C` и
+    `Z`. Тогда текущая точка не определена, и начало координат даёт длинный
+    шип из левого верхнего угла к первому сегменту.
+
+    У ЗАМКНУТОГО пути начало совпадает с концом последнего сегмента —
+    именно туда его возвращает `Z`. У незамкнутого берём конец первого:
+    точнее взять неоткуда.
+
+    `commands` — список кортежей вида `(буква, числа…)` в абсолютных
+    координатах. Возвращает (x, y).
+    """
+    if not commands or commands[0][0] in ("M", "m"):
+        return None
+    closed = any(c[0] in ("Z", "z") for c in commands)
+    source = None
+    for command in (reversed(commands) if closed else commands):
+        if command[0] in ("Z", "z"):
+            continue
+        source = command
+        break
+    if source is None:
+        return None
+    base = source[0].upper()
+    if base == "C" and len(source) >= 7:
+        return (source[5], source[6])
+    if base in ("S", "Q") and len(source) >= 5:
+        return (source[3], source[4])
+    if base in ("L", "T", "M") and len(source) >= 3:
+        return (source[1], source[2])
+    if base == "A" and len(source) >= 8:
+        return (source[6], source[7])
+    if base == "H" and len(source) >= 2:
+        return (source[1], 0.0)
+    if base == "V" and len(source) >= 2:
+        return (0.0, source[1])
+    return None
+
+# ---- core_sfnt ----
+#: Точки (канон §10: типично -> тяжело-честно -> ×10).
+SOFT_FACES = 1000           # граней в коллекции: 2–20 / ~100
+SOFT_TABLES = 600           # таблиц: 10–30 / ~60
+SOFT_NAMES = 20000          # записей name: 20–300 / ~2000 (много языков)
+#: Наибольшая таблица имён/OS2/post/head, которую стоит читать для сведений.
+_INFO_TABLE_MAX = 1 << 20
+
+_SFNT_TAGS = (b"\x00\x01\x00\x00", b"true", b"OTTO")
+_NAME_IDS = (1, 2, 4, 6, 16, 17, 21, 22)
+
+
+def _sfnt_u16(d, o):
+    return struct.unpack_from(">H", d, o)[0]
+
+
+def _sfnt_u32(d, o):
+    return struct.unpack_from(">I", d, o)[0]
+
+
+class SfntProbe(object):
+    """Каталог одной грани SFNT/TTC/WOFF. tables: {тег: (смещение, длина,
+    сжатая_длина)} — у SFNT сжатая = длина."""
+
+    _VEG_EXEMPT = {"outlines": "вид контуров по уже разобранному каталогу — атом",
+                   "release": "отпуск кортизола — сам механизм учёта"}
+
+    def __init__(self, read, size, budget, index=0):
+        budget.stress(1)
+        self.read = read
+        self.size = size
+        self.b = budget
+        self.index = index
+        self.face_count = 1
+        self.is_woff = False
+        head = self._get(0, 12)
+        tag = head[:4]
+        base = 0
+        if tag == b"wOFF":
+            self._woff_dir()
+            return
+        if tag == b"ttcf":
+            n = _sfnt_u32(head, 8)
+            budget.stress(1)
+            self._fits(12, 4 * n)           # таблица смещений — в файле
+            budget.stress(min(n, 1 << 20))
+            _excess_stress(budget, n, SOFT_FACES)
+            self.face_count = n
+            if not 0 <= index < n:
+                raise MalformedError("face %d is outside the collection" % index)
+            base = _sfnt_u32(self._get(12 + 4 * index, 4), 0)
+            tag = self._get(base, 4)
+        elif index != 0:
+            raise MalformedError("face %d requested from a single-face font" % index)
+        if tag not in _SFNT_TAGS:
+            raise MalformedError("not an SFNT font: %r" % tag)
+        num = _sfnt_u16(self._get(base + 4, 2), 0)
+        self._fits(base + 12, 16 * num)     # каталог — в файле
+        budget.stress(num)
+        _excess_stress(budget, num, SOFT_TABLES)
+        raw = self._get(base + 12, 16 * num)
+        self.tables = {}
+        for i in range(num):
+            t, _, off, ln = struct.unpack_from(">4sIII", raw, 16 * i)
+            if off + ln <= size:
+                self.tables[t.decode("latin-1")] = (off, ln, ln)
+
+    def _fits(self, off, n):
+        """Заявленная структура лежит в файле (OpenType: каталог и
+        таблица смещений коллекции — внутри файла). Проверка геометрии ДО
+        начисления работы по заявленному числу: каталог за концом файла —
+        битый вход, а не повод для лавины."""
+        self.b.stress(1)
+        if off < 0 or n < 0 or off + n > self.size:
+            raise MalformedError("SFNT: table directory beyond end of file")
+
+    def _get(self, off, n):
+        self.b.stress(1)
+        if off < 0 or n < 0 or off + n > self.size:
+            raise MalformedError("SFNT: read beyond end of file")
+        data = self.read(off, n)
+        if len(data) != n:
+            raise MalformedError("SFNT: file shorter than declared")
+        return data
+
+    def _woff_dir(self):
+        """WOFF 1.0: заголовок 44 байта, записи каталога по 20 байт."""
+        self.b.stress(1)
+        self.is_woff = True
+        h = self._get(0, 44)
+        self.flavor = h[4:8]
+        num = _sfnt_u16(h, 12)
+        self.total_sfnt = _sfnt_u32(h, 16)
+        self._fits(44, 20 * num)            # каталог WOFF — в файле
+        self.b.stress(num)
+        _excess_stress(self.b, num, SOFT_TABLES)
+        raw = self._get(44, 20 * num)
+        self.tables = {}
+        for i in range(num):
+            t, off, comp, orig, _ = struct.unpack_from(">4sIIII", raw, 20 * i)
+            if off + comp <= self.size and comp <= orig:
+                self.tables[t.decode("latin-1")] = (off, orig, comp)
+
+    def outlines(self):
+        if "CFF " in self.tables:
+            return "cff"
+        if "glyf" in self.tables and "loca" in self.tables:
+            return "glyf"
+        return None
+
+    def table(self, tag, limit=_INFO_TABLE_MAX):
+        """Байты таблицы (WOFF — распакованные) или None. Кортизол на длину
+        заряжен; вызывающий отпускает: `probe.release(data)`."""
+        self.b.stress(1)
+        ent = self.tables.get(tag)
+        if ent is None:
+            return None
+        off, orig, comp = ent
+        if orig > limit:
+            return None
+        self.b.charge(orig)                     # заявленное — ДО чтения (§25)
+        done = False
+        try:
+            raw = self._get(off, comp)
+            if comp != orig:
+                self.b.stress(comp >> 10)
+                raw = zlib.decompressobj().decompress(raw, orig + 1)
+                if len(raw) != orig:
+                    raise MalformedError("WOFF: table %r has a wrong length" % tag)
+            done = True
+            return raw
+        finally:
+            if not done:                        # сбой — заряд не держим
+                self.b.release(orig)
+
+    def release(self, data):
+        if data is not None:
+            self.b.release(len(data))
+
+
+def sfnt_describe(probe, budget):
+    """Сведения о грани для подбора: имена (семейство, начертание — все
+    языки), вес, ширина, курсив, PANOSE, моноширинность, вид контуров."""
+    budget.stress(1)
+    out = {"families": [], "styles": [], "full": "", "postscript": "",
+           "weight": 400, "width": 5, "italic": False, "oblique": False,
+           "bold_bit": False, "panose": "", "mono": False,
+           "fixed_pitch": None, "outlines": probe.outlines()}
+    data = probe.table("name")
+    try:
+        if data is not None:
+            _sfnt_names(data, out, budget)
+    finally:
+        probe.release(data)
+    data = probe.table("OS/2")
+    try:
+        if data is not None and len(data) >= 64:
+            out["weight"] = _sfnt_u16(data, 4)
+            out["width"] = _sfnt_u16(data, 6)
+            panose = data[32:42]
+            out["panose"] = panose.hex()
+            sel = _sfnt_u16(data, 62)
+            out["italic"] = bool(sel & 0x01)
+            out["bold_bit"] = bool(sel & 0x20)
+            out["oblique"] = bool(sel & 0x200)
+            if panose[0] == 2 and panose[3] == 9:
+                out["mono"] = True
+    finally:
+        probe.release(data)
+    data = probe.table("head")
+    try:
+        if data is not None and len(data) >= 46:
+            mac = _sfnt_u16(data, 44)
+            out["italic"] = out["italic"] or bool(mac & 0x02)
+            out["bold_bit"] = out["bold_bit"] or bool(mac & 0x01)
+    finally:
+        probe.release(data)
+    data = probe.table("post")
+    try:
+        if data is not None and len(data) >= 16:
+            out["fixed_pitch"] = bool(_sfnt_u32(data, 12))
+            out["mono"] = out["mono"] or out["fixed_pitch"]
+    finally:
+        probe.release(data)
+    return out
+
+
+def _sfnt_names(data, out, budget):
+    """Таблица name: записи 1/16/21 — семейство, 2/17/22 — начертание, 4 —
+    полное имя, 6 — PostScript. Платформы 0 и 3 — UTF-16BE, 1 (Mac,
+    кодировка 0) — Mac Roman; прочие кодировки — мимо."""
+    budget.stress(1)
+    if len(data) < 6:
+        return
+    cnt, so = _sfnt_u16(data, 2), _sfnt_u16(data, 4)
+    budget.stress(cnt >> 4)
+    _excess_stress(budget, cnt, SOFT_NAMES)
+    fams, styles = [], []
+    for i in range(cnt):
+        q = 6 + 12 * i
+        if q + 12 > len(data):
+            break
+        pid, eid, lid, nid, ln, o = struct.unpack_from(">HHHHHH", data, q)
+        if nid not in _NAME_IDS:
+            continue
+        raw = data[so + o:so + o + ln]
+        if pid in (0, 3):
+            text = raw.decode("utf-16-be", "replace")
+        elif pid == 1 and eid == 0:
+            text = raw.decode("mac_roman", "replace")
+        else:
+            continue
+        text = text.strip("\x00 ").strip()
+        if not text:
+            continue
+        # предпочтение платформе 3 (Windows): ставим её записи первыми
+        rank = 0 if pid == 3 else 1
+        if nid in (1, 16, 21):
+            fams.append((rank, nid != 1, text))
+        elif nid in (2, 17, 22):
+            styles.append((rank, nid != 2, text))
+        elif nid == 4 and not out["full"]:
+            out["full"] = text
+        elif nid == 6 and not out["postscript"]:
+            out["postscript"] = text
+    for key, items in (("families", fams), ("styles", styles)):
+        seen = []
+        for _, _, text in sorted(items, key=lambda r: (r[0], r[1])):
+            if text not in seen:
+                seen.append(text)
+        out[key] = seen
+
+
+def bytes_reader(data):
+    """`read(смещение, длина)` для байтов в памяти."""
+    return lambda off, n: data[off:off + n]
+
+
+def sfnt_identity(data, budget):
+    """Программа шрифта TrueType / OpenType -> {name, serif, bold, italic,
+    mono} — только то, что в ней ЯВНО записано (спецификация OpenType):
+      name  — семейство (nameID 1), предпочтительно платформы 3;
+      serif — PANOSE: тип 2 (текстовый), засечки 2..10 — да, 11..15 — нет;
+      bold / italic — OS/2 fsSelection (бит 5 / бит 0), вес >= 600;
+      mono  — post isFixedPitch или PANOSE пропорции 9.
+    Битая программа (чужой файл) — пустой результат, не исключение."""
+    budget.stress(1)
+    if len(data) < 12 or bytes(data[:4]) not in _SFNT_TAGS:
+        return {}
+    try:
+        info = sfnt_describe(SfntProbe(bytes_reader(data), len(data), budget),
+                             budget)
+    except (MalformedError, struct.error, IndexError, ValueError):
+        return {}
+    out = {}
+    if info["families"]:
+        out["name"] = info["families"][0]
+    if info["panose"]:
+        pan = bytes.fromhex(info["panose"])
+        out["bold"] = info["bold_bit"] or info["weight"] >= 600
+        out["italic"] = info["italic"]
+        if pan[0] == 2:
+            if 2 <= pan[1] <= 10:
+                out["serif"] = True
+            elif 11 <= pan[1] <= 15:
+                out["serif"] = False
+    if info["mono"]:
+        out["mono"] = True
+    elif info["fixed_pitch"] is not None:
+        out["mono"] = False                     # post есть и говорит «нет»
+    return out
+
+
+def woff_to_sfnt(data, budget):
+    """WOFF 1.0 -> байты SFNT (для загрузки грани). Кортизол — по
+    ЗАЯВЛЕННОМУ totalSfntSize до сборки; фактическое больше — битый вход."""
+    budget.stress(1)
+    probe = SfntProbe(bytes_reader(data), len(data), budget)
+    if not probe.is_woff:
+        raise MalformedError("not a WOFF file")
+    tags = sorted(probe.tables)
+    n = len(tags)
+    total = probe.total_sfnt
+    budget.charge(total)
+    try:
+        body = []
+        off = 12 + 16 * n
+        recs = []
+        for t in tags:
+            tbl = probe.table(t, limit=total)
+            if tbl is None:
+                raise MalformedError("WOFF: table %r exceeds the file" % t)
+            try:
+                recs.append(struct.pack(">4sIII", t.encode("latin-1"), 0, off,
+                                        len(tbl)))
+                pad = b"\0" * (-len(tbl) % 4)
+                body.append(bytes(tbl) + pad)
+                off += len(tbl) + len(pad)
+            finally:
+                probe.release(tbl)
+            if off > total + 16 * n + 12 + 4 * n:
+                raise MalformedError("WOFF: tables exceed the declared size")
+        sel = 1
+        while sel * 2 <= n:
+            sel *= 2
+        es = sel.bit_length() - 1
+        head = struct.pack(">4sHHHH", probe.flavor, n, sel * 16, es,
+                           n * 16 - sel * 16)
+        return head + b"".join(recs) + b"".join(body)
+    finally:
+        budget.release(total)
+
+# ---- core_png ----
+_SIG = b"\x89PNG\r\n\x1a\n"
+
+
+def _png_header(data, org):
+    """(w, h, ch, idat) по чанкам или None (не PNG / не RGB(A) 8 бит)."""
+    org.stress(1)
+    if data[:8] != _SIG:
+        return None
+    i = 8
+    w = h = ct = bd = 0
+    idat = bytearray()
+    while i + 8 <= len(data):
+        org.stress(1)                            # чанк — операция (ярус A)
+        ln = struct.unpack(">I", data[i:i + 4])[0]
+        typ = data[i + 4:i + 8]
+        if typ == b"IHDR":
+            if i + 18 > len(data):
+                return None
+            w, h, bd, ct = struct.unpack(">IIBB", data[i + 8:i + 18])
+        elif typ == b"IDAT":
+            idat += data[i + 8:i + 8 + ln]
+        elif typ == b"IEND":
+            break
+        i += 12 + ln
+    if bd != 8 or ct not in (2, 6) or w == 0 or h == 0:
+        return None
+    return w, h, (3 if ct == 2 else 4), idat
+
+
+def _unfilter(raw, w, h, ch):
+    """Снятие фильтров (PNG §9) -> строки пикселей подряд (RGB или RGBA).
+    Атом: работа оплачена вызывающим пачкой."""
+    stride = w * ch
+    out = bytearray()
+    prev = bytearray(stride)
+    p = 0
+    for _ in range(h):
+        f = raw[p]
+        p += 1
+        line = bytearray(raw[p:p + stride])
+        p += stride
+        for x in range(stride):
+            a = line[x - ch] if x >= ch else 0
+            b = prev[x]
+            c = prev[x - ch] if x >= ch else 0
+            if f == 1:
+                line[x] = (line[x] + a) & 255
+            elif f == 2:
+                line[x] = (line[x] + b) & 255
+            elif f == 3:
+                line[x] = (line[x] + (a + b) // 2) & 255
+            elif f == 4:
+                pa = abs(b - c)
+                pb = abs(a - c)
+                pc = abs(a + b - 2 * c)
+                line[x] = (line[x] + (a if (pa <= pb and pa <= pc)
+                                      else (b if pb <= pc else c))) & 255
+        out += line
+        prev = line
+    return out
+
+
+def _decode(data, org, out_ch):
+    """Общий путь: заголовок -> аванс по заявленному -> распаковка не больше
+    заявленного -> фильтры -> (w, h, src_ch, pixels) или None."""
+    head = _png_header(data, org)
+    if head is None:
+        return None
+    w, h, ch, idat = head
+    raw_bytes = h * (1 + w * ch)                 # поля по 4 байта: §14 безопасно
+    out_bytes = w * h * out_ch
+    org.charge(raw_bytes)                        # аванс ДО распаковки (§25)
+    try:
+        org.charge(2 * out_bytes)                # строки без фильтров + выдача
+        try:
+            org.stress(raw_bytes // 64)          # попиксельные циклы — пачкой
+            inflater = zlib.decompressobj()
+            try:
+                raw = inflater.decompress(bytes(idat), raw_bytes)
+            except zlib.error:
+                return None
+            if inflater.unconsumed_tail or len(raw) < raw_bytes:
+                return None                      # больше/меньше заявленного
+            return w, h, ch, _unfilter(raw, w, h, ch)
+        finally:
+            org.release(2 * out_bytes)
+    finally:
+        org.release(raw_bytes)
+
+
+def png_decode_rgb(data, org):
+    """PNG -> (w, h, rgb_bytes) или None. Альфа отбрасывается."""
+    org.stress(1)
+    got = _decode(data, org, 3)
+    if got is None:
+        return None
+    w, h, ch, px = got
+    if ch == 3:
+        return (w, h, bytes(px))
+    out = bytearray(w * h * 3)
+    out[0::3], out[1::3], out[2::3] = px[0::4], px[1::4], px[2::4]
+    return (w, h, bytes(out))
+
+
+def png_decode_bgra(data, org):
+    """PNG -> (w, h, bgra_bytes) или None (для композиции растра)."""
+    org.stress(1)
+    got = _decode(data, org, 4)
+    if got is None:
+        return None
+    w, h, ch, px = got
+    out = bytearray(w * h * 4)
+    if ch == 4:
+        out[0::4], out[1::4], out[2::4], out[3::4] = \
+            px[2::4], px[1::4], px[0::4], px[3::4]
+    else:
+        out[0::4], out[1::4], out[2::4] = px[2::3], px[1::3], px[0::3]
+        out[3::4] = b"\xff" * (w * h)
+    return (w, h, bytes(out))
+
+# ---- core_jpeg ----
+_SOF = frozenset((0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+                  0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF))
+_NO_LENGTH = frozenset([0x01, 0xD8, 0xD9] + list(range(0xD0, 0xD8)))
+
+
+def is_jpeg(data):
+    """Начинается ли с SOI и маркера (FF D8 FF)."""
+    return bytes(data[:3]) == b"\xff\xd8\xff"
+
+
+def jpeg_info(data, budget):
+    """JPEG -> (ширина, высота, компонент, точность) или None (не JPEG,
+    нет кадра, обрыв). Каждый сегмент — операция (пол-в-единицу); число
+    сегментов не больше len/4 — работа ограничена входом."""
+    budget.stress(1)
+    if not is_jpeg(data):
+        return None
+    n = len(data)
+    pos = 2
+    while pos + 1 < n:
+        budget.stress(1)
+        if data[pos] != 0xFF:
+            return None                       # мусор вместо маркера
+        marker = data[pos + 1]
+        if marker == 0xFF:                    # заполнитель
+            pos += 1
+            continue
+        pos += 2
+        if marker in _NO_LENGTH:
+            if marker == 0xD9:                # EOI до кадра
+                return None
+            continue
+        if pos + 2 > n:
+            return None
+        length = (data[pos] << 8) | data[pos + 1]
+        if length < 2 or pos + length > n:
+            return None
+        if marker in _SOF:
+            if length < 8:
+                return None
+            precision = data[pos + 2]
+            height = (data[pos + 3] << 8) | data[pos + 4]
+            width = (data[pos + 5] << 8) | data[pos + 6]
+            comps = data[pos + 7]
+            if width == 0 or height == 0 or comps == 0:
+                return None                   # высота 0 (DNL) не поддержана
+            return width, height, comps, precision
+        if marker == 0xDA:                    # SOS до кадра — битый
+            return None
+        pos += length
+    return None
+
+# ---- core_microimg ----
+class MicroimgOrganism(object):
+    """Бюджет нашего существа в интерфейсе организма microimg."""
+
+    _VEG_MACHINERY = True                # сам механизм оплаты (канон §20)
+
+    #: Худший случай байт на пиксель — округление в сторону опасности (§4).
+    _WORST_BPP = 8
+    #: Грубая оценка ячейки списка чисел (alloc_intlist).
+    _INT_COST = 32
+
+    def __init__(self, budget, mi, note=None):
+        self._budget = budget
+        self._mi = mi
+        self._note = note
+
+    def __getattr__(self, name):
+        if name.startswith("__") or name in ("_budget", "_mi", "_note"):
+            raise AttributeError(name)
+        home = getattr(self._mi, "Homeostasis", None)
+        if home is None:
+            raise AttributeError(name)
+        attr = getattr(home, name)             # AttributeError — как есть
+        if callable(attr) and not isinstance(attr, type):
+            return types.MethodType(attr, self)
+        return attr
+
+    # --- серотонин -----------------------------------------------------
+    def stress(self, n=1):
+        self._budget.stress(n)
+
+    spend = stress
+
+    def bit_gate(self, x, keep=24):
+        extra = int(x).bit_length() - keep
+        if extra > 0:
+            self._budget.stress(extra * extra)
+
+    @contextmanager
+    def descend(self):
+        self._budget.descend()
+        try:
+            yield self
+        finally:
+            self._budget.ascend()
+
+    def note_repair(self, reason):
+        if self._note is not None:
+            self._note(reason)
+
+    # --- кортизол -------------------------------------------------------
+    def charge(self, n):
+        self._budget.charge(n)
+
+    def release(self, n):
+        self._budget.release(n)
+
+    @contextmanager
+    def scope(self):
+        mark = self._budget.memory_live
+        try:
+            yield self
+        finally:
+            self._budget.settle(mark)
+
+    def alloc_bytes(self, n):
+        self._budget.charge(n)
+        return bytearray(n)
+
+    def alloc_ints32(self, n):
+        self._budget.charge(n * 4)
+        return array.array("i", bytes(4 * n))
+
+    def alloc_uint16(self, n):
+        self._budget.charge(n * 2)
+        return array.array("H", bytes(2 * n))
+
+    def alloc_intlist(self, n, fill=0):
+        self._budget.charge(n * self._INT_COST)
+        return [fill] * n
+
+    # --- ворота фазы ------------------------------------------------------
+    def require_geometry(self, width, height, fmt):
+        self._budget.stress(1)
+        if width <= 0 or height <= 0:
+            raise getattr(self._mi, "MalformedError", ValueError)(
+                "non-positive dimensions %dx%d" % (width, height))
+        self.bit_gate(width, 16)
+        self.bit_gate(height, 16)
+        pixels = width * height
+        need = pixels * self._WORST_BPP
+        # Пробный заряд: упрётся в потолок кортизола ДО выделения (§25).
+        self._budget.charge(need)
+        self._budget.release(need)
+        return pixels
+
+    def expect_decode(self, *args, **kwargs):
+        # НИЧЕГО: серотонин только списывается, потолок статичен.
+        self._budget.stress(1)
+
+    # --- только чтение ----------------------------------------------------
+    @property
+    def serotonin(self):
+        return self._budget.ticks_left
+
+    @property
+    def _cort_cap(self):
+        return max(self._budget.memory_ceiling - self._budget.memory_live, 0)
+
+    @property
+    def cortisol(self):
+        return self._budget.memory_live
+
+    @property
+    def cortisol_peak(self):
+        return self._budget.memory_peak
+
+    max_pixels = None
+
+
+def microimg_call(budget, mi, fn, *args, **kwargs):
+    """Вызов её функции на нашем существе: под нашим scope (net-zero
+    гарантирует наша сторона), с различимой паникой (канон §28).
+
+    Её вегетативный отказ -> наш LimitExceededError; наше истощение, которое
+    она завернула в свою ошибку («unexpected LimitExceededError»), ищется в
+    цепочке причин и пробрасывается; её «битый вход» -> None. Шаг по
+    цепочке причин оплачен (не кеп).
+    """
+    budget.stress(1)
+    mi_limit = getattr(mi, "LimitExceededError", ())
+    mi_image = getattr(mi, "ImageError", ())
+    mark = budget.memory_live
+    try:
+        return fn(*args, **kwargs)
+    except LimitExceededError:
+        raise
+    except mi_limit as exc:
+        raise LimitExceededError(str(exc)) from exc
+    except mi_image as exc:
+        cause = exc
+        while cause is not None:
+            budget.stress(1)
+            if isinstance(cause, LimitExceededError):
+                raise cause
+            cause = cause.__cause__ or cause.__context__
+        return None
+    finally:
+        budget.settle(mark)
+
+# ---- core_svgsize ----
+_SVGSIZE_ROOT = re.compile(r"<svg\b[^>]*", re.I)
+_SVGSIZE_ATTR = re.compile(r"""\b(width|height|viewBox)\s*=\s*["']([^"']*)["']""")
+_SVGSIZE_NUM = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+
+#: Размер по умолчанию, если SVG о нём ничего не сказал.
+_SVGSIZE_DEFAULT = (300, 200)
+
+
+def _svgsize_positive(text):
+    """Первое число строки, если оно конечно и > 0; иначе None. Единицы
+    (px, pt, mm…) отбрасываются: для натурального размера достаточно числа.
+    Проверка конечности: width="1e400" -> inf, а int(inf) — OverflowError."""
+    m = _SVGSIZE_NUM.search(text or "")
+    if not m:
+        return None
+    try:
+        value = float(m.group(0))
+    except ValueError:
+        return None
+    if value != value or value in (float("inf"), float("-inf")) or value <= 0:
+        return None
+    return value
+
+
+def svg_pixel_size(svg):
+    """Натуральный размер SVG в пикселях: width/height корня, иначе viewBox,
+    иначе 300x200. Вход — str или bytes."""
+    if isinstance(svg, (bytes, bytearray)):
+        svg = bytes(svg).decode("utf-8", "replace")
+    m = _SVGSIZE_ROOT.search(svg or "")
+    attrs = dict(_SVGSIZE_ATTR.findall(m.group(0))) if m else {}
+    w = _svgsize_positive(attrs.get("width"))
+    h = _svgsize_positive(attrs.get("height"))
+    if w and h:
+        return (max(1, int(math.ceil(w))), max(1, int(math.ceil(h))))
+    parts = [_svgsize_positive(p) for p in
+             (attrs.get("viewBox") or "").replace(",", " ").split()]
+    if len(parts) == 4 and parts[2] and parts[3]:
+        return (max(1, int(math.ceil(parts[2]))),
+                max(1, int(math.ceil(parts[3]))))
+    return _SVGSIZE_DEFAULT
+
+# ---- core_units ----
+#: ECMA-376 §20.1.2.1 (ST_Coordinate): 1 pt = 12 700 EMU — целое, точное.
+#: Деление в Python 3 даёт дробь и с целым, поэтому int подходит всем.
+EMU_PER_PT = 12700
+
+# ---- core_symbolfont ----
+#: Adobe Symbol: код шрифта -> Юникод (189 знаков).
+SYMBOL = {
+    0x20: 0x0020, 0x21: 0x0021, 0x22: 0x2200, 0x23: 0x0023, 0x24: 0x2203,
+    0x25: 0x0025, 0x26: 0x0026, 0x27: 0x220B, 0x28: 0x0028, 0x29: 0x0029,
+    0x2A: 0x2217, 0x2B: 0x002B, 0x2C: 0x002C, 0x2D: 0x2212, 0x2E: 0x002E,
+    0x2F: 0x002F, 0x30: 0x0030, 0x31: 0x0031, 0x32: 0x0032, 0x33: 0x0033,
+    0x34: 0x0034, 0x35: 0x0035, 0x36: 0x0036, 0x37: 0x0037, 0x38: 0x0038,
+    0x39: 0x0039, 0x3A: 0x003A, 0x3B: 0x003B, 0x3C: 0x003C, 0x3D: 0x003D,
+    0x3E: 0x003E, 0x3F: 0x003F, 0x40: 0x2245, 0x41: 0x0391, 0x42: 0x0392,
+    0x43: 0x03A7, 0x44: 0x0394, 0x45: 0x0395, 0x46: 0x03A6, 0x47: 0x0393,
+    0x48: 0x0397, 0x49: 0x0399, 0x4A: 0x03D1, 0x4B: 0x039A, 0x4C: 0x039B,
+    0x4D: 0x039C, 0x4E: 0x039D, 0x4F: 0x039F, 0x50: 0x03A0, 0x51: 0x0398,
+    0x52: 0x03A1, 0x53: 0x03A3, 0x54: 0x03A4, 0x55: 0x03A5, 0x56: 0x03C2,
+    0x57: 0x03A9, 0x58: 0x039E, 0x59: 0x03A8, 0x5A: 0x0396, 0x5B: 0x005B,
+    0x5C: 0x2234, 0x5D: 0x005D, 0x5E: 0x22A5, 0x5F: 0x005F, 0x60: 0xF8E5,
+    0x61: 0x03B1, 0x62: 0x03B2, 0x63: 0x03C7, 0x64: 0x03B4, 0x65: 0x03B5,
+    0x66: 0x03C6, 0x67: 0x03B3, 0x68: 0x03B7, 0x69: 0x03B9, 0x6A: 0x03D5,
+    0x6B: 0x03BA, 0x6C: 0x03BB, 0x6D: 0x00B5, 0x6E: 0x03BD, 0x6F: 0x03BF,
+    0x70: 0x03C0, 0x71: 0x03B8, 0x72: 0x03C1, 0x73: 0x03C3, 0x74: 0x03C4,
+    0x75: 0x03C5, 0x76: 0x03D6, 0x77: 0x03C9, 0x78: 0x03BE, 0x79: 0x03C8,
+    0x7A: 0x03B6, 0x7B: 0x007B, 0x7C: 0x007C, 0x7D: 0x007D, 0x7E: 0x223C,
+    0xA0: 0x20AC, 0xA1: 0x03D2, 0xA2: 0x2032, 0xA3: 0x2264, 0xA4: 0x2044,
+    0xA5: 0x221E, 0xA6: 0x0192, 0xA7: 0x2663, 0xA8: 0x2666, 0xA9: 0x2665,
+    0xAA: 0x2660, 0xAB: 0x2194, 0xAC: 0x2190, 0xAD: 0x2191, 0xAE: 0x2192,
+    0xAF: 0x2193, 0xB0: 0x00B0, 0xB1: 0x00B1, 0xB2: 0x2033, 0xB3: 0x2265,
+    0xB4: 0x00D7, 0xB5: 0x221D, 0xB6: 0x2202, 0xB7: 0x2022, 0xB8: 0x00F7,
+    0xB9: 0x2260, 0xBA: 0x2261, 0xBB: 0x2248, 0xBC: 0x2026, 0xBD: 0xF8E6,
+    0xBE: 0xF8E7, 0xBF: 0x21B5, 0xC0: 0x2135, 0xC1: 0x2111, 0xC2: 0x211C,
+    0xC3: 0x2118, 0xC4: 0x2297, 0xC5: 0x2295, 0xC6: 0x2205, 0xC7: 0x2229,
+    0xC8: 0x222A, 0xC9: 0x2283, 0xCA: 0x2287, 0xCB: 0x2284, 0xCC: 0x2282,
+    0xCD: 0x2286, 0xCE: 0x2208, 0xCF: 0x2209, 0xD0: 0x2220, 0xD1: 0x2207,
+    0xD2: 0xF6DA, 0xD3: 0xF6D9, 0xD4: 0xF6DB, 0xD5: 0x220F, 0xD6: 0x221A,
+    0xD7: 0x22C5, 0xD8: 0x00AC, 0xD9: 0x2227, 0xDA: 0x2228, 0xDB: 0x21D4,
+    0xDC: 0x21D0, 0xDD: 0x21D1, 0xDE: 0x21D2, 0xDF: 0x21D3, 0xE0: 0x25CA,
+    0xE1: 0x2329, 0xE2: 0xF8E8, 0xE3: 0xF8E9, 0xE4: 0xF8EA, 0xE5: 0x2211,
+    0xE6: 0xF8EB, 0xE7: 0xF8EC, 0xE8: 0xF8ED, 0xE9: 0xF8EE, 0xEA: 0xF8EF,
+    0xEB: 0xF8F0, 0xEC: 0xF8F1, 0xED: 0xF8F2, 0xEE: 0xF8F3, 0xEF: 0xF8F4,
+    0xF1: 0x232A, 0xF2: 0x222B, 0xF3: 0x2320, 0xF4: 0xF8F5, 0xF5: 0x2321,
+    0xF6: 0xF8F6, 0xF7: 0xF8F7, 0xF8: 0xF8F8, 0xF9: 0xF8F9, 0xFA: 0xF8FA,
+    0xFB: 0xF8FB, 0xFC: 0xF8FC, 0xFD: 0xF8FD, 0xFE: 0xF8FE
+}
+
+#: Wingdings и Wingdings 3 — ПОЛНЫЕ таблицы по документу ISO/IEC JTC 1/SC 2/
+#: WG 2 N4384 (раздел 6), СГЕНЕРИРОВАНЫ tools/gen_symbolfonts.py из
+#: data/wingdings_iso_n4384.txt. (Прежде — 7 маркеров Word «по библиотеке»;
+#: по документу 0xD8 — U+2B9A «⮚», а не «➢», 0x6C — U+26AB.) Wingdings 2 и
+#: Webdings — таблицы нет (из документа однозначно не извлекаются).
+WINGDINGS = {
+    0x21: 0x1F589, 0x22: 0x2702, 0x23: 0x2701, 0x24: 0x1F453,
+    0x25: 0x1F56D, 0x26: 0x1F56E, 0x27: 0x1F56F, 0x28: 0x1F57F,
+    0x29: 0x2706, 0x2A: 0x1F582, 0x2B: 0x1F583, 0x2C: 0x1F4EA,
+    0x2D: 0x1F4EB, 0x2E: 0x1F4EC, 0x2F: 0x1F4ED, 0x30: 0x1F5C0,
+    0x31: 0x1F5C1, 0x32: 0x1F5CE, 0x33: 0x1F5CF, 0x34: 0x1F5D0,
+    0x35: 0x1F5C4, 0x36: 0x23F3, 0x37: 0x1F5AE, 0x38: 0x1F5B0,
+    0x39: 0x1F5B2, 0x3A: 0x1F5B3, 0x3B: 0x1F5B4, 0x3C: 0x1F5AB,
+    0x3D: 0x1F5AC, 0x3E: 0x2707, 0x3F: 0x270D, 0x40: 0x1F58E,
+    0x41: 0x270C, 0x42: 0x1F58F, 0x43: 0x1F44D, 0x44: 0x1F44E,
+    0x45: 0x261C, 0x46: 0x261E, 0x47: 0x261D, 0x48: 0x1F597,
+    0x49: 0x1F590, 0x4A: 0x263A, 0x4B: 0x1F610, 0x4C: 0x2639,
+    0x4D: 0x1F4A3, 0x4E: 0x1F571, 0x4F: 0x1F3F3, 0x50: 0x1F3F1,
+    0x51: 0x2708, 0x52: 0x263C, 0x53: 0x1F322, 0x54: 0x2744,
+    0x55: 0x1F546, 0x56: 0x271E, 0x57: 0x1F548, 0x58: 0x2720,
+    0x59: 0x2721, 0x5A: 0x262A, 0x5B: 0x262F, 0x5C: 0x1F549,
+    0x5D: 0x2638, 0x5E: 0x2648, 0x5F: 0x2649, 0x60: 0x264A,
+    0x61: 0x264B, 0x62: 0x264C, 0x63: 0x264D, 0x64: 0x264E,
+    0x66: 0x2650, 0x67: 0x2651, 0x68: 0x2652, 0x69: 0x2653,
+    0x6A: 0x1F670, 0x6B: 0x1F675, 0x6C: 0x26AB, 0x6D: 0x1F53E,
+    0x6E: 0x25FC, 0x6F: 0x1F78F, 0x70: 0x1F790, 0x71: 0x2751,
+    0x72: 0x2752, 0x73: 0x1F79F, 0x74: 0x29EB, 0x75: 0x25C6,
+    0x76: 0x2756, 0x77: 0x1F799, 0x78: 0x2327, 0x79: 0x2BB9,
+    0x7A: 0x2318, 0x7B: 0x1F3F5, 0x7C: 0x1F3F6, 0x7D: 0x1F676,
+    0x7E: 0x1F677, 0x80: 0x1F10B, 0x81: 0x2780, 0x82: 0x2781,
+    0x83: 0x2782, 0x84: 0x2783, 0x85: 0x2784, 0x86: 0x2785,
+    0x87: 0x2786, 0x88: 0x2787, 0x89: 0x2788, 0x8A: 0x2789,
+    0x8B: 0x1F10C, 0x8C: 0x278A, 0x8D: 0x278B, 0x8E: 0x278C,
+    0x8F: 0x278D, 0x90: 0x278E, 0x91: 0x278F, 0x92: 0x2790,
+    0x93: 0x2791, 0x94: 0x2792, 0x95: 0x2793, 0x96: 0x1F662,
+    0x97: 0x1F660, 0x98: 0x1F661, 0x99: 0x1F663, 0x9A: 0x1F65E,
+    0x9B: 0x1F65C, 0x9C: 0x1F65D, 0x9D: 0x1F65F, 0x9E: 0x2219,
+    0x9F: 0x2022, 0xA0: 0x2B1D, 0xA1: 0x2B58, 0xA2: 0x1F786,
+    0xA3: 0x1F788, 0xA4: 0x1F78A, 0xA5: 0x1F78B, 0xA6: 0x1F53F,
+    0xA7: 0x25AA, 0xA8: 0x1F78E, 0xA9: 0x1F7C1, 0xAA: 0x1F7C5,
+    0xAB: 0x2605, 0xAC: 0x1F7CB, 0xAD: 0x1F7CF, 0xAE: 0x1F7D3,
+    0xAF: 0x1F7D1, 0xB0: 0x2BD0, 0xB1: 0x2316, 0xB2: 0x2BCE,
+    0xB3: 0x2BCF, 0xB4: 0x2BD1, 0xB5: 0x272A, 0xB6: 0x2730,
+    0xB7: 0x1F550, 0xB8: 0x1F551, 0xB9: 0x1F552, 0xBA: 0x1F553,
+    0xBB: 0x1F554, 0xBC: 0x1F555, 0xBD: 0x1F556, 0xBE: 0x1F557,
+    0xBF: 0x1F558, 0xC0: 0x1F559, 0xC1: 0x1F55A, 0xC2: 0x1F55B,
+    0xC3: 0x2BB0, 0xC4: 0x2BB1, 0xC5: 0x2BB2, 0xC6: 0x2BB3,
+    0xC7: 0x2BB4, 0xC8: 0x2BB5, 0xC9: 0x2BB6, 0xCA: 0x2BB7,
+    0xCB: 0x1F66A, 0xCC: 0x1F66B, 0xCD: 0x1F655, 0xCE: 0x1F654,
+    0xCF: 0x1F657, 0xD0: 0x1F656, 0xD1: 0x1F650, 0xD2: 0x1F651,
+    0xD3: 0x1F652, 0xD4: 0x1F653, 0xD5: 0x232B, 0xD6: 0x2326,
+    0xD7: 0x2B98, 0xD8: 0x2B9A, 0xD9: 0x2B99, 0xDA: 0x2B9B,
+    0xDB: 0x2B88, 0xDC: 0x2B8A, 0xDD: 0x2B89, 0xDE: 0x2B8B,
+    0xDF: 0x1F868, 0xE0: 0x1F86A, 0xE1: 0x1F869, 0xE2: 0x1F86B,
+    0xE3: 0x1F86C, 0xE4: 0x1F86D, 0xE5: 0x1F86F, 0xE6: 0x1F86E,
+    0xE7: 0x1F878, 0xE8: 0x1F87A, 0xE9: 0x1F879, 0xEA: 0x1F87B,
+    0xEB: 0x1F87C, 0xEC: 0x1F87D, 0xED: 0x1F87F, 0xEE: 0x1F87E,
+    0xEF: 0x21E6, 0xF0: 0x21E8, 0xF1: 0x21E7, 0xF2: 0x21E9,
+    0xF3: 0x2B04, 0xF4: 0x21F3, 0xF5: 0x2B01, 0xF6: 0x2B00,
+    0xF7: 0x2B03, 0xF8: 0x2B02, 0xF9: 0x1F8AC, 0xFA: 0x1F8AD,
+    0xFB: 0x1F5F6, 0xFC: 0x2713, 0xFD: 0x1F5F7, 0xFE: 0x1F5F9,
+}
+WINGDINGS3 = {
+    0x21: 0x2B60, 0x22: 0x2B62, 0x23: 0x2B61, 0x24: 0x2B63,
+    0x25: 0x2B66, 0x26: 0x2B67, 0x27: 0x2B69, 0x28: 0x2B68,
+    0x29: 0x2B70, 0x2A: 0x2B72, 0x2B: 0x2B71, 0x2C: 0x2B73,
+    0x2D: 0x2B76, 0x2E: 0x2B78, 0x2F: 0x2B7B, 0x30: 0x2B7D,
+    0x31: 0x2B64, 0x32: 0x2B65, 0x33: 0x2B6A, 0x34: 0x2B6C,
+    0x35: 0x2B6B, 0x36: 0x2B6D, 0x37: 0x2B4D, 0x38: 0x2BA0,
+    0x39: 0x2BA1, 0x3A: 0x2BA2, 0x3B: 0x2BA3, 0x3C: 0x2BA4,
+    0x3D: 0x2BA5, 0x3E: 0x2BA6, 0x3F: 0x2BA7, 0x40: 0x2B90,
+    0x41: 0x2B91, 0x42: 0x2B92, 0x43: 0x2B93, 0x44: 0x2B80,
+    0x45: 0x2B83, 0x46: 0x2B7E, 0x47: 0x2B7F, 0x48: 0x2B84,
+    0x49: 0x2B86, 0x4A: 0x2B85, 0x4B: 0x2B87, 0x4C: 0x2B8F,
+    0x4D: 0x2B8D, 0x4E: 0x2B8E, 0x4F: 0x2B8C, 0x50: 0x2B6E,
+    0x51: 0x2B6F, 0x52: 0x238B, 0x53: 0x2324, 0x54: 0x2303,
+    0x55: 0x2325, 0x56: 0x2423, 0x57: 0x237D, 0x58: 0x21EA,
+    0x59: 0x2BB8, 0x5A: 0x1F8A0, 0x5B: 0x1F8A1, 0x5C: 0x1F8A2,
+    0x5D: 0x1F8A3, 0x5E: 0x1F8A4, 0x5F: 0x1F8A5, 0x60: 0x1F8A6,
+    0x61: 0x1F8A7, 0x62: 0x1F8A8, 0x63: 0x1F8A9, 0x64: 0x1F8AA,
+    0x65: 0x1F8AB, 0x66: 0x1F850, 0x67: 0x1F852, 0x68: 0x1F851,
+    0x69: 0x1F853, 0x6A: 0x1F854, 0x6B: 0x1F855, 0x6C: 0x1F857,
+    0x6D: 0x1F856, 0x6E: 0x1F858, 0x6F: 0x1F859, 0x70: 0x25B2,
+    0x71: 0x25BC, 0x72: 0x25B3, 0x73: 0x25BD, 0x74: 0x25C0,
+    0x75: 0x25B6, 0x76: 0x25C1, 0x77: 0x25B7, 0x78: 0x25E3,
+    0x79: 0x25E2, 0x7A: 0x25E4, 0x7B: 0x25E5, 0x7C: 0x1F780,
+    0x7D: 0x1F782, 0x7E: 0x1F781, 0x80: 0x1F783, 0x81: 0x2BC5,
+    0x82: 0x2BC6, 0x83: 0x2BC7, 0x84: 0x2BC8, 0x85: 0x2B9C,
+    0x86: 0x2B9E, 0x87: 0x2B9D, 0x88: 0x2B9F, 0x89: 0x1F810,
+    0x8A: 0x1F812, 0x8B: 0x1F811, 0x8C: 0x1F813, 0x8D: 0x1F814,
+    0x8E: 0x1F816, 0x8F: 0x1F815, 0x90: 0x1F817, 0x91: 0x1F818,
+    0x92: 0x1F81A, 0x93: 0x1F819, 0x94: 0x1F81B, 0x95: 0x1F81C,
+    0x96: 0x1F81E, 0x97: 0x1F81D, 0x98: 0x1F81F, 0x99: 0x1F800,
+    0x9A: 0x1F802, 0x9B: 0x1F801, 0x9C: 0x1F803, 0x9D: 0x1F804,
+    0x9E: 0x1F806, 0x9F: 0x1F805, 0xA0: 0x1F807, 0xA1: 0x1F808,
+    0xA2: 0x1F80A, 0xA3: 0x1F809, 0xA4: 0x1F80B, 0xA5: 0x1F820,
+    0xA6: 0x1F822, 0xA7: 0x1F824, 0xA8: 0x1F826, 0xA9: 0x1F828,
+    0xAA: 0x1F82A, 0xAB: 0x1F82C, 0xAC: 0x1F89C, 0xAD: 0x1F89D,
+    0xAE: 0x1F89E, 0xAF: 0x1F89F, 0xB0: 0x1F82E, 0xB1: 0x1F830,
+    0xB2: 0x1F832, 0xB3: 0x1F834, 0xB4: 0x1F836, 0xB5: 0x1F838,
+    0xB6: 0x1F83A, 0xB7: 0x1F839, 0xB8: 0x1F83B, 0xB9: 0x1F898,
+    0xBA: 0x1F89A, 0xBB: 0x1F899, 0xBC: 0x1F89B, 0xBD: 0x1F83C,
+    0xBE: 0x1F83E, 0xBF: 0x1F83D, 0xC0: 0x1F83F, 0xC1: 0x1F840,
+    0xC2: 0x1F842, 0xC3: 0x1F841, 0xC4: 0x1F843, 0xC5: 0x1F844,
+    0xC6: 0x1F846, 0xC7: 0x1F845, 0xC8: 0x1F847, 0xC9: 0x2BA8,
+    0xCA: 0x2BA9, 0xCB: 0x2BAA, 0xCC: 0x2BAB, 0xCD: 0x2BAC,
+    0xCE: 0x2BAD, 0xCF: 0x2BAE, 0xD0: 0x2BAF, 0xD1: 0x1F860,
+    0xD2: 0x1F862, 0xD3: 0x1F861, 0xD4: 0x1F863, 0xD5: 0x1F864,
+    0xD6: 0x1F865, 0xD7: 0x1F867, 0xD8: 0x1F866, 0xD9: 0x1F870,
+    0xDA: 0x1F872, 0xDB: 0x1F871, 0xDC: 0x1F873, 0xDD: 0x1F874,
+    0xDE: 0x1F875, 0xDF: 0x1F877, 0xE0: 0x1F876, 0xE1: 0x1F880,
+    0xE2: 0x1F882, 0xE3: 0x1F881, 0xE4: 0x1F883, 0xE5: 0x1F884,
+    0xE6: 0x1F885, 0xE7: 0x1F887, 0xE8: 0x1F886, 0xE9: 0x1F890,
+    0xEA: 0x1F892, 0xEB: 0x1F891, 0xEC: 0x1F893, 0xED: 0x1F894,
+    0xEE: 0x1F896, 0xEF: 0x1F895, 0xF0: 0x1F897,
+}
+
+_TABLES = {"symbol": SYMBOL, "wingdings": WINGDINGS,
+           "wingdings 3": WINGDINGS3}
+
+
+def symbol_table(font_name):
+    """Таблица символьного шрифта по имени гарнитуры | None."""
+    return _TABLES.get((font_name or "").strip().lower())
+
+
+def symbol_char(ch, font_name):
+    """Знак символьного шрифта -> знак Юникода | None (не символьный шрифт
+    или кода нет в таблице). Код берётся и как F000+код, и как есть."""
+    table = symbol_table(font_name)
+    if table is None:
+        return None
+    code = ord(ch)
+    if 0xF000 <= code <= 0xF0FF:
+        code -= 0xF000
+    u = table.get(code)
+    return chr(u) if u is not None else None
+
+
+def map_symbol_text(text, font_name):
+    """Строка в символьном шрифте -> Юникод (знак за знак: длина та же —
+    позиции и шаги знаков не сдвигаются). Не символьный шрифт — как есть."""
+    if not text or symbol_table(font_name) is None:
+        return text
+    return "".join(symbol_char(c, font_name) or c for c in text)
+
+# ---- core_themefont ----
+_THEME_FONT_KEYS = {
+    "+mn-lt": ("minor", "latin"), "+mj-lt": ("major", "latin"),
+    "+mn-ea": ("minor", "ea"), "+mj-ea": ("major", "ea"),
+    "+mn-cs": ("minor", "cs"), "+mj-cs": ("major", "cs"),
+    "minorhansi": ("minor", "latin"), "majorhansi": ("major", "latin"),
+    "minorbidi": ("minor", "cs"), "majorbidi": ("major", "cs"),
+    "minoreastasia": ("minor", "ea"), "majoreastasia": ("major", "ea"),
+}
+
+
+def resolve_theme_font(name, font_scheme):
+    """Темное имя (+mn-lt / minorHAnsi / ...) -> реальное имя шрифта из
+    fontScheme темы. font_scheme: {("minor","latin"):"Calibri", ...}. Если имя
+    не темное — вернуть как есть."""
+    if not name:
+        return name
+    key = _THEME_FONT_KEYS.get(name.strip().lower())
+    if key and font_scheme:
+        return font_scheme.get(key, name)
+    return name
+
+# ---- core_document ----
+#: Форматы семейства (документ). Строки — чтобы их было видно в ошибках.
+FORMATS = ("pdf", "docx", "pptx", "xlsx")
+
+
+# ---------------------------------------------------------------------------
+# Поставщики: узкие интерфейсы (частное реализуют либы)
+# ---------------------------------------------------------------------------
+class Provider(object):
+    """База поставщика. `library` — чья реализация (для текста ошибок)."""
+
+    library = "?"
+
+
+#: Ключи словаря профиля, которые НЕ поправки оформления, а отдельные
+#: возможности создания: свой шрифт (PDF), основная надпись ЕСКД, свои
+#: правила автоформата markdown.
+PROFILE_EXTRAS = ("fonts", "stamp", "autoformat")
+
+
+def split_profile(profile):
+    """profile (None | имя | словарь) -> (имя, поправки, особые).
+
+    Словарь: {"base": "gost-7.32", <поправки оформления>…, "fonts": …,
+    "stamp": …, "autoformat": …}. ОДИН разбор для всех писателей: каждый
+    берёт то, что понимает, остальное — refuse_extras (понятная ошибка)."""
+    if profile is None:
+        return None, {}, {}
+    if isinstance(profile, str):
+        return profile, {}, {}
+    if isinstance(profile, dict):
+        rest = dict(profile)
+        name = rest.pop("base", None)
+        extras = {k: rest.pop(k) for k in PROFILE_EXTRAS if k in rest}
+        return name, rest, extras
+    raise MalformedError("profile: имя или словарь, не %s"
+                         % type(profile).__name__)
+
+
+class Writer(Provider):
+    """Создаёт документ формата из псевдо-HTML.
+
+    images — программные картинки {ref: blob} для <img src="ref">;
+    objects — программные объекты {ref: объект} (диаграммы для
+    <chart ref="…"/>). Формат, который объекты не понимает, получив их,
+    обязан сказать об этом ошибкой, а не молча пропустить."""
+
+    def write(self, html, profile, images, objects, organism):
+        raise NotImplementedError
+
+    def refuse_objects(self, objects, fmt):
+        """Общее для писателей, не понимающих objects: ошибка, не пропуск."""
+        if objects:
+            raise UnsupportedError("программные объекты (objects=) для %s "
+                                   "не поддерживаются" % fmt)
+
+    def refuse_extras(self, extras, understood, fmt):
+        """Особые ключи профиля, которые писатель не понимает, — ошибка, а
+        не молчаливый пропуск (прежде microdocx принимал stamp/fonts и
+        молча их игнорировал)."""
+        unknown = sorted(k for k in extras if k not in understood)
+        if unknown:
+            raise UnsupportedError("профиль: %s для %s не поддерживаются"
+                                   % (", ".join(unknown), fmt))
+
+
+class MarkupConverter(Provider):
+    """Разметка -> псевдо-HTML (markdown). Один путь для ВСЕХ форматов.
+
+    Профиль нужен УЖЕ здесь: правила автоформата профиля (ГОСТ)
+    применяются на этапе markdown (ir_md.md_to_html(md, profile, …))."""
+
+    def to_html(self, text, profile, organism):
+        raise NotImplementedError
+
+
+class ContentProvider(Provider):
+    """Грань «содержимое»: блоки документа (текст, таблицы, картинки…)."""
+
+    def blocks(self, document):
+        raise NotImplementedError
+
+    def markdown(self, document):
+        raise NotImplementedError
+
+    def iter_blocks(self, document):
+        """Блоки ПОТОКОМ. Общее по умолчанию — из списка; поставщик, умеющий
+        настоящий поток (пик памяти не зависит от объёма), переопределяет."""
+        return iter(self.blocks(document))
+
+    def info(self, document):
+        """Дешёвые сведения без полного извлечения; по умолчанию — нет."""
+        return None
+
+    # html поставщику не нужен: HTML документа = его markdown через ТОТ ЖЕ
+    # единственный конвертер разметки реестра (Document.html).
+
+
+class ViewProvider(Provider):
+    """Грань «вид»: страницы, растр, SVG, сцена."""
+
+    def page_count(self, document):
+        raise NotImplementedError
+
+    def page_size(self, document, index):
+        raise NotImplementedError
+
+    def render(self, document, index, dpi):
+        raise NotImplementedError
+
+    def svg(self, document, index, glyphs=None):
+        """glyphs: None — умолчание формата; "text" — текст остаётся текстом
+        (ищется, копируется); "curves" — буквы кривыми (вид не зависит от
+        шрифтов у зрителя)."""
+        raise NotImplementedError
+
+    def scene(self, document, index):
+        raise NotImplementedError
+
+
+class EditProvider(Provider):
+    """Грань «правка»: объект команд правки с save() -> bytes."""
+
+    def editor(self, document):
+        raise NotImplementedError
+
+
+# ---------------------------------------------------------------------------
+# Реестр
+# ---------------------------------------------------------------------------
+#: Грань -> человеческое имя (для ошибок) и ожидаемая либа по умолчанию.
+_FACETS = {
+    "writers": ("создание", {"pdf": "micropdf", "docx": "microooxml",
+                             "pptx": "microooxml", "xlsx": "microooxml"}),
+    "content": ("содержимое", {}),
+    "view": ("вид", {"pdf": "micropdf", "docx": "microviz",
+                     "pptx": "microviz", "xlsx": "microviz"}),
+    "edit": ("правка", {"docx": "microooxml", "pptx": "microooxml",
+                        "xlsx": "microooxml"}),
+    "markup": ("разметка", {"markdown": "любая либа со слоем IR (micropdf, "
+                                        "microdocx, microooxml, microviz)"}),
+}
+
+
+class Registry(object):
+    """Поставщики ЭТОЙ сборки: грань -> {формат: поставщик}."""
+
+    def __init__(self):
+        self.writers = {}
+        self.content = {}
+        self.view = {}
+        self.edit = {}
+        self.markup = {}
+        self.sniffers = [sniff_document]
+        #: Расшифровщики КОНТЕЙНЕРОВ — ступень ДО распознавания формата:
+        #: (байты, пароль, существо) -> открытые байты | None («не мой
+        #: контейнер»). Зашифрованный Office (OLE) внутри — обычный
+        #: docx/xlsx/pptx: после расшифровки документ получает НАСТОЯЩИЙ
+        #: формат и ВСЕ грани (вид, правка), а не только содержимое.
+        self.decryptors = []
+
+    def register(self, facet, fmt, provider):
+        """facet: writers | content | view | edit | markup."""
+        getattr(self, facet)[fmt] = provider
+
+    def merge(self, other):
+        """Добавить поставщиков другой сборки (фасад семейства)."""
+        for facet in ("writers", "content", "view", "edit", "markup"):
+            for fmt, provider in getattr(other, facet).items():
+                getattr(self, facet).setdefault(fmt, provider)
+        for sniffer in other.sniffers:
+            if sniffer not in self.sniffers:
+                self.sniffers.append(sniffer)
+        for decryptor in other.decryptors:
+            if decryptor not in self.decryptors:
+                self.decryptors.append(decryptor)
+
+    def need(self, facet, fmt):
+        """Поставщик грани для формата или UnsupportedError с подсказкой."""
+        provider = getattr(self, facet).get(fmt)
+        if provider is not None:
+            return provider
+        title, libs = _FACETS.get(facet, (facet, {}))
+        hint = libs.get(fmt) or ("microread" if facet == "content" else None)
+        raise UnsupportedError("%s: для %s нет поставщика%s"
+                               % (title, fmt,
+                                  " — нужна %s" % hint if hint else ""))
+
+
+# ---------------------------------------------------------------------------
+# Распознавание формата
+# ---------------------------------------------------------------------------
+#: Основная часть пакета OOXML -> формат (§ OPC: по содержимому пакета).
+_OOXML_MAIN = (("word/", "docx"), ("ppt/", "pptx"), ("xl/", "xlsx"))
+
+
+#: Исключения чтения центрального каталога ZIP на враждебном входе: явные
+#: raise zipfile + распаковка заголовков struct + чтение. Распознавание НЕ
+#: бросает (найдено фаззингом: NotImplementedError «zip file version»).
+_ZIP_SNIFF_ERRORS = (zipfile.BadZipFile, zipfile.LargeZipFile,
+                     NotImplementedError, ValueError, OSError, EOFError,
+                     struct.error, KeyError, IndexError, OverflowError)
+
+
+def sniff_document(data, organism=None):
+    """Формат документа по его БАЙТАМ (не по имени файла) или None.
+
+    Не бросает на враждебном входе. Центральный каталог ZIP zipfile читает
+    ЦЕЛИКОМ ещё в конструкторе — до того, как можно заплатить; поэтому
+    платим АВАНСОМ по заявленному размеру (запись каталога >= 46 байт):
+    архив-бомба с миллионами записей умирает от гормона, а не жуётся даром.
+
+    (Не sniff_format: так в microooxml называется распознавание по корню
+    псевдо-HTML — другое действие; сборщик поймал столкновение.)"""
+    head = bytes(data[:1024])
+    if head.lstrip().startswith(b"%PDF"):
+        return "pdf"
+    if head.startswith(b"PK"):
+        if organism is not None:
+            organism.stress(1)
+            organism.stress(len(data) // 46)   # аванс: макс. число записей
+        try:
+            names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+        except _ZIP_SNIFF_ERRORS:
+            return None
+        for prefix, fmt in _OOXML_MAIN:
+            if any(n.startswith(prefix) for n in names):
+                return fmt
+    return None
+
+
+#: Реестр этой сборки: либы регистрируют сюда своих поставщиков при импорте.
+#: Создаётся ПОСЛЕ sniff_document — реестр кладёт её в свои распознаватели.
+REGISTRY = Registry()
+
+
+# ---------------------------------------------------------------------------
+# Документ, страница, растр
+# ---------------------------------------------------------------------------
+class Raster(object):
+    """Растр страницы: BGRA8. Кодеры (PNG/BMP) даёт поставщик вида.
+
+    Не Image: «картинка» двусмысленна (у сцены Image — элемент-картинка),
+    а это — отрисованная страница; сборщик поймал столкновение."""
+
+    __slots__ = ("width", "height", "bgra", "dpi", "_encoders")
+
+    def __init__(self, width, height, bgra, dpi, encoders=None):
+        self.width = width
+        self.height = height
+        self.bgra = bgra
+        self.dpi = dpi
+        self._encoders = encoders or {}
+
+    def png(self):
+        return self._encode("png")
+
+    def bmp(self):
+        return self._encode("bmp")
+
+    def _encode(self, kind):
+        encoder = self._encoders.get(kind)
+        if encoder is None:
+            raise UnsupportedError("кодер %s не предоставлен" % kind)
+        return encoder(self.bgra, self.width, self.height)
+
+
+class Page(object):
+    """Страница документа: индекс + документ; вид — через грань view."""
+
+    __slots__ = ("document", "index")
+
+    def __init__(self, document, index):
+        self.document = document
+        self.index = index
+
+    @property
+    def size(self):
+        """(ширина, высота) в pt."""
+        return self.document._view().page_size(self.document, self.index)
+
+    def render(self, dpi=144):
+        return self.document._view().render(self.document, self.index, dpi)
+
+    def svg(self, glyphs=None):
+        """SVG страницы. glyphs: None — умолчание формата (PDF — текст,
+        сцена docx/pptx/xlsx — кривые); "text" | "curves" — явно (формат, не
+        умеющий режим, отвечает понятной ошибкой)."""
+        if glyphs not in (None, "text", "curves"):
+            raise MalformedError("svg: glyphs — 'text' или 'curves', не %r"
+                                 % (glyphs,))
+        return self.document._view().svg(self.document, self.index, glyphs)
+
+    def scene(self):
+        return self.document._view().scene(self.document, self.index)
+
+
+class Pages(object):
+    """Страницы документа: len(), индекс, перебор."""
+
+    __slots__ = ("document",)
+
+    def __init__(self, document):
+        self.document = document
+
+    def __len__(self):
+        return self.document._view().page_count(self.document)
+
+    def __getitem__(self, index):
+        count = len(self)
+        if index < 0:
+            index += count
+        if not 0 <= index < count:
+            raise IndexError("страница %d вне 0..%d" % (index, count - 1))
+        return Page(self.document, index)
+
+    def __iter__(self):
+        for index in range(len(self)):
+            yield Page(self.document, index)
+
+
+class Document(object):
+    """Документ семейства. Грани — ЛЕНИВО, через реестр.
+
+    Поставщики хранят своё состояние на документе в `cache` (разобранную
+    сцену, блоки…), чтобы повторные обращения не повторяли работу.
+    """
+
+    #: Вегетативка: каждое обращение к грани платит пол существом документа
+    #: (дальше платит поставщик); выбор поставщика по реестру — словарь.
+    _VEG_EXEMPT = {"_content": "поставщик содержимого из реестра — словарь",
+                   "_view": "поставщик вида из реестра — словарь"}
+
+    def __init__(self, data, fmt, organism, registry=None, source_html=None,
+                 limits=None):
+        self.bytes = bytes(data)
+        self.format = fmt
+        self.organism = organism
+        #: Настройки, с которыми документ открыт/создан: из них и существо, и
+        #: параметры поставщиков (у microread Limits несёт ещё настройки
+        #: извлечения — block_mode, пороги xlsx, находки). None — умолчания.
+        self.limits = limits
+        self.registry = registry or REGISTRY
+        self.source_html = source_html       # для созданных: из чего
+        self.cache = {}
+        self._edit = None
+        self.encrypted = False       # был ли в зашифрованном контейнере
+
+    # --- сведения ---
+    @property
+    def capabilities(self):
+        """Какие грани доступны для этого документа здесь."""
+        have = set()
+        for facet, name in (("content", "content"), ("view", "view"),
+                            ("edit", "edit")):
+            if self.format in getattr(self.registry, facet):
+                have.add(name)
+        return frozenset(have)
+
+    # --- содержимое ---
+    def _content(self):
+        return self.registry.need("content", self.format)
+
+    @property
+    def blocks(self):
+        return self._content().blocks(self)
+
+    def iter_blocks(self):
+        """Блоки потоком (у microread — пик памяти не зависит от объёма)."""
+        self.organism.stress(1)
+        return self._content().iter_blocks(self)
+
+    @property
+    def info(self):
+        """Дешёвые сведения о документе без полного извлечения (формат,
+        примерный объём, есть ли медиа) — если поставщик содержимого умеет."""
+        provider = self.registry.content.get(self.format)
+        return provider.info(self) if provider is not None else None
+
+    def text(self):
+        self.organism.stress(1)
+        blocks = self.blocks
+        self.organism.stress(len(blocks) // 8)      # склейка — пачкой (§22)
+        return "\n\n".join(t for t in (getattr(b, "markdown", None) or
+                                       getattr(b, "text", "") or ""
+                                       for b in blocks) if t)
+
+    def markdown(self):
+        self.organism.stress(1)
+        return self._content().markdown(self)
+
+    def html(self):
+        """Содержимое как псевдо-HTML: markdown документа через ТОТ ЖЕ
+        единственный конвертер разметки, что у create (один путь)."""
+        self.organism.stress(1)
+        return self.registry.need("markup", "markdown").to_html(
+            self.markdown(), None, self.organism)
+
+    @property
+    def images(self):
+        return [b for b in self.blocks if type(b).__name__ == "ImageBlock"]
+
+    # --- вид ---
+    def _view(self):
+        return self.registry.need("view", self.format)
+
+    @property
+    def pages(self):
+        return Pages(self)
+
+    # --- правка ---
+    @property
+    def edit(self):
+        """Объект команд правки (свой у формата)."""
+        if self._edit is None:
+            self._edit = self.registry.need("edit", self.format).editor(self)
+        return self._edit
+
+    def save(self):
+        """Байты после правки."""
+        self.organism.stress(1)
+        return self.edit.save()
+
+    def __repr__(self):
+        return "Document(%s, %d байт)" % (self.format, len(self.bytes))
+
+
+# ---------------------------------------------------------------------------
+# Глаголы
+# ---------------------------------------------------------------------------
+def _organism(limits):
+    return Budget(limits if limits is not None else DEFAULT, None)
+
+
+def create(to, html=None, markdown=None, profile=None, images=None,
+           objects=None, limits=None, registry=None):
+    """Создать документ формата `to` из псевдо-HTML или markdown.
+
+    profile — оформление: имя ("gost-7.32") или словарь поправок;
+    images — {ref: blob} (строятся jpeg_image / png_image / svg_image…);
+    objects — {ref: объект} (диаграммы Chart для <chart ref="…"/>)."""
+    registry = registry or REGISTRY
+    if (html is None) == (markdown is None):
+        raise MalformedError("create: нужен ровно один источник — html= "
+                             "или markdown=")
+    source = html if html is not None else markdown
+    if not isinstance(source, str):
+        # иначе нестроковый источник падал бы в глубине посторонней ошибкой
+        raise MalformedError("create: источник — строка, не %s"
+                             % type(source).__name__)
+    if to not in FORMATS:
+        raise UnsupportedError("create: неизвестный формат %r (есть: %s)"
+                               % (to, ", ".join(FORMATS)))
+    organism = _organism(limits)
+    # Пошлина публичного входа за объём (как у всех прежних входов export*:
+    # stress(1 + len >> 8)): без неё голодное существо на большом тексте не
+    # выгорало (поймал тест вегетативки microdocx).
+    organism.stress(1)
+    organism.stress(len(source) >> 8)
+    if markdown is not None:
+        html = registry.need("markup", "markdown").to_html(markdown, profile,
+                                                           organism)
+    writer = registry.need("writers", to)
+    data = writer.write(html, profile, images, objects, organism)
+    return Document(data, to, organism, registry, source_html=html,
+                    limits=limits)
+
+
+def open(data, password=None, limits=None, registry=None):
+    """Открыть документ (формат — по содержимому)."""
+    registry = registry or REGISTRY
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        raise MalformedError("open: нужны байты документа")
+    # Существо — ДО распознавания: распознавание платит его запасом (аванс за
+    # каталог ZIP) — одно существо на всё, что делается с документом.
+    organism = _organism(limits)
+    # Ступень КОНТЕЙНЕРА: зашифрованное — расшифровать тем же существом;
+    # дальше документ живёт открытыми байтами с настоящим форматом.
+    encrypted = False
+    for decryptor in registry.decryptors:
+        plain = decryptor(data, password, organism)
+        if plain is not None:
+            data, encrypted = plain, True
+            break
+    fmt = None
+    for sniffer in registry.sniffers:
+        fmt = sniffer(data, organism)
+        if fmt:
+            break
+    if fmt is None:
+        raise UnsupportedError("open: формат не распознан")
+    doc = Document(data, fmt, organism, registry, limits=limits)
+    #: Документ был в зашифрованном контейнере. save() пишет ОТКРЫТЫЕ байты
+    #: (повторное шифрование не поддержано) — это видно по флагу.
+    doc.encrypted = encrypted
+    doc.cache["password"] = password
+    return doc
+
+# ---- ir_node ----
+class Node:
+    """Узел IR. kind='element' -> tag/attrs/children; kind='text' -> text.
+
+    Намеренно один класс на оба вида (а не иерархия подклассов на каждый тег):
+    расширение = дописать поведение в таблицах семантики/бэкендах, не трогая узел.
+    """
+
+    __slots__ = ("kind", "tag", "attrs", "children", "text")
+
+    def __init__(self, kind, tag=None, attrs=None, children=None, text=None):
+        self.kind = kind
+        self.tag = tag                       # нормализованное имя тега (строчными)
+        self.attrs = attrs if attrs is not None else {}
+        self.children = children if children is not None else []
+        self.text = text                     # только для kind='text'
+
+    # --- фабрики (читаемее, чем конструктор с kind) ---
+    @staticmethod
+    def element(tag, attrs=None, children=None):
+        return Node("element", tag=tag, attrs=attrs, children=children)
+
+    @staticmethod
+    def text_node(text):
+        return Node("text", text=text)
+
+    # --- предикаты ---
+    def is_element(self):
+        return self.kind == "element"
+
+    def is_text(self):
+        return self.kind == "text"
+
+    # --- удобство обхода ---
+    def iter_children(self):
+        return iter(self.children)
+
+    def __repr__(self):
+        if self.kind == "text":
+            t = self.text if len(self.text) <= 20 else self.text[:17] + "..."
+            return "Text(%r)" % t
+        a = "".join(" %s=%r" % (k, v) for k, v in self.attrs.items())
+        return "<%s%s>[%d]" % (self.tag, a, len(self.children))
+
+# ---- ir_units ----
+# абсолютные множители к пункту (pt). float — сразу и навсегда 64 бита.
+_IN = 72.0
+_ABS = {
+    "pt": 1.0,
+    "in": _IN,
+    "mm": _IN / 25.4,
+    "cm": _IN / 2.54,
+    "px": _IN / 96.0,        # договорные 96 px/дюйм (НЕ экранные пиксели юзера)
+    "pc": 12.0,              # пика = 12 pt
+}
+# относительные — не абсолютны, сводятся в to_pt по контексту.
+# ch — ширина глифа «0»; в Excel это единица ширины колонки. Физического pt у
+# неё нет (зависит от шрифта), поэтому она относительная и сводится бэкендом
+# xlsx в атрибут width, а не в пункты. См. §5.2 плана (честно: приблизительно).
+_REL = frozenset(("%", "em", "ch"))
+
+# «нормальная» длина числа для гейта (канон §14): координата/размер до ~8 знаков
+# (99999999 pt заведомо абсурд). Длиннее — квадратичный заряд по длине.
+_LEN_SMELL = 8
+
+
+class Length:
+    """Значение с единицей. Абсолютное -> known pt; относительное -> ленивое."""
+
+    __slots__ = ("value", "unit", "_pt")
+
+    def __init__(self, value, unit):
+        self.value = float(value)
+        self.unit = unit
+        # предсчитанный pt для абсолютных; None — относительное (ленивое)
+        self._pt = self.value * _ABS[unit] if unit in _ABS else None
+
+    def is_relative(self):
+        return self._pt is None
+
+    def to_pt(self, context=None):
+        """Свести к pt. context: dict с 'ref' (опорный размер для %) и 'em'
+        (текущий кегль для em), оба в pt. Для абсолютных context не нужен."""
+        if self._pt is not None:
+            return self._pt
+        if self.unit == "%":
+            ref = 0.0 if context is None else float(context.get("ref", 0.0))
+            return self.value * 0.01 * ref
+        if self.unit == "em":
+            em = 0.0 if context is None else float(context.get("em", 0.0))
+            return self.value * em
+        if self.unit == "ch":
+            # ch физического pt не имеет: это ширина колонки Excel. Если контекст
+            # даёт ширину глифа '0' в pt — сведём; иначе ошибка (в pt её нельзя).
+            ch = None if context is None else context.get("ch")
+            if ch is None:
+                raise MalformedError("'ch' has no pt equivalent without context")
+            return self.value * float(ch)
+        raise MalformedError("cannot resolve unit: %r" % self.unit)
+
+    def ch_value(self):
+        """Число ch, если единица ch (для ширины колонки xlsx). Иначе None."""
+        return self.value if self.unit == "ch" else None
+
+    def __repr__(self):
+        return "Length(%g%s)" % (self.value, self.unit)
+
+
+def parse_length(s, budget):
+    """Строка вида '12mm' / '14pt' / '1.5em' / '50%' / '10' -> Length.
+
+    Голое число без единицы трактуем как pt (удобный дефолт для документа).
+    Гейт по ДЛИНЕ до float() (канон §14): длинный числовой литерал (атака)
+    гаснет на заряде раньше, чем дойдёт до разбора.
+    """
+    budget.stress(1)
+    if isinstance(s, (int, float)):
+        return Length(float(s), "pt")
+    if not isinstance(s, str):
+        raise MalformedError("length must be str/number")
+    t = s.strip()
+    if not t:
+        raise MalformedError("empty length")
+    # заряд по длине ДО парса (канон §14): не зовём float() на длинной строке
+    over = len(t) - _LEN_SMELL
+    if over > 0:
+        budget.stress(over * over)       # квадратично, зеркалит стоимость
+    # отделить хвост-единицу от числовой части
+    unit = "pt"
+    num = t
+    if t.endswith("%"):
+        unit, num = "%", t[:-1]
+    else:
+        for u in ("mm", "cm", "px", "pc", "pt", "in", "em", "ch"):
+            if t.endswith(u):
+                unit, num = u, t[:-len(u)]
+                break
+    num = num.strip()
+    if not num:
+        raise MalformedError("length without number: %r" % s)
+    try:
+        val = float(num)
+    except ValueError:
+        raise MalformedError("bad length number: %r" % s)
+    if unit not in _ABS and unit not in _REL:
+        raise MalformedError("unknown unit: %r" % unit)
+    return Length(val, unit)
+
+# ---- ir_tokenizer ----
+# токены — лёгкие кортежи, чтобы не плодить объекты в горячем цикле:
+#   ("open", name, attrs_dict)
+#   ("close", name, None)
+#   ("selfclose", name, attrs_dict)
+#   ("text", text_str, None)
+#   ("comment", text_str, None)   -- по умолчанию отбрасывается парсером дерева
+
+_NAME_START = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_")
+_NAME_CHAR = _NAME_START | set("0123456789-.")
+_HTML_WS = set(" \t\r\n\f")
+
+# порция текста, за которую списываем разом (батч §22): не на каждый символ.
+_TEXT_BATCH = 4096
+
+# именованные сущности минимального набора (наш диалект). Числовые — отдельно.
+_ENTITIES = {
+    "amp": "&", "lt": "<", "gt": ">", "quot": '"', "apos": "'",
+    "nbsp": "\u00A0", "laquo": "\u00AB", "raquo": "\u00BB",
+    "mdash": "\u2014", "ndash": "\u2013", "hellip": "\u2026",
+    "copy": "\u00A9", "reg": "\u00AE", "deg": "\u00B0", "times": "\u00D7",
+}
+
+
+def _decode_entities(s, budget):
+    """Раскодировать сущности &name; &#num; &#xHEX; в тексте/значении атрибута.
+    Неизвестная сущность -> MalformedError (строгость: не глотаем молча).
+    Заряд идёт на уровне вызывающего (за токен); здесь дешёвая посимвольная
+    работа только при наличии '&', редкая на честном входе."""
+    budget.stress(1)
+    if "&" not in s:
+        return s
+    out = []
+    i, n = 0, len(s)
+    while i < n:
+        c = s[i]
+        if c != "&":
+            out.append(c)
+            i += 1
+            continue
+        j = s.find(";", i + 1)
+        if j == -1 or j - i > 32:
+            raise MalformedError("unterminated entity")
+        body = s[i + 1:j]
+        if body[:1] == "#":
+            # числовая сущность: гейт по длине уже неявно (j-i>32 отсечёт длинное)
+            try:
+                if body[1:2] in ("x", "X"):
+                    cp = int(body[2:], 16)
+                else:
+                    cp = int(body[1:], 10)
+            except ValueError:
+                raise MalformedError("bad numeric entity")
+            if cp < 0 or cp > 0x10FFFF:
+                raise MalformedError("numeric entity out of range")
+            out.append(chr(cp))
+        else:
+            rep = _ENTITIES.get(body)
+            if rep is None:
+                raise MalformedError("unknown entity: &%s;" % body)
+            out.append(rep)
+        i = j + 1
+    return "".join(out)
+
+
+def _charge_text(budget, length):
+    """Зарядить серотонин за текст ПОРЦИЯМИ (батч §22), не на каждый символ и не
+    одним куском в конце: длинный текстовый узел гаснет по ходу."""
+    budget.stress(1)
+    remaining = length
+    while remaining > 0:
+        budget.stress(1)                     # порция = один батч, >=1
+        remaining -= _TEXT_BATCH
+
+
+def tokenize(src, budget):
+    """Строка нашего HTML -> генератор токенов. budget тянется снаружи (одно
+    существо на весь конвейер, канон §8)."""
+    budget.stress(1)
+    if not isinstance(src, str):
+        raise MalformedError("html source must be str")
+    i, n = 0, len(src)
+    while i < n:
+        c = src[i]
+        if c == "<":
+            # комментарий?
+            if src.startswith("<!--", i):
+                end = src.find("-->", i + 4)
+                if end == -1:
+                    raise MalformedError("unterminated comment")
+                budget.stress(1)
+                yield ("comment", src[i + 4:end], None)
+                i = end + 3
+                continue
+            i, tok = _read_tag(src, i, n, budget)
+            yield tok
+            # RAW-TEXT ЭЛЕМЕНТЫ (blob, md): внутри теги НЕ парсятся. Причина —
+            # в base85 есть '<', '>', '&', а в SVG вложенные теги; обычный разбор
+            # порвался бы. Забираем всё до парного закрывающего тега как ОДИН
+            # текстовый токен и сами выдаём close.
+            if tok[0] == "open" and tok[1] in _RAWTEXT_TAGS:
+                i = yield from _read_rawtext(src, i, n, tok[1], budget)
+        else:
+            # текст до следующего '<'
+            j = src.find("<", i)
+            if j == -1:
+                j = n
+            raw = src[i:j]
+            i = j
+            if raw.strip() == "":
+                # Текст из одних пробелов СОХРАНЯЕТСЯ (схлопнут в один пробел):
+                # значим ли он, решает тот, кто знает КОНТЕКСТ — внутри строки
+                # («<b>жирный</b> <i>курсив</i>») это пробел между словами,
+                # между блоками — пропуск (раскладка и писатели его отсеивают).
+                # Прежде лексер выбрасывал его ВСЕГДА — слова с разным
+                # оформлением слипались («жирныйкурсив») в PDF, docx, pptx.
+                _charge_text(budget, len(raw))
+                yield ("text", " ", None)
+                continue
+            _charge_text(budget, len(raw))
+            yield ("text", _decode_entities(raw, budget), None)
+
+
+# Элементы, содержимое которых — сырой текст (как <script>/<style> в HTML).
+_RAWTEXT_TAGS = frozenset(("blob", "md"))
+
+
+def _read_rawtext(src, i, n, tag, budget):
+    """Прочитать сырое содержимое raw-text элемента до его закрывающего тега.
+
+    Выдаёт ("text", содержимое, None) и ("close", tag, None); возвращает позицию
+    после закрывающего тега. Содержимое НЕ декодируется (никаких &amp;) и не
+    трактуется как разметка — это забота потребителя (base85/base64/SVG как есть).
+
+    Вложенность своего же тега учитывается: <md> внутри <md> потребовал бы
+    парный </md> глубже. Для <blob> это защищает от <blob> в данных; для <md>
+    позволяет вложенные конструкции. Счётчик глубины эмерджентно оплачивается.
+    """
+    budget.stress(1)
+    close = "</%s" % tag
+    open_pat = "<%s" % tag
+    start = i
+    depth = 1
+    pos = i
+    while pos < n:
+        nxt = src.find("<", pos)
+        if nxt == -1:
+            raise MalformedError("unterminated <%s>" % tag)
+        # закрывающий нашего тега?
+        if src.startswith(close, nxt):
+            after = nxt + len(close)
+            # это именно </tag>, а не </tagx>: дальше пробелы и '>'
+            k = after
+            while k < n and src[k] in _HTML_WS:
+                k += 1
+            if k < n and src[k] == ">":
+                depth -= 1
+                if depth == 0:
+                    content = src[start:nxt]
+                    budget.stress(1)
+                    _charge_text(budget, len(content))
+                    yield ("text", content, None)
+                    yield ("close", tag, None)
+                    return k + 1
+                pos = k + 1
+                continue
+        # открывающий такого же тега (вложенность)?
+        if src.startswith(open_pat, nxt):
+            after = nxt + len(open_pat)
+            # <tag> или <tag ...> или <tag/> — но не <tagx>
+            if after >= n or src[after] in _HTML_WS or src[after] in (">", "/"):
+                budget.stress(1)
+                depth += 1
+                pos = after
+                continue
+        pos = nxt + 1
+    raise MalformedError("unterminated <%s>" % tag)
+
+
+def _read_tag(src, i, n, budget):
+    """Разобрать один тег начиная с '<' в позиции i. Возвращает (новый_i, токен).
+    Строгий разбор: имя, атрибуты в кавычках, '>' или '/>'."""
+    budget.stress(1)                         # сам факт тега >=1
+    i += 1                                    # съели '<'
+    closing = False
+    if i < n and src[i] == "/":
+        closing = True
+        i += 1
+    # имя тега
+    start = i
+    if i >= n or src[i] not in _NAME_START:
+        raise MalformedError("expected tag name")
+    while i < n and src[i] in _NAME_CHAR:
+        i += 1
+    name = src[start:i].lower()
+    if closing:
+        # закрывающий: пробелы, затем '>'
+        while i < n and src[i] in _HTML_WS:
+            i += 1
+        if i >= n or src[i] != ">":
+            raise MalformedError("bad closing tag: %r" % name)
+        return i + 1, ("close", name, None)
+    # открывающий/самозакрывающийся: читаем атрибуты
+    attrs = {}
+    while True:
+        while i < n and src[i] in _HTML_WS:
+            i += 1
+        if i >= n:
+            raise MalformedError("unterminated tag: %r" % name)
+        c = src[i]
+        if c == ">":
+            return i + 1, ("open", name, attrs)
+        if c == "/":
+            if i + 1 < n and src[i + 1] == ">":
+                return i + 2, ("selfclose", name, attrs)
+            raise MalformedError("bad self-close in tag: %r" % name)
+        # атрибут: имя = "значение"
+        budget.stress(1)                     # каждый атрибут >=1 (частота §7)
+        astart = i
+        if src[i] not in _NAME_START:
+            raise MalformedError("bad attribute name in <%s>" % name)
+        while i < n and src[i] in _NAME_CHAR:
+            i += 1
+        aname = src[astart:i].lower()
+        while i < n and src[i] in _HTML_WS:
+            i += 1
+        if i >= n or src[i] != "=":
+            raise MalformedError("attribute %r must have quoted value" % aname)
+        i += 1
+        while i < n and src[i] in _HTML_WS:
+            i += 1
+        if i >= n or src[i] not in ("'", '"'):
+            raise MalformedError("attribute %r value must be quoted" % aname)
+        quote = src[i]
+        i += 1
+        vstart = i
+        while i < n and src[i] != quote:
+            i += 1
+        if i >= n:
+            raise MalformedError("unterminated attribute value for %r" % aname)
+        aval = _decode_entities(src[vstart:i], budget)
+        i += 1                               # съели закрывающую кавычку
+        attrs[aname] = aval
+
+# ---- ir_tree ----
+# структурная таблица: теги без закрывающего. Это НЕ полная семантика (та —
+# отдельный слой), только то, что нужно построителю, чтобы не ждать </br>.
+VOID_TAGS = frozenset(("br", "hr", "img"))
+
+# теги, у которых закрывающий необязателен и содержимое до след. такого же —
+# в нашем СТРОГОМ диалекте таких нет: всё закрывается явно. (Оставлено пустым
+# намеренно; браузерную «терпимость» не эмулируем — spec §8.2.)
+
+
+def parse_tree(src, budget, void_tags=VOID_TAGS, keep_comments=False):
+    """Строка нашего HTML -> корневой Node('#document') с верхнеуровневыми детьми.
+
+    void_tags — расширяемо (можно добавить свои самозакрывающиеся). keep_comments
+    — по умолчанию комментарии отбрасываются (не печатаются, spec §2.2).
+    """
+    budget.stress(1)
+    root = Node.element("#document")
+    stack = [root]                            # вершина — текущий родитель
+
+    for kind, name, attrs in tokenize(src, budget):
+        parent = stack[-1]
+        if kind == "text":
+            parent.children.append(Node.text_node(name))  # name здесь = текст
+        elif kind == "comment":
+            if keep_comments:
+                node = Node("comment", text=name)
+                parent.children.append(node)
+        elif kind == "open":
+            if name in void_tags:
+                # void, записанный как <img ...> без '/>': детей не ждём
+                parent.children.append(Node.element(name, attrs))
+                continue
+            node = Node.element(name, attrs)
+            parent.children.append(node)
+            budget.descend()                  # глубже = дороже (экспонента §15)
+            stack.append(node)
+        elif kind == "selfclose":
+            # <tag/> — самозакрытый, детей нет, в стек не кладём, не descend
+            parent.children.append(Node.element(name, attrs))
+        elif kind == "close":
+            if name in void_tags:
+                raise MalformedError("void tag <%s> must not be closed" % name)
+            if len(stack) <= 1:
+                raise MalformedError("unexpected closing tag </%s>" % name)
+            top = stack[-1]
+            if top.tag != name:
+                raise MalformedError(
+                    "mismatched tag: <%s> closed by </%s>" % (top.tag, name))
+            stack.pop()
+            budget.ascend()                   # вышли на уровень выше
+        else:
+            raise MalformedError("unknown token kind: %r" % kind)
+
+    if len(stack) != 1:
+        unclosed = ", ".join("<%s>" % s.tag for s in stack[1:])
+        raise MalformedError("unclosed tags at end: %s" % unclosed)
+    return root
+
+# ---- ir_style ----
+# ------------------------------------------------------------------ свойства
+# Таблица свойств: имя -> (наследуемое?, тип). Тип определяет парсер значения.
+# Расширение = дописать строку сюда + обработку в бэкенде.
+_INHERIT = True
+_BLOCK = False
+
+# типы значений
+_T_LEN = "length"        # Length (единицы -> pt)
+_T_NUM = "number"        # float (напр. line-height как множитель)
+_T_KW = "keyword"        # одно из набора
+_T_STR = "string"        # произвольная строка (font-family)
+_T_COLOR = "color"       # #RGB / #RRGGBB
+_T_RAW = "raw"           # сырая строка: разбирает бэкенд (тени, transform)
+
+_KEYWORDS = {
+    "font-weight": ("normal", "bold"),
+    "font-style": ("normal", "italic"),
+    "text-decoration": ("none", "underline", "line-through"),
+    "text-align": ("left", "right", "center", "justify"),
+    "position": ("static", "absolute"),
+    "page-break-before": ("auto", "always"),
+    "page-break-after": ("auto", "always"),
+    "vertical-align": ("top", "middle", "bottom"),
+    "border-style": ("none", "solid", "dashed", "dotted", "dashdot"),
+    "display": ("block", "inline", "none"),
+    "white-space": ("normal", "nowrap"),
+    "-x-shrink-to-fit": ("true", "false"),
+    "-x-locked": ("true", "false"),
+    "-x-hidden": ("true", "false"),
+}
+
+PROPS = {
+    # текстовые/инлайновые — НАСЛЕДУЕМЫЕ
+    "font-family":      (_INHERIT, _T_STR),
+    "font-size":        (_INHERIT, _T_LEN),
+    "font-weight":      (_INHERIT, _T_KW),
+    "font-style":       (_INHERIT, _T_KW),
+    "text-decoration":  (_INHERIT, _T_KW),
+    "text-align":       (_INHERIT, _T_KW),
+    "line-height":      (_INHERIT, _T_NUM),
+    "letter-spacing":   (_INHERIT, _T_LEN),
+    "color":            (_INHERIT, _T_COLOR),
+    # блочные/боксовые — НЕ наследуемые
+    "margin-top":       (_BLOCK, _T_LEN),
+    "margin-right":     (_BLOCK, _T_LEN),
+    "margin-bottom":    (_BLOCK, _T_LEN),
+    "margin-left":      (_BLOCK, _T_LEN),
+    "padding-top":      (_BLOCK, _T_LEN),
+    "padding-right":    (_BLOCK, _T_LEN),
+    "padding-bottom":   (_BLOCK, _T_LEN),
+    "padding-left":     (_BLOCK, _T_LEN),
+    "border-width":     (_BLOCK, _T_LEN),
+    "border-color":     (_BLOCK, _T_COLOR),
+    "width":            (_BLOCK, _T_LEN),
+    "height":           (_BLOCK, _T_LEN),
+    "background":       (_BLOCK, _T_COLOR),
+    "text-indent":      (_BLOCK, _T_LEN),
+    "position":         (_BLOCK, _T_KW),
+    "top":              (_BLOCK, _T_LEN),
+    "left":             (_BLOCK, _T_LEN),
+    "page-break-before": (_BLOCK, _T_KW),
+    "page-break-after":  (_BLOCK, _T_KW),
+    "vertical-align":   (_BLOCK, _T_KW),
+    # --- оформление фигур и ячеек (OOXML). PDF/DOCX-бэкенды их не читают.
+    "background-color": (_BLOCK, _T_COLOR),
+    "border-radius":    (_BLOCK, _T_LEN),
+    "border-style":     (_BLOCK, _T_KW),
+    "border":           (_BLOCK, _T_RAW),    # "1.5pt dashed #2A9D8F"
+    "border-top":       (_BLOCK, _T_RAW),
+    "border-right":     (_BLOCK, _T_RAW),
+    "border-bottom":    (_BLOCK, _T_RAW),
+    "border-left":      (_BLOCK, _T_RAW),
+    "box-shadow":       (_BLOCK, _T_RAW),    # "3pt 3pt 5pt #00000066"
+    "transform":        (_BLOCK, _T_RAW),    # "rotate(15deg)"
+    "opacity":          (_BLOCK, _T_NUM),
+    "display":          (_BLOCK, _T_KW),
+    "white-space":      (_BLOCK, _T_KW),
+    # --- только xlsx (-x-): тип ячейки, формат, узор, диагональ, защита.
+    # Значения — сырьё, интерпретирует xlsx-бэкенд (этап 7).
+    "-x-type":            (_BLOCK, _T_RAW),   # text|number|date|bool
+    "-x-number-format":   (_BLOCK, _T_RAW),   # "#,##0.00"
+    "-x-fill-pattern":    (_BLOCK, _T_RAW),
+    "-x-fill-pattern-color": (_BLOCK, _T_COLOR),
+    "-x-border-diagonal": (_BLOCK, _T_RAW),   # up|down|both
+    "-x-text-rotation":   (_BLOCK, _T_RAW),   # 45deg
+    "-x-shrink-to-fit":   (_BLOCK, _T_KW),
+    "-x-indent":          (_BLOCK, _T_NUM),
+    "-x-locked":          (_BLOCK, _T_KW),
+    "-x-hidden":          (_BLOCK, _T_KW),
+}
+
+# шорткаты, разворачиваемые в компоненты (margin: X -> все четыре)
+_SHORTHAND = {
+    "margin": ("margin-top", "margin-right", "margin-bottom", "margin-left"),
+    "padding": ("padding-top", "padding-right", "padding-bottom", "padding-left"),
+}
+
+
+def _parse_color(s):
+    t = s.strip()
+    low = t.lower()
+    # прозрачный фон: none/transparent -> синоним отсутствия (бэкенд не рисует)
+    if low in ("none", "transparent"):
+        return "none"
+    # rgb()/rgba() — альфа отбрасывается (модель здесь RGB)
+    if low.startswith("rgb(") or low.startswith("rgba("):
+        import re as _re
+        from itertools import islice
+        # нужны три числа: потоком, без списка всех чисел строки (длинная
+        # запись «rgb(1,1,1,…)» дала бы список на миллионы строк мимо учёта)
+        nums = [m.group() for m in islice(_re.finditer(r"[\d.]+", t), 3)]
+        if len(nums) >= 3:
+            try:
+                # зажим ДО int(): длинная запись числа -> inf (int(inf) падал)
+                vals = [int(max(0.0, min(255.0, float(nums[i]))))
+                        for i in range(3)]
+                return (vals[0], vals[1], vals[2])
+            except ValueError:
+                raise MalformedError("bad color: %r" % s)
+    if t.startswith("#") and len(t) in (4, 5, 7, 9):
+        hexpart = t[1:]
+        # #RGBA / #RRGGBBAA — альфа отбрасывается
+        if len(hexpart) == 4:
+            hexpart = hexpart[:3]
+        elif len(hexpart) == 8:
+            hexpart = hexpart[:6]
+        # только знаки hex: int(…, 16) пропускал «_» и знак («#1_2»), и
+        # разбор по парам падал ValueError мимо MalformedError
+        if any(c not in "0123456789abcdefABCDEF" for c in hexpart):
+            raise MalformedError("bad color: %r" % s)
+        if len(hexpart) == 3:
+            r, g, b = (int(c * 2, 16) for c in hexpart)
+        else:
+            r, g, b = (int(hexpart[k:k + 2], 16) for k in (0, 2, 4))
+        return (r, g, b)
+    named = {"black": (0, 0, 0), "white": (255, 255, 255),
+             "red": (255, 0, 0), "green": (0, 128, 0), "blue": (0, 0, 255),
+             "yellow": (255, 255, 0), "cyan": (0, 255, 255),
+             "magenta": (255, 0, 255), "gray": (128, 128, 128),
+             "grey": (128, 128, 128), "silver": (192, 192, 192),
+             "maroon": (128, 0, 0), "olive": (128, 128, 0),
+             "lime": (0, 255, 0), "aqua": (0, 255, 255),
+             "teal": (0, 128, 128), "navy": (0, 0, 128),
+             "fuchsia": (255, 0, 255), "purple": (128, 0, 128),
+             "orange": (255, 165, 0)}
+    if t.lower() in named:
+        return named[t.lower()]
+    raise MalformedError("unsupported color: %r" % s)
+
+
+def _parse_value(prop, raw, budget):
+    """Разобрать значение свойства по его типу из таблицы PROPS."""
+    budget.stress(1)
+    inh, typ = PROPS[prop]
+    v = raw.strip()
+    if typ == _T_LEN:
+        return parse_length(v, budget)
+    if typ == _T_NUM:
+        try:
+            return float(v)
+        except ValueError:
+            raise MalformedError("bad number for %s: %r" % (prop, raw))
+    if typ == _T_KW:
+        allowed = _KEYWORDS.get(prop, ())
+        if v not in allowed:
+            raise MalformedError("bad %s: %r (allowed %s)" % (prop, raw, allowed))
+        return v
+    if typ == _T_COLOR:
+        # градиент — не цвет: отдаём сырую строку, разберёт бэкенд (a:gradFill)
+        if v.startswith("linear-gradient("):
+            return v
+        return _parse_color(v)
+    return v      # _T_STR / _T_RAW
+
+
+#: Общие семейства CSS — не имена шрифтов: в документ не пишутся (остаётся
+#: шрифт темы/профиля).
+_GENERIC_FAMILIES = frozenset(("serif", "sans-serif", "monospace", "cursive",
+                               "fantasy", "system-ui"))
+
+
+def font_family_name(value):
+    """CSS font-family -> ИМЯ шрифта для документа: первое из списка, без
+    кавычек; общее семейство (serif, sans-serif…) -> None.
+
+    ОДНО правило для всех писателей (docx, xlsx, pptx): ЛЮБОЕ имя
+    сохраняется как есть — шрифт не вшивается (Office подставит свой, наш
+    рендер — свой Serif/Sans). В атрибут XML — только через xml_attr."""
+    if not value:
+        return None
+    first = str(value).split(",")[0].strip().strip("'\"").strip()
+    if not first or first.lower() in _GENERIC_FAMILIES:
+        return None
+    return first
+
+
+_WHITE_SPACE = re.compile(r"\s+")
+
+
+def collapse_white_space(pieces):
+    """CSS white-space: normal по цепочке строчных кусков ОДНОЙ строки
+    (абзаца, ячейки, текста фигуры): пробельные последовательности -> один
+    пробел; на стыке кусков двойной пробел не возникает; края строки
+    обрезаются. pieces: список str | None (None — нестроковый строчный объект,
+    например картинка: пробелы вокруг него сохраняются). Возвращает список
+    той же длины (пустая строка — кусок исчез).
+
+    ОДНО правило для всех писателей: прежде пробел между «</b> <i>»
+    выбрасывал лексер, а писатели ooxml отбрасывали пробельный текст сами —
+    слова с разным оформлением слипались."""
+    out = []
+    after_space = True                   # начало строки — как после пробела
+    for piece in pieces:
+        if piece is None:
+            out.append(None)
+            after_space = False
+            continue
+        text = _WHITE_SPACE.sub(" ", piece)
+        if after_space and text.startswith(" "):
+            text = text[1:]
+        if text:
+            after_space = text.endswith(" ")
+        out.append(text)
+    # хвост строки: убрать завершающий пробел (он мог оказаться в отдельном
+    # пробельном куске — идём назад до первого непустого)
+    for k in range(len(out) - 1, -1, -1):
+        if out[k] is None:
+            break
+        if out[k]:
+            out[k] = out[k].rstrip(" ")
+            if out[k]:
+                break
+    return out
+
+
+def parse_declarations(text, budget, strict=True):
+    """'prop: value; prop: value' -> dict свойство->разобранное значение.
+    Общий разбор для инлайнового style="" и тела правила в <style>.
+
+    strict=True (умолчание, как исторически): неизвестное свойство -> паника.
+    strict=False: неизвестное молча игнорируется — щадящий режим OOXML-бэкендов
+    для ввода от ЛЛМ (см. §5.5 плана)."""
+    budget.stress(1)
+    out = {}
+    if not text:
+        return out
+    for chunk in text.split(";"):
+        budget.stress(1)                 # каждая декларация >=1 (частота §7)
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        if ":" not in chunk:
+            raise MalformedError("bad declaration: %r" % chunk)
+        name, _, val = chunk.partition(":")
+        name = name.strip().lower()
+        val = val.strip()
+        targets = _SHORTHAND.get(name, (name,))
+        for t in targets:
+            if t not in PROPS:
+                if strict:
+                    raise UnsupportedError("unknown style property: %r" % name)
+                continue
+            out[t] = _parse_value(t, val, budget)
+    return out
+
+
+def parse_style_sheet(text, budget):
+    """Тело <style>: последовательность 'селектор { декларации }'. Плоско.
+    Возвращает (by_tag, by_class) — два словаря: имя->{prop:value}.
+    Селектор — только имя тега или .класс (spec §5.5). Дубликаты сливаются
+    пер-свойство (позже перекрывает)."""
+    budget.stress(1)
+    by_tag = {}
+    by_class = {}
+    i, n = 0, len(text)
+    # убрать комментарии /* ... */ дёшево
+    if "/*" in text:
+        out = []
+        j = 0
+        while True:
+            k = text.find("/*", j)
+            if k == -1:
+                out.append(text[j:]); break
+            out.append(text[j:k])
+            e = text.find("*/", k + 2)
+            if e == -1:
+                raise MalformedError("unterminated comment in <style>")
+            j = e + 2
+        text = "".join(out)
+        n = len(text)
+    while i < n:
+        # селектор до '{'
+        br = text.find("{", i)
+        if br == -1:
+            rest = text[i:].strip()
+            if rest:
+                raise MalformedError("style: selector without body: %r" % rest)
+            break
+        selector = text[i:br].strip()
+        end = text.find("}", br + 1)
+        if end == -1:
+            raise MalformedError("style: unterminated rule for %r" % selector)
+        body = text[br + 1:end]
+        i = end + 1
+        budget.stress(1)                 # каждое правило >=1
+        decls = parse_declarations(body, budget)
+        for sel in selector.split(","):
+            sel = sel.strip()
+            if not sel:
+                continue
+            if sel.startswith("."):
+                cls = sel[1:]
+                if not cls:
+                    raise MalformedError("empty class selector")
+                by_class.setdefault(cls, {}).update(decls)
+            elif all(c.isalnum() or c in "-_" for c in sel):
+                by_tag.setdefault(sel.lower(), {}).update(decls)
+            else:
+                raise UnsupportedError("unsupported selector: %r" % sel)
+    return by_tag, by_class
+
+
+def inherited_subset(computed):
+    """Из вычисленного стиля выделить только наследуемые свойства (для передачи
+    детям)."""
+    return {k: v for k, v in computed.items()
+            if k in PROPS and PROPS[k][0] is _INHERIT}
+
+
+def resolve_node_style(node, parent_inherited, sheet, tag_defaults, budget):
+    """Вычислить стиль одного элемента по порядку перекрытия (spec §5.2):
+    наследованное_от_родителя < дефолт-тега < правило-по-тегу <
+    правило-по-классу < инлайновый style. Возвращает computed dict."""
+    budget.stress(1)
+    by_tag, by_class = sheet
+    computed = dict(parent_inherited)         # старт: что натекло сверху
+    # 1) дефолт тега (в т.ч. b->bold, i->italic, h1->крупный)
+    td = tag_defaults.get(node.tag)
+    if td:
+        computed.update(td)
+    # 2) правило по тегу из <style>
+    if node.tag in by_tag:
+        computed.update(by_tag[node.tag])
+    # 3) правила по классам (в порядке появления в атрибуте class)
+    cls = node.attrs.get("class")
+    if cls:
+        for name in cls.split():
+            budget.stress(1)
+            if name in by_class:
+                computed.update(by_class[name])
+    # 4) инлайновый style=""
+    inline = node.attrs.get("style")
+    if inline:
+        computed.update(parse_declarations(inline, budget))
+    return computed
+
+
+def resolve_tree(root, sheet, tag_defaults, budget, root_inherited=None):
+    """Обойти дерево, проставить каждому element .computed. Наследуемые свойства
+    текут вниз; блочные — нет (сбрасываются к дефолту тега на каждом узле).
+    Пишет computed в атрибут узла через словарь styles: {id(node): computed}."""
+    budget.stress(1)
+    styles = {}
+    base = dict(root_inherited or {})
+
+    def walk(node, parent_inherited):
+        if node.is_text():
+            return
+        budget.stress(1)
+        computed = resolve_node_style(node, parent_inherited, sheet,
+                                      tag_defaults, budget)
+        styles[id(node)] = computed
+        child_inherited = inherited_subset(computed)
+        for ch in node.children:
+            walk(ch, child_inherited)
+
+    for ch in root.children:
+        walk(ch, base)
+    return styles
+
+# ---- ir_table ----
+#: §4.9.12: «If colspan is greater than 1000, let it be 1000 instead.»
+COLSPAN_MAX = 1000
+#: §4.9.12: «If rowspan is greater than 65534, let it be 65534 instead.»
+ROWSPAN_MAX = 65534
+#: Кортизол: место сетки — ссылка в списке строки (с запасом, канон §3).
+SLOT_BYTES = 16
+#: Кортизол: объект ячейки (TableCell / ячейка писателя) — с запасом.
+CELL_BYTES = 256
+
+_GROUPS = ("thead", "tbody", "tfoot")
+_CELL_TAGS = ("td", "th")
+
+
+class TableCell:
+    """Ячейка сетки: элемент <td>/<th>, якорь (row, col), размеры, группа.
+
+    tr — родительская строка (для наследования её свойств ячейкой),
+    group — "thead" | "tbody" | "tfoot" | None (прямой <tr> таблицы)."""
+
+    __slots__ = ("element", "tr", "group", "row", "col", "rowspan",
+                 "colspan", "header")
+
+    def __init__(self, element, tr, group, row, col, rowspan, colspan):
+        self.element = element
+        self.tr = tr
+        self.group = group
+        self.row = row
+        self.col = col
+        self.rowspan = rowspan
+        self.colspan = colspan
+        self.header = element.tag == "th"
+
+    def is_anchor(self, row, col):
+        return self.row == row and self.col == col
+
+
+class TableGrid:
+    """Сетка таблицы: slots[y][x] -> TableCell (покрывающая место) | None.
+
+    charged — байты кортизола, которые держит сетка; владелец сетки
+    отпускает их, когда она умирает (`budget.release(grid.charged)`)."""
+
+    __slots__ = ("slots", "width", "height", "charged")
+
+    def __init__(self):
+        self.slots = []
+        self.width = 0
+        self.height = 0
+        self.charged = 0
+
+    def anchor_rows(self):
+        """Якорные ячейки построчно: [[TableCell…] для y в 0..height)."""
+        out = []
+        for y, row in enumerate(self.slots):
+            out.append([c for x, c in enumerate(row)
+                        if c is not None and c.is_anchor(y, x)])
+        return out
+
+
+def _span(raw, limit, zero_ok):
+    """Значение colspan/rowspan по §4.9.12 (см. заголовок модуля)."""
+    if raw is None:
+        return 1
+    try:
+        v = short_int(raw)
+    except ValueError:
+        return 1
+    if v < 0 or (v == 0 and not zero_ok):
+        return 1
+    return min(v, limit)
+
+
+class _Former:
+    """Состояние алгоритма: текущая строка, растущие вниз ячейки."""
+
+    __slots__ = ("g", "b", "ycur", "growing")
+
+    def __init__(self, grid, budget):
+        self.g = grid
+        self.b = budget
+        self.ycur = 0
+        self.growing = []
+
+    # --- рост сетки: площадь оплачена ДО выделения ---------------------
+    def _add_rows(self, n):
+        self.b.stress(1)
+        self.b.stress(n)
+        self.b.stress(n * self.g.width)
+        nbytes = n * (self.g.width + 1) * SLOT_BYTES
+        self.b.charge(nbytes)
+        self.g.charged += nbytes
+        w = self.g.width
+        for _ in range(n):
+            self.g.slots.append([None] * w)
+        self.g.height += n
+
+    def _add_cols(self, n):
+        self.b.stress(1)
+        self.b.stress(n)
+        self.b.stress(n * self.g.height)
+        nbytes = n * self.g.height * SLOT_BYTES
+        self.b.charge(nbytes)
+        self.g.charged += nbytes
+        pad = [None] * n
+        for row in self.g.slots:
+            row.extend(pad)
+        self.g.width += n
+
+    # --- алгоритмы стандарта ---------------------------------------------
+    def _grow_downward(self):
+        """«growing downward-growing cells»: продлить на строку ycur."""
+        self.b.stress(1)
+        row = self.g.slots[self.ycur]
+        for cell, cx, w in self.growing:
+            self.b.stress(1)
+            self.b.stress(w)
+            for x in range(cx, cx + w):
+                if row[x] is not None and row[x] is not cell:
+                    raise MalformedError("table cells overlap at row %d, "
+                                         "column %d" % (self.ycur + 1, x + 1))
+                row[x] = cell
+            if self.ycur >= cell.row + cell.rowspan:
+                cell.rowspan = self.ycur - cell.row + 1
+
+    def end_group(self):
+        """«ending a row group»: неявные строки доходят до конца группы."""
+        self.b.stress(1)
+        while self.ycur < self.g.height:
+            self.b.stress(1)
+            self._grow_downward()
+            self.ycur += 1
+        self.growing = []
+
+    def group(self, element):
+        """«processing row groups»: строки <thead>/<tbody>/<tfoot>."""
+        self.b.stress(1)
+        for tr in element.children:
+            if tr.is_element() and tr.tag == "tr":
+                self.row(tr, element.tag)
+        self.end_group()
+
+    def row(self, tr, group):
+        """«processing rows»: разложить ячейки строки по свободным местам."""
+        b = self.b
+        b.stress(1)
+        if self.g.height == self.ycur:
+            self._add_rows(1)
+        self._grow_downward()
+        x = 0
+        cells = [c for c in tr.children
+                 if c.is_element() and c.tag in _CELL_TAGS]
+        b.stress(len(cells))
+        b.stress(self.g.width // 16)          # пропуск занятых мест — пачкой
+        for td in cells:
+            b.stress(1)
+            row = self.g.slots[self.ycur]
+            while x < self.g.width and row[x] is not None:
+                x += 1
+            colspan = _span(td.attrs.get("colspan"), COLSPAN_MAX, False)
+            rowspan = _span(td.attrs.get("rowspan"), ROWSPAN_MAX, True)
+            grows = rowspan == 0
+            if grows:
+                rowspan = 1
+            if self.g.width < x + colspan:
+                self._add_cols(x + colspan - self.g.width)
+            if self.g.height < self.ycur + rowspan:
+                self._add_rows(self.ycur + rowspan - self.g.height)
+            b.charge(CELL_BYTES)
+            self.g.charged += CELL_BYTES
+            cell = TableCell(td, tr, group, self.ycur, x, rowspan, colspan)
+            b.stress(rowspan)
+            b.stress(colspan)
+            b.stress(rowspan * colspan)
+            for y in range(self.ycur, self.ycur + rowspan):
+                line = self.g.slots[y]
+                for cx in range(x, x + colspan):
+                    if line[cx] is not None:
+                        raise MalformedError(
+                            "table cells overlap at row %d, column %d"
+                            % (y + 1, cx + 1))
+                    line[cx] = cell
+            if grows:
+                self.growing.append((cell, x, colspan))
+            x += colspan
+        self.ycur += 1
+
+
+def form_table(node, budget):
+    """<table> -> TableGrid по «forming a table» (WHATWG HTML §4.9.12).
+
+    Кортизол сетки (grid.charged) остаётся заряженным: его отпускает
+    владелец сетки, когда она больше не нужна."""
+    budget.stress(1)
+    grid = TableGrid()
+    former = _Former(grid, budget)
+    pending_tfoot = []
+    for child in node.children:
+        if not child.is_element():
+            continue
+        budget.stress(1)
+        if child.tag == "tr":
+            former.row(child, None)
+        elif child.tag in _GROUPS:
+            former.end_group()
+            if child.tag == "tfoot":
+                pending_tfoot.append(child)
+            else:
+                former.group(child)
+    former.end_group()
+    for tfoot in pending_tfoot:
+        former.group(tfoot)
+    return grid
+
+# ---- ir_layout ----
+# блочные теги, дающие отдельный блок вёрстки
+# Маркер img-run: run = (IMG_MARK, ref, w_pt, h_pt, valign). Текстовый run —
+# (text, key). \x00 в тексте не встречается.
+IMG_MARK = "\x00img"
+
+
+def _is_img_run(run):
+    return len(run) >= 2 and run[0] == IMG_MARK
+
+
+def _px_to_pt(v, em_base=14.0):
+    """Размер из атрибута -> pt. '30'/'30px' -> px*0.75 (96 DPI); '20pt' -> 20;
+    '1em' -> em_base (базовый кегль, типовой для текста)."""
+    if v is None:
+        return None
+    t = str(v).strip().lower()
+    try:
+        if t.endswith("em"):
+            return float(t[:-2]) * em_base
+        if t.endswith("pt"):
+            return float(t[:-2])
+        if t.endswith("px"):
+            return float(t[:-2]) * 0.75
+        return float(t) * 0.75
+    except ValueError:
+        return None
+
+
+def _img_size_pt(attrs, spec):
+    """Размер inline-картинки в pt. attrs — атрибуты <img>, spec — данные
+    [kind,data,wpx,hpx,ch]. Оба заданы -> они; один -> по aspect; нет -> нат*0.75."""
+    nat_w_px = spec[2] if spec and len(spec) > 3 else 1
+    nat_h_px = spec[3] if spec and len(spec) > 3 else 1
+    aspect = (nat_h_px / nat_w_px) if nat_w_px else 1.0
+    w = _px_to_pt(attrs.get("width"))
+    h = _px_to_pt(attrs.get("height"))
+    if w is not None and h is not None:
+        return (w, h)
+    if w is not None:
+        return (w, w * aspect)
+    if h is not None:
+        return (h / aspect if aspect else h, h)
+    return (nat_w_px * 0.75, nat_h_px * 0.75)
+
+
+#: Структурные обёртки документа: прозрачные блоки — их содержимое (и блоки,
+#: и текст прямо внутри) раскладывается как есть. Прежде их не было ни в
+#: блочных, ни в строчных тегах, и `<html><body>…</body></html>` давал
+#: ПУСТОЙ документ — молча.
+_WRAPPER_TAGS = frozenset(("html", "body", "main", "section", "article",
+                           "header", "footer", "nav", "aside"))
+#: Метаданные документа — не содержимое.
+_META_TAGS = frozenset(("head",))
+
+_BLOCK_TAGS = frozenset(("p", "div", "h1", "h2", "h3", "h4", "h5", "h6",
+                         "ul", "ol", "li", "table", "tr", "td", "th",
+                         "hr", "thead", "tbody")) | _WRAPPER_TAGS
+# img НЕ в _BLOCK_TAGS: по умолчанию картинка inline (в строке). Одинокая
+# картинка в абзаце обрабатывается как блок отдельно (см. _lone_img_in).
+# инлайновые теги (текут внутри строки)
+_INLINE_TAGS = frozenset(("span", "b", "strong", "i", "em", "u", "s", "br",
+                          "code"))
+
+
+def _key_from_style(computed):
+    """font-weight/font-style из вычисленного стиля -> ключ прогона r/b/i/bi."""
+    bold = computed.get("font-weight") == "bold"
+    ital = computed.get("font-style") == "italic"
+    return "bi" if bold and ital else "b" if bold else "i" if ital else "r"
+
+
+def inline_runs(node, styles, budget, images=None):
+    """Обойти ИНЛАЙН-поддерево блока -> список (text, key). Стиль каждого куска
+    берётся из computed (styles[id(node)]); code-тег даёт ключ 'code'."""
+    budget.stress(1)
+    runs = []
+
+    def visit(n, in_code):
+        if n.is_text():
+            if not n.text:
+                return
+            runs.append((n.text, "code" if in_code else visit.key))
+            return
+        if not n.is_element():
+            return
+        # не заходим в блочные потомки (вложенный список/абзац) — их разложит
+        # отдельная ветка адаптера; здесь только инлайн-часть блока
+        if n.tag == "img":
+            ref = n.attrs.get("src", "")
+            spec = (images or {}).get(ref)
+            w, h = _img_size_pt(n.attrs, spec)
+            va = n.attrs.get("valign") or "baseline"
+            runs.append((IMG_MARK, ref, w, h, va))
+            return
+        if n.tag in ("ul", "ol", "li", "table", "tr", "td", "th",
+                     "p", "div", "hr", "thead", "tbody"):
+            return
+        if n.tag == "br":
+            runs.append(("\n", "r"))
+            return
+        budget.stress(1)
+        computed = styles.get(id(n), {})
+        prev_key = visit.key
+        code = in_code or (n.tag == "code")
+        visit.key = _key_from_style(computed)
+        for ch in n.children:
+            visit(ch, code)
+        visit.key = prev_key
+
+    visit.key = "r"
+    # верхний узел (блок) сам задаёт базовый стиль своего текста
+    base = styles.get(id(node), {})
+    visit.key = _key_from_style(base)
+    for ch in node.children:
+        visit(ch, False)
+    # склеить соседние одинаковые ключи. img-run атомарный — не склеиваем.
+    merged = []
+    for run in runs:
+        if _is_img_run(run):
+            merged.append(run)
+            continue
+        text, key = run
+        if merged and (not _is_img_run(merged[-1])) and merged[-1][1] == key:
+            merged[-1] = (merged[-1][0] + text, key)
+        else:
+            merged.append((text, key))
+    return [r for r in merged if _is_img_run(r) or r[0]]
+
+
+def _ir_text_of(node):
+    """Собрать чистый текст поддерева (для ячеек таблицы, где инлайн упрощаем).
+
+    Своё имя (не _text_of): в собранном microviz _text_of(para, target) из
+    docx_styleref перекрывала эту — export_html(fmt="pdf") падал на любой
+    таблице TypeError."""
+    out = []
+
+    def walk(n):
+        if n.is_text():
+            out.append(n.text)
+        elif n.is_element():
+            for ch in n.children:
+                walk(ch)
+    walk(node)
+    return "".join(out)
+
+
+def _block_style(node, styles):
+    """Извлечь блочные дельты (выравнивание, разрыв страницы) из вычисленного
+    стиля узла -> dict для блока вёрстки, либо None."""
+    computed = styles.get(id(node), {})
+    out = {}
+    align = computed.get("text-align")
+    if align in ("center", "right"):
+        out["align"] = align
+    if computed.get("page-break-before") == "always":
+        out["page_break"] = True
+    return out or None
+
+
+def _ir_len_pt(computed, key, default=None):
+    """Length-свойство из computed -> pt (или default).
+
+    Своё имя (не _len_pt): в собранной либе одноимённая _len_pt(value,
+    default) из ooxml_pml перекрывала эту — вызовы молча шли не туда."""
+    v = computed.get(key)
+    return v.to_pt() if v is not None else default
+
+
+def _is_absolute(node, styles):
+    return styles.get(id(node), {}).get("position") == "absolute"
+
+
+def tree_to_blocks(root, styles, budget, images=None):
+    """Верхний уровень дерева -> список блоков вёрстки для _export_pdf.
+
+    Режимы (spec §6): flow (по умолчанию, авто-поток) и явные <page> (страницы
+    фикс. размера). Элемент position:absolute изымается из потока в бокс с
+    координатами (внутри бокса — снова flow)."""
+    budget.stress(1)
+    top_blocks = []
+
+    def emit_block(node, sink):
+        budget.stress(1)
+        # absolute: изъять из потока в бокс с координатами (spec §6.2)
+        if node.is_element() and _is_absolute(node, styles):
+            comp = styles.get(id(node), {})
+            inner = []
+            _emit_children(node, inner)
+            sink.append(("abs", _ir_len_pt(comp, "left", 0.0),
+                         _ir_len_pt(comp, "top", 0.0),
+                         _ir_len_pt(comp, "width"),
+                         _ir_len_pt(comp, "height"),
+                         inner))
+            return
+        tag = node.tag
+        if tag in _META_TAGS:
+            return                          # метаданные — не содержимое
+        if tag in _WRAPPER_TAGS:
+            # прозрачная обёртка: блоки и текст внутри — как есть, по порядку
+            _emit_mixed(node, sink)
+            return
+        if tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
+            lvl = int(tag[1])
+            bs = _block_style(node, styles)
+            blk = ("h", lvl, inline_runs(node, styles, budget, images))
+            sink.append(blk + (bs,) if bs else blk)
+        elif tag == "p":
+            lone = _lone_img_in(node)
+            if lone is not None:
+                sink.append(("img", lone.attrs.get("src", ""),
+                             lone.attrs.get("alt", "")))   # одна картинка -> блок
+            elif _has_block_child(node):
+                _emit_mixed(node, sink)      # список/блок внутри p -> вынести
+            else:
+                bs = _block_style(node, styles)
+                blk = ("p", inline_runs(node, styles, budget, images))
+                sink.append(blk + (bs,) if bs else blk)
+        elif tag == "div":
+            if _has_block_child(node):
+                # И блоки, и текст рядом с ними — по порядку.
+                # Прежде _emit_children брал только блоки: «Текст<p>…</p>»
+                # терял «Текст» молча. Пробельные узлы (переносы строк
+                # между тегами) пустых абзацев не дают — inline_runs их
+                # отбрасывает.
+                _emit_mixed(node, sink)
+            else:
+                sink.append(("p", inline_runs(node, styles, budget, images)))
+        elif tag in ("ul", "ol"):
+            _emit_list(node, 0, sink)
+        elif tag == "table":
+            _emit_table(node, sink)
+        elif tag == "hr":
+            sink.append(("hr",))
+        elif tag == "img":
+            sink.append(("img", node.attrs.get("src", ""),
+                         node.attrs.get("alt", "")))
+
+    def _emit_children(node, sink):
+        for ch in node.children:
+            if ch.is_element() and (ch.tag in _BLOCK_TAGS
+                                    or _is_absolute(ch, styles)):
+                emit_block(ch, sink)
+
+    def _emit_mixed(node, sink):
+        """Абзац со смешанным содержимым (инлайн-текст + блочные потомки, напр.
+        <p>текст<img/>ещё</p>): инлайн-куски -> p-блоки, блочные -> свои блоки,
+        по порядку. img в нашей модели блочный, теряться не должен."""
+        inline_buf = []
+
+        def flush_inline():
+            if not inline_buf:
+                return
+            holder = Node.element("p", {}, list(inline_buf))
+            runs = inline_runs(holder, styles, budget, images)
+            if runs:
+                sink.append(("p", runs))
+            inline_buf.clear()
+
+        for ch in node.children:
+            if ch.is_element() and (ch.tag in _BLOCK_TAGS
+                                    or _is_absolute(ch, styles)):
+                flush_inline()
+                emit_block(ch, sink)
+            else:
+                inline_buf.append(ch)
+        flush_inline()
+
+    def _has_block_child(node):
+        return any(ch.is_element() and ch.tag in _BLOCK_TAGS
+                   for ch in node.children)
+
+    def _lone_img_in(node):
+        """Узел содержит ЕДИНСТВЕННУЮ значимую <img> (вокруг только пробелы)?
+        Тогда картинка — блок (отдельной строкой). Иначе None (inline-поток)."""
+        img = None
+        for ch in node.children:
+            if ch.is_element() and ch.tag == "img":
+                if img is not None:
+                    return None           # несколько картинок -> не одинокая
+                img = ch
+            elif ch.is_element():
+                return None               # есть другой элемент -> не одинокая
+            elif ch.is_text() and ch.text and ch.text.strip():
+                return None               # есть текст -> картинка inline
+        return img
+
+    def _emit_list(node, indent, sink):
+        marker_ol = node.tag == "ol"
+        idx = 0
+        for ch in node.children:
+            if not ch.is_element() or ch.tag != "li":
+                continue
+            budget.stress(1)
+            idx += 1
+            marker = ("%d." % idx) if marker_ol else "-"
+            # текст пункта = инлайн-часть li (вложенные списки — рекурсией)
+            runs = inline_runs(ch, styles, budget, images)
+            sink.append(("li", indent, marker, runs))
+            for sub in ch.children:
+                if sub.is_element() and sub.tag in ("ul", "ol"):
+                    _emit_list(sub, indent + 1, sink)
+
+    def _emit_table(node, sink):
+        rows = []
+        aligns = []
+        for tr in _iter_rows(node):
+            cells = [c for c in tr.children
+                     if c.is_element() and c.tag in ("td", "th")]
+            rows.append([_ir_text_of(c) for c in cells])
+            if not aligns:
+                aligns = [c.attrs.get("align", "l")[:1].lower()
+                          for c in cells]
+        if not rows:
+            return
+        header = rows[0]
+        body = rows[1:]
+        aligns = [(a if a in ("l", "c", "r") else "l") for a in aligns] or \
+                 ["l"] * len(header)
+        sink.append(("table", aligns, header, body))
+
+    def _iter_rows(node):
+        for ch in node.children:
+            if not ch.is_element():
+                continue
+            if ch.tag == "tr":
+                yield ch
+            elif ch.tag in ("thead", "tbody"):
+                for sub in ch.children:
+                    if sub.is_element() and sub.tag == "tr":
+                        yield sub
+
+    # --- верхний уровень: режим явных <page> или авто-поток ---
+    # Документ, обёрнутый в <html><body>, — тот же документ: страницы и
+    # поток ищутся внутри обёрток (прежде обёртка давала пустой документ).
+    for wrapper in ("html", "body"):
+        inner = next((c for c in root.children
+                      if c.is_element() and c.tag == wrapper), None)
+        if inner is not None:
+            root = inner
+    pages = [ch for ch in root.children
+             if ch.is_element() and ch.tag == "page"]
+    if pages:
+        # Явные страницы — ПО ПОРЯДКУ: <page> открывает новую страницу (свои
+        # размер/поля/номера) и выкладывает своё содержимое; блок ВНЕ <page>
+        # продолжает текущую страницу. Пустой <page/> — разрыв страницы.
+        # Прежде при наличии хоть одной <page> всё содержимое вне <page>
+        # МОЛЧА отбрасывалось: «<p>1</p><page/><p>2</p>» давало пустой PDF.
+        for ch in root.children:
+            if not ch.is_element():
+                continue
+            if ch.tag != "page":
+                emit_block(ch, top_blocks)
+                continue
+            comp = styles.get(id(ch), {})
+            w = _ir_len_pt(comp, "width")
+            h = _ir_len_pt(comp, "height")
+            size = ch.attrs.get("size")
+            numbers = ch.attrs.get("numbers")     # "top"|"bottom"|None (выкл)
+            if numbers not in ("top", "bottom"):
+                numbers = None
+            top_blocks.append(("page_new", w, h, size,
+                               ch.attrs.get("margin"), numbers))
+            _emit_children(ch, top_blocks)
+    elif root.is_element() and root.tag in _WRAPPER_TAGS:
+        # корень — развёрнутая обёртка (body): её собственный текст — тоже
+        # содержимое, не только элементы
+        _emit_mixed(root, top_blocks)
+    else:
+        for ch in root.children:
+            if ch.is_element():
+                emit_block(ch, top_blocks)
+    return top_blocks
+
+# ---- ir_autoformat ----
+class Rule:
+    """Правило автоформатирования.
+
+    pattern     — regex (строка или скомпилированный);
+    scope       — "block" (деф.) | "document";
+    bold/italic — обернуть текст матча в **/*;
+    upper       — верхний регистр текста матча (для заголовка — части после #);
+    align       — 'left'|'right'|'center'|'justify' на блок (только block-scope);
+    page_break  — True -> разрыв страницы перед блоком (только block-scope);
+    flags       — re-флаги (напр. re.IGNORECASE|re.MULTILINE).
+    """
+
+    __slots__ = ("pattern", "scope", "bold", "italic", "upper", "align",
+                 "page_break", "_rx")
+
+    def __init__(self, pattern, scope="block", bold=False, italic=False,
+                 upper=False, align=None, page_break=False, flags=0):
+        self.pattern = pattern
+        self.scope = scope
+        self.bold = bold
+        self.italic = italic
+        self.upper = upper
+        self.align = align
+        self.page_break = page_break
+        self._rx = (re.compile(pattern, flags) if isinstance(pattern, str)
+                    else pattern)
+
+    def has_inline_delta(self):
+        return self.bold or self.italic or self.upper
+
+    def has_block_delta(self):
+        return self.align is not None or self.page_break
+
+    def block_deltas(self):
+        """Блочные дельты правила как dict для блока вёрстки."""
+        out = {}
+        if self.align:
+            out["align"] = self.align
+        if self.page_break:
+            out["page_break"] = True
+        return out
+
+
+def _transform_match_text(text, rule):
+    """Инлайновые дельты к тексту матча. Для строки-заголовка upper/обёртка
+    применяются к содержательной части ПОСЛЕ ведущих '#', чтобы не трогать
+    решётки/пробел."""
+    m = re.match(r"^(#{1,6}\s*)(.*)$", text, re.S)
+    lead, body = (m.group(1), m.group(2)) if m else ("", text)
+    if rule.upper:
+        body = body.upper()
+    if rule.bold:
+        body = "**" + body + "**"
+    if rule.italic:
+        body = "*" + body + "*"
+    return lead + body
+
+
+def apply_document_rules(md, rules, budget):
+    """Применить document-scope правила к всему md (только инлайновые дельты).
+    Возвращает изменённый md. Правила применяются по порядку, каждое видит
+    результат предыдущего."""
+    budget.stress(1)
+    for rule in rules:
+        if rule.scope != "document":
+            continue
+        budget.stress(1)
+        if rule.has_block_delta():
+            # блочные дельты в document-scope не имеют смысла — игнорируем осознанно
+            pass
+
+        def repl(m):
+            budget.stress(1)
+            return _transform_match_text(m.group(0), rule)
+
+        md = rule._rx.sub(repl, md)
+    return md
+
+
+def apply_block_rules(chunk, rules, budget):
+    """Применить block-scope правила к одному сырому чанку. Возвращает
+    (изменённый_чанк, блочные_дельты). Правила по порядку, каждое видит
+    результат предыдущего; блочные дельты накапливаются (позже перекрывает)."""
+    budget.stress(1)
+    deltas = {}
+    for rule in rules:
+        if rule.scope != "block":
+            continue
+        if not rule._rx.search(chunk):
+            continue
+        budget.stress(1)
+        if rule.has_inline_delta():
+            def repl(m):
+                budget.stress(1)
+                return _transform_match_text(m.group(0), rule)
+            chunk = rule._rx.sub(repl, chunk)
+        if rule.has_block_delta():
+            deltas.update(rule.block_deltas())
+    return chunk, deltas
+
+
+def resolve_rules(autoformat, default_rules):
+    """Разрешить параметр autoformat: None -> дефолт профиля; [] -> ничего;
+    список -> он. default_rules — колбэк, дающий дефолтные правила профиля."""
+    if autoformat is None:
+        return list(default_rules())
+    if autoformat == []:
+        return []
+    return list(autoformat)
+
+# ---- ir_profile ----
+class TranslationProfile:
+    """База. Общие для ЛЮБОГО документа семантические дефолты тегов и пустой
+    автоформат. Наследники дополняют/переопределяют."""
+
+    # семантические дефолты тегов (spec §5.2): наследуемые свойства-дельты.
+    # Инлайновые b/i/u/s/code и заголовки h1..h6 — универсальны, живут в базе.
+    _BASE_TAG_DEFAULTS = {
+        "b":      {"font-weight": "bold"},
+        "strong": {"font-weight": "bold"},
+        "i":      {"font-style": "italic"},
+        "em":     {"font-style": "italic"},
+        "u":      {"text-decoration": "underline"},
+        "s":      {"text-decoration": "line-through"},
+        # заголовки: полужирные (кегли задаёт пресет страницы через h_sizes)
+        "h1": {"font-weight": "bold"}, "h2": {"font-weight": "bold"},
+        "h3": {"font-weight": "bold"}, "h4": {"font-weight": "bold"},
+        "h5": {"font-weight": "bold"}, "h6": {"font-weight": "bold"},
+    }
+
+    # имя пресета страницы для бэкенда (_resolve_style). База — дефолтный.
+    page_preset = None
+
+    def tag_defaults(self):
+        """Дефолтные стили тегов для резолвера. Наследник может расширить."""
+        return dict(self._BASE_TAG_DEFAULTS)
+
+    def autoformat_rules(self):
+        """Правила автоформатирования. База — пусто (ничего не навязываем)."""
+        return []
+
+    def page_style(self):
+        """Имя/словарь пресета страницы для _resolve_style бэкенда."""
+        return self.page_preset
+
+
+class GostProfile(TranslationProfile):
+    """Общее для всех ГОСТ. Структурные элементы (введение/заключение) —
+    прописными, по центру, с новой страницы (ГОСТ 7.32) — как автоформат."""
+
+    def autoformat_rules(self):
+        import re as _re
+        flags = _re.IGNORECASE | _re.MULTILINE
+        return [
+            Rule(r"^#{1,6}\s*введение\s*$", scope="block", upper=True,
+                 align="center", page_break=True, flags=flags),
+            Rule(r"^#{1,6}\s*заключение\s*$", scope="block", upper=True,
+                 align="center", page_break=True, flags=flags),
+        ]
+
+
+class GostSerifProfile(GostProfile):
+    """ГОСТ с засечками (STIX). База — отчёт 7.32; наследники уточняют пресет."""
+    page_preset = "gost-7.32"
+
+
+class GostEskdProfile(GostSerifProfile):
+    """ЕСКД 2.105: засечки + рамка + основная надпись."""
+    page_preset = "gost-2.105-eskd"
+
+
+class GostSansProfile(GostProfile):
+    """ГОСТ без засечек (Noto), гротеск + трекинг: ОРД по ГОСТ Р 7.0.97."""
+    page_preset = "gost-r-7.0.97"
+
+
+# реестр профилей по имени (расширяемо; ключи стабильны для API export)
+PROFILES = {
+    "gost-7.32": GostSerifProfile,
+    "gost-2.105-eskd": GostEskdProfile,
+    "gost-r-7.0.97": GostSansProfile,
+}
+
+
+def get_profile(name):
+    """Имя -> экземпляр профиля. Неизвестное -> дефолтный serif 7.32."""
+    cls = PROFILES.get(name, GostSerifProfile)
+    return cls()
+
+# ---- ir_md ----
+_LIST_RE_DASH = ("- ", "* ", "+ ")
+
+
+
+def _autolink_href(inner):
+    """Содержимое <...> -> href автоссылки, либо None (не автоссылка).
+    URL со схемой (scheme:...) -> сам url. Похоже на email -> mailto:. Пробелы
+    или угловые скобки внутри -> не автоссылка (CommonMark)."""
+    if not inner or " " in inner or "<" in inner or ">" in inner:
+        return None
+    # URI: схема из букв/цифр/+/-/. , затем ":" (например http:, mailto:, ftp:)
+    m = re.match(r"[A-Za-z][A-Za-z0-9+.\-]*:", inner)
+    if m:
+        return inner
+    # email: локальная@домен с точкой в домене
+    if re.match(r"[^@\s]+@[^@\s]+\.[^@\s]+$", inner):
+        return "mailto:" + inner
+    return None
+
+
+def _inline_segments(s):
+    """markdown-инлайн -> список сегментов (текст, bold, italic, code).
+
+    Общий разбор для _inline (HTML) и для ячеек md-таблицы (прогоны). Сегменты
+    корректно вложены: перекрытие <b><i></b></i> исключено сегментной моделью."""
+    segs = []
+    buf = []
+    i, n = 0, len(s)
+    bold = ital = False
+
+    def flush():
+        if buf:
+            segs.append(("".join(buf), bold, ital, False, None))
+            buf.clear()
+
+    while i < n:
+        c = s[i]
+        if c == "`":
+            flush()
+            j = s.find("`", i + 1)
+            if j == -1:
+                buf.append(c); i += 1; continue
+            segs.append((s[i + 1:j], False, False, True, None))
+            i = j + 1
+        elif c == "<":
+            # автоссылка CommonMark ИЛИ raw <img ...> (единственный HTML-тег,
+            # который пропускаем в markdown — чтобы задать размеры inline-картинки).
+            close = s.find(">", i + 1)
+            if close != -1:
+                inner = s[i + 1:close]
+                low = inner.lstrip().lower()
+                if low.startswith("img ") or low.startswith("img/") or low == "img":
+                    flush()
+                    # raw-сегмент: href="raw:" + полный тег, _inline выведет как есть
+                    segs.append(("<" + inner + ">", False, False, False, "\x00raw"))
+                    i = close + 1
+                    continue
+                href = _autolink_href(inner)
+                if href is not None:
+                    flush()
+                    segs.append((inner, False, False, False, href))
+                    i = close + 1
+                    continue
+            buf.append(c); i += 1
+        elif c == "[":
+            close = s.find("]", i + 1)
+            if close != -1 and close + 1 < n and s[close + 1] == "(":
+                url_end = s.find(")", close + 2)
+                if url_end != -1:
+                    # ![alt](url) — инлайн-КАРТИНКА, если перед [ стоит '!'.
+                    # Иначе [текст](url) — ссылка. (Раньше '!' отваливался, и
+                    # картинка в тексте становилась ссылкой — регрессия.)
+                    is_img = bool(buf) and buf[-1] == "!"
+                    if is_img:
+                        buf.pop()               # убрать '!' из текста
+                    flush()
+                    label = s[i + 1:close]
+                    url = s[close + 2:url_end]
+                    if is_img:
+                        # картинка: текст = alt, href помечен префиксом img:
+                        segs.append((label or " ", False, False, False,
+                                     "img:" + url))
+                    else:
+                        for lt, lb, li_, lc, _ in _inline_segments(label):
+                            segs.append((lt, lb or bold, li_ or ital, lc, url))
+                    i = url_end + 1
+                    continue
+            buf.append(c); i += 1
+        elif s.startswith("**", i):
+            flush(); bold = not bold; i += 2
+        elif c in "*_":
+            flush(); ital = not ital; i += 1
+        else:
+            buf.append(c); i += 1
+    flush()
+    return [(t, b, it, code, href) for (t, b, it, code, href) in segs if t]
+
+
+def _inline(s):
+    """markdown-инлайн -> HTML-теги. Сегменты оборачиваются корректно вложенными
+    тегами (см. _inline_segments)."""
+    out = []
+    for text, b, it, code, href in _inline_segments(s):
+        if code:
+            out.append("<code>" + xml_escape(text) + "</code>")
+            continue
+        if href == "\x00raw":
+            out.append(text)                 # raw HTML (напр. <img ...>) как есть
+            continue
+        if href and href.startswith("img:"):
+            # инлайн-картинка ![alt](url) -> <img src alt>
+            src = href[4:]
+            out.append('<img src="%s" alt="%s"/>' % (xml_escape(src), xml_escape(text)))
+            continue
+        pre = ('<a href="%s">' % xml_escape(href) if href else "")
+        pre += ("<b>" if b else "") + ("<i>" if it else "")
+        post = ("</i>" if it else "") + ("</b>" if b else "")
+        post += ("</a>" if href else "")
+        out.append(pre + xml_escape(text) + post)
+    return "".join(out)
+
+
+# --- вспомогательное для списков/таблиц (зеркалит _md_blocks) ---
+
+def _mdh_list_marker(line):
+    t = line.lstrip(" ")
+    if t[:2] in _LIST_RE_DASH:
+        return ("-", t[2:], False)
+    i = 0
+    while i < len(t) and t[i].isdigit():
+        i += 1
+    if i and t[i:i + 2] == ". ":
+        return (t[:i] + ".", t[i + 2:], True)
+    return None
+
+
+def _same_list_kind(lines_a, lines_b):
+    """Оба чанка — списки одного рода (оба нумерованные или оба маркерные)?
+    Сравниваем поле ordered первого маркера каждого."""
+    def first_ordered(lines):
+        for l in lines:
+            if l.strip():
+                m = _mdh_list_marker(l)
+                return m[2] if m else None
+        return None
+    a = first_ordered(lines_a)
+    b = first_ordered(lines_b)
+    return a is not None and a == b
+
+
+def _mdh_split_row(line):
+    t = line.strip()
+    if t.startswith("|"):
+        t = t[1:]
+    if t.endswith("|"):
+        t = t[:-1]
+    cells, buf, i = [], [], 0
+    while i < len(t):
+        c = t[i]
+        if c == "\\" and i + 1 < len(t):
+            buf.append(t[i + 1]); i += 2; continue
+        if c == "|":
+            cells.append("".join(buf).strip()); buf = []; i += 1; continue
+        buf.append(c); i += 1
+    cells.append("".join(buf).strip())
+    return cells
+
+
+def _mdh_is_table_sep(cells):
+    if not cells:
+        return False
+    for c in cells:
+        s = c.strip().strip(":")
+        if not s or any(ch != "-" for ch in s):
+            return False
+    return True
+
+
+def _mdh_row_align(cells):
+    out = []
+    for c in cells:
+        s = c.strip()
+        l = s.startswith(":")
+        r = s.endswith(":")
+        out.append("c" if l and r else "r" if r else "l")
+    return out
+
+
+def _deltas_to_style(deltas):
+    """Блочные дельты автоформата -> inline-style строка (или '')."""
+    props = []
+    if deltas.get("align"):
+        props.append("text-align:" + deltas["align"])
+    if deltas.get("page_break"):
+        props.append("page-break-before:always")
+    return ";".join(props)
+
+
+def md_to_html(md, profile=None, *, budget, autoformat=None):
+    """markdown -> строка нашего HTML. profile — экземпляр TranslationProfile
+    (даёт дефолтные правила автоформата). autoformat: None -> правила профиля;
+    [] -> ничего; список Rule -> он."""
+    budget.stress(1)
+    if not isinstance(md, str):
+        raise MalformedError("md must be str")
+    default_rules = profile.autoformat_rules if profile is not None else (lambda: [])
+    rules = resolve_rules(autoformat, default_rules)
+    doc_rules = [r for r in rules if r.scope == "document"]
+    block_rules = [r for r in rules if r.scope == "block"]
+
+    # document-scope правила — до разбивки на чанки (только инлайновые дельты)
+    md = apply_document_rules(md, doc_rules, budget)
+
+    out = []
+    # CommonMark: пустые строки между пунктами делают список РАЗРЕЖЁННЫМ, но он
+    # остаётся ОДНИМ списком. split("\n\n") рвёт его на чанки-одиночки — склеиваем
+    # соседние чанки, если оба целиком состоят из маркеров списка того же рода.
+    chunks = []
+    for raw in md.split("\n\n"):
+        stripped = raw.strip("\n")
+        if not stripped.strip():
+            continue
+        cur_lines = stripped.split("\n")
+        cur_is_list = (bool([l for l in cur_lines if l.strip()])
+                       and all(_mdh_list_marker(l) for l in cur_lines if l.strip()))
+        if cur_is_list and chunks:
+            prev_lines = chunks[-1].split("\n")
+            prev_is_list = all(_mdh_list_marker(l)
+                               for l in prev_lines if l.strip())
+            if prev_is_list and _same_list_kind(prev_lines, cur_lines):
+                chunks[-1] = chunks[-1] + "\n" + stripped   # один список
+                continue
+        chunks.append(stripped)
+
+    for chunk in chunks:
+        budget.stress(1)
+        # block-scope правила: (изменённый чанк, блочные дельты) — структурно
+        chunk, deltas = apply_block_rules(chunk, block_rules, budget)
+        sattr = ""
+        s = _deltas_to_style(deltas)
+        if s:
+            sattr = ' style="%s"' % s
+        lines = chunk.split("\n")
+        # таблица GFM
+        if (len(lines) >= 2 and "|" in lines[0]
+                and _mdh_is_table_sep(_mdh_split_row(lines[1]))):
+            header = _mdh_split_row(lines[0])
+            aligns = _mdh_row_align(_mdh_split_row(lines[1]))
+            body = [_mdh_split_row(l) for l in lines[2:] if l.strip()]
+            out.append(_emit_table(header, aligns, body))
+            continue
+        # список: все непустые строки — маркеры
+        if all(_mdh_list_marker(l) for l in lines if l.strip()):
+            out.append(_emit_list(lines))
+            continue
+        line = " ".join(chunk.split())
+        m_img = re.match(r"^!\[([^\]]*)\]\(([^)]*)\)$", line)
+        if m_img:
+            alt = xml_escape(m_img.group(1))
+            src = xml_escape(m_img.group(2))
+            out.append('<img src="%s" alt="%s"/>' % (src, alt))
+        elif line.startswith("#"):
+            i = 0
+            while i < len(line) and line[i] == "#":
+                i += 1
+            lvl = min(i, 6)
+            out.append("<h%d%s>%s</h%d>" % (lvl, sattr, xml_escape(line[i:].strip()), lvl))
+        elif line in ("---", "***", "___"):
+            out.append("<hr/>")
+        else:
+            out.append("<p%s>%s</p>" % (sattr, _inline(line)))
+    return "\n".join(out)
+
+
+def _emit_list(lines):
+    """Строки-маркеры -> вложенные <ul>/<ol>. Вложенный список кладётся ВНУТРЬ
+    родительского <li> (валидная структура), уровень по отступам (пробелы//2)."""
+    items = []
+    for l in lines:
+        if not l.strip():
+            continue
+        indent = (len(l) - len(l.lstrip(" "))) // 2
+        marker, txt, ordered = _mdh_list_marker(l)
+        items.append((indent, ordered, " ".join(txt.split())))
+    if not items:
+        return ""
+
+    def emit(idx, level):
+        """Вывести пункты уровня level с idx; вернуть (след_idx, html)."""
+        ordered = items[idx][1]
+        out = ["<ol>" if ordered else "<ul>"]
+        i = idx
+        while i < len(items) and items[i][0] == level:
+            out.append("<li>" + _inline(items[i][2]))
+            if i + 1 < len(items) and items[i + 1][0] > level:
+                j, inner = emit(i + 1, items[i + 1][0])
+                out.append(inner)
+                i = j
+            else:
+                i += 1
+            out.append("</li>")
+        out.append("</ol>" if ordered else "</ul>")
+        return i, "".join(out)
+
+    _, html = emit(0, items[0][0])
+    return html
+
+
+def _emit_table(header, aligns, body):
+    """header/aligns/body -> <table>. Выравнивание вешаем на ячейки первой
+    строки (там его читает адаптер ir_layout)."""
+    if len(aligns) < len(header):
+        aligns = aligns + ["l"] * (len(header) - len(aligns))
+    parts = ["<table>"]
+    cells = "".join('<th align="%s">%s</th>' % (aligns[i], _inline(header[i]))
+                    for i in range(len(header)))
+    parts.append("<tr>%s</tr>" % cells)
+    for row in body:
+        rc = "".join("<td>%s</td>" % _inline(c) for c in row)
+        parts.append("<tr>%s</tr>" % rc)
+    parts.append("</table>")
+    return "".join(parts)
+
+# ---- ir_providers ----
+def ir_profile_of(profile):
+    """Имя профиля -> профиль IR (правила автоформата, умолчания тегов);
+    не имя из PROFILES (None, словарь) — пустой профиль."""
+    if isinstance(profile, str) and profile in PROFILES:
+        return get_profile(profile)
+    return get_profile("")
+
+
+class IrMarkdown(MarkupConverter):
+    """markdown -> псевдо-HTML. Правила профиля (ГОСТ) — уже здесь."""
+
+    library = "IR"
+
+    def to_html(self, text, profile, organism):
+        name, _overrides, extras = split_profile(profile)
+        # autoformat: None — правила профиля; [] — никаких; список Rule — он
+        return md_to_html(text, ir_profile_of(name), budget=organism,
+                          autoformat=extras.get("autoformat"))
+
+
+REGISTRY.register("markup", "markdown", IrMarkdown())
+
+# ---- ooxml_pkg ----
+# Фиксированная метка времени для ВСЕХ записей архива (детерминизм).
+# 1980-01-01 00:00:00 — минимальная дата, представимая в формате ZIP.
+_FIXED_TIME = (1980, 1, 1, 0, 0, 0)
+_FIXED_ATTR = 0o600 << 16          # rw------- , тоже часть байтов записи
+
+
+# --------------------------------------------------------------------------
+# Content-Type по расширению (элемент <Default> в [Content_Types].xml).
+# Растровые форматы стоят строку каждый — мы их НЕ декодируем, поэтому
+# поддержка нового формата бесплатна.
+# --------------------------------------------------------------------------
+DEFAULT_CT = {
+    "rels": "application/vnd.openxmlformats-package.relationships+xml",
+    "xml": "application/xml",
+    "jpeg": "image/jpeg",
+    "jpg": "image/jpeg",
+    "png": "image/png",
+    "gif": "image/gif",
+    "bmp": "image/bmp",
+    "tiff": "image/tiff",
+    "svg": "image/svg+xml",
+    "emf": "image/x-emf",
+    "wmf": "image/x-wmf",
+}
+
+# Типы отношений (Relationship Type). Короткое имя -> URI.
+_OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_PACKAGE = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+REL_TYPES = {
+    "officeDocument": _OFFICE + "/officeDocument",
+    "image": _OFFICE + "/image",
+    "theme": _OFFICE + "/theme",
+    "styles": _OFFICE + "/styles",
+    "numbering": _OFFICE + "/numbering",
+    "settings": _OFFICE + "/settings",
+    "fontTable": _OFFICE + "/fontTable",
+    "header": _OFFICE + "/header",
+    "footer": _OFFICE + "/footer",
+    "pptx.chart": ("ppt/charts/chart{n}.xml",
+                   "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
+                   "chart"),
+    "xlsx.drawing": ("xl/drawings/drawing{n}.xml",
+                     "application/vnd.openxmlformats-officedocument.drawing+xml",
+                     "drawing"),
+    "xlsx.chart": ("xl/charts/chart{n}.xml",
+                   "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
+                   "chart"),
+    "docx.chart": ("word/charts/chart{n}.xml",
+                   "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
+                   "chart"),
+    # pptx
+    "slide": _OFFICE + "/slide",
+    "slideMaster": _OFFICE + "/slideMaster",
+    "slideLayout": _OFFICE + "/slideLayout",
+    "notesSlide": _OFFICE + "/notesSlide",
+    # xlsx
+    "worksheet": _OFFICE + "/worksheet",
+    "sharedStrings": _OFFICE + "/sharedStrings",
+    "drawing": _OFFICE + "/drawing",
+    # задел: диаграммы (§9 плана) — тип уже объявлен, начинка появится позже
+    "chart": _OFFICE + "/chart",
+    # embedded xlsx с данными диаграммы (редактируемость «Изменить данные»)
+    "package": _OFFICE + "/package",
+}
+
+
+# --------------------------------------------------------------------------
+# Реестр видов частей: имя -> (путь, content-type, тип отношения).
+# Добавить диаграмму = добавить сюда строку. Упаковка не меняется.
+# --------------------------------------------------------------------------
+_WML = "application/vnd.openxmlformats-officedocument.wordprocessingml"
+_PML = "application/vnd.openxmlformats-officedocument.presentationml"
+_SML = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+_DML = "application/vnd.openxmlformats-officedocument.drawingml"
+
+# ЛОВУШКА, пойманная на живом Office. Content-type темы — БЕЗ сегмента
+# "drawingml": у диаграммы он есть, у темы нет. С неверным типом Excel не
+# опознаёт часть и МОЛЧА ВЫБРАСЫВАЕТ тему («Удалённые записи: тема документа»),
+# а Word предлагает «восстановить документ». LibreOffice, PowerPoint и браузерные
+# просмотрщики это прощают — потому проверять надо в настоящем Word/Excel.
+_THEME_CT = "application/vnd.openxmlformats-officedocument.theme+xml"
+
+PARTS = {
+    # docx
+    "docx.document": ("word/document.xml", _WML + ".document.main+xml",
+                      "officeDocument"),
+    "docx.styles": ("word/styles.xml", _WML + ".styles+xml", "styles"),
+    "docx.numbering": ("word/numbering.xml", _WML + ".numbering+xml",
+                       "numbering"),
+    "docx.settings": ("word/settings.xml", _WML + ".settings+xml", "settings"),
+    "docx.fontTable": ("word/fontTable.xml", _WML + ".fontTable+xml", "fontTable"),
+    "docx.header": ("word/header{n}.xml", _WML + ".header+xml", "header"),
+    "docx.footer": ("word/footer{n}.xml", _WML + ".footer+xml", "footer"),
+    "pptx.chart": ("ppt/charts/chart{n}.xml",
+                   "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
+                   "chart"),
+    "pptx.chartData": ("ppt/embeddings/Microsoft_Excel_Sheet{n}.xlsx",
+                       _SML + ".sheet", "package"),
+    "docx.chartData": ("word/embeddings/Microsoft_Excel_Sheet{n}.xlsx",
+                       _SML + ".sheet", "package"),
+    "xlsx.chartData": ("xl/embeddings/Microsoft_Excel_Sheet{n}.xlsx",
+                       _SML + ".sheet", "package"),
+    "xlsx.drawing": ("xl/drawings/drawing{n}.xml",
+                     "application/vnd.openxmlformats-officedocument.drawing+xml",
+                     "drawing"),
+    "xlsx.chart": ("xl/charts/chart{n}.xml",
+                   "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
+                   "chart"),
+    "docx.chart": ("word/charts/chart{n}.xml",
+                   "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
+                   "chart"),
+    # pptx
+    "pptx.presentation": ("ppt/presentation.xml",
+                          _PML + ".presentation.main+xml", "officeDocument"),
+    "pptx.slide": ("ppt/slides/slide{n}.xml", _PML + ".slide+xml", "slide"),
+    "pptx.slideMaster": ("ppt/slideMasters/slideMaster{n}.xml",
+                         _PML + ".slideMaster+xml", "slideMaster"),
+    "pptx.slideLayout": ("ppt/slideLayouts/slideLayout{n}.xml",
+                         _PML + ".slideLayout+xml", "slideLayout"),
+    "pptx.notesSlide": ("ppt/notesSlides/notesSlide{n}.xml",
+                        _PML + ".notesSlide+xml", "notesSlide"),
+    # xlsx
+    "xlsx.workbook": ("xl/workbook.xml", _SML + ".sheet.main+xml",
+                      "officeDocument"),
+    "xlsx.worksheet": ("xl/worksheets/sheet{n}.xml", _SML + ".worksheet+xml",
+                       "worksheet"),
+    # ВНИМАНИЕ №1: styles.xml формально необязателен, ПРАКТИЧЕСКИ обязателен.
+    # Excel и LibreOffice подставят дефолты сами, а строгий читатель (например,
+    # браузерный просмотрщик) прочитает cellXf = null и упадёт. Пишем всегда.
+    # ВНИМАНИЕ №2: content-type здесь ".styles+xml", хотя КОРНЕВОЙ ЭЛЕМЕНТ части
+    # называется <styleSheet>. Логике имени не поддаваться.
+    "xlsx.styles": ("xl/styles.xml", _SML + ".styles+xml", "styles"),
+    "xlsx.sharedStrings": ("xl/sharedStrings.xml",
+                           _SML + ".sharedStrings+xml", "sharedStrings"),
+    # общее
+    "theme": ("{root}/theme/theme{n}.xml", _THEME_CT, "theme"),
+    # ЗАДЕЛ под диаграммы: часть объявлена, содержимое — отдельная работа.
+    # У диаграммы, в отличие от темы, сегмент "drawingml" ЕСТЬ.
+    "chart": ("{root}/charts/chart{n}.xml", _DML + ".chart+xml", "chart"),
+}
+
+
+def part_spec(kind, n=1, root=""):
+    """Вид части -> (путь, content-type, короткое имя типа отношения).
+    Неизвестный вид -> MalformedError (а не тихая подстановка)."""
+    if kind not in PARTS:
+        raise MalformedError("unknown part kind: %r" % kind)
+    path, ct, rt = PARTS[kind]
+    return path.format(n=n, root=root), ct, rt
+
+
+def _xml_esc_attr(s):
+    return (s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace('"', "&quot;"))
+
+
+def _rels_path(owner):
+    """Путь к файлу отношений владельца. "" -> корень пакета."""
+    if not owner:
+        return "_rels/.rels"
+    if "/" in owner:
+        head, tail = owner.rsplit("/", 1)
+        return "%s/_rels/%s.rels" % (head, tail)
+    return "_rels/%s.rels" % owner
+
+
+class Package:
+    """Пакет OOXML: части + отношения. Собирается в детерминированный ZIP.
+
+    Части складываются по имени, отношения — по владельцу ("" = корень пакета).
+    Блобы картинок дедуплицируются по содержимому: один и тот же блоб, вставленный
+    в документ десять раз, лежит в media ОДИН раз (десять ссылок на одну часть).
+    """
+
+    def __init__(self, budget):
+        self._parts = {}       # имя части -> (content_type, bytes)
+        self._rels = {}        # владелец -> [(rid, короткий тип, цель, режим)]
+        self._blob_index = {}  # sha256 блоба -> имя части в media
+        self._budget = budget
+
+    # -- части ------------------------------------------------------------
+    def add_part(self, name, content_type, data):
+        """Добавить часть. Данные — bytes (XML уже сериализован) или str."""
+        b = self._budget
+        b.stress(1)
+        if not name or name.startswith("/") or "\\" in name or ".." in name:
+            raise MalformedError("bad part name: %r" % name)
+        if name in self._parts:
+            raise MalformedError("duplicate part: %r" % name)
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+        b.stress(1)
+        b.stress(len(data) >> 8)   # объём части — не бесплатен
+        b.charge(len(data))              # часть остаётся живой в пакете
+        self._parts[name] = (content_type, data)
+        return name
+
+    def add_blob(self, data, ext, content_type=None, root=""):
+        """Положить блоб картинки в media КАК ЕСТЬ (ноль кодирования).
+
+        Дедуп по содержимому: повторный блоб не создаёт новую часть, а
+        возвращает имя существующей. Возвращает имя части."""
+        b = self._budget
+        b.stress(1)
+        b.stress(len(data) >> 8)         # вес блоба — до хеширования (§14)
+        ext = ext.lower().lstrip(".")
+        if content_type is None:
+            content_type = DEFAULT_CT.get(ext)
+            if content_type is None:
+                raise MalformedError("unknown image extension: %r" % ext)
+        key = hashlib.sha256(data).digest()
+        if key in self._blob_index:
+            return self._blob_index[key]     # тот же блоб — та же часть
+        n = sum(1 for k in self._parts if "/media/image" in k or
+                k.startswith("media/image")) + 1
+        prefix = (root + "/") if root else ""
+        name = "%smedia/image%d.%s" % (prefix, n, ext)
+        self.add_part(name, content_type, data)
+        self._blob_index[key] = name
+        return name
+
+    # -- отношения --------------------------------------------------------
+    def add_rel(self, owner, rid, rel_type, target, mode=None):
+        """Отношение владельца (часть или "" для корня) к цели.
+
+        rel_type — короткое имя из REL_TYPES. target — путь относительно
+        владельца (или URL при mode="External")."""
+        b = self._budget
+        b.stress(1)
+        if rel_type not in REL_TYPES:
+            raise MalformedError("unknown relationship type: %r" % rel_type)
+        self._rels.setdefault(owner, []).append((rid, rel_type, target, mode))
+        return rid
+
+    def next_rid(self, owner):
+        """Следующий свободный rId для владельца."""
+        self._budget.stress(1)
+        return "rId%d" % (len(self._rels.get(owner, ())) + 1)
+
+    # -- сериализация -----------------------------------------------------
+    def _content_types_xml(self):
+        b = self._budget
+        b.stress(1)
+        b.stress(len(self._parts) // 8)
+        exts = sorted({n.rsplit(".", 1)[-1].lower()
+                       for n in self._parts if "." in n} | {"rels", "xml"})
+        # Override — каждой XML-части со своим типом (не application/xml)
+        return _types_xml(
+            [(e, DEFAULT_CT[e]) for e in exts if DEFAULT_CT.get(e)],
+            [(name, self._parts[name][0]) for name in sorted(self._parts)
+             if name.endswith(".xml") and self._parts[name][0] != "application/xml"])
+
+    def _rels_xml(self, owner):
+        b = self._budget
+        b.stress(1)
+        b.stress(len(self._rels[owner]) // 8)
+        return _relationships_xml(self._rels[owner], REL_TYPES.__getitem__)
+
+    def to_bytes(self):
+        """Собрать ZIP. Байты ДЕТЕРМИНИРОВАНЫ: фиксированный timestamp,
+        фиксированные права, стабильный порядок записей:
+        [Content_Types].xml — первым, как принято в OPC-пакетах, затем
+        отношения, затем части."""
+        self._budget.stress(1)
+        entries = [("[Content_Types].xml", self._content_types_xml())]
+        entries += [(_rels_path(o), self._rels_xml(o)) for o in sorted(self._rels)]
+        entries += [(n, self._parts[n][1]) for n in sorted(self._parts)]
+        return _zip_bytes(entries, self._budget)
+
+
+# --------------------------------------------------------------------------
+# РАСПАКОВКА (round-trip слой 0): ZIP -> части + отношения.
+# Симметрична упаковке. Сохраняет ВСЁ, включая непонятные части (как сырьё),
+# чтобы можно было записать обратно байт-в-байт.
+# --------------------------------------------------------------------------
+
+# обратные карты: полный URI content-type/rel-type -> короткое имя реестра.
+# Нужны, чтобы распознать роль части/отношения. Неизвестное сохраняем как есть.
+_CT_TO_KIND = None
+_RT_TO_NAME = None
+
+
+def _build_reverse_maps():
+    global _CT_TO_KIND, _RT_TO_NAME
+    if _CT_TO_KIND is None:
+        # собрать целиком, затем опубликовать одним присваиванием: соседний
+        # поток не увидит недостроенный словарь
+        built = {}
+        for e, ct in DEFAULT_CT.items():
+            built.setdefault(ct, e)
+        _CT_TO_KIND = built
+    if _RT_TO_NAME is None:
+        _RT_TO_NAME = {uri: name for name, uri in REL_TYPES.items()}
+
+
+class OpenPackage:
+    """Распакованный пакет OOXML: части (сырые байты) + отношения + типы.
+
+    В отличие от Package (сборка с нуля), этот держит УЖЕ существующий пакет
+    для чтения и правки. Хранит ВСЁ: понятные и непонятные части одинаково —
+    как сырьё, чтобы неизменённое ушло обратно байт-в-байт.
+
+    Устройство:
+      parts       имя части -> bytes (сырьё; XML не разобран, это делает слой 1)
+      content_types  имя части -> полный content-type (из [Content_Types].xml)
+      defaults    расширение -> content-type (элементы <Default>)
+      rels        владелец ("" = корень) -> [(rid, полный_тип, target, mode)]
+    """
+
+    __slots__ = ("parts", "content_types", "defaults", "rels", "_budget",
+                 "_order", "_ct_raw", "_rels_raw", "_rels_dirty")
+
+    #: Вегетативка: доступ к уже распакованному оплачен unpack (запись по
+    #: объёму, отношения и типы — тем же разбором); работа (разбор XML
+    #: части, правка, пересборка) платит сама.
+    _VEG_EXEMPT = {
+        "part": "сырьё части — доступ к распакованному",
+        "has_part": "проверка имени",
+        "part_names": "имена частей",
+        "content_type_of": "тип части из разобранных карт",
+        "kind_of": "роль части из разобранных карт",
+        "rels_of": "отношения владельца из разобранных карт",
+        "main_document": "корневые отношения из разобранных карт",
+        "format": "по главной части из разобранных карт",
+    }
+
+    def __init__(self, budget):
+        self.parts = {}
+        self.content_types = {}
+        self.defaults = {}
+        self.rels = {}
+        self._budget = budget
+        self._order = []            # исходный порядок частей (для стабильности)
+        self._ct_raw = None         # сырьё [Content_Types].xml (байт-в-байт)
+        self._rels_raw = {}         # владелец -> сырьё .rels (байт-в-байт)
+        self._rels_dirty = set()    # владельцы, чьи rels изменены (перегенерить)
+
+    # -- доступ ------------------------------------------------------------
+    def part(self, name):
+        """Сырые байты части по имени. KeyError, если нет."""
+        return self.parts[name]
+
+    def has_part(self, name):
+        return name in self.parts
+
+    def part_names(self):
+        """Имена частей в исходном порядке."""
+        return list(self._order)
+
+    def content_type_of(self, name):
+        """Полный content-type части: из Override или из Default по расширению."""
+        if name in self.content_types:
+            return self.content_types[name]
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        return self.defaults.get(ext)
+
+    def kind_of(self, name):
+        """Короткое имя роли части (по обратной карте content-type). Или None."""
+        _build_reverse_maps()
+        ct = self.content_type_of(name)
+        return _CT_TO_KIND.get(ct)
+
+    def rels_of(self, owner):
+        """Отношения владельца ("" — корень пакета). Список кортежей."""
+        return self.rels.get(owner, [])
+
+    def main_document(self):
+        """Имя главной части документа (по корневому отношению officeDocument)."""
+        for rid, rtype, target, mode in self.rels.get("", []):
+            if rtype.endswith("/officeDocument"):
+                return target.lstrip("/")
+        return None
+
+    def format(self):
+        """'pptx'|'xlsx'|'docx'|None по главной части."""
+        main = self.main_document() or ""
+        if main.startswith("ppt/"):
+            return "pptx"
+        if main.startswith("xl/"):
+            return "xlsx"
+        if main.startswith("word/"):
+            return "docx"
+        return None
+
+    # -- разобранное XML-дерево части (слой 1) -----------------------------
+    def xml_tree(self, name):
+        """Распарсить XML-часть в дословное дерево (ooxml_xml). Кэш не держим:
+        дерево живёт у вызывающего, обратно кладётся через set_tree."""
+        self._budget.stress(1)
+        return parse(self.part(name), self._budget)
+
+    def set_tree(self, name, tree):
+        """Сериализовать дерево обратно в часть (дословно)."""
+        self._budget.stress(1)
+        self.set_part(name, to_bytes(tree))
+
+    # -- правка частей (для слоёв 2-3) -------------------------------------
+    def set_part(self, name, data):
+        """Заменить/добавить сырьё части. XML-сериализацию делает вызывающий.
+        Кортизол — как у распаковки: живой объём части заряжен, пока она в
+        пакете; замена заряжает новое ДО записи и отпускает прежнее."""
+        b = self._budget
+        b.stress(1)
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+        b.stress(len(data) >> 8)
+        b.charge(len(data))
+        old = self.parts.get(name)
+        if old is None:
+            self._order.append(name)
+        else:
+            b.release(len(old))
+        self.parts[name] = data
+
+    # -- пересборка --------------------------------------------------------
+    def to_bytes(self):
+        """Запаковать обратно в детерминированный ZIP. Части, которые не трогали,
+        уходят байт-в-байт. [Content_Types] и _rels — сырьём, если не
+        менялись, иначе восстанавливаются из карт."""
+        self._budget.stress(1)
+        ct = self._ct_raw if self._ct_raw is not None \
+            else self._rebuild_content_types()
+        entries = [("[Content_Types].xml", ct)]
+        written = set()
+        for owner in sorted(self.rels):
+            raw = self._rels_raw.get(owner) if owner not in self._rels_dirty else None
+            entries.append((_rels_path(owner),
+                            raw if raw is not None else self._rebuild_rels(owner)))
+            written.add(_rels_path(owner))
+        entries += [(n, self.parts[n]) for n in self._order
+                    if n != "[Content_Types].xml" and n not in written]
+        return _zip_bytes(entries, self._budget)
+
+    def _rebuild_content_types(self):
+        b = self._budget
+        b.stress(1)
+        b.stress((len(self.defaults) + len(self.content_types)) // 8)
+        return _types_xml(sorted(self.defaults.items()),
+                          sorted(self.content_types.items())).encode("utf-8")
+
+    def _rebuild_rels(self, owner):
+        b = self._budget
+        b.stress(1)
+        b.stress(len(self.rels[owner]) // 8)
+        return _relationships_xml(self.rels[owner], lambda uri: uri).encode("utf-8")
+
+
+# --------------------------------------------------------------------------
+# Сериализация OPC — ОДНА на сборку (Package) и пересборку (OpenPackage).
+# --------------------------------------------------------------------------
+def _types_xml(defaults, overrides):
+    """[Content_Types].xml: defaults — [(расширение, тип)], overrides —
+    [(имя части, тип)] (ECMA-376 ч. 2, §10.1.2)."""
+    out = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+           '<Types xmlns="http://schemas.openxmlformats.org/package/'
+           '2006/content-types">']
+    for ext, ct in defaults:
+        out.append('<Default Extension="%s" ContentType="%s"/>' % (ext, ct))
+    for name, ct in overrides:
+        out.append('<Override PartName="/%s" ContentType="%s"/>'
+                   % (_xml_esc_attr(name), ct))
+    out.append("</Types>")
+    return "".join(out)
+
+
+def _relationships_xml(rels, type_uri):
+    """Часть отношений: rels — [(rId, тип, цель, режим)], type_uri(тип) ->
+    полный URI типа (ECMA-376 ч. 2, §9.3)."""
+    out = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+           '<Relationships xmlns="http://schemas.openxmlformats.org/'
+           'package/2006/relationships">']
+    for rid, rt, target, mode in rels:
+        extra = ' TargetMode="%s"' % mode if mode else ""
+        out.append('<Relationship Id="%s" Type="%s" Target="%s"%s/>'
+                   % (rid, _xml_esc_attr(type_uri(rt)), _xml_esc_attr(target), extra))
+    out.append("</Relationships>")
+    return "".join(out)
+
+
+def _zip_bytes(entries, budget):
+    """Детерминированный ZIP из [(имя, bytes | str)]: фиксированные время и
+    права, порядок — как дан. Запись — stress; результат — кортизол за
+    итог (буфер и копия — удвоенно на время сборки)."""
+    budget.stress(1)
+    import io as _io
+    buf = _io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in entries:
+            budget.stress(1)
+            if isinstance(data, str):
+                data = data.encode("utf-8")
+            zi = zipfile.ZipInfo(name, date_time=_FIXED_TIME)
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zi.external_attr = _FIXED_ATTR
+            z.writestr(zi, data)
+    data = buf.getvalue()
+    budget.charge(2 * len(data))
+    budget.release(len(data))
+    return data
+
+
+def unpack(data, budget):
+    """Байты .pptx/.xlsx/.docx -> OpenPackage. Симметрично to_bytes.
+
+    Защита от zip-бомбы — ценами, без стены: ЗАЯВЛЕННЫЙ размер записи
+    заряжает кортизол ДО распаковки (канон §25: верь худшему, что файл о себе
+    сказал; zipfile больше заявленного не выдаст — расхождение ловит CRC) и
+    серотонин по объёму. Бомба гаснет на потолке кортизола раньше, чем
+    распакуется. Прежняя стена «степень сжатия > 200» убита: она же
+    отвергала честный повторяющийся XML (лист с одинаковыми строками сжимается
+    сильнее), а бомбу и так останавливает кортизол. Число частей — стресс."""
+    budget.stress(1)
+    import io as _io
+    if not isinstance(data, (bytes, bytearray)):
+        raise MalformedError("package data must be bytes")
+    if data[:2] != b"PK":
+        raise MalformedError("not a ZIP/OOXML package")
+
+    pkg = OpenPackage(budget)
+    try:
+        zf = zipfile.ZipFile(_io.BytesIO(data))
+        infos = zf.infolist()
+    except ZIP_ERRORS as exc:
+        raise MalformedError("corrupt ZIP package: %s" % exc) from exc
+
+    budget.stress(1)
+    budget.stress(len(infos))            # число записей — не бесплатно
+
+    content_types_xml = None
+    rels_raw = {}                                # владелец -> сырой .rels
+
+    for info in infos:
+        name = info.filename
+        if name.endswith("/"):                   # директория-запись
+            continue
+        budget.stress(1)
+        budget.stress(info.file_size >> 8)   # объём заявлен — цена §14
+        budget.charge(info.file_size)        # кортизол по заявленному — ДО (§25)
+        try:
+            raw = zf.read(name)
+        except ZIP_ERRORS as exc:
+            raise MalformedError("corrupt ZIP member %r: %s"
+                                 % (name, exc)) from exc
+        if len(raw) < info.file_size:        # заявил больше, чем было: излишек
+            budget.release(info.file_size - len(raw))
+
+        if name == "[Content_Types].xml":
+            content_types_xml = raw
+            pkg._ct_raw = raw          # сырьё для байт-в-байт
+            continue
+        if name == "_rels/.rels":
+            rels_raw[""] = raw
+            pkg._rels_raw[""] = raw
+            continue
+        if "/_rels/" in name and name.endswith(".rels"):
+            owner = _owner_of_rels(name)
+            rels_raw[owner] = raw
+            pkg._rels_raw[owner] = raw
+            continue
+        pkg.parts[name] = raw
+        pkg._order.append(name)
+
+    if content_types_xml is not None:
+        _parse_content_types(content_types_xml, pkg)
+    for owner, raw in rels_raw.items():
+        pkg.rels[owner] = _parse_rels(raw)
+
+    return pkg
+
+
+def _owner_of_rels(rels_name):
+    """'word/_rels/document.xml.rels' -> 'word/document.xml' (владелец)."""
+    # путь вида <dir>/_rels/<file>.rels ; владелец = <dir>/<file>
+    head, tail = rels_name.rsplit("/_rels/", 1)
+    part = tail[:-5]                             # убрать '.rels'
+    return "%s/%s" % (head, part) if head else part
+
+
+# минимальные разборщики OPC-XML (Content_Types и rels — простые, атрибутные).
+# Свои, не etree: namespace здесь не важны, а зависимостей меньше.
+
+_ATTR = _re.compile(r'(\w+)\s*=\s*"([^"]*)"')
+
+
+def _tag_attrs(tag_text):
+    return dict(_ATTR.findall(tag_text))
+
+
+def _parse_content_types(raw, pkg):
+    text = raw.decode("utf-8", "replace")
+    for m in _re.finditer(r"<Default\b([^>]*)/?>", text):
+        a = _tag_attrs(m.group(1))
+        ext = a.get("Extension", "").lower()
+        ct = a.get("ContentType")
+        if ext and ct:
+            pkg.defaults[ext] = ct
+    for m in _re.finditer(r"<Override\b([^>]*)/?>", text):
+        a = _tag_attrs(m.group(1))
+        pn = a.get("PartName", "").lstrip("/")
+        ct = a.get("ContentType")
+        if pn and ct:
+            pkg.content_types[pn] = ct
+
+
+def _parse_rels(raw):
+    text = raw.decode("utf-8", "replace")
+    out = []
+    for m in _re.finditer(r"<Relationship\b([^>]*)/?>", text):
+        a = _tag_attrs(m.group(1))
+        rid = a.get("Id")
+        rtype = a.get("Type")
+        target = a.get("Target")
+        mode = a.get("TargetMode")
+        if rid and rtype and target is not None:
+            out.append((rid, rtype, target, mode))
+    return out
+
+# ---- ooxml_xml ----
+# Зарезервированное пространство имён xml: (XML Namespaces §3): префикс xml
+# связан с этим URI всегда и не требует объявления.
+_XML_NS = "http://www.w3.org/XML/1998/namespace"
+
+# Пространства имён OOXML. Ключ — привычный префикс (для читаемости кода),
+# значение — URI, по которому идёт РЕАЛЬНАЯ адресация.
+NS = {
+    "a":    "http://schemas.openxmlformats.org/drawingml/2006/main",
+    "p":    "http://schemas.openxmlformats.org/presentationml/2006/main",
+    "w":    "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+    "x":    "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+    "xdr":  "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing",
+    "wp":   "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
+    "c":    "http://schemas.openxmlformats.org/drawingml/2006/chart",
+    "pic":  "http://schemas.openxmlformats.org/drawingml/2006/picture",
+    "dgm":  "http://schemas.openxmlformats.org/drawingml/2006/diagram",
+    "r":    "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+    "rel":  "http://schemas.openxmlformats.org/package/2006/relationships",
+    "ct":   "http://schemas.openxmlformats.org/package/2006/content-types",
+    "mc":   "http://schemas.openxmlformats.org/markup-compatibility/2006",
+    "wps":  "http://schemas.microsoft.com/office/word/2010/wordprocessingShape",
+    "wpg":  "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup",
+    "a14":  "http://schemas.microsoft.com/office/drawing/2010/main",
+    "p14":  "http://schemas.microsoft.com/office/powerpoint/2010/main",
+    "c14":  "http://schemas.microsoft.com/office/drawing/2007/8/2/chart",
+    "x14":  "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main",
+    "xml":  _XML_NS,
+}
+
+# типы узлов
+_ELEM = "elem"
+_TEXT = "text"
+_RAW = "raw"          # комментарии, CDATA, PI, DOCTYPE — хранятся дословно
+
+
+class XmlNode:
+    """Узел XML-дерева. kind: elem|text|raw.
+
+    Для elem: tag (с префиксом), attrs (список пар для сохранения порядка),
+    children, self_closing (был ли <.../>).
+    Для text/raw: text — дословное содержимое."""
+
+    __slots__ = ("kind", "tag", "attrs", "children", "text", "self_closing",
+                 "parent", "_nsc")
+
+    def __init__(self, kind, tag=None, attrs=None, text=None,
+                 self_closing=False):
+        self.kind = kind
+        self.tag = tag
+        self.attrs = attrs if attrs is not None else []
+        self.children = []
+        self.text = text
+        self.self_closing = self_closing
+        self.parent = None
+        self._nsc = None            # кэш карты префикс->URI (лениво)
+
+    def is_element(self):
+        return self.kind == _ELEM
+
+    def get(self, name, default=None):
+        """Значение атрибута с РАЗВЁРНУТЫМИ сущностями.
+
+        В XML значения атрибутов всегда экранированы, и потребителю нужно
+        готовое значение: формат числа `[&gt;=0.9]…` без разворачивания
+        превращается в нераспознанное условие, и цвета секций молча теряются.
+        Дословные значения остаются в `attrs` — сериализация берёт их оттуда,
+        поэтому round-trip не страдает.
+        """
+        for k, v in self.attrs:
+            if k == name:
+                return unescape(v) if (v and "&" in v) else v
+        return default
+
+    def get_raw(self, name, default=None):
+        """Дословное значение атрибута (для сериализации и сравнения)."""
+        for k, v in self.attrs:
+            if k == name:
+                return v
+        return default
+
+    def set(self, name, value):
+        """Установить/заменить атрибут, сохраняя позицию существующего."""
+        for i, (k, _) in enumerate(self.attrs):
+            if k == name:
+                self.attrs[i] = (name, value)
+                return
+        self.attrs.append((name, value))
+
+    def find_all(self, tag):
+        """Все потомки с данным тегом (обход в глубину, сверху вниз)."""
+        out = []
+        stack = list(reversed(self.children))
+        while stack:
+            n = stack.pop()
+            if n.kind == _ELEM:
+                if n.tag == tag:
+                    out.append(n)
+                stack.extend(reversed(n.children))
+        return out
+
+    def first(self, tag):
+        """Первый потомок с данным тегом или None."""
+        for n in self.children:
+            if n.kind == _ELEM and n.tag == tag:
+                return n
+        return None
+
+    def text_content(self):
+        """Склеенный текст всех текстовых потомков (дословно)."""
+        out, stack = [], [self]
+        while stack:
+            n = stack.pop()
+            if n.kind == _TEXT:
+                out.append(n.text)
+            elif n.kind == _ELEM:
+                stack.extend(reversed(n.children))
+        return "".join(out)
+
+    # ---- namespace-aware слой -------------------------------------------
+    # Элемент адресуется парой (URI пространства имён, локальное имя). Префикс
+    # в документе произволен (XML Namespaces §2), поэтому искать по 'w:p'
+    # нельзя: тот же документ от другого производителя придёт с 'ns0:p'.
+
+    def ns_map(self):
+        """Карта префикс->URI, действующая для ЭТОГО элемента (с учётом
+        объявлений предков и перекрытий). Кэшируется: деклараций мало, а
+        подъём по дереву на каждый поиск дорог."""
+        if self._nsc is not None:
+            return self._nsc
+        parent_map = self.parent.ns_map() if self.parent is not None else {}
+        own = None
+        for k, v in self.attrs:
+            if k == "xmlns":
+                own = own or dict(parent_map)
+                own[""] = v
+            elif k.startswith("xmlns:"):
+                own = own or dict(parent_map)
+                own[k[6:]] = v
+        self._nsc = own if own is not None else parent_map
+        return self._nsc
+
+    def ns(self):
+        """URI пространства имён элемента или None."""
+        if self.kind != _ELEM or not self.tag:
+            return None
+        pos = self.tag.find(":")
+        if pos < 0:
+            return self.ns_map().get("")            # default namespace
+        prefix = self.tag[:pos]
+        if prefix == "xml":
+            return _XML_NS
+        return self.ns_map().get(prefix)
+
+    def local(self):
+        """Локальное имя элемента (без префикса)."""
+        if not self.tag:
+            return None
+        pos = self.tag.find(":")
+        return self.tag[pos + 1:] if pos >= 0 else self.tag
+
+    def matches(self, uri, local):
+        """Совпадает ли элемент с (URI, локальное имя). uri=None — элемент вне
+        пространств имён; uri='*' — любое."""
+        if self.kind != _ELEM or self.local() != local:
+            return False
+        return True if uri == "*" else self.ns() == uri
+
+    def iter_ns(self, uri, local):
+        """Все потомки на любой глубине, совпадающие с (uri, local)."""
+        stack = list(reversed(self.children))
+        while stack:
+            n = stack.pop()
+            if n.kind == _ELEM:
+                if n.matches(uri, local):
+                    yield n
+                stack.extend(reversed(n.children))
+
+    def find_all_ns(self, uri, local):
+        return list(self.iter_ns(uri, local))
+
+    def first_ns(self, uri, local):
+        """Первый ПРЯМОЙ потомок с (uri, local) или None."""
+        for n in self.children:
+            if n.kind == _ELEM and n.matches(uri, local):
+                return n
+        return None
+
+    def find_ns(self, uri, local):
+        """Первый потомок на любой глубине или None."""
+        for n in self.iter_ns(uri, local):
+            return n
+        return None
+
+    def get_ns(self, uri, local, default=None):
+        """Атрибут с пространством имён (например r:id, xml:space)."""
+        nsmap = self.ns_map()
+        for k, v in self.attrs:
+            pos = k.find(":")
+            if pos < 0:
+                continue
+            prefix, lname = k[:pos], k[pos + 1:]
+            if lname != local:
+                continue
+            au = _XML_NS if prefix == "xml" else nsmap.get(prefix)
+            if au == uri:
+                return unescape(v) if (v and "&" in v) else v
+        return default
+
+    def elements(self):
+        """Прямые потомки-элементы (без текста и raw)."""
+        return [n for n in self.children if n.kind == _ELEM]
+
+    def first_element(self):
+        """Первый элемент среди потомков — корень документа после пролога."""
+        for n in self.children:
+            if n.kind == _ELEM:
+                return n
+        return None
+
+    def path(self):
+        """Путь от корня: /tag[i]/tag[i]... где i — 1-based индекс среди
+        СИБЛИНГОВ С ТЕМ ЖЕ ТЕГОМ. Уникально адресует узел для round-trip."""
+        parts = []
+        node = self
+        while node.parent is not None:
+            p = node.parent
+            idx = 1
+            for sib in p.children:
+                if sib is node:
+                    break
+                if sib.kind == _ELEM and sib.tag == node.tag:
+                    idx += 1
+            parts.append("%s[%d]" % (node.tag, idx))
+            node = p
+        parts.reverse()
+        return "/" + "/".join(parts) if parts else "/"
+
+
+# --------------------------------------------------------------------------
+# Разбор
+# --------------------------------------------------------------------------
+def parse(text, budget):
+    """XML-строка -> корневой XmlNode. Сохраняет всё дословно для верной сериализации.
+
+    Пролог (<?xml ...?>) и прочие <?...?>/<!--...-->/<!...> хранятся как raw-узлы
+    верхнего уровня, чтобы вернуться на своё место.
+
+    budget — существо процесса, ОБЯЗАТЕЛЬНО: разбор чужого XML — работа
+    (канон §7, §20). Прежде None значило «даром», и строковые пути разбора в
+    слое отрисовки шли мимо вегетативки."""
+    budget.stress(1)
+    if isinstance(text, (bytes, bytearray)):
+        try:
+            text = text.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise MalformedError("xml is not valid UTF-8: %s" % exc) from exc
+    if not isinstance(text, str):
+        raise MalformedError("xml must be str or bytes")
+
+    n = len(text)
+    i = 0
+    root_holder = XmlNode(_ELEM, tag="#document")   # виртуальный контейнер верха
+    stack = [root_holder]
+
+    while i < n:
+        if text[i] == "<":
+            if text.startswith("<?", i):
+                j = text.find("?>", i)
+                if j == -1:
+                    raise MalformedError("unterminated processing instruction")
+                _add(stack[-1], XmlNode(_RAW, text=text[i:j + 2]))
+                i = j + 2
+            elif text.startswith("<!--", i):
+                j = text.find("-->", i)
+                if j == -1:
+                    raise MalformedError("unterminated comment")
+                _add(stack[-1], XmlNode(_RAW, text=text[i:j + 3]))
+                i = j + 3
+            elif text.startswith("<![CDATA[", i):
+                j = text.find("]]>", i)
+                if j == -1:
+                    raise MalformedError("unterminated CDATA")
+                _add(stack[-1], XmlNode(_RAW, text=text[i:j + 3]))
+                i = j + 3
+            elif text.startswith("<!", i):
+                j = text.find(">", i)
+                if j == -1:
+                    raise MalformedError("unterminated declaration")
+                _add(stack[-1], XmlNode(_RAW, text=text[i:j + 1]))
+                i = j + 1
+            elif text.startswith("</", i):
+                j = text.find(">", i)
+                if j == -1:
+                    raise MalformedError("unterminated close tag")
+                tag = text[i + 2:j].strip()
+                if len(stack) < 2:
+                    raise MalformedError("unexpected close tag: %r" % tag)
+                top = stack[-1]
+                if top.tag != tag:
+                    raise MalformedError("tag mismatch: <%s> vs </%s>"
+                                         % (top.tag, tag))
+                stack.pop()
+                i = j + 1
+            else:
+                i = _parse_open_tag(text, i, n, stack, budget)
+        else:
+            j = text.find("<", i)
+            if j == -1:
+                j = n
+            chunk = text[i:j]
+            budget.stress(len(chunk) >> 8)
+            _add(stack[-1], XmlNode(_TEXT, text=chunk))
+            i = j
+
+    if len(stack) != 1:
+        raise MalformedError("unclosed tags: %r"
+                             % [s.tag for s in stack[1:]])
+    return root_holder
+
+
+def _add(parent, child):
+    child.parent = parent
+    parent.children.append(child)
+
+
+def _parse_open_tag(text, i, n, stack, budget):
+    """Разобрать открывающий тег с позиции i (text[i] == '<'). Двигает стек."""
+    budget.stress(1)
+    # вложенность жжётся по реальной глубине стека (§15): чем глубже дерево,
+    # тем дороже узел. Биллион-лафс/бездонная вложенность гибнут эмерджентно.
+    depth = len(stack)
+    for _ in range(depth):
+        budget.descend()
+    for _ in range(depth):
+        budget.ascend()
+    j = i + 1
+    # имя тега: до пробела или > или /
+    while j < n and text[j] not in " \t\r\n/>":
+        j += 1
+    tag = text[i + 1:j]
+    if not tag:
+        raise MalformedError("empty tag name")
+
+    attrs = []
+    self_closing = False
+    while j < n:
+        # пропустить пробелы
+        while j < n and text[j] in " \t\r\n":
+            j += 1
+        if j >= n:
+            raise MalformedError("unterminated tag <%s>" % tag)
+        c = text[j]
+        if c == ">":
+            j += 1
+            break
+        if c == "/" and j + 1 < n and text[j + 1] == ">":
+            self_closing = True
+            j += 2
+            break
+        # атрибут: имя = "значение" | имя='значение' | имя (без значения)
+        k = j
+        while k < n and text[k] not in "= \t\r\n/>":
+            k += 1
+        aname = text[j:k]
+        if not aname:
+            # «/» не перед «>» или «=» без имени: разбор не двигался бы с
+            # места, копя пустые атрибуты, — битый тег
+            raise MalformedError("bad character %r in tag <%s>" % (text[j], tag))
+        # пропуск пробелов до =
+        m = k
+        while m < n and text[m] in " \t\r\n":
+            m += 1
+        if m < n and text[m] == "=":
+            m += 1
+            while m < n and text[m] in " \t\r\n":
+                m += 1
+            if m < n and text[m] in "\"'":
+                q = text[m]
+                e = text.find(q, m + 1)
+                if e == -1:
+                    raise MalformedError("unterminated attribute value")
+                aval = text[m + 1:e]
+                attrs.append((aname, aval))
+                j = e + 1
+            else:
+                raise MalformedError("unquoted attribute value in <%s>" % tag)
+        else:
+            attrs.append((aname, None))    # атрибут без значения (редко в XML)
+            j = k
+        budget.stress(1)
+
+    node = XmlNode(_ELEM, tag=tag, attrs=attrs, self_closing=self_closing)
+    _add(stack[-1], node)
+    if not self_closing:
+        stack.append(node)
+    return j
+
+
+# --------------------------------------------------------------------------
+# Сериализация — дословная
+# --------------------------------------------------------------------------
+def serialize(node):
+    """XmlNode (или #document) -> строка. Цель: serialize(parse(x)) == x."""
+    out = []
+    _ser(node, out)
+    return "".join(out)
+
+
+def _ser(node, out):
+    if node.kind == _TEXT:
+        out.append(node.text)
+        return
+    if node.kind == _RAW:
+        out.append(node.text)
+        return
+    # элемент
+    if node.tag == "#document":
+        for c in node.children:
+            _ser(c, out)
+        return
+    out.append("<")
+    out.append(node.tag)
+    for k, v in node.attrs:
+        if v is None:
+            out.append(" " + k)
+        else:
+            out.append(' %s="%s"' % (k, v))
+    if node.self_closing:
+        out.append("/>")
+        return
+    out.append(">")
+    for c in node.children:
+        _ser(c, out)
+    out.append("</%s>" % node.tag)
+
+
+def to_bytes(node):
+    return serialize(node).encode("utf-8")
+
+
+# --------------------------------------------------------------------------
+# Навигация по пути (адресация round-trip)
+# --------------------------------------------------------------------------
+def find_by_path(root, path):
+    """Найти узел по пути из XmlNode.path(). root — #document или элемент."""
+    if path == "/" or not path:
+        return root
+    node = root
+    for step in path.strip("/").split("/"):
+        tag, _, idx = step.partition("[")
+        idx = int(idx.rstrip("]")) if idx else 1
+        count = 0
+        found = None
+        for c in node.children:
+            if c.kind == _ELEM and c.tag == tag:
+                count += 1
+                if count == idx:
+                    found = c
+                    break
+        if found is None:
+            raise MalformedError("path not found: %r (at %s)" % (path, step))
+        node = found
+    return node
+
+
+# --------------------------------------------------------------------------
+# Модульные хелперы: имя, атрибуты, текст, mc:
+# --------------------------------------------------------------------------
+def ns_of(el):
+    """URI пространства имён элемента или None."""
+    return el.ns() if el is not None else None
+
+
+def w_attr(node, name):
+    """Атрибут WordprocessingML `w:name` — по пространству имён, иначе по
+    префиксу (фрагменты без объявления xmlns); узла нет — None. ОДНА
+    реализация вместо копий в модулях docx (стили, таблица, ячейка,
+    нумерация, рамки, цвет, настройки, граница)."""
+    if node is None:
+        return None
+    return node.get_ns(NS["w"], name) or node.get("w:" + name)
+
+
+def local_of(el):
+    """Локальное имя элемента или None."""
+    return el.local() if el is not None else None
+
+
+# ST_OnOff (§17.18.67) и xsd:boolean допускают разные написания. Пустое
+# значение атрибута трактуется как истина (встречается у ST_OnOff).
+_TRUE_WORDS = ("1", "true", "on", "t", "yes", "")
+_FALSE_WORDS = ("0", "false", "off", "f", "no")
+
+
+def attr_bool(el, name, uri=None):
+    """Тристейт: None (не задано) | True | False.
+
+    Возвращать False вместо None нельзя: «атрибут отсутствует» означает
+    «наследуй», а «атрибут = 0» означает «выключено явно». Схлопывание этих
+    состояний — источник целого класса ошибок.
+    """
+    if el is None:
+        return None
+    raw = el.get_ns(uri, name) if uri else el.get(name)
+    if raw is None:
+        return None
+    low = raw.strip().lower()
+    if low in _TRUE_WORDS:
+        return True
+    if low in _FALSE_WORDS:
+        return False
+    return None
+
+
+def attr_int(el, name, uri=None, default=None):
+    """Целое или default. Нечисловое значение — не исключение, а default."""
+    if el is None:
+        return default
+    raw = el.get_ns(uri, name) if uri else el.get(name)
+    if raw is None:
+        return default
+    try:
+        return short_int(raw)            # ширина поля по схеме (§25, §14)
+    except (ValueError, AttributeError):
+        # Штатная развилка, а не потеря: атрибут может отсутствовать или
+        # быть пустым, и тогда действует умолчание схемы. Вызывающий
+        # отличает «не задано» по самому default.
+        return default
+
+
+def attr_float(el, name, uri=None, default=None):
+    if el is None:
+        return default
+    raw = el.get_ns(uri, name) if uri else el.get(name)
+    if raw is None:
+        return default
+    try:
+        return float(raw.strip())
+    except (ValueError, AttributeError):
+        # То же: отсутствующий или нечисловой атрибут даёт умолчание схемы.
+        return default
+
+
+_NAMED_ENTITIES = {"amp": "&", "lt": "<", "gt": ">", "quot": '"', "apos": "'"}
+
+
+def unescape(s):
+    """Развернуть XML-сущности: пять именованных и числовые (&#N; / &#xN;).
+
+    Единственная функция на всю библиотеку. Числовые сущности обязательны:
+    ими кодируются типографские знаки и эмодзи в реальных документах.
+    """
+    if not s or "&" not in s:
+        return s
+    out = []
+    i = 0
+    n = len(s)
+    while i < n:
+        c = s[i]
+        if c != "&":
+            out.append(c)
+            i += 1
+            continue
+        j = s.find(";", i + 1, i + 12)
+        if j < 0:
+            out.append(c)
+            i += 1
+            continue
+        body = s[i + 1:j]
+        if body.startswith("#"):
+            try:
+                cp = int(body[2:], 16) if body[1:2] in ("x", "X") else int(body[1:])
+                out.append(chr(cp))
+                i = j + 1
+                continue
+            except (ValueError, OverflowError):
+                # Битая числовая сущность выводится как есть — так поступают
+                # разборщики XML с некорректным вводом, содержимое не
+                # теряется.
+                pass
+        elif body in _NAMED_ENTITIES:
+            out.append(_NAMED_ENTITIES[body])
+            i = j + 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def _collapse(s):
+    """Схлопнуть пробельные последовательности и обрезать края (поведение по
+    умолчанию, когда xml:space не 'preserve')."""
+    return " ".join(s.split())
+
+
+def text_of(el, collapse=None):
+    """Текст элемента с учётом сущностей, CDATA и xml:space.
+
+    collapse задаёт схлопывание пробелов явно: None — по xml:space (правило
+    разметки), False — сохранить как есть. Второе нужно там, где перевод
+    строки является ДАННЫМИ (значения кэша диаграммы), а не оформлением.
+
+    xml:space='preserve' (наследуется от предков) сохраняет пробелы как есть;
+    иначе они схлопываются — так поступает Office с <a:t>/<w:t>/<t> без
+    preserve.
+    """
+    if el is None:
+        return ""
+    preserve = False
+    node = el
+    while node is not None:
+        val = node.get_ns(_XML_NS, "space") if node.kind == _ELEM else None
+        if val is not None:
+            preserve = (val == "preserve")
+            break
+        node = node.parent
+    parts = []
+    stack = [el]
+    while stack:
+        n = stack.pop()
+        if n.kind == _TEXT:
+            parts.append(unescape(n.text or ""))
+        elif n.kind == _RAW:
+            raw = n.text or ""
+            if raw.startswith("<![CDATA["):      # CDATA — это текст как есть
+                parts.append(raw[9:-3])
+        elif n.kind == _ELEM:
+            stack.extend(reversed(n.children))
+    s = "".join(parts)
+    if collapse is False:
+        return s
+    return s if preserve else _collapse(s)
+
+
+def resolve_mc(root, understood, budget):
+    """Разрешить mc:AlternateContent на месте (Part 3 §10).
+
+    Правило: берётся ПЕРВАЯ mc:Choice, все пространства имён из чьего Requires
+    обработчик понимает; если такой нет — mc:Fallback; никогда обе ветки.
+    Без этого фигура из Choice и её замена из Fallback рисуются обе — объект
+    задваивается.
+
+    understood — множество ПРЕФИКСОВ (как их пишет Requires), которые мы
+    реально умеем читать.
+
+    Обход ОДИН, изнутри наружу (обратный порядок документа): вложенный
+    AlternateContent разрешается раньше объемлющего — внутри выбранной ветки
+    он уже заменён, внутри отброшенной — уходит вместе с ней. Прежде: проход
+    разрешал ОДИН элемент и начинал заново, не больше 64 проходов — у слайда
+    со многими объектами mc остаток рисовался обеими ветками (стена молча
+    задваивала объекты), и каждый проход был новым обходом дерева.
+    Оплата: пол, затем число элементов пачкой (§22).
+    """
+    budget.stress(1)
+    mc = NS["mc"]
+    alts = root.find_all_ns(mc, "AlternateContent")
+    budget.stress(len(alts))
+    for alt in reversed(alts):
+        parent = alt.parent
+        if parent is None:
+            continue
+        chosen = None
+        for ch in alt.elements():
+            if not ch.matches(mc, "Choice"):
+                continue
+            req = (ch.get("Requires") or "").split()
+            if all(p in understood for p in req):
+                chosen = ch
+                break
+        if chosen is None:
+            for ch in alt.elements():
+                if ch.matches(mc, "Fallback"):
+                    chosen = ch
+                    break
+        idx = parent.children.index(alt)
+        replacement = list(chosen.children) if chosen is not None else []
+        for node in replacement:
+            node.parent = parent
+            node._nsc = None          # карта namespace пересчитается
+        parent.children[idx:idx + 1] = replacement
+    return root
+
+
+# Стандартные пространства имён OOXML: нужны для разбора ФРАГМЕНТОВ.
+_FRAGMENT_NS = ("a", "p", "r", "c", "xdr", "w", "wp", "pic", "mc", "x", "wps")
+
+
+def ensure_ns_declared(fragment):
+    """Дописать объявления пространств имён во фрагмент, если их нет.
+
+    Фрагмент, вырезанный из документа, ссылается на префиксы, объявленные на
+    корне. Разбор такого куска сам по себе не может связать префикс с URI, и
+    любой поиск по URI возвращает пустоту — молча. Регулярка по префиксу
+    этого не замечала, поэтому при переводе на дерево проблема всплывает.
+    """
+    if not fragment or "<" not in fragment:
+        return fragment
+    gt = fragment.find(">")
+    if gt < 0:
+        return fragment
+    head = fragment[:gt]
+    if head.endswith("/"):
+        head = head[:-1]
+        tail = "/>" + fragment[gt + 1:]
+    else:
+        tail = ">" + fragment[gt + 1:]
+    add = []
+    for prefix in _FRAGMENT_NS:
+        if 'xmlns:%s=' % prefix in head:
+            continue
+        if ("<%s:" % prefix) in fragment or (" %s:" % prefix) in fragment:
+            add.append(' xmlns:%s="%s"' % (prefix, NS[prefix]))
+    if not add:
+        return fragment
+    return head + "".join(add) + tail
+
+
+# `xml_escape` перенесена в ЯДРО (core_helpers): ею пользуются слои ниже
+# ooxml (HTML-IR). Импорт оставлен, чтобы модули, берущие её отсюда, не
+# менялись.
+
+# ---- ooxml_theme ----
+_A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+
+# Порядок слотов важен: схема OOXML требует именно такую последовательность.
+_SLOTS = ("dk1", "lt1", "dk2", "lt2",
+          "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
+          "hlink", "folHlink")
+
+# Палитра по умолчанию — привычная офисная (Office 2013+).
+DEFAULT_PALETTE = {
+    "dk1": "000000", "lt1": "FFFFFF",
+    "dk2": "44546A", "lt2": "E7E6E6",
+    "accent1": "4472C4", "accent2": "ED7D31", "accent3": "A5A5A5",
+    "accent4": "FFC000", "accent5": "5B9BD5", "accent6": "70AD47",
+    "hlink": "0563C1", "folHlink": "954F72",
+}
+
+DEFAULT_MAJOR_FONT = "Calibri Light"   # заголовки
+DEFAULT_MINOR_FONT = "Calibri"         # основной текст
+
+
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+
+
+def css_hex(value):
+    """Цвет для ЗАПИСИ в OOXML -> 'RRGGBB' или None (цвета нет: None,
+    пусто, none/transparent). Принимает кортеж (r, g, b) — каналы зажимаются
+    в 0..255 — и CSS-цвет ('#4472C4', '#abc', 'red', 'rgb(…)'); голый hex
+    ('4472C4', 'abc') — как с решёткой. Разбор — общий CSS-движок
+    (ir_style); неверное — MalformedError, а не мусор в файле. ОДНО место
+    для всех писателей (прежде в каждом своя копия без проверки)."""
+    if value is None:
+        return None
+    if isinstance(value, (tuple, list)) and len(value) == 3:
+        try:
+            r, g, b = (max(0, min(255, int(round(float(c))))) for c in value)
+        except (TypeError, ValueError, OverflowError):
+            raise MalformedError("bad color: %r" % (value,))
+        return "%02X%02X%02X" % (r, g, b)
+    text = str(value).strip()
+    if not text:
+        return None
+    if len(text) in (3, 6) and all(c in _HEX_DIGITS for c in text):
+        text = "#" + text
+    parsed = _parse_color(text)
+    if parsed == "none":
+        return None
+    return "%02X%02X%02X" % parsed
+
+
+def to_srgb(value):
+    """Цвет палитры темы -> 'RRGGBB' (css_hex; «нет цвета» — ошибка)."""
+    out = css_hex(value)
+    if out is None:
+        raise MalformedError("palette color is empty: %r" % (value,))
+    return out
+
+
+class Theme:
+    """Тема документа: палитра + пара шрифтов."""
+
+    __slots__ = ("name", "palette", "major_font", "minor_font")
+
+    def __init__(self, name="microooxml", palette=None,
+                 major_font=DEFAULT_MAJOR_FONT, minor_font=DEFAULT_MINOR_FONT):
+        self.name = name
+        self.palette = dict(DEFAULT_PALETTE)
+        if palette:
+            for slot, colour in palette.items():
+                if slot not in DEFAULT_PALETTE:
+                    raise MalformedError("unknown theme slot: %r" % slot)
+                self.palette[slot] = to_srgb(colour)
+        self.major_font = major_font
+        self.minor_font = minor_font
+
+    def color(self, slot):
+        """Цвет слота палитры в виде 'RRGGBB'."""
+        if slot not in self.palette:
+            raise MalformedError("unknown theme slot: %r" % slot)
+        return self.palette[slot]
+
+
+def parse_theme(attrs, budget, strict=False):
+    """Атрибуты элемента <theme> -> Theme.
+
+    Понимает слоты палитры (`accent1`, `dk1`, …), `major-font`, `minor-font`,
+    `name`. Неизвестный атрибут: при strict — MalformedError, иначе игнор
+    (щадящий режим, §5.5 плана)."""
+    budget.stress(1)
+    palette, major, minor, name = {}, DEFAULT_MAJOR_FONT, DEFAULT_MINOR_FONT, \
+        "microooxml"
+    for key, value in (attrs or {}).items():
+        budget.stress(1)
+        k = key.strip().lower()
+        if k in DEFAULT_PALETTE:
+            palette[k] = value
+        elif k == "major-font":
+            major = value
+        elif k == "minor-font":
+            minor = value
+        elif k == "name":
+            name = value
+        elif strict:
+            raise MalformedError("unknown <theme> attribute: %r" % key)
+    return Theme(name, palette, major, minor)
+
+
+def _font_scheme(major, minor):
+    def block(tag, face):
+        return ('<a:%s><a:latin typeface="%s"/><a:ea typeface=""/>'
+                '<a:cs typeface=""/></a:%s>' % (tag, face, tag))
+    return ('<a:fontScheme name="%s">%s%s</a:fontScheme>'
+            % ("office", block("majorFont", major), block("minorFont", minor)))
+
+
+def _fmt_scheme():
+    """Схема форматирования: обязательна по схеме OOXML.
+
+    `phClr` = placeholder colour: сюда подставится цвет, которым вызывающий
+    заливает фигуру. Три уровня (тонкий/обычный/выразительный) — минимально
+    корректные; выразительность добавим вместе с градиентами и тенями."""
+    solid = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'
+    fills = "<a:fillStyleLst>%s</a:fillStyleLst>" % (solid * 3)
+    # Порядок внутри <a:ln> задан схемой: заливка -> штрих -> тип соединения.
+    lines = "<a:lnStyleLst>%s</a:lnStyleLst>" % "".join(
+        '<a:ln w="%d" cap="flat" cmpd="sng" algn="ctr">%s'
+        '<a:prstDash val="solid"/><a:miter lim="800000"/></a:ln>' % (w, solid)
+        for w in (6350, 12700, 19050))          # 0.5pt / 1pt / 1.5pt в EMU
+    effects = "<a:effectStyleLst>%s</a:effectStyleLst>" % (
+        "<a:effectStyle><a:effectLst/></a:effectStyle>" * 3)
+    bg = "<a:bgFillStyleLst>%s</a:bgFillStyleLst>" % (solid * 3)
+    return ('<a:fmtScheme name="office">%s%s%s%s</a:fmtScheme>'
+            % (fills, lines, effects, bg))
+
+
+def theme_xml(theme=None):
+    """Theme -> содержимое theme1.xml (строка)."""
+    t = theme or Theme()
+    slots = "".join('<a:%s><a:srgbClr val="%s"/></a:%s>'
+                    % (s, t.palette[s], s) for s in _SLOTS)
+    return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<a:theme xmlns:a="%s" name="%s">'
+            '<a:themeElements>'
+            '<a:clrScheme name="office">%s</a:clrScheme>'
+            '%s%s'
+            '</a:themeElements>'
+            '<a:objectDefaults/><a:extraClrSchemeLst/>'
+            '</a:theme>'
+            % (_A_NS, t.name, slots,
+               _font_scheme(t.major_font, t.minor_font), _fmt_scheme()))
+
+
+def add_theme(pkg, theme=None, root="ppt", n=1):
+    """Положить тему в пакет и вернуть (имя части, короткий тип отношения).
+    Отношение вешает вызывающий: у pptx на мастер, у docx/xlsx на документ."""
+    path, ct, rt = part_spec("theme", n=n, root=root)
+    pkg.add_part(path, ct, theme_xml(theme))
+    return path, rt
+
+
+# Имена слотов в WordprocessingML ОТЛИЧАЮТСЯ от имён внутри темы: там `dark1`,
+# а не `dk1`, и `hyperlink`, а не `hlink` (перечень задан типом ST_ThemeColor).
+_WML_SLOT = {
+    "dk1": "dark1", "lt1": "light1", "dk2": "dark2", "lt2": "light2",
+    "hlink": "hyperlink", "folHlink": "followedHyperlink",
+    "accent1": "accent1", "accent2": "accent2", "accent3": "accent3",
+    "accent4": "accent4", "accent5": "accent5", "accent6": "accent6",
+}
+
+
+def wml_color_attrs(theme, slot):
+    """Атрибуты цвета для WML: РАЗРЕШЁННОЕ значение + ссылка на тему.
+
+    Ловушка, пойманная на живых читателях. В схеме WML у `w:color` атрибут
+    `w:val` ОБЯЗАТЕЛЕН. Если написать только `w:themeColor`, Word додумает цвет
+    по теме, а строгий читатель прочтёт «auto» и покрасит в чёрный.
+    Сам Word пишет ОБА: <w:color w:val="943634" w:themeColor="accent2"/>.
+
+    Так и делаем: `val` — чтобы цвет увидели все; `themeColor` — чтобы смена
+    темы перекрашивала документ. Пояс и подтяжки.
+    """
+    t = theme or Theme()
+    if slot not in _WML_SLOT:
+        raise MalformedError("unknown theme slot for WML: %r" % slot)
+    return 'w:val="%s" w:themeColor="%s"' % (t.color(slot), _WML_SLOT[slot])
+
+# ---- ooxml_draw ----
+_A = NS["a"]      # пространство DrawingML — из общего словаря ooxml_xml
+
+EMU_PER_MM = 36000
+EMU_PER_INCH = 914400
+
+
+def emu(pt):
+    """Пункты -> EMU. Округляем к ближайшему: доли EMU не существует."""
+    return int(round(float(pt) * EMU_PER_PT))
+
+
+def deg60k(degrees):
+    """Градусы -> 1/60000 градуса, нормализовано в [0, 360)."""
+    return int(round((float(degrees) % 360.0) * 60000))
+
+
+def pct1k(fraction):
+    """Доля -> 1/1000 процента (100% = 100000).
+
+    Потолка тут НЕТ: межстрочный интервал бывает 150% (=150000). Ограничение
+    сверху нужно только прозрачности — её зажимает _alpha()."""
+    v = int(round(float(fraction) * 100000))
+    return max(0, v)
+
+
+def _alpha(fraction):
+    """Прозрачность: доля 0..1 -> 0..100000, с потолком."""
+    return max(0, min(100000, int(round(float(fraction) * 100000))))
+
+
+# --------------------------------------------------------------------------
+# Цвет: либо абсолютный srgb, либо ССЫЛКА на слот темы. Ссылка позволяет теме
+# перекрашивать документ; в DrawingML (в отличие от WML) ссылка самодостаточна —
+# отдельного «разрешённого значения» рядом класть не нужно и некуда.
+# --------------------------------------------------------------------------
+def _norm_hex(rrggbb, alpha):
+    """Нормализовать hex-цвет к (6-hex, alpha). Понимает #RRGGBB, RRGGBB,
+    #RRGGBBAA (альфа из 8-й пары перекрывает), #RGB. srgbClr требует РОВНО 6 hex
+    (PowerPoint отвергает 8-символьный val и удаляет фигуру)."""
+    s = str(rrggbb).lstrip("#").strip()
+    if any(c not in "0123456789abcdefABCDEF" for c in s):
+        raise MalformedError("bad hex color: %r" % rrggbb)
+    if len(s) == 8:                          # RRGGBBAA — вытащить альфу
+        aa = int(s[6:8], 16)
+        if alpha is None:
+            alpha = aa / 255.0
+        s = s[:6]
+    elif len(s) == 3:                        # RGB -> RRGGBB
+        s = s[0] * 2 + s[1] * 2 + s[2] * 2
+    if len(s) != 6 or any(c not in "0123456789abcdefABCDEF" for c in s):
+        raise MalformedError("bad hex color: %r" % rrggbb)
+    return s.upper(), alpha
+
+
+def srgb(rrggbb, alpha=None):
+    """Абсолютный цвет. alpha — доля 0..1 (None = непрозрачный). Принимает
+    #RRGGBB / RRGGBB / #RRGGBBAA / #RGB — нормализует к валидным 6 hex."""
+    hexv, alpha = _norm_hex(rrggbb, alpha)
+    inner = "" if alpha is None else '<a:alpha val="%d"/>' % _alpha(alpha)
+    return '<a:srgbClr val="%s">%s</a:srgbClr>' % (hexv, inner) \
+        if inner else '<a:srgbClr val="%s"/>' % hexv
+
+
+def scheme(slot, alpha=None):
+    """Ссылка на слот темы: accent1..6, dk1/2, lt1/2, hlink, folHlink."""
+    inner = "" if alpha is None else '<a:alpha val="%d"/>' % _alpha(alpha)
+    return '<a:schemeClr val="%s">%s</a:schemeClr>' % (slot, inner) \
+        if inner else '<a:schemeClr val="%s"/>' % slot
+
+
+def _ooxml_color(spec, alpha=None):
+    """spec: 'RRGGBB' | '#RRGGBB' | ('scheme', 'accent1') | готовый XML.
+
+    Своё имя (не _color): _color из render_svg2pdf — ДРУГАЯ (цвет SVG ->
+    RGB 0..1); в собранном microviz побеждала последняя."""
+    if isinstance(spec, tuple) and len(spec) == 2 and spec[0] == "scheme":
+        return scheme(spec[1], alpha)
+    s = str(spec)
+    if s.startswith("<a:"):
+        return s
+    return srgb(s.lstrip("#"), alpha)
+
+
+# --------------------------------------------------------------------------
+# Заливки
+# --------------------------------------------------------------------------
+def fill_none():
+    return "<a:noFill/>"
+
+
+def fill_solid(color, alpha=None):
+    return "<a:solidFill>%s</a:solidFill>" % _ooxml_color(color, alpha)
+
+
+def fill_gradient(stops, angle_deg=90.0, *, budget):
+    """Линейный градиент. stops: [(позиция 0..1, цвет), ...], минимум два.
+
+    Соответствие с CSS: у `linear-gradient` угол 0deg направлен ВВЕРХ, 90deg —
+    вправо. В OOXML угол отсчитывается по часовой от оси +X (вправо). Значит
+    ooxml = css - 90. Перевод делает вызывающий (backend), сюда приходят градусы
+    OOXML-конвенции.
+    """
+    budget.stress(1)
+    if not stops or len(stops) < 2:
+        raise MalformedError("gradient needs at least two stops")
+    parts = []
+    for pos, colour in stops:
+        budget.stress(1)              # каждый стоп — операция (§1)
+        parts.append('<a:gs pos="%d">%s</a:gs>'
+                     % (pct1k(pos), _ooxml_color(colour)))
+    return ('<a:gradFill rotWithShape="1"><a:gsLst>%s</a:gsLst>'
+            '<a:lin ang="%d" scaled="0"/></a:gradFill>'
+            % ("".join(parts), deg60k(angle_deg)))
+
+
+def css_angle_to_ooxml(css_deg):
+    """CSS linear-gradient: 0deg вверх, 90deg вправо, 180deg вниз.
+    OOXML a:lin ang: по часовой от оси +X (вправо). Значит сдвиг на -90."""
+    return (float(css_deg) - 90.0) % 360.0
+
+
+# --------------------------------------------------------------------------
+# Обводка
+# --------------------------------------------------------------------------
+_DASH = {"solid": "solid", "dashed": "dash", "dotted": "sysDot",
+         "dashdot": "dashDot", "none": None}
+
+
+def line(width_pt=1.0, color="000000", dash="solid", alpha=None):
+    """Обводка фигуры. dash: solid|dashed|dotted|dashdot|none."""
+    if dash not in _DASH:
+        raise UnsupportedError("unsupported border style: %r" % dash)
+    if dash == "none" or width_pt <= 0:
+        return '<a:ln><a:noFill/></a:ln>'
+    return ('<a:ln w="%d" cap="flat" cmpd="sng" algn="ctr">%s'
+            '<a:prstDash val="%s"/><a:miter lim="800000"/></a:ln>'
+            % (emu(width_pt), fill_solid(color, alpha), _DASH[dash]))
+
+
+def line_none():
+    return '<a:ln><a:noFill/></a:ln>'
+
+
+# --------------------------------------------------------------------------
+# Эффекты: внешняя тень (CSS box-shadow)
+# --------------------------------------------------------------------------
+def shadow(dx_pt=3.0, dy_pt=3.0, blur_pt=5.0, color="000000", alpha=0.4):
+    """Внешняя тень. CSS даёт смещение (dx, dy); OOXML — расстояние и угол."""
+    dist = math.hypot(float(dx_pt), float(dy_pt))
+    direction = math.degrees(math.atan2(float(dy_pt), float(dx_pt)))
+    return ('<a:effectLst><a:outerShdw blurRad="%d" dist="%d" dir="%d" '
+            'rotWithShape="0">%s</a:outerShdw></a:effectLst>'
+            % (emu(blur_pt), emu(dist), deg60k(direction),
+               _ooxml_color(color, alpha)))
+
+
+def effects_none():
+    return "<a:effectLst/>"
+
+
+# --------------------------------------------------------------------------
+# Геометрия и трансформация
+# --------------------------------------------------------------------------
+def xfrm(x_pt, y_pt, w_pt, h_pt, rot_deg=0.0, flip_h=False, flip_v=False):
+    """Положение, размер, поворот (CSS transform: rotate)."""
+    attrs = ""
+    if rot_deg:
+        attrs += ' rot="%d"' % deg60k(rot_deg)
+    if flip_h:
+        attrs += ' flipH="1"'
+    if flip_v:
+        attrs += ' flipV="1"'
+    return ('<a:xfrm%s><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm>'
+            % (attrs, emu(x_pt), emu(y_pt), emu(w_pt), emu(h_pt)))
+
+
+def prst_geom(preset="rect", adjust=None):
+    """Автофигура по ИМЕНИ пресета. Геометрию рисует получатель — таблица
+    геометрии нужна только для чтения, но не для записи."""
+    if adjust is None:
+        return '<a:prstGeom prst="%s"><a:avLst/></a:prstGeom>' % preset
+    gds = "".join('<a:gd name="%s" fmla="val %d"/>' % (k, v)
+                  for k, v in adjust.items())
+    return '<a:prstGeom prst="%s"><a:avLst>%s</a:avLst></a:prstGeom>' % (preset, gds)
+
+
+def radius_to_adj(radius_pt, w_pt, h_pt):
+    """CSS border-radius -> параметр adj у roundRect.
+
+    У roundRect радиус = adj/100000 * min(ширина, высота); adj=50000 даёт
+    полностью скруглённые торцы. Больше 50000 не бывает."""
+    m = min(float(w_pt), float(h_pt))
+    if m <= 0:
+        raise MalformedError("bad shape size")
+    return max(0, min(50000, int(round(float(radius_pt) / m * 100000))))
+
+
+def custom_geom(path_d, w_pt, h_pt):
+    """Произвольная геометрия из SVG-подобного пути (M/L/C/Z, координаты в pt).
+    Для сложных форм проще вставить SVG картинкой — см. picture()."""
+    scale = 1.0
+    cmds, i = [], 0
+    tokens = path_d.replace(",", " ").split()
+    while i < len(tokens):
+        c = tokens[i]
+        if c in ("M", "L"):
+            x, y = float(tokens[i + 1]) * scale, float(tokens[i + 2]) * scale
+            tag = "moveTo" if c == "M" else "lnTo"
+            cmds.append('<a:%s><a:pt x="%d" y="%d"/></a:%s>'
+                        % (tag, emu(x), emu(y), tag))
+            i += 3
+        elif c == "C":
+            pts = [float(t) * scale for t in tokens[i + 1:i + 7]]
+            cmds.append('<a:cubicBezTo>%s</a:cubicBezTo>' % "".join(
+                '<a:pt x="%d" y="%d"/>' % (emu(pts[k]), emu(pts[k + 1]))
+                for k in (0, 2, 4)))
+            i += 7
+        elif c == "Z":
+            cmds.append("<a:close/>")
+            i += 1
+        else:
+            raise UnsupportedError("unsupported path command: %r" % c)
+    return ('<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/>'
+            '<a:rect l="0" t="0" r="r" b="b"/><a:pathLst>'
+            '<a:path w="%d" h="%d">%s</a:path></a:pathLst></a:custGeom>'
+            % (emu(w_pt), emu(h_pt), "".join(cmds)))
+
+
+# --------------------------------------------------------------------------
+# Текст внутри фигуры
+# --------------------------------------------------------------------------
+_ALIGN = {"left": "l", "center": "ctr", "right": "r", "justify": "just"}
+_ANCHOR = {"top": "t", "middle": "ctr", "bottom": "b"}
+
+
+
+def text_body(paragraphs, anchor="middle", wrap=True, *, budget):
+    """Тело текста фигуры. paragraphs: список dict:
+
+        {"runs": [{"text":..., "size":18, "bold":False, "italic":False,
+                   "underline":False, "color":"FFFFFF"|("scheme","lt1"),
+                   "font":"+mn-lt"|"Georgia", "spacing":0.0}],
+         "align":"center", "line_height":1.5}
+    """
+    budget.stress(1)
+    if anchor not in _ANCHOR:
+        raise MalformedError("bad vertical-align: %r" % anchor)
+    head = ('<a:bodyPr anchor="%s" wrap="%s" rtlCol="0"><a:normAutofit/>'
+            '</a:bodyPr><a:lstStyle/>'
+            % (_ANCHOR[anchor], "square" if wrap else "none"))
+    if not paragraphs:
+        # PowerPoint отвергает пустой <a:p/> без свойств конца абзаца и УДАЛЯЕТ
+        # фигуру при открытии. endParaRPr делает пустой абзац валидным для Office
+        # (LibreOffice прощает и без него, PowerPoint — нет).
+        return head + "<a:p><a:endParaRPr/></a:p>"
+
+    out = []
+    for para in paragraphs:
+        budget.stress(1)
+        attrs, inner = "", ""
+        level = para.get("level")
+        if level:
+            attrs += ' lvl="%d"' % int(level)      # уровень маркированного списка
+        align = para.get("align")
+        if align:
+            if align not in _ALIGN:
+                raise MalformedError("bad text-align: %r" % align)
+            attrs += ' algn="%s"' % _ALIGN[align]
+        lh = para.get("line_height")
+        if lh:
+            inner = '<a:lnSpc><a:spcPct val="%d"/></a:lnSpc>' % pct1k(float(lh))
+        # порядок внутри a:pPr задан схемой: lnSpc -> ... -> буллит
+        if para.get("bullet") is False:
+            inner += "<a:buNone/>"                 # абзац, а не пункт списка
+        ppr = ("<a:pPr%s>%s</a:pPr>" % (attrs, inner)) if (attrs or inner) else ""
+
+        runs = []
+        for run in para.get("runs", ()):
+            if run.get("break"):                       # перенос строки -> a:br
+                runs.append("<a:br/>")
+                continue
+            text = run.get("text", "")
+            budget.stress(1)
+            budget.stress(len(text) >> 6)    # объём текста не бесплатен
+            try:
+                size_pt = float(run.get("size", 18))
+            except (TypeError, ValueError):
+                raise MalformedError("bad font size: %r" % run.get("size"))
+            rpr = ['lang="ru-RU"', 'sz="%d"' % int(round(size_pt * 100))]
+            if run.get("bold"):
+                rpr.append('b="1"')
+            if run.get("italic"):
+                rpr.append('i="1"')
+            if run.get("underline"):
+                rpr.append('u="sng"')
+            spc = run.get("spacing")
+            if spc:
+                rpr.append('spc="%d"' % int(round(float(spc) * 100)))
+            body = ""
+            if run.get("color") is not None:
+                body += fill_solid(run["color"])
+            font = run.get("font")
+            if font:
+                # имя из пользовательского CSS — ЭКРАНИРОВАТЬ (кавычка или &
+                # в имени ломали XML документа)
+                body += '<a:latin typeface="%s"/>' % xml_attr(font)
+            runs.append('<a:r><a:rPr %s>%s</a:rPr><a:t>%s</a:t></a:r>'
+                        % (" ".join(rpr), body, xml_escape(text)))
+        out.append("<a:p>%s%s</a:p>" % (ppr, "".join(runs)))
+    return head + "".join(out)
+
+
+# --------------------------------------------------------------------------
+# Обёртки: фигура, картинка, группа, контейнер-рамка
+# Префикс задаёт формат: "p" (pptx), "xdr" (xlsx).
+# --------------------------------------------------------------------------
+def shape(prefix, sid, name, geometry, transform, fill=None, stroke=None,
+          effects=None, body=None, *, budget):
+    """Фигура: геометрия + трансформация + заливка + обводка + эффекты + текст."""
+    budget.stress(1)
+    p = prefix
+    sp_pr = (transform + geometry + (fill or "") + (stroke or "")
+             + (effects or ""))
+    tx = (body if body is not None
+          else "<a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr/></a:p>")
+    return ('<{p}:sp><{p}:nvSpPr><{p}:cNvPr id="{id}" name="{nm}"/>'
+            '<{p}:cNvSpPr/><{p}:nvPr/></{p}:nvSpPr>'
+            '<{p}:spPr>{spPr}</{p}:spPr>'
+            '<{p}:txBody>{tx}</{p}:txBody></{p}:sp>'
+            .format(p=p, id=sid, nm=xml_escape(name), spPr=sp_pr, tx=tx))
+
+
+def picture(prefix, sid, name, transform, rid, svg_rid=None, geometry=None,
+            no_nvpr=False, *, budget):
+    """Картинка-блоб. svg_rid — векторный вариант рядом с растровым (Office 2016+).
+
+    prefix: 'p' для pptx (<p:pic> прямо на слайде, с <p:nvPr/>), 'pic' для
+    docx/xlsx (<pic:pic> внутри a:graphicData, без nvPr — no_nvpr=True)."""
+    budget.stress(1)
+    p = prefix
+    if svg_rid:
+        blip = ('<a:blip r:embed="%s"><a:extLst><a:ext uri="{96DAC541-7B7A-'
+                '43D3-8B79-37D633B846F1}"><asvg:svgBlip xmlns:asvg="http://'
+                'schemas.microsoft.com/office/drawing/2016/SVG/main" '
+                'r:embed="%s"/></a:ext></a:extLst></a:blip>' % (rid, svg_rid))
+    else:
+        blip = '<a:blip r:embed="%s"/>' % rid
+    geom = geometry or prst_geom("rect")
+    nvpr = "" if no_nvpr else "<{p}:nvPr/>".format(p=p)
+    return ('<{p}:pic><{p}:nvPicPr><{p}:cNvPr id="{id}" name="{nm}"/>'
+            '<{p}:cNvPicPr/>{nvpr}</{p}:nvPicPr>'
+            '<{p}:blipFill>{blip}<a:stretch><a:fillRect/></a:stretch></{p}:blipFill>'
+            '<{p}:spPr>{xf}{geom}</{p}:spPr></{p}:pic>'
+            .format(p=p, id=sid, nm=xml_escape(name), blip=blip, xf=transform,
+                    geom=geom, nvpr=nvpr))
+
+
+def group(prefix, sid, name, transform, children, budget):
+    """Группа фигур. Вложенность жжётся эмерджентно (§15 канона).
+
+    ВАЖНО про учёт вложенности. Python вычисляет аргументы ДО вызова, поэтому
+    `group(..., [построить_детей()])` строит детей раньше, чем мы успели войти в
+    `descend()` — и глубина не накапливается. Чтобы вложенность считалась честно,
+    `children` можно передать ОТЛОЖЕННО, функцией без аргументов: тогда рекурсия
+    происходит внутри descend/ascend и «группа в группе» дорожает экспоненциально.
+
+        group(p, 1, "g", xf, lambda: [group(p, 2, "g2", xf2, lambda: [...])])
+
+    Список тоже принимается (удобно для плоских случаев), но тогда вложенность
+    обязан считать вызывающий обходчик.
+    """
+    budget.stress(1)
+    budget.descend()
+    try:
+        kids = children() if callable(children) else children
+        p = prefix
+        # у группы к xfrm добавляется дочерняя система координат
+        child_frame = transform.replace(
+            "</a:xfrm>",
+            transform[transform.index("<a:off"):transform.index("</a:xfrm>")]
+            .replace("<a:off", "<a:chOff").replace("<a:ext", "<a:chExt")
+            + "</a:xfrm>")
+        inner = "".join(kids)
+        return ('<{p}:grpSp><{p}:nvGrpSpPr><{p}:cNvPr id="{id}" name="{nm}"/>'
+                '<{p}:cNvGrpSpPr/><{p}:nvPr/></{p}:nvGrpSpPr>'
+                '<{p}:grpSpPr>{xf}</{p}:grpSpPr>{inner}</{p}:grpSp>'
+                .format(p=p, id=sid, nm=xml_escape(name), xf=child_frame, inner=inner))
+    finally:
+        budget.ascend()
+
+
+# URI видов содержимого рамки. Диаграмма объявлена заранее — это и есть задел
+# (§9 плана): каркас готов, начинка появится отдельной работой.
+GRAPHIC_URI = {
+    "table": "http://schemas.openxmlformats.org/drawingml/2006/table",
+    "chart": "http://schemas.openxmlformats.org/drawingml/2006/chart",
+}
+
+
+def graphic_frame(prefix, sid, name, transform, kind, payload, budget):
+    """Контейнер для «не-фигурного» содержимого: таблица, диаграмма."""
+    budget.stress(1)
+    if kind not in GRAPHIC_URI:
+        raise UnsupportedError("unsupported graphic frame kind: %r" % kind)
+    p = prefix
+    # graphicFrame хранит трансформацию в своём пространстве имён
+    xf = transform.replace("<a:xfrm", "<%s:xfrm" % p).replace(
+        "</a:xfrm>", "</%s:xfrm>" % p)
+    return ('<{p}:graphicFrame><{p}:nvGraphicFramePr>'
+            '<{p}:cNvPr id="{id}" name="{nm}"/><{p}:cNvGraphicFramePr/>'
+            '<{p}:nvPr/></{p}:nvGraphicFramePr>{xf}'
+            '<a:graphic><a:graphicData uri="{uri}">{payload}</a:graphicData>'
+            '</a:graphic></{p}:graphicFrame>'
+            .format(p=p, id=sid, nm=xml_escape(name), xf=xf,
+                    uri=GRAPHIC_URI[kind], payload=payload))
+
+
+def sp_tree(prefix, children, budget):
+    """Корневое дерево фигур слайда/листа."""
+    budget.stress(1)
+    p = prefix
+    return ('<{p}:spTree><{p}:nvGrpSpPr><{p}:cNvPr id="1" name=""/>'
+            '<{p}:cNvGrpSpPr/><{p}:nvPr/></{p}:nvGrpSpPr>'
+            '<{p}:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/>'
+            '<a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm>'
+            '</{p}:grpSpPr>{inner}</{p}:spTree>'
+            .format(p=p, inner="".join(children)))
+
+
+# --------------------------------------------------------------------------
+# Таблица DrawingML (a:tbl) — для слайда и как задел под docx/xlsx
+# --------------------------------------------------------------------------
+def table_grid(rows, col_widths_emu, row_heights_emu, budget):
+    """Таблица a:tbl из строк ячеек.
+
+    rows: список строк; ячейка — dict {"text": [runs], "rowspan":1, "colspan":1,
+          "merged": False, "fill": None|цвет}. merged=True -> a:tc с hMerge/vMerge.
+    col_widths_emu / row_heights_emu — габариты.
+    """
+    budget.stress(1)
+    cols = "".join('<a:gridCol w="%d"/>' % w for w in col_widths_emu)
+    out = ['<a:tbl><a:tblPr firstRow="1" bandRow="1">'
+           '<a:tableStyleId>{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}'
+           '</a:tableStyleId></a:tblPr>'
+           '<a:tblGrid>%s</a:tblGrid>' % cols]
+    for ri, row in enumerate(rows):
+        budget.stress(1)
+        h = row_heights_emu[ri] if ri < len(row_heights_emu) else 370840
+        out.append('<a:tr h="%d">' % h)
+        for cell in row:
+            budget.stress(1)
+            out.append(_table_cell(cell, budget=budget))
+        out.append("</a:tr>")
+    out.append("</a:tbl>")
+    return "".join(out)
+
+
+def _table_cell(cell, *, budget):
+    budget.stress(1)
+    if cell.get("merged"):
+        # продолжение слияния: горизонтальное/вертикальное
+        attr = ""
+        if cell.get("hmerge"):
+            attr += ' hMerge="1"'
+        if cell.get("vmerge"):
+            attr += ' vMerge="1"'
+        return ('<a:tc%s><a:txBody><a:bodyPr/><a:lstStyle/>'
+                '<a:p><a:endParaRPr/></a:p></a:txBody>'
+                '<a:tcPr/></a:tc>' % attr)
+    span = ""
+    if cell.get("colspan", 1) > 1:
+        span += ' gridSpan="%d"' % cell["colspan"]
+    if cell.get("rowspan", 1) > 1:
+        span += ' rowSpan="%d"' % cell["rowspan"]
+    runs = cell.get("text") or []
+    paras = text_body([{"align": cell.get("align", "left"), "runs": runs}],
+                      anchor=cell.get("anchor", "middle"), budget=budget)
+    # a:tc держит только тело абзацев (без bodyPr слайда) — берём из text_body
+    body = paras
+    fill = ""
+    if cell.get("fill"):
+        fill = fill_solid(cell["fill"])
+    tcpr = "<a:tcPr>%s</a:tcPr>" % fill if fill else "<a:tcPr/>"
+    return ("<a:tc%s><a:txBody>%s</a:txBody>%s</a:tc>" % (span, body, tcpr))
+
+# ---- ooxml_blob ----
+# Расширение файла для media по MIME-типу. Только то, что реально бывает в
+# документах; неизвестный тип -> ошибка (а не тихий .bin).
+_MIME_EXT = {
+    "image/jpeg": "jpeg", "image/jpg": "jpeg", "image/png": "png",
+    "image/gif": "gif", "image/bmp": "bmp", "image/tiff": "tiff",
+    "image/svg+xml": "svg", "image/x-emf": "emf", "image/x-wmf": "wmf",
+    "image/emf": "emf", "image/wmf": "wmf",
+}
+
+# Подпись формата по первым байтам — когда type не указан у data: без MIME или
+# у программного блоба. Растровые сигнатуры; SVG узнаём по '<'.
+_MAGIC = (
+    (b"\xff\xd8\xff", "jpeg"),
+    (b"\x89PNG\r\n\x1a\n", "png"),
+    (b"GIF87a", "gif"), (b"GIF89a", "gif"),
+    (b"BM", "bmp"),
+    (b"II*\x00", "tiff"), (b"MM\x00*", "tiff"),
+    (b"\x01\x00\x00\x00", "emf"),
+    (b"\xd7\xcd\xc6\x9a", "wmf"),
+)
+
+
+def _sniff_ext(data):
+    """Определить расширение по сигнатуре. SVG — по началу текста."""
+    for magic, ext in _MAGIC:
+        if data.startswith(magic):
+            return ext
+    head = data[:256].lstrip()
+    if head[:1] == b"<" and (b"<svg" in data[:512].lower()):
+        return "svg"
+    raise UnsupportedError("cannot determine image format from content")
+
+
+def _decode_transport(text, encoding, budget):
+    """Снять ТРАНСПОРТНУЮ обёртку: base85/base64 -> байты. Изображение не трогаем.
+
+    Стресс списывается по длине ДО декода (§14): длинный блоб дорог сразу, а не
+    после разворачивания в память."""
+    budget.stress(1)
+    enc = (encoding or "").strip().lower()
+    budget.stress(1)
+    budget.stress(len(text) >> 8)       # объём текста -> цена (§14)
+    raw = "".join(text.split())                    # убрать переводы строк/пробелы
+    try:
+        if enc in ("base85", "b85", "ascii85"):
+            data = base64.b85decode(raw)
+        elif enc in ("base64", "b64", ""):
+            data = base64.b64decode(raw, validate=True)
+        else:
+            raise UnsupportedError("unknown blob encoding: %r" % encoding)
+    except (binascii.Error, ValueError):
+        raise MalformedError("bad %s data in <blob>" % (enc or "base64"))
+    budget.charge(len(data))                   # живые байты -> кортизол (§16)
+    budget.release(len(data))
+    return data
+
+
+def blob_to_bytes(text, type_=None, encoding=None, *, budget):
+    """Содержимое <blob> -> (kind, data). kind — расширение для media.
+
+    SVG кладётся как есть (это текст). Растр декодируется из транспорта.
+    """
+    budget.stress(1)
+    mime = (type_ or "").strip().lower()
+    if mime == "image/svg+xml" or (mime == "" and encoding is None
+                                    and text.lstrip()[:1] == "<"):
+        budget.stress(1)
+        budget.stress(len(text) >> 8)
+        data = text.strip().encode("utf-8")
+        return "svg", data
+    data = _decode_transport(text, encoding, budget)
+    if mime in _MIME_EXT:
+        return _MIME_EXT[mime], data
+    return _sniff_ext(data), data
+
+
+def parse_data_uri(uri, budget):
+    """data:image/png;base64,.... -> (kind, data). Форму ЛЛМ знает наизусть."""
+    budget.stress(1)
+    if not uri.startswith("data:"):
+        raise MalformedError("not a data URI")
+    header, _, payload = uri[5:].partition(",")
+    if not _:
+        raise MalformedError("malformed data URI")
+    mime, is_b64 = header, False
+    if ";" in header:
+        mime, param = header.split(";", 1)
+        is_b64 = "base64" in param
+    mime = mime.strip().lower()
+    if mime == "image/svg+xml" and not is_b64:
+        budget.stress(1)
+        budget.stress(len(payload) >> 8)
+        # проценты в svg-data: раскодируем минимально (пробелы/%20)
+        from urllib.parse import unquote
+        return "svg", unquote(payload).encode("utf-8")
+    data = _decode_transport(payload, "base64" if is_b64 else "base64", budget)
+    if mime in _MIME_EXT:
+        return _MIME_EXT[mime], data
+    return _sniff_ext(data), data
+
+
+def collect_blobs(root, budget, strict=False):
+    """Обойти дерево, собрать все <blob> в реестр {id: (kind, data)}.
+
+    Возвращает словарь по id. Блоб без id пропускается (strict -> ошибка):
+    он недостижим по ссылке. Дубликаты id -> ошибка."""
+    budget.stress(1)
+    out = {}
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if not node.is_element():
+            continue
+        if node.tag == "blob":
+            bid = node.attrs.get("id")
+            if not bid:
+                if strict:
+                    raise MalformedError("<blob> without id is unreachable")
+                continue
+            if bid in out:
+                raise MalformedError("duplicate blob id: %r" % bid)
+            text = _raw_text(node)
+            kind, data = blob_to_bytes(text, node.attrs.get("type"),
+                                       node.attrs.get("encoding"), budget=budget)
+            out[bid] = (kind, data)
+        stack.extend(node.children)
+    return out
+
+
+def _raw_text(node):
+    """Сырое содержимое raw-text элемента: один текстовый ребёнок (без декода)."""
+    parts = []
+    for c in node.children:
+        if c.kind == "text" and c.text is not None:
+            parts.append(c.text)
+    return "".join(parts)
+
+
+def resolve_image_ref(src, blobs, images=None, *, budget):
+    """Ссылка <img src> -> (kind, data) | None.
+
+    Формы src:
+      'data:...'            инлайн data-URI
+      '#id' | 'id'          ссылка на <blob> или программный images[id]
+      '{picture:id}'        то же, что '#id' (алиас для программных картинок)
+
+    images[id] принимает ОБА формата:
+      bytes                 голые байты — формат определяется по сигнатуре
+      ('png', bytes)        формат указан явно (страховка для нестандартных)
+
+    Ничего не нашли -> None (вызывающий решает: пропустить или strict-ошибка)."""
+    budget.stress(1)
+    if src is None:
+        return None
+    s = src.strip()
+    if s.startswith("data:"):
+        return parse_data_uri(s, budget)
+    # {picture:id} -> id (алиас, единый механизм с #id)
+    if s.startswith("{picture:") and s.endswith("}"):
+        ref = s[len("{picture:"):-1].strip()
+    else:
+        ref = s.lstrip("#")
+    if ref in blobs:
+        return blobs[ref]
+    if images and ref in images:
+        return _image_spec(images[ref], budget)
+    return None
+
+
+def _image_spec(spec, budget):
+    """Значение images[id] -> (kind, data). Принимает голые bytes (формат по
+    сигнатуре) или кортеж (kind, data) с явным форматом."""
+    budget.stress(1)
+    if isinstance(spec, (bytes, bytearray)):
+        data = bytes(spec)
+        kind = _sniff_ext(data)          # формат по сигнатуре
+        budget.stress(1)
+        budget.stress(len(data) >> 8)
+        return (kind, data)
+    if isinstance(spec, (tuple, list)) and len(spec) == 2:
+        kind, data = spec[0], spec[1]
+        if not isinstance(data, (bytes, bytearray)):
+            raise MalformedError("image data must be bytes")
+        budget.stress(1)
+        budget.stress(len(data) >> 8)
+        return (str(kind), bytes(data))
+    raise MalformedError("image spec must be bytes or (kind, bytes)")
+
+# ---- ooxml_md ----
+r"""Разбор <md>-таблицы со слияниями для xlsx/pptx/docx.
+
+<md> — raw-text элемент: внутри markdown-таблица, теги не парсятся (это дал
+токенизатор на этапе 4.5). Здесь мы разбираем ЕЁ СОДЕРЖИМОЕ в структуру ячеек
+с учётом слияний — того, чего в обычном markdown нет.
+
+СЛИЯНИЯ (осознанный диалект, см. план §6):
+    ^   слить с ячейкой СВЕРХУ  (конвенция MultiMarkdown)
+    <   слить с ячейкой СЛЕВА   (наше добавление: пустая ячейка в Excel обычна,
+                                 поэтому colspan нельзя обозначать пустотой)
+    \^  \<   литеральные символы
+Якорь области слияния — верхняя левая ячейка; продолжения помечены ^/<.
+Область ОБЯЗАНА быть прямоугольной, иначе MalformedError.
+
+ФОРМУЛЫ И ТИП (для xlsx; pptx/docx игнорируют):
+    ведущий =   формула (=SUM(B2:B3)), адреса абсолютные по листу
+    ведущий '   литеральный текст (снять апостроф): '=не формула, '007
+
+Результат — Table: строки ячеек, где каждая ячейка это Cell(value, kind, align,
+rowspan, colspan) либо MERGED (продолжение чужого слияния, не выводится).
+
+Гомеостаз: строка и ячейка стоят стресса (§1); площадь слияния считается
+аналитически (§22), а не разворачивается в ячейки.
+"""
+
+
+
+def _inline_style(node, budget):
+    """Встроенный CSS элемента (атрибут style), щадящий разбор; нет — {}."""
+    budget.stress(1)
+    raw = node.attrs.get("style", "") if node.is_element() else ""
+    return parse_declarations(raw, budget, strict=False) if raw else {}
+
+
+# маркер продолжения слияния — ячейка, поглощённая соседом
+MERGED = object()
+
+
+class Cell:
+    """Ячейка таблицы. kind: 'text'|'number'|'formula'|'bool'|'auto'."""
+
+    __slots__ = ("value", "kind", "align", "rowspan", "colspan", "raw",
+                 "style")
+
+    def __init__(self, value, kind="auto", align="l", rowspan=1, colspan=1,
+                 raw="", style=None):
+        self.value = value
+        self.kind = kind
+        self.align = align
+        self.rowspan = rowspan
+        self.colspan = colspan
+        self.raw = raw
+        #: Встроенный CSS ячейки (разобранный parse_declarations): свой у
+        #: <td> + НАСЛЕДУЕМОЕ от <tr> и <table> (как в CSS). Прежде style
+        #: у <td> выбрасывался — в xlsx терялись шрифт, цвет, жирность.
+        self.style = style or {}
+
+    def __repr__(self):
+        span = ""
+        if self.rowspan > 1 or self.colspan > 1:
+            span = " %dx%d" % (self.rowspan, self.colspan)
+        return "Cell(%r %s%s)" % (self.value, self.kind, span)
+
+    def runs(self, size=14, base_bold=False):
+        """Прогоны текста ячейки с развёрнутым markdown (**жир**, *кур*, `код`).
+
+        Формулы и литералы НЕ разбираются как markdown: '=B2+B3' и '007' — это
+        данные, а не размеченный текст. У них один прогон целиком."""
+        if self.kind in ("formula",):
+            return [{"text": self.value, "size": size, "bold": base_bold}]
+        out = []
+        for text, bold, ital, code, _href in _inline_segments(self.value):
+            run = {"text": text, "size": size, "bold": bold or base_bold,
+                   "italic": ital}
+            if code:
+                run["font"] = "Consolas"
+            out.append(run)
+        return out or [{"text": self.value, "size": size, "bold": base_bold}]
+
+
+class Table:
+    """Разобранная таблица: список строк из Cell|MERGED, выравнивания колонок.
+
+    charged — кортизол, который держит таблица (сетка из HTML может быть
+    много больше разметки: rowspan даёт неявные строки); потребитель
+    отпускает его, когда таблица записана. У <md> — 0 (сетка не больше
+    текста)."""
+
+    __slots__ = ("rows", "aligns", "has_header", "charged")
+
+    def __init__(self, rows, aligns, has_header=True, charged=0):
+        self.rows = rows
+        self.aligns = aligns
+        self.has_header = has_header
+        self.charged = charged
+
+    @property
+    def ncols(self):
+        return len(self.aligns)
+
+    @property
+    def nrows(self):
+        return len(self.rows)
+
+
+def _split_row(line, budget):
+    r"""Строка '| a | b |' -> список сырых ячеек. Экранирование \| \^ \<.
+
+    Тонкость: экранированные \^ и \< должны стать ЛИТЕРАЛАМИ '^' и '<', а не
+    маркерами слияния. Помечаем их служебным префиксом \x00, который снимаем
+    уже ПОСЛЕ проверки ячейки на роль маркера."""
+    budget.stress(1)
+    t = line.strip()
+    if t.startswith("|"):
+        t = t[1:]
+    if t.endswith("|") and not t.endswith("\\|"):
+        t = t[:-1]
+    cells, buf, i, n = [], [], 0, len(t)
+    while i < n:
+        c = t[i]
+        if c == "\\" and i + 1 < n:
+            nxt = t[i + 1]
+            # \^ и \< — литералы, защищаем от роли маркера служебным префиксом
+            if nxt in ("^", "<"):
+                buf.append("\x00" + nxt)
+            else:
+                buf.append(nxt)
+            i += 2
+            continue
+        if c == "|":
+            cells.append("".join(buf).strip())
+            buf = []
+            i += 1
+            continue
+        buf.append(c)
+        i += 1
+    cells.append("".join(buf).strip())
+    return cells
+
+
+def _is_sep(cells):
+    """Строка-разделитель заголовка: только -, : и пробелы, есть хоть один -."""
+    if not cells:
+        return False
+    seen = False
+    for c in cells:
+        s = c.strip().strip(":")
+        if not s:
+            return False
+        for ch in s:
+            if ch != "-":
+                return False
+        seen = True
+    return seen
+
+
+def _align_of(cell):
+    s = cell.strip()
+    l, r = s.startswith(":"), s.endswith(":")
+    return "c" if l and r else ("r" if r else "l")
+
+
+def _classify(raw):
+    """Сырой текст ячейки -> (kind, value). Формула по =, литерал по '.
+
+    Служебный префикс \\x00 (защита экранированных ^/<) снимается здесь —
+    ячейка уже прошла проверку на роль маркера слияния."""
+    s = raw.replace("\x00", "").strip()
+    if s.startswith("="):
+        return "formula", s
+    if s.startswith("'"):
+        return "text", s[1:]           # снять апостроф-защиту
+    return "auto", s                   # тип уточнит CSS -x-type; иначе текст
+
+
+def parse_md_table(text, budget, strict=False):
+    """Содержимое <md> -> Table со слияниями. Первая строка — заголовок, если за
+    ней идёт разделитель (|---|). Иначе таблица без заголовка."""
+    budget.stress(1)
+    lines = [ln for ln in text.split("\n") if ln.strip()]
+    if not lines:
+        raise MalformedError("<md> table is empty")
+
+    rows_raw = [_split_row(ln, budget) for ln in lines]
+    for _ in rows_raw:
+        budget.stress(1)                    # каждая строка — операция (§1)
+
+    has_header = len(rows_raw) >= 2 and _is_sep(rows_raw[1])
+    if has_header:
+        aligns = [_align_of(c) for c in rows_raw[1]]
+        header = rows_raw[0]
+        body = rows_raw[2:]
+        grid_raw = [header] + body
+    else:
+        ncols = max(len(r) for r in rows_raw)
+        aligns = ["l"] * ncols
+        grid_raw = rows_raw
+
+    ncols = len(aligns)
+    # выровнять ширину строк: рваные строки дополняем пустыми ячейками
+    for r in grid_raw:
+        while len(r) < ncols:
+            r.append("")
+        if len(r) > ncols:
+            if strict:
+                raise MalformedError("row wider than header: %r" % r)
+            del r[ncols:]
+
+    nrows = len(grid_raw)
+    # сетка ячеек; сначала все как одиночные, потом растворяем ^/<
+    grid = [[None] * ncols for _ in range(nrows)]
+
+    for ri in range(nrows):
+        for ci in range(ncols):
+            token = grid_raw[ri][ci]
+            budget.stress(1)                # каждая ячейка — операция (§1)
+            if token == "^":
+                grid[ri][ci] = ("up",)
+            elif token == "<":
+                grid[ri][ci] = ("left",)
+            else:
+                kind, value = _classify(token)
+                al = aligns[ci] if ci < len(aligns) else "l"
+                grid[ri][ci] = Cell(value, kind, al, raw=token)
+
+    _resolve_merges(grid, nrows, ncols, strict)
+    return Table(grid, aligns, has_header)
+
+
+def _resolve_merges(grid, nrows, ncols, strict):
+    """Растворить ^/< в спаны якорных ячеек. Область обязана быть прямоугольной."""
+    # шаг 1: связать каждую ^/< с якорем, нарастить спаны
+    for ri in range(nrows):
+        for ci in range(ncols):
+            cell = grid[ri][ci]
+            if not isinstance(cell, tuple):
+                continue
+            direction = cell[0]
+            if direction == "up":
+                if ri == 0:
+                    raise MalformedError("'^' in first row has nothing above")
+                anchor = _anchor_of(grid, ri - 1, ci)
+                if anchor is None:
+                    raise MalformedError("'^' does not resolve to a cell")
+            else:  # left
+                if ci == 0:
+                    raise MalformedError("'<' in first column has nothing left")
+                anchor = _anchor_of(grid, ri, ci - 1)
+                if anchor is None:
+                    raise MalformedError("'<' does not resolve to a cell")
+            grid[ri][ci] = MERGED
+
+    # шаг 2: пересчитать прямоугольные спаны по «поглощённым» соседям
+    _recompute_spans(grid, nrows, ncols, strict)
+
+
+def _anchor_of(grid, ri, ci):
+    """Найти реальную ячейку (Cell) в позиции: если там MERGED, идём... нет,
+    после растворения ^/< указывают на непосредственного соседа, а он либо Cell,
+    либо уже MERGED (часть той же области). Возвращаем Cell или None."""
+    cell = grid[ri][ci]
+    if isinstance(cell, Cell):
+        return cell
+    if cell is MERGED:
+        return cell            # сосед уже влит — цепочка ведёт к одному якорю
+    return None
+
+
+def _recompute_spans(grid, nrows, ncols, strict):
+    """Для каждой Cell определить прямоугольную область поглощённых MERGED."""
+    owner = [[None] * ncols for _ in range(nrows)]
+
+    # присвоить каждой MERGED владельца поиском вверх/влево до Cell
+    for ri in range(nrows):
+        for ci in range(ncols):
+            cell = grid[ri][ci]
+            if isinstance(cell, Cell):
+                owner[ri][ci] = (ri, ci)
+
+    changed = True
+    while changed:
+        changed = False
+        for ri in range(nrows):
+            for ci in range(ncols):
+                if grid[ri][ci] is not MERGED or owner[ri][ci] is not None:
+                    continue
+                # взять владельца сверху или слева
+                src = None
+                if ri > 0 and owner[ri - 1][ci] is not None:
+                    src = owner[ri - 1][ci]
+                elif ci > 0 and owner[ri][ci - 1] is not None:
+                    src = owner[ri][ci - 1]
+                if src is not None:
+                    owner[ri][ci] = src
+                    changed = True
+
+    # собрать габариты каждой области, проверить прямоугольность
+    from collections import defaultdict
+    cells = defaultdict(list)
+    for ri in range(nrows):
+        for ci in range(ncols):
+            o = owner[ri][ci]
+            if o is not None:
+                cells[o].append((ri, ci))
+
+    for (ar, ac), members in cells.items():
+        if len(members) == 1:
+            continue
+        rs = [r for r, _ in members]
+        cs = [c for _, c in members]
+        r0, r1, c0, c1 = min(rs), max(rs), min(cs), max(cs)
+        area = (r1 - r0 + 1) * (c1 - c0 + 1)
+        if area != len(members):
+            raise MalformedError(
+                "merged region at %s is not rectangular" % ((ar, ac),))
+        if (r0, c0) != (ar, ac):
+            raise MalformedError("merge anchor must be top-left")
+        anchor = grid[ar][ac]
+        anchor.rowspan = r1 - r0 + 1
+        anchor.colspan = c1 - c0 + 1
+
+
+# --------------------------------------------------------------------------
+# Трансляция Table -> HTML-таблица (для pptx/docx, где слияния = colspan/rowspan)
+# --------------------------------------------------------------------------
+_ALIGN_CSS = {"l": "left", "r": "right", "c": "center"}
+
+
+def _cell_text(cell):
+    v = cell.value
+    return (v.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
+def _cell_html(cell):
+    """Ячейка -> HTML с развёрнутым markdown (**жир**, *кур*, `код`)."""
+    parts = []
+    for run in cell.runs():
+        text = (run["text"].replace("&", "&amp;").replace("<", "&lt;")
+                .replace(">", "&gt;"))
+        if run.get("font") == "Consolas":
+            text = "<code>%s</code>" % text
+        else:
+            if run.get("italic"):
+                text = "<i>%s</i>" % text
+            if run.get("bold"):
+                text = "<b>%s</b>" % text
+        parts.append(text)
+    return "".join(parts)
+
+
+def table_to_html(table):
+    """Table -> строка <table>...</table>. Слияния становятся colspan/rowspan.
+    MERGED-ячейки не выводятся (они поглощены якорем). Markdown в ячейках
+    разворачивается (**жир**, *кур*, `код`)."""
+    out = ["<table>"]
+    for ri, row in enumerate(table.rows):
+        out.append("<tr>")
+        for ci, cell in enumerate(row):
+            if cell is MERGED:
+                continue
+            tag = "th" if (table.has_header and ri == 0) else "td"
+            attrs = ""
+            if cell.colspan > 1:
+                attrs += ' colspan="%d"' % cell.colspan
+            if cell.rowspan > 1:
+                attrs += ' rowspan="%d"' % cell.rowspan
+            al = _ALIGN_CSS.get(cell.align, "left")
+            if al != "left":
+                attrs += ' style="text-align:%s"' % al
+            out.append("<%s%s>%s</%s>" % (tag, attrs, _cell_html(cell), tag))
+        out.append("</tr>")
+    out.append("</table>")
+    return "".join(out)
+
+
+def parse_md_element(node, budget, strict=False):
+    """Узел <md> из дерева -> Table. Содержимое — сырой текст (raw-text)."""
+    budget.stress(1)
+    text = "".join(c.text for c in node.children
+                   if c.kind == "text" and c.text is not None)
+    return parse_md_table(text, budget, strict)
+
+
+def _html_cell_text(node):
+    """Собрать текст ячейки <td>/<th> из дерева (с вложенной разметкой -> markdown,
+    чтобы Cell.runs разобрал bold/italic обратно). Пока просто плоский текст."""
+    parts = []
+    def walk(n):
+        if n.kind == "text":
+            if n.text:
+                parts.append(n.text)
+        elif n.is_element():
+            # markdown-обёртки для разметки, чтобы .runs их поднял
+            wrap = {"b": "**", "strong": "**", "i": "*", "em": "*",
+                    "code": "`"}.get(n.tag, "")
+            parts.append(wrap)
+            for c in n.children:
+                walk(c)
+            parts.append(wrap)
+    for c in node.children:
+        walk(c)
+    return "".join(parts).strip()
+
+
+def parse_html_table(node, budget):
+    """HTML <table> -> Table (для office-экспорта) по ОБЩЕЙ модели таблицы
+    HTML (ir_table.form_table: свободные места, colspan/rowspan, неявные
+    строки, thead/tbody/tfoot). Место, покрытое чужим слиянием, — MERGED;
+    место без ячейки — пустая Cell. Заголовок — строки <thead> или первая
+    строка из одних <th>. Выравнивание колонок — атрибут `align` якорей
+    первой строки (по всей ширине их colspan).
+
+    Кортизол сетки отпускается здесь (она умирает), строки Table — в
+    table.charged, их отпускает потребитель."""
+    budget.stress(1)
+    grid = form_table(node, budget)
+    try:
+        return _table_of_grid(node, grid, budget)
+    finally:
+        budget.release(grid.charged)
+
+
+def _table_of_grid(node, grid, budget):
+    """TableGrid -> Table: якорь -> Cell со стилем, покрытое -> MERGED."""
+    budget.stress(1)
+    # Встроенный CSS: <table> -> <tr> -> <td>, наследуемое сверху вниз, своё
+    # главнее (признак наследуемости — общая таблица свойств ir_style).
+    table_inh = inherited_subset(_inline_style(node, budget))
+    row_inh = {}                 # стиль строки — один раз на элемент <tr>
+    rows, charged, done = [], 0, False
+    try:
+        for y, line in enumerate(grid.slots):
+            budget.stress(1)
+            budget.stress(grid.width)
+            nbytes = grid.width * (SLOT_BYTES + CELL_BYTES)
+            budget.charge(nbytes)
+            charged += nbytes
+            cells = []
+            for x, tc in enumerate(line):
+                if tc is None:
+                    cells.append(Cell("", kind="auto"))
+                elif not tc.is_anchor(y, x):
+                    cells.append(MERGED)
+                else:
+                    inh = row_inh.get(id(tc.tr))
+                    if inh is None:
+                        inh = dict(table_inh)
+                        inh.update(inherited_subset(_inline_style(tc.tr,
+                                                                  budget)))
+                        row_inh[id(tc.tr)] = inh
+                    td = tc.element
+                    style = dict(inh)
+                    style.update(_inline_style(td, budget))
+                    cells.append(Cell(_html_cell_text(td), kind="auto",
+                                      align=td.attrs.get("align", "l")[:1]
+                                      or "l",
+                                      rowspan=tc.rowspan, colspan=tc.colspan,
+                                      style=style))
+            rows.append(cells)
+        done = True
+    finally:
+        if not done:                     # сбой посреди — строки умерли
+            budget.release(charged)
+    anchors = grid.anchor_rows()
+    aligns = ["l"] * grid.width
+    for tc in (anchors[0] if anchors else ()):
+        al = tc.element.attrs.get("align", "l")[:1] or "l"
+        for k in range(tc.col, tc.col + tc.colspan):
+            aligns[k] = al
+    has_header = bool(anchors) and (
+        any(c.group == "thead" for c in anchors[0])
+        or (bool(anchors[0]) and all(c.header for c in anchors[0])))
+    return Table(rows, aligns, has_header, charged)
+
+# ---- ooxml_grid ----
+# Границы адресного пространства Excel.
+MAX_COL = 16384        # XFD
+MAX_ROW = 1048576
+_MAX_COL_LETTERS = 3   # XFD
+_MAX_ROW_DIGITS = 7    # 1048576
+
+_ORD_A = ord("A")
+
+
+def col_to_num(letters):
+    """Буквы колонки -> номер (1-based). Гейт §14: не длиннее XFD, до арифметики."""
+    if not letters or len(letters) > _MAX_COL_LETTERS:
+        raise MalformedError("bad column: %r" % letters)
+    n = 0
+    for ch in letters:
+        if not ("A" <= ch <= "Z"):
+            raise MalformedError("bad column letter: %r" % letters)
+        n = n * 26 + (ord(ch) - _ORD_A + 1)
+    if n > MAX_COL:
+        raise MalformedError("column out of range: %r" % letters)
+    return n
+
+
+def num_to_col(n):
+    """Номер колонки (1-based) -> буквы."""
+    if n < 1 or n > MAX_COL:
+        raise MalformedError("column number out of range: %d" % n)
+    out = []
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        out.append(chr(_ORD_A + rem))
+    return "".join(reversed(out))
+
+
+def _row_to_num(digits):
+    """Цифры строки -> номер. Гейт §14: не длиннее 1048576, до int()."""
+    if not digits or len(digits) > _MAX_ROW_DIGITS:
+        raise MalformedError("bad row: %r" % digits)
+    if not digits.isdigit():
+        raise MalformedError("bad row: %r" % digits)
+    n = int(digits)
+    if n < 1 or n > MAX_ROW:
+        raise MalformedError("row out of range: %r" % digits)
+    return n
+
+
+def _split_addr(addr):
+    """'B12' -> ('B', '12'). Разделяет буквы и цифры под гейтом длины."""
+    i = 0
+    n = len(addr)
+    while i < n and addr[i].isalpha():
+        i += 1
+        if i > _MAX_COL_LETTERS:
+            raise MalformedError("column part too long: %r" % addr)
+    letters, digits = addr[:i], addr[i:]
+    if not letters or not digits:
+        raise MalformedError("bad cell address: %r" % addr)
+    if len(digits) > _MAX_ROW_DIGITS:
+        raise MalformedError("row part too long: %r" % addr)
+    return letters, digits
+
+
+def parse_cell(addr):
+    """'B12' -> (col, row), 1-based. Оба под гейтом."""
+    letters, digits = _split_addr(addr.strip())
+    return col_to_num(letters), _row_to_num(digits)
+
+
+# Тип селектора и его специфичность (больше = сильнее в каскаде).
+SPEC_ALL = 0
+SPEC_LINE = 1        # колонка или строка целиком
+SPEC_RECT = 2        # прямоугольник
+SPEC_CELL = 3        # одиночная ячейка
+
+
+class Range:
+    """Прямоугольная область листа. Хранит ГРАНИЦЫ, не разворачивается.
+
+    Границы 1-based включительно. Полуоткрытые «колонка/строка целиком»
+    представлены как c1..c2 при r1=1,r2=MAX_ROW (или наоборот)."""
+
+    __slots__ = ("c1", "r1", "c2", "r2", "spec")
+
+    def __init__(self, c1, r1, c2, r2, spec):
+        self.c1, self.r1, self.c2, self.r2 = c1, r1, c2, r2
+        self.spec = spec
+
+    def area(self):
+        """Число ячеек — ОДНО умножение, без итераций (§22). Так бомба
+        A1:XFD1048576 оценивается за O(1), а не за 17 млрд шагов."""
+        return (self.c2 - self.c1 + 1) * (self.r2 - self.r1 + 1)
+
+    def contains(self, col, row):
+        """Лежит ли ячейка в области. Применение ЛЕНИВОЕ — к реальным ячейкам."""
+        return self.c1 <= col <= self.c2 and self.r1 <= row <= self.r2
+
+    def is_full_sheet(self):
+        return (self.c1 == 1 and self.r1 == 1
+                and self.c2 == MAX_COL and self.r2 == MAX_ROW)
+
+    def __repr__(self):
+        return "Range(%s%d:%s%d spec=%d)" % (
+            num_to_col(self.c1), self.r1, num_to_col(self.c2), self.r2, self.spec)
+
+
+def parse_selector(sel):
+    """Строка селектора -> Range. Нормализует полноэкстентные к '*'/колонке/строке.
+
+    Формы: 'A1', 'A1:B2', 'B:B', 'A:C', '4:4', '2:5', '*'.
+    Весь разбор под гейтом §14 (длина букв/цифр), площадь не разворачивается."""
+    s = sel.strip()
+    if s == "*":
+        return Range(1, 1, MAX_COL, MAX_ROW, SPEC_ALL)
+
+    if ":" in s:
+        left, right = s.split(":", 1)
+        left, right = left.strip(), right.strip()
+        # строка целиком: '4:4', '2:5' (обе части — только цифры)
+        if left.isdigit() and right.isdigit():
+            r1, r2 = _row_to_num(left), _row_to_num(right)
+            if r1 > r2:
+                r1, r2 = r2, r1
+            return Range(1, r1, MAX_COL, r2, SPEC_LINE)
+        # колонка целиком: 'B:B', 'A:C' (обе части — только буквы)
+        if left.isalpha() and right.isalpha():
+            c1, c2 = col_to_num(left), col_to_num(right)
+            if c1 > c2:
+                c1, c2 = c2, c1
+            return Range(c1, 1, c2, MAX_ROW, SPEC_LINE)
+        # прямоугольник: 'A1:B2'
+        c1, r1 = parse_cell(left)
+        c2, r2 = parse_cell(right)
+        if c1 > c2:
+            c1, c2 = c2, c1
+        if r1 > r2:
+            r1, r2 = r2, r1
+        rng = Range(c1, r1, c2, r2, SPEC_RECT)
+        return _normalize(rng)
+
+    # одиночная ячейка
+    c, r = parse_cell(s)
+    return Range(c, r, c, r, SPEC_CELL)
+
+
+def _normalize(rng):
+    """Полноэкстентный прямоугольник вырождается в '*' / колонку / строку.
+
+    A1:XFD1048576 -> весь лист; A1:XFD5 -> строки 1..5; B1:B1048576 -> колонка B.
+    В OOXML это одна запись вместо разворота в миллионы ячеек."""
+    full_cols = rng.c1 == 1 and rng.c2 == MAX_COL
+    full_rows = rng.r1 == 1 and rng.r2 == MAX_ROW
+    if full_cols and full_rows:
+        return Range(1, 1, MAX_COL, MAX_ROW, SPEC_ALL)
+    if full_rows:                      # тянется на все строки -> колонка(и)
+        return Range(rng.c1, 1, rng.c2, MAX_ROW, SPEC_LINE)
+    if full_cols:                      # тянется на все колонки -> строка(и)
+        return Range(1, rng.r1, MAX_COL, rng.r2, SPEC_LINE)
+    return rng
+
+
+class GridStyle:
+    """Каскад CSS-правил по диапазонам. Правила НЕ разворачиваются.
+
+    Каждое правило — (Range, declarations, порядок). Стиль ячейки вычисляется
+    ЛЕНИВО: перебираем правила, чьи диапазоны накрывают ячейку, применяем по
+    возрастанию (специфичность, затем порядок). Ни одна бомба-диапазон не
+    материализуется — она лишь участвует в проверке contains()."""
+
+    __slots__ = ("_rules", "_order")
+
+    def __init__(self):
+        self._rules = []     # список (Range, dict-объявлений)
+        self._order = 0
+
+    def add_rule(self, selector, declarations, budget):
+        """Добавить правило. Диапазон разбирается под гейтом; НЕ разворачивается."""
+        budget.stress(1)                 # правило — операция, не площадь (§1)
+        rng = parse_selector(selector)
+        self._rules.append((rng, declarations, self._order))
+        self._order += 1
+        return rng
+
+    def style_for(self, col, row, budget):
+        """Итоговый стиль ячейки: каскад накрывающих правил.
+        Сложность — по числу ПРАВИЛ, не по площади диапазонов."""
+        budget.stress(1)
+        hits = [(rng.spec, order, decl)
+                for (rng, decl, order) in self._rules
+                if rng.contains(col, row)]
+        if not hits:
+            return {}
+        hits.sort(key=lambda t: (t[0], t[1]))    # спецификация, затем порядок
+        out = {}
+        for _, _, decl in hits:
+            budget.stress(1)
+            out.update(decl)
+        return out
+
+    def rules(self):
+        """Правила как есть (для тех, кому нужны диапазоны колонок/строк:
+        ширины, скрытия — они пишутся в <cols>/<rows>, а не по ячейкам)."""
+        return list(self._rules)
+
+
+def parse_grid_style(text, budget, strict=False):
+    """Тело <style> листа -> GridStyle. Селекторы — диапазоны (A1, B:B, 4:4, *).
+
+    Грамматика: последовательность «селектор { декларации }». Селектор может
+    быть списком через запятую (A1, B2 { ... }). Тело разбирается общим
+    parse_declarations (щадящий режим по умолчанию, §5.5)."""
+    budget.stress(1)
+
+    grid = GridStyle()
+    # убрать комментарии /* ... */
+    if "/*" in text:
+        out, j = [], 0
+        while True:
+            k = text.find("/*", j)
+            if k == -1:
+                out.append(text[j:]); break
+            out.append(text[j:k])
+            e = text.find("*/", k + 2)
+            if e == -1:
+                raise MalformedError("unterminated comment in <style>")
+            j = e + 2
+        text = "".join(out)
+
+    i, n = 0, len(text)
+    while i < n:
+        br = text.find("{", i)
+        if br == -1:
+            rest = text[i:].strip()
+            if rest:
+                raise MalformedError("grid style: selector without body: %r" % rest)
+            break
+        selector = text[i:br].strip()
+        end = text.find("}", br)
+        if end == -1:
+            raise MalformedError("grid style: unterminated rule")
+        body = text[br + 1:end]
+        decls = parse_declarations(body, budget, strict)
+        for sel in selector.split(","):
+            sel = sel.strip()
+            if not sel:
+                continue
+            try:
+                grid.add_rule(sel, decls, budget)
+            except MalformedError:
+                if strict:
+                    raise
+                # щадящий режим: кривой селектор игнорируем, лист не роняем
+        i = end + 1
+    return grid
+
+# ---- ooxml_chart ----
+_C = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+_A = NS["a"]      # пространство DrawingML — из общего словаря ooxml_xml
+_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+
+# фиксированные id осей (любые стабильные uint; важна лишь связность catAx<->valAx)
+_AX_CAT = 111111111
+_AX_VAL = 222222222
+
+CHART_TYPES = ("bar", "line", "pie")
+
+
+
+class Series:
+    """Одна серия данных: имя + точки (категория, значение)."""
+    __slots__ = ("name", "cats", "vals", "color")
+
+    def __init__(self, name=None, color=None):
+        self.name = name
+        self.cats = []
+        self.vals = []
+        self.color = color
+
+    def add_point(self, cat, val):
+        self.cats.append(cat)
+        self.vals.append(val)
+
+
+def _chart_point_value(text, budget):
+    """Строка -> число для значения точки ряда. Гейт §14 на длину до float().
+
+    Своё имя: прежде _num — а _num из render_svg2pdf ДРУГАЯ (число SVG с
+    единицами), в собранном microviz побеждала последняя. Имя _chart_num
+    тоже занято (viz_chart_draw: подпись числа на диаграмме) — сборщик
+    поймал."""
+    budget.stress(1)
+    s = str(text).strip()
+    # Длина сверх смысловой нормы числа (II.C §4: ~24 знака с порядком) —
+    # квадратом ДО перевода (стены «длиннее 24 — ошибка» нет: длинное честное
+    # проходит, абсурдное гаснет на заряде).
+    over = len(s) - 24
+    if over > 0:
+        budget.stress(over * over)
+    try:
+        v = float(s)
+    except ValueError:
+        raise MalformedError("chart value is not a number: %r" % s)
+    budget.stress(1)
+    return v
+
+
+def parse_chart(node, budget, strict=False):
+    """<chart> -> (chart_type, title, [Series]). Данные из <series>/<point>."""
+    budget.stress(1)
+    ctype = node.attrs.get("type", "bar").strip().lower()
+    if ctype not in CHART_TYPES:
+        if strict:
+            raise UnsupportedError("unknown chart type: %r" % ctype)
+        ctype = "bar"
+    title = node.attrs.get("title")
+
+    series = []
+    for s_node in node.children:
+        if not s_node.is_element() or s_node.tag != "series":
+            continue
+        budget.stress(1)
+        ser = Series(s_node.attrs.get("name"), s_node.attrs.get("color"))
+        for p in s_node.children:
+            if not p.is_element() or p.tag != "point":
+                continue
+            cat = p.attrs.get("cat", "")
+            val = _chart_point_value(p.attrs.get("val", "0"), budget)
+            ser.add_point(cat, val)
+        if ser.vals:
+            series.append(ser)
+
+    if not series:
+        raise MalformedError("<chart> has no data series")
+    return ctype, title, series
+
+
+# --------------------------------------------------------------------------
+# Генерация chart part
+# --------------------------------------------------------------------------
+def _str_lit(cats):
+    """Категории как строковый литерал c:strLit (кэш без ссылки на лист)."""
+    pts = "".join('<c:pt idx="%d"><c:v>%s</c:v></c:pt>' % (i, xml_escape(str(c)))
+                  for i, c in enumerate(cats))
+    return ('<c:cat><c:strLit><c:ptCount val="%d"/>%s</c:strLit></c:cat>'
+            % (len(cats), pts))
+
+
+def _num_lit(vals):
+    """Значения как числовой литерал c:numLit."""
+    pts = "".join('<c:pt idx="%d"><c:v>%s</c:v></c:pt>' % (i, _fmt_num(v))
+                  for i, v in enumerate(vals))
+    return ('<c:val><c:numLit><c:formatCode>General</c:formatCode>'
+            '<c:ptCount val="%d"/>%s</c:numLit></c:val>'
+            % (len(vals), pts))
+
+
+def _fmt_num(v):
+    """Число -> компактная строка (целое без .0)."""
+    if v == int(v):
+        return str(int(v))
+    return repr(v)
+
+
+def _series_tx(name, idx):
+    """Имя серии как c:tx (строковый литерал)."""
+    if not name:
+        return ""
+    return ('<c:tx><c:strRef><c:f>Sheet1!$%s$1</c:f><c:strCache>'
+            '<c:ptCount val="1"/><c:pt idx="0"><c:v>%s</c:v></c:pt>'
+            '</c:strCache></c:strRef></c:tx>'
+            % (chr(66 + idx), xml_escape(name)))
+
+
+def _series_color(color):
+    """Цвет серии -> c:spPr с solidFill."""
+    hexv = css_hex(color) if color else None
+    if hexv is None:
+        return ""
+    return ('<c:spPr><a:solidFill><a:srgbClr val="%s"/></a:solidFill></c:spPr>'
+            % hexv)
+
+
+def _str_ref(cats, col="A"):
+    """Категории как c:strRef — ссылка на диапазон листа Data + кэш значений.
+    Кэш нужен, чтобы график рисовался без открытия Excel; ссылка — чтобы
+    «Изменить данные» связало график с встроенным xlsx."""
+    n = len(cats)
+    pts = "".join('<c:pt idx="%d"><c:v>%s</c:v></c:pt>' % (i, xml_escape(str(c)))
+                  for i, c in enumerate(cats))
+    return ('<c:cat><c:strRef><c:f>Data!$%s$2:$%s$%d</c:f>'
+            '<c:strCache><c:ptCount val="%d"/>%s</c:strCache>'
+            '</c:strRef></c:cat>' % (col, col, n + 1, n, pts))
+
+
+def _num_ref(vals, col):
+    """Значения как c:numRef — ссылка на диапазон листа Data + кэш."""
+    n = len(vals)
+    pts = "".join('<c:pt idx="%d"><c:v>%s</c:v></c:pt>' % (i, _fmt_num(v))
+                  for i, v in enumerate(vals))
+    return ('<c:val><c:numRef><c:f>Data!$%s$2:$%s$%d</c:f>'
+            '<c:numCache><c:formatCode>General</c:formatCode>'
+            '<c:ptCount val="%d"/>%s</c:numCache>'
+            '</c:numRef></c:val>' % (col, col, n + 1, n, pts))
+
+
+def _legend_xml(pos, default="b"):
+    """Легенда: None->default; "none"->без; иначе top/bottom/left/right."""
+    p = pos if pos else default
+    if p == "none":
+        return ""
+    slot = {"top":"t","bottom":"b","left":"l","right":"r","t":"t","b":"b","l":"l","r":"r"}.get(p, default)
+    return '<c:legend><c:legendPos val="%s"/></c:legend>' % slot
+
+
+def _ser_xml(ser, idx, use_ref=False):
+    """Одна c:ser. Порядок по XSD: idx -> order -> tx -> spPr -> cat -> val.
+    use_ref=True — cat/val ссылаются на встроенный лист Data (редактируемо);
+    иначе литералы (обратная совместимость, данные зашиты в chart)."""
+    if use_ref:
+        col = _col_letter(idx + 1)          # серия idx -> столбец B, C…
+        cat = _str_ref(ser.cats, "A")
+        val = _num_ref(ser.vals, col)
+    else:
+        cat = _str_lit(ser.cats)
+        val = _num_lit(ser.vals)
+    return ('<c:ser><c:idx val="%d"/><c:order val="%d"/>%s%s%s%s</c:ser>'
+            % (idx, idx, _series_tx(ser.name, idx), _series_color(ser.color),
+               cat, val))
+
+
+def _bar_plot(series, use_ref=False, stacked=False, bar_dir="col"):
+    sers = "".join(_ser_xml(s, i, use_ref) for i, s in enumerate(series))
+    grouping = "stacked" if stacked else "clustered"
+    overlap = '<c:overlap val="100"/>' if stacked else ""
+    return ('<c:barChart><c:barDir val="%s"/><c:grouping val="%s"/>'
+            '<c:varyColors val="0"/>%s%s'
+            '<c:axId val="%d"/><c:axId val="%d"/></c:barChart>'
+            % (bar_dir, grouping, sers, overlap, _AX_CAT, _AX_VAL))
+
+
+def _line_plot(series, use_ref=False, smooth=False):
+    sers = "".join(_ser_xml(s, i, use_ref) for i, s in enumerate(series))
+    sm = '<c:smooth val="1"/>' if smooth else '<c:smooth val="0"/>'
+    return ('<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>%s'
+            '<c:marker val="1"/>%s'
+            '<c:axId val="%d"/><c:axId val="%d"/></c:lineChart>'
+            % (sers, sm, _AX_CAT, _AX_VAL))
+
+
+def _pie_plot(series, use_ref=False):
+    # круг: одна серия; порядок idx->order->tx->cat->val, без осей
+    ser = series[0]
+    return ('<c:pieChart><c:varyColors val="1"/>'
+            '<c:ser><c:idx val="0"/><c:order val="0"/>%s%s%s</c:ser>'
+            '</c:pieChart>'
+            % (_series_tx(ser.name, 0), _str_lit(ser.cats), _num_lit(ser.vals)))
+
+
+def _axes():
+    """Оси категорий и значений для bar/line. Взаимные ссылки crossAx."""
+    cat = ('<c:catAx><c:axId val="%d"/><c:scaling><c:orientation val="minMax"/>'
+           '</c:scaling><c:delete val="0"/><c:axPos val="b"/>'
+           '<c:crossAx val="%d"/></c:catAx>' % (_AX_CAT, _AX_VAL))
+    val = ('<c:valAx><c:axId val="%d"/><c:scaling><c:orientation val="minMax"/>'
+           '</c:scaling><c:delete val="0"/><c:axPos val="l"/>'
+           '<c:majorGridlines/><c:crossAx val="%d"/></c:valAx>'
+           % (_AX_VAL, _AX_CAT))
+    return cat + val
+
+
+def _title_xml(title):
+    if not title:
+        return '<c:autoTitleDeleted val="1"/>'
+    return ('<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r>'
+            '<a:t>%s</a:t></a:r></a:p></c:rich></c:tx>'
+            '<c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/>'
+            % xml_escape(title))
+
+
+def chart_xml(chart_type, title, series, budget, data_rid=None,
+              legend=None, stacked=False, bar_dir="col", smooth=False):
+    """Собрать полный chart part (c:chartSpace). data_rid — r:id встроенного
+    xlsx с данными: тогда PowerPoint/Word/Excel даёт «Изменить данные»
+    (редактируемая диаграмма). Без него данные видны, но не правятся через UI."""
+    budget.stress(1)
+    use_ref = bool(data_rid)
+    if chart_type == "pie":
+        plot = _pie_plot(series, use_ref)
+        axes = ""
+        legend_xml = _legend_xml(legend, default="r")
+    elif chart_type == "line":
+        plot = _line_plot(series, use_ref, smooth)
+        axes = _axes()
+        legend_xml = _legend_xml(legend, default="b")
+    else:
+        plot = _bar_plot(series, use_ref, stacked, bar_dir)
+        axes = _axes()
+        legend_xml = _legend_xml(legend, default="b")
+
+    return (_DECL + '<c:chartSpace xmlns:c="%s" xmlns:a="%s" xmlns:r="%s">'
+            '<c:chart>%s<c:plotArea><c:layout/>%s%s</c:plotArea>%s'
+            '<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart>'
+            '%s</c:chartSpace>'
+            % (_C, _A, _R, _title_xml(title), plot, axes, legend_xml,
+               ('<c:externalData r:id="%s"><c:autoUpdate val="0"/>'
+                '</c:externalData>' % data_rid) if data_rid else ""))
+
+
+def chart_reference(prefix, rid):
+    """payload для graphic_frame: ссылка на chart part через r:id."""
+    return ('<c:chart xmlns:c="%s" xmlns:r="%s" r:id="%s"/>' % (_C, _R, rid))
+
+
+# --------------------------------------------------------------------------
+# Встроенный xlsx с данными диаграммы (для редактируемости: «Изменить данные»)
+# --------------------------------------------------------------------------
+def _col_letter(idx0):
+    """0->A, 1->B, ... 25->Z, 26->AA (для номера столбца)."""
+    s = ""
+    n = idx0
+    while True:
+        s = chr(65 + n % 26) + s
+        n = n // 26 - 1
+        if n < 0:
+            break
+    return s
+
+
+def chart_embedded_xlsx(chart_type, title, series, budget):
+    """Минимальный самодостаточный .xlsx с данными диаграммы (байты).
+
+    Раскладка: A2..A(N+1) — категории; столбцы B, C… — серии (имя в строке 1,
+    значения ниже). Office открывает его по «Изменить данные», правка чисел
+    перерисовывает график. Пакет собирается напрямую (zipfile) без зависимости
+    от sml — чтобы не плодить циклы импорта.
+    """
+    budget.stress(1)
+    import zipfile
+    import io as _io
+    budget.stress(1)
+
+    # категории берём из первой серии (у всех серий общая ось категорий)
+    cats = series[0].cats if series else []
+    nrows = len(cats)
+    ncols = len(series)
+
+    # sheet1.xml: строки данных
+    rows_xml = []
+    # строка 1: заголовки серий (A1 пусто, B1.. имена)
+    cells = ['<c r="A1" t="inlineStr"><is><t></t></is></c>']
+    for ci, ser in enumerate(series):
+        col = _col_letter(ci + 1)
+        nm = xml_escape(ser.name or ("Series %d" % (ci + 1)))
+        cells.append('<c r="%s1" t="inlineStr"><is><t>%s</t></is></c>'
+                     % (col, nm))
+    rows_xml.append('<row r="1">%s</row>' % "".join(cells))
+    # строки данных
+    for ri in range(nrows):
+        r = ri + 2
+        cells = ['<c r="A%d" t="inlineStr"><is><t>%s</t></is></c>'
+                 % (r, xml_escape(str(cats[ri])))]
+        for ci, ser in enumerate(series):
+            col = _col_letter(ci + 1)
+            val = ser.vals[ri] if ri < len(ser.vals) else 0
+            cells.append('<c r="%s%d"><v>%s</v></c>' % (col, r, _fmt_num(val)))
+        rows_xml.append('<row r="%d">%s</row>' % (r, "".join(cells)))
+
+    last_col = _col_letter(ncols)
+    dim = "A1:%s%d" % (last_col, nrows + 1)
+    sheet = (_DECL + '<worksheet xmlns="%s" xmlns:r="%s">'
+             '<dimension ref="%s"/><sheetData>%s</sheetData></worksheet>'
+             % ("http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+                _R, dim, "".join(rows_xml)))
+
+    workbook = (_DECL + '<workbook xmlns="%s" xmlns:r="%s"><sheets>'
+                '<sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>'
+                % ("http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+                   _R))
+
+    wb_rels = (_DECL + '<Relationships xmlns="%s">'
+               '<Relationship Id="rId1" Type="%s/worksheet" '
+               'Target="worksheets/sheet1.xml"/></Relationships>'
+               % ("http://schemas.openxmlformats.org/package/2006/relationships",
+                  "http://schemas.openxmlformats.org/officeDocument/2006/"
+                  "relationships"))
+
+    content_types = (_DECL + '<Types xmlns="%s">'
+                     '<Default Extension="rels" ContentType="application/'
+                     'vnd.openxmlformats-package.relationships+xml"/>'
+                     '<Default Extension="xml" ContentType="application/xml"/>'
+                     '<Override PartName="/xl/workbook.xml" ContentType='
+                     '"application/vnd.openxmlformats-officedocument.'
+                     'spreadsheetml.sheet.main+xml"/>'
+                     '<Override PartName="/xl/worksheets/sheet1.xml" '
+                     'ContentType="application/vnd.openxmlformats-officedocument.'
+                     'spreadsheetml.worksheet+xml"/></Types>'
+                     % "http://schemas.openxmlformats.org/package/2006/content-types")
+
+    root_rels = (_DECL + '<Relationships xmlns="%s"><Relationship Id="rId1" '
+                 'Type="%s/officeDocument" Target="xl/workbook.xml"/>'
+                 '</Relationships>'
+                 % ("http://schemas.openxmlformats.org/package/2006/relationships",
+                    "http://schemas.openxmlformats.org/officeDocument/2006/"
+                    "relationships"))
+
+    buf = _io.BytesIO()
+    zf = zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED)
+    zf.writestr("[Content_Types].xml", content_types)
+    zf.writestr("_rels/.rels", root_rels)
+    zf.writestr("xl/workbook.xml", workbook)
+    zf.writestr("xl/_rels/workbook.xml.rels", wb_rels)
+    zf.writestr("xl/worksheets/sheet1.xml", sheet)
+    zf.close()
+    return buf.getvalue()
+
+
+# --------------------------------------------------------------------------
+# Единая регистрация диаграммы в пакете (общая для pptx/docx/xlsx)
+# --------------------------------------------------------------------------
+def register_chart(pkg, fmt, n, chart_type, title, series, budget):
+    """Зарегистрировать РЕДАКТИРУЕМУЮ диаграмму в пакете: chart part +
+    встроенный xlsx с данными + связь между ними. Формат-НЕЗАВИСИМАЯ часть —
+    одна на pptx/docx/xlsx (разнятся только рецепты путей part_spec и способ,
+    которым формат ССЫЛАЕТСЯ на chart part — это делает вызывающий).
+
+    fmt: "pptx" | "docx" | "xlsx" (выбирает рецепты частей).
+    n:   сквозной номер диаграммы в документе.
+    Возвращает путь chart part (напр. "ppt/charts/chart1.xml") — вызывающий
+    создаёт на него отношение своей обёрткой (graphicFrame/drawing/anchor).
+    """
+    # 1. chart part + встроенный xlsx с данными
+    budget.stress(1)
+    cpart, cct, _crt = part_spec(fmt + ".chart", n=n)
+    xpart, xct, _xrt = part_spec(fmt + ".chartData", n=n)
+    pkg.add_part(xpart, xct, chart_embedded_xlsx(chart_type, title, series,
+                                                 budget))
+    # 2. связь chart -> xlsx (в rels самого chart part; отсюда externalData)
+    data_rid = "rId1"
+    pkg.add_rel(cpart, data_rid, "package",
+                "../embeddings/" + xpart.rsplit("/", 1)[-1])
+    # 3. chart part со ссылкой на данные (strRef/numRef + externalData)
+    pkg.add_part(cpart, cct, chart_xml(chart_type, title, series, budget,
+                                       data_rid=data_rid))
+    return cpart
+
+
+# --------------------------------------------------------------------------
+# Публичный API: гибкий строитель диаграмм
+# --------------------------------------------------------------------------
+class Chart:
+    """Программный конструктор диаграммы (строитель-цепочка).
+
+        chart = (Chart("bar", title="Продажи")
+                 .add_series("2024", [("Q1", 100), ("Q2", 150)], color="4472C4")
+                 .add_series("2025", [("Q1", 120), ("Q2", 180)], color="ED7D31")
+                 .set_legend("bottom"))
+
+    Вставляется в документ как объект (через objects={ref: chart}) или напрямую
+    в разметке <chart>. Тип объекта распознаётся при вставке — диаграмма
+    встаёт в свой контейнер (graphicFrame в pptx, drawing в docx, anchor в xlsx),
+    во всех форматах РЕДАКТИРУЕМАЯ (встроенный Excel с данными).
+    """
+    __slots__ = ("kind", "title", "series", "legend", "stacked",
+                 "bar_dir", "smooth")
+
+    def __init__(self, kind="bar", title=None):
+        if kind not in CHART_TYPES:
+            raise UnsupportedError("unknown chart kind: %r" % kind)
+        self.kind = kind
+        self.title = title
+        self.series = []
+        self.legend = None              # None -> по умолчанию для типа; "none"/"top"/…
+        self.stacked = False            # bar/area: накопление
+        self.bar_dir = "col"            # bar: "col" (столбцы) | "bar" (полосы)
+        self.smooth = False             # line: сглаживание
+
+    def add_series(self, name, points, color=None):
+        """Добавить серию. points — [(категория, значение), ...] или {cat: val}.
+        color — hex 'RRGGBB' (без #). Возвращает self (цепочка)."""
+        ser = Series(name, color)
+        if isinstance(points, dict):
+            items = list(points.items())
+        else:
+            items = list(points)
+        for cat, val in items:
+            ser.add_point(cat, val)
+        if ser.vals:
+            self.series.append(ser)
+        return self
+
+    def set_legend(self, pos):
+        """Позиция легенды: 'none' | 'top' | 'bottom' | 'left' | 'right'."""
+        self.legend = pos
+        return self
+
+    def set_stacked(self, on=True):
+        """bar/area: накопление серий друг на друга."""
+        self.stacked = bool(on)
+        return self
+
+    def set_bar_direction(self, direction):
+        """bar: 'col' (вертикальные столбцы) | 'bar' (горизонтальные полосы)."""
+        self.bar_dir = direction
+        return self
+
+    def to_xml(self, budget, data_rid=None):
+        """chart part XML (c:chartSpace) с текущими настройками."""
+        budget.stress(1)
+        return chart_xml(self.kind, self.title, self.series, budget,
+                         data_rid=data_rid, legend=self.legend,
+                         stacked=self.stacked, bar_dir=self.bar_dir,
+                         smooth=self.smooth)
+
+    def embedded_xlsx(self, budget):
+        """Байты встроенного xlsx с данными (для редактируемости)."""
+        budget.stress(1)
+        return chart_embedded_xlsx(self.kind, self.title, self.series, budget)
+
+
+def _register_chart_obj(pkg, fmt, n, chart, budget):
+    """Регистрация РЕДАКТИРУЕМОЙ диаграммы из Chart-объекта (с его настройками:
+    legend/stacked/bar_dir/smooth). Как register_chart, но chart XML берётся из
+    chart.to_xml() — чтобы опции объекта попали в part. Возвращает путь chart part."""
+    budget.stress(1)
+    cpart, cct, _crt = part_spec(fmt + ".chart", n=n)
+    xpart, xct, _xrt = part_spec(fmt + ".chartData", n=n)
+    pkg.add_part(xpart, xct, chart.embedded_xlsx(budget))
+    data_rid = "rId1"
+    pkg.add_rel(cpart, data_rid, "package",
+                "../embeddings/" + xpart.rsplit("/", 1)[-1])
+    pkg.add_part(cpart, cct, chart.to_xml(budget, data_rid=data_rid))
+    return cpart
+
+# ---- ooxml_docstyle ----
+_TWIPS = 20.0        # пунктов -> twips (1/20 pt)
+
+
+class DocStyle(object):
+    """Оформление документа DOCX. None у поля — «как в теме/по умолчанию
+    Word» (писатель тогда пишет прежний вариант)."""
+
+    __slots__ = ("font", "heading_font", "font_size", "line_pt",
+                 "space_after", "first_indent", "heading_sizes",
+                 "heading_bold", "heading_color", "page", "margins",
+                 "page_numbers",
+                 "page_number_skip_first")
+
+    def __init__(self):
+        self.font = None                 # None — шрифт темы (minorHAnsi)
+        self.heading_font = None         # None — шрифт темы (majorHAnsi)
+        self.font_size = 11.0            # прежнее w:sz 22
+        self.line_pt = None              # None — прежний множитель 259/240
+        self.space_after = 8.0           # прежнее w:after 160
+        self.first_indent = None         # прежде — не задавался
+        self.heading_sizes = {1: 16.0, 2: 13.0, 3: 11.0}   # прежний _HEADING
+        self.heading_bold = True
+        #: None — акцентный цвет темы (прежнее поведение); иначе "RRGGBB"
+        #: (ГОСТ — чёрные заголовки "000000").
+        self.heading_color = None
+        self.page = None                 # None — размер из <section size>
+        self.margins = (56.7, 56.7, 56.7, 56.7)             # прежние 1134 twips
+        self.page_numbers = None
+        self.page_number_skip_first = False
+
+    @classmethod
+    def default(cls):
+        return cls()
+
+    @classmethod
+    def from_profile(cls, profile):
+        """Словарь профиля (схема в шапке) поверх умолчаний."""
+        style = cls()
+        if not profile:
+            return style
+        for key in ("font", "heading_font", "font_size", "line_pt",
+                    "space_after", "first_indent", "heading_color", "page",
+                    "margins", "page_numbers", "page_number_skip_first"):
+            if profile.get(key) is not None:
+                setattr(style, key, profile[key])
+        if profile.get("heading_sizes"):
+            sizes = dict(style.heading_sizes)
+            sizes.update({int(k): float(v)
+                          for k, v in profile["heading_sizes"].items()})
+            style.heading_sizes = sizes
+        if profile.get("heading_bold") is not None:
+            style.heading_bold = bool(profile["heading_bold"])
+        if style.heading_font is None:
+            style.heading_font = style.font
+        return style
+
+    @classmethod
+    def from_named_profile(cls, name, overrides=None):
+        """Именованный профиль (например, "gost-7.32") -> DocStyle.
+
+        Профили ГОСТ живут в самодостаточной либе microdocx (решение
+        автора); здесь — РЕЖИМ при её наличии рядом: берём её данные
+        (microdocx.docx_profile -> словарь) и применяем в своём писателе
+        (колонтитулы, фигуры, диаграммы остаются). Нет microdocx — понятная
+        ошибка, а не тихое оформление по умолчанию."""
+        gost = host_library("microdocx")
+        if gost is None:
+            raise UnsupportedError(
+                "profile %r requires the microdocx library (GOST styling), "
+                "which is not available; export without a profile or "
+                "provide microdocx" % name)
+        if not hasattr(gost, "docx_profile"):
+            raise UnsupportedError("microdocx without docx_profile: outdated version")
+        foreign = getattr(gost, "MicroError", ())
+        try:
+            profile = gost.docx_profile(name, overrides)
+        except foreign as e:
+            # Граница либ: её классы нашим `except` не ловятся (§2.5).
+            raise own_error(e) from e
+        return cls.from_profile(profile)
+
+    # --- в единицах OOXML ------------------------------------------------
+    @staticmethod
+    def twips(pt):
+        return int(round(pt * _TWIPS))
+
+    @staticmethod
+    def half_points(pt):
+        return int(round(pt * 2.0))
+
+# ---- ooxml_pml ----
+_P = "http://schemas.openxmlformats.org/presentationml/2006/main"
+_A = NS["a"]      # пространство DrawingML — из общего словаря ooxml_xml
+_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+_NS = 'xmlns:p="%s" xmlns:a="%s" xmlns:r="%s"' % (_P, _A, _R)
+
+# Размеры слайда в EMU. Высота одна, меняется ширина.
+SLIDE_SIZES = {
+    "16:9": (12192000, 6858000),
+    "16:10": (10972800, 6858000),
+    "4:3": (9144000, 6858000),
+}
+
+# Плейсхолдеры — долями слайда, чтобы работало и для 4:3.
+_PH_BOX = {
+    "title":    (0.069, 0.053, 0.863, 0.193),
+    "body":     (0.069, 0.266, 0.863, 0.634),
+    "ctrTitle": (0.069, 0.300, 0.863, 0.250),
+    "subTitle": (0.069, 0.580, 0.863, 0.200),
+}
+
+LAYOUTS = ("title", "title-content", "blank")
+
+# Кегли уровней списка (pt), как в стандартных темах PowerPoint.
+_BODY_SIZES = (28, 24, 20, 18, 18)
+
+# В HTML подряд идущие пробелы/переводы строк схлопываются в один пробел.
+# Без этого «Методика\n        » уехала бы в слайд второй строкой.
+_WS = re.compile(r"\s+")
+
+
+def _kids(node, tag):
+    return [c for c in node.children if c.is_element() and c.tag == tag]
+
+
+def _first(node, *tags):
+    for c in node.children:
+        if c.is_element() and c.tag in tags:
+            return c
+    return None
+
+
+def _text_of(node):
+    out, stack = [], [node]
+    while stack:
+        n = stack.pop()
+        if n.is_element():
+            stack.extend(reversed(n.children))
+        elif n.text:
+            out.append(n.text)
+    return "".join(out).strip()
+
+
+_INLINE_MARK = {"b": "bold", "strong": "bold", "i": "italic", "em": "italic",
+                "u": "underline", "code": "code"}
+
+
+def _runs(node, size, base=None, *, budget):
+    """Инлайн-разметка узла -> прогоны текста (пробелы схлопнуты)."""
+    budget.stress(1)
+    out, base = [], dict(base or {})
+
+    def walk(n, marks, font):
+        if n.kind == "text":
+            # пробельный текст НЕ выбрасывается: между «</b> <i>» это пробел
+            # между словами (правило white-space — ниже, по строкам)
+            if n.text:
+                run = dict(base, text=n.text, size=size)
+                for m in marks:
+                    if m == "code":
+                        run["font"] = "Consolas"
+                    else:
+                        run[m] = True
+                if font:
+                    # явный шрифт главнее моноширинного у code; ЛЮБОЕ имя
+                    run["font"] = font
+                out.append(run)
+            return
+        if n.tag == "br":                        # перенос строки внутри фигуры
+            out.append({"break": True})
+            return
+        mark = _INLINE_MARK.get(n.tag)
+        # font-family наследуется вниз по дереву, как в CSS (общее правило
+        # ir_style.font_family_name — то же, что у docx и xlsx)
+        own = font_family_name(_style_of(n, budget).get("font-family"))
+        # code задаёт своё (моноширинное) семейство НА СЕБЕ — как стиль
+        # браузера: унаследованный шрифт его не перекрывает, свой — да.
+        inherited = own or (None if mark == "code" else font)
+        for c in n.children:
+            walk(c, marks + [mark] if mark else marks, inherited)
+
+    top = font_family_name(_style_of(node, budget).get("font-family"))
+    for child in node.children:
+        if child.is_element() and child.tag in ("ul", "ol", "notes"):
+            continue
+        walk(child, [], top)
+    # CSS white-space: normal (ОДНО правило, ir_style) — по КАЖДОЙ строке:
+    # перенос <br> — граница строки, пробелы у него обрезаются, как в CSS.
+    result, line = [], []
+
+    def flush():
+        texts = collapse_white_space([r["text"] for r in line])
+        result.extend(dict(r, text=t) for r, t in zip(line, texts) if t)
+        del line[:]
+
+    for run in out:
+        if run.get("break"):
+            flush()
+            result.append(run)
+        else:
+            line.append(run)
+    flush()
+    return result
+
+
+# --------------------------------------------------------------------------
+# style="..." -> геометрия и оформление
+# --------------------------------------------------------------------------
+def _style_of(node, budget, strict=False):
+    """style="..." -> словарь. Щадящий режим: неизвестное свойство игнорируется."""
+    budget.stress(1)
+    raw = node.attrs.get("style", "")
+    return parse_declarations(raw, budget, strict) if raw else {}
+
+
+def _len_pt(value, default=None, *, budget):
+    budget.stress(1)
+    if value is None:
+        return default
+    if hasattr(value, "to_pt"):
+        return value.to_pt()
+    if isinstance(value, (int, float)):
+        return float(value)
+    s = str(value).strip()
+    if s.endswith("%"):
+        raise UnsupportedError("percent lengths not supported in slides")
+    return parse_length(s, budget=budget).to_pt()
+
+
+def _abs_box(style, strict=False, *, budget):
+    """position:absolute + left/top/width/height -> (x, y, w, h) в пунктах."""
+    budget.stress(1)
+    need = ("left", "top", "width", "height")
+    if any(k not in style for k in need):
+        if strict:
+            raise MalformedError("absolute box needs left/top/width/height")
+        return None
+    return tuple(_len_pt(style[k], budget=budget) for k in need)
+
+
+def _color_of(value):
+    """Цвет CSS -> цвет DrawingML: ('scheme', слот) для «scheme-accent1»;
+    «#RRGGBBAA» — как есть (альфу вынет srgb/_norm_hex); иначе css_hex
+    (None — цвета нет: none/transparent)."""
+    s = value if isinstance(value, (tuple, list)) else str(value).strip()
+    if isinstance(s, str) and s.startswith("scheme-"):   # ссылка на слот темы
+        return ("scheme", s[len("scheme-"):])
+    if isinstance(s, str) and len(s.lstrip("#")) == 8:
+        return s.lstrip("#")
+    return css_hex(s)
+
+
+def _gradient_of(css, strict=False, *, budget):
+    """linear-gradient(180deg, #A 0%, #B 100%) -> a:gradFill."""
+    budget.stress(1)
+    inner = css[css.index("(") + 1:css.rindex(")")]
+    parts = [p.strip() for p in inner.split(",")]
+    angle_css = 180.0
+    if parts and parts[0].endswith("deg"):
+        angle_css = float(parts[0][:-3])
+        parts = parts[1:]
+    if len(parts) < 2:
+        if strict:
+            raise MalformedError("gradient needs two colour stops")
+        return None
+    stops = []
+    for i, p in enumerate(parts):
+        bits = p.split()
+        pos = (float(bits[1].rstrip("%")) / 100.0 if len(bits) > 1
+               else i / float(len(parts) - 1))
+        stops.append((pos, bits[0].lstrip("#")))
+    return fill_gradient(stops, css_angle_to_ooxml(angle_css), budget=budget)
+
+
+def _fill_of(style, strict=False, *, budget):
+    budget.stress(1)
+    bg = style.get("background")
+    if bg is None:
+        bg = style.get("background-color")
+    if bg is None:
+        return None
+    if isinstance(bg, str) and bg.strip().startswith("linear-gradient"):
+        return _gradient_of(bg, strict, budget=budget)
+    colour = _color_of(bg)
+    if colour is None:                       # none/transparent — без заливки
+        return None
+    opacity = style.get("opacity")
+    alpha = float(opacity) if opacity is not None else None
+    return fill_solid(colour, alpha)
+
+
+def _stroke_of(style, strict=False, *, budget):
+    budget.stress(1)
+    border = style.get("border")
+    if border is None:
+        return None
+    bits = str(border).split()
+    width = _len_pt(bits[0], budget=budget) if bits else 1.0
+    kind = bits[1] if len(bits) > 1 else "solid"
+    colour = (_color_of(bits[2]) if len(bits) > 2 else None) or "000000"
+    try:
+        return line(width, colour, kind)
+    except UnsupportedError:
+        if strict:
+            raise
+        return line(width, colour, "solid")
+
+
+def _effects_of(style, *, budget):
+    budget.stress(1)
+    sh = style.get("box-shadow")
+    if not sh:
+        return None
+    bits = str(sh).split()
+    dx = _len_pt(bits[0], budget=budget) if len(bits) > 0 else 3.0
+    dy = _len_pt(bits[1], budget=budget) if len(bits) > 1 else 3.0
+    blur = _len_pt(bits[2], budget=budget) if len(bits) > 2 else 5.0
+    colour = (_color_of(bits[3]) if len(bits) > 3 else None) or "000000"
+    return shadow(dx, dy, blur, colour, 0.4)
+
+
+def _rotation_of(style):
+    tr = style.get("transform")
+    if not tr or "rotate" not in str(tr):
+        return 0.0
+    s = str(tr)
+    return float(s[s.index("(") + 1:s.index(")")].replace("deg", "").strip())
+
+
+# --------------------------------------------------------------------------
+# Мастер, макеты, заметки
+# --------------------------------------------------------------------------
+def _ph_shape(sid, ph_type, idx, box, w, h):
+    x, y, cx, cy = box
+    return ('<p:sp><p:nvSpPr><p:cNvPr id="%d" name="%s"/>'
+            '<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr>'
+            '<p:nvPr><p:ph type="%s"%s/></p:nvPr></p:nvSpPr>'
+            '<p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm>'
+            '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>'
+            '<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="ru-RU"/></a:p>'
+            '</p:txBody></p:sp>'
+            % (sid, ph_type, ph_type,
+               ' idx="%d"' % idx if idx is not None else "",
+               int(x * w), int(y * h), int(cx * w), int(cy * h)))
+
+
+def _master_xml(w, h, *, budget):
+    budget.stress(1)
+    levels = "".join(
+        '<a:lvl%dpPr marL="%d" indent="-228600"><a:buFont typeface="Arial"/>'
+        '<a:buChar char="\u2022"/><a:defRPr sz="%d">'
+        '<a:solidFill><a:schemeClr val="tx1"/></a:solidFill>'
+        '<a:latin typeface="+mn-lt"/></a:defRPr></a:lvl%dpPr>'
+        % (i + 1, 228600 * (i + 1), _BODY_SIZES[i] * 100, i + 1)
+        for i in range(5))
+    shapes = (_ph_shape(2, "title", None, _PH_BOX["title"], w, h)
+              + _ph_shape(3, "body", 1, _PH_BOX["body"], w, h))
+    layout_ids = "".join('<p:sldLayoutId id="%d" r:id="rId%d"/>'
+                         % (2147483649 + i, i + 1) for i in range(len(LAYOUTS)))
+    return (_DECL + '<p:sldMaster %s><p:cSld>'
+            '<p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg>'
+            '%s</p:cSld>'
+            '<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" '
+            'accent2="accent2" accent3="accent3" accent4="accent4" '
+            'accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>'
+            '<p:sldLayoutIdLst>%s</p:sldLayoutIdLst>'
+            '<p:txStyles>'
+            '<p:titleStyle><a:lvl1pPr algn="l"><a:defRPr sz="4000" b="1">'
+            '<a:solidFill><a:schemeClr val="tx1"/></a:solidFill>'
+            '<a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle>'
+            '<p:bodyStyle>%s</p:bodyStyle>'
+            '<p:otherStyle><a:defPPr><a:defRPr lang="ru-RU"/></a:defPPr>'
+            '</p:otherStyle></p:txStyles></p:sldMaster>'
+            % (_NS, sp_tree("p", [shapes], budget=budget), layout_ids, levels))
+
+
+def _layout_xml(kind, w, h, *, budget):
+    budget.stress(1)
+    if kind == "title":
+        shapes = (_ph_shape(2, "ctrTitle", None, _PH_BOX["ctrTitle"], w, h)
+                  + _ph_shape(3, "subTitle", 1, _PH_BOX["subTitle"], w, h))
+        ltype, name = "title", "Titulnyi"
+    elif kind == "title-content":
+        shapes = (_ph_shape(2, "title", None, _PH_BOX["title"], w, h)
+                  + _ph_shape(3, "body", 1, _PH_BOX["body"], w, h))
+        ltype, name = "obj", "Zagolovok i obekt"
+    elif kind == "blank":
+        shapes, ltype, name = "", "blank", "Pustoy"
+    else:
+        raise UnsupportedError("unknown layout: %r" % kind)
+    return (_DECL + '<p:sldLayout %s type="%s" preserve="1">'
+            '<p:cSld name="%s">%s</p:cSld>'
+            '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>'
+            % (_NS, ltype, name, sp_tree("p", [shapes] if shapes else [], budget=budget)))
+
+
+def _notes_xml(text, budget):
+    budget.stress(1)
+    body = text_body([{"align": "left", "runs": [{"text": text, "size": 12}]}],
+                     anchor="top", budget=budget)
+    sp = ('<p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/>'
+          '<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr>'
+          '<p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>'
+          '<p:spPr/><p:txBody>%s</p:txBody></p:sp>' % body)
+    return (_DECL + '<p:notes %s><p:cSld>%s</p:cSld>'
+            '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>'
+            % (_NS, sp_tree("p", [sp], budget=budget)))
+
+
+# --------------------------------------------------------------------------
+# Слайд
+# --------------------------------------------------------------------------
+def _ph_text_shape(sid, ph_type, idx, paragraphs, anchor="top", *, budget):
+    """Плейсхолдер с текстом: кегль и маркеры наследуются от мастера."""
+    budget.stress(1)
+    body = text_body(paragraphs, anchor=anchor, budget=budget)
+    return ('<p:sp><p:nvSpPr><p:cNvPr id="%d" name="%s"/>'
+            '<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr>'
+            '<p:nvPr><p:ph type="%s"%s/></p:nvPr></p:nvSpPr>'
+            '<p:spPr/><p:txBody>%s</p:txBody></p:sp>'
+            % (sid, ph_type, ph_type,
+               ' idx="%d"' % idx if idx is not None else "", body))
+
+
+def _list_paragraphs(node, level, out, budget):
+    """<ul>/<ol> -> абзацы с уровнями. Вложенность жжётся эмерджентно (§15)."""
+    budget.stress(1)
+    budget.descend()
+    try:
+        for li in _kids(node, "li"):
+            size = _BODY_SIZES[min(level, len(_BODY_SIZES) - 1)]
+            runs = _runs(li, size, budget=budget)
+            if runs:
+                out.append({"runs": runs, "level": level, "align": "left"})
+            for sub in li.children:
+                if sub.is_element() and sub.tag in ("ul", "ol"):
+                    _list_paragraphs(sub, level + 1, out, budget)
+    finally:
+        budget.ascend()
+
+
+
+
+class SvgInOfficeWarning(UserWarning):
+    """SVG положен в pptx как есть (нет microimg для растра): Microsoft
+    Office отображает SVG криво (градиенты, прозрачность)."""
+
+
+#: Режимы SVG в pptx при ОТСУТСТВИИ microimg (с ней SVG всегда растр):
+#:   "native" — (а) положить SVG как есть (svgBlip + прозрачный PNG-дубль) и
+#:              ПРЕДУПРЕДИТЬ SvgInOfficeWarning — ПО УМОЛЧАНИЮ;
+#:   "error"  — (б) отказать понятной ошибкой.
+SVG_FALLBACK_MODES = ("native", "error")
+SVG_FALLBACK_DEFAULT = "native"
+
+_SVG_IN_OFFICE_TEXT = (
+    "SVG placed into pptx as is: rasterization needs microimg, which is "
+    "not available. Microsoft Office renders SVG incorrectly (gradients, "
+    "transparency turn black). Install microimg or use svg_fallback='error'.")
+
+
+def _make_transparent_png(w=1, h=1, *, budget):
+    """Прозрачный PNG w x h (RGBA all-zero) — fallback-дубль для svgBlip.
+    Размер БЕРЁТСЯ ПО SVG: заглушка 1x1 при показе PNG-дубля растягивается и
+    рендереры теряют alpha на upscale -> ЧЁРНЫЙ прямоугольник (это и был баг).
+    PNG реального размера не апскейлится -> остаётся прозрачным.
+
+    Кепа стороны нет (прежде min(…, 2048) — «разумный потолок»): сырой
+    буфер заряжается кортизолом ДО построения, заявленный размер SVG —
+    худшее, чему верим (§25); сжатый результат мал."""
+    budget.stress(1)
+    w = max(1, int(w))
+    h = max(1, int(h))
+    raw_bytes = h * (1 + 4 * w)
+    budget.stress(1)
+    budget.charge(raw_bytes)
+    try:
+        row = b"\x00" + b"\x00\x00\x00\x00" * w    # фильтр 0 + w прозрачных RGBA
+        raw = row * h
+        return _png_chunks(w, h, _zlib.compress(raw))
+    finally:
+        budget.release(raw_bytes)
+
+
+def _png_chunks(w, h, idat, colour=6):
+    def _ch(tag, data):
+        c = tag + data
+        return (_struct.pack(">I", len(data)) + c
+                + _struct.pack(">I", _zlib.crc32(c) & 0xFFFFFFFF))
+    return (b"\x89PNG\r\n\x1a\n"
+            + _ch(b"IHDR", _struct.pack(">IIBBBBB", w, h, 8, colour, 0, 0, 0))
+            + _ch(b"IDAT", idat)
+            + _ch(b"IEND", b""))
+
+
+def _bgra_to_png(w, h, bgra, budget):
+    """Сырой BGRA-холст -> PNG (RGBA). Кодирует писатель: растр — её
+    render_svg (сырые байты), а PNG нужен формату pptx."""
+    budget.stress(1)
+    budget.stress((w * h) // 4096)                 # пиксели — пачкой (§22)
+    raw_bytes = h * (1 + 4 * w)
+    budget.charge(raw_bytes)
+    try:
+        out = bytearray()
+        stride = 4 * w
+        for y in range(h):
+            row = bgra[y * stride:(y + 1) * stride]
+            rgba = bytearray(row)
+            rgba[0::4] = row[2::4]
+            rgba[2::4] = row[0::4]
+            out += b"\x00" + rgba
+        return _png_chunks(w, h, _zlib.compress(bytes(out)))
+    finally:
+        budget.release(raw_bytes)
+
+
+def _svg_raster_png(svg_data, budget):
+    """SVG -> PNG для pptx растром ЕЁ render_svg (на нашем существе) или
+    None, если microimg нет (решает флаг svg_fallback). Наш растеризатор-
+    «превью» выпилен. Битый SVG -> прозрачный PNG размера SVG (не чёрный)."""
+    budget.stress(1)
+    mi = host_library("microimg")
+    if mi is None:
+        return None
+    txt = (svg_data.decode("utf-8", "replace")
+           if isinstance(svg_data, (bytes, bytearray)) else svg_data)
+    w, h = svg_pixel_size(txt)
+    fit = max(int(w * _SVG_RASTER_SCALE), int(h * _SVG_RASTER_SCALE), 1)
+    canvas = microimg_call(budget, mi, mi.render_svg, txt,
+                           homeostasis=MicroimgOrganism(budget, mi),
+                           fit_max=fit)
+    if canvas is None:
+        return _make_transparent_png(w, h, budget=budget)
+    return _bgra_to_png(canvas.width, canvas.height, bytes(canvas.data),
+                        budget)
+
+
+def _svg_pixel_size(data):
+    """Размер SVG в пикселях из width/height или viewBox. Дефолт 300x200."""
+    try:
+        txt = data.decode("utf-8", "replace") if isinstance(data, bytes) else data
+    except INPUT_ERRORS:
+        return (300, 200)
+    m = _re.search(r"<svg\b[^>]*", txt)
+    head = m.group(0) if m else ""
+    wm = _re.search(r"\bwidth=['\"]([\d.]+)", head)
+    hm = _re.search(r"\bheight=['\"]([\d.]+)", head)
+    if wm and hm:
+        return (int(float(wm.group(1))), int(float(hm.group(1))))
+    vb = _re.search(r"\bviewBox=['\"]([\d.\s,+-]+)['\"]", head)
+    if vb:
+        parts = [float(x) for x in vb.group(1).replace(",", " ").split()]
+        if len(parts) == 4:
+            return (int(parts[2]), int(parts[3]))
+    return (300, 200)
+
+
+# Чёткость растеризации SVG: множитель к натуральному размеру (2.0 = вдвое).
+# Больше = чётче и тяжелее. Антиалиасинг ВСЕГДА включён.
+_SVG_RASTER_SCALE = 2.0
+
+
+def _free_shape(node, sid, style, images, blobs, pkg, rels, strict, budget):
+    """Свободный объект слайда: <shape> или <img> с position:absolute."""
+    budget.stress(1)
+    box = _abs_box(style, strict, budget=budget)
+    if box is None:
+        return None
+    x, y, w, h = box
+    rot = _rotation_of(style)
+
+    if node.tag == "img":
+        src = node.attrs.get("src", "")
+        spec = resolve_image_ref(src, blobs, images, budget=budget)
+        if spec is None:
+            if strict:
+                raise MalformedError("unknown image ref: %r" % src)
+            return None
+        kind, data = spec[0], spec[1]
+        if kind == "svg":
+            # SVG внутри pptx НЕНАДЁЖЕН: PowerPoint чернит его на градиентах и
+            # opacity (баг Microsoft). Поэтому при microimg SVG РАСТРИРУЕТСЯ
+            # её render_svg (на нашем существе) и кладётся ТОЛЬКО PNG. Наш
+            # растеризатор-«превью» выпилен.
+            png_bytes = _svg_raster_png(data, budget)
+            if png_bytes is not None:
+                png_part = pkg.add_blob(png_bytes, "png", root="ppt")
+                png_rid = "rId%d" % (100 + len(rels))
+                rels.append((png_rid, "image",
+                             "../media/" + png_part.rsplit("/", 1)[-1]))
+                return picture("p", sid, "pic", xfrm(x, y, w, h, rot),
+                               png_rid, budget=budget)
+            # microimg нет — режим флага svg_fallback (решение автора).
+            if getattr(pkg, "svg_fallback", SVG_FALLBACK_DEFAULT) == "error":
+                raise MalformedError(
+                    "SVG in pptx: rasterization needs microimg, which is not "
+                    "available (svg_fallback='error')")
+            # (а) по умолчанию: SVG как есть (svgBlip) + прозрачный PNG-дубль
+            # размера SVG — и ПРЕДУПРЕЖДЕНИЕ, что Office рисует SVG криво.
+            host_warn(SvgInOfficeWarning(_SVG_IN_OFFICE_TEXT))
+            sw, sh = _svg_pixel_size(data)
+            png_part = pkg.add_blob(_make_transparent_png(sw, sh, budget=budget),
+                                    "png", root="ppt")
+            png_rid = "rId%d" % (100 + len(rels))
+            rels.append((png_rid, "image",
+                         "../media/" + png_part.rsplit("/", 1)[-1]))
+            svg_part = pkg.add_blob(data, "svg", root="ppt")
+            svg_rid = "rId%d" % (100 + len(rels))
+            rels.append((svg_rid, "image",
+                         "../media/" + svg_part.rsplit("/", 1)[-1]))
+            return picture("p", sid, "pic", xfrm(x, y, w, h, rot), png_rid,
+                           svg_rid=svg_rid, budget=budget)
+        part = pkg.add_blob(data, kind, root="ppt")
+        rid = "rId%d" % (100 + len(rels))
+        rels.append((rid, "image", "../media/" + part.rsplit("/", 1)[-1]))
+        return picture("p", sid, "pic", xfrm(x, y, w, h, rot), rid, budget=budget)
+
+    geom_name = node.attrs.get("geom", "rect")
+    radius = style.get("border-radius")
+    if radius is not None and geom_name == "rect":
+        geom_name = "roundRect"
+    adjust = ({"adj": radius_to_adj(_len_pt(radius, budget=budget), w, h)}
+              if radius is not None and geom_name == "roundRect" else None)
+
+    fill = _fill_of(style, strict, budget=budget) or fill_none()
+    stroke = _stroke_of(style, strict, budget=budget) or line_none()
+    effects = _effects_of(style, budget=budget)
+
+    runs = _runs(node, _len_pt(style.get("font-size"), 18, budget=budget), budget=budget)
+    colour = _color_of(style["color"]) if style.get("color") is not None \
+        else None
+    if colour is not None:
+        for r in runs:
+            r["color"] = colour
+    if style.get("font-weight") == "bold":
+        for r in runs:
+            r["bold"] = True
+    align = str(style.get("text-align", "center"))
+    anchor = str(style.get("vertical-align", "middle"))
+    body = text_body([{"align": align, "runs": runs}] if runs else [],
+                     anchor=anchor if anchor in ("top", "middle", "bottom") else "middle",
+                     budget=budget)
+    return shape("p", sid, node.attrs.get("name", node.tag),
+                 prst_geom(geom_name, adjust), xfrm(x, y, w, h, rot),
+                 fill, stroke, effects, body, budget=budget)
+
+
+
+def _chart_frame(node, sid, pkg, rels, chart_ids, strict, budget,
+                 objects=None):
+    """<chart> на слайде -> graphicFrame + chart part в ppt/charts."""
+    budget.stress(1)
+    ref = node.attrs.get("ref")
+    obj = (objects or {}).get(ref) if ref else None
+    if obj is not None:                 # программный Chart-объект
+        ctype, title, series = obj.kind, obj.title, obj.series
+    else:                               # inline <chart> в разметке
+        ctype, title, series = parse_chart(node, budget, strict)
+    chart_ids[0] += 1
+    n = chart_ids[0]
+    # единая регистрация: chart part + встроенный xlsx + связь (редактируемо).
+    # Для Chart-объекта — его настройки (legend/stacked/…) через _register_obj.
+    if obj is not None:
+        _register_chart_obj(pkg, "pptx", n, obj, budget)
+    else:
+        register_chart(pkg, "pptx", n, ctype, title, series, budget)
+    rid = "rId%d" % (200 + len(rels))
+    rels.append((rid, "chart", "../charts/chart%d.xml" % n))
+    # позиция диаграммы: основная область слайда
+    return graphic_frame("p", sid, "chart",
+                         xfrm(48, 120, 864, 360), "chart",
+                         chart_reference("p", rid), budget=budget)
+
+
+def _slide_xml(slide, images, blobs, pkg, rels, chart_ids, strict, budget,
+               objects=None):
+    budget.stress(1)
+    layout = slide.attrs.get("layout", "title-content")
+    if layout not in LAYOUTS:
+        if strict:
+            raise UnsupportedError("unknown layout: %r" % layout)
+        layout = "title-content"
+
+    shapes, sid = [], 1
+    heading = _first(slide, "h1", "h2", "h3")
+
+    if layout in ("title", "title-content") and heading is not None:
+        sid += 1
+        ph = "ctrTitle" if layout == "title" else "title"
+        shapes.append(_ph_text_shape(
+            sid, ph, None,
+            [{"align": "left", "runs": _runs(heading, 40, budget=budget)}],
+            anchor="middle" if layout == "title" else "top", budget=budget))
+
+    body_paras = []
+    for child in slide.children:
+        if not child.is_element() or child is heading:
+            continue
+        if child.tag in ("notes", "theme", "blob"):
+            continue
+        style = _style_of(child, budget, strict)
+        absolute = style.get("position") == "absolute"
+        if child.tag == "shape" or (absolute and child.tag in ("img", "div", "p")):
+            sid += 1
+            frag = _free_shape(child, sid, style, images, blobs, pkg, rels,
+                               strict, budget)
+            if frag:
+                shapes.append(frag)
+        elif child.tag in ("md", "table"):
+            sid += 1
+            # таблица занимает основную область слайда
+            shapes.append(_md_table_frame(child, sid, 0, 0, 48, 120, 864, 360, budget))
+        elif child.tag == "chart":
+            sid += 1
+            frag = _chart_frame(child, sid, pkg, rels, chart_ids, strict, budget, objects)
+            if frag:
+                shapes.append(frag)
+        elif child.tag in ("ul", "ol"):
+            _list_paragraphs(child, 0, body_paras, budget)
+        elif child.tag in ("p", "div"):
+            runs = _runs(child, 24, budget=budget)
+            if runs:
+                # абзац — не пункт списка: маркер подавляем явно
+                body_paras.append({"runs": runs, "level": 0, "align": "left",
+                                   "bullet": False})
+        elif child.tag == "img":
+            sid += 1
+            frag = _free_shape(child, sid, style, images, blobs, pkg, rels,
+                               strict, budget)
+            if frag:
+                shapes.append(frag)
+
+    if body_paras:
+        sid += 1
+        ph = "subTitle" if layout == "title" else "body"
+        shapes.append(_ph_text_shape(sid, ph, 1, body_paras, anchor="top",
+                                     budget=budget))
+
+    return (_DECL + '<p:sld %s><p:cSld>%s</p:cSld>'
+            '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>'
+            % (_NS, sp_tree("p", shapes, budget=budget)), layout)
+
+
+
+def _md_table_frame(node, sid, w_emu, h_emu, x_pt, y_pt, w_pt, h_pt, budget):
+    """<md>/<table> -> p:graphicFrame с a:tbl. Слияния -> gridSpan/rowSpan.
+
+    Тип продолжения слияния (hMerge/vMerge) определяем геометрически: строим
+    карту, к какому якорю принадлежит каждая MERGED-клетка, и сравниваем её
+    строку/столбец с якорем."""
+    budget.stress(1)
+    if node.tag == "table":
+        table = parse_html_table(node, budget)   # HTML <table><tr><td>
+    else:
+        table = parse_md_element(node, budget)    # <md> markdown-таблица
+    try:
+        return _table_frame(table, sid, x_pt, y_pt, w_pt, h_pt, budget)
+    finally:
+        budget.release(table.charged)            # сетка таблицы умирает
+
+
+def _table_frame(table, sid, x_pt, y_pt, w_pt, h_pt, budget):
+    """Table -> p:graphicFrame с a:tbl (см. _md_table_frame)."""
+    budget.stress(1)
+    ncols, nrows = table.ncols, table.nrows
+    col_w = [int(w_pt * 12700 / ncols)] * ncols
+    row_h = [370840] * nrows
+
+    # карта принадлежности: (ri,ci) -> (ar,ac) якорь. Одиночные -> сами себе.
+    owner = {}
+    for ri in range(nrows):
+        for ci in range(ncols):
+            cell = table.rows[ri][ci]
+            if cell is not MERGED:
+                for dr in range(cell.rowspan):
+                    for dc in range(cell.colspan):
+                        owner[(ri + dr, ci + dc)] = (ri, ci)
+
+    rows = []
+    for ri in range(nrows):
+        cells = []
+        for ci in range(ncols):
+            cell = table.rows[ri][ci]
+            if cell is MERGED:
+                ar, ac = owner.get((ri, ci), (ri, ci))
+                cells.append({"merged": True,
+                              "hmerge": ci > ac,      # правее якоря в его строках
+                              "vmerge": ri > ar and ci == ac})
+                continue
+            runs = cell.runs(size=14, base_bold=(table.has_header and ri == 0))
+            cells.append({"text": runs, "colspan": cell.colspan,
+                          "rowspan": cell.rowspan,
+                          "align": {"l": "left", "r": "right",
+                                    "c": "center"}.get(cell.align, "left"),
+                          "fill": "E7E6E6" if (table.has_header and ri == 0)
+                          else None})
+        rows.append(cells)
+    tbl = table_grid(rows, col_w, row_h, budget)
+    return graphic_frame("p", sid, "table", xfrm(x_pt, y_pt, w_pt, h_pt),
+                         "table", tbl, budget=budget)
+
+
+# --------------------------------------------------------------------------
+# Публичная точка
+# --------------------------------------------------------------------------
+def _write_pptx(html, serotonin=None, images=None, strict=False,
+                objects=None, svg_fallback=SVG_FALLBACK_DEFAULT):
+    # (прежде публичный export_pptx; публично — create(to="pptx", …))
+    """Псевдо-HTML -> байты .pptx.
+
+    images: {ref: (kind, data, ...)} — готовые блобы (дополняют <blob> из
+    разметки). strict: по умолчанию False (щадящий режим).
+
+    svg_fallback — что делать с SVG, когда НЕТ microimg (с ней SVG всегда
+    кладётся растром, который Office показывает верно):
+      "native" (по умолчанию) — SVG как есть (svgBlip + прозрачный PNG-
+               дубль) и предупреждение SvgInOfficeWarning: Microsoft Office
+               отображает SVG криво (градиенты, прозрачность);
+      "error"  — отказ MalformedError.
+    """
+    if not isinstance(html, str):
+        raise MalformedError("html must be str")
+    if svg_fallback not in SVG_FALLBACK_MODES:
+        raise MalformedError("svg_fallback: %r (expected one of %s)"
+                             % (svg_fallback, ", ".join(SVG_FALLBACK_MODES)))
+    budget = serotonin
+    if budget is None:
+        # §8: одно существо на весь конвейер. Если не дали — заводим своё.
+        budget = Budget(DEFAULT, None)
+    budget.stress(1)
+    budget.stress(len(html) >> 8)
+    _mem_base = budget.memory_live   # транзакция: живая память на входе
+    root = parse_tree(html, budget)
+    pres = _first(root, "presentation")
+    if pres is None:
+        raise MalformedError("pptx export needs <presentation> root")
+
+    size = pres.attrs.get("size", "16:9")
+    if size not in SLIDE_SIZES:
+        if strict:
+            raise UnsupportedError("unknown slide size: %r" % size)
+        size = "16:9"
+    w, h = SLIDE_SIZES[size]
+
+    theme_node = _first(pres, "theme")
+    theme = (parse_theme(theme_node.attrs, budget, strict)
+             if theme_node is not None else Theme())
+
+    # блобы из разметки (<blob>) + программные images — единый реестр
+    blobs = collect_blobs(root, budget, strict)
+    chart_ids = [0]  # сквозной счётчик диаграмм по всей презентации
+
+    slides = [c for c in pres.children
+              if c.is_element() and c.tag in ("slide", "page")]
+    if not slides:
+        raise MalformedError("presentation has no slides")
+
+    pkg = Package(budget)
+    pkg.svg_fallback = svg_fallback      # режим SVG без microimg (см. выше)
+    pres_part, pres_ct, pres_rt = part_spec("pptx.presentation")
+    mast_part, mast_ct, mast_rt = part_spec("pptx.slideMaster", n=1)
+    thm_part, thm_rt = add_theme(pkg, theme, root="ppt", n=1)
+
+    pkg.add_part(mast_part, mast_ct, _master_xml(w, h, budget=budget))
+    for i, kind in enumerate(LAYOUTS, 1):
+        lay_part, lay_ct, lay_rt = part_spec("pptx.slideLayout", n=i)
+        pkg.add_part(lay_part, lay_ct, _layout_xml(kind, w, h, budget=budget))
+        pkg.add_rel(mast_part, "rId%d" % i, lay_rt,
+                    "../slideLayouts/slideLayout%d.xml" % i)
+        pkg.add_rel(lay_part, "rId1", mast_rt, "../slideMasters/slideMaster1.xml")
+    # тема мастера — после макетов, чтобы rId не столкнулись
+    pkg.add_rel(mast_part, "rId%d" % (len(LAYOUTS) + 1), thm_rt,
+                "../theme/theme1.xml")
+
+    for n, slide in enumerate(slides, 1):
+        budget.stress(1)
+        sld_part, sld_ct, sld_rt = part_spec("pptx.slide", n=n)
+        rels = []
+        xml, layout = _slide_xml(slide, images, blobs, pkg, rels, chart_ids, strict, budget, objects)
+        pkg.add_part(sld_part, sld_ct, xml)
+        pkg.add_rel(sld_part, "rId1", "slideLayout",
+                    "../slideLayouts/slideLayout%d.xml" % (LAYOUTS.index(layout) + 1))
+
+        note = _first(slide, "notes")
+        if note is not None:
+            nt_part, nt_ct, nt_rt = part_spec("pptx.notesSlide", n=n)
+            pkg.add_part(nt_part, nt_ct, _notes_xml(_text_of(note), budget))
+            pkg.add_rel(sld_part, "rId2", nt_rt,
+                        "../notesSlides/notesSlide%d.xml" % n)
+            pkg.add_rel(nt_part, "rId1", "slide", "../slides/slide%d.xml" % n)
+        for rid, rtype, target in rels:
+            pkg.add_rel(sld_part, rid, rtype, target)
+
+    pkg.add_rel(pres_part, "rId1", mast_rt, "slideMasters/slideMaster1.xml")
+    sld_rids = {}
+    for n in range(1, len(slides) + 1):
+        sld_rids[n] = "rId%d" % (n + 1)
+        pkg.add_rel(pres_part, sld_rids[n], "slide", "slides/slide%d.xml" % n)
+    pkg.add_rel(pres_part, "rId%d" % (len(slides) + 2), thm_rt, "theme/theme1.xml")
+
+    pkg.add_part(pres_part, pres_ct, _DECL +
+                 '<p:presentation %s saveSubsetFonts="1">'
+                 '<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/>'
+                 '</p:sldMasterIdLst><p:sldIdLst>%s</p:sldIdLst>'
+                 '<p:sldSz cx="%d" cy="%d"/>'
+                 '<p:notesSz cx="6858000" cy="9144000"/></p:presentation>'
+                 % (_NS,
+                    "".join('<p:sldId id="%d" r:id="%s"/>' % (255 + n, sld_rids[n])
+                            for n in range(1, len(slides) + 1)), w, h))
+    pkg.add_rel("", "rId1", pres_rt, pres_part)
+    _result = pkg.to_bytes()
+    budget.settle(_mem_base, len(_result))   # отпустить внутренние буферы
+    return _result
+
+# ---- ooxml_sml ----
+_S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+
+
+
+def _esc_attr(s):
+    return xml_escape(s).replace('"', "&quot;")
+
+
+# --------------------------------------------------------------------------
+# Значение ячейки: тип и как записать
+# --------------------------------------------------------------------------
+def _looks_number(s):
+    """Похоже ли на число (для типа auto). Пустое и ведущий 0 — НЕ трогаем."""
+    t = s.strip()
+    if not t:
+        return False
+    try:
+        float(t)
+    except ValueError:
+        # Развилка типа ячейки, а не ошибка: строка, которая не разбирается
+        # как число, и есть текст. Именно так Excel отличает «123» от «Дом».
+        return False
+    # 007, +7-916 и подобное трактуем как текст: ведущий 0 при длине>1
+    if len(t) > 1 and t[0] == "0" and t[1] not in ".eE":
+        return False
+    return True
+
+
+class SharedStrings:
+    """Таблица общих строк с дедупликацией. Кортизол растёт на РЕАЛЬНОМ объёме."""
+
+    __slots__ = ("_index", "_list", "_budget")
+
+    def __init__(self, budget):
+        self._index = {}
+        self._list = []
+        self._budget = budget
+
+    def intern(self, text):
+        self._budget.stress(1)
+        idx = self._index.get(text)
+        if idx is not None:
+            return idx
+        idx = len(self._list)
+        self._index[text] = idx
+        self._list.append(text)
+        self._budget.charge(len(text))       # живой объём -> кортизол (§16)
+        return idx
+
+    def xml(self):
+        self._budget.stress(1)
+        self._budget.stress(len(self._list) // 8)
+        total = len(self._list)
+        parts = [_DECL, '<sst xmlns="%s" count="%d" uniqueCount="%d">'
+                 % (_S, total, total)]
+        for s in self._list:
+            parts.append('<si><t xml:space="preserve">%s</t></si>' % xml_escape(s))
+        parts.append("</sst>")
+        return "".join(parts)
+
+    def __len__(self):
+        return len(self._list)
+
+
+# --------------------------------------------------------------------------
+# Стили: styles.xml всегда, с накоплением уникальных форматов ячеек
+# --------------------------------------------------------------------------
+class StyleTable:
+    """Накопитель форматов ячеек -> styles.xml. Дедупликация по подписи.
+
+    ВНИМАНИЕ: styles.xml ОБЯЗАТЕЛЕН (строгий читатель падает на cellXf=null),
+    поэтому индексы 0 (шрифт/заливка/граница по умолчанию) и 1 (fill gray125)
+    зарезервированы даже когда стилей нет."""
+
+    __slots__ = ("_fonts", "_fills", "_borders", "_numfmts", "_xfs",
+                 "_xf_index", "_budget", "_index")
+
+    _VEG_EXEMPT = {"_intern": "дедуп фрагмента внутри оплаченных _font/_fill/_border"}
+
+    def __init__(self, budget):
+        self._budget = budget
+        # индекс 0 — дефолт; порядок и резерв важны для Excel
+        self._fonts = ['<font><sz val="11"/><name val="Calibri"/></font>']
+        self._fills = ['<fill><patternFill patternType="none"/></fill>',
+                       '<fill><patternFill patternType="gray125"/></fill>']
+        self._borders = ['<border><left/><right/><top/><bottom/><diagonal/></border>']
+        self._numfmts = {}         # code -> id (id с 164)
+        self._xfs = ['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>']
+        self._xf_index = {(): 0}
+        #: фрагмент -> номер, по таблице (id списка): дедуп словарём, а не
+        #: поиском по списку (прежде `in` + `index` — квадрат по числу стилей)
+        self._index = {id(t): {f: i for i, f in enumerate(t)}
+                       for t in (self._fonts, self._fills, self._borders)}
+
+    def _intern(self, table, frag):
+        """Фрагмент -> номер в таблице; новый — кортизол за его размер (§16)."""
+        index = self._index[id(table)]
+        i = index.get(frag)
+        if i is None:
+            self._budget.charge(len(frag))
+            i = index[frag] = len(table)
+            table.append(frag)
+        return i
+
+    def _font(self, bold, italic, colour, name, size):
+        self._budget.stress(1)
+        parts = []
+        if bold:
+            parts.append("<b/>")
+        if italic:
+            parts.append("<i/>")
+        parts.append('<sz val="%s"/>' % (size or "11"))
+        if colour:
+            parts.append('<color rgb="FF%s"/>' % colour)
+        # ЛЮБОЕ имя как есть (общее правило ir_style.font_family_name: первое
+        # из списка, общие семейства -> по умолчанию); в атрибут — xml_attr
+        # (прежде без экранирования: кавычка в имени ломала XML).
+        parts.append('<name val="%s"/>'
+                     % xml_attr(font_family_name(name) or "Calibri"))
+        return self._intern(self._fonts, "<font>%s</font>" % "".join(parts))
+
+    def _fill(self, colour):
+        self._budget.stress(1)
+        frag = ('<fill><patternFill patternType="solid">'
+                '<fgColor rgb="FF%s"/><bgColor indexed="64"/></patternFill></fill>'
+                % colour)
+        return self._intern(self._fills, frag)
+
+    def _border(self, sides):
+        self._budget.stress(1)
+        # sides: dict сторона->(width_kw, colour). Здесь упрощённо: thin + цвет.
+        def side(name):
+            spec = sides.get(name)
+            if not spec:
+                return "<%s/>" % name
+            colour = spec
+            return ('<%s style="thin"><color rgb="FF%s"/></%s>'
+                    % (name, colour, name))
+        frag = ("<border>%s%s%s%s<diagonal/></border>"
+                % (side("left"), side("right"), side("top"), side("bottom")))
+        return self._intern(self._borders, frag)
+
+    def _numfmt(self, code):
+        self._budget.stress(1)
+        if code in self._numfmts:
+            return self._numfmts[code]
+        fmt_id = 164 + len(self._numfmts)
+        self._numfmts[code] = fmt_id
+        return fmt_id
+
+    def cell_xf(self, style):
+        """dict CSS-стиля ячейки -> индекс cellXf. Дедуплицируется."""
+        self._budget.stress(1)
+        if not style:
+            return 0
+        font_id = 0
+        bold = style.get("font-weight") == "bold"
+        italic = style.get("font-style") == "italic"
+        colour = css_hex(style.get("color"))
+        name = style.get("font-family")
+        size = None
+        if style.get("font-size") is not None:
+            size = _pt(style["font-size"])
+        if bold or italic or colour or name or size:
+            font_id = self._font(bold, italic, colour, name, size)
+
+        fill_id = 0
+        bg = css_hex(style.get("background") or style.get("background-color"))
+        if bg:
+            fill_id = self._fill(bg)
+
+        border_id = 0
+        sides = {}
+        for css_side, xml_side in (("border-top", "top"), ("border-bottom", "bottom"),
+                                   ("border-left", "left"), ("border-right", "right")):
+            raw = style.get(css_side)
+            if raw:
+                bits = str(raw).split()
+                sides[xml_side] = (css_hex(bits[2]) if len(bits) > 2
+                                   else None) or "000000"
+        if sides:
+            border_id = self._border(sides)
+
+        numfmt_id = 0
+        code = style.get("-x-number-format")
+        if code:
+            numfmt_id = self._numfmt(str(code).strip().strip('"'))
+
+        align = style.get("text-align")
+        valign = style.get("vertical-align")
+        wrap = style.get("white-space") == "normal"
+        align_xml = ""
+        if align or valign or wrap:
+            a = ' horizontal="%s"' % align if align in ("left", "center", "right") else ""
+            v = ' vertical="%s"' % {"top": "top", "middle": "center",
+                                    "bottom": "bottom"}.get(valign, "") if valign else ""
+            w = ' wrapText="1"' if wrap else ""
+            align_xml = "<alignment%s%s%s/>" % (a, v, w)
+
+        sig = (font_id, fill_id, border_id, numfmt_id, align_xml)
+        if sig in self._xf_index:
+            return self._xf_index[sig]
+        apply = ""
+        if font_id:
+            apply += ' applyFont="1"'
+        if fill_id:
+            apply += ' applyFill="1"'
+        if border_id:
+            apply += ' applyBorder="1"'
+        if numfmt_id:
+            apply += ' applyNumberFormat="1"'
+        if align_xml:
+            apply += ' applyAlignment="1"'
+        xf = ('<xf numFmtId="%d" fontId="%d" fillId="%d" borderId="%d" xfId="0"%s>%s</xf>'
+              % (numfmt_id, font_id, fill_id, border_id, apply, align_xml))
+        idx = len(self._xfs)
+        self._xfs.append(xf)
+        self._xf_index[sig] = idx
+        return idx
+
+    def xml(self):
+        b = self._budget
+        b.stress(1)
+        b.stress((len(self._fonts) + len(self._fills) + len(self._borders)
+                  + len(self._xfs) + len(self._numfmts)) // 8)
+        numfmts = ""
+        if self._numfmts:
+            items = "".join('<numFmt numFmtId="%d" formatCode="%s"/>'
+                            % (fid, _esc_attr(code))
+                            for code, fid in sorted(self._numfmts.items(),
+                                                    key=lambda kv: kv[1]))
+            numfmts = '<numFmts count="%d">%s</numFmts>' % (len(self._numfmts), items)
+        return (_DECL + '<styleSheet xmlns="%s">%s'
+                '<fonts count="%d">%s</fonts>'
+                '<fills count="%d">%s</fills>'
+                '<borders count="%d">%s</borders>'
+                '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" '
+                'borderId="0"/></cellStyleXfs>'
+                '<cellXfs count="%d">%s</cellXfs>'
+                '<cellStyles count="1"><cellStyle name="Normal" xfId="0" '
+                'builtinId="0"/></cellStyles></styleSheet>'
+                % (_S, numfmts,
+                   len(self._fonts), "".join(self._fonts),
+                   len(self._fills), "".join(self._fills),
+                   len(self._borders), "".join(self._borders),
+                   len(self._xfs), "".join(self._xfs)))
+
+
+def _pt(value):
+    if hasattr(value, "to_pt"):
+        try:
+            return str(int(round(value.to_pt())))
+        except INPUT_ERRORS:
+            # Значение объявляет to_pt, но перевести не смогло — записывать
+            # мусор в документ хуже, чем опустить атрибут: Excel применит
+            # умолчание, а не отвергнет файл.
+            return None
+    return str(value)
+
+
+# --------------------------------------------------------------------------
+# Лист: ячейки, размещение блоков, слияния, ширины колонок
+# --------------------------------------------------------------------------
+class SheetCell:
+    """Ячейка листа: значение, тип, стиль-индекс, слияние."""
+    __slots__ = ("value", "kind", "xf", "rowspan", "colspan")
+
+    def __init__(self, value, kind, xf=0, rowspan=1, colspan=1):
+        self.value = value
+        self.kind = kind
+        self.xf = xf
+        self.rowspan = rowspan
+        self.colspan = colspan
+
+
+def _kids(node, tag):
+    return [c for c in node.children if c.is_element() and c.tag == tag]
+
+
+def _first(node, *tags):
+    for c in node.children:
+        if c.is_element() and c.tag in tags:
+            return c
+    return None
+
+
+def _place_md(node, origin_col, origin_row, cells, merges, grid, styles,
+              shared, budget):
+    """Разложить <md>-таблицу по листу начиная с origin. Возвращает
+    габарит (макс col, макс row), заполняет cells/merges."""
+    budget.stress(1)
+    if node.tag == "table":
+        table = parse_html_table(node, budget)
+    else:
+        table = parse_md_element(node, budget, strict=False)
+    try:
+        return _place_table(table, origin_col, origin_row, cells, merges,
+                            grid, styles, shared, budget)
+    finally:
+        budget.release(table.charged)            # сетка таблицы умирает
+
+
+def _place_table(table, origin_col, origin_row, cells, merges, grid, styles,
+                 shared, budget):
+    """Table -> ячейки и объединения листа (см. _place_md)."""
+    budget.stress(1)
+    max_c, max_r = origin_col, origin_row
+    for ri in range(table.nrows):
+        for ci in range(table.ncols):
+            cell = table.rows[ri][ci]
+            if cell is MERGED:
+                continue
+            col = origin_col + ci
+            row = origin_row + ri
+            budget.stress(1)                 # ячейка — операция (§1)
+            # тип: сначала CSS -x-type, затем классификация md
+            css = grid.style_for(col, row, budget) if grid else {}
+            if cell.style:
+                # встроенный style ячейки (<td>, наследуемое от <tr>/<table>)
+                # поверх сетки стилей — главнее, как в CSS. Прежде терялся.
+                css = dict(css)
+                css.update(cell.style)
+            kind, value = _resolve_kind(cell, css)
+            xf = styles.cell_xf(_merge_align(css, cell.align))
+            if value != "" or kind == "formula":
+                if kind == "text":
+                    value = str(shared.intern(value))
+            cells[(col, row)] = SheetCell(value, kind, xf,
+                                     cell.rowspan, cell.colspan)
+            if cell.rowspan > 1 or cell.colspan > 1:
+                merges.append((col, row, col + cell.colspan - 1,
+                               row + cell.rowspan - 1))
+            max_c = max(max_c, col + cell.colspan - 1)
+            max_r = max(max_r, row + cell.rowspan - 1)
+    return max_c, max_r
+
+
+_ALIGN_CH = {"l": "left", "r": "right", "c": "center"}
+
+
+def _merge_align(css, md_align):
+    """Выравнивание из md-разделителя дополняет CSS (CSS сильнее, если задан)."""
+    if "text-align" in css:
+        return css
+    out = dict(css)
+    out["text-align"] = _ALIGN_CH.get(md_align, "left")
+    return out
+
+
+def _resolve_kind(cell, css):
+    """Определить тип и значение ячейки. CSS -x-type перекрывает классификацию."""
+    xtype = css.get("-x-type")
+    value = cell.value
+    if cell.kind == "formula":
+        return "formula", value
+    if xtype:
+        t = str(xtype).strip().lower()
+        if t == "number":
+            return ("number", value) if _looks_number(value) else ("text", value)
+        if t == "bool":
+            return "bool", ("1" if value.strip().lower() in ("true", "1", "да")
+                            else "0")
+        if t == "text":
+            return "text", value
+    # auto: число только если бесспорно похоже; иначе текст
+    if cell.kind == "auto" and _looks_number(value):
+        return "number", value
+    return "text", value
+
+
+def _cell_xml(col, row, cell):
+    """Одна ячейка -> <c>. text -> t="s" (индекс), number -> t="n", formula -> f."""
+    ref = "%s%d" % (num_to_col(col), row)
+    s_attr = ' s="%d"' % cell.xf if cell.xf else ""
+    if cell.kind == "formula":
+        return '<c r="%s"%s><f>%s</f></c>' % (ref, s_attr, xml_escape(cell.value[1:]))
+    if cell.kind == "number":
+        return '<c r="%s"%s><v>%s</v></c>' % (ref, s_attr, xml_escape(cell.value))
+    if cell.kind == "bool":
+        return '<c r="%s"%s t="b"><v>%s</v></c>' % (ref, s_attr, cell.value)
+    # text: значение уже заменено на индекс sharedStrings
+    if cell.value == "":
+        return '<c r="%s"%s/>' % (ref, s_attr)
+    return '<c r="%s"%s t="s"><v>%s</v></c>' % (ref, s_attr, cell.value)
+
+
+# --------------------------------------------------------------------------
+# Сборка sheet.xml
+# --------------------------------------------------------------------------
+def _cols_xml(grid, styles):
+    """<cols>: ширины (width:Nch) и скрытия (display:none) из правил-колонок.
+    Диапазоны колонок берём из правил spec=LINE, что тянутся на все строки."""
+    if grid is None:
+        return ""
+    out = []
+    for rng, decl, _ in grid.rules():
+        # правило-колонка: тянется на все строки, конечное число колонок
+        if rng.spec != SPEC_LINE:
+            continue
+        if not (rng.r1 == 1 and rng.r2 >= 1048576):
+            continue
+        width = decl.get("width")
+        hidden = decl.get("display") == "none"
+        if width is None and not hidden:
+            continue
+        attrs = 'min="%d" max="%d"' % (rng.c1, rng.c2)
+        if width is not None:
+            ch = width.ch_value() if hasattr(width, "ch_value") else None
+            w = ch if ch is not None else 10.0
+            attrs += ' width="%g" customWidth="1"' % w
+        else:
+            attrs += ' width="10"'
+        if hidden:
+            attrs += ' hidden="1"'
+        out.append("<col %s/>" % attrs)
+    return "<cols>%s</cols>" % "".join(out) if out else ""
+
+
+def _rows_xml(cells, max_col, max_row, grid, styles, budget):
+    """Строки листа. Ячейки по строкам, пустые строки пропускаем."""
+    budget.stress(1)
+    by_row = {}
+    for (col, row), cell in cells.items():
+        by_row.setdefault(row, {})[col] = cell
+    out = []
+    for row in sorted(by_row):
+        budget.stress(1)
+        cols = by_row[row]
+        # высота строки из правила-строки (height:pt)
+        h_attr = ""
+        if grid is not None:
+            for rng, decl, _ in grid.rules():
+                if (rng.spec == SPEC_LINE and rng.c1 == 1 and rng.c2 >= 16384
+                        and rng.r1 <= row <= rng.r2 and "height" in decl):
+                    ht = decl["height"]
+                    pt = ht.to_pt() if hasattr(ht, "to_pt") else None
+                    if pt:
+                        h_attr = ' ht="%g" customHeight="1"' % pt
+        cells_xml = "".join(_cell_xml(c, row, cols[c]) for c in sorted(cols))
+        out.append('<row r="%d"%s>%s</row>' % (row, h_attr, cells_xml))
+    return "".join(out)
+
+
+def _sheet_xml(cells, merges, max_col, max_row, freeze, grid, styles, budget, draw_rid=None):
+    budget.stress(1)
+    dim = "A1" if not cells else "A1:%s%d" % (num_to_col(max(1, max_col)), max(1, max_row))
+    views = '<sheetView workbookViewId="0"'
+    pane = ""
+    if freeze:
+        fc, fr = parse_cell(freeze)
+        views += ' tabSelected="1"'
+        # заморозка: pane с верхней левой видимой ячейкой freeze
+        xsplit = fc - 1
+        ysplit = fr - 1
+        state = "frozen"
+        pane = ('<pane xSplit="%d" ySplit="%d" topLeftCell="%s" '
+                'activePane="bottomRight" state="%s"/>'
+                % (xsplit, ysplit, freeze, state))
+    views += ">%s</sheetView>" % pane
+
+    cols = _cols_xml(grid, styles)
+    rows = _rows_xml(cells, max_col, max_row, grid, styles, budget)
+    merge_xml = ""
+    if merges:
+        items = "".join('<mergeCell ref="%s%d:%s%d"/>'
+                        % (num_to_col(c1), r1, num_to_col(c2), r2)
+                        for (c1, r1, c2, r2) in merges)
+        merge_xml = '<mergeCells count="%d">%s</mergeCells>' % (len(merges), items)
+
+    return (_DECL + '<worksheet xmlns="%s" xmlns:r="%s">'
+            '<dimension ref="%s"/>'
+            '<sheetViews>%s</sheetViews>'
+            '<sheetFormatPr defaultRowHeight="14.5"/>'
+            '%s<sheetData>%s</sheetData>%s%s</worksheet>'
+            % (_S, _R, dim, views, cols, rows, merge_xml,
+               ('<drawing r:id="%s"/>' % draw_rid) if draw_rid else ''))
+
+
+# --------------------------------------------------------------------------
+# Публичная точка
+# --------------------------------------------------------------------------
+def _write_xlsx(html, serotonin=None, images=None, strict=False,
+                objects=None):
+    # (прежде публичный export_xlsx; публично — create(to="xlsx", …))
+    """Псевдо-HTML -> байты .xlsx."""
+    if not isinstance(html, str):
+        raise MalformedError("html must be str")
+    budget = serotonin
+    if budget is None:
+        budget = Budget(DEFAULT, None)
+    budget.stress(1)
+    budget.stress(len(html) >> 8)
+    _mem_base = budget.memory_live   # транзакция: живая память на входе
+    root = parse_tree(html, budget)
+    wb = _first(root, "workbook")
+    if wb is None:
+        raise MalformedError("xlsx export needs <workbook> root")
+
+    theme_node = _first(wb, "theme")
+    theme = (parse_theme(theme_node.attrs, budget, strict)
+             if theme_node is not None else Theme())
+
+    sheets = _kids(wb, "sheet")
+    if not sheets:
+        raise MalformedError("workbook has no sheets")
+
+    pkg = Package(budget)
+    wbk_part, wbk_ct, wbk_rt = part_spec("xlsx.workbook")
+    sty_part, sty_ct, sty_rt = part_spec("xlsx.styles")
+    thm_part, thm_rt = add_theme(pkg, theme, root="xl", n=1)
+
+    shared = SharedStrings(budget)
+    styles = StyleTable(budget)
+    chart_seq = [0]   # сквозной номер chart-частей
+    blobs = collect_blobs(root, budget, strict)
+    chart_nums = []
+    sheet_meta = []
+
+    # общий <style> на уровне workbook — дефолт для всех листов
+    wb_style_node = _first(wb, "style")
+    wb_grid_css = _rawtext(wb_style_node) if wb_style_node is not None else ""
+
+    for n, sheet in enumerate(sheets, 1):
+        budget.stress(1)
+        name = sheet.attrs.get("name", "Лист%d" % n)
+        freeze = sheet.attrs.get("freeze")
+
+        # CSS листа: workbook-дефолт + локальный <style>
+        local = _first(sheet, "style")
+        css = wb_grid_css + "\n" + (_rawtext(local) if local is not None else "")
+        grid = parse_grid_style(css, budget, strict) if css.strip() else None
+
+        cells, merges = {}, []
+        max_col = max_row = 1
+        charts = []               # диаграммы этого листа: (chart_type, title, series)
+        imgs = []                 # картинки этого листа: узлы <img>
+        for block in sheet.children:
+            if not block.is_element():
+                continue
+            if block.tag in ("md", "table"):
+                at = block.attrs.get("at", "A1")
+                oc, orow = parse_cell(at)
+                mc, mr = _place_md(block, oc, orow, cells, merges, grid,
+                                   styles, shared, budget)
+                max_col = max(max_col, mc)
+                max_row = max(max_row, mr)
+            elif block.tag == "chart":
+                _ref = block.attrs.get("ref")
+                _obj = (objects or {}).get(_ref) if _ref else None
+                if _obj is not None:
+                    charts.append(_obj)            # Chart-объект
+                else:
+                    charts.append(parse_chart(block, budget, strict))
+            elif block.tag == "img":
+                imgs.append(block)
+
+        sml_part, sml_ct, sml_rt = part_spec("xlsx.worksheet", n=n)
+        # если есть диаграммы ИЛИ картинки — лист ссылается на drawing part
+        draw_rid = None
+        if charts or imgs:
+            draw_rid = "rId1"
+        xml = _sheet_xml(cells, merges, max_col, max_row, freeze, grid, styles,
+                         budget, draw_rid)
+        pkg.add_part(sml_part, sml_ct, xml)
+        pkg.add_rel(wbk_part, "rId%d" % n, sml_rt,
+                    "worksheets/sheet%d.xml" % n)
+
+        # drawing part: диаграммы + картинки в одном xdr:wsDr
+        if charts or imgs:
+            anchors = []
+            rel_i = 0
+            for ci, ch in enumerate(charts):
+                chart_seq[0] += 1
+                cn = chart_seq[0]
+                # единая регистрация (редактируемо). Chart-объект vs кортеж данных.
+                if isinstance(ch, tuple):
+                    ctype, title, series = ch
+                    register_chart(pkg, "xlsx", cn, ctype, title, series, budget)
+                else:
+                    _register_chart_obj(pkg, "xlsx", cn, ch, budget)
+                row0 = 1 + ci * 16
+                rel_i += 1
+                crid = "rId%d" % rel_i
+                anchors.append(_chart_anchor(rel_i + 1, row0, crid))
+                pkg.add_rel(_draw_part_path(n), crid, "chart",
+                            "../charts/chart%d.xml" % cn)
+            for ii, img in enumerate(imgs):
+                spec = resolve_image_ref(img.attrs.get("src"), blobs, images,
+                                         budget=budget)
+                if spec is None:
+                    if strict:
+                        raise MalformedError("image not found: %r"
+                                             % img.attrs.get("src"))
+                    continue
+                kind, data = spec
+                part_name = pkg.add_blob(data, kind, root="xl")
+                rel_i += 1
+                irid = "rId%d" % rel_i
+                target = ("../" + part_name[len("xl/"):]
+                          if part_name.startswith("xl/") else part_name)
+                pkg.add_rel(_draw_part_path(n), irid, "image", target)
+                anchors.append(_img_anchor(img, rel_i + 1, irid, ii, budget))
+            dpart, dct, drt = part_spec("xlsx.drawing", n=n)
+            pkg.add_part(dpart, dct, _drawing_xml(anchors))
+            pkg.add_rel(sml_part, draw_rid, drt, "../drawings/drawing%d.xml" % n)
+
+        sheet_meta.append((name, n))
+
+    # sharedStrings и styles — общие части
+    if len(shared):
+        ss_part, ss_ct, ss_rt = part_spec("xlsx.sharedStrings")
+        pkg.add_part(ss_part, ss_ct, shared.xml())
+        pkg.add_rel(wbk_part, "rId%d" % (len(sheets) + 1), ss_rt,
+                    "sharedStrings.xml")
+    pkg.add_part(sty_part, sty_ct, styles.xml())
+    pkg.add_rel(wbk_part, "rId%d" % (len(sheets) + 2), sty_rt, "styles.xml")
+    pkg.add_rel(wbk_part, "rId%d" % (len(sheets) + 3), thm_rt, "theme/theme1.xml")
+
+    sheets_xml = "".join('<sheet name="%s" sheetId="%d" r:id="rId%d"/>'
+                         % (_esc_attr(name), n, n) for name, n in sheet_meta)
+    pkg.add_part(wbk_part, wbk_ct, _DECL +
+                 '<workbook xmlns="%s" xmlns:r="%s"><sheets>%s</sheets></workbook>'
+                 % (_S, _R, sheets_xml))
+    pkg.add_rel("", "rId1", wbk_rt, wbk_part)
+    _result = pkg.to_bytes()
+    budget.settle(_mem_base, len(_result))   # отпустить внутренние буферы
+    return _result
+
+
+def _rawtext(node):
+    if node is None:
+        return ""
+    return "".join(c.text for c in node.children
+                   if c.kind == "text" and c.text is not None)
+
+
+# --------------------------------------------------------------------------
+# Диаграммы: drawing-обёртка (twoCellAnchor) вокруг chart part
+# --------------------------------------------------------------------------
+_XDR = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"
+
+
+def _draw_part_path(sheet_n):
+    """Путь drawing part листа (для добавления его отношений к chart)."""
+    return "xl/drawings/drawing%d.xml" % sheet_n
+
+
+def _chart_anchor(col0, row0, chart_rid):
+    """twoCellAnchor: диаграмма от (col0,row0) на 8 колонок x 15 строк."""
+    return ('<xdr:twoCellAnchor>'
+            '<xdr:from><xdr:col>%d</xdr:col><xdr:colOff>0</xdr:colOff>'
+            '<xdr:row>%d</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>'
+            '<xdr:to><xdr:col>%d</xdr:col><xdr:colOff>0</xdr:colOff>'
+            '<xdr:row>%d</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>'
+            '<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr>'
+            '<xdr:cNvPr id="%d" name="Chart %d"/><xdr:cNvGraphicFramePr/>'
+            '</xdr:nvGraphicFramePr>'
+            '<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>'
+            '<a:graphic><a:graphicData '
+            'uri="http://schemas.openxmlformats.org/drawingml/2006/chart">'
+            '<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
+            'xmlns:r="%s" r:id="%s"/></a:graphicData></a:graphic>'
+            '</xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>'
+            % (col0, row0, col0 + 8, row0 + 15,
+               int(chart_rid[3:]), int(chart_rid[3:]), _R, chart_rid))
+
+
+def _img_anchor(node, sid, img_rid, index, budget):
+    """oneCellAnchor: картинка с якорем-ячейкой и явным размером (из style).
+    Размещается по диагонали, чтобы несколько картинок не наложились."""
+    budget.stress(1)
+    col0 = 1
+    row0 = 1 + index * 12
+    style = _img_style(node)
+    cx = _emu_of(style.get("width"), 3048000)    # ~8см дефолт
+    cy = _emu_of(style.get("height"), 1905000)   # ~5см дефолт
+    pic = ('<xdr:pic><xdr:nvPicPr>'
+           '<xdr:cNvPr id="%d" name="Picture %d"/><xdr:cNvPicPr/>'
+           '</xdr:nvPicPr><xdr:blipFill>'
+           '<a:blip xmlns:r="%s" r:embed="%s"/>'
+           '<a:stretch><a:fillRect/></a:stretch></xdr:blipFill>'
+           '<xdr:spPr><a:xfrm><a:off x="0" y="0"/>'
+           '<a:ext cx="%d" cy="%d"/></a:xfrm>'
+           '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>'
+           '</xdr:pic>'
+           % (int(img_rid[3:]), int(img_rid[3:]), _R, img_rid, cx, cy))
+    return ('<xdr:oneCellAnchor>'
+            '<xdr:from><xdr:col>%d</xdr:col><xdr:colOff>0</xdr:colOff>'
+            '<xdr:row>%d</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>'
+            '<xdr:ext cx="%d" cy="%d"/>%s<xdr:clientData/>'
+            '</xdr:oneCellAnchor>' % (col0, row0, cx, cy, pic))
+
+
+def _img_style(node):
+    """style="..." узла <img> -> словарь свойств (width/height)."""
+    raw = node.attrs.get("style", "")
+    out = {}
+    for part in raw.split(";"):
+        if ":" in part:
+            k, v = part.split(":", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
+def _emu_of(value, default):
+    """'160pt'|'2cm'|'96px'|'1in' -> EMU. Пусто -> default."""
+    if not value:
+        return default
+    s = str(value).strip().lower()
+    try:
+        if s.endswith("pt"):
+            return int(float(s[:-2]) * 12700)
+        if s.endswith("cm"):
+            return int(float(s[:-2]) * 360000)
+        if s.endswith("in"):
+            return int(float(s[:-2]) * 914400)
+        if s.endswith("px"):
+            return int(float(s[:-2]) * 9525)
+        return int(float(s) * 12700)
+    except ValueError:
+        # Развилка: длина может прийти строкой любой формы, в том числе
+        # пустой. Умолчание вызывающего — часть контракта функции.
+        return default
+
+
+def _drawing_xml(anchors):
+    """Корневой wsDr со всеми якорями диаграмм листа."""
+    return (_DECL + '<xdr:wsDr xmlns:xdr="%s" xmlns:a="%s">%s</xdr:wsDr>'
+            % (_XDR, "http://schemas.openxmlformats.org/drawingml/2006/main",
+               "".join(anchors)))
+
+# ---- ooxml_wml ----
+_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_WP = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+_A = NS["a"]      # пространство DrawingML — из общего словаря ooxml_xml
+_WPS = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+_MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+
+_WS = re.compile(r"\s+")
+# EMU_PER_PT — из ядра (core_units): одно определение на семейство.
+
+# размеры листа в twip (1/20 pt); A4 книжная/альбомная, Letter
+PAGE_SIZES = {
+    "A4": (11906, 16838, ""),
+    "A4-landscape": (16838, 11906, ' w:orient="landscape"'),
+    "letter": (12240, 15840, ""),
+    "letter-landscape": (15840, 12240, ' w:orient="landscape"'),
+}
+
+
+def _w_esc(s):
+    return (s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
+def _w_kids(node, tag):
+    return [c for c in node.children if c.is_element() and c.tag == tag]
+
+
+def _w_first(node, *tags):
+    for c in node.children:
+        if c.is_element() and c.tag in tags:
+            return c
+    return None
+
+
+def _w_text_of(node):
+    out, stack = [], [node]
+    while stack:
+        n = stack.pop()
+        if n.is_element():
+            stack.extend(reversed(n.children))
+        elif n.text:
+            out.append(n.text)
+    return "".join(out).strip()
+
+
+# --------------------------------------------------------------------------
+# Инлайн-прогоны абзаца
+# --------------------------------------------------------------------------
+_MARK = {"b": "b", "strong": "b", "i": "i", "em": "i", "u": "u",
+         "s": "strike", "code": "code"}
+
+
+class _RunMarks(set):
+    """Пометки оформления рана (b, i, u, strike, code) + имя шрифта.
+
+    Шрифт — такое же свойство рана, как жирность, поэтому живёт здесь же:
+    форма пар «текст, пометки» у потребителей не меняется."""
+
+    __slots__ = ("font",)
+
+    def __init__(self, marks=(), font=None):
+        set.__init__(self, marks)
+        self.font = font
+
+
+def _w_runs(node, theme, budget):
+    budget.stress(1)
+    out = []
+
+    def walk(n, marks, font):
+        if n.kind == "text":
+            # пробельный текст НЕ выбрасывается: между «</b> <i>» это пробел
+            # между словами (правило white-space — ниже, на всю строку)
+            if n.text:
+                budget.stress(1)
+                budget.stress(len(n.text) >> 6)
+                out.append((n.text, _RunMarks(marks, font)))
+            return
+        # вложенные списки — отдельные абзацы, их текст сюда не вливаем
+        if n.tag in ("ul", "ol"):
+            return
+        if n.tag == "img":
+            out.append(("\x00img", n))     # маркер inline-картинки + узел
+            return
+        m = _MARK.get(n.tag)
+        # font-family наследуется вниз по дереву, как в CSS
+        own = font_family_name(_w_style_of(n, budget).get("font-family"))
+        # code задаёт своё (моноширинное) семейство НА СЕБЕ — как стиль
+        # браузера: унаследованный шрифт его не перекрывает, свой — да.
+        inherited = own or (None if m == "code" else font)
+        for c in n.children:
+            walk(c, marks + [m] if m else marks, inherited)
+
+    base = font_family_name(_w_style_of(node, budget).get("font-family"))
+    for c in node.children:
+        walk(c, [], base)
+    # CSS white-space: normal на всю строку абзаца (ОДНО правило, ir_style):
+    # схлопнуть пробелы, без двойных на стыках, края обрезать; картинка
+    # («\x00img») — нетекстовый кусок, пробелы вокруг неё сохраняются.
+    texts = collapse_white_space([None if t == "\x00img" else t
+                                  for t, _m in out])
+    return [(t if t is not None else "\x00img", m)
+            for (orig, m), t in zip(out, texts)
+            if t is None or t]
+
+
+def _run_xml(text, marks, theme):
+    rpr = []
+    if "b" in marks:
+        rpr.append("<w:b/>")
+    if "i" in marks:
+        rpr.append("<w:i/>")
+    if "u" in marks:
+        rpr.append('<w:u w:val="single"/>')
+    if "strike" in marks:
+        rpr.append("<w:strike/>")
+    font = getattr(marks, "font", None)
+    if font:
+        # §17.3.2.26 rFonts: ЛЮБОЕ имя как есть (явный шрифт главнее
+        # моноширинного по умолчанию у code); шрифт не вшивается.
+        rpr.insert(0, _wml_fonts(font, None))
+    elif "code" in marks:
+        # rFonts по схеме CT_RPr идёт ПЕРВЫМ (до b, i…); прежде добавлялся
+        # в конец — нарушение порядка схемы.
+        rpr.insert(0, '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/>')
+    rpr_xml = "<w:rPr>%s</w:rPr>" % "".join(rpr) if rpr else ""
+    return ('<w:r>%s<w:t xml:space="preserve">%s</w:t></w:r>'
+            % (rpr_xml, _w_esc(text)))
+
+
+# --------------------------------------------------------------------------
+# CSS фигуры (переиспользуем разбор из pml-логики, кратко)
+# --------------------------------------------------------------------------
+def _w_style_of(node, budget, strict=False):
+    budget.stress(1)
+    raw = node.attrs.get("style", "")
+    return parse_declarations(raw, budget, strict) if raw else {}
+
+
+def _w_len_pt(value, default=None, *, budget):
+    budget.stress(1)
+    if value is None:
+        return default
+    if hasattr(value, "to_pt"):
+        return value.to_pt()
+    if isinstance(value, (int, float)):
+        return float(value)
+    return parse_length(str(value), budget=budget).to_pt()
+
+
+def _w_fill_of(style, *, budget):
+    budget.stress(1)
+    bg = style.get("background") or style.get("background-color")
+    if bg is None:
+        return None
+    if isinstance(bg, str) and bg.strip().startswith("linear-gradient"):
+        return _w_gradient_of(bg, budget=budget)
+    colour = css_hex(bg)
+    return fill_solid(colour) if colour else None     # none — без заливки
+
+
+def _w_gradient_of(css, *, budget):
+    budget.stress(1)
+    inner = css[css.index("(") + 1:css.rindex(")")]
+    parts = [p.strip() for p in inner.split(",")]
+    angle = 180.0
+    if parts and parts[0].endswith("deg"):
+        angle = float(parts[0][:-3]); parts = parts[1:]
+    stops = []
+    for i, p in enumerate(parts):
+        bits = p.split()
+        pos = (float(bits[1].rstrip("%")) / 100.0 if len(bits) > 1
+               else i / float(max(1, len(parts) - 1)))
+        stops.append((pos, bits[0].lstrip("#")))
+    return fill_gradient(stops, css_angle_to_ooxml(angle), budget=budget)
+
+
+def _emu(pt):
+    return int(round(pt * EMU_PER_PT))
+
+
+def _floating_shape(node, sid, style, theme, budget):
+    """Фигура как плавающий объект (wp:anchor) через mc:AlternateContent.
+
+    Основная ветвь (mc:Choice) — wps:wsp, её понимают Word 2010+ и LibreOffice.
+    Запасная (mc:Fallback) — простой прямоугольник VML пропущен ради краткости;
+    современные читатели берут Choice."""
+    budget.stress(1)
+    need = ("left", "top", "width", "height")
+    if any(k not in style for k in need):
+        raise MalformedError("shape needs left/top/width/height")
+    x, y, w, h = (_w_len_pt(style[k], budget=budget) for k in need)
+    geom = node.attrs.get("geom", "rect")
+    radius = style.get("border-radius")
+    if radius is not None and geom == "rect":
+        geom = "roundRect"
+    adjust = ({"adj": radius_to_adj(_w_len_pt(radius, budget=budget), w, h)}
+              if radius is not None and geom == "roundRect" else None)
+
+    fill = _w_fill_of(style, budget=budget) or fill_solid("FFFFFF")
+    stroke_raw = style.get("border")
+    if stroke_raw:
+        bits = str(stroke_raw).split()
+        stroke = line(_w_len_pt(bits[0], budget=budget),
+                      (css_hex(bits[2]) if len(bits) > 2 else None) or "000000",
+                      bits[1] if len(bits) > 1 else "solid")
+    else:
+        stroke = line_none()
+    effect = None
+    if style.get("box-shadow"):
+        b = str(style["box-shadow"]).split()
+        effect = shadow(_w_len_pt(b[0], budget=budget) if b else 3, _w_len_pt(b[1], budget=budget) if len(b) > 1 else 3,
+                        _w_len_pt(b[2], budget=budget) if len(b) > 2 else 5,
+                        (css_hex(b[3]) if len(b) > 3 else None) or "000000", 0.4)
+
+    # текст фигуры
+    runs = _w_runs(node, theme, budget)
+    colour = style.get("color")
+    para_runs = []
+    for text, marks in runs:
+        r = {"text": text, "size": _w_len_pt(style.get("font-size"), 14, budget=budget)}
+        if colour is not None and css_hex(colour):
+            r["color"] = css_hex(colour)
+        if "b" in marks:
+            r["bold"] = True
+        if getattr(marks, "font", None):
+            r["font"] = marks.font          # тот же шрифт рана, что в тексте
+        para_runs.append(r)
+    body = text_body([{"align": str(style.get("text-align", "center")),
+                       "runs": para_runs}] if para_runs else [],
+                     anchor="middle", budget=budget)
+
+    sp_pr = (prst_geom(geom, adjust) + fill + stroke + (effect or ""))
+    wsp = ('<wps:wsp><wps:cNvSpPr/><wps:spPr>'
+           '<a:xfrm><a:off x="0" y="0"/><a:ext cx="%d" cy="%d"/></a:xfrm>%s'
+           '</wps:spPr><wps:txbx><w:txbxContent>%s</w:txbxContent></wps:txbx>'
+           '<wps:bodyPr rot="0" anchor="ctr" lIns="0" tIns="0" rIns="0" '
+           'bIns="0" anchorCtr="0"/></wps:wsp>'
+           % (_emu(w), _emu(h), sp_pr, _para_from_body(para_runs, theme)))
+
+    anchor = ('<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
+              'relativeHeight="%d" behindDoc="0" locked="0" layoutInCell="1" '
+              'allowOverlap="1"><wp:simplePos x="0" y="0"/>'
+              '<wp:positionH relativeFrom="page"><wp:posOffset>%d</wp:posOffset>'
+              '</wp:positionH><wp:positionV relativeFrom="page">'
+              '<wp:posOffset>%d</wp:posOffset></wp:positionV>'
+              '<wp:extent cx="%d" cy="%d"/>'
+              '<wp:effectExtent l="0" t="0" r="0" b="0"/>'
+              '<wp:wrapNone/><wp:docPr id="%d" name="Shape%d"/>'
+              '<wp:cNvGraphicFramePr/>'
+              '<a:graphic xmlns:a="%s"><a:graphicData '
+              'uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">'
+              '%s</a:graphicData></a:graphic></wp:anchor>'
+              % (sid, _emu(x), _emu(y), _emu(w), _emu(h), sid, sid, _A, wsp))
+
+    return ('<w:p><w:r><mc:AlternateContent>'
+            '<mc:Choice Requires="wps"><w:drawing>%s</w:drawing></mc:Choice>'
+            '<mc:Fallback><w:pict/></mc:Fallback>'
+            '</mc:AlternateContent></w:r></w:p>' % anchor)
+
+
+def _para_from_body(runs, theme):
+    """Абзац внутри txbxContent (в фигуре нужен именно w:p, не a:p).
+
+    Важно обнулить интервалы: docDefaults задаёт w:after=160 для всех абзацев,
+    и без сброса текст в боксе уезжает вверх от центра. spacing after/before=0
+    и line=auto возвращают текст в вертикальный центр."""
+    parts = []
+    for r in runs:
+        rpr = []
+        if r.get("bold"):
+            rpr.append("<w:b/>")
+        sz = int(round(r.get("size", 14))) * 2
+        rpr.append('<w:sz w:val="%d"/>' % sz)
+        if r.get("color"):
+            rpr.append('<w:color w:val="%s"/>' % r["color"])
+        parts.append('<w:r><w:rPr>%s</w:rPr><w:t xml:space="preserve">%s</w:t></w:r>'
+                     % ("".join(rpr), _w_esc(r["text"])))
+    ppr = ('<w:pPr><w:spacing w:before="0" w:after="0" w:line="240" '
+           'w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>')
+    return "<w:p>%s%s</w:p>" % (ppr, "".join(parts))
+
+
+# --------------------------------------------------------------------------
+# Абзацы, заголовки, списки
+# --------------------------------------------------------------------------
+_HEADING = {"h1": ("Heading1", 32), "h2": ("Heading2", 26), "h3": ("Heading3", 22)}
+
+
+def _paragraph(node, theme, budget, style_id=None, list_level=None,
+               ctx=None):
+    budget.stress(1)
+    body = _runs_xml(_w_runs(node, theme, budget), theme, ctx, budget)
+    ppr = []
+    if style_id:
+        ppr.append('<w:pStyle w:val="%s"/>' % style_id)
+    if list_level is not None:
+        ppr.append('<w:numPr><w:ilvl w:val="%d"/><w:numId w:val="1"/></w:numPr>'
+                   % list_level)
+    st = _w_style_of(node, budget)
+    align = st.get("text-align")
+    if align in ("left", "center", "right", "justify"):
+        ppr.append('<w:jc w:val="%s"/>' % ("both" if align == "justify" else align))
+    ppr_xml = "<w:pPr>%s</w:pPr>" % "".join(ppr) if ppr else ""
+    return "<w:p>%s%s</w:p>" % (ppr_xml, body)
+
+
+def _runs_xml(runs, theme, ctx, budget, bold=False):
+    """Прогоны (_w_runs) -> XML прогонов абзаца — ОДНО место для абзаца и
+    ячейки таблицы. Картинка в тексте -> drawing-run (нужен ctx; без него —
+    пропуск); bold — добавить жирность текстовым прогонам (шапка <th>)."""
+    budget.stress(1)
+    budget.stress(len(runs))
+    parts = []
+    for t, m in runs:
+        if t == "\x00img":
+            if ctx is not None:
+                r = _img_run_xml(m, ctx, budget)
+                if r:
+                    parts.append(r)
+        else:
+            parts.append(_run_xml(t, (m | {"b"}) if bold else m, theme))
+    return "".join(parts)
+
+
+def _list(node, theme, budget, level, out):
+    budget.stress(1)
+    budget.descend()
+    try:
+        for li in _w_kids(node, "li"):
+            out.append(_paragraph(li, theme, budget, list_level=level))
+            for sub in li.children:
+                if sub.is_element() and sub.tag in ("ul", "ol"):
+                    _list(sub, theme, budget, level + 1, out)
+    finally:
+        budget.ascend()
+
+
+
+def _table(node, theme, budget, ctx=None):
+    """<table> -> <w:tbl> по ОБЩЕЙ модели таблицы HTML (ir_table.form_table:
+    свободные места, colspan/rowspan, неявные строки, thead/tbody/tfoot).
+
+    Слияния — по ECMA-376: по горизонтали `w:gridSpan` (§17.4.17) одной
+    ячейкой, по вертикали `w:vMerge` (§17.4.85): restart у якоря, продолжение
+    — ячейкой той же ширины в каждой следующей строке. Строки <thead> —
+    повторяемая шапка `w:tblHeader` (§17.4.49). Место без ячейки — пустая
+    ячейка. Ширины колонок равные; <th> — жирный; картинки в ячейке — как в
+    абзаце (ctx). Границы — тонкая сетка."""
+    budget.stress(1)
+    tgrid = form_table(node, budget)
+    try:
+        return _table_xml(tgrid, theme, budget, ctx)
+    finally:
+        budget.release(tgrid.charged)            # сетка умирает
+
+
+def _table_xml(tgrid, theme, budget, ctx):
+    """TableGrid -> XML <w:tbl> (см. _table)."""
+    budget.stress(1)
+    ncols = tgrid.width
+    if tgrid.height == 0 or ncols == 0:
+        return ""
+
+    # ширина таблицы ~ 9638 twips (полоса A4 при полях 1"), делим на колонки
+    total_w = 9638
+    col_w = max(1, total_w // ncols)
+    grid = "".join('<w:gridCol w:w="%d"/>' % col_w for _ in range(ncols))
+
+    # свойства таблицы: границы-сетка
+    borders = ('<w:tblBorders>'
+               '<w:top w:val="single" w:sz="4" w:space="0" w:color="auto"/>'
+               '<w:left w:val="single" w:sz="4" w:space="0" w:color="auto"/>'
+               '<w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto"/>'
+               '<w:right w:val="single" w:sz="4" w:space="0" w:color="auto"/>'
+               '<w:insideH w:val="single" w:sz="4" w:space="0" w:color="auto"/>'
+               '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="auto"/>'
+               '</w:tblBorders>')
+    tbl_pr = ('<w:tblPr><w:tblStyle w:val="TableGrid"/>'
+              '<w:tblW w:w="%d" w:type="dxa"/>%s</w:tblPr>' % (total_w, borders))
+
+    out = ["<w:tbl>", tbl_pr, "<w:tblGrid>%s</w:tblGrid>" % grid]
+    empty = '<w:r><w:t xml:space="preserve"></w:t></w:r>'
+    for y, line in enumerate(tgrid.slots):
+        budget.stress(1)
+        budget.stress(ncols)
+        head = any(c is not None and c.group == "thead" for c in line)
+        out.append("<w:tr><w:trPr><w:tblHeader/></w:trPr>" if head
+                   else "<w:tr>")
+        for x, cell in enumerate(line):
+            if cell is not None and x != cell.col:
+                continue                         # внутри gridSpan соседа
+            span = cell.colspan if cell is not None else 1
+            props = ['<w:tcW w:w="%d" w:type="dxa"/>' % (col_w * span)]
+            if span > 1:
+                props.append('<w:gridSpan w:val="%d"/>' % span)
+            body = ""
+            if cell is not None and cell.rowspan > 1:
+                props.append('<w:vMerge w:val="restart"/>' if cell.row == y
+                             else "<w:vMerge/>")
+            if cell is not None and cell.row == y:
+                body = _runs_xml(_w_runs(cell.element, theme, budget), theme,
+                                 ctx, budget, bold=cell.header)
+            out.append("<w:tc><w:tcPr>%s</w:tcPr><w:p>%s</w:p></w:tc>"
+                       % ("".join(props), body or empty))
+        out.append("</w:tr>")
+    out.append("</w:tbl>")
+    return "".join(out)
+
+def _body_blocks(container, theme, budget, sid_counter, ctx=None):
+    """Поток абзацев/заголовков/списков/фигур из детей контейнера."""
+    budget.stress(1)
+    out = []
+    for child in container.children:
+        if not child.is_element():
+            continue
+        tag = child.tag
+        if tag in ("header", "footer", "section", "theme"):
+            continue
+        style = _w_style_of(child, budget)
+        if tag == "shape" or style.get("position") == "absolute":
+            sid_counter[0] += 1
+            try:
+                out.append(_floating_shape(child, sid_counter[0], style, theme, budget))
+            except MalformedError:
+                # ПОТЕРЯ: фигура не попадёт в документ. Отказ от всего файла
+                # был бы хуже — остальное содержимое пишется, — но пропажа
+                # должна быть видна: у записи нет сборщика предупреждений,
+                # поэтому исключение проглатывается только для этого узла.
+                pass
+        elif tag in _HEADING:
+            sid, _ = _HEADING[tag]
+            out.append(_paragraph(child, theme, budget, style_id=sid))
+        elif tag in ("ul", "ol"):
+            _list(child, theme, budget, 0, out)
+        elif tag in ("p", "div"):
+            out.append(_paragraph(child, theme, budget, ctx=ctx))
+        elif tag == "chart" and ctx is not None:
+            sid_counter[0] += 1
+            frag = _chart_paragraph(child, sid_counter[0], ctx, strict_=False,
+                                    budget=budget)
+            if frag:
+                out.append(frag)
+        elif tag == "img" and ctx is not None:
+            frag = _img_paragraph(child, ctx, budget)
+            if frag:
+                out.append(frag)
+        elif tag == "table":
+            frag = _table(child, theme, budget, ctx)
+            if frag:
+                out.append(frag)
+    return out
+
+
+
+
+def _wml_make_transparent_png():
+    raw = b"\x00" + b"\x00\x00\x00\x00"
+    def _ch(tag, data):
+        c = tag + data
+        return (_wml_struct.pack(">I", len(data)) + c
+                + _wml_struct.pack(">I", _wml_zlib.crc32(c) & 0xFFFFFFFF))
+    return (b"\x89PNG\r\n\x1a\n"
+            + _ch(b"IHDR", _wml_struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+            + _ch(b"IDAT", _wml_zlib.compress(raw))
+            + _ch(b"IEND", b""))
+
+
+_WML_TRANSPARENT_PNG = _wml_make_transparent_png()
+
+
+def _img_run_xml(node, ctx, budget):
+    """<img src=...> в docx -> RUN с inline-картинкой (<w:r><w:drawing>...).
+    Байты берутся из <blob> или программного словаря images (ноль перегона)."""
+    budget.stress(1)
+    src = node.attrs.get("src")
+    spec = resolve_image_ref(src, ctx["blobs"], ctx["images"], budget=budget)
+    if spec is None:
+        if ctx.get("strict"):
+            raise MalformedError("image not found: %r" % src)
+        return None
+    kind, data = spec
+    # положить блоб в media КАК ЕСТЬ (дедуп по содержимому)
+    svg_rid = None
+    if kind == "svg":
+        # SVG в Word: как и в PowerPoint, нужен растровый дубль + <asvg:svgBlip>,
+        # иначе рисуется чёрным. PNG — прозрачная заглушка (растеризатора SVG в
+        # microooxml нет). См. _img_paragraph pptx-аналог.
+        svg_part = ctx["pkg"].add_blob(data, "svg", root="word")
+        svg_rid = ctx["next_rid"]()
+        svg_tgt = (svg_part[len("word/"):] if svg_part.startswith("word/")
+                   else svg_part)
+        ctx["pkg"].add_rel(ctx["doc_part"], svg_rid, "image", svg_tgt)
+        part_name = ctx["pkg"].add_blob(_WML_TRANSPARENT_PNG, "png", root="word")
+    else:
+        part_name = ctx["pkg"].add_blob(data, kind, root="word")
+    rid = ctx["next_rid"]()
+    # target относительно word/ (part_name = word/media/imageN.ext)
+    target = part_name[len("word/"):] if part_name.startswith("word/") else part_name
+    ctx["pkg"].add_rel(ctx["doc_part"], rid, "image", target)
+    # размер: из style (width/height в pt) -> EMU; иначе дефолт
+    style = _w_style_of(node, budget)
+    cx = _emu_from_style(style.get("width"), 4572000)   # ~12см дефолт
+    cy = _emu_from_style(style.get("height"), 2743200)  # ~7.2см дефолт
+    ctx["img_seq"][0] += 1
+    n = ctx["img_seq"][0]
+    xfrm = ('<a:xfrm><a:off x="0" y="0"/><a:ext cx="%d" cy="%d"/></a:xfrm>'
+            % (cx, cy))
+    pic = picture("pic", n, node.attrs.get("alt", "Picture %d" % n),
+                  xfrm, rid, svg_rid=svg_rid, no_nvpr=True, budget=budget)
+    # pic: объявляется на graphicData (в docx нет слайда, где он был бы объявлен)
+    pic = pic.replace(
+        "<pic:pic>",
+        '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/'
+        '2006/picture">', 1)
+    return ('<w:r><w:drawing>'
+            '<wp:inline distT="0" distB="0" distL="0" distR="0">'
+            '<wp:extent cx="%d" cy="%d"/>'
+            '<wp:effectExtent l="0" t="0" r="0" b="0"/>'
+            '<wp:docPr id="%d" name="Picture %d"/>'
+            '<wp:cNvGraphicFramePr><a:graphicFrameLocks '
+            'xmlns:a="%s" noChangeAspect="1"/></wp:cNvGraphicFramePr>'
+            '<a:graphic xmlns:a="%s"><a:graphicData '
+            'uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+            '%s</a:graphicData></a:graphic>'
+            '</wp:inline></w:drawing></w:r>'
+            % (cx, cy, n, n, _A, _A, pic))
+
+
+def _img_paragraph(node, ctx, budget):
+    """<img> как БЛОК: run-картинка обёрнута в свой <w:p> (отдельная строка)."""
+    budget.stress(1)
+    r = _img_run_xml(node, ctx, budget)
+    return ("<w:p>%s</w:p>" % r) if r else None
+
+
+def _emu_from_style(value, default):
+    """'160pt' | '2cm' | '96px' -> EMU. None/пусто -> default."""
+    if not value:
+        return default
+    s = str(value).strip().lower()
+    try:
+        if s.endswith("pt"):
+            return int(float(s[:-2]) * 12700)          # 1pt = 12700 EMU
+        if s.endswith("cm"):
+            return int(float(s[:-2]) * 360000)          # 1cm = 360000 EMU
+        if s.endswith("in"):
+            return int(float(s[:-2]) * 914400)
+        if s.endswith("px"):
+            return int(float(s[:-2]) * 9525)            # 96dpi: 1px = 9525 EMU
+        return int(float(s) * 12700)                     # голое число — как pt
+    except ValueError:
+        return default
+
+
+def _chart_paragraph(node, sid, ctx, strict_, budget):
+    """<chart> в docx -> абзац с inline w:drawing, ссылающимся на chart part."""
+    budget.stress(1)
+    ref = node.attrs.get("ref")
+    obj = (ctx.get("objects") or {}).get(ref) if ref else None
+    ctx["chart_seq"][0] += 1
+    n = ctx["chart_seq"][0]
+    # единая регистрация (редактируемо). Chart-объект -> его настройки.
+    if obj is not None:
+        _register_chart_obj(ctx["pkg"], "docx", n, obj, budget)
+    else:
+        ctype, title, series = parse_chart(node, budget, strict_)
+        register_chart(ctx["pkg"], "docx", n, ctype, title, series, budget)
+    rid = ctx["next_rid"]()
+    ctx["pkg"].add_rel(ctx["doc_part"], rid, "chart", "charts/chart%d.xml" % n)
+    # inline-размер: ~15см x 9см (5486400 x 3200400 EMU)
+    cx, cy = 5486400, 3200400
+    return ('<w:p><w:r><w:drawing>'
+            '<wp:inline distT="0" distB="0" distL="0" distR="0">'
+            '<wp:extent cx="%d" cy="%d"/>'
+            '<wp:effectExtent l="0" t="0" r="0" b="0"/>'
+            '<wp:docPr id="%d" name="Chart %d"/><wp:cNvGraphicFramePr/>'
+            '<a:graphic xmlns:a="%s"><a:graphicData '
+            'uri="http://schemas.openxmlformats.org/drawingml/2006/chart">'
+            '<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
+            'xmlns:r="%s" r:id="%s"/></a:graphicData></a:graphic>'
+            '</wp:inline></w:drawing></w:r></w:p>'
+            % (cx, cy, sid, sid, _A, _R, rid))
+
+
+# --------------------------------------------------------------------------
+# Колонтитулы
+# --------------------------------------------------------------------------
+def _hf_xml(node, tag, theme, budget):
+    """header/footer часть. <page/> -> поле номера страницы."""
+    budget.stress(1)
+    runs = []
+    for c in node.children:
+        if c.is_element() and c.tag == "page":
+            runs.append('<w:r><w:fldSimple w:instr="PAGE"/></w:r>'
+                        if False else
+                        '<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+                        '<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>'
+                        '<w:r><w:fldChar w:fldCharType="end"/></w:r>')
+        elif c.kind == "text" and c.text and c.text.strip():
+            runs.append(_run_xml(_WS.sub(" ", c.text), set(), theme))
+    root = "hdr" if tag == "header" else "ftr"
+    return (_DECL + '<w:%s xmlns:w="%s"><w:p><w:pPr><w:jc w:val="center"/></w:pPr>'
+            '%s</w:p></w:%s>' % (root, _W, "".join(runs), root))
+
+
+# --------------------------------------------------------------------------
+# Служебные части: styles, settings, fontTable
+# --------------------------------------------------------------------------
+def _wml_fonts(name, theme_slot):
+    """w:rFonts: ЛЮБОЕ имя шрифта как есть (шрифт не вшивается — Office
+    подставит свой, наш рендер — свой Serif/Sans); нет имени — шрифт темы."""
+    if name:
+        n = xml_attr(name)            # значение атрибута: и кавычки тоже
+        return '<w:rFonts w:ascii="%s" w:hAnsi="%s" w:cs="%s"/>' % (n, n, n)
+    return ('<w:rFonts w:asciiTheme="%s" w:hAnsiTheme="%s"/>'
+            % (theme_slot, theme_slot))
+
+
+def _styles_xml(theme, ds=None):
+    """styles.xml — ТОЛЬКО из оформления документа DocStyle (прежде числа
+    были зашиты здесь). DocStyle.default() даёт прежнюю строку побайтно."""
+    ds = ds or DocStyle.default()
+    heads = ""
+    for tag, (sid, _half) in _HEADING.items():
+        size = ds.heading_sizes.get(int(tag[1]), ds.font_size)
+        color = ('w:val="%s"' % ds.heading_color if ds.heading_color
+                 else wml_color_attrs(theme, "accent1"))
+        heads += ('<w:style w:type="paragraph" w:styleId="%s"><w:name w:val="%s"/>'
+                  '<w:basedOn w:val="Normal"/><w:pPr><w:keepNext/>'
+                  '<w:spacing w:before="240" w:after="60"/></w:pPr>'
+                  '<w:rPr>%s%s<w:sz w:val="%d"/><w:color %s/></w:rPr></w:style>'
+                  % (sid, sid, _wml_fonts(ds.heading_font, "majorHAnsi"),
+                     "<w:b/>" if ds.heading_bold else "",
+                     ds.half_points(size), color))
+    if ds.line_pt:
+        line = 'w:line="%d" w:lineRule="exact"' % ds.twips(ds.line_pt)
+    else:
+        line = 'w:line="259" w:lineRule="auto"'
+    indent = ('<w:ind w:firstLine="%d"/>' % ds.twips(ds.first_indent)
+              if ds.first_indent else "")
+    return (_DECL + '<w:styles xmlns:w="%s">'
+            '<w:docDefaults><w:rPrDefault><w:rPr>'
+            '%s<w:sz w:val="%d"/></w:rPr></w:rPrDefault>'
+            '<w:pPrDefault><w:pPr><w:spacing w:after="%d" %s/>%s'
+            '</w:pPr></w:pPrDefault></w:docDefaults>'
+            '<w:style w:type="paragraph" w:default="1" w:styleId="Normal">'
+            '<w:name w:val="Normal"/></w:style>%s</w:styles>'
+            % (_W, _wml_fonts(ds.font, "minorHAnsi"), ds.half_points(ds.font_size),
+               ds.twips(ds.space_after), line, indent, heads))
+
+
+def _settings_xml():
+    return (_DECL + '<w:settings xmlns:w="%s"><w:defaultTabStop w:val="708"/>'
+            '<w:compat><w:compatSetting w:name="compatibilityMode" '
+            'w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>'
+            '</w:compat></w:settings>' % _W)
+
+
+def _fonttable_xml():
+    return (_DECL + '<w:fonts xmlns:w="%s">'
+            '<w:font w:name="Calibri"><w:charset w:val="00"/>'
+            '<w:family w:val="swiss"/><w:pitch w:val="variable"/></w:font>'
+            '<w:font w:name="Consolas"><w:charset w:val="00"/>'
+            '<w:family w:val="modern"/><w:pitch w:val="fixed"/></w:font>'
+            '</w:fonts>' % _W)
+
+
+def _numbering_xml():
+    """Простая нумерация: один abstractNum с маркерами по уровням."""
+    lvls = ""
+    for i in range(9):
+        ch = ("\u2022", "o", "\u25aa")[i % 3]
+        lvls += ('<w:lvl w:ilvl="%d"><w:start w:val="1"/><w:numFmt w:val="bullet"/>'
+                 '<w:lvlText w:val="%s"/><w:lvlJc w:val="left"/><w:pPr>'
+                 '<w:ind w:left="%d" w:hanging="360"/></w:pPr></w:lvl>'
+                 % (i, ch, 720 + i * 360))
+    return (_DECL + '<w:numbering xmlns:w="%s">'
+            '<w:abstractNum w:abstractNumId="0">%s</w:abstractNum>'
+            '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>'
+            '</w:numbering>' % (_W, lvls))
+
+
+# --------------------------------------------------------------------------
+# Секции и сборка документа
+# --------------------------------------------------------------------------
+def _sectpr(size, header_rid=None, footer_rid=None, ds=None):
+    """Секция: лист и поля — из DocStyle (лист профиля важнее атрибута
+    <section size>); DocStyle.default() даёт прежнюю строку побайтно."""
+    ds = ds or DocStyle.default()
+    if ds.page:
+        w, h, orient = ds.twips(ds.page[0]), ds.twips(ds.page[1]), ""
+    else:
+        if size not in PAGE_SIZES:
+            size = "A4"
+        w, h, orient = PAGE_SIZES[size]
+    refs = ""
+    if header_rid:
+        refs += '<w:headerReference w:type="default" r:id="%s"/>' % header_rid
+    if footer_rid:
+        refs += '<w:footerReference w:type="default" r:id="%s"/>' % footer_rid
+    top, right, bottom, left = (ds.twips(m) for m in ds.margins)
+    # §17.6.18 titlePg: у первой страницы свой колонтитул; не задан — пуст
+    # (номер на первой не ставится). По схеме — после pgMar.
+    title = ("<w:titlePg/>" if ds.page_numbers and ds.page_number_skip_first
+             else "")
+    return ('<w:sectPr>%s<w:pgSz w:w="%d" w:h="%d"%s/>'
+            '<w:pgMar w:top="%d" w:right="%d" w:bottom="%d" w:left="%d" '
+            'w:header="720" w:footer="720" w:gutter="0"/>%s</w:sectPr>'
+            % (refs, w, h, orient, top, right, bottom, left, title))
+
+
+def _write_docx(html, serotonin=None, images=None, strict=False,
+                objects=None, docstyle=None, profile=None,
+                profile_overrides=None):
+    # (прежде публичный export_docx; публично — create(to="docx", …))
+    """Псевдо-HTML -> байты .docx (rich: фигуры, колонтитулы, секции).
+
+    profile — именованный профиль оформления, например "gost-7.32",
+      "gost-2.105-eskd", "gost-r-7.0.97": режим ГОСТ при наличии microdocx
+      рядом (без неё — UnsupportedError). Все возможности писателя
+      (колонтитулы, фигуры, диаграммы) остаются.
+    docstyle — готовое оформление (DocStyle); важнее profile.
+    Ни того ни другого — прежнее поведение (оформление по умолчанию).
+    """
+    if not isinstance(html, str):
+        raise MalformedError("html must be str")
+    if docstyle is not None:
+        ds = docstyle
+    elif profile:
+        ds = DocStyle.from_named_profile(profile, profile_overrides)
+    else:
+        ds = DocStyle.default()
+    budget = serotonin
+    if budget is None:
+        budget = Budget(DEFAULT, None)
+    budget.stress(1)
+    budget.stress(len(html) >> 8)
+    _mem_base = budget.memory_live   # транзакция: живая память на входе
+    root = parse_tree(html, budget)
+
+    doc = _w_first(root, "document", "body", "article")
+    container = doc if doc is not None else root
+
+    theme_node = _w_first(container, "theme") or _w_first(root, "theme")
+    theme = (parse_theme(theme_node.attrs, budget, strict)
+             if theme_node is not None else Theme())
+
+    pkg = Package(budget)
+    doc_part, doc_ct, doc_rt = part_spec("docx.document")
+    thm_part, thm_rt = add_theme(pkg, theme, root="word", n=1)
+
+    sid = [100]
+
+    # разбить на секции по <section>: каждый разрыв фиксирует размер листа
+    sections = []
+    current = []
+    cur_size = "A4"
+    for child in container.children:
+        if child.is_element() and child.tag == "section":
+            sections.append((cur_size, current))
+            cur_size = child.attrs.get("size", "A4")
+            current = []
+        else:
+            current.append(child)
+    sections.append((cur_size, current))
+
+    # колонтитулы (общие для документа, берём первые встреченные)
+    header = _w_first(container, "header")
+    footer = _w_first(container, "footer")
+    # Номера страниц из оформления (профиль ГОСТ и т. п.) — колонтитул ПО
+    # УМОЛЧАНИЮ с <page/>, собранный тем же путём, что и колонтитул из
+    # разметки. Свой колонтитул в документе главнее: в нём <page/> ставит
+    # сам автор.
+    if ds.page_numbers == "bottom" and footer is None:
+        footer = _w_first(parse_tree("<footer><page/></footer>", budget),
+                          "footer")
+    elif ds.page_numbers == "top" and header is None:
+        header = _w_first(parse_tree("<header><page/></header>", budget),
+                          "header")
+    header_rid = footer_rid = None
+    rid_seq = [1]
+
+    def next_rid():
+        rid_seq[0] += 1
+        return "rId%d" % rid_seq[0]
+
+    if header is not None:
+        hp, hct, hrt = part_spec("docx.header", n=1)
+        pkg.add_part(hp, hct, _hf_xml(header, "header", theme, budget))
+        header_rid = next_rid()
+        pkg.add_rel(doc_part, header_rid, hrt, "header1.xml")
+    if footer is not None:
+        fp, fct, frt = part_spec("docx.footer", n=1)
+        pkg.add_part(fp, fct, _hf_xml(footer, "footer", theme, budget))
+        footer_rid = next_rid()
+        pkg.add_rel(doc_part, footer_rid, frt, "footer1.xml")
+
+    # тело: блоки секций, между ними sectPr в последнем абзаце секции
+    chart_seq = [0]
+    img_seq = [0]
+    blobs = collect_blobs(root, budget, strict)
+    ctx = {"pkg": pkg, "doc_part": doc_part, "next_rid": next_rid,
+           "chart_seq": chart_seq, "img_seq": img_seq, "objects": objects,
+           "blobs": blobs, "images": images, "strict": strict}
+    body = []
+    for si, (size, children) in enumerate(sections):
+        wrapper = type(container)("element", tag="_sec", children=children)
+        blocks = _body_blocks(wrapper, theme, budget, sid, ctx)
+        body.extend(blocks)
+        if si < len(sections) - 1:
+            # промежуточная секция: sectPr в отдельном абзаце
+            body.append('<w:p><w:pPr>%s</w:pPr></w:p>'
+                        % _sectpr(size, header_rid, footer_rid, ds))
+    # финальный sectPr — свойства последней секции
+    final_size = sections[-1][0]
+    body.append(_sectpr(final_size, header_rid, footer_rid, ds))
+
+    pkg.add_part(doc_part, doc_ct, _DECL +
+                 '<w:document xmlns:w="%s" xmlns:r="%s" xmlns:wp="%s" '
+                 'xmlns:a="%s" xmlns:wps="%s" xmlns:mc="%s">'
+                 '<w:body>%s</w:body></w:document>'
+                 % (_W, _R, _WP, _A, _WPS, _MC, "".join(body)))
+
+    # служебные части
+    sty_p, sty_ct, sty_rt = part_spec("docx.styles")
+    pkg.add_part(sty_p, sty_ct, _styles_xml(theme, ds))
+    pkg.add_rel(doc_part, next_rid(), sty_rt, "styles.xml")
+
+    set_p, set_ct, set_rt = part_spec("docx.settings")
+    pkg.add_part(set_p, set_ct, _settings_xml())
+    pkg.add_rel(doc_part, next_rid(), set_rt, "settings.xml")
+
+    ft_p, ft_ct, ft_rt = part_spec("docx.fontTable")
+    pkg.add_part(ft_p, ft_ct, _fonttable_xml())
+    pkg.add_rel(doc_part, next_rid(), ft_rt, "fontTable.xml")
+
+    num_p, num_ct, num_rt = part_spec("docx.numbering")
+    pkg.add_part(num_p, num_ct, _numbering_xml())
+    pkg.add_rel(doc_part, next_rid(), num_rt, "numbering.xml")
+
+    pkg.add_rel(doc_part, next_rid(), thm_rt, "theme/theme1.xml")
+    pkg.add_rel("", "rId1", doc_rt, doc_part)
+    _result = pkg.to_bytes()
+    budget.settle(_mem_base, len(_result))   # отпустить внутренние буферы
+    return _result
+
+# ---- ooxml_edit ----
+_S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+
+
+
+def _open_ooxml_editor(data, serotonin=None, strict=False):
+    # (прежде публичный open_document; публично — open(data).edit)
+    """Байты .pptx/.xlsx/.docx -> Document для правки. §8: своё существо, если
+    не дали. serotonin — запас спокойствия, НЕ бюджет."""
+    budget = serotonin
+    if budget is None:
+        budget = Budget(DEFAULT, None)
+    pkg = unpack(data, budget)
+    fmt = pkg.format()
+    if fmt is None:
+        raise UnsupportedError("cannot determine document format")
+    return OoxmlEditor(pkg, fmt, budget, strict)
+
+
+class OoxmlEditor:
+    """Объект грани «правка» OOXML: пакет + формат. Правки идут в части,
+    save() пакует. (Прежде — Document; это имя теперь у единого документа
+    семейства core_document.Document, а это — его грань правки.)"""
+
+    __slots__ = ("_pkg", "format", "_budget", "_strict", "_trees", "_shared",
+                 "_shared_tree", "_shared_dirty")
+
+    def __init__(self, pkg, fmt, budget, strict):
+        self._pkg = pkg
+        self.format = fmt
+        self._budget = budget
+        self._strict = strict
+        self._trees = {}            # имя части -> распарсенное дерево (кэш правок)
+        self._shared = None         # индекс sharedStrings: текст -> idx
+        self._shared_tree = None
+        self._shared_dirty = False
+
+    # -- доступ к дереву части с кэшем --------------------------------------
+    #: Вегетативка: каждая правка и каждый проход по дереву платит (пол
+    #: первым, обход — пачкой по числу узлов, §22); кеш дерева — тоже пол.
+    _VEG_EXEMPT = {"_text_tag": "имя текстового тега формата — словарь"}
+
+    def _tree(self, name):
+        self._budget.stress(1)
+        if name not in self._trees:
+            self._trees[name] = self._pkg.xml_tree(name)
+        return self._trees[name]
+
+    # -- xlsx: sharedStrings ----------------------------------------------
+    def _load_shared(self):
+        self._budget.stress(1)
+        if self._shared is not None:
+            return
+        self._shared = {}
+        name = "xl/sharedStrings.xml"
+        if not self._pkg.has_part(name):
+            self._shared_tree = None
+            return
+        tree = self._tree(name)
+        self._shared_tree = tree
+        sst = tree.first("sst")
+        if sst is None:
+            return
+        self._budget.stress(len(sst.children) // 8)
+        idx = 0
+        for si in sst.children:
+            if si.kind == "elem" and si.tag == "si":
+                self._shared[si.text_content()] = idx
+                idx += 1
+
+    def _intern_shared(self, text):
+        """Вернуть индекс строки в sharedStrings, добавив при необходимости.
+        Если части sharedStrings нет — создаём её (не падаем): чинит и файлы,
+        сделанные export без этой части, и чужие xlsx без неё."""
+        self._budget.stress(1)
+        self._load_shared()
+        if text in self._shared:
+            return self._shared[text]
+        if self._shared_tree is None:
+            self._create_shared_part()          # завести часть, а не падать
+        sst = self._shared_tree.first("sst")
+        si = parse('<si><t xml:space="preserve">%s</t></si>' % xml_escape(text),
+                   self._budget).first("si")
+        si.parent = sst
+        sst.children.append(si)
+        idx = len(self._shared)
+        self._shared[text] = idx
+        self._shared_dirty = True
+        # обновить count/uniqueCount
+        total = str(idx + 1)
+        sst.set("count", total)
+        sst.set("uniqueCount", total)
+        self._budget.charge(len(text))
+        return idx
+
+    def _create_shared_part(self):
+        """Завести пустую часть xl/sharedStrings.xml и зарегистрировать: дерево
+        <sst>, content-type, отношение workbook->sharedStrings. После этого
+        _intern_shared может добавлять строки (§8: метрится budget)."""
+        self._budget.stress(1)
+        name = "xl/sharedStrings.xml"
+        tree = parse('<sst xmlns="http://schemas.openxmlformats.org/'
+                     'spreadsheetml/2006/main" count="0" uniqueCount="0"></sst>',
+                     self._budget)
+        self._shared_tree = tree
+        self._pkg.set_tree(name, tree)
+        ct = ("application/vnd.openxmlformats-officedocument."
+              "spreadsheetml.sharedStrings+xml")
+        self._pkg.content_types[name] = ct
+        owner = "xl/workbook.xml"
+        rels = self._pkg.rels.setdefault(owner, [])
+        existing = {rid for rid, _t, _tg, _m in rels}
+        n = 1
+        while ("rId%d" % n) in existing:
+            n += 1
+        rid = "rId%d" % n
+        rel_type = ("http://schemas.openxmlformats.org/officeDocument/"
+                    "2006/relationships/sharedStrings")
+        rels.append((rid, rel_type, "sharedStrings.xml", None))
+        self._pkg._rels_dirty.add(owner)
+
+    # -- xlsx: правка ячейки ----------------------------------------------
+    def set_cell(self, sheet, ref, value):
+        """Задать значение ячейки. value: число (int/float), строка, или строка
+        с ведущим '=' (формула). Структура листа не меняется — только значение.
+
+        sheet — имя листа (как в <sheet name=>). ref — адрес A1."""
+        self._budget.stress(1)
+        if self.format != "xlsx":
+            raise UnsupportedError("set_cell only for xlsx")
+        part = self._sheet_part(sheet)
+        tree = self._tree(part)
+        col, row = parse_cell(ref)
+        cell = self._find_cell(tree, ref)
+        if cell is None:
+            cell = self._insert_cell(tree, ref, col, row)
+        self._write_cell_value(cell, value)    # ОДНА запись значения (DRY)
+        return self
+
+    def get_cell(self, sheet, ref):
+        """Прочитать значение ячейки (для проверки/чтения). Возвращает строку,
+        число или '=формула'. None, если ячейки нет."""
+        self._budget.stress(1)
+        if self.format != "xlsx":
+            raise UnsupportedError("get_cell only for xlsx")
+        tree = self._tree(self._sheet_part(sheet))
+        cell = self._find_cell(tree, ref)
+        if cell is None:
+            return None
+        f = cell.first("f")
+        if f is not None:
+            return "=" + f.text_content()
+        v = cell.first("v")
+        if v is None:
+            return None
+        raw = v.text_content()
+        if cell.get("t") == "s":
+            self._load_shared()
+            self._budget.stress(len(self._shared) // 16)
+            for text, idx in self._shared.items():
+                if str(idx) == raw:
+                    return text
+            return raw
+        try:
+            fv = float(raw)
+            return int(fv) if fv == int(fv) else fv
+        except ValueError:
+            return raw
+
+    def _sheet_part(self, sheet):
+        """Имя листа -> путь части xl/worksheets/sheetN.xml через workbook+rels."""
+        self._budget.stress(1)
+        wb = self._tree("xl/workbook.xml")
+        sheets = wb.find_all("sheet")
+        self._budget.stress(len(sheets) // 8)
+        target_rid = None
+        for i, sh in enumerate(sheets, 1):
+            if sh.get("name") == sheet:
+                target_rid = sh.get("r:id")
+                break
+        if target_rid is None:
+            raise MalformedError("sheet not found: %r" % sheet)
+        # rels книги: rid -> target
+        for rid, rtype, tgt, mode in self._pkg.rels_of("xl/workbook.xml"):
+            if rid == target_rid:
+                return "xl/" + tgt.lstrip("/") if not tgt.startswith("xl/") else tgt
+        raise MalformedError("sheet relationship not found: %r" % target_rid)
+
+    def _find_cell(self, tree, ref):
+        self._budget.stress(1)
+        cells = tree.find_all("c")
+        self._budget.stress(len(cells) // 16)       # обход листа — пачкой
+        for c in cells:
+            if c.get("r") == ref:
+                return c
+        return None
+
+    def _insert_cell(self, tree, ref, col, row):
+        """Вставить пустую <c> в нужную строку (или создать строку) по порядку."""
+        self._budget.stress(1)
+        data = tree.first("worksheet").first("sheetData")
+        if data is None:
+            raise MalformedError("worksheet has no sheetData")
+        # найти/создать <row r=row>
+        target_row = None
+        rows = data.find_all("row")
+        self._budget.stress(len(rows) // 16)
+        for r in rows:
+            if r.get("r") == str(row):
+                target_row = r
+                break
+        if target_row is None:
+            target_row = parse('<row r="%d"></row>' % row,
+                               self._budget).first("row")
+            target_row.parent = data
+            # вставить в порядке возрастания r
+            inserted = False
+            for i, r in enumerate(data.children):
+                if r.kind == "elem" and r.tag == "row" and short_int(r.get("r")) > row:
+                    data.children.insert(i, target_row)
+                    inserted = True
+                    break
+            if not inserted:
+                data.children.append(target_row)
+        # вставить <c> в порядке колонок
+        self._budget.stress(len(target_row.children) // 16)
+        cell = parse('<c r="%s"></c>' % ref, self._budget).first("c")
+        cell.parent = target_row
+        inserted = False
+        for i, c in enumerate(target_row.children):
+            if c.kind == "elem" and c.tag == "c":
+                cc, _ = parse_cell(c.get("r"))
+                if cc > col:
+                    target_row.children.insert(i, cell)
+                    inserted = True
+                    break
+        if not inserted:
+            target_row.children.append(cell)
+        return cell
+
+    # -- текст: replace_text (все форматы) --------------------------------
+    def replace_text(self, old, new, count=0):
+        """Заменить текст во всех текстовых узлах документа. Возвращает число
+        замен. count>0 — ограничить. Работает по <w:t>/<a:t>/sharedStrings <t>.
+
+        ВНИМАНИЕ: текст в OOXML дробится на прогоны по границам форматирования.
+        'Привет мир' может быть в двух <w:t>, и замена 'Привет мир' их не найдёт.
+        Заменяет в пределах ОДНОГО текстового узла. Для надёжности — короткие
+        плейсхолдеры ({{имя}}) внутри одного прогона."""
+        self._budget.stress(1)
+        made = 0
+        text_parts = self._text_parts()
+        for part in text_parts:
+            tree = self._tree(part)
+            nodes = tree.find_all(self._text_tag())
+            self._budget.stress(len(nodes) // 16)
+            for t in nodes:
+                for child in t.children:
+                    if child.kind == "text" and old in child.text:
+                        if count and made >= count:
+                            return made
+                        n = child.text.count(old)
+                        if count:
+                            n = min(n, count - made)
+                        child.text = child.text.replace(old, new, n)
+                        made += n
+                        self._budget.stress(1)
+        return made
+
+    def _text_tag(self):
+        return {"docx": "w:t", "pptx": "a:t", "xlsx": "t"}[self.format]
+
+    def _text_parts(self):
+        """Части, где живёт видимый текст данного формата."""
+        self._budget.stress(1)
+        self._budget.stress(len(self._pkg.parts) // 16)
+        if self.format == "docx":
+            return [n for n in self._pkg.part_names()
+                    if n.startswith("word/") and n.endswith(".xml")
+                    and ("document" in n or "header" in n or "footer" in n)]
+        if self.format == "pptx":
+            return [n for n in self._pkg.part_names()
+                    if n.startswith("ppt/slides/slide") and n.endswith(".xml")]
+        if self.format == "xlsx":
+            return (["xl/sharedStrings.xml"]
+                    if self._pkg.has_part("xl/sharedStrings.xml") else [])
+        return []
+
+    # -- сохранение --------------------------------------------------------
+    def save(self):
+        """Записать все правки в пакет и запаковать -> байты."""
+        self._budget.stress(1)
+        # sharedStrings дерево могло измениться
+        if self._shared_dirty and self._shared_tree is not None:
+            self._pkg.set_tree("xl/sharedStrings.xml", self._shared_tree)
+        for name, tree in self._trees.items():
+            if name == "xl/sharedStrings.xml" and self._shared_dirty:
+                continue  # уже записан выше
+            if self.format == "xlsx" and "worksheets/sheet" in name:
+                self._fix_dimension(tree)     # dimension по занятым ячейкам
+            self._pkg.set_tree(name, tree)
+        return self._pkg.to_bytes()
+
+    def _fix_dimension(self, tree):
+        """Пересчитать <dimension ref> листа по реально занятым ячейкам. Excel
+        верит dimension и вычищает данные за его пределами — поэтому неверный
+        dimension (напр. A1 при данных в A2:D9) губит файл. Считаем bbox всех
+        <c r=..> и пишем 'A1:D9' (или единую ячейку). Нет ячеек -> 'A1'."""
+        self._budget.stress(1)
+        ws = tree.first("worksheet")
+        if ws is None:
+            return
+        sd = ws.first("sheetData")
+        if sd is None:
+            return
+        min_c = min_r = None
+        max_c = max_r = None
+        self._budget.stress(len(sd.children) // 8)
+        for row in sd.children:
+            if not (row.is_element() and row.tag == "row"):
+                continue
+            self._budget.stress(len(row.children) // 16)
+            for cell in row.children:
+                if not (cell.is_element() and cell.tag == "c"):
+                    continue
+                ref = cell.get("r")
+                if not ref:
+                    continue
+                try:
+                    col, r = parse_cell(ref)
+                except (MalformedError, ValueError):     # битый адрес — мимо
+                    continue
+                if min_c is None or col < min_c:
+                    min_c = col
+                if max_c is None or col > max_c:
+                    max_c = col
+                if min_r is None or r < min_r:
+                    min_r = r
+                if max_r is None or r > max_r:
+                    max_r = r
+        if min_c is None:
+            ref = "A1"                        # пустой лист
+        else:
+            tl = "%s%d" % (num_to_col(min_c), min_r)
+            br = "%s%d" % (num_to_col(max_c), max_r)
+            ref = tl if tl == br else (tl + ":" + br)
+        dim = ws.first("dimension")
+        if dim is not None:
+            dim.set("ref", ref)
+        else:
+            # dimension необязателен, но если был — обновили; если не было —
+            # добавим первым ребёнком worksheet (перед sheetViews), где ему место
+            node = parse('<dimension ref="%s"/>' % ref, self._budget).first("dimension")
+            node.parent = ws
+            ws.children.insert(0, node)
+
+
+def _num_str(v):
+    if isinstance(v, float) and v == int(v):
+        return str(int(v))
+    return repr(v) if isinstance(v, float) else str(v)
+
+
+# ============================================================================
+# СЛОЙ 3: структурные правки. Гибрид: манипуляция узлами дерева там, где нет
+# зависимостей (абзацы, слайды), с осторожностью — там, где есть (строки xlsx
+# со сдвигом формул). Философия: если правка тянет пересчёт по всему документу,
+# честно очертить границу, а не делать вид, что всё просто.
+# ============================================================================
+
+# -- общие операции над узлами дерева ---------------------------------------
+def _detach(node):
+    """Убрать узел из родителя. Возвращает (родитель, индекс) для возможной
+    вставки на то же место."""
+    p = node.parent
+    if p is None:
+        raise MalformedError("cannot detach root")
+    idx = p.children.index(node)
+    p.children.pop(idx)
+    node.parent = None
+    return p, idx
+
+
+def _insert_child(parent, node, index):
+    """Вставить node в parent.children на позицию index."""
+    node.parent = parent
+    parent.children.insert(index, node)
+
+
+def _index_of_element(parent, target):
+    """Индекс target среди ВСЕХ детей parent (не только элементов)."""
+    return parent.children.index(target)
+
+
+class _StructMixin:
+    """Структурные правки Document. Подмешивается в Document ниже."""
+
+    # -- docx: абзацы -----------------------------------------------------
+    def _body(self):
+        self._budget.stress(1)
+        doc = self._tree("word/document.xml").first("w:document")
+        if doc is None:
+            raise MalformedError("no w:document")
+        body = doc.first("w:body")
+        if body is None:
+            raise MalformedError("no w:body")
+        return body
+
+    def paragraphs(self):
+        """Список абзацев <w:p> тела документа (docx)."""
+        self._budget.stress(1)
+        if self.format != "docx":
+            raise UnsupportedError("paragraphs only for docx")
+        body = self._body()
+        self._budget.stress(len(body.children) // 16)
+        return [c for c in body.children if c.is_element() and c.tag == "w:p"]
+
+    def delete_paragraph(self, index):
+        """Удалить абзац по индексу (0-based среди <w:p> тела)."""
+        self._budget.stress(1)
+        if self.format != "docx":
+            raise UnsupportedError("delete_paragraph only for docx")
+        paras = self.paragraphs()
+        if not (0 <= index < len(paras)):
+            raise MalformedError("paragraph index out of range: %d" % index)
+        _detach(paras[index])
+        return self
+
+    def insert_paragraph(self, index, text, style=None):
+        """Вставить простой текстовый абзац перед позицией index (0-based среди
+        <w:p>). style — id стиля (напр. 'Heading1'); None — обычный.
+
+        Генерация фрагмента (гибрид): маленький кусок WML собирается здесь, а не
+        через полный генератор — абзац прост и не тянет зависимостей."""
+        self._budget.stress(1)
+        if self.format != "docx":
+            raise UnsupportedError("insert_paragraph only for docx")
+        body = self._body()
+        paras = self.paragraphs()
+        ppr = ('<w:pPr><w:pStyle w:val="%s"/></w:pPr>' % style) if style else ""
+        frag = ('<w:p>%s<w:r><w:t xml:space="preserve">%s</w:t></w:r></w:p>'
+                % (ppr, xml_escape(text)))
+        node = parse(frag, self._budget).first("w:p")
+        if index >= len(paras):
+            # в конец тела, но перед секцией sectPr (последний прямой ребёнок)
+            insert_at = len(body.children)
+            for i, c in enumerate(body.children):
+                if c.is_element() and c.tag == "w:sectPr":
+                    insert_at = i
+                    break
+            # sectPr на уровне body бывает завёрнут; ищем последний w:p
+            if paras:
+                last = paras[-1]
+                insert_at = _index_of_element(body, last) + 1
+            _insert_child(body, node, insert_at)
+        else:
+            target = paras[index]
+            _insert_child(body, node, _index_of_element(body, target))
+        return self
+
+    def move_paragraph(self, from_index, to_index):
+        """Переместить абзац с позиции from на позицию to (0-based среди <w:p>)."""
+        self._budget.stress(1)
+        if self.format != "docx":
+            raise UnsupportedError("move_paragraph only for docx")
+        paras = self.paragraphs()
+        n = len(paras)
+        if not (0 <= from_index < n) or not (0 <= to_index < n):
+            raise MalformedError("paragraph index out of range")
+        node = paras[from_index]
+        body = self._body()
+        _detach(node)
+        paras2 = self.paragraphs()
+        if to_index >= len(paras2):
+            anchor = paras2[-1] if paras2 else None
+            at = (_index_of_element(body, anchor) + 1 if anchor
+                  else len(body.children))
+        else:
+            at = _index_of_element(body, paras2[to_index])
+        _insert_child(body, node, at)
+        return self
+
+    # -- pptx: слайды -----------------------------------------------------
+    def slides(self):
+        """Имена частей слайдов в порядке presentation.xml (pptx)."""
+        self._budget.stress(1)
+        if self.format != "pptx":
+            raise UnsupportedError("slides only for pptx")
+        pres = self._tree("ppt/presentation.xml")
+        self._budget.stress(len(self._pkg.rels_of("ppt/presentation.xml")) // 8)
+        order = []
+        rels = {rid: tgt for rid, rt, tgt, mode
+                in self._pkg.rels_of("ppt/presentation.xml")}
+        for sld in pres.find_all("p:sldId"):
+            rid = sld.get("r:id")
+            tgt = rels.get(rid)
+            if tgt:
+                order.append("ppt/" + tgt.lstrip("/")
+                             if not tgt.startswith("ppt/") else tgt)
+        return order
+
+    def delete_slide(self, index):
+        """Удалить слайд по индексу (0-based). Убирает p:sldId из presentation.xml.
+        Саму часть-слайд оставляем в пакете (на неё больше нет ссылки — Office её
+        игнорирует); чистка осиротевших частей — отдельная забота."""
+        self._budget.stress(1)
+        if self.format != "pptx":
+            raise UnsupportedError("delete_slide only for pptx")
+        pres = self._tree("ppt/presentation.xml")
+        root = pres.first("p:presentation") or pres
+        lst = root.first("p:sldIdLst")
+        if lst is None:
+            raise MalformedError("no p:sldIdLst")
+        sld_ids = [c for c in lst.children
+                   if c.is_element() and c.tag == "p:sldId"]
+        if not (0 <= index < len(sld_ids)):
+            raise MalformedError("slide index out of range: %d" % index)
+        _detach(sld_ids[index])
+        return self
+
+    def move_slide(self, from_index, to_index):
+        """Переместить слайд (0-based) — переставить p:sldId в списке."""
+        self._budget.stress(1)
+        if self.format != "pptx":
+            raise UnsupportedError("move_slide only for pptx")
+        pres = self._tree("ppt/presentation.xml")
+        root = pres.first("p:presentation") or pres
+        lst = root.first("p:sldIdLst")
+        sld_ids = [c for c in lst.children
+                   if c.is_element() and c.tag == "p:sldId"]
+        n = len(sld_ids)
+        if not (0 <= from_index < n) or not (0 <= to_index < n):
+            raise MalformedError("slide index out of range")
+        node = sld_ids[from_index]
+        _detach(node)
+        remaining = [c for c in lst.children
+                     if c.is_element() and c.tag == "p:sldId"]
+        if to_index >= len(remaining):
+            lst.children.append(node)
+            node.parent = lst
+        else:
+            _insert_child(lst, node, _index_of_element(lst, remaining[to_index]))
+        return self
+
+    # -- xlsx: строки (с честной границей) --------------------------------
+    def delete_row(self, sheet, row):
+        """Удалить строку листа (1-based r). ВНИМАНИЕ: формулы, ссылающиеся на
+        удалённую/сдвинутые строки, НЕ пересчитываются — это честная граница
+        слоя 3. Адреса ниже НЕ сдвигаются (Excel их подхватит по r=). Для
+        безопасного удаления без формул-зависимостей."""
+        self._budget.stress(1)
+        if self.format != "xlsx":
+            raise UnsupportedError("delete_row only for xlsx")
+        tree = self._tree(self._sheet_part(sheet))
+        sd = tree.first("worksheet").first("sheetData")
+        self._budget.stress(len(sd.children) // 16)
+        for r in list(sd.children):
+            if r.is_element() and r.tag == "row" and r.get("r") == str(row):
+                _detach(r)
+                return self
+        raise MalformedError("row not found: %d" % row)
+
+    def append_row(self, sheet, values):
+        """Добавить строку В КОНЕЦ листа. values — список значений (число/текст/
+        =формула). Безопасно: конец листа не сдвигает существующие адреса."""
+        self._budget.stress(1)
+        if self.format != "xlsx":
+            raise UnsupportedError("append_row only for xlsx")
+        tree = self._tree(self._sheet_part(sheet))
+        sd = tree.first("worksheet").first("sheetData")
+        self._budget.stress(len(sd.children) // 16)
+        rows = [c for c in sd.children if c.is_element() and c.tag == "row"]
+        next_r = 1
+        for r in rows:
+            try:
+                next_r = max(next_r, short_int(r.get("r")) + 1)
+            except (TypeError, ValueError):
+                pass
+        row_node = parse('<row r="%d"></row>' % next_r,
+                         self._budget).first("row")
+        row_node.parent = sd
+        sd.children.append(row_node)
+        for ci, val in enumerate(values):
+            ref = "%s%d" % (num_to_col(ci + 1), next_r)
+            cell = self._insert_cell(tree, ref, ci + 1, next_r)
+            # переиспользуем set_cell-логику через прямую запись
+            self._write_cell_value(cell, val)
+        return self
+
+    def _write_cell_value(self, cell, value):
+        """Записать значение в готовую <c> (общая логика с set_cell)."""
+        self._budget.stress(1)
+        cell.children = [c for c in cell.children
+                         if not (c.kind == "elem" and c.tag in ("v", "f", "is"))]
+        cell.attrs = [(k, v) for k, v in cell.attrs if k != "t"]
+        if isinstance(value, str) and value.startswith("="):
+            f = parse("<f>%s</f>" % xml_escape(value[1:]), self._budget).first("f")
+            f.parent = cell
+            cell.children.append(f)
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            v = parse("<v>%s</v>" % _num_str(value), self._budget).first("v")
+            v.parent = cell
+            cell.children.append(v)
+        else:
+            idx = self._intern_shared(str(value))
+            cell.set("t", "s")
+            v = parse("<v>%d</v>" % idx, self._budget).first("v")
+            v.parent = cell
+            cell.children.append(v)
+
+
+def _mix_struct_methods():
+    """Подмешать структурные методы в OoxmlEditor (миксин объявлен ниже
+    класса). В функции, а не циклом на уровне модуля: переменная цикла
+    верхнего уровня — глобальное имя собранной либы и сталкивается с
+    чужими (сборщик поймал _name в microviz)."""
+    for name in dir(_StructMixin):
+        if not name.startswith("__"):
+            setattr(OoxmlEditor, name, getattr(_StructMixin, name))
+
+
+_mix_struct_methods()
+
+# ---- ooxml_providers ----
+class DocxWriter(Writer):
+    library = "microooxml"
+
+    def write(self, html, profile, images, objects, organism):
+        name, overrides, extras = split_profile(profile)
+        self.refuse_extras(extras, ("autoformat",), "docx")
+        return _write_docx(html, serotonin=organism, images=images,
+                           objects=objects, profile=name,
+                           profile_overrides=overrides or None)
+
+
+class _NoProfileWriter(Writer):
+    """Писатель формата без профиля оформления: профиль — ПОНЯТНАЯ ошибка,
+    а не молчаливый пропуск (как прежде у диспетчера export)."""
+
+    library = "microooxml"
+    fmt = "?"
+
+    def write(self, html, profile, images, objects, organism):
+        if profile:
+            raise UnsupportedError("styling profiles are supported for "
+                                   "docx only, not for %s" % self.fmt)
+        return self._export(html, serotonin=organism, images=images,
+                            objects=objects)
+
+
+class PptxWriter(_NoProfileWriter):
+    fmt = "pptx"
+    _export = staticmethod(_write_pptx)
+
+
+class XlsxWriter(_NoProfileWriter):
+    fmt = "xlsx"
+    _export = staticmethod(_write_xlsx)
+
+
+class OoxmlEdit(EditProvider):
+    library = "microooxml"
+
+    def editor(self, document):
+        return _open_ooxml_editor(document.bytes, serotonin=document.organism)
+
+
+REGISTRY.register("writers", "docx", DocxWriter())
+REGISTRY.register("writers", "pptx", PptxWriter())
+REGISTRY.register("writers", "xlsx", XlsxWriter())
+# Без цикла: переменная цикла верхнего уровня — глобальное имя собранной
+# либы (for _fmt … перезаписал бы функцию render_fmt._fmt в microviz).
+REGISTRY.register("edit", "docx", OoxmlEdit())
+REGISTRY.register("edit", "pptx", OoxmlEdit())
+REGISTRY.register("edit", "xlsx", OoxmlEdit())
+
+__all__ = ["create", "open", "Document", "Page", "Pages", "Raster", "Limits", "HostMethods", "set_host", "get_host", "MicroError", "MalformedError", "UnsupportedError", "LimitExceededError", "ExtractionError", "ImageError", "ImageMalformedError", "ImageUnsupportedError", "ImageLimitExceededError", "Theme", "Chart"]
+

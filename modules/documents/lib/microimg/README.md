@@ -37,7 +37,7 @@ first use.
 | `new_lock(reentrant)` | locks around shared caches (required) | -- |
 | `setting(name)` | `MICROIMG_SYSTEM_FONTS`, `MICROIMG_BACKEND` | defaults |
 | `platform()` | which fallback font families to try | `"linux"` |
-| `font_dirs`, `scan_dir`, `dir_mtime`, `open_file`, `real_path` | system fonts, `Font.from_file` | built-in fonts only |
+| `font_dirs`, `scan_dir`, `dir_mtime`, `open_file`, `real_path`, `join_path` | system fonts, `Font.from_file` | built-in fonts only (without `join_path`: folder + "/" + name) |
 | `cpu_count`, `start_workers`, `shutdown_workers` | worker processes for big images | everything in this process |
 | `native_core()` | the native core | pure Python |
 

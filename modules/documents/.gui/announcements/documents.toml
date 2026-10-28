@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+[[line]]
+ru = "Найди в этом договоре срок и штрафы"
+en = "Find the term and the penalties in this contract"
+
+[[line]]
+ru = "Собери отчёт в pdf по ГОСТ из этих заметок"
+en = "Build a GOST-style pdf report from these notes"
+
+[[line]]
+ru = "Вытащи таблицы из этой выписки"
+en = "Take the tables out of this statement"
+
+[[line]]
+ru = "Сделай QR-код со ссылкой на сайт"
+en = "Make a QR code with a link to the site"

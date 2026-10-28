@@ -790,8 +790,9 @@ def _автоповорот():
 ШАГИ_ПОВОРОТА = {0: (("h",),), 1: (("v",),), 2: (("r", 3),), 3: (("r", 2),), 4: (("r", 1),),
                  5: (("r", 3), ("v",)), 6: (("r", 1), ("v",))}
 
-# Пометка EXIF 0x0112 → код Transpose — как ImageOps.exif_transpose Pillow.
-# ⚠ Копия таблицы модуля (`ops.upright`/`EXIF_TURNS`): импортировать модуль фасаду нельзя.
+# Пометка EXIF 0x0112 → код Transpose — как ImageOps.exif_transpose Pillow. При открытии
+# снимок выпрямляет сама либа (`upright`); таблица нужна только exif_transpose(), когда
+# автоповорот выключен и пометка ждёт у картинки. Сверена с `upright` на всех восьми.
 EXIF_В_ПОВОРОТ = {2: 0, 3: 3, 4: 1, 5: 5, 6: 4, 7: 6, 8: 2}
 
 
@@ -2613,8 +2614,8 @@ class PillowLimitedSubset:
             кадры = [_вызвать(self.milieu.organism, imgcodec.convert, к, цель) for к in кадры]
         пометка = _пометка_exif(кадры[0])
         if пометка and _автоповорот():
-            код = EXIF_В_ПОВОРОТ[пометка]
-            кадры = [_повернуть_кадр(self.milieu.organism, к, код) for к in кадры]
+            кадры = [_вызвать(self.milieu.organism, imgcodec.upright, к, пометка)
+                     for к in кадры]
             пометка = None
         первый = кадры[0]
         картинка = Image(self.milieu, _кадр_в_холст(первый),
