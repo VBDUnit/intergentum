@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Пункт «Сжать контекст» (арх compress §7а): агентам; состояние и нажатие — gui_activity_menu_state / _click модуля.
+#@ order = 20
+
+[[item]]
+id = "compress_context"
+title = { ru = "Сжать контекст", en = "Compress the context" }
+help = { ru = "Сжать ленту агента сейчас: старое пересказывается и ужимается; права, роль и незавершённые вызовы тулов не трогаются.", en = "Compress the agent's feed now: older content is summarised and shrunk; rights, the role and unfinished tool calls are left untouched." }
+for = ["agent"]

@@ -27,6 +27,7 @@ RW-структуры лент.
 
 import asyncio
 import dataclasses
+import inspect
 import weakref
 
 from kernel import system_acts
@@ -38,7 +39,7 @@ from kernel.activities.errors import (ActivityNotFoundError, ActivityParamsError
 from kernel.activities.model import (KEEP_META, MERGE_KEEP, MERGE_OVERWRITE, MERGE_SILENT, MERGE_STRICT, META_MODES,
                                      PUBLIC_REPLACE_REST_MERGE, REPLACE_ALL, ActivityDeletePayload, ActivityPayload,
                                      FEED_EDITED, FEED_INSERTED, FEED_REMOVED, FeedChange, MessageChangePayload,
-                                     MetaChangePayload,
+                                     MetaChangePayload, ToolCreatePayload,
                                      MessagePayload, MessagesPayload, MetaMergeReport, CONTENT_COMPARISON,
                                      ContentComparison, chunks_equal, first_message_parts)
 from kernel.atomic import (GATE_ITERATIVE_SEARCH, assert_allowed_here, atomic_operation, check_deadline,
@@ -54,8 +55,8 @@ from kernel.entities.identifiers import (AgentActivityId, ChunkId, Identifier, M
                                          ToolActivityId, custom_tail, new_identifier_with_custom_tail)
 from kernel.entities.message import ChunkStub, Message, MessageSnapshot, ServiceAuthor
 from kernel.entities.meta import (AREA_GLOBAL, CARRIER_ACTIVITY, CARRIER_CHUNK, CARRIER_MESSAGE, DOOR_DETACHED, OP_REPLACE_OWN,
-                                  OP_SET, OP_TRY_DELETE, Meta, MetaMutation, meta_route, set_leak_reporter,
-                                  set_meta_route)
+                                  OP_SET, OP_TRY_DELETE, Meta, MetaMutation, MetaScopeHeldError, meta_route,
+                                  set_leak_reporter, set_meta_route)
 from kernel.entities.predicates import (COND_EQUALS, COND_EXISTS, MessagePredicate, SearchOptions,
                                          check_predicate)
 from kernel.entities.random import process_random_bytes
@@ -170,6 +171,12 @@ def feed_changes(payload):
     if isinstance(payload, MessagesPayload):
         activity_id = payload.activity_id
         out = [(activity_id, FeedChange(FEED_REMOVED, removed)) for removed in payload.removed_ids]
+        out.extend((item_activity, FeedChange(FEED_EDITED, message.id, message))
+                   for item_activity, message in payload.edited_items)
+        if payload.item_anchor_ids:                    # замена с сохранёнными: новые — между ними, якорь у каждой
+            for (item_activity, message), anchor in zip(payload.items, payload.item_anchor_ids, strict=True):
+                out.append((item_activity, FeedChange(FEED_INSERTED, message.id, message, anchor)))
+            return tuple(out)
         anchor = payload.anchor_id
         for item_activity, message in payload.items:
             out.append((item_activity, FeedChange(FEED_INSERTED, message.id, message, anchor)))
@@ -219,7 +226,7 @@ class _MessageBinding:
 
 def _writable_triples(meta, owner):
     """Мета, которую `owner` вправе писать, тройками `(область, имя, значение)`: глобальное и своё."""
-    return tuple((key.area, key.name, value) for key, value in meta.all_pairs_raw()
+    return tuple((key.area, key.name, value) for key, value in meta.all_value_pairs_raw()
                  if key.area == AREA_GLOBAL or key.owner == owner)
 
 
@@ -517,7 +524,8 @@ class KernelActivityManager(KernelSubsystem):
                                identifier=identifier)
         else:
             copy = TextChunk(chunk.text, type_hint=chunk.type_hint, extension=chunk.extension, identifier=identifier)
-        copy.meta.initialize_raw(tuple((key.area, key.name, key.owner, value) for key, value in chunk.meta.all_pairs_raw()))
+        copy.meta.initialize_raw(tuple((key.area, key.name, key.owner, value)
+                                       for key, value in chunk.meta.all_value_pairs_raw()))
         return copy
 
     def _unique_chunk(self, feed, chunk, claims=None):
@@ -615,7 +623,7 @@ class KernelActivityManager(KernelSubsystem):
                                identifier=identifier)
         else:
             raise TypeError(f'чанк — TextChunk/BinaryChunk, получено {type(chunk).__name__}')
-        pairs = chunk.meta.all_pairs_raw()
+        pairs = chunk.meta.all_value_pairs_raw()          # скоупы — у словаря, где их открыли: копия их не несёт
         if pairs:
             copy.meta.initialize_raw(tuple((key.area, key.name, key.owner, value) for key, value in pairs))
         return copy
@@ -898,8 +906,8 @@ class KernelActivityManager(KernelSubsystem):
                 return self._create_room(emitter, AgentActivityParams(), isolation, params.meta, spawner=tool,
                                          arguments=arguments, launch_check=params.launch_check)
             return self._create_room(emitter, payload, isolation, params.meta, spawner=tool, arguments=arguments)
-        self._emit_before(CREATE_TOOL, lambda: ActivityPayload(kind=TOOL, emitter_id=emitter.id, room_id=room_id,
-                                                               params=params))
+        body = self._tool_body(self._emit_before(CREATE_TOOL, lambda: ToolCreatePayload(
+            kind=TOOL, emitter_id=emitter.id, room_id=room_id, params=params, body=tool.body)), tool)
         identifier = ToolActivityId.generate()
         activity = self._new_tool_activity(identifier, emitter.id, room_id, system_acts.local_datetime(),
                                            Feed(identifier.value), self._lineage_for(emitter, room_id), params, tool)
@@ -908,10 +916,23 @@ class KernelActivityManager(KernelSubsystem):
         self._register(activity)
         self._write_first_message(activity, tool, params.arguments)
         self._write_start_messages(activity, params.start_messages)
-        tools.on_tool_activity_created(activity, tool, params, _identity())
-        self._emit_after(CREATE_TOOL, lambda: ActivityPayload(activity_id=identifier, kind=TOOL, emitter_id=emitter.id,
-                                                              room_id=room_id, params=params))
+        tools.on_tool_activity_created(activity, tool, params, _identity(), body=body)
+        self._emit_after(CREATE_TOOL, lambda: ToolCreatePayload(activity_id=identifier, kind=TOOL,
+                                                                emitter_id=emitter.id, room_id=room_id, params=params,
+                                                                body=body))
         return identifier
+
+    @staticmethod
+    def _tool_body(result, tool):
+        """Тело запуска после «перед»: подменили — то, что оставили подписчики (функция-корутина, иначе — ошибка
+        подписчика до создания активности); не подменяли или подписчиков нет — тело тула."""
+        if result is None or not result.substitutions:
+            return tool.body
+        body = result.payload.body
+        if not inspect.iscoroutinefunction(body):
+            raise TypeError(f'подмена тела тула «{tool.name}» в «перед созданием»: нужна функция-корутина '
+                            f'(async def), получено {type(body).__name__} ({", ".join(result.substitutions)})')
+        return body
 
     def _create_room(self, emitter, root_params, isolation, meta, *, spawner=None, arguments=None, launch_check=None,
                      ids=None):
@@ -2248,6 +2269,7 @@ class KernelActivityManager(KernelSubsystem):
         if meta_mode == MERGE_STRICT:
             # Строгий режим отказывает ДО изменений: проверка коллизий без записи.
             self._merge_meta_dry_run(message.meta, source_message.meta, owner)
+        self._refuse_held(message.meta, source_message.meta, meta_mode, owner)
         return self._change(pair, activity, message, f'replace content ({meta_mode})', apply,
                             data=True, meta=meta_mode != KEEP_META)
 
@@ -2313,6 +2335,8 @@ class KernelActivityManager(KernelSubsystem):
             if source_meta is not None:
                 return self._merge_meta(message.meta, source_meta, REPLACE_ALL, owner)
             return None
+        if source_meta is not None:
+            self._refuse_held(message.meta, source_meta, REPLACE_ALL, owner)
         self._change(pair, activity, message, pair[0].removeprefix('before_kernel_'), apply, data=True,
                      meta=source_meta is not None)
         return True, previous_chunks, previous_meta
@@ -2344,12 +2368,12 @@ class KernelActivityManager(KernelSubsystem):
         """Отбор для слияния меты без записи: `(writable, invisible, current, collisions)` — пары источника, на
         которые у `owner` есть право записи; число чужих; действующая мета по полному имени; коллизии значений."""
         writable, invisible = [], 0
-        for key, value in source_meta.all_pairs_raw():
+        for key, value in source_meta.all_value_pairs_raw():
             if key.area == AREA_GLOBAL or key.owner == owner:
                 writable.append((key, value))
             else:
                 invisible += 1
-        current = {key.full: value for key, value in target.all_pairs_raw()}
+        current = {key.full: value for key, value in target.all_value_pairs_raw()}
         collisions = [(key, value) for key, value in writable if key.full in current and current[key.full] != value]
         return writable, invisible, current, collisions
 
@@ -2357,6 +2381,29 @@ class KernelActivityManager(KernelSubsystem):
     def _refuse_strict(collisions):
         names = ', '.join(key.name for key, _ in collisions)
         raise MetaModeError(f'строгое слияние меты: коллизии по ключам {names} — операция не выполнена')
+
+    def _refuse_held(self, target, source_meta, mode, owner):
+        """До любых правок операции (чанки меняются раньше меты): ключ, который слияние перепишет или снимет, держат
+        живые скоупы — `MetaScopeHeldError` целиком (решение архитектора 28.10). Хранилище меты откажет и само — эта
+        проверка нужна, чтобы отказ не застал чанки уже заменёнными."""
+        if mode == KEEP_META:
+            return
+        held = {key.full: key for key in target.held_keys_raw()}
+        if not held:
+            return
+        writable, _invisible, current, collisions = self._merge_plan(target, source_meta, owner)
+        touched = {key.full for key, _ in writable}
+        if mode == MERGE_KEEP:
+            touched -= {key.full for key, _ in collisions}
+        if mode in (REPLACE_ALL, PUBLIC_REPLACE_REST_MERGE):
+            touched |= {full for full, key in held.items()
+                        if (key.area == AREA_GLOBAL or key.owner == owner)
+                        and (mode == REPLACE_ALL or key.area == AREA_GLOBAL)}
+        names = sorted(held[full].name for full in touched if full in held)
+        if names:
+            raise MetaScopeHeldError(f'замена содержимого ({mode}) переписала бы ключи меты {names}, которые держат '
+                                     f'живые скоупы: операция не выполнена — чужая защита пропала бы посреди скоупа '
+                                     f'(арх 011 §4)')
 
     def _merge_meta_dry_run(self, target, source_meta, owner):
         collisions = self._merge_plan(target, source_meta, owner)[3]
@@ -2375,6 +2422,7 @@ class KernelActivityManager(KernelSubsystem):
         if existing is None:
             return self._add(REPLACE_OR_ADD, activity_id, message, None)
         owner = _identity()
+        self._refuse_held(existing.meta, message.meta, MERGE_SILENT, owner)
 
         def apply():
             claims = _NameClaims(activity._feed, existing.chunks_non_atomic())
@@ -2427,7 +2475,10 @@ class KernelActivityManager(KernelSubsystem):
 
     @atomic_operation('activities.replace_feed_range')
     def kernel_replace_feed_range_atomic(self, activity_id, from_message_id, to_message_id, new_messages):
-        """Замена диапазона по якорным id включительно; якорь исчез или порядок обратный — отказ целиком."""
+        """Замена диапазона по якорным id включительно; якорь исчез или порядок обратный — отказ целиком. Элемент
+        `new_messages` — новое сообщение, id сообщения куска, которое остаётся живым на своём месте (сохраняемое), либо
+        пара `(id, чанки)` — сохраняемое с новыми чанками (мета и автор прежние): убираются только остальные, новые
+        встают между сохранёнными в порядке списка."""
         return self._replace_range(REPLACE_RANGE, self._activity(activity_id), from_message_id, to_message_id,
                                    new_messages)
 
@@ -2448,7 +2499,83 @@ class KernelActivityManager(KernelSubsystem):
             raise FeedRangeError(f'якорь {missing.value} исчез из ленты {activity_id.value}: замена диапазона отвергнута')
         if end < start:
             raise FeedRangeError(f'якоря диапазона в обратном порядке: {from_message_id.value} после {to_message_id.value}')
-        return self._replace_span(pair, activity, start, end - start + 1, new_messages)
+        layout = tuple(new_messages)
+        if any(isinstance(item, (MessageId, tuple)) for item in layout):
+            return self._replace_span_keeping(pair, activity, start, end - start + 1, layout)
+        return self._replace_span(pair, activity, start, end - start + 1, layout)
+
+    def _replace_span_keeping(self, pair, activity, start, count, layout):
+        """Замена куска с сохранёнными (ТЗ `module_compress`, Я1 и Я1-бис; решения архитектора 27.10): `layout` —
+        порядок результата, элемент — новое сообщение, id сообщения куска (остаётся тем же живым объектом на своём
+        месте) или пара `(id, чанки)` — сохраняемое с новыми чанками: автор, id и мета прежние, меняется только
+        содержимое. Убираются только прочие сообщения куска; новые встают между сохранёнными в порядке раскладки. Id,
+        которого в куске нет (законно удалён или перенесён), пропускается вместе с его чанками; сохраняемые в куске в
+        другом порядке, чем в раскладке, — отказ. Одна пара событий той же замены куска; правки сохраняемых — в нагрузке
+        (`edited_items`), во «после» — якорь у каждой вставки (`item_anchor_ids`)."""
+        old = activity._feed.messages()[start:start + count]
+        in_span = {message.id: offset for offset, message in enumerate(old)}
+        kept, seen, new_messages, edits = [], set(), [], {}
+        for item in layout:
+            if isinstance(item, tuple) and len(item) == 2 and isinstance(item[0], MessageId):
+                message_id, chunks = item[0], self._chunks_argument(item[1], 'новые чанки сохраняемого')
+            elif isinstance(item, MessageId):
+                message_id, chunks = item, None
+            else:
+                new_messages.append(self._check_new_message(item))
+                continue
+            if message_id in seen:
+                raise FeedRangeError(f'сообщение {message_id.value} указано в раскладке замены дважды')
+            seen.add(message_id)
+            if message_id in in_span:
+                kept.append(message_id)
+                if chunks is not None:
+                    edits[message_id] = chunks
+        offsets = [in_span[message_id] for message_id in kept]
+        if offsets != sorted(offsets):
+            raise FeedRangeError(f'сохраняемые сообщения куска ленты {activity.id.value} в раскладке не в своём порядке: '
+                                 f'переставлять их замена не умеет')
+        kept_set = set(kept)
+        removed_ids = tuple(message.id for message in old if message.id not in kept_set)
+        edited = tuple((activity.id, old[in_span[message_id]]) for message_id in kept if message_id in edits)
+        new_messages = tuple(new_messages)
+        self._emit_before(pair, lambda: MessagesPayload(activity_id=activity.id,
+                                                        items=tuple((activity.id, m) for m in new_messages),
+                                                        message_ids=removed_ids, edited_items=edited))
+        for message_id in removed_ids:
+            self._take_out(activity, message_id)
+        for _activity_id, message in edited:
+            self._replace_kept_chunks(activity, message, edits[message.id])
+        position, anchors = start, []
+        for item in layout:
+            message_id = item[0] if isinstance(item, tuple) else item
+            if isinstance(message_id, MessageId):
+                if message_id in kept_set:
+                    position = activity._feed.index_of(message_id) + 1
+                continue
+            self._place(activity, item, position)
+            anchors.append(self._id_before(activity, position))
+            position += 1
+        new_ids = tuple(message.id for message in new_messages)
+        self._mutations.increment()
+        self._emit_after(pair, lambda: MessagesPayload(activity_id=activity.id,
+                                                       items=tuple((activity.id, m) for m in new_messages),
+                                                       message_ids=new_ids, removed_ids=removed_ids,
+                                                       anchor_id=self._id_before(activity, start),
+                                                       item_anchor_ids=tuple(anchors), edited_items=edited))
+        return new_ids
+
+    def _replace_kept_chunks(self, activity, message, chunks):
+        """Новые чанки сохраняемого сообщения внутри замены куска: имена — уникальными в ленте (как у обмена
+        содержимого), места чанков и учёт имён — по разнице, журналу снимков — правка сообщения."""
+        previous = message.chunks_non_atomic()
+        claims = _NameClaims(activity._feed, previous)
+        message._replace_chunks(tuple(self._unique_chunk(activity._feed, chunk, claims) for chunk in chunks))
+        current = message.chunks_non_atomic()
+        self._place_chunks(activity.id, message.id, current, previous)
+        activity._feed._count_names(_name_deltas(current, previous))
+        hooks = self._snapshot_hooks
+        if hooks is not None:
+            hooks.note_message_changed(*self._feed_address(activity), message, None, False, None)
 
     @atomic_operation('activities.replace_messages_by_meta')
     def kernel_replace_messages_by_meta_atomic(self, activity_id, meta_key, new_messages, stop_when_key_not_found=True,

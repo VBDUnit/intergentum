@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""С4 ТЗ `module_compress`: тул `compress_context` (арх §7, решение архитектора 27.10), пункт меню GUI «Сжать
+контекст» (арх §7а; договор gui §8) и рестарт тула после снимка."""
+import dataclasses
+
+from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
+from sync.async_floor import AsyncManualResetEvent
+from tests.stand.compress import samples
+from tests.stand.compress._support import CompressStandCase, as_module, code
+
+TEXT = {'assert': 'chunk.is_text_with_length_in_range', 'min': 0, 'max': 2147483647}
+BEFORE_DELETE = 'before_kernel_delete_activity_atomic'
+
+
+class ToolStandCase(CompressStandCase):
+    MODULES = ('compress',)
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        samples.CALLS.clear()
+        samples.GATE.clear()
+        samples.GATE['open'] = AsyncManualResetEvent(name='test.compress.gate')
+        samples.GATE['open'].set()
+        with as_module('tester'):
+            self.kernel.multimodal.kernel_register_effector_atomic(samples.gated_llm())
+        self.room_id, self.root = self.room(self.kernel)
+        self.acts = self.kernel.activities
+        self.policy = self.write('policies/tiny.yaml', 'meta: { name: tiny }\ntargets:\n  - chunk_assertion: '
+                                 '{ assert: chunk.is_text_with_length_in_range, min: 0, max: 2147483647 }\n'
+                                 '    analyzer: analyzer_text_length\n    aggregator: { kind: SUM }\n'
+                                 '    target_value: 60\nphases:\n  - max_iterations: 1\n    actions:\n'
+                                 '      - kind: MERGE_TO_ONE\n        effector: processor_any_llm\n'
+                                 '        chunk_assertion: { assert: chunk.is_text_with_length_in_range, min: 0, '
+                                 'max: 2147483647 }\n        batch_limits:\n          - analyzer: analyzer_any_constant\n'
+                                 '            parameters: { value: 1 }\n            aggregator: { kind: SUM }\n'
+                                 '            overflow_assertion: { assert: num.greater_than, value: 1000 }\n')
+
+    def fill(self, count=4, size=100):
+        with as_module('tester'):
+            for index in range(count):
+                self.acts.kernel_add_message_atomic(self.root, Message((TextChunk(chr(97 + index) * size),)))
+
+    async def call(self, emitter, **arguments):
+        """Запустить тул и вернуть его последнее сообщение — ответ (пересылки на стенде нет)."""
+        answers = {}
+        launched = []
+
+        def grab(payload):
+            if launched and payload.activity_id == launched[0]:
+                answers['text'] = self.texts(self.kernel, payload.activity_id)[-1]
+        self.subscribe(self.kernel, BEFORE_DELETE, grab, module=f'grab-{len(samples.CALLS)}-{id(arguments)}')
+        activity = self.launch(self.kernel, emitter, 'compress_context', tuple(arguments.items()))
+        launched.append(activity)
+        await self.wait_gone(self.kernel, activity)
+        return answers.get('text')
+
+    def feed_texts(self):
+        return [''.join(chunk.text for chunk in message.chunks_non_atomic())
+                for message in self.acts.kernel_get_feed_messages_non_atomic(self.root)]
+
+
+class ToolTest(ToolStandCase):
+    async def test_registered_as_external_with_its_timeout(self):
+        info = self.kernel.tools.kernel_get_tool_info_atomic('compress_context')
+        self.assertTrue(info.external)
+        self.assertEqual(info.default_timeout, 900)
+
+    async def test_agent_compresses_its_own_feed(self):
+        self.fill()
+        answer = await self.call(self.root, policy='tiny')
+        self.assertIn('→', answer)
+        self.assertEqual(self.feed_texts(), ['summary of 4 chunk(s)'])
+
+    async def test_target_by_id_and_refusals(self):
+        self.fill()
+        _other_room, other = self.room(self.kernel)
+        answer = await self.call(other, target_activity_id=self.root.value, policy='tiny')
+        self.assertIn('→', answer)
+        self.assertIn('is not valid', await self.call(other, target_activity_id='чушь'), 'язык системы стенда — en')
+        self.assertIn('policy is not usable', await self.call(other, policy='nope'))
+
+    async def test_restart_after_snapshot_compresses_again(self):
+        self.fill()
+
+        @dataclasses.dataclass
+        class Restored:
+            arguments: tuple
+
+        arguments = (('target_activity_id', self.root.value), ('policy', 'tiny'))
+        body = code('main').restore_tool_state(self.ctx, Restored(arguments), None, (), None)
+        answer = await body()
+        self.assertIn('→', answer, 'тело прерванного снимком вызова стартует заново с теми же аргументами')
+        self.assertEqual(self.feed_texts(), ['summary of 4 chunk(s)'])
+
+
+class MenuTest(ToolStandCase):
+    async def test_state_only_for_agents_and_disabled_while_short_or_running(self):
+        gui = code('public.gui')
+        state = await gui.gui_activity_menu_state(self.root, ('compress_context',), {})
+        self.assertEqual(state['items']['compress_context']['enabled'], False, 'лента короткая')
+        self.fill()
+        state = await gui.gui_activity_menu_state(self.root, ('compress_context',), {})
+        self.assertEqual(state['items']['compress_context'], {'visible': True, 'enabled': True, 'note': None})
+        code('state').RUNNING.update_or_remove(self.root, lambda found, count: (True, 1))
+        state = await gui.gui_activity_menu_state(self.root, ('compress_context',), {})
+        self.assertFalse(state['items']['compress_context']['enabled'])
+        code('state').RUNNING.update_or_remove(self.root, lambda found, count: (False, None))
+        tool_activity = self.launch(self.kernel, self.root, 'compress_context', (('policy', 'nope'),))
+        state = await gui.gui_activity_menu_state(tool_activity, ('compress_context',), {})
+        self.assertFalse(state['items']['compress_context']['visible'], 'тулу пункта нет')
+
+    async def test_click_calls_the_tool_for_the_agent(self):
+        self.fill()
+        calls = []
+
+        class Action:
+            async def run_tool_async(inner, tool, arguments):
+                calls.append((tool, arguments))
+                return {'status': 'done', 'reason': None, 'text': 'ok', 'activity': None}
+        error = await code('public.gui').gui_activity_menu_click(self.root, 'compress_context', {}, action=Action())
+        self.assertIsNone(error)
+        self.assertEqual(calls, [('compress_context', {'target_activity_id': self.root.value})])
+
+    async def test_running_counter_returns_to_zero(self):
+        self.fill()
+        await code('feed').compress_feed(self.root, policy='tiny')
+        self.assertFalse(code('state').RUNNING.try_get(self.root)[0])
+
+
+class GuiFilesTest(ToolStandCase):
+    async def test_menu_and_rights_match_the_tool(self):
+        import os
+        import tomllib
+        from tests.stand.compress._support import module_dir
+        with open(os.path.join(module_dir(), '.gui', 'activity_menu', 'compress.toml'), 'rb') as stream:
+            menu = tomllib.load(stream)
+        self.assertEqual([(item['id'], item['for']) for item in menu['item']], [('compress_context', ['agent'])])
+        with open(os.path.join(module_dir(), '.gui', 'rights', 'compress.yaml'), encoding='utf-8') as stream:
+            rights = self.ctx.kernel_load_yaml_non_atomic(stream.read())
+        info = self.kernel.tools.kernel_get_tool_info_atomic('compress_context')
+        self.assertEqual([right['tool'] for right in rights], ['compress_context'])
+        self.assertEqual(set(rights[0]['arguments']), {argument.name for argument in info.arguments},
+                         'у каждого аргумента — ограничение (навык tool-rights)')

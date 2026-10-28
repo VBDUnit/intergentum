@@ -7,7 +7,7 @@ import datetime
 
 from kernel import system_acts
 from kernel.entities.activity import ToolLaunchParams
-from kernel.entities.meta import DOOR_DETACHED, AREA_GLOBAL, Meta
+from kernel.entities.meta import DOOR_DETACHED, AREA_GLOBAL, Meta, split_value
 from kernel.events import FORM_SYNC
 from kernel.tools import ToolArgument
 from tests.contract.kernel.data_units._support import UnitsAsyncContractCase, UnitsContractCase, as_module
@@ -39,7 +39,7 @@ class TimeIsDatetimeTest(UnitsContractCase):
         meta = Meta(DOOR_DETACHED)
         with as_module('a'):
             with meta.scope(AREA_GLOBAL, 'busy'):
-                record = meta.get(AREA_GLOBAL, 'busy')[0]
+                record = split_value(meta.all_pairs_raw()[0][1])[2][0]     # запись скоупа видит только ядро
         self.assertTrue(_aware(record['entered']), record)
         entry = kernel.notifications.kernel_notify_atomic('INFO', 'test.time', 'x')
         self.assertTrue(_aware(entry.time), entry.time)

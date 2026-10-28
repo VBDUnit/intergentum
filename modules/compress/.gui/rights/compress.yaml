@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Право GUI-активности на тул сжатия ленты (арх compress §7а; канон gui v26.95): пункт меню «Сжать контекст».
+- tool: compress_context
+  arguments:
+    target_activity_id:
+      constraint: |
+        assert: const.true
+    policy:
+      constraint: |
+        assert: const.true

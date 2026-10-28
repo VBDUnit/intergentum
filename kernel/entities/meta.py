@@ -94,8 +94,15 @@ OPERATIONS = frozenset((OP_SET, OP_SET_MANY, OP_DELETE, OP_TRY_DELETE, OP_ADD, O
                         OP_SCOPE_ENTER, OP_SCOPE_EXIT, OP_REPLACE_OWN, OP_CLEAN, OP_RESTORE))
 
 #: Одно изменение ключа в событии «после»: область, имя, владелец записи (новой при записи, прежней при удалении; у
-#: глобальных `None`), было ли и прежнее значение, осталось ли и новое (`keep=False` — удаление).
-MetaChange = collections.namedtuple('MetaChange', 'area name owner found old keep new')
+#: глобальных `None`), было ли и прежнее значение, осталось ли и новое (`keep=False` — удаление). Значения — как их
+#: видит модуль (без записей скоупов: ключ только со скоупами — «нет»); `raw` — `None`, если сырое значение то же,
+#: иначе `(found, old, keep, new)` хранилища — для журнала снимков (ядро), не для модулей.
+MetaChange = collections.namedtuple('MetaChange', 'area name owner found old keep new raw', defaults=(None,))
+
+#: Метка записи скоупа внутри значения ключа (арх 011 §4; решение архитектора 28.10): по ней мета узнаёт запись,
+#: а не по форме «словарь в списке» — список словарей модуля остаётся обычным значением. Словарь с этим ключом модуль
+#: записать не может (`validate_value`): записи рождает только вход в скоуп, ввозят — сырые двери ядра (снимки).
+SCOPE_MARK = 'kernel.scope'
 
 
 class MetaDoor:
@@ -147,6 +154,11 @@ class MetaAccessError(MetaError, PermissionError):
     """Запись в чужой полулокальный или локальный ключ (правило владения — без исключений, арх 011 §3)."""
 
 
+class MetaScopeHeldError(MetaError):
+    """Запись значения целиком (`set`, `delete`, `exchange`, …) по ключу, который держат живые скоупы (решение
+    архитектора 28.10): переписать — значит стереть чужие записи посреди их скоупов; число меняется через `add`."""
+
+
 def _require_kernel_frame(door):
     if not in_kernel_frame():
         raise MetaAccessError(f'сырая дверь меты «{door}» — только под кадром ядра: модуль пишет мету своими '
@@ -154,8 +166,9 @@ def _require_kernel_frame(door):
                               f'«{current_identity()}»')
 
 
-def validate_value(value, _seen=None):
-    """Проверить значение на замкнутый набор `Value`; вернуть его же. Циклы и `bytes` — `MetaValueError`."""
+def validate_value(value, _seen=None, *, scopes=False):
+    """Проверить значение на замкнутый набор `Value`; вернуть его же. Циклы и `bytes` — `MetaValueError`. Словарь с
+    меткой записи скоупа — только сырым дверям ядра (`scopes=True`): модуль запись скоупа не подделает."""
     if isinstance(value, SCALAR_TYPES):
         return value
     if isinstance(value, (bytes, bytearray, memoryview)):
@@ -168,14 +181,17 @@ def validate_value(value, _seen=None):
         seen.add(marker)
         try:
             if isinstance(value, dict):
+                if not scopes and SCOPE_MARK in value:
+                    raise MetaValueError(f'ключ «{SCOPE_MARK}» во вложенном словаре — метка записи скоупа меты: '
+                                         f'записи рождает только вход в скоуп (`with meta.scope(...)`, арх 011 §4)')
                 for key, item in value.items():
                     if not isinstance(key, NESTED_KEY_TYPES) and not _is_nested_tuple_key(key):
                         raise MetaValueError(f'ключ вложенного словаря — int, str, bool или кортеж из них, '
                                              f'получено {type(key).__name__}')
-                    validate_value(item, seen)
+                    validate_value(item, seen, scopes=scopes)
             else:
                 for item in value:
-                    validate_value(item, seen)
+                    validate_value(item, seen, scopes=scopes)
         finally:
             seen.discard(marker)
         return value
@@ -264,12 +280,43 @@ class MetaMutation:
 def _scope_record(legit_across_epochs):
     """Запись скоупа (арх 011 §4): эпоха мира · флаг «пережить смену эпохи» · метка входа (`datetime` с поясом;
     до старта актов — `None`). Метка — данные для сторожей хозяев ключей, не для меты."""
-    return {'epoch': world_epoch.current(), 'across_epochs': bool(legit_across_epochs),
+    return {SCOPE_MARK: True, 'epoch': world_epoch.current(), 'across_epochs': bool(legit_across_epochs),
             'entered': system_acts.local_datetime_or_none()}
 
 
+def _is_scope_record(item):
+    return isinstance(item, dict) and item.get(SCOPE_MARK) is True
+
+
 def _record_alive(record, epoch):
-    return isinstance(record, dict) and (record.get('epoch') == epoch or bool(record.get('across_epochs')))
+    return record.get('epoch') == epoch or bool(record.get('across_epochs'))
+
+
+def split_value(value):
+    """Значение хранилища → `(есть ли значение, значение, записи скоупов)` (арх 011 §4). Гибридный ключ — список,
+    в котором есть записи скоупа; в нём не больше одного элемента-значения (его ставят `add` и прежнее значение при
+    входе в скоуп). Список без записей — обычное значение модуля."""
+    if isinstance(value, list):
+        records = tuple(item for item in value if _is_scope_record(item))
+        if records:
+            rest = [item for item in value if not _is_scope_record(item)]
+            return (True, rest[0], records) if rest else (False, None, records)
+    return True, value, ()
+
+
+def _assembled(has, value, records):
+    """`(оставить, значение хранилища)` из частей: без записей — само значение (нет и его — ключ уходит)."""
+    if not records:
+        return (True, value) if has else (False, None)
+    return True, ([value] if has else []) + list(records)
+
+
+def _public(found, value):
+    """Как ключ видит модуль: значение без записей скоупов; ключ только со скоупами — «нет»."""
+    if not found:
+        return False, None
+    has, plain, _records = split_value(value)
+    return (True, plain) if has else (False, None)
 
 
 class Meta(MutableObjectWithSubscribers):
@@ -325,18 +372,26 @@ class Meta(MutableObjectWithSubscribers):
             raise MetaKeyError(f'область ключа меты — одна из {AREAS}, получено {area!r}')
         return validate_key_name(key)
 
-    def _read(self, slot):
-        """`(найдено, значение)` по ключу хранилища: читают все, кому ключ виден (чужой локальный недостижим по ключу)."""
+    def _read_raw(self, slot):
+        """`(найдено, значение хранилища)` — с записями скоупов; только для самой меты."""
         found, record = self._store.try_get(slot)
         return (True, record.value) if found else (False, None)
 
+    def _read(self, slot):
+        """`(найдено, значение)` по ключу хранилища, как его видит модуль: без записей скоупов (решение архитектора
+        28.10); читают все, кому ключ виден (чужой локальный недостижим по ключу)."""
+        return _public(*self._read_raw(slot))
+
     def _visible_pairs(self, owner):
-        """Снимок видимых пар: все глобальные, все полулокальные, свои локальные (арх 011 §2)."""
+        """Снимок видимых пар: все глобальные, все полулокальные, свои локальные (арх 011 §2); значения без записей
+        скоупов, ключ только со скоупами не виден."""
         out = []
         for slot, record in self._store.snapshot():
             if slot[0] == AREA_LOCAL and slot[1] != owner:
                 continue
-            out.append((visible_key(slot, record), record.value))
+            has, value = _public(True, record.value)
+            if has:
+                out.append((visible_key(slot, record), value))
         return tuple(out)
 
     # --- чтения (read: под замком хранилища, без событий) ---
@@ -387,6 +442,25 @@ class Meta(MutableObjectWithSubscribers):
             return ()
         return tuple((visible_key(slot, record), record.value) for slot, record in self._store.snapshot())
 
+    def held_keys_raw(self):
+        """Ключи, которые сейчас держат живые скоупы (`MetaKey`), — для проверок ядра до правок (замена содержимого
+        сообщения меняет чанки раньше меты: отказ меты должен случиться до них). Не для модулей."""
+        if self._store.is_empty_hint():
+            return ()
+        epoch = world_epoch.current_or_none()           # до захвата замка словаря: у эпохи свой замок
+        return tuple(visible_key(slot, record) for slot, record in self._store.snapshot() if _held(record.value, epoch))
+
+    def all_value_pairs_raw(self):
+        """Все пары без фильтра по владельцу, но без записей скоупов — для копий меты ядром на НОВУЮ сущность (копия
+        чанка, склейка, результат эффектора, слияние при замене содержимого): скоуп принадлежит словарю, на котором
+        его открыли, и на копии его никто не снимет (решение архитектора 28.10). Не для модулей."""
+        out = []
+        for key, value in self.all_pairs_raw():
+            has, plain = _public(True, value)
+            if has:
+                out.append((key, plain))
+        return tuple(out)
+
     def restore_pairs_raw(self, entries):
         """Положить записи с владельцами КАК В ЗАПИСИ одним захватом словаря — зеркало `all_pairs_raw` для ядра
         (копия чанка с хвостом, восстановление из снимка и из структурной записи — заход 1.11а), не для модулей:
@@ -415,7 +489,7 @@ class Meta(MutableObjectWithSubscribers):
         items = []
         for area, name, owner, value in entries:
             name = self._name(area, name)
-            validate_value(value)
+            validate_value(value, scopes=True)      # сырая дверь ядра: записи скоупов едут как есть (снимки)
             if area == AREA_GLOBAL:
                 owner = None
             elif not isinstance(owner, str) or not owner:
@@ -479,20 +553,23 @@ class Meta(MutableObjectWithSubscribers):
         return _KeyScope(self, area, name, owner, legit_across_epochs)
 
     def is_in_scope(self, area, key):
-        """Активен ли ключ: число > 0 ИЛИ есть живая запись скоупа; трупы чужих эпох вычищаются лениво."""
+        """Активен ли ключ: значение активно (число > 0, `true`) ИЛИ есть живая запись скоупа; трупы чужих эпох
+        вычищаются лениво."""
         owner = _identity()
         name = self._name(area, key)
-        found, value = self._read(storage_key(area, name, owner))
+        found, value = self._read_raw(storage_key(area, name, owner))
         if not found:
             return False
-        epoch = world_epoch.current()
-        if isinstance(value, list):
-            live = [item for item in value if not isinstance(item, dict) or _record_alive(item, epoch)]
-            if len(live) != len(value):
+        has, plain, records = split_value(value)
+        if records:
+            epoch = world_epoch.current()
+            live = tuple(record for record in records if _record_alive(record, epoch))
+            if len(live) != len(records):
                 # Ленивая чистка — мутация состояния: если мета привязана, идёт через ядро, как любая другая.
                 self._run(MetaMutation(OP_CLEAN, area, name, owner, value=epoch))
-                value = live
-        return _active(value)
+            if live:
+                return True
+        return has and _active(plain)
 
     # --- применение мутаций к хранилищу (под замком меты; зовёт либо сама мета, либо атомарная операция ядра) ---
 
@@ -511,7 +588,9 @@ class Meta(MutableObjectWithSubscribers):
     def _apply(self, mutation, changes):
         """Применить мутацию к хранилищу публичными методами словаря: каждая операция по ключу — один захват его
         замка, и под этим же захватом сверяется владелец записи (Interlocked по построению, арбитра нет); каждое
-        изменение ключа — в `changes` (`MetaChange`), если список дан."""
+        изменение ключа — в `changes` (`MetaChange`), если список дан. Запись значения целиком по ключу с живыми
+        записями скоупов — `MetaScopeHeldError` под тем же захватом, ничего не применено (решение архитектора 28.10);
+        мёртвые записи такая запись снимает. Наружу операции отдают значение без записей скоупов."""
         op, area, owner = mutation.op, mutation.area, mutation.owner
         if op == OP_RESTORE:
             by_slot = dict(mutation.pairs)
@@ -519,54 +598,56 @@ class Meta(MutableObjectWithSubscribers):
             def restored(slot, found, record):
                 new = by_slot[slot]
                 if changes is not None:
-                    changes.append(MetaChange(slot[0], slot[2], new.owner, found, record.value if found else None,
-                                              True, new.value))
+                    changes.append(_change(slot[0], slot[2], new.owner, found, record.value if found else None,
+                                           True, new.value))
                 return True, new
             self._store.update_or_remove_many(tuple(by_slot), restored)
             self._tick()
             return None
         if op == OP_SET:
-            self._mutate(changes, area, mutation.name, owner, lambda found, old: (True, mutation.value))
+            self._mutate(changes, area, mutation.name, owner,
+                         _whole(mutation.name, lambda found, old: (True, mutation.value)))
             self._tick()
             return None
         if op == OP_SET_MANY:
             if mutation.pairs:
-                self._mutate_many(changes, tuple((key, lambda found, old, value=value: (True, value))
+                self._mutate_many(changes, tuple((key, _whole(key.name, lambda found, old, value=value: (True, value)))
                                                  for key, value in mutation.pairs), owner)
                 self._tick()
             return None
         if op == OP_DELETE:
-            found, value = self._mutate(changes, area, mutation.name, owner, lambda found, old: (False, None))
+            found, value = _public(*self._mutate(changes, area, mutation.name, owner, _deleting(mutation.name)))
             if not found:
                 raise MetaKeyError(f'ключа «{mutation.name}» нет: удалять нечего')
             self._tick()
             return value
         if op == OP_TRY_DELETE:
-            found, value = self._mutate(changes, area, mutation.name, owner, lambda found, old: (False, None))
+            found, value = _public(*self._mutate(changes, area, mutation.name, owner, _deleting(mutation.name)))
             if found:
                 self._tick()
             return found, value
         if op == OP_ADD:
             delta = mutation.delta
             found, previous = self._mutate(changes, area, mutation.name, owner,
-                                           lambda found, old: (True, _add_to(old if found else None, delta)))
+                                           lambda found, old: (True, _add_to(found, old, delta)))
             self._tick()
-            return previous
+            return _public(found, previous)[1]
         if op == OP_EXCHANGE:
-            found, previous = self._mutate(changes, area, mutation.name, owner, lambda found, old: (True, mutation.value))
+            found, previous = self._mutate(changes, area, mutation.name, owner,
+                                           _whole(mutation.name, lambda found, old: (True, mutation.value)))
             self._tick()
-            return previous
+            return _public(found, previous)[1]
         if op == OP_COMPARE_EXCHANGE:
             comparand, value = mutation.comparand, mutation.value
-            found, previous = self._mutate(changes, area, mutation.name, owner,
-                                           lambda found, old: (True, value) if (old if found else None) == comparand
-                                           else (found, old))
+            found, previous = _public(*self._mutate(
+                changes, area, mutation.name, owner,
+                _whole(mutation.name, lambda found, old: (True, value) if old == comparand else (found, old))))
             if previous == comparand:
                 self._tick()
             return previous
         if op == OP_SCOPE_ENTER:
             record = mutation.record
-            self._mutate(changes, area, mutation.name, owner, lambda found, old: (True, _with_record(old if found else None, record)))
+            self._mutate(changes, area, mutation.name, owner, lambda found, old: (True, _with_record(found, old, record)))
             self._tick()
             return None
         if op == OP_SCOPE_EXIT:
@@ -585,22 +666,28 @@ class Meta(MutableObjectWithSubscribers):
             return None
         if op == OP_REPLACE_OWN:
             # Замена содержимого сообщения (040 §3.1): снять все свои ключи (области `area`, если задана) и положить
-            # пары — одним захватом; чужое полулокальное имя среди пар — отказ владения, ничего не применено.
+            # пары — одним захватом; чужое полулокальное имя среди пар — отказ владения, ничего не применено. Ключ,
+            # который держат живые скоупы, — и среди пар, и среди снимаемых — отказ всей замены, как `set` (решение
+            # архитектора 28.10): замена переписывает значение целиком.
             incoming = {storage_key(key.area, key.name, key.owner): value for key, value in mutation.pairs}
             removable = tuple(slot for slot, record in self._store.snapshot()
                               if slot not in incoming and _writable(slot, record, owner)
                               and (area is None or slot[0] == area))
+            epoch = world_epoch.current_or_none()
 
             def decide(slot, found, record):
                 if slot in incoming:
                     _check_owner(slot, found, record, owner)
+                    if found:
+                        _released(slot[2], True, record.value, epoch)
                     if changes is not None:
-                        changes.append(MetaChange(slot[0], slot[2], _record_owner(slot, owner), found,
-                                                  record.value if found else None, True, incoming[slot]))
+                        changes.append(_change(slot[0], slot[2], _record_owner(slot, owner), found,
+                                               record.value if found else None, True, incoming[slot]))
                     return True, MetaRecord(_record_owner(slot, owner), incoming[slot])
                 if found and _writable(slot, record, owner):
+                    _released(slot[2], True, record.value, epoch)
                     if changes is not None:
-                        changes.append(MetaChange(slot[0], slot[2], record.owner, True, record.value, False, None))
+                        changes.append(_change(slot[0], slot[2], record.owner, True, record.value, False, None))
                     return False, None
                 return found, record
             self._store.update_or_remove_many(removable + tuple(incoming), decide)
@@ -610,7 +697,7 @@ class Meta(MutableObjectWithSubscribers):
 
     def _mutate(self, changes, area, name, owner, fn):
         """Одна операция по ключу под одним захватом: сверка владельца записи, затем `fn(найдено, прежнее значение)
-        → (оставить, новое значение)`. Вернуть `(найдено, прежнее значение)`."""
+        → (оставить, новое значение)`. Вернуть `(найдено, прежнее значение)` хранилища (с записями скоупов)."""
         slot = storage_key(area, name, owner)
 
         def step(found, record):
@@ -618,8 +705,8 @@ class Meta(MutableObjectWithSubscribers):
             old = record.value if found else None
             keep, value = fn(found, old)
             if changes is not None and (keep or found):
-                changes.append(MetaChange(area, name, _record_owner(slot, owner) if keep else record.owner, found, old,
-                                          keep, value if keep else None))
+                changes.append(_change(area, name, _record_owner(slot, owner) if keep else record.owner, found, old,
+                                       keep, value if keep else None))
             return keep, (MetaRecord(_record_owner(slot, owner), value) if keep else None)
         found, record = self._store.update_or_remove(slot, step)
         return found, (record.value if found else None)
@@ -633,8 +720,8 @@ class Meta(MutableObjectWithSubscribers):
             old = record.value if found else None
             keep, value = by_slot[slot](found, old)
             if changes is not None and (keep or found):
-                changes.append(MetaChange(slot[0], slot[2], _record_owner(slot, owner) if keep else record.owner, found,
-                                          old, keep, value if keep else None))
+                changes.append(_change(slot[0], slot[2], _record_owner(slot, owner) if keep else record.owner, found,
+                                       old, keep, value if keep else None))
             return keep, (MetaRecord(_record_owner(slot, owner), value) if keep else None)
         return self._store.update_or_remove_many(tuple(by_slot), decide)
 
@@ -662,14 +749,61 @@ def _writable(slot, record, owner):
     return slot[0] == AREA_GLOBAL or record.owner == owner
 
 
+def _change(area, name, owner, found, old, keep, new):
+    """`MetaChange` события: значения, как их видит модуль (без записей скоупов), и сырые — в `raw`, если они другие
+    (журнал снимков пишет хранилище как есть)."""
+    public_found, public_old = _public(found, old)
+    public_keep, public_new = _public(keep, new)
+    if (public_found, public_keep) == (bool(found), bool(keep)) and public_old is old and public_new is new:
+        return MetaChange(area, name, owner, found, old, keep, new)
+    return MetaChange(area, name, owner, public_found, public_old, public_keep, public_new, (found, old, keep, new))
+
+
+def _held(value, epoch):
+    """Живые записи скоупов в значении хранилища (кортеж; пусто — ключ никто не держит). Эпохи нет (процесс без
+    ядра) — живой считается каждая запись: судить о трупе не по чему."""
+    if epoch is None:
+        return split_value(value)[2]
+    return tuple(record for record in split_value(value)[2] if _record_alive(record, epoch))
+
+
+def _released(name, found, old, epoch):
+    """Под замком словаря, перед записью значения целиком: живые записи скоупов — отказ (решение архитектора 28.10);
+    иначе `(найдено, значение)` без записей — мёртвые записи уходят вместе с прежним значением."""
+    if not found:
+        return False, None
+    held = _held(old, epoch)
+    if held:
+        raise MetaScopeHeldError(f'ключ «{name}» держат скоупы ({len(held)} живых записей): значение целиком не '
+                                 f'переписать и не удалить — чужая защита пропала бы посреди скоупа; число меняй '
+                                 f'через add, а скоуп снимает его держатель выходом из with (арх 011 §4)')
+    return _public(True, old)
+
+
+def _whole(name, fn):
+    """Обёртка шага записи значения целиком: сначала `_released` (отказ при живых скоупах), потом сам шаг. Эпоха
+    читается до захвата замка словаря (у неё свой замок, а замок меты — самый внутренний)."""
+    epoch = world_epoch.current_or_none()
+
+    def step(found, old):
+        return fn(*_released(name, found, old, epoch))
+    return step
+
+
+def _deleting(name):
+    """Шаг удаления: живые скоупы — отказ; значения нет (ключ только с мёртвыми записями) — ключ не трогается,
+    операция скажет «нет» (как у отсутствующего)."""
+    epoch = world_epoch.current_or_none()
+
+    def step(found, old):
+        if _released(name, found, old, epoch)[0]:
+            return False, None
+        return found, old
+    return step
+
+
 def _active(value):
-    if isinstance(value, list):
-        for item in value:
-            if isinstance(item, dict):
-                return True                      # живые записи (мёртвые вычищены до вызова)
-            if isinstance(item, numbers.Number) and not isinstance(item, bool) and coerce_to_int(item) > 0:
-                return True
-        return False
+    """Активно ли значение ключа: `true` или число > 0 (не-число и составные — нет; арх 011 §4)."""
     if isinstance(value, bool):
         return value
     if isinstance(value, numbers.Number):
@@ -677,57 +811,44 @@ def _active(value):
     return False
 
 
-def _with_record(previous, record):
-    """Вход в скоуп: запись добавляется к списку записей; число — остаётся первым элементом гибридного ключа."""
-    if isinstance(previous, list):
-        return previous + [record]
-    if previous is None:
+def _with_record(found, previous, record):
+    """Вход в скоуп: запись добавляется к записям ключа; значение (если было) остаётся первым элементом списка."""
+    if not found:
         return [record]
-    return [previous, record]
+    has, value, records = split_value(previous)
+    return _assembled(has, value, records + (record,))[1]
 
 
-def _without_record(had, previous, record, outcome):
+def _without_record(found, previous, record, outcome):
     """Выход из скоупа: своя запись снимается по значению (одна — экземпляр мультимножества); `outcome` получает
-    отметку, если запись была; ключ без записей и чисел снимается, одно число остаётся числом; ключа нет — нет."""
-    if not had or not isinstance(previous, list) or record not in previous:
-        return had, previous
-    current = list(previous)
-    current.remove(record)
+    отметку, если запись была; ключ без записей и значения снимается, одно значение остаётся значением."""
+    if not found:
+        return False, None
+    has, value, records = split_value(previous)
+    if record not in records:
+        return True, previous
+    rest = list(records)
+    rest.remove(record)
     outcome.append(True)
-    return _collapsed(current)
+    return _assembled(has, value, tuple(rest))
 
 
-def _without_dead(had, previous, epoch, changed):
+def _without_dead(found, previous, epoch, changed):
     """Ленивая чистка записей чужих эпох; `changed` получает отметку, если что-то снято; ключа нет — нет."""
-    if not had or not isinstance(previous, list):
-        return had, previous
-    live = [item for item in previous if not isinstance(item, dict) or _record_alive(item, epoch)]
-    if len(live) == len(previous):
+    if not found:
+        return False, None
+    has, value, records = split_value(previous)
+    live = tuple(record for record in records if _record_alive(record, epoch))
+    if len(live) == len(records):
         return True, previous
     changed.append(True)
-    return _collapsed(live)
+    return _assembled(has, value, live)
 
 
-def _collapsed(current):
-    """`(оставить, значение)` для списка после снятия записи: пусто — ключ уходит; одно число — само число."""
-    if not current:
-        return False, None
-    if len(current) == 1 and not isinstance(current[0], dict):
-        return True, current[0]
-    return True, current
-
-
-def _add_to(previous, delta):
-    if isinstance(previous, list):
-        # Гибридный ключ: число живёт первым не-записным элементом списка (арх 011 §4); список — новый, не мутация.
-        current = list(previous)
-        for index, item in enumerate(current):
-            if not isinstance(item, dict):
-                current[index] = coerce_to_int(item) + delta
-                return current
-        current.insert(0, delta)
-        return current
-    return coerce_to_int(previous) + delta
+def _add_to(found, previous, delta):
+    """Interlocked-сложение значения ключа (не-число = 0); записи скоупов остаются при нём — список новый, не мутация."""
+    has, value, records = split_value(previous) if found else (False, None, ())
+    return _assembled(True, coerce_to_int(value if has else None) + delta, records)[1]
 
 
 class _KeyScope:

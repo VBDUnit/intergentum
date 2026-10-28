@@ -171,7 +171,7 @@ def concatenate_text_chunks(chunks):
             # теряется; не рождённый — склейка родит свой лениво.
             merged = TextChunk(''.join(chunk.text for chunk in run), type_hint=first.type_hint, extension=first.extension,
                                identifier=first.id if first.identifier_generated else None)
-            pairs = first.meta.all_pairs_raw()
+            pairs = first.meta.all_value_pairs_raw()      # скоупы остаются у первого чанка: склейка — новый словарь
             if pairs:
                 merged.meta.initialize_raw(tuple((key.area, key.name, key.owner, value) for key, value in pairs))
             out.append(merged)
