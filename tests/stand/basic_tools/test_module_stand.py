@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Стенд модуля базовых тулов, часть «модуль» (ТЗ 2.6 часть II §5): загрузка, 25 регистраций с флагами и таймаутами
-по §1 (25-я — `write_secret_setting`, решение архитектора 27.10), описания на двух языках, две подписки ожиданий и четыре обработчика запросов (волн и подписок на них нет), две
-публичные функции, выгрузка без автоснятий."""
+"""Стенд модуля базовых тулов, часть «модуль» (ТЗ 2.6 часть II §5): загрузка, 22 регистрации с флагами и таймаутами
+по §1 (решения архитектора 27.10: `write_secret_setting`; тулы «написать родителю / потомку» сняты, вместо них
+`get_alive_parent_id` и межкомнатный близнец), описания на двух языках, две подписки ожиданий и четыре обработчика
+запросов (волн и подписок на них нет), три публичные функции, выгрузка без автоснятий."""
 from kernel.activities.manager import MESSAGE_ADDED_EVENTS
 from kernel.channels import BROADCAST_ARRIVED
 from kernel.events import FORM_SYNC
@@ -12,20 +13,18 @@ from tests.stand.basic_tools._support import BEFORE_DELETE, MODULE, BasicToolsSt
 #: Таймауты по таблице ТЗ §1 (вердикт 11: ноль — только у ожидания и комнаты).
 TIMEOUTS = {
     'send_message': 95, 'send_message_interroom': 300, 'send_to_all': 95, 'send_to_all_interroom': 300,
-    'cancel_wait': 95, 'send_to_parent': 95, 'send_to_parent_agent': 95, 'send_to_parent_tool': 95,
-    'send_to_parent_interroom': 300, 'send_to_descendant': 95, 'list_descendants': 95, 'search_feed': 190, 'edit_message': 95, 'delete_message': 95,
+    'cancel_wait': 95, 'get_alive_parent_id': 95, 'get_alive_parent_id_interroom': 300, 'list_descendants': 95, 'search_feed': 190, 'edit_message': 95, 'delete_message': 95,
     'edit_message_interroom': 300, 'delete_message_interroom': 300, 'wait_activity': 0, 'wait_agent': 0,
     'wait_tool': 0, 'run_in_background': 95, 'change_language': 190, 'read_settings': 190, 'write_settings': 300,
     'write_secret_setting': 190, 'tool_room': 0,
 }
-REQUIRED = {'send_message', 'cancel_wait', 'send_to_parent', 'send_to_parent_agent', 'send_to_parent_tool',
-            'send_to_descendant', 'wait_activity', 'wait_agent', 'wait_tool', 'run_in_background', 'tool_room'}
+REQUIRED = {'send_message', 'cancel_wait', 'get_alive_parent_id', 'wait_activity', 'wait_agent', 'wait_tool', 'run_in_background', 'tool_room'}
 ONLY_DIRECT = {'send_message_interroom', 'send_to_all_interroom', 'edit_message_interroom', 'delete_message_interroom',
-               'change_language', 'read_settings', 'write_settings', 'write_secret_setting'}
+               'get_alive_parent_id_interroom', 'change_language', 'read_settings', 'write_settings', 'write_secret_setting'}
 #: Настроечные тулы — внешние до вердикта по канон-вопросу (двери настроек ядра зовут файловые акты под ограничением вызвавшего).
 #: Все `_interroom` — внешнее взаимодействие (вердикт 19.10: комната бывает в другом процессе) плюс тулы настроек.
 EXTERNAL = {'send_message_interroom', 'send_to_all_interroom', 'edit_message_interroom', 'delete_message_interroom',
-            'send_to_parent_interroom', 'change_language', 'read_settings', 'write_settings', 'write_secret_setting'}
+            'get_alive_parent_id_interroom', 'change_language', 'read_settings', 'write_settings', 'write_secret_setting'}
 FEED_EDITING = {'search_feed', 'edit_message', 'delete_message', 'edit_message_interroom', 'delete_message_interroom'}
 WRAPS = {'run_in_background', 'tool_room'}
 
@@ -40,9 +39,9 @@ class ModuleLifecycleTest(BasicToolsStandCase):
         self.assertEqual((info.state, info.critical), (STATE_LOADED, True))
         self.assert_no_warnings(self.kernel)
 
-    async def test_twenty_five_registrations_with_flags_and_timeouts(self):
+    async def test_twenty_two_registrations_with_flags_and_timeouts(self):
         tools = self.module_tools()
-        self.assertEqual(set(tools), set(TIMEOUTS), 'состав — ровно 25 тулов таблицы §1')
+        self.assertEqual(set(tools), set(TIMEOUTS), 'состав — ровно 22 тула таблицы §1')
         self.assertEqual({name: info.default_timeout for name, info in tools.items()}, TIMEOUTS)
         self.assertEqual({name for name, info in tools.items() if info.required}, REQUIRED)
         self.assertEqual({name for name, info in tools.items() if dict(info.meta).get('only_direct_resolution') is True},
@@ -58,13 +57,20 @@ class ModuleLifecycleTest(BasicToolsStandCase):
                 self.assertTrue(info.describe('ru').strip() and info.describe('en').strip())
                 self.assertNotEqual(info.describe('ru'), info.describe('en'))
         names = lambda tool: [argument.name for argument in tools[tool].arguments]
-        self.assertEqual(names('send_message_interroom'), ['target_activity_id', 'text', 'chunks', 'wait_ack_sec'],
+        self.assertEqual(names('send_message_interroom'), ['target_activity_id', 'text', 'chunks', 'variants', 'wait_ack_sec'],
                          'direction, selector и to_all сняты вердиктами В18/В19')
-        self.assertEqual(names('write_settings'), ['target', 'content', 'expect'], 'секретного аргумента нет (вердикт 5)')
+        self.assertEqual(names('write_settings'), ['target', 'changes'], 'секретного аргумента нет (вердикт 5)')
         self.assertEqual(names('run_in_background'), [], 'нагрузка — следующий вызов под `tool`')
         self.assertEqual(names('tool_room'), ['isolation'])
         self.assertEqual({(info.name, argument.name) for info in tools.values() for argument in info.arguments
                           if argument.secret}, {('write_secret_setting', 'value')}, 'секрет — только значение секрета')
+
+    async def test_a_tool_with_a_secret_argument_is_aborted_on_restore(self):
+        """Секрет в записи активности не хранится (заглушка): рестарт такого тула записал бы заглушку — только обрыв."""
+        from modules.basic_tools import snapshot
+        secret = {info.name for info in self.module_tools().values() if any(a.secret for a in info.arguments)}
+        self.assertEqual(secret, {'write_secret_setting'})
+        self.assertLessEqual(secret, snapshot.ABORT)
 
     async def test_subscriptions_and_request_handlers(self):
         def mine(event):
@@ -79,14 +85,15 @@ class ModuleLifecycleTest(BasicToolsStandCase):
 
         async def twin(request):
             return None
-        for kind in ('basic_tools.deliver', 'basic_tools.deliver_all', 'basic_tools.deliver_parent', 'basic_tools.edit'):
+        for kind in ('basic_tools.deliver', 'basic_tools.deliver_all', 'basic_tools.find_parent', 'basic_tools.edit'):
             with self.subTest(kind), as_module(MODULE), self.assertRaises(RequestHandlerError) as caught:
                 self.kernel.channels.kernel_register_request_handler_atomic(kind, twin)
             self.assertIn('уже зарегистрирован', str(caught.exception))
 
-    async def test_two_public_functions(self):
+    async def test_three_public_functions(self):
         infos = self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)
-        self.assertEqual(sorted(info.name for info in infos), ['basic_tools_protected_meta_keys', 'get_tool_link_semantics'])
+        self.assertEqual(sorted(info.name for info in infos), ['basic_tools_protected_meta_keys', 'basic_tools_read_letter',
+                                                              'get_tool_link_semantics'])
         with as_module('tester'):
             keys = self.kernel.modules.kernel_call_module_function_atomic(MODULE, 'basic_tools_protected_meta_keys')
             link = lambda name: self.kernel.modules.kernel_call_module_function_atomic(MODULE, 'get_tool_link_semantics', name)
@@ -96,8 +103,7 @@ class ModuleLifecycleTest(BasicToolsStandCase):
         self.assertEqual(link('send_message'), {'kind': 'message', 'target_argument': 'target_activity_id'})
         self.assertEqual(link('cancel_wait'), {'kind': 'message', 'target_argument': 'target_activity_id'})
         self.assertEqual(link('wait_agent'), {'kind': 'wait', 'target_argument': 'target_activity_id'})
-        self.assertEqual(link('send_to_parent_tool'), {'kind': 'message', 'target_argument': None})
-        self.assertEqual(link('send_to_parent_interroom'), {'kind': 'message', 'target_argument': None})
+        self.assertIsNone(link('get_alive_parent_id'), 'находит, не пишет — не связь')
         self.assertIsNone(link('send_to_all'))
         self.assertIsNone(link('search_feed'))
 

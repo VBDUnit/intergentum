@@ -31,14 +31,16 @@ BANK = {
     'cancel_delivered': {'ru': 'отмена доставлена: {targets}', 'en': 'cancellation delivered to: {targets}'},
     'not_a_wait': {'ru': '{target} — не ожидание этого модуля и не вызвавший живого ожидания в твоей комнате',
                    'en': '{target} is not a wait of this module nor the caller of a live wait in your room'},
-    'no_flags': {'ru': 'хотя бы один из флагов to_agents или to_tools должен быть истинным',
-                 'en': 'at least one of to_agents or to_tools must be true'},
+    'no_flags': {'ru': 'хотя бы один из флагов agents или tools должен быть истинным',
+                 'en': 'at least one of agents or tools must be true'},
+    'parent_found': {'ru': 'ближайший живой предок: {parent} ({kind})', 'en': 'nearest live ancestor: {parent} ({kind})'},
+    'letter_from': {'ru': 'от: {sender}', 'en': 'from: {sender}'},
+    'letter_variants': {'ru': 'варианты ответа:', 'en': 'answer options:'},
     'no_parent': {'ru': 'у корневой активности родителя внутри комнаты нет: наружу уходит только итог',
                   'en': 'the root activity has no parent inside the room: only the final result leaves'},
     'no_parent_kind': {'ru': 'подходящего живого предка в комнате нет', 'en': 'no suitable live ancestor inside the room'},
     'no_parent_anywhere': {'ru': 'подходящего живого предка нет ни в этом мире, ни выше: ты в самом верху дерева',
                            'en': 'no suitable live ancestor in this world or above: you are at the top of the tree'},
-    'not_descendant': {'ru': '{target} — не твой потомок', 'en': '{target} is not your descendant'},
     'caller_gone': {'ru': 'вызвавшего уже нет', 'en': 'the caller no longer exists'},
     # --- межкомнатное ---
     'delivered_local': {'ru': 'доставлено локально {target}: сообщение {message}',
@@ -72,6 +74,8 @@ BANK = {
     'interrupted': {'ru': 'ожидание прервано: в ленте появилось новое сообщение',
                     'en': 'the wait was interrupted: a new message appeared in the feed'},
     'timed_out': {'ru': 'не дождался {target} за {seconds} с', 'en': 'timed out after {seconds} s waiting for {target}'},
+    'wait_ceiling': {'ru': '{target} ещё не завершился, прошло {seconds} с — можно ждать снова',
+                     'en': '{target} is still running after {seconds} s — you may wait again'},
     'unloading': {'ru': 'ожидание прервано выгрузкой модуля', 'en': 'the wait was interrupted by the module unload'},
     # --- лента ---
     'replaced': {'ru': 'сообщение {message} заменено', 'en': 'message {message} replaced'},
@@ -97,19 +101,22 @@ BANK = {
                           'en': 'accepted: language «{language}» will take effect after restart'},
     'language_applied': {'ru': 'применено: язык «{language}»', 'en': 'applied: language «{language}»'},
     'config_refused': {'ru': '{name}: {reason}', 'en': '{name}: {reason}'},
-    'settings_stamp': {'ru': 'штамп: {stamp}', 'en': 'stamp: {stamp}'},
-    'settings_changed_since_start': {'ru': 'файл изменён после старта системы — значения ждут перезапуска',
-                                     'en': 'the file was changed after the system started — values await restart'},
     'settings_written': {'ru': 'записано; вступит после перезапуска: {pending}; применено сразу: {applied}; отклонено: {refused}',
                          'en': 'written; pending after restart: {pending}; applied now: {applied}; refused: {refused}'},
-    'settings_stale': {'ru': 'файл изменился с момента чтения — перечитай', 'en': 'the file changed since it was read — re-read it'},
-    'settings_not_toml': {'ru': 'текст не TOML: {error}', 'en': 'the text is not TOML: {error}'},
-    'bad_stamp': {'ru': 'аргумент expect — штамп из ответа read_settings', 'en': 'argument expect is the stamp from a read_settings answer'},
-    'settings_secret_in_text': {'ru': 'секрет текстом настроек не задаётся — он лёг бы в ленту открытым ({error}); задай его '
-                                      'тулом write_secret_setting, а в тексте оставь маску «•••» (не менять) или "" (стереть)',
-                                'en': 'a secret is not set through the settings text — it would lie in the feed in the open '
-                                      '({error}); set it with the tool write_secret_setting and leave the mask «•••» (keep) '
-                                      'or "" (erase) in the text'},
+    'settings_nothing': {'ru': 'изменений нет — значения уже такие', 'en': 'nothing changed — the values are already so'},
+    'settings_stale': {'ru': 'настройки изменились во время записи — повтори вызов',
+                       'en': 'the settings changed while being written — repeat the call'},
+    'settings_bad_changes': {'ru': 'changes — словарь YAML «ключ: значение» (ключ — как в ответе read_settings, null — '
+                                   'вернуть умолчание): {error}',
+                             'en': 'changes is a YAML mapping «key: value» (the key as in a read_settings answer, null '
+                                   'returns the default): {error}'},
+    'settings_bad_value': {'ru': '{key}: {error}', 'en': '{key}: {error}'},
+    'settings_secret_value': {'ru': '{key} — секрет: значением настроек не задаётся, оно легло бы в ленту открытым; задай '
+                                    'его тулом write_secret_setting',
+                              'en': '{key} is a secret: it is not set as a settings value, it would lie in the feed in the '
+                                    'open; set it with the tool write_secret_setting'},
+    'secret_set': {'ru': 'задан', 'en': 'set'},
+    'secret_unset': {'ru': 'не задан', 'en': 'not set'},
     'secret_written': {'ru': 'записано: секрет «{field}» модуля «{target}» — действует сразу',
                        'en': 'written: secret «{field}» of module «{target}» — in effect at once'},
     'secret_erased': {'ru': 'стёрто: секрет «{field}» модуля «{target}»', 'en': 'erased: secret «{field}» of module «{target}»'},

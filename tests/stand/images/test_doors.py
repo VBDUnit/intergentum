@@ -8,6 +8,7 @@
 """
 import unittest
 
+from tests._support.settings import write_settings_async
 from tests.stand.images import golden
 from tests.stand.images.test_commands import ImagesCommandsStandCase
 from tests.stand.typhon_heavy._support import HAS_IMAGES, HeavyStandCase
@@ -75,13 +76,12 @@ class FacadeSettingsTest(HeavyStandCase):
         lib = importlib.import_module('modules.images.lib.microimg')
         self.put('side.jpg', jpeg_turned(lib, 40, 20, 6))
         self.assertIn('(20, 40)', await self.size_in_script())
-        modules = self.kernel.modules
-        await modules.kernel_update_module_settings_async('images', {('decode', 'auto_orient'): False})
+        await write_settings_async(self.kernel, 'images', {('decode', 'auto_orient'): False})
         try:
             await wait_until_async(lambda: state.PROVIDER_SETTINGS['images']['decode']['auto_orient'] is False,
                                    seconds=30)
             self.assertIn('(40, 20)', await self.size_in_script())
         finally:
-            await modules.kernel_update_module_settings_async('images', {('decode', 'auto_orient'): True})
+            await write_settings_async(self.kernel, 'images', {('decode', 'auto_orient'): None})
             await wait_until_async(lambda: state.PROVIDER_SETTINGS['images']['decode']['auto_orient'] is True,
                                    seconds=30)

@@ -168,6 +168,10 @@ class KernelSnapshotManager(KernelSubsystem):
             raise ChunkNotFoundError(f'чанк {chunk_id.value} не бинарный: окна тела у него нет')
         return bytes(await chunk.read_async(offset, size))
 
+    async def _shutdown_async(self):
+        if self._facts is not None:
+            await self._facts.stop_async()
+
     def _shutdown(self):
         kernel = self._kernel
         self._meta_journal_live.set(0)          # подписки умирают с менеджером событий; журнал меты молчит с этой минуты

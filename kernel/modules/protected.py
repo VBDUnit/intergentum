@@ -3,7 +3,8 @@
 """Защищённые настройки модулей (ТЗ `TZ_kernel_protected_settings`; черновик архитектуры
 `docs_ru/design/draft_architecture_protected_settings.md`).
 
-Файлы в папке модуля: `settings.bin` — текущая версия; `settings.bin.<n>` — прошлые версии (`n` ≥ 1 без ведущих
+Файлы в папке модуля внутри папки настроек пользователя (`<папка>/modules/<модуль>/`; ядро без папки — папка самого
+модуля): `settings.bin` — текущая версия; `settings.bin.<n>` — прошлые версии (`n` ≥ 1 без ведущих
 нулей, 1 — самая свежая); `*.tmp` — новая версия и копии поколений до подмены; `settings.lock` — файл межпроцессного
 замка записи. Имя нарочно нейтральное (решение 24.10). Публичные `fs.*` на этих файлах в папке любого модуля и на
 файле главного ключа отказывают (решение 26.10): их читает и меняет только приватный контур `protected.*`.
@@ -14,8 +15,8 @@
 держателя): прочитать текущую версию, изменить, проверить лимиты, запечатать свежими случайными байтами, положить
 одним актом `protected.commit`. Поверх файла, который не читается ни в одной версии, не пишется никогда.
 
-Главный ключ — 32 случайных байта; его запись — файл рядом с системой (`protected_settings_key_path`; по умолчанию —
-`local.bin` рядом с `kernel_table.toml`); создаётся под своим замком при первой записи, если его нет и у модуля нет
+Главный ключ — 32 случайных байта; его запись — файл `protected_settings_key_path`, по умолчанию `local.bin` в папке
+настроек пользователя (ядро без папки — рядом с `kernel_table.toml`); создаётся под своим замком при первой записи, если его нет и у модуля нет
 файла хранилища. Сам ключ хранит хранилище ключей ОС (Windows — DPAPI, macOS — связка ключей, Linux — Secret
 Service), а файл — блоб или имя элемента; нет хранилища или оно не отвечает — ключ лежит в файле как есть, с WARNING."""
 import contextlib
@@ -144,12 +145,22 @@ class ProtectedStore:
         return self._acts[name]
 
     def key_path(self):
+        """Файл главного ключа: настройка `protected_settings_key_path`; иначе `local.bin` в папке настроек пользователя
+        (ТЗ `TZ_kernel_settings_storage_and_timers` §1); у ядра без папки — рядом с `kernel_table.toml`, как прежде."""
         configured = self._settings.protected_settings_key_path
         if configured is not None:
             return configured
         launch = self._kernel.launch_configuration
+        if launch is not None and launch.settings_dir is not None:
+            return os.path.join(launch.settings_dir, KEY_FILE)
         table = launch.kernel_table_path if launch is not None else None
         return os.path.join(os.path.dirname(table) if table else SYSTEM_ROOT, KEY_FILE)
+
+    def _ensure_folder(self, folder):
+        """Папка хранилища в папке настроек пользователя создаётся при первой записи (чтение папок не создаёт)."""
+        acts = self._kernel.acts
+        if folder and not acts.kernel_get_act_atomic(act_names.FS_FILE_EXISTS_ACT_NAME).run(folder).value:
+            acts.kernel_get_act_atomic(act_names.FS_DIR_CREATE_ACT_NAME).run(folder, True)
 
     # --- замки ---
 
@@ -238,6 +249,7 @@ class ProtectedStore:
     def _create_key(self):
         """Создать главный ключ под его замком: другой процесс мог создать ключ, пока ждали замок, — тогда берётся его."""
         path = self.key_path()
+        self._ensure_folder(os.path.dirname(path))
         with self._locked(path + KEY_LOCK_SUFFIX):
             key = self._read_key()
             if key is None:
@@ -302,6 +314,7 @@ class ProtectedStore:
         словаря — изменений нет, файл не переписывается. Возврат — результат `change`."""
         settings = self._settings
         path = os.path.join(folder, STORE_FILE)
+        self._ensure_folder(folder)
         with self._locked(os.path.join(folder, LOCK_FILE)):
             sealed = self._act(act_names.PROTECTED_READ_ACT_NAME).run(path).value
             if sealed is None:

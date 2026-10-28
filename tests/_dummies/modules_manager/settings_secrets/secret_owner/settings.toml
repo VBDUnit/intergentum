@@ -10,6 +10,7 @@ name = "secret_owner"
 
 #@ type = "entities"
 #@ template.token = { type = "secret", default = "" }
+#@ template.url = { default = "" }
 [providers]
 
 [providers.alpha]

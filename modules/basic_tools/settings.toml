@@ -16,6 +16,10 @@ progress_interval_sec = 10
 #@ help = { ru = "Добавка к остатку таймаута ожидания, продолженного после загрузки снимка.", en = "Added to the remaining timeout of a wait continued after a snapshot load." }
 #@ default = 5
 restore_grace_sec = 5
+#@ title = { ru = "Предел ожидания, с", en = "Wait ceiling, s" }
+#@ help = { ru = "Вечного ожидания нет: wait_* без таймаута или с большим ждёт столько и честно отвечает «ещё идёт — можно ждать снова».", en = "There is no endless wait: wait_* without a timeout or with a bigger one waits this long and honestly answers «still running — you may wait again»." }
+#@ default = 1992
+max_timeout_sec = 1992
 
 [background]
 #@ title = { ru = "Группа результата фоновой нагрузки", en = "Background payload result group" }

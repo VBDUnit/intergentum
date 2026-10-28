@@ -97,7 +97,8 @@ class NoiseAndBrokenTest(McpStandCase):
 
 class VariablesTest(McpStandCase):
     """Подстановка переменных (вопрос В2): `${env:ИМЯ}` — из окружения хозяина; `${input:id}` без значения — сервер не
-    поднимается, запись `[inputs.<id>]` заводится сама; значение вписано — следующий вызов поднимает сервер с ним."""
+    поднимается, запись `[inputs.<id>]` заводится сама; значение задано — сервер поднимается с ним (смена секрета —
+событие изменения настроек, ТЗ ядра `TZ_kernel_settings_storage_and_timers` §10 п.5)."""
     WAIT_FOR = ()
 
     def servers(self):
@@ -116,11 +117,13 @@ class VariablesTest(McpStandCase):
         ok = await self.wait_for(lambda: manager.record('ref').state == 'failed', STAND_DEADLINE)
         self.assertTrue(ok)
         self.assertIn('log_path', manager.record('ref').failure)
-        with open(os.path.join(module_dir(), 'settings.toml'), encoding='utf-8') as stream:
-            self.assertIn('[inputs.log_path]', stream.read())
-        with as_module('tester'):
-            await self.kernel.modules.kernel_update_module_settings_async(
-                'mcp_tools', {('inputs.log_path', 'value'): self.log_path()})
+        self.assertIn('[inputs.log_path]', self.current_text())
+        # Значение входа — секрет: окно настроек задаёт его дверью секретного поля; смену секрета ядро называет
+        # событием изменения настроек (`changed` — путь, значения в событии нет), модуль поднимает сервер снова. Вписать
+        # руками в файл, пока модуль пишет туда состояния, — гонка с редактором (замка он не берёт): путь «вписал
+        # руками» проверяют тесты ядра.
+        await self.kernel.modules.kernel_set_settings_secret_async('mcp_tools', ('inputs', 'log_path', 'value'),
+                                                                   self.log_path())
         await self.wait_tools('echo')
         finished, texts, _ = await self.call('echo', text='с входом')
         self.assertEqual(texts[-1], 'с входом', finished.error_text)
@@ -132,13 +135,10 @@ class ServersTest(McpStandCase):
     выключает сервер поверх конфига (тулы снимаются), включает обратно; служебная запись состояния реакций не будит."""
 
     def text(self):
-        with open(os.path.join(module_dir(), 'settings.toml'), encoding='utf-8') as stream:
-            return stream.read()
+        return self.current_text()
 
     async def switch(self, value):
-        with as_module('tester'):
-            await self.kernel.modules.kernel_update_module_settings_async(
-                'mcp_tools', {('servers.ref', 'enabled'): value})
+        await self.write_settings_async({('servers', 'ref', 'enabled'): value})
 
     async def test_rows_status_and_switch(self):
         ok = await self.wait_for(lambda: '[servers.ref]' in self.text() and 'running, tools: ' in self.text())

@@ -5,7 +5,8 @@
 stdlib. Сканер и блоки — копия либы модуля gui `modules/gui/lib/markup`."""
 from .blocks import Block, blocks
 from .scan import Leaf, MarkupSyntaxError, Scan, Target, scan
-from .secrets import EMPTY_LITERAL, MASK, MASK_LITERAL, SecretLeaf, replace_values, secret_leaves, secret_patterns
+from .secrets import (ANY, EMPTY_LITERAL, MASK, MASK_LITERAL, SecretLeaf, matches_secret, replace_values, secret_leaves,
+                      secret_patterns)
 
-__all__ = ('Block', 'Leaf', 'MarkupSyntaxError', 'Scan', 'Target', 'blocks', 'scan', 'EMPTY_LITERAL', 'MASK',
-           'MASK_LITERAL', 'SecretLeaf', 'replace_values', 'secret_leaves', 'secret_patterns')
+__all__ = ('Block', 'Leaf', 'MarkupSyntaxError', 'Scan', 'Target', 'blocks', 'scan', 'ANY', 'EMPTY_LITERAL', 'MASK',
+           'MASK_LITERAL', 'SecretLeaf', 'matches_secret', 'replace_values', 'secret_leaves', 'secret_patterns')

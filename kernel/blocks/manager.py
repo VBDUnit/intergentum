@@ -42,7 +42,7 @@ from kernel.entities.random import process_random_bytes
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.settings import REACTION_RAISE, REACTION_REFUSE, REACTION_WARN
 from kernel.subsystem import KernelSubsystem
-from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_detached_kernel_task
+from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_detached_kernel_task, stop_kernel_timer_async
 from sync.async_floor import AsyncLock
 from sync.atomic import Atomic
 from sync.collections_rw import ReadWriteDict
@@ -181,6 +181,9 @@ class KernelBlockManager(KernelSubsystem):
         self._timer = AsyncPeriodicTimer(self._settings.block_swap_period, self._timer_tick, name='blocks.swap',
                                          sanity=self._kernel.is_alive, on_error=self._cycle_failed)
         self._watch_talon = self._acts[act_names.WATCH_BEGIN_ACT_NAME].run(()).value
+
+    async def _shutdown_async(self):
+        await stop_kernel_timer_async(self._kernel, self._timer)
 
     def _shutdown(self):
         timer = self._timer

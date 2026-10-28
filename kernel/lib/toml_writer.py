@@ -119,3 +119,24 @@ def format_key(key):
 def format_inline(value):
     """Значение в строчной записи TOML: скаляр, список, инлайн-таблица (дверь для обновления по месту)."""
     return _inline(value)
+
+
+def dumps_at(path, value):
+    """Таблица `value` (словарь) либо массив таблиц (список словарей) под путём `path` → текст TOML: заголовок пути и
+    содержимое, без заголовков родителей (родители уже есть в файле или подразумеваются путём)."""
+    head = '.'.join(_key(part) for part in path)
+    lines = []
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            if not _is_table(item):
+                raise TomlWriteError(f'{head}: элемент массива таблиц — таблица, получено {type(item).__name__}')
+            if lines:
+                lines.append('')
+            lines.append(f'[[{head}]]')
+            _emit(item, tuple(path), lines)
+    elif _is_table(value):
+        lines.append(f'[{head}]')
+        _emit(value, tuple(path), lines)
+    else:
+        raise TomlWriteError(f'{head}: таблица — словарь или список словарей, получено {type(value).__name__}')
+    return '\n'.join(lines) + '\n'

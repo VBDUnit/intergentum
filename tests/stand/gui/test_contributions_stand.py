@@ -169,7 +169,7 @@ class MenuTest(ContributionsCase):
         status, reason, text, value = await self.intent('activity_menu_click', activity=self.agent_id.value,
                                                         module=PROBE, item='printed')
         self.assertEqual((status, value), ('done', {'error': None}), 'модуль печатает вызов через action')
-        self.assertIn('printed by probe', self.texts(self.kernel, self.agent_id))
+        self.assertIn('printed by probe', self.bodies(self.kernel, self.agent_id))
 
     async def test_finish_now_deletes_through_the_kernel_handle(self):
         self.assertEqual(await self.done('activity_menu_click', activity=self.agent_id.value, module=MODULE,

@@ -62,10 +62,43 @@ def _modules_table_path(config):
     return candidate if os.path.isfile(candidate) else None
 
 
+def _with_settings_dir(config):
+    """Папка настроек пользователя: `--settings_dir` либо папка по ОС (`kernel.lib.settings_dir`; ТЗ
+    `TZ_kernel_settings_storage_and_timers` §1) — в конфигурацию запуска, чтобы ядро и дети знали одну и ту же."""
+    if config.settings_dir is not None:
+        return config
+    import dataclasses
+    from kernel.lib.settings_dir import settings_dir_for
+    home = os.path.expanduser('~')
+    return dataclasses.replace(config, settings_dir=settings_dir_for(sys.platform, os.environ,
+                                                                     None if home == '~' else home, os.getcwd()))
+
+
 def _settings(config, reader):
-    from kernel.settings import KernelSettings
-    values = (reader.read_toml(config.settings_path, os.path.basename(config.settings_path))
-              if config.settings_path else {})
+    """Настройки ядра: умолчания поставки (`kernel/settings.toml`), поверх — текущий файл из папки настроек
+    (`<папка>/kernel/settings.toml`; битый — прошлая версия `.1`, нет и её — только умолчания)."""
+    import tomllib
+    from kernel.modules.errors import ModuleSettingsError
+    from kernel.modules.settings_model import build_settings
+    from kernel.settings import KERNEL_DEFAULTS_PATH, KernelSettings
+    defaults_text = reader.read_bytes(KERNEL_DEFAULTS_PATH, 'умолчания настроек ядра').decode('utf-8')
+    current_path = os.path.join(config.settings_dir, 'kernel', 'settings.toml')
+    current = _current_kernel_settings(reader, current_path)
+    storage = current.get('settings_storage', tomllib.loads(defaults_text).get('settings_storage'))
+    # Слияние — тем же построителем, что у двери чтения настроек: ключи «про запас» (только разметка, без значения —
+    # каталог свопа, путь главного ключа) из текущего файла действуют, наборы сущностей — целиком.
+    try:
+        merged = build_settings(target=None, defaults_text=defaults_text, current_values=current, storage=storage,
+                                defaults_path=KERNEL_DEFAULTS_PATH, current_path=current_path, stamp=None,
+                                changed_since_start=False)[1]
+    except ModuleSettingsError as error:
+        raise LaunchFileError(str(error)) from None
+    for paths, what in ((merged.obsolete, 'имён уже нет в умолчаниях — не применяются'),
+                        (merged.mismatched, 'значение не подходит типу умолчания — действует умолчание')):
+        if paths:
+            sys.stderr.write(f'launch: текущие настройки ядра «{current_path}»: '
+                             f'{", ".join(".".join(path) for path in paths)} — {what}\n')
+    values = merged.values
     # Ребёнок-комната: сегмент глобальных и язык — родителя (030 §4.2 шаг 2), поверх своих настроек.
     if config.globals_segment is not None:
         values['globals_segment'] = config.globals_segment
@@ -75,6 +108,19 @@ def _settings(config, reader):
         return KernelSettings(**values)
     except (TypeError, ValueError) as error:
         raise LaunchFileError(f'настройки ядра не по форме: {error}') from None
+
+
+def _current_kernel_settings(reader, path):
+    """Текущий файл ядра (нет — пусто); битый — прошлая версия со строкой в stderr, нет и её — пусто."""
+    from launch.small_file_reader import SmallFileReaderError
+    for candidate in (path, path + '.1'):
+        if not os.path.isfile(candidate):
+            continue
+        try:
+            return reader.read_toml(candidate, 'текущие настройки ядра')
+        except SmallFileReaderError as error:
+            sys.stderr.write(f'launch: {error} — берётся прошлая версия либо умолчания\n')
+    return {}
 
 
 def _error_policies(config, reader):
@@ -171,7 +217,7 @@ def _launch(saved, argv):
     from kernel.channels import UplinkSpec
     from kernel.launch_config import LaunchConfiguration, LaunchConfigurationError
     try:
-        config = LaunchConfiguration.parse(sys.argv[1:] if argv is None else argv)
+        config = _with_settings_dir(LaunchConfiguration.parse(sys.argv[1:] if argv is None else argv))
         settings = _settings(config, reader)
         policies = _error_policies(config, reader)
         table_path = _modules_table_path(config)

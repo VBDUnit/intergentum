@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд базовых тулов, часть «ожидание» (ТЗ 2.6 часть II §2.6, §5): последнее непустое; уже мертва; вид цели;
-горизонт комнаты; два ждущих одной цели; отмена оператором только с меткой своего владельца; `cancel_wait` по id
+горизонт комнаты; два ждущих одной цели; предел ожидания `[wait].max_timeout_sec` — без таймаута и сверх предела
+ждать предел и честно сказать «ещё идёт» (решение архитектора 26.10); отмена оператором только с меткой своего владельца; `cancel_wait` по id
 ожидания и по id вызвавшего; таймаут; одно сообщение прогресса; пауза не съедает таймаут; продолжение после
 загрузки снимка; выгрузка — индекс пуст."""
 import asyncio
@@ -65,6 +66,24 @@ class WaitTest(BasicToolsStandCase):
         self.assertTrue(self.acts.kernel_activity_exists_atomic(target), 'цель не тронута')
         bad = await self.ok(self.root, 'wait_agent', (('target_activity_id', target.value), ('timeout_sec', '-5')))
         self.assertIn('timeout_sec', bad)
+
+    async def test_no_timeout_or_a_big_one_waits_the_ceiling_and_says_it_is_still_running(self):
+        from tests._support.fixtures import module_state
+        settings = module_state(MODULE).SETTINGS.wait
+        ceiling = settings.max_timeout_sec
+        self.assertEqual(ceiling, 1992, 'умолчание предела — из settings.toml')
+        settings.max_timeout_sec = 1
+        try:
+            target = self.agent()
+            for timeout in (None, '1992'):
+                with self.subTest(timeout=timeout):
+                    arguments = (('target_activity_id', target.value),) + ((('timeout_sec', timeout),) if timeout else ())
+                    outcome = await self.finished(self.start(self.root, 'wait_agent', arguments))
+                    self.assertIn('still running after 1 s', outcome.text)
+                    self.assertIn('wait again', outcome.text)
+            self.assertTrue(self.acts.kernel_activity_exists_atomic(target), 'цель не тронута')
+        finally:
+            settings.max_timeout_sec = ceiling
 
     async def test_pause_does_not_eat_the_timeout(self):
         target = self.agent()

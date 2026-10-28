@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд модуля gui, этап Э7 (ТЗ gui §12, §17): импульсы и ожидания на настоящих базовых тулах — импульс по адресату
-из аргументов, импульс по факту доставки (`send_to_parent`), ожидание началось и кончилось, `waits` при подключении,
+из аргументов (и родителю — `send_message`: тулы «написать родителю» сняты, решение архитектора 27.10), ожидание началось и кончилось, `waits` при подключении,
 чужая зона молчит, память заново после обхода живых; адресаты по правам, возможности окна, «права изменились»,
 «написать всем»."""
 from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
@@ -46,18 +46,21 @@ class PulseTest(LinksCase):
         expected = {'from': self.a.value, 'to': self.b.value, 'tool': 'send_message'}
         self.assertTrue(await self.until(lambda: expected in self.notices('pulse')), self.notices('pulse'))
 
-    async def test_message_to_parent_pulses_by_delivery(self):
+    async def test_message_to_parent_pulses_like_any_message(self):
         child = self.child_of(self.a)
-        tool = self.launch(child, 'send_to_parent', (('text', 'report'),))
+        tool = self.launch(child, 'send_message', (('target_activity_id', self.a.value), ('text', 'report')))
         await self.wait_gone(self.kernel, tool)
-        expected = {'from': child.value, 'to': self.a.value, 'tool': 'send_to_parent'}
+        expected = {'from': child.value, 'to': self.a.value, 'tool': 'send_message'}
         self.assertTrue(await self.until(lambda: expected in self.notices('pulse')), self.notices('pulse'))
         count = len(self.notices('pulse'))
-        refused = self.launch(child, 'send_to_parent', (('to_agents', 'false'), ('to_tools', 'false'), ('text', 'x')))
+        other_room, other_root = self.room(self.kernel)
+        refused = self.launch(child, 'send_message', (('target_activity_id', other_root.value), ('text', 'x')))
         await self.wait_gone(self.kernel, refused)
         for _ in range(5):
             await self.broadcaster.tick()
-        self.assertEqual(len(self.notices('pulse')), count, 'отказ — без импульса: старое письмо второй раз не светит')
+        pulses = [p for p in self.notices('pulse') if p.get('to') == other_root.value]
+        self.assertEqual(pulses, [], 'отказ (вне комнаты) — без импульса к адресату')
+        self.assertGreaterEqual(len(self.notices('pulse')), count)
 
     async def test_other_zone_is_silent(self):
         other_room, _ = self.room(self.kernel)
@@ -190,8 +193,9 @@ class MessageAllTest(ReachCase):
         value = results()[request]['value']
         self.assertEqual(sorted(value['sent']), sorted([self.a.value, self.b.value]), results()[request])
         self.assertEqual(value['refused'], {'act_nope': 'activity_gone'})
-        for agent in (self.a, self.b):
-            self.assertIn('всем привет', self.texts(self.kernel, agent))
+        for agent in (self.a, self.b):                    # письмо почтового тула: первой строкой — «от:» (27.10)
+            self.assertTrue(any(text.endswith('\nвсем привет') for text in self.texts(self.kernel, agent)),
+                            self.texts(self.kernel, agent))
 
 
 class SettingsListTest(ReachCase):

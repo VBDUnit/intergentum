@@ -130,14 +130,17 @@ class BootstrapStandCase(ProcessRoomStandCase):
         swap = swap_dir or os.path.join(folder, 'swap')
         if swap_dir is None:
             os.makedirs(swap)
-        global_settings = os.path.join(folder, 'global_settings.toml')
-        with open(global_settings, 'w', encoding='utf-8') as stream:
+        # Настройки ядра ребёнка — текущий файл ядра в папке настроек набора (`--settings_dir`; ТЗ
+        # `TZ_kernel_settings_storage_and_timers` §1): поверх умолчаний поставки — только своё.
+        settings_dir = os.path.join(folder, 'settings')
+        os.makedirs(os.path.join(settings_dir, 'kernel'))
+        with open(os.path.join(settings_dir, 'kernel', 'settings.toml'), 'w', encoding='utf-8') as stream:
             stream.write(f'block_swap_dir = {toml_value(swap)}\nkernel_language = "en"\n')
             # Главный ключ защищённых настроек — в папке набора, не рядом с `kernel_table.toml` репозитория.
             stream.write(f'protected_settings_key_path = {toml_value(os.path.join(folder, "local.bin"))}\n')
             for key, value in (settings_extra or {}).items():
                 stream.write(f'{key} = {toml_value(value)}\n')
-        return target, global_settings
+        return target, settings_dir
 
     async def wait_shell_attached(self, kernel, room_id):
         """Дождаться, пока оболочка комнаты станет «тело подключено» (канал мира присоединён). Это ещё не «корневая
@@ -150,9 +153,9 @@ class BootstrapStandCase(ProcessRoomStandCase):
     def parent_set(self):
         return shared_parent_set(self)
 
-    async def spawn(self, kernel, modules_dir, settings_path, *extra):
+    async def spawn(self, kernel, modules_dir, settings_dir, *extra):
         child = await ChildProcess.spawn_async(
-            kernel, (kernel.executable, '-m', 'launch.main', f'--modules={modules_dir}', f'--settings={settings_path}',
+            kernel, (kernel.executable, '-m', 'launch.main', f'--modules={modules_dir}', f'--settings_dir={settings_dir}',
                      *extra), cwd=ROOT, new_group=True, name='bootstrap-stand')
         self.addAsyncCleanup(child.close_async, kill_timeout=CHILD_DEADLINE, kill_tree=True)
         return child

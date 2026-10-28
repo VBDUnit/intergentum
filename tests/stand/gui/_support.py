@@ -70,6 +70,16 @@ class Response:
 
 
 class GuiStandCase(SnapshotsAsyncContractCase):
+    def bodies(self, kernel, activity_id):
+        """Тексты ленты, у писем почтового тула — без строки «от:» и вариантов (решение архитектора 27.10)."""
+        from modules.basic_tools.public.api import basic_tools_read_letter
+        out = []
+        for message in kernel.activities.kernel_get_feed_snapshot_non_atomic(activity_id).messages:
+            letter = basic_tools_read_letter(message)
+            out.append(letter['text'] if letter is not None else
+                       ''.join(chunk.text for chunk in message.chunks if hasattr(chunk, 'text')))
+        return out
+
     #: Табель: оба критические, как в поставке (арх gui §3, арх net §3).
     TABLE = {MODULE: {'critical': True}, NET: {'critical': True}, PROBE: {'critical': False}, ROLES: {'critical': False},
              **{name: {'critical': True} for name in REAL}}

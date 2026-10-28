@@ -20,6 +20,7 @@ import dataclasses
 
 from kernel.acts import names as act_names
 from kernel.modules.model import FUNCTION_NON_ATOMIC
+from kernel.settings import KERNEL_DEFAULTS_PATH
 from modules.files import fuzzy, router, state, texts
 from modules.files.public import api
 from modules.files.tools.common import refuse
@@ -51,11 +52,17 @@ def _same(left, right):
 
 
 def _settings_files():
+    """Файлы и папки настроек: умолчания модулей и ядра в поставке, файл политик ошибок, папка настроек пользователя
+    целиком — текущие файлы, защищённые хранилища, главный ключ (ТЗ `TZ_kernel_settings_storage_and_timers` §1)."""
     files = [module.path.replace('\\', '/').rstrip('/') + '/' + SETTINGS_FILE
              for module in state.CTX.kernel_get_modules_atomic()]
+    files.append(KERNEL_DEFAULTS_PATH.replace('\\', '/'))
+    folder = state.CTX.kernel_get_settings_dir_atomic()
+    if folder is not None:
+        files.append(folder.replace('\\', '/').rstrip('/'))
     launch = state.CTX.kernel_get_launch_configuration_atomic()
-    if launch is not None:
-        files += [path.replace('\\', '/') for path in (launch.settings_path, launch.error_processing_path) if path]
+    if launch is not None and launch.error_processing_path:
+        files.append(launch.error_processing_path.replace('\\', '/'))
     return files
 
 
@@ -74,7 +81,7 @@ def canonical(text):
     except api.PathInvalid as error:
         raise refuse('path_invalid', path=text, reason=str(error)) from None
     for settings in _settings_files():
-        if _same(path, settings):
+        if inside(path, settings):
             raise refuse('settings_file', path=path)
     return path
 

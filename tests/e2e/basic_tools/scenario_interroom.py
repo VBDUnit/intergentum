@@ -55,7 +55,7 @@ class InterroomProcessCase(BootstrapStandCase):
             unittest.addModuleCleanup(world.remove_tree, os.path.dirname(modules), ignore_errors=True)
             _SET.append((modules, settings))
         modules, settings = _SET[0]
-        launch = LaunchConfiguration.parse([f'--modules={modules}', f'--settings={settings}'])
+        launch = LaunchConfiguration.parse([f'--modules={modules}', f'--settings_dir={settings}'])
         overrides.setdefault('globals_cluster_bytes', CLUSTER)
         kernel, _ = self.make_channels_kernel(launch=launch, **overrides)
         load_modules(kernel, modules, self.TABLE)
@@ -199,22 +199,34 @@ class InterroomProcessTest(InterroomProcessCase):
         self.assertEqual(sum('from_below' in t for t in mirror), 1,
                          f'в зеркале процессной комнаты — только команда, самой рассылки нет (её мир спросили запросом): {mirror}')
 
-    async def test_send_to_parent_interroom_from_the_child_reaches_the_creator_of_the_room(self):
-        """Решение архитектора 23.10: корень процессной комнаты пишет родителю — тому, кто её создал, в мире-родителе.
-        У ребёнка комната заказана без эмиттера и внешней родословной: родителя находит мир-родитель по зеркалу комнаты
-        (`basic_tools.deliver_parent`)."""
+    async def test_child_finds_the_creator_of_its_room_and_writes_to_it(self):
+        """Решение архитектора 27.10: корень процессной комнаты узнаёт родителя — того, кто её создал, в мире-родителе
+        — тулом `get_alive_parent_id_interroom` (у ребёнка комната заказана без эмиттера и внешней родословной:
+        родителя находит мир-родитель по зеркалу комнаты, запрос `basic_tools.find_parent`) и пишет ему
+        `send_message_interroom`."""
         kernel = await self.parent_kernel()
         sender = self.sender(kernel)
         neighbour = self.sender(kernel)
         room_id = await self.child_room(kernel, sender)
-        with as_module('neighbour'):
-            kernel.activities.kernel_add_message_atomic(
-                room_id, Message((TextChunk('тул send_to_parent_interroom text=to_my_creator'),)))
         feed = kernel.activities.kernel_get_feed_snapshot_non_atomic
 
+        def texts_of(activity_id):
+            return [''.join(chunk.text for chunk in message.chunks if hasattr(chunk, 'text'))
+                    for message in feed(activity_id).messages]
+        with as_module('neighbour'):
+            kernel.activities.kernel_add_message_atomic(
+                room_id, Message((TextChunk('тул+ get_alive_parent_id_interroom'),)))
+        self.assertTrue(await wait_until_async(
+            lambda: any('ответ get_alive_parent_id_interroom' in t and sender.value in t for t in texts_of(room_id)),
+            CHILD_DEADLINE),
+            f'ребёнок нашёл создателя своей комнаты: {texts_of(room_id)}')
+        with as_module('neighbour'):
+            kernel.activities.kernel_add_message_atomic(
+                room_id, Message((TextChunk(f'тул send_message_interroom target_activity_id={sender.value} '
+                                            f'text=to_my_creator'),)))
+
         def arrived(activity_id):
-            return sum('to_my_creator' in ''.join(chunk.text for chunk in message.chunks if hasattr(chunk, 'text'))
-                       for message in feed(activity_id).messages)
+            return sum('to_my_creator' in t for t in texts_of(activity_id))
         self.assertTrue(await wait_until_async(lambda: arrived(sender) == 1, CHILD_DEADLINE),
                         'письмо снизу дошло до создателя комнаты в мире-родителе')
         await asyncio.sleep(0.5)

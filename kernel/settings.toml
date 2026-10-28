@@ -1,0 +1,454 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#@ title = { ru = "Ядро", en = "Kernel" }
+#@ help = { ru = "Умолчания настроек ядра. Файл поставки — не правится: изменения пишутся в папку настроек пользователя.", en = "Kernel settings defaults. The shipped file is not edited: changes go to the user settings folder." }
+
+# Умолчания настроек ядра (ТЗ TZ_kernel_settings_storage_and_timers §1; решение архитектора 28.10, вопрос В4).
+# Значения совпадают с умолчаниями KernelSettings (kernel/settings.py) — сверяет contract-тест; физика каждого
+# числа — комментарием рядом со значением в kernel/settings.py. Настройки без значения по умолчанию (None) в
+# файле не стоят: для них — разметка «про запас» с ключом.
+
+#@ group = { ru = "Замок и сторожа", en = "Lock and guards" }
+#@ title = { ru = "Квант ожидания замка ядра, с", en = "Kernel lock wait quantum, s" }
+lock_quantum = 0.1
+
+#@ title = { ru = "Порог долгого удержания замка, с", en = "Long lock hold threshold, s" }
+long_hold_threshold = 0.15
+
+#@ title = { ru = "Кольцо оповещений, штук", en = "Notification ring size" }
+notification_ring = 256
+
+#@ title = { ru = "Журнал загрузки на весь прогон", en = "Boot log for the whole run" }
+bootlog_whole_run = false
+
+#@ title = { ru = "Предел глубины каскада событий", en = "Event cascade depth limit" }
+event_cascade_limit = 16
+
+#@ title = { ru = "Порог честности атомарного акта, с", en = "Atomic act honesty threshold, s" }
+atomic_act_threshold = 0.3
+
+#@ title = { ru = "Превышений до предупреждения", en = "Overruns before a warning" }
+atomic_act_lies_count = 3
+
+#@ title = { ru = "Окно подсчёта превышений, с", en = "Overrun counting window, s" }
+atomic_act_lies_window = 60.0
+
+#@ title = { ru = "Предел объектов на вызов акта", en = "Max objects per act call" }
+act_max_objects = 1000000
+
+#@ title = { ru = "Предел байт на вызов акта", en = "Max bytes per act call" }
+act_max_bytes = 1000000000000
+
+#@ title = { ru = "Режим отладки", en = "Debug mode" }
+debug = "minimal"
+
+#@ title = { ru = "Строгие ошибки", en = "Strict errors" }
+strict_errors = false
+
+#@ title = { ru = "Сверка кода ядра при старте", en = "Kernel code check at start" }
+kernel_integrity_check = true
+
+#@ group = { ru = "Блоки и своп", en = "Blocks and swap" }
+#@ title = { ru = "Шапка блока, байт", en = "Block header, bytes" }
+block_header_size = 4096
+
+#@ title = { ru = "Порог вечно холодного блока, байт", en = "Always-cold block threshold, bytes" }
+block_always_cold_threshold = 1073741824
+
+#@ title = { ru = "Включение свопа, % ОЗУ", en = "Swap start, % of RAM" }
+block_swap_start_percent = 30
+
+#@ title = { ru = "Включение свопа, байт", en = "Swap start, bytes" }
+block_swap_start_bytes = 34359738368
+
+#@ title = { ru = "Цель нагрузки, % ОЗУ", en = "Load target, % of RAM" }
+block_swap_target_percent = 50
+
+#@ title = { ru = "Цель нагрузки, байт", en = "Load target, bytes" }
+block_swap_target_bytes = 34359738368
+
+#@ title = { ru = "Гистерезис цели, % ОЗУ", en = "Target hysteresis, % of RAM" }
+block_swap_hysteresis_percent = 2
+
+#@ title = { ru = "Гистерезис цели, байт", en = "Target hysteresis, bytes" }
+block_swap_hysteresis_bytes = 1073741824
+
+#@ title = { ru = "Период такта свопа, с", en = "Swap tick period, s" }
+block_swap_period = 60.0
+
+#@ title = { ru = "Реакция на ошибочный блок", en = "Reaction to a corrupted block" }
+block_corrupted_reaction = "warn"
+
+#@ title = { ru = "Предупреждений об ошибочном блоке за такт", en = "Corrupted block warnings per tick" }
+block_corrupted_warnings_per_tick = 1
+
+#@ title = { ru = "Кусочный хеш блоков", en = "Chunked block hashing" }
+block_hash_check = false
+
+#@ title = { ru = "Потолок блока для хеша, байт", en = "Max block size for hashing, bytes" }
+block_hash_max_size = 4294967296
+
+#@ title = { ru = "Кусок хеша и окно чтения, байт", en = "Hash chunk and read window, bytes" }
+block_chunk_size = 4194304
+
+#@ title = { ru = "Предел разового чтения, байт", en = "Max single read, bytes" }
+block_max_read_bytes = 1073741824
+
+#@ key = "block_swap_dir"
+#@ title = { ru = "Каталог свопа", en = "Swap folder" }
+
+#@ title = { ru = "Вечно холодный блок без свопа", en = "Always-cold block without swap" }
+block_no_swap_policy = "refuse"
+
+#@ title = { ru = "Бюджет своп-двойников, байт", en = "Swap twin budget, bytes" }
+block_swap_twin_budget = 34359738368
+
+#@ title = { ru = "Запись в файл под блоком-ссылкой", en = "Write to a linked block file" }
+block_linked_file_write = "warn"
+
+#@ title = { ru = "Изменение файла помечает блок ошибочным", en = "File change marks the block corrupted" }
+block_watch_marks_corrupted = false
+
+#@ title = { ru = "Разделяемый лок файла-ссылки", en = "Shared lock of a linked file" }
+block_link_shared_lock = false
+
+#@ title = { ru = "Потолок наблюдений за файлами блоков", en = "Block file watch limit" }
+block_watch_limit = 512
+
+#@ title = { ru = "Реакция на нехватку наблюдений", en = "Reaction to exhausted watches" }
+block_watch_exhausted_reaction = "warn"
+
+#@ key = "globals_segment"
+#@ group = { ru = "Глобальные переменные", en = "Global variables" }
+#@ title = { ru = "Сегмент глобальных переменных", en = "Global variables segment" }
+
+#@ title = { ru = "Кластер, байт", en = "Cluster, bytes" }
+globals_cluster_bytes = 1048576
+
+#@ title = { ru = "Свободных кластеров минимум", en = "Min free clusters" }
+globals_min_free_clusters = 2
+
+#@ title = { ru = "Свободных кластеров максимум", en = "Max free clusters" }
+globals_max_free_clusters = 4
+
+#@ title = { ru = "Предел кластеров", en = "Max clusters" }
+globals_max_clusters = 256
+
+#@ title = { ru = "Ёмкость каталога", en = "Catalog capacity" }
+globals_catalog_capacity = 65536
+
+#@ title = { ru = "Кластер ядра, байт", en = "Kernel cluster, bytes" }
+globals_kernel_cluster_bytes = 65536
+
+#@ title = { ru = "Предел кластеров ядра", en = "Max kernel clusters" }
+globals_kernel_max_clusters = 16
+
+#@ title = { ru = "Ёмкость каталога ядра", en = "Kernel catalog capacity" }
+globals_kernel_catalog_capacity = 1024
+
+#@ title = { ru = "Слотов читателей на замок", en = "Reader slots per lock" }
+globals_reader_slots = 64
+
+#@ title = { ru = "Слотов писателей на замок", en = "Writer slots per lock" }
+globals_writer_slots = 16
+
+#@ title = { ru = "Порог долгого удержания, с", en = "Long hold threshold, s" }
+globals_long_hold_threshold = 10.0
+
+#@ title = { ru = "Период обслуживания, с", en = "Maintenance period, s" }
+globals_maintenance_period = 0.02
+
+#@ title = { ru = "Старое значение в событии", en = "Old value in the event" }
+globals_old_value_in_event = false
+
+#@ title = { ru = "События на чтениях", en = "Events on reads" }
+globals_read_events = false
+
+#@ title = { ru = "Срок дыры в волнах зеркала, с", en = "Mirror wave gap timeout, s" }
+globals_mirror_gap_timeout = 9.05
+
+#@ title = { ru = "Период опроса паузы мира, с", en = "World pause poll period, s" }
+globals_pause_poll_period = 0.1992
+
+#@ group = { ru = "Активности, правила, часы", en = "Activities, rules, clock" }
+#@ title = { ru = "Срок операций масштаба мира, с", en = "World-wide operation deadline, s" }
+activities_world_scan_deadline = 19.92
+
+#@ title = { ru = "Когда кончается прогон", en = "When the run ends" }
+run_end_policy = "main_room"
+
+#@ title = { ru = "Предел объяснения провала, байт", en = "Max failure reason, bytes" }
+rules_max_reason_bytes = 65536
+
+#@ title = { ru = "Порог долгой синхронной проверки, с", en = "Slow sync check threshold, s" }
+rules_sync_check_warning = 0.0
+
+#@ title = { ru = "Полный рендер параметров узлов", en = "Full render of node parameters" }
+rules_full_render_parameters = false
+
+#@ title = { ru = "Шаблоны вместо значений в причинах", en = "Templates instead of values in reasons" }
+rules_reasons_show_templates = true
+
+#@ title = { ru = "Период грубых часов, мс", en = "Coarse clock period, ms" }
+kernel_clock_period_ms = 1000
+
+#@ title = { ru = "Язык системы", en = "System language" }
+kernel_language = "auto"
+
+#@ title = { ru = "Такт таймаутов тулов, с", en = "Tool timeout tick, s" }
+tools_timeout_tick = 1.0
+
+#@ key = "tools_wait_quantum"
+#@ title = { ru = "Квант ожидания тулов, с", en = "Tool wait quantum, s" }
+
+#@ group = { ru = "Наблюдение за файлами", en = "File watching" }
+#@ title = { ru = "Такт наблюдателя, мс", en = "Watcher tick, ms" }
+fs_watch_tick_ms = 1000
+
+#@ title = { ru = "Период опроса, мс", en = "Poll period, ms" }
+fs_watch_poll_ms = 2000
+
+#@ title = { ru = "Потолок отпечатков", en = "Fingerprint limit" }
+fs_watch_fingerprint_limit = 4096
+
+#@ title = { ru = "Потолок наблюдателей", en = "Watcher limit" }
+fs_watch_limit = 64
+
+#@ group = { ru = "Транспорт и каналы", en = "Transport and channels" }
+#@ title = { ru = "Тело ссылкой на файл с, байт", en = "Body as file reference from, bytes" }
+structural_file_ref_threshold = 4194304
+
+#@ title = { ru = "Квант ожидания транспорта, с", en = "Transport wait quantum, s" }
+transport_wait_quantum = 0.05
+
+#@ title = { ru = "Предел единицы транспорта, байт", en = "Max transport unit, bytes" }
+transport_max_unit_bytes = 4294967296
+
+#@ title = { ru = "Очередь приёма, единиц", en = "Receive queue, units" }
+transport_receive_queue_units = 65536
+
+#@ title = { ru = "Кусок чтения канала, байт", en = "Channel read chunk, bytes" }
+transport_read_chunk_bytes = 1048576
+
+#@ title = { ru = "Хвост stderr собеседника, байт", en = "Peer stderr tail, bytes" }
+transport_stderr_tail_bytes = 65536
+
+#@ title = { ru = "Срок до убийства процесса, с", en = "Process kill timeout, s" }
+transport_kill_timeout = 5.0
+
+#@ title = { ru = "Отсрочка смерти собеседника, с", en = "Peer death grace, s" }
+transport_peer_dead_grace = 1.992
+
+#@ title = { ru = "Окно дедупа волн, номеров", en = "Wave dedup window, numbers" }
+broadcast_dedup_window_size = 4096
+
+#@ title = { ru = "Окно дедупа волн, с", en = "Wave dedup window, s" }
+broadcast_dedup_window_age = 60.0
+
+#@ title = { ru = "Предел волны, байт", en = "Max wave, bytes" }
+broadcast_max_bytes = 65536
+
+#@ title = { ru = "Буфер потребителя канала", en = "Channel consumer buffer" }
+channel_owner_buffer_messages = 4096
+
+#@ title = { ru = "Очередь записи канала", en = "Channel write queue" }
+channel_write_queue_messages = 4096
+
+#@ title = { ru = "Очередь вниз процессной комнаты", en = "Process room outbox" }
+room_outbox_messages = 16384
+
+#@ title = { ru = "Тело между процессами ссылкой с, байт", en = "Cross-process body by reference from, bytes" }
+channel_body_file_ref_threshold = 2097152
+
+#@ title = { ru = "Удержание файла тела, с", en = "Body file hold, s" }
+channel_body_hold_deadline = 19.92
+
+#@ title = { ru = "Ожидание ответов на запросы, с", en = "Request reply wait, s" }
+request_deadline = 19.92
+
+#@ title = { ru = "Живых ящиков запросов", en = "Live request boxes" }
+request_box_limit = 1992
+
+#@ title = { ru = "Окно чтения тела у другого мира, байт", en = "Remote body read window, bytes" }
+request_body_window_bytes = 16777216
+
+#@ group = { ru = "Воркеры и мультимодальность", en = "Workers and multimodality" }
+#@ title = { ru = "Объекты, оставшиеся у воркера", en = "Objects left in a worker" }
+workers_leftover_objects = "discard"
+
+#@ key = "workers_lease_idle_timeout"
+#@ title = { ru = "Простой аренды воркера, с", en = "Worker lease idle timeout, s" }
+
+#@ title = { ru = "Аренд на воркер", en = "Leases per worker" }
+workers_max_leases_per_worker = 0
+
+#@ title = { ru = "Трассировка воркеров", en = "Worker tracing" }
+workers_trace_notifications = false
+
+#@ key = "multimodal_pool_max_workers"
+#@ title = { ru = "Воркеров пула максимум", en = "Max pool workers" }
+
+#@ key = "multimodal_pool_max_free"
+#@ title = { ru = "Свободных воркеров максимум", en = "Max free workers" }
+
+#@ title = { ru = "Срок задачи пула, с", en = "Pool task timeout, s" }
+multimodal_pool_task_timeout = 120.0
+
+#@ title = { ru = "Воркеров на эффектор", en = "Workers per effector" }
+multimodal_pool_max_per_effector = 0
+
+#@ title = { ru = "Режим пула", en = "Pool mode" }
+multimodal_pool_mode = "process"
+
+#@ title = { ru = "Предел структуры, байт", en = "Max structure, bytes" }
+multimodal_structure_max_bytes = 1048576
+
+#@ title = { ru = "Предел глубины структуры", en = "Max structure depth" }
+multimodal_structure_max_depth = 32
+
+#@ title = { ru = "Шагов маршрута максимум", en = "Max route steps" }
+multimodal_route_max_steps = 3
+
+#@ title = { ru = "Закреплённые звенья маршрутов", en = "Pinned route links" }
+multimodal_route_pins = []
+
+#@ title = { ru = "Исключённые звенья маршрутов", en = "Excluded route links" }
+multimodal_route_excluded = []
+
+#@ title = { ru = "Множитель дедлайна цепочки", en = "Chain deadline factor" }
+multimodal_chain_deadline_factor = 1.2
+
+#@ title = { ru = "Запас дедлайна цепочки, с", en = "Chain deadline extra, s" }
+multimodal_chain_deadline_extra = 10.0
+
+#@ group = { ru = "Модули и настройки", en = "Modules and settings" }
+#@ title = { ru = "Грузить небезопасные модули", en = "Load unsafe modules" }
+modules_allow_unsafe = false
+
+#@ title = { ru = "Срок выгрузки модуля, с", en = "Module unload timeout, s" }
+modules_unload_timeout = 30.0
+
+#@ title = { ru = "Порог тяжёлого init, с", en = "Slow init threshold, s" }
+modules_init_warning = 0.0
+
+#@ title = { ru = "Ждать публичные вызовы при выгрузке", en = "Wait public calls on unload" }
+modules_unload_wait_public_calls = true
+
+#@ title = { ru = "Что хранит текущий файл настроек", en = "What the current settings file holds" }
+settings_storage = "changes"
+
+#@ title = { ru = "Предел словаря модуля, байт", en = "Max module dictionary, bytes" }
+protected_settings_max_file_bytes = 9437184
+
+#@ title = { ru = "Предел глубины словаря", en = "Max dictionary depth" }
+protected_settings_max_depth = 9
+
+#@ title = { ru = "Предел узлов словаря", en = "Max dictionary nodes" }
+protected_settings_max_keys = 1992
+
+#@ title = { ru = "Предел длины имени", en = "Max name length" }
+protected_settings_max_name_chars = 205
+
+#@ title = { ru = "Синхронно — строка до, символов", en = "Sync value up to, chars" }
+protected_settings_sync_value_chars = 256
+
+#@ title = { ru = "Синхронно — байты до", en = "Sync value up to, bytes" }
+protected_settings_sync_value_bytes = 1024
+
+#@ title = { ru = "Синхронно — файл до, байт", en = "Sync file up to, bytes" }
+protected_settings_sync_file_bytes = 4096
+
+#@ title = { ru = "Прошлых версий", en = "Previous versions" }
+protected_settings_generations = 5
+
+#@ title = { ru = "Ожидание замка записи, с", en = "Write lock wait, s" }
+protected_settings_lock_deadline_sec = 30.0
+
+#@ key = "protected_settings_key_path"
+#@ title = { ru = "Файл главного ключа", en = "Master key file" }
+
+#@ title = { ru = "Отвечать контейнерам", en = "Serve containers" }
+protected_settings_containers = true
+
+#@ group = { ru = "Контейнеры и мировой лок", en = "Containers and world lock" }
+#@ title = { ru = "Контейнерная изоляция комнат", en = "Container isolation of rooms" }
+container_enabled = false
+
+#@ title = { ru = "Исполнитель контейнеров", en = "Container runtime" }
+container_runtime = "docker"
+
+#@ title = { ru = "Образ контейнера", en = "Container image" }
+container_image = "python:3.13-slim"
+
+#@ title = { ru = "Процессоров контейнеру", en = "Container CPUs" }
+container_cpus = 0.0
+
+#@ title = { ru = "Память контейнеру", en = "Container memory" }
+container_memory = "4g"
+
+#@ title = { ru = "Процессов в контейнере", en = "Container process limit" }
+container_pids_limit = 1024
+
+#@ title = { ru = "Общая память контейнера", en = "Container shared memory" }
+container_shm_size = "256m"
+
+#@ key = "container_bodies_dir"
+#@ title = { ru = "Каталог тел для контейнеров", en = "Bodies folder for containers" }
+
+#@ title = { ru = "Дедлайн гранта мирового лока, с", en = "World lock grant deadline, s" }
+world_lock_grant_deadline = 5.0
+
+#@ title = { ru = "Запас до протухания гранта, с", en = "Grant expiry margin, s" }
+world_lock_expiry_margin = 1.0
+
+#@ title = { ru = "Ожидание подтверждений, с", en = "Acknowledgement wait, s" }
+world_lock_ack_deadline = 2.0
+
+#@ title = { ru = "Самоотпуск мира, с", en = "World self-release, s" }
+world_lock_self_release = 9.0
+
+#@ group = { ru = "Снимки", en = "Snapshots" }
+#@ title = { ru = "Порог функций состояния модулей, с", en = "Module state function threshold, s" }
+snapshot_module_state_warning = 0.02
+
+#@ title = { ru = "Потолок журнала изменений, байт", en = "Change journal limit, bytes" }
+snapshot_journal_max_bytes = 67108864
+
+#@ title = { ru = "Период сбора фактов, с", en = "Facts collection period, s" }
+snapshot_facts_period = 5.0
+
+#@ title = { ru = "Пропусков мира до предупреждения", en = "World misses before a warning" }
+snapshot_facts_partial_streak = 3
+
+#@ title = { ru = "Ожидание кадров детей, доля", en = "Child frame wait, share" }
+snapshot_child_wait_factor = 0.75
+
+#@ title = { ru = "Ожидание кадров детей, минимум с", en = "Child frame wait floor, s" }
+snapshot_child_wait_floor = 0.905
+
+#@ title = { ru = "Тела нет при загрузке", en = "Missing body on load" }
+snapshot_missing_body = "refuse"
+
+#@ title = { ru = "Очередь, при которой кадр ребёнка роняется", en = "Queue at which a child frame drops" }
+snapshot_child_frame_queue = 16
+
+#@ title = { ru = "Тела контейнерному ребёнку", en = "Bodies for a container child" }
+snapshot_container_bodies = "mount"
+
+#@ title = { ru = "Переполнение передачи тел", en = "Body transfer overflow" }
+snapshot_container_bodies_overflow = "refuse"
+
+#@ title = { ru = "Вложенное тело до, байт", en = "Inline body up to, bytes" }
+snapshot_container_inline_chunk_bytes = 16777216
+
+#@ title = { ru = "Вложенные тела всего до, байт", en = "Inline bodies total up to, bytes" }
+snapshot_container_inline_total_bytes = 201326592
+
+#@ title = { ru = "Разброс воскрешения тел с индекса", en = "Body revival jitter from index" }
+snapshot_restore_jitter_threshold = 100
+
+#@ title = { ru = "Разброс воскрешения на индекс, с", en = "Body revival jitter per index, s" }
+snapshot_restore_jitter_factor = 0.00905
+
+#@ title = { ru = "Запас доставки горячей загрузки, с", en = "Hot load delivery allowance, s" }
+snapshot_apply_delivery_allowance = 90.5

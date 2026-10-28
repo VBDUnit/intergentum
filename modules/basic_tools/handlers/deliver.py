@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Обработчики запросов `basic_tools.deliver` и `basic_tools.deliver_all` (арх §16, ТЗ 2.6 §2.4–§2.5): межкомнатная
-отправка и рассылка в этом мире. Ответы — словари замкнутого набора 078; перепись «сколько миров ответило» ведёт слой
+"""Обработчики запросов `basic_tools.deliver`, `basic_tools.deliver_all` и `basic_tools.find_parent` (арх §16, ТЗ 2.6
+§2.4–§2.5; решение архитектора 27.10): межкомнатная отправка письма, рассылка и поиск предка в этом мире. Ответы — словари замкнутого набора 078; перепись «сколько миров ответило» ведёт слой
 запросов ядра, модуль ничего не хранит.
 
 `deliver`: адресат у нас жив → общая функция доставки от имени автора из нагрузки → `{found: true, message}`; нет —
@@ -13,10 +13,11 @@ from kernel.activities.errors import ActivityNotFoundError
 from kernel.channels import RequestError
 from kernel.entities.identifiers import Identifier, IdentifierError
 from modules.basic_tools import state
-from modules.basic_tools.common import ACTIVITY_KINDS, find
+from modules.basic_tools.common import ACTIVITY_KINDS, find, kind_of
 from modules.basic_tools.tools.broadcast import (DELIVER_ALL_KIND, recipients_of_room, remote_rooms_of,
                                                  request_nested_worlds)
-from modules.basic_tools.tools.deliver import DELIVER_PARENT_KIND, build_message, parent_across_rooms
+from modules.basic_tools.tools.deliver import build_message
+from modules.basic_tools.tools.parent import FIND_PARENT_KIND, parent_across_rooms
 
 NOT_FOUND = {'found': False}
 
@@ -52,11 +53,14 @@ async def on_deliver_request(request):
     target_id = _identifier(payload, 'target', kind)
     author = _identifier(payload, 'author', kind)
     text, chunks = _content(payload, kind)
+    variants = payload.get('variants', [])
+    if not isinstance(variants, (list, tuple)) or not all(isinstance(item, str) for item in variants):
+        raise ValueError(f'поле «variants» запроса {kind} — список строк')
     target = find(target_id)
     if target is None:
         return NOT_FOUND
     try:
-        message_id = state.CTX.kernel_add_message_atomic(target.id, build_message(author, text, chunks))
+        message_id = state.CTX.kernel_add_message_atomic(target.id, build_message(author, text, chunks, tuple(variants)))
     except ActivityNotFoundError:
         return NOT_FOUND
     return {'found': True, 'message': message_id.value}
@@ -90,28 +94,22 @@ async def on_deliver_all_request(request):
     return answer
 
 
-async def on_deliver_parent_request(request):
-    """`deliver_parent`: зеркало комнаты ребёнка у нас (комната с эмиттером) → ближайший живой предок по флагам по её
-    родословной (эмиттер комнаты и выше, сквозь комнаты этого мира) → доставка `{found, target, message}`; у нас
-    подходящего нет — тот же запрос выше, от нашей верхней комнаты. Комнаты нет или она без эмиттера (это сам ребёнок,
-    а не зеркало) — `{found: false}`."""
-    kind = DELIVER_PARENT_KIND
+async def on_find_parent_request(request):
+    """`find_parent`: зеркало комнаты ребёнка у нас (комната с эмиттером) → ближайший живой предок по флагам по её
+    родословной (эмиттер комнаты и выше, сквозь комнаты этого мира) → `{found, parent, kind}`; у нас подходящего нет —
+    тот же запрос выше, от нашей верхней комнаты. Комнаты нет или она без эмиттера (это сам ребёнок, а не зеркало) —
+    `{found: false}`. Только находит: писать найденному — `send_message_interroom`."""
+    kind = FIND_PARENT_KIND
     payload = _payload(request, kind)
     room = find(_identifier(payload, 'room', kind))
     if room is None or room.emitter_id is None:
         return NOT_FOUND
-    author = _identifier(payload, 'author', kind)
-    text, chunks = _content(payload, kind)
-    flags = {name: payload.get(name) for name in ('to_agents', 'to_tools')}
+    flags = {name: payload.get(name) for name in ('agents', 'tools')}
     if not all(isinstance(value, bool) for value in flags.values()):
-        raise ValueError(f'поля «to_agents» и «to_tools» запроса {kind} — булевы')
-    target, top = parent_across_rooms(room.lineage, room.room_id, **flags)
-    if target is not None:
-        try:
-            message_id = state.CTX.kernel_add_message_atomic(target.id, build_message(author, text, chunks))
-        except ActivityNotFoundError:
-            return NOT_FOUND
-        return {'found': True, 'target': target.id.value, 'message': message_id.value}
+        raise ValueError(f'поля «agents» и «tools» запроса {kind} — булевы')
+    parent, top = parent_across_rooms(room.lineage, room.room_id, **flags)
+    if parent is not None:
+        return {'found': True, 'parent': parent.id.value, 'kind': kind_of(parent)}
     try:
         outcome = await state.CTX.kernel_request_module_async(kind, dict(payload, room=top.value),
                                                               scope='tree',

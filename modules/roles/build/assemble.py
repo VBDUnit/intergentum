@@ -203,23 +203,21 @@ async def build_async(ctx, role, params=None, *, author=None, additional=(), win
 
 
 def _check_convention(ctx, parsed, path, extras):
-    """Конвенция ролей (решение архитектора 23.10): у каждой роли — право написать родителю, у верхней вместо него —
-    спросить человека; создание агентов и «написать детям» — парой. Мягко: WARNING `roles.convention`, роль ставится;
-    раз на состав прав (права доп-ролей — тоже права агента). Имена тулов — `[convention]`."""
+    """Конвенция ролей (решения архитектора 23.10 и 27.10): у каждой роли, и у верхней тоже, — право узнать родителя
+    (писать ему — `send_message`; у верхней родитель — активность интерфейса); создание агентов и «написать детям» —
+    парой. «Пишет, но не создаёт» не проверяется: `send_message` — общий тул. Мягко: WARNING `roles.convention`, роль
+    ставится; раз на состав прав (права доп-ролей — тоже права агента). Имена тулов — `[convention]`."""
     rule = state.SETTINGS.convention
     denied = set(parsed.deny).union(*(extra.deny for _path, extra in extras))
     granted = {right['tool'] for right in parsed.tools}.union(*({right['tool'] for right in extra.tools}
                                                                for _path, extra in extras)) - denied
     gaps = []
-    if not granted & set(rule.parent_tools) and not granted & set(rule.user_tools):
-        gaps.append(f'нет права написать родителю ({", ".join(rule.parent_tools)}) — и нет права спросить человека '
-                    f'({", ".join(rule.user_tools)}), как у верхней роли')
+    if not granted & set(rule.parent_tools):
+        gaps.append(f'нет права узнать родителя ({", ".join(rule.parent_tools)})')
     spawns, children = granted & set(rule.spawn_tools), granted & set(rule.child_tools)
     if spawns and not children:
         gaps.append(f'создаёт агентов ({", ".join(sorted(spawns))}), но не может им писать '
                     f'({", ".join(rule.child_tools)})')
-    if children and not spawns:
-        gaps.append(f'пишет детям ({", ".join(sorted(children))}), но не создаёт агентов ({", ".join(rule.spawn_tools)})')
     if gaps and state.WARNED.try_add(('convention', path, frozenset(granted)), True):
         _notify(ctx, CONVENTION, f'роль {parsed.name} ({path}) — вне конвенции ролей: {"; ".join(gaps)}',
                 role=parsed.name, path=path)

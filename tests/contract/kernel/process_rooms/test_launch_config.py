@@ -21,13 +21,13 @@ class LaunchConfigurationTest(ChannelsContractCase):
             config.modules_dir = '/other'
 
     def test_child_argv_is_thin_and_round_trips(self):
-        parent = LaunchConfiguration.parse(['--modules=/m', '--settings=/s.toml', '--modules_table=/t.toml', 'хвост'])
+        parent = LaunchConfiguration.parse(['--modules=/m', '--settings_dir=/cfg', '--modules_table=/t.toml', 'хвост'])
         argv = parent.child_arguments(globals_segment='seg_1', kernel_language='ru')
         child = LaunchConfiguration.parse(argv)
         self.assertEqual(child.stdio_protocol, PROTOCOL_NATIVE)
         self.assertEqual(child.root_room, ROOT_ROOM_CHANNEL)
-        self.assertEqual((child.modules_dir, child.settings_path, child.modules_table_path),
-                         ('/m', '/s.toml', '/t.toml'))
+        self.assertEqual((child.modules_dir, child.settings_dir, child.modules_table_path),
+                         ('/m', '/cfg', '/t.toml'))
         self.assertEqual((child.globals_segment, child.kernel_language), ('seg_1', 'ru'))
         self.assertEqual(child.start_message, '', 'стартовое сообщение ребёнка едет объектом, не в argv')
 
@@ -36,6 +36,8 @@ class LaunchConfigurationTest(ChannelsContractCase):
             LaunchConfiguration.parse(['--stdio_protocol=json'])
         with self.assertRaises(LaunchConfigurationError):
             LaunchConfiguration.parse(['--root_room=elsewhere'])
+        with self.assertRaises(LaunchConfigurationError, msg='--settings снесён: место текущих настроек — папка'):
+            LaunchConfiguration.parse(['--settings=/s.toml'])
 
     def test_config_ceiling_has_physics(self):
         self.assertEqual(LAUNCH_CONFIG_MAX_BYTES, 16 * 1024 * 1024)

@@ -23,7 +23,7 @@ from kernel.entities.identifiers import Identifier
 from kernel.entities.random import process_random_bytes
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
-from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_detached_kernel_task
+from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_detached_kernel_task, stop_kernel_timer_async
 from kernel.world_lock.ack_thread import COMMAND_DO, COMMAND_NOTE, COMMAND_THAW, FreezeHolder
 from kernel.world_lock.arbiter import Arbiter
 from kernel.world_lock.model import (CARRIER_DEADLINE_CEILING, KEY_ARGUMENTS, KEY_DEADLINE, KEY_OPERATION, KEY_SELF_RELEASE, KEY_TOKEN,
@@ -130,6 +130,9 @@ class KernelWorldLockManager(KernelSubsystem):
         if self._timer is not None:
             self._timer.start(loop, spawn=spawn_detached_kernel_task)
         return 0
+
+    async def _shutdown_async(self):
+        await stop_kernel_timer_async(self._kernel, self._timer)
 
     def _shutdown(self):
         if self._timer is not None:

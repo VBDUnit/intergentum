@@ -18,6 +18,7 @@ import tempfile
 from kernel.entities.chunks import BinaryChunk
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
+from kernel.launch_config import LaunchConfiguration
 from tests._support.module_packages import load_modules
 from tests._support.frames import as_module
 from tests._support.waiting import wait_until_async
@@ -68,8 +69,11 @@ class FilesStandCase(ToolsAsyncContractCase):
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        self.kernel = self.make_tools_kernel(**self.KERNEL_OVERRIDES)
         folder, self.workspace = module_set()
+        # Папка настроек пользователя — внутри рабочей папки: тулам она видна, и отказ «это файл настроек» проверяем.
+        self.settings_dir = os.path.join(self.workspace, '.settings-' + self.id().rsplit('.', 1)[-1])
+        self.kernel = self.make_tools_kernel(launch=LaunchConfiguration(settings_dir=self.settings_dir),
+                                             **self.KERNEL_OVERRIDES)
         load_modules(self.kernel, folder, {MODULE: {'critical': True}})
         self.addAsyncCleanup(self.kernel.kernel_shutdown_async)    # выгрузка модуля: тома снимаются
         self.room_id, self.root = self.room(self.kernel)

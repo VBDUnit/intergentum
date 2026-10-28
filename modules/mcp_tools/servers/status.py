@@ -11,6 +11,7 @@
 """
 import re
 
+from modules.mcp_tools import own_settings
 from modules.mcp_tools.servers.rerun import Rerun
 
 SECTION = 'servers'
@@ -96,28 +97,30 @@ class StatusWriter:
         if not manager.ctx.is_alive:
             return None
         settings = manager.settings
-        changes = {}
+        changes, create = {}, {}
         listed = set()
         for name in manager.order:
             record = manager.record(name)
             if record is None or not addressable(name):
                 continue
             listed.add(name)
-            section = f'{SECTION}.{name}'
+            section = (SECTION, name)
             status = describe(manager, record, self.text)
             entry = settings.servers.get(name)
             if entry is None:
-                changes.update({(section, 'enabled'): True, (section, 'source'): record.file,
-                                (section, 'status'): status, (section, 'lift'): '', (section, 'prefix'): ''})
+                # Строки нет в копии модуля — заводится, только если её нет и в файле (решает запись по свежей копии);
+                # есть — у неё лишь состояние и источник: тумблер и прочее человека не трогаются.
+                create[section] = {'enabled': True, 'source': record.file, 'status': status, 'lift': '', 'prefix': ''}
+                changes.update({(*section, 'status'): status, (*section, 'source'): record.file})
                 continue
             if entry.status != status:
-                changes[(section, 'status')] = status
+                changes[(*section, 'status')] = status
             if entry.source != record.file:
-                changes[(section, 'source')] = record.file
+                changes[(*section, 'source')] = record.file
         gone = self.text('status_gone')
         for name, entry in settings.servers.items():
             if name not in listed and entry.status != gone:
-                changes[(f'{SECTION}.{name}', 'status')] = gone
+                changes[(SECTION, name, 'status')] = gone
         if changes:
-            await manager.ctx.kernel_update_module_settings_async(changes)
+            await own_settings.write_async(manager.ctx, changes, create=create)
         return None

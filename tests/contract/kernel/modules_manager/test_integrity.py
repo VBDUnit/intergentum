@@ -22,7 +22,7 @@ class IntegrityTest(ModulesContractCase):
         self.assertIn('lib/__init__.py', listing)
         self.assertIn('data/blob.bin', listing, 'hash_include модуля включает')
         self.assertIn('.roles/demo.toml', listing, 'служебные субкаталоги — поведение, считаются')
-        self.assertNotIn('settings.toml', listing)
+        self.assertIn('settings.toml', listing, 'умолчания поставки — в хеше (ТЗ TZ_kernel_settings_storage_and_timers §3.7)')
         self.assertNotIn('cache/scratch.txt', listing, 'hash_exclude модуля исключает')
         self.assertNotIn('notes.tmp', listing, '*.tmp исключён всегда')
         self.assertTrue(all(len(value) == 32 for key, value in listing.items() if key != module_hash.RULE_KEY))
@@ -31,8 +31,10 @@ class IntegrityTest(ModulesContractCase):
         entries = ('b.py', 'a.py', '__pycache__/a.cpython-313.pyc', 'x.pyc', 'tests/test_x.py', 'Data/B.txt',
                    'lib/.DS_Store', 'settings.toml', 'bin/x.so')
         chosen = module_hash.select(entries, (), ())
-        self.assertEqual(chosen, ('a.py', 'b.py', 'bin/x.so', 'Data/B.txt'), 'порядок — по casefold пути (060)')
-        self.assertEqual(module_hash.select(entries, ('*.pyc',), ('*.so',)), ('a.py', 'b.py', 'Data/B.txt', 'x.pyc'))
+        self.assertEqual(chosen, ('a.py', 'b.py', 'bin/x.so', 'Data/B.txt', 'settings.toml'),
+                         'порядок — по casefold пути (060)')
+        self.assertEqual(module_hash.select(entries, ('*.pyc',), ('*.so',)),
+                         ('a.py', 'b.py', 'Data/B.txt', 'settings.toml', 'x.pyc'))
         self.assertNotEqual(module_hash.rule_digest((), ()), module_hash.rule_digest(('*.bin',), ()))
 
     def test_matching_listing_loads_and_hashed_is_visible(self):

@@ -5,24 +5,25 @@
 (`tool_state`), поэтому I/P — `None`. Контракты (арх §7, ТЗ §2.12): рестарт — тело заново с теми же аргументами
 (доставки сверяют отметку в своей ленте сами); продолжение — тройка ожидания по сообщению прогресса (ждун цели
 регистрируется под замком вливания — смерть цели до первой строки тела не теряется); обрыв —
-межкомнатные отправка и рассылка, запись настроек (повтор — дубль или ложное «файл изменился»)."""
+межкомнатные отправка и рассылка, запись настроек (повтор — дубль или ложное «файл изменился»), запись секрета (секрет
+в записи активности не хранится — повтор записал бы заглушку вместо значения; навык `tools` §4)."""
 from kernel.tools import ToolArgument
 from modules.basic_tools import texts
-from modules.basic_tools.tools import background, broadcast, deliver, feed, settings, tree, wait
+from modules.basic_tools.tools import background, broadcast, deliver, feed, parent, settings, tree, wait
 
-ABORT = frozenset(('send_message_interroom', 'send_to_all_interroom', 'write_settings'))
+ABORT = frozenset(('send_message_interroom', 'send_to_all_interroom', 'write_settings', 'write_secret_setting'))
 CONTINUE = frozenset(wait.EXPECTED_KINDS)
 ABORTED_TEXT = {'ru': 'работа прервана загрузкой состояния: повтор был бы дублем',
                 'en': 'the work was interrupted by a state load: a repeat would be a duplicate'}
 
 BODIES = {}
-for _module in (deliver, broadcast, feed, tree, settings, background, wait):
+for _module in (deliver, parent, broadcast, feed, tree, settings, background, wait):
     for _descriptor, _body in _module.TOOLS:
         BODIES[_descriptor['name']] = _body
 
 
 def arguments_of(tool_activity):
-    """Аргументы вызова из записи активности словарём (у секретов — заглушки; секретов у модуля нет)."""
+    """Аргументы вызова из записи активности словарём (у секретов — заглушки: тул с секретом — обрыв, `ABORT`)."""
     return {name: value for name, value in tool_activity.arguments}
 
 

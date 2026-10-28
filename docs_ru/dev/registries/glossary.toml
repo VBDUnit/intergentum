@@ -282,7 +282,6 @@ kernel_function = [
     "kernel_read_default_settings_async",
     "kernel_read_frame_passport_hash_non_atomic",
     "kernel_read_settings_async",
-    "kernel_read_settings_text_async",
     "kernel_read_snapshot_async",
     "kernel_rebuild_room_mirror_long_atomic",
     "kernel_reclassify_block_atomic",
@@ -377,7 +376,6 @@ kernel_function = [
     "kernel_world_lock_acquire_async",
     "kernel_world_lock_release_async",
     "kernel_write_settings_async",
-    "kernel_write_settings_text_async",
     "kernel_write_snapshot_async",
 ]
 
@@ -2231,7 +2229,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 377
+kernel_function = 375
 kernel_class = 32
 global_variable = 5
 act = 151
@@ -2245,4 +2243,4 @@ meta_key = 92
 setting = 505
 notification = 233
 module = 43
-conflicts = 48
+conflicts = 46

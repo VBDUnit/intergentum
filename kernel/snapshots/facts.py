@@ -28,7 +28,7 @@ from kernel.channels.scopes import SCOPE_TREE
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.snapshots.model import (FACT_CPU_COUNT, FACT_MEMORY, PROCESSES_ALL, PROCESSES_CHILD_PROCESSES,
                                     PROCESSES_CHILD_WORLDS, PROCESSES_NONE)
-from kernel.tasks import spawn_detached_kernel_task
+from kernel.tasks import spawn_detached_kernel_task, stop_kernel_timer_async
 from sync.atomic import Atomic
 from sync.timers import AsyncPeriodicTimer
 
@@ -133,6 +133,13 @@ class FactsCollector:
             self._period = None
 
     def stop(self):
+        self._stop_timer()
+
+    async def stop_async(self):
+        """Штатная остановка: такт сборщика в полёте отменяется и дожидается (ТЗ `TZ_kernel_settings_storage_and_timers`
+        §5)."""
+        timer = self._timer
+        await stop_kernel_timer_async(self._kernel, timer)
         self._stop_timer()
 
     # --- чтение ---

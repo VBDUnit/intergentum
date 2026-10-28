@@ -178,6 +178,7 @@
 | `spawn_detached_kernel_task` | `kernel/tasks.py` | Задача ядра с отсоединённым контекстом (`detached_context`): для постановки из-под замка и из таймеров |
 | `schedule_or_defer_detached_kernel_task` | `kernel/tasks.py` | `schedule_or_defer_kernel_task` с отсоединённым контекстом (`detached_context`): одна дверь для постановки из |
 | `schedule_or_defer_kernel_task` | `kernel/tasks.py` | Поставить `fn(*args)` задачей ядра сейчас, если цикл известен; иначе — прицепиться к работающему циклу |
+| `stop_kernel_timer_async` | `kernel/tasks.py` | Штатная остановка таймера подсистемы (`_shutdown_async`; ТЗ `TZ_kernel_settings_storage_and_timers` §5): такт |
 
 ## Помощники тел актов
 
@@ -249,6 +250,8 @@
 | `sanitize_path` | `kernel/lib/paths.py` | Очищенный путь (строка) или `PathSanitizeError`; с якорем — относительный путь отсчитывается от якоря, |
 | `Repetition` | `kernel/lib/repetition.py` | Повтор в конце последовательности: блок, длина блока, число повторов подряд, длина покрытого хвоста. |
 | `find_repetition` | `kernel/lib/repetition.py` | Самый длинный периодический суффикс с периодом ≥ `min_period` и ≥ `min_repeats` полных повторов, или `None`. |
+| `settings_dir_for` | `kernel/lib/settings_dir.py` | Папка настроек для `platform` (значение `sys.platform`), окружения `environ`, домашней папки `home` (`None` — |
+| `merge_settings` | `kernel/lib/settings_merge.py` | — |
 | `split_text` | `kernel/lib/settings_text.py` | Байты файла → `(текст, bom, newline)`: текст без BOM и с переводами `\n`; стиль — по первому переводу строки |
 | `join_text` | `kernel/lib/settings_text.py` | Текст с переводами `\n` → байты файла в прежнем виде: BOM и стиль переводов строк как были. |
 | `toml_error_line` | `kernel/lib/settings_text.py` | Номер строки из ошибки `tomllib` («… (at line 2, column 12)»), либо `None`. |
@@ -269,10 +272,14 @@
 | `CharClassTokenEstimator` | `kernel/lib/tokens.py` | Оценщик по классам символов с профилем коэффициентов (умолчание — `O200K`). |
 | `TomlUpdateError` | `kernel/lib/toml_update.py` | Изменение не выразить по месту: таблица или пустое значение, повторная секция, несогласованный результат. |
 | `update_values` | `kernel/lib/toml_update.py` | Применить `changes` — `{(секция, ключ): значение}` — к тексту TOML; вернуть новый текст. |
+| `remove_values` | `kernel/lib/toml_update.py` | Убрать ключи `keys` — `[(секция, ключ)]` — из текста TOML (нет ключа — ничего); опустевшая секция уходит вместе |
+| `replace_table` | `kernel/lib/toml_update.py` | Заменить таблицу по пути `path` (кортеж ключей) целиком на `table` (словарь сущностей; список словарей — |
+| `remove_table` | `kernel/lib/toml_update.py` | Убрать таблицу по пути `path` целиком (нет её — ничего). Проверка обратным чтением — как у `update_values`. |
 | `TomlWriteError` | `kernel/lib/toml_writer.py` | Значение не выражается в TOML (None, байты, чужой тип, нестроковый ключ). |
 | `dumps` | `kernel/lib/toml_writer.py` | Таблица (dict) → текст TOML с завершающим переводом строки. |
 | `format_key` | `kernel/lib/toml_writer.py` | Ключ в записи TOML: голый, если позволяет алфавит, иначе в кавычках (дверь для обновления по месту). |
 | `format_inline` | `kernel/lib/toml_writer.py` | Значение в строчной записи TOML: скаляр, список, инлайн-таблица (дверь для обновления по месту). |
+| `dumps_at` | `kernel/lib/toml_writer.py` | Таблица `value` (словарь) либо массив таблиц (список словарей) под путём `path` → текст TOML: заголовок пути и |
 | `normalize_type_hint` | `kernel/lib/type_hints.py` | Подсказка типа → фрагмент имени: латиница, цифры и `_`, нижний регистр. |
 | `ValidationError` | `kernel/lib/validation.py` | Значение не по схеме: `path` — путь до поля от корня (`where` вызывающего). |
 | `validate` | `kernel/lib/validation.py` | Проверить `value` по dataclass-схеме `schema`; вернуть экземпляр схемы. `where` — корень пути в ошибках. |

@@ -35,7 +35,7 @@ class PartsTest(UploadsCase):
         self.assertEqual(len(got), 1)
         self.assertEqual((bytes(await got[0].read_all_async()), got[0].type_hint), (data, 'image/png'))
         self.assertTrue(got[0].visible_name.endswith('.png'))
-        self.assertIn('смотри', self.texts_of(self.agent_id))
+        self.assertIn('смотри', self.bodies(self.kernel, self.agent_id))
         self.assertEqual((await self.intent('upload_part', upload=upload, offset=0, bytes=b'x'))[:2],
                          ('refused', 'upload_missing'), 'забранная загрузка уходит из мешка')
 

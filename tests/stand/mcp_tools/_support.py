@@ -12,7 +12,9 @@ import shutil
 import sys
 import tempfile
 
+from kernel.launch_config import LaunchConfiguration
 from tests._support.frames import as_module
+from tests._support.settings import current_settings_path, write_settings_async
 from tests._support.module_packages import load_modules
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import TOOL_FINISHED, ToolsAsyncContractCase
@@ -99,6 +101,9 @@ class McpStandCase(ToolsAsyncContractCase):
     #: Правки настроек этого класса тестов: `{(секция, ключ): значение}`; хвост таблиц — `SETTINGS_TAIL`.
     OVERRIDES = {}
     SETTINGS_TAIL = ''
+    #: Текущий файл настроек модуля в папке настроек до загрузки (то, что вписал человек; секреты — только сюда:
+    #: вписанное в файл умолчаний ядро не использует).
+    CURRENT = ''
     #: Серверы своего `mcp.json`: имя → запись.
     SERVERS = {'ref': server_entry()}
     #: Дополнительные файлы в папке модуля (чужие конфиги): имя → текст.
@@ -115,7 +120,12 @@ class McpStandCase(ToolsAsyncContractCase):
         write_file('mcp.json', json.dumps({'mcpServers': self.servers()}, indent=2))
         for name, text in self.FILES.items():
             write_file(name, text)
-        self.kernel = self.make_tools_kernel()
+        self.settings_dir = self.tmp_dir('mcp-settings-')
+        if self.CURRENT:
+            os.makedirs(os.path.dirname(self.current_path()))
+            with open(self.current_path(), 'w', encoding='utf-8') as stream:
+                stream.write(self.CURRENT)
+        self.kernel = self.make_tools_kernel(launch=LaunchConfiguration(settings_dir=self.settings_dir))
         table = {name: {'critical': True} for name in [MODULE] + COMPANIONS}
         load_modules(self.kernel, module_set(), table)
         # Штатная выгрузка в конце: модуль останавливает серверы (иначе процессы ждут сборщика).
@@ -126,6 +136,19 @@ class McpStandCase(ToolsAsyncContractCase):
 
     def servers(self):
         return self.SERVERS
+
+    def current_path(self):
+        return current_settings_path(self.settings_dir, MODULE)
+
+    def current_text(self):
+        """Текущий файл настроек модуля (то, что записали модуль и окно); нет файла — пусто."""
+        if not os.path.exists(self.current_path()):
+            return ''
+        with open(self.current_path(), encoding='utf-8') as stream:
+            return stream.read()
+
+    async def write_settings_async(self, changes):
+        return await write_settings_async(self.kernel, MODULE, changes)
 
     def log_path(self, name='ref'):
         return os.path.join(self.log_dir, f'{name}.jsonl')

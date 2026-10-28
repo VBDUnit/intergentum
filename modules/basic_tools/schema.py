@@ -11,6 +11,7 @@ import typing
 class WaitSettings:
     progress_interval_sec: int = 10
     restore_grace_sec: int = 5
+    max_timeout_sec: int = 1992
 
 
 @dataclasses.dataclass

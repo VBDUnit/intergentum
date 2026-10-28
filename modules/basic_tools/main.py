@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Модуль базовых тулов — `basic_tools` (арх `architecture_module_basic_tools.md`; ТЗ 2.6 часть II).
 
-Двадцать три обычных тула и один комнатный; две публичные функции; три обработчика запросов (межкомнатная доставка,
+Обычные тулы и один комнатный; три публичные функции; три обработчика запросов (межкомнатная доставка,
 рассылка, дальняя правка — слой запросов ядра, своих волн нет); две подписки ожиданий (смерть активности и добавление
 сообщения — индекс В3(б)). `init`: состояние → настройки → публичные функции → тулы → обработчики запросов → подписки
 последними. Состояния модуля в кадре снимка нет:
@@ -27,11 +27,13 @@ def _public_functions(ctx):
                                                'защищённые ключи меты монтажа: пары (ключ, only_if_empty)', FUNCTION_ATOMIC)
     ctx.kernel_register_public_function_atomic('get_tool_link_semantics', api.get_tool_link_semantics,
                                                'смысл тула для связей: {kind, target_argument} либо None', FUNCTION_ATOMIC)
+    ctx.kernel_register_public_function_atomic('basic_tools_read_letter', api.basic_tools_read_letter,
+                                               'письмо почтового тула: {from, text, variants} либо None', FUNCTION_ATOMIC)
 
 
 def _tools(ctx):
-    from modules.basic_tools.tools import background, broadcast, deliver, feed, room, settings, tree, wait
-    for module in (deliver, broadcast, feed, tree, settings, background, wait):
+    from modules.basic_tools.tools import background, broadcast, deliver, feed, parent, room, settings, tree, wait
+    for module in (deliver, parent, broadcast, feed, tree, settings, background, wait):
         for descriptor, body in module.TOOLS:
             ctx.kernel_register_tool_atomic(body=body, **descriptor)
     ctx.kernel_register_tool_room_tool_atomic(**room.TOOL_ROOM)
@@ -40,11 +42,12 @@ def _tools(ctx):
 def _request_handlers(ctx):
     from modules.basic_tools.handlers import deliver, edit
     from modules.basic_tools.tools.broadcast import DELIVER_ALL_KIND
-    from modules.basic_tools.tools.deliver import DELIVER_KIND, DELIVER_PARENT_KIND
+    from modules.basic_tools.tools.deliver import DELIVER_KIND
+    from modules.basic_tools.tools.parent import FIND_PARENT_KIND
     from modules.basic_tools.tools.feed import REQUEST_KIND
     state.REQUEST_HANDLERS = tuple(ctx.kernel_register_request_handler_atomic(kind, handler) for kind, handler in (
         (DELIVER_KIND, deliver.on_deliver_request), (DELIVER_ALL_KIND, deliver.on_deliver_all_request),
-        (DELIVER_PARENT_KIND, deliver.on_deliver_parent_request),
+        (FIND_PARENT_KIND, deliver.on_find_parent_request),
         (REQUEST_KIND, edit.on_edit_request)))
 
 
@@ -84,7 +87,7 @@ def unload(ctx):
             ctx.kernel_delete_tool_atomic(name)
         except ToolInUseError:
             pass        # порождённая комната ещё жива: имя занято до её конца, остаток снимет ядро по журналу
-    for name in ('get_tool_link_semantics', 'basic_tools_protected_meta_keys'):
+    for name in ('basic_tools_read_letter', 'get_tool_link_semantics', 'basic_tools_protected_meta_keys'):
         ctx.kernel_unregister_public_function_atomic(name)
     state.reset()
     return None

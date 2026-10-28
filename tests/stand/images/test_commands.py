@@ -12,6 +12,8 @@ import shutil
 import tempfile
 import unittest
 
+from kernel.launch_config import LaunchConfiguration
+from tests._support.settings import write_settings_async
 from tests._support.frames import as_module
 from tests.base import ROOT
 from tests._support.module_packages import load_modules
@@ -39,7 +41,7 @@ def both_modules():
 class ImagesCommandsStandCase(ShellStandCase):
     async def asyncSetUp(self):
         await super(ShellStandCase, self).asyncSetUp()
-        self.kernel = self.make_tools_kernel()
+        self.kernel = self.make_tools_kernel(launch=LaunchConfiguration(settings_dir=self.tmp_dir('settings-')))
         load_modules(self.kernel, both_modules(),
                      {shell_support.MODULE: {'critical': True}, IMAGES: {'critical': True}})
         self.room_id, self.root = self.room(self.kernel)
@@ -103,15 +105,15 @@ class CommandsTest(ImagesCommandsStandCase):
         поставщика новому поколению воркеров (`Host.renew`), и снимок остаётся как записан."""
         self.put('side.jpg', self.jpeg_turned(40, 20, 6))
         self.assertEqual(await self.size_after_convert(), '20x40')
-        state, modules = self.module_state, self.kernel.modules
+        state = self.module_state
         before = state.HOST.generation
-        await modules.kernel_update_module_settings_async(IMAGES, {('decode', 'auto_orient'): False})
+        await write_settings_async(self.kernel, IMAGES, {('decode', 'auto_orient'): False})
         try:
             await wait_until_async(lambda: state.HOST.generation > before, seconds=30)
             self.assertIs(state.PROVIDER_SETTINGS[IMAGES]['decode']['auto_orient'], False)
             self.assertEqual(await self.size_after_convert(), '40x20')
         finally:
-            await modules.kernel_update_module_settings_async(IMAGES, {('decode', 'auto_orient'): True})
+            await write_settings_async(self.kernel, IMAGES, {('decode', 'auto_orient'): None})
             await wait_until_async(lambda: state.PROVIDER_SETTINGS[IMAGES]['decode']['auto_orient'] is True,
                                    seconds=30)
 

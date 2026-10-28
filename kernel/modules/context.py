@@ -109,8 +109,10 @@ KERNEL_ONLY_DOORS = frozenset((
     # Запись в обход префиксного запрета — внутренний путь ядра (зеркалирование, пауза мира); модулю не отдаётся
     # (ТЗ 1.14 §1 п.17: канонический пользователь «bootstrap в контейнере» снят — зеркалит ядро).
     'kernel_set_global_variable_atomic',
-    # Подмена живого объекта настроек — внутренний шаг `kernel_config_async` (ТЗ 1.15е-0 §3); модуль просит ручкой.
-    'kernel_replace_settings_atomic',
+    # Подмена живого объекта настроек — внутренний шаг `kernel_config_async` (ТЗ 1.15е-0 §3); сама ручка — внутренняя
+    # у `KernelConfig`: модуль меняет настройки ядра той же дверью записи, что и настройки модулей (`target=None`; ТЗ
+    # `TZ_kernel_settings_storage_and_timers` §2, решение архитектора 28.10, вопрос В9).
+    'kernel_replace_settings_atomic', 'kernel_config_async',
     # Приёмники ловушек процесса — их вешает до-ядерный `main` (080 §2 п.3; заход 1.16), модулю не отдаются.
     'kernel_handle_uncaught_exception_non_atomic', 'kernel_handle_loop_exception_non_atomic',
 ))
@@ -120,7 +122,7 @@ KERNEL_ONLY_DOORS = frozenset((
 #: — вычёркивание из журнала при закрытии подставляет контекст (ТЗ `TZ_kernel_fs_watcher` §1.4).
 CONTEXT_SHAPED_DOORS = frozenset(('kernel_notify_atomic', 'kernel_get_module_settings_atomic',
                                   'kernel_accept_module_settings_atomic',
-                                  'kernel_update_module_settings_async', 'kernel_register_public_function_atomic',
+                                  'kernel_register_public_function_atomic',
                                   'kernel_unregister_public_function_atomic', 'kernel_spawn_task_non_atomic',
                                   'kernel_wait_world_resumed_async', 'kernel_report_error_atomic',
                                   'kernel_report_error_non_atomic', 'kernel_create_fs_watcher_atomic',
@@ -254,25 +256,31 @@ class ModuleContext:
         return self._invoke(self._manager.kernel_accept_module_settings_atomic, self._name, values)
 
     @async_door
-    async def kernel_read_settings_text_async(self, target):
-        """Текст файла настроек модуля (`target` — имя) либо ядра (`None`) целиком со штампом (заход К-1; тулы
-        настроек базовых тулов). Секретные поля — маской `"•••"` у заданного, `""` у незаданного (решение 26.10)."""
-        return await self._invoke_async(self._manager.kernel_read_settings_text_async, target)
+    async def kernel_read_settings_async(self, target):
+        """Копия текущих настроек модуля (`target` — имя) либо ядра (`None`): умолчания и текущий файл из папки
+        пользователя; значений секретов нет. Копия — значение: правки вступают только дверью записи."""
+        return await self._invoke_async(self._manager.kernel_read_settings_async, target)
 
     @async_door
-    async def kernel_write_settings_text_async(self, target, text, *, expect=None):
-        """Записать файл настроек целиком; `expect` — штамп чтения («пиши, только если файл ещё такой»)."""
-        return await self._invoke_async(self._manager.kernel_write_settings_text_async, target, text, expect=expect)
+    async def kernel_read_default_settings_async(self, target):
+        """Копия умолчаний модуля либо ядра — файла поставки."""
+        return await self._invoke_async(self._manager.kernel_read_default_settings_async, target)
+
+    @async_door
+    async def kernel_write_settings_async(self, settings, *, rebase=False):
+        """Записать изменённую копию настроек (из двери чтения) — только изменённые ключи, в папку пользователя;
+        `rebase=True` — встречную запись не отказывать, а наложить изменения на свежие настройки."""
+        return await self._invoke_async(self._manager.kernel_write_settings_async, settings, rebase=rebase)
 
     @async_door
     async def kernel_set_settings_secret_async(self, target, path, value):
-        """Задать одно секретное поле `settings.toml` модуля `target`; `""` — стереть (решение 27.10)."""
+        """Задать одно секретное поле настроек модуля `target`; `""` — стереть (решение 27.10)."""
         return await self._invoke_async(self._manager.kernel_set_settings_secret_async, target, path, value)
 
-    @async_door
-    async def kernel_update_module_settings_async(self, changes):
-        """Заменить значения в своём `settings.toml` по месту (комментарии остаются); секции ядра — нельзя."""
-        return await self._invoke_async(self._manager.kernel_update_module_settings_async, self._name, changes)
+    @atomic_door
+    def kernel_get_settings_dir_atomic(self):
+        """Папка настроек пользователя (`None` — ядро без папки)."""
+        return self._invoke(self._manager.kernel_get_settings_dir_atomic)
 
     # --- защищённые настройки своего модуля (ТЗ `TZ_kernel_protected_settings` §2.3): только своё, по построению ---
 
@@ -455,10 +463,6 @@ class ModuleContext:
         return self._invoke(self._kernel.kernel_get_launch_configuration_atomic)
 
     # --- настройки ядра извне (ТЗ 1.15е-0 §3): инициатор события — модуль из кадра ---
-
-    @async_door
-    async def kernel_config_async(self, **changes):
-        return await self._invoke_async(self._kernel.config.kernel_config_async, **changes)
 
     @atomic_door
     def kernel_config_pending_atomic(self):

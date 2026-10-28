@@ -1,16 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""ТЗ 1.13 §4 п.6: настройки модуля через ctx — чтение без схемы и со схемой (валидатор §1 п.6), запись по месту с
-сохранением комментариев (§1 п.7), запрет секций ядра, `[tool_timeouts]` доезжает до тула (приложение 1.10 §12).
-ТЗ 1.15ж, пакет 1.12 (M-02, M-11): две одновременные записи не теряют друг друга ни в файле, ни в кеше; запись идёт
-во временный файл рядом и переименованием — упавшее переименование оставляет исходный файл целым."""
+"""ТЗ 1.13 §4 п.6: настройки модуля через ctx — чтение без схемы и со схемой (валидатор §1 п.6), `[tool_timeouts]`
+доезжает до тула (приложение 1.10 §12); запись — дверью настроек в текущий файл папки пользователя с сохранением
+комментариев, две записи одного чтения не затирают друг друга молча (ТЗ `TZ_kernel_settings_storage_and_timers`)."""
 import asyncio
 import os
 import tomllib
 
-from kernel.acts import ASYNC_ACT_RUN_BEFORE, KIND_WRAPPED
-from kernel.events import FORM_SYNC
-from kernel.modules import ModuleSettingsError
+from kernel.launch_config import LaunchConfiguration
+from kernel.modules import ModuleSettingsError, SettingsChangedError
 from tests._support import world
 from tests.contract.kernel.modules_manager._support import (ModulesAsyncContractCase, ModulesContractCase, as_module,
                                                             module_state, set_dir, writable_set_folder)
@@ -56,80 +54,43 @@ class ToolTimeoutsTest(ModulesContractCase):
 
 
 class SettingsWriteTest(ModulesAsyncContractCase):
-    """Запись идёт в копию набора во временной папке — один путь на процесс (пакет `modules.<имя>` один), поэтому
-    копия делается на класс, а не на тест; фикстуры репозитория не трогаются."""
+    """Запись настроек модуля — в текущий файл в папке пользователя (ТЗ `TZ_kernel_settings_storage_and_timers`);
+    набор фикстур — копией во временной папке, файл поставки не трогается."""
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.folder = writable_set_folder('settings_write')
         world.copy_tree(set_dir('settings_write'), self.folder, dirs_exist_ok=True)
-        self.kernel = self.make_modules_kernel()
+        self.settings_dir = self.tmp_dir()
+        self.kernel = self.make_modules_kernel(launch=LaunchConfiguration(settings_dir=self.settings_dir))
         self.kernel.modules.kernel_load_modules_non_atomic(self.folder, {})
         self.ctx = module_state('settings_writable').CTX
+        self.current_path = os.path.join(self.settings_dir, 'modules', 'settings_writable', 'settings.toml')
 
-    def _text(self):
-        return world.read_text(os.path.join(self.folder, 'settings_writable', 'settings.toml'))
-
-    async def test_update_keeps_comments_and_other_lines(self):
-        before = self._text()
-        await self.ctx.kernel_update_module_settings_async({('limits', 'max_items'): 5, ('limits', 'label'): 'x',
-                                                            ('limits', 'tags'): ['c'], ('extra', 'new_key'): True})
-        after = self._text()
-        self.assertIn('# потолок', after)
-        self.assertIn('# имя', after)
-        self.assertIn('# Настройки модуля-фикстуры', after)
-        self.assertEqual(before.count('\n') + 3, after.count('\n'), 'добавились пустая строка, секция и ключ')
-        parsed = tomllib.loads(after)
-        self.assertEqual(parsed['limits'], {'max_items': 5, 'ratio': 0.5, 'label': 'x', 'tags': ['c']})
-        self.assertEqual(parsed['extra'], {'new_key': True})
-        self.assertEqual(parsed['tool_timeouts'], {'sleeper': 7})
+    async def test_hand_comments_in_the_current_file_survive_a_write(self):
+        settings = await self.ctx.kernel_read_settings_async('settings_writable')
+        settings.set(('limits', 'max_items'), 5)
+        await self.ctx.kernel_write_settings_async(settings)
+        world.write_text(self.current_path, '# моя заметка\n' + world.read_text(self.current_path))
+        settings = await self.ctx.kernel_read_settings_async('settings_writable')
+        settings.set(('limits', 'label'), 'x')
+        await self.ctx.kernel_write_settings_async(settings)
+        text = world.read_text(self.current_path)
+        self.assertIn('# моя заметка', text)
+        self.assertEqual(tomllib.loads(text), {'limits': {'max_items': 5, 'label': 'x'}})
         self.assertEqual(self.ctx.kernel_get_module_settings_atomic()['limits']['max_items'], 3,
                          'копию ядро само не подменяет: модуль принимает по событию изменения файла (К3)')
 
-    async def test_kernel_sections_are_not_writable(self):
-        with self.assertRaises(ModuleSettingsError):
-            await self.ctx.kernel_update_module_settings_async({('module', 'priority'): 5})
-        with self.assertRaises(ModuleSettingsError):
-            await self.ctx.kernel_update_module_settings_async({('tool_timeouts', 'sleeper'): 1})
-        self.assertIn('sleeper = 7', self._text())
-
-    async def test_two_concurrent_updates_both_land_in_the_file(self):
-        await asyncio.gather(self.ctx.kernel_update_module_settings_async({('limits', 'max_items'): 1992}),
-                             self.ctx.kernel_update_module_settings_async({('limits', 'label'): 'bbb'}))
-        parsed = tomllib.loads(self._text())
-        self.assertEqual((parsed['limits']['max_items'], parsed['limits']['label']), (1992, 'bbb'), 'в файле — обе')
-        cached = self.ctx.kernel_get_module_settings_atomic()['limits']
-        self.assertEqual((cached['max_items'], cached['label']), (3, 'demo'), 'копия — до решения модуля (К3)')
-
-    async def test_a_failed_rename_leaves_the_original_file_and_the_cache_intact(self):
-        folder = os.path.join(self.folder, 'settings_writable')
-        target = os.path.join(folder, 'settings.toml')
-        before, written = self._text(), []
-        with as_module('disk_watcher'):
-            self.kernel.events.kernel_subscribe_atomic(
-                ASYNC_ACT_RUN_BEFORE,
-                lambda payload: written.append(payload.arguments[0]) if payload.act == 'fs.file.write_async' else None,
-                FORM_SYNC)
-            self.kernel.acts.kernel_shadow_act_atomic('fs.file.rename', _never_called, kind=KIND_WRAPPED,
-                                                      wrapper=_failing_rename)
-        with self.assertRaises(OSError):
-            await self.ctx.kernel_update_module_settings_async({('limits', 'max_items'): 5})
-        self.assertEqual(len(written), 1)
-        self.assertNotEqual(written[0], target, 'запись — во временный файл рядом, не поверх исходного')
-        self.assertEqual(os.path.dirname(written[0]), folder)
-        self.assertEqual(self._text(), before, 'исходный файл цел')
-        self.assertEqual(self.ctx.kernel_get_module_settings_atomic()['limits']['max_items'], 3, 'кеш не тронут')
-        self.assertFalse(world.exists(written[0]), 'временного файла не осталось')
-        with as_module('disk_watcher'):
-            self.kernel.acts.kernel_unshadow_act_atomic('fs.file.rename')
-        await self.ctx.kernel_update_module_settings_async({('limits', 'max_items'): 5})
-        self.assertEqual(tomllib.loads(self._text())['limits']['max_items'], 5)
-        self.assertFalse(world.exists(written[-1]), 'временный файл переименован в целевой')
-
-
-def _never_called(source, target):
-    raise AssertionError('тело затенённого переименования звать не должны')
-
-
-def _failing_rename(source, target, *, call_body, raise_external_touched):
-    raise OSError(f'переименование {source} не удалось: диск отвалился (0905)')
+    async def test_two_writes_from_one_reading_do_not_lose_each_other_silently(self):
+        """Две копии одного чтения пишутся одновременно: одна ложится, вторая — `SettingsChangedError` (её автор
+        читает заново), но ни одна не затирает другую молча."""
+        first = await self.ctx.kernel_read_settings_async('settings_writable')
+        second = first.copy()
+        first.set(('limits', 'max_items'), 1992)
+        second.set(('limits', 'label'), 'bbb')
+        results = await asyncio.gather(self.ctx.kernel_write_settings_async(first),
+                                       self.ctx.kernel_write_settings_async(second), return_exceptions=True)
+        refused = [item for item in results if isinstance(item, SettingsChangedError)]
+        self.assertEqual(len(refused), 1, results)
+        parsed = tomllib.loads(world.read_text(self.current_path))
+        self.assertEqual(len(parsed['limits']), 1, 'в файле — ровно одна запись, вторая отказана явно')

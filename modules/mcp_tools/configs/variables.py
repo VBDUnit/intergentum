@@ -18,6 +18,7 @@ import re
 
 from kernel.acts import names as act_names
 from kernel.notifications import SEVERITY_WARNING
+from modules.mcp_tools import own_settings
 from modules.mcp_tools.transports.base import HINTS, TransportClosedError
 
 #: Шаблон из кода (статичный — законен `re`).
@@ -80,10 +81,9 @@ async def resolve_async(ctx, config, settings):
 async def _declare_async(ctx, config, settings, missing):
     """Завести записи входов, которых ещё нет в настройках: описание — из объявления файла, значение — пусто."""
     described = dict(config.inputs)
-    changes = {}
+    create = {}
     for name in missing:
         if name not in settings.inputs:
-            changes[(f'{SECTION}.{name}', 'description')] = described.get(name) or f'{config.name}: {name}'
-            changes[(f'{SECTION}.{name}', 'value')] = ''
-    if changes:
-        await ctx.kernel_update_module_settings_async(changes)
+            create[(SECTION, name)] = {'description': described.get(name) or f'{config.name}: {name}', 'value': ''}
+    if create:
+        await own_settings.write_async(ctx, create=create)

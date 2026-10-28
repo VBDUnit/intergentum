@@ -3,17 +3,16 @@
 """Настройки модулей-поставщиков — воркеру интерпретатора при старте (арх II.4.7, решение архитектора 27.10, v26.113).
 
 Воркер при подъёме получает настройки каждого модуля, чьи фасады вошли в каталог; фасад читает их там, своего чтения
-файла настроек у него нет. Хозяин берёт текст настроек существующей дверью ядра `kernel_read_settings_text_async`
-(`060`): секретные поля в нём уже маской — в воркер секреты не едут. Текст разбирается `tomllib` (свой парсер не
-пишется), секция ядра `[module]` отбрасывается, итог `{модуль: {секция: {ключ: значение}}}` уходит библиотеке одним
+файла настроек у него нет. Хозяин берёт копию настроек дверью ядра `kernel_read_settings_async` (`060`; ТЗ
+`TZ_kernel_settings_storage_and_timers` §7): значения — умолчания поставки и поверх текущий файл пользователя, у
+секретных полей — пустая строка (значений секретов в копии нет) — в воркер секреты не едут. Секция ядра `[module]`
+отбрасывается, итог `{модуль: {секция: {ключ: значение}}}` уходит библиотеке одним
 блоком 078 (`kernel_serialize_value_non_atomic`) — `set_provider_settings` (TyphonHeavy 0.8.0). Дальше — библиотека:
 блок едет исполнителю в окружении запуска, там он — модуль `provider_settings` (`get(модуль)`, `SETTINGS`).
 
 Смена настроек поставщика (`module_settings_changed_atomic`) — как смена состава фасадов: объявление нового блока
 закрывает пул библиотеки — простаивающие исполнители гасятся, новые задачи получают исполнителей с новым блоком.
 Поэтому блок объявляется, только когда значения другие."""
-import tomllib
-
 from kernel.serialization import kernel_serialize_value_non_atomic
 from modules.typhon_heavy import state
 from modules.typhon_heavy.lib import typhon_heavy as lib
@@ -31,10 +30,10 @@ def providers():
 
 
 async def collect(modules):
-    """Настройки модулей `{модуль: {секция: …}}` по их текстам настроек (секреты — маской)."""
+    """Настройки модулей `{модуль: {секция: …}}` по их копиям настроек (у секретов — пустая строка)."""
     found = {}
     for name in modules:
-        values = tomllib.loads((await state.CTX.kernel_read_settings_text_async(name)).text)
+        values = (await state.CTX.kernel_read_settings_async(name)).values()
         values.pop(MODULE_SECTION, None)
         found[name] = values
     return found

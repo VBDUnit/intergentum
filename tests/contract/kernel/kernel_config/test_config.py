@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""ТЗ 1.15е-0 §3: изменение настроек ядра извне — одна ручка `kernel_config_async(**changes)`: класс каждой настройки
+"""ТЗ 1.15е-0 §3: изменение настроек ядра — внутренняя ручка `kernel_config_async(**changes)`: класс каждой настройки
 (`live` — сразу и в файл; `restart` — в файл, вступит после перезапуска; `fixed` — отказ с причиной), те же валидаторы,
-что при старте, вето событием `config_changing_atomic`, запись `global_settings.toml` по месту актами с сохранением
-комментариев, `kernel_config_pending_atomic`, встроенное ядро без файла — `pending` в памяти, двери контекста."""
+что при старте, вето событием `config_changing_atomic`, запись текущего файла ядра в папке пользователя с сохранением
+комментариев, `kernel_config_pending_atomic`, встроенное ядро без папки — `pending` в памяти. Модуль меняет настройки
+ядра дверью записи настроек (`target=None`; ТЗ `TZ_kernel_settings_storage_and_timers`, вопрос В9)."""
 import os
 
-from kernel.acts import ACT_RUN_BEFORE, ASYNC_ACT_RUN_BEFORE
 from kernel.config import (CONFIG_FIXED, CONFIG_LIVE, CONFIG_RESTART, CONFIG_CHANGED, CONFIG_CHANGING, ConfigOutcome,
                            KernelConfigError, config_class_of)
 from kernel.events import FORM_SYNC, HandlerResult
@@ -22,22 +22,22 @@ SETTINGS_TEXT = '''# настройки ядра стенда
 kernel_language = "ru"   # язык
 debug = "minimal"
 snapshot_facts_period = 5.0  # период фактов
-
-[unrelated]
-keep = 1992
 '''
 
 
 class _ConfigMixin:
     def settings_file(self, text=SETTINGS_TEXT):
-        path = os.path.join(self.tmp_dir(), 'global_settings.toml')
+        """Текущий файл ядра в папке настроек (`<папка>/kernel/settings.toml`) с текстом `text`."""
+        path = os.path.join(self.tmp_dir(), 'kernel', 'settings.toml')
+        world.makedirs(os.path.dirname(path), exist_ok=True)
         world.write_text(path, text)
         return path
 
     def kernel_with_file(self, path, **overrides):
         overrides.setdefault('debug', DEBUG_MINIMAL)
         overrides.setdefault('kernel_language', 'ru')           # как в `SETTINGS_TEXT`: объект и файл — одно
-        return self.make_modules_kernel(launch=LaunchConfiguration(settings_path=path), **overrides)
+        settings_dir = os.path.dirname(os.path.dirname(path))
+        return self.make_modules_kernel(launch=LaunchConfiguration(settings_dir=settings_dir), **overrides)
 
     @staticmethod
     def read(path):
@@ -71,7 +71,7 @@ class ConfigClassesTest(_ConfigMixin, ModulesAsyncContractCase):
         line = next(line for line in text.splitlines() if line.startswith('kernel_language'))
         self.assertTrue(line.startswith('kernel_language = "en"') and line.endswith('# язык'), line)
         self.assertIn('# настройки ядра стенда', text)
-        self.assertEqual(self.read(path)['unrelated']['keep'], 1992)
+        self.assertEqual(self.read(path)['snapshot_facts_period'], 5.0, 'прочие строки целы')
         info = self.notifications(kernel, 'config.changed', SEVERITY_INFO)
         self.assertEqual(len(info), 1)
         self.assertIn('kernel_language', str(info[0].payload))
@@ -167,7 +167,6 @@ class ConfigClassesTest(_ConfigMixin, ModulesAsyncContractCase):
         await kernel.config.kernel_config_async(kernel_language='en')
         kernel.shutdown()
         values = self.read(path)
-        values.pop('unrelated')
         restarted = Kernel(settings=KernelSettings(block_swap_dir=self.tmp_dir(), **values))
         self.addCleanup(lambda: restarted.shutdown() if restarted.is_alive() else None)
         self.assertEqual(restarted.language, 'en')
@@ -175,39 +174,22 @@ class ConfigClassesTest(_ConfigMixin, ModulesAsyncContractCase):
 
 
 class ConfigThroughContextTest(_ConfigMixin, ModulesAsyncContractCase):
-    async def test_the_file_is_written_by_the_calling_module_through_a_temporary_file(self):
-        """ТЗ 1.15ж, пакет 1.12 (5.4б, M-11): акты записи идут под кадром вызывающего модуля — события актов называют
-        его (след «кто тронул»); тело пишется во временный файл рядом и переименовывается поверх исходного."""
+    async def test_module_writes_kernel_settings_by_the_settings_door_and_is_named_as_the_initiator(self):
+        """Ручки `kernel_config_async` у контекста нет: модуль читает копию настроек ядра (`target=None`), меняет и
+        пишет той же дверью, что и настройки модулей; проверки, вето и классы — те же, инициатор — модуль."""
         path = self.settings_file()
         kernel = self.kernel_with_file(path)
         self.load(kernel, 'settings')
         ctx = module_state('settings_demo').CTX
-        calls = []
-        with as_module('watcher'):
-            for event in (ACT_RUN_BEFORE, ASYNC_ACT_RUN_BEFORE):
-                kernel.events.kernel_subscribe_atomic(
-                    event, lambda payload: calls.append((payload.act, payload.caller, payload.arguments)), FORM_SYNC)
-        await ctx.kernel_config_async(kernel_language='en')
-        by_act = {act: (caller, arguments) for act, caller, arguments in calls}
-        self.assertIn('fs.file.write_async', by_act)
-        self.assertIn('fs.file.rename', by_act)
-        self.assertEqual({caller for _, caller, _ in calls}, {'settings_demo'}, 'все акты записи — от имени вызывающего')
-        temporary = by_act['fs.file.write_async'][1][0]
-        self.assertNotEqual(temporary, path, 'запись — во временный файл')
-        self.assertEqual(os.path.dirname(temporary), os.path.dirname(path))
-        self.assertEqual(tuple(by_act['fs.file.rename'][1][:2]), (temporary, path))
-        self.assertFalse(world.exists(temporary))
-        self.assertEqual(self.read(path)['kernel_language'], 'en')
-
-    async def test_module_asks_through_its_context_and_is_named_as_the_initiator(self):
-        path = self.settings_file()
-        kernel = self.kernel_with_file(path)
-        self.load(kernel, 'settings')
-        ctx = module_state('settings_demo').CTX
+        self.assertFalse(hasattr(ctx, 'kernel_config_async'))
         payloads = []
         with as_module('watcher'):
             kernel.events.kernel_subscribe_atomic(CONFIG_CHANGING, lambda payload: payloads.append(payload), FORM_SYNC)
-        outcome = await ctx.kernel_config_async(kernel_language='en')
+        settings = await ctx.kernel_read_settings_async(None)
+        settings.set('kernel_language', 'en')
+        outcome = await ctx.kernel_write_settings_async(settings)
         self.assertEqual(outcome.pending, ('kernel_language',))
         self.assertEqual(payloads[0].initiator, 'settings_demo', 'инициатор — модуль из кадра контекста')
         self.assertEqual(ctx.kernel_config_pending_atomic(), {'kernel_language': 'en'})
+        self.assertEqual(self.read(path)['kernel_language'], 'en')
+        self.assertIn('# язык', world.read_text(path), 'комментарии текущего файла целы')

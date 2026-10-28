@@ -17,6 +17,7 @@ import dataclasses
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.clock import ClockWaitAbandonedError
 from kernel.tools import ToolChanges, ToolNotFoundError
+from modules.mcp_tools import own_settings
 from modules.mcp_tools.avatars import building
 from modules.mcp_tools.configs import variables
 from modules.mcp_tools.feedback import logs
@@ -27,6 +28,9 @@ from modules.mcp_tools.servers.rerun import Rerun
 from modules.mcp_tools.servers.status import StatusWriter
 from sync.collections_rw import ReadWriteDict
 from sync.errors import WaitExhaustedError
+
+#: Набор сущностей найденных клиентов MCP в настройках модуля.
+IMPORTS = 'imports'
 
 DOWN = 'down'
 STARTING = 'starting'
@@ -407,22 +411,21 @@ class McpServerManager:
             else:
                 status = self._text('import_found')
             if status != entry.status:
-                changes[(f'imports.{name}', 'status')] = status
+                changes[(IMPORTS, name, 'status')] = status
         if changes:
-            await self.ctx.kernel_update_module_settings_async(changes)
+            await own_settings.write_async(self.ctx, changes)
 
     async def discover_async(self):
         """Поиск клиентов MCP на машине (Р4): новый найденный — выключенная сущность `[imports.<клиент>]` с путём.
         Чужие файлы при этом не читаются."""
         from modules.mcp_tools import sources
-        changes = {}
+        create = {}
         for source, path in sources.discover(self.ctx, sources.places(self.ctx)):
             if source.name not in self.settings.imports:
-                section = f'imports.{source.name}'
-                changes.update({(section, 'title'): source.title, (section, 'enabled'): False,
-                                (section, 'path'): path, (section, 'status'): self._text('import_found')})
-        if changes:
-            await self.ctx.kernel_update_module_settings_async(changes)
+                create[(IMPORTS, source.name)] = {'title': source.title, 'enabled': False, 'path': path,
+                                                  'status': self._text('import_found')}
+        if create:
+            await own_settings.write_async(self.ctx, create=create)
         return None
 
     def retry_inputs(self):

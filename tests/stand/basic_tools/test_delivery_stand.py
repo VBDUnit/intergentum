@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд базовых тулов, часть «доставка» (ТЗ 2.6 часть II §2.3–§2.5, §2.8, §5): общая доставка (автор — вызвавший,
-ровно `import=activity`, пара одной операцией, горизонт комнаты, мёртвый адресат); предок по флагам через мёртвого
-посредника; потомок; рассылка агентам комнаты; дерево потомков."""
+`import=activity`, пара одной операцией, горизонт комнаты, мёртвый адресат); письмо `send_message` — строка «от:» и
+варианты ответа собирает тул, мета `letter` модуля, разбор `basic_tools_read_letter` (решения архитектора 24.10 и
+27.10); ближайший живой предок `get_alive_parent_id` по флагам через мёртвого посредника и сквозь комнаты; рассылка
+агентам комнаты; дерево потомков."""
 from kernel.entities.chunks import TextChunk
 from kernel.entities.activity import AgentActivityParams
-from tests.stand.basic_tools._support import TESTER, BasicToolsStandCase, OUTCOME_RESULT, as_activity, as_module
+from tests.stand.basic_tools._support import MODULE, TESTER, BasicToolsStandCase, OUTCOME_RESULT, as_activity, as_module
 
 MULTI_ADDED = 'after_kernel_add_multi_messages_atomic'
 
@@ -19,7 +21,8 @@ class DeliveryTest(BasicToolsStandCase):
         delivered = self.delivered(target, 'hello')
         self.assertEqual(len(delivered), 1)
         self.assertEqual(delivered[0].author, self.root, 'автор — вызвавший, не активность тула')
-        self.assertEqual(self.meta_of(delivered[0]), {'import': 'activity'})
+        self.assertEqual(self.meta_of(delivered[0]), {'import': 'activity', 'letter': {'from': self.root.value,
+                                                                                       'variants': []}})
         self.assertIn(delivered[0].id.value, text)
         self.assertEqual([len(batch.items) for batch in batches], [2], 'сообщение адресату и отметка — одной операцией')
 
@@ -27,8 +30,9 @@ class DeliveryTest(BasicToolsStandCase):
         target = self.agent()
         chunk = TextChunk('attachment')
         await self.ok(self.root, 'send_message', (('target_activity_id', target.value), ('text', 'see'), ('chunks', (chunk,))))
-        texts = [''.join(c.text for c in item.chunks) for item in self.feed(target)]
-        self.assertIn('seeattachment', texts)
+        letter = [item for item in self.feed(target) if self.letter(item) is not None][-1]
+        self.assertEqual(self.letter(letter)['text'], 'see')
+        self.assertIs(letter.chunks[-1], chunk, 'вложение — по ссылке, после текста письма')
 
     async def test_outside_the_room_and_dead_target_are_refused_without_a_trace(self):
         other_room, other_root = self.room(self.kernel)
@@ -56,65 +60,70 @@ class DeliveryTest(BasicToolsStandCase):
         self.assertEqual(len(self.delivered(child_room, 'to room')), 1)
 
 
-class ParentAndDescendantTest(BasicToolsStandCase):
+class LetterTest(BasicToolsStandCase):
+    async def test_the_tool_writes_the_sender_line_and_the_variants(self):
+        target = self.agent()
+        await self.ok(self.root, 'send_message', (('target_activity_id', target.value), ('text', 'Which one?'),
+                                                  ('variants', 'red\n  blue \n\ngreen')))
+        message = self.feed(target)[-1]
+        lines = self.text_of(message).splitlines()
+        self.assertEqual(lines[0], f'from: {self.root.value}', 'первая строка — от кого; пишет тул')
+        self.assertEqual(lines[1], 'Which one?')
+        self.assertEqual(lines[-4:], ['answer options:', '1. red', '2. blue', '3. green'])
+        self.assertEqual(self.letter(message), {'from': self.root.value, 'text': 'Which one?',
+                                                'variants': ['red', 'blue', 'green']})
+
+    async def test_a_text_that_imitates_a_letter_is_not_a_letter(self):
+        target = self.agent()
+        with as_module(TESTER):
+            from kernel.entities.message import Message
+            fake = Message((TextChunk(f'from: {self.root.value}\nhi'),), author=self.root)
+            self.acts.kernel_add_message_atomic(target, fake)
+        self.assertIsNone(self.letter(self.feed(target)[-1]), 'письмо узнают по мете модуля, не по тексту')
+
+    async def test_cancel_wait_and_broadcast_are_not_letters(self):
+        target = self.agent()
+        await self.ok(self.root, 'send_to_all', (('text', 'to everyone'),))
+        self.assertIsNone(self.letter(self.feed(target)[-1]))
+
+
+class AliveParentTest(BasicToolsStandCase):
     async def chain(self):
-        """Корень → тул `spawner` (умирает) → агент → его тул `waiting` (живой посредник)."""
+        """Корень → тул `spawner` (умирает) → агент."""
         spawner = self.start(self.root, 'instant')
         child = self.agent(emitter=spawner)
         await self.wait_gone(self.kernel, spawner)
         return child
 
-    async def test_send_to_parent_skips_the_dead_tool_and_reaches_the_live_agent(self):
+    async def test_skips_the_dead_tool_and_finds_the_live_agent(self):
         child = await self.chain()
-        text = await self.ok(child, 'send_to_parent', (('text', 'report'),))
-        self.assertIn('delivered to', text)
-        self.assertEqual(len(self.delivered(self.root, 'report')), 1)
-        self.assertEqual(self.delivered(self.root, 'report')[0].author, child)
+        text = await self.ok(child, 'get_alive_parent_id')
+        self.assertIn(self.root.value, text)
 
     async def test_flags_choose_the_kind_of_parent(self):
         child = await self.chain()
         holder = self.start(child, 'waiting')
         grandchild = self.agent(emitter=holder)
-        agent_text = await self.ok(grandchild, 'send_to_parent_agent', (('text', 'up to agent'),))
-        self.assertIn('delivered to', agent_text)
-        self.assertEqual(len(self.delivered(child, 'up to agent')), 1, 'живой тул-посредник пропущен: нужен агент')
-        tool_text = await self.ok(grandchild, 'send_to_parent_tool', (('text', 'up to tool'),))
-        self.assertIn('delivered to', tool_text)
-        self.assertEqual(len(self.delivered(holder, 'up to tool')), 1)
-        none = await self.ok(grandchild, 'send_to_parent', (('text', 'x'), ('to_agents', 'false'), ('to_tools', 'false')))
-        self.assertIn('to_agents or to_tools', none)
+        self.assertIn(child.value, await self.ok(grandchild, 'get_alive_parent_id'))
+        tool_text = await self.ok(grandchild, 'get_alive_parent_id', (('agents', 'false'), ('tools', 'true')))
+        self.assertIn(holder.value, tool_text)
+        none = await self.ok(grandchild, 'get_alive_parent_id', (('agents', 'false'), ('tools', 'false')))
+        self.assertIn('agents or tools', none)
         self.open_gate()
 
     async def test_root_has_no_parent_inside_the_room(self):
-        text = await self.ok(self.root, 'send_to_parent', (('text', 'x'),))
-        self.assertIn('no parent inside the room', text)
+        self.assertIn('no parent inside the room', await self.ok(self.root, 'get_alive_parent_id'))
 
-    async def test_send_to_parent_interroom_crosses_the_room_boundary(self):
-        """Решение архитектора 23.10: корень вложенной комнаты пишет тому, кто её создал, — `send_to_parent` горизонт
-        комнаты не пересекает, `_interroom` — пересекает (в этом мире — по родословной)."""
+    async def test_interroom_crosses_the_room_boundary_in_this_world(self):
         with as_activity(TESTER, self.root, self.room_id):
             room = self.acts.kernel_create_agent_room_atomic(self.root, AgentActivityParams())
         nested_root = self.acts.kernel_get_activity_info_atomic(room).root_activity_id
-        inside = await self.ok(nested_root, 'send_to_parent', (('text', 'up'),))
-        self.assertIn('no parent inside the room', inside)
-        text = await self.ok(nested_root, 'send_to_parent_interroom', (('text', 'up and out'),))
-        self.assertIn('delivered to', text)
-        self.assertEqual(len(self.delivered(self.root, 'up and out')), 1)
-        self.assertEqual(self.delivered(self.root, 'up and out')[0].author, nested_root)
+        self.assertIn('no parent inside the room', await self.ok(nested_root, 'get_alive_parent_id'))
+        self.assertIn(self.root.value, await self.ok(nested_root, 'get_alive_parent_id_interroom'))
 
-    async def test_send_to_parent_interroom_from_the_main_root_has_nowhere_to_go(self):
-        text = await self.ok(self.root, 'send_to_parent_interroom', (('text', 'x'),))
+    async def test_interroom_from_the_main_root_has_nowhere_to_go(self):
+        text = await self.ok(self.root, 'get_alive_parent_id_interroom')
         self.assertIn('no suitable live ancestor in this world or above', text)
-
-    async def test_send_to_descendant_requires_the_caller_in_the_lineage(self):
-        child = await self.chain()
-        stranger = self.agent()
-        text = await self.ok(self.root, 'send_to_descendant', (('target_activity_id', child.value), ('text', 'down')))
-        self.assertIn('delivered to', text)
-        self.assertEqual(len(self.delivered(child, 'down')), 1)
-        refused = await self.ok(self.root, 'send_to_descendant', (('target_activity_id', stranger.value), ('text', 'down')))
-        self.assertIn('is not your descendant', refused)
-        self.assertEqual(self.delivered(stranger, 'down'), [])
 
 
 class SendToAllTest(BasicToolsStandCase):
@@ -194,13 +203,17 @@ class InterroomTest(BasicToolsStandCase):
     async def test_deliver_request_handler_answers_found_or_not(self):
         from modules.basic_tools.handlers import deliver
         target = self.agent()
-        payload = {'target': target.value, 'author': self.root.value, 'text': 'from afar', 'chunks': ()}
-        reply = await deliver.on_deliver_request(_Request(payload))
+        payload = {'target': target.value, 'author': self.root.value, 'text': 'from afar', 'chunks': (),
+                   'variants': ['yes', 'no']}
+        with as_module(MODULE):                              # обработчик запроса ядро зовёт от имени модуля
+            reply = await deliver.on_deliver_request(_Request(payload))
         self.assertTrue(reply['found'])
+        self.assertEqual(self.letter(self.feed(target)[-1])['variants'], ['yes', 'no'], 'письмо собрано и в дальнем мире')
         delivered = self.delivered(target, 'from afar')
         self.assertEqual((len(delivered), delivered[0].author, delivered[0].id.value), (1, self.root, reply['message']))
         self.delete(target)
-        self.assertEqual(await deliver.on_deliver_request(_Request(payload)), {'found': False})
+        with as_module(MODULE):
+            self.assertEqual(await deliver.on_deliver_request(_Request(payload)), {'found': False})
 
     async def test_deliver_all_handler_writes_to_the_agents_of_its_main_room_except_the_author(self):
         from modules.basic_tools.handlers import deliver
