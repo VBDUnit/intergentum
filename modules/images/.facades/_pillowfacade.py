@@ -2635,14 +2635,18 @@ class PillowLimitedSubset:
         "'bottom' and 'top' are accepted as names for the band. aspect asks for a sheet "
         "of roughly that width-to-height ratio — 1.5 for landscape, 0.7 for portrait — "
         "and the packing arranges itself to suit. caption_family is 'fancy', 'sans' or "
-        "'serif'. "
+        "'serif'. To fit the sheet into a bound, give max_pixels (its area, such as "
+        "1000000) or size=(width, height), and/or shrink (every picture at most 1/shrink "
+        "of its size): all pictures are scaled by one common factor, each straight to its "
+        "cell, captions keep their size and wrap to the new width. "
         "NOT part of PIL: assembling a montage in one call is specific to this library.")
     def make_collage(self, images: list, captions=None, cols: int = 3, rows: int = 4,
                      gap: int = 0, background=None,
                      caption_position: str = "bottom-left", caption_size: int = 14,
                      caption_color=None, caption_bg=None,
                      caption_opacity: float = 0.5, aspect: float = None,
-                     caption_family: str = "sans") -> "Image":
+                     caption_family: str = "sans", max_pixels: int = None,
+                     size: tuple = None, shrink: float = None) -> "Image":
         """Коллаж одним вызовом — и это главное в нём.
 
         Без него скрипту пришлось бы самому мерить каждую картинку, считать координаты
@@ -2689,11 +2693,42 @@ class PillowLimitedSubset:
         return self._собрать_коллаж(
             холсты, self._подписи_списком(холсты, captions), cols, rows, промежуток,
             background, если_позиция, размер, caption_color, caption_bg,
-            caption_opacity, aspect, caption_family)
+            caption_opacity, aspect, caption_family,
+            self._граница_коллажа(max_pixels, size, shrink))
+
+    def _граница_коллажа(self, max_pixels, size, shrink):
+        """max_pixels / size=(W, H) / shrink → именованные аргументы collage и plan_collage.
+
+        Фасад проверяет только типы и знаки. Страх за сами числа — у либы: `bit_gate` за
+        площадь, `fear_sides` за стороны, на том же организме через мост.
+        """
+        граница = {}
+        if max_pixels is not None and size is not None:
+            _не_то("give max_pixels or size, not both")
+        if max_pixels is not None:
+            площадь = _целое(max_pixels, "max_pixels")
+            if площадь < 1:
+                _не_то("max_pixels must be at least 1")
+            граница["max_pixels"] = площадь
+        if size is not None:
+            if not isinstance(size, (tuple, list)) or len(size) != 2:
+                _не_тот_тип("size must be (width, height)")
+            ш, в = _целое(size[0], "width"), _целое(size[1], "height")
+            if ш < 1 or в < 1:
+                _не_то("size must be two positive numbers")
+            граница["canvas"] = (ш, в)
+        if shrink is not None:
+            if isinstance(shrink, bool) or not isinstance(shrink, (int, float)):
+                _не_тот_тип("shrink must be a number")
+            if not shrink >= 1:
+                _не_то("shrink must be 1 or more")
+            граница["shrink"] = float(shrink)
+        return граница
 
     def _собрать_коллаж(self, холсты, подпись, cols, rows, gap, background,
                         caption_position, caption_size, caption_color, caption_bg,
-                        caption_opacity, aspect=None, caption_family="sans"):
+                        caption_opacity, aspect=None, caption_family="sans",
+                        граница=None):
         """Общее тело обоих путей: и видимого со списком, и питоновского с функцией.
 
         ⚠ Тело одно намеренно. Разведи его по двум методам — и однажды они разойдутся:
@@ -2719,9 +2754,83 @@ class PillowLimitedSubset:
             caption_plate_color=(_цвет(образец, caption_bg)
                                  if caption_bg is not None else (255, 255, 255)),
             caption_text_color=(_цвет(образец, caption_color)
-                                if caption_color is not None else (0, 0, 0)))
+                                if caption_color is not None else (0, 0, 0)),
+            **(граница or {}))
         return Image(self.milieu, _кадр_в_холст(итог),
                      _режим_формата(итог.pixel_format))
+
+    @typhon_visible(
+        "Lay out a montage WITHOUT drawing it — the same arguments as make_collage "
+        "(images, captions, cols, rows, gap, caption_position, caption_size, aspect, "
+        "caption_family, max_pixels, size, shrink). Returns a dict: 'width' and 'height' "
+        "of the sheet, 'scale' (one factor for every picture, 1.0 = as is) and 'cells', a "
+        "list in the order of images, each a dict with 'box' (x, y, w, h) — where the "
+        "picture goes and how big — 'caption_box' (x, y, w, h) of the caption text or "
+        "None, and 'caption'. images may also be a list of (width, height) sizes. "
+        "NOT part of PIL.")
+    def plan_collage(self, images: list, captions=None, cols: int = 3, rows: int = 4,
+                     gap: int = 0, caption_position: str = "bottom-left",
+                     caption_size: int = 14, aspect: float = None,
+                     caption_family: str = "sans", max_pixels: int = None,
+                     size: tuple = None, shrink: float = None) -> dict:
+        self.milieu.organism.stress(1)
+        if not isinstance(images, (tuple, list)) or not images:
+            _не_тот_тип("plan_collage() expects a non-empty list of images or sizes")
+        self.milieu.organism.stress_magnitude(len(images), БИТ_КАДРОВ)
+        self.milieu.organism.stress(len(images))
+        размеры = []
+        for к in images:
+            if isinstance(к, Image):
+                холст = к._живой()
+                размеры.append((холст.width, холст.height))
+            elif isinstance(к, (tuple, list)) and len(к) == 2:
+                ш, в = _целое(к[0], "width"), _целое(к[1], "height")
+                if ш < 1 or в < 1:
+                    _не_то("every size must be two positive numbers")
+                размеры.append((ш, в))     # стороны боится сама либа (fear_sides)
+            else:
+                _не_тот_тип("every element of images must be an image or (width, height)")
+        подписи = None
+        if captions is not None:
+            if not isinstance(captions, (tuple, list)):
+                _не_тот_тип("captions must be a list of strings, one per image")
+            if len(captions) != len(размеры):
+                _не_то("captions must have one entry per image, or be left out")
+            подписи = []
+            for текст in captions:
+                if текст is not None and not isinstance(текст, str):
+                    _не_тот_тип("every caption must be a string")
+                if текст:
+                    self.milieu.organism.stress_magnitude(len(текст), БИТ_ТЕКСТА)
+                    self.milieu.organism.stress(len(текст))
+                подписи.append(текст)
+        позиция = ПОЗИЦИИ_ПОДПИСИ.get(caption_position)
+        if позиция is None:
+            _не_то("caption_position must be one of 'bottom-left', 'bottom-right', "
+                   "'top-left', 'top-right', 'under' (also 'bottom'), "
+                   "'above' (also 'top')")
+        размер = _целое(caption_size, "caption_size")
+        self.milieu.organism.stress_magnitude(размер, БИТ_РАЗМЕРА)
+        self.milieu.organism.stress(размер)
+        промежуток = _целое(gap, "gap")
+        self.milieu.organism.stress_magnitude(промежуток, БИТ_РАЗМЕРА)
+        self.milieu.organism.stress(промежуток)
+        план = _вызвать(
+            self.milieu.organism, imgcodec.plan_collage, размеры, подписи,
+            cols=_целое(cols, "cols"), rows=_целое(rows, "rows"), gap=промежуток,
+            caption_pos=позиция, caption_size=размер,
+            target_aspect=None if aspect is None else float(aspect),
+            caption_font=imgcodec.Font(family=_семейство(caption_family)[0]),
+            **self._граница_коллажа(max_pixels, size, shrink))
+        клетки = []
+        for клетка in план.cells:
+            клетки.append({"box": tuple(int(v) for v in клетка.image),
+                           "caption_box": (None if клетка.caption is None else
+                                           tuple(int(v) for v in клетка.caption)),
+                           "caption": клетка.text})
+        self.milieu.organism.stress(len(клетки))
+        return {"width": int(план.width), "height": int(план.height),
+                "scale": float(план.scale), "cells": клетки}
 
     def _подписи_списком(self, холсты, captions):
         """Список строк → то, чего ждёт библиотека: callable(image) -> str.
@@ -2764,7 +2873,8 @@ class PillowLimitedSubset:
     def make_collage_fn(self, images, caption_fn, cols=3, rows=4, gap=0,
                         background=None, caption_position="bottom-left",
                         caption_size=14, caption_color=None, caption_bg=None,
-                        caption_opacity=0.5, aspect=None, caption_family="sans"):
+                        caption_opacity=0.5, aspect=None, caption_family="sans",
+                        max_pixels=None, size=None, shrink=None):
         """Коллаж, где подпись считает функция. Для вызова ИЗ ПИТОНА, не из языка.
 
         `caption_fn(картинка) -> str | None`, картинка — объект `Image` этого фасада.
@@ -2797,7 +2907,8 @@ class PillowLimitedSubset:
         return self._собрать_коллаж(холсты, посчитать, cols, rows, gap, background,
                                     caption_position, caption_size, caption_color,
                                     caption_bg, caption_opacity, aspect,
-                                    caption_family)
+                                    caption_family,
+                                    self._граница_коллажа(max_pixels, size, shrink))
 
     @typhon_visible(
         "pixels::Build an image out of raw pixel bytes, as Pillow's frombytes(mode, size, "
