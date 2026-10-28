@@ -23,7 +23,7 @@ from kernel.modules.errors import ModuleSettingsError, SettingsValueError
 from kernel.settings import SETTINGS_STORAGE_CHANGES, SETTINGS_STORAGE_FULL_COPY
 
 __all__ = ('Settings', 'SettingsNode', 'SettingsSection', 'PendingChanges', 'build_settings', 'STORAGE_CHANGES',
-           'STORAGE_FULL_COPY', 'STORAGE_MODES', 'KERNEL_SECTION_MODULE')
+           'STORAGE_FULL_COPY', 'STORAGE_MODES', 'KERNEL_SECTION_MODULE', 'MODULE_DISABLED_PATH')
 
 #: Режимы хранения текущего файла (настройка ядра `settings_storage`, ТЗ §3.1); владелец значений — `kernel.settings`.
 STORAGE_CHANGES = SETTINGS_STORAGE_CHANGES
@@ -31,6 +31,9 @@ STORAGE_FULL_COPY = SETTINGS_STORAGE_FULL_COPY
 STORAGE_MODES = (STORAGE_CHANGES, STORAGE_FULL_COPY)
 #: Паспорт модуля в его файле настроек — не настройка: меняться не может.
 KERNEL_SECTION_MODULE = 'module'
+#: Единственный ключ паспорта, который человек задаёт в текущих настройках: отключить модуль — его выбор, а не паспорт
+#: (решение архитектора 28.10 по вопросу 1 отчёта захода).
+MODULE_DISABLED_PATH = (KERNEL_SECTION_MODULE, 'disabled')
 
 #: Что изменено в копии: значения по путям, сброшенные к умолчанию пути, стёртые секреты.
 PendingChanges = namedtuple('PendingChanges', 'values resets cleared')
@@ -222,6 +225,10 @@ class Settings:
         if self._is_secret(path):
             raise SettingsValueError(f'{where} — секрет: значение задаётся только дверью секретного поля, стереть — '
                                      f'clear_secret', path)
+        if self._target is not None and path == MODULE_DISABLED_PATH:
+            if not isinstance(value, bool):
+                raise SettingsValueError(f'{where}: отключение модуля — булево', path)
+            return
         default = self._default_of(path)
         if default is _MISSING and path in self._spares:
             if not isinstance(value, (str, int, float, bool, list, tuple)):
@@ -234,9 +241,9 @@ class Settings:
     def _writable(self, path):
         if not path:
             raise SettingsValueError(f'настройки {_name(self._target)}: путь ключа пуст', path)
-        if self._target is not None and path[0] == KERNEL_SECTION_MODULE:
-            raise SettingsValueError(f'настройки {_name(self._target)}: секция [module] — паспорт модуля, не настройка',
-                                     path)
+        if self._target is not None and path[0] == KERNEL_SECTION_MODULE and path != MODULE_DISABLED_PATH:
+            raise SettingsValueError(f'настройки {_name(self._target)}: секция [module] — паспорт модуля, не настройка '
+                                     f'(человеку доступен только [module].disabled)', path)
         markup = self._markup_of(path)
         if markup.get('readonly') is True and self._caller != self._target:
             raise SettingsValueError(f'настройки {_name(self._target)}: «{_dotted(path)}» только для чтения — его пишет '
@@ -358,8 +365,10 @@ def build_settings(*, target, defaults_text, current_values, storage, defaults_p
                 base = base[:-1]
             entities.add(base)
     patterns = secret_patterns(block_list)
-    # Ключ «про запас» умолчания не имеет: значение из текущего файла принимается как есть (как набор сущностей).
-    result = merge_settings(defaults, current_values, entities | spares, report_missing=storage == STORAGE_FULL_COPY)
+    # Ключ «про запас» умолчания не имеет: значение из текущего файла принимается как есть (как набор сущностей); так же —
+    # отключение модуля человеком (в умолчаниях ключа может не быть).
+    accepted = entities | spares | ({MODULE_DISABLED_PATH} if target is not None else set())
+    result = merge_settings(defaults, current_values, accepted, report_missing=storage == STORAGE_FULL_COPY)
     values = result.values
     for path in _secret_paths(values, patterns):
         _assign(values, path, '')

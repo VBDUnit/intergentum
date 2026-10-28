@@ -1176,13 +1176,19 @@ class KernelModuleManager(KernelSubsystem):
         return settings, defaults_text
 
     def _current_values(self, target):
-        """Текущий файл цели без паспорта модуля: секция `[module]` в текущем файле не действует (WARNING)."""
+        """Текущий файл цели без паспорта модуля: секция `[module]` в текущем файле не действует (WARNING), кроме
+        `[module].disabled` — отключить модуль человек может сам (решение архитектора 28.10)."""
         values = self._settings_store.load_current(target)
-        if target is not None and KERNEL_SECTION_MODULE in values:
-            values = {key: value for key, value in values.items() if key != KERNEL_SECTION_MODULE}
+        passport = values.get(KERNEL_SECTION_MODULE) if target is not None else None
+        if passport is None:
+            return values
+        values = {key: value for key, value in values.items() if key != KERNEL_SECTION_MODULE}
+        if isinstance(passport, dict) and 'disabled' in passport:
+            values[KERNEL_SECTION_MODULE] = {'disabled': passport['disabled']}
+        if not isinstance(passport, dict) or set(passport) - {'disabled'}:
             self._notify(SEVERITY_WARNING, 'modules.settings_passport_in_current',
                          f'в текущих настройках модуля «{target}» есть секция [module] — паспорт модуля берётся только '
-                         f'из поставки, секция не действует')
+                         f'из поставки, ключи кроме disabled не действуют')
         return values
 
     def _report_merge(self, target, merged):
@@ -1302,6 +1308,9 @@ class KernelModuleManager(KernelSubsystem):
             stamp=None, changed_since_start=False)
         self._report_merge(candidate.name, merged)
         candidate.settings = settings.values()
+        disabled = current.get(KERNEL_SECTION_MODULE, {}).get('disabled')
+        if isinstance(disabled, bool) and candidate.manifest is not None and disabled != candidate.manifest.disabled:
+            candidate.manifest = dataclasses.replace(candidate.manifest, disabled=disabled)
 
     def _refuse_secrets_in_defaults(self, name, defaults_text):
         typed = [leaf for leaf in settings_secrets.leaves(defaults_text) if leaf.value != '']

@@ -237,3 +237,36 @@ class FullCopyTest(_DoorsMixin, ModulesAsyncContractCase):
             'label = "demo"', 'label = "demo"\nfresh = 1992'))
         settings = await self.modules.kernel_read_settings_async(MODULE)
         self.assertEqual(settings.get(('limits', 'fresh')), 1992)
+
+
+class DisableModuleTest(ModulesAsyncContractCase):
+    """Отключить модуль человек может своим текущим файлом — `[module].disabled` (решение архитектора 28.10); прочий
+    паспорт — только из поставки."""
+
+    async def test_disabled_in_the_current_file_disables_the_module_at_load(self):
+        from kernel.modules import STATE_DISABLED
+        folder = writable_set_folder('settings_write')
+        world.copy_tree(set_dir('settings_write'), folder, dirs_exist_ok=True)
+        settings_dir = self.tmp_dir()
+        path = os.path.join(settings_dir, 'modules', MODULE, 'settings.toml')
+        world.makedirs(os.path.dirname(path), exist_ok=True)
+        world.write_text(path, '[module]\ndisabled = true\n')
+        kernel = self.make_modules_kernel(launch=LaunchConfiguration(settings_dir=settings_dir))
+        kernel.modules.kernel_load_modules_non_atomic(folder, {})
+        self.assertEqual(self.info(kernel, MODULE).state, STATE_DISABLED)
+
+    async def test_the_door_writes_disabled_and_refuses_the_rest_of_the_passport(self):
+        folder = writable_set_folder('settings_write')
+        world.copy_tree(set_dir('settings_write'), folder, dirs_exist_ok=True)
+        settings_dir = self.tmp_dir()
+        kernel = self.make_modules_kernel(launch=LaunchConfiguration(settings_dir=settings_dir))
+        kernel.modules.kernel_load_modules_non_atomic(folder, {})
+        settings = await kernel.modules.kernel_read_settings_async(MODULE)
+        with self.assertRaises(SettingsValueError):
+            settings.set(('module', 'priority'), 5)
+        with self.assertRaises(SettingsValueError):
+            settings.set(('module', 'disabled'), 'yes')
+        settings.set(('module', 'disabled'), True)
+        await kernel.modules.kernel_write_settings_async(settings)
+        current = tomllib.loads(world.read_text(os.path.join(settings_dir, 'modules', MODULE, 'settings.toml')))
+        self.assertEqual(current, {'module': {'disabled': True}})
