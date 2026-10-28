@@ -1,0 +1,181 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""`archive_extract` (арх §7): распаковать целиком или выборочно — по умолчанию чанками в ленту (штатный путь
+множественного результата), `dest` — файлами на настоящий диск.
+
+Шаги: оглавление — анализатором в пуле; маски `members` — утилитой ядра `kernel_match_wildcard_atomic`; вынуть —
+конвертером извлечения в пуле. В ленту: видимое имя вынутого — имя члена (идентификатор с хвостом рождается здесь, в
+процессе системы, и уходит конвертеру параметром). На диск: имя — `scan_name` либы, путь — `canonize_path` модуля
+файлов от `dest` (выход за папку — отказ), запись — потоковыми актами ядра во временный файл и переименованием на
+место. Опасные члены (побег, абсолютный путь, ссылки, спецфайлы) не пишутся никогда и называются в ответе (арх §7а:
+защита не выключается). Между членами — дверь паузы мира. Снапшот: в ленту — рестарт, на диск — обрыв."""
+from kernel.entities.chunks import TextChunk
+from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+from kernel.entities.meta import AREA_SEMILOCAL
+from kernel.tools import ToolArgument
+from modules.archives import engine, state, texts
+from modules.archives.tools.common import (Refusal, archive, argument_text, canonize, descriptor, destination,
+                                           extractor, flag, lines, make_dirs, notify, refusing, run_effector,
+                                           structure, write_chunk)
+from modules.archives.tools.inspect import ARCHIVE, PASSWORD
+
+UNSAFE_FOUND = 'archives.unsafe_found'
+#: Сколько членов вынимать за один заход в пул при распаковке на диск: память воркера — пачка, не весь архив.
+DISK_BATCH = 16
+
+
+def _matches(name, masks):
+    if not masks:
+        return True
+    match = state.CTX.kernel_match_wildcard_atomic
+    plain = name.rstrip('/')
+    for mask in masks:
+        bare = mask.rstrip('/')
+        if plain == bare or plain.startswith(bare + '/') or match(mask, plain):
+            return True
+    return False
+
+
+def _identifier(name):
+    """Идентификатор с хвостом — имя члена без расширения; имя не годится для хвоста — без хвоста (полный id)."""
+    stem, _extension = engine.split_name(name)
+    try:
+        return new_identifier_with_custom_tail(ChunkId, stem).value
+    except ValueError:
+        return ChunkId.generate().value
+
+
+def _answer(text, unsafe):
+    chunk = TextChunk(text)
+    if unsafe:
+        chunk.meta.set(AREA_SEMILOCAL, UNSAFE_FOUND, True)
+    return chunk
+
+
+def _unsafe_lines(unsafe):
+    if not unsafe:
+        return ''
+    notify('archives.unsafe_member_rejected', count=len(unsafe))
+    return '\n\n' + '\n'.join([texts.text('unsafe_title')] + [texts.text('unsafe_line', name=name, reason=reason)
+                                                              for name, reason in unsafe])
+
+
+def _reason(member):
+    code = engine.unsafe_reason(member['name']) or engine.kind_reason(member)
+    return None if code is None else texts.reason(code)
+
+
+async def _to_feed(chunk, fmt, files, password, unsafe):
+    limit = state.SETTINGS.extract.max_chunks_per_call
+    if len(files) > limit:
+        raise Refusal(texts.text('too_many', count=len(files), limit=limit))
+    names = [member['name'] for member in files]
+    made = await run_effector(chunk, extractor(fmt), chunk, {
+        'password': password or '', 'members': names, 'identifiers': [_identifier(name) for name in names],
+        'source': chunk.visible_name})
+    made = list(made) if isinstance(made, (list, tuple)) else [made]
+    shown = '\n'.join(f'  {name} → {item.visible_name}' for name, item in zip(names, made))
+    text = texts.text('extracted_feed', count=len(made), lines=shown) + _unsafe_lines(unsafe)
+    return (_answer(text, unsafe),) + tuple(made)
+
+
+async def _to_disk(chunk, fmt, members, files, dest, password, overwrite, unsafe):
+    ctx = state.CTX
+    root = destination(dest)
+    await make_dirs(root)
+    targets = []
+    for member in files:
+        try:
+            targets.append((member, canonize(root, engine.safe_name(member['name']))))
+        except ValueError:
+            unsafe.append((member['name'], texts.reason('escape_realpath')))
+    dirs = 0
+    for member in members:
+        if member['is_dir'] and not member['archive'] and _reason(member) is None:
+            try:
+                await make_dirs(canonize(root, engine.safe_name(member['name'])))
+                dirs += 1
+            except ValueError:
+                unsafe.append((member['name'], texts.reason('escape_realpath')))
+    written, skipped = 0, []
+    for start in range(0, len(targets), DISK_BATCH):
+        batch = targets[start:start + DISK_BATCH]
+        made = await run_effector(chunk, extractor(fmt), chunk, {
+            'password': password or '', 'members': [member['name'] for member, _ in batch], 'identifiers': [],
+            'source': chunk.visible_name})
+        made = list(made) if isinstance(made, (list, tuple)) else [made]
+        for (member, target), item in zip(batch, made):
+            await ctx.kernel_wait_world_resumed_async()
+            parent = target.replace('\\', '/').rsplit('/', 1)[0]
+            if parent and parent != target:
+                await make_dirs(parent)
+            try:
+                await write_chunk(item, target, overwrite)
+                written += 1
+            except FileExistsError:
+                skipped.append(member['name'])
+    text = texts.text('extracted_disk', dest=root, count=written, dirs=dirs)
+    if skipped:
+        text += '\n' + texts.text('skipped_existing', names=', '.join(skipped))
+    return _answer(text + _unsafe_lines(unsafe), unsafe)
+
+
+@refusing
+async def archive_extract(archive_path, members='', dest='', password=None, overwrite=None):
+    chunk, fmt = await archive(archive_path)
+    listed, _about = await structure(chunk, password, engine.RECURSIVE)
+    masks = lines(members)
+    selected = [member for member in listed if _matches(member['name'], masks)]
+    if masks and not selected:
+        raise Refusal(texts.text('no_match', name=chunk.visible_name, members=', '.join(masks)))
+    unsafe, files = [], []
+    to_disk = bool((dest or '').strip())
+    for member in selected:
+        if member['is_dir']:
+            continue
+        reason = engine.kind_reason(member) if member['kind'] != 'file' else None
+        if member['kind'] != 'file':
+            unsafe.append((member['name'], reason or texts.reason('unsafe_type')))
+            continue
+        if to_disk:
+            reason = _reason(member)
+            if reason is not None:
+                unsafe.append((member['name'], reason))
+                continue
+        files.append(member)
+    if not to_disk:
+        return await _to_feed(chunk, fmt, files, password, unsafe)
+    write_over = flag(overwrite, 'overwrite', state.SETTINGS.extract.default_overwrite)
+    return await _to_disk(chunk, fmt, selected, files, dest.strip(), password, write_over, unsafe)
+
+
+def tools(settings):
+    return (
+        (descriptor('archive_extract', {
+            'ru': 'Распаковать архив целиком или выборочно. members — имена или маски членов по одному на строку '
+                  '(«docs/*.pdf», папка «src/»); пусто — все файлы. Без dest файлы приходят вложениями к ответу — '
+                  'каждый своего типа (docx — документом, png — картинкой, вложенный архив — архивом) и открываются '
+                  'их собственными тулами. dest — папка на диске (от рабочей папки), когда файлы должны пережить '
+                  'беседу: распаковывайте в новую папку, не поверх текущей. Члены с опасными именами (выход из '
+                  'папки, абсолютные пути) и ссылки не распаковываются — ответ их назовёт. Сначала посмотрите '
+                  'archive_tree или archive_list и берите только нужное.',
+            'en': 'Extract an archive whole or in part. members are member names or masks, one per line ("docs/*.pdf", '
+                  'a folder "src/"); empty means all files. Without dest the files come back as attachments to the '
+                  'answer, each of its own type (a docx as a document, a png as an image, a nested archive as an '
+                  'archive), and are opened by their own tools. dest is a folder on disk (relative to the working '
+                  'folder) when the files must outlive the conversation: extract into a new folder, not over the '
+                  'current one. Members with dangerous names (leaving the folder, absolute paths) and links are not '
+                  'extracted — the answer names them. Look with archive_tree or archive_list first and take only '
+                  'what you need.'},
+            (ARCHIVE,
+             ToolArgument('members', 'text', argument_text('имена или маски по одному на строку; пусто — все',
+                                                           'names or masks, one per line; empty — all'),
+                          optional=True, default=''),
+             ToolArgument('dest', 'text', argument_text('папка на диске; пусто — вложениями к ответу',
+                                                        'a folder on disk; empty — attachments to the answer'),
+                          optional=True, default=''),
+             PASSWORD,
+             ToolArgument('overwrite', 'text', argument_text('true — перезаписывать существующие файлы в dest',
+                                                             'true overwrites existing files in dest'),
+                          optional=True, default=settings.extract.default_overwrite))), archive_extract),
+    )

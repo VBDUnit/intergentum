@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+[[line]]
+ru = "Заглянуть в архив можно, не распаковывая его"
+en = "An archive can be looked into without extracting it"
+when = [["media"]]
+
+[[line]]
+ru = "Файл из архива выходит файлом своего типа: документ — документом, картинка — картинкой"
+en = "A file from an archive comes out as a file of its own type: a document as a document, a picture as a picture"
+
+[[line]]
+ru = "Опасные имена вроде «../» в архиве на диск не попадают никогда"
+en = "Dangerous names like \"../\" inside an archive never reach the disk"
+
+[[line]]
+ru = "Архив в архиве открывается тем же путём, что и внешний"
+en = "An archive inside an archive opens the same way as the outer one"

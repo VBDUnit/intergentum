@@ -16,16 +16,15 @@
   (решение архитектора 27.10): у кода песочницы нет ни сети, ни токена, а просмотрщику без бекенд-части нужны байты
   чанка и свои файлы.
 
-Бекенд — `backend.py` в папке просмотрщика (`async def render(chunk_id, op, args, api)`; модуль — доверенный код,
-gui импортирует файл сам, лениво) либо публичная функция модуля-поставщика (`options.backend`, асинхронная; обязательная
-процедура; `api` — только если функция его принимает). `api` — чтение тела чанка окнами и его сведения: рендер для
-показа, без мутаций, тулов и прав. Ответы кешируются (`[viewer].cache_bytes`): чанк неизменяем, ответ на тот же вопрос
-тот же.
+Бекенд — публичная функция модуля-поставщика (`backend` манифеста, асинхронная; обязательная процедура) — и только она
+(решение владельца 28.10: путь «`backend.py`, который gui импортирует и исполняет у себя» убран). Функция — код
+поставщика: работает от имени своего модуля, со своим контекстом (файлы, эффекторы, оповещения, своя мета — как любой
+его код). От gui ей — только своё: чанк из кадров этого интерфейса (`api`, если функция его принимает). Ответы
+кешируются (`[viewer].cache_bytes`): чанк неизменяем, ответ на тот же вопрос тот же.
 
 Id просмотрщика — `<модуль>.<папка>` (`public/viewers.py`)."""
 import asyncio
 import collections
-import importlib.util
 import os
 
 from kernel.notifications import SEVERITY_WARNING
@@ -42,13 +41,8 @@ PREFIX = '/api/viewer/'
 INFO_ACT = 'fs.file.info_async'
 LIST_ACT = 'fs.dir.list_async'
 READ_ACT = 'fs.file.read_async'
-#: Ручки файлов `api` бекенд-части (письмо сессии контента 28.10): окно файла, сведения, папка — обычные акты `fs.*`.
-WINDOW_ACT = 'fs.binary.read_async'
-LIST_ACT = 'fs.dir.list_async'
 INDEX = 'index.html'
 ASSETS = 'assets'
-BACKEND_FILE = 'backend.py'
-RENDER = 'render'
 STRUCT_TYPE = 'application/x-fmaos-record'
 TEXT = 'text/plain; charset=utf-8'
 DOCUMENT_HEADERS = {'content-type': TEXT, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff',
@@ -65,18 +59,20 @@ STANDARD_BODY_MAX = 64 * 1024 * 1024
 
 
 class ViewerApi:
-    """Что бекенд-часть просмотрщика получает от gui (арх gui §4): сведения о чанке и чтение тела окнами; чтение файлов
-    машины окнами (письмо сессии контента 28.10, решение владельца). Файлы — только чтение и только у бекенд-части:
-    фронт-часть в кадре файлов не видит (путь выбирает доверенный код модуля, а не скрипт песочницы).
+    """Что бекенд-часть просмотрщика получает от gui: чанк из кадров этого интерфейса — сам чанк, сведения, чтение тела
+    окнами.
+    Остальное (файлы, эффекторы, оповещения) бекенд-часть делает сама, своим контекстом: она — публичная функция своего
+    модуля (решение владельца 28.10)."""
 
-    Файлы — обычными актами `fs.*` (модуль файлов их затеняет: виртуальные диски, алиасы, лентовые точки работают
-    сами). Акты идут от имени того, кто действует сейчас, — по тому же правилу, что мета: публичная функция
-    поставщика — его модуль, `backend.py` — модуль gui. Нет файла, нет прав — `OSError` (ответ мира) летит
-    вызывающему как есть."""
-
-    def __init__(self, chunk, ctx=None):
+    def __init__(self, chunk):
         self._chunk = chunk
-        self._ctx = ctx if ctx is not None else state.CTX
+
+    @property
+    def chunk(self):
+        """Сам чанк — живой объект (письмо сессии архивов 28.10, решение владельца): позвать свой эффектор без копии
+        тела в память. Тело неизменяемо, мета видна по правилам меты от имени модуля-поставщика; фронт-части чанк не
+        достаётся (её запросы — только записями `VIEWER_CALL`)."""
+        return self._chunk
 
     @property
     def size(self):
@@ -91,47 +87,13 @@ class ViewerApi:
 
     def meta(self):
         """Мета чанка снимком: полное имя ключа (`ключ` / `*модуль/ключ` / `модуль/ключ`) → значение (решение архитектора
-        27.10). Видимость — по правилам меты: глобальные и полулокальные — все, локальные — только свои; «свои» — того,
-        от чьего имени идёт вызов (публичная функция поставщика — его модуль; `backend.py` — модуль gui)."""
+        27.10). Видимость — по правилам меты: глобальные и полулокальные — все, локальные — только свои; «свои» — модуля
+        поставщика: функция идёт от его имени."""
         return {key.full: value for key, value in self._chunk.meta.pairs()}
 
     async def read_all_async(self, limit=None):
         data = await (self._chunk.read_all_async(limit) if limit is not None else self._chunk.read_all_async())
         return bytes(data)
-
-    # --- файлы машины: только чтение ---
-
-    async def _act(self, name, *args):
-        return (await self._ctx.kernel_get_act_atomic(name).run_async(*args)).value
-
-    async def file_info_async(self, path):
-        """Сведения о файле или папке: `{size, modified, is_dir, is_file}`; нет такого — `None`."""
-        try:
-            info = await self._act(INFO_ACT, path)
-        except FileNotFoundError:
-            return None
-        return {'size': info[0], 'modified': info[1], 'is_dir': info[3], 'is_file': info[4]}
-
-    async def read_file_async(self, path, offset=0, size=None):
-        """Окно файла байтами: с `offset`, `size` байт (нет — до конца). Больше `STANDARD_BODY_MAX` за раз — `ValueError`:
-        большое читается окнами, целиком в память не поднимается."""
-        if type(offset) is not int or offset < 0 or (size is not None and (type(size) is not int or size < 0)):
-            raise ValueError('read_file_async: offset и size — целые не меньше нуля')
-        if size is None:
-            info = await self._act(INFO_ACT, path)
-            if info[3]:
-                raise IsADirectoryError(path)
-            size = max(0, info[0] - offset)
-        if size > STANDARD_BODY_MAX:
-            raise ValueError(f'read_file_async: больше {STANDARD_BODY_MAX} байт за раз — читать окнами')
-        if not size:
-            return b''
-        return bytes(await self._act(WINDOW_ACT, path, offset, size))
-
-    async def list_dir_async(self, path):
-        """Содержимое папки: `[{name, is_dir, is_file, size}]` по порядку, как отдал акт."""
-        return [{'name': entry[0], 'is_dir': entry[1], 'is_file': entry[2], 'size': entry[3]}
-                for entry in await self._act(LIST_ACT, path)]
 
 
 class BadCall(ValueError):
@@ -199,8 +161,6 @@ class ViewerRoutes:
         self._timeout = write_timeout
         #: Id просмотрщика → (подпись файлов, строка документа).
         self._documents = {}
-        #: Id просмотрщика → загруженный `backend.py`.
-        self._backends = {}
         self._cache = AnswerCache(settings.viewer.cache_bytes)
 
     def register(self, routes):
@@ -363,34 +323,13 @@ class ViewerRoutes:
                                        {'viewer': viewer.id, 'op': op, 'reason': reason})
 
     async def _render(self, viewer, chunk, chunk_id, op, args):
-        api = ViewerApi(chunk, self._ctx)
-        if viewer.backend_file:
-            module = self._backends.get(viewer.id)
-            if module is None:
-                module = load_backend(viewer)
-                self._backends[viewer.id] = module
-            return await getattr(module, RENDER)(chunk_id, op, args, api)
         ctx = self._ctx
         info = next((item for item in ctx.kernel_get_module_public_functions_atomic(viewer.module)
                      if item.name == viewer.backend), None) if ctx.kernel_module_exists_atomic(viewer.module) else None
         if info is None:
             raise LookupError(f'у модуля «{viewer.module}» нет функции «{viewer.backend}»')
-        kwargs = {'api': api} if 'api' in info.signature else {}
+        kwargs = {'api': ViewerApi(chunk)} if 'api' in info.signature else {}
         return await ctx.kernel_call_module_function_async(viewer.module, viewer.backend, chunk_id, op, args, **kwargs)
-
-
-def load_backend(viewer):
-    """`backend.py` просмотрщика — модулем под своим именем (модуль-поставщик — доверенный код целиком, арх gui §4;
-    как файлы команд у safe_shell). Нет `render` — ошибка поставщика."""
-    path = os.path.join(viewer.folder, BACKEND_FILE)
-    spec = importlib.util.spec_from_file_location(f'gui_viewer_backend_{viewer.module}_{viewer.name}', path)
-    if spec is None or spec.loader is None:
-        raise FileNotFoundError(path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    if not callable(getattr(module, RENDER, None)):
-        raise AttributeError(f'в {BACKEND_FILE} просмотрщика «{viewer.id}» нет render')
-    return module
 
 
 def assemble(index, styles, scripts):

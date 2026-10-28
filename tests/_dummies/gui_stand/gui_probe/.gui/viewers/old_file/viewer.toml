@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# бекенд-часть файлом backend.py больше не принимается (решение владельца 28.10) — просмотрщик негоден, оповещением
+types = ["text/x-probe-old"]

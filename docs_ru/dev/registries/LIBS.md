@@ -5,7 +5,7 @@
 | cipher | kernel | — | — | — | НЕТ |  |
 | settings_markup | kernel | — | — | — | НЕТ |  |
 | yaml | kernel | — | — | — | НЕТ |  |
-| archivelib | archives |  |  | ready | да |  |
+| archivelib | archives | 2.1.0 |  | ready | да |  |
 | microbarcode | documents | 1.0.0 | поставка microbarcode 1.0.0 (чистка), 27.10 | ready | да |  |
 | microdocx | documents | 1.2.0 | поставка семейства microdoc 1.2.0, 28.10 | ready | да |  |
 | microimg | documents | 1.4.0 |  | ready | да |  |

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Архивы", en = "Archives" }
+summary = { ru = "Архивы в ленте: система узнаёт их по байтам, показывает содержимое без распаковки, вынимает нужные файлы, проверяет целостность и собирает новые архивы.", en = "Archives in the feed: the system recognises them by their bytes, shows what is inside without extracting, takes out the files that are needed, checks integrity and builds new archives." }

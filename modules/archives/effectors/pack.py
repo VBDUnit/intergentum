@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Извлечение и сборка (арх §9) — в пуле воркеров.
+
+**Извлечение** — немаршрутизируемый конвертер `converter_<подсказка>_extract` на каждый формат (решение владельца
+28.10, как у документов): вход — архив, выход — члены отдельными чанками. Что лежит в архиве, заранее неизвестно, а
+в воркере ядра нет — тип узнать нечем: подсказка вынутого — «двоичные данные», расширение — настоящее, из имени члена
+(решение владельца 28.10, В2); тип по байтам узнают те, кто чанк откроет. Видимое имя — имя члена: идентификаторы с
+хвостом рождает тул в процессе системы (в воркере генератора идентификаторов нет) и передаёт параметром. Мета
+вынутого — `archives.extracted_from` (полулокальная): из какого архива и под каким именем внутри.
+
+**Сборка** — кодировщик с универсальным входом (решение владельца 28.10, В1): набор чанков любых типов → архив; по
+кодировщику на формат записи библиотеки. Имена и время членов — параметрами, пустые папки — параметром `dirs`."""
+from kernel.entities.meta import AREA_SEMILOCAL
+from kernel.multimodal import (EXECUTION_POOL_ONLY, UNIVERSAL_BINARY, UNIVERSAL_BINARY_AND_TEXT, Converter, Encoder,
+                               Field)
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
+from modules.archives import formats
+from modules.archives.effectors.common import PASSWORD, UNPACK_DURATION, ArchiveSession
+
+EXTRACTED_FROM = 'archives.extracted_from'
+#: Формат записи библиотеки → (часть имени кодировщика, подсказка выхода, расширение чанка). У `tar.gz` расширение —
+#: `gz`, а `.tar` остаётся в имени (хвосте) архива: расширение чанка — одно слово после последней точки.
+WRITERS = (('zip', 'zip', formats.ZIP.hint, 'zip'), ('tar', 'tar', formats.TAR.hint, 'tar'),
+           ('tar.gz', 'tar_gz', formats.GZIP.hint, 'gz'), ('tar.bz2', 'tar_bz2', formats.BZIP2.hint, 'bz2'),
+           ('tar.xz', 'tar_xz', formats.XZ.hint, 'xz'), ('gz', 'gzip', formats.GZIP.hint, 'gz'),
+           ('bz2', 'bzip2', formats.BZIP2.hint, 'bz2'), ('xz', 'xz', formats.XZ.hint, 'xz'))
+BY_FORMAT = {fmt: (part, hint, extension) for fmt, part, hint, extension in WRITERS}
+
+
+class ExtractSession(ArchiveSession):
+    """Вынуть члены `members` (пусто — все файлы) отдельными чанками в порядке списка."""
+
+    STRUCTURED = False
+
+    def run(self, archive, parameters):
+        from kernel.entities.identifiers import ChunkId
+        from modules.archives import engine
+        names = list(parameters['members']) or [m['name'] for m in engine.members(archive)
+                                                if not m['is_dir'] and m['kind'] == 'file']
+        identifiers = list(parameters['identifiers'])
+        made = []
+        for index, name in enumerate(names):
+            data = engine.read_member(archive, name)
+            extension = engine.split_name(name)[1] or 'bin'
+            identifier = ChunkId.parse(identifiers[index]) if index < len(identifiers) else None
+            chunk = DetachedBinaryChunk(data, type_hint=formats.MEMBER_HINT, extension=extension,
+                                        identifier=identifier)
+            chunk.meta.set(AREA_SEMILOCAL, EXTRACTED_FROM, {'archive': parameters['source'], 'member': name})
+            made.append(chunk)
+        return made
+
+
+class CreateSession(ArchiveSession):
+    """Собрать архив формата `format` из входных чанков (`names` — имена внутри, `mtimes` — время, `dirs` — пустые
+    папки); имена проверяет библиотека: `../evil` в архив не попадёт."""
+
+    STRUCTURED = False
+
+    async def process(self, input, parameters):
+        from modules.archives import engine
+        chunks = input if isinstance(input, (list, tuple)) else [input]
+        names = list(parameters['names'])
+        mtimes = list(parameters['mtimes'])
+        if len(names) != len(chunks):
+            raise ValueError(f'names: one name per input chunk, got {len(names)} for {len(chunks)}')
+        items = [(name, None, None) for name in parameters['dirs']]
+        items += [(name, chunk, mtimes[index] if index < len(mtimes) else None)
+                  for index, (name, chunk) in enumerate(zip(names, chunks))]
+        from kernel.entities.identifiers import ChunkId
+        data = engine.create(items, parameters['format'], parameters['method'], parameters['level'])
+        identifier = ChunkId.parse(parameters['identifier']) if parameters['identifier'] else None
+        return DetachedBinaryChunk(data, type_hint=parameters['hint'], extension=parameters['extension'],
+                                   identifier=identifier)
+
+
+def effectors(settings, normalize):
+    """Конвертеры извлечения (по формату) → кодировщики (по формату записи)."""
+    extract = (PASSWORD, Field('members', 'list', default=[]), Field('identifiers', 'list', default=[]),
+               Field('source', 'str', default=''))
+    made = [Converter(name=f'converter_{normalize(fmt.hint)}_extract', session=ExtractSession,
+                      pairs={fmt.hint: formats.MEMBER_HINT}, universality=UNIVERSAL_BINARY, routable=False,
+                      lossy=False, execution=EXECUTION_POOL_ONLY, cost=100, max_duration=UNPACK_DURATION,
+                      parameters=extract)
+            for fmt in formats.ALL]
+    create = settings.create
+    for fmt, part, hint, extension in WRITERS:
+        made.append(Encoder(name=f'encoder_archive_{part}', session=CreateSession, output_types=(hint,),
+                            universality=UNIVERSAL_BINARY_AND_TEXT, lossless_compression=True,
+                            lossy_compression=False, routable=False, lossy=False, execution=EXECUTION_POOL_ONLY,
+                            cost=100, max_duration=UNPACK_DURATION,
+                            parameters=(Field('format', 'str', default=fmt), Field('hint', 'str', default=hint),
+                                        Field('extension', 'str', default=extension),
+                                        Field('names', 'list', default=[]), Field('mtimes', 'list', default=[]),
+                                        Field('dirs', 'list', default=[]), Field('identifier', 'str', default=''),
+                                        Field('method', 'str', default=create.default_method),
+                                        Field('level', 'int', default=create.default_level))))
+    return made

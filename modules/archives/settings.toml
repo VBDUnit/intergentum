@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль архивов (архитектура модуля archives §13). Потолков на «вредный вход» здесь нет и быть не должно: бомбы,
+# матрёшки и флуд гасит вегетативка библиотеки. Ниже — только объём ответа агенту и умолчания поведения.
+
+[module]
+name = "archives"
+
+[list]
+#@ title = { ru = "Членов архива в ответе", en = "Archive members in an answer" }
+#@ help = { ru = "Сколько членов archive_list и archive_tree показывают до сворачивания; остальное — числом.", en = "How many members archive_list and archive_tree show before folding; the rest is given as a count." }
+#@ default = 200
+max_members_in_answer = 200
+
+[extract]
+#@ title = { ru = "Файлов в ленту за один вызов", en = "Files into the feed per call" }
+#@ help = { ru = "Сколько файлов archive_extract отдаёт вложениями за раз; больше — сузить members или распаковать в папку (dest).", en = "How many files archive_extract returns as attachments at once; for more, narrow members or extract to a folder (dest)." }
+#@ default = 50
+max_chunks_per_call = 50
+#@ title = { ru = "Перезаписывать существующие файлы", en = "Overwrite existing files" }
+#@ help = { ru = "Умолчание аргумента overwrite при распаковке в папку.", en = "Default of the overwrite argument when extracting to a folder." }
+#@ default = "false"
+default_overwrite = "false"
+
+[create]
+#@ title = { ru = "Формат архива по умолчанию", en = "Default archive format" }
+#@ help = { ru = "Что archive_create собирает, если формат не назван. rar и 7z не создаются.", en = "What archive_create builds when no format is named. rar and 7z are not created." }
+#@ type = "choice"
+#@ options = ["zip", "tar", "tar.gz", "tar.bz2", "tar.xz"]
+#@ default = "zip"
+default_format = "zip"
+#@ title = { ru = "Метод сжатия zip", en = "Zip compression method" }
+#@ type = "choice"
+#@ options = ["deflate", "store"]
+#@ default = "deflate"
+default_method = "deflate"
+#@ title = { ru = "Уровень сжатия", en = "Compression level" }
+#@ help = { ru = "0 — без сжатия, 9 — сильнее и медленнее.", en = "0 means no compression, 9 is stronger and slower." }
+#@ min = 0
+#@ max = 9
+#@ default = 6
+default_level = 6
+
+[tokens]
+#@ title = { ru = "Цена плашки архива в контексте, токенов", en = "Cost of an archive stub in context, tokens" }
+#@ help = { ru = "Архив уходит модели плашкой с именем файла; содержимое агент смотрит тулами.", en = "An archive reaches the model as a stub with its file name; the agent looks inside with tools." }
+#@ default = 40
+stub_tokens = 40

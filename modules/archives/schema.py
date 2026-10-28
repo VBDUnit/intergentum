@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Схема настроек модуля архивов (арх §13) — валидирует ядро (`kernel_get_module_settings_atomic(schema)`).
+
+Потолков на вредный вход нет (арх §13): этим занимается вегетативка библиотеки. Кэпы — про объём ответа агенту."""
+import dataclasses
+
+
+@dataclasses.dataclass
+class ListSettings:
+    max_members_in_answer: int = 200
+
+
+@dataclasses.dataclass
+class ExtractSettings:
+    max_chunks_per_call: int = 50
+    default_overwrite: str = 'false'
+
+
+@dataclasses.dataclass
+class CreateSettings:
+    default_format: str = 'zip'
+    default_method: str = 'deflate'
+    default_level: int = 6
+
+
+@dataclasses.dataclass
+class TokensSettings:
+    # Архив уходит модели плашкой (арх §6): цена в контексте — плашка, не содержимое.
+    stub_tokens: int = 40
+
+
+@dataclasses.dataclass
+class ArchivesSettings:
+    list: ListSettings = dataclasses.field(default_factory=ListSettings)
+    extract: ExtractSettings = dataclasses.field(default_factory=ExtractSettings)
+    create: CreateSettings = dataclasses.field(default_factory=CreateSettings)
+    tokens: TokensSettings = dataclasses.field(default_factory=TokensSettings)
