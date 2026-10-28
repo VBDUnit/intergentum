@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Стенд модуля ролей, часть «стоковые роли» (навык `roles` §11–§12): стоковая роль `concierge` — файл роли по
+формату; права — ровно на тулы консьержа, у каждого права ограничены все аргументы тула (имена — по регистрациям
+тулов); каждое ограничение — дерево движка ядра; конвенция ролей соблюдена (узнать родителя, писать предку и
+потомку). Консьерж модель субагентам не выбирает: `provider`, `model`, `generation_params` у него не разрешены."""
+import os
+
+from tests.stand.roles._support import SOURCE_DIR, RolesStandCase
+
+CONCIERGE = os.path.join(SOURCE_DIR, '.roles', 'concierge.md')
+#: Аргументы тулов консьержа — по их регистрациям (`modules/roles/tools/agents.py`, `agent_room.py`,
+#: `modules/basic_tools/tools/deliver.py`, `parent.py`, `tree.py`, `modules/inference/tools/finish_task.py`).
+EXPECTED = {
+    'create_agent': {'role', 'task', 'attachments', 'additional_roles'},
+    'create_agent_room': {'role', 'task', 'attachments', 'additional_roles', 'isolation'},
+    'send_message': {'target_activity_id', 'text', 'chunks'},
+    'send_message_interroom': {'target_activity_id', 'text', 'chunks'},
+    'get_alive_parent_id': {'wait_ack_sec'},
+    'list_descendants': {'max_generations', 'agents', 'tools', 'rooms'},
+    'finish_task': {'answer'},
+}
+NOT_GIVEN = {'provider', 'model', 'generation_params'}
+
+
+class ConciergeRoleTest(RolesStandCase):
+    def role(self):
+        with open(CONCIERGE, encoding='utf-8') as stream:
+            return self.code('rolefile').parse(self.code('state').CTX, stream.read())
+
+    async def test_header(self):
+        role = self.role()
+        self.assertEqual(role.name, 'concierge')
+        self.assertEqual(set(role.titles), {'ru', 'en'})
+        self.assertEqual(set(role.description), {'ru', 'en'})
+        words = len(role.description['en'].split())
+        self.assertTrue(25 <= words <= 60, f'описание — 25–60 слов, сейчас {words}')
+        self.assertEqual(role.deny, ())
+
+    async def test_rights_cover_every_argument_of_the_tools(self):
+        rights = {right['tool']: set(right.get('arguments', {})) for right in self.role().tools}
+        self.assertEqual(rights, EXPECTED)
+        for tool in ('create_agent', 'create_agent_room'):
+            self.assertFalse(rights[tool] & NOT_GIVEN, 'модель субагентам консьерж не выбирает')
+
+    async def test_every_constraint_is_a_tree_of_the_kernel(self):
+        rules = self.kernel.rules
+        for right in self.role().tools:
+            for name, argument in right.get('arguments', {}).items():
+                with self.subTest(tool=right['tool'], argument=name):
+                    tree = rules.kernel_parse_assertion_tree_non_atomic(argument['constraint'], format='yaml',
+                                                                        strict=True)
+                    self.assertEqual(tree.issues, (), f'{right["tool"]}.{name}: {tree.issues}')
+
+    async def test_convention_up_and_down(self):
+        rights = {right['tool']: right for right in self.role().tools}
+        up_and_down = rights['send_message']['arguments']['target_activity_id']['constraint']
+        self.assertIn('activity.is_ancestor_of_caller', up_and_down)
+        self.assertIn('activity.is_descendant_of_caller', up_and_down)
+        into_rooms = rights['send_message_interroom']['arguments']['target_activity_id']['constraint']
+        self.assertIn('activity.is_descendant_of_caller', into_rooms)
+        self.assertIn('across_rooms: true', into_rooms, 'субагент в своей комнате — сквозь комнаты, только вниз')
+        self.assertIn('get_alive_parent_id', rights)
+
+    async def test_builds_without_a_convention_warning(self):
+        # Стенд перед каждым тестом очищает `.roles` модуля ролей — стоковая роль кладётся туда, как в поставке. Базовых
+        # тулов и инференса на стенде нет: о праве на незарегистрированный тул модуль ролей честно предупреждает.
+        self.allow_loud('roles.unknown_tool_in_role')
+        with open(CONCIERGE, encoding='utf-8') as stream:
+            self.put_role('concierge.md', stream.read(), folder=self.own_shelf)
+        await self.call_async('roles_build', 'concierge')
+        loud = [n.payload for n in self.notifications(self.kernel, code='roles.convention')]
+        self.assertEqual(loud, [], str(loud)[:1500])
