@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # модуль инференса — политика конвертации
-tz = "TZ_phase2_02d_inference_politics"           # письмо контент-модулей 28.10
+area = "kernel"                                   # обобщённая копия чанка: kernel_copy_chunk_atomic
+tz = "TZ_kernel_copy_chunk"                       # решение владельца 28.10, вариант (б)

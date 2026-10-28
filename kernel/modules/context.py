@@ -17,6 +17,7 @@
 """
 import functools
 
+from kernel.entities.chunks import KEEP
 from kernel.action_context import identity_of
 from kernel.modules.doors import (async_door, atomic_door, check_context_doors, check_target, long_atomic_door,
                                   non_atomic_door)
@@ -1069,9 +1070,9 @@ class ModuleContext:
                             message_id, new_chunks, new_meta)
 
     @atomic_door
-    def kernel_copy_chunk_with_content_atomic(self, chunk, content, *, identifier=None):
-        return self._invoke(self._kernel.activities.kernel_copy_chunk_with_content_atomic, chunk, content,
-                            identifier=identifier)
+    def kernel_copy_chunk_atomic(self, chunk, *, content=KEEP, type_hint=KEEP, extension=KEEP, identifier=None):
+        return self._invoke(self._kernel.activities.kernel_copy_chunk_atomic, chunk, content=content,
+                            type_hint=type_hint, extension=extension, identifier=identifier)
 
     @atomic_door
     def kernel_replace_message_content_atomic(self, activity_id, message_id, source_message, meta_mode):

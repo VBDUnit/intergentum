@@ -237,7 +237,7 @@ class CopyChunkTest(_Case):
         with as_module('inference'):
             chunk.meta.set(AREA_SEMILOCAL, 'inference.field', 'tool_calls')
         with as_module('recognizer'):
-            copy = self.acts.kernel_copy_chunk_with_content_atomic(chunk, '[secret]')
+            copy = self.acts.kernel_copy_chunk_atomic(chunk, content='[secret]')
         self.assertIsNot(copy, chunk)
         self.assertEqual((copy.text, copy.type_hint, copy.extension), ('[secret]', 'text/x-yaml', 'yaml'))
         self.assertEqual(copy.meta.all_pairs_raw(), chunk.meta.all_pairs_raw())
@@ -247,13 +247,52 @@ class CopyChunkTest(_Case):
         with as_module('tester'):
             chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'old', extension='bin')
             chunk.meta.set(AREA_GLOBAL, 'mark', 5)
-            copy = self.acts.kernel_copy_chunk_with_content_atomic(chunk, b'new body')
+            copy = self.acts.kernel_copy_chunk_atomic(chunk, content=b'new body')
         self.assertEqual(copy.try_read_all().tobytes(), b'new body')
         self.assertEqual(copy.meta.all_pairs_raw(), chunk.meta.all_pairs_raw())
 
     def test_kind_mismatch_is_type_error(self):
         with as_module('tester'), self.assertRaises(TypeError):
-            self.acts.kernel_copy_chunk_with_content_atomic(TextChunk('a'), b'bytes')
+            self.acts.kernel_copy_chunk_atomic(TextChunk('a'), content=b'bytes')
+
+    def test_new_type_hint_keeps_the_same_block(self):
+        with as_module('tester'):
+            chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'\x89PNG' + bytes(19), extension='bin')
+            chunk.meta.set(AREA_GLOBAL, 'mark', 9)
+            copy = self.acts.kernel_copy_chunk_atomic(chunk, type_hint='image/png')
+        self.assertIsNot(copy, chunk)
+        self.assertEqual(copy.body_token, chunk.body_token, 'тот же блок: байты не копировались')
+        self.assertEqual((copy.type_hint, copy.extension), ('image/png', 'bin'))
+        self.assertIsNone(chunk.type_hint, 'исходный не тронут')
+        self.assertEqual(copy.meta.all_pairs_raw(), chunk.meta.all_pairs_raw())
+        self.assertEqual(copy.try_read_all().tobytes(), chunk.try_read_all().tobytes())
+
+    def test_new_extension_and_identifier_keep_the_block(self):
+        from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+        with as_module('tester'):
+            chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'body', extension='bin')
+            identifier = new_identifier_with_custom_tail(ChunkId, 'renamed')
+            copy = self.acts.kernel_copy_chunk_atomic(chunk, extension='txt', identifier=identifier)
+        self.assertEqual(copy.body_token, chunk.body_token)
+        self.assertEqual(copy.extension, 'txt')
+        self.assertEqual(copy.id, identifier)
+
+    def test_nothing_given_is_a_copy_of_the_same_content(self):
+        with as_module('tester'):
+            chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'same', type_hint='x/y', extension='z')
+            copy = self.acts.kernel_copy_chunk_atomic(chunk)
+            text = TextChunk('words', type_hint='text/markdown', extension='md')
+            text_copy = self.acts.kernel_copy_chunk_atomic(text, type_hint='text/plain')
+        self.assertIsNot(copy, chunk)
+        self.assertEqual((copy.body_token, copy.type_hint, copy.extension), (chunk.body_token, 'x/y', 'z'))
+        self.assertEqual((text_copy.text, text_copy.type_hint, text_copy.extension), ('words', 'text/plain', 'md'))
+
+    def test_new_content_is_a_new_block(self):
+        with as_module('tester'):
+            chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'old', extension='bin')
+            copy = self.acts.kernel_copy_chunk_atomic(chunk, content=b'other', type_hint='a/b')
+        self.assertNotEqual(copy.body_token, chunk.body_token)
+        self.assertEqual((copy.try_read_all().tobytes(), copy.type_hint), (b'other', 'a/b'))
 
     def test_copy_then_compare_exchange_keeps_foreign_chunk_meta_in_the_feed(self):
         chunk = TextChunk('password: pw1992')
@@ -262,7 +301,7 @@ class CopyChunkTest(_Case):
             message_id = self.acts.kernel_add_message_atomic(self.root, Message((chunk,), author=self.root))
         with as_module('recognizer'):
             current = self.chunks(message_id)
-            new = (self.acts.kernel_copy_chunk_with_content_atomic(current[0], 'password: [hidden]'),)
+            new = (self.acts.kernel_copy_chunk_atomic(current[0], content='password: [hidden]'),)
             exchanged, _ = self.acts.kernel_compare_exchange_message_content_atomic(self.root, message_id, new, current)
         self.assertTrue(exchanged)
         stored = self.chunks(message_id)[0]
@@ -277,7 +316,9 @@ class SurfaceTest(_Case):
             self.assertTrue(callable(getattr(self.acts, name, None)), name)
             self.assertTrue(callable(getattr(ModuleContext, name, None)), f'ModuleContext.{name}')
             self.assertIn(f'after_{name}', MESSAGE_CHANGED_EVENTS)
-        self.assertTrue(callable(getattr(ModuleContext, 'kernel_copy_chunk_with_content_atomic', None)))
+        self.assertTrue(callable(getattr(ModuleContext, 'kernel_copy_chunk_atomic', None)))
+        self.assertIsNone(getattr(self.acts, 'kernel_copy_chunk_with_content_atomic', None), 'прежней двери нет')
+        self.assertIsNone(getattr(ModuleContext, 'kernel_copy_chunk_with_content_atomic', None))
         message = self.acts.kernel_get_message_atomic(self.root, self.message('a'))
         for name in METHODS:
             self.assertTrue(callable(getattr(message, name, None)), f'Message.{name}')
@@ -301,7 +342,7 @@ class VisibleNameTest(_Case):
     def replace_with_copy(self, message_id, content):
         with as_module('tester'):
             current = self.chunks(message_id)
-            copy = self.acts.kernel_copy_chunk_with_content_atomic(current[0], content)
+            copy = self.acts.kernel_copy_chunk_atomic(current[0], content=content)
             exchanged, _ = self.acts.kernel_compare_exchange_message_content_atomic(self.root, message_id, (copy,),
                                                                                     current)
         self.assertTrue(exchanged)

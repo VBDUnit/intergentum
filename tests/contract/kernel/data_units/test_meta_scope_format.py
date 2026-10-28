@@ -132,7 +132,7 @@ class CopiesDoNotCarryScopesTest(UnitsContractCase):
             chunk = kernel.activities.kernel_get_message_atomic(root, mid).chunks_non_atomic()[0]
             with chunk.meta.scope(AREA_GLOBAL, KEY):
                 chunk.meta.increment(AREA_GLOBAL, KEY)
-                copy = kernel.activities.kernel_copy_chunk_with_content_atomic(chunk, 'новый')
+                copy = kernel.activities.kernel_copy_chunk_atomic(chunk, content='новый')
                 kernel.activities.kernel_concatenate_text_chunks_atomic(root, mid)
                 merged = kernel.activities.kernel_get_message_atomic(root, mid).chunks_non_atomic()[0]
                 self.assertIsNot(merged, chunk)
