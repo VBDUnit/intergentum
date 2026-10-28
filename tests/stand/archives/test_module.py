@@ -121,20 +121,13 @@ class AssertionsStand(ArchivesStandCase):
 class ViewerStand(ArchivesStandCase):
     async def test_tree_and_info_by_public_function(self):
         viewer = importlib.import_module(f'modules.{MODULE}.public.viewer')
-
-        class Api:
-            def __init__(self, data):
-                self.data, self.type_hint, self.size = data, 'application/zip', len(data)
-
-            async def read_all_async(self, limit=None):
-                return self.data
-
-        data = zip_bytes({'docs/readme.txt': b'hello', 'b.txt': b'b'})
-        kind, info = await viewer.render_archive_view('chunk', 'info', {}, Api(data))
+        api_of = importlib.import_module('modules.gui.server.viewers').ViewerApi
+        archive = self.chunk(zip_bytes({'docs/readme.txt': b'hello', 'b.txt': b'b'}), 'application/zip', 'zip')
+        kind, info = await viewer.render_archive_view('chunk', 'info', {}, api_of(archive))
         self.assertEqual((info['format'], info['file_count'], info['size_bytes']), ('zip', 2, 6))
-        kind, tree = await viewer.render_archive_view('chunk', 'tree', {}, Api(data))
+        kind, tree = await viewer.render_archive_view('chunk', 'tree', {}, api_of(archive))
         self.assertEqual({member['name'] for member in tree['members']}, {'docs/readme.txt', 'b.txt'})
-        kind, refused = await viewer.render_archive_view('chunk', 'tree', {}, Api(b'nope'))
+        kind, refused = await viewer.render_archive_view('chunk', 'tree', {}, api_of(self.chunk(b'nope')))
         self.assertEqual(refused, {'error': 'not_archive'})
         self.assertTrue(PASSWORD)
 

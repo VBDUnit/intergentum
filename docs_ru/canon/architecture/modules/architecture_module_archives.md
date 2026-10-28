@@ -74,13 +74,11 @@ TyphonHeavy/Python    для фасада — НЕ обязателен
 
 ```
 [[conversion]]
-when   = "chunk.type == 'application/zip'
-          OR chunk.type == 'application/x-tar'
-          OR chunk.type startswith 'application/x-7z'
-          OR chunk.type == 'application/vnd.rar'
-          OR chunk.type == 'application/gzip'"
+when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["application/zip", "application/x-tar", "application/x-7z-compressed", "application/vnd.rar", "application/gzip", "application/x-bzip2", "application/x-xz", "application/x-cpio", "application/x-archive"] } }
 action = "stub"
 ```
+
+**[🔧 v26.138: по коду модуля инференса 28.10]** Условие — дерево утверждений по полю `type` (тип по байтам, арх инференса §7.3), а не по подсказке: подсказка у вложенного архива — «двоичные данные».
 
 ⚠ **Всегда заглушка.** Архив — контейнер, разворачивать его в промпт бессмысленно и разорительно: содержимое агент получает тулами, когда оно нужно.
 

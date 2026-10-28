@@ -7,8 +7,6 @@ al.open(source) сам определяет формат по первым ба�
 верит), при необходимости оборачивает поток инфляцией gzip/bzip2/xz и отдаёт
 читателя формата. Сжатый поток без контейнера внутри — одиночный файл.
 """
-import os
-
 from ..io import SingleFileVolume, DecompressedStream
 from ..codec import make_inflate
 from ..veg import Creature, Limits
@@ -166,7 +164,7 @@ def open(source, serotonin_mult=1.0, cortisol_mult=1.0, limits=None,
         if isinstance(source, (bytes, bytearray)):
             src_name = None
         elif isinstance(source, str) or hasattr(source, "__fspath__"):
-            src_name = os.fspath(source)
+            src_name = source if isinstance(source, str) else source.__fspath__()
         else:
             src_name = getattr(source, "name", None)
         member = guess_member_name(src_name, gzip_head=head)
