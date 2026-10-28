@@ -15,13 +15,14 @@
 import asyncio
 import copy
 import dataclasses
+import functools
 import inspect
 import os
 import traceback
 
 from kernel import system_acts
-from kernel.action_context import (ActionFrame, FRAME_MODULE_FUNCTION, FRAME_PUBLIC_FUNCTION, FRAME_TASK, current_identity,
-                                   current_module, frame_scope)
+from kernel.action_context import (ActionFrame, FRAME_MODULE_FUNCTION, FRAME_PUBLIC_FUNCTION, FRAME_TASK, KERNEL_IDENTITY,
+                                   current_identity, current_module, frame_scope)
 from kernel.atomic import KernelGateError, atomic_operation
 from kernel.blocks import normalize_path
 from kernel.acts.errors import ActNotRegisteredError, ActRegistrationError
@@ -31,24 +32,28 @@ from kernel.events import declare_operation_events
 from kernel.registry import emit_registry_after, emit_registry_before
 from kernel.events.errors import EventKindError, SubscriptionError
 from kernel.lib.names import check_identifier, check_not_kernel_name
-from kernel.lib.settings_text import join_text, parse_toml, split_text
-from kernel.lib.toml_update import TomlUpdateError
+from kernel.settings import KERNEL_DEFAULTS_PATH
+from kernel.lib.settings_markup import blocks, matches_secret, scan, secret_patterns
+from kernel.lib.settings_text import parse_toml
+from kernel.lib.toml_update import update_values
 from kernel.lib.validation import ValidationError, validate
 from kernel.integrity import IntegrityChecker, digest
 from kernel.acts import names as act_names
 from kernel.modules import discovery, loader, protected, remote
 from kernel.modules import protected_remote, settings_secrets
 from kernel.modules.protected_container import ProtectedContainerBridge
+from kernel.modules.settings_model import KERNEL_SECTION_MODULE, Settings, build_settings
+from kernel.modules.settings_store import SettingsStore, render_current, settings_section
 from kernel.modules.settings_watch import SettingsWatcher
 from kernel.modules.context import (JOURNAL_ACT, JOURNAL_ASSERTION, JOURNAL_CAPTURE_CONTEXT, JOURNAL_EFFECTOR, JOURNAL_EVENT_KIND,
                                     JOURNAL_FS_WATCHER, JOURNAL_REQUEST_HANDLER, JOURNAL_RUN_HOLD, JOURNAL_ACT_BLOCK, JOURNAL_STDIO_HANDLE,
                                     JOURNAL_PUBLIC_FUNCTION, JOURNAL_SHADOW, JOURNAL_SUBSCRIPTION, JOURNAL_TOOL,
                                     ModuleContext)
-from kernel.modules.errors import (ProtectedSettingsError, ProtectedSettingsFileError, ModuleContextTransferError, ModuleLoadError, ModuleNotLoadedError, SettingsChangedError, SettingsSecretTextError, SettingsTextError,
+from kernel.modules.errors import (ProtectedSettingsError, ProtectedSettingsFileError, ModuleContextTransferError, ModuleLoadError, ModuleNotLoadedError,
                                    ModuleSettingsError, ModuleUnloadingError, ModulesAlreadyLoadedError,
                                    PublicFunctionClassError, PublicFunctionNotFoundError,
                                    PublicFunctionRegistrationError)
-from kernel.modules.model import (ALL_MODULES_LOADED, KERNEL_SETTINGS_TARGET, MODULE_SETTINGS_CHANGED, ModuleSettingsChangedPayload, FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_CLASSES, PREPARE_UNLOAD, SettingsStamp, SettingsText, SettingsWriteOutcome,
+from kernel.modules.model import (ALL_MODULES_LOADED, KERNEL_SETTINGS_TARGET, MODULE_SETTINGS_CHANGED, ModuleSettingsChangedPayload, FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_CLASSES, PREPARE_UNLOAD, SettingsWriteOutcome,
                                   FUNCTION_NON_ATOMIC, KERNEL_SECTIONS, MODULE_LOADED, MODULE_LOADING,
                                   MODULE_UNLOADED, MODULE_UNLOADING, SETTINGS_FILE, STATE_DISABLED, STATE_DISCOVERED, STATE_LOADING,
                                   STATE_FAILED, STATE_LOADED, STATE_MISSING, STATE_UNLOADED, STATE_UNLOADING, STATES,
@@ -58,7 +63,6 @@ from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.registry import EntityRegistry, wait_idle_async
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_detached_kernel_task
-from kernel.toml_file import TomlFileUpdater
 from kernel.tools.errors import ToolInUseError, ToolNotFoundError
 from sync import settings as sync_settings
 from sync.async_floor import AsyncAutoResetEvent
@@ -75,6 +79,32 @@ from kernel.rules.errors import AssertionRegistrationError
 
 #: Метасловарь модуля (ТЗ 1.15и, пакет В: для любого словаря — событие ядра).
 CHANGE_MODULE_META = declare_operation_events('kernel_change_module_meta_atomic')
+
+
+#: Значения нет (не путать с `None` — у настроек ядра это законное значение).
+_ABSENT = object()
+
+
+def _leaf_paths(tree, path=()):
+    """Пути листьев дерева (части — как в дереве)."""
+    out = []
+    for key, value in tree.items():
+        if isinstance(value, dict):
+            out.extend(_leaf_paths(value, path + (key,)))
+        else:
+            out.append(path + (key,))
+    return out
+
+
+def _leaves(tree, path=()):
+    """Пары «путь листа → значение»."""
+    out = []
+    for key, value in tree.items():
+        if isinstance(value, dict):
+            out.extend(_leaves(value, path + (key,)))
+        else:
+            out.append((path + (key,), value))
+    return out
 
 
 def _changed_keys(before, after):
@@ -179,16 +209,19 @@ class KernelModuleManager(KernelSubsystem):
         #: Живые фоновые задачи модулей: номер → (модуль, ручка) — до `unload(ctx)` их отменяют и дожидаются.
         self._module_tasks = ConcurrentDict('modules.tasks')
         self._module_task_ids = Atomic(0)
-        #: Записи `settings.toml` модулей — одна процедура с замком на путь (ТЗ 1.15ж, пакет 1.12).
-        self._settings_files = TomlFileUpdater(kernel, 'modules.settings_files')
+        #: Текущие настройки в папке пользователя (ТЗ `TZ_kernel_settings_storage_and_timers`): пути, чтение, запись.
+        self._settings_store = SettingsStore(kernel, self._notify)
+        #: Слитые значения целей, с которыми сравнивается следующее изменение файлов (`None` — ядро).
+        self._settings_seen = ConcurrentDict('modules.settings_seen')
         #: Наблюдатель файлов настроек (ТЗ `TZ_kernel_settings_live` К3): изменение → событие, решает модуль.
-        self._settings_watch = SettingsWatcher(kernel, self._settings_files, self._settings_file_changed_async,
+        self._settings_watch = SettingsWatcher(kernel, self._settings_store, self._settings_file_changed_async,
                                                self._notify)
 
     # --- сборка ---
 
     def _start(self):
         self._settings_watch.bind_acts()
+        self._settings_store.bind_acts()
         platform = self._kernel.acts.kernel_get_act_atomic(act_names.PLATFORM_ACT_NAME).run().value
         self._case_insensitive_paths = platform.system == 'Windows'
         self._protected.bind_acts(self._kernel.acts)
@@ -303,29 +336,51 @@ class KernelModuleManager(KernelSubsystem):
     # --- настройки на ходу (ТЗ `TZ_kernel_settings_live` К3; решение архитектора 21.10) ---
 
     def _watch_settings(self, records):
-        """Поставить под наблюдение файлы настроек загруженных модулей и файл ядра (если у процесса он есть); с чем
-        сравнивать — с тем, что прочитано при загрузке (у ядра — прочитать сейчас)."""
-        exists = self._kernel.acts.kernel_get_act_atomic(act_names.FS_FILE_EXISTS_ACT_NAME)
+        """Поставить под наблюдение оба файла каждой цели — умолчания (их меняет `git pull`) и текущий (его может ещё не
+        быть); с чем сравнивать — слитые значения на момент загрузки."""
         for record in records.values():
-            path = os.path.join(record.path, SETTINGS_FILE)
-            if record.state == STATE_LOADED and exists.run(path).value:
-                self._settings_watch.watch(path, record.name, copy.deepcopy(record.settings))
-        launch = self._kernel.launch_configuration
-        path = launch.settings_path if launch is not None else None
-        if path is not None and exists.run(path).value:
-            data = self._kernel.acts.kernel_get_act_atomic(act_names.FS_FILE_READ_ACT_NAME).run(path).value
-            values, failure = parse_toml(split_text(bytes(data))[0])
-            if failure is None:
-                self._settings_watch.watch(path, None, values)
+            if record.state == STATE_LOADED:
+                self._settings_seen.set(record.name, copy.deepcopy(record.settings))
+                self._settings_watch.watch(os.path.join(record.path, SETTINGS_FILE), record.name)
+                self._watch_current(record.name)
+        if self._kernel.launch_configuration is not None:
+            self._settings_seen.set(KERNEL_SETTINGS_TARGET, self._kernel_values())
+            self._settings_watch.watch(KERNEL_DEFAULTS_PATH, None)
+            self._watch_current(None)
 
-    async def _settings_file_changed_async(self, target, values, previous):
-        """Файл изменился и разобран: у ядра — применить своё (`KernelConfig`), затем событие; у модуля — под замком."""
+    def _watch_current(self, target):
+        path = self._settings_store.current_path(target)
+        if path is not None:
+            self._settings_watch.watch(path, target)
+
+    def _kernel_values(self):
+        """Слитые значения ядра (умолчания поставки и текущий файл) — словарь имён `KernelSettings`."""
+        settings = self._build_settings(None, with_current=True, caller=KERNEL_IDENTITY)[0]
+        return settings.values()
+
+    async def _settings_file_changed_async(self, target):
+        """Файл цели изменился: слить заново и, если значения другие, — у ядра применить своё (`KernelConfig`), затем
+        событие; у модуля — событие под замком."""
+        key = KERNEL_SETTINGS_TARGET if target is None else target
+        if target is not None:
+            record = self._registry.get(target.casefold())
+            if record is None or record.state != STATE_LOADED:
+                return
+            await self._harvest_current_secrets_async(target)
+        settings = (await run_blocking(functools.partial(self._build_settings, target, with_current=True, caller=KERNEL_IDENTITY,
+                                       report=True), sanity=self._settings_sanity()))[0]
+        values = settings.values()
+        found, previous = self._settings_seen.try_get(key)
+        previous = previous if found else {}
+        if values == previous:
+            return
+        self._settings_seen.set(key, copy.deepcopy(values))
         if target is None:
-            await self._kernel.config.apply_file_values_async(values)
+            # Ядру — только изменившиеся имена: живой объект настроек мог собраться не из этих файлов (встраивание).
+            changed = {name: value for name, value in values.items() if previous.get(name, _ABSENT) != value}
+            await self._kernel.config.apply_file_values_async(changed)
             self._kernel_settings_changed_atomic(values, previous)
         else:
-            text, _bom, _newline = await self._harvest_secrets_async(target)
-            values = parse_toml(text)[0] or values
             self._module_settings_changed_atomic(target, values, previous)
 
     @atomic_operation('modules.kernel_settings_changed')
@@ -875,15 +930,21 @@ class KernelModuleManager(KernelSubsystem):
         if not protected.is_store_file_name(name):
             return None
         for record in self._registry.values():
-            if normalize_path(record.path, self._case_insensitive_paths) == folder:
+            if folder in (normalize_path(record.path, self._case_insensitive_paths),
+                          normalize_path(self._protected_folder(record.name), self._case_insensitive_paths)):
                 raise ProtectedSettingsFileError(f'{act_name}: {path} — файл защищённых настроек модуля '
                                                  f'«{record.name}», для публичных fs.* закрыт')
         return None
 
     # --- защищённые настройки модулей (ТЗ `TZ_kernel_protected_settings` §2.2–§2.3) ---
 
-    def _protected_folder(self, name):
-        return self._record(name).path
+    def _protected_folder(self, name, module_path=None):
+        """Папка файлов защищённых настроек модуля: `<папка настроек>/modules/<модуль>`; у ядра без папки настроек
+        (встроенное, тесты) — папка модуля, как прежде."""
+        folder = self._settings_store.folder_of(name)
+        if folder is not None:
+            return folder
+        return module_path if module_path is not None else self._record(name).path
 
     def _protected_step_sanity(self):
         """Ожидание шага в пуле: ожидание замка записи и чтение с записью — каждое не дольше срока замка."""
@@ -1058,81 +1119,246 @@ class KernelModuleManager(KernelSubsystem):
         report_boundary(self._kernel, error, ErrorKind.BACKGROUND_TASK_ERROR, culprit=module,
                         where=f'задача «{name}» модуля «{module}»')
 
-    async def kernel_update_module_settings_async(self, name, changes):
-        """Заменить значения `settings.toml` модуля по месту (ТЗ §1 п.7) актами от имени вызывающего
-        (`kernel/toml_file.py`: замок на путь, временный файл и переименование); копию модуля ядро не подменяет —
-        запись ловит наблюдатель настроек, и модуль решает по событию (К3); секции ядра (`[module]`,
-        `[tool_timeouts]`) не пишутся."""
-        record = self._record(name)
-        changes = dict(changes)
-        for section, key in changes:
-            if not isinstance(section, str) or section.casefold() in KERNEL_SECTIONS:
-                raise ModuleSettingsError(f'секция [{section}] принадлежит ядру — через настройки модуля не пишется')
-        path = os.path.join(record.path, SETTINGS_FILE)
-        data = await self._settings_files.read_bytes_async(path)
-        in_file = {leaf.path: leaf.value for leaf in settings_secrets.leaves(split_text(data)[0])} if data else {}
-        for (section, key), value in tuple(changes.items()):
-            key_path = (tuple(section.split('.')) if section else ()) + (key,)
-            if key_path not in in_file:
-                continue
-            if isinstance(value, str) and value != settings_secrets.MASK:
-                await self._put_secret_async(name, key_path, value)
-            # Секрет в файле — всегда `""`: писать нечего, кроме вписанного руками и ещё не забранного (его затереть,
-            # иначе следующий проход заберёт старое поверх нового). Маска — «не менять».
-            if in_file[key_path] not in ('', settings_secrets.MASK):
-                changes[(section, key)] = ''
-            else:
-                del changes[(section, key)]
-        if not changes:
-            return
-        try:
-            await self._settings_files.update_async(path, changes)
-        except TomlUpdateError as error:
-            raise ModuleSettingsError(f'настройки модуля «{name}»: {error}') from None
+    # --- настройки: умолчания в поставке, текущие в папке пользователя (ТЗ `TZ_kernel_settings_storage_and_timers`) ---
+    # Пять дверей: копия текущих (`kernel_read_settings_async`), запись изменённой копии (`kernel_write_settings_async`),
+    # одно секретное поле (`kernel_set_settings_secret_async`), копия умолчаний (`kernel_read_default_settings_async`),
+    # папка настроек (`kernel_get_settings_dir_atomic`). Ядро — теми же дверями, `target=None`.
 
-    # --- секретные поля файлов настроек (ТЗ `TZ_kernel_protected_settings` §2.8; решение 26.10, вариант (б)) ---
-    # Значение — в защищённых настройках модуля по пути (`settings.toml`, путь ключа); в файле — `""`; наружу —
-    # маска у заданного. Вписанное руками забирает только корневой мир: ребёнок на этой машине делит файл с
-    # родителем (тот забрал при своей загрузке), у контейнера файл родителя только на чтение.
+    @atomic_operation('modules.get_settings_dir')
+    def kernel_get_settings_dir_atomic(self):
+        """Папка настроек пользователя (её пользуются двери настроек; `None` — ядро без папки)."""
+        return self._settings_store.settings_dir()
+
+    def _defaults_path(self, target):
+        if target is None:
+            return KERNEL_DEFAULTS_PATH
+        return os.path.join(self._record(target).path, SETTINGS_FILE)
+
+    def _defaults_text(self, target, path):
+        try:
+            text = self._settings_store.read_text(path)
+        except UnicodeDecodeError as error:
+            raise ModuleSettingsError(f'умолчания настроек «{path}» не в UTF-8: {error}') from None
+        if text is None:
+            if target is None:
+                raise ModuleSettingsError(f'файла умолчаний настроек ядра «{path}» нет — поставка неполна')
+            return ''                                    # модуль без настроек: умолчаний нет
+        return text
+
+    def _secrets_set(self, target):
+        """Пути заданных секретов модуля (строками) — из его защищённых настроек; у ядра секретов нет."""
+        if target is None:
+            return frozenset()
+        tree = self._protected.load(target, self._protected_folder(target), sync=False)
+        found, secrets = protected.get_at(tree, (settings_secrets.SECRETS_ROOT,))
+        return frozenset(_leaf_paths(secrets)) if found and isinstance(secrets, dict) else frozenset()
+
+    def _storage(self):
+        return self._kernel.settings.settings_storage
+
+    def _build_settings(self, target, *, with_current, caller, report=False):
+        """Собрать копию настроек цели синхронно (акты; зовётся в пуле потоков): умолчания, текущий файл, секреты."""
+        from kernel.config import config_class_of       # конфиг ядра стоит на менеджере модулей — импорт здесь
+        if target is not None:
+            self._record(target)
+        store = self._settings_store
+        defaults_path = self._defaults_path(target)
+        defaults_text = self._defaults_text(target, defaults_path)
+        current = self._current_values(target) if with_current else {}
+        settings, merged = build_settings(
+            target=target, defaults_text=defaults_text, current_values=current, storage=self._storage(),
+            defaults_path=defaults_path, current_path=store.current_path(target),
+            stamp=store.stamp(target, defaults_path), changed_since_start=store.was_written(store.current_path(target)),
+            secrets_set=self._secrets_set(target), apply_class=config_class_of if target is None else None,
+            caller=caller)
+        if report:
+            self._report_merge(target, merged)
+        return settings, defaults_text
+
+    def _current_values(self, target):
+        """Текущий файл цели без паспорта модуля: секция `[module]` в текущем файле не действует (WARNING)."""
+        values = self._settings_store.load_current(target)
+        if target is not None and KERNEL_SECTION_MODULE in values:
+            values = {key: value for key, value in values.items() if key != KERNEL_SECTION_MODULE}
+            self._notify(SEVERITY_WARNING, 'modules.settings_passport_in_current',
+                         f'в текущих настройках модуля «{target}» есть секция [module] — паспорт модуля берётся только '
+                         f'из поставки, секция не действует')
+        return values
+
+    def _report_merge(self, target, merged):
+        name = 'ядра' if target is None else f'модуля «{target}»'
+        for code, paths, what in (('modules.settings_key_obsolete', merged.obsolete,
+                                   'ключей уже нет в умолчаниях — значения не применяются'),
+                                  ('modules.settings_type_mismatch', merged.mismatched,
+                                   'значение не подходит типу умолчания — действует умолчание'),
+                                  ('modules.settings_key_missing', merged.missing,
+                                   'ключей нет в текущем файле (полная копия) — взяты из умолчаний')):
+            if paths:
+                listed = ', '.join('.'.join(str(part) for part in path) for path in paths)
+                self._notify(SEVERITY_WARNING, code, f'настройки {name}: {listed} — {what}')
+
+    def _settings_sanity(self):
+        return deadline_sanity(3 * self._kernel.settings.protected_settings_lock_deadline_sec, system_acts.monotonic,
+                               alive=self._kernel.is_alive)
+
+    async def kernel_read_settings_async(self, target):
+        """Копия текущих настроек цели (`target` — модуль либо `None` — ядро): умолчания поставки, поверх — текущий
+        файл из папки пользователя; разметка — из умолчаний; значений секретов нет. Копия — значение: её правки видны
+        только держателю, вступают — дверью записи. Вписанные руками в текущий файл секреты ядро сперва забирает."""
+        await self._harvest_current_secrets_async(target)
+        caller = current_identity()
+        return (await run_blocking(functools.partial(self._build_settings, target, with_current=True, caller=caller), sanity=self._settings_sanity()))[0]
+
+    async def kernel_read_default_settings_async(self, target):
+        """Копия умолчаний цели — файла поставки, без текущего файла (штамп — общий: копию можно записать)."""
+        caller = current_identity()
+        return (await run_blocking(functools.partial(self._build_settings, target, with_current=False, caller=caller), sanity=self._settings_sanity()))[0]
+
+    async def kernel_write_settings_async(self, settings):
+        """Записать изменённую копию: только изменённые в ней ключи, всегда в папку пользователя. Копия снимается на
+        входе; изменения перепроверяются по свежим умолчаниям; штамп — сверяется с диском под замком записи
+        (`SettingsChangedError`). Ядро: валидаторы `KernelSettings`, вето, `live` — сразу, `restart` — после перезапуска,
+        `fixed` — отказ. Модуль: всё — `pending`, применяет модуль по событию. Вернуть `SettingsWriteOutcome`."""
+        if not isinstance(settings, Settings):
+            raise TypeError(f'дверь записи настроек принимает копию Settings (из двери чтения), получено '
+                            f'{type(settings).__name__}')
+        copy_ = settings.copy()
+        target = copy_.target
+        changes = copy_.pending_changes()
+        caller = current_identity()
+        fresh, defaults_text = await run_blocking(functools.partial(self._build_settings, target, with_current=False, caller=caller), sanity=self._settings_sanity())
+        values, resets = {}, set()
+        for path, value in changes.values.items():
+            fresh.check_value(path, value)
+            root = copy_.entity_root(path)
+            if root is not None and root != path:
+                values[root] = copy_.get(root)               # набор сущностей хранится целиком
+            else:
+                values[path] = value
+        for path in changes.resets:
+            fresh.reset(path)
+            resets.add(path)
+        for path in changes.cleared:
+            fresh.clear_secret(path)
+        if not values and not resets and not changes.cleared:
+            return SettingsWriteOutcome(target, copy_.stamp, (), (), ())
+        names = tuple(sorted('.'.join(str(part) for part in path) for path in (*values, *resets)))
+        if target is None:
+            async def commit(accepted, accepted_resets):
+                render = self._commit_render(None, defaults_text, fresh, accepted, accepted_resets)
+                return await run_blocking(self._settings_store.commit, None, fresh.defaults_path, defaults_text, render,
+                                          copy_.stamp, sanity=self._settings_sanity())
+            defaults = parse_toml(defaults_text)[0] or {}
+            return await self._kernel.config.write_settings_async(values, resets, defaults, commit)
+        render = self._commit_render(target, defaults_text, fresh, values, resets)
+        stamp = await run_blocking(self._settings_store.commit, target, fresh.defaults_path, defaults_text, render,
+                                   copy_.stamp, sanity=self._settings_sanity())
+        for path in changes.cleared:
+            await self._put_secret_async(target, path, '')
+        return SettingsWriteOutcome(target, stamp, (), names, ())
+
+    def _commit_render(self, target, defaults_text, fresh, values, resets):
+        defaults = parse_toml(defaults_text)[0] or {}
+        entity_roots = frozenset(root for root in (fresh.entity_root(path) for path in (*values, *resets))
+                                 if root is not None)
+        storage = self._storage()
+
+        def render(current_text):
+            return render_current(current_text, storage=storage, defaults_text=defaults_text, defaults=defaults,
+                                  values=values, resets=resets, entity_roots=entity_roots)
+        return render
+
+    async def commit_kernel_settings_async(self, values):
+        """Записать значения настроек ядра в его текущий файл (зовёт `KernelConfig` под своим замком: проверки, вето и
+        классы применения уже пройдены). `values` — `{(имя,): значение}`."""
+        def build():
+            defaults_text = self._defaults_text(None, KERNEL_DEFAULTS_PATH)
+            fresh = build_settings(target=None, defaults_text=defaults_text, current_values={},
+                                   storage=self._storage(), defaults_path=KERNEL_DEFAULTS_PATH,
+                                   current_path=self._settings_store.current_path(None), stamp=None,
+                                   changed_since_start=False)[0]
+            render = self._commit_render(None, defaults_text, fresh, values, set())
+            return self._settings_store.commit(None, KERNEL_DEFAULTS_PATH, defaults_text, render, None)
+        return await run_blocking(build, sanity=self._settings_sanity())
+
+    # --- секретные поля (ТЗ `TZ_kernel_protected_settings` §2.8; решения 26.10 и 27.10; ТЗ §3.3 настроек) ---
+    # Значение — в защищённых настройках модуля по пути; в текущем файле — `""`; в объекте настроек — нет вообще.
+    # Вписанное руками в текущий файл забирает только корневой мир; вписанное в файл умолчаний не используется (ERROR).
 
     def _harvest_secrets_at_load(self, candidate):
-        """Загрузка, до `init`: вписанные в `settings.toml` секреты — в защищённые настройки, в файле — `""`; копия
-        настроек модуля — без секретов в любом случае."""
-        path = os.path.join(candidate.path, SETTINGS_FILE)
-        get = self._kernel.acts.kernel_get_act_atomic
-        if not get(act_names.FS_FILE_EXISTS_ACT_NAME).run(path).value:
-            return
+        """Загрузка, до `init`: копия настроек модуля — умолчания и текущий файл, без секретов; вписанные в текущий
+        файл секреты — в защищённые настройки (в файле — `""`); вписанные в умолчания — ERROR, не используются."""
+        defaults_path = os.path.join(candidate.path, SETTINGS_FILE)
         try:
-            text, bom, newline = split_text(bytes(get(act_names.FS_FILE_READ_ACT_NAME).run(path).value))
+            defaults_text = self._settings_store.read_text(defaults_path) or ''
         except UnicodeDecodeError:
             return                                   # не UTF-8 — обнаружение уже отказало бы в разборе
-        found = settings_secrets.leaves(text)
-        typed = [leaf for leaf in found if leaf.value not in ('', settings_secrets.MASK)]
-        blanked = settings_secrets.blank(text, found)
-        if typed and not self._protected_bridge.child_of_kernel():
-            def change(tree):
-                for leaf in typed:
-                    tree = protected.set_at(tree, settings_secrets.store_path(leaf.path), leaf.value)
-                return tree, None
-            try:
-                self._protected.update(candidate.name, candidate.path, change, sync=False)
-            except ProtectedSettingsError as error:  # хранилище не принимает — значение в файле не теряем
-                self._notify(SEVERITY_ERROR, 'modules.settings_secret_not_harvested',
-                             f'модуль «{candidate.name}»: секреты из {SETTINGS_FILE} не убраны в защищённые '
-                             f'настройки ({error}) — остаются в файле, модулю не видны')
-            else:
-                self._settings_files.replace_bytes_at_load(path, join_text(blanked, bom, newline))
-                self._notify_harvested(candidate.name, typed)
-        if found:
-            values, failure = parse_toml(blanked)
-            if failure is None:
-                candidate.settings = values
+        self._refuse_secrets_in_defaults(candidate.name, defaults_text)
+        self._harvest_current_secrets(candidate.name, defaults_text, defaults_path, candidate.path)
+        current = self._current_values(candidate.name)
+        settings, merged = build_settings(
+            target=candidate.name, defaults_text=defaults_text, current_values=current, storage=self._storage(),
+            defaults_path=defaults_path, current_path=self._settings_store.current_path(candidate.name),
+            stamp=None, changed_since_start=False)
+        self._report_merge(candidate.name, merged)
+        candidate.settings = settings.values()
 
-    def _notify_harvested(self, name, typed):
-        keys = ', '.join('.'.join(str(part) for part in leaf.path) for leaf in typed)
+    def _refuse_secrets_in_defaults(self, name, defaults_text):
+        typed = [leaf for leaf in settings_secrets.leaves(defaults_text) if leaf.value != '']
+        if typed:
+            keys = ', '.join('.'.join(str(part) for part in leaf.path) for leaf in typed)
+            self._notify(SEVERITY_ERROR, 'modules.settings_secret_in_defaults',
+                         f'модуль «{name}»: в файле умолчаний вписаны секреты ({keys}) — не используются; задайте их в '
+                         f'окне настроек (секрет в поставке — открытым текстом в репозитории)')
+
+    def _harvest_current_secrets(self, name, defaults_text, defaults_path, module_path):
+        """Секреты, вписанные руками в текущий файл модуля: в защищённые настройки, в файле — `""`. Синхронно."""
+        path = self._settings_store.current_path(name)
+        try:
+            text = self._settings_store.read_text(path)
+        except UnicodeDecodeError:
+            return
+        if not text or parse_toml(text)[1] is not None:
+            return
+        patterns = secret_patterns(blocks(scan(defaults_text))) if defaults_text else set()
+        typed = [(leaf_path, value) for leaf_path, value in _leaves(parse_toml(text)[0])
+                 if isinstance(value, str) and value != '' and matches_secret(leaf_path, patterns)]
+        if not typed or self._protected_bridge.child_of_kernel():
+            return
+        folder = self._protected_folder(name, module_path)
+
+        def change(tree):
+            for leaf_path, value in typed:
+                tree = protected.set_at(tree, settings_secrets.store_path(leaf_path), value)
+            return tree, None
+        try:
+            self._protected.update(name, folder, change, sync=False)
+        except ProtectedSettingsError as error:      # хранилище не принимает — значение в файле не теряем
+            self._notify(SEVERITY_ERROR, 'modules.settings_secret_not_harvested',
+                         f'модуль «{name}»: секреты из текущих настроек не убраны в защищённые настройки ({error}) — '
+                         f'остаются в файле, модулю не видны')
+            return
+        blanks = {leaf_path: '' for leaf_path, _value in typed}
+
+        def render(current_text):
+            if current_text is None:
+                return ''
+            return update_values(current_text, {(settings_section(leaf_path), leaf_path[-1]): ''
+                                                for leaf_path in blanks})
+        self._settings_store.commit(name, defaults_path, defaults_text, render, None)
+        keys = ', '.join('.'.join(str(part) for part in leaf_path) for leaf_path, _value in typed)
         self._notify(SEVERITY_INFO, 'modules.settings_secret_harvested',
-                     f'модуль «{name}»: секреты, вписанные в {SETTINGS_FILE} ({keys}), убраны в защищённые настройки '
+                     f'модуль «{name}»: секреты, вписанные в текущие настройки ({keys}), убраны в защищённые настройки '
                      f'модуля, в файле — пусто')
+
+    async def _harvest_current_secrets_async(self, target):
+        if target is None:
+            return
+        record = self._record(target)
+        defaults_path = os.path.join(record.path, SETTINGS_FILE)
+        defaults_text = self._defaults_text(target, defaults_path)
+        await run_blocking(self._harvest_current_secrets, target, defaults_text, defaults_path, record.path,
+                           sanity=self._settings_sanity())
 
     async def _secrets_tree_async(self, name):
         found, tree = await self.kernel_get_protected_setting_async(name, (settings_secrets.SECRETS_ROOT,))
@@ -1146,40 +1372,8 @@ class KernelModuleManager(KernelSubsystem):
         else:
             await self.kernel_set_protected_setting_async(name, path, value)
 
-    async def _harvest_secrets_async(self, name):
-        """Файл модуля на ходу: вписанные секреты — в хранилище, в файле — `""` (запись — если файл не изменился с
-        чтения). Вернуть `(текст без секретов, bom, переводы строк)`."""
-        path = os.path.join(self._record(name).path, SETTINGS_FILE)
-        before = self._settings_files.file_info(path)
-        data = await self._settings_files.read_bytes_async(path)
-        if data is None:
-            raise ModuleSettingsError(f'файла настроек «{path}» нет')
-        try:
-            text, bom, newline = split_text(data)
-        except UnicodeDecodeError as error:
-            raise SettingsTextError(f'файл настроек «{path}» не в UTF-8: {error}') from None
-        found = settings_secrets.leaves(text)
-        typed = [leaf for leaf in found if leaf.value not in ('', settings_secrets.MASK)]
-        blanked = settings_secrets.blank(text, found)
-        if typed and not self._protected_bridge.child_of_kernel():
-            for leaf in typed:
-                await self._put_secret_async(name, leaf.path, leaf.value)
-
-            def unchanged():
-                now = self._settings_files.file_info(path)
-                if before is None or now is None or (now.size, now.modified) != (before.size, before.modified):
-                    raise SettingsChangedError(f'файл настроек «{path}» изменился, пока ядро забирало секреты — '
-                                               f'затрёт следующий проход', now)
-            try:
-                await self._settings_files.write_bytes_async(path, join_text(blanked, bom, newline), check=unchanged)
-            except SettingsChangedError:
-                pass                                 # файл переписали — его разберёт следующее чтение или наблюдатель
-            else:
-                self._notify_harvested(name, typed)
-        return blanked, bom, newline
-
     def kernel_get_settings_secret_non_atomic(self, name, path):
-        """Секрет `settings.toml` модуля по пути ключа → `(задан, значение)`; синхронно — мелочь (как у защищённых
+        """Секрет настроек модуля по пути ключа → `(задан, значение)`; синхронно — мелочь (как у защищённых
         настроек), в контейнере — отказ «зовите `_async`»."""
         return self.kernel_get_protected_setting_non_atomic(name, settings_secrets.secret_path(path))
 
@@ -1187,126 +1381,20 @@ class KernelModuleManager(KernelSubsystem):
         return await self.kernel_get_protected_setting_async(name, settings_secrets.secret_path(path))
 
     async def kernel_set_settings_secret_async(self, target, path, value):
-        """Задать одно секретное поле `settings.toml` модуля `target` (решение архитектора 27.10, вариант (а)): `path` —
-        путь ключа, как у `kernel_get_settings_secret_*`; `value` — строка, `""` — стереть. Поле обязано быть в файле
-        и размечено секретом; маска — не значение. Значение — в защищённые настройки, в файле остаётся `""` (вписанное
-        туда руками ядро сперва забирает и затирает). Действует сразу, без перезапуска. Значение в тексте ошибок не
+        """Задать одно секретное поле настроек модуля `target` (решение архитектора 27.10, вариант (а)): `path` — путь
+        ключа; `value` — строка, `""` — стереть. Поле обязано быть размечено секретом в умолчаниях. Значение — в
+        защищённые настройки; в текущем файле не бывает. Действует сразу, без перезапуска. Значение в тексте ошибок не
         повторяется."""
         key_path = settings_secrets.secret_path(path)[1:]
         if not isinstance(value, str):
             raise TypeError(f'значение секрета настроек — строка, получено {type(value).__name__}')
         dotted = '.'.join(key_path)
-        if value == settings_secrets.MASK:
-            raise ModuleSettingsError(f'настройки модуля «{target}»: у секрета «{dotted}» маска вместо значения — '
-                                      f'маска значит «не менять», задайте значение явно')
-        text = (await self._harvest_secrets_async(target))[0]
-        leaf = next((leaf for leaf in settings_secrets.leaves(text)
-                     if tuple(str(part) for part in leaf.path) == key_path), None)
-        if leaf is None:
-            raise ModuleSettingsError(f'настройки модуля «{target}»: поля «{dotted}» нет в файле либо оно не размечено '
-                                      f'секретом (#@ type = "secret")')
-        await self._put_secret_async(target, leaf.path, value)
-
-    # --- текст файла настроек целиком (заход К-1 ТЗ 2.6; арх 060 «Двери контекста»; записка 17.10) ---
-
-    def _settings_text_path(self, target):
-        """Путь файла настроек: модуль — его `settings.toml`; `None` — `global_settings.toml` ядра (нет пути —
-        встроенное ядро без файла настроек, `ModuleSettingsError`)."""
-        if target is None:
-            launch = self._kernel.launch_configuration
-            path = launch.settings_path if launch is not None else None
-            if path is None:
-                raise ModuleSettingsError('у ядра нет файла настроек: оно встроено в программу без конфигурации запуска')
-            return path
-        return os.path.join(self._record(target).path, SETTINGS_FILE)
-
-    def _settings_stamp(self, path, bom, newline):
-        info = self._settings_files.file_info(path)
-        if info is None:
-            raise ModuleSettingsError(f'файла настроек «{path}» нет')
-        return SettingsStamp(info.size, info.modified, bom, newline)
-
-    async def kernel_read_settings_text_async(self, target):
-        """Текст файла настроек целиком (`target` — имя модуля либо `None` — ядро) с комментариями и разметкой как есть:
-        BOM и стиль переводов строк — в штампе, текст с `\\n`; штамп — для `expect` записи; `changed_since_start` — файл
-        писался дверями ядра после старта (значения ждут перезапуска). Текст — как в файле, кроме секретных полей модуля
-        (ТЗ `TZ_kernel_protected_settings` §2.8; решение 26.10 отменяет вердикт 19.10 «маски нет»): у заданного секрета —
-        маска `"•••"`, у незаданного — `""`; вписанное руками ядро сперва забирает в защищённые настройки. Актами от
-        имени вызывающего."""
-        path = self._settings_text_path(target)
-        if target is not None:
-            text, bom, newline = await self._harvest_secrets_async(target)
-            found = settings_secrets.leaves(text)
-            if found:
-                text = settings_secrets.masked(text, found, await self._secrets_tree_async(target))
-        else:
-            data = await self._settings_files.read_bytes_async(path)
-            if data is None:
-                raise ModuleSettingsError(f'файла настроек «{path}» нет')
-            try:
-                text, bom, newline = split_text(data)
-            except UnicodeDecodeError as error:
-                raise SettingsTextError(f'файл настроек «{path}» не в UTF-8: {error}') from None
-        writer = self._settings_files if target is not None else self._kernel.config.settings_file
-        return SettingsText(target, path, text, self._settings_stamp(path, bom, newline), writer.was_written(path))
-
-    async def kernel_write_settings_text_async(self, target, text, *, expect=None):
-        """Записать текст файла настроек целиком (`target` — модуль либо `None` — ядро). До записи: `text` — строка;
-        разбирается как TOML (`SettingsTextError` со строкой ошибки); у модуля секция `[module]` обязана остаться как
-        была (паспорт модуля — не настройка), `[tool_timeouts]` — операторская, пишется; `expect` — штамп чтения: файл
-        изменился — `SettingsChangedError` с текущим штампом, файл не тронут. Вид файла (BOM, переводы строк) — как у
-        прежнего. Модуль: кеш настроек подменяется, значения вступают у модуля после перезапуска; `pending` —
-        изменённые ключи `секция.ключ`. Ядро — `KernelConfig`: валидаторы целиком, вето, `live` сразу, остальное после
-        перезапуска. Вернуть `SettingsWriteOutcome`."""
-        if not isinstance(text, str):
-            raise TypeError(f'текст настроек — строка, получено {type(text).__name__}')
-        if expect is not None and not isinstance(expect, SettingsStamp):
-            raise TypeError(f'expect — штамп чтения SettingsStamp, получено {type(expect).__name__}')
-        path = self._settings_text_path(target)
-        values, failure = parse_toml(text)
-        if failure is not None:
-            message, line = failure
-            raise SettingsTextError(f'текст настроек «{path}» не TOML: {message}', line)
-        if target is None:
-            return await self._kernel.config.write_settings_text_async(path, text, values, expect)
-        record = self._record(target)
-        current = await self._settings_files.read_bytes_async(path)
-        bom, newline = (split_text(current)[1:] if current is not None else (False, '\n'))
-
-        def check():
-            if expect is not None:
-                now = self._settings_stamp(path, bom, newline)
-                if not expect.same_file(now):
-                    raise SettingsChangedError(f'файл настроек «{path}» изменился с момента чтения — запись отменена', now)
-        found = settings_secrets.leaves(text)
-        if found:
-            # Секреты (ТЗ §2.8; решение 27.10, вариант (а)): маска — не менять (у незаданного — отказ), `""` —
-            # стереть, новое значение — отказ: текст настроек расходится открытым (лента, снимки, трассы), секрет
-            # задаётся одной дверью поля. В файл — `""`. Штамп сверяется до хранилища: отвергнутая запись секретов не
-            # трогает.
-            tree = await self._secrets_tree_async(target)
-            for leaf in found:
-                name = '.'.join(str(part) for part in leaf.path)
-                if leaf.value == settings_secrets.MASK and not settings_secrets.is_set(tree, leaf.path):
-                    raise SettingsSecretTextError(f'у секрета «{name}» стоит маска, а значения нет — задайте значение дверью '
-                                            f'секретного поля')
-                if leaf.value not in ('', settings_secrets.MASK):
-                    raise SettingsSecretTextError(f'у секрета «{name}» в тексте новое значение — текстом настроек секрет '
-                                            f'не задаётся (текст расходится открытым), только дверью секретного поля; '
-                                            f'в тексте оставьте маску «не менять» либо "" — стереть')
-            check()
-            for leaf in found:
-                if leaf.value == '' and settings_secrets.is_set(tree, leaf.path):
-                    await self._put_secret_async(target, leaf.path, '')
-            text = settings_secrets.blank(text, found)
-            values = parse_toml(text)[0]
-        for section in ('module',):
-            if values.get(section) != record.settings.get(section):
-                raise ModuleSettingsError(f'настройки модуля «{target}»: секция [{section}] — паспорт модуля, текстом '
-                                          f'настроек не меняется')
-        pending = tuple(sorted(_changed_keys(record.settings, values)))
-        info = await self._settings_files.write_bytes_async(path, join_text(text, bom, newline), check=check)
-        return SettingsWriteOutcome(target, SettingsStamp(info.size, info.modified, bom, newline), (), pending, ())
+        await self._harvest_current_secrets_async(target)
+        settings = await self.kernel_read_settings_async(target)
+        if not settings.is_secret(key_path) or settings.get(key_path, None) is None:
+            raise ModuleSettingsError(f'настройки модуля «{target}»: поля «{dotted}» нет в настройках либо оно не '
+                                      f'размечено секретом (#@ type = "secret")')
+        await self._put_secret_async(target, key_path, value)
 
     # --- публичные функции (арх 060 «Публичные функции модуля») ---
 

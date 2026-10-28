@@ -7,8 +7,9 @@
 с разделителем `/`, сравниваются без учёта регистра, выдаются в детерминированном порядке.
 
 Правило включения: по умолчанию — исходники, данные поведения и бинари (`DEFAULT_INCLUDE`); всегда исключены
-каталоги кешей и тестов и временные файлы (`ALWAYS_EXCLUDE_DIRS`, `ALWAYS_EXCLUDE_FILES`); `settings.toml` не входит
-(настройки меняются без пересчёта). Модуль расширяет правило `hash_include` и сужает `hash_exclude` (шаблоны `*`/`?`
+каталоги кешей и тестов и временные файлы (`ALWAYS_EXCLUDE_DIRS`, `ALWAYS_EXCLUDE_FILES`). `settings.toml` модуля
+входит: это умолчания поставки, на ходу они не меняются — изменения живут в папке настроек пользователя (ТЗ
+`TZ_kernel_settings_storage_and_timers` §3.7; решение архитектора 28.10, вопрос В7). Модуль расширяет правило `hash_include` и сужает `hash_exclude` (шаблоны `*`/`?`
 по относительному пути); строка правила входит в перечень под ключом `RULE_KEY`, поэтому подмена правила меняет
 перечень. Хеш — md5: детектор случайных повреждений, не защита от атакующего (модель угроз 060) — не менять.
 
@@ -37,7 +38,7 @@ DEFAULT_INCLUDE = ('*.py', '*.pyi', '*.toml', '*.yaml', '*.yml', '*.txt', '*.md'
 ALWAYS_EXCLUDE_DIRS = ('__pycache__', 'tests')
 ALWAYS_EXCLUDE_FILES = ('*.pyc', '*.tmp', '*.log', '.DS_Store', 'Thumbs.db')
 #: Файлы защищённых настроек модуля (ТЗ `TZ_kernel_protected_settings` §2.6): данные, не код — вне перечня всегда,
-#: при любом правиле, как `settings.toml`. `settings.bin.<n>` — прошлые версии (`n` ≥ 1 без ведущих нулей),
+#: при любом правиле. `settings.bin.<n>` — прошлые версии (`n` ≥ 1 без ведущих нулей),
 #: `*.tmp` — новые версии до подмены (их снимает и общее правило `*.tmp`, но здесь — при любом `hash_include`).
 PROTECTED_STORE_FILE = 'settings.bin'
 PROTECTED_LOCK_FILE = 'settings.lock'
@@ -120,7 +121,7 @@ def select(entries, include, exclude):
         key = _normalize(entry)
         parts = key.split('/')
         name = parts[-1]
-        if _in_excluded_dir(parts) or key == SETTINGS_FILE or is_protected_store_file(name):
+        if _in_excluded_dir(parts) or is_protected_store_file(name):
             continue
         if wildcards.matches_any(ALWAYS_EXCLUDE_FILES, name) and not wildcards.matches_any(include, key):
             continue

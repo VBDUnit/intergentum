@@ -214,6 +214,7 @@ kernel_function = [
     "kernel_get_protected_setting_async",
     "kernel_get_protected_setting_non_atomic",
     "kernel_get_running_tools_atomic",
+    "kernel_get_settings_dir_atomic",
     "kernel_get_settings_secret_async",
     "kernel_get_settings_secret_non_atomic",
     "kernel_get_subscriptions_atomic",
@@ -278,7 +279,9 @@ kernel_function = [
     "kernel_random_bytes_atomic",
     "kernel_random_float_atomic",
     "kernel_read_block_async",
+    "kernel_read_default_settings_async",
     "kernel_read_frame_passport_hash_non_atomic",
+    "kernel_read_settings_async",
     "kernel_read_settings_text_async",
     "kernel_read_snapshot_async",
     "kernel_rebuild_room_mirror_long_atomic",
@@ -373,6 +376,7 @@ kernel_function = [
     "kernel_wait_world_resumed_async",
     "kernel_world_lock_acquire_async",
     "kernel_world_lock_release_async",
+    "kernel_write_settings_async",
     "kernel_write_settings_text_async",
     "kernel_write_snapshot_async",
 ]
@@ -2227,7 +2231,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 373
+kernel_function = 377
 kernel_class = 32
 global_variable = 5
 act = 153
@@ -2241,4 +2245,4 @@ meta_key = 92
 setting = 503
 notification = 233
 module = 43
-conflicts = 46
+conflicts = 50

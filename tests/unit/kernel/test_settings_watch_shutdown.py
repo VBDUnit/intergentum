@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Сторож настроек при остановке (ТЗ `TZ_kernel_settings_storage_and_timers` §5 п.1): такт, начатый до остановки,
 не должен идти дальше после того, как сторож закрыл своё наблюдение, — ни актов наблюдения после закрытия, ни
-реакции на изменения, ни доклада о падении такта."""
+реакции на следующие изменения, ни доклада о падении такта."""
 import asyncio
 import unittest
 
@@ -33,6 +33,11 @@ class _Act:
             return _Value('talon')
         if self._name == act_names.WATCH_NEXT_ACT_NAME:
             return _Value(tuple(self._state['paths']))
+        if self._name == act_names.FS_FILE_EXISTS_ACT_NAME:
+            return _Value(True)
+        if self._name == act_names.FS_FILE_READ_ACT_NAME:
+            self._state['reads'] += 1
+            return _Value(b'a = %d\n' % self._state['reads'])
         return _Value(None)
 
 
@@ -57,41 +62,32 @@ class _Kernel:
         return True
 
 
-class _Files:
-    """Первое чтение застревает до ворот — такт «в полёте»."""
-
-    def __init__(self):
-        self.entered = asyncio.Event()
-        self.gate = asyncio.Event()
-
-    async def read_bytes_async(self, path):
-        self.entered.set()
-        await self.gate.wait()
-        return b'a = 2\n'
-
-
 class SettingsWatcherShutdownTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_tick_in_flight_does_not_outlive_the_stop(self):
         log, notes, changes = [], [], []
-        state = {'finished': False, 'paths': ('one.toml', 'two.toml')}
-        files = _Files()
+        state = {'finished': False, 'paths': ('one.toml', 'two.toml'), 'reads': 0}
+        entered, gate = asyncio.Event(), asyncio.Event()
 
-        async def on_change(target, values, previous):
+        async def on_change(target):
             changes.append(target)
+            entered.set()
+            await gate.wait()                     # реакция на первый файл застревает — такт «в полёте»
 
-        watcher = SettingsWatcher(_Kernel(log, state), files, on_change,
-                                  lambda severity, code, text: notes.append(code), clock=os_world().monotonic)
+        kernel = _Kernel(log, state)
+        watcher = SettingsWatcher(kernel, None, on_change, lambda severity, code, text: notes.append(code),
+                                  clock=os_world().monotonic)
         watcher.bind_acts()
-        watcher.watch('one.toml', 'one', {'a': 1})
-        watcher.watch('two.toml', 'two', {'a': 1})
+        watcher.watch('one.toml', 'one')
+        watcher.watch('two.toml', 'two')
         watcher.start(asyncio.get_running_loop())
-        await asyncio.wait_for(files.entered.wait(), WAIT_S)
+        await asyncio.wait_for(entered.wait(), WAIT_S)
         await asyncio.wait_for(watcher.stop_async(), WAIT_S)
-        files.gate.set()
+        gate.set()
         for _ in range(10):
             await asyncio.sleep(PERIOD_MS / 1000)
-        self.assertEqual(log[-1], act_names.WATCH_FINISH_ACT_NAME, f'после закрытия наблюдения актов нет: {log}')
-        self.assertEqual(changes, [], 'реакции на изменения после остановки нет')
+        acts = [name for name in log if name.startswith('watch.')]
+        self.assertEqual(acts[-1], act_names.WATCH_FINISH_ACT_NAME, f'после закрытия наблюдения актов нет: {log}')
+        self.assertEqual(changes, ['one'], 'реакции на второй файл после остановки нет')
         self.assertEqual(notes, [], 'такт не падал')
 
 

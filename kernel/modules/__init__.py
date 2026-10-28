@@ -9,7 +9,7 @@ from kernel.modules.errors import (ModuleContextDeadError, ModuleContextTransfer
                                    ProtectedSettingsUnavailableError,
                                    ModuleNotLoadedError, ModuleSettingsError, ModuleUnloadingError,
                                    ModulesAlreadyLoadedError, PublicFunctionClassError, PublicFunctionNotFoundError,
-                                   PublicFunctionRegistrationError, SettingsChangedError, SettingsSecretTextError,
+                                   PublicFunctionRegistrationError, SettingsChangedError, SettingsSecretTextError, SettingsValueError,
                                    SettingsTextError)
 from kernel.modules.manager import KernelModuleManager
 from kernel.modules.model import (ALL_MODULES_LOADED, FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_CLASSES,
@@ -20,8 +20,11 @@ from kernel.modules.model import (ALL_MODULES_LOADED, FUNCTION_ASYNC, FUNCTION_A
                                   STATES, SYSTEM_SHUTTING_DOWN, LoadReport, ModuleEventPayload, ModuleInfo,
                                   ModuleManifest, ModuleSettingsChangedPayload, ModulesPayload, ModulesTable,
                                   ModuleTableEntry,
-                                  PublicFunctionInfo, SettingsStamp, SettingsText, SettingsWriteOutcome)
+                                  PublicFunctionInfo, SettingsStamp, SettingsWriteOutcome)
 from kernel.modules.protocol import ModuleContextProtocol
+from kernel.modules.settings_model import (STORAGE_CHANGES as SETTINGS_STORAGE_CHANGES,
+                                           STORAGE_FULL_COPY as SETTINGS_STORAGE_FULL_COPY, Settings, SettingsNode,
+                                           SettingsSection)
 from kernel.modules.remote import RemoteControl, remote_control
 
 __all__ = (
@@ -32,7 +35,8 @@ __all__ = (
     'JOURNAL_KINDS', 'ModuleError', 'ModuleLoadError', 'ModulesAlreadyLoadedError', 'ModuleNotLoadedError',
     'ModuleUnloadingError', 'PublicFunctionNotFoundError', 'PublicFunctionClassError',
     'PublicFunctionRegistrationError', 'ModuleContextDeadError', 'ModuleContextTransferError', 'ModuleSettingsError',
-    'SettingsTextError', 'SettingsSecretTextError', 'SettingsChangedError', 'SettingsStamp', 'SettingsText', 'SettingsWriteOutcome',
+    'SettingsTextError', 'SettingsSecretTextError', 'SettingsChangedError', 'SettingsValueError', 'SettingsStamp', 'SettingsWriteOutcome',
+    'Settings', 'SettingsNode', 'SettingsSection', 'SETTINGS_STORAGE_CHANGES', 'SETTINGS_STORAGE_FULL_COPY',
     'FUNCTION_ATOMIC', 'FUNCTION_NON_ATOMIC', 'FUNCTION_ASYNC', 'FUNCTION_CLASSES', 'PROTOCOL_FUNCTIONS',
     'OPTIONAL_FUNCTIONS', 'PREPARE_UNLOAD',
     'STATE_DISCOVERED', 'STATE_DISABLED', 'STATE_LOADING', 'STATE_FAILED', 'STATE_LOADED', 'STATE_UNLOADING', 'STATE_UNLOADED',

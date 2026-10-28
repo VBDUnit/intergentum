@@ -48,7 +48,11 @@ class _Parser(argparse.ArgumentParser):
 @dataclasses.dataclass(frozen=True, slots=True)
 class LaunchConfiguration:
     modules_dir: str | None = None
-    settings_path: str | None = None
+    #: Папка настроек пользователя (ТЗ `TZ_kernel_settings_storage_and_timers` §1): текущие настройки ядра и модулей,
+    #: защищённые настройки, главный ключ. Не задана аргументом — точка входа кладёт сюда папку по ОС
+    #: (`kernel.lib.settings_dir`); `None` — ядро без папки (встроенное, тесты): действуют умолчания, двери записи
+    #: настроек отказывают.
+    settings_dir: str | None = None
     modules_table_path: str | None = None
     kernel_table_path: str | None = None
     #: Политики ошибок (`error_processing.toml`, 080 §4; заход 1.16) — читает точка входа, как настройки ядра.
@@ -64,7 +68,7 @@ class LaunchConfiguration:
     def parse(cls, argv):
         parser = _Parser(prog='launch.main', add_help=False, allow_abbrev=False)
         parser.add_argument('--modules', dest='modules_dir')
-        parser.add_argument('--settings', dest='settings_path')
+        parser.add_argument('--settings_dir', dest='settings_dir')
         parser.add_argument('--modules_table', dest='modules_table_path')
         parser.add_argument('--kernel_table', dest='kernel_table_path')
         parser.add_argument('--error_processing', dest='error_processing_path')
@@ -75,7 +79,7 @@ class LaunchConfiguration:
         parser.add_argument('--bootlog')
         parser.add_argument('start', nargs='*')
         args = parser.parse_args(list(argv))
-        return cls(modules_dir=args.modules_dir, settings_path=args.settings_path,
+        return cls(modules_dir=args.modules_dir, settings_dir=args.settings_dir,
                    modules_table_path=args.modules_table_path, kernel_table_path=args.kernel_table_path,
                    error_processing_path=args.error_processing_path, stdio_protocol=args.stdio_protocol,
                    root_room=args.root_room, globals_segment=args.globals_segment,
@@ -88,8 +92,8 @@ class LaunchConfiguration:
         out = ['--stdio_protocol=native', f'--root_room={ROOT_ROOM_CHANNEL}']
         if self.modules_dir is not None:
             out.append(f'--modules={self.modules_dir}')
-        if self.settings_path is not None:
-            out.append(f'--settings={self.settings_path}')
+        if self.settings_dir is not None:
+            out.append(f'--settings_dir={self.settings_dir}')
         if self.modules_table_path is not None:
             out.append(f'--modules_table={self.modules_table_path}')
         if self.kernel_table_path is not None:

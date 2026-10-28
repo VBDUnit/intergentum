@@ -8,26 +8,25 @@
 `kernel_config_async(**changes)`: неизвестное имя → ошибка целиком; те же валидаторы и инварианты, что при старте
 («текущие + изменения» собираются в новый `KernelSettings`) → невалидно — ошибка целиком, файл не тронут; `fixed` →
 в отказы с причиной; событие `config_changing_atomic` (вето → ошибка с причиной: права решает модуль безопасности,
-ядро прав не знает); запись `global_settings.toml` по месту (`kernel/toml_file.py`: актами `fs.file.*` под кадром
-вызывающего, комментарии остаются, временный файл и переименование), если у процесса есть конфигурация запуска с путём
-файла — иначе (встроенное ядро) ничего не пишется, `persisted=False`, и
-хозяин читает `kernel_config_pending_atomic()` сам; затем под замком: `live` — новый объект настроек у `Kernel` и
+ядро прав не знает); запись текущего файла настроек ядра в папке пользователя (`<папка>/kernel/settings.toml`, та же
+процедура без порчи, что у модулей — `kernel/modules/settings_store.py`; ТЗ `TZ_kernel_settings_storage_and_timers`),
+если у процесса есть папка настроек — иначе (встроенное ядро) ничего не пишется, `persisted=False`, и хозяин читает
+`kernel_config_pending_atomic()` сам; затем под замком: `live` — новый объект настроек у `Kernel` и
 крючок `_apply_config(changes)` у каждой подсистемы, `restart` — в ожидающие; событие `config_changed_atomic`, INFO
 `config.changed`. Вызовы сериализованы замком слоя: два одновременных запроса не затирают друг другу файл.
+
+Снаружи ручки нет: модули пишут настройки ядра дверью записи настроек менеджера модулей (`target=None`, копия
+`Settings`; решение архитектора 28.10, вопрос В9) — она зовёт `write_settings_async` с теми же проверками.
 """
 import dataclasses
 
 from kernel.atomic import atomic_operation
 from kernel.events import EventPayload, SCOPE_UNDER_LOCK, declare_event_kind
-from kernel.lib.settings_text import join_text, split_text
-from kernel.lib.toml_update import TomlUpdateError
-from kernel.modules.errors import SettingsChangedError
-from kernel.modules.model import SettingsStamp, SettingsWriteOutcome
+from kernel.modules.model import SettingsWriteOutcome
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from kernel.settings import (CONFIG_CLASS_EXCEPTIONS, CONFIG_CLASSES, CONFIG_FIXED, CONFIG_LIVE, CONFIG_RESTART,
                              KernelSettings)
 from kernel.subsystem import KernelSubsystem
-from kernel.toml_file import TomlFileUpdater
 from sync.async_floor import AsyncLock
 from sync.collections_rw import ReadWriteDict
 
@@ -40,6 +39,10 @@ CONFIG_CHANGING = declare_event_kind('config_changing_atomic', SCOPE_UNDER_LOCK,
                                      'настройки ядра сейчас изменятся по просьбе извне (вето — отказ целиком с причиной)')
 CONFIG_CHANGED = declare_event_kind('config_changed_atomic', SCOPE_UNDER_LOCK,
                                     'настройки ядра изменены: что применено сразу, что после перезапуска, записано ли')
+
+
+#: Умолчания `KernelSettings` — для сброса к умолчанию имени, которого нет в файле умолчаний (значение `None`).
+_DEFAULTS = KernelSettings()
 
 
 class KernelConfigError(ValueError):
@@ -90,7 +93,6 @@ class KernelConfig(KernelSubsystem):
         self._pending = ReadWriteDict('config.pending')
         #: Просьбы сериализованы: чтение-правка-запись файла двумя вызовами вперемешку затёрло бы одну из них.
         self._calls = AsyncLock('config.calls')
-        self._file = TomlFileUpdater(kernel, 'config.settings_file')
 
     async def kernel_config_async(self, **changes):
         """Изменить настройки ядра: имена — как в `global_settings.toml`; исход — `ConfigOutcome` с причинами."""
@@ -104,44 +106,35 @@ class KernelConfig(KernelSubsystem):
             applied, pending = self._commit_atomic(accepted, persisted)
             return ConfigOutcome(applied, pending, refused, persisted)
 
-    @property
-    def settings_file(self):
-        """Писатель `global_settings.toml` — менеджер модулей спрашивает у него «писался ли файл после старта»."""
-        return self._file
-
-    async def write_settings_text_async(self, path, text, values, expect):
-        """Записать `global_settings.toml` целиком (заход К-1; зовёт дверь менеджера модулей). `values` — разобранный
-        TOML текста: собирается в `KernelSettings` целиком, как при запуске (неизвестное имя, лишняя таблица, невалидное
-        значение — `KernelConfigError`, файл не тронут); изменения против текущих — через те же проверки и вето, что у
-        `kernel_config_async`; `live` — сразу, `restart` и `fixed` — после перезапуска (файл читается при старте)."""
-        try:
-            KernelSettings(**values)
-        except (TypeError, ValueError) as error:
-            raise KernelConfigError(f'текст настроек ядра не принят: {error}') from None
-        current = self._kernel.settings
-        changes = {name: value for name, value in values.items()
-                   if name in KernelSettings.__slots__ and getattr(current, name) != value}
+    async def write_settings_async(self, values, resets, defaults, commit):
+        """Запись настроек ядра дверью менеджера модулей (`target=None`): `values` — `{(имя,): значение}`, `resets` —
+        `{(имя,)}` — вернуть умолчание (`defaults` — значения файла умолчаний; имени там нет — умолчание `KernelSettings`);
+        те же проверки, что у `kernel_config_async`: валидаторы целиком, `fixed` — в отказы, вето; принятое пишет
+        `commit(принятые значения, принятые сбросы)` (вернуть штамп), затем `live` — сразу, `restart` — в ожидающие.
+        Вернуть `SettingsWriteOutcome`."""
+        changes = {}
+        for path, value in values.items():
+            changes[self._name_of(path)] = value
+        reset_names = set()
+        for path in resets:
+            name = self._name_of(path)
+            reset_names.add(name)
+            changes[name] = defaults[name] if name in defaults else getattr(_DEFAULTS, name)
         async with self._calls.held(self._kernel.is_alive):
-            fixed = {}
-            if changes:
-                fixed = {name: value for name, value in changes.items() if config_class_of(name) == CONFIG_FIXED}
-                accepted = {name: value for name, value in changes.items() if name not in fixed}
-                self._check_atomic(changes, accepted)
-            else:
-                accepted = {}
-            data = await self._file.read_bytes_async(path)
-            bom, newline = (split_text(data)[1:] if data is not None else (False, '\n'))
+            refused, accepted = self._sort_atomic(changes) if changes else ((), {})
+            if not accepted:
+                return SettingsWriteOutcome(None, None, (), (), tuple(name for name, _reason in refused))
+            stamp = await commit({(name,): value for name, value in accepted.items() if name not in reset_names},
+                                 {(name,) for name in accepted if name in reset_names})
+            applied, pending = self._commit_atomic(accepted, True)
+            return SettingsWriteOutcome(None, stamp, tuple(applied), tuple(pending),
+                                        tuple(name for name, _reason in refused))
 
-            def check():
-                if expect is not None:
-                    info = self._file.file_info(path)
-                    now = SettingsStamp(info.size, info.modified, bom, newline) if info is not None else None
-                    if now is None or not expect.same_file(now):
-                        raise SettingsChangedError(f'файл настроек «{path}» изменился с момента чтения — запись отменена', now)
-            info = await self._file.write_bytes_async(path, join_text(text, bom, newline), check=check)
-            applied, pending = self._commit_atomic(accepted, True) if accepted else ((), ())
-            return SettingsWriteOutcome(None, SettingsStamp(info.size, info.modified, bom, newline), applied,
-                                        tuple(pending) + tuple(fixed), ())
+    @staticmethod
+    def _name_of(path):
+        if len(path) != 1 or not isinstance(path[0], str):
+            raise KernelConfigError(f'настройки ядра — плоские имена, путь {path!r} не имя')
+        return path[0]
 
     async def apply_file_values_async(self, values):
         """`global_settings.toml` изменился (наблюдатель настроек менеджера модулей; ТЗ `TZ_kernel_settings_live` К3):
@@ -225,16 +218,12 @@ class KernelConfig(KernelSubsystem):
         return tuple(refused), accepted
 
     async def _persist_async(self, accepted):
-        """Заменить значения в `global_settings.toml` по месту (`kernel/toml_file.py`, та же процедура, что у настроек
-        модуля); нет пути — встроенное ядро, ничего не пишется (`False`)."""
+        """Записать значения в текущий файл ядра в папке пользователя (та же процедура, что у дверей настроек); нет
+        папки — встроенное ядро, ничего не пишется (`False`)."""
         launch = self._kernel.launch_configuration
-        path = launch.settings_path if launch is not None else None
-        if path is None:
+        if launch is None or launch.settings_dir is None or 'modules' not in self._kernel.subsystem_names():
             return False
-        try:
-            await self._file.update_async(path, {('', name): value for name, value in accepted.items()})
-        except TomlUpdateError as error:
-            raise KernelConfigError(f'настройки ядра не записаны в {path}: {error}') from None
+        await self._kernel.modules.commit_kernel_settings_async({(name,): value for name, value in accepted.items()})
         return True
 
     @atomic_operation('config.commit')

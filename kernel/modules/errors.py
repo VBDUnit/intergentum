@@ -64,6 +64,15 @@ class SettingsSecretTextError(SettingsTextError):
     секретного поля, решение 27.10) либо маска у незаданного."""
 
 
+class SettingsValueError(ModuleSettingsError):
+    """Значение настройки не принято по разметке умолчаний: ключа нет, тип, пределы, варианты, шаблон сущности,
+    секция ядра, секрет значением, поле только для чтения. `path` — путь ключа."""
+
+    def __init__(self, message, path=None):
+        super().__init__(message)
+        self.path = path
+
+
 class SettingsChangedError(ModuleSettingsError):
     """Файл настроек изменился с момента чтения: штамп `expect` не совпал с текущим (`current`); файл не тронут."""
 

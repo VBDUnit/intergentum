@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Настройки ядра — неизменяемый объект; значения даёт до-ядерный `main` (чтение файлов — до ядра, 070 §2)."""
+import os
+
 from kernel.language import AUTO, LANGUAGE_SETTINGS
 from sync.settings import DEBUG_MINIMAL, DEBUG_MODES, DEBUG_OFF
 
@@ -425,12 +427,24 @@ ERRORS_SETTING_SPECS = {
     'strict_errors': (False, 'bool'),
 }
 
+#: Что хранит текущий файл настроек в папке пользователя (ТЗ `TZ_kernel_settings_storage_and_timers` §3.1; решение
+#: архитектора 28.10, вопрос В1): только изменённые ключи — новые ключи и подписи приходят с `git pull` сами, сброс к
+#: умолчанию — ключ убирается; либо полная копия файла умолчаний при первой записи.
+#: Файл умолчаний настроек ядра в поставке — значения и разметка `#@` для окна настроек (решение архитектора 28.10,
+#: вопрос В4); значения сверяет с умолчаниями этого класса contract-тест. Строковая функция путей, не обращение к диску.
+KERNEL_DEFAULTS_PATH = os.path.join(os.path.dirname(__file__), 'settings.toml')
+SETTINGS_STORAGE_CHANGES = 'changes'
+SETTINGS_STORAGE_FULL_COPY = 'full_copy'
+SETTINGS_STORAGE_SPECS = {
+    'settings_storage': (SETTINGS_STORAGE_CHANGES, (SETTINGS_STORAGE_CHANGES, SETTINGS_STORAGE_FULL_COPY)),
+}
+
 EXTRA_SETTING_SPECS = {**BLOCK_SETTING_SPECS, **GLOBALS_SETTING_SPECS, **ACTIVITIES_SETTING_SPECS, **RULES_SETTING_SPECS,
                        **CLOCK_SETTING_SPECS, **FILE_WATCH_SETTING_SPECS, **TOOL_SETTING_SPECS,
                        **STRUCTURAL_SETTING_SPECS, **TRANSPORT_SETTING_SPECS, **WORKERS_SETTING_SPECS,
                        **MULTIMODAL_SETTING_SPECS, **MODULES_SETTING_SPECS, **CHANNELS_SETTING_SPECS,
                        **WORLD_LOCK_SETTING_SPECS, **SNAPSHOT_SETTING_SPECS, **REQUEST_SETTING_SPECS,
-                       **ERRORS_SETTING_SPECS, **PROTECTED_SETTING_SPECS}
+                       **ERRORS_SETTING_SPECS, **PROTECTED_SETTING_SPECS, **SETTINGS_STORAGE_SPECS}
 EXTRA_SETTINGS = tuple(EXTRA_SETTING_SPECS)
 
 #: Класс изменяемости настройки, если он не `restart` (умолчание: чтение один раз при старте — норма всех настроек).
@@ -481,10 +495,11 @@ def _check_block_value(name, value, rule):
             raise ValueError(f'{name} — непустая строка или None, получено {value!r}')
         return value
     if rule == 'str_tuple':
-        if (not isinstance(value, tuple) or
+        # Из файла настроек массив TOML приходит списком — он и есть кортеж по смыслу.
+        if (not isinstance(value, (tuple, list)) or
                 not all(isinstance(item, str) and item for item in value)):
             raise ValueError(f'{name} — кортеж непустых строк, получено {value!r}')
-        return value
+        return tuple(value)
     if rule == 'non_negative_seconds':
         if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
             raise ValueError(f'{name} — секунды ≥ 0, получено {value!r}')

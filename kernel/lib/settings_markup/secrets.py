@@ -13,7 +13,8 @@ import tomllib
 from .blocks import ORPHAN, SECTION, blocks
 from .scan import STRING, scan
 
-__all__ = ('MASK', 'MASK_LITERAL', 'EMPTY_LITERAL', 'SecretLeaf', 'secret_patterns', 'secret_leaves', 'replace_values')
+__all__ = ('MASK', 'MASK_LITERAL', 'EMPTY_LITERAL', 'ANY', 'SecretLeaf', 'secret_patterns', 'matches_secret',
+           'secret_leaves', 'replace_values')
 
 #: Маска заданного секрета — та же, что у окна настроек gui.
 MASK = '•••'
@@ -62,6 +63,11 @@ def secret_patterns(block_list):
                         if _is_secret(field_spec):
                             out.add(base + (field,))
     return out
+
+
+def matches_secret(path, patterns):
+    """Путь ключа подходит хоть одному узору секретов (`secret_patterns`)."""
+    return _matches(path, patterns)
 
 
 def _matches(path, patterns):

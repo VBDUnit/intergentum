@@ -14,9 +14,9 @@
 """
 import tomllib
 
-from kernel.lib.toml_writer import TomlWriteError, format_inline, format_key
+from kernel.lib.toml_writer import TomlWriteError, dumps_at, format_inline, format_key
 
-__all__ = ('TomlUpdateError', 'update_values')
+__all__ = ('TomlUpdateError', 'update_values', 'remove_values', 'replace_table', 'remove_table')
 
 
 class TomlUpdateError(ValueError):
@@ -164,3 +164,168 @@ def update_values(text, changes):
     if actual != expected:
         raise TomlUpdateError('результат не совпал с ожидаемой структурой — по месту не обновить')
     return out
+
+
+def _parse(text):
+    if not isinstance(text, str):
+        raise TomlUpdateError('текст TOML — строка')
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise TomlUpdateError(f'исходный текст не читается: {error}') from None
+
+
+def _split_lines(text):
+    lines = text.split('\n')
+    if text.endswith('\n'):
+        lines.pop()
+    return lines
+
+
+def _join_checked(lines, expected):
+    out = '\n'.join(lines) + ('\n' if lines else '')
+    try:
+        actual = tomllib.loads(out)
+    except tomllib.TOMLDecodeError as error:
+        raise TomlUpdateError(f'результат не читается обратно: {error}') from None
+    if actual != expected:
+        raise TomlUpdateError('результат не совпал с ожидаемой структурой — по месту не обновить')
+    return out
+
+
+def _any_header_path(stripped):
+    """Путь заголовка `[…]` или `[[…]]` строки (не заголовок — `None`)."""
+    if stripped.startswith('[[') and stripped.endswith(']]'):
+        try:
+            return _section_path(stripped[2:-2].strip())
+        except TomlUpdateError:
+            return None
+    if _is_section_header(stripped):
+        return _header_path(stripped)
+    return None
+
+
+def _blocks(lines):
+    """Разбить строки на блоки по заголовкам: `[(путь заголовка или () для корня, начало, конец)]`."""
+    marks = [(index, _any_header_path(line.strip())) for index, line in enumerate(lines)]
+    heads = [(index, path) for index, path in marks if path is not None]
+    out = []
+    first = heads[0][0] if heads else len(lines)
+    out.append(((), 0, first))
+    for number, (index, path) in enumerate(heads):
+        end = heads[number + 1][0] if number + 1 < len(heads) else len(lines)
+        out.append((path, index, end))
+    return out
+
+
+def _drop_trailing_blank(lines):
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return lines
+
+
+def remove_values(text, keys):
+    """Убрать ключи `keys` — `[(секция, ключ)]` — из текста TOML (нет ключа — ничего); опустевшая секция уходит вместе
+    с заголовком. Значение в одну строку; многострочное или иное, после которого результат не сходится с ожиданием, —
+    `TomlUpdateError` (текст не возвращается)."""
+    expected = _parse(text)
+    lines = _split_lines(text)
+    for section, key in keys:
+        if not isinstance(section, str) or not isinstance(key, str) or not key:
+            raise TomlUpdateError(f'адрес ключа — (секция, ключ) строками, получено {(section, key)!r}')
+        path = _section_path(section)
+        target = expected
+        for part in path:
+            target = target.get(part) if isinstance(target, dict) else None
+        if not isinstance(target, dict) or key not in target:
+            continue
+        del target[key]
+        for block_path, begin, end in _blocks(lines):
+            if block_path != path:
+                continue
+            start = begin + 1 if path else begin
+            for index in range(start, end):
+                if _key_of(lines[index].strip()) == key:
+                    del lines[index]
+                    break
+            break
+    # Опустевшие секции (только пустые строки и комментарии-пустышки нет: комментарий секцию держит).
+    changed = True
+    while changed:
+        changed = False
+        for block_path, begin, end in _blocks(lines):
+            if not block_path:
+                continue
+            body = lines[begin + 1:end]
+            node = expected
+            for part in block_path:
+                node = node.get(part) if isinstance(node, dict) else None
+            if all(not line.strip() for line in body) and node == {}:
+                del lines[begin:end]
+                _remove_empty_parents(expected, block_path)
+                changed = True
+                break
+    return _join_checked(_drop_trailing_blank(lines), expected)
+
+
+def _remove_empty_parents(tree, path):
+    parent = tree
+    for part in path[:-1]:
+        parent = parent.get(part)
+    if parent.get(path[-1]) == {}:
+        del parent[path[-1]]
+
+
+def replace_table(text, path, table):
+    """Заменить таблицу по пути `path` (кортеж ключей) целиком на `table` (словарь сущностей; список словарей —
+    массив таблиц): все её секции и массивы `[[…]]` убираются вместе с телами, строчная запись `ключ = { … }` в
+    родителе — тоже; новая таблица дописывается в конец файла. Проверка обратным чтением — как у `update_values`."""
+    if not isinstance(path, tuple) or not path or not all(isinstance(part, str) and part for part in path):
+        raise TomlUpdateError(f'путь таблицы — непустой кортеж ключей, получено {path!r}')
+    if not isinstance(table, (dict, list, tuple)):
+        raise TomlUpdateError(f'{".".join(path)}: таблица — словарь или список словарей')
+    expected = _parse(text)
+    parent = expected
+    for part in path[:-1]:
+        parent = parent.setdefault(part, {})
+        if not isinstance(parent, dict):
+            raise TomlUpdateError(f'{".".join(path)}: родитель не таблица')
+    parent[path[-1]] = [dict(item) for item in table] if isinstance(table, (list, tuple)) else table
+    kept = _without_table(_split_lines(text), path)
+    _drop_trailing_blank(kept)
+    try:
+        tail = dumps_at(path, parent[path[-1]])
+    except TomlWriteError as error:
+        raise TomlUpdateError(f'{".".join(path)}: {error}') from None
+    if kept:
+        kept.append('')
+    kept.extend(_split_lines(tail))
+    return _join_checked(kept, expected)
+
+
+def _without_table(lines, path):
+    """Строки без таблицы `path`: её секции и массивы `[[…]]` с телами и строчная запись `ключ = …` в родителе."""
+    kept = []
+    for block_path, begin, end in _blocks(lines):
+        block = lines[begin:end]
+        if block_path and block_path[:len(path)] == path:
+            continue
+        if block_path == path[:-1]:
+            start = 1 if block_path else 0
+            block = block[:start] + [line for line in block[start:] if _key_of(line.strip()) != path[-1]]
+        kept.extend(block)
+    return kept
+
+
+def remove_table(text, path):
+    """Убрать таблицу по пути `path` целиком (нет её — ничего). Проверка обратным чтением — как у `update_values`."""
+    if not isinstance(path, tuple) or not path or not all(isinstance(part, str) and part for part in path):
+        raise TomlUpdateError(f'путь таблицы — непустой кортеж ключей, получено {path!r}')
+    expected = _parse(text)
+    parent = expected
+    for part in path[:-1]:
+        parent = parent.get(part) if isinstance(parent, dict) else None
+    if not isinstance(parent, dict) or path[-1] not in parent:
+        return text
+    del parent[path[-1]]
+    return _join_checked(_drop_trailing_blank(_without_table(_split_lines(text), path)), expected)
