@@ -84,6 +84,8 @@ export const directorTexts = defineTexts('director', {
   bornTool:  { en: 'The {a} tool is launched', ru: 'Запущен тул {a}' },
   solo:     { en: '{a} is at work', ru: '{a} — в работе' },
   soloTool: { en: '{a} calls {tool}', ru: '{a} вызывает {tool}' },
+  // тул агента задался вопросом к человеку (значок «вопрос» меты внимания — ask_user) и ждёт ответа
+  ask:      { en: '{a} has a question and waits for the user to answer', ru: '{a} задался вопросом и ждёт ответа пользователя' },
   dialog:   { en: '{a} and {b} are talking', ru: '{a} и {b} переписываются' },
   brood:    { en: '{a} hands out tasks — new agents: {n}', ru: '{a} раздаёт задачи — новых агентов: {n}' },
   crowd:    { en: 'Busy room — active agents: {n}', ru: 'Оживление в комнате — активных агентов: {n}' },

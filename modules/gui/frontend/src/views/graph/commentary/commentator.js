@@ -146,6 +146,7 @@ export function createCommentator({ engine, host, mirror, binding, lines, inView
     if (scene.type === 'bornAgent' || scene.type === 'bornTool') return event(scene.type, scene.params);   // новость — без тезиса
     const tags = frameTags(scene);
     if (scene.type === 'overview') return thesis(tags, now);
+    if (scene.params && scene.params.ask) return event('ask', scene.params);                              // вопрос человеку — без тезиса
     const kind = scene.type === 'solo' && scene.params && scene.params.tool ? 'soloTool' : scene.type;
     if (rng.next() < THESIS_SHARE) { const th = thesis(tags, now); if (th) return th; }
     return event(kind, scene.params);

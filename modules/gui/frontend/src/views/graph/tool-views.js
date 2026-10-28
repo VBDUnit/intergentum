@@ -62,7 +62,9 @@ export function createToolViews(mirror) {
     let p = sources.get(view.id);
     if (!p) {
       const b = mirror.backendSource;
-      p = !b ? Promise.reject(new Error('no backend'))
+      // макет потока (стенд): исходник — копией по своему адресу рядом со страницей
+      p = view.source_url && !b ? fetch(new URL(view.source_url, document.baseURI)).then((r) => { if (!r.ok) throw new Error(`view.js: ${r.status}`); return r.text(); })
+        : !b ? Promise.reject(new Error('no backend'))
         : fetch(`${b.origin}/api/tool_view/${encodeURIComponent(view.id)}/source`, { headers: { 'X-Token': b.token }, cache: 'no-store' })
           .then((r) => { if (!r.ok) throw new Error(`view.js: ${r.status}`); return r.text(); });
       sources.set(view.id, p);

@@ -914,7 +914,66 @@ export function createMockSource(opts = {}) {
   function deliver(a, chunks) {
     if (!acts.has(a.id) || !gui || !acts.has(gui.id)) return;
     links.sendFrom(gui, a, chunks.filter((c) => c.kind === 'text' || c.token), [['global', 'gui.curator', 'gui', true]]);
-    answer(a, chunks.filter((c) => c.kind === 'text').map((c) => c.text).join(' ').slice(0, 40));
+    const text = chunks.filter((c) => c.kind === 'text').map((c) => c.text).join(' ');
+    if (a.ask) { answerAsk(a, text); return; }
+    answer(a, text.slice(0, 40));
+  }
+
+  // --- вопрос человеку (тул ask_user модуля gui; стенд — кнопка консоли «спросить человека») ------------------------
+  // Как у настоящего тула: вопрос — сообщение в своей ленте с метой gui.ask = { question, variants }; внимание к ноде —
+  // мета gui.attention = { blink, icon } на самой активности (настоящий тул ставит её вызовом set_attention). Вид ноды —
+  // view.js модуля gui; реестр видов — уведомлением tool_views, исходник — копия view.js, которую кладёт сборка стенда.
+  const MOCK_TOOL_VIEWS = [{ id: 'gui.ask_user', module: 'gui', tools: ['ask_user'], title: { ru: 'Вопрос человеку', en: 'Question to the human' },
+    wants_wheel: false, native: true, source_url: 'mock-views/gui.ask_user.js' }];
+  // реестр видов — с каждым I-кадром (как hello у настоящего бекенда: I-кадр сбрасывает очередь уведомлений)
+  const sendToolViews = () => notices.push({ kind: 'tool_views', value: { views: MOCK_TOOL_VIEWS } });
+  const ASK_SAMPLES = [
+    ['Красить кнопку в синий или в зелёный?', ['Синий', 'Зелёный', 'Оставить как есть']],
+    ['Можно удалить старые логи сборки (2,3 ГБ)?', ['Да', 'Нет']],
+    ['Какой отчёт собрать к утру?', ['Краткий', 'Подробный', 'Оба']],
+    ['Нашёл два варианта решения. Каким идти — быстрым или надёжным?', []],
+  ];
+  let askSeq = 0;
+  function askUser() {
+    const agents = [...acts.values()].filter((a) => a.kind === 'agent' && a !== gui && inZone(a) && canMother(a, 'tool'));
+    if (!agents.length) return false;
+    const agent = pick(agents);
+    const [question, variants] = ASK_SAMPLES[askSeq++ % ASK_SAMPLES.length];
+    const t = makeAct('tool', { emitter: agent.id, room: agent.room, toolName: 'ask_user' });
+    t.lifeLeft = Infinity;
+    t.meta.push(['semilocal', 'gui.attention', 'gui', B.dict({ blink: true, icon: 'question' })]);
+    t.ask = { question, variants };
+    created(t);
+    slotFor(agent, t, `вызов ask_user: ${question}`);   // как у настоящего: вызов в ленте агента, под ним — слот ответа
+    const lines = [question, ...(variants.length ? ['Варианты ответа:', ...variants.map((v, i) => `${i + 1}. ${v}`)] : [])];
+    const m = addMessage(t, [textChunk(lines.join('\n'))]);
+    m.meta = [['semilocal', 'gui.ask', 'gui', B.dict({ question, variants })]];
+    t.ask.msg = m;
+    pending.push(B.messageAdded(t.id, msgRec(m)));
+    return true;
+  }
+  // Симулятор сам зовёт ask_user: первый вопрос — через ~15 с, дальше — раз в 40–60 с, пока нет неотвеченного.
+  let askWaitMs = 15000;
+  function autoAsk() {
+    askWaitMs -= period;
+    if (askWaitMs > 0) return;
+    askWaitMs = 40000 + Math.floor(rnd() * 20000);
+    for (const a of acts.values()) if (a.ask && !a.ask.answered) return;
+    if (!askUser()) askWaitMs = 2000;                     // спросить некому (нет агента в зоне) — скоро ещё раз
+  }
+  function answerAsk(t, text) {
+    setTimeout(() => soon.push(() => {
+      if (!acts.has(t.id) || t.ask.answered) return;
+      t.ask.answered = true;
+      const m = t.ask.msg;
+      m.meta = [['semilocal', 'gui.ask', 'gui', B.dict({ question: t.ask.question, variants: t.ask.variants, answer: text })]];
+      m.gen++;
+      pending.push(B.messageChanged(t.id, msgRec(m)));
+      say(t, [textChunk(`Человек ответил: ${text}`)]);
+      // тул кончается, ответ уходит агенту (пересылка — последнее сообщение ленты); answered — без общего «итога» по
+      // сроку, иначе последним стал бы он, а не ответ человека
+      t.lifeLeft = 4; t.answered = true;
+    }), 400);
   }
 
   function answer(a, asked) {
@@ -965,9 +1024,10 @@ export function createMockSource(opts = {}) {
   function tick() {
     if (!opts.manual) timer = setTimeout(tick, period);
     if (paused) return;
-    if (wantI) { wantI = false; emit(frameI(), 'I'); notices.length = 0; links.snapshot(); sendLook(); emptySent = null; emptyDirty = true; syncEmptyCap(); flushNotices(); return; }
+    if (wantI) { wantI = false; emit(frameI(), 'I'); notices.length = 0; links.snapshot(); sendLook(); sendToolViews(); emptySent = null; emptyDirty = true; syncEmptyCap(); flushNotices(); return; }
     // Номера тел раздаются в момент сборки записи чанка — поэтому счёт тел кадра открывается до шага мира.
     frameBodies = new Map();
+    if (!opts.manual) autoAsk();
     step();
     fs.step();
     const fsP = fs.stateP();
@@ -1044,6 +1104,7 @@ export function createMockSource(opts = {}) {
     // Отладка стенда: «правка файла снаружи» (агент поменял открытый файл)
     debug(op, args) {
       if (op === 'fs_touch') return settings.has(args && args.id) ? settings.debugTouch(args.id) : fs.debugTouch(args && args.id);
+      if (op === 'ask_user') return askUser();
       return false;
     },
     debugLife: () => (life ? life.debug() : null),

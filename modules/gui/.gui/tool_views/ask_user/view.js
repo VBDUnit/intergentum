@@ -19,6 +19,7 @@ const STYLE = `
 .ask__q { font-size: 15px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ask__vars { display: flex; flex-wrap: wrap; gap: 6px; }
 .ask__own { display: flex; flex-direction: column; gap: 6px; }
+.ask__own > .ctrl-textarea { width: auto; min-width: 0; max-width: 100%; }
 .ask__row { display: flex; justify-content: flex-end; }
 .ask__note { color: var(--ink-mut); font-size: 12px; }
 .ask__answer { padding: 8px 10px; border-radius: 6px; background: var(--bg-sunk); white-space: pre-wrap; overflow-wrap: anywhere; }
