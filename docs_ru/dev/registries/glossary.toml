@@ -577,6 +577,8 @@ act = [
 ]
 
 assertion = [
+    "activity.is_ancestor_of_caller",
+    "activity.is_descendant_of_caller",
     "any.is_provided",
     "any.value_in",
     "archive.content_match_count_in_range",
@@ -861,7 +863,6 @@ tool = [
     "archive_extract",
     "archive_list",
     "archive_tree",
-    "ask_user",
     "assign_role",
     "assign_role_interroom",
     "calculate",
@@ -924,6 +925,7 @@ tool = [
     "generate_barcode",
     "generate_qr",
     "get_agent_role",
+    "get_alive_parent_id",
     "get_directory_info",
     "get_file_encoding",
     "get_file_info",
@@ -1068,9 +1070,6 @@ tool = [
     "send_message",
     "send_message_interroom",
     "send_to_all",
-    "send_to_descendant",
-    "send_to_parent",
-    "send_to_parent_interroom",
     "set_affinity",
     "set_priority",
     "set_role",
@@ -1347,6 +1346,7 @@ event_module = [
 meta_key = [
     "archives.extracted_from",
     "archives.unsafe_found",
+    "basic_tools.letter",
     "budget.on_behalf_of",
     "budget_control.reminder",
     "bunny.message_count",
@@ -1497,7 +1497,6 @@ setting = [
     "convention.child_tools",
     "convention.parent_tools",
     "convention.spawn_tools",
-    "convention.user_tools",
     "create.default_compression",
     "create.default_type",
     "create_agent.empty_max",
@@ -1933,6 +1932,7 @@ setting = [
     "viewer.cache_bytes",
     "viewer.call_timeout_s",
     "views.<имя>.*",
+    "wait.max_timeout_sec",
     "wait.progress_interval_sec",
     "wait.restore_grace_sec",
     "waiting.wait_tools",
@@ -2231,13 +2231,13 @@ kernel_function = 373
 kernel_class = 32
 global_variable = 5
 act = 153
-assertion = 224
+assertion = 226
 effector = 43
-tool = 240
+tool = 237
 event_semantic = 44
 event_derived = 173
 event_module = 26
-meta_key = 91
+meta_key = 92
 setting = 503
 notification = 233
 module = 43
