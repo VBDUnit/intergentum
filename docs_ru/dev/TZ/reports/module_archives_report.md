@@ -11,7 +11,9 @@
 
 ## 1. Сделано
 
-**Либа** — `archivelib` 2.1.0 через `tools/sync_libs.py` в `modules/archives/lib/archivelib/`.
+**Либа** — `archivelib` 2.1.0 через `tools/sync_libs.py` в `modules/archives/lib/archivelib/`; затем 2.1.1 (ответ
+автора на письмо о линтере: `host_default.py` помечен кодом внешней среды, `detect.py` без `os.fspath`; API не
+менялся) и фасад над 2.1.1.
 
 **Модуль `modules/archives`:**
 - `engine.py` — вся работа с либой, только в воркерах пула: архив открывается поверх чтения чанка окнами
@@ -60,9 +62,8 @@
    исключением, и ядро докладывает `effector_error` уровнем ERROR (политика — запись). По навыку effectors §5 это
    «честная громкая ошибка формата» — так и сделано. Если оператору это шум — нужен вид «ожидаемый отказ» у
    эффектора, как `SyncAttemptRefusedError`; сейчас не прошу.
-3. **Находки линтера в либе** — 11 `outside_world_outside_acts`: `host_default.py` (дверь хоста либы по умолчанию,
-   модуль её не использует — архив открывается из байтов и окон чанка) и `os.fspath` в `formats/detect.py`. Тот же
-   класс, что у либ документов. Копии либ руками не правятся — письмо автору либы: пометка `# external-environment` у `host_default.py` (как у microimg) и без `os.fspath`.
+3. ~~**Находки линтера в либе**~~ — закрыто archivelib 2.1.1 (пометка `# external-environment` у `host_default.py`,
+   `detect.py` без `os.fspath`).
 
 ## 4. Что нашёл в канонах
 
