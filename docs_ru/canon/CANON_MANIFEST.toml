@@ -43,7 +43,7 @@
 "docs_ru/canon/architecture/modules/appendix_research_model_intelligence_metric.md" = "24536f427568fef98474d15231e2857c"
 "docs_ru/canon/architecture/modules/appendix_research_model_routing_selection.md" = "a09020c452dd5637e47cfe5a449cc50e"
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
-"docs_ru/canon/architecture/modules/architecture_module_archives.md" = "2ac19e854fefe335d94d2946cf4d74b2"
+"docs_ru/canon/architecture/modules/architecture_module_archives.md" = "28731b3e076befd5088b8fe01a525444"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "3e921c5deeea0beb4ac30bf3c21a7227"
 "docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "86458905186ed4bf3b0e2964b220c05d"
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "020b9c5281ef7b87f614610036c36895"
@@ -911,4 +911,9 @@ files = 153
 [[history]]
 date = "2026-10-28"
 verdict = "v26.135: сжатие — стоковая политика, фаза 3: склейка коротких текстов (processor_text_concat, порог 2000, пачка до 16000) → обрезка середины длинных"
+files = 153
+
+[[history]]
+date = "2026-10-28"
+verdict = "v26.136: модуль архивов, решения владельца 28.10 (В1–В6) — без подписки на паузу (двери ядра), unload снимает регистрации сам, .compress снят, бекенд просмотрщика — публичная функция render_archive_view, тулы archive_test и archive_create, allow_unsafe_paths снят (archivelib 2.0.0 отвергает опасное всегда), только encoder_archive_zip с универсальным входом, analyzer_archive_integrity, настройки [create].default_level/default_method, archives.codec_crashed снят; переименование извлекателей и условия инференса по байтам — ждут решения"
 files = 153
