@@ -3,3 +3,13 @@
 [[line]]
 ru = "Пробник тут."
 en = "The probe is here."
+
+[[line]]
+ru = "Пробник рядом с агентом."
+en = "The probe next to an agent."
+when = [["agent"], ["tool", "kin"]]
+
+[[line]]
+ru = "Незнакомый признак кадра — строку не берут."
+en = "An unknown frame sign — the line is dropped."
+when = [["agent", "sunset"]]

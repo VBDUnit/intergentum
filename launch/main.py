@@ -5,7 +5,8 @@
 
 Шаги 070 §2:
 1. канал процесса — первым действием: бинарный режим (Windows), `os.dup(1)` сохраняет пайп к родителю под протокол,
-   `os.dup2(2, 1)` отправляет любой посторонний вывод в stderr — канал стерилен по построению;
+   `os.dup2(2, 1)` отправляет любой посторонний вывод в stderr — канал стерилен по построению; консоль Windows (если
+   stdin или stdout — она) — в UTF-8 до выхода процесса (`launch/console.py`, канон v26.127);
 2. аргументы → неизменяемая `LaunchConfiguration`;
 3. конфиги (`global_settings.toml`, табель модулей) — мимо актов (актов ещё нет) и только маленьким читателем
    (`launch/small_file_reader.py`): размер сверяется ДО чтения, путь и байты — в запись сборки, строка — в stderr;
@@ -152,6 +153,17 @@ def _attach_stop_signals(kernel):
 
 def main(argv=None):
     saved = _sterilize_stdout()
+    # Тем же шагом 1 — консоль в UTF-8 и обратно при выходе (`launch/console.py`, канон v26.127).
+    from launch.console import platform_console_api, switch_console_to_utf8
+    restore_console = switch_console_to_utf8((0, saved), platform_console_api(), sys.stderr)
+    try:
+        return _launch(saved, argv)
+    finally:
+        restore_console()
+
+
+def _launch(saved, argv):
+    """Шаги 2–7 над стерильным каналом `saved`. → код выхода процесса."""
     from kernel.launch_config import LAUNCH_CONFIG_MAX_BYTES
     from launch.small_file_reader import SmallFileReader, SmallFileReaderError
     # Все чтения мимо актов — только им: он же ведёт запись сборки (070 §2 п.3).

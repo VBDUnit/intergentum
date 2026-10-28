@@ -42,6 +42,9 @@ import { installDropTarget } from './drop-target.js';
 import { createFileDrop } from './file-drop.js';
 import { installHiddenSync } from './hidden-sync.js';
 import { placeVbdMark } from '../../app/vbd-mark.js';
+import { placeNavHint } from './nav-hint.js';
+import { installKeyZoom } from './key-zoom.js';
+import { createModuleLines } from './commentary/module-lines.js';
 
 const FROM = 'graph';
 const ASSETS = 'vendor/engine/assets/';
@@ -53,6 +56,7 @@ export function createGraphView(params, ctx) {
 
   let highlight = null;
   let engine = null, binding = null, content = null, linksLayer = null, linkDraw = null, offClock = null, offBus = [], visible = false;
+  let keyZoom = null, theses = null;
   let inView = null, dropTarget = null, hiddenSync = null, cam = null, director = null, offDirClock = null;
   let overviewAfterTick = false;     // «упорядочить всё»: общий план — после тика, в котором движок пересчитал цели
 
@@ -74,6 +78,8 @@ export function createGraphView(params, ctx) {
       engine.onThemeApplied = (name, palette) => applyPalette(palette);
       engine.attach(host);
       placeVbdMark(host);       // знак автора в правом верхнем углу графа (один элемент на страницу)
+      placeNavHint(host, mirror);       // подсказка навигации в левом нижнем углу графа
+      keyZoom = installKeyZoom(engine); // «+» и «−» — зум с разгоном
       GraphRec.attach(engine);   // запись движений движка — прибор консоли «Запись»
       host.__graph = { engine, get binding() { return binding; }, get highlight() { return highlight; }, get links() { return linksLayer; }, get hiddenSync() { return hiddenSync; }, get director() { return director; } };   // для отладки из консоли браузера
       engine.setTheme(Theme.get());
@@ -212,7 +218,8 @@ export function createGraphView(params, ctx) {
       // режиссёр-оператор (владелец, 21.10.2026): камера сама показывает движуху; включается кнопкой полосы, выключается
       // кнопкой или когда камеру тронул человек
       if (binding) {
-        director = createDirector({ engine, host, mirror, binding, links: ctx.links || null, lines: linksLayer, inView, cam, isVisible: () => visible,
+        theses = ctx.commands ? createModuleLines({ mirror, commands: ctx.commands }) : null;   // тезисы о системе — от модулей
+        director = createDirector({ engine, host, mirror, binding, links: ctx.links || null, lines: linksLayer, inView, cam, theses, isVisible: () => visible,
           wake: () => { engine.wakeUpDude(); Clock.wake(); } });
         offBus.push(Bus.on(GRAPH_DIRECTOR, () => director.toggle()));
         offBus.push(director.watch((on) => Bus.set(GRAPH_DIRECTOR_ON, { kind: 'director', id: on ? 'on' : 'off' }, FROM)));
@@ -251,6 +258,8 @@ export function createGraphView(params, ctx) {
       for (const off of offBus) off();
       offBus = [];
       if (hiddenSync) hiddenSync.destroy();
+      if (keyZoom) { keyZoom.destroy(); keyZoom = null; }
+      if (theses) { theses.destroy(); theses = null; }
       if (dropTarget) dropTarget.destroy();
       if (linkDraw) linkDraw.destroy();
       if (linksLayer) linksLayer.destroy();

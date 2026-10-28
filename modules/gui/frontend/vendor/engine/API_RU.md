@@ -402,6 +402,8 @@ engine.cancelLinkDraw()   // отменить протяжку, режим ос�
 
 ## 10⅛. Камера: чтение и перелёт по кривой
 ```js
+engine.zoomBy(factor)                 // Д-38: зум к центру видимой части (factor > 1 — ближе); как колесо — жест человека
+                                      //   (onCameraUser, kind 'keys'), прерывает перелёт; плавность — у хозяина
 engine.getCamera()                    // → { cx, cy, k } — центр ВИДИМОЙ части в мире (с setViewInsets) и масштаб; то же, что
                                       //   принимают flyToPoint / flyPath
 engine.flyPath(keys, durSec, opts)    // keys — [{ x, y, k }] (центр видимой части в мире, масштаб), от 2 точек → true | false

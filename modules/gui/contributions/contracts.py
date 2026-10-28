@@ -231,8 +231,12 @@ class Contracts:
         language = command.language
         found = contributions()
         lines = {}
-        for module, line in found.subtitles:
-            lines.setdefault(module, []).append(localized(line, language))
+        for module, bank, when in found.subtitles:
+            # строка — на всех языках (фронтенд сам берёт язык окна и не переспрашивает при смене); when — канон v26.103
+            line = dict(bank)
+            if when is not None:
+                line['when'] = [list(variant) for variant in when]
+            lines.setdefault(module, []).append(line)
         modules = [{'module': item.module, 'title': localized(item.title, language),
                     'summary': localized(item.summary, language), 'lines': lines.pop(item.module, [])}
                    for item in found.about]

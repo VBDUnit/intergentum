@@ -45,7 +45,7 @@ export const NOTICE = Object.freeze({
   // { activity, module, items: { id: { visible, enabled, note } } | tree: [пункты] | error: 'no_function' | 'failed' |
   //   'timeout', text? } — ответ модуля о своих пунктах меню активности
   MENU_STATE: 'menu_state',
-  // { agent_size: [w, h], tool_size: [w, h] } — размер нод агента и тула при рождении (настройка модуля gui [nodes],
+  // { agent_size: [w, h], tool_size: [w, h], nav_hint } — размер нод агента и тула при рождении (настройка модуля gui [nodes],
   //   логические единицы); шлётся при подключении и при правке настройки; ключа нет — как было
   LOOK: 'look',
   MENU_GROUPS_CHANGED: 'menu_groups_changed',   // {} — модуль подгрузили / выгрузили: переспросить activity_menu_groups
@@ -164,8 +164,8 @@ export const INTENT = Object.freeze({
   LINK_TARGETS: 'link_targets',
   // Палитры модулей. Кнопка — .gui/palettes/<палитра>.toml модуля (id палитры — имя файла);
   // содержимое и реакция — функции модуля gui_palette_items / gui_palette_targets / gui_palette_drop.
-  //   palette_list {} → value: { palettes: [{ module, palette, title, help, hint, icon, order, color }] }
-  //     hint — инструкция над элементами ({ ru, en }); color — цвет элементов по умолчанию
+  //   palette_list { language } → value: { palettes: [{ module, palette, title, help, hint, icon, icon_type, order, color }] }
+  //     title, help, hint — на языке окна; icon — байты файла значка, icon_type — его тип; color — цвет элементов
   //   palette_items { module, palette, language } → value: { items: [{ id, title, text, icon?, color? }] } (color — свой у элемента)
   //   palette_targets { module, palette, item, candidates: [id активности] } → value: { allow: [id] } (только из candidates)
   //   palette_drop { module, palette, item, activity, language } — ТУЛ: модуль отвечает списком вызовов, модуль gui
@@ -176,6 +176,10 @@ export const INTENT = Object.freeze({
   PALETTE_ITEMS: 'palette_items',
   PALETTE_TARGETS: 'palette_targets',
   PALETTE_DROP: 'palette_drop',
+  // О модулях: рассказы (.gui/about.toml) и строки субтитров режиссёра (.gui/subtitles/) — канон v26.103.
+  //   about { language } → value: { modules: [{ module, title, summary, lines: [{ ru, en, when? }] }] }
+  //     title, summary — на языке окна; строка субтитров — на всех языках; when — условие кадра (нет — всегда)
+  ABOUT: 'about',
 });
 
 // Команды-тулы: ответ accepted, итог — уведомлением command_result (канон: все файловые операции, создание агента,

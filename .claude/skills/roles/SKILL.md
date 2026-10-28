@@ -1,6 +1,6 @@
 ---
 name: roles
-description: Как писать роли агентов системы (кодовое имя FMAOS) — файлы `.roles/<имя>.md` модуля ролей: the file format (strict YAML header — name by the dotted convention, titles and description in ru/en, tools as rights with argument constraints, deny, task_in_prose; English prose rendered with params, includes, globals and `{{#lod}}` detail blocks), what goes into the prose versus the tool descriptions, the role convention «questions go up the ladder» (send_to_parent* for every role, ask_user instead of it for the top role, create_agent* paired with send_to_descendant, finish_task everywhere), sub-roles and announces, additional roles, the role description «what it does and when to use it», tasks for subagents, empty and unclear tasks, the final answer format, small versus cloud models, budgets and the LOD descent, the concierge, a template, a checklist and attractors. Load when writing, reviewing or changing any role file (stock roles of any module, test roles, operator roles). Assumes `general-coding`; pairs with `tool-rights` (the rights format) and `tools` (tool descriptions).
+description: Как писать роли агентов системы (кодовое имя FMAOS) — файлы `.roles/<имя>.md` модуля ролей: the file format (strict YAML header — name by the dotted convention, titles and description in ru/en, tools as rights with argument constraints, deny, task_in_prose; English prose rendered with params, includes, globals and `{{#lod}}` detail blocks), what goes into the prose versus the tool descriptions, the role convention «questions go up the ladder» (get_alive_parent_id* + send_message limited to «my ancestor» for every role, the top role writes to the interface activity with the same send_message, create_agent* paired with send_message limited to «my descendant», finish_task everywhere), sub-roles and announces, additional roles, the role description «what it does and when to use it», tasks for subagents, empty and unclear tasks, the final answer format, small versus cloud models, budgets and the LOD descent, the concierge, a template, a checklist and attractors. Load when writing, reviewing or changing any role file (stock roles of any module, test roles, operator roles). Assumes `general-coding`; pairs with `tool-rights` (the rights format) and `tools` (tool descriptions).
 ---
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
@@ -48,9 +48,26 @@ tools:
       query:
         constraint: |
           assert: const.true
-  - tool: send_to_parent
+  - tool: get_alive_parent_id
     arguments:
+      agents:
+        constraint: |
+          assert: const.true
+      tools:
+        constraint: |
+          assert: const.true
+  - tool: send_message
+    arguments:
+      target_activity_id:
+        constraint: |
+          assert: activity.is_ancestor_of_caller
       text:
+        constraint: |
+          assert: const.true
+      chunks:
+        constraint: |
+          assert: const.true
+      variants:
         constraint: |
           assert: const.true
   - tool: finish_task
@@ -99,12 +116,12 @@ You are the web research agent in a multi-agent system. ...
 
 | роль | право | зачем |
 |---|---|---|
-| каждая, кроме верхней | `send_to_parent` (или `send_to_parent_agent`; корень своей комнаты — `send_to_parent_interroom`) | спросить создателя |
-| верхняя (консьерж) | `ask_user` (модуль GUI) вместо `send_to_parent` | спросить человека |
-| кто создаёт агентов (`create_agent`, `create_agent_extended`, `create_agent_room`) | `send_to_descendant` — **всегда парой** | ответить детям, доспросить |
+| каждая | `get_alive_parent_id` (корень своей комнаты — `get_alive_parent_id_interroom`) и `send_message` с ограничением адресата `activity.is_ancestor_of_caller` (межкомнатно — `send_message_interroom`) | узнать создателя и спросить его |
+| верхняя (консьерж) | тот же `send_message`: её родитель — активность интерфейса, письмо (можно с `variants`) увидит человек | спросить человека |
+| кто создаёт агентов (`create_agent`, `create_agent_extended`, `create_agent_room`) | `send_message` с ограничением `activity.is_descendant_of_caller` — **всегда парой** | ответить детям, доспросить |
 | каждая | `finish_task` | вернуть итог |
 
-Ограничь `send_to_descendant` прямыми детьми, если роль не должна дотягиваться до внуков. Нарушение конвенции — WARNING `roles.convention` при сборке (раз на состав прав; права доп-ролей считаются); имена тулов конвенции — настройки модуля ролей `[convention]`.
+Отдельных тулов «написать родителю / детям» и `ask_user` нет (канон v26.128): писать — `send_message`, куда — решает ограничение адресата. Нужно дотягиваться только до прямых детей — ограничь адресата списком их id вместо «мой потомок». Нарушение конвенции («нет права узнать родителя», «создаёт агентов, но не может им писать») — WARNING `roles.convention` при сборке (раз на состав прав; права доп-ролей считаются); имена тулов конвенции — настройки модуля ролей `[convention]`.
 
 ## 6. Описание роли «что умеет и когда брать»
 
@@ -130,7 +147,7 @@ OUT_OF_SCOPE: <what not to do; what other agents cover>
 DONE_WHEN: <checkable criteria>
 OUTPUT: STATUS / RESULT / EVIDENCE / ARTIFACTS / ASSUMPTIONS / NOT_DONE / OPEN_ISSUES; RESULT max <N> words
 BUDGET: depth_remaining=<n>; max_children=<k>; max_tool_calls≈<m>
-IF_UNCLEAR: assume and record it; if impossible — ask your creator (send_to_parent) or STATUS: blocked
+IF_UNCLEAR: assume and record it; if impossible — ask your creator (get_alive_parent_id, then send_message) or STATUS: blocked
 ```
 
 **Ответы детей приходят сами** (пересылка и эскалация, 110 §5, §7): не опрашивай детей в цикле, не создавай дубли; веди ведомость «ребёнок — зона — статус» и не завершайся с открытыми пунктами, кроме исчерпания бюджета. Проверяй ответ ребёнка по EVIDENCE, прежде чем поднимать его выше.
@@ -138,7 +155,7 @@ IF_UNCLEAR: assume and record it; if impossible — ask your creator (send_to_pa
 ## 8. Пустая и неясная задача, финальный ответ
 
 - **Пустая задача** у субагента — сразу `finish_task` со `STATUS: blocked`. У консьержа — приветствие в одно предложение, 2–4 примера по реальным ролям, один вопрос; без тулов и субагентов.
-- **Неясная задача** — разумное допущение в `ASSUMPTIONS`, либо вопрос создателю (`send_to_parent`), либо `blocked` с одним точным вопросом.
+- **Неясная задача** — разумное допущение в `ASSUMPTIONS`, либо вопрос создателю (`get_alive_parent_id` → `send_message`), либо `blocked` с одним точным вопросом.
 - **Финальный ответ** — аргумент `answer` у `finish_task`, единым форматом: `STATUS: done | partial | blocked | failed`, `RESULT` (до ~300 слов), `EVIDENCE`, `ARTIFACTS`, `ASSUMPTIONS`, `NOT_DONE`, `OPEN_ISSUES`. «Done» без доказательств не бывает. Крупное — файлами в `/mnt/results`, наверх — ссылки.
 
 ## 9. Малые локальные и облачные модели
@@ -153,13 +170,13 @@ IF_UNCLEAR: assume and record it; if impossible — ask your creator (send_to_pa
 
 ## 11. Консьерж
 
-Стоковая роль `concierge` — точка входа разговора с человеком: отвечает сам, уточняет или собирает команду субагентов, следит за ними, проверяет и возвращает один сводный ответ; сам специализированную работу не делает. Права: `create_agent` (только разрешённые под-роли) + `send_to_descendant` + `ask_user` (вместо `send_to_parent`) + `finish_task` (только когда человек закрывает сессию). Черновик текста — в ресёрче ролей §6 (у архитектора); стоковый файл — по решению архитектора.
+Стоковая роль `concierge` — точка входа разговора с человеком: отвечает сам, уточняет или собирает команду субагентов, следит за ними, проверяет и возвращает один сводный ответ; сам специализированную работу не делает. Права: `create_agent` (только разрешённые под-роли) + `send_message` «мой потомок» и «мой предок» (предок консьержа — активность интерфейса, письмо видит человек) + `get_alive_parent_id` + `finish_task` (только когда человек закрывает сессию). Черновик текста — в ресёрче ролей §6 (у архитектора); стоковый файл — по решению архитектора.
 
 ## 12. Чеклист перед выпуском роли
 
 1. Шапка: имя по конвенции; `titles` и `description` на `ru` и `en`; описание 25–60 слов по §6.
 2. Каждое право — с ограничениями всех передаваемых аргументов; `finish_task` есть; нет близнецов; тулов — по ориентиру §4.
-3. Конвенция §5: `send_to_parent*` (или `ask_user` у верхней); `create_agent*` ⇔ `send_to_descendant`. Сборка роли без WARNING `roles.convention` и `roles.role_file_invalid`.
+3. Конвенция §5: `get_alive_parent_id*` + `send_message` «мой предок»; `create_agent*` ⇔ `send_message` «мой потомок». Сборка роли без WARNING `roles.convention` и `roles.role_file_invalid`.
 4. Проза по-английски, разделами; роль в системе без «expert»; критерий готовности и стоп-правила; пустая и неясная задача; формат ответа §8; повтор критичного в конце.
 5. Проза не пересказывает аргументы тулов и не противоречит их описаниям.
 6. Безопасность — правами и `deny`, вне блоков `{{#lod}}`.
@@ -174,8 +191,8 @@ IF_UNCLEAR: assume and record it; if impossible — ask your creator (send_to_pa
 - **Пересказать в прозе аргументы и правила тулов** → тул описывает себя сам; роль — стратегия между тулами.
 - **«Never do X» прозой вместо запрета** → `deny` или ограничение аргумента.
 - **Дать роли все тулы «на всякий случай»** → минимум; каждый лишний тул снижает точность выбора.
-- **Роль без `send_to_parent` («вопросов не будет»)** → конвенция §5: вопросы всегда есть.
-- **`create_agent` без `send_to_descendant`** → парой; иначе создатель не может ответить детям.
+- **Роль без права узнать родителя и написать ему («вопросов не будет»)** → конвенция §5: вопросы всегда есть.
+- **`create_agent` без `send_message` «мой потомок»** → парой; иначе создатель не может ответить детям.
 - **Ждать детей опросом в цикле** → ответы приходят сами; веди ведомость.
 - **Положить запрет или формат ответа в `{{#lod}}`** → подбор под окно может их срезать.
 - **Время и счётчики в прозе** → ломают кеш; переменное — в задачу.

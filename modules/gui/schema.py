@@ -111,6 +111,12 @@ class NodesSettings:
 
 
 @dataclasses.dataclass
+class CanvasSettings:
+    #: Подсказка навигации в углу холста графа (масштаб, панорама, перелёт).
+    nav_hint: bool = True
+
+
+@dataclasses.dataclass
 class OperatorSettings:
     allow_meta_edit: bool = True
 
@@ -126,6 +132,7 @@ class GuiSettings:
     menu: MenuSettings = dataclasses.field(default_factory=MenuSettings)
     create_agent: CreateAgentSettings = dataclasses.field(default_factory=CreateAgentSettings)
     nodes: NodesSettings = dataclasses.field(default_factory=NodesSettings)
+    canvas: CanvasSettings = dataclasses.field(default_factory=CanvasSettings)
     operator: OperatorSettings = dataclasses.field(default_factory=OperatorSettings)
     rights: RightsSettings = dataclasses.field(default_factory=RightsSettings)
     actions: ActionsSettings = dataclasses.field(default_factory=ActionsSettings)

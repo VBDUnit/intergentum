@@ -90,3 +90,44 @@ class IntegrityTest(ModulesContractCase):
         kernel = self.make_modules_kernel()
         with self.assertRaises(ModuleLoadError):
             self.load(kernel, 'integrity', {'hashed_mod': {'critical': 'yes'}})
+
+
+class NewlinesTest(ModulesContractCase):
+    """Канон v26.125: модуль, выписанный git на Windows с `\\r\\n`, сходится с табелем, посчитанным по `\\n` (запуск
+    27.10: «изменены» были все текстовые файлы всех модулей); бинарь, у которого `\\n` стал `\\r\\n`, — изменён."""
+
+    def _copy_with_crlf(self, *, binary):
+        from tests._support import world
+        root = self.tmp_dir('integrity-crlf-')
+        for directory, _dirs, files in world.walk(set_dir('integrity')):
+            rel = os.path.relpath(directory, set_dir('integrity'))
+            if '__pycache__' in rel.split(os.sep):
+                continue
+            target = os.path.join(root, rel)
+            world.makedirs(target, exist_ok=True)
+            for name in files:
+                data = world.read_bytes(os.path.join(directory, name))
+                if not name.endswith('.bin') or binary:
+                    data = data.replace(b'\n', b'\r\n')
+                world.write_bytes(os.path.join(target, name), data)
+        return root
+
+    def test_text_with_crlf_matches_the_lf_listing(self):
+        kernel = self.make_modules_kernel()
+        root = self._copy_with_crlf(binary=False)
+        self.assertEqual(tool.compute(os.path.join(root, 'hashed_mod')), tool.compute(FOLDER),
+                         'инструмент табеля: тот же перечень при \\r\\n в текстах')
+        # Загрузка самой копии в общем процессе тестов может не состояться (пакет модуля — один на процесс); здесь
+        # важна сверка — она идёт до импорта.
+        kernel.modules.kernel_load_modules_non_atomic(root, {'hashed_mod': {'files': tool.compute(FOLDER)}})
+        self.assertEqual(self.notifications(kernel, 'modules.integrity_failed', SEVERITY_ERROR), ())
+
+    def test_binary_with_crlf_is_changed(self):
+        kernel = self.make_modules_kernel()
+        root = self._copy_with_crlf(binary=True)
+        kernel.modules.kernel_load_modules_non_atomic(root, {'hashed_mod': {'files': tool.compute(FOLDER)}})
+        failed = self.notifications(kernel, 'modules.integrity_failed', SEVERITY_ERROR)
+        self.assertEqual(len(failed), 1)
+        text = str(failed[0].payload)
+        self.assertIn('data/blob.bin', text)
+        self.assertNotIn('main.py', text, 'текст с \\r\\n не изменён')
