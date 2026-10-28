@@ -3,8 +3,8 @@
 """Реестр просмотрщиков чанков (арх gui §4 «скан `.gui/viewers/`», §8 публичные функции; ТЗ gui Э9).
 
 Просмотрщик — лицо типа контента в окне: песочная страница (фронт-часть: `index.html` + `*.js` / `*.css` + `assets/`) и,
-по желанию, бекенд-часть, которая рендерит для показа (`backend.py` в папке просмотрщика либо публичная функция модуля
--поставщика `options.backend`; в одном просмотрщике — один из путей). Поставщик о GUI не знает, GUI о типах не знает.
+по желанию, бекенд-часть, которая рендерит для показа: публичная функция модуля-поставщика (`backend`; работает от
+имени своего модуля, со своим контекстом — решение владельца 28.10). Поставщик о GUI не знает, GUI о типах не знает.
 
 Два пути регистрации, одна запись: скан `.gui/viewers/<имя>/viewer.toml` всех модулей (основной механизм; от имени
 модуля-владельца папки) и публичная функция `gui_register_chunk_viewer(content_type, viewer_dir, options)` (вызывающий
@@ -49,8 +49,6 @@ class Viewer:
     options: tuple
     #: Имя публичной функции поставщика или `None`.
     backend: str | None
-    #: Есть ли `backend.py` в папке.
-    backend_file: bool
     #: Явный порядок файлов (`scripts`, `styles` манифеста) или пусто — по именам.
     scripts: tuple = ()
     styles: tuple = ()
@@ -61,18 +59,18 @@ class Viewer:
 
     @property
     def has_backend(self):
-        return self.backend is not None or self.backend_file
+        return self.backend is not None
 
     def as_value(self):
         """Запись для снимка — значение замкнутого набора 078."""
         return {'module': self.module, 'name': self.name, 'folder': self.folder, 'options': dict(self.options),
-                'backend': self.backend, 'backend_file': self.backend_file, 'scripts': list(self.scripts),
+                'backend': self.backend, 'scripts': list(self.scripts),
                 'styles': list(self.styles)}
 
     @classmethod
     def from_value(cls, value):
         return cls(value['module'], value['name'], value['folder'], tuple(sorted(value['options'].items())),
-                   value['backend'], value['backend_file'], tuple(value['scripts']), tuple(value['styles']))
+                   value['backend'], tuple(value['scripts']), tuple(value['styles']))
 
 
 def options_of(options):
@@ -192,7 +190,7 @@ def gui_register_chunk_viewer(content_type, viewer_dir, options=None):
     folder = viewer_dir if os.path.isabs(viewer_dir) else os.path.join(ctx.kernel_get_module_info_atomic(owner).path,
                                                                           viewer_dir)
     backend = options.get('backend') if isinstance(options.get('backend'), str) and options.get('backend') else None
-    viewer = Viewer(owner, os.path.basename(os.path.normpath(folder)), folder, options_of(options), backend, False)
+    viewer = Viewer(owner, os.path.basename(os.path.normpath(folder)), folder, options_of(options), backend)
     register(ctx, owner, (content_type,), viewer)
     return None
 

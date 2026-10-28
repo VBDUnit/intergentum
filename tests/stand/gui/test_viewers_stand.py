@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд модуля gui, этап Э9 (ТЗ gui §17; арх gui §4, §8, §10): просмотрщики чанков — скан `.gui/viewers/`
 (негодные — оповещением), реестр в `hello`, строка документа со вставленными стилями и скриптами, файлы `assets/`,
-труба к бекенд-части (`backend.py` и публичная функция), кеш ответов, отказы (нет бекенда, нет чанка, поломка, срок),
+труба к бекенд-части (публичная функция модуля; `backend.py` больше не принимается), кеш ответов, отказы (нет бекенда, нет чанка, поломка, срок),
 регистрация публичной функцией и чужой тип, реестр в снимке."""
 import importlib
 
@@ -51,7 +51,11 @@ class RegistryTest(ViewersCase):
         self.assertNotIn('text_x_probe_none', registry, 'тип — нормализованной подсказкой (арх gui §4)')
         broken = {(n.payload['module'], n.payload['folder']) for n in
                   self.notifications(self.kernel, code='gui.viewer_manifest_invalid')}
-        self.assertEqual(broken, {(PROBE, 'no_index'), (PROBE, 'zz_dup')}, 'нет index.html; тип уже у соседа по модулю')
+        self.assertEqual(broken, {(PROBE, 'no_index'), (PROBE, 'zz_dup'), (PROBE, 'old_file')},
+                         'нет index.html; тип уже у соседа по модулю; бекенд файлом backend.py')
+        old = next(n for n in self.notifications(self.kernel, code='gui.viewer_manifest_invalid')
+                   if n.payload['folder'] == 'old_file')
+        self.assertIn('публичная функция', str(old.payload), 'отказ называет, как теперь надо')
         self.assertTrue(self.notifications(self.kernel, code='gui.viewer_registered'))
 
     async def test_public_function_registers_and_foreign_type_is_refused(self):
@@ -113,7 +117,7 @@ class DocumentTest(ViewersCase):
 
 
 class CallTest(ViewersCase):
-    async def test_backend_file_bytes_struct_and_cache(self):
+    async def test_backend_bytes_struct_and_cache(self):
         chunk = self.chunk(b'PRB1' + bytes(100), 'text/x-probe')
         await self.seen(chunk)
         response = await self.call(f'{PROBE}.probe_view', chunk.id.value, 'page', {'page': 3})
@@ -124,10 +128,10 @@ class CallTest(ViewersCase):
         record = kernel_deserialize_non_atomic(info.body)[0][0]
         self.assertEqual((record.label, record.fields[1]), (VIEWER_RESULT, 7))
         self.assertEqual(record.fields[2], {'size': 104, 'head': b'PRB1', 'language': 'en'})
-        backend = self.server.viewer_routes._backends[f'{PROBE}.probe_view']
-        before = len(backend.CALLS)
+        probe = importlib.import_module(f'modules.{PROBE}.main')
+        before = len(probe.VIEW_CALLS)
         await self.call(f'{PROBE}.probe_view', chunk.id.value, 'page', {'page': 3})
-        self.assertEqual(len(backend.CALLS), before, 'тот же вопрос по неизменному чанку — из кеша')
+        self.assertEqual(len(probe.VIEW_CALLS), before, 'тот же вопрос по неизменному чанку — из кеша')
 
     async def test_view_section_accepts_only_simple_values(self):
         viewers = importlib.import_module('modules.gui.public.viewers')
@@ -152,9 +156,9 @@ class CallTest(ViewersCase):
         self.assertEqual(meta.get(f'{PROBE}/raw'), 'bgra8', 'свой локальный ключ поставщику виден')
         self.assertNotIn('tester/secret', meta, 'чужой локальный — нет')
 
-    async def test_backend_reads_machine_files_through_the_api(self):
-        """Ручки файлов `api` (письмо сессии контента 28.10): окно, файл целиком, сведения, папка — актами `fs.*`;
-        нет файла — `None` у сведений."""
+    async def test_backend_reads_machine_files_with_its_own_context(self):
+        """Бекенд-часть — код своего модуля (решение владельца 28.10): файлы машины читает своим контекстом, актами
+        `fs.*`, как любой код модуля; `api` от gui для этого не нужен."""
         import os
         folder = self.tmp_dir('viewer-files-')
         path = os.path.join(folder, 'neighbour.bin')
@@ -167,10 +171,17 @@ class CallTest(ViewersCase):
         answer = kernel_deserialize_non_atomic(response.body)[0][0].fields[2]
         self.assertEqual((answer['window'], answer['whole']), (b'234', b'0123456789'))
         self.assertEqual((answer['info']['size'], answer['info']['is_file'], answer['info']['is_dir']), (10, True, False))
-        self.assertEqual([entry['name'] for entry in answer['listing']], ['neighbour.bin'])
+        self.assertEqual(answer['listing'], ['neighbour.bin'])
         missing = await self.call(f'{PROBE}.probe_view', chunk.id.value, 'file',
                                   {'path': os.path.join(folder, 'nope'), 'exists': False})
         self.assertIsNone(kernel_deserialize_non_atomic(missing.body)[0][0].fields[2]['info'])
+
+    async def test_api_gives_the_chunk_itself(self):
+        """Сам чанк бекенд-части (письмо сессии архивов 28.10): позвать свой эффектор без копии тела."""
+        chunk = self.chunk(b'xyz', 'text/x-probe-fn')
+        await self.seen(chunk)
+        response = await self.call(f'{PROBE}.fn_view', chunk.id.value, 'chunk')
+        self.assertEqual(kernel_deserialize_non_atomic(response.body)[0][0].fields[2], {'same': True, 'size': 3})
 
     async def test_public_function_backend_gets_the_api(self):
         chunk = self.chunk(b'xyz', 'text/x-probe-fn')

@@ -441,9 +441,11 @@ class Scanner:
         backend = manifest.get('backend')
         if backend is not None and (not isinstance(backend, str) or not backend):
             raise InvalidContribution('backend — имя публичной функции модуля')
-        backend_file = await self._exists(os.path.join(path, 'backend.py'))
-        if backend and backend_file:
-            raise InvalidContribution('бекенд — либо backend.py, либо backend в манифесте, не оба')
+        if await self._exists(os.path.join(path, 'backend.py')):
+            # решение владельца 28.10: бекенд-часть — только публичная функция модуля (код модуля со своим контекстом);
+            # файл, который gui исполнял бы у себя, больше не принимается — громко, чтобы автор не гадал, почему молчит
+            raise InvalidContribution('backend.py не поддерживается: бекенд-часть — публичная функция модуля '
+                                      '(backend = "имя" в манифесте)')
         if backend and not any(info.name == backend and info.function_class == FUNCTION_ASYNC
                                for info in self._ctx.kernel_get_module_public_functions_atomic(module)):
             raise InvalidContribution(f'backend «{backend}» — не асинхронная публичная функция модуля')
@@ -455,7 +457,7 @@ class Scanner:
             lists[key] = tuple(value)
         options = options_of(manifest.get('options'))
         types = tuple(self._ctx.kernel_normalize_type_hint_atomic(item) for item in types)
-        return types, Viewer(module, name, path, options, backend, backend_file, lists['scripts'], lists['styles'])
+        return types, Viewer(module, name, path, options, backend, lists['scripts'], lists['styles'])
 
     async def _tool_views(self, module, folder):
         """Виды нод тулов модуля: подпапка на вид с `view.toml` и `view.js`. Маски `tools` — только тулы этого же
