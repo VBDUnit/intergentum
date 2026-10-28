@@ -8,11 +8,11 @@
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "3d34a98ea7cc982123044206b4139ca2"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "0473ed4adca0acda11d1f7969951e7a3"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "fa40b24158bf7c9c0e8ffb1976951340"
-"docs_ru/canon/architecture/kernel/architecture_010_message.md" = "10aee60fbd8f4bd58702be15308af3fc"
+"docs_ru/canon/architecture/kernel/architecture_010_message.md" = "e3d757db6721166d66992921183a68e8"
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "06cb6435dcee903fc2f1e0fd1f395447"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "b83a645748df7ee52705aae31276d9d7"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "8668c7fbbcb3d404e21cfc8d3b5410c5"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "ac53fe1b6c8db57635f803d2a29acdc6"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "21b37ce8cd65924778992eb7d7dbae64"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "7bb8984ee4c8115be7e8b2080598a580"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "00f8fdda194d6f4e9b78a2556b27f802"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "074fcdcec860875f82ff6b61d21e1ca7"
@@ -53,7 +53,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "e7af301baf8a64d4b002085f20ec5e24"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "c28da43971974c2c8bf715270ca47360"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "9e860013fce734b600d72de02250f706"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "2ac160f2a0b2f361d8f51a5f21575bde"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "2e16814db4edc1ba336d02863e3c2a2c"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "3aa252d568d95fd0830e13afd38fe474"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "f3df3f5a1524b41c0941e5841294b06b"
@@ -79,7 +79,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "dc5250e93e86a05377e0031606c35968"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "b3d989c11e2b4be022fd141576ccd141"
-"docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "4217cc458fa26dea56e5bd223884d1dd"
+"docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "fdf02c704a6d2812a7d071b5b2d5d5b3"
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "b7c0c44cb9646a09cb995ba96a054ff6"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "2fa34b132837ce3158b16075780991cb"
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "f6b79da569b3fe6822597a6b3c619deb"
@@ -916,4 +916,9 @@ files = 153
 [[history]]
 date = "2026-10-28"
 verdict = "v26.136: модуль архивов, решения владельца 28.10 (В1–В6) — без подписки на паузу (двери ядра), unload снимает регистрации сам, .compress снят, бекенд просмотрщика — публичная функция render_archive_view, тулы archive_test и archive_create, allow_unsafe_paths снят (archivelib 2.0.0 отвергает опасное всегда), только encoder_archive_zip с универсальным входом, analyzer_archive_integrity, настройки [create].default_level/default_method, archives.codec_crashed снят; переименование извлекателей и условия инференса по байтам — ждут решения"
+files = 153
+
+[[history]]
+date = "2026-10-28"
+verdict = "v26.137: решение владельца 28.10 — kernel_copy_chunk_atomic (обобщённая копия: содержимое/подсказка/расширение; бинарный без нового содержимого — тот же блок), kernel_copy_chunk_with_content_atomic снята (040 §3.1, 010); safe_shell [limits].copy_window_bytes; files: read_binary_file без потолка (ленточная точка — копия на блоке, настоящий файл — kernel_create_binary_chunk_from_file_async), [binary].max_size — только edit_binary_file и синхронный read_binary_file_pf"
 files = 153
