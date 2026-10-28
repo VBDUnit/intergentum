@@ -31,9 +31,10 @@ MODULE = 'basic_tools'
 TESTER = 'tester'
 BEFORE_DELETE = 'before_kernel_delete_activity_atomic'
 SOURCE_DIR = os.path.join(ROOT, 'modules', MODULE)
-#: Модуль-фикстура с секретными полями в `settings.toml` — адресат тула `write_secret_setting`.
-SECRET_OWNER = 'secret_owner'
-SECRET_OWNER_DIR = os.path.join(ROOT, 'tests', '_dummies', 'modules_manager', 'settings_secrets', SECRET_OWNER)
+#: Модуль-фикстура с секретными полями в `settings.toml` — адресат тула `write_secret_setting`; своё имя пакета: пакет
+#: модуля живёт в процессе один раз, а фикстуру contract-тестов менеджера модулей грузят из другой папки.
+SECRET_OWNER = 'stand_secrets'
+SECRET_OWNER_DIR = os.path.join(ROOT, 'tests', '_dummies', 'basic_tools_stand', SECRET_OWNER)
 #: Период грубых часов ядра в стенде: секундомеры ожиданий тикают быстро, тест видит каждый такт.
 CLOCK_PERIOD_MS = 50
 _SET = []
@@ -215,8 +216,14 @@ class BasicToolsStandCase(SnapshotsAsyncContractCase):
         return {key.name: (key.area, key.owner) for key, _ in message.meta}
 
     def delivered(self, activity_id, text):
-        """Сообщения ленты с данным текстом (доставки)."""
-        return [item for item in self.feed(activity_id) if self.text_of(item) == text]
+        """Сообщения ленты с данным текстом (доставки; у письма — текст без строки «от:» и вариантов)."""
+        return [item for item in self.feed(activity_id)
+                if self.text_of(item) == text or (self.letter(item) or {}).get('text') == text]
+
+    def letter(self, message):
+        """Разбор письма публичной функцией модуля → `{from, text, variants}` либо `None`."""
+        from modules.basic_tools.public.api import basic_tools_read_letter
+        return basic_tools_read_letter(message)
 
     def marks(self, activity_id):
         """Сообщения-отметки `tool_state` в ленте."""

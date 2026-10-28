@@ -32,11 +32,10 @@ class GroupingSettings:
 @dataclasses.dataclass
 class ConventionSettings:
     parent_tools: list[str] = dataclasses.field(default_factory=lambda: [
-        'send_to_parent', 'send_to_parent_agent', 'send_to_parent_tool', 'send_to_parent_interroom'])
-    child_tools: list[str] = dataclasses.field(default_factory=lambda: ['send_to_descendant'])
+        'get_alive_parent_id', 'get_alive_parent_id_interroom'])
+    child_tools: list[str] = dataclasses.field(default_factory=lambda: ['send_message', 'send_message_interroom'])
     spawn_tools: list[str] = dataclasses.field(default_factory=lambda: [
         'create_agent', 'create_agent_extended', 'create_agent_room'])
-    user_tools: list[str] = dataclasses.field(default_factory=lambda: ['ask_user'])
 
 
 @dataclasses.dataclass

@@ -200,7 +200,8 @@ def configure_agent(agent, **arguments):
 
 def on_feed_added(payload):
     """Синхронный: сообщение от `stdin` в ленту корневой главной комнаты (агент или тул этого модуля) — реакция задачей
-    («привет…» — эхо от имени корневой, чтобы ушло вверх; «стоп» — снос комнаты; «тул имя к=з …» — запуск тула)."""
+    («привет…» — эхо от имени корневой, чтобы ушло вверх; «стоп» — снос комнаты; «тул имя к=з …» — запуск тула;
+    «тул+ имя к=з …» — запуск тула и его ответ эхом от корневой: ответ тула в мире ребёнка иначе не виден сверху)."""
     from kernel.activities import added_messages
     from kernel.entities.activity import AGENT
     from kernel.entities.message import ServiceAuthor
@@ -227,6 +228,8 @@ async def _answer(room_id, root_id, text):
         ctx.kernel_delete_room_long_atomic(room_id)
     elif text.startswith('привет'):
         ctx.kernel_add_message_atomic(root_id, Message((TextChunk(f'эхо: {text}'),), author=root_id))
+    elif text.startswith('тул+ '):
+        await _run_and_echo(root_id, text[len('тул+ '):])
     elif text.startswith('тул '):
         # «тул имя ключ=значение …» — запустить тул от имени корневой (стенд базовых тулов на процессах: тулу в чужом
         # процессе стартовать больше неоткуда — распознавателя у фикстуры нет).
@@ -234,6 +237,30 @@ async def _answer(room_id, root_id, text):
         name, *pairs = text[len('тул '):].split()
         arguments = tuple(tuple(pair.split('=', 1)) for pair in pairs)
         ctx.kernel_create_tool_activity_atomic(root_id, ToolLaunchParams(name, arguments))
+
+
+async def _run_and_echo(root_id, command):
+    """Запустить тул от имени корневой и, когда он умрёт, написать его ответ от имени корневой («ответ имя: …»)."""
+    from kernel.entities.activity import ToolLaunchParams
+    from kernel.events import FORM_SYNC
+    ctx = state.CTX
+    name, *pairs = command.split()
+    arguments = tuple(tuple(pair.split('=', 1)) for pair in pairs)
+    launched = []
+    last = []
+
+    def keep(payload):
+        if launched and payload.activity_id == launched[0] and payload.last_message is not None:
+            last.append(''.join(chunk.text for chunk in payload.last_message.chunks_non_atomic() if hasattr(chunk, 'text')))
+        return None
+    subscription = ctx.kernel_subscribe_atomic('before_kernel_delete_activity_atomic', keep, FORM_SYNC)
+    try:
+        launched.append(ctx.kernel_create_tool_activity_atomic(root_id, ToolLaunchParams(name, arguments)))
+        await ctx.kernel_wait_activity_gone_async(launched[0])
+    finally:
+        ctx.kernel_unsubscribe_atomic(subscription)
+    ctx.kernel_add_message_atomic(root_id, Message((TextChunk(f'ответ {name}: {last[-1] if last else ""}'),),
+                                                   author=root_id))
 
 
 def register_tools(ctx):

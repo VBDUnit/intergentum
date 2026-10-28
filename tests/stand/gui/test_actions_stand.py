@@ -111,7 +111,7 @@ class SendMessageTest(ActionsCase):
         result = await self.result_of('send_message', activity=self.agent_id.value,
                                       chunks=[{'kind': 'text', 'text': 'привет от человека'}])
         self.assertEqual((result['status'], result['reason']), ('done', None), result)
-        self.assertIn('привет от человека', self.texts_of(self.agent_id))
+        self.assertIn('привет от человека', self.bodies(self.kernel, self.agent_id))
         self.assertEqual(self.calls()[-1].chunks[0].text.split('\n')[0], 'tool: send_message_interroom')
 
     async def test_plain_tool_cannot_reach_another_room(self):
@@ -177,7 +177,7 @@ class ChainAndMenuTest(ActionsCase):
         result = await self.result_of('palette_drop', module=PROBE, palette='probe', item='say',
                                       activity=self.agent_id.value)
         self.assertEqual(result['status'], 'done', result)
-        self.assertIn('dropped say', self.texts_of(self.agent_id))
+        self.assertIn('dropped say', self.bodies(self.kernel, self.agent_id))
         result = await self.result_of('palette_drop', module=PROBE, palette='probe', item='chain',
                                       activity=self.agent_id.value)
         self.assertEqual((result['status'], result['reason'], result['text']), ('refused', 'no_target', '$1'))

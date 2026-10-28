@@ -41,22 +41,18 @@ token_budget = 9050
 budget_fraction = 0.75
 
 [convention]
-#@ title = { ru = "Конвенция ролей: написать родителю", en = "Role convention: write to the parent" }
-#@ help = { ru = "Тулы «написать родителю»: такое право должно быть у каждой роли, кроме верхней (у неё — спросить человека). Нет — мягкое предупреждение при сборке роли.", en = "Tools to write to the parent: every role but the top one (which asks the human) should have such a right. Missing — a soft warning when the role is built." }
-#@ default = ["send_to_parent", "send_to_parent_agent", "send_to_parent_tool", "send_to_parent_interroom"]
-parent_tools = ["send_to_parent", "send_to_parent_agent", "send_to_parent_tool", "send_to_parent_interroom"]
+#@ title = { ru = "Конвенция ролей: узнать родителя", en = "Role convention: find the parent" }
+#@ help = { ru = "Тулы «узнать родителя»: такое право должно быть у каждой роли, и у верхней тоже (её родитель — активность интерфейса); писать родителю — send_message. Нет — мягкое предупреждение при сборке роли.", en = "Tools to find the parent: every role should have such a right, the top one too (its parent is the interface activity); writing to the parent is send_message. Missing — a soft warning when the role is built." }
+#@ default = ["get_alive_parent_id", "get_alive_parent_id_interroom"]
+parent_tools = ["get_alive_parent_id", "get_alive_parent_id_interroom"]
 #@ title = { ru = "Конвенция ролей: написать детям", en = "Role convention: write to the children" }
 #@ help = { ru = "Тулы «написать созданным агентам»: идут парой с тулами создания агентов.", en = "Tools to write to the created agents: they go in a pair with the agent creation tools." }
-#@ default = ["send_to_descendant"]
-child_tools = ["send_to_descendant"]
+#@ default = ["send_message", "send_message_interroom"]
+child_tools = ["send_message", "send_message_interroom"]
 #@ title = { ru = "Конвенция ролей: создать агента", en = "Role convention: create an agent" }
 #@ help = { ru = "Тулы создания агентов: у кого они есть, у того должен быть и тул «написать детям».", en = "Agent creation tools: whoever has them should also have a tool to write to the children." }
 #@ default = ["create_agent", "create_agent_extended", "create_agent_room"]
 spawn_tools = ["create_agent", "create_agent_extended", "create_agent_room"]
-#@ title = { ru = "Конвенция ролей: спросить человека", en = "Role convention: ask the human" }
-#@ help = { ru = "Тулы «спросить человека»: у верхней роли (консьержа) вместо тула «написать родителю».", en = "Tools to ask the human: the top role (the concierge) has them instead of a tool to write to the parent." }
-#@ default = ["ask_user"]
-user_tools = ["ask_user"]
 
 [taboo]
 #@ title = { ru = "Табу внешней среды само", en = "External taboo automatically" }

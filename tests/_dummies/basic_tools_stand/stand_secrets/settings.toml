@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Фикстура стенда базовых тулов: секретные поля для write_secret_setting: ключ-секрет, секреты в наборе сущностей.
+#@ type = "secret"
+api_token = ""
+plain = "visible"
+
+[module]
+name = "stand_secrets"
+
+#@ type = "entities"
+#@ template.token = { type = "secret", default = "" }
+[providers]
+
+[providers.alpha]
+url = "https://alpha.invalid"
+token = "sk-hand-1992-alpha"   # вписан руками: ядро забирает при загрузке
+
+[providers.beta]
+url = "https://beta.invalid"
+token = ""

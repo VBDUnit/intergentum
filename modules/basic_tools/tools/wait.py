@@ -132,7 +132,7 @@ def answer_finished(target_id, snapshot):
     return (''.join(parts),) + attachments if attachments else ''.join(parts)
 
 
-async def wait_for(me_activity, target, total, *, progress_id=None, already=0, waiting=None):
+async def wait_for(me_activity, target, total, *, progress_id=None, already=0, waiting=None, capped=False):
     """Собственно ожидание: ждун → проверка → прогресс → цикл по секундомеру ядра → ответ. `waiting` — ждун,
     зарегистрированный заранее (восстановление из снимка: под замком вливания, чтобы смерть цели между вливанием и
     первой строкой тела не потерялась); нет — регистрируется здесь."""
@@ -166,6 +166,8 @@ async def wait_for(me_activity, target, total, *, progress_id=None, already=0, w
             if woke:
                 waiting.event.clear()
             if remaining is not None and stopwatch.expired:
+                if capped:
+                    return texts.text('wait_ceiling', target=target.id.value, seconds=int(total))
                 return texts.text('timed_out', target=target.id.value, seconds=int(total))
             me_activity.feed.replace_message_content_atomic(
                 progress_id, Message((TextChunk(progress_text(target.id, already + stopwatch.elapsed, total)),)), MERGE_KEEP)
@@ -181,6 +183,9 @@ async def _wait_impl(target_activity_id, timeout_sec, expected_kind):
     target, answer = resolve(me_activity, target_activity_id, expected_kind)
     if answer is not None:
         return answer
+    ceiling = state.SETTINGS.wait.max_timeout_sec
+    if seconds is None or seconds > ceiling:              # вечного ожидания нет (решение архитектора 26.10)
+        return await wait_for(me_activity, target, ceiling, capped=True)
     return await wait_for(me_activity, target, seconds)
 
 
@@ -236,8 +241,9 @@ INTERRUPTIBLE = ((INTERRUPT_ON_NEWER_KEY, True),)
 EXPECTED_KINDS = {'wait_activity': None, 'wait_agent': 'agent', 'wait_tool': 'tool'}
 ARGUMENTS = (argument('target_activity_id', 'id активности своей комнаты, которую ждать',
                       'id of the activity of your room to wait for'),
-             argument('timeout_sec', 'таймаут в секундах; нет — ждать до завершения', 'timeout in seconds; none — until it finishes',
-                      optional=True))
+             argument('timeout_sec', 'таймаут в секундах; нет или больше предела — ждать предел (настройка), потом '
+                      'можно ждать снова', 'timeout in seconds; none or above the ceiling — wait the ceiling (a setting), '
+                      'then you may wait again', optional=True))
 WAIT_ACTIVITY = dict(
     name='wait_activity',
     description={'ru': 'Дождаться завершения активности своей комнаты и получить её последнее непустое сообщение.',
