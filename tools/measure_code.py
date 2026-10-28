@@ -7,9 +7,9 @@
     python tools/measure_code.py kernel     # только ядро
     python tools/measure_code.py --json     # вывод в JSON для отчёта
 
-Считаются ВСЕ .py-файлы репо (кроме __pycache__/.git/venv), включая код
-собственных либ из modules/<имя>/lib/... — он учитывается и приписывается
-строке своего модуля (modules/<имя>), а не выносится отдельной строкой.
+Считаются ВСЕ .py-файлы репо (кроме __pycache__/.git/venv). Код модуля —
+строкой своего модуля (modules/<имя>), включая код его либ из
+modules/<имя>/lib/....
 
 Копии либ в итог не входят дважды: каждый модуль держит свою копию нужной
 либы (правило размещения либ). Строка модуля показывает модуль целиком, со
@@ -65,9 +65,9 @@ def _top_zone(path: pathlib.Path, root: pathlib.Path) -> str:
     if first == "tests":
         return "tests"
     if first == "modules":
-        # modules/<name>/lib/... — код собственных либ: учитываем и приписываем
-        # строке своего модуля (modules/<name>), а не отдельной строкой.
-        if len(parts) >= 3 and parts[2] == "lib":
+        # modules/<name>/... — строка своего модуля, вместе с кодом его либ
+        # (modules/<name>/lib/...); файлы прямо в modules/ — общая строка.
+        if len(parts) >= 3:
             return f"modules/{parts[1]}"
         return "modules"
     return first

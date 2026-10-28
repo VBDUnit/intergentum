@@ -5,9 +5,11 @@
 `failed`, срок ответа меню); зона и рубильник оператора; своя вкладка «Внешний вид» пишет мету `gui.*`;
 «Завершить немедленно» — ручкой ядра."""
 import importlib
+import os
 
 from kernel.entities.activity import AgentActivityParams
 from kernel.entities.meta import AREA_SEMILOCAL
+from tests._support.settings import current_settings_path, write_settings_async
 from tests.stand.gui._support import MODULE, PROBE, as_module
 from tests.stand.gui.test_commands_stand import command, reply_of
 from tests.stand.gui.test_stream_stand import NOTICE, StreamCase, records
@@ -221,8 +223,7 @@ class PaletteEventTest(ContributionsCase):
 
 class LiveSettingsTest(ContributionsCase):
     async def change(self, changes):
-        state = self.state
-        await state.CTX.kernel_update_module_settings_async(changes)
+        await write_settings_async(self.kernel, MODULE, changes)
 
     async def test_node_size_and_tool_defaults_apply_on_the_fly(self):
         try:
@@ -236,15 +237,19 @@ class LiveSettingsTest(ContributionsCase):
             ok = await self.wait_for(lambda: any(r.fields[2] == 'look' for r in records(bytes(self.stream.body), NOTICE)))
             self.assertTrue(ok, 'размер нод — уведомлением look')
         finally:
-            await self.change({('nodes', 'agent_w'): 336, ('server', 'port'): 8080})
+            await self.change({('nodes', 'agent_w'): None, ('server', 'port'): None})
             await self.wait_for(lambda: self.state.SETTINGS.nodes.agent_w == 336, 10)
 
     async def test_out_of_range_is_rejected(self):
+        """Дверь записи не пропустит значение вне разметки; вне диапазона оно приходит правкой файла руками — тогда
+        его отвергает проверка модуля."""
+        path = current_settings_path(self.settings_dir, MODULE)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         try:
-            await self.change({('stream', 'fps'): 50})
+            with open(path, 'w', encoding='utf-8') as file:
+                file.write('[stream]\nfps = 50\n')
             ok = await self.wait_for(lambda: self.notifications(self.kernel, code='gui.settings_rejected'), 10)
             self.assertTrue(ok)
             self.assertEqual(self.state.SETTINGS.stream.fps, 10)
         finally:
-            await self.change({('stream', 'fps'): 10})
-            await self.wait_for(lambda: len(self.notifications(self.kernel, code='gui.settings_rejected')) >= 1, 2)
+            os.remove(path)

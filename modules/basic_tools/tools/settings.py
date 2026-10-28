@@ -21,7 +21,7 @@ from kernel.config import KernelConfigError
 from kernel.modules import ModuleError, SettingsChangedError, SettingsValueError
 from modules.basic_tools import state
 from modules.basic_tools import texts
-from modules.basic_tools.common import argument, secret_argument
+from modules.basic_tools.common import argument, parse_flag, secret_argument
 
 KERNEL_TARGET = 'kernel'
 LANGUAGE_KEY = ('kernel_language',)
@@ -126,6 +126,27 @@ def _entry(settings, node):
     return entry
 
 
+def _full_entry(settings, node):
+    """Узел для окна настроек: разметка целиком (подписи — словарём языков), умолчание и «изменено» — всегда."""
+    entry = {'markup': _plain(node.markup)}
+    if node.secret:
+        entry['secret'] = _secret_word(node.secret_set)
+        return entry
+    entry.update(value=node.value, default=node.default, changed=bool(node.changed))
+    if node.apply_class is not None:
+        entry['apply'] = node.apply_class
+    if node.entities:
+        secrets = _entity_secrets(settings, node)
+        if secrets:
+            entry['secrets'] = secrets
+    return entry
+
+
+def _shown(settings, path):
+    """Паспорт `[module]` модуля — не настройка, кроме отключения модуля."""
+    return settings.target is None or path[0] != PASSPORT or path == DISABLED_PATH
+
+
 def _names(items):
     return ', '.join(str(item) for item in items) if items else texts.text('none')
 
@@ -163,15 +184,23 @@ CHANGE_LANGUAGE = dict(
     required=False, external=EXTERNAL, meta=ONLY_DIRECT, default_timeout=190)
 
 
-async def read_settings(target):
+async def read_settings(target, full=None):
+    full, refusal = parse_flag('full', full, False)
+    if refusal is not None:
+        return refusal
     try:
         settings = await state.CTX.kernel_read_settings_async(_target(target))
     except ModuleError as error:
         return texts.text('refused', reason=str(error))
+    entry = _full_entry if full else _entry
     answer = {'target': KERNEL_TARGET if settings.target is None else settings.target,
               'changed_since_start': settings.changed_since_start,
-              'settings': {_dotted(node.path): _entry(settings, node) for node in settings.nodes()
-                           if settings.target is None or node.path[0] != PASSPORT or node.path == DISABLED_PATH}}
+              'settings': {_dotted(node.path): entry(settings, node) for node in settings.nodes()
+                           if _shown(settings, node.path)}}
+    if full:
+        answer['sections'] = [{'path': _dotted(section.path), 'markup': _plain(section.markup)}
+                              for section in settings.sections() if _shown(settings, section.path)]
+        answer['header'] = _plain(settings.header)
     return state.CTX.kernel_dump_yaml_non_atomic(answer)
 
 
@@ -181,7 +210,10 @@ READ_SETTINGS = dict(
                        'ограничения, умолчание у изменённого»; у секрета — только «задан / не задан».',
                  'en': 'Read the settings of the kernel (target = kernel) or of a module: YAML «key → value, title, '
                        'constraints, default of a changed one»; a secret shows only «set / not set».'},
-    arguments=(argument('target', 'kernel или имя модуля', 'kernel or a module name'),),
+    arguments=(argument('target', 'kernel или имя модуля', 'kernel or a module name'),
+               argument('full', 'true — вся разметка #@ на всех языках, умолчания, секции и шапка (окно настроек)',
+                        'true — the whole #@ markup in all languages, defaults, sections and header (the settings window)',
+                        optional=True)),
     required=False, external=EXTERNAL, meta=ONLY_DIRECT, default_timeout=190)
 
 

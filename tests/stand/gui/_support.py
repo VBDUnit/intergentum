@@ -16,6 +16,7 @@ import shutil
 import tempfile
 import unittest.mock
 
+from kernel.launch_config import LaunchConfiguration
 from tests._support.module_packages import load_modules
 from tests._support.frames import as_module
 from tests.base import ROOT
@@ -92,7 +93,9 @@ class GuiStandCase(SnapshotsAsyncContractCase):
         patcher = unittest.mock.patch('webbrowser.open', side_effect=self._browser_open)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS)
+        self.settings_dir = self.tmp_dir('settings-')
+        self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS,
+                                                launch=LaunchConfiguration(settings_dir=self.settings_dir))
         self.report = load_modules(self.kernel, module_set(), self.TABLE)
         self.wire = importlib.import_module('modules.net.wire')
         self.state = importlib.import_module('modules.gui.state')

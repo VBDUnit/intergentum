@@ -8,6 +8,9 @@
     target:
       constraint: |
         assert: const.true
+    full:
+      constraint: |
+        assert: const.true
 - tool: write_settings
   arguments:
     target:
