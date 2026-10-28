@@ -269,7 +269,7 @@
         this.e.wakeUpDude();
         this.pointers.set(e.pointerId, { sx: p0.sx, sy: p0.sy, x0: p0.sx, y0: p0.sy, buttons: e.buttons, type: e.pointerType, role: 'overlay', hit });
         this.primaryId = e.pointerId; this.primaryRole = 'overlay';
-        try { this.host.setPointerCapture(e.pointerId); } catch (_) {}
+        try { this._curEl().setPointerCapture(e.pointerId); } catch (_) {}
         this.stats.оверлей = (this.stats.оверлей | 0) + 1;
         return;
       }
@@ -282,7 +282,7 @@
         this.e.wakeUpDude();
         this.pointers.set(e.pointerId, { sx: p0.sx, sy: p0.sy, x0: p0.sx, y0: p0.sy, buttons: e.buttons, type: e.pointerType, role: 'overlay', hit: { el: bi, g: this.e.universe.gen[bi] | 0 } });
         this.primaryId = e.pointerId; this.primaryRole = 'overlay';
-        try { this.host.setPointerCapture(e.pointerId); } catch (_) {}
+        try { this._curEl().setPointerCapture(e.pointerId); } catch (_) {}
         return;
       }
     }
@@ -298,7 +298,7 @@
     if (this.primaryId >= 0 && this.primaryId !== e.pointerId) {
       rec.role = 'cam'; rec.t0 = performance.now(); this.camIds.push(e.pointerId); this._camPrev = null; this.stats.камерныхЖестов++;
       if (this.camIds.length === 1) this._pinchKey = {};   // Д-29: щипок — один жест, пока на холсте два прибора
-      try { this.host.setPointerCapture(e.pointerId); } catch (_) {}
+      try { this._curEl().setPointerCapture(e.pointerId); } catch (_) {}
       return;
     }
     this.primaryId = e.pointerId;
@@ -312,7 +312,7 @@
       if (e.button === 0 && !this.space && DR.down(e.pointerId, p.sx, p.sy, e)) {
         e.preventDefault(); e.stopPropagation();
         rec.role = 'draw'; this.primaryId = e.pointerId; this.primaryRole = 'draw';
-        try { this.host.setPointerCapture(e.pointerId); } catch (_) {}
+        try { this._curEl().setPointerCapture(e.pointerId); } catch (_) {}
         this._cursor();
         return;
       }
@@ -334,14 +334,14 @@
     // ресайз наружу (onNodeResized, патч 3): размер на нажатии — сравнится после такта отпускания
     if (r === 'gesture' && this.director.session) { const si = this.director.session.i, u = this.e.universe; rec.rsz = [si, u.get_target_size_w(si), u.get_target_size_h(si)]; }
     // жест рамки: родное поведение под курсором (выделение текста, захват полосы прокрутки поля) — не начинать
-    if (r === 'gesture') { e.preventDefault(); try { this.host.setPointerCapture(e.pointerId); } catch (_) {} this._cursor(); }
+    if (r === 'gesture') { e.preventDefault(); try { this._curEl().setPointerCapture(e.pointerId); } catch (_) {} this._cursor(); }
     else if (r === 'none') this._startPan(e, rec);
     // 'content' и 'click' — без захвата, содержимое получает событие дальше
   };
   Input.prototype._startPan = function (e, rec) {
     rec.role = 'pan'; this.primaryRole = 'pan'; this.stats.пан++;
-    try { this.host.setPointerCapture(e.pointerId); } catch (_) {}
-    this.host.style.cursor = 'grabbing'; this._lastCursor = 'grabbing';
+    try { this._curEl().setPointerCapture(e.pointerId); } catch (_) {}
+    this._curEl().style.cursor = 'grabbing'; this._lastCursor = 'grabbing';
   };
 
   // ── MOVE ──
@@ -365,7 +365,7 @@
     if (rec.role === 'overlay') {
       if (Math.hypot(p.sx - rec.x0, p.sy - rec.y0) > 4) {
         rec.role = 'pan'; this.primaryRole = 'pan'; this.stats.пан++;
-        this.host.style.cursor = 'grabbing'; this._lastCursor = 'grabbing';
+        this._curEl().style.cursor = 'grabbing'; this._lastCursor = 'grabbing';
         this.camera.pan(p.sx - rec.x0, p.sy - rec.y0); this._cameraChanged(); this._userCam('pan', rec.type, rec);
       }
       return;
@@ -417,7 +417,7 @@
     if (!rec) return;
     this.stats[why === 'cancel' ? 'cancel' : 'up']++;
     this.pointers.delete(id);
-    try { this.host.releasePointerCapture(id); } catch (_) {}
+    try { this._curEl().releasePointerCapture(id); } catch (_) {}
     this.e.wakeUpDude();
     this.e._camGestureEnd(rec);   // Д-29: жест этого указателя (пан) кончился
     if (rec.role === 'cam' || (this._pinchKey && this.camIds.length && id === this.primaryId)) {
@@ -486,9 +486,9 @@
     this.stats.blur++;
     if (this.director) this.director.up(null);
     if (this.e.draw) this.e.draw.cancel();   // протяжка стрелки сорвалась (blur и т.п.) — без событий
-    this.pointers.forEach((_, id) => { try { this.host.releasePointerCapture(id); } catch (_) {} });
+    this.pointers.forEach((_, id) => { try { this._curEl().releasePointerCapture(id); } catch (_) {} });
     this.pointers.clear(); this.primaryId = -1; this.primaryRole = null; this.camIds = []; this._camPrev = null;
-    this.host.style.cursor = 'grab'; this._lastCursor = 'grab';
+    this._curEl().style.cursor = 'grab'; this._lastCursor = 'grab';
   };
 
   // ── СКОРОСТЬ ПОДХОДА ──
@@ -580,8 +580,11 @@
       const rec = this.pointers.get(this.primaryId);
       cur = this.space || (rec && rec.role === 'draw' && this._midPan) ? 'grabbing' : rec && rec.role === 'draw' ? this.e.draw.cursor() : (rec && rec.role === 'gesture' && this.director.session ? (R26.ResizeHit.CURSOR && R26.ResizeHit.CURSOR[this.director.session.zone]) || this._lastCursor : (rec && rec.role === 'pan' ? 'grabbing' : 'grab'));
     }
-    if (this._lastCursor !== cur) { this.host.style.cursor = cur; this._lastCursor = cur; }
+    if (this._lastCursor !== cur) { this._curEl().style.cursor = cur; this._lastCursor = cur; }
   };
+  // элемент курсора и захвата указателя — плоскость курсора рендера (DomBackend.cursorEl); её нет — корень, как было.
+  // События с неё всплывают в host — слушатели ввода на host их получают (в том числе lostpointercapture).
+  Input.prototype._curEl = function () { const d = this.e.dom, c = d && d.cursorEl; return c && c.parentNode === this.host ? c : this.host; };
 
   R26.Input = Input;
 })();

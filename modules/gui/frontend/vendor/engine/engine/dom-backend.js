@@ -54,6 +54,14 @@
       overflow: 'hidden',
       background: 'var(--eng-bg)', userSelect: 'none', touchAction: 'none', cursor: 'grab',
     });
+    // ПЛОСКОСТЬ КУРСОРА: cursor наследуется — смена inline-курсора на корне пересчитывала стили
+    // всего графа. Плоскость — пустой элемент без детей ПОД миром: всё, что указатель не ловит (мир, карточки,
+    // рамки, оверлей), пропускает его к ней, и курсор берётся с неё; захват указателя — тоже на ней. Курсор
+    // корня — постоянный 'grab'. Над кромкой ноды слот уже глушится (Input._edgeSlot) — указатель попадает в плоскость.
+    { const cel = document.createElement('div');
+      cel.setAttribute('data-r26-cursor', '');
+      cel.style.cssText = 'position:absolute;left:0;top:0;right:0;bottom:0;cursor:grab;';
+      host.insertBefore(cel, host.firstChild); this.cursorEl = cel; }
     this.theme = 'dark';
     this._applyTheme('dark');
     const world = document.createElement('div');
@@ -2410,8 +2418,8 @@
   DomBackend.prototype.detach = function () {
     const host = this.host; if (!host) return;
     this.reset();
-    for (const el of [this.gridEl, this.roomOverlayLayer, this.world, this.overlayLayer, this.diagLayer, this.debug, this._aggLayer]) if (el && el.parentNode === host) host.removeChild(el);
-    this.overlayLayer = null;
+    for (const el of [this.cursorEl, this.gridEl, this.roomOverlayLayer, this.world, this.overlayLayer, this.diagLayer, this.debug, this._aggLayer]) if (el && el.parentNode === host) host.removeChild(el);
+    this.overlayLayer = null; this.cursorEl = null;
     host.style.cssText = this._hostCss || '';
     host.removeAttribute('data-theme');
     this.host = null; this.world = null; this.debug = null; this._aggLayer = null;

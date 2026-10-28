@@ -109,6 +109,10 @@ export class Feed {
 
     this.msgs = [];
     this.rows = [];             // {kind:'msg', i, svc?} | {kind:'svc', key, from, count} | {kind:'editor', i}
+    // Дескриптор строки для веса (Reel.setCount) — одна функция на жизнь ленты, без
+    // промежуточного массива на каждую дозапись.
+    const SVC_ITEM = {chars: 0, chunks: 0};
+    this._rowItem = (k) => { const r = this.rows[k]; return r.kind === 'svc' ? SVC_ITEM : this.msgs[r.i]; };
     this._idx = new Map();      // id сообщения → индекс в msgs
     this.expanded = new Set();  // ключи развёрнутых служебных групп
     this.editId = null;
@@ -135,8 +139,32 @@ export class Feed {
       releaseItem: (h) => {
         if (h.kind === 'svc') ServiceGroupRow.release(h);
         else if (h.kind === 'editor') EditorRow.release(h);
-        else MessageRow.release(h);
+        else { this._unwatchTxt(h); MessageRow.release(h); }
       },
+    });
+
+    // Л-38. LOD 1: текст — полосами. Тело текстового чанка пропускается
+    // целиком (content-visibility: hidden — ни стилей, ни раскладки, ни
+    // отрисовки поддерева), а размер держит contain-intrinsic-size из
+    // последнего замера. Размеры — от своего наблюдателя (без чтений, Л-18);
+    // пока размер узла неизвестен, он остаётся обычным (скрытый текст, как
+    // было), полосы встают следующим кадром. Хранится прямо на узле
+    // (__lw/__lh/__bar), очередь переиспользуется — аллокаций на кадр нет.
+    this._barQ = [];
+    this._txtRO = typeof ResizeObserver !== 'undefined' ? new ResizeObserver((es) => {
+      for (const e of es) {
+        const n = e.target, b = e.borderBoxSize && e.borderBoxSize[0];
+        n.__lw = b ? b.inlineSize : e.contentRect.width;
+        n.__lh = b ? b.blockSize : e.contentRect.height;
+        if (this.lod === 1 && !n.__bar && n.__lh > 0) this._barQ.push(n);
+      }
+      if (this._barQ.length) Ticker.request();
+    }) : null;
+    this._offBars = Ticker.register('write', () => {
+      const q = this._barQ;
+      if (!q.length) return;
+      for (let k = 0; k < q.length; k++) if (this.lod === 1 && q[k].isConnected) this._bar(q[k]);
+      q.length = 0;
     });
 
     this._buildScrollbar();
@@ -277,6 +305,7 @@ export class Feed {
     const list = Array.isArray(m) ? m : [m];
     for (const x of list) this.msgs.push(x);
     const prevLast = this.rows.length - 1;
+    this.reel.expectTail();
     this._push();
     // У прежнего хвоста мог смениться нижний сосед — для группы это не важно,
     // но строка «последняя» могла держать особый вид.
@@ -336,7 +365,15 @@ export class Feed {
     if (row < 0 || this.rows[row].kind !== 'msg') return;
     this.reel.setWeight(row, weightOf(this.msgs[i]));
     const h = this.reel.mounted.get(row);
-    if (h && h.appendTail) h.appendTail(tail);
+    if (h && h.appendTail) {
+      h.appendTail(tail);
+      // Под полосами поддерево пропускается — новый текст не изменил бы высоту.
+      // Снять полосы: раскладка один раз, наблюдатель вернёт их с новым размером.
+      if (this.lod === 1 && h.__txt) for (let k = 0; k < h.__txt.length; k++) this._unbar(h.__txt[k]);
+    }
+    // Невидимой строке высоту никто не перемерит — забыть кэш (тумб станет
+    // оценочным до её следующего появления в окне).
+    else if (!h) this.reel.invalidateRow(row);
     Ticker.request();
   }
 
@@ -370,8 +407,7 @@ export class Feed {
 
   _push() {
     this._reproject();
-    this.reel.setCount(this.rows.length,
-      this.rows.map(r => (r.kind === 'svc' ? {chars: 0, chunks: 0} : this.msgs[r.i])));
+    this.reel.setCount(this.rows.length, this._rowItem);
   }
 
   // Индекс сообщения → строка. Свёрнутое — строка своей плашки.
@@ -415,6 +451,33 @@ export class Feed {
   // строки (Л-18: 222 принудительные раскладки на смене LOD). Пока ширина
   // неизвестна — 0; первый ответ наблюдателя раздаст её строкам (setWidth).
   _bubbleW() { return Math.max(0, this._lastW * 0.78 - 20); }
+
+  _bar(n) {
+    if (!(n.__lh > 0)) return;
+    n.style.containIntrinsicSize = n.__lw + 'px ' + n.__lh + 'px';
+    if (!n.__bar) { n.setAttribute('data-bars', ''); n.__bar = true; }
+  }
+  _unbar(n) { if (n.__bar || n.hasAttribute('data-bars')) { n.removeAttribute('data-bars'); n.__bar = false; } }
+  // Текстовые тела строки — живая коллекция, одна на пул-узел строки.
+  _txtOf(h) {
+    if (!h.__txt) h.__txt = h.node.getElementsByClassName('ctrl-chunk-txt');
+    return h.__txt;
+  }
+  _watchTxt(h) {
+    if (!this._txtRO) return;
+    const l = this._txtOf(h);
+    for (let k = 0; k < l.length; k++) {
+      const n = l[k];
+      // Узел мог прийти из пула с чужим размером — до замера он «неизвестен».
+      n.__lh = 0; this._unbar(n);
+      this._txtRO.observe(n);
+    }
+  }
+  _unwatchTxt(h) {
+    if (!this._txtRO || !h || !h.node) return;
+    const l = this._txtOf(h);
+    for (let k = 0; k < l.length; k++) this._txtRO.unobserve(l[k]);
+  }
 
   _renderRow(k, parent) {
     const r = this.rows[k], o = this.opts;
@@ -472,6 +535,7 @@ export class Feed {
     // Исходник перетаскивания — по id, а не по узлу: строка может уйти в пул и вернуться
     // другим сообщением, пока хозяин ведёт копию.
     h.node.toggleAttribute('data-drag-source', this._dragId != null && it.id === this._dragId);
+    this._watchTxt(h);
     return h;
   }
 
@@ -592,7 +656,7 @@ export class Feed {
     const i = this._findIdx(t.msgId);
     if (i == null) return false;
     const r0 = this.rowOfMsg(i);
-    if (r0 >= 0 && this.rows[r0].kind === 'svc') { this.expanded.add(this.rows[r0].key); this._push(); }
+    if (r0 >= 0 && this.rows[r0].kind === 'svc') { this.expanded.add(this.rows[r0].key); this.reel.forgetHeights(); this._push(); }
     if (t.fold != null && t.chunkId) ChunkState.set(t.chunkId + '#' + t.fold, 'fold', true);
     const row = this.rowOfMsg(i);
     if (row < 0) return false;
@@ -712,9 +776,19 @@ export class Feed {
     // Смена LOD со строками (2 ↔ 1) — БЕЗ перемонтажа (Л-19): атрибут data-lod
     // выше уже переключил вид через CSS, строкам и телам чанков — setLod.
     // Новые высоты — от наблюдателя в этом же кадре, позиция держится.
+    // LOD 1: запаса окна нет — в DOM только видимое (Л-38). Перекладка разовая,
+    // строки уходят в пул; высоты помнит кэш, прыжков нет.
+    this.reel.setPadScale(lod === 1 ? 0 : 1);
     if (!sleep && was !== lod && !woke) {
       this.reel.holdPosition();
-      for (const h of this.reel.mounted.values()) if (h && h.setLod) h.setLod(lod);
+      for (const h of this.reel.mounted.values()) {
+        if (!h) continue;
+        if (h.setLod) h.setLod(lod);
+        if (h.__txt) for (let k = 0; k < h.__txt.length; k++) {
+          const n = h.__txt[k];
+          if (lod === 1) this._bar(n); else n.__bar = false;   // на LOD 2 атрибут инертен (CSS под [data-lod='1'])
+        }
+      }
       Ticker.request();
     }
     // Пробуждение (из LOD 0, из скрытия) и смена LOD — строки монтируются
@@ -777,7 +851,8 @@ export class Feed {
     if (r.isExact()) {
       // Точный режим: тумб = видимое / всё, по пикселям. Скроллбар прячется,
       // только если прокручивать действительно нечего.
-      vp = r.winH > r._vh + 0.5 ? Math.max(24, SB_SPAN * r._vh / r.winH) : SB_SPAN;
+      const tot = r.pxTotal();
+      vp = tot > r._vh + 0.5 ? Math.max(24, SB_SPAN * r._vh / tot) : SB_SPAN;
     } else {
       // Оценка по весам. Окно — НЕ видимое (в нём запас сверху и снизу),
       // но и не весь список (иначе был бы точный режим) — тумб не схлопнется
@@ -824,6 +899,8 @@ export class Feed {
     if (this._offRelax) { this._offRelax(); this._offRelax = null; }
     if (this._offTexts) { this._offTexts(); this._offTexts = null; }
     if (this._ro) { this._ro.disconnect(); this._ro = null; }
+    if (this._txtRO) { this._txtRO.disconnect(); this._txtRO = null; }
+    if (this._offBars) { this._offBars(); this._offBars = null; }
     this.node.removeEventListener('pointerdown', this._onDown, true);
     if (this._drag) { this._drag.destroy(); this._drag = null; }
     this.node.removeEventListener('wheel', this._onWheel);
