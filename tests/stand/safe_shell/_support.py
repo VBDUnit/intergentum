@@ -11,6 +11,7 @@ import os
 import shutil
 import tempfile
 
+from kernel.launch_config import LaunchConfiguration
 from tests._support.module_packages import load_modules
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
@@ -37,7 +38,7 @@ def module_set():
 class ShellStandCase(ToolsAsyncContractCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        self.kernel = self.make_tools_kernel()
+        self.kernel = self.make_tools_kernel(launch=LaunchConfiguration(settings_dir=self.tmp_dir('settings-')))
         load_modules(self.kernel, module_set(), {MODULE: {'critical': True}})
         self.room_id, self.root = self.room(self.kernel)
         self.module = importlib.import_module(f'modules.{MODULE}.main')

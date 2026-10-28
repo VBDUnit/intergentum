@@ -97,19 +97,22 @@ BANK = {
                           'en': 'accepted: language «{language}» will take effect after restart'},
     'language_applied': {'ru': 'применено: язык «{language}»', 'en': 'applied: language «{language}»'},
     'config_refused': {'ru': '{name}: {reason}', 'en': '{name}: {reason}'},
-    'settings_stamp': {'ru': 'штамп: {stamp}', 'en': 'stamp: {stamp}'},
-    'settings_changed_since_start': {'ru': 'файл изменён после старта системы — значения ждут перезапуска',
-                                     'en': 'the file was changed after the system started — values await restart'},
     'settings_written': {'ru': 'записано; вступит после перезапуска: {pending}; применено сразу: {applied}; отклонено: {refused}',
                          'en': 'written; pending after restart: {pending}; applied now: {applied}; refused: {refused}'},
-    'settings_stale': {'ru': 'файл изменился с момента чтения — перечитай', 'en': 'the file changed since it was read — re-read it'},
-    'settings_not_toml': {'ru': 'текст не TOML: {error}', 'en': 'the text is not TOML: {error}'},
-    'bad_stamp': {'ru': 'аргумент expect — штамп из ответа read_settings', 'en': 'argument expect is the stamp from a read_settings answer'},
-    'settings_secret_in_text': {'ru': 'секрет текстом настроек не задаётся — он лёг бы в ленту открытым ({error}); задай его '
-                                      'тулом write_secret_setting, а в тексте оставь маску «•••» (не менять) или "" (стереть)',
-                                'en': 'a secret is not set through the settings text — it would lie in the feed in the open '
-                                      '({error}); set it with the tool write_secret_setting and leave the mask «•••» (keep) '
-                                      'or "" (erase) in the text'},
+    'settings_nothing': {'ru': 'изменений нет — значения уже такие', 'en': 'nothing changed — the values are already so'},
+    'settings_stale': {'ru': 'настройки изменились во время записи — повтори вызов',
+                       'en': 'the settings changed while being written — repeat the call'},
+    'settings_bad_changes': {'ru': 'changes — словарь YAML «ключ: значение» (ключ — как в ответе read_settings, null — '
+                                   'вернуть умолчание): {error}',
+                             'en': 'changes is a YAML mapping «key: value» (the key as in a read_settings answer, null '
+                                   'returns the default): {error}'},
+    'settings_bad_value': {'ru': '{key}: {error}', 'en': '{key}: {error}'},
+    'settings_secret_value': {'ru': '{key} — секрет: значением настроек не задаётся, оно легло бы в ленту открытым; задай '
+                                    'его тулом write_secret_setting',
+                              'en': '{key} is a secret: it is not set as a settings value, it would lie in the feed in the '
+                                    'open; set it with the tool write_secret_setting'},
+    'secret_set': {'ru': 'задан', 'en': 'set'},
+    'secret_unset': {'ru': 'не задан', 'en': 'not set'},
     'secret_written': {'ru': 'записано: секрет «{field}» модуля «{target}» — действует сразу',
                        'en': 'written: secret «{field}» of module «{target}» — in effect at once'},
     'secret_erased': {'ru': 'стёрто: секрет «{field}» модуля «{target}»', 'en': 'erased: secret «{field}» of module «{target}»'},

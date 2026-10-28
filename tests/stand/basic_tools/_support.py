@@ -14,6 +14,7 @@ import shutil
 import tempfile
 
 from kernel.entities.activity import AgentActivityParams
+from kernel.launch_config import LaunchConfiguration
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.tools import OUTCOME_ERROR, OUTCOME_RESULT, OUTCOME_STOPPED, TOOL_FINISHED
@@ -49,8 +50,18 @@ def module_set():
         shutil.copytree(SOURCE_DIR, os.path.join(folder, MODULE), ignore=shutil.ignore_patterns('__pycache__', 'tests'))
         _add_stand_guard(os.path.join(folder, MODULE, 'settings.toml'))
         shutil.copytree(SECRET_OWNER_DIR, os.path.join(folder, SECRET_OWNER), ignore=shutil.ignore_patterns('__pycache__'))
+        _blank_typed_secrets(os.path.join(folder, SECRET_OWNER, 'settings.toml'))
         _SET.append(folder)
     return _SET[0]
+
+
+def _blank_typed_secrets(path):
+    """В умолчаниях фикстуры секрет вписан нарочно (тест ядра: ERROR, не используется); стенду базовых тулов нужен
+    модуль с секретными полями без этого шума — в копии значения стёрты."""
+    with open(path, encoding='utf-8') as stream:
+        lines = stream.read().splitlines()
+    with open(path, 'w', encoding='utf-8') as stream:
+        stream.write('\n'.join('token = ""' if line.startswith('token = "sk-') else line for line in lines) + '\n')
 
 
 #: Ключ меты стенда с флагом «только пустое» — дописывается в список защищённых копии (в поставке флага нет ни у кого).
@@ -69,9 +80,9 @@ def _add_stand_guard(path):
         stream.write('\n'.join(out) + '\n')
 
 
-def settings_path():
-    """Путь к `settings.toml` загруженной копии модуля (тесты записи настроек правят файл сами)."""
-    return os.path.join(module_set(), MODULE, 'settings.toml')
+def defaults_path(name=MODULE):
+    """Путь к файлу умолчаний `settings.toml` загруженной копии модуля (ядро его не пишет)."""
+    return os.path.join(module_set(), name, 'settings.toml')
 
 
 class BasicToolsStandCase(SnapshotsAsyncContractCase):
@@ -82,7 +93,10 @@ class BasicToolsStandCase(SnapshotsAsyncContractCase):
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS, error_policies=self.ERROR_POLICIES)
+        #: Папка настроек пользователя — своя на тест: текущие файлы ядра и модулей пишутся сюда, не в поставку.
+        self.settings_dir = self.tmp_dir('basic-tools-settings-')
+        self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS, error_policies=self.ERROR_POLICIES,
+                                                launch=LaunchConfiguration(settings_dir=self.settings_dir))
         self.acts = self.kernel.activities
         self.tools = self.kernel.tools
         load_modules(self.kernel, module_set(), self.TABLE)
@@ -113,6 +127,12 @@ class BasicToolsStandCase(SnapshotsAsyncContractCase):
     def _keep_finished(self, payload):
         self._finished[payload.activity_id] = payload
         return None
+
+    def current_path(self, name=MODULE):
+        """Текущий файл настроек модуля (`None` — ядра) в папке настроек теста."""
+        if name is None:
+            return os.path.join(self.settings_dir, 'kernel', 'settings.toml')
+        return os.path.join(self.settings_dir, 'modules', name, 'settings.toml')
 
     def open_gate(self):
         self.gate.append(True)

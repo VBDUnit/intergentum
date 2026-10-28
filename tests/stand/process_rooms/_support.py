@@ -3,7 +3,7 @@
 """Опора стенда процессной комнаты: родитель — ядро теста с конфигурацией запуска; ребёнок — настоящий процесс
 `python -m launch.main` с общим набором модулей стендов (настоящий bootstrap + фикстуры `boot_tools`, `stand_rooms`).
 
-Настройки ребёнка — `global_settings.toml` набора; маленькие кластеры глобальных — общие для обеих сторон (разметку
+Настройки ребёнка — текущий файл ядра в папке настроек набора (`--settings_dir`); маленькие кластеры глобальных — общие для обеих сторон (разметку
 сегмента задаёт корень, ребёнок подключается к ней по имени).
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
@@ -30,8 +30,8 @@ class ProcessRoomStandCase(ChannelsAsyncContractCase):
         обязательно: bootstrap поднимает его задачей по «все модули загружены», и комната теста без эмиттера,
         созданная раньше, стала бы главной — её смерть закончила бы Run родителя посреди теста."""
         from tests.stand.bootstrap._support import shared_parent_set
-        modules, settings = shared_parent_set(self)
-        launch = LaunchConfiguration.parse([f'--modules={modules}', f'--settings={settings}'])
+        modules, settings_dir = shared_parent_set(self)
+        launch = LaunchConfiguration.parse([f'--modules={modules}', f'--settings_dir={settings_dir}'])
         overrides.setdefault('globals_cluster_bytes', CLUSTER)
         kernel, _ = self.make_channels_kernel(launch=launch, **overrides)
         load_modules(kernel, modules, {})

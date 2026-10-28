@@ -113,14 +113,13 @@ class SessionExpiryTest(HttpStandCase):
 
 class TokenTest(HttpStandCase):
     FLAGS = ('--token', TOKEN, '--no-get')
-    SETTINGS_TAIL = f'\n[auth.web]\ntoken = "{TOKEN}"\n'
+    CURRENT = f'[auth.web]\ntoken = "{TOKEN}"\n'
 
     async def test_token_from_a_secret_field(self):
         finished, texts, _ = await self.call('echo', text='с токеном')
         self.assertEqual(texts[-1], 'с токеном')
         self.assertTrue(all(e['authorization'] == f'Bearer {TOKEN}' for e in self.http()))
-        with open(os.path.join(module_dir(), 'settings.toml'), encoding='utf-8') as stream:
-            self.assertNotIn(TOKEN, stream.read(), 'вписанный руками токен ядро убрало из файла')
+        self.assertNotIn(TOKEN, self.current_text(), 'вписанный руками токен ядро убрало из файла')
 
 
 class NoTokenTest(HttpStandCase):
@@ -190,8 +189,8 @@ class OAuthTest(HttpStandCase):
         self.assertEqual(len([e for e in self.http() if e['path'] == '/as/register']), 1, 'регистрация — одна')
         tokens = [entry['authorization'] for entry in self.http() if entry['authorization']]
         with open(os.path.join(module_dir(), 'settings.toml'), encoding='utf-8') as stream:
-            text = stream.read()
-        self.assertFalse(any(token.removeprefix('Bearer ') in text for token in tokens), 'токены — не в файле')
+            text = stream.read() + self.current_text()
+        self.assertFalse(any(token.removeprefix('Bearer ') in text for token in tokens), 'токены — не в файлах')
 
 
 

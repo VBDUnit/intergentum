@@ -12,6 +12,7 @@ import socket
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.notifications import SEVERITY_ERROR
 from tests._support import world
+from tests._support.settings import current_settings_path
 from tests.stand.inference._http_stub import HttpStub, Reply, sse_parts
 from tests.stand.inference._support import BEGIN_ACT, InferenceStandCase, MODULE, TESTER, as_module, toml_value
 
@@ -46,7 +47,12 @@ class OpenAIStandCase(InferenceStandCase):
         self.stub = HttpStub()
         self.addCleanup(self.stub.close)
         self.SETTINGS_TAIL = lab_section(self.base_url(), **self.LAB)
+        self.CURRENT = self.current_text()
         await super().asyncSetUp()
+
+    def current_text(self):
+        """Текущий файл настроек модуля до загрузки (что вписал человек) — по умолчанию нет."""
+        return ''
 
     def base_url(self):
         return self.stub.base_url
@@ -84,7 +90,12 @@ class StreamTest(OpenAIStandCase):
 
 
 class TokenTest(OpenAIStandCase):
-    LAB = {'dialect': 'openai', 'token': 'sk-1992'}
+    LAB = {'dialect': 'openai'}
+
+    def current_text(self):
+        # Токен вписывает человек в свой текущий файл (в умолчаниях поставки секрет ядро не использует); набор
+        # сущностей текущий файл задаёт целиком — строка провайдера туда же, с токеном.
+        return lab_section(self.base_url(), dialect='openai', token='sk-1992').lstrip()
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
@@ -105,6 +116,8 @@ class TokenTest(OpenAIStandCase):
         import os
         path = os.path.join(self.kernel.modules.kernel_get_module_info_atomic(MODULE).path, 'settings.toml')
         self.assertNotIn('sk-1992', world.read_text(path))
+        self.assertNotIn('sk-1992', world.read_text(current_settings_path(self.settings_dir, MODULE)),
+                         'вписанный в текущий файл токен ядро забрало')
         with as_module(MODULE):
             values = self.kernel.modules.kernel_get_module_settings_atomic(MODULE)
         self.assertEqual(values['providers']['lab']['token'], '')

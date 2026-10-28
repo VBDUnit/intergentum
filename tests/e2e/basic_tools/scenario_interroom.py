@@ -55,7 +55,7 @@ class InterroomProcessCase(BootstrapStandCase):
             unittest.addModuleCleanup(world.remove_tree, os.path.dirname(modules), ignore_errors=True)
             _SET.append((modules, settings))
         modules, settings = _SET[0]
-        launch = LaunchConfiguration.parse([f'--modules={modules}', f'--settings={settings}'])
+        launch = LaunchConfiguration.parse([f'--modules={modules}', f'--settings_dir={settings}'])
         overrides.setdefault('globals_cluster_bytes', CLUSTER)
         kernel, _ = self.make_channels_kernel(launch=launch, **overrides)
         load_modules(kernel, modules, self.TABLE)

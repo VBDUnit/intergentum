@@ -356,6 +356,27 @@ class ReadingTest(ToolsCase):
         answer = await self.call('read_file', path=path)
         self.assertIn('read_settings', answer)
 
+    async def test_the_user_settings_folder_is_refused(self):
+        """Папка настроек пользователя — текущие файлы, защищённые хранилища, главный ключ: тулам файлов её нет
+        (ТЗ `TZ_kernel_settings_storage_and_timers` §1); настройки — тулами read_settings / write_settings."""
+        current = os.path.join(self.settings_dir, 'modules', 'files', 'settings.toml')
+        os.makedirs(os.path.dirname(current), exist_ok=True)
+        with open(current, 'w', encoding='utf-8') as stream:
+            stream.write('# 1992\n')
+        for path in (current, os.path.join(self.settings_dir, 'modules', 'files', 'settings.bin'), self.settings_dir):
+            with self.subTest(path=path):
+                answer = await self.call('read_file', path=path.replace('\\', '/'))
+                self.assertIn('read_settings', answer)
+        holder = os.path.dirname(self.settings_dir).replace('\\', '/')
+        refused = await self.call('delete_file', path=holder, recursive='true')
+        self.assertIn('settings', refused)
+        self.assertTrue(os.path.exists(current), 'папка с настройками не удалена')
+
+    async def test_the_kernel_defaults_file_is_refused(self):
+        from kernel.settings import KERNEL_DEFAULTS_PATH
+        answer = await self.call('read_file', path=KERNEL_DEFAULTS_PATH.replace('\\', '/'))
+        self.assertIn('read_settings', answer)
+
 
 class VirtualTwinTest(ToolsCase):
     async def test_twin_does_not_see_real_disks(self):

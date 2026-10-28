@@ -1,68 +1,130 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Стенд базовых тулов, часть «настройки и заглушки» (ТЗ 2.6 часть II §1, §2.10, §2.12, §5): `change_language`
-через ручку ядра; `read_settings` — текст как есть со штампом; `write_settings` со штампом чтения, устаревший штамп,
-битый TOML, неизвестный адресат; новое значение секрета текстом — отказ с подсказкой; `write_secret_setting` — одно
-секретное поле, значение не в ответе и не в файле (решение архитектора 27.10, вариант (а)); `run_in_background` — печать нагрузки в свою ленту и рестарт с двойной сверкой; `tool_room` — комната с
-корнем-тулом из следующего вызова."""
+"""Стенд базовых тулов, часть «настройки и заглушки» (ТЗ 2.6 часть II §1, §2.10, §2.12, §5; ТЗ
+`TZ_kernel_settings_storage_and_timers` §7): `change_language` — копия настроек ядра дверью чтения, язык в ней, запись
+дверью записи; `read_settings` — копия настроек YAML-ом: значение, подпись, умолчание у изменённого, класс применения у
+ядра, секрет — признаком «задан», не значением; `write_settings` — изменения словарём (YAML «ключ: значение», `null` —
+вернуть умолчание), всё — в текущий файл папки настроек, поставка не трогается; неверное значение, неизвестный ключ,
+паспорт модуля, секрет значением, не словарь, неизвестный адресат — отказ; `write_secret_setting` — одно секретное
+поле, значение не в ответе и не в файлах (решение архитектора 27.10, вариант (а)); `run_in_background` — печать
+нагрузки в свою ленту и рестарт с двойной сверкой; `tool_room` — комната с корнем-тулом из следующего вызова."""
 import os
+import tomllib
 
 from tests._support.fixtures import module_state
-from tests.stand.basic_tools._support import MODULE, SECRET_OWNER, BasicToolsStandCase, module_set, settings_path
+from tests.stand.basic_tools._support import MODULE, SECRET_OWNER, BasicToolsStandCase, defaults_path
 
 SECRET = 'sk-stand-0x7c8-1992'
+INTERVAL = 'wait.progress_interval_sec'
 
 
-class SettingsToolsTest(BasicToolsStandCase):
-    async def test_change_language_goes_through_the_kernel_handle(self):
+class _SettingsCase(BasicToolsStandCase):
+    def yaml(self, text):
+        return self.kernel.kernel_load_yaml_non_atomic(text)
+
+    async def read(self, target):
+        return self.yaml(await self.ok(self.root, 'read_settings', (('target', target),)))
+
+    async def write(self, target, changes):
+        return await self.ok(self.root, 'write_settings', (('target', target), ('changes', changes)))
+
+    def current(self, name=MODULE):
+        path = self.current_path(name)
+        if not os.path.exists(path):
+            return None
+        with open(path, encoding='utf-8') as stream:
+            return stream.read()
+
+    @staticmethod
+    def defaults(name=MODULE):
+        with open(defaults_path(name), encoding='utf-8') as stream:
+            return stream.read()
+
+
+class ChangeLanguageTest(_SettingsCase):
+    async def test_language_goes_through_the_kernel_settings_copy(self):
         refused = await self.ok(self.root, 'change_language', (('language', 'klingon'),))
         self.assertIn('refused', refused)
+        self.assertIsNone(self.current(None), 'отказ — текущий файл ядра не создан')
         accepted = await self.ok(self.root, 'change_language', (('language', 'ru'),))
         self.assertIn('after restart', accepted)
         self.assertEqual(self.kernel.config.kernel_config_pending_atomic().get('kernel_language'), 'ru')
+        self.assertEqual(tomllib.loads(self.current(None)), {'kernel_language': 'ru'}, 'в текущем файле — только изменённое')
 
-    async def test_read_and_write_settings_of_a_module_with_the_stamp(self):
-        text = await self.ok(self.root, 'read_settings', (('target', MODULE),))
-        self.assertIn('[protected]', text)
-        self.assertIn('stamp:', text)
-        self.assertNotIn('changed after the system started', text)
-        stamp = [line for line in text.splitlines() if line.startswith('stamp:')][0].split(':', 1)[1].strip()
-        body = text.split('\n---\n', 1)[0]
-        new = body.replace('progress_interval_sec = 10', 'progress_interval_sec = 19')
-        self.assertNotEqual(new, body)
-        written = await self.ok(self.root, 'write_settings', (('target', MODULE), ('content', new), ('expect', stamp)))
+
+class ReadSettingsTest(_SettingsCase):
+    async def test_module_settings_as_yaml_with_titles(self):
+        answer = await self.read(MODULE)
+        self.assertEqual((answer['target'], answer['changed_since_start']), (MODULE, False))
+        interval = answer['settings'][INTERVAL]
+        self.assertEqual(interval['value'], 10)
+        self.assertEqual(interval['title'], 'Wait progress update period, s')
+        self.assertIn('help', interval)
+        self.assertNotIn('default', interval, 'умолчание — только у изменённого')
+        self.assertNotIn('module.name', answer['settings'], 'паспорт модуля — не настройка')
+
+    async def test_kernel_settings_name_the_apply_class(self):
+        answer = await self.read('kernel')
+        language = answer['settings']['kernel_language']
+        self.assertEqual(language['value'], 'auto', 'значение из файлов умолчаний и текущего, не язык процесса стенда')
+        self.assertIn(language['apply'], ('live', 'restart', 'fixed'))
+
+    async def test_unknown_target_is_refused(self):
+        answer = await self.ok(self.root, 'read_settings', (('target', 'no_such_module'),))
+        self.assertIn('refused', answer)
+
+
+class WriteSettingsTest(_SettingsCase):
+    async def test_changes_go_to_the_current_file_and_the_defaults_stay(self):
+        before = self.defaults()
+        written = await self.write(MODULE, f'{INTERVAL}: 19\n')
         self.assertIn('written', written)
-        self.assertIn('wait.progress_interval_sec', written)
-        again = await self.ok(self.root, 'read_settings', (('target', MODULE),))
-        self.assertIn('progress_interval_sec = 19', again)
-        self.assertIn('changed after the system started', again)
+        self.assertIn(INTERVAL, written)
+        self.assertEqual(self.defaults(), before, 'файл поставки ядро не пишет')
+        self.assertEqual(tomllib.loads(self.current()), {'wait': {'progress_interval_sec': 19}})
+        answer = await self.read(MODULE)
+        interval = answer['settings'][INTERVAL]
+        self.assertEqual((interval['value'], interval['default'], interval['changed']), (19, 10, True))
+        self.assertTrue(answer['changed_since_start'])
 
-    async def test_stale_stamp_bad_toml_and_unknown_target_are_refused(self):
-        text = await self.ok(self.root, 'read_settings', (('target', MODULE),))
-        stamp = [line for line in text.splitlines() if line.startswith('stamp:')][0].split(':', 1)[1].strip()
-        body = text.split('\n---\n', 1)[0]
-        with open(settings_path(), 'a', encoding='utf-8') as stream:
-            stream.write('\n# touched by the operator\n')
-        stale = await self.ok(self.root, 'write_settings', (('target', MODULE), ('content', body), ('expect', stamp)))
-        self.assertIn('changed since it was read', stale)
-        with open(settings_path(), encoding='utf-8') as stream:
-            self.assertIn('touched by the operator', stream.read(), 'файл цел')
-        broken = await self.ok(self.root, 'write_settings', (('target', MODULE), ('content', body + '\n[[[')))
-        self.assertIn('not TOML', broken)
-        unknown = await self.ok(self.root, 'read_settings', (('target', 'no_such_module'),))
+    async def test_null_returns_the_default(self):
+        await self.write(MODULE, f'{INTERVAL}: 19\nsearch.max_results: 16\n')
+        await self.write(MODULE, f'{INTERVAL}: null\n')
+        self.assertEqual(tomllib.loads(self.current()), {'search': {'max_results': 16}})
+        interval = (await self.read(MODULE))['settings'][INTERVAL]
+        self.assertEqual(interval['value'], 10)
+        self.assertNotIn('changed', interval)
+
+    async def test_refusals_name_the_key_and_write_nothing(self):
+        for changes, word in ((f'{INTERVAL}: abc', INTERVAL), ('wait.no_such_key_0905: 1', 'no_such_key_0905'),
+                              ('module.name: other', 'module.name'), ('just text', 'refused'),
+                              ('- 1\n- 2', 'refused'), ('', 'refused')):
+            with self.subTest(changes=changes):
+                answer = await self.write(MODULE, changes)
+                self.assertIn('refused', answer)
+                self.assertIn(word, answer)
+        self.assertIsNone(self.current(), 'ни одно изменение из отказанных не записано')
+        unknown = await self.write('no_such_module', f'{INTERVAL}: 19')
         self.assertIn('refused', unknown)
-        kernel = await self.ok(self.root, 'read_settings', (('target', 'kernel'),))
-        self.assertIn('refused', kernel, 'у ядра стенда нет файла настроек — честный отказ')
-        self.assertTrue(os.path.exists(settings_path()))
+
+    async def test_one_bad_change_refuses_the_whole_write(self):
+        answer = await self.write(MODULE, f'search.max_results: 16\n{INTERVAL}: abc\n')
+        self.assertIn('refused', answer)
+        self.assertIsNone(self.current())
+
+    async def test_kernel_change_reports_what_waits_for_restart(self):
+        answer = await self.write('kernel', 'kernel_language: ru\n')
+        self.assertIn('written', answer)
+        self.assertIn('kernel_language', answer)
+        self.assertEqual(tomllib.loads(self.current(None)), {'kernel_language': 'ru'})
 
 
-class SecretSettingTest(BasicToolsStandCase):
+class SecretSettingTest(_SettingsCase):
     def secret(self, path):
         return module_state(SECRET_OWNER).CTX.kernel_get_settings_secret_non_atomic(path)
 
-    def owner_file(self):
-        with open(os.path.join(module_set(), SECRET_OWNER, 'settings.toml'), encoding='utf-8') as stream:
-            return stream.read()
+    def files(self):
+        return (self.current(SECRET_OWNER) or '') + self.defaults(SECRET_OWNER)
 
     async def test_registration_hides_the_value_and_needs_a_direct_right(self):
         found = self.tools.kernel_find_tool_atomic('write_secret_setting', False)
@@ -72,12 +134,12 @@ class SecretSettingTest(BasicToolsStandCase):
         secrets = {argument.name: argument.secret for argument in tool.arguments}
         self.assertEqual(secrets, {'target': False, 'field': False, 'value': True})
 
-    async def test_writes_one_field_value_never_in_the_answer_or_the_file(self):
+    async def test_writes_one_field_value_never_in_the_answer_or_the_files(self):
         answer = await self.ok(self.root, 'write_secret_setting',
                                (('target', SECRET_OWNER), ('field', 'providers.beta.token'), ('value', SECRET)))
         self.assertIn('written', answer)
         self.assertNotIn(SECRET, answer)
-        self.assertNotIn(SECRET, self.owner_file())
+        self.assertNotIn(SECRET, self.files())
         self.assertEqual(self.secret(('providers', 'beta', 'token')), (True, SECRET))
         erased = await self.ok(self.root, 'write_secret_setting',
                                (('target', SECRET_OWNER), ('field', 'providers.beta.token'), ('value', '')))
@@ -93,16 +155,22 @@ class SecretSettingTest(BasicToolsStandCase):
                 self.assertIn('refused', answer)
                 self.assertNotIn(SECRET, answer)
 
-    async def test_write_settings_refuses_a_secret_in_the_text_and_names_the_tool(self):
+    async def test_read_settings_shows_only_whether_a_secret_is_set(self):
+        await self.ok(self.root, 'write_secret_setting', (('target', SECRET_OWNER), ('field', 'api_token'), ('value', SECRET)))
         text = await self.ok(self.root, 'read_settings', (('target', SECRET_OWNER),))
-        body = text.split('\n---\n', 1)[0]
-        new = body.replace('api_token = ""', f'api_token = "{SECRET}"')
-        self.assertNotEqual(new, body)
-        answer = await self.ok(self.root, 'write_settings', (('target', SECRET_OWNER), ('content', new)))
+        self.assertNotIn(SECRET, text)
+        answer = self.yaml(text)
+        self.assertEqual(answer['settings']['api_token'], {'secret': 'set'})
+        providers = answer['settings']['providers']
+        self.assertEqual(providers['secrets'], {'alpha.token': 'not set', 'beta.token': 'not set'})
+        self.assertEqual(providers['value']['beta']['url'], 'https://beta.invalid')
+
+    async def test_write_settings_refuses_a_secret_value_and_names_the_tool(self):
+        answer = await self.write(SECRET_OWNER, f'api_token: {SECRET}\n')
         self.assertIn('refused', answer)
         self.assertIn('write_secret_setting', answer)
         self.assertNotIn(SECRET, answer)
-        self.assertNotIn(SECRET, self.owner_file())
+        self.assertNotIn(SECRET, self.files())
 
 
 class RunInBackgroundTest(BasicToolsStandCase):

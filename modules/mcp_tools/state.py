@@ -19,11 +19,15 @@ WATCHERS = ()
 OAUTH_FLOWS = None
 #: Общее для входов OAuth: приёмник возврата (`'receiver'`), идущие обновления токенов (`('refresh', сервер)`).
 OAUTH_SHARED = None
+#: Записи своих настроек — по одной (`own_settings.py`): копия, изменения, запись; встречные записи модуля иначе
+#: ловили бы «настройки изменились с момента чтения».
+SETTINGS_WRITES = None
 
 
 def reset():
     global CTX, SETTINGS, ADAPTERS, MANAGER, SUBSCRIPTIONS, SAMPLING_WAITS, RESTORED_ROOMS, WATCHERS, OAUTH_FLOWS, \
-        OAUTH_SHARED
+        OAUTH_SHARED, SETTINGS_WRITES
+    from sync.async_floor import AsyncLock
     from sync.collections_rw import ReadWriteDict
     CTX = None
     SETTINGS = None
@@ -35,3 +39,10 @@ def reset():
     WATCHERS = ()
     OAUTH_FLOWS = ReadWriteDict('mcp_tools.oauth_flows')
     OAUTH_SHARED = ReadWriteDict('mcp_tools.oauth_shared')
+    SETTINGS_WRITES = AsyncLock('mcp_tools.settings_writes')
+
+
+def alive():
+    """Предикат актуальности ожиданий модуля (Правило 3): контекст модуля жив — ждать ещё осмысленно."""
+    ctx = CTX
+    return ctx is not None and ctx.is_alive

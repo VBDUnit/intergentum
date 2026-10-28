@@ -11,6 +11,7 @@ from kernel.acts.model import ACT_RUN_AFTER, ASYNC_ACT_RUN_AFTER
 from kernel.modules.model import FUNCTION_NON_ATOMIC
 from kernel.rules import CheckContext
 from tests._support.frames import as_module
+from tests._support.settings import write_settings_async
 from tests._support.waiting import wait_until_async
 from tests.stand.safe_shell._support import MODULE, ShellStandCase
 
@@ -157,15 +158,14 @@ class RunTest(ShellStandCase):
         await self.call('echo hi', 'echo')
         state = self.module_state
         before, size = state.HOST.generation, state.SETTINGS.pool.size
-        modules = self.kernel.modules
-        await modules.kernel_update_module_settings_async(MODULE, {('pool', 'size'): size + 1})
+        await write_settings_async(self.kernel, MODULE, {('pool', 'size'): size + 1})
         try:
             await wait_until_async(lambda: state.HOST.generation > before, seconds=30)
             self.assertEqual(state.PROVIDER_SETTINGS[MODULE]['pool']['size'], size + 1)
             self.assertEqual(state.HOST.paths, list(state.COMMAND_PATHS))
             self.assertIn('[exit code: 0]', self.text_of(await self.call('echo again', 'echo')))
         finally:
-            await modules.kernel_update_module_settings_async(MODULE, {('pool', 'size'): size})
+            await write_settings_async(self.kernel, MODULE, {('pool', 'size'): None})
             await wait_until_async(lambda: state.PROVIDER_SETTINGS[MODULE]['pool']['size'] == size, seconds=30)
 
     async def test_files_under_declared_paths_through_acts(self):

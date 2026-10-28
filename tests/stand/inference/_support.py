@@ -20,8 +20,10 @@ from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.entities.predicates import COND_EQUALS, KIND_EMPTY, KIND_NON_EMPTY, MessagePredicate, SearchOptions
 from kernel.events import FORM_SYNC
+from kernel.launch_config import LaunchConfiguration
 from tests._support.module_packages import load_modules
 from tests._support.frames import as_module
+from tests._support.settings import current_settings_path
 from tests.base import ROOT
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase
 from tests.contract.kernel.tools_manager._support import A, as_activity
@@ -145,6 +147,9 @@ class InferenceStandCase(SnapshotsAsyncContractCase):
     MODEL = 'dummy-model'
     #: Тестовые диалекты: имя → поля `DialectQuirks`.
     DIALECTS = {}
+    #: Текущий файл настроек модуля в папке настроек до загрузки (то, что вписал человек; секреты — только сюда:
+    #: вписанное в файл умолчаний ядро не использует).
+    CURRENT = ''
     #: Тестовые карточки встроенной базы: словари аргументов `add_card`, по порядку (частное — выше общего).
     CARDS = ()
 
@@ -156,7 +161,14 @@ class InferenceStandCase(SnapshotsAsyncContractCase):
             add_card(**card)
         self.write_settings(self.SCRIPT, extra=self.EXTRA, tail=self.SETTINGS_TAIL, overrides=self.OVERRIDES,
                             provider=self.PROVIDER, model=self.MODEL)
-        self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS)
+        self.settings_dir = self.tmp_dir('inference-settings-')
+        if self.CURRENT:
+            current = current_settings_path(self.settings_dir, MODULE)
+            os.makedirs(os.path.dirname(current))
+            with open(current, 'w', encoding='utf-8') as stream:
+                stream.write(self.CURRENT)
+        self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS,
+                                                launch=LaunchConfiguration(settings_dir=self.settings_dir))
         self.acts = self.kernel.activities
         self.requests = []
         self.listings = []                               # опросы моделей поставщика (аргументы акта)

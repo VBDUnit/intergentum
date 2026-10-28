@@ -60,7 +60,7 @@ class ModuleLifecycleTest(BasicToolsStandCase):
         names = lambda tool: [argument.name for argument in tools[tool].arguments]
         self.assertEqual(names('send_message_interroom'), ['target_activity_id', 'text', 'chunks', 'wait_ack_sec'],
                          'direction, selector и to_all сняты вердиктами В18/В19')
-        self.assertEqual(names('write_settings'), ['target', 'content', 'expect'], 'секретного аргумента нет (вердикт 5)')
+        self.assertEqual(names('write_settings'), ['target', 'changes'], 'секретного аргумента нет (вердикт 5)')
         self.assertEqual(names('run_in_background'), [], 'нагрузка — следующий вызов под `tool`')
         self.assertEqual(names('tool_room'), ['isolation'])
         self.assertEqual({(info.name, argument.name) for info in tools.values() for argument in info.arguments

@@ -35,8 +35,7 @@ class ImportsTest(McpStandCase):
         await super().asyncSetUp()
 
     def settings_text(self):
-        with open(os.path.join(module_dir(), 'settings.toml'), encoding='utf-8') as stream:
-            return stream.read()
+        return self.current_text()
 
     async def test_found_clients_are_disabled_until_enabled(self):
         found = await self.wait_for(lambda: '[imports.lmstudio]' in self.settings_text()
@@ -45,9 +44,7 @@ class ImportsTest(McpStandCase):
         self.assertIn('title = "LM Studio"', self.settings_text(), 'человеческое название клиента')
         manager = importlib.import_module('modules.mcp_tools.state').MANAGER
         self.assertEqual(manager.order, ('ref',), 'чужие файлы не читаются, пока сущность выключена')
-        from tests.stand.mcp_tools._support import as_module
-        with as_module('tester'):
-            await self.kernel.modules.kernel_update_module_settings_async('mcp_tools', {('imports.lmstudio', 'enabled'): True})
+        await self.write_settings_async({('imports', 'lmstudio', 'enabled'): True})
         await self.wait_tools('mcp_echo')
         self.assertEqual(dict(self.tool('mcp_echo').meta)['mcp.config'], 'lm')
         self.assertTrue(await self.wait_for(lambda: 'servers connected: 1' in self.settings_text()), 'статус')

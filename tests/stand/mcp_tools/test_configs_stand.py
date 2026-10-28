@@ -116,11 +116,12 @@ class VariablesTest(McpStandCase):
         ok = await self.wait_for(lambda: manager.record('ref').state == 'failed', STAND_DEADLINE)
         self.assertTrue(ok)
         self.assertIn('log_path', manager.record('ref').failure)
-        with open(os.path.join(module_dir(), 'settings.toml'), encoding='utf-8') as stream:
-            self.assertIn('[inputs.log_path]', stream.read())
-        with as_module('tester'):
-            await self.kernel.modules.kernel_update_module_settings_async(
-                'mcp_tools', {('inputs.log_path', 'value'): self.log_path()})
+        self.assertIn('[inputs.log_path]', self.current_text())
+        # Значение входа — секрет: человек вписывает его в текущий файл, ядро забирает в защищённые настройки.
+        with open(self.current_path(), encoding='utf-8') as stream:
+            text = stream.read()
+        with open(self.current_path(), 'w', encoding='utf-8') as stream:
+            stream.write(text.replace('value = ""', f'value = "{self.log_path()}"', 1))
         await self.wait_tools('echo')
         finished, texts, _ = await self.call('echo', text='с входом')
         self.assertEqual(texts[-1], 'с входом', finished.error_text)
@@ -132,13 +133,10 @@ class ServersTest(McpStandCase):
     выключает сервер поверх конфига (тулы снимаются), включает обратно; служебная запись состояния реакций не будит."""
 
     def text(self):
-        with open(os.path.join(module_dir(), 'settings.toml'), encoding='utf-8') as stream:
-            return stream.read()
+        return self.current_text()
 
     async def switch(self, value):
-        with as_module('tester'):
-            await self.kernel.modules.kernel_update_module_settings_async(
-                'mcp_tools', {('servers.ref', 'enabled'): value})
+        await self.write_settings_async({('servers', 'ref', 'enabled'): value})
 
     async def test_rows_status_and_switch(self):
         ok = await self.wait_for(lambda: '[servers.ref]' in self.text() and 'running, tools: ' in self.text())
