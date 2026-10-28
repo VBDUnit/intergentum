@@ -598,31 +598,36 @@ class SnapshotLoader:
 
     # --- воскрешение тел (записка §8.4) ------------------------------------------------------------------------------
 
-    def _launch_check_for(self, activity):
-        """Запуск шёл с функцией-проверкой → синхронное событие с подменой `launch_check`; никто не вернул — `None`
-        и предупреждение (тело — обрыв)."""
-        if not activity.launch_checked:
-            return None, True
+    def _restoring(self, activity, body):
+        """Синхронное событие «восстанавливается инструментальная активность» с подменой тела и функции-проверки →
+        `(тело, проверка, можно ли запускать)`. Тело — подменённое подписчиками или данное владельцем (`None` у
+        комнаты). Запуск шёл с функцией-проверкой, а её никто не вернул — предупреждение, исполнение обрывается."""
         result = self._events.kernel_emit_atomic(TOOL_ACTIVITY_RESTORING, ToolRestoringPayload(
             activity_id=activity.id, tool_name=activity.tool_name or '', owner=activity.tool_owner,
-            arguments=tuple(activity.arguments)))
-        check = result.payload.launch_check if result.payload is not None else None
+            arguments=tuple(activity.arguments), launch_checked=bool(activity.launch_checked), body=body))
+        payload = result.payload
+        if payload is not None and body is not None and payload.body is not body:
+            if not inspect.iscoroutinefunction(payload.body):
+                raise TypeError(f'подмена тела воскрешения тула «{activity.tool_name}»: нужна функция-корутина без '
+                                f'аргументов, получено {type(payload.body).__name__}')
+            body = payload.body
+        if not activity.launch_checked:
+            return body, None, True
+        check = payload.launch_check if payload is not None else None
         if check is not None and inspect.iscoroutinefunction(check):
-            return check, True
+            return body, check, True
         self._notify(SEVERITY_WARNING, 'snapshots.restore_check_missing',
                      f'активность {activity.id.value} тула «{activity.tool_name}» запускалась с функцией-проверкой; '
                      f'после загрузки снимка её никто не вернул — исполнение обрывается')
-        return None, False
+        return body, None, False
 
     def _body_for(self, activity, index):
-        """Тело воскрешения `(тело, функция-проверка, тело ли ядра)`: пер-туловая тройка владельца либо спец-корутина
-        ядра (обрыв — тело ядра: на паузе мира его запуск не держится, ТЗ 1.15з, вердикт 8)."""
+        """Тело воскрешения `(тело, функция-проверка, тело ли ядра)`: пер-туловая тройка владельца (через событие
+        «восстанавливается» — подписчик вправе обернуть) либо спец-корутина ядра (обрыв — тело ядра: на паузе мира его
+        запуск не держится, ТЗ 1.15з, вердикт 8)."""
         language = self._kernel.language
         name = activity.tool_name
         owner = activity.tool_owner
-        check, allowed = self._launch_check_for(activity)
-        if not allowed:
-            return _aborting_body(texts.pick(texts.RESTORE_CHECK_MISSING, language).format(name=name)), None, True
         modules = self._kernel.modules
         _owner, i_state, p_states = self._world.tool_states.get(activity.id.value, (owner, None, ()))
         outcome = modules.call_state(owner, 'restore_tool_state', activity, i_state, tuple(p_states), self._params) \
@@ -631,6 +636,7 @@ class SnapshotLoader:
             self._notify(SEVERITY_WARNING, 'snapshots.restore_owner_missing',
                          f'тул «{name}» (активность {activity.id.value}) принадлежал модулю «{owner}»; модуль '
                          f'«{owner}» не загружен — исполнение завершается с ошибкой')
+            _body, check, _allowed = self._restoring(activity, None)
             return (_aborting_body(texts.pick(texts.RESTORE_OWNER_MISSING, language).format(name=name, owner=owner)),
                     check, True)
         body, seconds, error = outcome
@@ -640,8 +646,12 @@ class SnapshotLoader:
             self._notify(SEVERITY_ERROR, 'snapshots.restore_body_invalid',
                          f'модуль «{owner}» не дал тела для восстановления тула «{name}» (активность '
                          f'{activity.id.value}): {detail}')
+            _body, check, _allowed = self._restoring(activity, None)
             return _aborting_body(texts.pick(texts.RESTORE_BODY_INVALID, language).format(
                 name=name, owner=owner, error=detail)), check, True
+        body, check, allowed = self._restoring(activity, body)
+        if not allowed:
+            return _aborting_body(texts.pick(texts.RESTORE_CHECK_MISSING, language).format(name=name)), None, True
         return body, check, False
 
     def _resurrect(self):
@@ -657,7 +667,7 @@ class SnapshotLoader:
                 continue
             ticks = self._world.timeout_ticks.get(activity.id.value, 0)
             if isinstance(activity, RoomActivity):
-                check, _allowed = self._launch_check_for(activity)
+                _body, check, _allowed = self._restoring(activity, None)
                 body = self._shell_body(activity) if isinstance(activity, RemoteRoomActivity) else None
                 tools.kernel_restore_execution_atomic(activity, body, check, ticks)
                 continue

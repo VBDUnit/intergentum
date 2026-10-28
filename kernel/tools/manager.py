@@ -829,11 +829,12 @@ class KernelToolManager(KernelSubsystem):
                 payload = dataclasses.replace(payload, launch_check=params.launch_check)
         return payload, isolation, given
 
-    def on_tool_activity_created(self, activity, tool, params, caller):
-        """Шаги 3–4 из 020 §2: запись исполнения и задача-обвязка (постановка из атомарной операции легальна)."""
+    def on_tool_activity_created(self, activity, tool, params, caller, body=None):
+        """Шаги 3–4 из 020 §2: запись исполнения и задача-обвязка (постановка из атомарной операции легальна). `body` —
+        тело после события «перед созданием» (подписчик вправе подменить, Я2 ТЗ `module_compress`); нет — тело тула."""
         real = self.check_call_arguments(tool, params.arguments)
         execution = Execution(activity.id, tool, tool.name, tool.owner, activity.room_id, caller, params.launch_check,
-                              tool.body, real, tool.external, self._effective_timeout(tool))
+                              tool.body if body is None else body, real, tool.external, self._effective_timeout(tool))
         self._register_execution(execution)
 
     def on_room_created(self, room, spawner, caller, launch_check=None, deferred_arguments=None, body=None):

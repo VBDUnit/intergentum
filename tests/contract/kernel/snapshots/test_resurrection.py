@@ -99,13 +99,42 @@ class ResurrectionTest(_ResurrectionMixin, SnapshotsAsyncContractCase):
         finished = self.collect(kernel, TOOL_FINISHED)
         state.BODY_RUNS.clear()
         await self.load_world(kernel, frame)
-        self.assertEqual([(p.activity_id, p.tool_name, p.owner, p.launch_check) for p in seen],
+        self.assertEqual([(p.activity_id, p.tool_name, p.owner, p.launch_check) for p in seen if p.launch_checked],
                          [(checked, 'snap_checked', 'snap_restore', None)])
         await self.wait_gone(kernel, checked)
         done = [payload for payload in finished if payload.activity_id == checked]
         self.assertEqual([payload.outcome for payload in done], [OUTCOME_ERROR])
         self.assertEqual(state.BODY_RUNS, [], 'тело модуля не вызывалось')
         self.assertTrue(self.notifications(kernel, 'snapshots.restore_check_missing', SEVERITY_WARNING))
+
+    async def test_restored_body_can_be_wrapped_by_a_subscriber(self):
+        """Я2 ТЗ `module_compress`: событие «восстанавливается» несёт тело владельца подменяемым — подписчик отдаёт
+        обёртку, ядро запускает её; зачем — ядру неважно. Событие — у каждой воскрешаемой активности."""
+        from kernel.events import HandlerResult
+        kernel = self.make_snapshot_kernel()
+        self.load(kernel, SET)
+        state = module_state('snap_restore')
+        _room_id, root_id = self.room(kernel)
+        hold = self.launch(kernel, root_id, 'snap_hold')
+        await self.wait_for(lambda: len(state.BODY_RUNS) >= 1)
+        frame = self.snapshot_i(kernel)
+        wrapped = []
+
+        def wrap(payload):
+            if payload.activity_id != hold:
+                return None
+            original = payload.body
+
+            async def wrapper():
+                wrapped.append(payload.activity_id)
+                return await original()
+            return HandlerResult.substitute(body=wrapper)
+        self.subscribe(kernel, TOOL_ACTIVITY_RESTORING, wrap, module='wrapper')
+        state.BODY_RUNS.clear()
+        await self.load_world(kernel, frame)
+        await self.wait_for(lambda: wrapped and state.BODY_RUNS)
+        self.assertEqual(wrapped, [hold])
+        self.assertEqual([run[1] for run in state.BODY_RUNS], ['snap_hold'], 'обёртка позвала тело владельца')
 
     async def test_invalid_body_from_module_is_an_error_not_a_crash(self):
         kernel = self.make_snapshot_kernel()

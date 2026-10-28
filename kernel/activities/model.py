@@ -224,6 +224,18 @@ class ActivityPayload(EventPayload):
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class ToolCreatePayload(ActivityPayload):
+    """Нагрузка «перед/после созданием инструментальной активности» (ТЗ `module_compress`, Я2; решение архитектора
+    28.10): сверх `ActivityPayload` — `body`, тело, которое побежит (`async def(**аргументы)`). В «перед» оно
+    подменяемо: синхронный обработчик вправе отдать другое тело (обёртку над этим) — ядро запускает то, что осталось
+    в нагрузке после всех подписчиков; зачем подменяют, ядро не знает."""
+
+    body: object = None
+
+    SUBSTITUTABLE = frozenset(('body',))
+
+
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
 class ActivityDeletePayload(EventPayload):
     """Нагрузка «перед/после удалением активности»: идентификатор, эмиттер, последнее сообщение (живое)."""
 

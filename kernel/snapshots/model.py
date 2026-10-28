@@ -146,8 +146,8 @@ SNAPSHOT_LOADED = declare_event_kind(
     'пропущенные глобальные с отличающимся значением — второй такт модулей')
 TOOL_ACTIVITY_RESTORING = declare_event_kind(
     'tool_activity_restoring_atomic', SCOPE_UNDER_LOCK,
-    'восстанавливается инструментальная активность, запущенная с функцией-проверкой: подмена `launch_check` '
-    'возвращает функцию; не вернули — обрыв')
+    'восстанавливается инструментальная активность: тело, которое дал владелец, подменяемо (`body`); запущенной с '
+    'функцией-проверкой подмена `launch_check` возвращает проверку — не вернули — обрыв')
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
@@ -227,17 +227,21 @@ class SnapshotLoadedPayload(EventPayload):
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
 class ToolRestoringPayload(EventPayload):
-    """Нагрузка «восстанавливается инструментальная активность» (запуск был с функцией-проверкой): идентификатор,
-    имя тула, владелец, аргументы из записи (секретные — заглушкой); подменяемое поле `launch_check` — функция-корутина
-    без аргументов, которую обвязка позовёт до тела."""
+    """Нагрузка «восстанавливается инструментальная активность»: идентификатор, имя тула, владелец, аргументы из записи
+    (секретные — заглушкой), был ли запуск с функцией-проверкой (`launch_checked`). Подменяемые поля: `body` — тело
+    воскрешения, которое дал владелец (функция-корутина без аргументов; подписчик вправе отдать обёртку над ним — Я2
+    ТЗ `module_compress`, решение архитектора 28.10); `launch_check` — функция-корутина без аргументов, которую обвязка
+    позовёт до тела (нужна, только если запуск был с проверкой)."""
 
     activity_id: Identifier | None = None
     tool_name: str = ''
     owner: str | None = None
     arguments: tuple = ()
+    launch_checked: bool = False
+    body: object = None
     launch_check: object = None
 
-    SUBSTITUTABLE = frozenset(('launch_check',))
+    SUBSTITUTABLE = frozenset(('launch_check', 'body'))
 
 
 class SnapshotError(RuntimeError):

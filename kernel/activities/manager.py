@@ -27,6 +27,7 @@ RW-структуры лент.
 
 import asyncio
 import dataclasses
+import inspect
 import weakref
 
 from kernel import system_acts
@@ -38,7 +39,7 @@ from kernel.activities.errors import (ActivityNotFoundError, ActivityParamsError
 from kernel.activities.model import (KEEP_META, MERGE_KEEP, MERGE_OVERWRITE, MERGE_SILENT, MERGE_STRICT, META_MODES,
                                      PUBLIC_REPLACE_REST_MERGE, REPLACE_ALL, ActivityDeletePayload, ActivityPayload,
                                      FEED_EDITED, FEED_INSERTED, FEED_REMOVED, FeedChange, MessageChangePayload,
-                                     MetaChangePayload,
+                                     MetaChangePayload, ToolCreatePayload,
                                      MessagePayload, MessagesPayload, MetaMergeReport, CONTENT_COMPARISON,
                                      ContentComparison, chunks_equal, first_message_parts)
 from kernel.atomic import (GATE_ITERATIVE_SEARCH, assert_allowed_here, atomic_operation, check_deadline,
@@ -904,8 +905,8 @@ class KernelActivityManager(KernelSubsystem):
                 return self._create_room(emitter, AgentActivityParams(), isolation, params.meta, spawner=tool,
                                          arguments=arguments, launch_check=params.launch_check)
             return self._create_room(emitter, payload, isolation, params.meta, spawner=tool, arguments=arguments)
-        self._emit_before(CREATE_TOOL, lambda: ActivityPayload(kind=TOOL, emitter_id=emitter.id, room_id=room_id,
-                                                               params=params))
+        body = self._tool_body(self._emit_before(CREATE_TOOL, lambda: ToolCreatePayload(
+            kind=TOOL, emitter_id=emitter.id, room_id=room_id, params=params, body=tool.body)), tool)
         identifier = ToolActivityId.generate()
         activity = self._new_tool_activity(identifier, emitter.id, room_id, system_acts.local_datetime(),
                                            Feed(identifier.value), self._lineage_for(emitter, room_id), params, tool)
@@ -914,10 +915,23 @@ class KernelActivityManager(KernelSubsystem):
         self._register(activity)
         self._write_first_message(activity, tool, params.arguments)
         self._write_start_messages(activity, params.start_messages)
-        tools.on_tool_activity_created(activity, tool, params, _identity())
-        self._emit_after(CREATE_TOOL, lambda: ActivityPayload(activity_id=identifier, kind=TOOL, emitter_id=emitter.id,
-                                                              room_id=room_id, params=params))
+        tools.on_tool_activity_created(activity, tool, params, _identity(), body=body)
+        self._emit_after(CREATE_TOOL, lambda: ToolCreatePayload(activity_id=identifier, kind=TOOL,
+                                                                emitter_id=emitter.id, room_id=room_id, params=params,
+                                                                body=body))
         return identifier
+
+    @staticmethod
+    def _tool_body(result, tool):
+        """Тело запуска после «перед»: подменили — то, что оставили подписчики (функция-корутина, иначе — ошибка
+        подписчика до создания активности); не подменяли или подписчиков нет — тело тула."""
+        if result is None or not result.substitutions:
+            return tool.body
+        body = result.payload.body
+        if not inspect.iscoroutinefunction(body):
+            raise TypeError(f'подмена тела тула «{tool.name}» в «перед созданием»: нужна функция-корутина '
+                            f'(async def), получено {type(body).__name__} ({", ".join(result.substitutions)})')
+        return body
 
     def _create_room(self, emitter, root_params, isolation, meta, *, spawner=None, arguments=None, launch_check=None,
                      ids=None):
