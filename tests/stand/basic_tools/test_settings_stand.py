@@ -69,6 +69,35 @@ class ReadSettingsTest(_SettingsCase):
         self.assertEqual(language['value'], 'auto', 'значение из файлов умолчаний и текущего, не язык процесса стенда')
         self.assertIn(language['apply'], ('live', 'restart', 'fixed'))
 
+    async def test_full_answer_carries_the_whole_markup_for_the_window(self):
+        """Письмо gui 28.10, решение владельца (а): `full = true` — вся разметка `#@` на всех языках, умолчание и
+        «изменено» у каждого ключа, секции и шапка — окно строит форму по ответу тула."""
+        await self.write(MODULE, f'{INTERVAL}: 19\n')
+        answer = self.yaml(await self.ok(self.root, 'read_settings', (('target', MODULE), ('full', 'true'))))
+        interval = answer['settings'][INTERVAL]
+        self.assertEqual(interval['markup']['title'], {'ru': 'Период обновления прогресса ожидания, с',
+                                                       'en': 'Wait progress update period, s'})
+        self.assertEqual((interval['value'], interval['default'], interval['changed']), (19, 10, True))
+        untouched = answer['settings']['wait.restore_grace_sec']
+        self.assertEqual((untouched['default'], untouched['changed']), (5, False), 'умолчание — у каждого ключа')
+        self.assertNotIn('title', interval, 'подписи — только в разметке, словарём языков')
+        self.assertIsInstance(answer['sections'], list, 'секции с разметкой (у базовых тулов её нет — пусто)')
+        self.assertIn('header', answer)
+        self.assertNotIn('module.name', answer['settings'])
+        self.assertEqual(list(answer['settings']), list((await self.read(MODULE))['settings']), 'порядок — как в файле')
+
+    async def test_full_secret_keeps_markup_without_value(self):
+        answer = self.yaml(await self.ok(self.root, 'read_settings', (('target', SECRET_OWNER), ('full', 'true'))))
+        token = answer['settings']['api_token']
+        self.assertEqual((token['secret'], token['markup']['type']), ('not set', 'secret'))
+        self.assertNotIn('value', token)
+        sections = {section['path']: section['markup'] for section in answer['sections']}
+        self.assertEqual(sections['providers']['type'], 'entities', 'секция с разметкой — в списке секций')
+
+    async def test_full_flag_must_be_a_flag(self):
+        answer = await self.ok(self.root, 'read_settings', (('target', MODULE), ('full', 'maybe')))
+        self.assertIn('refused', answer)
+
     async def test_unknown_target_is_refused(self):
         answer = await self.ok(self.root, 'read_settings', (('target', 'no_such_module'),))
         self.assertIn('refused', answer)

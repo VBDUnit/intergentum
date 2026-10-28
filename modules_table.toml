@@ -9,7 +9,7 @@
 critical = true
 
 [basic_tools.files]
-".gui/rights/settings.yaml" = "ed30da4e004d9b4e6d54d86331cdcd31"
+".gui/rights/settings.yaml" = "a0c6b048ab37e8db21afe86f1db77813"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "common.py" = "39e86cfa4108a1b319968b24a94a5cca"
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
@@ -31,7 +31,7 @@ critical = true
 "tools/feed.py" = "f3d41c50cbc04f8b606ff228e7468fbd"
 "tools/parent.py" = "84b979fdc3b14c4bf72507f9bc944558"
 "tools/room.py" = "41d2baeced8f7478378cbe3d92e141d7"
-"tools/settings.py" = "04f58c4b7a8333b02b5ec70ce8bd3905"
+"tools/settings.py" = "9d747ddb74aaaf7ada246da23a4a7ca1"
 "tools/tree.py" = "8ce632e66f5ea619d66e80332dd7d227"
 "tools/wait.py" = "597d09ce1e0c582108cbb4332d9130ee"
 "wildcards.py" = "060404016d892bdd59fad3a06a5e862d"
