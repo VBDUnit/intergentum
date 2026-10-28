@@ -15,7 +15,7 @@
 "docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "913dc3b6936a796522b69e017761b972"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "79047da1dffdf13320d5a3a6182ef798"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "00f8fdda194d6f4e9b78a2556b27f802"
-"docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "06c67d7834539a1f446f94ce384128e0"
+"docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "074fcdcec860875f82ff6b61d21e1ca7"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "95668f8c58a346443cd3a6f60af076fa"
 "docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "9e7dc619da62fe667d41dc8275f84a80"
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "6593a3bf04dc12b074bd811a87949951"
@@ -876,4 +876,9 @@ files = 153
 [[history]]
 date = "2026-10-27"
 verdict = "v26.128: решения архитектора 24.10 и 27.10 — общение агентов через send_message: send_to_parent*/send_to_descendant/ask_user (тулы) сняты, утверждения остаются (user_confirmed); утверждения activity.is_ancestor_of_caller (across_rooms, across_worlds — асинхронно адресным запросом миру-родителю) / is_descendant_of_caller (042_builtin §11а); caller во всех прогонах распознавателя; письмо с variants и метой basic_tools.letter, basic_tools_read_letter; get_alive_parent_id(_interroom), basic_tools.find_parent; [wait].max_timeout_sec; write_secret_setting — обрыв; конвенция ролей; GUI без ask_user; D.3 не делается (а)"
+files = 153
+
+[[history]]
+date = "2026-10-28"
+verdict = "v26.129: решение архитектора 28.10 — утверждение activity.is_ancestor_of_caller не выходит за свой мир (across_worlds и асинхронный подъём v26.128 отменены; миры изолированы); оба утверждения activity.* синхронные"
 files = 153
