@@ -41,6 +41,14 @@ from modules.gui.server.viewers import ViewerRoutes
 REQUEST_ERROR_KIND = 'tool_body_error'
 
 
+def look_of(settings):
+    """Вид окна из настроек модуля (`hello.look` и уведомление `look`, `protocol.md` §6): размер нод при рождении и
+    подсказка навигации холста. Одно место для подключения и для правки настроек на ходу."""
+    return {'agent_size': [settings.nodes.agent_w, settings.nodes.agent_h],
+            'tool_size': [settings.nodes.tool_w, settings.nodes.tool_h],
+            'nav_hint': settings.canvas.nav_hint}
+
+
 class GuiServer:
     def __init__(self, ctx, config, settings, activity_id, room_id):
         self._ctx = ctx
@@ -125,8 +133,7 @@ class GuiServer:
         return {'session': session.id, 'gui': self.activity_id.value, 'room': self.room_id.value, 'user': session.user,
                 'position': position, 'kernel_language': texts.language(), 'languages': list(texts.LANGUAGES),
                 'language_next': pending.get('kernel_language'),
-                'look': {'agent_size': [settings.nodes.agent_w, settings.nodes.agent_h],
-                         'tool_size': [settings.nodes.tool_w, settings.nodes.tool_h]},
+                'look': look_of(settings),
                 'lan_urls': [], 'qr': None, 'caps': self.reach.snapshot(), 'viewers': viewers.registry_value()}
 
     def agents_in_zone(self):

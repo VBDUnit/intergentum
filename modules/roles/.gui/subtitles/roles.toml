@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+[[line]]
+ru = "Создание субагента — это тоже тул: create_agent"
+en = "Creating a subagent is a tool too: create_agent"
+when = [["birth"], ["kin"]]
+
+[[line]]
+ru = "Субагентов агенты заводят сами — вызовом тула create_agent"
+en = "Agents create their subagents themselves — by calling the create_agent tool"
+when = [["birth"], ["kin"]]
+
+[[line]]
+ru = "Роль - это просто сообщение-инструкция и сообщения-права на нужные тулы"
+en = "A role is just an instruction message and right messages for the tools it needs"
+when = [["agent"]]
+
+[[line]]
+ru = "Права и роли - это просто сообщения в ленте"
+en = "Rights and roles are just messages in the feed"
+when = [["agent"]]
+
+[[line]]
+ru = "Роль можно перетащить на агента из палитры"
+en = "A role can be dragged onto an agent from the palette"
+when = [["agent"]]
+
+[[line]]
+ru = "Сменилась роль — права прежней ушли вместе с её сообщениями"
+en = "The role changed — the old role's rights left with its messages"
+when = [["agent"]]
+
+[[line]]
+ru = "Своё право на тул у агента обязательно: права предков только сужают аргументы"
+en = "An agent needs its own right to a tool: the ancestors' rights only narrow the arguments"
+when = [["kin"]]

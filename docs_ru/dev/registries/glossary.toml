@@ -214,6 +214,7 @@ kernel_function = [
     "kernel_get_protected_setting_async",
     "kernel_get_protected_setting_non_atomic",
     "kernel_get_running_tools_atomic",
+    "kernel_get_settings_dir_atomic",
     "kernel_get_settings_secret_async",
     "kernel_get_settings_secret_non_atomic",
     "kernel_get_subscriptions_atomic",
@@ -278,7 +279,9 @@ kernel_function = [
     "kernel_random_bytes_atomic",
     "kernel_random_float_atomic",
     "kernel_read_block_async",
+    "kernel_read_default_settings_async",
     "kernel_read_frame_passport_hash_non_atomic",
+    "kernel_read_settings_async",
     "kernel_read_settings_text_async",
     "kernel_read_snapshot_async",
     "kernel_rebuild_room_mirror_long_atomic",
@@ -373,6 +376,7 @@ kernel_function = [
     "kernel_wait_world_resumed_async",
     "kernel_world_lock_acquire_async",
     "kernel_world_lock_release_async",
+    "kernel_write_settings_async",
     "kernel_write_settings_text_async",
     "kernel_write_snapshot_async",
 ]
@@ -468,7 +472,6 @@ act = [
     "fs.watch.begin",
     "fs.watch.finish",
     "fs.watch.next",
-    "global_settings.toml",
     "hw.audio.play",
     "hw.camera.capture",
     "hw.devices.list",
@@ -524,7 +527,6 @@ act = [
     "protected.unlock",
     "settings.bin",
     "settings.lock",
-    "settings.toml",
     "shttp.request.send",
     "shttp.server.begin",
     "shttp.server.finish",
@@ -577,6 +579,8 @@ act = [
 ]
 
 assertion = [
+    "activity.is_ancestor_of_caller",
+    "activity.is_descendant_of_caller",
     "any.is_provided",
     "any.value_in",
     "archive.content_match_count_in_range",
@@ -861,7 +865,6 @@ tool = [
     "archive_extract",
     "archive_list",
     "archive_tree",
-    "ask_user",
     "assign_role",
     "assign_role_interroom",
     "calculate",
@@ -924,6 +927,7 @@ tool = [
     "generate_barcode",
     "generate_qr",
     "get_agent_role",
+    "get_alive_parent_id",
     "get_directory_info",
     "get_file_encoding",
     "get_file_info",
@@ -1068,9 +1072,6 @@ tool = [
     "send_message",
     "send_message_interroom",
     "send_to_all",
-    "send_to_descendant",
-    "send_to_parent",
-    "send_to_parent_interroom",
     "set_affinity",
     "set_priority",
     "set_role",
@@ -1347,6 +1348,7 @@ event_module = [
 meta_key = [
     "archives.extracted_from",
     "archives.unsafe_found",
+    "basic_tools.letter",
     "budget.on_behalf_of",
     "budget_control.reminder",
     "bunny.message_count",
@@ -1497,7 +1499,6 @@ setting = [
     "convention.child_tools",
     "convention.parent_tools",
     "convention.spawn_tools",
-    "convention.user_tools",
     "create.default_compression",
     "create.default_type",
     "create_agent.empty_max",
@@ -1563,7 +1564,6 @@ setting = [
     "fuzzy.margin",
     "fuzzy.suggest_count",
     "fuzzy.threshold",
-    "gc.suspects_threshold",
     "gc.tick_min",
     "generation.cancel_powerless_policy",
     "generation.chunk_tokens",
@@ -1582,6 +1582,7 @@ setting = [
     "grants_changed.markers",
     "grouping.overflow",
     "grouping.token_budget",
+    "gui.min_messages",
     "guid_check.enabled",
     "guid_check.templates",
     "hash.algorithm",
@@ -1794,6 +1795,7 @@ setting = [
     "reset.tick_period",
     "resources.<имя>.copies",
     "resources.<имя>.vector",
+    "result.default_prompt",
     "rights.cache_size",
     "rights.strength",
     "rights.tools",
@@ -1934,6 +1936,7 @@ setting = [
     "viewer.cache_bytes",
     "viewer.call_timeout_s",
     "views.<имя>.*",
+    "wait.max_timeout_sec",
     "wait.progress_interval_sec",
     "wait.restore_grace_sec",
     "waiting.wait_tools",
@@ -1975,9 +1978,10 @@ notification = [
     "clipboard.platform_tool_missing",
     "clipboard.watcher_orphan_healed",
     "compress.addition_invalid",
+    "compress.addition_not_resilient",
     "compress.anchor_lost",
     "compress.duration_exceeded",
-    "compress.meta_merge_conflict",
+    "compress.effector_failed",
     "compress.missing_entity",
     "compress.result_prompt_bad_template",
     "documents.codec_crashed",
@@ -2227,18 +2231,18 @@ module = [
 ]
 
 [counts]
-kernel_function = 373
+kernel_function = 377
 kernel_class = 32
 global_variable = 5
-act = 153
-assertion = 224
+act = 151
+assertion = 226
 effector = 43
-tool = 240
+tool = 237
 event_semantic = 44
 event_derived = 173
 event_module = 26
-meta_key = 91
-setting = 504
-notification = 232
+meta_key = 92
+setting = 505
+notification = 233
 module = 43
-conflicts = 46
+conflicts = 48

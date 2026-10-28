@@ -28,6 +28,10 @@ READ_ACT = 'fs.file.read_async'
 FOR_KINDS = ('agent', 'tool')
 ITEM_KINDS = ('item', 'divider', 'header')
 ICON_TYPES = {'.svg': 'image/svg+xml', '.png': 'image/png'}
+#: Признаки кадра для условия `when` строк субтитров (арх gui, «Папка `.gui`», `subtitles/`; канон v26.103) — словарь
+#: замкнутый, расширяет только модуль gui. Считает их фронтенд по тому, что в кадре.
+FRAME_TAGS = frozenset(('always', 'agent', 'tool', 'gui', 'beadAgent', 'beadTool', 'room', 'nestedRoom', 'many', 'small',
+                        'kin', 'link', 'wait', 'media', 'birth', 'calm'))
 #: Иконка настроек модуля в `.gui` — по порядку предпочтения.
 SETTINGS_ICONS = ('settings_icon.svg', 'settings_icon.png')
 
@@ -81,8 +85,9 @@ class Contributions:
     menus: tuple = ()
     palettes: tuple = ()
     about: tuple = ()
-    #: Строки субтитров и анонсов: кортежи `(модуль, {язык: текст})`.
+    #: Строки субтитров: кортежи `(модуль, {язык: текст}, when)`; `when` — кортеж вариантов (кортежей признаков) или None.
     subtitles: tuple = ()
+    #: Строки анонсов: кортежи `(модуль, {язык: текст})`.
     announcements: tuple = ()
     #: Тексты модулей: ключ → {язык: текст}.
     texts: dict = dataclasses.field(default_factory=dict)
@@ -247,6 +252,44 @@ def parse_lines(text, what):
     if not isinstance(lines, list):
         raise InvalidContribution('[[line]] — массив таблиц')
     return [text_bank(line, f'{what}[{index}]') for index, line in enumerate(lines)]
+
+
+def when_of(value, what):
+    """Условие кадра строки субтитров: список вариантов, вариант — непустой список признаков из FRAME_TAGS (ИЛИ вариантов,
+    И признаков). Нет поля — None (строка уместна в любом кадре)."""
+    if value is None:
+        return None
+    if not isinstance(value, list) or not value:
+        raise InvalidContribution(f'{what}: when — непустой список вариантов, вариант — список признаков кадра')
+    out = []
+    for variant in value:
+        if not isinstance(variant, list) or not variant or not all(isinstance(tag, str) for tag in variant):
+            raise InvalidContribution(f'{what}: when — вариант не непустой список признаков: {variant!r}')
+        unknown = sorted(set(variant) - FRAME_TAGS)
+        if unknown:
+            raise InvalidContribution(f'{what}: незнакомые признаки кадра {unknown} (словарь: {sorted(FRAME_TAGS)})')
+        out.append(tuple(variant))
+    return tuple(out)
+
+
+def parse_subtitles(text, what):
+    """Строки субтитров файла → (строки [(текст, when)], отказы [причина]). Битая строка (текст, незнакомый признак
+    кадра) — отказ и мимо, остальные строки файла берутся (канон v26.103: «строка не берётся»)."""
+    body = _toml(text)
+    lines = body.get('line', [])
+    if not isinstance(lines, list):
+        raise InvalidContribution('[[line]] — массив таблиц')
+    out, problems = [], []
+    for index, line in enumerate(lines):
+        where = f'{what}[{index}]'
+        try:
+            if not isinstance(line, dict):
+                raise InvalidContribution(f'{where}: строка — таблица с ru, en и, по желанию, when')
+            bank = {key: value for key, value in line.items() if key != 'when'}
+            out.append((text_bank(bank, where), when_of(line.get('when'), where)))
+        except InvalidContribution as error:
+            problems.append(str(error))
+    return out, problems
 
 
 def parse_about(module, text):
@@ -452,7 +495,10 @@ class Scanner:
             palettes += await self._each(module, folder, '.toml', palette)
 
             async def subtitle(name, text, path):
-                return [(module, line) for line in parse_lines(text, name)]
+                lines, problems = parse_subtitles(text, name)
+                for problem in problems:
+                    self._invalid(module, os.path.join('subtitles', name + '.toml'), problem)
+                return [(module, bank, when) for bank, when in lines]
             for lines in await self._each(module, os.path.join(root, 'subtitles'), '.toml', subtitle):
                 subtitles += lines
 

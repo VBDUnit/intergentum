@@ -11,7 +11,13 @@
 (настройки меняются без пересчёта). Модуль расширяет правило `hash_include` и сужает `hash_exclude` (шаблоны `*`/`?`
 по относительному пути); строка правила входит в перечень под ключом `RULE_KEY`, поэтому подмена правила меняет
 перечень. Хеш — md5: детектор случайных повреждений, не защита от атакующего (модель угроз 060) — не менять.
+
+Хеш файла (канон v26.125) — `FileDigest`, по кускам: у текстового файла перевод строк приводится к `\n` (пара `\r\n` →
+`\n`, одиночный `\r` — данные; пара, разрезанная границей куска, — тоже пара), бинарь — байт в байт. Текст или бинарь:
+расширение из `TEXT_EXTENSIONS` / `BINARY_EXTENSIONS`, иначе — по содержимому: строгий UTF-8 без нулевых байтов — текст.
+Файлы читает вызывающий (ядро — актами, инструмент табеля — сам).
 """
+import codecs
 import dataclasses
 import hashlib
 
@@ -19,7 +25,8 @@ from kernel.lib import wildcards
 
 __all__ = ('ALGORITHM', 'RULE_KEY', 'normalize', 'DEFAULT_INCLUDE', 'ALWAYS_EXCLUDE_DIRS', 'ALWAYS_EXCLUDE_FILES',
            'SETTINGS_FILE', 'PROTECTED_STORE_FILE', 'PROTECTED_LOCK_FILE', 'is_protected_store_file', 'IntegrityReport',
-           'select', 'rule_digest', 'compare')
+           'select', 'rule_digest', 'compare', 'KIND_TEXT', 'KIND_BINARY', 'TEXT_EXTENSIONS', 'BINARY_EXTENSIONS',
+           'READ_WINDOW', 'kind_by_name', 'FileDigest')
 
 ALGORITHM = 'md5'
 #: Ключ строки правила в перечне (в алфавит путей не входит — коллизия с файлом невозможна).
@@ -35,6 +42,21 @@ ALWAYS_EXCLUDE_FILES = ('*.pyc', '*.tmp', '*.log', '.DS_Store', 'Thumbs.db')
 PROTECTED_STORE_FILE = 'settings.bin'
 PROTECTED_LOCK_FILE = 'settings.lock'
 _TMP_SUFFIX = '.tmp'
+KIND_TEXT = 'text'
+KIND_BINARY = 'binary'
+#: Текстовые расширения (исходники, разметка, данные поведения): перевод строк — не изменение кода (канон v26.125).
+TEXT_EXTENSIONS = frozenset((
+    'py', 'pyi', 'toml', 'yaml', 'yml', 'json', 'jsonc', 'md', 'txt', 'rst', 'js', 'mjs', 'cjs', 'ts', 'css', 'html',
+    'htm', 'svg', 'xml', 'csv', 'tsv', 'ini', 'cfg', 'conf', 'sh', 'bat', 'cmd', 'ps1', 'mdc', 'sse', 'lark', 'sql'))
+#: Бинарные расширения: байт в байт.
+BINARY_EXTENSIONS = frozenset((
+    'so', 'pyd', 'dll', 'dylib', 'exe', 'woff', 'woff2', 'ttf', 'otf', 'eot', 'png', 'jpg', 'jpeg', 'gif', 'ico', 'webp',
+    'bmp', 'tif', 'tiff', 'zip', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'pdf', 'wasm', 'bin', 'dat', 'pyc', 'npy'))
+#: Окно чтения файла под хеш: 1 МиБ — как окно потокового чтения файловых актов ядра.
+READ_WINDOW = 1 << 20
+_CR = b'\r'
+_CRLF = b'\r\n'
+_LF = b'\n'
 
 
 def is_protected_store_file(name):
@@ -129,3 +151,66 @@ def compare(expected, actual):
         if key not in expected_keys:
             extra.append(actual_keys[key])
     return IntegrityReport(tuple(changed), tuple(missing), tuple(extra))
+
+
+def kind_by_name(name):
+    """Вид файла по расширению: `KIND_TEXT`, `KIND_BINARY` или `None` — решает содержимое."""
+    base = name.replace('\\', '/').rsplit('/', 1)[-1]
+    if '.' not in base:
+        return None
+    extension = base.rsplit('.', 1)[-1].casefold()
+    if extension in TEXT_EXTENSIONS:
+        return KIND_TEXT
+    if extension in BINARY_EXTENSIONS:
+        return KIND_BINARY
+    return None
+
+
+class FileDigest:
+    """md5 одного файла модуля по кускам (канон v26.125). Вид известен по имени — считается одна сумма; не известен —
+    обе (как есть и с приведённым переводом строк) и проверка «строгий UTF-8 без нулей», выбор — в `hexdigest`."""
+
+    __slots__ = ('_raw', '_text', '_decoder', '_carry')
+
+    def __init__(self, name):
+        kind = kind_by_name(name)
+        self._raw = hashlib.new(ALGORITHM) if kind != KIND_TEXT else None
+        self._text = hashlib.new(ALGORITHM) if kind != KIND_BINARY else None
+        self._decoder = codecs.getincrementaldecoder('utf-8')('strict') if kind is None else None
+        self._carry = False                              # кусок кончился на `\r`: пара ли — решит следующий
+
+    def update(self, chunk):
+        chunk = bytes(chunk)
+        if self._raw is not None:
+            self._raw.update(chunk)
+        if self._decoder is not None:
+            self._sniff(chunk)
+        if self._text is not None:
+            data = _CR + chunk if self._carry else chunk
+            self._carry = data.endswith(_CR)
+            if self._carry:
+                data = data[:-1]
+            self._text.update(data.replace(_CRLF, _LF))
+
+    def _sniff(self, chunk, final=False):
+        if b'\x00' in chunk:
+            self._decoder = None
+            self._text = None
+            return
+        try:
+            self._decoder.decode(chunk, final)
+        except UnicodeDecodeError:
+            self._decoder = None
+            self._text = None
+
+    def hexdigest(self):
+        if self._decoder is not None:
+            self._sniff(b'', final=True)
+            if self._decoder is not None:
+                self._raw = None                         # содержимое — текст
+        if self._text is None:
+            return self._raw.hexdigest()
+        if self._carry:
+            self._text.update(_CR)
+            self._carry = False
+        return self._text.hexdigest()

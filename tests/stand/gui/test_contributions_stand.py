@@ -48,7 +48,10 @@ class ScanTest(ContributionsCase):
                          [(MODULE, 'finish'), (PROBE, 'probe')])
         self.assertEqual(found.texts, {'gui_probe.hello': {'ru': 'Привет', 'en': 'Hello'}})
         invalid = self.notifications(self.kernel, code='gui.gui_file_invalid')
-        self.assertEqual([(n.payload['module'], n.payload['file']) for n in invalid], [(PROBE, 'broken.toml')])
+        self.assertEqual(sorted((n.payload['module'], n.payload['file']) for n in invalid),
+                         [(PROBE, 'broken.toml'), (PROBE, 'subtitles/lines.toml')])
+        bad = next(n for n in invalid if n.payload['file'] == 'subtitles/lines.toml')
+        self.assertIn('sunset', bad.payload['reason'], 'строка с незнакомым признаком кадра не берётся, остальные — да')
 
     async def test_tabs_menus_palettes_about_announcements(self):
         tabs = (await self.done('activity_tabs', language='ru'))['tabs']
@@ -62,7 +65,10 @@ class ScanTest(ContributionsCase):
                          ('Probes', 'Drag onto an agent', '#336699', 'image/svg+xml'))
         self.assertTrue(palettes[0]['icon'].startswith(b'<svg'))
         about = (await self.done('about', language='ru'))['modules']
-        self.assertIn({'module': PROBE, 'title': 'Пробник', 'summary': 'Проверяет интерфейс.', 'lines': ['Пробник тут.']},
+        # строки субтитров — на всех языках и с условием кадра (канон v26.103); битая строка файла выпала
+        self.assertIn({'module': PROBE, 'title': 'Пробник', 'summary': 'Проверяет интерфейс.', 'lines': [
+            {'ru': 'Пробник тут.', 'en': 'The probe is here.'},
+            {'ru': 'Пробник рядом с агентом.', 'en': 'The probe next to an agent.', 'when': [['agent'], ['tool', 'kin']]}]},
                       about)
         self.assertEqual((await self.done('announcements', language='en'))['lines'], ['Check the interface'])
 

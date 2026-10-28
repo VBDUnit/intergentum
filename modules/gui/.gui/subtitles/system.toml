@@ -1,0 +1,290 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Субтитры режиссёра GUI о системе в целом, о ядре и о самом интерфейсе (арх gui, «Папка `.gui`», `subtitles/`):
+# у ядра своей папки `.gui` нет — общие тезисы живут здесь; про конкретный модуль рассказывает сам модуль.
+# `when` — когда строка уместна: варианты (ИЛИ) из признаков кадра (И); словарь признаков — в навыке `modules/gui.md`.
+
+[[line]]
+ru = "Каждый агент и тул здесь — живой чат («активность»)"
+en = "Every agent and tool here is a live chat (an “activity”)"
+when = [["agent"], ["tool"]]
+
+[[line]]
+ru = "Сообщения могут содержать картинки, форматирование, файлы и прочее"
+en = "Messages can hold pictures, formatting, files and more"
+when = [["agent"], ["tool"]]
+
+[[line]]
+ru = "Агенту можно написать сообщение прямо посреди работы"
+en = "You can message an agent right in the middle of its work"
+when = [["agent"]]
+
+[[line]]
+ru = "Вмешаться можно в любой момент: просто напишите агенту"
+en = "You can step in at any moment: just write to the agent"
+when = [["agent"]]
+
+[[line]]
+ru = "Когда вы пишете агенту, он думает, что ему пишет GUI-активность"
+en = "When you write to an agent, it thinks the GUI activity is writing"
+when = [["agent"]]
+
+[[line]]
+ru = "У агента чат — чтобы общаться, а у тула это консоль и лог"
+en = "An agent’s chat is for talking; a tool’s is a console and a log"
+when = [["agent", "tool"]]
+
+[[line]]
+ru = "Агент — собеседник, тул — исполнитель: у обоих чат, но разный"
+en = "An agent converses, a tool executes: both have a chat, but different ones"
+when = [["agent", "tool"]]
+
+[[line]]
+ru = "Агенты — тёплые и округлые, тулы — холодные и угловатые"
+en = "Agents are warm and rounded, tools are cool and angular"
+when = [["agent", "tool"]]
+
+[[line]]
+ru = "Скругления — у агентов, углы — у тулов. Цвет — тоже подсказка"
+en = "Rounded corners mean agents, sharp ones mean tools. Colour is a hint too"
+when = [["agent", "tool"]]
+
+[[line]]
+ru = "Круглые бусины — бывшие агенты, квадратные — бывшие тулы"
+en = "Round beads are former agents, square ones are former tools"
+when = [["beadAgent"], ["beadTool"]]
+
+[[line]]
+ru = "Бусина — след завершившейся активности"
+en = "A bead is the trace of a finished activity"
+when = [["beadAgent"], ["beadTool"]]
+
+[[line]]
+ru = "Завершился — свернулся в бусину. Круглая — был агент, квадратная — тул"
+en = "Finished — curled up into a bead. Round was an agent, square was a tool"
+when = [["beadAgent"], ["beadTool"]]
+
+[[line]]
+ru = "Почти всё здесь — вызов тула"
+en = "Almost everything here is a tool call"
+when = [["tool"]]
+
+[[line]]
+ru = "Вызов тула — это просто текст в ленте агента"
+en = "A tool call is just text in the agent’s feed"
+when = [["tool"]]
+
+[[line]]
+ru = "Агенты могут вызывать тулы, тулы тоже могут вызывать тулы"
+en = "Agents can call tools, and tools can call tools too"
+when = [["tool"]]
+
+[[line]]
+ru = "Золотой тул — это вы. Ваши действия с точки зрения системы делает он"
+en = "The golden tool is you. To the system, it is the one acting for you"
+when = [["gui"]]
+
+[[line]]
+ru = "Написали сообщение — на деле тул GUI вызвал тул send_message"
+en = "You wrote a message — in fact the GUI tool called the send_message tool"
+when = [["gui"]]
+
+[[line]]
+ru = "Интерфейс — тул одного из модулей, и он не обязательный"
+en = "The interface is a tool of one of the modules, and it is optional"
+when = [["gui"]]
+
+[[line]]
+ru = "Золотой тул — это мозг интерфейса, через который вы сейчас смотрите"
+en = "The golden tool is the brain of the interface you are looking through"
+when = [["gui"]]
+
+[[line]]
+ru = "GUI может быть и не один — у каждой комнаты свой"
+en = "There can be more than one GUI — one per room"
+when = [["gui"]]
+
+[[line]]
+ru = "Связь агентов — это право на тул send_message: писать только вот этим"
+en = "A link between agents is a right to send_message: write only to these"
+when = [["link"]]
+
+[[line]]
+ru = "Стрелка — это право общаться. Интерфейс рисует её, когда видит такое право"
+en = "An arrow is a right to talk. The interface draws it when it sees that right"
+when = [["link"]]
+
+[[line]]
+ru = "Агентов можно соединять стрелками — тогда они общаются сами"
+en = "Connect agents with arrows — and they talk on their own"
+when = [["link"]]
+
+[[line]]
+ru = "Граница между статичным и динамичным графом агентов здесь размыта"
+en = "The line between a static and a dynamic agent graph is blurred here"
+when = [["link", "many"]]
+
+[[line]]
+ru = "Готовая схема из агентов и живое дерево могут жить в одной системе"
+en = "A fixed agent scheme and a living tree can share one system"
+when = [["link", "many"]]
+
+[[line]]
+ru = "Пока агент работает с тулом, сообщения ему встают в очередь. Её не существует, но она работает"
+en = "While an agent works with a tool, messages to it queue up. The queue does not exist, yet it works"
+when = [["wait"], ["tool"]]
+
+[[line]]
+ru = "Очередь сообщений возникает сама: инференс просто не шлёт то, что после работающего тула"
+en = "The message queue emerges by itself: inference just doesn’t send what comes after a running tool"
+when = [["wait"], ["tool"]]
+
+[[line]]
+ru = "Комната — изолированный контейнер для активностей"
+en = "A room is an isolated container for activities"
+when = [["room"]]
+
+[[line]]
+ru = "Снаружи комната — тул, а внутри — дерево со своим корнем"
+en = "From outside a room is a tool; inside it is a tree with its own root"
+when = [["room"]]
+
+[[line]]
+ru = "Комнаты вкладываются друг в друга, как матрёшки"
+en = "Rooms nest inside each other like matryoshka dolls"
+when = [["nestedRoom"]]
+
+[[line]]
+ru = "Снаружи и внутри комнаты — одна и та же лента. Поэтому их можно вкладывать"
+en = "Outside and inside a room is the very same feed. That is why rooms nest"
+when = [["nestedRoom"]]
+
+[[line]]
+ru = "Сама система для себя — тоже тул. Может запустить себя в комнате отдельным процессом"
+en = "To itself, the system is a tool too. It can launch itself in a room as a separate process"
+when = [["room"]]
+
+[[line]]
+ru = "Система построена из микроядра и модулей"
+en = "The system is built from a microkernel and modules"
+when = [["always"]]
+
+[[line]]
+ru = "Модули в основном общаются с ядром, гораздо реже — между собой"
+en = "Modules mostly talk to the kernel, much more rarely to each other"
+when = [["always"]]
+
+[[line]]
+ru = "Тулы в системе регистрируются модулями"
+en = "Tools in the system are registered by modules"
+when = [["always"]]
+
+[[line]]
+ru = "Микроядро и модули — фундамент системы, а тулы и агенты — её главная часть"
+en = "The microkernel and modules are the foundation; tools and agents are the heart of it"
+when = [["always"]]
+
+[[line]]
+ru = "Многое здесь не запрограммировано в лоб, а возникает само — как экосистема"
+en = "Much here is not coded head-on but emerges by itself — like an ecosystem"
+when = [["many"]]
+
+[[line]]
+ru = "Слаженная работа модулей эмерджентно создаёт функции, например, вызов тулов и очередь сообщений"
+en = "Modules working together give rise to features such as tool calls and the message queue"
+when = [["many"]]
+
+[[line]]
+ru = "Вся система сделана на голой стандартной библиотеке Питона. Скачал и запустил"
+en = "The whole system runs on bare Python standard library. Download and run"
+when = [["always"]]
+
+[[line]]
+ru = "Система работает из коробки и не требует зависимостей"
+en = "The system works out of the box with no dependencies"
+when = [["always"]]
+
+[[line]]
+ru = "Мультимодальный контент здесь работает нативно: в сообщениях текст и байты рядом"
+en = "Multimodal content works natively here: text and bytes sit side by side in messages"
+when = [["media"]]
+
+[[line]]
+ru = "Картинки, звук, 3D и документы могут жить в ленте рядом с текстом"
+en = "Pictures, sound, 3D and documents can live in the feed next to text"
+when = [["media"]]
+
+[[line]]
+ru = "Ядро не знает типов контента — это знают модули. Нет модуля — нет и типа"
+en = "The kernel knows no content types — modules do. No module, no type"
+when = [["media"]]
+
+[[line]]
+ru = "Мир агентов можно поставить на паузу и отмотать назад"
+en = "The world of agents can be paused and rewound"
+when = [["always"]]
+
+[[line]]
+ru = "Состояние системы пишется как видео: опорные кадры и изменения"
+en = "System state is recorded like video: key frames and changes"
+when = [["always"]]
+
+[[line]]
+ru = "Состояние системы передаётся в интерфейс непрерывным потоком"
+en = "System state flows into the interface as a continuous stream"
+when = [["always"]]
+
+[[line]]
+ru = "Трансляция состояния системы в интерфейс сделана в специальном экономичном формате"
+en = "System state is streamed to the interface in a special lean format"
+when = [["always"]]
+
+[[line]]
+ru = "Граф всё время перестраивается, но то, на что вы смотрите, стоит на месте"
+en = "The graph keeps rearranging, yet what you look at stays put"
+when = [["many"]]
+
+[[line]]
+ru = "Активности плавно выравниваются под шумок — пока вы двигаете камеру"
+en = "Activities quietly line up while you move the camera"
+when = [["many"]]
+
+[[line]]
+ru = "Чтобы активности не налезали друг на друга, тут свой маленький физический движок"
+en = "A small physics engine keeps activities from piling onto each other"
+when = [["many"]]
+
+[[line]]
+ru = "Вдалеке карточки упрощаются — как модели в играх"
+en = "Far away, cards get simpler — like models in games"
+when = [["small"]]
+
+[[line]]
+ru = "Мелкое рисуется проще: интерфейс выдерживает десятки тысяч активностей"
+en = "Small things are drawn simpler: the interface copes with tens of thousands of activities"
+when = [["small"]]
+
+[[line]]
+ru = "3D-линии с размытием — двумерные картинки штрихов, правильно расставленные в кадре"
+en = "Blurred 3D lines are flat stroke pictures placed just right in the frame"
+when = [["link"], ["wait"]]
+
+[[line]]
+ru = "Боке-размытие штрихов — просто разные варианты плоских картинок"
+en = "The bokeh on the strokes is just a set of flat pictures"
+when = [["link"], ["wait"]]
+
+[[line]]
+ru = "Когда ничего не меняется, интерфейс почти не тратит ресурсы"
+en = "When nothing changes, the interface spends almost nothing"
+when = [["calm"]]
+
+[[line]]
+ru = "Ничего не происходит — и кадров почти нет: экономия"
+en = "Nothing happens — and there are almost no frames: savings"
+when = [["calm"]]
+
+[[line]]
+ru = "Субагентов можно располагать справа от родителя или под ним — кнопка сверху"
+en = "Subagents can sit to the right of their parent or below it — there’s a button at the top"
+when = [["kin", "many"]]

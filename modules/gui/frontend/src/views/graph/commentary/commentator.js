@@ -11,18 +11,22 @@
 
    Что сказать:
    - про событие — вариации подписи вида сцены по кругу (EVENT_KEYS);
-   - про систему — тезис, все признаки одного из вариантов условия которого есть в кадре (THESIS_LIST); недавно
-     сказанные (REPEAT_MS) — только если других нет; тезисы про конкретное в кадре — чаще, чем «про всё» (SPECIFIC_W);
+   - про систему — строка субтитров модуля (module-lines.js: `.gui/subtitles/` модулей, командой about), все признаки
+     одного из вариантов условия которой есть в кадре; недавно сказанные (REPEAT_MS) — только если других нет; строки
+     про конкретное в кадре — чаще, чем «про всё» (SPECIFIC_W);
    - пополам (THESIS_SHARE); общий план — только тезис; «только GUI» — только событие.
 
-   createCommentator({ engine, host, mirror, binding, lines, inView, rng, cardWorld }) →
-     { line(scene) → { key, params, ms } | null, event(kind, params) → { key, params, ms }, frameTags(scene) }
+   createCommentator({ engine, host, mirror, binding, lines, inView, rng, cardWorld, theses }) →
+     { line(scene) → { key, params, ms } | { text, ms } | null, event(kind, params) → { key, params, ms }, frameTags(scene) }
+   key — текст интерфейса (подпись события); text — строка модуля { ru, en } (язык окна берёт тот, кто показывает).
    scene: { type, params, nodes: [номер тела], slide, calm } */
 
 import { KIND, AF } from '../../../world/world.js';
 import { t } from '../../../core/lang/index.js';
 import { isGuiActivity } from '../../activity-look.js';
-import { EVENT_KEYS, THESIS_LIST } from './texts.js';
+import { Lang } from '../../../core/lang/index.js';
+import { pickTitle } from '../../../files/settings/model.js';
+import { EVENT_KEYS } from './texts.js';
 
 const THESIS_SHARE = 0.5;
 const REPEAT_MS = 10 * 60 * 1000;   // тезис не повторяется столько, пока есть другие подходящие
@@ -31,7 +35,7 @@ const READ_CPS = 15, READ_MIN_MS = 4000, READ_PAD_MS = 1000;
 const MANY = 6, SMALL_PX = 140;     // «много» карточек; «мелко» — средняя карточка меньше (px экрана)
 const MEDIA_MSGS = 24, MEDIA_FEEDS = 12;   // медиа ищем в хвосте лент нескольких карточек — дёшево
 
-export function createCommentator({ engine, host, mirror, binding, lines, inView, rng, cardWorld }) {
+export function createCommentator({ engine, host, mirror, binding, lines, inView, rng, cardWorld, theses = null }) {
   const A = mirror.A;
   const said = new Map();           // id тезиса → когда сказан
   const turn = new Map();           // вид события / id тезиса → следующая вариация
@@ -102,7 +106,8 @@ export function createCommentator({ engine, host, mirror, binding, lines, inView
   }
 
   const fits = (th, tags) => th.when.some((all) => all.every((x) => tags.has(x)));
-  const readMs = (key, params) => Math.max(READ_MIN_MS, (t(key, params).length / READ_CPS) * 1000 + READ_PAD_MS);
+  const readLen = (len) => Math.max(READ_MIN_MS, (len / READ_CPS) * 1000 + READ_PAD_MS);
+  const readMs = (key, params) => readLen(t(key, params).length);
   function nextOf(id, list) {
     let k = turn.get(id);
     if (k === undefined) k = Math.floor(rng.next() * list.length);
@@ -118,7 +123,7 @@ export function createCommentator({ engine, host, mirror, binding, lines, inView
   }
 
   function thesis(tags, now) {
-    const ok = THESIS_LIST.filter((th) => fits(th, tags));
+    const ok = (theses ? theses.list() : []).filter((th) => fits(th, tags));
     if (!ok.length) return null;
     const fresh = ok.filter((th) => !(now - (said.get(th.id) ?? -Infinity) < REPEAT_MS));
     let pool = fresh;
@@ -131,8 +136,7 @@ export function createCommentator({ engine, host, mirror, binding, lines, inView
     for (; j < w.length - 1; j++) { x -= w[j]; if (x < 0) break; }
     const th = pool[j];
     said.set(th.id, now);
-    const key = nextOf('th:' + th.id, th.keys);
-    return { key, params: null, ms: readMs(key, null) };
+    return { text: th.text, ms: readLen((pickTitle(th.text, Lang.current(), '') || '').length) };
   }
 
   /* Фраза плана. → { key, params, ms } | null (нечего сказать — режиссёр скажет по-старому) */

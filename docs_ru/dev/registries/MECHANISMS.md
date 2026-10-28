@@ -240,6 +240,8 @@
 | `select` | `kernel/lib/module_hash.py` | Выбрать из относительных путей `entries` те, что попадают под правило; вернуть кортеж в порядке |
 | `rule_digest` | `kernel/lib/module_hash.py` | Хеш правила включения: канонизированная запись шаблонов модуля. |
 | `compare` | `kernel/lib/module_hash.py` | Сверить перечень табеля `expected` с фактическим `actual` (оба — путь → хеш, включая `RULE_KEY`). |
+| `kind_by_name` | `kernel/lib/module_hash.py` | Вид файла по расширению: `KIND_TEXT`, `KIND_BINARY` или `None` — решает содержимое. |
+| `FileDigest` | `kernel/lib/module_hash.py` | md5 одного файла модуля по кускам (канон v26.125). Вид известен по имени — считается одна сумма; не известен — |
 | `check_identifier` | `kernel/lib/names.py` | Проверить идентификатор и вернуть его casefold; нарушение — `error_class` с текстом про `what`. |
 | `check_not_kernel_name` | `kernel/lib/names.py` | Гейт «имя не выдаёт себя за ядро» (ТЗ 1.13 §1 п.13): после приведения к нижнему регистру и срезания всех |
 | `PathSanitizeError` | `kernel/lib/paths.py` | Путь опасен или невалиден: отказ с причиной, путь не исправляется. |

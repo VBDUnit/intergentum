@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-# генерация QR и штрихкодов
 name = "microbarcode"
-version = "1.0"
-source_repo = ""    # проставляет либописатель
-status = "ready"    # ready / checking / in_progress / frozen
+version = "1.0.0"
+source_repo = "поставка microbarcode 1.0.0 (чистка), 27.10"
+source_commit = ""
+status = "ready"
 mirrors = []
 binary_paths = []

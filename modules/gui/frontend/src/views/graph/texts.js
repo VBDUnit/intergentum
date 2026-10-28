@@ -58,6 +58,14 @@ export const guiTexts = defineTexts('gui', {
 });
 
 // бросок элемента палитры на ноду: реплики у курсора
+// подсказка навигации в левом нижнем углу графа (nav-hint.js) — по строке
+export const navHintTexts = defineTexts('navHint', {
+  line: {
+    en: 'Mouse wheel - zoom, drag with the left or middle button - pan, double-click a node - fly to it, plus and minus keys - zoom, you can hold Space while dragging or resizing a node',
+    ru: 'Колёсико мыши - масштаб, перетаскивание левой или средней кнопкой - панорама, двойной щелчок по ноде - приблизиться к ней, клавиши плюс и минус - масштаб, можно зажать пробел во время перетаскивания или ресайза ноды',
+  },
+});
+
 export const dropTexts = defineTexts('drop', {
   no:      { en: 'Cannot drop here', ru: 'Сюда нельзя' },
   already: { en: 'Already there', ru: 'Уже есть' },

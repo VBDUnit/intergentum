@@ -25,6 +25,12 @@ export const SCENARIOS = Object.freeze({
   // Провайдер инференса по умолчанию не выбран (noProvider) — как после установки: плашка GUI сначала просит выбрать.
   empty: { ...base, noProvider: true, initial: 0, initialRooms: 1, initialMessages: 0, maxActs: 1000, life: true, speed: 1, treeCap: 20,
     tokensPerAppend: 3, replyStartRate: 0, metaRate: 0, notifyRate: 0, pulseRate: 0, waitRate: 0, attachRate: 0 },
+  // Цепочка: золотая нода (GUI) создаёт агента тулом create_agent, тот — следующего и так далее — одна длинная ветка
+  // из chain.count агентов, по одному каждые chain.everyTicks тактов (2 в секунду). Постояли chain.holdTicks — все
+  // исчезают (с самого глубокого), пауза chain.pauseTicks — и снова. Тест рождений по цепочке и растворения ветки.
+  chain: { ...base, initial: 0, initialRooms: 1, initialMessages: 0, maxActs: 100, birthsPerTick: 0, agentDeathRate: 0,
+    roomDeathRate: 0, replyStartRate: 0, metaRate: 0, notifyRate: 0, pulseRate: 0, waitRate: 0, attachRate: 0, colorRate: 0,
+    chain: { count: 20, everyTicks: 5, holdTicks: 200, pauseTicks: 100 } },
   // Неспокойно: ~100 активностей, но непрерывные рождения и смерти — проверка движка и дерева на постоянной смене.
   busy: base,
   // Буря рождений и смертей.

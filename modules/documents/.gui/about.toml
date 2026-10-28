@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Документы", en = "Documents" }
+summary = { ru = "Документы в ленте — pdf, docx, pptx и xlsx: система узнаёт их по байтам, читает целиком или по вопросу, достаёт таблицы, создаёт и правит, рисует страницы, строит графики, формулы и QR-коды.", en = "Documents in the feed — pdf, docx, pptx and xlsx: the system recognises them by their bytes, reads them whole or by a question, takes out tables, creates and edits them, renders pages, draws charts, formulas and QR codes." }

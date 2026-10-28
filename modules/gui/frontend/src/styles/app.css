@@ -182,6 +182,10 @@ body { background: var(--app-bg); }
 /* граф занимает всю панель; размер ему даёт хозяин (движок сам ничего не навязывает) */
 .graph-host { position: relative; flex: 1 1 auto; min-height: 0; }
 /* знак автора (app/vbd-mark.js): правый верхний угол графа, наискосок; мышь не ловит */
+/* подсказка навигации (views/graph/nav-hint.js): одна строка вдоль низа графа, мелко и полупрозрачно; мышь не ловит */
+.nav-hint { position: absolute; left: 12px; right: 12px; bottom: 8px; z-index: 5; pointer-events: none; user-select: none;
+  font: 11px/1.45 var(--font-body, sans-serif); color: var(--ink); opacity: 0.3;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vbd-mark { position: absolute; top: 18px; right: 14px; width: 54px; height: auto; transform: rotate(32deg);
   color: var(--vbd-mark); opacity: 0.15; pointer-events: none; user-select: none; z-index: 5; }
 

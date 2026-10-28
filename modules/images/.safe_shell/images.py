@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Команды SafeShell модуля картинок: convert, composite, identify, compare, montage,
-rsvg-convert — над microimg 1.1.0.
+rsvg-convert — над microimg 1.3.2.
 
 `mogrify` нет намеренно: он правит файлы на месте, а файлы часто — вложения ленты, и ошибку
 агента не отменить. `magick` нет, как в Debian 12 (IM 6). Без них — «command not found».
@@ -86,13 +86,6 @@ def _автоповорот():
 ОРИЕНТАЦИЯ_IM = {1: "TopLeft", 2: "TopRight", 3: "BottomRight", 4: "BottomLeft",
                  5: "LeftTop", 6: "RightTop", 7: "RightBottom", 8: "LeftBottom"}
 
-# Как выпрямить — как `ImageOps.exif_transpose` Pillow: (поворот по часовой ×90°, отражение).
-# ⚠ Копия таблицы модуля (`ops.upright`/`EXIF_TURNS`): импортировать модуль отсюда нельзя.
-# Лучше, если автор microimg даст `upright` в либе — тогда одна правда на всех.
-ПОВОРОТ_EXIF = {2: (0, "h"), 3: (2, None), 4: (0, "v"), 5: (1, "h"), 6: (1, None),
-                7: (1, "v"), 8: (3, None)}
-
-
 def _ориентация(кадр):
     """Пометка EXIF кадра (1…8) или None. Либа кладёт её в format_details (mappingproxy)."""
     детали = getattr(кадр, "format_details", None) or {}
@@ -101,18 +94,11 @@ def _ориентация(кадр):
 
 
 def _выпрямить(кадр, о):
-    """Кадр по пометке о → прямой кадр. Без пометки или при 1 — тот же кадр."""
-    if о not in ПОВОРОТ_EXIF:
+    """Кадр по пометке о → прямой кадр (`microimg.upright`, таблица Pillow `exif_transpose`).
+    Без пометки или при 1 — тот же кадр."""
+    if о not in ОРИЕНТАЦИЯ_IM or о == 1:
         return кадр
-    mi = _mi()
-    раз, отражение = ПОВОРОТ_EXIF[о]
-    if раз:
-        кадр = mi.rotate90(кадр, раз)
-    if отражение == "h":
-        кадр = mi.flip_h(кадр)
-    elif отражение == "v":
-        кадр = mi.flip_v(кадр)
-    return кадр
+    return _mi().upright(кадр, о)
 
 
 class Отказ(Exception):

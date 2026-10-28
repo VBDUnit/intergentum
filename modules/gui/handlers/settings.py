@@ -5,7 +5,7 @@
 WARNING и всё по-старому. Прошли — модуль их принимает и применяет:
 - умолчания аргументов `launch_gui` — `kernel_update_tool_atomic` (следующий запуск интерфейса возьмёт новые);
 - то, что помечено `apply = "hot"` (вид нод, меню, рубильник оператора, новый агент, хвост ленты, сроки загрузок), живые серверы читают
-  из `state.SETTINGS` в момент действия; размер нод — ещё и уведомлением `look` всем окнам;
+  из `state.SETTINGS` в момент действия; размер нод и подсказка навигации холста — ещё и уведомлением `look` всем окнам;
 - адрес, трансляция, пределы живого сервера — его конфиг на время жизни: новые значения возьмёт следующий запуск."""
 from kernel.notifications import SEVERITY_WARNING
 from kernel.tools import ToolChanges
@@ -29,8 +29,8 @@ async def on_settings_changed(payload):
     from modules.gui.tools import launch_gui
     ctx.kernel_update_tool_atomic(launch_gui.NAME,
                                   ToolChanges(arguments=launch_gui.descriptor(settings)['arguments']))
-    look = {'agent_size': [settings.nodes.agent_w, settings.nodes.agent_h],
-            'tool_size': [settings.nodes.tool_w, settings.nodes.tool_h]}
+    from modules.gui.server.server import look_of
+    look = look_of(settings)
     for server in state.SERVERS.values_snapshot():
         server.broadcaster.queue_notice('look', look)
         server.reach.rights_changed()                     # `[actions]` на ходу — тул отправки мог смениться

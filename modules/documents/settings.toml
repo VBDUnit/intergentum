@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль документов (архитектура модуля documents §13). Потолков на «вредный вход» здесь нет: это забота библиотек.
+# Кэпы ниже — про объём ответа агенту.
+
+[module]
+name = "documents"
+
+[read]
+#@ title = { ru = "Формат чтения по умолчанию", en = "Default reading format" }
+#@ help = { ru = "markdown — смысл; html — вёрстка (таблицы, оформление).", en = "markdown for meaning; html for layout (tables, styling)." }
+#@ type = "choice"
+#@ options = ["markdown", "html"]
+#@ default = "markdown"
+default_format = "markdown"
+#@ title = { ru = "Скрытый контент", en = "Hidden content" }
+#@ help = { ru = "ignore — не показывать; report — сообщить, что он есть; extract — извлечь с пометкой. Скрытое пишут для машины, а не для человека: поднимайте осознанно.", en = "ignore hides it; report says it is there; extract pulls it out marked. Hidden text is written for machines, not for people: raise it deliberately." }
+#@ type = "choice"
+#@ options = ["ignore", "report", "extract"]
+#@ default = "ignore"
+hidden_mode = "ignore"
+
+[gost]
+#@ title = { ru = "Стиль ГОСТ по умолчанию", en = "Default GOST style" }
+#@ type = "choice"
+#@ options = ["gost-7.32", "gost-2.105-eskd", "gost-r-7.0.97"]
+#@ default = "gost-7.32"
+default_style = "gost-7.32"
+
+[render]
+#@ title = { ru = "Разрешение рендера страниц, dpi", en = "Page rendering resolution, dpi" }
+#@ default = 150
+default_dpi = 150
+#@ title = { ru = "Страниц за один вызов", en = "Pages per call" }
+#@ help = { ru = "Сколько страниц render_pages кладёт в ленту за раз.", en = "How many pages render_pages puts into the feed at once." }
+#@ default = 20
+max_pages_per_call = 20
+#@ title = { ru = "Ширина превью в обзорном листе, пикселей", en = "Thumbnail width in the overview sheet, pixels" }
+#@ default = 160
+thumb_width = 160
+#@ title = { ru = "Шрифты системы при рендере", en = "System fonts when rendering" }
+#@ help = { ru = "Рисовать документ шрифтами, которые он называет, если они есть на машине (или их метрическими двойниками). Выключено — только встроенные гарнитуры: вид одинаков на любой машине.", en = "Draw a document with the fonts it names when the machine has them (or their metric twins). Off means only the built-in faces: the look is the same on any machine." }
+#@ default = true
+system_fonts = true
+
+[plot]
+#@ title = { ru = "Вывод графиков и формул", en = "Charts and formulas output" }
+#@ help = { ru = "png агент видит глазами; svg — для вставки в документ.", en = "The agent can see png; svg is for putting into a document." }
+#@ type = "choice"
+#@ options = ["png", "svg"]
+#@ default = "png"
+default_format = "png"
+#@ title = { ru = "Тема графиков", en = "Chart theme" }
+#@ type = "choice"
+#@ options = ["clean", "ggplot", "fivethirtyeight"]
+#@ default = "clean"
+default_theme = "clean"
+#@ title = { ru = "Разрешение формул в png, dpi", en = "Formula resolution in png, dpi" }
+#@ default = 200
+formula_dpi = 200
+#@ title = { ru = "Ширина графика в png, пикселей", en = "Chart width in png, pixels" }
+#@ default = 1200
+chart_width = 1200
+
+[search]
+#@ title = { ru = "Картинок за один вызов extract_images", en = "Images per extract_images call" }
+#@ default = 50
+max_images = 50
+#@ title = { ru = "Символов фрагмента вокруг совпадения", en = "Characters of context around a match" }
+#@ default = 160
+snippet_chars = 160
+#@ title = { ru = "Совпадений за один поиск", en = "Matches per search" }
+#@ default = 50
+max_matches = 50
+
+[compress]
+#@ title = { ru = "Картинок в ответе до сворачивания", en = "Images in an answer before folding" }
+#@ default = 10
+max_images_in_answer = 10
+
+[tokens]
+#@ title = { ru = "Цена плашки документа в контексте, токенов", en = "Cost of a document stub in context, tokens" }
+#@ help = { ru = "Документ уходит модели плашкой с именем файла; содержимое агент читает тулами.", en = "A document reaches the model as a stub with its file name; the agent reads the content with tools." }
+#@ default = 40
+stub_tokens = 40

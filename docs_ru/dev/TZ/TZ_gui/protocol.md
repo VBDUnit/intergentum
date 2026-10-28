@@ -85,7 +85,7 @@
 | `settings_list` | Ф | — | файлы настроек: ядро и загруженные модули; права GUI на тулы настроек | `{files: [{name, kind: kernel\|module, pending, icon, icon_type}], read, write}` (`pending` — `None`: без чтения не известно; `icon` — байты иконки настроек модуля из `.gui/settings_icon.svg\|png`, `icon_type` — её тип; нет — `None`, окно рисует обычную шестерёнку; иконка показывается как есть, без перекраски) | — | Э8 |
 | `read_settings` | Т | `target, limit` | тул `read_settings`; маска секретов | как в ТЗ §13 (В1) | `denied`, `bad_settings` | Э8 — ждёт В1 и В11, до них `unavailable` |
 | `write_settings` | Т | `target, text \| upload, expect` | обратная подстановка маски → тул `write_settings` | как в ТЗ §13 (В1) | `changed`, `denied`, `secret_missing`, `bad_settings` | Э8 — ждёт В1 и В11, до них `unavailable` |
-| `about` | Ф | `language` | рассказы модулей и строки субтитров из реестра вкладов | `{modules: [{module, title, summary, lines}]}` | — | Э4 |
+| `about` | Ф | `language` | рассказы модулей и строки субтитров из реестра вкладов; `title`, `summary` — на языке окна; строка субтитров — на всех языках с условием кадра (канон v26.103) | `{modules: [{module, title, summary, lines: [{ru, en, when?}]}]}` | — | Э4 |
 | `announcements` | Ф | `language` | анонсы из реестра вкладов | `{lines: [...]}` | — | Э4 |
 | `link_targets`, `link_add`, `link_remove` | — | — | модуль graphs отложен | — | `unavailable` | — |
 | `fs_list`, `fs_read`, `fs_read_text`, `fs_write_text` | — | — | тулов files нет; В1 | — | `unavailable` | — |
@@ -120,7 +120,7 @@
 | `hello` | личное | `session, gui` (id своей GUI-активности), `room`, `user`, `position`, `kernel_language`, `languages`, `language_next`, `caps`, `look`, `lan_urls` (ссылки для входа из сети; пусто — сервер слушает только этот компьютер), `qr` (SVG-текст QR первой ссылки или None), `viewers` (реестр просмотрщиков, §5а) | первой записью нового потока | Э2 (`viewers` — Э9) |
 | `system` | общее | `kernel_language, languages, language_next` | после `change_language`, после смены настроек ядра | Э5 |
 | `caps` | общее | изменившиеся ключи: `draw_links, erase_links, cancel_waits, create_agent, send_message, empty_task, note_one, note_two` (полный набор — в `hello`; `send_message` — право на тул отправки, которым действует GUI: им выключаются поле ввода и «написать всем») | права — при подключении окна и по «права изменились» своей GUI, смене `[actions]`; `empty_task` — по рождению и смерти агентов зоны; тактом — никогда (решение 26.10) | Э7 |
-| `look` | общее | `agent_size: [w, h], tool_size: [w, h]` | подключение (в `hello`), правка `[nodes]` | Э4 |
+| `look` | общее | `agent_size: [w, h], tool_size: [w, h], nav_hint: bool` (подсказка навигации в углу холста) | подключение (в `hello`), правка `[nodes]` или `[canvas]` | Э4 |
 | `command_result` | личное | `request, status, reason, text, value` | итог команды-тула | Э5 |
 | `menu_state` | личное | `activity, module, items \| tree \| error, text?` | ответ модуля о своих пунктах | Э4 |
 | `palette_items_changed` | общее | `module, palette` | событие модуля-владельца палитры | Э4 |

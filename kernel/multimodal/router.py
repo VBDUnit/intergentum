@@ -133,7 +133,7 @@ class EffectorRouter:
         edges = {}
         for effector in effectors:
             if effector.KIND == KIND_CONVERTER:
-                pairs = effector.pairs.items()
+                pairs = effector.pairs
             elif effector.KIND == KIND_ANALYZER:
                 pairs = [(source, (_STRUCTURE, effector.name)) for source in effector.input_types]
             elif effector.KIND == KIND_GENERATOR:
