@@ -77,13 +77,22 @@ def _with_settings_dir(config):
 def _settings(config, reader):
     """Настройки ядра: умолчания поставки (`kernel/settings.toml`), поверх — текущий файл из папки настроек
     (`<папка>/kernel/settings.toml`; битый — прошлая версия `.1`, нет и её — только умолчания)."""
-    from kernel.lib.settings_merge import merge_settings
-    from kernel.settings import KERNEL_DEFAULTS_PATH, SETTINGS_STORAGE_FULL_COPY, KernelSettings
-    defaults = reader.read_toml(KERNEL_DEFAULTS_PATH, 'умолчания настроек ядра')
+    import tomllib
+    from kernel.modules.errors import ModuleSettingsError
+    from kernel.modules.settings_model import build_settings
+    from kernel.settings import KERNEL_DEFAULTS_PATH, KernelSettings
+    defaults_text = reader.read_bytes(KERNEL_DEFAULTS_PATH, 'умолчания настроек ядра').decode('utf-8')
     current_path = os.path.join(config.settings_dir, 'kernel', 'settings.toml')
     current = _current_kernel_settings(reader, current_path)
-    storage = current.get('settings_storage', defaults.get('settings_storage'))
-    merged = merge_settings(defaults, current, (), report_missing=storage == SETTINGS_STORAGE_FULL_COPY)
+    storage = current.get('settings_storage', tomllib.loads(defaults_text).get('settings_storage'))
+    # Слияние — тем же построителем, что у двери чтения настроек: ключи «про запас» (только разметка, без значения —
+    # каталог свопа, путь главного ключа) из текущего файла действуют, наборы сущностей — целиком.
+    try:
+        merged = build_settings(target=None, defaults_text=defaults_text, current_values=current, storage=storage,
+                                defaults_path=KERNEL_DEFAULTS_PATH, current_path=current_path, stamp=None,
+                                changed_since_start=False)[1]
+    except ModuleSettingsError as error:
+        raise LaunchFileError(str(error)) from None
     for paths, what in ((merged.obsolete, 'имён уже нет в умолчаниях — не применяются'),
                         (merged.mismatched, 'значение не подходит типу умолчания — действует умолчание')):
         if paths:
