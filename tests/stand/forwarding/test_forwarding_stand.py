@@ -23,7 +23,9 @@ class ModuleLifecycleTest(ForwardingStandCase):
         self.assertEqual([(s.form, s.priority) for s in subs], [('sync', 0)])
         self.assertEqual(sorted(subs[0].emits), sorted((AFTER_ADD, AFTER_REPLACE_OR_ADD,
                                                         'before_kernel_add_message_atomic',
-                                                        'before_kernel_replace_or_add_message_atomic')))
+                                                        'before_kernel_replace_or_add_message_atomic',
+                                                        'before_kernel_change_message_meta_atomic',
+                                                        'after_kernel_change_message_meta_atomic')))
         self.assertEqual(self.notifications(self.kernel, severity='WARNING'), (), 'тишина при загрузке')
 
     async def test_unload_leaves_no_registrations_behind(self):
@@ -49,6 +51,23 @@ class SlotTest(ForwardingStandCase):
         self.assertEqual(self.meta_of(self.message(self.root, slot_id))['compress.disable'], 1)
         _, slot_id = await self.run_slotted(self.root, disable=None)
         self.assertNotIn('compress.disable', self.meta_of(self.message(self.root, slot_id)))
+
+    async def test_foreign_scope_on_the_slot_survives_the_delivery(self):
+        """Скоуп чужого держателя на слоте (арх 011 §4): пересылка снимает свой +1 атомарным декрементом на самом
+        слоте и значение целиком не переписывает — запись скоупа цела, ответ доставлен."""
+        tool_id = self.launch(self.kernel, self.root, 'waiting')
+        slot_id = self.put_slot(self.root, tool_id, disable=1)
+        slot = self.acts.kernel_get_message_atomic(self.root, slot_id)          # живое сообщение: скоуп — на его мете
+        with as_module('guard'), slot.meta.scope(AREA_GLOBAL, 'compress.disable'):
+            self.release()
+            await self.wait_gone(self.kernel, tool_id)
+            self.assertEqual(self.text_of(self.message(self.root, slot_id)), 'released', 'слот заполнен ответом')
+            with as_module('reader'):
+                self.assertEqual(slot.meta.get(AREA_GLOBAL, 'compress.disable'), 0, 'свой +1 снят')
+                self.assertTrue(slot.meta.is_in_scope(AREA_GLOBAL, 'compress.disable'), 'чужой скоуп держит')
+        with as_module('reader'):
+            self.assertFalse(slot.meta.is_in_scope(AREA_GLOBAL, 'compress.disable'))
+        self.assertEqual(self.notifications(self.kernel, severity='WARNING'), ())
 
     async def test_three_signs_are_all_required(self):
         with self.subTest('пустое без answer — не слот'):

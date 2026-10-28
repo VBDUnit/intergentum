@@ -61,10 +61,13 @@ def deliver(ctx, dying_id, settings, stub_text):
     if slot is not None:
         emitter_id, message = slot
         _report_conflicts(ctx, message, carried)
+        delivered = ctx.kernel_replace_or_add_message_atomic(emitter_id, message.id, source)
+        # Протокольная пара `compress.disable` (концепт 110 §10): +1 распознавателя при создании слота снимается здесь,
+        # на самом слоте, атомарным декрементом — чужие держатели ключа (числом или скоупом) не трогаются.
         found, disable = message.meta.try_get(AREA_GLOBAL, COMPRESS_DISABLE_KEY)
-        if found and isinstance(disable, int) and disable > 0:
-            source.meta.set(AREA_GLOBAL, COMPRESS_DISABLE_KEY, disable - 1)
-        return emitter_id, ctx.kernel_replace_or_add_message_atomic(emitter_id, message.id, source)
+        if found and isinstance(disable, int) and not isinstance(disable, bool) and disable > 0:
+            message.meta.decrement(AREA_GLOBAL, COMPRESS_DISABLE_KEY)
+        return emitter_id, delivered
     target = ctx.kernel_find_live_emitter_atomic(dying_id)
     if target is None:
         return None

@@ -7,7 +7,7 @@ import decimal
 import fractions
 
 from kernel.entities.meta import (DOOR_DETACHED, AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL, Meta, MetaAccessError, MetaKeyError,
-                                  MetaValueError)
+                                  MetaValueError, split_value)
 from sync.errors import LockHierarchyError
 from tests.contract.kernel.data_units._support import UnitsContractCase, as_module
 
@@ -136,6 +136,14 @@ class MetaAtomicsTest(UnitsContractCase):
         self.assertTrue(kernel.is_alive())
 
 
+def _scope_records(meta, name):
+    """Записи скоупов ключа в хранилище (сырой дверью ядра — модулю они не видны)."""
+    for key, value in meta.all_pairs_raw():
+        if key.name == name:
+            return split_value(value)[2]
+    return ()
+
+
 class MetaScopeTest(UnitsContractCase):
     def test_scope_exits_on_exception_and_nests_as_a_counter(self):
         kernel = self.make_units_kernel()
@@ -145,7 +153,8 @@ class MetaScopeTest(UnitsContractCase):
             with meta.scope(AREA_GLOBAL, 'inference.disable'):
                 self.assertTrue(meta.is_in_scope(AREA_GLOBAL, 'inference.disable'))
                 with meta.scope(AREA_GLOBAL, 'inference.disable'):
-                    self.assertEqual(len(meta.get(AREA_GLOBAL, 'inference.disable')), 2, 'список записей')
+                    self.assertEqual(len(_scope_records(meta, 'inference.disable')), 2, 'список записей')
+                    self.assertFalse(meta.has(AREA_GLOBAL, 'inference.disable'), 'записи скоупов модулю не видны')
                 self.assertTrue(meta.is_in_scope(AREA_GLOBAL, 'inference.disable'))
             self.assertFalse(meta.is_in_scope(AREA_GLOBAL, 'inference.disable'))
             self.assertFalse(meta.has(AREA_GLOBAL, 'inference.disable'), 'последний выход убирает ключ')
@@ -163,7 +172,7 @@ class MetaScopeTest(UnitsContractCase):
                 with meta.scope(AREA_GLOBAL, 'k'):
                     kernel.activities.kernel_advance_world_epoch_atomic()   # мир заменён загрузкой снимка
                     self.assertTrue(meta.is_in_scope(AREA_GLOBAL, 'k'), 'жива запись с флагом')
-                    self.assertEqual(len(meta.get(AREA_GLOBAL, 'k')), 1, 'труп чужой эпохи вычищен при чтении')
+                    self.assertEqual(len(_scope_records(meta, 'k')), 1, 'труп чужой эпохи вычищен при чтении')
         with as_module('b'):
             with meta.scope(AREA_GLOBAL, 'j'):
                 kernel.activities.kernel_advance_world_epoch_atomic()

@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль сжатия (архитектура модуля compress §13).
+
+#@ title = { ru = "Сжатие контекста", en = "Context compression" }
+#@ help = { ru = "Машина политик сжатия: уменьшает ленты и наборы сообщений, пока не достигнуты цели политики. Конкретика — в файлах политик и в дополнениях .compress модулей типов контента.", en = "The compression policy engine: shrinks feeds and message sets until the policy targets are met. The specifics live in policy files and in the .compress additions of content-type modules." }
+
+[module]
+name = "compress"
+
+#@ title = { ru = "Политики", en = "Policies" }
+[policies]
+#@ title = { ru = "Папка политик", en = "Policy folder" }
+#@ help = { ru = "Где лежат файлы политик (.yaml, .yml, .toml). Пусто — папка policies модуля. Относительный путь — от папки модуля.", en = "Where policy files (.yaml, .yml, .toml) live. Empty — the module's policies folder. A relative path is taken from the module folder." }
+#@ default = ""
+dir = ""
+#@ title = { ru = "Политика по умолчанию", en = "Default policy" }
+#@ help = { ru = "Имя файла политики без расширения; ею жмут, если вызывающий политику не назвал.", en = "Policy file name without the extension; used when the caller names no policy." }
+#@ default = "default"
+default = "default"
+
+#@ title = { ru = "Сжатие живой ленты", en = "Compressing a live feed" }
+[transaction]
+#@ title = { ru = "Лента изменилась за время сжатия", en = "Feed changed during compression" }
+#@ help = { ru = "Что делать, если сжимаемые сообщения изменились, пока шло сжатие: пересжать один раз или отменить.", en = "What to do if the messages being compressed changed while compression ran: compress again once, or cancel." }
+#@ type = "enum"
+#@ values = ["retry_once", "cancel"]
+#@ labels.retry_once = { ru = "Пересжать один раз", en = "Retry once" }
+#@ labels.cancel = { ru = "Отменить", en = "Cancel" }
+#@ default = "retry_once"
+on_lost_anchor = "retry_once"
+
+#@ title = { ru = "Сторож", en = "Watchdog" }
+[limits]
+#@ title = { ru = "Сторож длительности, секунд", en = "Duration watchdog, seconds" }
+#@ help = { ru = "Сжатие дольше этого (живое время, пауза мира не в счёт) — предупреждение оператору; сжатие не прерывается.", en = "Compression longer than this (live time, world pause not counted) warns the operator; compression is not stopped." }
+#@ default = 600
+max_duration_sec = 600
+#@ title = { ru = "Фора после снятия паузы, секунд", en = "Grace after resume, seconds" }
+#@ help = { ru = "Сколько сторож ждёт сверх лимита после снятия паузы мира: прерванная генерация перестраивает кеш модели.", en = "Extra time the watchdog allows after the world pause is lifted: an interrupted generation rebuilds the model cache." }
+#@ default = 60
+pause_resume_grace_sec = 60
+
+#@ title = { ru = "Интерфейс", en = "Interface" }
+[gui]
+#@ title = { ru = "Короткая лента, сообщений", en = "Short feed, messages" }
+#@ help = { ru = "Пункт меню «Сжать контекст» выключен, пока в ленте агента меньше сообщений.", en = "The «Compress the context» menu item is disabled while the agent's feed has fewer messages." }
+#@ default = 4
+min_messages = 4
+
+#@ title = { ru = "Сжатие ответов тулов", en = "Compressing tool answers" }
+[result]
+#@ title = { ru = "Промпт по умолчанию", en = "Default prompt" }
+#@ help = { ru = "Шаблон промпта сжатия ответа для тулов, у которых пометка compress.result_prompt пустая. Подстановки — аргументы вызова: {{context|…}} — аргумент context, если он есть у тула (иначе — текст после черты).", en = "The answer-compression prompt template for tools whose compress.result_prompt mark is empty. Substitutions are call arguments: {{context|…}} is the context argument if the tool has one (otherwise the text after the bar)." }
+#@ default = "Keep what is needed for: {{context|the purpose of the call}}"
+default_prompt = "Keep what is needed for: {{context|the purpose of the call}}"

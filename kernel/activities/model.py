@@ -57,7 +57,7 @@ def chunk_equal(current, comparand, comparison):
         return False
     if comparison.extension and current.extension != comparand.extension:
         return False
-    if comparison.meta and dict(current.meta.all_pairs_raw()) != dict(comparand.meta.all_pairs_raw()):
+    if comparison.meta and dict(current.meta.all_value_pairs_raw()) != dict(comparand.meta.all_value_pairs_raw()):
         return False
     return True
 
@@ -113,6 +113,12 @@ class MessagesPayload(EventPayload):
     #: в начале ленты); ТЗ 1.15и, вердикт по пачкам — зеркалу нужно знать, что убрать и куда класть новые.
     removed_ids: tuple = ()
     anchor_id: Identifier | None = None
+    #: У замены куска с сохранёнными (ТЗ `module_compress`, Я1): якорь каждой вставки по порядку `items` — новые
+    #: встают между сохранёнными, цепочкой от `anchor_id` их не уложить. Пусто — цепочка, как у прочих пачек.
+    item_anchor_ids: tuple = ()
+    #: У замены куска с сохранёнными (Я1-бис): `(activity_id, сообщение)` сохраняемых, которым заменены чанки —
+    #: живые объекты, мета и id прежние; для зеркала — правки конечного вида.
+    edited_items: tuple = ()
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
@@ -215,6 +221,18 @@ class ActivityPayload(EventPayload):
     params: object = None                   # ToolLaunchParams | AgentActivityParams | параметры корневой комнаты
     root_activity_id: Identifier | None = None
     restored: bool = False
+
+
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class ToolCreatePayload(ActivityPayload):
+    """Нагрузка «перед/после созданием инструментальной активности» (ТЗ `module_compress`, Я2; решение архитектора
+    28.10): сверх `ActivityPayload` — `body`, тело, которое побежит (`async def(**аргументы)`). В «перед» оно
+    подменяемо: синхронный обработчик вправе отдать другое тело (обёртку над этим) — ядро запускает то, что осталось
+    в нагрузке после всех подписчиков; зачем подменяют, ядро не знает."""
+
+    body: object = None
+
+    SUBSTITUTABLE = frozenset(('body',))
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)

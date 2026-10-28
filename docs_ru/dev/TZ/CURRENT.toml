@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # модули — на новые двери настроек (второй заход)
-tz = "modules_settings_object"                    # ТЗ TZ_kernel_settings_storage_and_timers §7
+area = "modules"                                  # пересылка: декремент compress.disable на слоте
+tz = "modules_meta_scope_fix"                       # решения архитектора 28.10

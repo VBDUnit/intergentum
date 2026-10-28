@@ -163,7 +163,7 @@ class KernelMultimodalManager(KernelSubsystem):
         `owner` у ключей, записанных телом эффектора (под ядром или под вызывающим); `None` — таких ключей нет."""
         writers = (KERNEL_IDENTITY, current_identity())
         pairs, changed = [], False
-        for key, value in source.meta.all_pairs_raw():
+        for key, value in source.meta.all_value_pairs_raw():
             key_owner = key.owner
             if owner is not None and key.area != AREA_GLOBAL and key_owner in writers and key_owner != owner:
                 key_owner, changed = owner, True

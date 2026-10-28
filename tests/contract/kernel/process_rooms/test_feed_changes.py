@@ -153,6 +153,34 @@ class FeedChangesOfPayloadsTest(_FeedMixin, ChannelsContractCase):
                           (FEED_REMOVED, messages[3].id, None),
                           (FEED_INSERTED, new[0].id, messages[0].id), (FEED_INSERTED, new[1].id, new[0].id)])
 
+    def test_a_replacement_with_kept_messages_anchors_each_insert(self):
+        """Я1 ТЗ `module_compress`: новые встают между сохранёнными — якорь у каждой вставки; повтор изменений на
+        копии ленты даёт тот же порядок, что у оригинала."""
+        kernel = self._parent()
+        shell = self._shell(kernel)
+        messages = [text(f'сообщение {index}') for index in range(5)]
+        with as_module('tester'):
+            for message in messages:
+                kernel.activities.kernel_add_message_atomic(shell, message)
+        mirror = self._ids(kernel, shell)
+        seen = self._captured(kernel)
+        new = [text('сжато 1'), text('сжато 2')]
+        with as_module('tester'):
+            kernel.activities.kernel_replace_feed_range_atomic(shell, messages[0].id, messages[3].id,
+                                                               (new[0], (messages[2].id, (TextChunk('сжато'),)), new[1]))
+        self.assertEqual([(change.kind, change.message_id, change.anchor_id) for _activity, change in seen],
+                         [(FEED_REMOVED, messages[0].id, None), (FEED_REMOVED, messages[1].id, None),
+                          (FEED_REMOVED, messages[3].id, None), (FEED_EDITED, messages[2].id, None),
+                          (FEED_INSERTED, new[0].id, None), (FEED_INSERTED, new[1].id, messages[2].id)])
+        for _activity, change in seen:
+            if change.kind == FEED_REMOVED:
+                mirror.remove(change.message_id)
+            elif change.kind == FEED_EDITED:
+                self.assertEqual(change.message.chunks_non_atomic()[0].text, 'сжато', 'правка — конечный вид')
+            else:
+                mirror.insert(0 if change.anchor_id is None else mirror.index(change.anchor_id) + 1, change.message_id)
+        self.assertEqual(mirror, self._ids(kernel, shell))
+
 
 class ChunkMetaInTheMirrorTest(_FeedMixin, ChannelsContractCase):
     """Вердикт (а) к мете чанка: менеджер лент знает, где лежит каждый чанк (укладка, вынимание, правка сообщения);
