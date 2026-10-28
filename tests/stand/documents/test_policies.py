@@ -19,10 +19,18 @@ class PoliciesStand(DocumentsStandCase):
             return tomllib.load(stream)
 
     async def test_documents_always_reach_the_model_as_a_stub(self):
-        """Правил инференса у модуля нет (решение владельца 28.10): ни один эффектор не маршрутизируется, стоковый
-        финал инференса («маршрутизатор в съедобный тип, не вышло — плашка») кладёт плашку сам."""
-        self.assertFalse(os.path.exists(os.path.join(module_set(), MODULE, '.inference_politics')))
+        """Правило модуля «документ — плашка» (решение владельца 28.10): срабатывает на каждом типе документа и мимо
+        картинки; правила модулей стоят раньше стокового «отдать как есть» — правило закрывает и провайдера, который
+        примет pdf нативно. Сегодня плашку дал бы и стоковый финал: ни один эффектор модуля не маршрутизируется.
+        Разборщиком инференса файл проверяет стенд инференса (`test_politics_files_stand`)."""
         formats = __import__(f'modules.{MODULE}.formats', fromlist=['ALL_HINTS'])
+        (rule,) = self.load('.inference_politics', 'documents.toml')['conversion']
+        self.assertEqual(rule['action'], 'stub')
+        tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(rule['when'], format='structure', strict=True)
+        check = self.kernel.rules.kernel_check_assertion_tree_async
+        for hint in formats.ALL_HINTS:
+            self.assertIs(await check(tree, {'type': hint}), True, hint)
+        self.assertIsNot(await check(tree, {'type': 'image/png'}), True)
         multimodal = self.kernel.multimodal
         for hint in formats.ALL_HINTS:
             for target in ('text/plain', 'image/png', 'image/jpeg'):

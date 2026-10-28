@@ -34,12 +34,6 @@ class PoliciesStand(ImagesStandCase):
         for name in named:
             self.assertTrue(self.known(name), name)
 
-    async def test_inference_parser_accepts_the_file(self):
-        """Тем же разборщиком, что инференс при старте: старый псевдосинтаксис он отвергал (`RuleError`)."""
-        rules = __import__('modules.inference.conversion.rules', fromlist=['parse_addition'])
-        parsed = rules.parse_addition(self.kernel.rules, self.load('.inference_politics', 'images.toml'), 'images')
-        self.assertEqual(len(parsed), 6)
-
     async def test_animation_goes_to_the_storyboard_before_fitting(self):
         """Письмо головной 28.10: анимация (кадров больше одного) — правилом в раскадровку, раньше сырья и доводки;
         неподвижная картинка правило проходит мимо."""

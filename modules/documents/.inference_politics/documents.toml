@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Дополнение модуля документов к политике инференса (арх documents §6) в формате инференса (ТЗ 2.2г): документы НЕ
+# транслируются — всегда плашка с именем файла, pdf-исключения нет. Двухсотстраничный docx в контексте съел бы бюджет,
+# плоская трансляция теряет структуру, а агенту чаще нужна операция, а не чтение всего: содержимое он получает тулами
+# (read_document, search_document, extract_tables).
+#
+# Сегодня плашку дал бы и стоковый финал инференса (эффекторы модуля не маршрутизируются). Правило — на завтра: когда
+# провайдер научится принимать pdf нативно, стоковое «отдать как есть» стоит после правил модулей, и это правило
+# сработает раньше (решение владельца 28.10).
+
+[meta]
+name = "documents"
+description = "Documents (pdf, docx, pptx, xlsx) reach the model as a stub with the file name; the content is read with tools"
+
+[[conversion]]
+when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = [
+    "application/pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+] } }
+action = "stub"
