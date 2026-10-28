@@ -47,3 +47,10 @@ pause_resume_grace_sec = 60
 #@ help = { ru = "Пункт меню «Сжать контекст» выключен, пока в ленте агента меньше сообщений.", en = "The «Compress the context» menu item is disabled while the agent's feed has fewer messages." }
 #@ default = 4
 min_messages = 4
+
+#@ title = { ru = "Сжатие ответов тулов", en = "Compressing tool answers" }
+[result]
+#@ title = { ru = "Промпт по умолчанию", en = "Default prompt" }
+#@ help = { ru = "Шаблон промпта сжатия ответа для тулов, у которых пометка compress.result_prompt пустая. Подстановки — аргументы вызова: {{context|…}} — аргумент context, если он есть у тула (иначе — текст после черты).", en = "The answer-compression prompt template for tools whose compress.result_prompt mark is empty. Substitutions are call arguments: {{context|…}} is the context argument if the tool has one (otherwise the text after the bar)." }
+#@ default = "Keep what is needed for: {{context|the purpose of the call}}"
+default_prompt = "Keep what is needed for: {{context|the purpose of the call}}"

@@ -32,6 +32,10 @@ DISABLE_KEY = 'compress.disable'
 MISSING = 'compress.missing_entity'
 EFFECTOR_FAILED = 'compress.effector_failed'
 _TEMPLATE_OPTIONS = TextRenderOptions(substitute_globals=True, substitute_variants=True, missing_policy='empty')
+#: Строковые параметры эффектора с `{{…}}` рендерятся данными чанка (арх §8: правила политики видят
+#: `{{chunk.meta.*}}` — так промпт ответа тула доходит до LLM); фигурные скобки текста промпта не трогаются.
+_PARAMETER_OPTIONS = TextRenderOptions(substitute_globals=False, substitute_variants=False, missing_policy='empty')
+TEMPLATE_MARK = '{{'
 _EFFECTOR_ERRORS = (EffectorExecutionError, StructureError)
 
 
@@ -337,8 +341,13 @@ class CompressionRun:
 
     # --- эффекторы, утверждения, шаблоны ---
 
-    def _parameters(self, action):
-        parameters = dict(action.parameters)
+    async def _parameters_async(self, action, chunk):
+        parameters = {}
+        for key, value in action.parameters.items():
+            if isinstance(value, str) and TEMPLATE_MARK in value:
+                value = await self._ctx.kernel_render_text_async(value, {'chunk': self._chunk_data(chunk, None)},
+                                                                 _PARAMETER_OPTIONS)
+            parameters[key] = value
         selector = self._model_selector if self._model_selector is not None else action.model_selector
         if action.model_selector is not None and selector is not None:
             parameters['model_selector'] = selector
@@ -347,8 +356,9 @@ class CompressionRun:
     async def _process_async(self, action, chunks, where):
         """Обработчик над чанком (замена) или набором (слияние); сбой — `None` (чанки остаются как были)."""
         try:
+            first = chunks[0] if isinstance(chunks, (list, tuple)) else chunks
             return await self._ctx.kernel_get_effector_atomic(action.effector).invoke_async(
-                chunks, self._parameters(action))
+                chunks, await self._parameters_async(action, first))
         except EffectorNotRegisteredError:
             self._missing('processor', action.effector, where, 'снят посреди прогона — чанки как были')
             return None

@@ -11,6 +11,8 @@ from kernel.multimodal.effectors import UNIVERSAL_BINARY_AND_TEXT
 
 #: Сколько раз звали «LLM» и с каким числом чанков — по порядку (пачки видны тесту).
 CALLS = []
+#: Параметры каждого вызова «LLM» (системный промпт после рендера политики — виден тесту).
+PARAMETERS = []
 
 
 def _texts(input):
@@ -63,6 +65,7 @@ class GatedLlm(AsyncSingleShotSession):
     async def process(self, input, parameters):
         chunks = _texts(input)
         CALLS.append((len(chunks), None))
+        PARAMETERS.append(dict(parameters))
         entered = GATE.get('entered')
         if entered is not None:
             entered.set()

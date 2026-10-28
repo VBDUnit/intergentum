@@ -2,12 +2,14 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Модуль сжатия — `compress` (арх `architecture_module_compress.md`; ТЗ `module_compress`).
 
-Машина политик сжатия над набором сообщений. `init`: состояние → настройки → публичные функции → тул. Функций состояния
+Машина политик сжатия над набором сообщений. `init`: состояние → настройки → публичные функции → тул → подписки. Функций состояния
 нет: операция сжатия либо влилась в ленту, либо не начиналась (транзакционность заменяет снапшот-контракт, арх §4)."""
 import os
 
 from modules.compress import schema, state
 
+#: «Перед созданием инструментальной активности» — пара событий операции `kernel_create_tool_activity_atomic`.
+TOOL_CREATING = 'before_kernel_create_tool_activity_atomic'
 FOLDER = os.path.dirname(__file__)                   # путь пакета абсолютный: папку модуля ядро импортирует по абсолютному пути
 
 
@@ -31,6 +33,16 @@ def _tools(ctx):
     state.TOOLS.append(compress_context.NAME)
 
 
+def _subscriptions(ctx):
+    from kernel.events import FORM_SYNC
+    from kernel.snapshots import TOOL_ACTIVITY_RESTORING
+    from modules.compress.handlers import results
+    # Ядро несёт тело запуска тула подменяемым (Я2): тулу с пометкой `compress.result_prompt` — обёртка сжатия ответа.
+    state.SUBSCRIPTIONS.append(ctx.kernel_subscribe_atomic(TOOL_CREATING, results.on_tool_creating, FORM_SYNC))
+    state.SUBSCRIPTIONS.append(ctx.kernel_subscribe_atomic(TOOL_ACTIVITY_RESTORING, results.on_tool_restoring,
+                                                           FORM_SYNC))
+
+
 def init(ctx):
     state.reset()
     state.CTX = ctx
@@ -38,10 +50,13 @@ def init(ctx):
     _settings(ctx)
     _public_functions(ctx)
     _tools(ctx)
+    _subscriptions(ctx)
     return None
 
 
 def unload(ctx):
+    for subscription in reversed(state.SUBSCRIPTIONS):
+        ctx.kernel_unsubscribe_atomic(subscription)
     for name in reversed(state.TOOLS):
         ctx.kernel_delete_tool_atomic(name)
     for name in reversed(state.PUBLIC):

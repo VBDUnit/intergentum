@@ -27,8 +27,14 @@ class GuiSettings:
 
 
 @dataclasses.dataclass
+class ResultSettings:
+    default_prompt: str = 'Keep what is needed for: {{context|the purpose of the call}}'
+
+
+@dataclasses.dataclass
 class CompressSettings:
     policies: PoliciesSettings = dataclasses.field(default_factory=PoliciesSettings)
     transaction: TransactionSettings = dataclasses.field(default_factory=TransactionSettings)
     limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
     gui: GuiSettings = dataclasses.field(default_factory=GuiSettings)
+    result: ResultSettings = dataclasses.field(default_factory=ResultSettings)
