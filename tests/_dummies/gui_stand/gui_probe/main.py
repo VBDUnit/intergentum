@@ -13,6 +13,10 @@ LISTENERS = []
 #: Медленный ответ о состоянии меню: ждёт, пока тест взведёт.
 SLOW = AsyncManualResetEvent(name='gui-probe-slow')
 _NAMES = []
+#: Вызовы бекенда пробного просмотрщика (тест кеша ответов).
+VIEW_CALLS = []
+#: Контекст пробника — бекенд просмотрщика читает файлы им, как любой код модуля.
+_CTX = [None]
 
 
 def _always():
@@ -72,10 +76,47 @@ async def gui_palette_drop(palette, item, activity, context):
     return {'error': 'probe says no'}
 
 
+async def gui_probe_view_render(chunk_id, op, args, api):
+    """Бекенд пробного просмотрщика `probe_view` — публичная функция пробника (решение владельца 28.10: бекенд-часть —
+    только публичная функция модуля). Страница — байтами, сведения — структурой, `boom` — поломка, `slow` — долго,
+    `file` — файл машины своим контекстом, как любой код модуля (окно, сведения, папка — актами `fs.*`)."""
+    import asyncio
+    VIEW_CALLS.append((chunk_id, op))
+    if op == 'boom':
+        raise RuntimeError('probe viewer broke')
+    if op == 'slow':
+        await asyncio.sleep(5)
+    if op == 'file':
+        return 'struct', await _probe_file(args)
+    if op == 'info':
+        return 'struct', {'size': api.size, 'head': await api.read_async(0, 4), 'language': args.get('language')}
+    return 'image/png', b'page-' + str(args.get('page', 0)).encode()
+
+
+async def _act(name, *args):
+    return (await _CTX[0].kernel_get_act_atomic(name).run_async(*args)).value
+
+
+async def _probe_file(args):
+    path = args['path']
+    try:
+        raw = await _act('fs.file.info_async', path)
+        info = {'size': raw[0], 'is_dir': raw[3], 'is_file': raw[4]}
+    except FileNotFoundError:
+        info = None
+    found = info is not None
+    return {'info': info,
+            'window': bytes(await _act('fs.binary.read_async', path, 2, 3)) if found else None,
+            'whole': bytes(await _act('fs.file.read_async', path)) if found else None,
+            'listing': [entry[0] for entry in await _act('fs.dir.list_async', args['dir'])] if 'dir' in args else None}
+
+
 async def gui_probe_viewer_render(chunk_id, op, args, api):
     """Бекенд просмотрщика публичной функцией (арх gui §8): `api` — от gui."""
     if op == 'meta':
         return 'struct', {'meta': api.meta()}
+    if op == 'chunk':
+        return 'struct', {'same': api.chunk.id.value == chunk_id, 'size': api.chunk.size}
     return 'text/plain', f'fn {op} {api.size}'.encode()
 
 
@@ -94,7 +135,8 @@ def fire(palette):
 
 
 FUNCTIONS = (gui_activity_settings_get, gui_activity_setting_get, gui_activity_settings_set, gui_activity_menu_state,
-             gui_activity_menu_click, gui_palette_items, gui_palette_targets, gui_palette_drop, gui_probe_viewer_render)
+             gui_activity_menu_click, gui_palette_items, gui_palette_targets, gui_palette_drop, gui_probe_viewer_render,
+             gui_probe_view_render)
 
 
 ATOMIC = (subscribe_palette_items_changed_event_atomic, unsubscribe_palette_items_changed_event_atomic)
@@ -104,6 +146,8 @@ def init(ctx):
     from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
     CALLS.clear()
     LISTENERS.clear()
+    VIEW_CALLS.clear()
+    _CTX[0] = ctx
     SLOW.clear()
     _NAMES.clear()
     for function in FUNCTIONS:

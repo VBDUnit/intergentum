@@ -56,9 +56,6 @@ async def _file(path, mode):
 
 async def read_binary_file(path, context=None):
     located, found = await _file(path, pathing.READ)
-    limit = state.SETTINGS.binary.max_size
-    if found.size > limit:
-        raise refuse('binary_too_large', path=located.path, size=found.size, limit=limit)
     chunk = await binary.read_chunk(located.path, found)
     return (located.note, chunk) if located.note else chunk
 

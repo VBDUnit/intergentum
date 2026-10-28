@@ -60,6 +60,26 @@ class RegistrationStand(FilesStandCase):
 
 
 class FeedStand(FilesStandCase):
+    async def test_feed_attachment_reads_into_a_chunk_on_the_same_block(self):
+        """Ленточная точка — уже чанк: чтение во вложение — копия на том же блоке, байты не копируются."""
+        source = self.attach(self.root, 'photo', 'bin', b'\x89PNG\r\n\x1a\n' + bytes(40))
+
+        async def scenario():
+            modules = self.kernel.modules
+            asynchronous = await modules.kernel_call_module_function_async('files', 'read_binary_file_pf_async',
+                                                                           '/mnt/feed/photo.bin')
+            synchronous = modules.kernel_call_module_function_non_atomic('files', 'read_binary_file_pf',
+                                                                         '/mnt/feed/photo.bin')
+            return asynchronous, synchronous
+
+        value, error, _feed = await self.in_tool(scenario)
+        self.assertIsNone(error, repr(error))
+        for chunk in value:
+            self.assertIsNot(chunk, source)
+            self.assertEqual(chunk.body_token, source.body_token, 'тот же блок')
+            self.assertEqual(chunk.visible_name, 'photo.bin')
+
+
     async def test_feed_lists_and_reads_emitter_attachments(self):
         self.attach(self.root, 'report', 'txt', b'hello feed')
         self.attach(self.root, 'image', 'png', b'\x89PNG....')

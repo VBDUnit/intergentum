@@ -3,3 +3,4 @@
 name = "probe_view"
 types = ["text/x-probe"]
 options = { interactive = true, view = { zoom_step = 1.15, smooth = false, names = ["a", "b"] } }
+backend = "gui_probe_view_render"

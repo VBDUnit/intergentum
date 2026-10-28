@@ -163,10 +163,6 @@ FIXED = {
     # --- бинарные ---
     'one_binary_chunk': {'ru': 'content: нужно ровно одно бинарное вложение, получено {count}',
                          'en': 'content: exactly one binary attachment is needed, got {count}'},
-    'binary_too_large': {'ru': '«{path}»: {size} байт — больше потолка {limit} байт для вложения; работай с файлом '
-                               'путём (search_binary_file, read_file_part, calculate_file_hash)',
-                         'en': '«{path}»: {size} bytes — above the {limit}-byte attachment ceiling; work with the '
-                               'file by path (search_binary_file, read_file_part, calculate_file_hash)'},
     'beyond_end': {'ru': '«{path}»: байты {offset}+{length} за концом файла ({size} байт)',
                    'en': '«{path}»: bytes {offset}+{length} are past the end of the file ({size} bytes)'},
     'binary_resize_too_large': {'ru': '«{path}»: после правки было бы {size} байт — больше потолка {limit}; замени '
