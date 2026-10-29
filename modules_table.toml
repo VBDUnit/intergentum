@@ -99,6 +99,21 @@ critical = false
 "tools/extract.py" = "626ce3b244d180108974f7f7c03e2a0c"
 "tools/inspect.py" = "c948cecaf6b4c44774a5102293f5ba21"
 
+[autocompress]
+critical = false
+
+[autocompress.files]
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"handlers/agents.py" = "6e029cd352ca0cc6b2e0fe4715c87202"
+"handlers/lifecycle.py" = "954c899b241f40d8484f2df3db996d39"
+"main.py" = "def81c7c21eeffe6a9202cc074838226"
+"monitor.py" = "fcbc48796bb71ced1a237d94ef264678"
+"schema.py" = "bad15d116d80e985703bffb597389870"
+"settings.toml" = "a60aee6151b78be11719a48372f98bce"
+"state.py" = "9102802b69ece84be0621bb6b4415895"
+"trigger.py" = "3bc4cd58ec132aca10946cacfcb7a234"
+
 [basic_tools]
 critical = true
 

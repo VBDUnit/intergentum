@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль автоматического сжатия контекста (арх autocompress §13).
+
+#@ title = { ru = "Автосжатие контекста", en = "Automatic context compression" }
+#@ help = { ru = "Следит за длиной лент агентов и при переполнении порога зовёт модуль сжатия. Сам ничего не сжимает.", en = "Watches the length of agent feeds and calls the compression module when a threshold is exceeded. Compresses nothing itself." }
+
+[module]
+name = "autocompress"
+
+#@ title = { ru = "Наблюдение", en = "Monitoring" }
+[monitor]
+#@ title = { ru = "Период проверки, с", en = "Check period, s" }
+#@ help = { ru = "Как часто проверять ленты агентов. Лента, которая не менялась, ничего не стоит. Время паузы системы не считается.", en = "How often agent feeds are checked. A feed that has not changed costs nothing. Time while the system is paused does not count." }
+#@ type = "float"
+#@ default = 5.0
+tick_seconds = 5.0
+
+#@ title = { ru = "Пороги", en = "Thresholds" }
+[thresholds]
+#@ title = { ru = "Порог, % окна модели", en = "Threshold, % of the model window" }
+#@ help = { ru = "Жать, когда лента заняла эту долю окна контекста модели агента. Для качества ответов разумно 30–50: модели заметно глупеют уже с трети окна.", en = "Compress when the feed takes this share of the agent model's context window. 30–50 is sensible for answer quality: models degrade noticeably from a third of the window." }
+#@ type = "int"
+#@ min = 1
+#@ max = 100
+#@ default = 80
+threshold_percent = 80
+#@ title = { ru = "Абсолютный порог, токенов", en = "Absolute threshold, tokens" }
+#@ help = { ru = "Жать и при этой длине ленты, что бы ни говорило окно модели. 0 — выключен.", en = "Also compress at this feed length, whatever the model window says. 0 — off." }
+#@ type = "int"
+#@ default = 0
+threshold_tokens_abs = 0
+#@ title = { ru = "Последних сообщений не трогать", en = "Last messages kept as is" }
+#@ help = { ru = "Сколько последних сообщений ленты не попадает в сжатие и остаётся видно агенту целиком.", en = "How many last messages of the feed stay out of compression and remain fully visible to the agent." }
+#@ type = "int"
+#@ default = 20
+keep_last_n = 20
+#@ title = { ru = "Пауза между сжатиями, с", en = "Pause between compressions, s" }
+#@ help = { ru = "После сжатия агента следующее — не раньше, чем пройдёт это время и лента изменится: защита от молотьбы, если сжатие не опустило ленту ниже порога.", en = "After a compression the next one waits this long and for the feed to change: protects from thrashing when compression could not get the feed below the threshold." }
+#@ type = "int"
+#@ default = 60
+cooldown_seconds = 60
+
+#@ title = { ru = "Работающие тулы", en = "Running tools" }
+[waiting]
+#@ title = { ru = "Ждать тулы агента", en = "Wait for the agent's tools" }
+#@ help = { ru = "Перед сжатием ждать, пока доработают тулы, которые агент вызвал сам (вызванные ими — не ждутся).", en = "Before compressing, wait for the tools the agent called itself to finish (tools called by them are not waited for)." }
+#@ type = "bool"
+#@ default = true
+wait_tools = true
+#@ title = { ru = "Сколько ждать тулы, с", en = "How long to wait for tools, s" }
+#@ help = { ru = "Потом сжатие идёт всё равно: ответы работающих тулов сжатие не тронет.", en = "Then compression runs anyway: answers of running tools are not touched by it." }
+#@ type = "int"
+#@ default = 30
+wait_timeout = 30
+#@ title = { ru = "Ждать и комнаты", en = "Wait for rooms too" }
+#@ help = { ru = "Комната — тоже тул агента, но бывает, что её ждать не нужно.", en = "A room is an agent's tool too, but sometimes it need not be waited for." }
+#@ type = "bool"
+#@ default = true
+wait_rooms = true
+
+#@ title = { ru = "Сжатие", en = "Compression" }
+[compress]
+#@ title = { ru = "Политика сжатия", en = "Compression policy" }
+#@ help = { ru = "Имя файла политики модуля сжатия без расширения. Пусто — политика сжатия по умолчанию.", en = "Policy file name of the compression module without the extension. Empty — the default compression policy." }
+#@ default = ""
+policy_name = ""
