@@ -43,14 +43,14 @@
 "docs_ru/canon/architecture/modules/appendix_research_model_intelligence_metric.md" = "24536f427568fef98474d15231e2857c"
 "docs_ru/canon/architecture/modules/appendix_research_model_routing_selection.md" = "a09020c452dd5637e47cfe5a449cc50e"
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
-"docs_ru/canon/architecture/modules/architecture_module_archives.md" = "efb670c7efe708cef3b45f479777338a"
+"docs_ru/canon/architecture/modules/architecture_module_archives.md" = "df9a803ca823cc2ef0ee14150aa37acc"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "18c5122c228f63db21a55782b2d37fee"
 "docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "86458905186ed4bf3b0e2964b220c05d"
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "020b9c5281ef7b87f614610036c36895"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "13d6e7a729bdc2577b81aa12b0caddb3"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "33b2375cd013255d7cc269182a30d1a2"
 "docs_ru/canon/architecture/modules/architecture_module_compress.md" = "732e81d2a874cc10e11bb8927a1a40c2"
-"docs_ru/canon/architecture/modules/architecture_module_documents.md" = "1a3fc58eac671165d3194132c5910064"
+"docs_ru/canon/architecture/modules/architecture_module_documents.md" = "78ffa19d1cf8c5dd5ca8d83d5dfd85e7"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "c28da43971974c2c8bf715270ca47360"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "2ac160f2a0b2f361d8f51a5f21575bde"
@@ -59,7 +59,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "f3df3f5a1524b41c0941e5841294b06b"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "5d69a2a691217ab65faae839e953c90c"
-"docs_ru/canon/architecture/modules/architecture_module_images.md" = "39ab0b2a6b132eddab36c324c79733a0"
+"docs_ru/canon/architecture/modules/architecture_module_images.md" = "16b4f1fbd93cd7d52967f05216d7a0c0"
 "docs_ru/canon/architecture/modules/architecture_module_inference.md" = "9d7ea90cfb162b6c48b413c9eb6d037c"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "612ae2f7eebfe9c8c430a6ee6f214af7"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "a3b97bd32d9142fc370293d312bce89e"
@@ -966,4 +966,9 @@ files = 153
 [[history]]
 date = "2026-10-29"
 verdict = "v26.146: правка архитектора 29.10 — арх автосжатия: снято упоминание keep_if_meta стоковой политики (мета поглощаемых сообщений — механика модуля сжатия)"
+files = 153
+
+[[history]]
+date = "2026-10-29"
+verdict = "v26.147: свод сессии модулей контента 29.10 (решения владельца 28–29.10) — архивы: алиасы аргументов сняты, archive_create (files/paths/names/format/dest/overwrite), упаковщик — универсальный немаршрутизируемый конвертер converter_pack_<формат> (восемь форматов), [create].default_format, хвост allow_unsafe_paths; картинки: политика инференса в формате 2.2г по коду, правило и эффектор раскадровки processor_image_storyboard, [storyboard]; картинки и документы: перетипизация входа с чужой подсказкой копией kernel_copy_chunk_atomic"
 files = 153
