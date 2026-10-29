@@ -22,6 +22,7 @@ import { createMockActivitySettings } from './mock-activity-settings.js';
 import { createMockActivityMenu } from './mock-activity-menu.js';
 import { createMockPalettes, skillTexts, roleTexts } from './mock-palettes.js';
 import { createMockAbout } from './mock-about.js';
+import { createMockCustomTabs } from './mock-custom-tabs.js';
 import { mockRender } from './mock-render.js';
 import { createPoemReader } from './poems.js';
 
@@ -645,6 +646,7 @@ export function createMockSource(opts = {}) {
     [INTENT.PALETTE_TARGETS]: (args) => palettes.targets(args),
     [INTENT.PALETTE_DROP]: (args) => palettes.drop(args),
     [INTENT.ABOUT]: () => about.about(),
+    [INTENT.CUSTOM_TAB_CALL]: (args) => customTabs.call(args),
     // файлы: дерево и чтение — модуль файлов; файлы настроек файловым тулам закрыты (канон) — только тулами настроек
     [INTENT.FS_LIST]: (args) => fs.list(args),
     [INTENT.FS_READ]: noSettings((args) => fs.read(args, makePng)),
@@ -951,6 +953,9 @@ export function createMockSource(opts = {}) {
     wants_wheel: false, native: true, source_url: 'mock-views/gui.ask_user.js' }];
   // реестр видов — с каждым I-кадром (как hello у настоящего бекенда: I-кадр сбрасывает очередь уведомлений)
   const sendToolViews = () => notices.push({ kind: 'tool_views', value: { views: MOCK_TOOL_VIEWS } });
+  // вкладки модулей — так же (образец «перемотка», mock-custom-tabs.js)
+  const customTabs = createMockCustomTabs();
+  const sendCustomTabs = () => notices.push({ kind: NOTICE.CUSTOM_TABS, value: { tabs: customTabs.registry() } });
   const ASK_SAMPLES = [
     ['Красить кнопку в синий или в зелёный?', ['Синий', 'Зелёный', 'Оставить как есть']],
     ['Можно удалить старые логи сборки (2,3 ГБ)?', ['Да', 'Нет']],
@@ -1024,6 +1029,7 @@ export function createMockSource(opts = {}) {
     records.push(B.globalVar('kernel_language', language));   // язык ядра (kernel/language.py)
     records.push(B.moduleState('gui', 'i', guiState()));
     records.push(B.moduleState('files', 'i', fsValue(fs.stateI())));
+    records.push(customTabs.recordI());
     pending = [];
     return assemble('I', records);
   }
@@ -1048,7 +1054,7 @@ export function createMockSource(opts = {}) {
   function tick() {
     if (!opts.manual) timer = setTimeout(tick, period);
     if (paused) return;
-    if (wantI) { wantI = false; emit(frameI(), 'I'); notices.length = 0; links.snapshot(); sendLook(); sendToolViews(); emptySent = null; emptyDirty = true; syncEmptyCap(); flushNotices(); return; }
+    if (wantI) { wantI = false; emit(frameI(), 'I'); notices.length = 0; links.snapshot(); sendLook(); sendToolViews(); sendCustomTabs(); emptySent = null; emptyDirty = true; syncEmptyCap(); flushNotices(); return; }
     // Номера тел раздаются в момент сборки записи чанка — поэтому счёт тел кадра открывается до шага мира.
     frameBodies = new Map();
     if (!opts.manual) autoAsk();
@@ -1056,6 +1062,8 @@ export function createMockSource(opts = {}) {
     fs.step();
     const fsP = fs.stateP();
     if (fsP) pending.push(B.moduleState('files', 'p', fsValue(fsP)));
+    const tabP = customTabs.step();
+    if (tabP) pending.push(tabP);
     const records = pending;
     pending = [];
     if (records.length === 0) { emit(encodeBlock([]), 'P'); flushNotices(); return; }

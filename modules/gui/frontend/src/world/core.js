@@ -176,7 +176,7 @@ export function createCore(post) {
       time: frameUs(w.frame && w.frame.time),
       notifications: ch.notifications.map(plainNotification),
       globals: ch.globals,          // null | {reset, set: [[имя, значение]], deleted: [имена]}
-      modules: ch.modules,          // null | {reset, set: [[модуль, последнее состояние — обычные объекты]]}
+      modules: ch.modules,          // null | {reset, set: [[модуль, последнее состояние]], frames: [[модуль, {reset, i, p}]]}
       log, stats: {
         ...st, applyAvg: avgP, source: source ? source.stats() : null,
         world: {

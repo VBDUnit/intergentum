@@ -108,6 +108,21 @@
 - Данные вида — лента тула из кадров (как у ленты в ноде), действие человека — намерение `send_message` в ленту этого
   тула. Своих намерений у вида нет.
 
+## 5в. Вкладки модулей (решение владельца 29.10)
+
+- **Реестр** — в `hello` (`custom_tabs`) и уведомлением `custom_tabs` (общее, `{tabs}`) после скана `.gui` и при правке
+  `[views].trusted`: `[{id, module, tab, title, help, icon, icon_type, order, color, native}]`. `id` —
+  `<модуль>.<папка>`; `title`, `help` — банками языков; `icon` — байты файла значка, `icon_type` — его тип; `native` —
+  как у видов нод тулов.
+- `GET /api/custom_tab/<id>/source` — текст `view.js` вкладки (под токеном); `GET /api/custom_tab/<id>/static/<файл>` —
+  файлы `assets/` вкладки.
+- **Модель вкладки** — состояние модуля в кадрах (записи состояния модуля: I целиком, P — изменения); бекенд её не
+  разбирает, окно отдаёт `view.js` I и список P своего модуля.
+- **Действие** — намерение `custom_tab_call` (Ф): `module, tab, op, args, language` → публичная функция модуля
+  `gui_custom_tab_call(tab, op, args, context, *, action)` → `{value}` — ответ модуля. Отказы: `no_tab`,
+  `no_function`, `failed` (функция упала; текст — причина; WARNING `gui.custom_tab_call_failed`), `bad_command`
+  (`op` — не непустая строка).
+
 ## 5а. Просмотрщики (Э9)
 
 - **Реестр** — в `hello` (`viewers`) и уведомлением `viewers` (общее, тот же вид) при каждом изменении:
@@ -130,7 +145,7 @@
 
 | вид | общее / личное | `value` | когда | этап |
 |---|---|---|---|---|
-| `hello` | личное | `session, gui` (id своей GUI-активности), `room`, `user`, `position`, `kernel_language`, `languages`, `language_next`, `caps`, `look`, `lan_urls` (ссылки для входа из сети; пусто — сервер слушает только этот компьютер), `qr` (SVG-текст QR первой ссылки или None), `viewers` (реестр просмотрщиков, §5а), `tool_views` (реестр видов нод тулов, §5б) | первой записью нового потока | Э2 (`viewers` — Э9) |
+| `hello` | личное | `session, gui` (id своей GUI-активности), `room`, `user`, `position`, `kernel_language`, `languages`, `language_next`, `caps`, `look`, `lan_urls` (ссылки для входа из сети; пусто — сервер слушает только этот компьютер), `qr` (SVG-текст QR первой ссылки или None), `viewers` (реестр просмотрщиков, §5а), `tool_views` (реестр видов нод тулов, §5б), `custom_tabs` (реестр вкладок модулей, §5в) | первой записью нового потока | Э2 (`viewers` — Э9) |
 | `system` | общее | `kernel_language, languages, language_next` | после `change_language`, после смены настроек ядра | Э5 |
 | `caps` | общее | изменившиеся ключи: `draw_links, erase_links, cancel_waits, create_agent, send_message, empty_task, note_one, note_two` (полный набор — в `hello`; `send_message` — право на тул отправки, которым действует GUI: им выключаются поле ввода и «написать всем») | права — при подключении окна и по «права изменились» своей GUI, смене `[actions]`; `empty_task` — по рождению и смерти агентов зоны; тактом — никогда (решение 26.10) | Э7 |
 | `look` | общее | `agent_size: [w, h], tool_size: [w, h], nav_hint: bool` (подсказка навигации в углу холста) | подключение (в `hello`), правка `[nodes]` или `[canvas]` | Э4 |
@@ -143,6 +158,7 @@
 | `waits` | личное | `list: [{tool, from, target}]` | подключение | Э7 |
 | `viewers` | общее | реестр просмотрщиков целиком (§5а) | регистрация или снятие просмотрщика после старта | Э9 |
 | `tool_views` | общее | `{views}` — реестр видов нод тулов целиком (§5б) | после скана `.gui`, при правке `[views].trusted` | 28.10 |
+| `custom_tabs` | общее | `{tabs}` — реестр вкладок модулей целиком (§5в) | после скана `.gui`, при правке `[views].trusted` | 29.10 |
 
 ## 7. Коды отказов (`reason`)
 

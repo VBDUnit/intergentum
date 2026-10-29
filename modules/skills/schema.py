@@ -36,7 +36,21 @@ class AuthoringSettings:
 
 
 @dataclasses.dataclass
+class InterroomSettings:
+    """Дальняя ветка `load_skill_for_interroom`: сколько ждать ответов миров дерева."""
+    reply_timeout_sec: int = 30
+
+
+@dataclasses.dataclass
+class PaletteSettings:
+    """Палитра «Скиллы»: бросок на ноду GUI рождает агента этой роли и учит его навыку (решение владельца 29.10)."""
+    new_agent_role: str = 'concierge'
+
+
+@dataclasses.dataclass
 class SkillsSettings:
     announce: AnnounceSettings = dataclasses.field(default_factory=AnnounceSettings)
     grant: GrantSettings = dataclasses.field(default_factory=GrantSettings)
     authoring: AuthoringSettings = dataclasses.field(default_factory=AuthoringSettings)
+    interroom: InterroomSettings = dataclasses.field(default_factory=InterroomSettings)
+    palette: PaletteSettings = dataclasses.field(default_factory=PaletteSettings)

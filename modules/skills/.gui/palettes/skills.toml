@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#@ title = { ru = "Скиллы", en = "Skills" }
+#@ help = { ru = "Навыки агентов", en = "Agent skills" }
+#@ hint = { ru = "Перетащите навык на агента — он научится и получит нужные навыку тулы; на ноду GUI — новый агент с этим навыком.", en = "Drag a skill onto an agent to teach it the skill and the tools it needs; onto the GUI node — a new agent with this skill." }
+#@ icon = "skills.svg"
+#@ order = 30
+#@ color = "#fab215"

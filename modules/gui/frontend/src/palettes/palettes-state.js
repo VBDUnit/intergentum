@@ -15,19 +15,12 @@ import { INTENT } from '../link/commands.js';
 import { NOTICE } from '../stream/command/schema.js';
 import { Lang } from '../core/lang/index.js';
 import { pickTitle } from '../files/settings/model.js';
+import { moduleIconOf } from '../app/module-icon.js';
 
 export const paletteKey = (p) => p.module + '/' + p.palette;
 
-// Значок палитры: пара бекенда (icon — байты, icon_type — тип) → { mime, data }; SVG — текстом (рисуется маской).
-// Уже в нужном виде (макет) — как есть; нет значка или незнакомый вид — null (значок по умолчанию).
-const svgText = new TextDecoder('utf-8');
-function iconOf(p) {
-  const icon = p.icon;
-  if (icon && typeof icon === 'object' && !(icon instanceof Uint8Array) && icon.mime) return icon;
-  if (!(icon instanceof Uint8Array) || typeof p.icon_type !== 'string') return null;
-  return p.icon_type === 'image/svg+xml' ? { mime: p.icon_type, data: svgText.decode(icon) } : { mime: p.icon_type, data: icon };
-}
-const paletteOf = (p) => Object.assign({}, p, { icon: iconOf(p) });
+// Значок палитры: пара бекенда (icon — байты, icon_type — тип) → { mime, data } (app/module-icon.js).
+const paletteOf = (p) => Object.assign({}, p, { icon: moduleIconOf(p) });
 
 // Элемент палитры: title и text модуль отдаёт строкой или банком языков {ru, en, …} (канон: «на обязательных
 // языках») — здесь они приводятся к строке на языке, на котором спрашивали (кэш сбрасывается сменой языка).

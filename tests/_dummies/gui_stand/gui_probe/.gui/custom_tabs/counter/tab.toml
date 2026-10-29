@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Счётчик", en = "Counter" }
+help = "Probe tab"
+icon = "icon.svg"
+order = 3
+color = "#4a90d9"

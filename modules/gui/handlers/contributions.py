@@ -38,8 +38,9 @@ async def on_all_modules_loaded(payload):
     finally:
         state.SCANNED.set()          # и при падении скана: права GUI выдаются без прав модулей, а не ждут вечно
     _register_viewers(ctx, found)
-    from modules.gui.server import tool_views
+    from modules.gui.server import custom_tabs, tool_views
     tool_views.announce()
+    custom_tabs.announce()
     subscribed = []
     for module in sorted({palette.module for palette in found.palettes}):
         if _has(ctx, module, SUBSCRIBE):
