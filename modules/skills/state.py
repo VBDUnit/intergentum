@@ -6,6 +6,7 @@
 методички едут лентами."""
 from sync.atomic import Atomic
 from sync.collections_concurrent import ConcurrentDict
+from sync.collections_rw import ReadWriteList
 
 CTX = None
 SETTINGS = None
@@ -24,10 +25,14 @@ WATCHERS = ()
 PUBLIC = ()
 TOOLS = ()
 SUBSCRIPTIONS = ()
+REQUEST_HANDLERS = ()
+#: Подписчики публичного события «набор элементов палитры изменился» (`public/events.py`), по порядку подписки.
+PALETTE_HANDLERS = ReadWriteList()
 
 
 def reset():
     global CTX, SETTINGS, CATALOG, PARSED, WARNED, RESCAN, ALL_LOADED, WATCHERS, PUBLIC, TOOLS, SUBSCRIPTIONS
+    global REQUEST_HANDLERS, PALETTE_HANDLERS
     CTX = None
     SETTINGS = None
     CATALOG = None
@@ -39,3 +44,5 @@ def reset():
     PUBLIC = ()
     TOOLS = ()
     SUBSCRIPTIONS = ()
+    REQUEST_HANDLERS = ()
+    PALETTE_HANDLERS = ReadWriteList()

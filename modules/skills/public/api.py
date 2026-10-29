@@ -7,7 +7,7 @@
 модули загружены», наблюдатели полок). Ключ `skill_announces` — анонсы навыков, прошедших дерево ограничения аргумента
 `skill_name` того права, для которого роли готовят описание: анонс ⇔ право по построению. Дерево с асинхронными узлами
 синхронно не проверить — честный фолбэк 060 «отдаём всё»; ограничения нет — всё."""
-from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
+from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from kernel.rules import CheckContext
 from modules.skills import schema, state, texts
 from modules.skills.shelf import catalog
@@ -39,7 +39,7 @@ def _passes(entry, tree):
     return tree.check(entry.name, CheckContext(reason_depth=0)) is True
 
 
-def _first_sentence(text):
+def first_sentence(text):
     """Первая фраза анонса — для уровня поменьше: стандарт велит ставить главное в начало описания."""
     for index, char in enumerate(text):
         if char in '.!?' and (index + 1 == len(text) or text[index + 1] == ' '):
@@ -62,7 +62,7 @@ def announces(argument_constraints, *, short=False):
     lines, marked = [], []
     for entry in _allowed(argument_constraints):
         text = ' '.join(entry.description.split())
-        line = f'- {entry.name}: {_first_sentence(text) if short else text}'
+        line = f'- {entry.name}: {first_sentence(text) if short else text}'
         if entry.file.dropped and mode == schema.DEFECTIVE_MARK:
             line += texts.text('mark_defective')
         elif entry.file.dropped:
@@ -100,3 +100,13 @@ FUNCTIONS = (
      'ограничением аргумента skill_name права, имя и анонс; skill_announces_short — имя и первая фраза анонса; '
      'skill_names — только имена.'),
 )
+
+
+def _contributions():
+    """Функции договора с GUI и публичного события палитры (`public/gui.py`, `public/events.py`) — после основных."""
+    from modules.skills.public import events, gui
+    return (tuple((name, function, FUNCTION_ASYNC, description) for name, function, description in gui.FUNCTIONS)
+            + tuple((name, function, FUNCTION_ATOMIC, description) for name, function, description in events.FUNCTIONS))
+
+
+FUNCTIONS = FUNCTIONS + _contributions()

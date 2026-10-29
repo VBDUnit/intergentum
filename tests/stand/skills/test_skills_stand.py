@@ -296,6 +296,190 @@ class TeachTest(SkillsStandCase):
         self.assertIn('outside your room', answer.text)
 
 
+class SmartIdempotencyTest(SkillsStandCase):
+    """Умная идемпотентность (решение владельца 29.10): навык у активности есть, только если в её ленте есть проза
+    навыка (пробелы схлопнуты, тело после развёртки включений — подстрокой сообщения) и права навыка на месте (машина
+    прав распознавателя: тулы разрешены, запреты стоят, папка навыка читается). Одна функция «загрузить навык в
+    активность» под всеми тремя тулами."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.put_skill('writer', skill_text('writer', body='Write reports\n   step by step.\n', grants=WRITE_GRANT))
+        await self.wait_skill('writer')
+        self.agent_id = self.agent()
+
+    def forward(self, outcome, target):
+        """Пересылка ответа тула в ленту агента — то, что в жизни делает распознаватель."""
+        from kernel.entities.chunks import TextChunk
+        from kernel.entities.message import Message
+        with as_module(TESTER):
+            self.acts.kernel_add_message_atomic(target, Message((TextChunk(outcome.text),), author=outcome.activity_id))
+
+    async def load(self):
+        return await self.tool(self.agent_id, 'load_skill', (('skill_name', 'writer'),))
+
+    async def test_load_skill_twice_second_is_noop(self):
+        first = await self.load()
+        self.assertIn('step by step', first.text)
+        self.forward(first, self.agent_id)
+        again = await self.load()
+        self.assertEqual(again.message.meta.try_get(AREA_GLOBAL, 'tool_noop'), (True, True), again.text)
+        self.assertNotIn('step by step', again.text, 'методичка не печатается второй раз')
+
+    async def test_prose_with_other_whitespace_still_counts(self):
+        first = await self.load()
+        self.forward(first, self.agent_id)
+        again = await self.load()
+        self.assertEqual(again.message.meta.try_get(AREA_GLOBAL, 'tool_noop'), (True, True))
+
+    async def test_no_prose_in_the_feed_loads_again(self):
+        await self.load()                                # ответ не переслан: прозы в ленте агента нет
+        again = await self.load()
+        self.assertIn('step by step', again.text)
+        found, _ = again.message.meta.try_get(AREA_GLOBAL, 'tool_noop')
+        self.assertFalse(found)
+
+    async def test_rights_gone_loads_again(self):
+        first = await self.load()
+        self.forward(first, self.agent_id)
+        self.call_module('roles', 'roles_remove', self.agent_id)    # пачка навыка агента без роли уходит со снятием роли
+        self.assertFalse(self.allowed(self.agent_id, 'write_file', {'path': '/reports/a.md', 'text': 'x'}))
+        again = await self.load()
+        self.assertIn('step by step', again.text, 'права ушли — навык грузится заново')
+        self.assertTrue(self.allowed(self.agent_id, 'write_file', {'path': '/reports/a.md', 'text': 'x'}))
+
+    async def test_load_skill_for_uses_the_same_check(self):
+        teacher = self.agent()
+        first = await self.tool(teacher, 'load_skill_for', (('activity_id', self.agent_id.value), ('skill', 'writer')))
+        self.assertIn('Taught writer', first.text)
+        mine = await self.load()                         # сам агент: проза уже в его ленте, права выданы
+        self.assertEqual(mine.message.meta.try_get(AREA_GLOBAL, 'tool_noop'), (True, True), mine.text)
+
+    async def test_only_agents_are_taught(self):
+        answer = await self.tool(self.agent(), 'load_skill_for', (('activity_id', self.room_id.value),
+                                                                  ('skill', 'writer')))
+        self.assertIn('not an agent', answer.text)
+
+
+class InterroomTest(SkillsStandCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.put_skill('writer', skill_text('writer', grants=WRITE_GRANT))
+        await self.wait_skill('writer')
+
+    async def test_teaches_an_agent_of_another_room_once(self):
+        _room, pupil = self.room(self.kernel)
+        teacher = self.agent()
+        first = await self.tool(teacher, 'load_skill_for_interroom', (('activity_id', pupil.value),
+                                                                      ('skill', 'writer')))
+        self.assertIn('Taught writer', first.text)
+        self.assertTrue(self.allowed(pupil, 'write_file', {'path': '/reports/a.md', 'text': 'x'}))
+        again = await self.tool(teacher, 'load_skill_for_interroom', (('activity_id', pupil.value),
+                                                                      ('skill', 'writer')))
+        self.assertEqual(again.message.meta.try_get(AREA_GLOBAL, 'tool_noop'), (True, True), again.text)
+
+    async def test_far_branch_handler_teaches_its_own_agent(self):
+        import types
+        handler = self.code('handlers.requests').on_teach_request
+        pupil = self.agent()
+        reply = await handler(types.SimpleNamespace(payload={'target': pupil.value, 'skill': 'writer',
+                                                             'author': pupil.value}))
+        self.assertEqual((reply['found'], reply['noop']), (True, False))
+        self.assertTrue(self.allowed(pupil, 'write_file', {'path': '/reports/a.md', 'text': 'x'}))
+        again = await handler(types.SimpleNamespace(payload={'target': pupil.value, 'skill': 'writer',
+                                                             'author': pupil.value}))
+        self.assertEqual((again['found'], again['noop']), (True, True))
+        gone = self.agent()
+        with as_module(TESTER):
+            await self.acts.kernel_delete_activity_async(gone, cancel=True)
+        missing = await handler(types.SimpleNamespace(payload={'target': gone.value, 'skill': 'writer',
+                                                               'author': pupil.value}))
+        self.assertEqual(missing, {'found': False})
+
+    async def test_registered_only_direct(self):
+        info = self.kernel.tools.kernel_get_tool_info_atomic('load_skill_for_interroom')
+        self.assertIs(dict(info.meta).get('only_direct_resolution'), True)
+        self.assertFalse(info.required)
+
+
+class PaletteTest(SkillsStandCase):
+    """Палитра «Скиллы» (арх навыков §8, арх gui §8; решение владельца 29.10): элементы — все навыки каталога; цели —
+    агенты и нода GUI; бросок — вызовы тулов от имени GUI-активности: на агента — `load_skill_for_interroom`, на ноду
+    GUI — консьерж и тот же тул на новорождённого («$1»)."""
+
+    CONTEXT = {'language': 'ru', 'gui': 'agent_gui_1_aaa_bb_cc'}
+
+    async def call(self, name, *args):
+        return await self.call_module_async(MODULE, name, *args)
+
+    async def test_items_are_the_whole_catalog(self):
+        items = await self.call('gui_palette_items', 'skills', self.CONTEXT)
+        names = [item['id'] for item in items]
+        self.assertIn('skill-sample', names)
+        sample = items[names.index('skill-sample')]
+        self.assertEqual(set(sample['title']), {'ru', 'en'})
+        self.assertEqual(sample['text']['ru'], sample['text']['en'])
+        self.assertEqual(await self.call('gui_palette_items', 'other', self.CONTEXT), [])
+
+    async def test_targets_are_agents_and_the_gui_node(self):
+        agent = self.agent()
+        allowed = await self.call('gui_palette_targets', 'skills', 'skill-sample',
+                                  [agent, self.room_id, self.CONTEXT['gui']], self.CONTEXT)
+        self.assertEqual([str(item) for item in allowed['allow']], [agent.value, self.CONTEXT['gui']])
+
+    async def test_drop_on_an_agent_and_on_the_gui_node(self):
+        agent = self.agent()
+        on_agent = await self.call('gui_palette_drop', 'skills', 'skill-sample', agent, self.CONTEXT)
+        self.assertEqual(on_agent, {'calls': [{'tool': 'load_skill_for_interroom',
+                                               'args': {'activity_id': agent.value, 'skill': 'skill-sample'}}]})
+        on_gui = await self.call('gui_palette_drop', 'skills', 'skill-sample', self.CONTEXT['gui'], self.CONTEXT)
+        self.assertEqual(on_gui, {'calls': [{'tool': 'create_agent', 'args': {'role': 'concierge'}},
+                                            {'tool': 'load_skill_for_interroom',
+                                             'args': {'activity_id': '$1', 'skill': 'skill-sample'}}]})
+        self.assertIn('error', await self.call('gui_palette_drop', 'skills', 'skill-sample', self.room_id,
+                                               self.CONTEXT))
+
+    async def test_items_changed_event_on_a_new_skill(self):
+        heard = []
+
+        def handler(palette):
+            heard.append(palette)
+        self.call_module(MODULE, 'subscribe_palette_items_changed_event_atomic', handler)
+        self.put_skill('fresh')
+        await self.wait_skill('fresh')
+        self.assertEqual(heard, ['skills'])
+        self.call_module(MODULE, 'unsubscribe_palette_items_changed_event_atomic', handler)
+        self.put_skill('fresher')
+        await self.wait_skill('fresher')
+        self.assertEqual(heard, ['skills'], 'после отписки не зовётся')
+
+    async def test_gui_files(self):
+        from tests.base import ROOT
+        gui = os.path.join(ROOT, 'modules', 'skills', '.gui')
+        for path in ('palettes/skills.toml', 'palettes/skills.svg', 'activity_settings/skills.toml',
+                     'rights/skills.yaml'):
+            self.assertTrue(os.path.isfile(os.path.join(gui, path)), path)
+        with open(os.path.join(gui, 'rights', 'skills.yaml'), encoding='utf-8') as handle:
+            rights = self.kernel.kernel_parse_strict_yaml_non_atomic(handle.read())[0]
+        self.assertEqual([right['tool'] for right in rights], ['load_skill_for_interroom'])
+        self.assertEqual(self.call_module('roles', 'roles_check_rights', rights, ()), ())
+
+
+class SkillsTabTest(SkillsStandCase):
+    async def test_tab_lists_what_the_agent_knows(self):
+        self.put_skill('writer', skill_text('writer', grants=WRITE_GRANT))
+        await self.wait_skill('writer')
+        pupil = self.agent()
+        await self.tool(self.agent(), 'load_skill_for', (('activity_id', pupil.value), ('skill', 'writer')))
+        values = await self.call_module_async(MODULE, 'gui_activity_settings_get', pupil, 'skills',
+                                              {'language': 'en'})
+        names = [row['name'] for row in values['loaded']['value']]
+        self.assertEqual(names, ['writer'])
+        self.assertIs(values['loaded']['readonly'], True)
+        self.assertEqual(await self.call_module_async(MODULE, 'gui_activity_settings_get', pupil, 'other',
+                                                      {'language': 'en'}), {})
+
+
 class ListTest(SkillsStandCase):
     async def test_only_what_the_caller_may_load(self):
         self.put_skill('alpha', skill_text('alpha', 'Alpha | pipe.'))
@@ -439,15 +623,21 @@ class SkillAuthorRoleTest(SkillsStandCase):
 class ModuleTest(SkillsStandCase):
     async def test_public_functions_and_registrations(self):
         from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
+        from kernel.modules import FUNCTION_ASYNC
         functions = {item.name: item.function_class
                      for item in self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)}
         self.assertEqual(functions, {'skills_get_path': FUNCTION_ATOMIC, 'skills_list': FUNCTION_NON_ATOMIC,
-                                     'get_tool_description_variable_value': FUNCTION_NON_ATOMIC})
+                                     'get_tool_description_variable_value': FUNCTION_NON_ATOMIC,
+                                     'gui_palette_items': FUNCTION_ASYNC, 'gui_palette_targets': FUNCTION_ASYNC,
+                                     'gui_palette_drop': FUNCTION_ASYNC, 'gui_activity_settings_get': FUNCTION_ASYNC,
+                                     'subscribe_palette_items_changed_event_atomic': FUNCTION_ATOMIC,
+                                     'unsubscribe_palette_items_changed_event_atomic': FUNCTION_ATOMIC})
         self.assertEqual(self.call_module(MODULE, 'skills_get_path', 'SKILL-sample'),
                          self.catalog().find('skill-sample').folder)
         self.assertIsNone(self.call_module(MODULE, 'skills_get_path', 'nothing'))
         self.assertIn('skill-sample', [row[0] for row in self.call_module(MODULE, 'skills_list')])
-        for tool in ('load_skill', 'load_skill_for', 'list_skills', 'check_skill', 'build_tool_grant'):
+        for tool in ('load_skill', 'load_skill_for', 'load_skill_for_interroom', 'list_skills', 'check_skill',
+                     'build_tool_grant'):
             self.assertTrue(self.kernel.tools.kernel_tool_exists_atomic(tool), tool)
 
     async def test_unload_leaves_nothing(self):

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Права GUI-активности на тулы, которые печатают `calls` палитры «Скиллы» (канон v26.95; ТЗ 2.7 §6.2): бросок навыка на
+# агента учит его тулом load_skill_for_interroom от имени GUI-активности. Тул — only_direct_resolution: работает, когда
+# право сильное (GUI — корень своей комнаты). Право на create_agent (бросок на ноду GUI) у GUI-активности своё.
+- tool: load_skill_for_interroom
+  arguments:
+    activity_id:
+      constraint: |
+        assert: const.true
+    skill:
+      constraint: |
+        assert: const.true

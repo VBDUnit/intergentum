@@ -10,6 +10,7 @@
 import os
 
 from modules.skills import state
+from modules.skills.public import events
 from modules.skills.shelf import catalog
 
 IDLE, RUNNING, DIRTY = 0, 1, 2
@@ -40,7 +41,9 @@ def request_rescan():
 
 async def _rescan_async():
     while True:
-        state.CATALOG = await catalog.scan_async(state.CTX, loaded_only=bool(state.ALL_LOADED.get()))
+        found = await catalog.scan_async(state.CTX, loaded_only=bool(state.ALL_LOADED.get()))
+        before, state.CATALOG = state.CATALOG, found       # задача пересканирования одна (RESCAN): подмены идут по очереди
+        events.catalog_replaced(state.CTX, before, found)
         if state.RESCAN.compare_exchange(RUNNING, IDLE) == RUNNING:
             return
         state.RESCAN.set(RUNNING)                       # пока сканировали, что-то поменялось — ещё проход

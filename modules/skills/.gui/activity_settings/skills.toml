@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#@ title = { ru = "Скиллы", en = "Skills" }
+#@ for = ["agent"]
+#@ order = 35
+
+#@ type = "entities"
+#@ title = { ru = "Что агент умеет", en = "What the agent knows" }
+#@ help = { ru = "Навыки, методичка которых есть в ленте агента и права которых на месте. Научить — броском из палитры «Скиллы».", en = "Skills whose instructions are in the agent feed and whose rights are in place. Teach one by dropping it from the «Skills» palette." }
+#@ item = { ru = "навык", en = "skill" }
+#@ label = "name"
+#@ readonly = true
+loaded = []
