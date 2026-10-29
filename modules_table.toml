@@ -1414,6 +1414,13 @@ critical = true
 critical = true
 
 [skills.files]
+".skills/color-and-light/references/lighting.md" = "357b08c11908606a20d7e5fecc678d52"
+".skills/color-and-light/references/models.md" = "2bd217728676476912ce6eaafb6def17"
+".skills/color-and-light/references/palettes.md" = "2bb8ee3887a20f854f6198b9dbd3e615"
+".skills/color-and-light/SKILL.md" = "07aed3dda3cb5edbd4a1a784cf1d8399"
+".skills/naming/references/operations.md" = "48519bcc11acf0ff41287f19856e6c7c"
+".skills/naming/references/sound.md" = "a413652d07f807ff5b1e97a94f2749d3"
+".skills/naming/SKILL.md" = "25119c4b689af4ce292fe7d6a15fde2a"
 ".skills/skill-sample/references/details.md" = "5d0a8c2b935e7a8cc2f124937af48d50"
 ".skills/skill-sample/SKILL.md" = "cd923e8b0a4db6bb633ff443c3f6ea8f"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
