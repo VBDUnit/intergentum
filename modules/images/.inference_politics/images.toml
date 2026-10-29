@@ -1,34 +1,54 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # Дополнение модуля изображений к политике инференса (арх images §6; арх inference «Уровни и дополнения»): как готовить
-# картинку под провайдера. Инференс типов не знает — правила приезжают отсюда. Векторные правила — раньше общих.
-# Результат действия прогоняется политикой заново: доводку получает и картинка, отрендеренная чужим модулем.
+# картинку под провайдера. Инференс типов не знает — правила приезжают отсюда. Формат инференса (ТЗ 2.2г §1 п.2):
+# `when` — дерево утверждений движка ядра над словарём-четвёркой (`chunk`, `type` — тип по байтам, `provider`, `model`,
+# `economy`), `action` — строка или таблица. Векторные правила — раньше общих. Результат действия прогоняется политикой
+# заново: доводку получает и картинка, отрендеренная чужим модулем, и раскадровка анимации.
 
 [meta]
 name = "images"
-description = "Images for the model: vectors as text or a stub, raw pixels to png, blind models get ascii, seeing models get the image fitted to their limits"
+description = "Images for the model: vectors as text or a stub, animations as a storyboard, raw pixels to png, blind models get ascii, seeing models get the image fitted to their limits"
 
 [[conversion]]
 # svg — это xml: модель поймёт код фигуры лучше мутного растра.
-when = "chunk.type == 'image/svg+xml'"
+when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["image/svg+xml"] } }
 action = "pass_through_as_text"
 
 [[conversion]]
 # emf/wmf — бинарные метафайлы, текстом не отдать; растеризует агент явно (image_render_vector).
-when = "chunk.type == 'image/emf' OR chunk.type == 'image/wmf'"
+when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["image/emf", "image/wmf"] } }
 action = "stub"
 
 [[conversion]]
+# Анимация (gif, apng, многокадровое сырьё) — в неподвижную раскадровку (письмо головной сессии 28.10): «анимация» —
+# свойство, не тип, маршрутизатор её не увидит. Раскадровка — обычная png: прогон дальше доведёт её зрячей модели и
+# переведёт в ascii слепой.
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "image/" } },
+    { assert = "dict.value_asserts", key = "chunk", inner = { assert = "image.measure", measure_name = "frame_count", inner = { assert = "num.greater_than", value = 1 } } },
+] }
+action = { kind = "convert_direct", effector = "processor_image_storyboard" }
+
+[[conversion]]
 # Сырьё конвейера — сначала в png; результат прогонится снова и попадёт в доводку.
-when = "chunk.type == 'image/bgra8' OR chunk.type == 'image/bgra16' OR chunk.type == 'image/gray8' OR chunk.type == 'image/gray16'"
-action = "convert_direct(encoder_image_png)"
+when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["image/bgra8", "image/bgra16", "image/gray8", "image/gray16"] } }
+action = { kind = "convert_direct", effector = "encoder_image_png" }
 
 [[conversion]]
-# Слепой провайдер: растровую картинку — в ascii-текст (цепочка декодер → конвертер строится маршрутизатором).
-when = "chunk.type startswith 'image/' AND NOT model.modalities contains 'image'"
-action = "convert_auto(text/plain)"
+# Слепой провайдер: растровую картинку — в ascii-текст (цепочку декодер → конвертер строит маршрутизатор).
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "image/" } },
+    { assert = "bool.none", inners = [
+        { assert = "dict.value_asserts", key = "model", inner = { assert = "dict.value_asserts", key = "modalities", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["image"] } } } },
+    ] },
+] }
+action = { kind = "convert_auto", target = "text/plain" }
 
 [[conversion]]
-# Зрячий провайдер: довести до его пределов (размер, площадь, байты, формат); уже в пределах — тот же чанк (терминал).
-when = "chunk.type startswith 'image/' AND model.modalities contains 'image'"
-action = "convert_direct(processor_image_fit, limits={{model.limits.image}})"
+# Зрячий провайдер: довести до его пределов (сторона, площадь, байты, формат); уже в пределах — тот же чанк (терминал).
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "image/" } },
+    { assert = "dict.value_asserts", key = "model", inner = { assert = "dict.value_asserts", key = "modalities", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["image"] } } } },
+] }
+action = { kind = "convert_direct", effector = "processor_image_fit", parameters = "{{model.limits.image}}" }

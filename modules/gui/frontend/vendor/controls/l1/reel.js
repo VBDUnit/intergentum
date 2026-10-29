@@ -28,7 +28,16 @@
 //
 // Единицы измерения:
 //   weight  — целое, для отображения тумба. Инвариант к ширине.
-//   px      — только внутри окна, из фактических измерений.
+//   px      — из фактических измерений: окно (heights) и кэш строк (hpx).
+//
+// КЭШ ВЫСОТ (Л-38). Строка, однажды побывавшая в окне, помнит свою высоту и
+// после снятия (hpx + BIT htree). Когда известны высоты ВСЕХ строк, тумб
+// точный по пикселям при любой длине ленты, а в DOM — только экран + запас.
+// Типичная лента агента дописывается в хвост, все строки проходят через окно,
+// значит почти всегда точна. Фонового замера нет: неизмеренное — оценка весами.
+// Кэш едет вместе со строками (applyInsert/applyRemove), забывается на смене
+// содержимого (invalidateRow), ширины (relayout) и вида (invalidateAll).
+// Буферы — с запасом ёмкости: на кадр аллокаций нет, на рост — амортизировано.
 //
 // Фазовый контракт как у Virt: мутации в apply/relax, запись в write,
 // layout-чтения в measure. Единственный писатель transform окна — _pump.
@@ -51,6 +60,9 @@ export function weightOf(item) {
   if (w < 1) w = 1; else if (w > 16) w = 16;
   return w;
 }
+
+// Добор высот целиком — только для коротких списков (см. _rebuildWindow).
+const PROBE_MAX = 32;
 
 export class Reel {
   constructor(opts) {
@@ -81,6 +93,17 @@ export class Reel {
     this.weights = new Float32Array(0);
     this.wtree   = bitBuild(0);
     this.wtotal  = 0;
+    // Кэш высот строк: hpx[i] > 0 — измерено, 0 — неизвестно. _hpxN — сколько
+    // строк он описывает (обычно = count). hknown/htotal — счётчик и сумма.
+    this.hpx     = new Float32Array(0);
+    this.htree   = bitBuild(0);
+    this._hpxN   = 0;
+    this.hknown  = 0;
+    this.htotal  = 0;
+    this._hpxTail = false;
+    this._probing = false;
+    // Множитель запаса от клиента (LOD 1 — 0: в DOM только видимое).
+    this._padScale = 1;
 
     // Окно: [first..last] смонтированы, их высоты в px.
     this.first = 0;
@@ -99,8 +122,6 @@ export class Reel {
     this.shownLast  = -1;
     this._scratch = new Float32Array(0); // буфер переноса при сдвиге окна
     this.winH = 0;
-    // До скольких строк лента монтируется целиком и считает тумб по пикселям.
-    this.exactMax = opts.exactMax != null ? opts.exactMax | 0 : 100;
 
     // Якорь: индекс + экранная Y его верха. Шов переякоривания обязан
     // держать эту Y неизменной (инвариант И-Ф3).
@@ -453,15 +474,32 @@ export class Reel {
   // items — массив дескрипторов {chars, chunks} (или что угодно, откуда
   // weightOf возьмёт крупность). Reel индексно-глух: соответствие
   // «якорь → индекс» держит клиент.
+  // items — массив или функция (i) → дескриптор (без промежуточного массива).
+  // Буферы весов растут с запасом и переиспользуются: дозапись в хвост не
+  // аллоцирует, пока не кончилась ёмкость.
   setCount(n, items) {
     n = n | 0;
-    const w = new Float32Array(n);
-    if (items) for (let i = 0; i < n; i++) w[i] = weightOf(items[i]);
-    else w.fill(1);
-    this.weights = w;
-    this.wtree = bitBuild(n);
+    if (this.weights.length < n) {
+      const cap = Math.max(64, n * 2);
+      this.weights = new Float32Array(cap);
+      this.wtree = bitBuild(cap);
+    }
+    const w = this.weights;
+    if (typeof items === 'function') for (let i = 0; i < n; i++) w[i] = weightOf(items(i));
+    else if (items) for (let i = 0; i < n; i++) w[i] = weightOf(items[i]);
+    else w.fill(1, 0, n);
+    w.fill(0, n);
     bitFill(this.wtree, w);
     this.wtotal = n > 0 ? bitPrefix(this.wtree, n - 1) : 0;
+    // Кэш высот следует за числом строк. Вставки/удаления в середине клиент
+    // сообщает applyInsert/applyRemove (тогда _hpxN уже = n). Рост в хвост —
+    // только по заявке expectTail(): необъяснённая смена числа строк значит,
+    // что индексы сдвинулись неизвестно где, и чужие высоты хуже незнания.
+    if (n !== this._hpxN) {
+      if (!this._hpxTail) this._hpxClear();
+      this._hpxResize(n);
+    }
+    this._hpxTail = false;
     this.count = n;
     if (this.anchor > n - 1) this.anchor = Math.max(0, n - 1);
     this._structDirty = true;
@@ -505,7 +543,10 @@ export class Reel {
   // Перемонтировать один элемент окна. Нужно для правила «грязность строки
   // включает смену верхнего соседа»: вставка между двумя сообщениями одного
   // автора меняет шапку у нижнего, хотя сам он не менялся.
+  // Заодно забывает кэш высоты строки: содержимое сменилось. Строка вне окна —
+  // только это (клиент зовёт и для невидимых: правка, стрим в хвост).
   invalidateRow(i) {
+    this._hpxForget(i);
     const h = this.mounted.get(i);
     if (!h) return;
     this._rel(h);
@@ -532,6 +573,7 @@ export class Reel {
   // обработчик события «вставили там-то».
   applyInsert(at, n) {
     at = at | 0; n = (n | 0) || 1;
+    this._hpxInsert(at, n);
     if (this.last < this.first) return;             // окно пусто
     if (at > this.last) return;                     // ниже окна — не наше дело
     // Вставка выше окна: всё окно целиком едет на n вниз, состав тот же —
@@ -582,6 +624,7 @@ export class Reel {
   // Симметрично: удаление n строк с позиции at (старое пространство).
   applyRemove(at, n) {
     at = at | 0; n = (n | 0) || 1;
+    this._hpxRemove(at, n);
     if (this.last < this.first) return;
     if (at > this.last) return;
     // Удалённые жители окна освобождаются, остальные перенумеруются.
@@ -633,6 +676,9 @@ export class Reel {
     this._hostDirty = false;
     this._hostVh = this.host.clientHeight;
     this._vh = Math.max(0, this._hostVh - this._insetT - this._insetB);
+    // Ширина сменилась — высоты вне окна устарели. Окно перезапишет своё
+    // в _recomputeOffsets ниже.
+    this._hpxClear();
     for (const [i, h] of this.mounted) {
       const node = h.node || h;
       const k = i - this.first;
@@ -655,7 +701,7 @@ export class Reel {
     // Прижаты — снэп к хвосту без пружины (тот же флаг, что у заслонки).
     if (this.stick && !this.pauseStick && this.last >= this.count - 1) this._insetSnap = true;
     this._recomputeOffsets();
-    const wantPad = this._vh * 0.5;
+    const wantPad = this._vh * 0.5 * Math.min(1, this._padScale);
     if ((this.winH - (this.winY + this._vh) < wantPad && this.last < this.count - 1) ||
         (this.winY < wantPad && this.first > 0)) this._structDirty = true;
     // Записать сейчас, но окно НЕ пересобирать: новые строки в колбэке
@@ -688,6 +734,7 @@ export class Reel {
     for (const h of this.mounted.values()) this._rel(h);
     this.mounted.clear();
     this.heights.fill(0);
+    this._hpxClear();
     this._measuredWin = false;
     this._anchorAlign = 'keep';
     this._structDirty = true;
@@ -710,25 +757,35 @@ export class Reel {
   // не стыковались, и доля шагала назад на 11% шагов прокрутки. Демпфер
   // это не лечит: он делает разрыв непрерывным, но сходится к той же
   // точной доле, то есть уползает назад вслед за ней.
-  // ТОЧНЫЙ РЕЖИМ. Весь список в окне (короткая лента: count ≤ exactMax —
-  // окно монтирует всех, или длинная, но целиком влезшая) — все высоты
-  // известны, доля и размер тумба считаются по пикселям: доля = winY / maxY,
-  // тумб = видимое / всё. Веса — прокси на случай, когда мерить нечем; на
+  // ТОЧНЫЙ РЕЖИМ. Известны высоты всех строк: либо весь список в окне, либо
+  // кэш hpx полон (Л-38) — доля и размер тумба по пикселям: доля = Y / maxY,
+  // тумб = видимое / всё, где Y = (высота строк выше окна) + winY. Веса — прокси на случай, когда мерить нечем; на
   // коротком списке их погрешность — десятки пикселей тумба (тумб ползёт не
   // в такт колесу), а на целиком смонтированном они ещё и давали размер тумба
   // «всё видно» — скроллбар прятался насовсем.
   isExact() {
-    // Без условия «измерено»: до первого замера высоты — оценки, но доля и
-    // так считается от той же модели окна, что и прокрутка; иначе режим
-    // мигал бы на каждом новом жителе.
-    return this.count > 0 && this.first === 0 && this.last >= this.count - 1;
+    // Без условия «измерено» для окна целиком: до первого замера высоты —
+    // оценки, но доля и так считается от той же модели окна, что и
+    // прокрутка; иначе режим мигал бы на каждом новом жителе.
+    return this.count > 0 && (this._winCoversAll() || this._hpxFull());
+  }
+  _winCoversAll() { return this.first === 0 && this.last >= this.count - 1; }
+  _hpxFull() { return this._hpxN === this.count && this.hknown >= this.count; }
+  // Высота строк выше окна, px (точный режим).
+  _pxAbove() { return this.first > 0 ? bitPrefix(this.htree, this.first - 1) : 0; }
+  // Полная высота ленты, px (точный режим). Окно — из своих офсетов: оно
+  // свежее кэша на кадр, пока замер не дошёл до _recomputeOffsets.
+  pxTotal() {
+    if (this._winCoversAll()) return this.winH;
+    const below = this.last < this.count - 1 ? this.htotal - bitPrefix(this.htree, this.last) : 0;
+    return this._pxAbove() + this.winH + below;
   }
   fraction() {
     if (this.count === 0 || this.wtotal <= 0) return 0;
     if (this.isExact()) {
-      const maxY = this.winH - this._vh;
+      const maxY = this.pxTotal() - this._vh;
       if (maxY <= 0.5) return 0;
-      const f = this.winY / maxY;
+      const f = (this._pxAbove() + this.winY) / maxY;
       return f < 0 ? 0 : (f > 1 ? 1 : f);
     }
     // Концы обязаны сходиться точно (И-Ф2): иначе внизу вечный зазор.
@@ -890,10 +947,29 @@ export class Reel {
     this._cancelGlide();
     if (f < 0) f = 0; else if (f > 1) f = 1;
     if (this.isExact()) {
-      // Точный режим: доля — прямо пиксель окна.
-      this.winY = f * Math.max(0, this.winH - this._vh);
-      this._clampAndReanchor();
-      this._winDirty = true;
+      // Точный режим: доля — пиксель ленты. Внутри окна — прямо winY,
+      // за окном — телепорт к строке под этим пикселем с её смещением.
+      const above = this._pxAbove();
+      const Y = f * Math.max(0, this.pxTotal() - this._vh);
+      const yw = Y - above;
+      const inWin = (yw >= 0 || this.first === 0) &&
+                    (yw <= this.winH - this._vh || this.last >= this.count - 1);
+      if (inWin) {
+        this.winY = yw;
+        this._clampAndReanchor();
+        this._winDirty = true;
+      } else if (f >= 1) {
+        this.teleportTo(this.count - 1, 'end');
+      } else {
+        let idx = bitFind(this.htree, Y);
+        if (idx > this.count - 1) idx = this.count - 1;
+        const top = idx > 0 ? bitPrefix(this.htree, idx - 1) : 0;
+        this.anchor = idx;
+        this._anchorAlign = 'keep';
+        this._anchorScreenY = top - Y;
+        this._structDirty = true;
+        this._teleported = true;
+      }
       this._updateStick();
       Ticker.request();
       return;
@@ -977,6 +1053,97 @@ export class Reel {
     if (needStruct) this._structDirty = true;
   }
 
+  // ── Кэш высот строк (Л-38) ────────────────────────────────────
+  setPadScale(k) {
+    k = +k; if (!(k >= 0)) k = 1;
+    if (k === this._padScale) return;
+    this._padScale = k;
+    this._structDirty = true;
+    Ticker.request();
+  }
+  // Клиент: следующий setCount меняет только хвост (дозапись) — кэш сохранить.
+  expectTail() { this._hpxTail = true; }
+  // Клиент перестроил строки так, что индексы не сопровождаются — забыть всё.
+  forgetHeights() { this._hpxClear(); }
+  _hpxCap(n) {
+    if (this.hpx.length >= n) return;
+    const cap = Math.max(64, n * 2);
+    const nh = new Float32Array(cap);
+    nh.set(this.hpx.subarray(0, this._hpxN));
+    this.hpx = nh;
+    this.htree = bitBuild(cap);
+  }
+  // Пересобрать BIT и счётчики по hpx[0.._hpxN). O(ёмкость), без аллокаций —
+  // только на структурных событиях (вставка/удаление в середине).
+  _hpxRebuild() {
+    bitFill(this.htree, this.hpx);
+    let k = 0, t = 0;
+    for (let i = 0; i < this._hpxN; i++) { const v = this.hpx[i]; if (v > 0) { k++; t += v; } }
+    this.hknown = k; this.htotal = t;
+  }
+  _hpxResize(n) {
+    if (n > this._hpxN) {
+      // Рост хвоста: новые строки неизвестны, BIT не меняется (нули).
+      this._hpxCap(n);
+      this.hpx.fill(0, this._hpxN, n);
+      this._hpxN = n;
+    } else {
+      for (let i = n; i < this._hpxN; i++) {
+        const v = this.hpx[i];
+        if (v > 0) { bitAdd(this.htree, i, -v); this.hknown--; this.htotal -= v; this.hpx[i] = 0; }
+      }
+      this._hpxN = n;
+    }
+  }
+  _hpxInsert(at, n) {
+    if (at < 0) at = 0;
+    if (at >= this._hpxN) { this._hpxResize(this._hpxN + n); return; }
+    this._hpxCap(this._hpxN + n);
+    this.hpx.copyWithin(at + n, at, this._hpxN);
+    this.hpx.fill(0, at, at + n);
+    this._hpxN += n;
+    this._hpxRebuild();
+  }
+  _hpxRemove(at, n) {
+    if (at < 0 || at >= this._hpxN) return;
+    if (at + n > this._hpxN) n = this._hpxN - at;
+    this.hpx.copyWithin(at, at + n, this._hpxN);
+    this.hpx.fill(0, this._hpxN - n, this._hpxN);
+    this._hpxN -= n;
+    this._hpxRebuild();
+  }
+  _hpxForget(i) {
+    if (i < 0 || i >= this._hpxN) return;
+    const v = this.hpx[i];
+    if (v <= 0) return;
+    this.hpx[i] = 0;
+    bitAdd(this.htree, i, -v);
+    this.hknown--; this.htotal -= v;
+  }
+  _hpxClear() {
+    if (this.hknown === 0) return;
+    this.hpx.fill(0, 0, this._hpxN);
+    this.htree.fill(0);
+    this.hknown = 0; this.htotal = 0;
+  }
+  // Окно → кэш: измеренные высоты жителей. O(окно), без аллокаций.
+  _hpxSyncWindow(n) {
+    if (this._hpxN !== this.count) return;
+    const f = this.first, hp = this.hpx;
+    for (let k = 0; k < n; k++) {
+      const h = this.heights[k];
+      if (!(h > 0)) continue;
+      const i = f + k;
+      if (i >= this._hpxN) break;
+      const old = hp[i];
+      if (Math.abs(h - old) <= 0.05) continue;
+      if (old === 0) this.hknown++;
+      hp[i] = h;
+      bitAdd(this.htree, i, h - old);
+      this.htotal += h - old;
+    }
+  }
+
   // ── Фазы ──────────────────────────────────────────────────────
   _measure() {
     if (this.suspended) return;
@@ -1037,10 +1204,12 @@ export class Reel {
 
   _afterHeights() {
     this._recomputeOffsets();
+    // Добор закончен — кэш полон, лишних жителей отпустить.
+    if (this._probing && this._hpxFull()) { this._probing = false; this._structDirty = true; }
     // Пересборка границ — ТОЛЬКО когда окно перестало держать запас
     // вокруг вьюпорта. Безусловная пересборка на любое изменение высот
     // давала вечный 2-цикл: засев оценкой → замер факта → пересборка.
-    const wantPad = this._vh * 0.5;
+    const wantPad = this._vh * 0.5 * Math.min(1, this._padScale);
     const below = this.winH - (this.winY + this._vh);
     const above = this.winY;
     if ((below < wantPad && this.last < this.count - 1) ||
@@ -1064,6 +1233,7 @@ export class Reel {
     let acc = 0;
     for (let k = 0; k < n; k++) { this.offsets[k] = acc; acc += this.heights[k]; }
     this.winH = acc;
+    this._hpxSyncWindow(n);
     // Офсеты сменились → трансформы жителей устарели. Перепишет write.
     this._posDirty = true;
     // Переоснование winY после смены офсетов — для ВСЕХ трёх режимов,
@@ -1215,6 +1385,7 @@ export class Reel {
       if (oldLast >= oldFirst && k >= 0 && k <= oldLast - oldFirst && this.heights[k] > 0) {
         return this.heights[k];
       }
+      if (i < this._hpxN && this.hpx[i] > 0) return this.hpx[i];
       return avg;
     };
     const CAP = 200;                      // предохранитель от мелких элементов
@@ -1224,7 +1395,7 @@ export class Reel {
     // каждая стоит и измерения, и стилей. На уровне 2 запас почти обнуляется:
     // лучше мелькнувшая пустота на краю, чем стоячий кадр.
     const padK = Brakes.level === 0 ? 1 : (Brakes.level === 1 ? 0.5 : 0.15);
-    const padPx = vh * this.padScreens * padK;
+    const padPx = vh * this.padScreens * padK * this._padScale;
     // Вниз: покрыть экран + запас, плюс то, насколько мы уже въехали
     // внутрь якорного элемента (его верх выше кромки — экранная Y отрицательна).
     const intoAnchor = Math.max(0, -(this._anchorScreenY || 0));
@@ -1241,9 +1412,18 @@ export class Reel {
     }
     if (first < 0) first = 0;
     if (last > this.count - 1) last = this.count - 1;
-    // Короткий список — монтируем весь: прокрутка и тумб точные (isExact).
-    // Тормоза не режут: при таком числе строк экономить нечего.
-    if (this.count <= this.exactMax) { first = 0; last = this.count - 1; }
+    // «Монтировать всё до exactMax строк» снято (Л-38): точному тумбу нужен не
+    // DOM, а известные высоты — их держит кэш hpx.
+    // ДОБОР: короткий список (≤ PROBE_MAX строк) с неизвестными высотами
+    // монтируется целиком ОДИН раз — замерить, — и после полного кэша окно
+    // ужимается обратно (_afterHeights). Иначе на 10 длинных сообщениях тумб
+    // был оценочным и прыгал в точный по ходу прокрутки. Длинные ленты не
+    // добираются: там цена кадра с десятками строк не стоит точности.
+    this._probing = false;
+    if (this.count <= PROBE_MAX && !this._hpxFull() && Brakes.level < 2) {
+      first = 0; last = this.count - 1;
+      this._probing = true;
+    }
     void perScreen;
 
     // Отпустить ушедших, смонтировать пришедших. Пул — у клиента.

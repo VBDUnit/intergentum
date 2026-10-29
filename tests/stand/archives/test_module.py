@@ -133,15 +133,15 @@ class ViewerStand(ArchivesStandCase):
 
 
 class PoliticsStand(ArchivesStandCase):
-    async def test_inference_addition_is_a_stub_by_type_from_bytes(self):
+    async def test_archives_reach_the_model_as_a_stub_without_own_rules(self):
+        """Правил инференса у модуля нет (решение владельца 28.10): ни один эффектор не маршрутизируется, стоковый
+        финал инференса («маршрутизатор в съедобный тип, не вышло — плашка») кладёт плашку сам."""
         import os
-        import tomllib
+        from kernel.multimodal import MultimodalError
         from tests.base import ROOT
-        with open(os.path.join(ROOT, 'modules', MODULE, '.inference_politics', 'archives.toml'), 'rb') as handle:
-            politics = tomllib.load(handle)
-        (rule,) = politics['conversion']
-        self.assertEqual(rule['action'], 'stub')
-        tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(rule['when'], format='structure', strict=True)
-        context = CheckContext(reason_depth=0, language='en')
-        self.assertIs(tree.check({'type': 'application/vnd.rar'}, context), True)
-        self.assertIsNot(tree.check({'type': 'image/png'}, context), True)
+        self.assertFalse(os.path.exists(os.path.join(ROOT, 'modules', MODULE, '.inference_politics')))
+        formats = importlib.import_module(f'modules.{MODULE}.formats')
+        for hint in formats.HINTS:
+            for target in ('text/plain', 'image/png'):
+                with self.assertRaises(MultimodalError, msg=f'{hint} → {target}'):
+                    self.kernel.multimodal.kernel_find_route_non_atomic(hint, target)

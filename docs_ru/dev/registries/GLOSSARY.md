@@ -15,10 +15,10 @@
 | События производные | 173 |
 | События модулей | 26 |
 | Ключи меты | 92 |
-| Настройки | 504 |
+| Настройки | 505 |
 | Оповещения | 232 |
 | Модули | 43 |
-| **Конфликты** | **47** |
+| **Конфликты** | **46** |
 
 ### Пропущено по правилам
 
@@ -104,14 +104,14 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_config_async` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/dev/events_catalog_scopes.md | kernel/config.py:97 |  |
 | `kernel_config_pending_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_gui.md | kernel/config.py:254, kernel/modules/context.py:469, kernel/modules/protocol.py:122 |  |
 | `kernel_configure_room_root_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:1145 |  |
-| `kernel_copy_chunk_atomic` | — | kernel/activities/manager.py:605, kernel/modules/context.py:1073, kernel/modules/protocol.py:370 |  |
-| `kernel_copy_chunk_with_content_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
+| `kernel_copy_chunk_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_files.md | kernel/activities/manager.py:605, kernel/modules/context.py:1073, kernel/modules/protocol.py:370 |  |
+| `kernel_copy_chunk_with_content_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | — |  |
 | `kernel_create_agent_activity_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/dev/events_catalog_scopes.md | kernel/activities/manager.py:875, kernel/modules/context.py:817, kernel/modules/protocol.py:257 |  |
 | `kernel_create_agent_room_atomic` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md | kernel/activities/manager.py:1137, kernel/modules/context.py:821, kernel/modules/protocol.py:259 |  |
 | `kernel_create_base_decoder_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/kernel.py:783, kernel/modules/context.py:505, kernel/modules/protocol.py:140 |  |
 | `kernel_create_base_encoder_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/kernel.py:779, kernel/modules/context.py:501, kernel/modules/protocol.py:138 |  |
 | `kernel_create_binary_chunk_from_bytes_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/activities/manager.py:640, kernel/modules/context.py:825, kernel/modules/protocol.py:261 |  |
-| `kernel_create_binary_chunk_from_file_async` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/activities/manager.py:645, kernel/modules/context.py:829, kernel/modules/protocol.py:263 |  |
+| `kernel_create_binary_chunk_from_file_async` | docs_ru/canon/architecture/kernel/architecture_010_message.md, docs_ru/canon/architecture/modules/architecture_module_files.md | kernel/activities/manager.py:645, kernel/modules/context.py:829, kernel/modules/protocol.py:263 |  |
 | `kernel_create_binary_chunk_from_held_file_async` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/activities/manager.py:653 |  |
 | `kernel_create_binary_chunk_from_remote_async` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/activities/manager.py:663 |  |
 | `kernel_create_block_from_bytes_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:288 |  |
@@ -154,7 +154,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_deserialize_value_non_atomic` | docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md | kernel/serialization/reader.py:315 |  |
 | `kernel_detach_block_file_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:1154 |  |
 | `kernel_detach_world_channel_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/channels/manager.py:298 |  |
-| `kernel_detect_content_type_or_ambiguity_async` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md, docs_ru/canon/architecture/modules/architecture_module_files.md | kernel/modules/context.py:1437, kernel/modules/protocol.py:517, kernel/multimodal/manager.py:443 |  |
+| `kernel_detect_content_type_or_ambiguity_async` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md, docs_ru/canon/architecture/modules/architecture_module_files.md, docs_ru/canon/architecture/modules/architecture_module_inference.md | kernel/modules/context.py:1437, kernel/modules/protocol.py:517, kernel/multimodal/manager.py:443 |  |
 | `kernel_detect_content_type_or_ambiguity_non_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | kernel/modules/context.py:1433, kernel/modules/protocol.py:515, kernel/multimodal/manager.py:438 |  |
 | `kernel_detect_text_encoding_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_files.md, docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | kernel/kernel.py:737, kernel/modules/context.py:477, kernel/modules/protocol.py:126 |  |
 | `kernel_discard_effector_atomic` | docs_ru/canon/architecture/kernel/architecture_043_multimodal.md | kernel/multimodal/manager.py:339 |  |
@@ -868,6 +868,19 @@ _конвенция имени ждёт вердикта — обе формы �
 | `analyzer_document_is_content` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
 | `analyzer_image_is_content` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `analyzer_text_regex_count` | docs_ru/canon/architecture/modules/architecture_module_typhon_light.md | — |  |
+| `converter_application_gzip_extract` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
+| `converter_application_pdf_extract` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
+| `converter_application_vnd_openxmlformats_officedocument_presentationml_presentation_extract` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
+| `converter_application_vnd_openxmlformats_officedocument_spreadsheetml_sheet_extract` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
+| `converter_application_vnd_openxmlformats_officedocument_wordprocessingml_document_extract` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
+| `converter_application_vnd_rar_extract` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
+| `converter_application_x_7z_compressed_extract` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
+| `converter_application_x_archive_extract` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
+| `converter_application_x_bzip2_extract` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
+| `converter_application_x_cpio_extract` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
+| `converter_application_x_tar_extract` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
+| `converter_application_x_xz_extract` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
+| `converter_application_zip_extract` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
 | `converter_document_qr_read` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
 | `converter_image_colorspace` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `converter_image_depth` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
@@ -878,19 +891,6 @@ _конвенция имени ждёт вердикта — обе формы �
 | `encoder_image_gif` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `encoder_image_jpeg` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `encoder_image_png` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
-| `extractor_application_gzip` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
-| `extractor_application_pdf` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
-| `extractor_application_vnd_openxmlformats_officedocument_presentationml_presentation` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
-| `extractor_application_vnd_openxmlformats_officedocument_spreadsheetml_sheet` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
-| `extractor_application_vnd_openxmlformats_officedocument_wordprocessingml_document` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
-| `extractor_application_vnd_rar` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
-| `extractor_application_x_7z_compressed` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
-| `extractor_application_x_archive` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
-| `extractor_application_x_bzip2` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
-| `extractor_application_x_cpio` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
-| `extractor_application_x_tar` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
-| `extractor_application_x_xz` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
-| `extractor_application_zip` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
 | `generator_document_chart` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
 | `generator_document_code` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
 | `generator_document_formula` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
@@ -1695,6 +1695,7 @@ _из §13 арх-доков модулей_
 | `limits.command_body_max` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `limits.commands_per_line` | docs_ru/canon/architecture/modules/architecture_module_safe_shell.md | — |  |
 | `limits.connect_timeout_s` | docs_ru/canon/architecture/modules/architecture_module_external_db.md | — |  |
+| `limits.copy_window_bytes` | docs_ru/canon/architecture/modules/architecture_module_safe_shell.md | — |  |
 | `limits.cortisol_cap_bytes` | docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
 | `limits.default_max_bytes_total` | docs_ru/canon/architecture/modules/architecture_module_universal_access.md | — |  |
 | `limits.default_max_tokens_total` | docs_ru/canon/architecture/modules/architecture_module_universal_access.md | — |  |
@@ -2326,7 +2327,6 @@ _канонические имена по именам арх-доков_
 - `kernel_cas_remove_unchanged_message_atomic` — есть в коде (kernel/activities/manager.py:1986), нет в доках
 - `kernel_close_all_fs_watchers_of_atomic` — есть в коде (kernel/file_watch/manager.py:139), нет в доках
 - `kernel_close_fs_watcher_atomic` — есть в коде (kernel/file_watch/manager.py:133), нет в доках
-- `kernel_copy_chunk_atomic` — есть в коде (kernel/activities/manager.py:605, kernel/modules/context.py:1073, kernel/modules/protocol.py:370), нет в доках
 - `kernel_delete_all_acts_of_atomic` — есть в коде (kernel/acts/manager.py:331), нет в доках
 - `kernel_delete_all_tools_of_atomic` — есть в коде (kernel/tools/manager.py:617), нет в доках
 - `kernel_delete_event_kinds_of_atomic` — есть в коде (kernel/events/manager.py:192), нет в доках

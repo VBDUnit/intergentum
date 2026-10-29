@@ -69,14 +69,22 @@ TyphonHeavy/Python для фасада — НЕ обязателен
 
 **Обязательные анализаторы токенов** — `get_<подсказка>_tokens`, по одному на каждую подсказку выше (§9); считают по `probe`, без полного извлечения.
 
-### `.inference_politics` — документы НЕ транслируются
+### `.inference_politics` — правило «плашка» **[🔧 v26.139; v26.141: решение владельца 28.10]**
 
-```
+Политика инференса нужна модулю, чтобы доставить его контент модели в читаемом виде (как у картинок) или чтобы перехватить тип, который провайдер принял бы нативно. Документы модели не транслируются: ни один эффектор модуля не маршрутизируется (`routable = false`), и сегодня плашку с именем файла (`[отчёт.docx]`) дал бы и стоковый финал инференса («текст — как есть; иначе маршрутизатор в съедобный тип; не вышло — плашка»). Правило модуля — на провайдера, который примет pdf нативно: правила модулей стоят раньше стокового «отдать как есть», и плашка срабатывает первой. Содержимое агент получает тулами модуля. Файл — `.inference_politics/documents.toml`, формат инференса (ТЗ 2.2г):
+
+```toml
 [[conversion]]
-when   = "chunk.type == 'application/pdf'
-          OR chunk.type startswith 'application/vnd.openxmlformats'"
+when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = [
+    "application/pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+] } }
 action = "stub"
 ```
+
+**Инвариант:** эффекторы модуля не маршрутизируются, пока модуль не хочет, чтобы его тип доезжал до модели сам; сделать конвертер маршрутизируемым — значит включить доставку, это решение канона, а не мелочь кода.
 
 ⚠ **Всегда заглушка, pdf-исключения НЕТ.** Двухсотстраничный docx в контекст — самоубийство бюджета; структура документа плоской трансляцией теряется; агенту чаще нужна **операция**, а не чтение всего.
 
@@ -979,16 +987,16 @@ svg в pdf            svgtopdf (ряд XtoY: pdftoppm/pdftotext)
 
 ## 9. Эффекторы (канон `043`)
 
-**Именование** — `<вид>_document_<операция>` (конвенция `043`). Обязательные формы без вариантов: извлекатель — `extractor_<нормализованный тип>`, анализатор токенов — `get_<нормализованная подсказка>_tokens`.
+**Именование** — `<вид>_document_<операция>` (конвенция `043`). Обязательные формы без вариантов: разбор документа — `converter_<нормализованный тип>_extract` **[🔧 v26.139]**, анализатор токенов — `get_<нормализованная подсказка>_tokens`.
 
 ### Список эффекторов модуля
 
 | имя | вид | вход → выход | execution | routable | lossy | cost | async |
 |---|---|---|---|---|---|---|---|
-| `extractor_application_pdf` | Processor (мультивыход) | `application/pdf` → `text/markdown` + вложения исходных типов | `pool_only` | false | false | 100 | да |
-| `extractor_application_vnd_openxmlformats_officedocument_wordprocessingml_document` | Processor (мультивыход) | docx → `text/markdown` + вложения | `pool_only` | false | false | 100 | да |
-| `extractor_application_vnd_openxmlformats_officedocument_presentationml_presentation` | Processor (мультивыход) | pptx → `text/markdown` + вложения | `pool_only` | false | false | 100 | да |
-| `extractor_application_vnd_openxmlformats_officedocument_spreadsheetml_sheet` | Processor (мультивыход) | xlsx → `text/markdown` + вложения | `pool_only` | false | false | 100 | да |
+| `converter_application_pdf_extract` **[🔧 v26.139]** | Converter (немаршрутизируемый, у входа несколько выходов) | `application/pdf` → `text/markdown` + вложения исходных типов | `pool_only` | false | false | 100 | да |
+| `converter_application_vnd_openxmlformats_officedocument_wordprocessingml_document_extract` | Converter (то же) | docx → `text/markdown` + вложения | `pool_only` | false | false | 100 | да |
+| `converter_application_vnd_openxmlformats_officedocument_presentationml_presentation_extract` | Converter (то же) | pptx → `text/markdown` + вложения | `pool_only` | false | false | 100 | да |
+| `converter_application_vnd_openxmlformats_officedocument_spreadsheetml_sheet_extract` | Converter (то же) | xlsx → `text/markdown` + вложения | `pool_only` | false | false | 100 | да |
 | `analyzer_document_is_content` **[🔧 v26.74: решение владельца 23.10]** | Analyzer | любой бинарный → `{'value', 'extensions'}`; офис по первым байтам — zip: синхронно семейный отвечает `document` только когда уверен | `in_process_only` | false | — | — | нет (синхронный, только шапка) |
 | `analyzer_application_pdf_is_content` и офисные `analyzer_<подсказка формата>_is_content` **[🔧 v26.74: решение владельца 23.10]** | Analyzer | любой бинарный → `{'value', 'extensions'}`; точный формат офиса — асинхронный анализатор (имена частей внутри пакета) | pdf — `in_process_only`; офисные — по реализации | false | — | — | pdf — нет; офисные — да |
 | `analyzer_document_{pages,format,encrypted}` | Analyzer | документ → число | `in_process_only` | false | — | — | нет |
@@ -1014,7 +1022,7 @@ get_application_vnd_openxmlformats_officedocument_spreadsheetml_sheet_tokens
 
 **Все эффекторы модуля — `routable=false`.** Выход растёт со входом: маршрутизатор при трансляции провайдеру развернул бы многостраничный документ прямо в промпт. Эффекторы зовутся явно — универсальным доступом по имени и правилами политик через `convert_direct`.
 
-**Извлекатель — `Processor` с мультивыходом.** Универсальный доступ находит его по имени из сигнатуры байтов, поэтому имя начинается с `extractor_` и строится из нормализованного типа. Результат — markdown-текст и бинарные вложения **в исходном виде**: картинки остаются png/jpeg-чанками, офисные векторы — svg-чанками. Для `open` и `fetch` извлекатель отдаёт markdown.
+**Разбор документа — немаршрутизируемый конвертер `converter_<тип>_extract`** **[🔧 v26.139]**. Универсальный доступ находит его по имени из сигнатуры байтов, поэтому имя строится из нормализованного типа. Результат — markdown-текст и бинарные вложения **в исходном виде**: картинки остаются png/jpeg-чанками, офисные векторы — svg-чанками. Для `open` и `fetch` извлекатель отдаёт markdown.
 
 **Разбор и сборка форматов исполняются в пуле** — извлекатели, генераторы файлов office и pdf, рендер страницы, чтение QR с фотографии. Упавший разбор не роняет процесс.
 

@@ -389,6 +389,25 @@
 .ctrl-feed[data-lod='1'] .ctrl-msg__cap,
 .ctrl-feed[data-lod='1'] .ctrl-msg__hdr { visibility: hidden; }
 
+/* LOD 1, текст — полосами (Л-38). Поддерево тела пропускается целиком:
+ * ни стилей, ни раскладки, ни отрисовки; размер — из последнего замера
+ * (contain-intrinsic-size ставит лента). Полоса на каждую строку
+ * --feed-line-h, по центру строки. Клики — как у скрытого тела: мимо. */
+.ctrl-feed[data-lod='1'] {
+  --msg-bar-h: calc(var(--feed-line-h) * 0.5);
+  --msg-bar-ink: color-mix(in oklab, transparent, var(--ink) 16%);
+}
+.ctrl-feed[data-lod='1'] .ctrl-chunk-txt[data-bars] {
+  content-visibility: hidden;
+  visibility: visible;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(to bottom,
+    var(--msg-bar-ink) 0 var(--msg-bar-h),
+    transparent var(--msg-bar-h) var(--feed-line-h));
+  background-position-y: calc((var(--feed-line-h) - var(--msg-bar-h)) / 2);
+  border-radius: var(--radius-xs, var(--radius-sm));
+}
+
 /* ── Свёрнутая группа служебных ────────────────────────────────
  * Синтетический стабильный якорь: группа определяется НАЧАЛОМ, не
  * диапазоном (НЕЛЬЗЯ-7), поэтому пополнение её не пересобирает. */
