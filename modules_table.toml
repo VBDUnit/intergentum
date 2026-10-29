@@ -1328,6 +1328,32 @@ critical = true
 "tools/catalog.py" = "7b0b5c3c0fa45fc20d67c53ed8f0157b"
 "tools/reference.py" = "8c8b45501bd1a79a59e51e0624e4530b"
 
+[recorder]
+critical = false
+
+[recorder.files]
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"breakpoints/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"breakpoints/base.py" = "049153b20e659e9d42a93cfbeaf5a124"
+"breakpoints/kinds.py" = "9fb83c95f1ae10e0d425729024432c79"
+"breakpoints/manager.py" = "2ef4c68ec49e34f67327a67fa1980335"
+"handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"handlers/lifecycle.py" = "13a579e6e515f4c06bf9cc87913838bf"
+"main.py" = "6941d338e1a84209ec781d4843ee95c2"
+"model.py" = "a2234097d625a2c5a18f700b6be733e2"
+"playback.py" = "1d357dea9d520e1d65caa30835531657"
+"public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"public/api.py" = "01ee5d60450b1613c0ab2a1beec30c05"
+"public/playback.py" = "2fea0e1f9d44fef07b78368a083f1d35"
+"public/tabs.py" = "417ce3e04e7fbbcb7696be1d4165f89c"
+"recording.py" = "af6625eb153963c6577fd27560b89082"
+"schema.py" = "331aa6c9999145f1287898f350b8aeb4"
+"seek.py" = "72a5f6079625ef18b27200e4397d30ef"
+"settings.toml" = "5c85bffb87103e2d2c65b28c79db1c93"
+"state.py" = "cbea64486e73d1f21f22bf13b7d7053b"
+"storage.py" = "1d4343c340c371832b9df3559eb885ad"
+"words.py" = "36b3a46d5d23a54cf847256ecf247f97"
+
 [roles]
 critical = true
 
