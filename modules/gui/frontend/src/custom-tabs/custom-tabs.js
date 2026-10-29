@@ -28,6 +28,9 @@
      controls { Button, TextField, TextArea, Toggle, Chip, Select, Slider, Splitter, Scrollbar, ColorField, Progress,
                 Spinner, Badge, Expander, Tabs, Tooltip } — контролы окна (lease / mount / update / release)
 
+   События вкладки (решение владельца 30.10): открыта, закрыта, видна, не видна — командой custom_tab_event, модулю
+   приходят служебным op gui.<событие> его функции вкладки.
+
    Код вкладки сломался — вкладка показывает причину. */
 
 import { Button } from '../../vendor/controls/l4/button.js';
@@ -111,8 +114,12 @@ export function createCustomTabs(mirror, commands) {
     help: (id) => { const x = byId(id); return x ? pickText(x.help) : ''; },
     color: (id) => { const x = byId(id); return x && typeof x.color === 'string' ? x.color : null; },
     source,
+    // событие вкладки → модулю служебным op gui.<событие> (opened | closed | shown | hidden)
+    event(tab, event) { return commands.send(INTENT.CUSTOM_TAB_EVENT, { module: tab.module, tab: tab.tab, event }); },
     call(tab, op, args) {
-      return commands.send(INTENT.CUSTOM_TAB_CALL, { module: tab.module, tab: tab.tab, op: String(op), args: args === undefined ? null : args, language: Lang.current() });
+      // value итога — ответ модуля как есть (бекенд кладёт его полем value ответа)
+      return commands.send(INTENT.CUSTOM_TAB_CALL, { module: tab.module, tab: tab.tab, op: String(op), args: args === undefined ? null : args, language: Lang.current() })
+        .then((r) => ({ ...r, value: r.value && typeof r.value === 'object' && 'value' in r.value ? r.value.value : null }));
     },
     savedState: (id) => saved.get(id),
     saveState: (id, v) => saved.set(id, v),
@@ -206,10 +213,29 @@ function createTabContent(id, tabs, mirror) {
   const offTabs = tabs.watch(() => { const next = tabs.byId(id); if (!next || !tab || next.native !== tab.native || next.module !== tab.module) mount(); else tab = next; });
   mount();
 
+  // События вкладки модулю: открыта, закрыта, видна, не видна (соседняя вкладка панели, панель спрятана, браузер
+  // свёрнут). Одно и то же подряд не шлётся.
+  const first = tabs.byId(id);
+  if (first) tabs.event(first, 'opened');
+  let shownByPanel = false, sent = null;
+  const syncShown = () => {
+    const now = shownByPanel && !document.hidden ? 'shown' : 'hidden';
+    const tb = tabs.byId(id);
+    if (now === sent || !tb) return;
+    sent = now;
+    tabs.event(tb, now);
+  };
+  document.addEventListener('visibilitychange', syncShown);
+
   return {
     el: root,
+    onShow() { shownByPanel = true; syncShown(); },
+    onHide() { shownByPanel = false; syncShown(); },
     destroy() {
       alive = false;
+      document.removeEventListener('visibilitychange', syncShown);
+      const tb = tabs.byId(id);
+      if (tb) tabs.event(tb, 'closed');
       unmount();
       if (offFrames) offFrames();
       offTabs(); offLang(); themeObs.disconnect();

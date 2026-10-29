@@ -56,6 +56,9 @@ export const NOTICE = Object.freeze({
   // Вкладки модулей (.gui/custom_tabs/<имя>/): { tabs: [{ id, module, tab, title, help, icon, icon_type, order, color,
   //   native }] } — реестр целиком (первый раз — в hello, поле custom_tabs); title, help — банками языков
   CUSTOM_TABS: 'custom_tabs',
+  // личное: окно показывает запись модуля { module, recording, position, title, check_s } или null — снова живой мир
+  // (первый раз — в hello, поле playback)
+  PLAYBACK: 'playback',
 });
 
 export const STATUS = Object.freeze({ DONE: 'done', ACCEPTED: 'accepted', REFUSED: 'refused', ERROR: 'error' });
@@ -188,6 +191,17 @@ export const INTENT = Object.freeze({
   //   custom_tab_call { module, tab, op, args, language } → value: { value } — ответ модуля как есть
   //   отказы: no_tab · no_function · failed (функция упала; text — причина) · bad_command (op — не строка)
   CUSTOM_TAB_CALL: 'custom_tab_call',
+  // События вкладки модуля → модулю служебным op gui.<событие> (решение владельца 30.10)
+  //   custom_tab_event { module, tab, event: opened | closed | shown | hidden } → value: {}
+  CUSTOM_TAB_EVENT: 'custom_tab_event',
+  // Окно закрывает страницу — модулям, которых оно касалось, gui.window_gone сразу (не дожидаясь срока)
+  BYE: 'bye',
+  // Воспроизведение записи модуля в окне (уведомление playback): кадры у модуля через gui и выход к живому миру
+  //   playback_frames { fresh } → value: { reset, frames: [байты кадров], more, position } | { gone: true }
+  //   playback_leave {} → value: {}
+  //   отказы: no_playback · no_function · failed
+  PLAYBACK_FRAMES: 'playback_frames',
+  PLAYBACK_LEAVE: 'playback_leave',
 });
 
 // Команды-тулы: ответ accepted, итог — уведомлением command_result (канон: все файловые операции, создание агента,
