@@ -18,11 +18,14 @@
 
 Ожидаемый отказ (не картинка, вектор там, где нужен растр, нет такого кадра, битый файл, сырьё без меты) —
 ответ-структура `{'error': код}`: кадр показывает человеку свою надпись по коду. Исключение — только поломка (неизвестная `op` —
-ошибка вызывающего кода): gui отвечает 502 и пишет оповещение (договор gui, ответ 27.10 п. 8)."""
+ошибка вызывающего кода): gui отвечает 502 и пишет оповещение (договор gui, ответ 27.10 п. 8).
+
+Эффекторам идёт сам чанк из кадра (`api.chunk`, ответ сессии gui 28.10): тело в память не копируется; формат — по
+шапке, прочитанной окном."""
 from kernel.entities.meta import AREA_SEMILOCAL, MetaKey
 from kernel.multimodal import EffectorExecutionError
 from modules.images import formats, measure, raw, state
-from modules.images.tools.common import effector, save
+from modules.images.tools.common import effector, save, typed
 from modules.images.lib import microimg
 
 OPS = ('png', 'svg', 'frame', 'info')
@@ -41,9 +44,9 @@ class _Refused(Exception):
         self.code = code
 
 
-async def _chunk(api):
-    data = bytes(await api.read_all_async())
-    return state.CTX.kernel_create_binary_chunk_from_bytes_atomic(data, type_hint=api.type_hint, extension='bin'), data
+async def _head(chunk):
+    """Шапка чанка окном: формат узнаётся по ней, тело целиком в память не поднимается."""
+    return bytes(await chunk.read_async(0, min(formats.HEAD, chunk.size)))
 
 
 def _raw_image(api, data, chunk_id):
@@ -64,11 +67,10 @@ def _format(data):
     return fmt
 
 
-async def _decoded(chunk, data):
-    fmt = _format(data)
+async def _decoded(chunk, fmt):
     if fmt.vector:
         raise _Refused(NOT_RASTER)
-    decoded = await effector(f'decoder_image_{fmt.name}').invoke_async(chunk)
+    decoded = await effector(f'decoder_image_{fmt.name}').invoke_async(typed(chunk, fmt))
     return await raw.read(decoded)
 
 
@@ -80,9 +82,10 @@ async def _render(chunk_id, op, args, api):
     if api.type_hint in formats.RAW_HINTS:
         image = _raw_image(api, bytes(await api.read_all_async()), chunk_id)
         return await _show(op, args, image, image.frames[0].meta.pixel_format)
-    chunk, data = await _chunk(api)
+    chunk = api.chunk
+    fmt = _format(await _head(chunk))
     if op == 'info':
-        fmt = _format(data)
+        data = await _bytes(chunk)                       # число кадров gif и их длительности — проход по файлу
         m = measure.from_data(data)
         durations = []
         if not fmt.vector and m.frame_count > 1:
@@ -90,11 +93,11 @@ async def _render(chunk_id, op, args, api):
         return STRUCT, {'width_px': m.width_px, 'height_px': m.height_px, 'frame_count': m.frame_count,
                         'durations_ms': durations, 'format': m.format}
     if op == 'svg':
-        if _format(data).name not in ('emf', 'wmf'):
+        if fmt.name not in ('emf', 'wmf'):
             raise _Refused(NOT_METAFILE)
-        made = await effector('converter_image_metafile_to_svg').invoke_async(chunk)
+        made = await effector('converter_image_metafile_to_svg').invoke_async(typed(chunk, fmt))
         return 'image/svg+xml', await _bytes(made)
-    return await _show(op, args, await _decoded(chunk, data), _format(data).name)
+    return await _show(op, args, await _decoded(chunk, fmt), fmt.name)
 
 
 async def _show(op, args, image, fmt):

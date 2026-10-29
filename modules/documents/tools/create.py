@@ -12,7 +12,7 @@ docx — `paragraph:<N>`; pptx — `slide:<N>`."""
 from kernel.tools import ToolArgument
 from modules.documents import formats, state, texts
 from modules.documents.tools.common import (Refusal, argument_text, choice, descriptor, document, effector, extractor,
-                                            parse_yaml, refusing, single)
+                                            parse_yaml, refusing, single, typed)
 
 TARGETS = ('docx', 'pptx', 'xlsx', 'pdf')
 CONVERT_TARGETS = ('markdown', 'html', 'docx', 'pptx', 'xlsx', 'pdf')
@@ -87,6 +87,7 @@ async def convert_document(file_path, to):
         return await _office(target, text, _markup(text))
     if fmt.name == target:
         raise Refusal(texts.text('same_format', name=chunk.visible_name, format=fmt.name))
+    chunk = typed(chunk, fmt)
     if target == 'pdf':
         return await effector('converter_document_to_pdf').invoke_async(chunk)
     markup = 'html' if target in ('html', 'pptx', 'xlsx') else 'markdown'
@@ -99,7 +100,7 @@ async def convert_document(file_path, to):
 async def _pdf(chunk):
     if await formats.recognize_chunk(chunk) is not formats.PDF:
         raise Refusal(texts.text('not_pdf', name=chunk.visible_name))
-    return chunk
+    return typed(chunk, formats.PDF)
 
 
 def _ranges(value):
