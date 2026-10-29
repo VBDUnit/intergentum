@@ -79,7 +79,7 @@ def effectors(settings, normalize):
     extract = (PASSWORD, Field('members', 'list', default=[]), Field('identifiers', 'list', default=[]),
                Field('source', 'str', default=''))
     made = [Converter(name=f'converter_{normalize(fmt.hint)}_extract', session=ExtractSession,
-                      pairs={fmt.hint: formats.MEMBER_HINT}, universality=UNIVERSAL_BINARY, routable=False,
+                      output_types=(formats.MEMBER_HINT,), universality=UNIVERSAL_BINARY, routable=False,
                       lossy=False, execution=EXECUTION_POOL_ONLY, cost=100, max_duration=UNPACK_DURATION,
                       parameters=extract)
             for fmt in formats.ALL]

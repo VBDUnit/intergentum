@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль универсальных инференсных эффекторов (арх inference_effectors §13).
+
+[module]
+name = "inference_effectors"
+requires_modules = ["inference"]
+
+[messages]
+#@ title = { ru = "Чанков в одном сообщении", en = "Chunks per message" }
+#@ help = { ru = "Сколько входных чанков эффектор кладёт в одно сообщение агенту служебной комнаты. Все сообщения появляются в ленте разом.", en = "How many input chunks the effector puts into one message for the service room agent. All messages appear in the feed at once." }
+#@ type = "int"
+#@ default = 16
+chunks_per_message = 16
+
+[analyzer]
+#@ title = { ru = "Переспросов анализатора", en = "Analyzer re-asks" }
+#@ help = { ru = "Сколько раз анализатор переспрашивает модель, если в ответе не нашлось одного числа. Потом — ошибка.", en = "How many times the analyzer asks the model again when the answer has no single number. Then it fails." }
+#@ type = "int"
+#@ default = 3
+max_reasks = 3
+
+[limits]
+#@ title = { ru = "Срок ответа модели, с", en = "Model answer timeout, s" }
+#@ help = { ru = "Сколько ждать один ответ модели. Время паузы системы не считается.", en = "How long to wait for one model answer. Time while the system is paused does not count." }
+#@ type = "int"
+#@ default = 300
+answer_timeout_sec = 300

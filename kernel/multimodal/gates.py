@@ -180,8 +180,18 @@ def _check_kind_specific(name, effector):
         if not isinstance(effector.lossless_compression, bool) or not isinstance(effector.lossy_compression, bool):
             _refuse(name, 'кодировщик объявляет, поддерживает ли сжатие без потерь и с потерями (оба — булевы)')
     if isinstance(effector, Converter):
+        if effector.universality != NOT_UNIVERSAL:
+            # Универсальный конвертер (арх 043, v26.142): вход любой по универсальности — пар нет, только типы выхода.
+            if effector.pairs:
+                _refuse(name, 'универсальный конвертер пар не объявляет — только типы выхода (output_types)')
+            if not effector.output_types:
+                _refuse(name, 'универсальный конвертер объявляет типы выхода (output_types)')
+            return
         if not effector.pairs:
             _refuse(name, 'конвертер объявляет пары «тип входа → тип выхода»')
+        if effector.bare_outputs:
+            _refuse(name, 'типы выхода без пар (output_types) — только у универсального конвертера; обычный '
+                          'объявляет пары «тип входа → тип выхода»')
         sources = [source for source, _ in effector.pairs]
         if effector.routable and len(sources) != len(set(sources)):
             _refuse(name, 'у маршрутизируемого конвертера у входа один выход: несколько выходов у входа — только '

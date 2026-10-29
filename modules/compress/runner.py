@@ -107,15 +107,18 @@ def _empty(entry):
 class CompressionRun:
     """Один прогон эффективной политики над набором сообщений. `context_meta` — мета контекста вызова (что хотели
     узнать): шаблоны видят её как `{{chunk.meta.*}}` поверх меты чанка; `model_selector` — модель LLM-действий на
-    этот вызов поверх политики (TODO арх §18 v26.36)."""
+    этот вызов поверх политики (TODO арх §18 v26.36); `target_activity_id` — чью ленту жмут: LLM-действиям он уходит
+    параметром, по нему `same_as_target` берёт модель этого агента (арх inference_effectors §9, v26.142)."""
 
-    def __init__(self, ctx, policy, messages, *, excluded=None, context_meta=None, model_selector=None):
+    def __init__(self, ctx, policy, messages, *, excluded=None, context_meta=None, model_selector=None,
+                 target_activity_id=None):
         """`messages` — живые или свободные сообщения либо снимки ленты; у снимков несжимаемые называет вызывающий
         (`excluded` — id, решённые по живым сообщениям): у снимка нет двери меты, правило ядра на нём не спросить."""
         self._ctx = ctx
         self._policy = policy
         self._context_meta = dict(context_meta or {})
         self._model_selector = model_selector
+        self._target_activity_id = target_activity_id
         self._entries = []
         for message in messages:
             protected = message.id in excluded if excluded is not None else is_disabled(message)
@@ -353,6 +356,8 @@ class CompressionRun:
         selector = self._model_selector if self._model_selector is not None else action.model_selector
         if action.model_selector is not None and selector is not None:
             parameters['model_selector'] = selector
+            if self._target_activity_id is not None:
+                parameters['target_activity_id'] = self._target_activity_id.value
         return parameters
 
     async def _process_async(self, action, chunks, where):

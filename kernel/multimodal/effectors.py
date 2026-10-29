@@ -325,12 +325,16 @@ class Converter(Effector):
 
     Последовательностью у одного входа может быть несколько выходов (разбор контейнера: pdf → markdown, pdf → png, …;
     решение владельца 28.10) — только у немаршрутизируемого: маршрутизатор зовёт звено без ожидаемого выхода, и ребро
-    обязано однозначно следовать из входа (гейт)."""
+    обязано однозначно следовать из входа (гейт).
+
+    Универсальный конвертер (`universality` ≠ `not_universal`) пар не объявляет — только типы выхода `output_types`
+    (LLM-конвертер «любой контент → текст»; арх 043, v26.142): вход у него любой по универсальности. Пары у
+    универсального и типы выхода мимо пар у обычного — отказ гейта."""
 
     KIND = KIND_CONVERTER
-    __slots__ = ('_pairs',)
+    __slots__ = ('_pairs', '_bare_outputs')
 
-    def __init__(self, *, pairs=None, **passport):
+    def __init__(self, *, pairs=None, output_types=(), **passport):
         items = tuple(pairs.items()) if isinstance(pairs, dict) else tuple(pairs or ())
         for item in items:
             if not isinstance(item, tuple) or len(item) != 2:
@@ -339,8 +343,10 @@ class Converter(Effector):
         for item in items:
             if item not in unique:
                 unique.append(item)
+        bare = _hints(output_types)
         super().__init__(input_types=tuple(dict.fromkeys(source for source, _ in unique)),
-                         output_types=tuple(dict.fromkeys(target for _, target in unique)), **passport)
+                         output_types=tuple(dict.fromkeys([target for _, target in unique] + list(bare))), **passport)
+        self._bare_outputs = bool(bare)
         self._pairs = tuple((source.casefold() if isinstance(source, str) else source,
                              target.casefold() if isinstance(target, str) else target) for source, target in unique)
 
@@ -348,6 +354,11 @@ class Converter(Effector):
     def pairs(self):
         """Кортеж пар `(тип входа, тип выхода)` в порядке объявления, без повторов."""
         return self._pairs
+
+    @property
+    def bare_outputs(self):
+        """Объявлены ли типы выхода без пар (`output_types`) — так делает только универсальный конвертер."""
+        return self._bare_outputs
 
 
 class Generator(Effector):

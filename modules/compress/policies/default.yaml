@@ -5,7 +5,7 @@
 # Фазы — по канон-шкале: 1 — замены на месте, 2 — дайджест, 3 — потери (мелкие тексты склеиваются кусками, середина
 # каждого длинного текста вырезается; склейка берёт только тексты короче порога обрезки — иначе склеенное склеивалось бы
 # снова на каждой итерации и до обрезки не доходило).
-# LLM-действиям нужен эффектор processor_any_llm (модуль инференсных эффекторов); без него они пропускаются
+# LLM-действиям нужен эффектор converter_any_llm (модуль инференсных эффекторов); без него они пропускаются
 # (processor: skip_action — заглушка вместо всего текста была бы хуже любой обрезки), и сжатие идёт алгоритмом фазы 3.
 
 meta:
@@ -36,7 +36,7 @@ phases:
       - meta: { name: extract_long_texts }
         kind: REPLACE_EACH
         chunk_assertion: { assert: chunk.is_text_with_length_in_range, min: 8000, max: 2147483647 }
-        effector: processor_any_llm
+        effector: converter_any_llm
         on_missing: { processor: skip_action }
         model_selector: same_as_target
         batch_limits:
@@ -82,7 +82,7 @@ phases:
       - meta: { name: digest_texts }
         kind: MERGE_TO_ONE
         chunk_assertion: { assert: chunk.is_text_with_length_in_range, min: 0, max: 2147483647 }
-        effector: processor_any_llm
+        effector: converter_any_llm
         on_missing: { processor: skip_action }
         model_selector: same_as_target
         batch_limits:

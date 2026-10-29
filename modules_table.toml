@@ -23,7 +23,7 @@ critical = false
 "assertions/archive.py" = "93eb29cb25cef36a5e2ceeee8ed4b476"
 "effectors/common.py" = "8f0cd1805ed9b6592315ab56db751ba9"
 "effectors/inspect.py" = "300111c3190587582ce58cbcab222612"
-"effectors/pack.py" = "2a0769f1366097807a924d865d05c10c"
+"effectors/pack.py" = "fe9d297586450235a677105030bc24b6"
 "effectors/recognize.py" = "d087deec9b37e289594895cf90f1af0b"
 "engine.py" = "9e95574974c860c2b303282ea79d858c"
 "formats.py" = "2b327c51cad9b7ce5cb0087cd9bcd2e0"
@@ -144,6 +144,33 @@ critical = true
 "schema.py" = "740f31b5758dcb8181e682f3556f822c"
 "settings.toml" = "61a98ff4a6ecf09caef6ab1e076b4b06"
 "state.py" = "63ff62d49fde453647655f3583ae033b"
+
+[compress]
+critical = true
+
+[compress.files]
+".gui/activity_menu/compress.toml" = "103348d429b213ab52b02e16d98603ca"
+".gui/rights/compress.yaml" = "7ead48c97e98f23594cd70bd260b3d01"
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"aggregators.py" = "11fc5441b52808ec3abb115366e5fa42"
+"catalog.py" = "d646030c102964366baef2131dfaf678"
+"feed.py" = "89ed7767e050aabad8cc3620cd9a5a2a"
+"handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"handlers/results.py" = "e1b260ca3f08d3888e21bd5bb2bec2dc"
+"main.py" = "92a99003c3713c52d81d5756fbb35e1a"
+"policies/default.yaml" = "eac0fec8cfb4bc08048da738ec7a7870"
+"policy.py" = "57f846473c18f0e2323ef0fe89840831"
+"public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"public/api.py" = "be0c4c0133fe05193fd36f31e0f6cbd2"
+"public/gui.py" = "06b93e0ae9251b2dee53d3f9b6620b1b"
+"report.py" = "e71f109367011c15bf7eaddd8e303a31"
+"runner.py" = "586e6328819251b04ff9fc454a10d872"
+"schema.py" = "8da21be8f60b5db58fc0fcbd49928ee7"
+"settings.toml" = "2717ea15c8f64128d4c7e71765314dad"
+"state.py" = "f58536fb3830f4603c6dad74e92b3fa0"
+"texts.py" = "d2ea775295ab476bf5e43185b33314ca"
+"tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"tools/compress_context.py" = "27ddbdf61cc73fd2ac105359c55459dc"
 
 [documents]
 critical = false
@@ -306,7 +333,7 @@ critical = true
 "acts/vdisk.py" = "dd1348a55eb2c03247344f32abb07494"
 "acts/vdisk_host.py" = "e268289557bd599546e0d27052682f58"
 "assertions/files.py" = "c74df431a46c66d3a4920a953eaaacc0"
-"effectors/converters.py" = "7b19ba5139d930d7b73c31c970cfc93b"
+"effectors/converters.py" = "a251fecb9d0f3b25fa5e7afed57c4929"
 "feed.py" = "9df546fb9917ab282e567cec35332518"
 "fuzzy.py" = "d5db7396f56c6bb77df7d4daa01f63c9"
 "globbing.py" = "883f9c50117a0ea9a7c9e4e38f2190bc"
@@ -1027,6 +1054,25 @@ critical = true
 "tools/diagnostics.py" = "eebfc1e47da31f12fb9b10466f5bea17"
 "tools/finish_task.py" = "7242883896b886e29e9c298515ea5d4b"
 "tools/open_attachment.py" = "2e2130b42980cc48955e460f8553a332"
+
+[inference_effectors]
+critical = true
+
+[inference_effectors.files]
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"effectors/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"effectors/llm.py" = "10e2577e68d001a5dd1e6a830a7d0a3b"
+"handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"handlers/inference_events.py" = "8cdb500968ee363c61e0f4f988db4f4c"
+"handlers/lifecycle.py" = "91e50c1247182b1f1953cf85dbc2fc9b"
+"handlers/snapshots.py" = "1af214ffc9d6a7c36b24dd1cf2585f35"
+"judge.py" = "e7e6a334e3b1f8a79633aedd3aefc3fa"
+"main.py" = "5ba5a556dc109fcf2af2f3022d713736"
+"room.py" = "148ea41ea0a276911fd88d8908df0c4e"
+"schema.py" = "b425ea84f50da41d783b0b5aa0183092"
+"settings.toml" = "58d96e6079c42d8f28a07973154837c0"
+"state.py" = "b9359c9e0d847a1485905ad5a353f9f5"
+"texts/reask.toml" = "9718629862ecd0c87a2ef8cfc2f5d5d6"
 
 [mcp_tools]
 critical = true

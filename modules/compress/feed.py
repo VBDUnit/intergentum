@@ -150,10 +150,10 @@ async def _watch(ctx, operation, done):
                 f'операция продолжается', 'limit': limits.max_duration_sec})
 
 
-async def _machine(ctx, policy, frozen, excluded, model_selector):
+async def _machine(ctx, policy, frozen, excluded, model_selector, target_activity_id):
     effective = await catalog.build_effective_policy_async(ctx, policy)
-    return await runner.CompressionRun(ctx, effective, frozen, excluded=excluded,
-                                       model_selector=model_selector).run_async()
+    return await runner.CompressionRun(ctx, effective, frozen, excluded=excluded, model_selector=model_selector,
+                                       target_activity_id=target_activity_id).run_async()
 
 
 async def compress_feed(activity_id, from_message_id=None, to_message_id=None, policy=None, model_selector=None):
@@ -186,7 +186,8 @@ async def _compress_async(ctx, activity_id, from_message_id, to_message_id, reso
                 return reports.CompressionReport(policy=resolved.name, outcome=reports.DONE,
                                                  reason='лента пуста').as_value()
             operation.handle = ctx.kernel_spawn_task_non_atomic(_machine, ctx, resolved, frozen, excluded,
-                                                                model_selector, name='compress.feed.machine',
+                                                                model_selector, activity_id,
+                                                                name='compress.feed.machine',
                                                                 awaited=True)
             if operation.dead:
                 operation.handle.cancel()

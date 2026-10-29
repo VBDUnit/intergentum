@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Переспросы анализатора (арх §9.4): вариативные куски {a|b} рендерит ядро; {{numbers}} — найденные числа.
+
+[en]
+many_numbers = "{Your answer has several numbers|I see more than one number in your answer|Your reply is ambiguous: it contains several numbers}: {{numbers}}. {Which one do you mean?|Which of them is your answer?|Which one is it?} {Reply with exactly one number and nothing else.|Answer with a single number only, no words.|Give just one number, without any other text.}"
+no_number = "{I could not find a number in your answer.|Your answer has no number.|There is no number in your reply.} {Reply with exactly one number and nothing else.|Answer with a single number only, no words.|Give just one number, without any other text.}"
+
+[ru]
+many_numbers = "{В ответе несколько чисел|Вижу в ответе больше одного числа|Ответ неоднозначен: в нём несколько чисел}: {{numbers}}. {Какое из них ты имеешь в виду?|Какое из них — ответ?|Какое именно?} {Ответь ровно одним числом и больше ничем.|Ответь одним числом, без слов.|Дай только одно число, без другого текста.}"
+no_number = "{Не нашёл в ответе числа.|В ответе нет числа.|В твоём ответе нет ни одного числа.} {Ответь ровно одним числом и больше ничем.|Ответь одним числом, без слов.|Дай только одно число, без другого текста.}"
