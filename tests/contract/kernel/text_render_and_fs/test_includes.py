@@ -13,6 +13,7 @@ import os
 
 from kernel.includes import (IncludeCache, IncludeCycleError, IncludeLimitError, IncludeMissingError,
                              IncludeNotCachedError, IncludeOptions, IncludeOutsideRootError)
+from tests._support import world
 from tests.contract.kernel.text_render_and_fs import samples
 from tests.contract.kernel.text_render_and_fs._support import (RenderAsyncContractCase, as_module, count_act_runs)
 
@@ -268,8 +269,8 @@ class RootTest(RenderAsyncContractCase):
             await self.expand('@~/notes.md')
 
     async def test_symbolic_link_inside_the_root_is_refused(self):
-        os.symlink(self.secret, os.path.join(self.root, 'link.md'))
-        os.symlink(self.outer, os.path.join(self.root, 'away'))
+        world.symlink(self.secret, os.path.join(self.root, 'link.md'))
+        world.symlink(self.outer, os.path.join(self.root, 'away'))
         for text in ('@link.md', '@away/secret.md'):
             with self.subTest(text=text):
                 with self.assertRaises(IncludeOutsideRootError):
