@@ -68,13 +68,22 @@ def single(chunks, argument='file_path'):
     return chunks[0]
 
 
+def typed(chunk, fmt):
+    """Чанк с подсказкой своего формата по байтам: эффекторы принимают вход по подсказке, а у вынутого из архива
+    (`application/octet-stream`) или пришедшего с чужой подсказкой она другая. Копия на том же блоке
+    (`kernel_copy_chunk_atomic`): байты не читаются и не копируются."""
+    if (chunk.type_hint or '').casefold() == fmt.hint:
+        return chunk
+    return state.CTX.kernel_copy_chunk_atomic(chunk, type_hint=fmt.hint)
+
+
 async def document(chunks, argument='file_path'):
     """Один чанк-документ → `(чанк, формат)`; не документ — отказ."""
     chunk = single(chunks, argument)
     fmt = None if not hasattr(chunk, 'try_read') else await formats.recognize_chunk(chunk)
     if fmt is None:
         raise Refusal(texts.text('not_document', name=chunk.visible_name))
-    return chunk, fmt
+    return typed(chunk, fmt), fmt
 
 
 def effector(name):
