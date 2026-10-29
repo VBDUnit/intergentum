@@ -109,6 +109,66 @@ class AttachmentTest(PipelineCase):
         self.assertEqual(len(self.children()), 1)
         self.assertEqual(self.meta_of(self.answers()[0])['recognizer.args'], f'files={name}')
 
+    def attach(self, *texts):
+        message = Message(tuple(TextChunk(text, extension='txt') for text in texts), author=self.root)
+        with as_module(TESTER):
+            self.acts.kernel_add_message_atomic(self.agent_id, message)
+        return [chunk.visible_name for chunk in message.chunks_non_atomic()]
+
+    def refusal(self):
+        answers = self.answers()
+        self.assertEqual(len(answers), 1)
+        self.assertTrue(self.meta_of(answers[0])['recognizer.refused'])
+        self.assertEqual(self.children(), ())
+        return self.text_of(answers[0])
+
+    def test_list_of_names_is_one_name_per_line(self):
+        """Список, разобранный колеёй (вольный JSON), — как имена по одному на строку."""
+        self.right(self.agent_id, 'show')
+        first, second = self.attach('один', 'два')
+        self.say(self.agent_id, call('show', '{"files": ["%s", "%s"]}' % (first, second)))
+        self.assertEqual(len(self.children()), 1)
+        self.assertFalse(self.meta_of(self.answers()[0]).get('recognizer.refused'))
+
+    def test_json_array_text_is_a_list(self):
+        """Массив нативного вызова провайдера доходит текстом `["a", "b"]` (кавычки `"` в имени чанка невозможны)."""
+        self.right(self.agent_id, 'show')
+        first, second = self.attach('один', 'два')
+        self.say(self.agent_id, call('show', '{"files": "[\\"%s\\", \\"%s\\"]"}' % (first, second)))
+        self.assertEqual(len(self.children()), 1)
+        self.assertFalse(self.meta_of(self.answers()[0]).get('recognizer.refused'))
+
+    def test_native_array_through_the_call_printer(self):
+        """Нативный вызов провайдера: инференс печатает массив текстом (`argument_text`) генератором ядра, распознаватель
+        разбирает напечатанное — список вложений доходит целым."""
+        self.right(self.agent_id, 'show')
+        first, second = self.attach('один', 'два')
+        with as_module(TESTER):
+            text = self.kernel.kernel_generate_tool_call_text_atomic(
+                'show', (('files', '["%s", "%s"]' % (first, second)),))
+        self.say(self.agent_id, text)
+        self.assertEqual(len(self.children()), 1)
+        self.assertEqual(self.meta_of(self.answers()[0])['recognizer.args'], f'files={first}\n{second}')
+
+    def test_file_path_is_refused_as_a_file(self):
+        """Путь файловой системы — не вложение: отказ с советом прочитать файл тулом (044 v26.53-dq)."""
+        for path in ('/home/u/a.pdf', './a.pdf', 'docs/a.pdf', 'C:\\\\x\\\\a.pdf'):
+            with self.subTest(path=path):
+                self.agent_id = self.agent()
+                self.right(self.agent_id, 'show')
+                self.say(self.agent_id, call('show', '{"files": "%s"}' % path))
+                text = self.refusal()
+                self.assertIn('read_binary_file', text)
+                self.assertIn(path.replace('\\\\', '\\'), text)
+
+    def test_broken_list_is_refused_as_a_list(self):
+        for value in ('"[\\"a.txt\\", "', '["a.txt", 1]', '[["a.txt"]]'):
+            with self.subTest(value=value):
+                self.agent_id = self.agent()
+                self.right(self.agent_id, 'show')
+                self.say(self.agent_id, call('show', '{"files": %s}' % value))
+                self.assertIn('list of attachments', self.refusal())
+
 
 class GateTest(PipelineCase):
     def test_foreign_author_gets_nothing(self):

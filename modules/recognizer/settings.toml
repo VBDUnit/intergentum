@@ -364,3 +364,9 @@ stub_template = { ru = "<{здесь были|тут были} валидные 
 #@ help = { ru = "Спит, пока в системе нет модуля зацикливаний.", en = "Sleeps while the system has no loop guard module." }
 #@ default = true
 enabled = true
+
+[attachments]
+#@ title = { ru = "Ленточные точки в именах вложений", en = "Feed points in attachment names" }
+#@ help = { ru = "Модель видит вложения и как файлы по этим путям; такая запись — имя вложения: префикс отрезается, дальше поиск как по голому имени. Любой другой путь со слешем — файл, а не вложение: отказ с советом прочитать его тулом.", en = "The model also sees attachments as files under these paths; such a record is an attachment name: the prefix is cut off and the search goes on as for a bare name. Any other path with a slash is a file, not an attachment: a refusal advising to read it with a tool." }
+#@ type = "list"
+feed_point_prefixes = ["/mnt/feed/", "/mnt/temp/", "/mnt/results/"]
