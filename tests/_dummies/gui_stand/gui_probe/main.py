@@ -17,6 +17,13 @@ _NAMES = []
 VIEW_CALLS = []
 #: Контекст пробника — бекенд просмотрщика читает файлы им, как любой код модуля.
 _CTX = [None]
+#: Модель пробной вкладки `counter`: ключ → значение; версия изменения каждого ключа; часы версий. Состояние модуля в
+#: кадрах — I `{v, model}`, P `{v, set}` (ключи, изменённые после версии прошлого кадра этого контекста захвата).
+_MODEL = {}
+_VERSIONS = {}
+_CLOCK = [0]
+#: Вызовы функции вкладки (тест).
+TAB_CALLS = []
 
 
 def _always():
@@ -120,6 +127,31 @@ async def gui_probe_viewer_render(chunk_id, op, args, api):
     return 'text/plain', f'fn {op} {api.size}'.encode()
 
 
+def _model_set(key, value):
+    _CLOCK[0] += 1
+    _MODEL[key] = value
+    _VERSIONS[key] = _CLOCK[0]
+
+
+async def gui_custom_tab_call(tab, op, args, context, *, action=None):
+    """Вкладка `counter`: `set {key, value}` — значение модели; `press` — счётчик нажатий; `say {target}` — сообщение
+    цели пультом; `boom` — поломка."""
+    TAB_CALLS.append((tab, op, args, dict(context)))
+    if op == 'set':
+        _model_set(str(args['key']), args['value'])
+        return {'v': _CLOCK[0]}
+    if op == 'press':
+        _model_set('presses', _MODEL.get('presses', 0) + 1)
+        return {'presses': _MODEL['presses']}
+    if op == 'say':
+        outcome = await action.run_tool_async('send_message_interroom', {'target_activity_id': args['target'],
+                                                                         'text': 'said by tab'})
+        return outcome['status']
+    if op == 'boom':
+        raise RuntimeError('probe tab broke')
+    return None
+
+
 def subscribe_palette_items_changed_event_atomic(handler):
     LISTENERS.append(handler)
 
@@ -136,7 +168,7 @@ def fire(palette):
 
 FUNCTIONS = (gui_activity_settings_get, gui_activity_setting_get, gui_activity_settings_set, gui_activity_menu_state,
              gui_activity_menu_click, gui_palette_items, gui_palette_targets, gui_palette_drop, gui_probe_viewer_render,
-             gui_probe_view_render)
+             gui_probe_view_render, gui_custom_tab_call)
 
 
 ATOMIC = (subscribe_palette_items_changed_event_atomic, unsubscribe_palette_items_changed_event_atomic)
@@ -147,6 +179,11 @@ def init(ctx):
     CALLS.clear()
     LISTENERS.clear()
     VIEW_CALLS.clear()
+    TAB_CALLS.clear()
+    _MODEL.clear()
+    _VERSIONS.clear()
+    _CLOCK[0] = 0
+    _model_set('value', 0)
     _CTX[0] = ctx
     SLOW.clear()
     _NAMES.clear()
@@ -167,11 +204,14 @@ def unload(ctx):
 
 
 def get_i_state(ctx, capture, tool_activities):
-    return None
+    return {'v': _CLOCK[0], 'model': dict(_MODEL)}
 
 
 def get_p_state(ctx, capture, tool_activities, prev_i, prev_p_list):
-    return None
+    last = prev_p_list[-1] if prev_p_list else prev_i
+    if last is None or last['v'] == _CLOCK[0]:
+        return None
+    return {'v': _CLOCK[0], 'set': {key: _MODEL[key] for key, version in _VERSIONS.items() if version > last['v']}}
 
 
 def restore_state(ctx, i_state, p_state_list, load_params):

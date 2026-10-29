@@ -7,7 +7,7 @@
    сообщение в ленту этого тула (намерение send_message окна, права — распознаватель). Состояние тула — в его ленте.
 
    Где живёт вид, решает бекенд (поле native реестра, настройка модуля gui [views].trusted): доверенный модуль — прямо в
-   странице окна (быстро, наши контролы и LOD как у всего окна); прочие — в песочнице (tool-view-sandbox.js) с тем же
+   странице окна (быстро, наши контролы и LOD как у всего окна); прочие — в песочнице (core/sandbox-view.js) с тем же
    api через postMessage.
 
    api вида:
@@ -33,12 +33,15 @@ import { Select } from '../../../vendor/controls/l4/select.js';
 import { Lang, t } from '../../core/lang/index.js';
 import { toolViewTexts as TT } from './texts.js';
 import { INTENT } from '../../link/commands.js';
-import { createSandboxView } from './tool-view-sandbox.js';
+import { createSandboxView, nativeModule, BASE_STYLES } from '../../core/sandbox-view.js';
 import { maskMatches, viewMessages, metaOf } from './tool-view-data.js';
 
 export { maskMatches, viewMessages, metaOf };
 
 export const CONTROLS = Object.freeze({ Button, TextField, TextArea, Toggle, Chip, Select });
+// те же контролы в песочнице: имя экспорта → файл vendor/controls/l4 (и его стили)
+const SANDBOX_CONTROLS = [['Button', 'button'], ['TextField', 'textfield'], ['TextArea', 'textarea'], ['Toggle', 'toggle'], ['Chip', 'chip'], ['Select', 'select']];
+const SANDBOX_STYLES = [...BASE_STYLES, ...SANDBOX_CONTROLS.map(([, f]) => `vendor/controls/l4/${f}.css`)];
 
 
 const theme = () => (document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark');
@@ -79,18 +82,6 @@ export function createToolViews(mirror) {
     get list() { return list; },
     destroy() { off(); watchers.clear(); },
   };
-}
-
-// Модули видов доверенных модулей: исходник → модуль скрипта (один на вид; адрес-blob своего происхождения).
-const nativeModules = new Map();
-function nativeModule(views, view) {
-  let p = nativeModules.get(view.id);
-  if (!p) {
-    p = views.source(view).then((src) => import(URL.createObjectURL(new Blob([src], { type: 'text/javascript' }))));
-    nativeModules.set(view.id, p);
-    p.catch(() => nativeModules.delete(view.id));
-  }
-  return p;
 }
 
 const savedStates = new Map();        // id активности → состояние вида (переживает скрытие ноды)
@@ -140,14 +131,14 @@ export function createToolViewControl({ view, activityId, toolName, mirror, comm
   const closeFeed = mirror.openFeed(activityId, (state) => {
     feed = viewMessages(state, activityId);
     fire('feed', feed);
-    if (sandbox) sandbox.feed(feed);
+    if (sandbox) sandbox.set('feed', feed);
   });
   const offWatch = mirror.watch((ch) => {
     if (!ch.died || !activity.alive) return;
-    for (const a of ch.died) if (mirror.A.id[a] === activityId) { activity.alive = false; fire('feed', feed); if (sandbox) sandbox.activity(activity); }
+    for (const a of ch.died) if (mirror.A.id[a] === activityId) { activity.alive = false; fire('feed', feed); if (sandbox) sandbox.set('activity', { ...activity }, { event: 'feed', payload: feed }); }
   });
-  const offLang = Lang.watch(() => { syncToggle(); fire('lang', Lang.current()); if (sandbox) sandbox.lang(Lang.current()); });
-  const themeObs = new MutationObserver(() => { fire('theme', theme()); if (sandbox) sandbox.theme(theme()); });
+  const offLang = Lang.watch(() => { syncToggle(); fire('lang', Lang.current()); if (sandbox) sandbox.set('lang', Lang.current()); });
+  const themeObs = new MutationObserver(() => { fire('theme', theme()); if (sandbox) sandbox.set('theme', theme()); });
   themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
   function syncToggle() {
@@ -166,7 +157,7 @@ export function createToolViewControl({ view, activityId, toolName, mirror, comm
     const my = ++generation;
     if (view.native) {
       try {
-        const mod = await nativeModule(views, view);
+        const mod = await nativeModule('tool_view:' + view.id, () => views.source(view));
         if (my !== generation || !alive || mode !== 'view') return;
         if (typeof mod.mount !== 'function') throw new Error('view.js: mount(host, api)?');
         mounted = mod.mount(host, api) || {};
@@ -177,8 +168,10 @@ export function createToolViewControl({ view, activityId, toolName, mirror, comm
     try {
       const src = await views.source(view);
       if (my !== generation || !alive || mode !== 'view') return;
-      sandbox = createSandboxView({ host, src, view, activity, feed, lod, lang: Lang.current(), theme: theme(), state: api.state,
-        post: (text) => api.post(text), setState: (v) => api.setState(v), onError: (e) => failed(e) });
+      sandbox = createSandboxView({ host, src, title: view.id, controls: SANDBOX_CONTROLS, styles: SANDBOX_STYLES,
+        fields: { activity: { ...activity }, feed, lod, lang: Lang.current(), theme: theme(), state: api.state },
+        events: ['feed', 'lod', 'lang', 'theme'], rpc: { post: (text) => api.post(text) },
+        onState: (v) => api.setState(v), onError: (e) => failed(e) });
     } catch (err) { if (my === generation) failed(err); }
   }
   function unmountView() {
@@ -224,7 +217,7 @@ export function createToolViewControl({ view, activityId, toolName, mirror, comm
       host.dataset.lod = String(lod);
       if (mode === 'chat') { if (chat) chat.onLODChanged(lod); return; }
       fire('lod', lod);
-      if (sandbox) sandbox.lodChanged(lod);
+      if (sandbox) sandbox.set('lod', lod);
       if (!view.native && was >= 2 && lod < 2) { unmountView(); poster(); }
       else if (!view.native && was < 2 && lod >= 2) mountView();
     },

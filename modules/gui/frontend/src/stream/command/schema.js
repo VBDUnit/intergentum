@@ -53,6 +53,9 @@ export const NOTICE = Object.freeze({
   // { module, palette } — элементы палитры изменились (переспросить palette_items)
   PALETTES_CHANGED: 'palettes_changed',
   PALETTE_ITEMS_CHANGED: 'palette_items_changed',
+  // Вкладки модулей (.gui/custom_tabs/<имя>/): { tabs: [{ id, module, tab, title, help, icon, icon_type, order, color,
+  //   native }] } — реестр целиком (первый раз — в hello, поле custom_tabs); title, help — банками языков
+  CUSTOM_TABS: 'custom_tabs',
 });
 
 export const STATUS = Object.freeze({ DONE: 'done', ACCEPTED: 'accepted', REFUSED: 'refused', ERROR: 'error' });
@@ -181,6 +184,10 @@ export const INTENT = Object.freeze({
   //   about { language } → value: { modules: [{ module, title, summary, lines: [{ ru, en, when? }] }] }
   //     title, summary — на языке окна; строка субтитров — на всех языках; when — условие кадра (нет — всегда)
   ABOUT: 'about',
+  // Вкладки модулей: действие человека на вкладке → публичная функция модуля gui_custom_tab_call с пультом.
+  //   custom_tab_call { module, tab, op, args, language } → value: { value } — ответ модуля как есть
+  //   отказы: no_tab · no_function · failed (функция упала; text — причина) · bad_command (op — не строка)
+  CUSTOM_TAB_CALL: 'custom_tab_call',
 });
 
 // Команды-тулы: ответ accepted, итог — уведомлением command_result (канон: все файловые операции, создание агента,

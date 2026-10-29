@@ -26,6 +26,8 @@ export function createMirror() {
   const watchers = new Set();
   const globalWatchers = new Map();   // имя глобальной → Set(fn)
   const moduleWatchers = new Map();   // имя модуля → Set(fn)
+  const moduleFrameWatchers = new Map();   // имя модуля → Set(fn) — кадры состояния (I и список P)
+  const moduleFrames = new Map();     // имя модуля → { i, p: [] } — с последнего I
   const listeners = new Map();        // тип сообщения ядра (кроме pack/body) → Set(fn) — канал команд и др.
   const feedSubs = new Map();     // id → {refs, state, listeners:Set}
   const bodyReqs = new Map();
@@ -70,6 +72,18 @@ export function createMirror() {
       if (m.modules.has(name)) fn(m.modules.get(name));
       return () => set.delete(fn);
     },
+    // кадры состояния модуля как есть — для тех, кто складывает итог сам (вкладки модулей): fn(state, delta) сразу
+    // (если известно) и при каждом новом кадре; state = { i, p: [все P после I] }, delta = { reset, p: [новые P] };
+    // reset — пришёл новый I (state.p — с него), иначе state.p вырос на delta.p
+    watchModuleFrames(name, fn) {
+      let set = moduleFrameWatchers.get(name);
+      if (!set) moduleFrameWatchers.set(name, (set = new Set()));
+      set.add(fn);
+      const st = moduleFrames.get(name);
+      if (st) fn(st, { reset: true, p: st.p });
+      return () => set.delete(fn);
+    },
+    moduleFramesOf(name) { return moduleFrames.get(name) || null; },
     // прочие сообщения ядра по типу (ответы на команды — src/link/commands.js)
     listen(type, fn) {
       let set = listeners.get(type);
@@ -222,6 +236,14 @@ export function createMirror() {
     for (const k of changed) {
       const set = moduleWatchers.get(k);
       if (set) for (const fn of set) fn(m.modules.get(k));
+    }
+    if (g.reset) moduleFrames.clear();
+    for (const [k, f] of g.frames || []) {
+      let st = moduleFrames.get(k);
+      if (f.reset || !st) moduleFrames.set(k, (st = { i: f.i, p: f.p.slice() }));
+      else st.p.push(...f.p);
+      const set = moduleFrameWatchers.get(k);
+      if (set) for (const fn of set) fn(st, { reset: !!f.reset, p: f.p });
     }
   }
 

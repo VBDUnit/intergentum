@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Вкладки модулей (решение владельца 29.10; вклад `.gui/custom_tabs/<имя>/` — скан в `contributions/scan.py`).
+
+Модуль кладёт в `.gui/custom_tabs/<имя>/` описание `tab.toml` и `view.js` — модуль скрипта с `mount(host, api)`. Окно
+ставит кнопку вкладки рядом с кнопками палитр; по нажатию вкладка открывается в правой панели.
+
+- **Состояние вниз.** Модель вкладки — состояние модуля в кадрах снимков: полное — `get_i_state`, изменения —
+  `get_p_state`; кадры уже едут в окно. gui состояние модуля не разбирает: `view.js` получает I и список P своего
+  модуля и сам складывает итог. Мета для этого не используется — мета не канал передачи данных.
+- **Действия вверх.** Намерение `custom_tab_call {module, tab, op, args}` (класс «Ф», ответ сразу) → публичная функция
+  модуля `gui_custom_tab_call(tab, op, args, context, *, action)` обязательной процедурой. `context` — как у прочих
+  функций договора (сессия окна, GUI-активность, пользователь, язык); `action` — пульт: печать вызовов тулов лентой
+  GUI-активности, действителен только во время вызова. Ответ модуля — значение 078, оно уходит окну `value`.
+  Модель модуль меняет у себя — изменение приедет следующим кадром во все окна.
+- **Доверие** — как у видов нод тулов (`[views].trusted`): вкладка доверенного модуля — в странице окна, прочие — в
+  песочнице. Решает бекенд (поле `native`).
+
+Реестр для фронтенда — в `hello` (`custom_tabs`) и уведомлением `custom_tabs` после скана и при правке доверия;
+`GET /api/custom_tab/<id>/source` — `view.js`, `GET /api/custom_tab/<id>/static/<файл>` — прочее из `assets/`."""
+from kernel.notifications import SEVERITY_WARNING
+
+from modules.gui import state
+from modules.gui.server.commands import FUNCTION, Refused
+
+PREFIX = '/api/custom_tab/'
+CALL = 'gui_custom_tab_call'
+INTENT_CALL = 'custom_tab_call'
+
+
+def registry_value():
+    """Реестр вкладок для фронтенда: `[{id, module, tab, title, help, icon, icon_type, order, color, native}]`;
+    тексты — банками языков (окно берёт свой язык само и не переспрашивает при смене)."""
+    found = state.CONTRIBUTIONS
+    if found is None:
+        return []
+    trusted = set(state.SETTINGS.views.trusted) if state.SETTINGS is not None else set()
+    return [{'id': tab.id, 'module': tab.module, 'tab': tab.name, 'title': dict(tab.title), 'help': dict(tab.help),
+             'icon': tab.icon, 'icon_type': tab.icon_type, 'order': tab.order, 'color': tab.color,
+             'native': tab.module in trusted} for tab in found.custom_tabs]
+
+
+def announce():
+    value = {'tabs': registry_value()}
+    for server in state.SERVERS.values_snapshot():
+        server.broadcaster.queue_notice('custom_tabs', value)
+
+
+def tab_by_id(tab_id):
+    found = state.CONTRIBUTIONS
+    if found is None:
+        return None
+    return next((tab for tab in found.custom_tabs if tab.id == tab_id), None)
+
+
+class CustomTabIntents:
+    def __init__(self, ctx, server, contracts):
+        self._ctx = ctx
+        self._server = server
+        self._contracts = contracts
+
+    def register(self, commands):
+        commands.add(INTENT_CALL, FUNCTION, self.call)
+
+    async def call(self, args, command):
+        found = state.CONTRIBUTIONS
+        tab = found.custom_tab(args.get('module'), args.get('tab')) if found is not None else None
+        if tab is None:
+            raise Refused('no_tab')
+        op = args.get('op')
+        if not isinstance(op, str) or not op:
+            raise Refused('bad_command', 'op — непустая строка')
+        from modules.gui.server.actions import Action
+        action = Action(self._server.calls)
+        try:
+            value = await self._contracts.call(tab.module, CALL, tab.name, op, args.get('args'),
+                                               self._contracts.context(command), action=action)
+        except Refused as refusal:
+            if refusal.reason == 'failed':
+                self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.custom_tab_call_failed',
+                                               {'module': tab.module, 'tab': tab.name, 'op': op})
+            raise
+        finally:
+            action.close()
+        return {'value': value}
