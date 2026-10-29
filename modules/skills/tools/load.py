@@ -123,9 +123,11 @@ def _argument(name, en, ru):
 LOAD_SKILL = dict(
     name='load_skill',
     description={'en': 'Load a skill: you get its instructions and the tools it needs. Load a skill when your task '
-                       'matches its description. Skills you can load:\n{{skill_announces}}',
+                       'matches its description. Skills you can load:\n{{#lod}}{{skill_announces}}{{#or}}'
+                       '{{skill_announces_short}}{{#or}}{{skill_names}}{{/lod}}',
                  'ru': 'Загрузить навык: получишь его инструкцию и нужные ему тулы. Загружай навык, когда задача '
-                       'подходит под его описание. Навыки, которые можно загрузить:\n{{skill_announces}}'},
+                       'подходит под его описание. Навыки, которые можно загрузить:\n{{#lod}}{{skill_announces}}'
+                       '{{#or}}{{skill_announces_short}}{{#or}}{{skill_names}}{{/lod}}'},
     arguments=(_argument('skill_name', 'the name of the skill', 'имя навыка'),),
     external=True, required=True, default_timeout=TIMEOUT)
 

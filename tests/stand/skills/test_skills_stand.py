@@ -118,6 +118,21 @@ class ResolverTest(SkillsStandCase):
         none = self.announce({'skill_name': self.tree('assert: const.false\n')})
         self.assertEqual(none, 'No skills are available to you.')
 
+    async def test_three_levels_of_detail(self):
+        """Описание `load_skill` ужимается ветками `{{#lod}}` шаблона (значения резолвера рендер не разбирает):
+        полный анонс → первая фраза анонса → только имена."""
+        self.put_skill('alpha', skill_text('alpha', 'Alpha does one thing. Use when alpha is asked.'))
+        await self.wait_skill('alpha')
+        values = self.call_module(MODULE, 'get_tool_description_variable_value',
+                                  ['skill_announces', 'skill_announces_short', 'skill_names'], 'load_skill',
+                                  'skill_name', {'skill_name': self.tree('assert: any.value_in\nvalues: [alpha]\n')})
+        self.assertEqual(values, {'skill_announces': '- alpha: Alpha does one thing. Use when alpha is asked.',
+                                  'skill_announces_short': '- alpha: Alpha does one thing.',
+                                  'skill_names': 'alpha'})
+        description = self.kernel.tools.kernel_get_tool_info_atomic('load_skill').description['en']
+        for key in ('{{#lod}}', '{{skill_announces}}', '{{skill_announces_short}}', '{{skill_names}}'):
+            self.assertIn(key, description)
+
     async def test_defective_modes(self):
         self.allow_loud(FORBIDDEN)
         self.put_skill('greedy', skill_text('greedy', 'Greedy.', grants='tools:\n  - tool: set_role\n'))

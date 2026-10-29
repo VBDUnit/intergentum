@@ -13,6 +13,8 @@ from modules.skills import schema, state, texts
 from modules.skills.shelf import catalog
 
 ANNOUNCES = 'skill_announces'
+ANNOUNCES_SHORT = 'skill_announces_short'
+NAMES = 'skill_names'
 SKILL_ARGUMENT = 'skill_name'
 
 
@@ -37,23 +39,33 @@ def _passes(entry, tree):
     return tree.check(entry.name, CheckContext(reason_depth=0)) is True
 
 
-def announces(argument_constraints):
-    """Строки `- имя: анонс` навыков, которые разрешает дерево; режим `defective_mode` — для навыков с отброшенными
-    правами."""
+def _first_sentence(text):
+    """Первая фраза анонса — для уровня поменьше: стандарт велит ставить главное в начало описания."""
+    for index, char in enumerate(text):
+        if char in '.!?' and (index + 1 == len(text) or text[index + 1] == ' '):
+            return text[:index + 1]
+    return text
+
+
+def _allowed(argument_constraints):
+    """Навыки, которые разрешает дерево ограничения `skill_name`, без отброшенных режимом `drop`."""
     getter = getattr(argument_constraints, 'get', None)
     tree = getter(SKILL_ARGUMENT) if getter is not None else None
+    drop = state.SETTINGS.announce.defective_mode == schema.DEFECTIVE_DROP
+    return [entry for entry in _catalog().skills if _passes(entry, tree) and not (drop and entry.file.dropped)]
+
+
+def announces(argument_constraints, *, short=False):
+    """Строки `- имя: анонс` навыков, которые разрешает дерево (`short` — только первая фраза анонса); режим
+    `defective_mode` — для навыков с отброшенными правами."""
     mode = state.SETTINGS.announce.defective_mode
     lines, marked = [], []
-    for entry in _catalog().skills:
-        if not _passes(entry, tree):
-            continue
-        defective = bool(entry.file.dropped)
-        if defective and mode == schema.DEFECTIVE_DROP:
-            continue
-        line = f'- {entry.name}: {" ".join(entry.description.split())}'
-        if defective and mode == schema.DEFECTIVE_MARK:
+    for entry in _allowed(argument_constraints):
+        text = ' '.join(entry.description.split())
+        line = f'- {entry.name}: {_first_sentence(text) if short else text}'
+        if entry.file.dropped and mode == schema.DEFECTIVE_MARK:
             line += texts.text('mark_defective')
-        elif defective:
+        elif entry.file.dropped:
             line += ' [*]'
             marked.append(entry.name)
         lines.append(line)
@@ -64,9 +76,18 @@ def announces(argument_constraints):
     return '\n'.join(lines)
 
 
+def names(argument_constraints):
+    """Только имена разрешённых навыков через запятую — самый сжатый уровень описания `load_skill`."""
+    found = [entry.name for entry in _allowed(argument_constraints)]
+    return ', '.join(found) if found else texts.text('none_available')
+
+
 def get_tool_description_variable_value(keys, tool_name, argument_name, argument_constraints):
-    """Пачка ключей → словарь значений (только своих ключей)."""
-    answers = {ANNOUNCES: lambda: announces(argument_constraints)}
+    """Пачка ключей → словарь значений (только своих ключей). Уровни подробности — разные ключи: значения рендер
+    вставляет как данные, ветки `{{#lod}}` живут в шаблоне описания `load_skill`."""
+    answers = {ANNOUNCES: lambda: announces(argument_constraints),
+               ANNOUNCES_SHORT: lambda: announces(argument_constraints, short=True),
+               NAMES: lambda: names(argument_constraints)}
     return {key: answers[key]() for key in keys if key in answers}
 
 
@@ -76,5 +97,6 @@ FUNCTIONS = (
      'Навыки каталога (полки .skills модулей): кортеж (имя, модуль, папка, анонс).'),
     ('get_tool_description_variable_value', get_tool_description_variable_value, FUNCTION_NON_ATOMIC,
      'Резолвер подстановок в описании load_skill (конвенция 060): skill_announces — навыки, разрешённые '
-     'ограничением аргумента skill_name права, имя и анонс.'),
+     'ограничением аргумента skill_name права, имя и анонс; skill_announces_short — имя и первая фраза анонса; '
+     'skill_names — только имена.'),
 )
