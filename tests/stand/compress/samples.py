@@ -6,7 +6,7 @@
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 from kernel.entities.chunks import TextChunk
-from kernel.multimodal import AsyncSingleShotSession, Field, Processor, SingleShotSession
+from kernel.multimodal import AsyncSingleShotSession, Converter, Field, Processor, SingleShotSession
 from kernel.multimodal.effectors import UNIVERSAL_BINARY_AND_TEXT
 
 #: Сколько раз звали «LLM» и с каким числом чанков — по порядку (пачки видны тесту).
@@ -41,9 +41,14 @@ class Grow(SingleShotSession):
         return TextChunk(''.join(chunk.text for chunk in _texts(input)))
 
 
+#: Параметры тестовой «LLM» — как у настоящего `converter_any_llm` (арх inference_effectors §9).
+LLM_PARAMETERS = (Field('system_prompt', 'str', default=''), Field('model_selector', default=None),
+                  Field('target_activity_id', 'str', default=''))
+
+
 def llm():
-    return Processor(name='processor_any_llm', session=FakeLlm, universality=UNIVERSAL_BINARY_AND_TEXT,
-                     parameters=(Field('system_prompt', 'str', default=''), Field('model_selector', default=None)),
+    return Converter(name='converter_any_llm', session=FakeLlm, universality=UNIVERSAL_BINARY_AND_TEXT,
+                     output_types=('text/plain',), parameters=LLM_PARAMETERS,
                      max_duration=30.0)
 
 
@@ -74,6 +79,6 @@ class GatedLlm(AsyncSingleShotSession):
 
 
 def gated_llm():
-    return Processor(name='processor_any_llm', session=GatedLlm, universality=UNIVERSAL_BINARY_AND_TEXT,
-                     parameters=(Field('system_prompt', 'str', default=''), Field('model_selector', default=None)),
+    return Converter(name='converter_any_llm', session=GatedLlm, universality=UNIVERSAL_BINARY_AND_TEXT,
+                     output_types=('text/plain',), parameters=LLM_PARAMETERS,
                      max_duration=60.0)

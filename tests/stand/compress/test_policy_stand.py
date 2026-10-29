@@ -43,7 +43,7 @@ class DefaultPolicyTest(CompressStandCase):
         self.assertEqual(catalog.resolve(self.ctx, 'default'), policy, 'синхронный и асинхронный обход — одно')
         for phase in policy.phases:
             for action in phase.actions:
-                if action.effector == 'processor_any_llm':
+                if action.effector == 'converter_any_llm':
                     self.assertEqual(action.on_missing.processor, model.SKIP_ACTION,
                                      'без LLM действие пропускается, а не заменяет весь текст заглушками')
 
@@ -67,7 +67,7 @@ class DefaultPolicyTest(CompressStandCase):
                 named.add(action.effector)
                 named.update(limit.analyzer for limit in action.batch_limits if not limit.tokens)
         missing = {name for name in named if not self.ctx.kernel_effector_exists_atomic(name)}
-        self.assertEqual(missing, {'processor_any_llm'})
+        self.assertEqual(missing, {'converter_any_llm'})
 
     async def test_unknown_policy_name(self):
         catalog = code('catalog')
