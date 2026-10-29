@@ -1,0 +1,14 @@
+{
+ "data": [
+  {
+   "id": "vendor/seer-905:free",
+   "context_length": 131072,
+   "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["text"]}
+  },
+  {
+   "id": "vllm-1992",
+   "object": "model",
+   "max_model_len": 19920
+  }
+ ]
+}

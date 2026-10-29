@@ -19,7 +19,7 @@ from modules.inference import state
 from modules.inference.agents import regulations
 from modules.inference.build import sampling
 from modules.inference.public import adjust, api
-from modules.inference.providers import knowledge, selection
+from modules.inference.providers import selection
 
 TAB = 'inference'
 LANGUAGES = ('ru', 'en')
@@ -174,7 +174,7 @@ def _context_of(activity_id):
     candidates, _reason = selection.chain(ctx, regs)
     provider, model = candidates[0] if candidates else (None, None)
     quirks = state.DIALECTS.get(provider.dialect) if provider is not None else None
-    info = knowledge.model_info(state.SETTINGS, quirks, model, state.CARDS) if quirks is not None else None
+    info = selection.info_of(provider, model) if quirks is not None else None
     return regs, ctx.kernel_get_feed_snapshot_non_atomic(activity_id).messages, provider, quirks, info
 
 

@@ -2,9 +2,10 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Тела актов генерации (арх §8.1; ТЗ 2.2 §2.6): тройка `inference.generation.begin/next/finish` и
 `inference.models.list`. Тело видит только аргументы, карантин и внешний мир (навык `acts` §8): конфигурация
-провайдера приезжает аргументами `begin` (вердикт И4). Семейства: `DUMMY` — без сети; `OPENAI_CHAT` — поверх транспорта
-`acts/transport.py` на копии либы `httpwire` (блокирующие шаги — в пуле потоков слоя, ожидание с дедлайном), разбор
-потока — парсер семейства.
+провайдера приезжает аргументами `begin` (вердикт И4). Семейство — по имени из реестра (`families/base.py`; ТЗ 2.2д
+§1); его `driver` выбирает путь: `local` — без сети (дамми), `http` — общий сетевой путь поверх транспорта
+`acts/transport.py` на копии либы `httpwire` (блокирующие шаги — в пуле потоков слоя, ожидание с дедлайном): адрес,
+заголовки и разбор потока — методы семейства.
 
 `begin` кладёт поток в карантин и отдаёт талон; `next` — одна порция событий и признак конца; `finish` гасит талон и
 отпускает соединение (`completed` — дочитанный ответ возвращает его в пул модуля; `abort` — «достаточно» провайдеру:
@@ -16,9 +17,10 @@ import time
 
 from kernel.acts.errors import ActRefusedValueError
 from modules.inference.acts import transport
-from modules.inference.providers.families import dummy, openai_chat
 from modules.inference.providers.errors import ProviderHTTPError, StreamBodyError
-from modules.inference.providers.families.base import FAMILY_DUMMY, FAMILY_OPENAI_CHAT
+from modules.inference.providers.families import base as families
+from modules.inference.providers.families import catalogs
+from modules.inference.providers.families.family import DRIVER_HTTP, DRIVER_LOCAL
 from sync.base import deadline_sanity
 from sync.threads import run_blocking, run_blocking_acquire
 
@@ -58,30 +60,35 @@ def _proxy(options):
     return (options.get('extra') or {}).get('proxy') or None
 
 
+def _family(name, where):
+    """Семейство по имени из аргументов; такого нет — отказ акта."""
+    found = families.family_of(name)
+    if found is None:
+        raise ActRefusedValueError(f'{where}: семейство «{name}» ещё не поддержано')
+    return found
+
+
 async def begin(family, dialect, base_url, model, request, options, token, *, quarantine):
-    if family == FAMILY_OPENAI_CHAT:
-        return await _openai_begin(base_url, request, options, token, quarantine)
-    if family != FAMILY_DUMMY:
-        raise ActRefusedValueError(f'inference.generation.begin: семейство «{family}» ещё не поддержано')
+    family = _family(family, 'inference.generation.begin')
+    if family.driver == DRIVER_HTTP:
+        return await _http_begin(family, base_url, request, options, token, quarantine)
     rng = random.Random()
-    portions = dummy.plan(request, dict(options.get('extra') or {}), rng,
-                          int(_positive(options, 'chunk_tokens', 'inference.generation.begin')))
-    stream = {'portions': collections.deque(portions), 'attempt': int(options.get('attempt') or 0),
+    portions = family.plan(request, dict(options.get('extra') or {}), rng,
+                           int(_positive(options, 'chunk_tokens', 'inference.generation.begin')))
+    stream = {'driver': DRIVER_LOCAL, 'portions': collections.deque(portions), 'attempt': int(options.get('attempt') or 0),
               'delay': float((options.get('extra') or {}).get('portion_delay_sec', 0) or 0)}
     return quarantine.issue_talon(stream)
 
 
-async def _openai_begin(base_url, request, options, token, quarantine):
-    """Открыть запрос Chat Completions: код ошибки — `ProviderHTTPError` с началом тела, поток — в карантин."""
+async def _http_begin(family, base_url, request, options, token, quarantine):
+    """Открыть запрос семейства по сети: код ошибки — `ProviderHTTPError` с началом тела, поток — в карантин."""
     numbers = _numbers(options, 'inference.generation.begin')
     chunk = int(_positive(options, 'chunk_tokens', 'inference.generation.begin'))
     connect, read = numbers['connect'], numbers['read']
     streaming = bool(options.get('streaming', True))
-    headers = {'Content-Type': 'application/json', 'Accept': 'text/event-stream' if streaming else 'application/json'}
+    headers = family.request_headers(streaming, token)
     headers.update({str(name): str(value) for name, value in (options.get('headers') or {}).items()})
-    if token:
-        headers['Authorization'] = f'Bearer {token}'
-    opened = await run_blocking_acquire(transport.open_response, 'POST', base_url.rstrip('/') + '/chat/completions',
+    opened = await run_blocking_acquire(transport.open_response, 'POST', base_url.rstrip('/') + family.chat_path,
                                         headers, request.encode('utf-8'), connect, read, _proxy(options),
                                         transport.pool_of(quarantine), release=transport.close_quietly,
                                         sanity=_step_sanity(connect + read, numbers),
@@ -91,18 +98,19 @@ async def _openai_begin(base_url, request, options, token, quarantine):
                                   sanity=_step_sanity(read, numbers))
         opened.close()
         raise ProviderHTTPError(opened.status, body)
-    parser = openai_chat.StreamParser(options.get('parser')) if streaming else None
-    stream = {'family': FAMILY_OPENAI_CHAT, 'opened': opened, 'parser': parser, 'numbers': numbers, 'chunk': chunk}
+    parser = family.parser(options.get('parser')) if streaming else None
+    stream = {'driver': DRIVER_HTTP, 'family': family, 'opened': opened, 'parser': parser, 'numbers': numbers,
+              'chunk': chunk}
     return quarantine.issue_talon(stream)
 
 
-def _openai_portion(stream):
+def _http_portion(stream):
     """Шаг в пуле: события до `chunk` текстовых дельт и вызовов либо до конца потока. Однократный ответ — целиком."""
     opened = stream['opened']
     parser = stream['parser']
     if parser is None:
         body = opened.read_all(stream['numbers']['max_body'])
-        return {'events': openai_chat.parse_whole(body.decode('utf-8', errors='replace')), 'done': True}
+        return {'events': stream['family'].parse_whole(body.decode('utf-8', errors='replace')), 'done': True}
     events = []
     counted = 0
     while counted < stream['chunk']:
@@ -119,9 +127,9 @@ def _openai_portion(stream):
 
 async def next_portion(talon, *, quarantine):
     stream = quarantine.by_talon(talon)
-    if stream.get('family') == FAMILY_OPENAI_CHAT:
+    if stream['driver'] == DRIVER_HTTP:
         numbers = stream['numbers']
-        return await run_blocking(_openai_portion, stream, sanity=_step_sanity(numbers['read'], numbers))
+        return await run_blocking(_http_portion, stream, sanity=_step_sanity(numbers['read'], numbers))
     if stream['delay']:
         await asyncio.sleep(stream['delay'])
     if not stream['portions']:
@@ -155,7 +163,7 @@ def _failure(reason):
 
 async def finish(talon, mode, *, quarantine):
     stream = quarantine.revoke_talon(talon)
-    if stream.get('family') == FAMILY_OPENAI_CHAT:
+    if stream['driver'] == DRIVER_HTTP:
         if mode == 'completed':
             stream['opened'].release(transport.pool_of(quarantine))   # дочитан — в пул, иначе закрыть
         else:
@@ -168,31 +176,32 @@ async def transport_release(*, quarantine):
     return transport.pool_of(quarantine).clear()
 
 
-#: Диалект, у которого есть список с состоянием загрузки (LM Studio `/api/v0/models`): загруженная модель — первой.
-LOADED_STATE_DIALECT = 'lmstudio'
-
-
 async def models_list(family, dialect, base_url, options, token, *, quarantine):
-    """Имена моделей поставщика; дамми отвечает списком `models` из `extra` провайдера (по умолчанию — одна модель).
-    `OPENAI_CHAT` — `GET /models`; у LM Studio сначала `/api/v0/models` (загруженные первыми), не отвечает — общий."""
-    if family == FAMILY_DUMMY:
+    """Сведения о моделях поставщика (`catalogs.ModelFacts` значениями акта; арх §4.1 слой 2). Сетевое семейство —
+    источники `options['sources']` по порядку (поле диалекта `models_sources`): первый ответивший даёт список, не
+    ответил или ответ не того вида — следующий; последний не ответил — его ошибка. Дамми — `extra.models`."""
+    family = _family(family, 'inference.models.list')
+    if family.driver == DRIVER_LOCAL:
         extra = options.get('extra') or {}
         if extra.get('models_refused'):
             raise ConnectionRefusedError('dummy: опрос моделей — соединение отказано')
-        return list(extra.get('models') or ['dummy-model'])
-    if family != FAMILY_OPENAI_CHAT:
-        raise ActRefusedValueError(f'inference.models.list: семейство «{family}» ещё не поддержано')
+        return [facts.as_value() for facts in family.models(extra)]
     headers = {'Accept': 'application/json'}
     if token:
         headers['Authorization'] = f'Bearer {token}'
-    root = base_url.rstrip('/')
-    if dialect == LOADED_STATE_DIALECT and root.endswith('/v1'):
+    try:
+        sources = catalogs.sources_of(options.get('sources'))
+    except ValueError as error:
+        raise ActRefusedValueError(f'inference.models.list: {error}') from None
+    for index, source in enumerate(sources):
         try:
-            text = await _get_text(root[:-len('/v1')] + '/api/v0/models', headers, options, quarantine)
-            return openai_chat.parse_models(text, loaded_first=True)
+            facts = source.parse(await _get_text(source.url(base_url), headers, options, quarantine))
         except (ProviderHTTPError, ValueError):
-            pass                                        # старый LM Studio без /api/v0 — общий список
-    return openai_chat.parse_models(await _get_text(root + '/models', headers, options, quarantine))
+            if index + 1 == len(sources):
+                raise
+            continue                                    # старый поставщик без этого адреса — следующий источник
+        return [item.as_value() for item in facts]
+    return []
 
 
 async def _get_text(url, headers, options, quarantine):

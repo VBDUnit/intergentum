@@ -168,6 +168,28 @@ class SeeingModelTest(PoliticsStandCase):
         self.assertEqual(self.request()['messages'][-1]['content'], 'plain words', 'без вложений — строка, как было')
 
 
+class LiveSeeingModelTest(PoliticsStandCase):
+    """Зрение — от поставщика (живой опрос, ТЗ 2.2д §2): записи оператора нет, поставщик сказал «видит» — картинка
+    уходит нативно, а не ascii; окно — его же."""
+    PROVIDER = 'models = ["*"]'
+    EXTRA = {'models': [{'name': 'dummy-model', 'context_window': 19920, 'modalities': ['text', 'image']}]}
+
+    async def test_png_goes_natively(self):
+        data = self.png_bytes()
+        content = await self.ask(self.binary(data, 'image/png', 'png'))
+        images = self.parts(content, 'image')
+        self.assertEqual([bytes(part['data']) for part in images], [data], repr(content))
+
+    async def test_the_window_is_the_providers(self):
+        agent = self.agent()
+        self.add(agent, 'hi')
+        await self.settle(agent)
+        with _support.as_module(_support.TESTER):
+            window = self.kernel.modules.kernel_call_module_function_non_atomic(
+                MODULE, 'inference_get_context_window', agent)
+        self.assertEqual(window, 19920)
+
+
 class SeeingModelLimitsTest(PoliticsStandCase):
     SETTINGS_TAIL = SEEING + 'limits = { image = { max_side = 4 } }\n'
 

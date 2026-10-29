@@ -152,7 +152,7 @@ async def _convert_async(ctx, rule, chunk, content_type, data, family):
             return given, await chain.run_async(given, {rule.effector: parameters})
         except MultimodalError:
             return None                                  # эффектор отказал: тело ядро уже доложило на своей границе
-    targets = (rule.target,) if rule.target else families.accepted_types(family, data['model']['modalities'])
+    targets = (rule.target,) if rule.target else family.accepted_types(data['model']['modalities'])
     if content_type in targets:
         return chunk, chunk
     chain = _route(ctx, content_type, targets)
@@ -170,7 +170,7 @@ async def _final_async(ctx, chunk, content_type, original, family):
     заглушкой."""
     if is_text(chunk):
         return Form(FORM_TEXT, text=chunk.text)
-    if families.delivers(family, content_type):
+    if family.delivers(content_type):
         return Form(FORM_NATIVE, media_type=content_type, name=original.visible_name)
     return Form(FORM_STUB, text=original.visible_name, name=original.visible_name)
 
@@ -258,7 +258,7 @@ async def prepare_async(ctx, messages, provider, info, economy):
             if found:
                 form, final = entry
             else:
-                form, final = await _run_async(ctx, chunk, policy, base, provider.family)
+                form, final = await _run_async(ctx, chunk, policy, base, families.family_of(provider.family))
                 _remember(cache_key, (form, final), capacity)
             if form.kind == FORM_NATIVE:
                 form = dataclasses.replace(form, data=bytes(await final.read_all_async()))

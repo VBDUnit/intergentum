@@ -24,7 +24,7 @@ from modules.inference.conversion import prepare
 from modules.inference.metrics import bank
 from modules.inference.pipeline import gate, retry
 from modules.inference.pipeline.answer import AnswerWriter
-from modules.inference.providers import knowledge, manager, selection
+from modules.inference.providers import manager, selection
 from modules.inference.providers.families import base as families
 from modules.inference.public import events
 
@@ -135,6 +135,9 @@ def _backoff(ctx, base, attempt):
 
 
 def _refused(ctx, agent_id, provider, model, kind, error):
+    """Запрос отвергнут окончательно: оповещение по виду; сведения поставщика о моделях устарели — переспросить
+    перед следующей генерацией (окно могли сменить перезагрузкой модели, ТЗ 2.2д §7 п.2)."""
+    selection.forget(provider)
     body = getattr(error, 'body', '')
     if kind == retry.KIND_TEMPLATE:
         ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.template_error',
@@ -166,13 +169,13 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
     """Одна попытка генерации: `None` — дело сделано или делать нечего; иначе `(вид сбоя, ошибка, id полуответа,
     якорь)`. `failed_at` — якорь прошлой провалившейся серии: лента не сдвинулась — делать нечего."""
     quirks = state.DIALECTS.get(provider.dialect)
-    serialize = families.serializer(provider.family)
-    if quirks is None or serialize is None:
+    family = families.family_of(provider.family)
+    if quirks is None or family is None:
         ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.provider_unavailable',
                                  f'провайдер «{provider.name}»: семейство {provider.family} / диалект '
                                  f'{provider.dialect} не поддержаны этой сборкой модуля')
         return None
-    info = knowledge.model_info(state.SETTINGS, quirks, model, state.CARDS)
+    info = selection.info_of(provider, model)
     if state.SETTINGS.agents.tell_self:
         self_info.tell(ctx, agent_id, regs, provider, model)
     try:
@@ -204,12 +207,12 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
     request['stream'] = provider.streaming
     options = {'chunk_tokens': generation.chunk_tokens, 'streaming': provider.streaming, 'extra': provider.extra,
                'attempt': attempt, 'connect_timeout': generation.connect_timeout_sec,
-               'read_timeout': generation.read_timeout_sec, 'parser': families.parser_flags(provider.family, quirks),
+               'read_timeout': generation.read_timeout_sec, 'parser': family.parser_flags(quirks),
                'headers': dict(provider.extra.get('headers') or {}), 'transport': state.SETTINGS.transport.options()}
     begin = ctx.kernel_get_act_atomic(BEGIN)
     try:
         talon = (await begin.run_async(provider.family, provider.dialect, provider.base_url, model,
-                                       serialize(request, quirks), options,
+                                       family.serialize(request, quirks), options,
                                        await manager.token_async(ctx, provider))).value
     except OSError as error:
         return retry.classify(error, quirks), error, None, anchor

@@ -42,11 +42,15 @@ def lab_section(base_url, *, dialect='lmstudio', model='qwen-905', token='', str
 class OpenAIStandCase(InferenceStandCase):
     OVERRIDES = FAST
     LAB = {}
+    #: Строки настроек после секции провайдера `lab` (записи оператора `[models.*]`).
+    MORE = ''
 
     async def asyncSetUp(self):
         self.stub = HttpStub()
         self.addCleanup(self.stub.close)
-        self.SETTINGS_TAIL = lab_section(self.base_url(), **self.LAB)
+        # LM Studio даёт сведения о моделях — его спрашивают и при заданной модели (ТЗ 2.2д §2)
+        self.stub.on('/api/v1/models', Reply(200, [fixture('models_v1.json')], content_type='application/json'))
+        self.SETTINGS_TAIL = lab_section(self.base_url(), **self.LAB) + self.MORE
         self.CURRENT = self.current_text()
         await super().asyncSetUp()
 
@@ -142,6 +146,77 @@ class NativeCallsTest(OpenAIStandCase):
         with as_module(TESTER):
             expected = self.kernel.kernel_generate_tool_call_text_atomic('read_file', (('path', 'a.txt'),))
         self.assertEqual(chunks[0].text, expected, 'байт-в-байт с печатью ядра')
+
+
+class LiveFactsTest(OpenAIStandCase):
+    """Живой опрос (ТЗ 2.2д §2): у LM Studio окно и зрение выбранной модели — от поставщика, даже при заданной модели;
+    отказ запроса — список переспрашивается."""
+
+    def window(self, agent):
+        with as_module(TESTER):
+            return self.kernel.modules.kernel_call_module_function_non_atomic(MODULE, 'inference_get_context_window',
+                                                                              agent)
+
+    def catalog_requests(self):
+        return [r for r in self.stub.requests if r[0] == 'GET' and r[1] == '/api/v1/models']
+
+    async def test_the_window_is_the_loaded_one(self):
+        self.stub.on('/v1/chat/completions', Reply(200, sse_parts(fixture('content.sse'))))
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        await self.settle(agent)
+        self.assertEqual(self.window(agent), 19920, 'окно загруженного экземпляра LM Studio, не умолчание 8192')
+        self.assertEqual(len(self.catalog_requests()), 1, 'опрос — раз за срок списка')
+        self.assert_no_warnings(self.kernel)
+
+    async def test_a_refusal_asks_the_list_again(self):
+        self.stub.on('/v1/chat/completions', Reply(400, ['{"error":"context length exceeded"}'],
+                                                   content_type='application/json'),
+                     Reply(200, sse_parts(fixture('content.sse'))))
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        ok = await self.wait_for(lambda: self.notifications(self.kernel, 'inference.request_rejected'), 5.0)
+        self.assertTrue(ok)
+        await self.quiet()
+        self.add(agent, 'again')
+        await self.settle(agent)
+        self.assertEqual(len(self.catalog_requests()), 2, 'отказ — сведения устарели, список переспрошен до срока')
+
+
+class OverrideTest(OpenAIStandCase):
+    MORE = '\n[models."qwen-905"]\ncontext_window = 9205\n'
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.stub.on('/v1/chat/completions', Reply(200, sse_parts(fixture('content.sse'))))
+
+    async def test_the_operator_is_above_the_provider(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        await self.settle(agent)
+        with as_module(TESTER):
+            window = self.kernel.modules.kernel_call_module_function_non_atomic(
+                MODULE, 'inference_get_context_window', agent)
+        self.assertEqual(window, 9205)
+        self.assertFalse(self.notifications(self.kernel, 'inference.model_override_unmatched'))
+
+
+class UnmatchedOverrideTest(OpenAIStandCase):
+    MORE = '\n[models."Qwen-905-Q4"]\ncontext_window = 9205\n'
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.stub.on('/v1/chat/completions', Reply(200, sse_parts(fixture('content.sse'))))
+
+    async def test_a_record_under_a_foreign_name_is_reported_once(self):
+        agent = self.lab_agent()
+        for text in ('hi', 'again'):
+            self.add(agent, text)
+            await self.settle(agent, answers=1 if text == 'hi' else 2)
+        found = [n.payload for n in self.notifications(self.kernel, 'inference.model_override_unmatched')]
+        self.assertEqual(len(found), 1, found)
+        self.assertIn('Qwen-905-Q4', found[0])
+        self.assertIn('qwen-905', found[0], 'в оповещении — имена, которые отдал поставщик')
 
 
 class TemplateErrorTest(OpenAIStandCase):
@@ -268,6 +343,8 @@ class ProxyTest(OpenAIStandCase):
     async def asyncSetUp(self):
         self.stub = HttpStub()
         self.addCleanup(self.stub.close)
+        # LM Studio даёт сведения о моделях — его спрашивают и при заданной модели (ТЗ 2.2д §2)
+        self.stub.on('/api/v1/models', Reply(200, [fixture('models_v1.json')], content_type='application/json'))
         self.SETTINGS_TAIL = lab_section(self.TARGET, extra={'proxy': self.stub.base_url[:-len('/v1')]})
         await InferenceStandCase.asyncSetUp(self)
         self.stub.on(self.TARGET + '/chat/completions', Reply(200, sse_parts(fixture('content.sse'))))
@@ -368,8 +445,8 @@ class PoolTest(OpenAIStandCase):
             act = self.kernel.acts.kernel_get_act_atomic('inference.models.list')
             before = self.stub.connections
             for _ in range(3):
-                names = (await act.run_async('OPENAI_CHAT', 'generic', self.stub.base_url, options, '')).value
-                self.assertEqual(names[0], 'qwen-905')
+                listed = (await act.run_async('OPENAI_CHAT', 'generic', self.stub.base_url, options, '')).value
+                self.assertEqual(listed[0]['name'], 'qwen-905')
         self.assertEqual(self.stub.connections - before, 1, 'три опроса — по одному соединению')
         with as_module(MODULE):
             closed = (await self.kernel.acts.kernel_get_act_atomic('inference.transport.release').run_async()).value
