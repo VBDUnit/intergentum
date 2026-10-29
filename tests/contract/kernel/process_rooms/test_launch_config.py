@@ -31,6 +31,23 @@ class LaunchConfigurationTest(ChannelsContractCase):
         self.assertEqual((child.globals_segment, child.kernel_language), ('seg_1', 'ru'))
         self.assertEqual(child.start_message, '', 'стартовое сообщение ребёнка едет объектом, не в argv')
 
+    def test_no_modules_flag_and_its_child(self):
+        """Решение владельца 29.10: без `--modules` точка входа берёт папку `modules` системы, ядро без модулей —
+        флагом `--no_modules`. Конфигурация без папки модулей — «модулей нет»: ребёнок получает `--no_modules` явно,
+        иначе он взял бы папку по умолчанию."""
+        self.assertFalse(LaunchConfiguration.parse([]).no_modules)
+        alone = LaunchConfiguration.parse(['--no_modules'])
+        self.assertTrue(alone.no_modules)
+        self.assertIsNone(alone.modules_dir)
+        for parent in (alone, LaunchConfiguration()):
+            child = LaunchConfiguration.parse(parent.child_arguments(globals_segment=None, kernel_language=None))
+            self.assertTrue(child.no_modules, parent)
+        with_modules = LaunchConfiguration.parse(['--modules=/m'])
+        child = LaunchConfiguration.parse(with_modules.child_arguments(globals_segment=None, kernel_language=None))
+        self.assertFalse(child.no_modules)
+        with self.assertRaises(LaunchConfigurationError):
+            LaunchConfiguration.parse(['--modules=/m', '--no_modules'])
+
     def test_bad_arguments_are_a_diagnosable_error(self):
         with self.assertRaises(LaunchConfigurationError):
             LaunchConfiguration.parse(['--stdio_protocol=json'])

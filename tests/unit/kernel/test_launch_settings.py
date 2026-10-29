@@ -10,7 +10,8 @@ import os
 import unittest
 
 from kernel.launch_config import LaunchConfiguration
-from launch.main import _settings
+from kernel.launch_config import system_root
+from launch.main import _settings, _with_absolute_modules_dir, _with_default_modules_dir
 from launch.small_file_reader import SmallFileReader
 from tests._support import world
 
@@ -37,6 +38,30 @@ class LaunchSettingsTest(unittest.TestCase):
         settings, trace = self.settings('no_such_setting_0905 = 1\n')
         self.assertIn('no_such_setting_0905', trace)
         self.assertFalse(hasattr(settings, 'no_such_setting_0905'))
+
+
+class LaunchModulesDirTest(unittest.TestCase):
+    """Папка модулей приводится к абсолютной до ядра: модули получают пути своих папок от ядра, и относительный путь
+    `--modules modules` ломал тех, кто требует абсолютный (каталог фасадов `typhon_heavy`, находка 29.10)."""
+
+    def test_relative_modules_dir_becomes_absolute(self):
+        config = _with_absolute_modules_dir(LaunchConfiguration(modules_dir='modules'))
+        self.assertTrue(os.path.isabs(config.modules_dir))
+        self.assertEqual(config.modules_dir, world.abspath('modules'))
+
+    def test_absent_modules_dir_stays_absent(self):
+        self.assertIsNone(_with_absolute_modules_dir(LaunchConfiguration()).modules_dir)
+
+    def test_default_is_the_modules_folder_of_the_system(self):
+        """Решение владельца 29.10: `python -m launch.main` без флагов поднимает систему целиком — папка `modules`
+        рядом с пакетами `kernel/` и `launch/`, от текущей папки процесса не зависит."""
+        config = _with_default_modules_dir(LaunchConfiguration.parse([]))
+        self.assertEqual(config.modules_dir, os.path.join(system_root(), 'modules'))
+        self.assertTrue(os.path.isabs(config.modules_dir))
+
+    def test_no_modules_and_explicit_folder_are_kept(self):
+        self.assertIsNone(_with_default_modules_dir(LaunchConfiguration.parse(['--no_modules'])).modules_dir)
+        self.assertEqual(_with_default_modules_dir(LaunchConfiguration.parse(['--modules=/m'])).modules_dir, '/m')
 
 
 if __name__ == '__main__':

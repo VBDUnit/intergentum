@@ -47,7 +47,11 @@ class _Parser(argparse.ArgumentParser):
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class LaunchConfiguration:
+    #: Папка модулей. Без `--modules` точка входа берёт папку `modules` системы (решение владельца 29.10); `None` в
+    #: собранной конфигурации — «модулей нет» (ядро в одиночестве, тесты).
     modules_dir: str | None = None
+    #: `--no_modules` — ядро без модулей явно: точка входа не подставляет папку по умолчанию.
+    no_modules: bool = False
     #: Папка настроек пользователя (ТЗ `TZ_kernel_settings_storage_and_timers` §1): текущие настройки ядра и модулей,
     #: защищённые настройки, главный ключ. Не задана аргументом — точка входа кладёт сюда папку по ОС
     #: (`kernel.lib.settings_dir`); `None` — ядро без папки (встроенное, тесты): действуют умолчания, двери записи
@@ -68,6 +72,7 @@ class LaunchConfiguration:
     def parse(cls, argv):
         parser = _Parser(prog='launch.main', add_help=False, allow_abbrev=False)
         parser.add_argument('--modules', dest='modules_dir')
+        parser.add_argument('--no_modules', action='store_true')
         parser.add_argument('--settings_dir', dest='settings_dir')
         parser.add_argument('--modules_table', dest='modules_table_path')
         parser.add_argument('--kernel_table', dest='kernel_table_path')
@@ -79,7 +84,9 @@ class LaunchConfiguration:
         parser.add_argument('--bootlog')
         parser.add_argument('start', nargs='*')
         args = parser.parse_args(list(argv))
-        return cls(modules_dir=args.modules_dir, settings_dir=args.settings_dir,
+        if args.no_modules and args.modules_dir is not None:
+            raise LaunchConfigurationError('аргументы запуска: --modules и --no_modules вместе не задаются')
+        return cls(modules_dir=args.modules_dir, no_modules=args.no_modules, settings_dir=args.settings_dir,
                    modules_table_path=args.modules_table_path, kernel_table_path=args.kernel_table_path,
                    error_processing_path=args.error_processing_path, stdio_protocol=args.stdio_protocol,
                    root_room=args.root_room, globals_segment=args.globals_segment,
@@ -88,10 +95,13 @@ class LaunchConfiguration:
 
     def child_arguments(self, *, globals_segment, kernel_language):
         """Тощий argv дочернего процесса-комнаты (030 §4.2 шаг 2): нативный протокол, корень по каналу, сегмент и
-        язык родителя, те же пути модулей и конфигов. Стартового сообщения нет — оно едет объектом."""
+        язык родителя, те же пути модулей и конфигов. Стартового сообщения нет — оно едет объектом. Без папки модулей
+        у родителя — `--no_modules` явно: иначе точка входа ребёнка подставила бы папку по умолчанию."""
         out = ['--stdio_protocol=native', f'--root_room={ROOT_ROOM_CHANNEL}']
         if self.modules_dir is not None:
             out.append(f'--modules={self.modules_dir}')
+        else:
+            out.append('--no_modules')
         if self.settings_dir is not None:
             out.append(f'--settings_dir={self.settings_dir}')
         if self.modules_table_path is not None:
