@@ -4,7 +4,7 @@
 
 Затеняет всё семейство файловых актов ядра (`fs.*`, `fs.binary.*`, синхронные и `_async`) обёрнутыми актами:
 обёртка-маршрутизатор (`router.py`) ведёт лентовые точки `/mnt/feed`, `/mnt/temp`, `/mnt/results` над лентами
-(`feed.py`), каталоги-алиасы чужих модулей — их резолверами, реальные пути — телу (`acts/shadow.py`), а оно —
+(`feed.py`), виртуальные диски — FAT32-телом, реальные пути — телу (`acts/shadow.py`), а оно —
 оригиналу ядра целиком. Любой тул любого модуля, скрипт TyphonHeavy или Python, команда оболочки получают вложения
 лент как файлы бесплатно. Плюс рабочая папка `{{global.working_dir}}`, известные папки ОС, канонизация путей.
 
@@ -161,10 +161,6 @@ def _public_functions(ctx):
          'pictures, music, downloads, desktop); нет у ОС — папка в «Документах».', FUNCTION_NON_ATOMIC),
         ('set_working_directory_pf', api.set_working_directory_pf, 'Сменить рабочую папку {{global.working_dir}} '
          '(путь канонизуется и обязан быть папкой) → прежнее значение.', FUNCTION_NON_ATOMIC),
-        ('register_virtual_alias', api.register_virtual_alias, 'Зарегистрировать каталог-алиас: префикс пути и '
-         'чистый резолвер «виртуальный путь → реальный».', FUNCTION_ATOMIC),
-        ('unregister_virtual_alias', api.unregister_virtual_alias, 'Снять каталог-алиас по префиксу → был ли он.',
-         FUNCTION_ATOMIC),
     )
     from modules.files.public import binary, disks
     functions += tuple((name, function, description, FUNCTION_ASYNC if asynchronous else FUNCTION_NON_ATOMIC)
@@ -255,7 +251,7 @@ def unload(ctx):
 
 
 def get_i_state(ctx, capture, tool_activities):
-    """Виртуальные диски и дерево файлов (ключ `tree`); лентовые точки живут в лентах, алиасы регистрируются заново."""
+    """Виртуальные диски и дерево файлов (ключ `tree`); лентовые точки живут в лентах."""
     from modules.files import tree_model, tree_scan, vdisk_snapshots
     return tree_model.combine(vdisk_snapshots.i_state(capture), tree_scan.i_state(capture))
 

@@ -6,8 +6,7 @@
 рендер `{{global.*}}` → очистка текстом (`kernel_sanitize_path_atomic`) → ветки по порядку: **(1) лентовые точки**
 (операция целиком здесь, над лентой; тело акта не зовётся) → **(2) виртуальные диски** (видимый вызывающему
 том: гейты `virtual_drives_only` и `deny_dot_write`, тело затеняющего с адресом тома — FAT32 в разделяемой памяти,
-`acts/vdisk.py`) → **(3) каталоги-
-алиасы** чужих модулей (резолвер → реальный путь) → **(4) реальный путь**: гейты (`virtual_drives_only`,
+`acts/vdisk.py`) → **(3) реальный путь**: гейты (`virtual_drives_only`,
 `[real_fs].deny_real`, `[safety].deny_dot_write` у пишущих) → тело затеняющего (`acts/shadow.py`), которое зовёт
 ОРИГИНАЛ ядра целиком — с его обёрткой (защита своп-файлов и файлов под блоками-ссылками цела).
 
@@ -121,7 +120,7 @@ def base_name(name):
 @dataclasses.dataclass(frozen=True)
 class Target:
     """Куда ведёт путь: лентовая точка (`place`), виртуальный том (`volume` и путь внутри `inner`) либо реальный путь
-    (`path` — после рендера и алиаса)."""
+    (`path` — после рендера)."""
     path: object
     clean: str | None
     place: object = None
@@ -147,20 +146,6 @@ def normalize(path):
     return path, clean.replace('\\', '/')
 
 
-def _alias(clean):
-    """Каталог-алиас чужого модуля (арх §8): резолвер постояльца «виртуальный путь → реальный»; нет — `None`."""
-    if state.ALIASES is None or state.ALIASES.size() == 0:
-        return None
-    best = None
-    for prefix, entry in state.ALIASES.snapshot():
-        if (clean == prefix or clean.startswith(prefix.rstrip('/') + '/')) and (best is None or len(prefix) > len(best[0])):
-            best = (prefix, entry)
-    if best is None:
-        return None
-    _module, resolver = best[1]
-    return resolver(clean)
-
-
 def target_of(path):
     rendered, clean = normalize(path)
     if clean is not None:
@@ -172,10 +157,6 @@ def target_of(path):
         return Target(rendered, clean, volume=hit[0], inner=hit[1])
     if clean is None:
         return Target(rendered, None)
-    resolved = _alias(clean)
-    if resolved is not None:
-        _rendered, real_clean = normalize(resolved)
-        return Target(resolved, real_clean)
     return Target(rendered, clean)
 
 

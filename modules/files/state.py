@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Состояние модуля работы с файлами — только то, чего в сущностях ядра нет: контекст, настройки, разобранные
-лентовые точки, реестр каталогов-алиасов чужих модулей (арх §8) и имена своих регистраций для снятия в `unload`.
+лентовые точки, тома виртуальных дисков и имена своих регистраций для снятия в `unload`.
 
 Лент и файлов модуль у себя не держит: список лентовой точки — каждый раз сканирование ленты заново (словарей нет —
 иначе «файл в списке есть, а не открывается»). Скоупы «только виртуальные носители» и «своя конфигурация точек» —
@@ -19,8 +19,6 @@ SETTINGS = None
 PLATFORM = None
 #: Лентовые точки: кортеж `FeedPointSettings` из настроек (арх §13); скоуп `feed_projection` подменяет на вызов.
 POINTS = ()
-#: Префикс алиаса → (модуль-постоялец, резолвер «виртуальный путь → реальный»), арх §8 «Реестр каталогов-алиасов».
-ALIASES = None
 #: Виртуальные диски (арх §12 «теневая копия параметров томов»): точка монтирования (casefold) → `vdisks.Volume`.
 #: Источник для маршрутной проверки видимости и снимков; живые тома — в карантине тел актов.
 VDISKS = None
@@ -84,7 +82,7 @@ PROJECTION = contextvars.ContextVar('files_feed_projection', default=None)
 
 
 def reset():
-    global CTX, SETTINGS, PLATFORM, POINTS, ALIASES, SHADOWED, ACTS, ASSERTIONS, EFFECTORS, PUBLIC_FUNCTIONS, TOOLS, \
+    global CTX, SETTINGS, PLATFORM, POINTS, SHADOWED, ACTS, ASSERTIONS, EFFECTORS, PUBLIC_FUNCTIONS, TOOLS, \
         TOOL_BODIES, TOOL_CONTRACTS, FILE_LOCKS, VDISKS, VDISK_HOLDERS, VDISK_DYING, VDISK_DUMPS, VDISK_RESTORE, \
         VDISK_SALT, VDISK_WATCHES, SUBSCRIPTIONS, REQUEST_HANDLERS, TREE, TREE_ROOTS, TREE_JOBS, TREE_RUNNING
     CTX = None
@@ -95,7 +93,6 @@ def reset():
     SETTINGS = None
     PLATFORM = None
     POINTS = ()
-    ALIASES = ReadWriteDict('files.aliases')
     VDISKS = ReadWriteDict('files.vdisks')
     VDISK_HOLDERS = ReadWriteDict('files.vdisk_holders')
     VDISK_DYING = ReadWriteDict('files.vdisk_dying')

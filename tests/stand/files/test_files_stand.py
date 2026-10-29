@@ -297,30 +297,6 @@ class RealPathStand(FilesStandCase):
         self.assertIsInstance(error, PermissionError)
         self.assertFalse(os.path.exists(path))
 
-    async def test_alias_resolves_to_real_path(self):
-        target = os.path.join(self.workspace, 'aliased')
-        os.makedirs(target, exist_ok=True)
-        with open(os.path.join(target, 'a.txt'), 'wb') as handle:
-            handle.write(b'alias')
-        with as_module('tester'):
-            self.assertTrue(self.kernel.modules.kernel_module_exists_atomic(MODULE))
-            self.kernel.modules.kernel_call_module_function_atomic(
-                MODULE, 'register_virtual_alias', '/skills', alias_resolver)
-        ALIAS_TARGET.append(target)
-
-        async def scenario():
-            return self.act(READ).run('/skills/a.txt').value
-
-        value, error, _feed = await self.in_tool(scenario)
-        self.assertIsNone(error, repr(error))
-        self.assertEqual(value, b'alias')
-
-
-ALIAS_TARGET = []
-
-
-def alias_resolver(path):
-    return ALIAS_TARGET[-1] + path[len('/skills'):]
 
 
 if __name__ == '__main__':

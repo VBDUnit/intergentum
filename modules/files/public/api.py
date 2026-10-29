@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Публичные функции модуля работы с файлами (арх §8), заход 1: канонизация пути, известные папки ОС, рабочая
-папка, реестр каталогов-алиасов чужих модулей.
+папка.
 
 Файлы и ОС — только актами: ссылки — `fs.file.link_info` и свой `fs.link.read`, известные папки — свой
 `fs.known_dir.get`, существование и создание папок — `fs.file.info` / `fs.dir.create` (затенены этим же модулем — путь
@@ -214,33 +214,3 @@ def default_working_dir():
     path = get_known_dir('documents').rstrip('/\\') + '/' + state.SETTINGS.working_dir.default_name
     _run(act_names.FS_DIR_CREATE_ACT_NAME, path, True)
     return path
-
-
-# --- каталоги-алиасы ---
-
-def _caller_module():
-    for frame in reversed(state.CTX.kernel_get_action_context_atomic()):
-        if frame.module is not None and frame.module != 'files':
-            return frame.module
-    return None
-
-
-def register_virtual_alias(prefix, resolver):
-    """Виртуальный префикс пути и резолвер «виртуальный путь → реальный» (чистая быстрая функция без ввода-вывода).
-    Коллизия префиксов — отказ."""
-    if not isinstance(prefix, str) or not prefix.startswith('/') or not callable(resolver):
-        raise ValueError('alias needs an absolute prefix and a callable resolver')
-    clean = state.CTX.kernel_sanitize_path_atomic(prefix).replace('\\', '/').rstrip('/') or '/'
-    for existing in state.ALIASES.keys_snapshot():
-        if clean == existing or clean.startswith(existing + '/') or existing.startswith(clean + '/'):
-            raise ValueError(f'alias prefix {clean!r} collides with {existing!r}')
-    if not state.ALIASES.try_add(clean, (_caller_module(), resolver)):
-        raise ValueError(f'alias prefix {clean!r} is taken')
-    return clean
-
-
-def unregister_virtual_alias(prefix):
-    """Снять алиас → был ли он."""
-    clean = state.CTX.kernel_sanitize_path_atomic(prefix).replace('\\', '/').rstrip('/') or '/'
-    removed, _entry = state.ALIASES.try_remove(clean)
-    return removed

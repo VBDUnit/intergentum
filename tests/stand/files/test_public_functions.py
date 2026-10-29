@@ -17,8 +17,6 @@ DECLARED = {
     'canonize_path': FUNCTION_NON_ATOMIC,
     'get_known_dir': FUNCTION_NON_ATOMIC,
     'set_working_directory_pf': FUNCTION_NON_ATOMIC,
-    'register_virtual_alias': FUNCTION_ATOMIC,
-    'unregister_virtual_alias': FUNCTION_ATOMIC,
 }
 #: Бинарные (арх §8): синхронная форма — долгая, `_async` — асинхронная.
 BINARY = ('read_binary_file_pf', 'write_binary_file_pf', 'append_binary_file_pf', 'edit_binary_file_pf',
@@ -111,13 +109,6 @@ class PublicFunctionsStand(FilesStandCase):
         with self.assertRaises(FileNotFoundError):
             self.call('set_working_directory_pf', os.path.join(target, 'absent'))
         self.call('set_working_directory_pf', self.workspace)
-
-    async def test_alias_collision_and_removal(self):
-        self.assertEqual(self.call('register_virtual_alias', '/skills', str), '/skills')
-        with self.assertRaises(ValueError):
-            self.call('register_virtual_alias', '/skills/inner', str)
-        self.assertTrue(self.call('unregister_virtual_alias', '/skills'))
-        self.assertFalse(self.call('unregister_virtual_alias', '/skills'))
 
 
 if __name__ == '__main__':
