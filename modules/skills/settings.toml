@@ -46,3 +46,15 @@ body_advice_lines = 200
 #@ help = { ru = "Длиннее — изъян в ответе check_skill.", en = "Longer is a problem in the check_skill answer." }
 #@ default = 500
 body_max_lines = 500
+
+[interroom]
+#@ title = { ru = "Ожидание ответа миров", en = "Wait for the worlds to answer" }
+#@ help = { ru = "Сколько секунд load_skill_for_interroom ждёт ответов миров дерева, когда ученика нет в этом мире.", en = "How many seconds load_skill_for_interroom waits for the worlds of the tree when the pupil is not in this world." }
+#@ default = 30
+reply_timeout_sec = 30
+
+[palette]
+#@ title = { ru = "Роль нового агента из палитры", en = "Role of a new agent from the palette" }
+#@ help = { ru = "Навык, брошенный на ноду GUI, рождает агента этой роли и учит его навыку.", en = "A skill dropped onto the GUI node creates an agent of this role and teaches it the skill." }
+#@ default = "concierge"
+new_agent_role = "concierge"

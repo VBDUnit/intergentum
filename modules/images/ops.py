@@ -110,6 +110,16 @@ EXIF_TURNED = frozenset((2, 3, 4, 5, 6, 7, 8))
 EXIF_SIDEWAYS = frozenset((5, 6, 7, 8))
 
 
+def jpeg_scale(stored_width, stored_height, want_width, want_height):
+    """Шаг уменьшенного декода jpeg (либа: 1, 2, 4, 8 — по коэффициентам блоков, без полного раскрытия): самый крупный,
+    при котором картинка ещё не меньше нужной по обеим сторонам. Размеры — как лежат в файле; нужные — в той же
+    ориентации."""
+    scale = 1
+    while scale < 8 and stored_width // (scale * 2) >= want_width and stored_height // (scale * 2) >= want_height:
+        scale *= 2
+    return scale
+
+
 def exif_orientation(data):
     """Пометка EXIF о повороте снимка по шапке файла (сейчас её отдаёт только jpeg) либо `None`."""
     meta = microimg.probe(data)

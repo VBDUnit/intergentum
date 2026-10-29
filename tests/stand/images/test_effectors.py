@@ -219,6 +219,25 @@ class ProcessingStand(ImagesStandCase):
         self.assertEqual(text.type_hint, 'text/plain')
         self.assertTrue(text.text.strip())
 
+    async def test_ascii_takes_encoded_raster_in_one_edge(self):
+        # Слепой модели: «картинка → текст» — одно ребро, без сырья во весь кадр между декодером и конвертером.
+        for hint in ('image/png', 'image/jpeg'):
+            route = self.kernel.multimodal.kernel_find_route_non_atomic(hint, 'text/plain')
+            self.assertEqual(tuple(route.names), ('converter_image_to_ascii',))
+        text = await within(self.effector('converter_image_to_ascii').invoke_async(self.png(40, 20), {'cols': 10}))
+        self.assertEqual(len(text.text.splitlines()[0]), 10)
+
+    def test_ascii_decodes_big_jpeg_reduced(self):
+        from modules.images import ops
+        from modules.images.effectors import processing
+        # 4000×3000 на 100 колонок: block3 — растр 300×75, хватит 1/8 (500×375); block5 — 500×125, тоже 1/8.
+        self.assertEqual(ops.jpeg_scale(4000, 3000, *processing.ascii_grid(4000, 3000, 100, 'block3')), 8)
+        self.assertEqual(ops.jpeg_scale(4000, 3000, *processing.ascii_grid(4000, 3000, 100, 'block5')), 8)
+        # Маленькое фото не уменьшается ниже рабочего растра.
+        self.assertEqual(ops.jpeg_scale(640, 480, *processing.ascii_grid(640, 480, 200, 'block3')), 1)
+        jpeg = self.lib.encode_jpeg(self.frame(1600, 1200), quality=80)
+        self.assertEqual(processing._ascii_scale(jpeg, 100, 'block3', True), 4)
+
     async def test_chart_generator(self):
         made = await within(self.effector('generator_image_chart').invoke_async(
             {'series': [{'name': 'A', 'values': [1, 2, 3]}], 'width_px': 200, 'height_px': 100}))

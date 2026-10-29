@@ -6,7 +6,8 @@
 Агент видит навыки в описании тула `load_skill` (анонсы — резолвером описаний, по праву роли с ограничением
 `skill_name`), зовёт `load_skill(имя)` — методичка ответом, права навыка — через Grant-API ролей. Сам модуль —
 библиотекарь при полке: держит каталог, печатает, выдаёт права. `init`: состояние → настройки → первичный скан полок
-(синхронными актами, вне замка) → публичные функции → тулы → подписка на «все модули загружены» → наблюдатели полок;
+(синхронными актами, вне замка) → публичные функции → тулы → обработчик запроса `skills.teach` (дальняя ветка
+межкомнатного) → подписка на «все модули загружены» → наблюдатели полок;
 `unload` — обратно. Своего состояния в кадре снимка нет: каталог — кеш, права и методички едут лентами."""
 from modules.skills import schema, state
 
@@ -41,6 +42,11 @@ def _tools(ctx):
                         for descriptor, body in load.TOOLS + listing.TOOLS + authoring.TOOLS)
 
 
+def _request_handlers(ctx):
+    from modules.skills.handlers import requests
+    state.REQUEST_HANDLERS = (ctx.kernel_register_request_handler_atomic(requests.KIND, requests.on_teach_request),)
+
+
 def _subscriptions(ctx):
     from kernel.events import FORM_SYNC
     from kernel.modules import ALL_MODULES_LOADED
@@ -60,6 +66,7 @@ def init(ctx):
     _scan(ctx)
     _public_functions(ctx)
     _tools(ctx)
+    _request_handlers(ctx)
     _subscriptions(ctx)
     _watchers(ctx)
     return None
@@ -71,6 +78,8 @@ def unload(ctx):
         watcher.close()
     for subscription in state.SUBSCRIPTIONS:
         ctx.kernel_unsubscribe_atomic(subscription)
+    for handler in state.REQUEST_HANDLERS:
+        ctx.kernel_unregister_request_handler_atomic(handler)
     for name in state.TOOLS:
         try:
             ctx.kernel_delete_tool_atomic(name)
