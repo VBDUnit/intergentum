@@ -50,7 +50,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "13d6e7a729bdc2577b81aa12b0caddb3"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "33b2375cd013255d7cc269182a30d1a2"
 "docs_ru/canon/architecture/modules/architecture_module_compress.md" = "732e81d2a874cc10e11bb8927a1a40c2"
-"docs_ru/canon/architecture/modules/architecture_module_documents.md" = "21571fa2504e1f260d26c6d9237048f8"
+"docs_ru/canon/architecture/modules/architecture_module_documents.md" = "1a3fc58eac671165d3194132c5910064"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "c28da43971974c2c8bf715270ca47360"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "2ac160f2a0b2f361d8f51a5f21575bde"
@@ -936,4 +936,9 @@ files = 153
 [[history]]
 date = "2026-10-28"
 verdict = "v26.140: решение архитектора 28.10 — в концепте и арх 043 отдельный абзац: извлекатель — частный случай конвертера, упаковка в контейнер — тоже конвертер; видов эффекторов ровно шесть"
+files = 153
+
+[[history]]
+date = "2026-10-29"
+verdict = "v26.141: решение владельца 28.10 (politics_stub_1) — документы: правило «плашка» в .inference_politics остаётся в формате инференса 2.2г (перехват pdf у провайдера с нативным pdf); навык content-modules — когда папка нужна"
 files = 153
