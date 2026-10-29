@@ -110,7 +110,7 @@
 "docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "77ca3eef2c94effc9f63b51264537df2"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
 "docs_ru/canon/concept/modules/concept_module_audio.md" = "3c520312d1c8e50d3ce0c5e0c60d7a23"
-"docs_ru/canon/concept/modules/concept_module_autocompress.md" = "fe2518c2eec7c1fdbfff2b1f5eed8f9c"
+"docs_ru/canon/concept/modules/concept_module_autocompress.md" = "ea928cdcb81892655c71685fdd8cf006"
 "docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "adaa6cb30d09c140a623ca1b44b725e1"
 "docs_ru/canon/concept/modules/concept_module_bootstrap.md" = "1de4a3e6f2192259153022be04f7daeb"
 "docs_ru/canon/concept/modules/concept_module_budget_control.md" = "76ea17f519f55c97312cf1ace79c9681"
@@ -956,4 +956,9 @@ files = 153
 [[history]]
 date = "2026-10-29"
 verdict = "v26.144: решение архитектора 29.10 — имя чанка и адрес файла — разные вещи: в аргументе-вложении только видимая форма чанка; любая строка со слешем, включая /mnt/feed|temp|results, — адрес файла, ведёт себя как файл (акты), отказ «путь к файлу, а не вложение»; срезание префиксов ленточных точек и настройка [attachments].feed_point_prefixes сняты; 044, распознаватель, open_attachment инференса, роли, навык tools"
+files = 153
+
+[[history]]
+date = "2026-10-29"
+verdict = "v26.145: правка архитектора 29.10 — концепция автосжатия: снят абзац В1 о мете поглощаемых сообщений (это механика модуля сжатия), уточнено «в политике модуля сжатия, не настройка модуля автосжатия»"
 files = 153
