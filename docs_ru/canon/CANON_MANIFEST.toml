@@ -44,7 +44,7 @@
 "docs_ru/canon/architecture/modules/appendix_research_model_routing_selection.md" = "a09020c452dd5637e47cfe5a449cc50e"
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
 "docs_ru/canon/architecture/modules/architecture_module_archives.md" = "efb670c7efe708cef3b45f479777338a"
-"docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "3e921c5deeea0beb4ac30bf3c21a7227"
+"docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "18c5122c228f63db21a55782b2d37fee"
 "docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "86458905186ed4bf3b0e2964b220c05d"
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "020b9c5281ef7b87f614610036c36895"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "13d6e7a729bdc2577b81aa12b0caddb3"
@@ -961,4 +961,9 @@ files = 153
 [[history]]
 date = "2026-10-29"
 verdict = "v26.145: правка архитектора 29.10 — концепция автосжатия: снят абзац В1 о мете поглощаемых сообщений (это механика модуля сжатия), уточнено «в политике модуля сжатия, не настройка модуля автосжатия»"
+files = 153
+
+[[history]]
+date = "2026-10-29"
+verdict = "v26.146: правка архитектора 29.10 — арх автосжатия: снято упоминание keep_if_meta стоковой политики (мета поглощаемых сообщений — механика модуля сжатия)"
 files = 153
