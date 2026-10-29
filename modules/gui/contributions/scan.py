@@ -89,6 +89,26 @@ class ToolView:
 
 
 @dataclasses.dataclass(frozen=True)
+class CustomTab:
+    """Вкладка модуля (`.gui/custom_tabs/<имя>/`, решение владельца 29.10): кнопка рядом с палитрами, вкладка правой
+    панели — `view.js` модуля (`mount(host, api)`). Модель вкладки — состояние модуля в кадрах снимков (I и P), действия
+    человека — публичная функция модуля `gui_custom_tab_call` с пультом."""
+    module: str
+    name: str
+    folder: str
+    title: dict
+    help: dict
+    icon: bytes | None
+    icon_type: str | None
+    order: int
+    color: str | None
+
+    @property
+    def id(self):
+        return f'{self.module}.{self.name}'
+
+
+@dataclasses.dataclass(frozen=True)
 class About:
     module: str
     title: dict
@@ -113,6 +133,8 @@ class Contributions:
     viewers: tuple = ()
     #: Виды нод тулов из `.gui/tool_views/<имя>/`.
     tool_views: tuple = ()
+    #: Вкладки модулей из `.gui/custom_tabs/<имя>/`.
+    custom_tabs: tuple = ()
     #: Иконки настроек модулей из `.gui/settings_icon.svg|png`: модуль → `(тип, байты)`.
     settings_icons: dict = dataclasses.field(default_factory=dict)
 
@@ -121,6 +143,9 @@ class Contributions:
 
     def palette(self, module, palette):
         return next((item for item in self.palettes if item.module == module and item.palette == palette), None)
+
+    def custom_tab(self, module, name):
+        return next((item for item in self.custom_tabs if item.module == module and item.name == name), None)
 
     def menu_item(self, module, item_id):
         for group in self.menus:
@@ -251,17 +276,30 @@ def parse_menu(module, group, text, ids):
     return MenuGroup(module, group, _order(header.get('order')), tuple(_items(items, ids, 'item')))
 
 
+def _color(value):
+    if value is not None and (not isinstance(value, str) or len(value) != 7 or not value.startswith('#')):
+        raise InvalidContribution('color — #rrggbb')
+    return value
+
+
 def parse_palette(module, palette, text):
     header = header_of(text)
     if 'title' not in header:
         raise InvalidContribution('в шапке нет title')
-    color = header.get('color')
-    if color is not None and (not isinstance(color, str) or len(color) != 7 or not color.startswith('#')):
-        raise InvalidContribution('color — #rrggbb')
     return Palette(module, palette, text_bank(header['title'], 'title'),
                    text_bank(header['help'], 'help') if 'help' in header else {},
                    text_bank(header['hint'], 'hint') if 'hint' in header else {}, None, None,
-                   _order(header.get('order')), color), header.get('icon')
+                   _order(header.get('order')), _color(header.get('color'))), header.get('icon')
+
+
+def parse_custom_tab(module, name, folder, text):
+    """`tab.toml` вкладки модуля: `title` (обязателен), `help`, `icon` (путь в папке вкладки), `order`, `color`."""
+    manifest = _toml(text)
+    if 'title' not in manifest:
+        raise InvalidContribution('нет title')
+    return CustomTab(module, name, folder, text_bank(manifest['title'], 'title'),
+                     text_bank(manifest['help'], 'help') if 'help' in manifest else {}, None, None,
+                     _order(manifest.get('order')), _color(manifest.get('color'))), manifest.get('icon')
 
 
 def parse_lines(text, what):
@@ -495,6 +533,36 @@ class Scanner:
             raise InvalidContribution('wants_wheel — true или false')
         return ToolView(module, name, path, tools, title, wants_wheel)
 
+    async def _with_icon(self, parsed, icon, folder):
+        """Значок вклада (палитры, вкладки): путь в папке вклада → байты и тип; путь вне папки, не SVG/PNG — отказ."""
+        if icon is None:
+            return parsed
+        icon_path = self._ctx.kernel_sanitize_path_atomic(str(icon), folder)
+        kind = ICON_TYPES.get(os.path.splitext(icon_path)[1].lower())
+        if kind is None:
+            raise InvalidContribution('icon — SVG или PNG')
+        data = await self._run(READ_ACT, icon_path)
+        return dataclasses.replace(parsed, icon=bytes(data), icon_type=kind)
+
+    async def _custom_tabs(self, module, folder):
+        """Вкладки модуля: подпапка на вкладку с `tab.toml` и `view.js`. Негодная — WARNING `gui.gui_file_invalid`."""
+        if not await self._is_dir(folder):
+            return []
+        out = []
+        for entry in sorted(await self._run(LIST_ACT, folder)):
+            name, is_file = entry[0], entry[2]
+            if is_file:
+                continue
+            path = os.path.join(folder, name)
+            try:
+                parsed, icon = parse_custom_tab(module, name, path, await self._read_text(os.path.join(path, 'tab.toml')))
+                if not await self._exists(os.path.join(path, 'view.js')):
+                    raise InvalidContribution('нет view.js')
+                out.append(await self._with_icon(parsed, icon, path))
+            except (ValueError, OSError) as error:
+                self._invalid(module, os.path.join('custom_tabs', name), error)
+        return out
+
     def _viewer_invalid(self, module, name, reason):
         self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.viewer_manifest_invalid',
                                        {'module': module, 'folder': name, 'reason': str(reason)})
@@ -518,7 +586,7 @@ class Scanner:
     async def scan(self):
         found = Contributions()
         tabs, menus, palettes, about, subtitles, announcements, bank, rights = [], [], [], [], [], [], {}, []
-        viewers, tool_views = [], []
+        viewers, tool_views, custom_tabs = [], [], []
         settings_icons = {}
         for info in self._ctx.kernel_get_modules_atomic(STATE_LOADED):
             root = os.path.join(info.path, GUI_DIR)
@@ -538,16 +606,9 @@ class Scanner:
 
             folder = os.path.join(root, 'palettes')
 
-            async def palette(name, text, path):
+            async def palette(name, text, path, folder=folder):
                 parsed, icon = parse_palette(module, name, text)
-                if icon is None:
-                    return parsed
-                icon_path = self._ctx.kernel_sanitize_path_atomic(str(icon), folder)
-                kind = ICON_TYPES.get(os.path.splitext(icon_path)[1].lower())
-                if kind is None:
-                    raise InvalidContribution('icon — SVG или PNG')
-                data = await self._run(READ_ACT, icon_path)
-                return dataclasses.replace(parsed, icon=bytes(data), icon_type=kind)
+                return await self._with_icon(parsed, icon, folder)
             palettes += await self._each(module, folder, '.toml', palette)
 
             async def subtitle(name, text, path):
@@ -569,6 +630,7 @@ class Scanner:
 
             viewers += await self._viewers(module, os.path.join(root, 'viewers'))
             tool_views += await self._tool_views(module, os.path.join(root, 'tool_views'))
+            custom_tabs += await self._custom_tabs(module, os.path.join(root, 'custom_tabs'))
             icon = await self._settings_icon(module, root)
             if icon is not None:
                 settings_icons[module] = icon
@@ -593,4 +655,5 @@ class Scanner:
                                    palettes=tuple(sorted(palettes, key=lambda p: (p.order, p.module, p.palette))),
                                    about=tuple(about), subtitles=tuple(subtitles), announcements=tuple(announcements),
                                    texts=bank, rights=tuple(rights), viewers=tuple(viewers),
-                                   tool_views=tuple(tool_views), settings_icons=settings_icons)
+                                   tool_views=tuple(tool_views), settings_icons=settings_icons,
+                                   custom_tabs=tuple(sorted(custom_tabs, key=lambda t: (t.order, t.module, t.name))))

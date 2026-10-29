@@ -529,6 +529,10 @@ body { background: var(--app-bg); }
 /* ── Палитры модулей ── */
 .shell-group { display: contents; }
 .shell-group[hidden] { display: none; }
+/* вкладка модуля (custom-tabs/custom-tabs.js): код модуля во всю вкладку */
+.ctab { background: var(--app-bg); display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.ctab__host { flex: 1; min-height: 0; overflow: auto; position: relative; }
+.ctab__note { padding: 12px 14px; color: var(--ink-mut); font-size: 13px; }
 .palette { background: var(--app-bg); }
 .palette { display: flex; flex-direction: column; }
 .palette__hint { flex: 0 0 auto; padding: 10px 14px 8px; font-size: 13px; line-height: 1.4; color: var(--ink-mut); }
@@ -581,7 +585,7 @@ html[data-carrying], html[data-carrying] * { cursor: grabbing !important; }
 .tview { position: absolute; inset: 0; display: flex; flex-direction: column; }
 .tview__host { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; }
 .tview__chat { position: relative; flex: 1 1 auto; min-height: 0; }
-.tview__frame { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
+.sandbox-view { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
 .tview__poster { padding: 10px 12px; color: var(--ink-mut); font-size: 13px; }
 .tview__toggle { position: absolute; bottom: 4px; left: 6px; z-index: 3; padding: 1px 8px; border-radius: 10px;
   border: 1px solid var(--line); background: var(--bg-elev);

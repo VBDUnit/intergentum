@@ -48,6 +48,7 @@ import { createInspectorView, INSPECTOR_TITLE } from '../views/console/inspector
 import { createRecView, REC_TITLE } from '../views/console/rec-view.js';
 import { createPalettesState } from '../palettes/palettes-state.js';
 import { definePaletteKind, contributePaletteButtons } from '../palettes/palette-kind.js';
+import { createCustomTabs, defineCustomTabKind, contributeCustomTabButtons } from '../custom-tabs/custom-tabs.js';
 import { CLOCK_TITLE } from '../views/placeholder/clock-stats-view.js';
 import { createActivityTreeView } from '../views/activities/activity-tree-view.js';
 import { createFilesView } from '../views/files/files-view.js';
@@ -121,6 +122,10 @@ const activityMenu = createActivityMenu(panel, mirror, { openSettings, menuCatal
 const palettes = createPalettesState(mirror, commands);
 definePaletteKind(panel, palettes);
 contributePaletteButtons('main', panel, palettes);
+// вкладки модулей (.gui/custom_tabs): кнопки за палитрами, вкладка — код модуля, модель — состояние модуля в кадрах
+const customTabs = createCustomTabs(mirror, commands);
+defineCustomTabKind(panel, customTabs, mirror);
+contributeCustomTabButtons('main', panel, customTabs);
 const files = createFilesState(mirror, commands);       // дерево файлов: слепок из кадров + живое уточнение
 defineFileKind(panel, { files, commands });
 // Язык: по умолчанию — язык ядра (kernel_language); выбор пользователя — переключатель, просьба ядру — команда.
@@ -129,4 +134,4 @@ contributeLangMenu('main', langKernel);
 const shell = createShell(root, defaultLayout(), { mirror, feeds, commands, panel, activityMenu, links, reach, files, colors, palettes }, { left: 'left', bottom: 'console', bottomTabs: 'console-tabs', mainBar: 'main' });
 
 // Для отладки из консоли браузера.
-window.__app = { Clock, Bus, Registry, Theme, Lang, shell, layout: shell.layout, mirror, commands, langKernel, feeds, panel, activityMenu, links, reach, ended, files, colors, palettes };
+window.__app = { Clock, Bus, Registry, Theme, Lang, shell, layout: shell.layout, mirror, commands, langKernel, feeds, panel, activityMenu, links, reach, ended, files, colors, palettes, customTabs };

@@ -22,7 +22,7 @@ from modules.gui.server import channel
 from modules.gui.contributions.contracts import Contracts
 from modules.gui.handlers import links
 from modules.gui.public import viewers
-from modules.gui.server import tool_views
+from modules.gui.server import custom_tabs, tool_views
 from modules.gui.server.actions import ToolIntents
 from modules.gui.server.calls import Calls
 from modules.gui.server.auth import TokenGate
@@ -36,7 +36,7 @@ from modules.gui.server.static import StaticFiles
 from modules.gui.server.stream import Broadcaster
 from modules.gui.server.transport import Transport
 from modules.gui.server.uploads import Uploads
-from modules.gui.server.tool_views import ToolViewRoutes
+from modules.gui.server.tool_views import ViewSourceRoutes
 from modules.gui.server.viewers import ViewerRoutes
 
 #: Класс доклада о поломке обработки запроса (ответ архитектора на В14): это код тела тула `launch_gui`.
@@ -85,7 +85,10 @@ class GuiServer:
         SettingsWindow(ctx, self).register(self.commands)
         self.viewer_routes = ViewerRoutes(ctx, self, self._transport, self.static, settings, self._timeout)
         self.viewer_routes.register(self.routes)
-        ToolViewRoutes(ctx, self._transport, self.static, self._timeout).register(self.routes)
+        ViewSourceRoutes(ctx, self._transport, self.static, self._timeout).register(self.routes)
+        ViewSourceRoutes(ctx, self._transport, self.static, self._timeout, custom_tabs.PREFIX,
+                         custom_tabs.tab_by_id).register(self.routes)
+        custom_tabs.CustomTabIntents(ctx, self, contracts).register(self.commands)
 
     def _on_tick(self):
         """Такт трансляции: ловля итогов вызовов и выброс загрузок ушедших окон."""
@@ -138,7 +141,7 @@ class GuiServer:
                 'language_next': pending.get('kernel_language'),
                 'look': look_of(settings),
                 'lan_urls': [], 'qr': None, 'caps': self.reach.snapshot(), 'viewers': viewers.registry_value(),
-                'tool_views': tool_views.registry_value()}
+                'tool_views': tool_views.registry_value(), 'custom_tabs': custom_tabs.registry_value()}
 
     def agents_in_zone(self):
         """Сколько живых агентов в зоне интерфейса."""

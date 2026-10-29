@@ -50,15 +50,20 @@ def view_by_id(view_id):
     return next((view for view in found.tool_views if view.id == view_id), None)
 
 
-class ToolViewRoutes:
-    def __init__(self, ctx, transport, static, write_timeout):
+class ViewSourceRoutes:
+    """Исходник `view.js` и файлы `assets/` вклада со своим кодом в окне: вида ноды тула (`/api/tool_view/`) и вкладки
+    модуля (`/api/custom_tab/`, `server/custom_tabs.py`). `find(id)` — вклад с полем `folder` или `None`."""
+
+    def __init__(self, ctx, transport, static, write_timeout, prefix=PREFIX, find=None):
         self._ctx = ctx
         self._transport = transport
         self._static = static
         self._timeout = write_timeout
+        self._prefix = prefix
+        self._find = find or view_by_id
 
     def register(self, routes):
-        routes.api_prefixes.append(('GET', PREFIX, self.get))
+        routes.api_prefixes.append(('GET', self._prefix, self.get))
 
     async def _answer(self, request, status, data, headers):
         request.started = True
@@ -69,10 +74,10 @@ class ToolViewRoutes:
                                                                     'x-content-type-options': 'nosniff'})
 
     async def get(self, request, user, body):
-        view_id, _, tail = request.path[len(PREFIX):].partition('/')
-        view = view_by_id(view_id)
+        view_id, _, tail = request.path[len(self._prefix):].partition('/')
+        view = self._find(view_id)
         if view is None:
-            return await self._text(request, 404, 'no such tool view')
+            return await self._text(request, 404, 'no such view')
         section, _, relative = tail.partition('/')
         if section == SOURCE and not relative:
             try:

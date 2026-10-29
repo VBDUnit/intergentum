@@ -30,18 +30,13 @@ import { iconButton } from '../app/icon-button.js';
 import { contributeBarSeparator } from '../app/bar-sep.js';
 import { paletteKey } from './palettes-state.js';
 import { mountPaletteSearch } from './palette-search.js';
+import { iconSrc as moduleIconSrc, releaseIconSrc as release } from '../app/module-icon.js';
 
 export const PALETTE = 'palette';
 const PALETTE_W = 380;   // желаемая ширина панели с палитрой (px; панель открывается заново — side-panel.js)
 const DEFAULT_ICON = 'src/icons/palette.svg';
 // значок модуля → { url, raw }; PNG — адрес blob (освобождать при замене: release)
-function iconSrc(icon) {
-  if (!icon || !icon.data) return { url: DEFAULT_ICON, raw: false };
-  if (icon.mime === 'image/svg+xml' && typeof icon.data === 'string') return { url: 'data:image/svg+xml;utf8,' + encodeURIComponent(icon.data), raw: false };
-  if (icon.mime === 'image/png' && icon.data instanceof Uint8Array) return { url: URL.createObjectURL(new Blob([icon.data], { type: 'image/png' })), raw: true };
-  return { url: DEFAULT_ICON, raw: false };
-}
-const release = (src) => { if (src && src.url.startsWith('blob:')) URL.revokeObjectURL(src.url); };
+const iconSrc = (icon) => moduleIconSrc(icon, DEFAULT_ICON);
 
 // элемент палитры → сообщение ленты (одно на элемент; автор — палитра: всё на одной стороне, шапки нет)
 const msgOf = (key, it) => ({ id: key + '#' + it.id, author: 'palette', item: it,

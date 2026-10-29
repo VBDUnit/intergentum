@@ -153,15 +153,24 @@ export function plainValue(v) {
   return v;
 }
 
+// frames — кадры состояния модуля как есть, для тех, кто складывает итог сам (вкладки модулей): после нового I —
+// { reset: true, i, p: все P после него }, дальше — { reset: false, p: только новые P }. sentP — сколько P уже отдано.
 function takeModules(w) {
   if (!w.modulesReset && w.modulesDirty.size === 0) return null;
   const reset = w.modulesReset;
   const names = reset ? [...w.modules.keys()] : [...w.modulesDirty];
-  const set = [];
-  for (const n of names) { const s = w.modules.get(n); if (s) set.push([n, plainValue(s.p.length ? s.p[s.p.length - 1] : s.i)]); }
+  const set = [], frames = [];
+  for (const n of names) {
+    const s = w.modules.get(n);
+    if (!s) continue;
+    set.push([n, plainValue(s.p.length ? s.p[s.p.length - 1] : s.i)]);
+    const fresh = reset || s.sentP === undefined;
+    frames.push([n, { reset: fresh, i: fresh ? plainValue(s.i) : undefined, p: s.p.slice(fresh ? 0 : s.sentP).map(plainValue) }]);
+    s.sentP = s.p.length;
+  }
   w.modulesReset = false;
   w.modulesDirty.clear();
-  return { reset, set };
+  return { reset, set, frames };
 }
 
 // Забрать накопленное и сбросить. Потребитель один (мост к главному потоку).
