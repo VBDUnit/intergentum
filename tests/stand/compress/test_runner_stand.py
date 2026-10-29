@@ -280,6 +280,9 @@ class ImagesTest(CompressStandCase):
         self.assertTrue(report['success'], report)
         self.assertEqual(report['metrics_before'][0][2], 128, '0.001 от 128000')
 
+    async def test_context_window_without_an_agent_is_the_default_one(self):
+        self.assertEqual(code('public.api').compress_get_context_window(None), (128000, False))
+
     async def test_type_without_a_tokens_analyzer_is_a_missing_analyzer(self):
         chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(b'\x00\x01' * 10, extension='bin')
         policy = {'meta': {'name': 'tokens'}, 'on_missing': {'analyzer': 'assume_zero'}, 'targets': [{

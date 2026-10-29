@@ -24,15 +24,13 @@ from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.multimodal.errors import EffectorExecutionError, EffectorNotRegisteredError, StructureError
 from kernel.notifications import SEVERITY_WARNING
-from kernel.modules import FUNCTION_NON_ATOMIC
 from kernel.render import TextRenderOptions
-from modules.compress import aggregators, state
+from modules.compress import aggregators
 from modules.compress import policy as model
 from modules.compress import report as reports
+from modules.compress.window import context_window
 
 DISABLE_KEY = 'compress.disable'
-INFERENCE = 'inference'
-CONTEXT_WINDOW = 'inference_get_context_window'
 MISSING = 'compress.missing_entity'
 EFFECTOR_FAILED = 'compress.effector_failed'
 _TEMPLATE_OPTIONS = TextRenderOptions(substitute_globals=True, substitute_variants=True, missing_policy='empty')
@@ -504,7 +502,7 @@ class CompressionRun:
 
     def _target_limits(self):
         """Числа целей прогона: число — как есть; доля окна — от окна агента, чью ленту жмут, иначе от условного окна
-        `[limits].default_context_window` (решение архитектора 29.10). Окно спрашивается один раз на прогон."""
+        `[limits].default_context_window` (решение архитектора 29.10; `window.py`). Окно — один раз на прогон."""
         window = None
         limits = []
         for target in self._policy.targets:
@@ -512,25 +510,9 @@ class CompressionRun:
                 limits.append(target.target_value)
                 continue
             if window is None:
-                window = self._context_window()
+                window = context_window(self._ctx, self._target_activity_id)[0]
             limits.append(aggregators.coerce(window * target.target_value.share, target.aggregator.type))
         return tuple(limits)
-
-    def _context_window(self):
-        """Окно модели агента — публичной функцией инференса по процедуре 060; нет агента, инференса или ответа —
-        условное окно из настроек."""
-        ctx = self._ctx
-        agent = self._target_activity_id
-        if agent is not None and ctx.kernel_module_exists_atomic(INFERENCE) and any(
-                info.name == CONTEXT_WINDOW and info.function_class == FUNCTION_NON_ATOMIC
-                for info in ctx.kernel_get_module_public_functions_atomic(INFERENCE)):
-            try:
-                window = ctx.kernel_call_module_function_non_atomic(INFERENCE, CONTEXT_WINDOW, agent)
-            except ValueError:
-                window = None               # провайдер агенту не выбирается
-            if isinstance(window, int) and not isinstance(window, bool) and window > 0:
-                return window
-        return state.SETTINGS.limits.default_context_window
 
     # --- отчёт ---
 

@@ -10,8 +10,9 @@
 `compress_feed` — ленточная обёртка с атомарным вливанием (`feed.py`)."""
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
-from kernel.modules import FUNCTION_ASYNC
+from kernel.modules import FUNCTION_ASYNC, FUNCTION_NON_ATOMIC
 from modules.compress import catalog, feed, runner, state
+from modules.compress.window import context_window
 
 
 async def _run(messages, policy, context_meta, model_selector):
@@ -67,6 +68,11 @@ async def compress_text(text, policy=None, context_meta=None, model_selector=Non
     return '\n\n'.join(chunk.text for chunk in chunks if isinstance(chunk, TextChunk)), report
 
 
+def compress_get_context_window(activity_id):
+    """`(окно, известно_ли)`: окно модели агента от инференса либо условное `[limits].default_context_window`."""
+    return context_window(state.CTX, activity_id)
+
+
 FUNCTIONS = (
     ('compress_feed', feed.compress_feed, FUNCTION_ASYNC,
      'Сжать кусок ленты активности (по умолчанию всю) и атомарно влить результат → отчёт; несжимаемые не трогаются.'),
@@ -77,4 +83,6 @@ FUNCTIONS = (
     ('compress_chunk', compress_chunk, FUNCTION_ASYNC, 'Сжать один чанк → (чанки, отчёт).'),
     ('compress_text', compress_text, FUNCTION_ASYNC,
      'Сжать текст → (текст, отчёт); context_meta — контекст вызова для шаблонов политики.'),
+    ('compress_get_context_window', compress_get_context_window, FUNCTION_NON_ATOMIC,
+     'Окно контекста агента → (окно, известно ли): окно модели от инференса либо условное окно настроек сжатия.'),
 )

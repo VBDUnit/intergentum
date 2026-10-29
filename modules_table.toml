@@ -104,11 +104,12 @@ critical = false
 
 [autocompress.files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"caption.py" = "7360f641e9a8ee289796154219a53cf4"
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "handlers/agents.py" = "6e029cd352ca0cc6b2e0fe4715c87202"
 "handlers/lifecycle.py" = "954c899b241f40d8484f2df3db996d39"
 "main.py" = "def81c7c21eeffe6a9202cc074838226"
-"monitor.py" = "fcbc48796bb71ced1a237d94ef264678"
+"monitor.py" = "cb23745aec22b2c37fa6a69305b045db"
 "schema.py" = "bad15d116d80e985703bffb597389870"
 "settings.toml" = "a60aee6151b78be11719a48372f98bce"
 "state.py" = "9102802b69ece84be0621bb6b4415895"
@@ -176,16 +177,17 @@ critical = true
 "policies/default.yaml" = "f7290d9e4508d13ece18a99fa7fa7362"
 "policy.py" = "3c4ea856843af6349fa9829292e06a46"
 "public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
-"public/api.py" = "be0c4c0133fe05193fd36f31e0f6cbd2"
+"public/api.py" = "5d7049c723ae0dc8069dde970ceacca8"
 "public/gui.py" = "06b93e0ae9251b2dee53d3f9b6620b1b"
 "report.py" = "e71f109367011c15bf7eaddd8e303a31"
-"runner.py" = "a816e82270b0a3815763847c2e3b7313"
+"runner.py" = "1265570d43ea4929ebf659e76d3a5cb9"
 "schema.py" = "aa35ad101d288f3b40813d12d10b7c3f"
 "settings.toml" = "995d64046fcf94d8c89b2426a01b1655"
 "state.py" = "f58536fb3830f4603c6dad74e92b3fa0"
 "texts.py" = "d2ea775295ab476bf5e43185b33314ca"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/compress_context.py" = "27ddbdf61cc73fd2ac105359c55459dc"
+"window.py" = "10e9982e409e886dbd879f733f4348b7"
 
 [documents]
 critical = false

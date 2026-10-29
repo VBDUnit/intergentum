@@ -5,15 +5,17 @@
 Тик обходит перечень агентов модуля. По каждому: служебная верхняя комната (`service_room=true`) — мимо навсегда;
 поколение ленты совпало с кешем — ноль работы; иначе пары «сообщение → поколение» и токены только у новых и
 изменившихся сообщений, удалённые — из кеша вон. Порог превышен и гистерезис пускает — задача сжатия (`trigger`).
-Окно модели спрашивается у инференса заново только при смене поколения ленты: регулировки модели живут в ленте."""
+Окно — публичной функцией модуля сжатия `compress_get_context_window` (окно модели агента либо условное окно настроек
+сжатия; одно место на порог и шапку ноды — решение архитектора 29.10), заново только при смене поколения ленты:
+регулировки модели живут в ленте. Заполнение пишется в шапку ноды окна (`caption`)."""
 from kernel.activities.errors import ActivityNotFoundError, MessageNotFoundError
 from kernel.entities.activity import AgentActivity
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.modules import FUNCTION_NON_ATOMIC
-from modules.autocompress import state, trigger
+from modules.autocompress import caption, state, trigger
 
-INFERENCE = 'inference'
-CONTEXT_WINDOW = 'inference_get_context_window'
+COMPRESS = 'compress'
+CONTEXT_WINDOW = 'compress_get_context_window'
 SERVICE_ROOM_KEY = 'service_room'
 
 
@@ -22,8 +24,8 @@ class Record:
     держит (тик по неизменной ленте перепроверяет только его); `compressed_generation` и `cooldown` — след последнего
     сжатия (пишет задача сжатия до того, как снимет агента из «в работе»; кулдаун 0 — `None`)."""
 
-    __slots__ = ('service', 'feed_generation', 'total', 'messages', 'window', 'held', 'compressed_generation',
-                 'cooldown')
+    __slots__ = ('service', 'feed_generation', 'total', 'messages', 'window', 'known', 'held',
+                 'compressed_generation', 'cooldown')
 
     def __init__(self, service):
         self.service = service
@@ -31,6 +33,7 @@ class Record:
         self.total = 0
         self.messages = {}
         self.window = None
+        self.known = False
         self.held = False
         self.compressed_generation = None
         self.cooldown = None
@@ -49,16 +52,13 @@ def _service(ctx, agent_id):
 
 
 def _window(ctx, agent_id):
-    """Окно контекста модели агента по процедуре 060; инференса нет или окно не определить — `None`."""
-    if not ctx.kernel_module_exists_atomic(INFERENCE):
-        return None
-    if not any(info.name == CONTEXT_WINDOW and info.function_class == FUNCTION_NON_ATOMIC
-               for info in ctx.kernel_get_module_public_functions_atomic(INFERENCE)):
-        return None
-    try:
-        return ctx.kernel_call_module_function_non_atomic(INFERENCE, CONTEXT_WINDOW, agent_id)
-    except ValueError:
-        return None                         # провайдер не выбирается — жмём только по абсолютному порогу
+    """`(окно, известно_ли)` по процедуре 060; модуля сжатия нет — `(None, False)`: только абсолютный порог."""
+    if not ctx.kernel_module_exists_atomic(COMPRESS) or not any(
+            info.name == CONTEXT_WINDOW and info.function_class == FUNCTION_NON_ATOMIC
+            for info in ctx.kernel_get_module_public_functions_atomic(COMPRESS)):
+        return None, False
+    window, known = ctx.kernel_call_module_function_non_atomic(COMPRESS, CONTEXT_WINDOW, agent_id)
+    return window, known
 
 
 def _recount(ctx, agent_id, record, generation):
@@ -80,7 +80,7 @@ def _recount(ctx, agent_id, record, generation):
     record.messages = fresh
     record.total = total
     record.feed_generation = generation
-    record.window = _window(ctx, agent_id)
+    record.window, record.known = _window(ctx, agent_id)
 
 
 def over_threshold(record):
@@ -118,6 +118,7 @@ def _check(ctx, key, agent_id):
     if generation != record.feed_generation:
         _recount(ctx, agent_id, record, generation)
         record.held = over_threshold(record)
+        caption.show(activity, record)
     if record.held and state.COMPRESS_PRESENT and _released(record):
         trigger.start(ctx, key, agent_id, record)
 

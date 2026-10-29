@@ -236,6 +236,41 @@ class PercentThresholdTest(AutocompressCase):
         self.assert_no_warnings(self.kernel)
 
 
+class CaptionTest(AutocompressCase):
+    """Шапка ноды агента (решение архитектора 29.10): `{{original}} занято/окно`, полоса — доля окна."""
+
+    def caption(self, agent):
+        meta = self.acts.kernel_get_activity_atomic(agent).meta
+        return tuple(meta.try_get(AREA_GLOBAL, key) for key in ('gui.caption_override', 'gui.caption_progress'))
+
+    async def test_caption_and_progress_show_the_fill_of_the_model_window(self):
+        agent = self.quiet_agent()
+        self.fill(agent, 2)
+        self.assertTrue(await self.wait_for(lambda: self.caption(agent)[0][0], SECONDS))
+        record = self.record(agent)
+        (_, text), (_, progress) = self.caption(agent)
+        self.assertEqual(text, '{{original}} ' + f'{round(record.total / 1000)}k/8k')
+        self.assertEqual(progress, round(100 * record.total / 8192))
+
+    def test_unknown_window_is_the_default_one_with_a_question(self):
+        record = self.code('monitor').Record(False)
+        record.total, record.window, record.known = 97000, 128000, False
+        self.assertEqual(self.code('caption').text(record), '{{original}} 97k/(~128k?)')
+        record.known = True
+        self.assertEqual(self.code('caption').text(record), '{{original}} 97k/128k')
+
+    async def test_service_rooms_get_no_caption(self):
+        ctx = self.code('state').CTX
+        service = ctx.kernel_create_agent_room_atomic(None, AgentActivityParams(), 'local',
+                                                      ((AREA_GLOBAL, 'service_room', True),))
+        root = self.acts.kernel_get_activity_info_atomic(service).root_activity_id
+        with as_module(TESTER):
+            self.acts.kernel_get_activity_atomic(root).meta.set(AREA_GLOBAL, 'inference.disable', 1)
+        self.fill(root, 2, 'short')
+        await self.ticks()
+        self.assertFalse(self.caption(root)[0][0])
+
+
 class ServiceRoomTest(AutocompressCase):
     async def test_service_rooms_and_their_nests_are_never_compressed(self):
         ctx = self.code('state').CTX
@@ -440,6 +475,10 @@ class NoCompressModuleTest(AutocompressCase):
                                             and self.record(agent).held, SECONDS))
         await self.ticks()
         self.assertFalse(any(self.cut(agent)))
+        meta = self.acts.kernel_get_activity_atomic(agent).meta
+        found, text = meta.try_get(AREA_GLOBAL, 'gui.caption_override')
+        self.assertTrue(found and text.startswith('{{original}} ') and '/' not in text, text)
+        self.assertFalse(meta.try_get(AREA_GLOBAL, 'gui.caption_progress')[0], 'окна нет — полосы нет')
         self.assert_no_warnings(self.kernel, allowed=('autocompress.no_compress_module',))
 
 
