@@ -118,9 +118,9 @@ const FLY = { between: { base: 0.7, perScreen: 0.55, min: 0.9, max: 4 }, within:
 const DRIFT = { delayMs: 400, endMs: 300, zoomPerS: 0.015, sidePerS: 0.01 };
 // скольжение вдоль стрелки: размытие на вершине, пределы масштаба, сдвиг концов вбок (доля видимой ширины, но не больше
 // доли длины стрелки), скорость
-// (доля видимой ширины в секунду), разгон и торможение, пределы длительности, на концах чуть дальше (×endZoom) и не
-// крупнее среднего плана (endFill), стрелки короче minLen мира — не сцена
-const SLIDE = { blur: 0.7, kMin: 0.35, kMax: 2.2, side: 0.15, sideOfLen: 0.2, widthPerS: 0.28, easeS: 0.9, minS: 3.5, maxS: 9, endZoom: 0.92, endFill: 0.45, minLen: 900 };
+// (доля видимой ширины в секунду), разгон и торможение, пределы длительности; высота камеры на всём пути одна — под
+// размытие на вершине, но карточка у концов не выше capFill экрана; стрелки короче minLen мира — не сцена
+const SLIDE = { blur: 0.7, kMin: 0.35, kMax: 2.2, side: 0.15, sideOfLen: 0.2, widthPerS: 0.28, easeS: 0.9, minS: 3.5, maxS: 9, capFill: 0.7, minLen: 900 };
 const DRIFT_KINDS = { CU: ['in', 'hold'], MS: ['in', 'out', 'side'], S2: ['side', 'in'], WS: ['side', 'out'] };
 const DRIFT_AMP = { in: { CU: 0.04, MS: 0.06, S2: 0.06 }, out: { MS: 0.06, WS: 0.08 }, side: 0.07 };
 
@@ -260,17 +260,19 @@ export function createOperator({ engine, host, rng, refCardH }) {
     if (!g || g.points.length < 8 || g.len < SLIDE.minLen) return null;   // короткая — дуга низкая, проезжать нечего
     const s0 = ov.scaleForBlur(h, SLIDE.blur);
     if (!(s0 > 0)) return null;
-    // над вершиной — масштаб под боке (в пределах [kMin, kMax]): там в кадре дуга, а карточки — по краям; у концов, где
-    // карточки в кадре, — потолок: карточка не выше endFill экрана (средний план), иначе буквы во весь экран.
-    // Прежде потолок был на всём пути — и у коротких стрелок боке почти не было (владелец, 22.10.2026)
-    const V = view(), s = Math.min(SLIDE.kMax, Math.max(SLIDE.kMin, s0)), kEnd = Math.min(s * SLIDE.endZoom, (SLIDE.endFill * V.h) / refCardH());
+    // ВЫСОТА КАМЕРЫ ОДНА НА ВЕСЬ ПРОЕЗД (владелец, 29.10.2026): масштаб под боке на вершине (в пределах [kMin, kMax]) —
+    // и у концов тот же, без «дыхания» дальше-ближе-дальше; ноды у концов чёткие сами (дуга там низкая). Потолок —
+    // карточка не выше capFill экрана: у короткой стрелки масштаб под боке крупный, и без потолка нода у конца — во весь
+    // экран (там потолок чуть урезает боке). Прежде у концов был свой потолок (средний план, endFill 0.45) — камера
+    // отъезжала у нод и подлетала к середине
+    const V = view(), s = Math.min(SLIDE.kMax, Math.max(SLIDE.kMin, s0), (SLIDE.capFill * V.h) / refCardH());
     const P = g.points, n = P.length, a = P[Math.round(n * 0.08)], b = P[Math.round(n * 0.92) - 1];
     let apex = P[0];
     for (const p of P) if (p.z > apex.z) apex = p;
     const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
     const off = Math.min((SLIDE.side * V.w) / s, SLIDE.sideOfLen * g.len);   // короткая стрелка — и отход меньше, иначе камера едет больше вбок, чем вдоль
-    const start = { x: a.x + nx * off, y: a.y + ny * off, k: kEnd };
-    const keys = [start, { x: apex.x, y: apex.y, k: s }, { x: b.x - nx * off, y: b.y - ny * off, k: kEnd }];
+    const start = { x: a.x + nx * off, y: a.y + ny * off, k: s };
+    const keys = [start, { x: apex.x, y: apex.y, k: s }, { x: b.x - nx * off, y: b.y - ny * off, k: s }];
     const sec = Math.min(SLIDE.maxS, Math.max(SLIDE.minS, (g.len * s) / (SLIDE.widthPerS * V.w) + 2 * SLIDE.easeS));
     return { start, keys, sec };
   }

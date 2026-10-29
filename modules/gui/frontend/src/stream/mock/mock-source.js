@@ -487,6 +487,30 @@ export function createMockSource(opts = {}) {
       }
     }
     if (rnd() < sc.notifyRate) pending.push(B.notification(nowUs(), pick(['INFO', 'WARNING']), 'mock.tick', 'mock', words(5)));
+    // счётчик — у каждого агента сразу (до трёх новых за такт), дальше растёт у случайного
+    if (agents.length) {
+      let fresh = 0;
+      for (const a of agents) { if (a.tokK === undefined) { tokenCaption(a); if (++fresh >= 3) break; } }
+      if (rnd() < 0.35) tokenCaption(pick(agents));
+    }
+  }
+
+  // --- заголовок ноды по мете (gui.caption_*; модуль gui, 29.10) — как от счётчика токенов --------------------------
+  // Настоящий модуль пишет глобальные gui.caption_override (шаблон) и gui.caption_progress; бекенд gui рендерит шаблон
+  // и кладёт готовый текст полулокальной gui.caption с меткой исходного названия. Макет делает то же сразу.
+  const CAPTION_ORIGINAL = '\u27e6original\u27e7', CONTEXT_K = 192;
+  function setActMeta(a, area, name, owner, value) {
+    a.meta = a.meta.filter((e) => !(e[1] === name && e[2] === owner));
+    a.meta.push([area, name, owner, value]);
+    pending.push(B.metaSetRec('activity', a.id, area, name, owner, value));
+  }
+  function tokenCaption(a) {
+    if (!acts.has(a.id) || a === gui) return;
+    a.tokK = Math.min(CONTEXT_K, (a.tokK || 4 + Math.floor(rnd() * 30)) + 1 + Math.floor(rnd() * 9));
+    const tail = ` (${a.tokK}k/${CONTEXT_K}k)`;
+    setActMeta(a, 'global', 'gui.caption_override', '', '{{original}}' + tail);
+    setActMeta(a, 'semilocal', 'gui.caption', 'gui', CAPTION_ORIGINAL + tail);
+    setActMeta(a, 'global', 'gui.caption_progress', '', Math.round((a.tokK / CONTEXT_K) * 100));
   }
 
   // Сценарий «цепочка» (scenarios.js): ветка агентов, каждый создан предыдущим; постояла — исчезла; пауза — снова.

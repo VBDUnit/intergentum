@@ -191,6 +191,9 @@
     this.host.setAttribute('data-theme', name);   // каскад вложенных контролов читает тему с предка (контракт §7ж)
     this._gridA = t.gridA;
     s.setProperty('--eng-bead', t.bead);
+    // Д-39: цвет полосы прогресса по умолчанию — сдвиг светлоты фона ноды; запасной — для фона без цвета (градиент)
+    s.setProperty('--eng-prog-dl', name === 'light' ? '-0.09' : '0.10');
+    s.setProperty('--eng-prog-fb', name === 'light' ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.16)');
     { const G = this.cfg.guiStackSrc || {}, gs = (name === 'light' ? G.light : G.dark) || (name === 'light' ? 'assets/gui/gui_edge_light.png' : 'assets/gui/gui_edge_dark.png');
       s.setProperty('--eng-gui-stack', 'url("' + R26.assetUrl(this.cfg, gs) + '")');
       // середина плашки — диагональный градиент двух цветов (решение автора 10.10.2026: 310 КБ спрайта — не вариант)
@@ -1112,6 +1115,44 @@
     on = !!on; if (this._slotsOff === on) return; this._slotsOff = on;
     for (const el of this.cards.values()) { const s = el._slot; if (!s) continue; const pe = !on && el._lod === 0 ? 'auto' : 'none'; if (s.style.pointerEvents !== pe) s.style.pointerEvents = pe; }
   };
+  // Д-39 · ПОЛОСА ПРОГРЕССА В ШАПКЕ. Элемент — первым перед шапкой ([data-hdr]) в рамке: под текстом шапки, над фоном
+  // карточки (у GUI — над слоями плашки). Карточка обрезает его своими скруглениями. Ширина — transform: scaleX от левого
+  // края, перевёрстки шапки нет. Зовётся на пересборке рамки и при смене progV — не на кадр. Шапки нет на ступени (плашка,
+  // голый прямоугольник, без рамки) — полосы нет, значение остаётся в мете (узелок развернулся — полоса вернулась).
+  // Цвет по умолчанию — от фона ноды: светлее в тёмной теме, темнее в светлой (--eng-prog-dl ставит тема — смена темы
+  // пересчитывает цвет без JS); фон без цвета (градиент GUI) — запасной --eng-prog-fb.
+  DomBackend.prototype._progSync = function (el, m, rebuilt) {
+    // Д-39б. rebuilt — рамку только что пересобрали (шапку искать заново: el._hdr); иначе — смена доли/цвета, шапка из кеша.
+    // Элемент полосы создаётся при первом не-null progress и дальше не удаляется: нет шапки / null — display:none.
+    // Пересборка рамки (innerHTML) отцепляет его — вставляется обратно тот же элемент.
+    el._progV = (m && m.progV) | 0;
+    const p = m ? m.progress : null;
+    let bar = el._prog;
+    if (rebuilt) el._hdr = el._chrome.querySelector('[data-hdr]');   // шапку — на каждой пересборке рамки, и без прогресса
+    if (p == null && !bar) return;   // прогресса не было — элемента нет и не будет
+    const hdr = el._hdr;
+    const show = p != null && !!hdr && hdr.parentNode;
+    if (!bar && !show) return;   // шапки на этой ступени нет — элемент создадим, когда появится
+    if (!bar) {
+      bar = el._prog = document.createElement('div');
+      bar.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:' + (this.cfg.nodeHeaderPx || 16) + 'px;transform-origin:0 0;pointer-events:none;';
+      bar._sc = -1; bar._bg = ''; bar._on = true;
+    }
+    // Д-39в: на ступени «заголовок» (1) у ноды с прогрессом — только заливка: содержимое шапки скрыто (visibility, место
+    // шапки то же, перевёрстки нет). Решается здесь — при пересборке рамки и на переходе «есть / нет прогресса»; смена доли
+    // флаг не меняет — записи нет.
+    const hideTxt = show && el._lod === 1;
+    if (hdr && hdr._pHide !== hideTxt) { hdr.style.visibility = hideTxt ? 'hidden' : ''; hdr._pHide = hideTxt; }
+    if (!show) { if (bar._on) { bar.style.display = 'none'; bar._on = false; } return; }
+    if (bar.nextSibling !== hdr) hdr.parentNode.insertBefore(bar, hdr);
+    if (!bar._on) { bar.style.display = ''; bar._on = true; }
+    if (bar._sc !== p) { bar.style.transform = 'scaleX(' + p + ')'; bar._sc = p; }
+    const base = el._bgBase;
+    const col = (m && m.progressColor) || (base && REL_COLOR ? 'oklch(from ' + base + ' calc(l + var(--eng-prog-dl)) c h)' : 'var(--eng-prog-fb)');
+    if (bar._bg !== col) { bar.style.background = col; bar._bg = col; }
+  };
+  // браузер умеет относительный цвет (oklch(from …)) — иначе цвет по умолчанию — запасной --eng-prog-fb темы
+  const REL_COLOR = typeof CSS !== 'undefined' && CSS.supports && CSS.supports('color', 'oklch(from red l c h)');
   // цвет обводки: фон ноды, осветлённый в тёмной теме (светлота × 2) / затемнённый в светлой (темнота × 2)
   DomBackend.prototype._ringColor = function (base, i) {
     if (!base) return this.theme === 'light' ? '#000' : '#fff';
@@ -1132,9 +1173,11 @@
     if (keepAlive && lod > 2) lod = 2;   // фокусная: ступени 3 нет — слот не скрывается, контрол не снимается
     if (!el) el = this._acquireCard(i, c, m, u);
     el._frame = frame;
+    if (el._progV !== ((m && m.progV) | 0) && el._lod === lod && el._lookV === ((m && m.lookV) | 0)) this._progSync(el, m, false);   // Д-39: только доля/цвет
     if (el._lod !== lod || el._lookV !== ((m && m.lookV) | 0)) {
       const lod0 = el._lod, fl0 = !!el._frameless;
       this._setLod(el, lod, c, m, 1); el._lod = lod; el._lookV = (m && m.lookV) | 0;
+      this._progSync(el, m, true);   // Д-39: рамку пересобрали — полоса прогресса заново под шапку
       // НОДА БЕЗ РАМКИ: смена LOD (гистерезис — общий, в выборе ступени) или рамку только что сняли → событие хозяину
       if (el._frameless && (lod0 !== lod || !fl0) && this.engine) this.engine._emitFrameless('onFramelessLod', i, lod, { contentLod: 2 - lod });
     }   // lookV — вид сменён на лету (setNodeLook)
@@ -1894,7 +1937,7 @@
     const HH = CFG.nodeHeaderPx || 16, AL = CFG.nodeHeaderAlign || 'center';
     const just = AL === 'center' ? 'center' : AL === 'right' ? 'flex-end' : 'flex-start';
     const fontPx = Math.min(11.5, HH * 0.68);
-    const header = '<div data-hdr="1" style="display:flex;align-items:center;justify-content:' + just + ';gap:' + px(6) + ';height:' + px(HH) + ';box-sizing:border-box;padding:0 ' + px(10) + ';' + (TMP_NO_NODE_BORDER ? '' : 'border-bottom:' + hair + ' solid ' + mix(accent, 0.3) + ';') + 'font:' + px(fontPx) + ' var(--eng-font-mono, ui-monospace, monospace);line-height:1;color:var(--eng-textdim);white-space:nowrap;overflow:hidden;">' +
+    const header = '<div data-hdr="1" style="position:relative;display:flex;align-items:center;justify-content:' + just + ';gap:' + px(6) + ';height:' + px(HH) + ';box-sizing:border-box;padding:0 ' + px(10) + ';' + (TMP_NO_NODE_BORDER ? '' : 'border-bottom:' + hair + ' solid ' + mix(accent, 0.3) + ';') + 'font:' + px(fontPx) + ' var(--eng-font-mono, ui-monospace, monospace);line-height:1;color:var(--eng-textdim);white-space:nowrap;overflow:hidden;">' +
       '<span data-hdr-icon="1" style="width:' + px(Math.min(8, HH * 0.5)) + ';height:' + px(Math.min(8, HH * 0.5)) + ';flex:none;' + (warm ? 'border-radius:50%;' : '') + 'background:' + accent + ';"></span>' +
       '<span style="overflow:hidden;text-overflow:ellipsis;">' + esc(m.kind || '') + '</span>' +
       (lod === 0 ? '<button data-pin="1" title="закрепить: эта нода обязана стоять" style="' + (AL === 'right' ? '' : 'margin-left:auto;') + 'flex:none;' +
@@ -2248,7 +2291,7 @@
       let el = ex;
       if (!el) {
         el = document.createElement('div');
-        el.style.cssText = 'position:absolute;left:0;top:0;transform-origin:0 0;width:300px;height:50px;';   // origin 0 0: scaleY жмёт от верха → translate y1-effTh/2 сажает центр линии ровно на y1 (без 25px-сдвига)
+        el.style.cssText = 'position:absolute;left:0;top:0;transform-origin:0 0;width:300px;height:50px;pointer-events:none;';   // курсор: указатель рёбрам не нужен (линии ловятся геометрией); origin 0 0: scaleY жмёт от верха → translate y1-effTh/2 сажает центр линии ровно на y1 (без 25px-сдвига)
         this.edgeEls[e] = el;
         el._kind = -1;
       }
