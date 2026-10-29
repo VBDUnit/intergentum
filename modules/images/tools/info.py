@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Тулы сведений (арх §7): `image_info` — формат, размеры, режим, кадры, dpi; `image_sample_colors` — пипетка;
-`image_to_ascii` — ascii-арт (та же функция либы, что у конвертера `converter_image_to_ascii` под слепого провайдера).
+`image_to_ascii` — ascii-арт (тот же конвертер `converter_image_to_ascii`, что под слепого провайдера; файл — как есть,
+без автоповорота).
 Ничего в мире не меняют — снапшот-контракт «рестарт»."""
 from kernel.tools import ToolArgument
 from modules.images import measure, ops, parse, texts, work
 from modules.images.lib import microimg
-from modules.images.tools.common import Refusal, descriptor, kind_of, load, refusing, single
+from modules.images.tools.common import Refusal, descriptor, effector, kind_of, load, refusing, single, typed
 
 IMAGE = ToolArgument('image', 'chunks', {'ru': 'одно изображение', 'en': 'one image'})
 
@@ -56,10 +57,16 @@ async def image_sample_colors(image, points, absolute='false'):
 async def image_to_ascii(image, cols, mode, invert='false'):
     if mode not in ('block3', 'block5', 'brightness'):
         raise ValueError('mode: block3, block5 or brightness')
-    decoded, _ = await load(single(image))
-    return await work.in_thread(lambda: microimg.to_ascii(decoded.frames[0], cols=int(parse.number(cols, 'cols',
-                                                                                                    minimum=1)),
-                                                          mode=mode, invert=parse.flag(invert, 'invert')))
+    chunk = single(image)
+    fmt = kind_of(chunk)
+    if fmt != 'raw':
+        if fmt.vector:
+            raise Refusal(texts.text('vector_first', name=chunk.visible_name, format=fmt.title))
+        chunk = typed(chunk, fmt)
+    made = await effector('converter_image_to_ascii').invoke_async(chunk, {
+        'cols': int(parse.number(cols, 'cols', minimum=1)), 'mode': mode, 'invert': parse.flag(invert, 'invert'),
+        'auto_orient': False})
+    return made.text
 
 
 def tools(settings):
