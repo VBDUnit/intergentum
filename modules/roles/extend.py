@@ -241,15 +241,19 @@ def rewrite(ctx, activity_id, message_id, edit, *, arguments=None):
 
 
 def _create_spec(ctx, plan, others):
-    """Права на тул у цели нет (шаг 1): сильное право, цели — наше, прочим аргументам — `others(имя)`."""
-    if not callable(others):
-        raise grants.GrantError('ограничения прочих аргументов — функция «имя аргумента → дерево или None»')
+    """Права на тул у цели нет (шаг 1): сильное право, цели — наше, прочим аргументам — `others[имя]`. Словарь, а не
+    функция: функцию в публичную функцию передать нельзя (правило пультов арх 060; ТЗ 2.7 §4 Р)."""
+    if others is None:
+        others = {}
+    if not isinstance(others, dict):
+        raise grants.GrantError('ограничения прочих аргументов — словарь «имя аргумента → дерево» (или None)')
+    others = {str(name).casefold(): tree for name, tree in others.items()}
     arguments = {}
     for item in plan.tool.arguments:
         if item.name.casefold() == plan.argument.casefold():
             tree = plan.ours
         else:
-            tree = others(item.name)
+            tree = others.get(item.name.casefold())
             if tree is None:
                 if not item.optional:
                     raise grants.GrantError(f'обязательному аргументу «{item.name}» нужно ограничение')

@@ -277,14 +277,14 @@ class LocateTest(BuildCase):
             await self.build('nobody')
         self.assertEqual(len(self.notifications(self.kernel, code='roles.role_not_found')), 1)
 
-    async def test_ambiguous_name_names_the_addresses(self):
-        self.allow_loud('roles.role_not_found')
-        self.put_role('coding.md', role_text('coding'))
-        self.put_role('coding.md', role_text('coding'), folder=self.own_shelf)
-        with self.assertRaises(self.code('build.errors').RoleNotFoundError) as caught:
-            await self.build('coding')
-        self.assertIn(f'{MODULE}:coding', str(caught.exception))
-        self.assertEqual(len(await self.build(f'{MODULE}:coding')), 1)
+    async def test_one_name_two_modules_builds_the_first(self):
+        self.allow_loud('roles.role_not_found', 'roles.duplicate_role_name')
+        self.put_role('coding.md', role_text('coding', prose='LATER\n'))
+        self.put_role('coding.md', role_text('coding', prose='FIRST\n'), folder=self.own_shelf)
+        built = await self.build('coding')
+        self.assertIn('FIRST', ''.join(chunk.text for message in built for chunk in message.chunks_non_atomic()))
+        with self.assertRaises(self.code('build.errors').RoleNotFoundError):
+            await self.build(f'{MODULE}:coding')
 
     async def test_invalid_file_by_path_is_refused(self):
         path = self.put_role('bad.md', role_text('bad..name'))

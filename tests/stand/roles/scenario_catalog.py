@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд модуля ролей, часть «поиск» (ТЗ 2.5 §2.5): `.roles` каждого загруженного модуля; рабочая папка — только по
-настройке и по просьбе вызывающего; поиск заново при каждом вызове; коллизии — модуль сильнее рабочей папки, два модуля —
-обе роли адресуются `модуль:имя`; битый файл пропускается с WARNING один раз на пару «путь, время изменения»."""
+настройке и по просьбе вызывающего; поиск заново при каждом вызове; имя роли однозначно (решение владельца 29.10): из двух
+ролей с одним именем берётся найденная раньше (модуль раньше в порядке загрузки, модуль раньше рабочей папки), вторая не
+загружается — WARNING с обоими путями; битый файл пропускается с WARNING один раз на пару «путь, время изменения»."""
 import os
 
 from tests.stand.roles._support import MODULE, SHELF, RolesStandCase, role_text
@@ -57,15 +58,18 @@ class CatalogTest(RolesStandCase):
         self.put_role('late.md', role_text('late'))
         self.assertIsNotNone((await self.scan()).find('late'))
 
-    async def test_two_modules_with_one_name_are_qualified(self):
-        self.put_role('coding.md', role_text('coding'))
-        self.put_role('coding.md', role_text('coding'), folder=self.own_shelf)
-        catalog = await self.scan()
-        self.assertIsNone(catalog.find('coding'), 'голое имя при коллизии ничего не выбирает')
-        self.assertEqual(sorted(catalog.ambiguous('coding')), sorted((f'{MODULE}:coding', f'{SHELF}:coding')))
-        self.assertEqual(catalog.find(f'{SHELF}:coding').source, SHELF)
-        self.assertEqual(catalog.find(f'{MODULE}: CODING').source, MODULE)
-        self.assertEqual(sorted(entry.address for entry in catalog.roles), sorted(catalog.ambiguous('coding')))
+    async def test_two_modules_with_one_name_the_first_wins(self):
+        self.allow_loud(DUPLICATE)
+        later = self.put_role('coding.md', role_text('coding'))
+        first = self.put_role('coding.md', role_text('CODING'), folder=self.own_shelf)   # модуль ролей грузится раньше
+        for _ in range(2):
+            catalog = await self.scan()
+            self.assertEqual((catalog.find('coding').source, catalog.find('coding').path), (MODULE, first))
+            self.assertEqual(len(catalog.roles), 1, 'вторая роль не загружается')
+        self.assertIsNone(catalog.find(f'{MODULE}:coding'), 'адресов «модуль:имя» нет')
+        duplicates = self.notifications(self.kernel, code=DUPLICATE)
+        self.assertEqual(len(duplicates), 1, 'один раз на файл и время изменения')
+        self.assertEqual((duplicates[0].payload['kept'], duplicates[0].payload['skipped']), (first, later))
 
     async def test_invalid_file_is_skipped_and_warned_once(self):
         self.allow_loud('roles.role_file_invalid')
@@ -121,12 +125,14 @@ class WorkingDirCatalogTest(RolesStandCase):
         self.assertIsNone((await self.scan(False)).find('local'), 'вызывающий не просил')
 
     async def test_module_beats_working_dir(self):
+        self.allow_loud(DUPLICATE)
         shelf = self.put_role('coding.md', role_text('coding'))
-        self.put_workdir_role('coding.md', role_text('coding'))
+        local = self.put_workdir_role('coding.md', role_text('coding'))
         catalog = await self.scan(True)
         self.assertEqual(catalog.find('coding').path, shelf)
         self.assertEqual(len(catalog.roles), 1, 'роль рабочей папки недоступна')
-        self.assertEqual(catalog.ambiguous('coding'), ())
+        duplicates = self.notifications(self.kernel, code=DUPLICATE)
+        self.assertEqual((duplicates[0].payload['kept'], duplicates[0].payload['skipped']), (shelf, local))
 
     async def test_missing_working_dir_folder_is_empty(self):
         self.assertEqual((await self.scan(True)).roles, ())

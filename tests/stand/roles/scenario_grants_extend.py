@@ -17,9 +17,9 @@ TOP_RIGHT = {'tool': TOOL, 'arguments': {'path': {'constraint': 'assert: str.sta
 SKILLS = {'assert': 'str.starts_with', 'prefix': '/skills'}
 
 
-def others(name):
-    """Ограничения прочих аргументов нового права — их семантику знает вызывающий (здесь — «режим любой»)."""
-    return {'assert': 'const.true'}
+#: Ограничения прочих аргументов нового права — их семантику знает вызывающий (здесь — «режим любой»); словарь, а не
+#: функция: функцию в публичную функцию передать нельзя (правило пультов, ТЗ 2.7 §4 Р).
+OTHERS = {'mode': {'assert': 'const.true'}}
 
 
 class ExtendCase(RolesStandCase):
@@ -50,7 +50,7 @@ class ExtendCase(RolesStandCase):
             return await self.kernel.modules.kernel_call_module_function_async('roles', function, *args)
 
     async def extend(self, activity_id, allow, argument='path', module='skills_like'):
-        return await self.acall('roles_extend_tool_argument_limit', activity_id, TOOL, argument, allow, others,
+        return await self.acall('roles_extend_tool_argument_limit', activity_id, TOOL, argument, allow, OTHERS,
                                 module=module)
 
     def retract(self, activity_id, allow, argument='path'):
@@ -98,8 +98,14 @@ class ExtendValueTest(ExtendCase):
         self.assertTrue(self.allowed(self.top, '/data/a'), 'прежнее у предка живо')
         grant = self.call('roles_get_tool_grant', self.child, TOOL)
         self.assertFalse(grant.extended, 'созданное право — сильное')
-        self.assertIn('mode', grant.arguments, 'прочие аргументы — из функции вызывающего')
+        self.assertIn('mode', grant.arguments, 'прочие аргументы — из словаря вызывающего')
         self.assertIn('skills_like', self.call('roles_get_tool_grant', self.top, TOOL).edited_by)
+
+    async def test_others_is_a_dictionary_not_a_function(self):
+        grants = self.code('grants')
+        for bad in ((lambda name: {'assert': 'const.true'}), 'mode'):
+            with self.subTest(bad=bad), self.assertRaises(grants.GrantError):
+                await self.acall('roles_extend_tool_argument_limit', self.child, TOOL, 'path', '/x/1', bad)
 
     async def test_idempotent_and_the_ladder(self):
         await self.extend(self.child, '/x/1')

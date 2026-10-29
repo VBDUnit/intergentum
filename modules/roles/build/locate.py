@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Найти и прочитать файл роли по аргументу «роль» (ТЗ 2.5 §2.5): имя без учёта регистра (или `модуль:имя`) — поиском
+"""Найти и прочитать файл роли по аргументу «роль» (ТЗ 2.5 §2.5): имя без учёта регистра — поиском
 `catalog.py` заново; абсолютный путь — прямо файл (арх модуля: путь легален; ограничения прав по именам путь отсекают
 сами). Не нашлось — `RoleNotFoundError` и ERROR `roles.role_not_found`.
 
@@ -58,8 +58,5 @@ async def locate_async(ctx, role):
     found = await catalog.scan_async(ctx, True)
     entry = found.find(role)
     if entry is None:
-        addresses = found.ambiguous(role)
-        if addresses:
-            raise _missing(ctx, role, f'several roles have this name, name one of: {", ".join(addresses)}')
         raise _missing(ctx, role, 'no role with this name')
     return entry.path, await _read(ctx, role, entry.path)
