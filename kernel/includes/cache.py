@@ -14,13 +14,15 @@ from sync.collections_rw import ReadWriteDict
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class IncludeEntry:
-    """Файл включения: текст (или `None` — файла нет), кодировка, отпечаток «размер + время изменения»."""
+    """Файл включения: текст (или `None` — файла нет), кодировка, отпечаток «размер + время изменения»; `outside` —
+    путь выводит из корня через символическую ссылку (файл не читался)."""
 
     path: str
     text: str | None
     encoding: str | None
     size: int | None
     modified: datetime.datetime | None
+    outside: bool = False
 
     @property
     def exists(self):

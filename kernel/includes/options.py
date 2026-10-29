@@ -29,6 +29,9 @@ class IncludeOptions:
     include_once: bool = False
     on_cycle: str = 'error'
     on_missing: str = 'error'
+    #: Корень (ТЗ 2.7 §4 К): включения — только из этой папки; путь вне неё или через символическую ссылку на пути
+    #: внутри неё — по `on_missing`, файл не читается. `None` — без ограничения. Абсолютность проверяет дверь.
+    root: str | None = None
 
     def __post_init__(self):
         for name in ('max_depth', 'max_include_bytes', 'max_total_bytes', 'max_files'):
@@ -37,6 +40,8 @@ class IncludeOptions:
             raise TypeError(f'include_once — bool, получено {self.include_once!r}')
         if self.on_cycle not in ON_CYCLE:
             raise ValueError(f'on_cycle — одно из {ON_CYCLE}, получено {self.on_cycle!r}')
+        if self.root is not None and (not isinstance(self.root, str) or not self.root):
+            raise TypeError(f'root — непустая строка или None, получено {self.root!r}')
         if self.on_missing not in ON_MISSING:
             raise ValueError(f'on_missing — одно из {ON_MISSING}, получено {self.on_missing!r}')
 

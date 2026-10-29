@@ -12,7 +12,7 @@ import dataclasses
 import os
 
 from kernel.includes import (IncludeCache, IncludeCycleError, IncludeLimitError, IncludeMissingError,
-                             IncludeNotCachedError, IncludeOptions)
+                             IncludeNotCachedError, IncludeOptions, IncludeOutsideRootError)
 from tests.contract.kernel.text_render_and_fs import samples
 from tests.contract.kernel.text_render_and_fs._support import (RenderAsyncContractCase, as_module, count_act_runs)
 
@@ -219,3 +219,67 @@ class IncludeCacheTest(RenderAsyncContractCase):
             await self.kernel.kernel_collect_includes_async('@a.md', path='/x', base_path=self.root)
         with self.assertRaises(TypeError):
             await self.kernel.kernel_collect_includes_async()
+
+
+class RootTest(RenderAsyncContractCase):
+    """Опция «корень» (ТЗ 2.7 §4 К, решение владельца 29.10): включения только из папки-корня — путь после приведения
+    (`..`, абсолютный, `@~/`) и символическая ссылка на пути внутри корня наружу не выводят; файл вне корня не
+    читается вовсе."""
+
+    def setUp(self):
+        super().setUp()
+        self.kernel = self.make_render_kernel()
+        self.outer = self.make_dir()
+        self.root = os.path.join(self.outer, 'skill')
+        self.write(self.kernel, os.path.join(self.root, 'inside.md'), 'ВНУТРИ')
+        self.write(self.kernel, os.path.join(self.root, 'sub', 'deep.md'), 'ГЛУБЖЕ @../inside.md')
+        self.secret = self.write(self.kernel, os.path.join(self.outer, 'secret.md'), 'СЕКРЕТ')
+
+    async def expand(self, text, **options):
+        return await self.kernel.kernel_expand_includes_async(text, self.root, IncludeOptions(root=self.root,
+                                                                                              **options))
+
+    async def test_inside_the_root_works_as_before(self):
+        self.assertEqual(await self.expand('@inside.md и @sub/deep.md'), 'ВНУТРИ и ГЛУБЖЕ ВНУТРИ')
+
+    async def test_paths_out_of_the_root_are_refused_without_reading(self):
+        runs = count_act_runs(self.kernel, 'fs.file', kinds=('sync', 'async'))
+        for text in ('@../secret.md', f'@{self.secret}', '@sub/../../secret.md', '#Read before ../secret.md'):
+            with self.subTest(text=text):
+                with self.assertRaises(IncludeOutsideRootError) as caught:
+                    await self.expand(text)
+                self.assertIn('secret.md', str(caught.exception))
+                self.assertIn('marker', await self.marked(text))
+        self.assertFalse([run for run in runs if 'secret' in str(run[1])], 'файл вне корня не читался')
+
+    async def marked(self, text):
+        result = await self.expand(text, on_missing='marker')
+        self.assertNotIn('СЕКРЕТ', result)
+        self.assertIn('[файл вне корня:', result)
+        return 'marker'
+
+    async def test_home_directive_is_outside(self):
+        home = self.make_dir()
+        self.write(self.kernel, os.path.join(home, 'notes.md'), 'ДОМ')
+        samples.HOME['path'] = home
+        with as_module('environment'):
+            self.kernel.acts.kernel_shadow_act_atomic('sys.env.get', samples.home_env)
+        with self.assertRaises(IncludeOutsideRootError):
+            await self.expand('@~/notes.md')
+
+    async def test_symbolic_link_inside_the_root_is_refused(self):
+        os.symlink(self.secret, os.path.join(self.root, 'link.md'))
+        os.symlink(self.outer, os.path.join(self.root, 'away'))
+        for text in ('@link.md', '@away/secret.md'):
+            with self.subTest(text=text):
+                with self.assertRaises(IncludeOutsideRootError):
+                    await self.expand(text)
+                self.assertNotIn('СЕКРЕТ', await self.expand(text, on_missing='marker'))
+
+    async def test_root_is_a_string_or_none(self):
+        self.assertIsNone(IncludeOptions().root)
+        for bad in ('', 5):
+            with self.assertRaises((TypeError, ValueError)):
+                IncludeOptions(root=bad)
+        with self.assertRaises(ValueError):
+            await self.kernel.kernel_expand_includes_async('@inside.md', self.root, IncludeOptions(root='relative'))

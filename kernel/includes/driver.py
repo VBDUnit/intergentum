@@ -7,7 +7,10 @@
 строгий UTF-8, иначе — распознавание кодировки ядра.
 """
 
+import os
+
 from kernel.acts import names as act_names
+from kernel.acts.results import LINK_KIND_SYMLINK
 from kernel.includes import expand as engine
 from kernel.includes.cache import IncludeCache, IncludeEntry
 from kernel.includes.errors import IncludeNotCachedError
@@ -64,11 +67,27 @@ class Includes:
         return None
 
     def _state(self, options):
-        return engine.new_state(options, self._home)
+        return engine.new_state(options, self._home, None if options.root is None else self._base(options.root))
 
     # --- асинхронно ---
 
-    async def _read(self, path):
+    async def _crosses_link_async(self, path, root):
+        """Есть ли символическая ссылка на пути от корня (не включая его) до файла — актом `fs.file.link_info` по
+        каждому звену; куда ведёт ссылка, ядро не разыменовывает: ссылка внутри корня — уже выход (ТЗ 2.7 §4 К)."""
+        act = self._kernel.acts.kernel_get_act_atomic(act_names.async_twin(act_names.FS_FILE_LINK_INFO_ACT_NAME))
+        base = root.rstrip('/\\')
+        current = base
+        for part in path[len(base):].replace('\\', '/').strip('/').split('/'):
+            current = os.path.join(current, part)
+            info = (await act.run_async(current)).value
+            if info is not None and info.kind == LINK_KIND_SYMLINK:
+                return True
+        return False
+
+    async def _read(self, request):
+        path = request.path
+        if request.root is not None and await self._crosses_link_async(path, request.root):
+            return IncludeEntry(path, None, None, None, None, outside=True)
         acts = self._kernel.acts
         try:
             info = (await acts.kernel_get_act_atomic(act_names.async_twin(act_names.FS_FILE_INFO_ACT_NAME)).run_async(path)).value
@@ -87,7 +106,7 @@ class Includes:
                 entry = cache.get(request.path)
                 fresh = entry is None
                 if fresh:
-                    entry = await self._read(request.path)
+                    entry = await self._read(request)
                 # Правило размера — одно, у развёртки (ТЗ 1.15ж, пакет 4.14: R-03): она проверяет и записи из кеша.
                 # Прочитанное кладётся в кеш только принятым развёрткой — отвергнутый толстый файл кеш не держит.
                 try:

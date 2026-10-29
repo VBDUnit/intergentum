@@ -8,7 +8,7 @@
 """
 from kernel.includes.cache import IncludeCache, IncludeEntry
 from kernel.includes.errors import (IncludeCycleError, IncludeError, IncludeLimitError, IncludeMissingError,
-                                    IncludeNotCachedError)
+                                    IncludeNotCachedError, IncludeOutsideRootError)
 from kernel.includes.options import DEFAULT, IncludeOptions
 
 __all__ = [name for name in dir() if not name.startswith('_')]

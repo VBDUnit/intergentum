@@ -19,5 +19,10 @@ class IncludeLimitError(IncludeError):
     """Превышен лимит `IncludeOptions`: глубина, размер файла, размер результата, число файлов."""
 
 
+class IncludeOutsideRootError(IncludeError):
+    """Путь включения выходит из корня `IncludeOptions.root` (`on_missing = "error"`): после приведения он вне папки
+    или на пути внутри неё стоит символическая ссылка; файл не читался."""
+
+
 class IncludeNotCachedError(IncludeError):
     """Синхронная подстановка: содержимого включения нет в переданном кеше (на диск она не ходит никогда)."""

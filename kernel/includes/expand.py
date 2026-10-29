@@ -18,7 +18,7 @@ import dataclasses
 import os
 import re
 
-from kernel.includes.errors import IncludeCycleError, IncludeLimitError, IncludeMissingError
+from kernel.includes.errors import IncludeCycleError, IncludeLimitError, IncludeMissingError, IncludeOutsideRootError
 from kernel.lib.paths import is_absolute_path, sanitize_path
 
 #: Прозаическая директива — отдельной строкой, регистр не важен (статичный шаблон из кода).
@@ -33,17 +33,20 @@ _DONE = 'done'
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class ReadRequest:
+    """Запрос файла; `root` — корень, внутри которого драйвер проверяет символические ссылки на пути (`None` — нет)."""
     path: str
+    root: str | None = None
 
 
 class _State:
-    __slots__ = ('options', 'graph', 'files', 'home')
+    __slots__ = ('options', 'graph', 'files', 'home', 'root')
 
-    def __init__(self, options, home):
+    def __init__(self, options, home, root):
         self.options = options
         self.graph = {}
         self.files = set()
         self.home = home                # () → домашний каталог или None; зовётся только для `@~/`
+        self.root = root                # очищенный абсолютный корень или None
 
 
 def _directive_end(line, start):
@@ -106,6 +109,22 @@ def _marker_missing(path):
     return f'[файл не найден: {path}]'
 
 
+def _marker_outside(path):
+    return f'[файл вне корня: {path}]'
+
+
+def inside_root(path, root):
+    """Путь (очищенный, абсолютный) — сам корень или внутри него; сравнение строк, без похода на диск."""
+    base = root.rstrip('/\\')
+    return path == root or (path.startswith(base) and path[len(base):len(base) + 1] in ('/', '\\'))
+
+
+def _outside(state, path):
+    if state.options.on_missing == 'error':
+        raise IncludeOutsideRootError(f'включение {path}: вне корня {state.root} — файл не читается')
+    return _marker_outside(path)
+
+
 def _include(state, path, depth, stack):
     """Развёрнутый текст файла `path` на глубине `depth` (генератор)."""
     options = state.options
@@ -120,7 +139,11 @@ def _include(state, path, depth, stack):
         return '' if options.on_cycle == 'empty' else f'[циклическая зависимость: {chain}]'
     if status == _DONE and options.include_once:
         return ''
-    entry = yield ReadRequest(path)
+    if state.root is not None and not inside_root(path, state.root):
+        return _outside(state, path)
+    entry = yield ReadRequest(path, state.root)
+    if entry.outside:
+        return _outside(state, path)
     if entry.exists and entry.size > options.max_include_bytes:
         raise IncludeLimitError(f'файл включения {path}: {entry.size} байт больше max_include_bytes = '
                                 f'{options.max_include_bytes}')
@@ -189,5 +212,5 @@ def expand_file(state, path):
     return (yield from _include(state, sanitize_path(path), 0, []))
 
 
-def new_state(options, home):
-    return _State(options, home)
+def new_state(options, home, root=None):
+    return _State(options, home, root)
