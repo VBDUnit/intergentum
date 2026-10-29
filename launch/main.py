@@ -33,6 +33,8 @@ MODULES_TABLE_NAME = 'modules_table.toml'
 MODULES_FOLDER_NAME = 'modules'
 #: Сигналы, на которые точка входа просит ядро завершиться: код выхода — 128 + номер сигнала (соглашение POSIX).
 STOP_SIGNALS = ('SIGINT', 'SIGTERM')
+#: Код выхода по Ctrl+C там, где сигнал приходит отменой главной задачи (Windows): 128 + SIGINT.
+EXIT_INTERRUPTED = 128 + 2
 
 
 class LaunchFileError(Exception):
@@ -189,6 +191,15 @@ async def _run(kernel):
     import asyncio
     install_error_hooks(kernel, asyncio.get_running_loop())
     _attach_stop_signals(kernel)
+    return await _wait_for_shutdown(kernel)
+
+
+async def _wait_for_shutdown(kernel):
+    """Ожидание завершения ядра → код выхода. Отмена этой задачи — Ctrl+C там, где у цикла нет обработчиков сигналов
+    (Windows: `asyncio.run` отменяет главную задачу): просьба завершиться штатно с кодом 128 + SIGINT, как у
+    обработчика сигналов на POSIX. Без этого отмена уходила наружу, после закрытия цикла вылетал KeyboardInterrupt, и
+    перехватчик ядра ставил задачу завершения в закрытый цикл (находка владельца 29.10)."""
+    import asyncio
     from sync.errors import WaitExhaustedError
     completed = kernel.shutdown_completed
     while not completed.try_wait():
@@ -196,6 +207,9 @@ async def _run(kernel):
             await completed.wait(lambda: not completed.try_wait())
         except WaitExhaustedError:
             continue                    # ожидание не вечное по построению: квант исчерпан — проверить и ждать дальше
+        except asyncio.CancelledError:
+            asyncio.current_task().uncancel()          # отмена принята: задача живёт дальше и ведёт завершение
+            await kernel.kernel_shutdown_async(EXIT_INTERRUPTED)
     return kernel.exit_code if kernel.exit_code is not None else 0
 
 
