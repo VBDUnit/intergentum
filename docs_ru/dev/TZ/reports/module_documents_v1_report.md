@@ -53,7 +53,7 @@
 - Папки: `.inference_politics/documents.toml` (всегда плашка; 28.10 переписан в формат инференса 2.2г — старый
   псевдосинтаксис инференс отвергал; правило оставлено решением владельца: закрывает провайдера, который примет pdf
   нативно), `.compress/documents.compress.toml` (выжимка чтений
-  чужим `processor_any_llm`), `.gui/viewers/document_viewer/` (pdf и три office; страницы по мере прокрутки,
+  чужим `converter_any_llm` — до канона v26.142 `processor_any_llm`), `.gui/viewers/document_viewer/` (pdf и три office; страницы по мере прокрутки,
   масштаб), `.gui/about.toml`, `.gui/announcements/`, `.roles/operator.md` (`documents.operator`).
 
 **Склейка, разбивка, office → pdf, положение QR (решение владельца 28.10, на либах поставки 28.10):** тулы

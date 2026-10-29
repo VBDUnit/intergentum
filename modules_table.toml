@@ -149,7 +149,7 @@ critical = true
 critical = false
 
 [documents.files]
-".compress/documents.compress.toml" = "7fbbbf58a935a055b1a07cdfefa5e3c3"
+".compress/documents.compress.toml" = "cc0898a1298922a296566aca7115227f"
 ".facades/_codesfacade.py" = "f7721a569288baa017fe80c740e721b5"
 ".facades/_documentsfacade.py" = "4bca914904d5fd13faac65709249e657"
 ".facades/_matplotlibfacade.py" = "c8877f563e2dda4c680b622e3d162600"
