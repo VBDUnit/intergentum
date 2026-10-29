@@ -69,7 +69,7 @@ def _subscriptions(ctx):
     from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
     from kernel.modules import ALL_MODULES_LOADED, MODULE_SETTINGS_CHANGED
     from kernel.snapshots import SNAPSHOT_LOADED
-    from modules.gui.handlers import ask, contributions, links, settings
+    from modules.gui.handlers import ask, caption, contributions, links, settings
     state.SUBSCRIPTIONS = (
         ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, contributions.on_all_modules_loaded, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(MODULE_SETTINGS_CHANGED, settings.on_settings_changed, FORM_ASYNC_TASK),
@@ -79,6 +79,7 @@ def _subscriptions(ctx):
         ctx.kernel_subscribe_atomic(ACTIVITY_DELETED, links.on_activity_deleted, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(ROOM_DELETED, links.on_room_deleted, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(AGENT_CREATED, links.on_agent_created, FORM_ASYNC_TASK),
+        ctx.kernel_subscribe_atomic(caption.EVENT, caption.on_activity_meta_changed, FORM_SYNC),
         *(ctx.kernel_subscribe_atomic(event, ask.on_message_added, FORM_SYNC, 0) for event in MESSAGE_ADDED_EVENTS))
 
 

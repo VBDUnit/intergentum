@@ -9,17 +9,18 @@
 хвостом рождает тул в процессе системы (в воркере генератора идентификаторов нет) и передаёт параметром. Мета
 вынутого — `archives.extracted_from` (полулокальная): из какого архива и под каким именем внутри.
 
-**Сборка** — кодировщик с универсальным входом (решение владельца 28.10, В1): набор чанков любых типов → архив; по
-кодировщику на формат записи библиотеки. Имена и время членов — параметрами, пустые папки — параметром `dirs`."""
+**Сборка** — немаршрутизируемый универсальный конвертер `converter_pack_<формат>` (043 v26.140/142: упаковка в
+контейнер — конвертер; решение владельца 29.10 по TODO арх §18): набор чанков любых типов → архив; по конвертеру на
+формат записи библиотеки. Имя — по формату, не по подсказке: у tar.gz и одиночного gz подсказка одна. Имена и время
+членов — параметрами, пустые папки — параметром `dirs`."""
 from kernel.entities.meta import AREA_SEMILOCAL
-from kernel.multimodal import (EXECUTION_POOL_ONLY, UNIVERSAL_BINARY, UNIVERSAL_BINARY_AND_TEXT, Converter, Encoder,
-                               Field)
+from kernel.multimodal import EXECUTION_POOL_ONLY, UNIVERSAL_BINARY, UNIVERSAL_BINARY_AND_TEXT, Converter, Field
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from modules.archives import formats
 from modules.archives.effectors.common import PASSWORD, UNPACK_DURATION, ArchiveSession
 
 EXTRACTED_FROM = 'archives.extracted_from'
-#: Формат записи библиотеки → (часть имени кодировщика, подсказка выхода, расширение чанка). У `tar.gz` расширение —
+#: Формат записи библиотеки → (часть имени конвертера сборки, подсказка выхода, расширение чанка). У `tar.gz` расширение —
 #: `gz`, а `.tar` остаётся в имени (хвосте) архива: расширение чанка — одно слово после последней точки.
 WRITERS = (('zip', 'zip', formats.ZIP.hint, 'zip'), ('tar', 'tar', formats.TAR.hint, 'tar'),
            ('tar.gz', 'tar_gz', formats.GZIP.hint, 'gz'), ('tar.bz2', 'tar_bz2', formats.BZIP2.hint, 'bz2'),
@@ -75,24 +76,23 @@ class CreateSession(ArchiveSession):
 
 
 def effectors(settings, normalize):
-    """Конвертеры извлечения (по формату) → кодировщики (по формату записи)."""
+    """Конвертеры извлечения (по формату) → конвертеры сборки (по формату записи)."""
     extract = (PASSWORD, Field('members', 'list', default=[]), Field('identifiers', 'list', default=[]),
                Field('source', 'str', default=''))
     made = [Converter(name=f'converter_{normalize(fmt.hint)}_extract', session=ExtractSession,
-                      pairs={fmt.hint: formats.MEMBER_HINT}, universality=UNIVERSAL_BINARY, routable=False,
+                      output_types=(formats.MEMBER_HINT,), universality=UNIVERSAL_BINARY, routable=False,
                       lossy=False, execution=EXECUTION_POOL_ONLY, cost=100, max_duration=UNPACK_DURATION,
                       parameters=extract)
             for fmt in formats.ALL]
     create = settings.create
     for fmt, part, hint, extension in WRITERS:
-        made.append(Encoder(name=f'encoder_archive_{part}', session=CreateSession, output_types=(hint,),
-                            universality=UNIVERSAL_BINARY_AND_TEXT, lossless_compression=True,
-                            lossy_compression=False, routable=False, lossy=False, execution=EXECUTION_POOL_ONLY,
-                            cost=100, max_duration=UNPACK_DURATION,
-                            parameters=(Field('format', 'str', default=fmt), Field('hint', 'str', default=hint),
-                                        Field('extension', 'str', default=extension),
-                                        Field('names', 'list', default=[]), Field('mtimes', 'list', default=[]),
-                                        Field('dirs', 'list', default=[]), Field('identifier', 'str', default=''),
-                                        Field('method', 'str', default=create.default_method),
-                                        Field('level', 'int', default=create.default_level))))
+        made.append(Converter(name=f'converter_pack_{part}', session=CreateSession, output_types=(hint,),
+                              universality=UNIVERSAL_BINARY_AND_TEXT, routable=False, lossy=False,
+                              execution=EXECUTION_POOL_ONLY, cost=100, max_duration=UNPACK_DURATION,
+                              parameters=(Field('format', 'str', default=fmt), Field('hint', 'str', default=hint),
+                                          Field('extension', 'str', default=extension),
+                                          Field('names', 'list', default=[]), Field('mtimes', 'list', default=[]),
+                                          Field('dirs', 'list', default=[]), Field('identifier', 'str', default=''),
+                                          Field('method', 'str', default=create.default_method),
+                                          Field('level', 'int', default=create.default_level))))
     return made

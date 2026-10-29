@@ -31,7 +31,7 @@ class ToolStandCase(CompressStandCase):
                                  '{ assert: chunk.is_text_with_length_in_range, min: 0, max: 2147483647 }\n'
                                  '    analyzer: analyzer_text_length\n    aggregator: { kind: SUM }\n'
                                  '    target_value: 60\nphases:\n  - max_iterations: 1\n    actions:\n'
-                                 '      - kind: MERGE_TO_ONE\n        effector: processor_any_llm\n'
+                                 '      - kind: MERGE_TO_ONE\n        effector: converter_any_llm\n'
                                  '        chunk_assertion: { assert: chunk.is_text_with_length_in_range, min: 0, '
                                  'max: 2147483647 }\n        batch_limits:\n          - analyzer: analyzer_any_constant\n'
                                  '            parameters: { value: 1 }\n            aggregator: { kind: SUM }\n'

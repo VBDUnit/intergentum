@@ -8,7 +8,8 @@ from kernel.multimodal import StructureError
 from kernel.tools import ToolArgument
 from modules.images import parse, raw, render, state, texts, work
 from modules.images.lib import microimg
-from modules.images.tools.common import GROUP_RENDER, Refusal, descriptor, effector, kind_of, refusing, save, single
+from modules.images.tools.common import (GROUP_RENDER, Refusal, descriptor, effector, kind_of, refusing, save, single,
+                                         typed)
 
 SPEC_HELP = {'ru': 'описание в YAML (блочный стиль)', 'en': 'a description in YAML (block style)'}
 
@@ -54,7 +55,7 @@ async def image_render_vector(image, size=None, antialias='true', aa_samples='4'
         values = size.lower().replace(' ', '').split('x')
         width = int(parse.number(values[0], 'size', minimum=0)) if values[0] else 0
         height = int(parse.number(values[1], 'size', minimum=0)) if len(values) > 1 and values[1] else 0
-    decoded = await effector(f'decoder_image_{fmt.name}').invoke_async(chunk, {
+    decoded = await effector(f'decoder_image_{fmt.name}').invoke_async(typed(chunk, fmt), {
         'width': width, 'height': height, 'antialias': parse.flag(antialias, 'antialias'),
         'aa_samples': int(parse.number(aa_samples, 'aa_samples', minimum=1))})
     return await save(await raw.read(decoded), None, 'png')

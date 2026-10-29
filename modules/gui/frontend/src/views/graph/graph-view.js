@@ -30,6 +30,7 @@ import { Theme } from '../../core/theme.js';
 import { createGraphBinding } from './graph-binding.js';
 import { createNodeHighlight } from './node-highlight.js';
 import { createAttention } from './attention.js';
+import { createCaptions } from './caption.js';
 import { flySecTo } from './fly.js';
 import { createLinksLayer } from './links-layer.js';
 import { installLinkDraw } from './link-draw.js';
@@ -56,7 +57,7 @@ export function createGraphView(params, ctx) {
   const mirror = ctx && ctx.mirror;
 
   let highlight = null;
-  let attention = null;
+  let attention = null, captions = null;
   let engine = null, binding = null, content = null, linksLayer = null, linkDraw = null, offClock = null, offBus = [], visible = false;
   let keyZoom = null, theses = null;
   let inView = null, dropTarget = null, hiddenSync = null, cam = null, director = null, offDirClock = null;
@@ -117,6 +118,7 @@ export function createGraphView(params, ctx) {
       if (mirror) {
         binding = createGraphBinding(engine, mirror, ctx.colors);
         highlight = createNodeHighlight(engine, binding, mirror, FROM);   // подсветка извне и маркер открытых настроек
+        captions = createCaptions(engine, binding, mirror);               // заголовок и заливка шапки по мете (gui.caption_*)
         attention = createAttention(engine, binding, mirror);             // внимание к ноде (тул set_attention): мигание и значок у края
         content = installNodeContent(engine, mirror, { feeds: ctx.feeds, commands: ctx.commands, reach: ctx.reach, links: ctx.links, panel: ctx.panel, clipIcon: ASSETS + 'gui/clip.svg' });
         inView = createInView(engine);   // кто в кадре — один хозяин события движка: линии связей и цель перетаскивания
@@ -215,6 +217,7 @@ export function createGraphView(params, ctx) {
         if (binding) binding.flush();
         if (highlight) highlight.sync();
         if (attention) attention.sync();
+        if (captions) captions.sync();
         const ticked = engine.frame(now);
         if (linksLayer) linksLayer.tick(now);
         return ticked;
@@ -272,6 +275,7 @@ export function createGraphView(params, ctx) {
       if (cam) cam.destroy();
       if (highlight) highlight.destroy();
       if (attention) { attention.destroy(); attention = null; }
+      if (captions) { captions.destroy(); captions = null; }
       if (binding) binding.destroy();
       if (content) content.destroy();
       if (engine) { GraphRec.detach(engine); engine.detach(); }

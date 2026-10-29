@@ -3,7 +3,7 @@
 """Сценарии стоковой политики на настоящем модуле изображений (проверка архитектора 28.10): только текст, только
 картинки, текст и картинки, краевые случаи (пусто, одно пустое сообщение, один короткий текст, одна картинка). Цель
 стоковой политики — токены любого чанка дверью ядра (≤ 20 000); тактика картинок — дополнение `.compress` модуля
-изображений. Каждый сценарий — с «LLM» (тестовый `processor_any_llm`) и без неё (LLM-действия пропускаются, текст
+изображений. Каждый сценарий — с «LLM» (тестовый `converter_any_llm`) и без неё (LLM-действия пропускаются, текст
 режут алгоритмы фазы 3)."""
 import importlib
 
@@ -23,12 +23,15 @@ class ScenarioCase(CompressStandCase):
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        self.addAsyncCleanup(lambda: within(self.kernel.multimodal.shutdown_pool_async(emergency=True)))
+        self.addAsyncCleanup(self._shutdown_pool)
         self.lib = importlib.import_module('modules.images.lib.microimg')
         samples.CALLS.clear()
         if self.LLM:
             with as_module('tester'):
                 self.kernel.multimodal.kernel_register_effector_atomic(samples.llm())
+
+    async def _shutdown_pool(self):
+        await within(self.kernel.multimodal.shutdown_pool_async(emergency=True))
 
     def png(self, width, height, shade=0):
         frame = self.lib.make_frame(width, height, 'bgra8', bytes((shade % 256, 80, 160, 255)) * (width * height))
@@ -51,7 +54,7 @@ class ScenarioCase(CompressStandCase):
         return out, report
 
     def assert_quiet(self):
-        """Без LLM — только ожидаемое «нет processor_any_llm»; иначе тишина."""
+        """Без LLM — только ожидаемое «нет converter_any_llm»; иначе тишина."""
         allowed = set() if self.LLM else {'compress.missing_entity'}
         codes = {notice.code for notice in self.kernel.notifications.ring_snapshot()
                  if notice.severity in ('WARNING', 'ERROR', 'CRITICAL')}

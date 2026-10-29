@@ -31,7 +31,7 @@ DIGEST = {'meta': {'name': 'digest'}, 'targets': [{
     'chunk_assertion': {'assert': 'chunk.is_text_with_length_in_range', 'min': 0, 'max': 2147483647},
     'analyzer': 'analyzer_text_length', 'aggregator': {'kind': 'SUM'}, 'target_value': 5000}],
     'phases': [{'max_iterations': 3, 'actions': [{
-        'kind': 'MERGE_TO_ONE', 'effector': 'processor_any_llm',
+        'kind': 'MERGE_TO_ONE', 'effector': 'converter_any_llm',
         'chunk_assertion': {'assert': 'chunk.is_text_with_length_in_range', 'min': 0, 'max': 2147483647},
         'batch_limits': [{'analyzer': 'analyzer_any_constant', 'parameters': {'value': 1},
                           'aggregator': {'kind': 'SUM'},

@@ -14,7 +14,7 @@ FOLDER = os.path.dirname(__file__)                   # путь пакета а�
 
 
 def _settings(ctx):
-    state.SETTINGS = ctx.kernel_get_module_settings_atomic(schema.CompressSettings)
+    state.SETTINGS = schema.check(ctx.kernel_get_module_settings_atomic(schema.CompressSettings))
 
 
 def _public_functions(ctx):

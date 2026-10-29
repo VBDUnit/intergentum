@@ -25,8 +25,10 @@ from kernel.entities.meta import AREA_GLOBAL
 from kernel.multimodal.errors import EffectorExecutionError, EffectorNotRegisteredError, StructureError
 from kernel.notifications import SEVERITY_WARNING
 from kernel.render import TextRenderOptions
+from modules.compress import aggregators
 from modules.compress import policy as model
 from modules.compress import report as reports
+from modules.compress.window import context_window
 
 DISABLE_KEY = 'compress.disable'
 MISSING = 'compress.missing_entity'
@@ -107,15 +109,19 @@ def _empty(entry):
 class CompressionRun:
     """Один прогон эффективной политики над набором сообщений. `context_meta` — мета контекста вызова (что хотели
     узнать): шаблоны видят её как `{{chunk.meta.*}}` поверх меты чанка; `model_selector` — модель LLM-действий на
-    этот вызов поверх политики (TODO арх §18 v26.36)."""
+    этот вызов поверх политики (TODO арх §18 v26.36); `target_activity_id` — чью ленту жмут: LLM-действиям он уходит
+    параметром, по нему `same_as_target` берёт модель этого агента (арх inference_effectors §9, v26.142)."""
 
-    def __init__(self, ctx, policy, messages, *, excluded=None, context_meta=None, model_selector=None):
+    def __init__(self, ctx, policy, messages, *, excluded=None, context_meta=None, model_selector=None,
+                 target_activity_id=None):
         """`messages` — живые или свободные сообщения либо снимки ленты; у снимков несжимаемые называет вызывающий
         (`excluded` — id, решённые по живым сообщениям): у снимка нет двери меты, правило ядра на нём не спросить."""
         self._ctx = ctx
         self._policy = policy
         self._context_meta = dict(context_meta or {})
         self._model_selector = model_selector
+        self._target_activity_id = target_activity_id
+        self._limits = None                 # числа целей прогона: доля окна раскрывается в начале run_async
         self._entries = []
         for message in messages:
             protected = message.id in excluded if excluded is not None else is_disabled(message)
@@ -132,6 +138,7 @@ class CompressionRun:
 
     async def run_async(self):
         watch = self._ctx.kernel_create_stopwatch_atomic(None)
+        self._limits = self._target_limits()
         try:
             self.report.metrics_before = await self._metrics_async()
             outcome = await self._phases_async()
@@ -353,6 +360,8 @@ class CompressionRun:
         selector = self._model_selector if self._model_selector is not None else action.model_selector
         if action.model_selector is not None and selector is not None:
             parameters['model_selector'] = selector
+            if self._target_activity_id is not None:
+                parameters['target_activity_id'] = self._target_activity_id.value
         return parameters
 
     async def _process_async(self, action, chunks, where):
@@ -484,12 +493,26 @@ class CompressionRun:
 
     async def _reached_async(self):
         values = await self._target_values_async()
-        return all(value <= target.target_value for value, target in zip(values, self._policy.targets))
+        return all(value <= limit for value, limit in zip(values, self._limits))
 
     async def _metrics_async(self):
         values = await self._target_values_async()
-        return tuple((str(target.meta.get('name', index + 1)), value, target.target_value)
-                     for index, (value, target) in enumerate(zip(values, self._policy.targets)))
+        return tuple((str(target.meta.get('name', index + 1)), value, limit)
+                     for index, (value, target, limit) in enumerate(zip(values, self._policy.targets, self._limits)))
+
+    def _target_limits(self):
+        """Числа целей прогона: число — как есть; доля окна — от окна агента, чью ленту жмут, иначе от условного окна
+        `[limits].default_context_window` (решение архитектора 29.10; `window.py`). Окно — один раз на прогон."""
+        window = None
+        limits = []
+        for target in self._policy.targets:
+            if not isinstance(target.target_value, model.ContextShare):
+                limits.append(target.target_value)
+                continue
+            if window is None:
+                window = context_window(self._ctx, self._target_activity_id)[0]
+            limits.append(aggregators.coerce(window * target.target_value.share, target.aggregator.type))
+        return tuple(limits)
 
     # --- отчёт ---
 

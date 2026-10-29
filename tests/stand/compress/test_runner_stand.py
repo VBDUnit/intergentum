@@ -74,7 +74,7 @@ class PhasesTest(RunnerStandCase):
     async def test_merge_digest_takes_the_place_of_the_first_and_protected_stay(self):
         protected = self.message('слот тула', disabled=1)
         messages = (self.message('a' * 200), protected, self.message('b' * 200), self.message('c' * 200))
-        policy = _policy([_action('MERGE_TO_ONE', 'processor_any_llm',
+        policy = _policy([_action('MERGE_TO_ONE', 'converter_any_llm',
                                   result_caption_template='[digest of {{chunk.names}}]')], limit=400)
         out, report = await self.compress(messages, policy)
         self.assertTrue(report['success'], report)
@@ -97,7 +97,7 @@ class PhasesTest(RunnerStandCase):
         tool_answer = self.message('t' * 100, meta=(('answer', True),))
         short = self.message('ok')
         out, report = await self.compress((tool_answer, short), _policy([_action(
-            'REPLACE_EACH', 'processor_any_llm', chunk_assertion={'assert': 'chunk.is_text_with_length_in_range',
+            'REPLACE_EACH', 'converter_any_llm', chunk_assertion={'assert': 'chunk.is_text_with_length_in_range',
                                                                   'min': 50, 'max': 10 ** 6})], limit=40))
         self.assertTrue(report['success'], report)
         self.assertEqual(_texts(out), ['summary of 1 chunk(s)', 'ok'])
@@ -116,7 +116,7 @@ class PhasesTest(RunnerStandCase):
     async def test_batches_follow_triplets(self):
         two = dict(COUNT, overflow_assertion={'assert': 'num.greater_than', 'value': 2})
         messages = tuple(self.message('z' * 30) for _ in range(5))
-        out, report = await self.compress(messages, _policy([_action('MERGE_TO_ONE', 'processor_any_llm',
+        out, report = await self.compress(messages, _policy([_action('MERGE_TO_ONE', 'converter_any_llm',
                                                                      batch_limits=[two])], limit=100))
         self.assertTrue(report['success'], report)
         self.assertEqual([calls for calls, _ in samples.CALLS], [2, 2, 1], 'пачки по два чанка')
@@ -133,7 +133,7 @@ class PhasesTest(RunnerStandCase):
         self.assertIs(out[0], messages[0], 'провал — исходный набор как был')
 
     async def test_model_selector_of_the_call_overrides_the_policy(self):
-        policy = _policy([_action('MERGE_TO_ONE', 'processor_any_llm', model_selector='same_as_target')], limit=10)
+        policy = _policy([_action('MERGE_TO_ONE', 'converter_any_llm', model_selector='same_as_target')], limit=10)
         await self.compress((self.message('q' * 40),), policy, model_selector={'model': 'cheap'})
         self.assertEqual(samples.CALLS[0][1], {'model': 'cheap'})
 
@@ -201,7 +201,7 @@ class PublicFunctionsTest(RunnerStandCase):
             names = {item.name for item in modules.kernel_get_module_public_functions_atomic('compress')}
             self.assertTrue({'compress_messages', 'compress_chunks', 'compress_chunk', 'compress_text'} <= names)
             text, report = await modules.kernel_call_module_function_async(
-                'compress', 'compress_text', 'w' * 100, _policy([_action('MERGE_TO_ONE', 'processor_any_llm')],
+                'compress', 'compress_text', 'w' * 100, _policy([_action('MERGE_TO_ONE', 'converter_any_llm')],
                                                                 limit=50))
         self.assertEqual(text, 'summary of 1 chunk(s)')
         self.assertTrue(report['success'])
@@ -209,11 +209,11 @@ class PublicFunctionsTest(RunnerStandCase):
     async def test_compress_chunks_merges_them_together(self):
         chunks = (TextChunk('a' * 40), TextChunk('b' * 40))
         out, report = await code('public.api').compress_chunks(
-            chunks, _policy([_action('MERGE_TO_ONE', 'processor_any_llm')], limit=50))
+            chunks, _policy([_action('MERGE_TO_ONE', 'converter_any_llm')], limit=50))
         self.assertEqual([chunk.text for chunk in out], ['summary of 2 chunk(s)'])
 
     async def test_context_meta_is_visible_to_templates(self):
-        policy = _policy([_action('REPLACE_EACH', 'processor_any_llm',
+        policy = _policy([_action('REPLACE_EACH', 'converter_any_llm',
                                   per_chunk_caption_template='[{{chunk.meta.purpose}}]')], limit=60)
         out, _report = await code('public.api').compress_chunk(TextChunk('q' * 100), policy, {'purpose': 'найти ошибку'})
         self.assertEqual([chunk.text for chunk in out], ['summary of 1 chunk(s)', '[найти ошибку]'])
@@ -235,7 +235,7 @@ class NoLlmTest(CompressStandCase):
         self.assertTrue(report['success'], report)
         self.assertLess(len(out), len(text))
         self.assertIn('removed by context compression', out)
-        self.assertEqual({item[1] for item in report['missing']}, {'processor_any_llm'})
+        self.assertEqual({item[1] for item in report['missing']}, {'converter_any_llm'})
         self.assertEqual({item[3] for item in report['missing']}, {'skip_action'})
 
 
@@ -270,6 +270,18 @@ class ImagesTest(CompressStandCase):
         after = self.kernel.multimodal.kernel_get_chunk_tokens_non_atomic(out[0].chunks_non_atomic()[0])
         self.assertLess(after, before)
         self.assertEqual(report['missing'], [])
+
+    async def test_share_of_the_window_without_an_agent_takes_the_default_window(self):
+        """Решение архитектора 29.10: вне ленты агента доля — от условного окна `[limits].default_context_window`."""
+        policy = {'meta': {'name': 'share'}, 'targets': [{
+            'meta': {'name': 'tokens'}, 'chunk_assertion': 'const.true', 'tokens': True, 'aggregator': {'kind': 'SUM'},
+            'target_value': {'of_context_window': 0.001}}], 'phases': [{'max_iterations': 1, 'actions': []}]}
+        _out, report = await code('public.api').compress_messages((Message((TextChunk('слово'),)),), policy)
+        self.assertTrue(report['success'], report)
+        self.assertEqual(report['metrics_before'][0][2], 128, '0.001 от 128000')
+
+    async def test_context_window_without_an_agent_is_the_default_one(self):
+        self.assertEqual(code('public.api').compress_get_context_window(None), (128000, False))
 
     async def test_type_without_a_tokens_analyzer_is_a_missing_analyzer(self):
         chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(b'\x00\x01' * 10, extension='bin')

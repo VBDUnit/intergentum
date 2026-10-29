@@ -28,7 +28,7 @@ class ModuleStand(ArchivesStandCase):
                 self.assertIn(name, state.EFFECTORS)
         for name in ('analyzer_archive_is_content', 'analyzer_archive_structure', 'analyzer_archive_member_count',
                      'analyzer_archive_total_size', 'analyzer_archive_encrypted', 'analyzer_archive_types',
-                     'analyzer_archive_integrity', 'encoder_archive_zip', 'encoder_archive_tar_gz'):
+                     'analyzer_archive_integrity', 'converter_pack_zip', 'converter_pack_tar_gz'):
             self.assertIn(name, state.EFFECTORS)
         for name in state.EFFECTORS:
             self.assertTrue(self.kernel.multimodal.kernel_effector_exists_atomic(name), name)

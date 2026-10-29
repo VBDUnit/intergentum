@@ -25,7 +25,8 @@
   (цена плашки, `[tokens].stub_tokens`), анализаторы в пуле `analyzer_archive_{structure,member_count,total_size,
   encrypted,types,integrity}` (ответ — значение и код отказа), извлечение `converter_<подсказка>_extract` ×9
   (немаршрутизируемые, вход — любой бинарный: матрёшка вскрывается без копии чанка), сборка
-  `encoder_archive_{zip,tar,tar_gz,tar_bz2,tar_xz,gzip,bzip2,xz}` (универсальный вход, В1). Все `routable=false`.
+  `converter_pack_{zip,tar,tar_gz,tar_bz2,tar_xz,gzip,bzip2,xz}` (универсальный вход, В1; 29.10 — из кодировщиков
+  `encoder_archive_*` в конвертеры по 043 v26.140/142, решение владельца). Все `routable=false`.
 - Утверждения (13) по канону §11, тем же кодом, что анализаторы.
 - Тулы (5, все `external=True`, метки `filesystem`): `archive_list`, `archive_tree`, `archive_test`, `archive_extract`,
   `archive_create`. Распаковка на диск: `scan_name` либы → `canonize_path` модуля файлов от `dest` → потоковые акты
@@ -68,7 +69,7 @@
 - Канон архивов §9 всё ещё пишет `extractor_*` (Processor) — сделано конвертером по решению 28.10 (как у документов;
   правка Д не внесена ни там, ни там).
 - §9 и §13 (v26.136): «пишется только zip» — с archivelib 2.1.0 пишутся ещё tar, tar.gz/bz2/xz и gz/bz2/xz; сделаны
-  кодировщики на все и `[create].default_format` (умолчание zip). Нужна правка канона.
+  конвертеры сборки на все и `[create].default_format` (умолчание zip). Нужна правка канона.
 - Модули картинок и документов держали `.inference_politics` в старом псевдосинтаксисе — инференс (2.2г) их отвергал.
   Картинки и документы переведены в формат инференса (документам правило «плашка» оставлено — на провайдера, который
   примет pdf нативно).
@@ -80,7 +81,7 @@
 ## 5. Новые имена
 
 Модуль `archives`; эффекторы, утверждения, тулы — по канону §7, §9, §11 (кроме `analyzer_archive_integrity`,
-`archive_test`, `archive_create` — v26.136, и кодировщиков сверх zip — п.4 выше); публичная функция
+`archive_test`, `archive_create` — v26.136, и конвертеров сборки сверх zip — п.4 выше); публичная функция
 `render_archive_view`; мета `archives.extracted_from`, `archives.unsafe_found`; настройка `[create].default_format`.
 
 ## 6. Тесты

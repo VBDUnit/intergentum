@@ -43,7 +43,7 @@ class DefaultPolicyTest(CompressStandCase):
         self.assertEqual(catalog.resolve(self.ctx, 'default'), policy, 'синхронный и асинхронный обход — одно')
         for phase in policy.phases:
             for action in phase.actions:
-                if action.effector == 'processor_any_llm':
+                if action.effector == 'converter_any_llm':
                     self.assertEqual(action.on_missing.processor, model.SKIP_ACTION,
                                      'без LLM действие пропускается, а не заменяет весь текст заглушками')
 
@@ -67,7 +67,7 @@ class DefaultPolicyTest(CompressStandCase):
                 named.add(action.effector)
                 named.update(limit.analyzer for limit in action.batch_limits if not limit.tokens)
         missing = {name for name in named if not self.ctx.kernel_effector_exists_atomic(name)}
-        self.assertEqual(missing, {'processor_any_llm'})
+        self.assertEqual(missing, {'converter_any_llm'})
 
     async def test_unknown_policy_name(self):
         catalog = code('catalog')
@@ -153,6 +153,20 @@ class ParseTest(CompressStandCase):
             target('много', 'int')
         with self.assertRaises(model.PolicyError):
             target('NaN', 'decimal')
+
+    async def test_target_as_a_share_of_the_context_window(self):
+        """Решение архитектора 29.10: цель — доля окна контекста; число выходит в прогоне."""
+        model = code('policy')
+        target = {'chunk_assertion': 'const.true', 'tokens': True, 'aggregator': {'kind': 'SUM'},
+                  'target_value': {'of_context_window': 0.1}}
+        policy = model.parse_policy({**POLICY, 'targets': [target]})
+        self.assertEqual(policy.targets[0].target_value, model.ContextShare(0.1))
+        for share in (0, -0.5, 'много', True, None):
+            self.bad({**POLICY, 'targets': [{**target, 'target_value': {'of_context_window': share}}]},
+                     'of_context_window')
+        self.bad({**POLICY, 'targets': [{**target, 'target_value': {'of_context_window': 0.1, 'min': 5}}]},
+                 'незнакомые поля')
+        self.bad({**POLICY, 'targets': [{**target, 'target_value': {}}]}, 'обязательное поле')
 
     async def test_missing_behavior_overrides_field_by_field(self):
         model = code('policy')

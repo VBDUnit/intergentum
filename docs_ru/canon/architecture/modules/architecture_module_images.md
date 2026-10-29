@@ -57,36 +57,58 @@
 
 Кладёт файл правил с секцией `conversion`. Инференс типов не знает — всё «как готовить картинку под модель» приезжает отсюда, той же механикой, что `.compress` у сжатия (канон инференса §7.3).
 
-**Правила модуля** (векторные и сырьё — РАНЬШЕ общих, иначе `startswith image/` их перехватит) **[🔧 v26.112: решения владельца 26–27.10]**:
+**Правила модуля** (векторные и сырьё — РАНЬШЕ общих, иначе правило «тип начинается с `image/`» их перехватит) **[🔧 v26.112: решения владельца 26–27.10; v26.147: формат инференса 2.2г и правило раскадровки — решение владельца 28.10]**. Формат инференса: `when` — дерево утверждений движка ядра над словарём (`chunk`, `type` — тип по байтам, `provider`, `model`, `economy`), `action` — строка или таблица. Файл — `.inference_politics/images.toml`:
 
-```
+```toml
+[meta]
+name = "images"
+description = "Images for the model: vectors as text or a stub, animations as a storyboard, raw pixels to png, blind models get ascii, seeing models get the image fitted to their limits"
+
 [[conversion]]
-when   = "chunk.type == 'image/svg+xml'"
+# svg — это xml: модель поймёт код фигуры лучше мутного растра.
+when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["image/svg+xml"] } }
 action = "pass_through_as_text"
-# svg — это xml, модель поймёт КОД фигуры лучше мутного растра. Отдаём текстом.
 
 [[conversion]]
-when   = "chunk.type == 'image/emf' OR chunk.type == 'image/wmf'"
+# emf/wmf — бинарные метафайлы, текстом не отдать; растеризует агент явно (image_render_vector).
+when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["image/emf", "image/wmf"] } }
 action = "stub"
-# emf/wmf — БИНАРНЫЕ метафайлы, текстом не отдать. Только плашка.
-# Рендерить их агент может явно тулом image_render_vector.
 
 [[conversion]]
-when   = "chunk.type == 'image/bgra8' OR chunk.type == 'image/bgra16' OR chunk.type == 'image/gray8' OR chunk.type == 'image/gray16'"
-action = "convert_direct(encoder_image_png)"
-# сырьё сначала в png — результат прогонится политикой снова и попадёт в доводку
+# Анимация (gif, apng, многокадровое сырьё) — в неподвижную раскадровку (письмо головной сессии 28.10): «анимация» —
+# свойство, не тип, маршрутизатор её не увидит. Раскадровка — обычная png: прогон дальше доведёт её зрячей модели и
+# переведёт в ascii слепой.
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "image/" } },
+    { assert = "dict.value_asserts", key = "chunk", inner = { assert = "image.measure", measure_name = "frame_count", inner = { assert = "num.greater_than", value = 1 } } },
+] }
+action = { kind = "convert_direct", effector = "processor_image_storyboard" }
 
 [[conversion]]
-when   = "chunk.type startswith 'image/' AND NOT model.modalities contains 'image'"
-action = "convert_auto(text/plain)"
-# слепой провайдер: РАСТРОВУЮ картинку — в ascii-текст; конвертер в ascii принимает
-# сырьё, цепочку «декодер → конвертер» строит маршрутизатор
+# Сырьё конвейера — сначала в png; результат прогонится снова и попадёт в доводку.
+when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["image/bgra8", "image/bgra16", "image/gray8", "image/gray16"] } }
+action = { kind = "convert_direct", effector = "encoder_image_png" }
 
 [[conversion]]
-when   = "chunk.type startswith 'image/' AND model.modalities contains 'image'"
-action = "convert_direct(processor_image_fit, limits={{model.limits.image}})"
-# зрячий провайдер: довести до его пределов (размер, формат, байты)
+# Слепой провайдер: растровую картинку — в ascii-текст (цепочку декодер → конвертер строит маршрутизатор).
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "image/" } },
+    { assert = "bool.none", inners = [
+        { assert = "dict.value_asserts", key = "model", inner = { assert = "dict.value_asserts", key = "modalities", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["image"] } } } },
+    ] },
+] }
+action = { kind = "convert_auto", target = "text/plain" }
+
+[[conversion]]
+# Зрячий провайдер: довести до его пределов (сторона, площадь, байты, формат); уже в пределах — тот же чанк (терминал).
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "image/" } },
+    { assert = "dict.value_asserts", key = "model", inner = { assert = "dict.value_asserts", key = "modalities", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["image"] } } } },
+] }
+action = { kind = "convert_direct", effector = "processor_image_fit", parameters = "{{model.limits.image}}" }
 ```
+
+**Раскадровка — правилом, а не маршрутом** **[🔧 v26.147]**: тип `image/…` и `image.measure` `frame_count` > 1 → `processor_image_storyboard`, после векторных правил, раньше сырья и доводки. «Анимация» — свойство, не тип: маршрутизатор её не увидит. Раскадровка — обычная png: следующий проход доводит её зрячей модели и переводит в ascii слепой.
 
 Подсказки `image/x-raw` в модуле нет — сырьё узнаётся по четырём своим подсказкам.
 
@@ -94,7 +116,7 @@ action = "convert_direct(processor_image_fit, limits={{model.limits.image}})"
 
 ⚠ **Рекурсия: результат прогоняется политикой заново** — потому доводку получит и картинка, отрендеренная из 3D чужим модулем; тот про наши пределы не знает. Терминал — дирижёр вернул входной чанк (§9.4).
 
-⚠ **Векторные типы в инференс НЕ растеризуются** — три первых правила это и обеспечивают. svg едет текстом (xml читаем моделью), emf/wmf — заглушкой (бинарные). Растеризация вектора — только явным `image_render_vector`, никогда автомаршрутизацией (декодеры `routable=false`, §9.1). Довод: растр вектора для инференса — потеря; модель поймёт исходный код фигуры лучше картинки.
+⚠ **Векторные типы в инференс НЕ растеризуются** — два первых правила это и обеспечивают. svg едет текстом (xml читаем моделью), emf/wmf — заглушкой (бинарные). Растеризация вектора — только явным `image_render_vector`, никогда автомаршрутизацией (декодеры `routable=false`, §9.1). Довод: растр вектора для инференса — потеря; модель поймёт исходный код фигуры лучше картинки.
 
 ### `.compress` — дополнение к политике сжатия
 
@@ -171,6 +193,8 @@ images/.gui/viewers/image_viewer/
 ⚠ **Тулы намеренно дублируют простейшие операции команд и фасада.** Это не избыточность, а вилка сложности для сборщика роли: умной модели роль даёт оболочку (с перечнем команд) или Typhon (с перечнем либ), слабой — плоские тулы, где нечему сломаться синтаксисом. Гора тулов не равна горе прав: невыданный тул в контекст не попадает. Довод из замеров: слабая модель ошибается в синтаксисе командной строки и уходит в скрипт, где ошибается иначе; плоский тул отнимает повод для обеих ошибок.
 
 **Общее для всех тулов ниже:** **[🔧 v26.112: решения владельца 26–27.10]** флаг внешнего взаимодействия — **нет**: тулы работают только с чанками-аргументами и эффекторами, актов не зовут (флаг честный, навык `tools` §14 п.6); метки — `auto_export_mark=("filesystem",)`, `auto_import_mark=("filesystem",)`; возвращают чанк-результат либо (info) текст. Дефолты опциональных аргументов — в §13 (`[tools].*`). В мете всех тулов — `additionalmessages` с одной инструкцией семейства: читаем 17 форматов, пишем 4 (результат сохраняет формат входа, если он из четырёх, иначе png; анимация остаётся анимацией); вектор обрабатывается только после `image_render_vector`; тул отдаёт новую картинку, вход не трогает — асимметрию агент узнаёт до работы (концепт «На чём стоит»).
+
+**Вход с чужой подсказкой** **[🔧 v26.147: решение владельца 29.10]**: вложение, чья подсказка типа не совпадает с форматом по байтам (вынутое из архива приходит с `application/octet-stream`), модуль перетипизирует копией на том же блоке байт — `kernel_copy_chunk_atomic(chunk, type_hint=…)`, байты не читаются и не копируются — до вызова эффекторов: эффекторы принимают вход по подсказке. Так же — бекенды просмотрщиков (`api.chunk`).
 
 #### `image_info`
 
@@ -718,6 +742,7 @@ images.operator   «Оператор по картинкам»: 18 тулов о
 | `get_<подсказка>_tokens` ×21 (имена ниже) | Analyzer | `image/*` → число токенов | `in_process_only` | false | — | — | нет |
 | `generator_image_{canvas,diagram,chart}` | Generator | структура (схема входа полностью) → `image/bgra8` | `in_process_only` | false | — | 10 / 100 / 100 | нет |
 | `processor_image_collage` **[🔧 v26.112]** | Processor | набор растров и сырья → коллаж, для анимаций — анимация | `pool_only` | — | true | 40 / 100 | да |
+| `processor_image_storyboard` **[🔧 v26.147: решение владельца 28.10]** | Processor | растр или сырьё → неподвижная `image/png`: кадры одной анимации по порядку строками в сетку, близкую к квадрату, под каждым подпись | `pool_only` | — | true | 40 / 100 | да |
 
 **[🔧 v26.112: решения владельца 26–27.10]** **Сверх таблицы:** у всех эффекторов — `max_duration` (обязательный в паспорте). Генераторы — со схемами входа полностью (лишние ключи вход генератора отбрасывает). Цена кодеков и пуловых обработчиков — «40 с нативным ядром, 100 без него» (по активной ветке, навык `effectors`; §3, `[native].enabled`).
 
@@ -756,6 +781,8 @@ images.operator   «Оператор по картинкам»: 18 тулов о
 **Анализаторы читают заголовок, а не пиксели** — размеры лежат в первых байтах, а анализатор токенов зовётся на каждом сборе контекста.
 
 **`processor_image_collage`** **[🔧 v26.112]** — обёртка над `microimg.collage`, `pool_only` (по той же причине, что доводчик); для анимаций собирает кадры параллельного проигрывания. Анимации разной длины: длина коллажа — по самой длинной; короткие зациклены; исчерпавшая свой конечный `loop` замирает на последнем кадре; статичные стоят (либа, `_collage.py`).
+
+**`processor_image_storyboard`** **[🔧 v26.147: решение владельца 28.10]** — раскадровка анимации, `pool_only`. Кадров больше `[storyboard].max_frames` — берутся равномерно с пропусками, первый и последний всегда. Сетка с подписями (шаблон `[storyboard].caption`) укладывается в `[storyboard].canvas_pixels`, между ячейками промежуток; сжатая больше `[storyboard].max_bytes` — полотно уменьшается; кадр уже подписи — увеличивается ближайшим соседом. Раскладку делает либа (`plan_collage` / `collage(plan=…)`). Отличие от коллажа: коллаж проигрывает анимации параллельно, раскадровка кладёт кадры одной анимации неподвижно. Зовёт её политика инференса (§6).
 
 ---
 
@@ -841,6 +868,10 @@ images.operator   «Оператор по картинкам»: 18 тулов о
 | `[compress].shrink_factor` | int | во сколько уменьшать в фазе 1 | 2–8 | 2 |
 | `[compress].max_side` | int | предел стороны при сжатии | 256–4096 | 1000 |
 | `[compress].max_pixels` | int | предел площади при сжатии | 65536–16777216 | 1000000 |
+| `[storyboard].max_frames` **[🔧 v26.147: решение владельца 28.10]** | int | сколько кадров анимации кладёт раскадровка (лишние — равномерно с пропусками, первый и последний всегда) | 1–64 | 16 |
+| `[storyboard].canvas_pixels` **[🔧 v26.147: решение владельца 28.10]** | int | площадь полотна раскадровки | ≥ 100 000 | 1 000 000 |
+| `[storyboard].max_bytes` **[🔧 v26.147: решение владельца 28.10]** | int | предел байт сжатой раскадровки; больше — полотно уменьшается; 0 — без предела | ≥ 0 | 1 500 000 |
+| `[storyboard].caption` **[🔧 v26.147: решение владельца 28.10]** | text | подпись под кадром: `{index}` — номер кадра с 1, `{total}` — всего, `{time}` — начало кадра в секундах | шаблон | `"{index}/{total} · {time} s"` |
 | `[tokens].pixels_per_token` **[🔧 v26.112]** | int | грубая цена картинки: площадь после доводки ÷ это число | ≥1 | 750 |
 | `[tokens].chars_per_token` **[🔧 v26.112]** | int | символов на токен у svg | ≥1 | 4 |
 | `[tokens].stub_tokens` **[🔧 v26.112]** | int | цена картинки, идущей плашкой (emf, wmf) | ≥0 | 20 |

@@ -833,6 +833,14 @@ effector = [
     "converter_image_depth",
     "converter_image_metafile_to_svg",
     "converter_image_to_ascii",
+    "converter_pack_bzip2",
+    "converter_pack_gzip",
+    "converter_pack_tar",
+    "converter_pack_tar_bz2",
+    "converter_pack_tar_gz",
+    "converter_pack_tar_xz",
+    "converter_pack_xz",
+    "converter_pack_zip",
     "encoder_archive_zip",
     "encoder_image_apng",
     "encoder_image_gif",
@@ -849,6 +857,7 @@ effector = [
     "processor_image_apply",
     "processor_image_collage",
     "processor_image_fit",
+    "processor_image_storyboard",
     "processor_text_regex_filter_lines",
     "processor_text_regex_split",
     "processor_text_regex_sub",
@@ -1463,7 +1472,6 @@ setting = [
     "answer.author_override",
     "answer.refusal_banks",
     "ask.timeout_s",
-    "attachments.feed_point_prefixes",
     "auth.<сервер>",
     "background.result_group",
     "banks.*",
@@ -1504,6 +1512,7 @@ setting = [
     "convention.child_tools",
     "convention.parent_tools",
     "convention.spawn_tools",
+    "create.default_format",
     "create.default_level",
     "create.default_method",
     "create_agent.empty_max",
@@ -1864,6 +1873,10 @@ setting = [
     "stdio.overflow_policy",
     "stdio.queue_size",
     "stdio.stderr_tail_kb",
+    "storyboard.canvas_pixels",
+    "storyboard.caption",
+    "storyboard.max_bytes",
+    "storyboard.max_frames",
     "stream.fps",
     "stream.ring_size",
     "stream.session_buffer_max",
@@ -2239,13 +2252,13 @@ kernel_class = 32
 global_variable = 5
 act = 151
 assertion = 226
-effector = 45
+effector = 54
 tool = 239
 event_semantic = 44
 event_derived = 173
 event_module = 26
 meta_key = 92
-setting = 506
+setting = 510
 notification = 232
 module = 43
 conflicts = 46

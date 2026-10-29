@@ -8,7 +8,8 @@ svg — когда результат идёт в документ. Имена �
 знает их весами). Данные — YAML в блочном стиле (строгим разбором ядра). Читаются только QR-коды; штрихкоды
 генерируются."""
 from kernel.tools import ToolArgument
-from modules.documents import engine, texts
+from modules.documents import engine, state, texts
+from modules.documents.effectors.pages import PHOTO_HINTS
 from modules.documents.tools.common import (GROUP, GROUP_PLOT, Refusal, argument_text, choice, descriptor, effector,
                                             flag, integer, parse_yaml, refusing, single)
 
@@ -105,9 +106,20 @@ def _region(text):
     return parts
 
 
+async def _photo(chunk):
+    """Снимок с подсказкой по байтам (дверь ядра распознавания типа; распознаёт модуль изображений, если загружен):
+    у вынутого из архива подсказка «двоичные данные», а конвертер принимает вход по подсказке. Копия на том же блоке
+    (`kernel_copy_chunk_atomic`), байты не копируются; тип не снимок — как есть (конвертер откажет сам)."""
+    if chunk.type_hint in PHOTO_HINTS or not hasattr(chunk, 'try_read'):
+        return chunk
+    ctx = state.CTX
+    found = (await ctx.kernel_detect_content_type_or_ambiguity_async(chunk, chunk.extension)).content_type
+    return ctx.kernel_copy_chunk_atomic(chunk, type_hint=found) if found in PHOTO_HINTS else chunk
+
+
 @refusing
 async def read_qr(image, region='', max_pixels='1000000', max_version='20', all='false'):
-    chunk = single(image, 'image')
+    chunk = await _photo(single(image, 'image'))
     made = await effector('converter_document_qr_read').invoke_async(
         chunk, {'region': _region(region), 'max_pixels': integer(max_pixels, 'max_pixels', 10000),
                 'max_version': integer(max_version, 'max_version', 1, 40), 'every': flag(all, 'all')})

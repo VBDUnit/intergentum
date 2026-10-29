@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Дополнения модуля к политикам инференса и сжатия (арх §6; навык content-modules §7): файлы разбираются, документ
-всегда идёт плашкой, каждое дерево утверждений разбирается движком. Выжимку делает чужой LLM-обработчик
-(`processor_any_llm` модуля инференсных эффекторов) — его в системе пока нет, стенд проверяет имя по канону и деревья.
+всегда идёт плашкой, каждое дерево утверждений разбирается движком. Выжимку делает чужой LLM-конвертер
+(`converter_any_llm` модуля инференсных эффекторов, канон v26.142) — стенд модуль инференсных эффекторов не грузит и
+проверяет имя по канону и деревья.
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
@@ -42,6 +43,6 @@ class PoliciesStand(DocumentsStandCase):
         self.assertEqual([item['phase'] for item in contributions], [1, 2])
         for item in contributions:
             action = item['action']
-            self.assertEqual(action['effector'], 'processor_any_llm')
+            self.assertEqual(action['effector'], 'converter_any_llm')
             self.kernel.rules.kernel_parse_assertion_tree_non_atomic(action['chunk_assertion'], format='structure',
                                                                      strict=True)
