@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # навык modules: дополнения к политике сжатия
-tz = "skill_compress_additions"                   # поручение архитектора 29.10
+area = "modules"                                  # тест файлов .compress всех модулей
+tz = "compress_addition_files_test"               # поручение архитектора 29.10
