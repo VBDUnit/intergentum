@@ -133,19 +133,22 @@ class MarkersTest(GrantsCase):
         self.assertIsNone(self.call('roles_get_tool_grant', self.agent_id, 'shelf_read',
                                     {'skill_name': 'reports', 'role_filepath': path}), 'пачка навыка ушла с ролью')
 
-    async def test_an_agent_without_a_role_takes_an_empty_role_filepath_until_the_first_role(self):
-        """Арх навыков §7, v26.122: роли нет — пачка с `role_filepath = ""`; уходит с первой установкой роли."""
+    async def test_an_empty_role_filepath_lives_until_the_first_role_change(self):
+        """Арх ролей §8, арх навыков §7, v26.122: пустой `role_filepath` — всегда законен; пачка с ним ролью не
+        опознаётся и уходит с первой установкой или снятием роли."""
         await self.acall('roles_set_tool_grant', self.agent_id, 'shelf_read', READ, 'add', False,
                          {'skill_name': 'reports', 'role_filepath': ''})
         markers = {'skill_name': 'reports', 'role_filepath': ''}
         self.assertIsNotNone(self.call('roles_get_tool_grant', self.agent_id, 'shelf_read', markers))
         self.put_role('worker.md', role_text('worker', tools=ROLE_RIGHTS))
+        self.assertIsNone(self.call_atomic('roles_identify', self.agent_id), 'пустой путь — не роль')
         await self.call_async('roles_set', self.agent_id, 'worker')
-        with self.assertRaises(ValueError):
-            await self.acall('roles_set_tool_grant', self.agent_id, 'shelf_read', READ, 'add', False,
-                             {'role_filepath': ''})
         self.assertIsNone(self.call('roles_get_tool_grant', self.agent_id, 'shelf_read', markers),
-                          'пачка без роли ушла с первой установкой роли')
+                          'пачка ушла с первой установкой роли')
+        await self.acall('roles_set_tool_grant', self.agent_id, 'shelf_read', READ, 'add', False, markers)
+        self.call_atomic('roles_remove', self.agent_id)
+        self.assertIsNone(self.call('roles_get_tool_grant', self.agent_id, 'shelf_read', markers),
+                          'и со снятием роли')
 
     async def test_the_role_pack_is_read_only_for_clients(self):
         path = self.put_role('worker.md', role_text('worker', tools=ROLE_RIGHTS))

@@ -145,10 +145,11 @@ def _check_markers(ctx, activity_id, markers):
             raise GrantError(f'метка «{key}» — служебная: её пишет только Grant-API')
     if ROLE_PATH_KEY in pairs:
         current = install.current(ctx, activity_id)
-        expected = current[1] if current is not None else ''          # роли нет — пустой путь (v26.122)
-        if pairs[ROLE_PATH_KEY] != expected:
-            raise GrantError(f'метка «{ROLE_PATH_KEY}» — только путь текущей роли активности, а без роли — пустая '
-                             f'строка (сейчас: «{expected}»), получено «{pairs[ROLE_PATH_KEY]}»')
+        # Путь текущей роли либо пустая строка (арх ролей §8, v26.122): пачка с пустым путём ролью не опознаётся и
+        # уходит с первой установкой или снятием роли.
+        if pairs[ROLE_PATH_KEY] != '' and (current is None or pairs[ROLE_PATH_KEY] != current[1]):
+            raise GrantError(f'метка «{ROLE_PATH_KEY}» — только путь текущей роли активности или пустая строка '
+                             f'({current[1] if current else "роли нет"}), получено «{pairs[ROLE_PATH_KEY]}»')
     return pairs
 
 
