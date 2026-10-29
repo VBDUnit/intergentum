@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Конвертеры, обработчики и генераторы изображений (арх §9).
 
-- Конвертеры битности, цветности и в ascii — над сырьём, в процессе системы (тяжёлое — в потоке слоя `sync`).
+- Конвертеры битности и цветности — над сырьём, в процессе системы (тяжёлое — в потоке слоя `sync`).
+- `converter_image_to_ascii` — из растра или сырья в пуле: декодирует сам, jpeg — сразу уменьшенным (по шапке).
 - `processor_image_apply` — один обработчик на все операции с инструкцией `steps` (канон 043), за один проход.
 - `processor_image_fit` (доводчик под пределы), `processor_image_collage` и `processor_image_storyboard`
   (раскадровка анимации в неподвижную сетку) — в пуле воркеров: им нужны декод и
@@ -54,16 +55,53 @@ class ColorspaceSession(_ConvertSession):
     PAIRS = COLORSPACE
 
 
-class AsciiSession(AsyncSingleShotSession):
-    async def process(self, input, parameters):
-        image = await _read(input)
-        text = await work.in_thread(_ascii, image, parameters)
+#: Рабочих пикселей на символ по стороне у режимов ascii либы: по яркости — один, по форме — клетка 3×3 или 5×5.
+ASCII_CELL = {'brightness': 1, 'block3': 3, 'block5': 5}
+#: Знакоместо выше своей ширины вдвое (так считает строки либа).
+ASCII_CHAR_ASPECT = 2.0
+
+
+def ascii_grid(width, height, cols, mode):
+    """Рабочий растр ascii-арта прямой картинки: `(ширина, высота)` в пикселях, которые либа сводит в символы."""
+    cell = ASCII_CELL[mode]
+    rows = max(1, round(height * cols / (width * ASCII_CHAR_ASPECT)))
+    return cols * cell, rows * cell
+
+
+class AsciiSession(ImageSession):
+    """Картинка → ascii-арт одним шагом в воркере: декод сразу уменьшенный. Размер берётся из шапки, и jpeg
+    раскрывается шагом 1/2, 1/4 или 1/8 ровно настолько, чтобы хватило рабочего растра режима (фото 12 Мпикс на
+    100 колонок — 1/8: доли секунды вместо десяти). Прочие форматы либа уменьшает первым шагом после декода.
+    `auto_orient` — поставить снимок прямо по пометке EXIF (путь в модель; тул берёт файл как есть)."""
+
+    async def run(self, input, parameters):
+        cols, mode = parameters['cols'], parameters['mode']
+        if mode not in ASCII_CELL:
+            raise ValueError(f'ascii: mode is brightness, block3 or block5, got {mode!r}')
+        if cols < 1:
+            raise ValueError(f'ascii: cols is 1 or more, got {cols}')
+        data = await body(input)
+        if input.type_hint in formats.RAW_HINTS:
+            image = raw.from_bytes(input, data)
+        else:
+            image = microimg.decode(data, scale=_ascii_scale(data, cols, mode, parameters['auto_orient']),
+                                    auto_orient=parameters['auto_orient'])
+        text = microimg.to_ascii(image.frames[0], cols=cols, mode=mode, invert=parameters['invert'])
         return TextChunk(text, type_hint='text/plain')
 
 
-def _ascii(image, parameters):
-    return microimg.to_ascii(image.frames[0], cols=parameters['cols'], mode=parameters['mode'],
-                             invert=parameters['invert'])
+def _ascii_scale(data, cols, mode, auto_orient):
+    source = formats.recognize(data[:formats.HEAD])
+    if source is None or source.name != 'jpeg':
+        return 1
+    measures = measure.from_data(data, source)
+    stored_w, stored_h = measures.width_px, measures.height_px
+    sideways = auto_orient and ops.exif_orientation(data) in ops.EXIF_SIDEWAYS
+    if sideways:
+        want_h, want_w = ascii_grid(stored_h, stored_w, cols, mode)
+    else:
+        want_w, want_h = ascii_grid(stored_w, stored_h, cols, mode)
+    return ops.jpeg_scale(stored_w, stored_h, want_w, want_h)
 
 
 class ApplySession(AsyncSingleShotSession):
@@ -125,8 +163,7 @@ class FitSession(ImageSession):
             scale = 1
             if source.name == 'jpeg':
                 want_w, want_h = (height, width) if sideways else (width, height)
-                while scale < 8 and stored_w // (scale * 2) >= want_w and stored_h // (scale * 2) >= want_h:
-                    scale *= 2
+                scale = ops.jpeg_scale(stored_w, stored_h, want_w, want_h)
             image = microimg.decode(data, scale=scale)
             if turned:
                 image = microimg.upright(image, orientation)
@@ -284,12 +321,14 @@ def effectors(settings):
         Converter(name='converter_image_colorspace', session=ColorspaceSession, pairs=COLORSPACE, routable=True,
                   lossy=True, cost=100, **local),
     ]
+    # Одно ребро «растр → текст» (декод внутри, сразу уменьшенный): маршрут без промежуточного сырья во весь кадр.
     made.append(Converter(name='converter_image_to_ascii', session=AsciiSession,
-                          pairs={hint: 'text/plain' for hint in formats.RAW_HINTS},
-                          parameters=(Field('cols', 'int', default=tools.ascii_cols),
+                          pairs={hint: 'text/plain' for hint in RASTER_INPUTS},
+                          parameters=(native_field(native), Field('cols', 'int', default=tools.ascii_cols),
                                       Field('mode', 'str', default=tools.ascii_mode),
-                                      Field('invert', 'bool', default=False)),
-                          routable=True, lossy=True, cost=100, **local))
+                                      Field('invert', 'bool', default=False),
+                                      Field('auto_orient', 'bool', default=True)),
+                          routable=True, lossy=True, **pooled))
     made += [
         Processor(name='processor_image_apply', session=ApplySession, types=formats.RAW_HINTS,
                   parameters=(Field('steps', 'list'),), lossy=True, cost=100, **local),
