@@ -54,11 +54,14 @@ def remove(ctx, activity_id):
 
 
 def current(ctx, activity_id):
-    """`(имя, путь, параметры, пути доп-ролей)` роли активности или `None`; основная пачка — первой в ленте."""
-    found = ctx.kernel_find_messages_atomic(activity_id, KEY_PATH, None, False)
+    """`(имя, путь, параметры, пути доп-ролей)` роли активности или `None`; основная пачка — первой в ленте. Пустой
+    `role_filepath` — не роль: так помечены пачки агента без роли (арх навыков §7, v26.122) — их снимает первая же
+    установка или снятие роли той же заменой по ключу."""
+    found = [message for _message_id, message in ctx.kernel_find_messages_atomic(activity_id, KEY_PATH, None, False)
+             if _meta(message, KEY_PATH)]
     if not found:
         return None
-    _message_id, message = found[0]
+    message = found[0]
     return (_meta(message, KEY_NAME), _meta(message, KEY_PATH), _meta(message, assemble.PARAMS_KEY),
             tuple(_meta(message, assemble.ADDITIONAL_KEY) or ()))
 
