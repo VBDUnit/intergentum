@@ -403,6 +403,32 @@ class SnapshotTest(AutocompressCase):
         self.assertIsNone(main.get_p_state(ctx, None, lambda: (), None, ()))
 
 
+class WindowShareTest(AutocompressCase):
+    """Цель политики долей окна (решение архитектора 29.10): у ленты агента — от окна его модели (инференс, дамми без
+    карточки — 8192), без ответа инференса — от условного окна модуля сжатия (128000). Неизвестный провайдер окно не
+    отнимает: инференс подбирает агенту запасного."""
+    POLICY = {'meta': {'name': 'share'}, 'targets': [{
+        'meta': {'name': 'tokens'}, 'chunk_assertion': 'const.true', 'tokens': True, 'aggregator': {'kind': 'SUM'},
+        'target_value': {'of_context_window': 0.1}}], 'phases': [{'max_iterations': 1, 'actions': []}]}
+
+    async def compress(self, agent):
+        feed = importlib.import_module(f'modules.{COMPRESS}.feed')
+        with as_module(COMPRESS):
+            return await feed.compress_feed(agent, policy=self.POLICY)
+
+    async def test_share_is_taken_from_the_agents_model_window(self):
+        agent = self.quiet_agent()
+        self.fill(agent, 1, 'short')
+        report = await self.compress(agent)
+        self.assertEqual(report['metrics_before'][0][2], 819, '0.1 от 8192')
+
+    async def test_share_falls_back_to_the_default_window(self):
+        """Лента не агента (комната): инференс окна не называет."""
+        self.add(self.room_id, 'short')
+        report = await self.compress(self.room_id)
+        self.assertEqual(report['metrics_before'][0][2], 12800, '0.1 от 128000')
+
+
 class NoCompressModuleTest(AutocompressCase):
     ALONE = True
 

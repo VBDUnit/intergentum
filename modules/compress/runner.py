@@ -24,11 +24,15 @@ from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.multimodal.errors import EffectorExecutionError, EffectorNotRegisteredError, StructureError
 from kernel.notifications import SEVERITY_WARNING
+from kernel.modules import FUNCTION_NON_ATOMIC
 from kernel.render import TextRenderOptions
+from modules.compress import aggregators, state
 from modules.compress import policy as model
 from modules.compress import report as reports
 
 DISABLE_KEY = 'compress.disable'
+INFERENCE = 'inference'
+CONTEXT_WINDOW = 'inference_get_context_window'
 MISSING = 'compress.missing_entity'
 EFFECTOR_FAILED = 'compress.effector_failed'
 _TEMPLATE_OPTIONS = TextRenderOptions(substitute_globals=True, substitute_variants=True, missing_policy='empty')
@@ -119,6 +123,7 @@ class CompressionRun:
         self._context_meta = dict(context_meta or {})
         self._model_selector = model_selector
         self._target_activity_id = target_activity_id
+        self._limits = None                 # числа целей прогона: доля окна раскрывается в начале run_async
         self._entries = []
         for message in messages:
             protected = message.id in excluded if excluded is not None else is_disabled(message)
@@ -135,6 +140,7 @@ class CompressionRun:
 
     async def run_async(self):
         watch = self._ctx.kernel_create_stopwatch_atomic(None)
+        self._limits = self._target_limits()
         try:
             self.report.metrics_before = await self._metrics_async()
             outcome = await self._phases_async()
@@ -489,12 +495,42 @@ class CompressionRun:
 
     async def _reached_async(self):
         values = await self._target_values_async()
-        return all(value <= target.target_value for value, target in zip(values, self._policy.targets))
+        return all(value <= limit for value, limit in zip(values, self._limits))
 
     async def _metrics_async(self):
         values = await self._target_values_async()
-        return tuple((str(target.meta.get('name', index + 1)), value, target.target_value)
-                     for index, (value, target) in enumerate(zip(values, self._policy.targets)))
+        return tuple((str(target.meta.get('name', index + 1)), value, limit)
+                     for index, (value, target, limit) in enumerate(zip(values, self._policy.targets, self._limits)))
+
+    def _target_limits(self):
+        """Числа целей прогона: число — как есть; доля окна — от окна агента, чью ленту жмут, иначе от условного окна
+        `[limits].default_context_window` (решение архитектора 29.10). Окно спрашивается один раз на прогон."""
+        window = None
+        limits = []
+        for target in self._policy.targets:
+            if not isinstance(target.target_value, model.ContextShare):
+                limits.append(target.target_value)
+                continue
+            if window is None:
+                window = self._context_window()
+            limits.append(aggregators.coerce(window * target.target_value.share, target.aggregator.type))
+        return tuple(limits)
+
+    def _context_window(self):
+        """Окно модели агента — публичной функцией инференса по процедуре 060; нет агента, инференса или ответа —
+        условное окно из настроек."""
+        ctx = self._ctx
+        agent = self._target_activity_id
+        if agent is not None and ctx.kernel_module_exists_atomic(INFERENCE) and any(
+                info.name == CONTEXT_WINDOW and info.function_class == FUNCTION_NON_ATOMIC
+                for info in ctx.kernel_get_module_public_functions_atomic(INFERENCE)):
+            try:
+                window = ctx.kernel_call_module_function_non_atomic(INFERENCE, CONTEXT_WINDOW, agent)
+            except ValueError:
+                window = None               # провайдер агенту не выбирается
+            if isinstance(window, int) and not isinstance(window, bool) and window > 0:
+                return window
+        return state.SETTINGS.limits.default_context_window
 
     # --- отчёт ---
 

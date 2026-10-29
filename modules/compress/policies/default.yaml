@@ -21,12 +21,14 @@ on_missing:
 
 # Цель — токены ЛЮБОГО чанка: дверь ядра «токены чанка» сама находит анализатор токенов типа (`get_<тип>_tokens`
 # контент-модулей), поэтому картинки и прочие типы входят в цель без упоминания здесь (решение архитектора 28.10).
+# Предел — десятая доля окна контекста модели агента, чью ленту жмут; без агента или без ответа инференса — доля
+# условного окна [limits].default_context_window модуля сжатия (решение архитектора 29.10).
 targets:
   - meta: { name: tokens }
     chunk_assertion: { assert: const.true }
     tokens: true
     aggregator: { kind: SUM, type: int }
-    target_value: 20000
+    target_value: { of_context_window: 0.1 }
 
 phases:
   - meta: { name: extract }

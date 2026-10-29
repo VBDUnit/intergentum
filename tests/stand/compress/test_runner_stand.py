@@ -271,6 +271,15 @@ class ImagesTest(CompressStandCase):
         self.assertLess(after, before)
         self.assertEqual(report['missing'], [])
 
+    async def test_share_of_the_window_without_an_agent_takes_the_default_window(self):
+        """Решение архитектора 29.10: вне ленты агента доля — от условного окна `[limits].default_context_window`."""
+        policy = {'meta': {'name': 'share'}, 'targets': [{
+            'meta': {'name': 'tokens'}, 'chunk_assertion': 'const.true', 'tokens': True, 'aggregator': {'kind': 'SUM'},
+            'target_value': {'of_context_window': 0.001}}], 'phases': [{'max_iterations': 1, 'actions': []}]}
+        _out, report = await code('public.api').compress_messages((Message((TextChunk('слово'),)),), policy)
+        self.assertTrue(report['success'], report)
+        self.assertEqual(report['metrics_before'][0][2], 128, '0.001 от 128000')
+
     async def test_type_without_a_tokens_analyzer_is_a_missing_analyzer(self):
         chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(b'\x00\x01' * 10, extension='bin')
         policy = {'meta': {'name': 'tokens'}, 'on_missing': {'analyzer': 'assume_zero'}, 'targets': [{

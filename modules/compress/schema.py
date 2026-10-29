@@ -19,6 +19,7 @@ class TransactionSettings:
 class LimitsSettings:
     max_duration_sec: int = 600
     pause_resume_grace_sec: int = 60
+    default_context_window: int = 128000
 
 
 @dataclasses.dataclass
@@ -38,3 +39,11 @@ class CompressSettings:
     limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
     gui: GuiSettings = dataclasses.field(default_factory=GuiSettings)
     result: ResultSettings = dataclasses.field(default_factory=ResultSettings)
+
+
+def check(settings):
+    """Пределы, которых тип не выражает: вне — `ValueError` (модуль не загружается, причина названа)."""
+    if settings.limits.default_context_window < 1:
+        raise ValueError(f'[limits].default_context_window — не меньше 1, получено '
+                         f'{settings.limits.default_context_window}')
+    return settings

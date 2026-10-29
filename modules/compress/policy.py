@@ -38,6 +38,8 @@ MERGE_TO_ONE = 'MERGE_TO_ONE'
 DELETE = 'DELETE'
 ACTION_KINDS = (REPLACE_EACH, MERGE_TO_ONE, DELETE)
 SAME_AS_TARGET = 'same_as_target'
+#: Цель долей окна контекста (решение архитектора 29.10).
+OF_CONTEXT_WINDOW = 'of_context_window'
 DEFAULT_PRIORITY = 100.0
 DEFAULT_MAX_USELESS = 5
 DEFAULT_KEEP_IF_META = '{[текст выгружен сжатием контекста]|[содержимое выгружено при сжатии]}'
@@ -70,9 +72,17 @@ POLICY_MISSING_DEFAULT = MissingBehavior(stub_template=DEFAULT_STUB, **RESILIENT
 
 
 @dataclasses.dataclass(frozen=True)
+class ContextShare:
+    """Цель — доля окна контекста (`target_value: { of_context_window: доля }`): число выходит в прогоне — доля окна
+    модели агента, чью ленту жмут, а без агента или без ответа инференса — доля условного окна
+    `[limits].default_context_window`."""
+    share: float
+
+
+@dataclasses.dataclass(frozen=True)
 class TargetMetric:
     """Целевая метрика: какие чанки (утверждение), чем мерить (анализатор с параметрами либо `tokens` — дверь ядра
-    «токены чанка»), как обобщить, до скольки."""
+    «токены чанка»), как обобщить, до скольки (число либо `ContextShare`)."""
     chunk_assertion: object
     analyzer: str | None
     aggregator: aggregators.Aggregator
@@ -289,16 +299,26 @@ def _measure(table, path):
     return (_text(table['analyzer'], _join(path, 'analyzer')), _dict_field(table, 'parameters', path), False)
 
 
+def _target_value(raw, aggregator, path):
+    """Число либо доля окна контекста `{ of_context_window: доля }` (доля — больше 0)."""
+    if isinstance(raw, dict):
+        _known(raw, path, (OF_CONTEXT_WINDOW,))
+        share = _required(raw, OF_CONTEXT_WINDOW, path)
+        if isinstance(share, bool) or not isinstance(share, (int, float)) or not share > 0:
+            raise PolicyError(_join(path, OF_CONTEXT_WINDOW), f'доля окна — число больше 0, получено {share!r}')
+        return ContextShare(float(share))
+    try:
+        return aggregators.parse_number(raw, aggregator.type)
+    except (ValueError, aggregators.MetricValueError) as error:
+        raise PolicyError(path, str(error)) from None
+
+
 def _target(value, path):
     table = _table(value, path)
     _known(table, path, ('meta', 'chunk_assertion', 'analyzer', 'tokens', 'parameters', 'aggregator', 'target_value'))
     aggregator = _aggregator(_required(table, 'aggregator', path), _join(path, 'aggregator'))
     analyzer, parameters, tokens = _measure(table, path)
-    raw = _required(table, 'target_value', path)
-    try:
-        target_value = aggregators.parse_number(raw, aggregator.type)
-    except (ValueError, aggregators.MetricValueError) as error:
-        raise PolicyError(_join(path, 'target_value'), str(error)) from None
+    target_value = _target_value(_required(table, 'target_value', path), aggregator, _join(path, 'target_value'))
     return TargetMetric(chunk_assertion=_assertion(_required(table, 'chunk_assertion', path),
                                                    _join(path, 'chunk_assertion')),
                         analyzer=analyzer, aggregator=aggregator, target_value=target_value,
