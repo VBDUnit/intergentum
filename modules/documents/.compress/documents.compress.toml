@@ -32,6 +32,18 @@ assert = "chunk.is_text_with_length_in_range"
 min = 8000
 max = 2147483647
 
+# Пачка (арх compress §3: хотя бы один триплет): не больше 20 чтений и не больше 32 000 токенов — вход модели в окне.
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.greater_than", value = 20 }
+
+[[contributions.action.batch_limits]]
+tokens = true
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.greater_than", value = 32000 }
+
 [[contributions]]
 phase = 2
 
@@ -46,3 +58,15 @@ parameters = { system_prompt = "You get the texts of several documents read earl
 [contributions.action.chunk_assertion]
 assert = "chunk.hint_asserts"
 inner = { assert = "str.value_in", values = ["text/markdown", "text/html"], case_sensitive = false }
+
+# Пачка: не больше 20 чтений в одну сводку и не больше 32 000 токенов на входе модели.
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.greater_than", value = 20 }
+
+[[contributions.action.batch_limits]]
+tokens = true
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.greater_than", value = 32000 }
