@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""`archive_create` (арх §7, v26.136): собрать архив из вложений и/или файлов и папок с диска — кодировщиком модуля в
+"""`archive_create` (арх §7, v26.136): собрать архив из вложений и/или файлов и папок с диска — конвертером сборки модуля в
 пуле воркеров (решение владельца 28.10, В1). Форматы записи библиотеки: zip (по умолчанию), tar, tar.gz, tar.bz2,
 tar.xz и одиночные gz, bz2, xz.
 
 Файлы с диска — чанками, привязанными к файлу (`kernel_create_binary_chunk_from_file_async(..., want_cold=True)`):
-в память не поднимаются, кодировщик читает их окнами. Папки обходятся актом `fs.dir.list`. Пусто `dest` — архив
+в память не поднимаются, конвертер читает их окнами. Папки обходятся актом `fs.dir.list`. Пусто `dest` — архив
 вложением к ответу; `dest` — файлом на диске (потоковые акты, временный файл и переименование). Снапшот: в ленту —
 рестарт, на диск — обрыв."""
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
@@ -73,7 +73,7 @@ async def archive_create(files=None, paths='', names='', format=None, dest='', o
     except ValueError:
         identifier = ''
     chunks = [chunk for _name, chunk, _mtime_value in items]
-    made = await run_effector(chunks[0], effector(f'encoder_archive_{part}'), chunks, {
+    made = await run_effector(chunks[0], effector(f'converter_pack_{part}'), chunks, {
         'names': [name for name, _chunk, _time in items], 'mtimes': [mtime for _n, _c, mtime in items],
         'dirs': dirs, 'identifier': identifier})
     to_disk = (dest or '').strip()

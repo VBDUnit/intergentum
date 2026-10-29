@@ -20,6 +20,15 @@ class ReadingStand(DocumentsStandCase):
         refused = await self.text('read_document', file_path=(two,), pages='5')
         self.assertIn('5', refused)
 
+    async def test_a_member_out_of_an_archive_opens_by_bytes(self):
+        """Вынутое из архива приходит с подсказкой «двоичные данные»: тул ставит подсказку по байтам копией на том же
+        блоке (`kernel_copy_chunk_atomic`) — эффекторы принимают вход по подсказке."""
+        source = self.pdf('# Один\n\nтекст из архива')
+        member = self.chunk(bytes(await source.read_all_async()), 'application/octet-stream', 'pdf')
+        self.assertIn('текст из архива', await self.text('read_document', file_path=(member,)))
+        parts = await self.answer('split_pdf', file_path=(member,), pages='1')
+        self.assertTrue(parts)
+
     async def test_hidden_text_is_marked_only_when_asked(self):
         data = self._hidden_docx()
         chunk = self.chunk(data, DOCX, 'docx')

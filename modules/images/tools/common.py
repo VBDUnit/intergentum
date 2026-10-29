@@ -80,6 +80,15 @@ def effector(name):
     return state.CTX.kernel_get_effector_atomic(name)
 
 
+def typed(chunk, fmt):
+    """Чанк с подсказкой своего формата по байтам: эффекторы принимают вход по подсказке, а у вынутого из архива
+    (`application/octet-stream`) или пришедшего с чужой подсказкой она другая. Копия на том же блоке
+    (`kernel_copy_chunk_atomic`): байты не читаются и не копируются."""
+    if (chunk.type_hint or '').casefold() == fmt.hint:
+        return chunk
+    return state.CTX.kernel_copy_chunk_atomic(chunk, type_hint=fmt.hint)
+
+
 async def load(chunk, *, allow_vector=False):
     """Чанк-картинка → `(анимация либы, формат)`; вектор — отказ «растеризуйте сначала»."""
     fmt = kind_of(chunk)
@@ -87,7 +96,7 @@ async def load(chunk, *, allow_vector=False):
         return await raw.read(chunk), fmt
     if fmt.vector and not allow_vector:
         raise Refusal(texts.text('vector_first', name=chunk.visible_name, format=fmt.title))
-    decoded = await effector(f'decoder_image_{fmt.name}').invoke_async(chunk)
+    decoded = await effector(f'decoder_image_{fmt.name}').invoke_async(typed(chunk, fmt))
     return await raw.read(decoded), fmt
 
 

@@ -9,9 +9,12 @@
 - `thumbs` (`args.from`, `args.count`, `args.width`) — превью подряд для полосы, списком байт png.
 
 Ожидаемый отказ (не документ, нет такой страницы, зашифрован, битый файл) — ответ-структура `{'error': код}`: кадр
-пишет человеку свою надпись по коду. Исключение — только поломка (неизвестная `op`)."""
+пишет человеку свою надпись по коду. Исключение — только поломка (неизвестная `op`).
+
+Эффекторам идёт сам чанк из кадра (`api.chunk`, ответ сессии gui 28.10): тело в память не копируется."""
 from kernel.multimodal import EffectorExecutionError
 from modules.documents import formats, state
+from modules.documents.tools.common import typed
 
 OPS = ('info', 'page', 'thumbs')
 STRUCT = 'application/x-fmaos-record'
@@ -30,19 +33,15 @@ def _effector(name):
     return state.CTX.kernel_get_effector_atomic(name)
 
 
-async def _chunk(api):
-    data = bytes(await api.read_all_async())
-    return state.CTX.kernel_create_binary_chunk_from_bytes_atomic(data, type_hint=api.type_hint, extension='bin')
-
-
 async def _bytes(chunk):
     return bytes(await chunk.read_all_async())
 
 
 async def _render(op, args, api):
-    chunk = await _chunk(api)
-    if await formats.recognize_chunk(chunk) is None:
+    fmt = await formats.recognize_chunk(api.chunk)
+    if fmt is None:
         raise _Refused(NOT_DOCUMENT)
+    chunk = typed(api.chunk, fmt)
     found = await _effector('analyzer_document_info').invoke_async(chunk)
     count = found['pages']
     if count is None:

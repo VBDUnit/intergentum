@@ -56,7 +56,7 @@ class TextToBinarySession(AsyncSingleShotSession):
 def effectors():
     """Свежие паспорта на каждый `init`: паспорт регистрируется один раз и принадлежит своему менеджеру."""
     return (
-        Converter(name='converter_binary_to_text', session=BinaryToTextSession, pairs={OCTETS: TEXT_PLAIN},
+        Converter(name='converter_binary_to_text', session=BinaryToTextSession, output_types=(TEXT_PLAIN,),
                   parameters=(ENCODING,), universality=UNIVERSAL_BINARY, routable=False, lossy=False, cost=COST,
                   execution='in_process_only', max_duration=MAX_DURATION),
         Converter(name='converter_text_to_binary', session=TextToBinarySession, pairs={TEXT_PLAIN: OCTETS},

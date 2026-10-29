@@ -27,6 +27,13 @@ class ToolsStand(ImagesStandCase):
         self.assertEqual(result.type_hint, 'image/png')
         self.assertEqual(await self.size_of(result), (20, 10))
 
+    async def test_a_member_out_of_an_archive_opens_by_bytes(self):
+        """Вынутое из архива приходит с подсказкой «двоичные данные»: тул ставит подсказку по байтам копией на том же
+        блоке (`kernel_copy_chunk_atomic`) — декодер принимает вход по подсказке."""
+        member = self.chunk(self.lib.encode_png(self.frame(40, 20)), 'application/octet-stream', 'png')
+        (result,) = await self.answer('image_resize', image=(member,), size='20x20')
+        self.assertEqual(await self.size_of(result), (20, 10))
+
     async def test_rotate_by_an_odd_angle_grows_the_canvas(self):
         (result,) = await self.answer('image_rotate', image=(self.png(40, 20),), degrees='30')
         width, height = await self.size_of(result)

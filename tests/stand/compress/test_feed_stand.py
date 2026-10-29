@@ -18,7 +18,7 @@ COUNT = {'analyzer': 'analyzer_any_constant', 'parameters': {'value': 1}, 'aggre
 
 
 def _policy(kind='MERGE_TO_ONE', limit=60, **action):
-    action = {'kind': kind, 'effector': 'processor_any_llm', 'chunk_assertion': TEXT, 'batch_limits': [COUNT],
+    action = {'kind': kind, 'effector': 'converter_any_llm', 'chunk_assertion': TEXT, 'batch_limits': [COUNT],
               **action}
     return {'meta': {'name': 'feed'}, 'targets': [{'chunk_assertion': TEXT, 'analyzer': 'analyzer_text_length',
                                                     'aggregator': {'kind': 'SUM'}, 'target_value': limit}],
@@ -79,6 +79,17 @@ class FeedTest(FeedStandCase):
         self.assertTrue(report['success'], report)
         self.assertEqual(self.texts(), ['summary of 2 chunk(s)', 'стена роли'])
         self.assertIs(self.acts.kernel_get_message_atomic(self.root, wall), live_wall, 'тот же живой объект')
+
+    async def test_llm_actions_get_the_target_agent(self):
+        """`same_as_target` (арх inference_effectors §9, v26.142): LLM-действию уходит id агента, чью ленту жмут."""
+        samples.PARAMETERS.clear()
+        self.add('a' * 100)
+        self.add('b' * 100)
+        report = await self.start(_policy(model_selector='same_as_target'))
+        self.assertTrue(report['success'], report)
+        self.assertTrue(samples.PARAMETERS)
+        self.assertEqual({p.get('target_activity_id') for p in samples.PARAMETERS}, {self.root.value})
+        self.assertEqual({p.get('model_selector') for p in samples.PARAMETERS}, {'same_as_target'})
 
     async def test_protection_by_scope_is_respected(self):
         """Держатель защиты — скоуп ключа (канон «Исключения»): несжимаемость решает правило ядра, а не число."""

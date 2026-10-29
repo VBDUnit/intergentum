@@ -98,6 +98,20 @@ class GuidCheckSettings:
 
 
 @dataclasses.dataclass
+class AttachmentSettings:
+    """Аргументы-вложения (арх модуля справочный блок §6 п.2): записи имени чанка путём ленточной точки, которые
+    распознаватель понимает сам — префикс отрезается, дальше как голое имя."""
+    feed_point_prefixes: list[str] = dataclasses.field(
+        default_factory=lambda: ['/mnt/feed/', '/mnt/temp/', '/mnt/results/'])
+
+    def __post_init__(self):
+        for prefix in self.feed_point_prefixes:
+            if not isinstance(prefix, str) or not prefix.startswith('/') or not prefix.endswith('/'):
+                raise ValueError(f'[attachments].feed_point_prefixes: префикс — путь с «/» в начале и в конце, '
+                                 f'получено {prefix!r}')
+
+
+@dataclasses.dataclass
 class RecognizerSettings:
     detector: DetectorSettings = dataclasses.field(default_factory=DetectorSettings)
     outcome: OutcomeSettings = dataclasses.field(default_factory=OutcomeSettings)
@@ -108,3 +122,4 @@ class RecognizerSettings:
     triad: TriadSettings = dataclasses.field(default_factory=TriadSettings)
     secrets: SecretSettings = dataclasses.field(default_factory=SecretSettings)
     guid_check: GuidCheckSettings = dataclasses.field(default_factory=GuidCheckSettings)
+    attachments: AttachmentSettings = dataclasses.field(default_factory=AttachmentSettings)

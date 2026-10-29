@@ -217,12 +217,20 @@ def _answer(turn, chain, index):
         return False
     try:
         params = _params(turn, chain)
-    except attachments.AttachmentNotFound as missing:
-        _refuse(turn, call.name, index, call.call_id, texts.text('refused.attachment', tool=call.name, name=missing.name),
-                'attachment')
+    except attachments.AttachmentRefused as missing:
+        key, reason = _ATTACHMENT_REFUSALS[type(missing)]
+        _refuse(turn, call.name, index, call.call_id, texts.text(key, tool=call.name, name=missing.name), reason)
         return False
     links = check.links_of(params, lambda name: _right_refs(turn, name))
     return _execute(turn, chain, index, dataclasses.replace(params, launch_check=check.make(turn.ctx, links)), links)
+
+
+#: Отказ по вложению: вид → (ключ текста банка, причина для оповещения).
+_ATTACHMENT_REFUSALS = {
+    attachments.AttachmentNotFound: ('refused.attachment', 'attachment'),
+    attachments.AttachmentIsFile: ('refused.attachment_file', 'attachment_file'),
+    attachments.AttachmentBadList: ('refused.attachment_list', 'attachment_list'),
+}
 
 
 def _params(turn, chain):
@@ -240,7 +248,7 @@ def _arguments(turn, link):
     kinds = {argument.name: argument.kind for argument in link.tool.arguments}
     for name, value in link.arguments:
         if kinds.get(name) == CHUNKS_KIND:
-            yield name, attachments.resolve(turn.ctx, turn.activity_id, _as_text(value))
+            yield name, attachments.resolve(turn.ctx, turn.activity_id, value)
         else:
             yield name, _as_text(value)
 

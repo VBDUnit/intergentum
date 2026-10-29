@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # Дополнение модуля документов к политике сжатия (арх documents §6 «.compress»; арх compress §3а): своего сжатия модуль
-# не пишет — выжимку делает LLM-обработчик модуля инференсных эффекторов (`processor_any_llm`). Сами документы в ленте
+# не пишет — выжимку делает LLM-конвертер модуля инференсных эффекторов (`converter_any_llm`). Сами документы в ленте
 # — плашки (их цена в контексте — плашка), жать нечего; жмутся их текстовые производные — чтение документа
 # (`read_document`, markdown или псевдо-html). Фаза 1 — каждое длинное чтение в выжимку (структура потока цела); фаза 2
 # — много чтений в одну сводку с именами. Картинки из документов — обычные картинки: их ужимает дополнение модуля
@@ -17,7 +17,7 @@ phase = 1
 
 [contributions.action]
 kind = "REPLACE_EACH"
-effector = "processor_any_llm"
+effector = "converter_any_llm"
 priority = 90.0
 per_chunk_caption_template = "[digest of an earlier document reading]"
 parameters = { system_prompt = "You get the text of a document that was read earlier in this conversation. Rewrite it as a short digest: keep headings, names, numbers, dates, terms and anything an assistant would need to answer questions about it; drop repetition and boilerplate. Text marked as hidden content stays marked. Answer with the digest only.", model_selector = "same_as_target" }
@@ -37,7 +37,7 @@ phase = 2
 
 [contributions.action]
 kind = "MERGE_TO_ONE"
-effector = "processor_any_llm"
+effector = "converter_any_llm"
 priority = 90.0
 result_caption_template = "[summary of earlier document readings: {{chunk.names}}]"
 placeholder_template = "[document reading moved into a summary]"
