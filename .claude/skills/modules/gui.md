@@ -233,6 +233,12 @@ export function mount(host, api) { /* нарисовать в host */ return { d
 изменения после прошлого кадра контекста); меты для неё нет (`pitfalls.md` §0г). Действия — одна публичная функция
 `gui_custom_tab_call(tab, op, args, context, *, action=None)`; мир — через пульт `action` (§3).
 
+Та же функция получает служебные `op` `gui.*` — события вкладки и окна: `gui.opened`, `gui.closed`, `gui.shown`,
+`gui.hidden`, `gui.window_gone`, `gui.playback_ended`. Модуль с записью мира (перемотка, отладка) может показать окну
+запись вместо живого мира. Включает — ключ `playback` в ответе функции вкладки; кадры и тела gui тянет у модуля
+(`gui_playback_frames`, `gui_playback_body`); вывести окно — ответ `gone`. Все вызовы идут от gui к модулю — функций
+«gui, сделай» нет. Подробно — `custom_tabs.md` §4а, §4б.
+
 ### 2.12 Связи на графе
 Если твои тулы передают сообщения другой активности или ждут её, зарегистрируй функцию смысла тула
 `get_tool_link_semantics(tool_name) -> {kind: "message" | "wait", target_argument} | None` (арх 060). Интерфейс нарисует

@@ -59,8 +59,11 @@ export function createCommands(mirror) {
     for (const [k, x] of early) if (now - x.at > EARLY_MS) early.delete(k);
     early.set(req, { result: result(value), at: now });
   });
+  let guard = null;             // (намерение) → отказ { reason, text } | null — например, окно показывает запись
   return {
     send(intent, args) {
+      const refusal = guard ? guard(intent) : null;
+      if (refusal) return Promise.resolve({ status: STATUS.REFUSED, reason: refusal.reason, text: refusal.text ?? null, value: null });
       const req = ++seq;
       return new Promise((resolve) => {
         waiting.set(req, { resolve, timer: timeout(req, TIMEOUT_MS), accepted: false });
@@ -68,5 +71,6 @@ export function createCommands(mirror) {
       });
     },
     pending() { return waiting.size; },
+    setGuard(fn) { guard = fn; },
   };
 }

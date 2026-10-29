@@ -9,12 +9,15 @@
      чанков в окне ленты; на силуэте (LOD 0) — не запрашивается вовсе.
 
    Складка размышлений (TextChunk.setFolds): по нашим маркерам, которыми chunks.js обёртывает чанки-размышления
-   (Р-10). Маркеры самих моделей фронтенд не распознаёт — это делает бекенд. */
+   (Р-10), и запасным путём — по тегам, которыми модель пишет размышление прямо в текст (<think>, <thinking>; владелец,
+   29.10). Основной путь — вынос размышления модулем инференса.
+   Спойлеры служебного (роль, навык, права, вызов тула; владелец, 29.10) — складка нашими маркерами с захватом «код|имя»
+   (chunks.js), заголовок — foldTitle на языке окна. */
 
 import { ChunkRegistry } from '../../../vendor/controls/l4/chunk_host.js';
 import { TextChunk } from '../../../vendor/controls/l4/chunk_text.js';
 import { ImageChunk } from '../../../vendor/controls/l4/chunk_image.js';
-import { IMAGE_TYPE, THINK_OPEN, THINK_CLOSE } from './chunks.js';
+import { IMAGE_TYPE, THINK_OPEN, THINK_CLOSE, RAW_THINK_TAGS, FOLD_OPEN, FOLD_CLOSE } from './chunks.js';
 import { t } from '../../core/lang/index.js';
 import { feedTexts } from './texts.js';
 
@@ -25,7 +28,21 @@ export function installChunkTypes(bodies) {
   installed = true;
   ChunkRegistry.register(TextChunk.type, TextChunk);
   ChunkRegistry.register(IMAGE_TYPE, imageComplex(bodies));
-  TextChunk.setFolds([{ open: THINK_OPEN, close: THINK_CLOSE, title: () => t(feedTexts.thinking) }]);
+  const title = () => t(feedTexts.thinking);
+  TextChunk.setFolds([{ open: THINK_OPEN, close: THINK_CLOSE, title },
+    { open: FOLD_OPEN, close: FOLD_CLOSE, title: foldTitle },
+    ...RAW_THINK_TAGS.map((tag) => ({ open: `<${tag}>`, close: `</${tag}>`, title }))]);
+}
+
+// заголовок спойлера служебного по захвату «код|имя» (chunks.js); зовётся при отрисовке и сменой языка
+function foldTitle(cap) {
+  const at = String(cap || '').indexOf('|');
+  const code = at < 0 ? cap : cap.slice(0, at), name = at < 0 ? '' : cap.slice(at + 1);
+  if (code === 'role') return name;
+  if (code === 'skill') return t(feedTexts.foldSkill, { name });
+  if (code === 'rights') return t(feedTexts.foldRights);
+  if (code === 'call') return name ? t(feedTexts.foldCall, { name }) : t(feedTexts.foldCallAny);
+  return name || code;
 }
 
 function imageComplex(bodies) {

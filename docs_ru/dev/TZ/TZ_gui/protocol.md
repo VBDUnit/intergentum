@@ -121,7 +121,28 @@
 - **Действие** — намерение `custom_tab_call` (Ф): `module, tab, op, args, language` → публичная функция модуля
   `gui_custom_tab_call(tab, op, args, context, *, action)` → `{value}` — ответ модуля. Отказы: `no_tab`,
   `no_function`, `failed` (функция упала; текст — причина; WARNING `gui.custom_tab_call_failed`), `bad_command`
-  (`op` — не непустая строка).
+  (`op` — не непустая строка или начинается с `gui.`).
+- **События вкладки** (30.10) — намерение `custom_tab_event` (Ф): `module, tab, event` (`opened` / `closed` /
+  `shown` / `hidden`) → `{}`; модулю — `gui_custom_tab_call` со служебным `op` `gui.<событие>`. `bye` (Ф, без
+  аргументов) — окно закрывает страницу (fetch `keepalive` при `pagehide`): модулям окна — `gui.window_gone` сразу.
+  Иначе окно без потока дольше `[stream].window_gone_s` — ушло.
+
+## 5г. Воспроизведение записи модуля в окне (решение владельца 30.10)
+
+- **Включить / сменить момент / выключить** — ключ `playback` в ответе модуля на `custom_tab_call`: окну вызова —
+  личное уведомление `playback {module, recording, position, title, check_s}` или `playback null`; переподключённое
+  окно — поле `playback` в `hello`. Первая версия — только GUI главной комнаты мира; иначе модулю
+  `gui.playback_ended` (`out_of_zone`).
+- **Кадры** — `playback_frames {fresh}` (Ф) → `gui_playback_frames(recording, cursor, target, context)` модуля →
+  `{reset, frames, more, position}` | `{gone: true}`. Курсор держит бекенд; `fresh` — мир окна не из этой записи.
+  Окно: один запрос в полёте, стоит на месте — раз в `check_s` («жива ли»). Отказы: `no_playback`, `no_function`,
+  `failed` (в том числе кадров больше `[playback].frames_max`).
+- **Тела** — `GET /api/playback/body/<знак>?hint=<тип>` (токен, сессия — `X-Session`) →
+  `gui_playback_body(recording, token, offset, size, context)` окнами по 64 КиБ; тела нет — 404.
+- **Выход** — `playback_leave` (Ф) → окну `playback null`, модулю `gui.playback_ended` (`user`).
+- **Окно на время записи.** Кадры живого потока идут в отдельный живой мир: из него — состояния модулей (пульты
+  вкладок живые). На экране — мир записи. Выход — I-кадр живого мира. Действия, меняющие мир (команды-тулы, меню,
+  правка настроек активности), — отказ `playback` без бекенда.
 
 ## 5а. Просмотрщики (Э9)
 
@@ -159,6 +180,7 @@
 | `viewers` | общее | реестр просмотрщиков целиком (§5а) | регистрация или снятие просмотрщика после старта | Э9 |
 | `tool_views` | общее | `{views}` — реестр видов нод тулов целиком (§5б) | после скана `.gui`, при правке `[views].trusted` | 28.10 |
 | `custom_tabs` | общее | `{tabs}` — реестр вкладок модулей целиком (§5в) | после скана `.gui`, при правке `[views].trusted` | 29.10 |
+| `playback` | личное | `{module, recording, position, title, check_s}` или `null` (§5г) | ответ модуля с `playback`; выход | 30.10 |
 
 ## 7. Коды отказов (`reason`)
 

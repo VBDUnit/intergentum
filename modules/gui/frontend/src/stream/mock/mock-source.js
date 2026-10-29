@@ -243,10 +243,22 @@ export function createMockSource(opts = {}) {
   }
 
   // Ответ агента стримом: сначала размышление (отдельный чанк-размышление), потом сам ответ.
+  // Ответ агента пишется — у сообщения полулокальная мета инференса inference.token_receiving = true; дописан — false
+  // (как у модуля инференса: по ней окно знает, что сообщение ещё пополняется).
+  const RECEIVING = (on) => [['semilocal', 'inference.token_receiving', 'inference', on]];
   function startReply(a) {
     const m = addMessage(a, [thinkChunk('')]);
+    m.meta = RECEIVING(true);
     a.reply = { m, left: sc.replyTokens * (0.5 + rnd()), think: sc.replyTokens * 0.3 * (0.5 + rnd()) };
     return m;
+  }
+  function endReply(a) {
+    const m = a.reply && a.reply.m;
+    a.reply = null;
+    if (!m || !a.feed.includes(m)) return;
+    m.meta = RECEIVING(false);
+    m.gen++;
+    pending.push(B.messageChanged(a.id, msgRec(m)));
   }
 
   function addMessage(a, chunks, authorKind = 'activity') {
@@ -282,8 +294,8 @@ export function createMockSource(opts = {}) {
   }
 
   function chunkRec(c) {
-    // размышление модели — отдельный текстовый чанк с метой thinking (Р-10; имя меты ВРЕМЕННОЕ — решает бекенд)
-    if (c.kind === 'text') return B.textChunk(c.id, c.text, c.thinking ? { meta: B.meta([['global', 'thinking', 'inference', true]]) } : {});
+    // размышление модели — отдельный текстовый чанк с полулокальной метой inference.field = 'thinking' (как у модуля инференса)
+    if (c.kind === 'text') return B.textChunk(c.id, c.text, c.thinking ? { meta: B.meta([['semilocal', 'inference.field', 'inference', 'thinking']]) } : {});
     return B.binaryChunkRef(c.id, c.size, bodyNumber(c.token), { hint: c.hint, ext: c.ext });
   }
 
@@ -352,7 +364,7 @@ export function createMockSource(opts = {}) {
     if (call) { const c = addMessage(caller, [textChunk(call)]); pending.push(B.messageAdded(caller.id, msgRec(c))); }
     const m = addMessage(caller, [], 'activity');
     m.author = tool.id;
-    m.meta = [['semilocal', 'answer', 'recognizer', true]];
+    m.meta = [['semilocal', 'answer', 'recognizer', true], ['semilocal', 'recognizer.tool', 'recognizer', tool.toolName || '']];
     m.slot = true;
     pending.push(B.messageAdded(caller.id, msgRec(m)));
     return m;
@@ -458,7 +470,7 @@ export function createMockSource(opts = {}) {
         const m = a.reply.m;
         if (!a.feed.includes(m)) { a.reply = null; continue; }
         const thinking = a.reply.think > 0;
-        if (!thinking && a.reply.left <= 0) { a.reply = null; continue; }   // ход без слов — только размышление
+        if (!thinking && a.reply.left <= 0) { endReply(a); continue; }   // ход без слов — только размышление
         const last = m.chunks.at(-1);
         const switching = !thinking && last && last.thinking;       // размышление кончилось — начинается ответ
         const lead = switching && a.reply.lead ? a.reply.lead : '';
@@ -474,7 +486,7 @@ export function createMockSource(opts = {}) {
           pending.push(B.messageTextExtended(a.id, m.id, m.chunks.length - 1, last.id, piece));
         }
         if (thinking) a.reply.think -= sc.tokensPerAppend;
-        else if ((a.reply.left -= sc.tokensPerAppend) <= 0) a.reply = null;
+        else if ((a.reply.left -= sc.tokensPerAppend) <= 0) endReply(a);
       }
     }
     // мета и оповещения
@@ -646,7 +658,17 @@ export function createMockSource(opts = {}) {
     [INTENT.PALETTE_TARGETS]: (args) => palettes.targets(args),
     [INTENT.PALETTE_DROP]: (args) => palettes.drop(args),
     [INTENT.ABOUT]: () => about.about(),
-    [INTENT.CUSTOM_TAB_CALL]: (args) => customTabs.call(args),
+    // вкладки модулей: вызов, события, воспроизведение записи (как gui: ключ playback в ответе модуля — окну уведомление)
+    [INTENT.CUSTOM_TAB_CALL](args) {
+      const r = customTabs.call(args);
+      const answer = r.status === STATUS.DONE && r.value ? r.value.value : null;
+      if (answer && typeof answer === 'object' && 'playback' in answer) notices.push({ kind: NOTICE.PLAYBACK, value: answer.playback ? { module: args.module, ...answer.playback, check_s: 2 } : null });
+      return r;
+    },
+    [INTENT.CUSTOM_TAB_EVENT]: (args) => customTabs.event(args),
+    [INTENT.PLAYBACK_FRAMES]: (args) => customTabs.frames(args),
+    [INTENT.PLAYBACK_LEAVE]() { customTabs.leave(); notices.push({ kind: NOTICE.PLAYBACK, value: null }); return { status: STATUS.DONE, value: {} }; },
+    [INTENT.BYE]: () => ({ status: STATUS.DONE, value: {} }),
     // файлы: дерево и чтение — модуль файлов; файлы настроек файловым тулам закрыты (канон) — только тулами настроек
     [INTENT.FS_LIST]: (args) => fs.list(args),
     [INTENT.FS_READ]: noSettings((args) => fs.read(args, makePng)),
@@ -797,11 +819,16 @@ export function createMockSource(opts = {}) {
     if (name === 'assign_role' || name === 'assign_role_interroom') {
       const r = roleTexts(args.role);
       if (a.role === args.role) { answer(`${a.id} уже ${r.title}`, true); resolve({ value: a.id, already: true, text: r.title }); return; }
-      if (a.roleMsg) { const i = a.feed.indexOf(a.roleMsg); if (i >= 0) { a.feed.splice(i, 1); pending.push(B.messageRemoved(a.id, a.roleMsg.id)); } }
+      for (const old of a.roleMsgs || []) { const i = a.feed.indexOf(old); if (i >= 0) { a.feed.splice(i, 1); pending.push(B.messageRemoved(a.id, old.id)); } }
+      // как у модуля ролей: проза роли (type = system) и права её тулов (type = tool), у всех — полулокальная role
+      const roleMeta = (type) => [['global', 'type', null, type], ['semilocal', 'role', 'roles', args.role]];
       const m = { id: nextId('msg'), authorKind: 'none', author: null, timeUs: nowUs(), gen: 1, chunks: [textChunk(`Роль: ${r.title}. ${r.text}`)],
-        meta: [['global', 'role', 'roles', args.role]] };
-      a.feed.unshift(m); a.role = args.role; a.roleMsg = m;
-      pending.push(B.messageInserted(a.id, 0, msgRec(m)));
+        meta: roleMeta('system') };
+      const right = { id: nextId('msg'), authorKind: 'none', author: null, timeUs: nowUs(), gen: 1,
+        chunks: [textChunk('tool: send_message\ndescription: |\n  Write to another agent.\narguments:\n  text:\n    constraint: |\n      assert: const.true')],
+        meta: roleMeta('tool') };
+      a.feed.unshift(m, right); a.role = args.role; a.roleMsgs = [m, right];
+      pending.push(B.messageInserted(a.id, 0, msgRec(m)), B.messageInserted(a.id, 1, msgRec(right)));
       answer(`роль «${r.title}» назначена: ${a.id}`);
       resolve({ value: a.id });
       return;
@@ -1034,6 +1061,13 @@ export function createMockSource(opts = {}) {
     return assemble('I', records);
   }
 
+  // I-кадр мира «в запись» модуля-образца перемотки: без следов в живом потоке (номер кадра, очередь записей, тела
+  // кадра — как были)
+  function recordFrame() {
+    const keep = { number, pending, frameBodies };
+    try { return frameI(); } finally { number = keep.number; pending = keep.pending; frameBodies = keep.frameBodies; }
+  }
+
   function assemble(kind, records) {
     number++;
     const header = B.header({ kind, number, base: kind === 'I' ? null : number - 1, timeUs: nowUs(), bodiesPolicy: 'skip' });
@@ -1070,6 +1104,8 @@ export function createMockSource(opts = {}) {
     stats.records += records.length;
     emit(assemble('P', records), 'P');
     flushNotices();
+    // «запись» модуля-образца перемотки: I-кадр мира на позиции (после кадра такта — номера тел у него свои)
+    if (customTabs.wantsFrame()) customTabs.keepFrame(recordFrame());
   }
 
   // --- начальный мир -------------------------------------------------------------------------------------------
@@ -1115,7 +1151,7 @@ export function createMockSource(opts = {}) {
       if (!parent || parent.kind !== 'agent') continue;
       addMessage(parent, [textChunk(`вызов ${t.toolName}: ${words(4)}`)]);
       const m = addMessage(parent, [], 'activity');
-      m.author = t.id; m.slot = true; m.meta = [['semilocal', 'answer', 'recognizer', true]];
+      m.author = t.id; m.slot = true; m.meta = [['semilocal', 'answer', 'recognizer', true], ['semilocal', 'recognizer.tool', 'recognizer', t.toolName || '']];
     }
   }
 
@@ -1137,6 +1173,22 @@ export function createMockSource(opts = {}) {
     debug(op, args) {
       if (op === 'fs_touch') return settings.has(args && args.id) ? settings.debugTouch(args.id) : fs.debugTouch(args && args.id);
       if (op === 'ask_user') return askUser();
+      // сообщение агента с заданным текстом (сверка отрисовки: { id, text, receiving })
+      if (op === 'say' && args && acts.has(args.id)) {
+        const a = acts.get(args.id), m = addMessage(a, [textChunk(String(args.text || ''))]);
+        if (args.receiving != null) m.meta = RECEIVING(!!args.receiving);
+        a.debugMsg = m;                                  // его дописывает 'extend'
+        pending.push(B.messageAdded(a.id, msgRec(m)));
+        return m.id;
+      }
+      // дописать хвост сообщения, заведённого 'say', как стрим ядра ({ id, text }); end — сообщение дописано
+      if (op === 'extend' && args && acts.has(args.id)) {
+        const a = acts.get(args.id), m = a.debugMsg && a.feed.includes(a.debugMsg) ? a.debugMsg : null, last = m && m.chunks.at(-1);
+        if (!last) return false;
+        if (args.text) { last.text += args.text; pending.push(B.messageTextExtended(a.id, m.id, m.chunks.length - 1, last.id, args.text)); }
+        if (args.end) { m.meta = RECEIVING(false); m.gen++; pending.push(B.messageChanged(a.id, msgRec(m))); }
+        return true;
+      }
       return false;
     },
     debugLife: () => (life ? life.debug() : null),

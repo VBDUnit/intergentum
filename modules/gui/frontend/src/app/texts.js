@@ -52,3 +52,11 @@ export const kernelLangTexts = defineTexts('kernelLang', {
   'reason.transport': { en: 'connection error', ru: 'ошибка связи' },
   'reason.other': { en: '{text}', ru: '{text}' },
 });
+
+// окно показывает запись модуля вместо живого мира (app/playback.js)
+export const playbackTexts = defineTexts('playback', {
+  showing: { en: 'Now showing: recording', ru: 'Сейчас отображается: запись' },
+  back: { en: 'To the live world', ru: 'К живому миру' },
+  backHint: { en: 'Stop showing the recording and return to the current state of the system', ru: 'Перестать показывать запись и вернуться к текущему состоянию системы' },
+  blocked: { en: 'the window shows a recording — the world cannot be changed from it', ru: 'окно показывает запись — менять мир из неё нельзя' },
+});

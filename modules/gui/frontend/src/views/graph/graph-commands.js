@@ -37,8 +37,8 @@ export const GRAPH_STORY = 'graph.story';              // команда: суб
 export const GRAPH_STORY_ON = 'graphStory';            // состояние шины { kind: 'story', id: 'on' | 'off' }
 const ORIENT_KEY = 'fmaos.graph.orientation';
 
-// ориентация, выбранная человеком в этом браузере: 'h' | 'v'
-export function savedOrientation() { try { return localStorage.getItem(ORIENT_KEY) === 'v' ? 'v' : 'h'; } catch (e) { return 'h'; } }
+// ориентация, выбранная человеком в этом браузере: 'h' | 'v'; не выбирал — дети снизу (владелец, 29.10)
+export function savedOrientation() { try { return localStorage.getItem(ORIENT_KEY) === 'h' ? 'h' : 'v'; } catch (e) { return 'v'; } }
 export function saveOrientation(o) { try { localStorage.setItem(ORIENT_KEY, o === 'v' ? 'v' : 'h'); } catch (e) { /* без памяти */ } }
 
 export function contributeGraphCommands(barKey) {

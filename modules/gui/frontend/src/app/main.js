@@ -49,6 +49,7 @@ import { createRecView, REC_TITLE } from '../views/console/rec-view.js';
 import { createPalettesState } from '../palettes/palettes-state.js';
 import { definePaletteKind, contributePaletteButtons } from '../palettes/palette-kind.js';
 import { createCustomTabs, defineCustomTabKind, contributeCustomTabButtons } from '../custom-tabs/custom-tabs.js';
+import { createPlayback, contributePlaybackBanner } from './playback.js';
 import { CLOCK_TITLE } from '../views/placeholder/clock-stats-view.js';
 import { createActivityTreeView } from '../views/activities/activity-tree-view.js';
 import { createFilesView } from '../views/files/files-view.js';
@@ -101,6 +102,9 @@ followLanguageInControls();          // тексты либы контролов
 contributeGraphCommands('main');      // кнопки «общий план» и «упорядочить всё» — до сборки раскладки
 // Канал команд бекенду (намерения пользователя; 078 — в воркере).
 const commands = createCommands(mirror);
+// окно показывает запись модуля вместо живого мира: плашка, действия над миром — отказ, «пока» при закрытии страницы
+const playback = createPlayback(mirror, commands);
+contributePlaybackBanner('main', playback);
 // виды нод тулов от модулей (.gui/tool_views): реестр из hello — слушать с самого начала
 mirror.toolViews = createToolViews(mirror);
 const links = createLinksState(mirror, commands);    // связи: кто кому может писать, ожидания, импульсы
@@ -134,4 +138,4 @@ contributeLangMenu('main', langKernel);
 const shell = createShell(root, defaultLayout(), { mirror, feeds, commands, panel, activityMenu, links, reach, files, colors, palettes }, { left: 'left', bottom: 'console', bottomTabs: 'console-tabs', mainBar: 'main' });
 
 // Для отладки из консоли браузера.
-window.__app = { Clock, Bus, Registry, Theme, Lang, shell, layout: shell.layout, mirror, commands, langKernel, feeds, panel, activityMenu, links, reach, ended, files, colors, palettes, customTabs };
+window.__app = { Clock, Bus, Registry, Theme, Lang, shell, layout: shell.layout, mirror, commands, langKernel, feeds, panel, activityMenu, links, reach, ended, files, colors, palettes, customTabs, playback };

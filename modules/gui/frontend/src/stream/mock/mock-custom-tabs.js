@@ -9,7 +9,10 @@
      кадра: версия каждого ключа против версии прошлого кадра);
    - действие на вкладке — custom_tab_call { op, args } → ответ функции модуля; модель меняется у «модуля», изменение
      уходит ближайшим кадром.
-   Мир не перематывается — это образец формы, а не механизм. */
+   Воспроизведение (решение владельца 30.10; бекенд — server/windows.py): пока вкладка открыта хоть раз (событие
+   gui.opened), «модуль» на каждом шаге позиции кладёт себе I-кадр мира макета — это его «запись». «Смотреть» — ответ
+   с ключом playback: окно показывает кадр записи на позиции вместо живого мира; кадры окно тянет командой
+   playback_frames (здесь — frames()). «К живому миру» — playback: null. Мир не перематывается — это образец формы. */
 
 import * as B from '../frame/build.js';
 import { STATUS } from '../command/schema.js';
@@ -26,7 +29,31 @@ export function createMockCustomTabs() {
   for (const k of Object.keys(model)) touch(k, model[k]);
 
   const plain = (v) => (Array.isArray(v) ? v.slice() : v);
+  const MAX_FRAMES = 120;
+  const recorded = new Map();          // позиция → байты I-кадра мира макета
+  let recording = false, watching = null, cursor = null;
+  const nearest = (pos) => { for (let p = pos; p >= 0; p--) if (recorded.has(p)) return p; return null; };
+  const spec = () => ({ recording: 'demo', position: watching, title: { ru: 'перемотка', en: 'timeline' } });
   return {
+    // такт: нужен ли кадр записи на текущей позиции (вкладку открывали, кадра ещё нет)
+    wantsFrame: () => recording && !recorded.has(model.position),
+    keepFrame(bytes) {
+      recorded.set(model.position, bytes);
+      if (recorded.size > MAX_FRAMES) recorded.delete(recorded.keys().next().value);
+    },
+    event(args) {
+      if (args.module !== DEMO_MODULE || args.tab !== TAB) return { status: STATUS.REFUSED, reason: 'no_tab' };
+      if (args.event === 'opened') recording = true;
+      return { status: STATUS.DONE, value: {} };
+    },
+    frames(args) {
+      if (watching === null) return { status: STATUS.REFUSED, reason: 'no_playback' };
+      const at = nearest(watching);
+      if (at === null || (!args.fresh && cursor === at)) return { status: STATUS.DONE, value: { reset: false, frames: [], more: false, position: watching } };
+      cursor = at;
+      return { status: STATUS.DONE, value: { reset: true, frames: [recorded.get(at)], more: false, position: watching } };
+    },
+    leave() { watching = null; cursor = null; },
     registry() {
       return [{ id: `${DEMO_MODULE}.${TAB}`, module: DEMO_MODULE, tab: TAB, title: { ru: 'Перемотка', en: 'Timeline' },
         help: { ru: 'Пауза, перемотка, точки останова (образец вкладки модуля)', en: 'Pause, seek, breakpoints (module tab sample)' },
@@ -64,9 +91,13 @@ export function createMockCustomTabs() {
         case 'seek': touch('position', at(a.position)); break;
         case 'breakpoint_add': { const p = at(a.position); if (!model.breakpoints.includes(p)) touch('breakpoints', [...model.breakpoints, p].sort((x, y) => x - y)); break; }
         case 'breakpoint_remove': touch('breakpoints', model.breakpoints.filter((p) => p !== at(a.position))); break;
+        case 'watch': watching = at(a.position ?? model.position); cursor = null; break;
+        case 'live': watching = null; cursor = null; return { status: STATUS.DONE, value: { value: { v: clock, playback: null } } };
         default: return { status: STATUS.REFUSED, reason: 'failed', text: `op ${args.op}?` };
       }
-      return { status: STATUS.DONE, value: { value: { v: clock } } };
+      // смотрим запись — ответ несёт новую позицию просмотра (seek двигает и её)
+      if (watching !== null && args.op === 'seek') watching = model.position;
+      return { status: STATUS.DONE, value: { value: watching === null ? { v: clock } : { v: clock, playback: spec() } } };
     },
   };
 }
