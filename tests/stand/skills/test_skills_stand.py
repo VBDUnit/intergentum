@@ -6,6 +6,7 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+import importlib
 import os
 import shutil
 
@@ -395,6 +396,44 @@ deny:
             info = self.kernel.tools.kernel_get_tool_info_atomic(name)
             self.assertIs(dict(info.meta).get('only_direct_resolution'), True, name)
             self.assertFalse(info.required, name)
+
+
+class SkillAuthorRoleTest(SkillsStandCase):
+    """Стоковая роль `skill_author` модуля ролей (решение владельца 29.10): права проверяет та же функция ролей, что
+    навыки (`roles_check_rights`) — по тулам модулей этого стенда (навыки, распознаватель, файлы); тулы конвенции
+    (модули базовых тулов и инференса здесь не загружены) — сверкой имён аргументов с их регистрациями."""
+
+    def role(self):
+        from tests.base import ROOT
+        path = os.path.join(ROOT, 'modules', 'roles', '.roles', 'skill_author.md')
+        with open(path, encoding='utf-8') as handle:
+            text = handle.read()
+        rolefile = importlib.import_module('modules.roles.rolefile')
+        return rolefile.parse(self.code('state').CTX, text)
+
+    async def test_rights_of_the_loaded_modules_have_no_problems(self):
+        role = self.role()
+        loaded = [right for right in role.tools if self.kernel.tools.kernel_tool_exists_atomic(right['tool'])]
+        self.assertGreaterEqual(len(loaded), 10, 'тулы навыков, распознавателя и файлов загружены на стенде')
+        self.assertEqual(self.call_module('roles', 'roles_check_rights', loaded, list(role.deny)), ())
+
+    async def test_convention_tools_by_their_registrations(self):
+        # Аргументы — по регистрациям: modules/basic_tools/tools/parent.py (GET_ALIVE_PARENT_ID), deliver.py
+        # (SEND_MESSAGE), modules/inference/tools/finish_task.py (DESCRIPTOR).
+        registered = {'get_alive_parent_id': {'agents', 'tools'},
+                      'send_message': {'target_activity_id', 'text', 'chunks', 'variants'},
+                      'finish_task': {'answer'}}
+        rights = {right['tool']: right for right in self.role().tools}
+        for tool, arguments in registered.items():
+            self.assertEqual(set(rights[tool].get('arguments', {})), arguments, tool)
+        self.assertIn('activity.is_ancestor_of_caller',
+                      rights['send_message']['arguments']['target_activity_id']['constraint'])
+
+    async def test_header(self):
+        role = self.role()
+        self.assertEqual(role.name, 'skill_author')
+        words = len(role.description['en'].split())
+        self.assertTrue(25 <= words <= 60, f'описание — 25–60 слов, сейчас {words}')
 
 
 class ModuleTest(SkillsStandCase):

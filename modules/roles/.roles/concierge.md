@@ -61,6 +61,9 @@ tools:
       chunks:
         constraint: |
           assert: const.true
+      variants:
+        constraint: |
+          assert: const.true
   - tool: send_message_interroom
     arguments:
       target_activity_id:
@@ -73,9 +76,18 @@ tools:
       chunks:
         constraint: |
           assert: const.true
+      variants:
+        constraint: |
+          assert: const.true
+      wait_ack_sec:
+        constraint: |
+          assert: const.true
   - tool: get_alive_parent_id
     arguments:
-      wait_ack_sec:
+      agents:
+        constraint: |
+          assert: const.true
+      tools:
         constraint: |
           assert: const.true
   - tool: list_descendants

@@ -27,10 +27,14 @@ import sys
 
 #: Код выхода «запуск не состоялся» (аргументы, конфиги, загрузка модулей): ядро не собрано или собрано не до конца.
 EXIT_LAUNCH_FAILED = 2
-#: Сигналы, на которые точка входа просит ядро завершиться: код выхода — 128 + номер сигнала (соглашение POSIX).
 #: Имя табеля модулей рядом с папкой модулей (арх 070 §7); пересчёт перечней — `tools/modules_table.py`.
 MODULES_TABLE_NAME = 'modules_table.toml'
+#: Папка модулей по умолчанию — в корне системы (решение владельца 29.10).
+MODULES_FOLDER_NAME = 'modules'
+#: Сигналы, на которые точка входа просит ядро завершиться: код выхода — 128 + номер сигнала (соглашение POSIX).
 STOP_SIGNALS = ('SIGINT', 'SIGTERM')
+#: Код выхода по Ctrl+C там, где сигнал приходит отменой главной задачи (Windows): 128 + SIGINT.
+EXIT_INTERRUPTED = 128 + 2
 
 
 class LaunchFileError(Exception):
@@ -60,6 +64,30 @@ def _modules_table_path(config):
         return None
     candidate = os.path.join(os.path.dirname(os.path.abspath(config.modules_dir)), MODULES_TABLE_NAME)
     return candidate if os.path.isfile(candidate) else None
+
+
+def _with_default_modules_dir(config):
+    """Папка модулей по умолчанию (решение владельца 29.10): без `--modules` и без `--no_modules` — папка `modules`
+    системы рядом с пакетами `kernel/` и `launch/`, от текущей папки процесса не зависит; `python -m launch.main`
+    поднимает систему целиком. Папки нет — ядро в одиночестве, как с `--no_modules`."""
+    if config.modules_dir is not None or config.no_modules:
+        return config
+    from kernel.launch_config import system_root
+    folder = os.path.join(system_root(), MODULES_FOLDER_NAME)
+    if not os.path.isdir(folder):
+        return config
+    import dataclasses
+    return dataclasses.replace(config, modules_dir=folder)
+
+
+def _with_absolute_modules_dir(config):
+    """Папка модулей — абсолютным путём, пока известна текущая папка процесса: ядро раздаёт модулям пути их папок, и
+    относительный `--modules modules` доходил до модулей относительным (каталог фасадов `typhon_heavy` его отвергает).
+    Абсолютный путь едет и детям в argv."""
+    if config.modules_dir is None or os.path.isabs(config.modules_dir):
+        return config
+    import dataclasses
+    return dataclasses.replace(config, modules_dir=os.path.abspath(config.modules_dir))
 
 
 def _with_settings_dir(config):
@@ -163,6 +191,15 @@ async def _run(kernel):
     import asyncio
     install_error_hooks(kernel, asyncio.get_running_loop())
     _attach_stop_signals(kernel)
+    return await _wait_for_shutdown(kernel)
+
+
+async def _wait_for_shutdown(kernel):
+    """Ожидание завершения ядра → код выхода. Отмена этой задачи — Ctrl+C там, где у цикла нет обработчиков сигналов
+    (Windows: `asyncio.run` отменяет главную задачу): просьба завершиться штатно с кодом 128 + SIGINT, как у
+    обработчика сигналов на POSIX. Без этого отмена уходила наружу, после закрытия цикла вылетал KeyboardInterrupt, и
+    перехватчик ядра ставил задачу завершения в закрытый цикл (находка владельца 29.10)."""
+    import asyncio
     from sync.errors import WaitExhaustedError
     completed = kernel.shutdown_completed
     while not completed.try_wait():
@@ -170,6 +207,9 @@ async def _run(kernel):
             await completed.wait(lambda: not completed.try_wait())
         except WaitExhaustedError:
             continue                    # ожидание не вечное по построению: квант исчерпан — проверить и ждать дальше
+        except asyncio.CancelledError:
+            asyncio.current_task().uncancel()          # отмена принята: задача живёт дальше и ведёт завершение
+            await kernel.kernel_shutdown_async(EXIT_INTERRUPTED)
     return kernel.exit_code if kernel.exit_code is not None else 0
 
 
@@ -217,7 +257,8 @@ def _launch(saved, argv):
     from kernel.channels import UplinkSpec
     from kernel.launch_config import LaunchConfiguration, LaunchConfigurationError
     try:
-        config = _with_settings_dir(LaunchConfiguration.parse(sys.argv[1:] if argv is None else argv))
+        config = _with_default_modules_dir(_with_absolute_modules_dir(
+            _with_settings_dir(LaunchConfiguration.parse(sys.argv[1:] if argv is None else argv))))
         settings = _settings(config, reader)
         policies = _error_policies(config, reader)
         table_path = _modules_table_path(config)

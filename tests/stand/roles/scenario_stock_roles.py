@@ -15,9 +15,9 @@ CONCIERGE = os.path.join(SOURCE_DIR, '.roles', 'concierge.md')
 EXPECTED = {
     'create_agent': {'role', 'task', 'attachments', 'additional_roles'},
     'create_agent_room': {'role', 'task', 'attachments', 'additional_roles', 'isolation'},
-    'send_message': {'target_activity_id', 'text', 'chunks'},
-    'send_message_interroom': {'target_activity_id', 'text', 'chunks'},
-    'get_alive_parent_id': {'wait_ack_sec'},
+    'send_message': {'target_activity_id', 'text', 'chunks', 'variants'},
+    'send_message_interroom': {'target_activity_id', 'text', 'chunks', 'variants', 'wait_ack_sec'},
+    'get_alive_parent_id': {'agents', 'tools'},
     'list_descendants': {'max_generations', 'agents', 'tools', 'rooms'},
     'ask_user': {'question', 'variants'},
     'finish_task': {'answer'},
