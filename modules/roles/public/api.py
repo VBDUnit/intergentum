@@ -8,6 +8,7 @@ from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from modules.roles import catalog, extend, grants, install, names, rolefile, state
 from modules.roles.public import describe, gui
 from modules.roles.build import assemble
+from modules.roles.build import rights as rights_texts
 
 
 def roles_name_depth(name):
@@ -51,6 +52,12 @@ async def roles_build_rights(rights, strong=True):
         raise ValueError(str(error)) from None
     built = await assemble.extra_rights_async(state.CTX, checked, strong=bool(strong), source='build_rights')
     return built.messages
+
+
+def roles_check_rights(rights, deny=()):
+    """Права в формате секции `tools:` файла роли и запреты → кортеж изъянов по-английски, пустой — годны; ничего не
+    собирает и не ставит (решение владельца 29.10: проверка прав навыка до того, как его положат на полку)."""
+    return rights_texts.problems(state.CTX, rights, deny)
 
 
 async def roles_set(activity_id, role, params=None, additional_roles=None):
@@ -98,6 +105,10 @@ FUNCTIONS = (
      'Собрать сообщения-права из списка прав в формате секции tools: файла роли (тул, ограничения аргументов, '
      'taboo_kept), ничего не ставя: кладёт их в свою ленту сам вызывающий (доверенный код инструментальной '
      'активности); strong — сильные (по умолчанию), иначе слабые extended_tool.'),
+    ('roles_check_rights', roles_check_rights, FUNCTION_NON_ATOMIC,
+     'Проверить права в формате секции tools: файла роли и запреты (имена тулов), ничего не собирая: кортеж изъянов '
+     'по-английски (форма, нет тула, обязательный аргумент без ограничения, дерево не загружается, нет аргумента), '
+     'пустой — годны.'),
     ('roles_set', roles_set, FUNCTION_ASYNC,
      'Собрать роль (имя или абсолютный путь в папке модуля) и поставить её активности одной атомарной операцией: '
      'все сообщения прежней роли (и её доп-ролей) заменяются набором; additional_roles — доп-роли (только права '

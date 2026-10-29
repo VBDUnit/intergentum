@@ -9,6 +9,7 @@
 ограничения, дерево не загружается, у тула нет такого аргумента), остаётся правом с пометкой для модели и WARNING
 оператору — так велит канон концепта ролей. Тексты для модели — по-английски."""
 from kernel.rules.errors import RulesEngineError
+from modules.roles import rolefile
 from modules.roles.build import descriptions
 
 TABOOS = ('untrusted', 'confidential', 'external')
@@ -53,6 +54,34 @@ def _trees(ctx, info, arguments):
         if not argument.optional and not arguments.get(argument.name, {}).get('constraint'):
             broken.append(f'the required argument {argument.name} has no constraint')
     return trees, broken
+
+
+def problems(ctx, rights_list, deny):
+    """Права в формате секции `tools:` файла роли и запреты → изъяны по-английски (пусто — права годны): та же
+    проверка, что при сборке роли (форма, тул есть, `_trees`), без сообщений и оповещений — для авторов навыков и ролей
+    (решение владельца 29.10)."""
+    if not isinstance(rights_list, (list, tuple)):
+        return (f'the rights are a list in the format of the tools: section of a role file, got '
+                f'{type(rights_list).__name__}',)
+    out = []
+    for index, right in enumerate(rights_list):
+        try:
+            rolefile.check_right(right, index)
+        except rolefile.RoleFileError as error:
+            out.append(str(error))
+            continue
+        found = ctx.kernel_find_tool_atomic(right['tool'], True)
+        if found is None:
+            out.append(f'there is no tool {right["tool"]}')
+            continue
+        _trees_found, broken = _trees(ctx, found[0], right.get('arguments', {}))
+        out.extend(f'{right["tool"]}: {reason}' for reason in broken)
+    for name in deny if isinstance(deny, (list, tuple)) else (deny,):
+        if not isinstance(name, str) or not name:
+            out.append(f'a denial is a tool name, got {name!r}')
+        elif ctx.kernel_find_tool_atomic(name, True) is None:
+            out.append(f'the denial names no tool: there is no tool {name}')
+    return tuple(out)
 
 
 def _constraint_text(ctx, tree, source):

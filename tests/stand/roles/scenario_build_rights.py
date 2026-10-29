@@ -5,8 +5,8 @@
 сообщения-права — правильный формат, описания тулов, ограничения прозой — и никуда их не ставит. Кладёт их в свою
 ленту сам вызывающий (доверенный код инструментальной активности пишет себе права — 110 §4); тула раздачи прав нет.
 Сильное право — без `extended_tool`, слабое — с ним; меты роли нет (права переживают смену роли)."""
-from kernel.modules import FUNCTION_ASYNC
-from tests.stand.roles._support import MODULE, RolesStandCase
+from kernel.modules import FUNCTION_ASYNC, FUNCTION_NON_ATOMIC
+from tests.stand.roles._support import MODULE, TESTER, RolesStandCase, as_module
 
 READ = {'tool': 'shelf_read', 'arguments': {'path': {'constraint': 'assert: const.true\n'}}}
 
@@ -57,3 +57,38 @@ class BuildRightsTest(RolesStandCase):
     async def test_registered_as_async(self):
         functions = {item.name: item for item in self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)}
         self.assertEqual(functions['roles_build_rights'].function_class, FUNCTION_ASYNC)
+
+
+class CheckRightsTest(RolesStandCase):
+    """`roles_check_rights(rights, deny)` — та же проверка, что при сборке роли, но изъяны списком, без сообщений и без
+    оповещений: автор навыка или роли видит, что право ничего не даст, до того как его кто-то поставит."""
+
+    def problems(self, rights, deny=()):
+        with as_module(TESTER):
+            return self.kernel.modules.kernel_call_module_function_non_atomic(MODULE, 'roles_check_rights', rights, deny)
+
+    async def test_good_rights_have_no_problems(self):
+        self.assertEqual(self.problems([READ, {'tool': 'shelf_plain'}], ['shelf_plain']), ())
+
+    async def test_required_argument_without_constraint(self):
+        [problem] = self.problems([{'tool': 'shelf_read'}])
+        self.assertIn('path', problem)
+
+    async def test_unknown_tool_and_unknown_denial(self):
+        problems = self.problems([{'tool': 'ghost'}], ['phantom'])
+        self.assertEqual(len(problems), 2)
+        self.assertIn('ghost', problems[0])
+        self.assertIn('phantom', problems[1])
+
+    async def test_tree_that_does_not_load(self):
+        [problem] = self.problems([{'tool': 'shelf_read', 'arguments': {'path': {'constraint': 'assert: no.such\n'}}}])
+        self.assertIn('path', problem)
+
+    async def test_bad_format_is_a_problem_not_an_exception(self):
+        [problem] = self.problems([{'tool': 'shelf_read', 'description': 'mine'}])
+        self.assertIn('description', problem)
+        self.assertEqual(len(self.problems('not a list')), 1)
+
+    async def test_registered_as_non_atomic(self):
+        functions = {item.name: item for item in self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)}
+        self.assertEqual(functions['roles_check_rights'].function_class, FUNCTION_NON_ATOMIC)
