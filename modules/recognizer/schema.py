@@ -112,6 +112,16 @@ class AttachmentSettings:
 
 
 @dataclasses.dataclass
+class CatalogSettings:
+    """Справочник автора прав (тулы `find_tools`, `list_assertions`): сколько строк отдаётся за раз."""
+    max_found: int = 92
+
+    def __post_init__(self):
+        if not isinstance(self.max_found, int) or isinstance(self.max_found, bool) or self.max_found < 1:
+            raise ValueError(f'[catalog].max_found — целое ≥ 1, получено {self.max_found!r}')
+
+
+@dataclasses.dataclass
 class RecognizerSettings:
     detector: DetectorSettings = dataclasses.field(default_factory=DetectorSettings)
     outcome: OutcomeSettings = dataclasses.field(default_factory=OutcomeSettings)
@@ -123,3 +133,4 @@ class RecognizerSettings:
     secrets: SecretSettings = dataclasses.field(default_factory=SecretSettings)
     guid_check: GuidCheckSettings = dataclasses.field(default_factory=GuidCheckSettings)
     attachments: AttachmentSettings = dataclasses.field(default_factory=AttachmentSettings)
+    catalog: CatalogSettings = dataclasses.field(default_factory=CatalogSettings)

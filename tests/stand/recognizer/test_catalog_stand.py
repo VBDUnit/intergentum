@@ -163,6 +163,74 @@ class ListAllToolsTest(CatalogCase):
         self.assertIsNotNone(self.meta_of(answers[-1]).get('recognizer.refused'), 'only_direct_resolution')
 
 
+QUERY_ANY = 'arguments:\n  query:\n    constraint: |\n      assert: const.true\n'
+
+
+class FindToolsTest(CatalogCase):
+    async def test_finds_by_words_of_name_and_description_including_unavailable(self):
+        self.right(self.agent_id, 'find_tools', extra=QUERY_ANY)
+        text = await self.ask('find_tools', '{"query": "mail"}')
+        self.assertIn('send_mail', text, 'справочник автора прав — вся поверхность, не только доступное')
+        self.assertNotIn('read_file', text)
+
+    async def test_every_word_counts_and_better_matches_go_first(self):
+        self.right(self.agent_id, 'find_tools', extra=QUERY_ANY)
+        text = await self.ask('find_tools', '{"query": "write tool"}')
+        lines = [line for line in text.split('\n') if line.split(' ')[0] in ('write_file', 'read_file')]
+        self.assertEqual(lines[0].split(' ')[0], 'write_file', 'два слова из двух — выше одного')
+
+    async def test_nothing_found_reads_so(self):
+        self.right(self.agent_id, 'find_tools', extra=QUERY_ANY)
+        text = await self.ask('find_tools', '{"query": "zzqx"}')
+        self.assertIn('zzqx', text)
+        self.assertNotIn('send_mail', text)
+
+
+class DescribeAnyToolTest(CatalogCase):
+    async def test_unavailable_tool_is_described_with_arguments_and_mark(self):
+        self.right(self.agent_id, 'describe_any_tool', extra=NAME_ANY)
+        text = await self.ask('describe_any_tool', '{"name": "send_mail"}')
+        self.assertIn('tool send_mail', text)
+        self.assertIn('path', text)
+        self.assertIn(self.code('texts').text('catalog.unavailable'), text)
+
+    async def test_missing_tool(self):
+        self.right(self.agent_id, 'describe_any_tool', extra=NAME_ANY)
+        text = await self.ask('describe_any_tool', '{"name": "no_such_tool"}')
+        self.assertIn('no_such_tool', text)
+        self.assertNotIn('path', text)
+
+
+class AssertionsCatalogTest(CatalogCase):
+    async def test_list_filters_by_words(self):
+        self.right(self.agent_id, 'list_assertions', extra=QUERY_ANY)
+        text = await self.ask('list_assertions', '{"query": "starts"}')
+        self.assertIn('str.starts_with', text)
+        self.assertNotIn('const.true', text)
+
+    async def test_list_without_query_lists_everything(self):
+        self.right(self.agent_id, 'list_assertions')
+        text = await self.ask('list_assertions')
+        self.assertIn('const.true', text)
+        limit = self.code('state').SETTINGS.catalog.max_found
+        total = len(self.kernel.rules.kernel_get_assertions_atomic())
+        self.assertGreater(total, limit, 'утверждений на стенде больше предела выдачи — проверка хвоста осмысленна')
+        self.assertEqual(len(text.split('\n')[1:-1]), limit, 'заголовок, предел строк, строка «и ещё»')
+        self.assertIn(str(total - limit), text.split('\n')[-1], 'сколько не вошло — последней строкой')
+
+    async def test_describe_gives_parameters_and_a_tree_skeleton(self):
+        self.right(self.agent_id, 'describe_assertion', extra=NAME_ANY)
+        text = await self.ask('describe_assertion', '{"name": "str.starts_with"}')
+        self.assertIn('assert: str.starts_with', text)
+        self.assertIn('prefix', text)
+
+    async def test_describe_missing(self):
+        self.right(self.agent_id, 'describe_assertion', extra=NAME_ANY)
+        text = await self.ask('describe_assertion', '{"name": "no.such"}')
+        self.assertIn('no.such', text)
+        self.assertNotIn('assert:', text)
+
+
 class RestoreTest(CatalogCase):
     async def test_catalog_restarts_with_the_recorded_arguments(self):
         self.right(self.agent_id, 'list_tools')
@@ -202,7 +270,9 @@ class DeclarationTest(PublicFunctionsCase):
 
     async def test_catalog_tools_are_registered(self):
         for name, required, only_direct in (('list_tools', True, False), ('describe_tool', True, False),
-                                            ('list_all_tools', False, True)):
+                                            ('list_all_tools', False, True), ('find_tools', False, True),
+                                            ('describe_any_tool', False, True), ('list_assertions', False, True),
+                                            ('describe_assertion', False, True)):
             with self.subTest(name):
                 tool = self.tools.kernel_get_tool_info_atomic(name)
                 self.assertEqual((tool.owner, tool.required, tool.external), (MODULE, required, False))

@@ -64,9 +64,9 @@ def _public_functions(ctx):
 
 
 def _tools(ctx):
-    from modules.recognizer.tools import catalog
+    from modules.recognizer.tools import catalog, reference
     names = []
-    for descriptor, body in catalog.descriptors():
+    for descriptor, body in catalog.descriptors() + reference.descriptors():
         info = ctx.kernel_register_tool_atomic(body=body, **descriptor)
         names.append(info.name)
     state.TOOLS = tuple(names)

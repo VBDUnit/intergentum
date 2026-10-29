@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Тулы каталога (ТЗ 2.3 §2.15; арх модуля §7.0): `list_tools`, `describe_tool`, `list_all_tools`.
+"""Тулы каталога (ТЗ 2.3 §2.15; арх модуля §7.0): `list_tools`, `describe_tool`, `list_all_tools`; справочник автора
+прав — `reference.py`.
 
 Каталог показывает только доступное вызывающему — той же машиной прав, что проверяет каждый вызов (снимок прав
 вызвавшего один раз, сравнение по тулам), поэтому «показали, а вызвать нельзя» невозможно по построению. Сами тулы — под
@@ -14,13 +15,13 @@ from modules.recognizer.rights import machine
 CATALOG_TIMEOUT = 60
 
 
-def _caller(ctx):
+def caller(ctx):
     return ctx.kernel_get_current_activity_atomic().emitter_id
 
 
-def _accessible(ctx, caller):
+def accessible(ctx, activity_id):
     aliases = state.SETTINGS.detector.allow_aliases
-    return machine.accessible(ctx, machine.snapshot(ctx, caller), aliases)
+    return machine.accessible(ctx, machine.snapshot(ctx, activity_id), aliases)
 
 
 def _group_description(ctx, group, language):
@@ -32,7 +33,7 @@ def _group_description(ctx, group, language):
 
 async def list_tools(group=None):
     ctx = state.CTX
-    tools = _accessible(ctx, _caller(ctx))
+    tools = accessible(ctx, caller(ctx))
     if group:
         names = sorted(tool.name for tool in tools if tool.group == group)
         if not names:
@@ -58,9 +59,13 @@ async def describe_tool(name):
     aliases = state.SETTINGS.detector.allow_aliases
     found = ctx.kernel_find_tool_atomic(name, aliases)
     tool = found[0] if found is not None else None
-    if tool is None or not machine.decide(ctx, tool, machine.snapshot(ctx, _caller(ctx)), aliases).allowed:
+    if tool is None or not machine.decide(ctx, tool, machine.snapshot(ctx, caller(ctx)), aliases).allowed:
         return texts.text('catalog.no_tool', name=name)
-    language = texts.language()
+    return '\n'.join(describe_lines(tool, texts.language()))
+
+
+def describe_lines(tool, language):
+    """Строки описания тула: имя, описание, аргументы с пометками (общие у `describe_tool` и справочника)."""
     lines = [tool.name, tool.describe(language)]
     if tool.arguments:
         lines.append(texts.text('catalog.arguments'))
@@ -70,12 +75,12 @@ async def describe_tool(name):
                 marks.append(texts.text('catalog.optional'))
             head = f'- {argument.name}' + (f' ({", ".join(marks)})' if marks else '')
             lines.append(f'{head}: {tool.describe_argument(argument.name, language)}')
-    return '\n'.join(lines)
+    return lines
 
 
 async def list_all_tools(group=None):
     ctx = state.CTX
-    allowed = {tool.name for tool in _accessible(ctx, _caller(ctx))}
+    allowed = {tool.name for tool in accessible(ctx, caller(ctx))}
     tools = ctx.kernel_get_tools_atomic()
     if group:
         tools = tuple(tool for tool in tools if tool.group == group)
@@ -121,7 +126,8 @@ BODIES = {'list_tools': list_tools, 'describe_tool': describe_tool, 'list_all_to
 
 def restart_body(tool_activity):
     """Тело воскрешённой из снимка активности каталога — рестарт с аргументами записи (снапшот-контракт РЕСТАРТ)."""
-    body = BODIES[tool_activity.tool_name]
+    from modules.recognizer.tools import reference
+    body = {**BODIES, **reference.BODIES}[tool_activity.tool_name]
     arguments = dict(tool_activity.arguments)
 
     async def restarted():
