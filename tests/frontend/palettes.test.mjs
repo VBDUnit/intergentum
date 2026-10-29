@@ -48,7 +48,9 @@ const r1 = await mc.cmd(INTENT.PALETTE_DROP, { module: 'roles', palette: 'roles'
 const r2 = await mc.cmd(INTENT.PALETTE_DROP, { module: 'roles', palette: 'roles', item: 'reviewer', activity: ag.id });
 const r3 = await mc.cmd(INTENT.PALETTE_DROP, { module: 'roles', palette: 'roles', item: 'tester', activity: ag.id });
 check(r1.status === 'done' && r2.reason === 'already' && r3.status === 'done', 'роль: назначена, та же — already, другая — замена');
-check(ag.feed.filter((m) => m.meta && m.meta.some((e) => e[1] === 'role')).length === 1 && ag.role === 'tester', 'сообщение роли одно — новое заменило старое');
+const roleMsgs = ag.feed.filter((m) => m.meta && m.meta.some((e) => e[1] === 'role'));
+check(roleMsgs.length === 2 && roleMsgs.every((m) => m.meta.some((e) => e[1] === 'role' && e[3] === 'tester')) && ag.role === 'tester',
+  'сообщения роли — только новой (проза и права), прежние убраны');
 
 // мир макета живёт между командами (агенты рождаются и уходят): считать нельзя — новый агент тот, кого до броска не было
 const before = new Set(W().filter((a) => a.kind === 'agent').map((a) => a.id));

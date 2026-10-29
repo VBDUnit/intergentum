@@ -246,7 +246,15 @@ body { background: var(--app-bg); }
 .fv__row { position: relative; }
 .fv__row > .ctrl-composer { padding-right: 34px; cursor: text; }   /* справа — место под стрелку «отправить» */
 .fv__row .ctrl-composer__body { cursor: text; }
-.fv__input[data-sending] .ctrl-composer { opacity: 0.6; }
+.fv__input[data-phase="upload"] .ctrl-composer, .fv__input[data-phase="send"] .ctrl-composer { opacity: 0.6; pointer-events: none; }
+.fv__input[data-phase="upload"] .fv__send, .fv__input[data-phase="send"] .fv__send { opacity: 0.4; pointer-events: none; }
+/* строка цикла отправки (composer-box.js): крутилка или полоса и текст */
+.fv__status { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font: 11px/1.3 var(--font-body); color: var(--ink-mut); }
+.fv__status[hidden], .fv__status [hidden] { display: none; }
+.fv__spin { width: 10px; height: 10px; flex: none; border-radius: 50%; border: 1.5px solid var(--ink-dim); border-top-color: var(--accent, var(--ink)); animation: fv-spin 0.9s linear infinite; }
+@keyframes fv-spin { to { transform: rotate(360deg); } }
+.fv__bar { width: 72px; height: 3px; flex: none; border-radius: 2px; background: var(--line); overflow: hidden; }
+.fv__bar > span { display: block; height: 100%; background: var(--accent, var(--ink)); transform-origin: left; transform: scaleX(0); }
 .fv__note { font: 11px/1.3 var(--font-body); color: var(--danger); }
 /* «отправить» — просто стрелка поверх поля у правого края, тон — от природы активности */
 .fv__send { position: absolute; right: 4px; bottom: 50%; transform: translateY(50%); width: 26px; height: 26px; padding: 0;

@@ -264,19 +264,25 @@ export function createCore(post) {
     return out;
   }
 
-  // Размышление модели: бекенд кладёт его отдельным текстовым чанком с метой
-  // thinking = true (область и владелец меты — не важны; имя ВРЕМЕННОЕ, пока бекенд не закрепил своё).
-  function isThinking(meta) {
-    if (!meta) return false;
-    for (const e of meta.values()) if (e.name === 'thinking' && e.value === true) return true;
-    return false;
+  // Поле ответа модели, из которого сделан чанк: модуль инференса кладёт размышление, текст и вызовы тулов отдельными
+  // чанками с полулокальной метой inference.field = 'thinking' | 'content' | 'tool_calls' (inference/build/view.py).
+  // Прежнее временное имя (thinking = true) — тоже размышление: его кладёт макет потока старых записей.
+  function chunkField(meta) {
+    if (!meta) return null;
+    for (const e of meta.values()) {
+      if (e.name === 'inference.field' && typeof e.value === 'string') return e.value;
+      if (e.name === 'thinking' && e.value === true) return 'thinking';
+    }
+    return null;
   }
 
   function plainChunk(c) {
     const C = w.C;
     if (C.kind[c] === CHUNK.TEXT) {
       const out = { kind: 'text', id: C.id[c], hint: C.hint[c], ext: C.ext[c], text: chunkText(w, c) };
-      if (isThinking(C.meta[c])) out.thinking = true;
+      const field = chunkField(C.meta[c]);
+      if (field) out.field = field;
+      if (field === 'thinking') out.thinking = true;
       return out;
     }
     const b = C.body[c];

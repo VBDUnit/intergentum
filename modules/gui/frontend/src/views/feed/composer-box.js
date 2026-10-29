@@ -10,10 +10,17 @@
    ссылка на id загрузки ({kind: 'upload'}); незаконченную загрузку бекенд дождётся сам.
 
    Черновик — { chunks, atoms: Map(id атома → загрузка) }: поле переживает уход ноды с экрана (draft() / restore());
-   загрузки черновика продолжаются, пока его нет на экране, и докладывают в поле, только когда он снова в нём. */
+   загрузки черновика продолжаются, пока его нет на экране, и докладывают в поле, только когда он снова в нём.
+
+   Цикл отправки виден целиком (владелец, 29.10) — строка состояния над полем:
+   1. upload — вложения ещё грузятся: «Загрузка 3,1 / 7,8 МБ» с полосой; поле недоступно; Esc — отменить отправку
+      (черновик и загрузки целы);
+   2. send — вызов напечатан, ждём итог тула: «Отправка…» с крутилкой; поле недоступно;
+   3. wait — доставлено: поле снова доступно, «Доставлено · агент готовит ответ» с крутилкой, пока адресат не ответил
+      (awaitReply() снаружи → { promise, cancel } | null; null — адресат не агент: «Доставлено» на пару секунд). */
 
 import { Composer } from '../../../vendor/controls/l4/composer.js';
-import { Lang, T, t, bindText, bindAttr } from '../../core/lang/index.js';
+import { Lang, T, t, bindText, bindAttr, format } from '../../core/lang/index.js';
 import { feedTexts } from './texts.js';
 
 const isAtom = (c) => c && c.type !== 'text';
@@ -26,9 +33,12 @@ function reasonRef(r) {
   return r && r.reason && feedTexts[k] ? T(feedTexts[k]) : T(feedTexts['reason.other'], { text: (r && (r.text || r.reason)) || '?' });
 }
 
+const DELIVERED_MS = 2500;   // «Доставлено» без ожидания ответа (адресат — не агент) — столько висит строка
+
 /* host — куда встать; send(чанки) → Promise<{status, reason, text}>; uploads — мешок (uploads.js);
-   onState() — сменилось «занято ли поле» (busy(): фокус, черновик, отправка, надпись) — место показа решает, прятать ли. */
-export function createComposerBox(host, { send, uploads, onState = () => {} }) {
+   onState() — сменилось «занято ли поле» (busy(): фокус, черновик, отправка, надпись) — место показа решает, прятать ли;
+   awaitReply() → { promise, cancel } | null — ждать ответа адресата после доставки. */
+export function createComposerBox(host, { send, uploads, onState = () => {}, awaitReply = () => null }) {
   const box = document.createElement('div');
   box.className = 'fv__input';
   const note = document.createElement('div');
@@ -41,11 +51,27 @@ export function createComposerBox(host, { send, uploads, onState = () => {} }) {
   sendBtn.className = 'fv__send';
   sendBtn.appendChild(document.createElement('span'));
   bindAttr(sendBtn, ['title', 'aria-label'], feedTexts.send);
-  box.append(note, row);
+  // строка состояния отправки: крутилка или полоса, текст
+  const status = document.createElement('div');
+  status.className = 'fv__status';
+  status.hidden = true;
+  const statusSpin = document.createElement('span');
+  statusSpin.className = 'fv__spin';
+  const statusBar = document.createElement('span');
+  statusBar.className = 'fv__bar';
+  const statusFill = document.createElement('span');
+  statusBar.appendChild(statusFill);
+  const statusText = document.createElement('span');
+  statusText.className = 'fv__status-text';
+  status.append(statusSpin, statusBar, statusText);
+  box.append(status, note, row);
   host.appendChild(box);
 
   let rec = { chunks: [], atoms: new Map() };   // черновик, который сейчас в поле
-  let sending = false;
+  let phase = null;                             // null | 'upload' | 'send' | 'wait' | 'delivered'
+  let phaseRun = 0;                             // номер отправки: устаревшая отправка свою строку не трогает
+  let waitReply = null, deliveredTimer = 0;
+  const locked = () => phase === 'upload' || phase === 'send';
 
   const composer = Composer.lease();
   composer.mount(row, {
@@ -73,6 +99,7 @@ export function createComposerBox(host, { send, uploads, onState = () => {} }) {
   // кнопка не забирает фокус у поля: нажатие мышью не должно гасить каретку
   sendBtn.addEventListener('pointerdown', (e) => e.preventDefault());
   sendBtn.addEventListener('click', () => submit());
+  box.addEventListener('keydown', (e) => { if (e.key === 'Escape' && phase === 'upload') { e.preventDefault(); e.stopPropagation(); setPhase(null); } }, true);
   box.addEventListener('focusin', () => onState());
   box.addEventListener('focusout', () => setTimeout(onState, 0));
 
@@ -83,6 +110,7 @@ export function createComposerBox(host, { send, uploads, onState = () => {} }) {
 
   // Enter — отправить (не во время набора IME); Shift+Enter — перенос строки, как обычно.
   box.addEventListener('keydown', (e) => {
+    if (locked() && !(e.key === 'Escape')) { e.preventDefault(); e.stopPropagation(); return; }   // поле недоступно
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.altKey) return;
     e.preventDefault();
     e.stopPropagation();
@@ -95,6 +123,7 @@ export function createComposerBox(host, { send, uploads, onState = () => {} }) {
 
   // Брошенные файлы либа уже вставила атомами (stamped); вставленные из буфера — вставляем сами.
   function attach(files, stamped) {
+    if (locked()) return;                              // идёт отправка — новые вложения не к этому сообщению
     const list = Array.from(files || []).filter((f) => f && (f.size > 0 || f.type));
     if (!list.length) return;
     const atoms = stamped || composer.replaceSelection(list.map((f) => ({
@@ -105,7 +134,12 @@ export function createComposerBox(host, { send, uploads, onState = () => {} }) {
   }
 
   function track(owner, atomId, file, name) {
-    const up = uploads.start(file, name, (p) => { if (rec === owner) composer.updateChunk(atomId, { progress: p }); });
+    const up = uploads.start(file, name, (p) => {
+      if (rec !== owner) return;
+      composer.updateChunk(atomId, { progress: p });
+      if (phase === 'upload') paintUpload();
+    });
+    up.size = file.size;
     owner.atoms.set(atomId, up);
     up.done.then(
       () => { if (rec === owner) composer.updateChunk(atomId, { loading: false, progress: null }); },
@@ -137,29 +171,76 @@ export function createComposerBox(host, { send, uploads, onState = () => {} }) {
     return out;
   }
 
-  async function submit() {
-    if (sending) return;
-    const owner = rec;
-    let chunks;
-    try { chunks = await outgoing(); } catch (r) { say(T(feedTexts.notSent, { reason: reasonRef(r) })); return; }
-    if (!chunks.length) return;
-    sending = true;
-    box.dataset.sending = '';
+  // --- состояние отправки ---
+
+  function setPhase(next) {
+    if (waitReply) { waitReply.cancel(); waitReply = null; }
+    clearTimeout(deliveredTimer); deliveredTimer = 0;
+    if (next !== phase) phaseRun++;
+    phase = next;
+    if (phase) box.dataset.phase = phase; else delete box.dataset.phase;
+    composer.body.contentEditable = locked() ? 'false' : 'true';
+    status.hidden = !phase;
+    statusBar.hidden = phase !== 'upload';
+    statusSpin.hidden = phase === 'upload' || phase === 'delivered';
+    if (phase === 'upload') paintUpload();
+    else if (phase === 'send') bindText(statusText, feedTexts.phaseSend);
+    else if (phase === 'wait') bindText(statusText, feedTexts.phaseWait);
+    else if (phase === 'delivered') bindText(statusText, feedTexts.phaseDelivered);
     onState();
+  }
+  // загрузка вложений: сумма по всем атомам черновика
+  function uploadTotals() {
+    let total = 0, done = 0;
+    for (const up of rec.atoms.values()) { const s = up.state(), n = up.size || 0; total += n; done += s.loading ? n * (s.progress || 0) : n; }
+    return { total, done };
+  }
+  function paintUpload() {
+    const { total, done } = uploadTotals();
+    statusFill.style.transform = `scaleX(${total ? Math.min(1, done / total) : 1})`;
+    bindText(statusText, T(feedTexts.phaseUpload, { done: format.bytes(done), total: format.bytes(total) }));
+  }
+  const loadingAtoms = (owner) => [...owner.atoms.values()].filter((up) => up.state().loading);
+
+  async function submit() {
+    if (locked()) return;
+    const owner = rec;
+    const hasContent = composer.getChunks().some((c) => isAtom(c) || (c && c.text && c.text.trim()));
+    if (!hasContent) return;
+    note.hidden = true;
+    setPhase('upload');
+    const run = phaseRun;
+    // 1. вложения догружаются (бекенд дождался бы и сам, но человек должен видеть, что идёт)
+    const pending = loadingAtoms(owner);
+    if (pending.length) await Promise.all(pending.map((up) => up.done.catch(() => {})));
+    if (run !== phaseRun || rec !== owner) return;     // отменил (Esc) или поле показывает другой черновик
+    let chunks;
+    try { chunks = await outgoing(); } catch (r) { setPhase(null); say(T(feedTexts.notSent, { reason: reasonRef(r) })); return; }
+    if (run !== phaseRun || rec !== owner) return;
+    if (!chunks.length) { setPhase(null); return; }
+    // 2. вызов тула отправки — ждём итог
+    setPhase('send');
+    const sendRun = phaseRun;
     let r;
     try { r = await send(chunks); } catch (e) { r = { status: 'error', reason: null, text: String((e && e.message) || e) }; }
-    sending = false;
-    delete box.dataset.sending;
-    onState();
-    if (rec !== owner) return;                         // поле уже показывает другой черновик
-    if (r && r.status === 'done') {
-      owner.atoms.clear();                             // загрузки ушли в сообщение — не выбрасывать
-      composer.setChunks([]);
-      note.hidden = true;
-      syncEmpty(); onState();
+    if (sendRun !== phaseRun) return;
+    if (rec !== owner) { setPhase(null); return; }       // поле уже показывает другой черновик
+    if (!(r && r.status === 'done')) { setPhase(null); say(T(feedTexts.notSent, { reason: reasonRef(r) })); return; }
+    owner.atoms.clear();                               // загрузки ушли в сообщение — не выбрасывать
+    composer.setChunks([]);
+    syncEmpty();
+    // 3. доставлено — ждём ответа адресата (агента); не агент — короткое «Доставлено»
+    const w = awaitReply();
+    if (!w) {
+      setPhase('delivered');
+      const done = phaseRun;
+      deliveredTimer = setTimeout(() => { if (phaseRun === done) setPhase(null); }, DELIVERED_MS);
       return;
     }
-    say(T(feedTexts.notSent, { reason: reasonRef(r) }));
+    setPhase('wait');
+    const waitRun = phaseRun;
+    waitReply = w;
+    w.promise.then(() => { if (phaseRun === waitRun) { waitReply = null; setPhase(null); } });
   }
 
   syncEmpty();
@@ -176,10 +257,11 @@ export function createComposerBox(host, { send, uploads, onState = () => {} }) {
     },
     /* Поле занято — прятать нельзя: в нём фокус, черновик, идёт отправка или висит надпись. */
     busy() {
-      return sending || !note.hidden || composer.getLength() > 0 || box.contains(document.activeElement);
+      return !!phase || !note.hidden || composer.getLength() > 0 || box.contains(document.activeElement);
     },
     /* Забрать черновик из поля (поле пустеет). → черновик | null (пусто). */
     draft() {
+      if (phase) setPhase(null);                       // поле уходит другому черновику — отправка этого не показывается
       const chunks = composer.getChunks();
       const out = { chunks, atoms: rec.atoms };
       rec = { chunks: [], atoms: new Map() };
@@ -199,6 +281,9 @@ export function createComposerBox(host, { send, uploads, onState = () => {} }) {
       syncEmpty();
     },
     destroy() {
+      if (waitReply) waitReply.cancel();
+      clearTimeout(deliveredTimer);
+      composer.body.contentEditable = 'true';
       offLang();
       for (const up of rec.atoms.values()) up.cancel();
       composer._menuItems = libMenu.items; composer._menuPick = libMenu.pick;

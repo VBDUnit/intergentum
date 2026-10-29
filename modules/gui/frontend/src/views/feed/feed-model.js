@@ -35,10 +35,33 @@ export function createFeedModel({ open, who, now = () => performance.now() }) {
 
   const emit = (op, ...args) => { for (const s of sinks) s[op](...args); };
 
-  function make(m) {
-    const lm = toLibMessage(m, who);
+  function make(m, calls = null) {
+    const lm = toLibMessage(m, who, calls);
     byKey.set(keyOf(m), lm);
     return lm;
+  }
+
+  // Вызов тула и его ответы (chunks.js): под сообщением-вызовом стоят слоты распознавателя — имена их тулов нужны
+  // сообщению для спойлера «вызов: …». Слот пришёл или ушёл — сообщение над ним пересобирается.
+  const isSlot = (lm) => lm.meta.answerTool != null;
+  function callsAt(i) {
+    const out = [];
+    for (let j = i + 1; j < list.length && isSlot(list[j]); j++) out.push(list[j].meta.answerTool);
+    return out.length ? out : null;
+  }
+  const sameCalls = (a, b) => (a || []).join('\n') === (b || []).join('\n') && !a === !b;
+  function syncCalls(state, emitChanged) {
+    for (let i = 0; i < list.length; i++) {
+      const lm = list[i];
+      if (isSlot(lm)) continue;
+      const calls = callsAt(i);
+      if (sameCalls(calls, lm.meta.calls)) continue;
+      const m = state.msgs.get(lm.meta.slot);
+      if (!m || keyOf(m) !== keyOf(lm.meta)) continue;
+      flush(keyOf(m), false);
+      Object.assign(lm, toLibMessage(m, who, calls));
+      if (emitChanged) emit('changed', lm.id);
+    }
   }
 
   function reset(state) {
@@ -46,6 +69,7 @@ export function createFeedModel({ open, who, now = () => performance.now() }) {
     byKey.clear();
     list = [];
     for (const slot of state.order) { const m = state.msgs.get(slot); if (m) list.push(make(m)); }
+    syncCalls(state, false);
     ready = true;
     emit('reset', list);
   }
@@ -78,6 +102,7 @@ export function createFeedModel({ open, who, now = () => performance.now() }) {
       have.add(newKeys[j]);
     }
     if (tailFrom >= 0) emit('append', list.slice(tailFrom));
+    syncCalls(state, true);
     return false;
   }
 
@@ -87,7 +112,7 @@ export function createFeedModel({ open, who, now = () => performance.now() }) {
     const k = keyOf(m), lm = byKey.get(k);
     if (!lm) return;
     flush(k, false);
-    const fresh = toLibMessage(m, who);
+    const fresh = toLibMessage(m, who, lm.meta.calls);
     Object.assign(lm, fresh);
     emit('changed', lm.id);
   }
@@ -99,7 +124,7 @@ export function createFeedModel({ open, who, now = () => performance.now() }) {
     const m = state.msgs.get(t.slot);
     const k = `${t.slot}:${t.sgen}`, lm = byKey.get(k);
     if (!m || !lm || m.sgen !== t.sgen) return;
-    const goal = toLibMessage(m, who).chunks;
+    const goal = toLibMessage(m, who, lm.meta.calls).chunks;
     if (!t.chunks.every((c) => c.kind === 'text-tail' || c.kind === 'text') || !isPrefix(lm.chunks, goal)) { replace(m); return; }
     const t0 = now();
     const s = streams.get(k);
@@ -142,6 +167,10 @@ export function createFeedModel({ open, who, now = () => performance.now() }) {
       const left = cur.type === 'text' ? g.text.length - cur.text.length : 0;
       if (left > 0) {
         let end = cur.text.length + Math.min(n, left);
+        // наш маркер складки (символы личного пользования \uE000…\uE001, chunks.js) — целиком за раз: по куску он
+        // виден текстом, пока не допечатан
+        const mark = cur.text.length < g.text.length && g.text.charCodeAt(cur.text.length) === 0xe000 ? g.text.indexOf('\uE001', cur.text.length) : -1;
+        if (mark >= 0 && end <= mark) end = mark + 1;
         const code = g.text.charCodeAt(end - 1);
         if (code >= 0xd800 && code <= 0xdbff && end < g.text.length) end++;   // не резать суррогатную пару
         const piece = g.text.slice(cur.text.length, end);
