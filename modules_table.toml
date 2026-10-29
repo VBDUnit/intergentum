@@ -1279,11 +1279,11 @@ critical = true
 "build/window.py" = "7c1958e760a8cf3b92365ba187b82d81"
 "catalog.py" = "3f477c7ee06fe4741361453edfc63988"
 "extend.py" = "77796efcdfe4879f46b89dc7e48793e7"
-"grants.py" = "510887a3d2b85529e277d603cdda0b3d"
+"grants.py" = "60024f0659a240357350c113680fbce6"
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "handlers/grants.py" = "7f94855f8e837ac52deb98fc50424980"
 "handlers/requests.py" = "d627c412d862b08fad1effcdc0dbb12b"
-"install.py" = "e6f2f1499b8120089bd06dd0df7b27ee"
+"install.py" = "b24be16a8a2ebeeeeaacd4fea3107d18"
 "main.py" = "38ee907d94c06b227c018a697ca34e96"
 "names.py" = "8f64ab91a648f68634c3aabf4309b2de"
 "public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
@@ -1409,6 +1409,31 @@ critical = true
 "texts/ru.toml" = "eff2f7b0f8e20f857ef3830863be65a0"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/run.py" = "808eca10767e3c18e1082af47ade0aaf"
+
+[skills]
+critical = true
+
+[skills.files]
+".skills/skill-sample/references/details.md" = "5d0a8c2b935e7a8cc2f124937af48d50"
+".skills/skill-sample/SKILL.md" = "cd923e8b0a4db6bb633ff443c3f6ea8f"
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"grants.py" = "463d63d1af5e15a2030a3c11d4e69b17"
+"handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"handlers/watch.py" = "61d3bbe0c4a652f70b07329124139931"
+"main.py" = "5906ed9898b27fb6bb60ef0d78b4b731"
+"public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"public/api.py" = "3cea5868fd1fbb475fb0a0f8d1acb50c"
+"schema.py" = "c9882db173ddeba05d4c9ef7c8fd271e"
+"settings.toml" = "aa5b3427c736500d393e26669eb432f2"
+"shelf/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"shelf/catalog.py" = "de203f495b8b0dd4a9bfc373b2e77fc8"
+"shelf/skillfile.py" = "6796c5cd6132166048cae0065de331b1"
+"state.py" = "68e167e647a4417af71d9d099446e840"
+"texts.py" = "a8ab4fc41764960da154dc8ce381bc53"
+"tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"tools/listing.py" = "441c53f6355cde23965cda757269b863"
+"tools/load.py" = "94b29a8d0e4bd6100f5f0e8a0d080972"
+"tools/restart.py" = "aeb4afcb3c821111fd42649b04ef0cb4"
 
 [typhon_heavy]
 critical = true

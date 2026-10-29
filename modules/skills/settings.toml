@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль навыков (архитектура модуля skills; ТЗ 2.7 §1.9).
+
+[module]
+name = "skills"
+priority = 50
+
+[announce]
+#@ title = { ru = "Навык с отброшенными правами", en = "Skill with dropped rights" }
+#@ help = { ru = "Как показывать агенту навык, часть прав которого навык выдать не может (требуют прямого права роли): drop — не показывать, mark — пометка в строке, footnote — сноска после списка.", en = "How to show the agent a skill some of whose rights the skill cannot grant (they need a direct right of the role): drop — do not show, mark — a mark in the line, footnote — a footnote after the list." }
+#@ options = ["drop", "mark", "footnote"]
+#@ default = "footnote"
+defective_mode = "footnote"
+
+[grant]
+#@ title = { ru = "Право на папку навыка", en = "Right to the skill folder" }
+#@ help = { ru = "При загрузке навыка агент получает право читать файлы его папки (скрипты, справочники).", en = "When a skill is loaded, the agent gets the right to read the files of its folder (scripts, references)." }
+#@ default = true
+skill_folder_auto = true
+#@ title = { ru = "Тул чтения папки навыка", en = "Skill folder read tool" }
+#@ default = "read_file"
+folder_tool = "read_file"
+#@ title = { ru = "Аргумент пути тула чтения", en = "Path argument of the read tool" }
+#@ default = "path"
+folder_argument = "path"
+#@ title = { ru = "Невыдаваемые тулы", en = "Tools a skill cannot grant" }
+#@ help = { ru = "Права на эти тулы навык не выдаёт никогда: смена ролей, весь каталог тулов, обучение других активностей навыкам (иначе навык обходил бы ограничение роли на load_skill), создание агентов (иначе агент получал бы права через ребёнка с более сильной ролью). Тулы с only_direct_resolution не выдаются и без списка.", en = "A skill never grants rights to these tools: role changes, the whole tool catalog, teaching skills to other activities (otherwise a skill would bypass the role's limit on load_skill), creating agents (otherwise the agent would gain rights through a child with a stronger role). Tools with only_direct_resolution are never granted, list or not." }
+#@ type = "list"
+forbidden = ["set_role", "assign_role", "assign_role_interroom", "remove_role", "revoke_role", "revoke_role_interroom", "list_all_tools", "load_skill_for", "load_skill_for_interroom", "create_agent", "create_agent_extended", "create_agent_room"]
