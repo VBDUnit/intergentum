@@ -572,15 +572,25 @@
       }
     }
     this._edgeSlot(edge);
-    this._cursor(cur);
+    this._cursor(cur, hov);
     if (!this.space) this.e._setHover(hov, p);   // наведение по телам наружу (onNodeHover); пробел-пан — наведение держится
   };
-  Input.prototype._cursor = function (cur) {
+  Input.prototype._cursor = function (cur, body) {
     if (cur == null) {
       const rec = this.pointers.get(this.primaryId);
       cur = this.space || (rec && rec.role === 'draw' && this._midPan) ? 'grabbing' : rec && rec.role === 'draw' ? this.e.draw.cursor() : (rec && rec.role === 'gesture' && this.director.session ? (R26.ResizeHit.CURSOR && R26.ResizeHit.CURSOR[this.director.session.zone]) || this._lastCursor : (rec && rec.role === 'pan' ? 'grabbing' : 'grab'));
     }
     if (this._lastCursor !== cur) { this._curEl().style.cursor = cur; this._lastCursor = cur; }
+    this._cardCursor(body >= 0 && this.primaryId < 0 ? body : -1, cur);
+  };
+  // КУРСОР НАД НОДОЙ — на корне её карточки: шапка, хром, кромка и содержимое слота ловят указатель сами и берут курсор
+  // по наследству от карточки (плоскость под миром им не видна). Пересчёт — одна карточка. Ушёл с карточки, жест
+  // (захват — курсор с плоскости) или наведение не на ноду — с прежней карточки снимается. Содержимое со своим cursor
+  // (поле ввода, ссылка) перекрывает унаследованный, как и раньше.
+  Input.prototype._cardCursor = function (i, cur) {
+    const d = this.e.dom, card = i >= 0 && d ? d.cards.get(i) : null, prev = this._curCard;
+    if (prev && prev !== card) { prev.style.cursor = ''; this._curCard = null; }
+    if (card) { if (card.style.cursor !== cur) card.style.cursor = cur; this._curCard = card; }
   };
   // элемент курсора и захвата указателя — плоскость курсора рендера (DomBackend.cursorEl); её нет — корень, как было.
   // События с неё всплывают в host — слушатели ввода на host их получают (в том числе lostpointercapture).

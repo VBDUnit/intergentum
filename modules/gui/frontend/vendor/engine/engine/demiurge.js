@@ -839,7 +839,21 @@
     if (room && 'pid' in look) m.pid = look.pid == null ? null : look.pid;
     // frame: false — нода без рамки (фон, шапка, тень не рисуются; содержимое — на всех LOD); true / null — как обычно
     if (!room && 'frame' in look) m.frameless = look.frame === false;
-    m.lookV = (m.lookV | 0) + 1;
+    // Д-39 · ПОЛОСА ПРОГРЕССА В ШАПКЕ: своя версия progV — смена доли и цвета не пересобирает карточку (lookV не трогаем)
+    let prog = false;
+    if (!room && 'progress' in look) {
+      let p = look.progress;
+      if (p != null && (typeof p !== 'number' || p !== p)) { console.error('[R26] setNodeLook: progress — не число', p); p = null; }
+      if (p != null) p = p < 0 ? 0 : (p > 1 ? 1 : p);
+      if (m.progress !== p) { m.progress = p; prog = true; }
+    }
+    if (!room && 'progressColor' in look) {
+      const c = look.progressColor == null ? null : String(look.progressColor);
+      if (m.progressColor !== c) { m.progressColor = c; prog = true; }
+    }
+    if (prog) m.progV = (m.progV | 0) + 1;
+    const vis = 'label' in look || 'tone' in look || 'kind' in look || 'pid' in look || 'frame' in look;
+    if (vis) m.lookV = (m.lookV | 0) + 1;
     return true;
   };
   // СНОС МИРА: все тела, рёбра, команды, события, намерения, приоритет — мгновенно. Рендер чистит engine.clearWorld.

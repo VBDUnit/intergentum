@@ -348,6 +348,9 @@ export function createGraphBinding(engine, mirror, colors = null) {
     nodeOfActivity(id) { return engine.bodyOfActivity(id); },
     /* Активность тела (или null): своё тело — по записи рождения. */
     activityOfNode(i) { const id = actOf[i]; return ours(i, id) ? id : null; },
+    /* Подпись шапки ноды активности, какой её ставит связка («Агент b», у тула — его вид); нет такой — null.
+       Исходное название для заголовка по мете (caption.js). */
+    kindOfActivity(id) { const a = mirror.byId.get(id); return a !== undefined ? kindOf(a) : null; },
     destroy() { off(); offLook(); offLang(); if (offColors) offColors(); engine.onNodeFreed = null; },
   };
 }
