@@ -18,7 +18,7 @@
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "074fcdcec860875f82ff6b61d21e1ca7"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "95668f8c58a346443cd3a6f60af076fa"
 "docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "2639fd7983cebaa1b27e8e2ccf916153"
-"docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "6971ce83bb2885c59c21a74e8ce11e37"
+"docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "cb7baa4a23befb1d1a4da567247f2d01"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "8f199e9a8348104ca0ebbc11d7660927"
@@ -75,7 +75,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "56b9bebcdd4e7d3a15b3d3073b0cc3b2"
-"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "0c5c2a7beee315d560ae945ce4665799"
+"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "ce2e19d13988fb3576599037388ad1e8"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "dc5250e93e86a05377e0031606c35968"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "b3d989c11e2b4be022fd141576ccd141"
@@ -946,4 +946,9 @@ files = 153
 [[history]]
 date = "2026-10-29"
 verdict = "v26.142: решения архитектора 29.10 — новая концепция модуля универсальных инференсных эффекторов и архитектура под неё (корневой агент служебной комнаты без прав, промпт и чанки одной атомарной операцией, ожидание по публичным событиям инференса, переспросы анализатора, зачистка сирот); LLM-эффектор «любое → текст» — конвертер converter_any_llm; 043: универсальный вход у конвертера (только типы выхода, никогда не маршрутизируемый); параметр target_activity_id для same_as_target; 120 — писатель type; архивы — TODO вида упаковщика"
+files = 153
+
+[[history]]
+date = "2026-10-29"
+verdict = "v26.143: решения владельца 29.10 — аргументы-вложения: список строк (JSON-массив) как имена по одному на строку; ленточная точка — префикс срезается, дальше как голое имя (по коду), префиксы — настройка распознавателя [attachments].feed_point_prefixes; иная строка со слешем — отказ «путь к файлу, а не вложение»; 044 и арх распознавателя"
 files = 153
