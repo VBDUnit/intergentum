@@ -11,6 +11,10 @@
 прогон идёт к следующему. Потолок проходов — `[multimodal.policy].max_passes`: превышен — ERROR
 `inference.policy_pass_cap` с цепочкой правил, генерация не запускается (как у действия `error`).
 
+Сменился формат (итоговый чанк — другого типа, чем исходный) — у текстовой и нативной формы подпись `note`
+(`[render].converted_note`, ТЗ 2.2д §3): модель знает, что видит не оригинал. Инференс типов не знает — подпись общая,
+по двум типам; у заглушки и выброса подписи нет.
+
 Кеш форм — по ключу «id чанка, состав модулей, провайдер, модель, уровень экономии» (чанки неизменяемы): хранит
 итоговый чанк, байты нативного вложения читаются при каждой сборке (менеджер блоков вправе охладить тело). В снимок не
 входит."""
@@ -47,6 +51,7 @@ class Form:
     media_type: str = ''
     data: bytes = b''
     name: str = ''
+    note: str = ''
 
 
 class PolicyChunkError(Exception):
@@ -259,11 +264,23 @@ async def prepare_async(ctx, messages, provider, info, economy):
                 form, final = entry
             else:
                 form, final = await _run_async(ctx, chunk, policy, base, families.family_of(provider.family))
+                form = await _noted_async(ctx, form, chunk, final)
                 _remember(cache_key, (form, final), capacity)
             if form.kind == FORM_NATIVE:
                 form = dataclasses.replace(form, data=bytes(await final.read_all_async()))
             out[key] = form
     return out
+
+
+async def _noted_async(ctx, form, original, final):
+    """Форма с подписью о конвертации, если цепочка правил сменила формат чанка."""
+    if form.kind not in (FORM_TEXT, FORM_NATIVE) or final.id == original.id:
+        return form
+    source = await content_type_async(ctx, original)
+    target = form.media_type if form.kind == FORM_NATIVE else await content_type_async(ctx, final)
+    if source == target:
+        return form
+    return dataclasses.replace(form, note=state.SETTINGS.render.converted_note.format(source=source, target=target))
 
 
 def _remember(key, value, capacity):

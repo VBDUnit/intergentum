@@ -31,6 +31,8 @@ FOLDER = '.inference_politics'
 PROBE_SOURCE = os.path.join(ROOT, 'tests', '_dummies', 'inference', PROBE)
 IMAGES_POLICY = os.path.join(ROOT, 'tests', 'stand', 'inference', 'fixtures', 'politics', 'images.toml')
 SEEING = '[models."dummy-model"]\nmodalities = ["text", "image"]\n'
+#: Начало подписи о конвертации (`[render].converted_note`, ТЗ 2.2д §3).
+CONVERTED = 'this content was converted from its original format'
 _SET = []
 
 
@@ -155,6 +157,7 @@ class SeeingModelTest(PoliticsStandCase):
         self.assertEqual(bytes(images[0]['data']), data, 'в пределах — тот же чанк, байт в байт')
         self.assertEqual(images[0]['name'], chunk.visible_name)
         self.assertIn('look at', self.text(content))
+        self.assertNotIn(CONVERTED, self.text(content), 'тип не менялся — подписи нет')
 
     async def test_lying_hint_is_overruled_by_bytes(self):
         content = await self.ask(self.binary(self.png_bytes(), 'application/octet-stream'))
@@ -208,6 +211,7 @@ class BlindModelTest(PoliticsStandCase):
         self.assertIsInstance(content, str, 'слепой модели — только текст')
         self.assertNotIn(chunk.visible_name, content, 'не заглушка, а набросок')
         self.assertGreater(len(content.replace('look at', '').strip()), 8, repr(content))
+        self.assertIn(CONVERTED + ' (image/png)', content, 'агент знает, что картинку подменили текстом')
 
     async def test_unknown_binary_is_a_stub(self):
         chunk = self.binary(b'PROBE ' + bytes((0xFF,)) * 34, 'application/x-probe', 'dat')
@@ -228,6 +232,7 @@ class ActionsTest(PoliticsStandCase):
         drop = self.binary(b'drop bytes', 'application/x-drop')
         text = self.binary('<svg>круг</svg>'.encode('utf-8'), 'application/x-text')
         content = await self.ask(stub, drop, text)
+        self.assertNotIn(CONVERTED, content, 'заглушка, выброс и текст как есть — без подписи')
         self.assertIn(stub.visible_name, content)
         self.assertNotIn(drop.visible_name, content)
         self.assertNotIn('drop bytes', content)
@@ -381,6 +386,8 @@ class NotExtensibleSeeingBmpTest(PoliticsStandCase):
         types = [part['media_type'] for part in self.parts(content, 'image')]
         self.assertEqual(len(types), 1, repr(content)[:300])
         self.assertIn(types[0], ('image/png', 'image/jpeg', 'image/gif', 'image/webp'))
+        self.assertIn(f'{CONVERTED} (image/bmp) to a supported one ({types[0]})', self.text(content),
+                      'нативное вложение после смены формата — с подписью перед ним')
 
 
 class OpenAiChatImageTest(PoliticsStandCase):

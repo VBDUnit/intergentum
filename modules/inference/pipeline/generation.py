@@ -22,7 +22,7 @@ from modules.inference.build import request as request_builder
 from modules.inference.build import sampling
 from modules.inference.conversion import prepare
 from modules.inference.metrics import bank
-from modules.inference.pipeline import gate, retry
+from modules.inference.pipeline import gate, phase, reasoning_tags, retry
 from modules.inference.pipeline.answer import AnswerWriter
 from modules.inference.providers import manager, selection
 from modules.inference.providers.families import base as families
@@ -57,7 +57,11 @@ async def run(ctx, agent_id, token):
     epoch = state.EPOCH.get()
     try:
         while True:
-            failed_at = await _generate(ctx, agent_id, failed_at)
+            try:
+                failed_at = await _generate(ctx, agent_id, failed_at)
+            finally:
+                if state.EPOCH.get() == epoch:
+                    phase.clear(ctx, agent_id)          # генерации нет — ключа фазы нет
             if not _release(agent_id):
                 break
     finally:
@@ -121,6 +125,7 @@ async def _generate(ctx, agent_id, failed_at):
             ctx.kernel_remove_message_atomic(agent_id, message_id)     # continuation полуответ доделывает
         if generation.retry_policy == POLICY_CHAIN:
             position += 1
+        phase.set_phase(ctx, agent_id, phase.WAITING_RETRY)
         await asyncio.sleep(_backoff(ctx, generation.retry_backoff_sec, attempt))
         attempt += 1
         if not gate.wants_generation(ctx, agent_id):
@@ -176,6 +181,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
                                  f'{provider.dialect} не поддержаны этой сборкой модуля')
         return None
     info = selection.info_of(provider, model)
+    phase.set_phase(ctx, agent_id, phase.PREPARING)
     if state.SETTINGS.agents.tell_self:
         self_info.tell(ctx, agent_id, regs, provider, model)
     try:
@@ -210,12 +216,14 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
                'read_timeout': generation.read_timeout_sec, 'parser': family.parser_flags(quirks),
                'headers': dict(provider.extra.get('headers') or {}), 'transport': state.SETTINGS.transport.options()}
     begin = ctx.kernel_get_act_atomic(BEGIN)
+    phase.set_phase(ctx, agent_id, phase.SENDING)
     try:
         talon = (await begin.run_async(provider.family, provider.dialect, provider.base_url, model,
                                        family.serialize(request, quirks), options,
                                        await manager.token_async(ctx, provider))).value
     except OSError as error:
         return retry.classify(error, quirks), error, None, anchor
+    phase.set_phase(ctx, agent_id, phase.PREFILL)
     epoch = state.EPOCH.get()
     record = state.StreamRecord(talon, ctx.kernel_create_stopwatch_atomic(state.SETTINGS.generation.watchdog_timeout_sec))
     state.STREAMS.set(agent_id, record)
@@ -261,6 +269,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
             if state.EPOCH.get() != epoch or not ctx.kernel_activity_exists_atomic(agent_id):
                 return None
             stream.pour(())
+        stream.flush()
         if stream.overflow:
             _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_PAUSE_OVERFLOW)
             return None
@@ -281,6 +290,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
             ctx.kernel_notify_atomic(SEVERITY_DEBUG, 'inference.attempt_failed',
                                      f'попытка {attempt + 1} не дала ни порции: {type(error).__name__} '
                                      f'({provider.name}/{model}, агент {agent_id.value})')
+        stream.flush()
         _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_NETWORK)
         return kind, error, writer.message_id, anchor
     except asyncio.CancelledError:
@@ -291,6 +301,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
             # Отменил сторож (§6.4): обрыв — обычный сбой потока, дальше политика ретрая этой же задачи; отмену
             # снимаем — её просили мы, и только чтобы прервать ожидание порции.
             asyncio.current_task().uncancel()
+            stream.flush()
             _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_WATCHDOG)
             return retry.KIND_NETWORK, TimeoutError('сторож: поток молчит'), writer.message_id, anchor
         _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_CANCELLED)
@@ -348,6 +359,7 @@ class _Stream:
         self._meter = meter
         self._common = common
         self._cap = int(state.SETTINGS.generation.pause_queue_cap_mb * 1024 * 1024)
+        self._tags = reasoning_tags.ReasoningTags(state.SETTINGS.thinking.tags)
         self.queued = []
         self._bytes = 0
         self.overflow = False
@@ -363,14 +375,26 @@ class _Stream:
                                            f'закрыт, накопленное ляжет после снятия (агент {self._agent.value})')
         return self.overflow
 
+    def flush(self):
+        """Конец потока: придержанный разборщиком тегов хвост — в ответ (на паузе мира лента не меняется — нет)."""
+        if not self._ctx.kernel_is_world_paused_atomic():
+            self._writer.apply(self._tags.flush())
+
     def pour(self, items):
-        pending = self.queued + list(items)
+        pending = []
+        for item in self.queued + list(items):
+            if item.get('kind') == 'progress':
+                phase.set_progress(self._ctx, self._agent, item.get('fraction', 0))
+            else:
+                pending.append(item)
+        pending = self._tags.feed(pending)
         self.queued = []
         self._bytes = 0
         first = self._writer.writes == 0
         self._writer.apply(pending)
         self._record.message_id = self._writer.message_id
         if first and self._writer.writes:                # первая порция запроса (у продолжения — тоже своя)
+            phase.set_phase(self._ctx, self._agent, phase.RECEIVING)
             events.publish(self._ctx, events.BEFORE_RECEIVE, {**self._common, 'message_id': self._writer.message_id,
                                                               'ttft_ms': self._meter.ttft_ms})
 

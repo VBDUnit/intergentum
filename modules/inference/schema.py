@@ -87,11 +87,14 @@ class RenderSettings:
                                     'folder; pass them as tool arguments. Which tools can open them is said in the tool '
                                     'descriptions.')
     tools_heading: str = 'Available tools:'
+    converted_note: str = ('[Attention: this content was converted from its original format ({source}) to a supported '
+                           'one ({target}).]')
 
 
 @dataclasses.dataclass
 class ThinkingSettings:
     history: str = 'drop'
+    tags: list[str] = dataclasses.field(default_factory=lambda: ['think'])
 
 
 @dataclasses.dataclass
