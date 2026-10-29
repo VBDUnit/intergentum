@@ -1,0 +1,70 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
+# Rights block
+
+Contents: 1 The block · 2 Constraints · 3 How rights add up · 4 Narrowing load_skill · 5 What a skill cannot grant · 6 Full example
+
+## 1. The block
+One fenced code block in the body of SKILL.md, info string `tool-grants`, strict YAML with two sections:
+
+```tool-grants
+tools:
+  - tool: write_file
+    arguments:
+      path:
+        constraint: |
+          assert: path.inside
+          dir: "{{global.working_dir}}/reports"
+      text:
+        constraint: |
+          assert: const.true
+deny:
+  - delete_file
+```
+
+- `tools:` — a list of rights; each has `tool` and `arguments`.
+- `arguments:` — every argument the agent may pass gets `constraint:`, an assertion tree as a block text (`|`).
+- `deny:` — tool names the agent must not call after loading the skill. A denial only narrows, it is always allowed.
+- One block per skill. Two blocks, or a block that is not strict YAML, and the skill grants nothing.
+- No other keys: no `description` (the tool describes itself).
+
+## 2. Constraints
+- `assert: <assertion name>` plus its parameters as sibling keys. `describe_assertion` prints a skeleton.
+- `const.true` lets any value through: only for harmless arguments (free text, a reason) and for read-only tools, never for paths, commands or addresses.
+- Nested assertions combine conditions; their parameters take trees (see the skeleton from `describe_assertion`).
+- `{{global.working_dir}}` and other `{{global.x}}` are filled in when the right is checked: use them instead of fixed paths.
+- A required argument without a constraint makes the whole right useless; `build_tool_grant` and `check_skill` report it.
+
+## 3. How rights add up
+- The agent had no right on the tool: the skill's right is added as a new right.
+- The agent already had a right on the tool (from its role or another skill): each argument is widened — allowed is what the role allowed or what the skill allows.
+- All rights from a skill stay until the agent's role changes; they cannot be taken back earlier.
+
+## 4. Narrowing load_skill
+- A right on `load_skill` in a skill only narrows which skills the agent may load next; it never adds skills.
+- Exclusive skill: `deny: [load_skill]`. Say so in the announce ("Exclusive: after loading it no other skill can be loaded") and as the first lines of the body.
+- After loading, the agent is told "Now unavailable: …".
+
+## 5. What a skill cannot grant
+Role changes (`set_role`, `assign_role`, `remove_role`, `revoke_role` and their room variants), the full tool list (`list_all_tools`), teaching skills to others (`load_skill_for`), creating agents (`create_agent`, `create_agent_extended`, `create_agent_room`) and any tool marked "a role can give it only as a direct right" in `describe_any_tool`. Such rights are dropped; the skill is shown with a footnote.
+
+## 6. Full example
+A skill that writes reports into one folder and must not delete or run commands:
+
+```tool-grants
+tools:
+  - tool: write_file
+    arguments:
+      path:
+        constraint: |
+          assert: path.inside
+          dir: "{{global.working_dir}}/reports"
+      text:
+        constraint: |
+          assert: const.true
+deny:
+  - delete_file
+  - run_shell_command
+```
+
+The prose next to it says the same: "You get `write_file` only inside the reports folder of the working folder. You cannot delete files or run commands."

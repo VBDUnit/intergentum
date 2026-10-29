@@ -6,8 +6,8 @@
 
 
 def _bodies():
-    from modules.skills.tools import listing, load
-    return {descriptor['name']: body for descriptor, body in load.TOOLS + listing.TOOLS}
+    from modules.skills.tools import authoring, listing, load
+    return {descriptor['name']: body for descriptor, body in load.TOOLS + listing.TOOLS + authoring.TOOLS}
 
 
 def body(tool_activity):

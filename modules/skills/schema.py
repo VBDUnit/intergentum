@@ -27,6 +27,16 @@ class GrantSettings:
 
 
 @dataclasses.dataclass
+class AuthoringSettings:
+    """Советы `check_skill` по размеру (навык `agent-skills` §3–§4): анонс, тело — советом и пределом."""
+    description_advice_min: int = 200
+    description_advice_max: int = 400
+    body_advice_lines: int = 200
+    body_max_lines: int = 500
+
+
+@dataclasses.dataclass
 class SkillsSettings:
     announce: AnnounceSettings = dataclasses.field(default_factory=AnnounceSettings)
     grant: GrantSettings = dataclasses.field(default_factory=GrantSettings)
+    authoring: AuthoringSettings = dataclasses.field(default_factory=AuthoringSettings)

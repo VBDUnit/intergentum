@@ -28,3 +28,21 @@ folder_argument = "path"
 #@ help = { ru = "Права на эти тулы навык не выдаёт никогда: смена ролей, весь каталог тулов, обучение других активностей навыкам (иначе навык обходил бы ограничение роли на load_skill), создание агентов (иначе агент получал бы права через ребёнка с более сильной ролью). Тулы с only_direct_resolution не выдаются и без списка.", en = "A skill never grants rights to these tools: role changes, the whole tool catalog, teaching skills to other activities (otherwise a skill would bypass the role's limit on load_skill), creating agents (otherwise the agent would gain rights through a child with a stronger role). Tools with only_direct_resolution are never granted, list or not." }
 #@ type = "list"
 forbidden = ["set_role", "assign_role", "assign_role_interroom", "remove_role", "revoke_role", "revoke_role_interroom", "list_all_tools", "load_skill_for", "load_skill_for_interroom", "create_agent", "create_agent_extended", "create_agent_room"]
+
+[authoring]
+#@ title = { ru = "Анонс навыка: короче — совет", en = "Skill description: shorter is advised against" }
+#@ help = { ru = "check_skill советует удлинить анонс короче этого числа символов.", en = "check_skill advises a longer description below this number of characters." }
+#@ default = 200
+description_advice_min = 200
+#@ title = { ru = "Анонс навыка: длиннее — совет", en = "Skill description: longer is advised against" }
+#@ help = { ru = "check_skill советует ужать анонс длиннее этого числа символов (предел стандарта — 1024).", en = "check_skill advises a shorter description above this number of characters (the standard limit is 1024)." }
+#@ default = 400
+description_advice_max = 400
+#@ title = { ru = "Тело навыка: строк — совет", en = "Skill body: lines advised" }
+#@ help = { ru = "check_skill советует вынести подробности в references/, если тело длиннее.", en = "check_skill advises moving details to references/ when the body is longer." }
+#@ default = 200
+body_advice_lines = 200
+#@ title = { ru = "Тело навыка: строк — предел", en = "Skill body: lines limit" }
+#@ help = { ru = "Длиннее — изъян в ответе check_skill.", en = "Longer is a problem in the check_skill answer." }
+#@ default = 500
+body_max_lines = 500

@@ -310,6 +310,93 @@ class ListTest(SkillsStandCase):
         self.assertNotIn('alpha', (await self.tool(agent, 'list_skills', (('source', MODULE),))).text)
 
 
+class AuthoringTest(SkillsStandCase):
+    """Тулы автора навыка (решение владельца 29.10): агент пишет навык в обычную папку, `check_skill` проверяет его
+    так же, как полка и выдача прав, `build_tool_grant` собирает текст права для блока `tool-grants`. Ни один не выдаёт
+    прав и не кладёт навык на полку: это делает человек."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.agent_id = self.agent()
+        self.drafts = self.tmp_dir('skill-drafts-')
+
+    def draft(self, folder, text, files=()):
+        return self.put_skill(folder, text, folder=self.drafts, files=files)
+
+    async def check(self, path):
+        return (await self.tool(self.agent_id, 'check_skill', (('path', path),))).text
+
+    async def test_good_skill_has_no_problems_and_tells_to_shelve_it(self):
+        folder = self.draft('wash-cats', skill_text('wash-cats', grants=WRITE_GRANT))
+        answer = await self.check(folder)
+        self.assertIn('No problems found', answer)
+        self.assertIn('.skills', answer, 'на полку кладёт человек — ответ говорит об этом')
+        self.assertIsNone(self.catalog().find('wash-cats'), 'черновик на полку не попадает')
+
+    async def test_skill_file_path_is_accepted_too(self):
+        folder = self.draft('wash-cats', skill_text('wash-cats'))
+        self.assertIn('No problems found', await self.check(os.path.join(folder, 'SKILL.md')))
+
+    async def test_name_must_match_the_folder(self):
+        folder = self.draft('skill_how_to_wash_cats', skill_text('wash-cats'))
+        answer = await self.check(folder)
+        self.assertIn('differs from the folder name', answer)
+
+    async def test_rights_are_checked_by_the_role_module(self):
+        grants = """tools:
+  - tool: write_file
+    arguments:
+      path:
+        constraint: |
+          assert: str.starts_with
+          prefix: /reports
+  - tool: no_such_tool
+  - tool: set_role
+deny:
+  - phantom_tool
+"""
+        answer = await self.check(self.draft('bad-rights', skill_text('bad-rights', grants=grants)))
+        self.assertIn('text', answer, 'обязательный аргумент без ограничения')
+        self.assertIn('no_such_tool', answer)
+        self.assertIn('set_role', answer, 'невыдаваемый тул')
+        self.assertIn('phantom_tool', answer)
+        self.assertNotIn('No problems found', answer)
+
+    async def test_include_outside_the_folder_is_a_problem(self):
+        answer = await self.check(self.draft('nosy', skill_text('nosy', body='See @../other.md\n')))
+        self.assertIn('include', answer.casefold())
+        self.assertNotIn('No problems found', answer)
+
+    async def test_missing_folder_and_dot_segments(self):
+        self.assertIn('no SKILL.md', await self.check(os.path.join(self.drafts, 'nothing')))
+        self.assertIn('..', await self.check(os.path.join(self.drafts, 'a', '..', 'b')))
+
+    async def build(self, tool, constraints):
+        return (await self.tool(self.agent_id, 'build_tool_grant', (('tool_name', tool), ('constraints', constraints)))).text
+
+    async def test_build_tool_grant_gives_the_block_text(self):
+        answer = await self.build('write_file', 'path:\n  assert: str.starts_with\n  prefix: /reports\n'
+                                                'text:\n  assert: const.true\n')
+        self.assertIn('tool: write_file', answer)
+        self.assertIn('str.starts_with', answer)
+        self.assertIn('No problems found', answer)
+        block = answer.split('```')[1].removeprefix('yaml').strip('\n')
+        rights = self.kernel.kernel_parse_strict_yaml_non_atomic(block)[0]['tools']
+        self.assertEqual(self.call_module('roles', 'roles_check_rights', rights, ()), (), 'текст годится в блок как есть')
+
+    async def test_build_tool_grant_lists_what_is_missing(self):
+        answer = await self.build('write_file', 'path:\n  assert: const.true\n')
+        self.assertIn('text', answer)
+        self.assertNotIn('No problems found', answer)
+        self.assertIn('not YAML', await self.build('write_file', 'path: [unclosed'))
+
+    async def test_authoring_tools_need_a_direct_right(self):
+        for name in ('check_skill', 'build_tool_grant'):
+            info = self.kernel.tools.kernel_get_tool_info_atomic(name)
+            self.assertIs(dict(info.meta).get('only_direct_resolution'), True, name)
+            self.assertFalse(info.required, name)
+
+
 class ModuleTest(SkillsStandCase):
     async def test_public_functions_and_registrations(self):
         from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
@@ -321,7 +408,7 @@ class ModuleTest(SkillsStandCase):
                          self.catalog().find('skill-sample').folder)
         self.assertIsNone(self.call_module(MODULE, 'skills_get_path', 'nothing'))
         self.assertIn('skill-sample', [row[0] for row in self.call_module(MODULE, 'skills_list')])
-        for tool in ('load_skill', 'load_skill_for', 'list_skills'):
+        for tool in ('load_skill', 'load_skill_for', 'list_skills', 'check_skill', 'build_tool_grant'):
             self.assertTrue(self.kernel.tools.kernel_tool_exists_atomic(tool), tool)
 
     async def test_unload_leaves_nothing(self):
