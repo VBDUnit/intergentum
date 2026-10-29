@@ -105,7 +105,7 @@ async def structure(chunk, password, depth=engine.RECURSIVE):
 
 
 async def run_effector(chunk, effector_object, *args):
-    """Конвертер или кодировщик модуля; отказ из воркера (`engine.Refusal` в тексте ошибки) — словами."""
+    """Конвертер модуля; отказ из воркера (`engine.Refusal` в тексте ошибки) — словами."""
     try:
         return await effector_object.invoke_async(*args)
     except EffectorExecutionError as error:
