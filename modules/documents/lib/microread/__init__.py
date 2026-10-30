@@ -500,6 +500,35 @@ def xml_attr(text):
     return (xml_escape(text).replace('"', "&quot;").replace("'", "&apos;"))
 
 
+_XML_SPACE = " \t\r\n"
+
+
+def tag_attr(attrs, name):
+    """Значение атрибута `name` в тексте тега (или его атрибутов) -> str или
+    None. Кавычки любые (XML 1.0 §2.3), пробелы у «=» допустимы (§3.1);
+    перед именем — не буква, цифра или «_» (как \\b: «a:val» находит «val»,
+    «lastval» — нет). Без регекса: имя не попадает в шаблон."""
+    n = len(name)
+    at = attrs.find(name) if n else -1
+    while at >= 0:
+        prev = attrs[at - 1] if at else " "
+        if not (prev.isalnum() or prev == "_"):
+            k = at + n
+            while k < len(attrs) and attrs[k] in _XML_SPACE:
+                k += 1
+            if attrs[k:k + 1] == "=":
+                k += 1
+                while k < len(attrs) and attrs[k] in _XML_SPACE:
+                    k += 1
+                quote = attrs[k:k + 1]
+                if quote in ('"', "'"):
+                    end = attrs.find(quote, k + 1)
+                    if end >= 0:
+                        return attrs[k + 1:end]
+        at = attrs.find(name, at + 1)
+    return None
+
+
 def short_int(raw, maxlen=20):
     """`int(str(raw).strip())` с проверкой ШИРИНЫ ПОЛЯ по схеме (канон §25).
 
@@ -2771,10 +2800,6 @@ def _maybe_ref(lex, first):
 # Возврат: (num, gen, obj, charged) — charged = сколько кортизола занял объект
 # (строки + сырьё потока); владелец обязан release(charged) по окончании.
 # ==========================================================================
-def _find_token(data, start, token, limit):
-    """Найти ровно лексему token начиная с start, не дальше limit."""
-    idx = data.find(token, start, limit)
-    return idx
 
 
 def _parse_indirect(data, off, budget, resolve_len=None):
@@ -3000,8 +3025,6 @@ _FILTER_FUNCS = {
     "RunLengthDecode": _filter_runlength, "RL": _filter_runlength,
     "LZWDecode": _filter_lzw, "LZW": _filter_lzw,
 }
-# фильтры, после которых может стоять предиктор
-_PREDICTABLE = ("FlateDecode", "Fl", "LZWDecode", "LZW")
 # фильтры-образы: их не разворачиваем, отдаём наружу как есть
 _IMAGE_FILTERS = ("DCTDecode", "DCT", "JPXDecode", "JBIG2Decode", "CCITTFaxDecode", "CCF")
 
@@ -7126,14 +7149,6 @@ _COLOR_RE = re.compile(
 _CHILD_RE = re.compile(r"<a:(\w+)\b([^>]*?)/?>")
 
 
-def _clr_attr(attrs, name):
-    m = re.search(r'\b%s\s*=\s*"([^"]*)"' % name, attrs)
-    if m:
-        return m.group(1)
-    m = re.search(r"\b%s\s*=\s*'([^']*)'" % name, attrs)
-    return m.group(1) if m else None
-
-
 def parse_color(xml, scheme, clr_map=None):
     """Первый цвет в фрагменте -> ((r, g, b), alpha) или (None, 1.0)."""
     m = _COLOR_RE.search(xml or "")
@@ -7143,21 +7158,21 @@ def parse_color(xml, scheme, clr_map=None):
 
     rgb = hls = None
     if kind == "srgbClr":
-        rgb = parse_hex_rgb(_clr_attr(attrs, "val"))
+        rgb = parse_hex_rgb(tag_attr(attrs, "val"))
     elif kind == "schemeClr":
-        slot = _clr_attr(attrs, "val") or ""
+        slot = tag_attr(attrs, "val") or ""
         if clr_map:
             slot = clr_map.get(slot, slot)
         rgb = parse_hex_rgb((scheme or {}).get(slot))
     elif kind == "prstClr":
-        rgb = parse_hex_rgb(PRESET_COLORS.get(_clr_attr(attrs, "val") or ""))
+        rgb = parse_hex_rgb(PRESET_COLORS.get(tag_attr(attrs, "val") or ""))
     elif kind == "sysClr":
-        rgb = parse_hex_rgb(_clr_attr(attrs, "lastClr")) or \
-            parse_hex_rgb(SYSTEM_COLORS.get(_clr_attr(attrs, "val") or ""))
+        rgb = parse_hex_rgb(tag_attr(attrs, "lastClr")) or \
+            parse_hex_rgb(SYSTEM_COLORS.get(tag_attr(attrs, "val") or ""))
     elif kind == "hslClr":
         try:
             # short_int: гейт длины ДО int() (канон §14).
-            h, s, l = (transform_value(_clr_attr(attrs, k) or 0)
+            h, s, l = (transform_value(tag_attr(attrs, k) or 0)
                        for k in ("hue", "sat", "lum"))
             hls = (h / 60000.0 / 360.0, l / _CLR_PCT, s / _CLR_PCT)
             rgb = hls_to_rgb(*hls)
@@ -7167,7 +7182,7 @@ def parse_color(xml, scheme, clr_map=None):
         try:
             # §20.1.2.3.30: «линейная гамма 1,0» (пример: 50 % = BCBCBC)
             rgb = tuple(_clr_from_linear(transform_value(
-                _clr_attr(attrs, k) or 0) / _CLR_PCT) for k in ("r", "g", "b"))
+                tag_attr(attrs, k) or 0) / _CLR_PCT) for k in ("r", "g", "b"))
         except (TypeError, ValueError):
             rgb = None
 
@@ -7177,7 +7192,7 @@ def parse_color(xml, scheme, clr_map=None):
     alpha = 1.0
     for cm in _CHILD_RE.finditer(body):
         name = cm.group(1)
-        num = transform_value(_clr_attr(cm.group(2), "val"))
+        num = transform_value(tag_attr(cm.group(2), "val"))
         if hls is not None and name in HLS_TRANSFORMS:
             # цвет задан в HSL: оттенок не теряется на чёрном/белом
             # (пример §20.1.2.3.19: lum 0 % + <lum 50 %> = исходный оттенок)
@@ -11021,14 +11036,6 @@ class CellStyle(object):
         self.diagonal_down = diagonal_down
 
 
-def _sml_color_of(parent, theme, indexed, for_text=True):
-    """<color> внутри элемента -> rgb или None."""
-    if parent is None:
-        return None
-    el = parent.first_ns(_XNS, "color")
-    return resolve_sml_color(el, theme, indexed, for_text)
-
-
 def _parse_font(el):
     """<font> -> PropSet. Булевы читаются тристейтом: <b/> = True,
     <b val="0"/> = False, отсутствие = None (наследуй)."""
@@ -11734,8 +11741,6 @@ __all__ = [
 ]
 
 
-
-
 # ==========================================================================
 
 
@@ -11766,8 +11771,6 @@ class DocInfo:
     fmt: object = None            # "pdf" | "docx" | None
     approx_elements: object = None
     has_media: object = None      # None = дёшево не определялось
-
-
 
 
 # ==========================================================================
@@ -12953,8 +12956,6 @@ def _produce_docx(budget, data, cfg):
                 budget.release(len(mb))
     finally:
         zf.close()
-
-
 
 
 def _load_resources(doc, budget, res_ref, expect_size):
@@ -15869,7 +15870,6 @@ def _read_info(data, limits=DEFAULT, serotonin=None):
 # ==========================================================================
 _OLE_SIG = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"
 _OLE_ENDCHAIN = 0xFFFFFFFE
-_OLE_FREE = 0xFFFFFFFF
 
 
 def _is_ole(data):
