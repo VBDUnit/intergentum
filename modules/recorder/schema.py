@@ -25,6 +25,7 @@ class Storage:
 class Playback:
     max_response_bytes: int = 4194304
     max_body_window_bytes: int = 4194304
+    freeze_graph_while_scrubbing: bool = True
 
 
 @dataclasses.dataclass
@@ -34,11 +35,17 @@ class Breakpoints:
 
 
 @dataclasses.dataclass
+class Menu:
+    debug_menu: bool = True
+
+
+@dataclasses.dataclass
 class RecorderSettings:
     record: Record = dataclasses.field(default_factory=Record)
     storage: Storage = dataclasses.field(default_factory=Storage)
     playback: Playback = dataclasses.field(default_factory=Playback)
     breakpoints: Breakpoints = dataclasses.field(default_factory=Breakpoints)
+    menu: Menu = dataclasses.field(default_factory=Menu)
 
 
 def check(settings):

@@ -19,6 +19,10 @@ SECTION = 'servers'
 BARE_KEY = re.compile(r'[A-Za-z0-9_-]+')
 #: Сколько символов причины падения показать в строке состояния.
 REASON_CHARS = 160
+#: Раздел импортов чужих клиентов и пределы их строки состояния: тулов на сервер, символов на строку.
+IMPORTS = 'imports'
+TOOLS_SHOWN = 15
+IMPORT_CHARS = 600
 
 
 def addressable(name):
@@ -52,6 +56,34 @@ def describe(manager, record, text):
     if failure:
         return text('status_failed', reason=_reason(failure))
     return text('status_down')
+
+
+def _tools_of(manager, server, text):
+    names = sorted(avatar.plan.mcp_name for avatar in manager.avatars.values_snapshot() if avatar.plan.server == server)
+    if len(names) > TOOLS_SHOWN:
+        names = names[:TOOLS_SHOWN] + [text('import_more', count=len(names) - TOOLS_SHOWN)]
+    return names
+
+
+def import_status(manager, entry, text):
+    """Строка состояния импорта чужого клиента (решение владельца 30.10): включён — серверы файла с их тулами
+    («подключено серверов: 2 — fs (read, write), git»), выключен — имена серверов в файле, если он читается."""
+    if not entry.enabled:
+        servers = manager.import_servers.get(entry.path)
+        return text('import_found_servers', servers=', '.join(servers)) if servers else text('import_found')
+    if entry.path in manager.import_errors:
+        return text('import_error', reason=manager.import_errors[entry.path])
+    parts = []
+    for name in manager.order:
+        record = manager.record(name)
+        if record is None or record.file != entry.path:
+            continue
+        tools = _tools_of(manager, name, text)
+        parts.append(f'{name} ({", ".join(tools)})' if tools else name)
+    if not parts:
+        return text('import_connected', count=0)
+    line = text('import_connected_list', count=len(parts), servers=', '.join(parts))
+    return line[:IMPORT_CHARS] + ('…' if len(line) > IMPORT_CHARS else '')
 
 
 class StatusWriter:
@@ -121,6 +153,10 @@ class StatusWriter:
         for name, entry in settings.servers.items():
             if name not in listed and entry.status != gone:
                 changes[(SECTION, name, 'status')] = gone
+        for name, entry in settings.imports.items():
+            status = import_status(manager, entry, self.text)
+            if status != entry.status:
+                changes[(IMPORTS, name, 'status')] = status
         if changes:
             await own_settings.write_async(manager.ctx, changes, create=create)
         return None

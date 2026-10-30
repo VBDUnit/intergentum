@@ -27,11 +27,19 @@ export function createMessageReach(mirror, commands) {
   const emit = (from) => { for (const fn of subs) fn(from); };
   function ask(from) { want.add(from); if (!timer) timer = setTimeout(flush, BATCH_MS); }
   function askAll() { for (const from of known.keys()) ask(from); }
+  // Номер вопроса по from: ответы приходят в порядке готовности — применяется только ответ последнего вопроса
+  // (иначе перечень, посчитанный до «права изменились», затёр бы свежий).
+  const asked = new Map();      // from → номер последнего вопроса
+  let seq = 0;
   function flush() {
     timer = 0;
     const list = [...want]; want.clear();
     for (const from of list) {
+      const no = ++seq;
+      asked.set(from, no);
       commands.send(INTENT.MESSAGE_REACH, { from }).then((r) => {
+        if (asked.get(from) !== no) return;              // устарел: после него спросили ещё раз
+        asked.delete(from);
         if (!known.has(from)) return;                    // забыли, пока спрашивали
         known.set(from, r.status === 'done' && r.value && Array.isArray(r.value.targets) ? r.value.targets : []);
         emit(from);

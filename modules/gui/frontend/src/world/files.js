@@ -105,7 +105,16 @@ export function applyFilesI(F, v) {
   F.reset = true; F.rootsDirty = true;
 }
 
-/* P: операции по порядку. */
+/* Состояние модуля files в кадре → дерево. Модуль кладёт дерево ключом `tree` своего словаря состояния (рядом —
+   его диски; письмо сессии gui модулю файлов 27.10): I без `tree` — дерева нет (пусто), P без `tree` — дерево не
+   менялось. */
+export function applyFilesState(F, kind, state) {
+  const tree = field(state, 'tree');
+  if (kind === 'i') applyFilesI(F, tree === undefined || tree === null ? null : tree);
+  else if (tree !== undefined && tree !== null) applyFilesP(F, tree);
+}
+
+/* P: операции по порядку. `('reset', тело I)` — учёт модуля разошёлся с цепочкой контекста: дерево заново. */
 export function applyFilesP(F, v) {
   const u = field(v, 'used'); if (u !== undefined) F.used = num(u);
   const c = field(v, 'cut'); if (c !== undefined && !!c !== F.cut) { F.cut = !!c; F.rootsDirty = true; }
@@ -134,6 +143,7 @@ export function applyFilesP(F, v) {
         F.dirty.add(F.id[s]);
         break;
       }
+      case 'reset': applyFilesI(F, op[1]); break;
       default: break;
     }
   }

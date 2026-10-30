@@ -15,3 +15,13 @@
     target_activity_id:
       constraint: |
         assert: const.true
+- tool: block_tools_interroom
+  arguments:
+    target_activity_id:
+      constraint: |
+        assert: const.true
+- tool: unblock_tools_interroom
+  arguments:
+    target_activity_id:
+      constraint: |
+        assert: const.true

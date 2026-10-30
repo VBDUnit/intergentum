@@ -8,6 +8,7 @@
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import importlib
+import types
 
 from kernel.rules import CheckContext
 from tests.stand.archives._support import MODULE, PASSWORD, ArchivesStandCase, zip_bytes
@@ -121,7 +122,10 @@ class AssertionsStand(ArchivesStandCase):
 class ViewerStand(ArchivesStandCase):
     async def test_tree_and_info_by_public_function(self):
         viewer = importlib.import_module(f'modules.{MODULE}.public.viewer')
-        api_of = importlib.import_module('modules.gui.server.viewers').ViewerApi
+        # `api` от gui — нужен только сам чанк (`api.chunk`). Модуль gui из папки репозитория здесь не импортируется:
+        # его имя в процессе тестов занял бы этот пакет, и стенды, которым нужна копия gui, не загрузились бы
+        # («внутреннее имя modules.gui уже занято»).
+        api_of = lambda chunk: types.SimpleNamespace(chunk=chunk)
         archive = self.chunk(zip_bytes({'docs/readme.txt': b'hello', 'b.txt': b'b'}), 'application/zip', 'zip')
         kind, info = await viewer.render_archive_view('chunk', 'info', {}, api_of(archive))
         self.assertEqual((info['format'], info['file_count'], info['size_bytes']), ('zip', 2, 6))

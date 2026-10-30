@@ -273,17 +273,29 @@ def _launch(saved, argv):
                     uplink=UplinkSpec(config.stdio_protocol, environment=stdio_environment(0, saved)), launch=config,
                     kernel_table=kernel_table, error_policies=policies)
     if config.modules_dir is not None:
-        from kernel.modules import ModuleLoadError
-        try:
-            kernel.modules.kernel_load_modules_non_atomic(config.modules_dir, table)
-        except ModuleLoadError as error:
-            # Все проблемы — одним списком; модули, успевшие загрузиться, выгружает штатное завершение ядра в
-            # обратном порядке (ТЗ 1.15ж, пакет 6.21; вердикт 5.3 а), а не голая финализация подсистем.
-            import asyncio
-            asyncio.run(_unload_after_failed_load(kernel))
-            return _die(f'модули не загружены: {error}')
+        failed = _load_modules(kernel, config.modules_dir, table)
+        if failed is not None:
+            return failed
     import asyncio
     return asyncio.run(_run(kernel))
+
+
+def _load_modules(kernel, directory, table):
+    """Шаг 6 → `None` либо код выхода. Отказ загрузки — все проблемы одним списком; модули, успевшие загрузиться,
+    выгружает штатное завершение ядра в обратном порядке (ТЗ 1.15ж, пакет 6.21; вердикт 5.3 а), а не голая финализация
+    подсистем. Любое другое исключение — тоже штатное завершение (ресурсы ядра: разделяемая память, потоки), и
+    исключение летит дальше: процесс падает с ним (находка 30.10)."""
+    import asyncio
+    from kernel.modules import ModuleLoadError
+    try:
+        kernel.modules.kernel_load_modules_non_atomic(directory, table)
+    except ModuleLoadError as error:
+        asyncio.run(_unload_after_failed_load(kernel))
+        return _die(f'модули не загружены: {error}')
+    except BaseException:
+        asyncio.run(_unload_after_failed_load(kernel))
+        raise
+    return None
 
 
 if __name__ == '__main__':

@@ -18,6 +18,9 @@ RECORDING = 'recording'
 STORAGE = 'storage'
 BREAKPOINTS = 'breakpoints'
 RECORDINGS = 'recordings'
+WATCHING = 'watching'
+#: Настройки вида для вкладки: `{'freeze_graph': гасить ли анимацию графа, пока тянут ползунок}`.
+UI = 'ui'
 
 
 def set_values(**values):

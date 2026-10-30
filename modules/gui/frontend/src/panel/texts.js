@@ -29,6 +29,7 @@ export const activityMenuTexts = defineTexts('activityMenu', {
   openPinned: { en: 'Open and pin', ru: 'Открыть и закрепить' },
   showInGraph: { en: 'Show in the graph', ru: 'Показать в графе' },
   settings: { en: 'Settings', ru: 'Настройки' },
+  copy: { en: 'Copy', ru: 'Копировать' },
   // почему пункт модуля выключен, если модуль не ответил состоянием
   noFunction: { en: 'the module has no function', ru: 'у модуля нет функции' },
   timeout: { en: 'the module did not answer', ru: 'модуль не ответил' },

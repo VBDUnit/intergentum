@@ -24,11 +24,11 @@ economy_level = 0
 [limits]
 
 #@ title = { ru = "Предел ответа", en = "Answer limit" }
-#@ help.ru = "Токенов в одном ответе. Пусто — по настройкам провайдера."
-#@ help.en = "Tokens per answer. Empty — as the provider is set up."
-#@ min = 1
+#@ help.ru = "Токенов в одном ответе. 0 — без предела: решают провайдер и модель (локальным моделям часто нужно долго думать)."
+#@ help.en = "Tokens per answer. 0 — no limit: the provider and the model decide (local models often need to think long)."
+#@ min = 0
 #@ unit = { ru = "токенов", en = "tokens" }
-max_tokens_per_answer = 8192
+max_tokens_per_answer = 0
 
 #@ title = { ru = "Сэмплинг", en = "Sampling" }
 #@ help.ru = "Своё значение агента затеняет базу; «вернуть» — снова база: провайдер, запись оператора о модели или рекомендация производителя модели."

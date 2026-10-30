@@ -152,3 +152,56 @@ class BreakpointsTest(RecorderStandCase):
                     {'kind': 'agent_gone', 'list': 'x'}, {'kind': 'agent_appeared', 'extra': 1}, 'x'):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 await self.put(bad)
+
+
+class MenuTest(RecorderStandCase):
+    """Подменю «Отладка» в меню ноды (решение владельца 30.10)."""
+    ITEMS = ['debug', 'debug_wrote', 'debug_gone', 'debug_tool_call', 'debug_clear']
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.agent_id = self.agent(self.kernel, self.room_id)
+
+    async def menu(self, activity_id, window=None):
+        return (await self.call('gui_activity_menu_state', activity_id, self.ITEMS, window or self.window))['items']
+
+    async def click(self, activity_id, item):
+        return await self.call('gui_activity_menu_click', activity_id, item, self.window)
+
+    async def test_items_for_agent_and_tool(self):
+        agent = await self.menu(self.agent_id)
+        self.assertEqual({k for k, v in agent.items() if v['visible']}, {'debug', 'debug_wrote', 'debug_gone',
+                                                                          'debug_tool_call'})
+        tool = await self.menu(self.tool(self.kernel, self.agent_id, 'probe_tool'))
+        self.assertEqual({k for k, v in tool.items() if v['visible']}, {'debug', 'debug_wrote', 'debug_gone'})
+        own = await self.menu(self.agent_id, {**self.window, 'gui': self.agent_id.value})
+        self.assertFalse(any(v['visible'] for v in own.values()), 'самой ноде GUI окна пунктов нет')
+
+    async def test_click_sets_and_clears(self):
+        self.assertIsNone(await self.click(self.agent_id, 'debug_wrote'))
+        items = await self.menu(self.agent_id)
+        self.assertEqual(items['debug_wrote']['note'], '✓ стоит')
+        self.assertEqual(items['debug_clear']['note'], 'точек: 1')
+        self.say('ответ', self.agent_id, author=self.agent_id)
+        self.assertTrue(self.paused(), 'точка из меню работает')
+        self.resume()
+        await self.click(self.agent_id, 'debug_wrote')
+        self.assertEqual(await self.call('recorder_list_breakpoints'), [], 'повторное нажатие снимает')
+        await self.click(self.agent_id, 'debug_gone')
+        await self.click(self.agent_id, 'debug_tool_call')
+        self.assertEqual(len(await self.call('recorder_list_breakpoints')), 2)
+        await self.click(self.agent_id, 'debug_clear')
+        self.assertEqual(await self.call('recorder_list_breakpoints'), [])
+
+    async def test_tool_call_by_this_agent_only(self):
+        other = self.agent(self.kernel, self.room_id)
+        await self.click(self.agent_id, 'debug_tool_call')
+        self.tool(self.kernel, other, 'probe_tool')
+        self.assertFalse(self.paused(), 'тул вызвал другой агент')
+        self.tool(self.kernel, self.agent_id, 'probe_tool')
+        self.assertTrue(self.paused())
+        self.resume()
+
+    async def test_menu_switched_off(self):
+        self.state.SETTINGS.menu.debug_menu = False
+        self.assertFalse(any(v['visible'] for v in (await self.menu(self.agent_id)).values()))

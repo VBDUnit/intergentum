@@ -9,12 +9,20 @@ priority = 100
 
 [working_dir]
 #@ title = { ru = "Рабочая папка агентов", en = "Agents working folder" }
-#@ help = { ru = "Абсолютный путь. Пусто — папка agent_system_workspace в «Документах» пользователя.", en = "Absolute path. Empty means the agent_system_workspace folder in the user's Documents." }
+#@ help = { ru = "Абсолютный путь. Пусто — папка Intergentum в «Документах» пользователя.", en = "Absolute path. Empty means the Intergentum folder in the user's Documents." }
 #@ default = ""
 override = ""
 #@ title = { ru = "Имя папки по умолчанию в «Документах»", en = "Default folder name in Documents" }
-#@ default = "agent_system_workspace"
-default_name = "agent_system_workspace"
+#@ default = "Intergentum"
+default_name = "Intergentum"
+#@ title = { ru = "Стартовые файлы в новой папке", en = "Starter files in a new folder" }
+#@ help = { ru = "Когда модуль сам создаёт папку по умолчанию, он кладёт в неё стартовые файлы на языке системы: описание папки, стихи, маленькую таблицу. В уже существующую папку ничего не кладётся.", en = "When the module creates the default folder itself, it puts starter files in the system language into it: a description of the folder, poems, a small table. Nothing is put into a folder that already exists." }
+#@ default = true
+seed = true
+#@ title = { ru = "Язык стартовых файлов по умолчанию", en = "Default language of starter files" }
+#@ help = { ru = "Если для языка системы стартовых файлов нет, берутся файлы этого языка.", en = "If there are no starter files for the system language, the files of this language are used." }
+#@ default = "en"
+seed_default_language = "en"
 
 [feed_projection]
 #@ title = { ru = "Группа пересылки для /mnt/results", en = "Forward group for /mnt/results" }

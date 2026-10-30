@@ -46,7 +46,7 @@ export function createActivityColors(mirror) {
   // предок для цвета: эмиттер; у корневой комнаты — эмиттер комнаты; GUI и комнаты не в счёт (у них свои цвета)
   function parentSlot(a) {
     let e = A.emitter[a];
-    if (!(e >= 0 && A.present[e])) {
+    if (!(e >= 0 && A.present[e]) || A.kind[e] === KIND_ROOM) {   // у корневой эмиттер — сама комната (ядро)
       const r = A.room[a];
       if (r >= 0 && A.present[r] && A.root[r] === a) e = A.emitter[r];
     }

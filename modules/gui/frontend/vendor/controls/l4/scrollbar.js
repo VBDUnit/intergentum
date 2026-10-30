@@ -57,7 +57,7 @@ function factory() {
   let trackH = 0, thumbMin = 0;
   // Последнее записанное в DOM — чтобы не трогать стиль без нужды.
   let lastH = -1, lastY = -1, lastVis = null;
-  let dragging = false, dragStartClientY = 0, dragStartValue = 0;
+  let dragging = false, dragStartClientY = 0, dragStartValue = 0, dragStartFrac = 0, dragScale = 1;
 
   const ctrl = {
     node, track, thumb, opts: null, _handlers: {},
@@ -159,6 +159,15 @@ function factory() {
         dragging = true;
         dragStartClientY = e.clientY;
         dragStartValue = o.value;
+        // Л-39. Драг ведётся в ДОЛЯХ, не в value: value меряется в единицах,
+        // зависящих от viewport, и если высота тумба поменялась на ходу,
+        // старт в старых единицах уводил тумб из-под курсора.
+        const m0 = this._max;
+        dragStartFrac = m0 > 0 ? Math.min(1, Math.max(0, o.value / m0)) : 0;
+        // Экранный масштаб (зум графа): clientY — экранные px, трек — px
+        // вёрстки. Чтение раскладки — один раз на жест.
+        const tr = track.getBoundingClientRect();
+        dragScale = (trackH > 0 && tr.height > 0) ? tr.height / trackH : 1;
         thumb.dataset.drag = '';
         Capture.hold(node);
         try { thumb.setPointerCapture(e.pointerId); } catch (_) {}
@@ -167,10 +176,11 @@ function factory() {
         if (!dragging) return;
         const o = this.opts;
         if (!o) return;
-        // Ход тумба → ход контента: масштаб (max / свободный ход трека).
-        const usable = Math.max(1, trackH - thumb.clientHeight);
-        const k = this._max / usable;
-        this._emit(dragStartValue + (e.clientY - dragStartClientY) * k);
+        // Сдвиг курсора в px трека → доля хода тумба → value текущих единиц.
+        const g = this._geom();
+        const usable = Math.max(1, trackH - (g ? g.h : thumb.clientHeight));
+        const f = dragStartFrac + (e.clientY - dragStartClientY) / dragScale / usable;
+        this._emit((f < 0 ? 0 : (f > 1 ? 1 : f)) * this._max);
       };
       const onUp = (e) => {
         if (!dragging) return;

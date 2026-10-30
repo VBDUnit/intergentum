@@ -14,6 +14,15 @@
 - `tools/` — чекер арх-доков, оркестратор реестров, заголовки лицензии.
 - `kernel/`, `modules/` — код (появляется по фазам плана); сейчас — паспорта либ (`LIB.toml`).
 
+## Запуск
+Нужен Python 3.11 или новее, больше ничего ставить не надо. Двойной щелчок по файлу в корне репозитория:
+- Windows — `launch.bat`;
+- macOS — `launch.command`;
+- Linux — `launch.sh` (или `./launch.sh` в терминале).
+
+Скрипт сам найдёт подходящий Python и откроет интерфейс в браузере. То же вручную, с флагами запуска, — из корня
+репозитория: `python -m launch.main` (на Linux и macOS — `python3 -m launch.main`).
+
 ## Как работать
 Точка входа для заходов в Claude Code — `CLAUDE.md`. Перед любым кодом — навык `general-coding`. Перед тестами — `python tools/update_registries.py`. Перед сдачей — `python tools/add_license_headers.py --check`, `python tools/check_module_docs.py`, отчёт захода по формату.
 

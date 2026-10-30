@@ -6,7 +6,11 @@
 (`tool`, `deny` — ключи верхнего уровня строгого YAML), без деревьев. Порядок решения: снимок всех прав по родословной
 одним восходящим поиском → отбор по имени (имя или алиас права резолвится в тул) → запрет где угодно — отказ → сильное
 в своей ленте — можно → только слабое (мета `extended_tool`): у тула `only_direct_resolution` — отказ, иначе сильное
-по родословной — можно, нет — отказ. Исключений нет: тулы каталога — под теми же правилами (вердикт Р16)."""
+по родословной — можно, нет — отказ. Исключений нет: тулы каталога — под теми же правилами (вердикт Р16).
+
+Запрет-маска `tool: "*"` + `deny: true` (решение владельца 30.10, «Заблокировать все права» модуля ролей) — запрет
+всех тулов: где угодно по родословной он сильнее любого права, как обычный запрет. Право на `*` без запрета ничего не
+даёт — маска бывает только у запрета."""
 import dataclasses
 
 from kernel.entities.chunks import TextChunk
@@ -20,6 +24,8 @@ ONLY_DIRECT = 'only_direct'                         # только слабое 
 NO_STRONG = 'no_strong'                             # только слабое право, сильного по родословной нет
 
 HEADER_TOOL = 'tool'
+#: Имя в шапке запрета — «все тулы».
+ALL_TOOLS = '*'
 HEADER_DENY = 'deny'
 _TRUE = frozenset(('true', 'yes', 'on'))
 
@@ -85,8 +91,9 @@ def parse_header(text):
 def decide(ctx, tool, rights, aliases):
     """Решение по туле `tool` (сведения ядра) над снимком `rights`."""
     mine = tuple(right for right in rights if _names(ctx, right.tool, aliases) == tool.name)
-    if any(right.deny for right in mine):
-        return Verdict(DENIED, mine)
+    blocked = tuple(right for right in rights if right.deny and right.tool == ALL_TOOLS)
+    if blocked or any(right.deny for right in mine):
+        return Verdict(DENIED, mine + blocked)
     allows = [right for right in mine if not right.deny]
     if any(right.own and not right.extended for right in allows):
         return Verdict(ALLOWED, mine)

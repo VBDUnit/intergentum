@@ -84,3 +84,28 @@ class AllProblemsTest(ModulesContractCase):
         asyncio.run(_unload_after_failed_load(kernel))
         self.assertEqual(self.info(kernel, 'slow_init').state, STATE_UNLOADED)
         self.assertFalse(kernel.is_alive())
+
+    def test_a_missing_modules_folder_is_a_load_error(self):
+        """Папки модулей нет — критическая проблема загрузки по договору двери (`ModuleLoadError` с путём), а не голое
+        исключение акта: точка входа ловит только его и гасит ядро штатно (находка 30.10: голый FileNotFoundError
+        пролетал мимо, ядро не гасилось, сегменты разделяемой памяти оставались)."""
+        import os
+        kernel = self.make_modules_kernel()
+        absent = os.path.join(self.tmp_dir('modules-absent-'), 'no_such_folder')
+        with self.assertRaises(ModuleLoadError) as caught:
+            kernel.modules.kernel_load_modules_non_atomic(absent, {})
+        self.assertTrue(any(absent in text for text in caught.exception.problems), caught.exception.problems)
+
+    def test_the_entry_point_shuts_the_kernel_down_on_any_load_failure(self):
+        """Любое исключение загрузки модулей (не только `ModuleLoadError`) — точка входа гасит ядро штатно и не
+        глотает исключение: процесс падает с ним, а ресурсы ядра (разделяемая память, потоки) убраны."""
+        from launch.main import _load_modules
+        kernel = self.make_modules_kernel()
+
+        def broken(directory, table=None):
+            raise RuntimeError('загрузчик сломан нарочно')
+        kernel.modules.kernel_load_modules_non_atomic = broken
+        with self.assertRaises(RuntimeError):
+            _load_modules(kernel, '/modules', {})
+        self.assertFalse(kernel.is_alive(), 'ядро погашено')
+

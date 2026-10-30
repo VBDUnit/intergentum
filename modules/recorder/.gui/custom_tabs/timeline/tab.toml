@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Вкладка «Перемотка» модуля записи (навык modules/custom_tabs.md; эскиз архитектора 29.10).
+title = { ru = "Перемотка", en = "Timeline" }
+help = { ru = "Пауза, точки останова, запись и перемотка системы", en = "Pause, breakpoints, recording and rewinding the system" }
+icon = "icon.svg"
+order = 1
+color = "#c08a2d"

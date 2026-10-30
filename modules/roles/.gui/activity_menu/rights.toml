@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Пункт «Заблокировать все права» (решение владельца 30.10; письмо сессии gui 30.10): агентам. Заблокирован — функция
+# состояния отдаёт вместо него дерево с пунктом «Снять блокировку прав» (unblock). Нажатие — тулом от имени человека.
+#@ order = 25
+
+[[item]]
+id = "block"
+title = { ru = "Заблокировать все права", en = "Block all rights" }
+help = { ru = "Агент и его потомки больше не могут вызвать ни один тул, пока блокировку не снимут. Думать и писать он продолжает.", en = "The agent and its descendants cannot call any tool until the block is taken off. It keeps thinking and writing." }
+for = ["agent"]

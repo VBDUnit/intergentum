@@ -5,7 +5,7 @@
 
 Пишет мир кадрами контекста захвата в `<рабочая папка>/recordings/<слово>_<время>/`, показывает запись окнам gui
 (кадры и тела gui тянет сам), перематывает мир на записанный кадр («Вернуться сюда»), ставит мир на паузу по точкам
-останова. Тулов, актов, утверждений, эффекторов нет. `init`: состояние → настройки → публичные функции → подписки
+останова; подменю «Отладка» в меню ноды — точки на этой ноде. Тулов, актов, утверждений, эффекторов нет. `init`: состояние → настройки → публичные функции → подписки
 (все модули загружены, пауза мира и её снятие). Контекст захвата — только на время записи.
 Состояние в кадре — модель вкладки (показ); `restore_state` ничего не восстанавливает: перемотка не откатывает пульт."""
 from modules.recorder import model, schema, state
@@ -17,13 +17,16 @@ WORLD_RESUMED = 'world_resumed_atomic'
 
 def _settings(ctx):
     state.SETTINGS = schema.check(ctx.kernel_get_module_settings_atomic(schema.RecorderSettings))
+    model.set_values(**{model.UI: {'freeze_graph': state.SETTINGS.playback.freeze_graph_while_scrubbing}})
 
 
 def _public_functions(ctx):
     from kernel.modules import FUNCTION_ASYNC
-    from modules.recorder.public import api, playback, tabs
+    from modules.recorder.public import api, menu, playback, tabs
     for name, function, description, function_class in api.registrations():
         ctx.kernel_register_public_function_atomic(name, function, description, function_class)
+    for name, function, description in menu.FUNCTIONS:
+        ctx.kernel_register_public_function_atomic(name, function, description, FUNCTION_ASYNC)
     ctx.kernel_register_public_function_atomic('gui_custom_tab_call', tabs.gui_custom_tab_call,
                                                'действие на вкладке «Перемотка» в интерфейсе', FUNCTION_ASYNC)
     ctx.kernel_register_public_function_atomic('gui_playback_frames', playback.gui_playback_frames,
@@ -33,9 +36,9 @@ def _public_functions(ctx):
 
 
 def _public_names():
-    from modules.recorder.public import api
-    return tuple(name for name, *_ in api.registrations()) + ('gui_custom_tab_call', 'gui_playback_frames',
-                                                               'gui_playback_body')
+    from modules.recorder.public import api, menu
+    return tuple(name for name, *_ in api.registrations()) + tuple(name for name, *_ in menu.FUNCTIONS) + (
+        'gui_custom_tab_call', 'gui_playback_frames', 'gui_playback_body')
 
 
 def _subscriptions(ctx):

@@ -89,6 +89,9 @@ async def gui_custom_tab_call(tab, op, args, context, *, action=None):
         found = _args(args, 'id', 'enabled')
         api.recorder_toggle_breakpoint(found.get('id'), found.get('enabled'))
         return None
+    if op == 'whoami':
+        _args(args)
+        return {'window': playback.key_of(playback.window_of(context))}
     if op == 'breakpoint_kinds':
         _args(args)
         return kinds.kinds_value()

@@ -522,8 +522,7 @@ YAML: `entries: [{name, kind: file|dir, entries: […]}]`; у папки ниж�
 Форматы файлов и функций — арх gui §8 и справочный блок «Папка `.gui`»; разметка — `appendix_gui_settings_markup.md`. Всем модулям доступны разметка `#@` своего `settings.toml`, `.gui/about.toml` и `.gui/subtitles/` (рассказы о себе); ниже — сверх этого.
 
 - **Дерево файлов** (рабочая папка, диски), чтение и запись файлов из редактора — тулами модуля (`read_file` / `write_file`) лентой GUI-активности; своих файлов `.gui` для этого не нужно.
-- **Вкладка «Запись»** (только тулам записи, `tools = ["write*"]`) — `.gui/activity_settings/write.toml`: спрашивать перед записью, резервная копия.
-- **Пункт меню «Показать записанный файл»** (только тулам записи) — `.gui/activity_menu/`; функции пока нет — пункт выключен.
+- **[🔧 v26.151: решение владельца 30.10]** Вкладки у тулов записи и пункта «Показать записанный файл» нет: тул записи живёт секунды (к моменту, когда человек откроет вкладку, запись прошла), записанный файл виден в ленте тула и в дереве файлов. «Спрашивать перед записью» — позже, когда будет решено, как спрашивать человека.
 
 ## 8а. Публичные события
 
@@ -658,6 +657,9 @@ YAML: `entries: [{name, kind: file|dir, entries: […]}]`; у папки ниж�
 | имя | тип | за что отвечает | диапазон | умолчание |
 |---|---|---|---|---|
 | `[working_dir].override` | text | замена дефолтной working_dir | путь | пусто |
+| `[working_dir].default_name` | text | **[🔧 v26.149: решение владельца 30.10]** имя папки по умолчанию в «Документах» | имя без разделителей пути | `Intergentum` |
+| `[working_dir].seed` | bool | **[🔧 v26.149: решение владельца 30.10]** стартовые файлы в папку по умолчанию, которую модуль создал сам: из `data/workspace_seed/` модуля сначала всё из `root/`, затем поверх — подпапка языка системы (одноимённые файлы заменяются); существующая папка не трогается; файлы — актами `fs.*` | — | true |
+| `[working_dir].seed_default_language` | text | **[🔧 v26.149: решение владельца 30.10]** подпапка `data/workspace_seed/`, если подпапки языка системы нет | имя подпапки | `en` |
 | `[vdisks].startup` | таблицы | стартовые диски (имя/объём/кластер/видимость); глобальные, хозяин — модуль (**[🔧 v26.88]**) | — | `Ъ:\` 128МБ скрыт |
 | `[feed_projection].points` | таблицы | **[🔧 v26.53-cy]** декларативная конфигурация лентовых точек (лямбд нет — только то, что переваривают акты): на точку — `activity` (current / emitter / id), `path` (префикс), `access` (ro / rw), `chunk_types` (binary / text / all; деф. binary), `visible_when` (мета-ключ: absent / present / equals=значение), `on_write` (set ключ=значение / unset ключ). Дефолтная тройка: feed = {emitter, `/mnt/feed`, ro, binary}; temp = {current, `/mnt/temp`, rw, binary, visible_when forward_group absent, on_write unset forward_group}; results = {current, `/mnt/results`, rw, binary, visible_when forward_group present, on_write set forward_group=`[feed_projection].default_group`}. Тул, которому нужно иначе, задаёт свою структуру скоупом `with feed_projection(config)` (contextvars, как `virtual_drives_only`; сигнатуры ядерных fs-актов не трогаются) | — | тройка |
 | `[feed_projection].default_group` | text | название группы `forward_group` при записи в `/mnt/results` | строка | `Результаты` |

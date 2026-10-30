@@ -13,7 +13,7 @@ import * as K from '../stream/codec078/cursor.js';
 import { REC, TOP_LEVEL, BY_LABEL } from '../stream/frame/schema.js';
 import { parseHeader, parseBody, frameError } from '../stream/frame/frame.js';
 import { T } from '../stream/codec078/format.js';
-import { applyFilesI, applyFilesP } from './files.js';
+import { applyFilesState } from './files.js';
 import {
   KIND_BY_NAME, AF, AD, MD, CHUNK, AUTHOR_BY_NAME, upsertActivity, link, killActivity, beginReset, endReset,
   allocMessage, freeMessage, placeMessage, removeMessage, allocChunk, setChunkText, extendChunkText, rekeyChunk, addBody, refBody, unrefBody,
@@ -22,13 +22,21 @@ import {
 
 // → {ok: true, kind, number, records} | {ok: false, reason: 'gap'|'world', detail}
 // Ошибка формы — исключение.
-export async function applyFrameBytes(w, u8) {
+// pulseNumber — номер пустого кадра, если его сказал поток (пульс с номером); иначе null.
+export async function applyFrameBytes(w, u8, pulseNumber = null) {
   const opened = await K.openBody(u8);
   if (opened.end !== u8.length) throw frameError('trailing', `за блоком кадра ${u8.length - opened.end} лишних байт`);
   if (opened.empty) {
-    // Вырожденный P: «ничего не изменилось». Номер его знает только владелец контекста.
+    // Вырожденный P: «ничего не изменилось», но номер кадра контекста ядро сдвигает и на нём — база следующего
+    // настоящего P равна номеру последнего пустого. Номер известен — ставим его (старее нашего — уже было, мимо);
+    // не известен (голый пульс, пустой кадр записи) — это ровно следующий кадр: +1.
     w.epoch++;
-    return { ok: true, kind: 'P', number: null, records: 0, degenerate: true };
+    let number = null;
+    if (w.frame) {
+      number = pulseNumber === null ? w.frame.number + 1 : Math.max(w.frame.number, pulseNumber);
+      w.frame.number = number;
+    }
+    return { ok: true, kind: 'P', number, records: 0, degenerate: true };
   }
   return applyBody(w, opened.st);
 }
@@ -221,7 +229,7 @@ function applyGeneric(cx, label) {
       const f = rewindGeneric(st);
       const name = f[1];
       // дерево файлов — своя модель, не общий словарь состояний модулей
-      if (name === 'files') { if (f[2] === 'i') applyFilesI(w.files, f[3]); else applyFilesP(w.files, f[3]); return; }
+      if (name === 'files') { applyFilesState(w.files, f[2], f[3]); return; }
       let s = w.modules.get(name);
       if (!s || f[2] === 'i') { s = { i: undefined, p: [] }; w.modules.set(name, s); }
       if (f[2] === 'i') s.i = f[3]; else s.p.push(f[3]);
