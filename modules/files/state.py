@@ -42,6 +42,8 @@ VDISK_SALT = ''
 TREE = None
 TREE_ROOTS = None
 TREE_JOBS = None
+#: Предупреждения об описаниях папок, уже сказанные: `(путь, причина)` — раз на папку и причину.
+TREE_WARNED = None
 TREE_RUNNING = None
 #: Подписки модуля на события и обработчики запросов между мирами (снимает сам модуль в `unload`).
 SUBSCRIPTIONS = ()
@@ -84,11 +86,13 @@ PROJECTION = contextvars.ContextVar('files_feed_projection', default=None)
 def reset():
     global CTX, SETTINGS, PLATFORM, POINTS, SHADOWED, ACTS, ASSERTIONS, EFFECTORS, PUBLIC_FUNCTIONS, TOOLS, \
         TOOL_BODIES, TOOL_CONTRACTS, FILE_LOCKS, VDISKS, VDISK_HOLDERS, VDISK_DYING, VDISK_DUMPS, VDISK_RESTORE, \
-        VDISK_SALT, VDISK_WATCHES, SUBSCRIPTIONS, REQUEST_HANDLERS, TREE, TREE_ROOTS, TREE_JOBS, TREE_RUNNING
+        VDISK_SALT, VDISK_WATCHES, SUBSCRIPTIONS, REQUEST_HANDLERS, TREE, TREE_ROOTS, TREE_JOBS, TREE_RUNNING, \
+        TREE_WARNED
     CTX = None
     TREE = None
     TREE_ROOTS = ReadWriteDict('files.tree_roots')
     TREE_JOBS = AsyncLock('files.tree_jobs')
+    TREE_WARNED = ReadWriteDict('files.tree_warned')
     TREE_RUNNING = Atomic(0)
     SETTINGS = None
     PLATFORM = None

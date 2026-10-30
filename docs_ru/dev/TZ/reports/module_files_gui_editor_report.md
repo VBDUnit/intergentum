@@ -29,6 +29,14 @@
    аргументы — `const.true`.
 6. Правки карточек арх-дока — файлом владельцу (`CANON_EDITS_files_gui_editor.md`); письма сессиям gui и сжатия.
 
+7. **Описание папки** (второе письмо сессии gui 30.10): `.folder.toml` — `icon` и `sealed`.
+   - Запечатанная папка — флаг `8`, детей нет, внутрь модуль не заходит, события изнутри не смотрит.
+   - Значок: `looks` в I, операция `('look', id, байты, тип)` в P; байты — в цене записи.
+   - Описание и значок в дереве не показываются; правка — переоценка папки; битое — WARNING
+     `files.folder_descriptor_invalid`.
+   - Обход дерева — папка за папкой (`fs.dir.list` с временем), иначе запечатанную не обойти стороной.
+   - Тесты: запечатанная папка со значком, снятие значка, распечатывание, битое описание.
+
 ## Не сделано
 
 - Номера дерева записям вне модели не выдаются: класть их в модель мимо потолка `[snapshot_tree].max_entries` — ломать
@@ -57,7 +65,9 @@
 
 ## Новые имена
 
-- Публичная функция `get_tree_entry_path`.
+- Публичная функция `get_tree_entry_path`; описание папки `.folder.toml` (`icon`, `sealed`), флаг `FLAG_SEALED`,
+  операция `look`, ключ `looks`, оповещение `files.folder_descriptor_invalid`; `TreeModel.mark`, `inside_sealed`,
+  `icon_of`; `tree_scan.FolderMark`.
 - Аргумент `content` у `write_file`; аргумент `format` у `read_file` и `write_file`.
 - Ключи YAML: `not_text`, `changed`, `damaged`.
 - В коде: `TreeModel.lineage`, `tree_scan.entry_path`, `tree_scan.entry_id_of`, `tree_scan.entry_kind` (было
