@@ -15,7 +15,7 @@
 | События производные | 173 |
 | События модулей | 26 |
 | Ключи меты | 92 |
-| Настройки | 510 |
+| Настройки | 513 |
 | Оповещения | 232 |
 | Модули | 43 |
 | **Конфликты** | **46** |
@@ -2038,7 +2038,10 @@ _из §13 арх-доков модулей_
 | `watch.poll_ms` | docs_ru/canon/architecture/modules/architecture_module_clipboard.md | — |  |
 | `wave.ack_timeout_sec` | docs_ru/canon/architecture/modules/architecture_module_interroom.md | — |  |
 | `wave.max_payload_mb` | docs_ru/canon/architecture/modules/architecture_module_interroom.md | — |  |
+| `working_dir.default_name` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `working_dir.override` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
+| `working_dir.seed` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
+| `working_dir.seed_default_language` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `zones.thinking` | docs_ru/canon/architecture/modules/architecture_module_recognizer.md | — |  |
 
 ## Оповещения

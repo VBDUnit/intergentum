@@ -1961,7 +1961,10 @@ setting = [
     "watch.poll_ms",
     "wave.ack_timeout_sec",
     "wave.max_payload_mb",
+    "working_dir.default_name",
     "working_dir.override",
+    "working_dir.seed",
+    "working_dir.seed_default_language",
     "zones.thinking",
 ]
 
@@ -2258,7 +2261,7 @@ event_semantic = 44
 event_derived = 173
 event_module = 26
 meta_key = 92
-setting = 510
+setting = 513
 notification = 232
 module = 43
 conflicts = 46
