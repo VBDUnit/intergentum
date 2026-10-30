@@ -14,6 +14,8 @@
 `tool_call_probability`, вызов случайного объявленного тула; `native_calls` — такой вызов нативный, иначе текстом."""
 import re
 
+from modules.inference.providers.families import catalogs, family, openai_chat
+
 MODE_SCRIPT = 'script'
 MODE_CHATBOT = 'chatbot'
 #: Разбиение текста на слова с сохранением промежутков: склейка порций — ровно исходный текст.
@@ -92,3 +94,22 @@ def _estimate(request, portions):
     sent = sum(len(_WORDS.findall(_text(m.get('content', '')))) for m in request.get('messages', ()))
     received = sum(len(_WORDS.findall(e.get('text', ''))) for portion in portions for e in portion)
     return {'input': sent, 'output': received}
+
+
+class DummyFamily(family.Family):
+    """Дамми без сети: запрос виден тесту как есть, доставляет те же типы, что Chat Completions (стенд проверяет тот
+    же путь), доделывает ответ любым способом. Список моделей — `extra.models` провайдера: строка — только имя,
+    словарь — со сведениями (`ModelFacts`); по умолчанию — одна модель."""
+    name = 'DUMMY'
+    driver = family.DRIVER_LOCAL
+    native_types = openai_chat.IMAGE_TYPES
+    continuation_styles = frozenset(('autoprefill', 'prefix_flag', 'continue_final_message', 'prefill'))
+
+    def serialize(self, request, quirks):
+        return request                                    # значение на границе акта — словарь
+
+    def models(self, extra):
+        return [catalogs.ModelFacts.of_value(item) for item in extra.get('models') or ['dummy-model']]
+
+    def plan(self, request, options, rng, chunk_words):
+        return plan(request, options, rng, chunk_words)

@@ -22,6 +22,7 @@ from kernel.notifications import SEVERITY_WARNING
 
 from modules.gui import state
 from modules.gui.server.commands import FUNCTION, Refused
+from modules.gui.server.windows import RESERVED
 
 PREFIX = '/api/custom_tab/'
 CALL = 'gui_custom_tab_call'
@@ -70,6 +71,8 @@ class CustomTabIntents:
         op = args.get('op')
         if not isinstance(op, str) or not op:
             raise Refused('bad_command', 'op — непустая строка')
+        if op.startswith(RESERVED):
+            raise Refused('bad_command', f'op с «{RESERVED}» шлёт только сам gui (события вкладки и окна)')
         from modules.gui.server.actions import Action
         action = Action(self._server.calls)
         try:
@@ -82,4 +85,6 @@ class CustomTabIntents:
             raise
         finally:
             action.close()
+        self._server.windows.touch(command.session.id, tab.module, tab.name)
+        self._server.windows.apply_answer(tab.module, tab.name, value, command)   # ключ `playback` — окну вызова
         return {'value': value}

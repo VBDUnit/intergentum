@@ -3,11 +3,26 @@
  "data": [
   {
    "id": "llama-1992",
-   "state": "not-loaded"
+   "object": "model",
+   "type": "llm",
+   "state": "not-loaded",
+   "max_context_length": 32768
+  },
+  {
+   "id": "nomic-embed-905",
+   "object": "model",
+   "type": "embeddings",
+   "state": "not-loaded",
+   "max_context_length": 2048
   },
   {
    "id": "qwen-905",
-   "state": "loaded"
+   "object": "model",
+   "type": "vlm",
+   "state": "loaded",
+   "max_context_length": 262144,
+   "loaded_context_length": 19920,
+   "capabilities": ["tool_use"]
   }
  ]
 }

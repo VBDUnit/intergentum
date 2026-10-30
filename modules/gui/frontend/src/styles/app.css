@@ -537,6 +537,17 @@ body { background: var(--app-bg); }
 /* ── Палитры модулей ── */
 .shell-group { display: contents; }
 .shell-group[hidden] { display: none; }
+/* окно показывает запись модуля (app/playback.js): плашка мигает, пока окно не вернётся к живому миру */
+.playback-banner { display: inline-flex; align-items: center; gap: 8px; margin-left: 8px; padding: 2px 4px 2px 10px; border-radius: 999px;
+  background: color-mix(in oklab, var(--danger, hsl(5 70% 58%)) 22%, transparent); color: var(--ink); font: 12px/1.4 var(--font-body); white-space: nowrap; }
+.playback-banner[hidden] { display: none; }
+.playback-banner__text { animation: playback-blink 1.6s ease-in-out infinite; }
+@keyframes playback-blink { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .playback-banner__text { animation: none; } }
+.playback-banner__back { border: 0; border-radius: 999px; padding: 2px 10px; background: var(--bg-elev); color: var(--ink); font: inherit; cursor: pointer; }
+.playback-banner__back:hover { background: var(--line); }
+/* на время записи — поле ввода ленты недоступно: мир не настоящий */
+:root[data-playback] .fv__input { pointer-events: none; opacity: 0.4; }
 /* вкладка модуля (custom-tabs/custom-tabs.js): код модуля во всю вкладку */
 .ctab { background: var(--app-bg); display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .ctab__host { flex: 1; min-height: 0; overflow: auto; position: relative; }

@@ -13,7 +13,7 @@
 
 М-5: сообщение рождается с `inference.token_receiving = true`; перещёлкивание в `false` — вместе с паспортом
 `inference.usage` одной операцией меты, последним изменением. Ключи — полулокальные инференса (вердикт И5)."""
-from kernel.activities import MessageNotFoundError
+from kernel.activities import KEEP_META, MessageNotFoundError
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_SEMILOCAL
@@ -71,6 +71,8 @@ class AnswerWriter:
                 self._tool_call(event)
             elif kind == 'tool_call_raw':
                 self._raw_call(event['name'], event['arguments_text'])
+            elif kind == 'retag':
+                self._retag(event['field'])
 
     def finish(self, usage, *, interrupted=False):
         """М-5: паспорт и перещёлкивание одной операцией меты — последнее изменение сообщения."""
@@ -133,6 +135,29 @@ class AnswerWriter:
             return
         extra = ((view.STAMP_KEY, self._stamp),) if field == view.FIELD_THINKING else ()
         self._put(self._chunk(field, text, extra))
+        self._field = field
+
+    def _retag(self, field):
+        """Уже записанный текст `content` этого ответа — на самом деле размышление (одинокий закрывающий тег,
+        `pipeline/reasoning_tags.py`): одной заменой содержимого чанки поля `content` становятся одним чанком `field`
+        на месте первого из них; прочие чанки и мета сообщения — как были."""
+        if self.message_id is None:
+            return
+        chunks = self._ctx.kernel_get_message_atomic(self._agent, self.message_id).chunks_non_atomic()
+        texts = [chunk.text for chunk in chunks if view.chunk_value(chunk, view.FIELD_KEY) == view.FIELD_CONTENT]
+        if not texts:
+            return
+        extra = ((view.STAMP_KEY, self._stamp),) if field == view.FIELD_THINKING else ()
+        merged = self._chunk(field, ''.join(texts), extra)
+        out = []
+        for chunk in chunks:
+            if view.chunk_value(chunk, view.FIELD_KEY) != view.FIELD_CONTENT:
+                out.append(chunk)
+            elif merged is not None:
+                out.append(merged)
+                merged = None
+        self._ctx.kernel_replace_message_content_atomic(self._agent, self.message_id, Message(out, author=self._agent),
+                                                       KEEP_META)
         self._field = field
 
     def _signature(self, value):

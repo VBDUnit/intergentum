@@ -658,7 +658,17 @@ export function createMockSource(opts = {}) {
     [INTENT.PALETTE_TARGETS]: (args) => palettes.targets(args),
     [INTENT.PALETTE_DROP]: (args) => palettes.drop(args),
     [INTENT.ABOUT]: () => about.about(),
-    [INTENT.CUSTOM_TAB_CALL]: (args) => customTabs.call(args),
+    // вкладки модулей: вызов, события, воспроизведение записи (как gui: ключ playback в ответе модуля — окну уведомление)
+    [INTENT.CUSTOM_TAB_CALL](args) {
+      const r = customTabs.call(args);
+      const answer = r.status === STATUS.DONE && r.value ? r.value.value : null;
+      if (answer && typeof answer === 'object' && 'playback' in answer) notices.push({ kind: NOTICE.PLAYBACK, value: answer.playback ? { module: args.module, ...answer.playback, check_s: 2 } : null });
+      return r;
+    },
+    [INTENT.CUSTOM_TAB_EVENT]: (args) => customTabs.event(args),
+    [INTENT.PLAYBACK_FRAMES]: (args) => customTabs.frames(args),
+    [INTENT.PLAYBACK_LEAVE]() { customTabs.leave(); notices.push({ kind: NOTICE.PLAYBACK, value: null }); return { status: STATUS.DONE, value: {} }; },
+    [INTENT.BYE]: () => ({ status: STATUS.DONE, value: {} }),
     // файлы: дерево и чтение — модуль файлов; файлы настроек файловым тулам закрыты (канон) — только тулами настроек
     [INTENT.FS_LIST]: (args) => fs.list(args),
     [INTENT.FS_READ]: noSettings((args) => fs.read(args, makePng)),
@@ -1051,6 +1061,13 @@ export function createMockSource(opts = {}) {
     return assemble('I', records);
   }
 
+  // I-кадр мира «в запись» модуля-образца перемотки: без следов в живом потоке (номер кадра, очередь записей, тела
+  // кадра — как были)
+  function recordFrame() {
+    const keep = { number, pending, frameBodies };
+    try { return frameI(); } finally { number = keep.number; pending = keep.pending; frameBodies = keep.frameBodies; }
+  }
+
   function assemble(kind, records) {
     number++;
     const header = B.header({ kind, number, base: kind === 'I' ? null : number - 1, timeUs: nowUs(), bodiesPolicy: 'skip' });
@@ -1087,6 +1104,8 @@ export function createMockSource(opts = {}) {
     stats.records += records.length;
     emit(assemble('P', records), 'P');
     flushNotices();
+    // «запись» модуля-образца перемотки: I-кадр мира на позиции (после кадра такта — номера тел у него свои)
+    if (customTabs.wantsFrame()) customTabs.keepFrame(recordFrame());
   }
 
   // --- начальный мир -------------------------------------------------------------------------------------------

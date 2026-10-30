@@ -5,12 +5,16 @@
 
    Модель складывается из кадров состояния модуля: I — { v, model }, P — { v, set }; api.module — { i, p } с последнего
    I, событие 'state' — на каждый новый кадр. Действия — api.call(op, args); ответ ждать не нужно: новое приедет кадром.
-   Ползунок двигается здесь сам, модулю уходит seek при отпускании (onChange), а не на каждое движение. */
+   Ползунок двигается здесь сам, модулю уходит seek при отпускании (onChange), а не на каждое движение.
+   «Смотреть этот момент» — окно показывает запись модуля (ответ с ключом playback), ползунок двигает момент записи;
+   «Живой мир» — назад. */
 
 const TEXTS = {
   pause: { ru: 'Пауза', en: 'Pause' },
   resume: { ru: 'Пуск', en: 'Run' },
   add: { ru: 'Точка останова здесь', en: 'Breakpoint here' },
+  watch: { ru: 'Смотреть этот момент', en: 'Watch this moment' },
+  live: { ru: 'Живой мир', en: 'Live world' },
   breakpoints: { ru: 'Точки останова', en: 'Breakpoints' },
   none: { ru: 'нет', en: 'none' },
   paused: { ru: 'на паузе', en: 'paused' },
@@ -48,6 +52,8 @@ export function mount(host, api) {
 
   const toggle = Button.lease();
   const add = Button.lease();
+  const watch = Button.lease();
+  let watching = false;               // окно показывает запись (ответ модуля с ключом playback)
   const state = api.el('span', 'tl__pos', top);
   const sliderBox = api.el('div', 'tl__slider', line);
   const pos = api.el('span', 'tl__pos', line);
@@ -57,10 +63,13 @@ export function mount(host, api) {
   const act = async (op, args) => {
     const r = await api.call(op, args);
     note.textContent = r && r.status === 'done' ? '' : tx('failed') + ((r && (r.text || r.reason)) || '');
+    const v = r && r.status === 'done' ? r.value : null;
+    if (v && typeof v === 'object' && 'playback' in v) { watching = !!v.playback; paint(); }
   };
   toggle.mount(top, { label: '', onClick: () => act(model.paused ? 'resume' : 'pause') });
   top.prepend(toggle.node);
   add.mount(top, { label: '', variant: 'ghost', onClick: () => act('breakpoint_add', { position: model.position }) });
+  watch.mount(top, { label: '', variant: 'ghost', onClick: () => act(watching ? 'live' : 'watch', { position: model.position }) });
   slider.mount(sliderBox, { min: 0, max: 120, step: 1, value: 0,
     onInput: (v) => { dragging = true; pos.textContent = `${Math.round(v)} / ${model.length ?? 0}`; },
     onChange: (v) => { dragging = false; act('seek', { position: Math.round(v) }); } });
@@ -68,6 +77,7 @@ export function mount(host, api) {
   function paint() {
     toggle.update({ label: tx(model.paused ? 'resume' : 'pause'), variant: model.paused ? 'primary' : 'ghost' });
     add.update({ label: tx('add') });
+    watch.update({ label: tx(watching ? 'live' : 'watch') });
     state.textContent = tx(model.paused ? 'paused' : 'running');
     if (!dragging) {
       slider.update({ max: model.length ?? 0, value: model.position ?? 0 });
@@ -93,7 +103,7 @@ export function mount(host, api) {
     destroy() {
       offState(); offLang();
       for (const c of chips) Chip.release(c);
-      Button.release(toggle); Button.release(add); Slider.release(slider);
+      Button.release(toggle); Button.release(add); Button.release(watch); Slider.release(slider);
     },
   };
 }

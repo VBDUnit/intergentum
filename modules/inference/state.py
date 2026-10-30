@@ -18,8 +18,9 @@ from sync.collections_concurrent import ConcurrentDict, ConcurrentQueue
 BUSY = 'busy'
 RECHECK = 'recheck'
 #: Список моделей поставщика (`DISCOVERED`, вердикт 9 к отчёту 2.2): имена, момент опроса (монотонные секунды —
-#: срок внешней среды), был ли опрос перезапросом по промаху селектора (такой — раз за срок).
-ModelList = collections.namedtuple('ModelList', ('names', 'at', 'on_miss'))
+#: срок внешней среды), был ли опрос перезапросом по промаху селектора (такой — раз за срок), сведения о моделях —
+#: имя → `ModelFacts` (живой слой карточки, ТЗ 2.2д §2).
+ModelList = collections.namedtuple('ModelList', ('names', 'at', 'on_miss', 'facts'))
 
 
 class StreamRecord:
@@ -54,6 +55,8 @@ CARDS = ()
 DROPPED = ConcurrentDict('inference-sampling-dropped')
 DISCOVERED = ConcurrentDict('inference-discovered-models')
 DISCOVERY_FAILED = ConcurrentDict('inference-discovery-failed')
+#: Записи оператора `[models.<имя>]`, о промахе которых уже сказано (раз на запись за жизнь модуля).
+OVERRIDES_WARNED = ConcurrentDict('inference-overrides-warned')
 STREAMS = ConcurrentDict('inference-open-streams')
 GUI_TEMPLATE = {}
 GUI_TEXTS = {}
@@ -78,7 +81,7 @@ POLITICS_ORDER = ConcurrentQueue('inference-politics-order')
 
 def reset():
     global CTX, SETTINGS, PROVIDERS, DIALECTS, LOCKS, TASKS, SUBSCRIPTIONS, ACTS, TOOLS, FUNCTIONS, EVENTS, BANKS
-    global PROVIDER_STATS, SAMPLING, CARDS, DROPPED, DISCOVERED, DISCOVERY_FAILED, STREAMS, GUI_TEMPLATE, GUI_TEXTS, EPOCH, WATCHDOG_HITS
+    global PROVIDER_STATS, SAMPLING, CARDS, DROPPED, DISCOVERED, DISCOVERY_FAILED, OVERRIDES_WARNED, STREAMS, GUI_TEMPLATE, GUI_TEXTS, EPOCH, WATCHDOG_HITS
     global ORPHANS, PAUSED, RESUME_WAITER, RESTORED, WATCHDOG, CLOSING, RIGHTS_BLIND
     global POLICY_GLOBAL, POLICY_PROVIDERS, POLITICS_ADDITIONS, POLITICS_WARNED, POLITICS_FORMS, POLITICS_ORDER
     CTX = None
@@ -99,6 +102,7 @@ def reset():
     DROPPED = ConcurrentDict('inference-sampling-dropped')
     DISCOVERED = ConcurrentDict('inference-discovered-models')
     DISCOVERY_FAILED = ConcurrentDict('inference-discovery-failed')
+    OVERRIDES_WARNED = ConcurrentDict('inference-overrides-warned')
     STREAMS = ConcurrentDict('inference-open-streams')
     GUI_TEMPLATE = {}
     GUI_TEXTS = {}

@@ -17,6 +17,15 @@
 //   {type:'pack', …}  — изменения (см. buildPack);  {type:'body', req, ok, bytes|error}
 //   {type:'reply', req, status, reason, text, value}  — ответ бекенда на команду (разобран из 078)
 //   {type:'notice', kind, value}  — уведомление модуля gui без запроса (разобрано из 078)
+//
+// Воспроизведение записи модуля (решение владельца 30.10; бекенд — server/windows.py): уведомление playback
+// { module, recording, position, title, check_s } — окно показывает запись вместо живого мира; null — снова живой.
+// На время записи живой источник остаётся подключённым (уведомления, команды), его кадры идут в отдельный живой мир
+// (wLive), а на экране — мир из кадров, которые ядро тянет командой playback_frames { fresh } (fresh — мир не из этой
+// записи, начать с I). Из живого мира в пачку идут только состояния модулей: модели вкладок — пульты, не мир, и на
+// время записи они живые. Запрос один в полёте: новая позиция, пока ответ не пришёл, — следующий запрос после него (ответы применяются все, по
+// порядку: курсор держит бекенд). Стоим на месте — раз в check_s тот же запрос: «запись жива?». Выход — новый мир и
+// I-кадр живого источника. Тела чанков записи — у источника по знаку с пометкой записи.
 
 import { createWorld, takeChanges, sweepGhosts, nextGhostDueMs, freeGhost, AF, AD, MD, CHUNK, BODY, chunkText, plainValue } from './world.js';
 import { META_AREA } from '../stream/frame/schema.js';
@@ -54,11 +63,18 @@ export function createCore(post) {
   };
   const note = (level, text) => { log.push({ t: Date.now(), level, text }); if (log.length > LOG_KEEP) log.shift(); };
 
-  function startSource(cfg) {
-    if (source) source.stop();
+  // Новый мир с нуля (смена источника, вход в запись и выход из неё): у зеркала — новый мир, ленты — заново.
+  function freshWorld() {
     w = createWorld();
     worldSeq++;
     subs.forEach((s) => { s.slot = -1; });
+    fsFresh.clear(); for (const id of fsWatch) fsFresh.add(id);
+  }
+
+  function startSource(cfg) {
+    if (source) source.stop();
+    leavePlayback(false);
+    freshWorld();
     Object.assign(st, { frames: 0, iFrames: 0, pFrames: 0, degenerate: 0, bytes: 0, applyMs: 0, applyMax: 0, anomalies: 0, errors: 0, gaps: 0 });
     if (cfg.kind === 'backend') {
       source = createBackendSource(cfg);
@@ -75,15 +91,98 @@ export function createCore(post) {
   async function onNotice(u8) {
     try {
       const n = u8 instanceof Uint8Array ? await decodeNotice(u8) : u8;
+      // «живой мир» приходит пустым значением (null из 078 канал отдаёт и как {}): запись — только с модулем
+      const spec = (v) => (v && typeof v === 'object' && v.module ? v : null);
+      if (n.kind === 'playback') onPlayback(spec(n.value));
+      else if (n.kind === 'hello' && n.value && 'playback' in n.value) onPlayback(spec(n.value.playback));
       post({ type: 'notice', kind: n.kind, value: n.value });
     } catch (e) { note('error', `уведомление не разобрано: ${e.message}`); }
+  }
+
+  // --- воспроизведение записи -----------------------------------------------------------------------------------
+
+  let playback = null;            // { spec, busy, again, fresh, timer }
+  let wLive = null;               // живой мир на время записи: из него — состояния модулей (пульты вкладок)
+  let playbackReq = 1 << 30;      // номера своих команд (не пересекаются с командами главного потока)
+  // значения 078 записи (строка, число, словарь…) — сравнение по строению
+  const sameValue = (a, b) => {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+    const ka = Object.keys(a), kb = Object.keys(b);
+    return ka.length === kb.length && ka.every((k) => sameValue(a[k], b[k]));
+  };
+  const sameRecording = (a, b) => !!a && !!b && a.module === b.module && sameValue(a.recording, b.recording);
+
+  function onPlayback(spec) {
+    if (!spec) { leavePlayback(true); return; }
+    if (playback && sameRecording(playback.spec, spec)) {
+      playback.spec = spec;
+      pullFrames();
+      return;
+    }
+    if (!playback) note('info', `воспроизведение записи модуля ${spec.module}`);
+    clearTimeout(playback && playback.timer);
+    playback = { spec, busy: false, again: false, fresh: true, timer: 0 };
+    if (!wLive) wLive = w;          // живой мир остаётся — его кадры идут дальше, пульты модулей не прыгают
+    freshWorld();
+    schedulePack();
+    pullFrames();
+  }
+
+  // live — вернуться к живому миру (новый мир и I-кадр живого источника); false — источник и так меняется
+  function leavePlayback(live) {
+    if (!playback) return;
+    clearTimeout(playback.timer);
+    playback = null;
+    wLive = null;
+    if (!live) return;
+    note('info', 'воспроизведение кончилось: живой мир');
+    freshWorld();
+    schedulePack();
+    if (source) source.requestI();
+  }
+
+  async function pullFrames() {
+    const pb = playback;
+    if (!pb) return;
+    if (pb.busy) { pb.again = true; return; }
+    pb.busy = true;
+    clearTimeout(pb.timer);
+    try {
+      for (;;) {
+        pb.again = false;
+        const req = ++playbackReq;
+        const r = await decodeReply(await source.command(encodeCommand({ requestId: req, intent: 'playback_frames', args: { fresh: pb.fresh } })));
+        if (playback !== pb) return;
+        if (r.status !== 'done') { note('warn', `кадры записи: ${r.reason || r.status} ${r.text || ''}`); break; }
+        const v = r.value || {};
+        if (v.gone) { leavePlayback(true); return; }
+        pb.fresh = false;
+        for (const u8 of v.frames || []) {
+          const res = await applyFrameBytes(w, u8);
+          if (playback !== pb) return;
+          if (!res.ok) { note('warn', `запись: разрыв цепочки (${res.detail}) — заново с I`); pb.fresh = true; pb.again = true; break; }
+        }
+        schedulePack();
+        if (!v.more && !pb.again) break;
+      }
+    } catch (e) {
+      if (playback === pb) note('error', `кадры записи: ${e.message}`);
+    } finally {
+      if (playback === pb) {
+        pb.busy = false;
+        const s = Math.max(1, Number(pb.spec.check_s) || 2);
+        pb.timer = setTimeout(pullFrames, s * 1000);   // «запись жива?» и новые кадры, если модуль дописал
+      }
+    }
   }
 
   async function onFrame(u8) {
     const t0 = performance.now();
     let r;
     try {
-      r = await applyFrameBytes(w, u8);
+      // окно показывает запись — живые кадры идут в живой мир (из него — пульты модулей); на экране — запись
+      r = await applyFrameBytes(playback && wLive ? wLive : w, u8);
     } catch (e) {
       st.errors++;
       note('error', `кадр не применён: ${e.message}; прошу I-кадр`);
@@ -147,7 +246,7 @@ export function createCore(post) {
   }
 
   function buildPack() {
-    const ch = takeChanges(w);
+    const ch = takeChanges(w, playback && wLive ? wLive : w);
     const A = w.A;
     // Активности: строки «как есть сейчас» для изменённых. Числа — typed arrays (передача владения).
     const n = ch.acts.length;
@@ -339,7 +438,8 @@ export function createCore(post) {
     if (B.state[b] !== BODY.DEFERRED && B.state[b] !== BODY.FAILED) { post({ type: 'body', req, ok: false, error: `тело в состоянии ${B.state[b]}` }); return; }
     B.state[b] = BODY.FETCHING;
     try {
-      const bytes = await source.fetchBody(B.token[b]);
+      const bytes = playback && source.fetchPlaybackBody
+        ? await source.fetchPlaybackBody(B.token[b], C.hint[c]) : await source.fetchBody(B.token[b]);
       if (B.used[b] && B.sgen[b] === bsgen) { B.state[b] = BODY.HERE; B.data[b] = bytes; }
       const copy = bytes.slice();
       post({ type: 'body', req, ok: true, bytes: copy }, [copy.buffer]);

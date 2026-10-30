@@ -173,15 +173,16 @@ function takeModules(w) {
   return { reset, set, frames };
 }
 
-// Забрать накопленное и сбросить. Потребитель один (мост к главному потоку).
-export function takeChanges(w) {
+// Забрать накопленное и сбросить. Потребитель один (мост к главному потоку). modulesFrom — мир, из которого брать
+// состояния модулей (окно показывает запись: пульты модулей — по живому миру, world/core.js).
+export function takeChanges(w, modulesFrom = w) {
   const out = {
     epoch: w.epoch, resets: w.resets,
     acts: w.dirtyActs.filter((a) => w.A.used[a]), msgs: w.dirtyMsgs.filter((m) => w.M.used[m]),
     goneActs: w.goneActs, goneMsgs: w.goneMsgs,
     notifications: w.newNotes,
     globals: takeGlobals(w),
-    modules: takeModules(w),
+    modules: takeModules(modulesFrom),
   };
   // Флаги снимаем после копирования списков: потребитель читает их через w.A.dirty / w.M.dirty — поэтому отдаём копии.
   out.actFlags = out.acts.map((a) => w.A.dirty[a]);

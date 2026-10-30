@@ -85,7 +85,7 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
         return None, REASON_EMPTY, None
     style = None
     if continuation and out[-1]['role'] == ROLE_ASSISTANT and _continuable(agent_id, *last):
-        if not families.continues(provider.family, info.continuation_style):
+        if not families.family_of(provider.family).continues(info.continuation_style):
             return None, REASON_CONTINUATION_UNAVAILABLE, last[0].id
         style = info.continuation_style
         anchor = last[0].id

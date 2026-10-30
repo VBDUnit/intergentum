@@ -62,13 +62,14 @@ def is_slot(message, values=None):
 
 
 def chunk_text(chunk, forms=None):
-    """Текст чанка для модели: форма политики (нативное вложение здесь — видимым именем), без формы — текстовый как
-    есть, бинарный видимым именем; выброшенный — `None`."""
+    """Текст чанка для модели: форма политики (нативное вложение здесь — видимым именем; подпись о конвертации —
+    строкой перед ним), без формы — текстовый как есть, бинарный видимым именем; выброшенный — `None`."""
     form = forms.get(str(chunk.id)) if forms else None
     if form is not None:
         if form.kind == FORM_DROP:
             return None
-        return form.name if form.kind == FORM_NATIVE else form.text
+        text = form.name if form.kind == FORM_NATIVE else form.text
+        return form.note + '\n' + text if form.note else text
     text = getattr(chunk, 'text', None)
     return text if text is not None else chunk.visible_name
 
@@ -85,6 +86,8 @@ def content(message, forms=None):
     for chunk in message.chunks:
         form = forms.get(str(chunk.id)) if forms else None
         if form is not None and form.kind == FORM_NATIVE:
+            if form.note:
+                texts.append(form.note)
             if texts:
                 parts.append({'type': 'text', 'text': '\n'.join(texts)})
                 texts = []

@@ -38,6 +38,7 @@ from modules.gui.server.transport import Transport
 from modules.gui.server.uploads import Uploads
 from modules.gui.server.tool_views import ViewSourceRoutes
 from modules.gui.server.viewers import ViewerRoutes
+from modules.gui.server.windows import Windows
 
 #: Класс доклада о поломке обработки запроса (ответ архитектора на В14): это код тела тула `launch_gui`.
 REQUEST_ERROR_KIND = 'tool_body_error'
@@ -88,12 +89,19 @@ class GuiServer:
         ViewSourceRoutes(ctx, self._transport, self.static, self._timeout).register(self.routes)
         ViewSourceRoutes(ctx, self._transport, self.static, self._timeout, custom_tabs.PREFIX,
                          custom_tabs.tab_by_id).register(self.routes)
+        self.windows = Windows(ctx, self, contracts)
+        self.windows.register(self.commands, self.routes)
         custom_tabs.CustomTabIntents(ctx, self, contracts).register(self.commands)
 
     def _on_tick(self):
         """Такт трансляции: ловля итогов вызовов и выброс загрузок ушедших окон."""
         self.calls.check()
         self.uploads.sweep()
+        self.windows.tick()
+
+    async def transport_send(self, session, status, headers, data, more):
+        """Порция ответа запроса своим транспортом и сроком отдачи (маршруты вне `Routes`: тела записи)."""
+        return await self._transport.send(session, status, headers, data, more, self._timeout)
 
     def is_alive(self):
         return self._alive
@@ -141,7 +149,8 @@ class GuiServer:
                 'language_next': pending.get('kernel_language'),
                 'look': look_of(settings),
                 'lan_urls': [], 'qr': None, 'caps': self.reach.snapshot(), 'viewers': viewers.registry_value(),
-                'tool_views': tool_views.registry_value(), 'custom_tabs': custom_tabs.registry_value()}
+                'tool_views': tool_views.registry_value(), 'custom_tabs': custom_tabs.registry_value(),
+                'playback': self.windows.playback_of(session.id)}
 
     def agents_in_zone(self):
         """Сколько живых агентов в зоне интерфейса."""
