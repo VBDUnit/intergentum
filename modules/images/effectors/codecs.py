@@ -6,7 +6,9 @@
 Растровые декодеры отдают все кадры (gif, apng) одним сырым чанком; маршрутизируемы — из них менеджер строит цепочки
 вида «png → сырьё → jpeg». Векторные (`routable=false`): выход растёт с заданным размером, растеризация — только явным
 тулом; emf и wmf сначала переводятся в svg. `decoder_image_jpeg` принимает `scale` — дешёвая миниатюра без полного
-декода."""
+декода. Декодеры форматов с EXIF (пометку поворота либа читает только у jpeg) принимают `auto_orient`, умолчание — да
+(решение владельца 30.10): сырьё, которое маршрутизатор строит для инференса и сжатия, стоит прямо; тулы передают
+`false` — файл как есть."""
 from kernel.multimodal import EXECUTION_POOL_ONLY, Converter, Decoder, Encoder, Field
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from modules.images import formats, raw
@@ -16,7 +18,8 @@ from modules.images.lib import microimg
 
 class DecodeSession(ImageSession):
     async def run(self, input, parameters):
-        image = microimg.decode(await body(input), scale=parameters.get('scale', 1))
+        image = microimg.decode(await body(input), scale=parameters.get('scale', 1),
+                                auto_orient=parameters.get('auto_orient', False))
         return raw.to_chunk(image)
 
 
@@ -96,6 +99,8 @@ def effectors(settings):
         parameters = [native_field(native)]
         if fmt.name == 'jpeg':
             parameters.append(Field('scale', 'int', default=1))
+        if fmt.name in formats.EXIF_FORMATS:
+            parameters.append(Field('auto_orient', 'bool', default=True))
         made.append(Decoder(name=f'decoder_image_{fmt.name}', session=DecodeSession, input_types=(fmt.hint,),
                             output_types=formats.RAW_HINTS, parameters=tuple(parameters), routable=True, lossy=False,
                             **common))

@@ -36,7 +36,7 @@ from sync.locks import Lock
 DIR, FILE, LINK, WORKDIR, VOLUME = 'd', 'f', 'l', 'w', 'v'
 CONTAINERS = frozenset((DIR, WORKDIR, VOLUME))
 ROOTS = frozenset((WORKDIR, VOLUME))
-FLAG_HIDDEN, FLAG_READONLY, FLAG_CUT = 1, 2, 4
+FLAG_HIDDEN, FLAG_READONLY, FLAG_CUT, FLAG_SEALED = 1, 2, 4, 8
 #: Длина показываемого имени: длиннее — `NAME_LIMIT - 1` знаков и многоточие, флаг `FLAG_CUT`.
 NAME_LIMIT = 512
 ELLIPSIS = '…'
@@ -45,13 +45,13 @@ ENTRY_COST = 72
 #: Корни в кадре — раньше всех; порядок корней: рабочая папка, потом диски по имени.
 ROOT_PARENT = 0
 
-ADDED, CHANGED, MOVED, REMOVED, UNSTORED = '+', '~', '>', '-', 'u'
+ADDED, CHANGED, MOVED, REMOVED, UNSTORED, LOOK = '+', '~', '>', '-', 'u', 'look'
 RESET, MORE = 'reset', 'n'
 
 
 class _Node:
     __slots__ = ('id', 'parent', 'kind', 'name', 'size', 'created', 'modified', 'flags', 'children', 'unstored',
-                 'rec', 'price', 'ordered')
+                 'rec', 'price', 'ordered', 'look', 'icon')
 
     def __init__(self, node_id, parent, kind, name, size, created, modified, flags):
         self.id = node_id
@@ -65,6 +65,8 @@ class _Node:
         self.children = {} if kind in CONTAINERS else None
         self.unstored = 0
         self.ordered = None                  # кеш детей в порядке обхода: сброс при смене состава или имён
+        self.look = None                     # значок папки из описания: (байты, тип) либо None
+        self.icon = None                     # имя файла значка в папке (описание и значок в дереве не показываются)
         self.touch()
 
     def touch(self):
@@ -72,7 +74,7 @@ class _Node:
         ядра."""
         name, cut = display_name(self)
         self.rec = (self.id, self.parent, self.kind, name, self.size, self.created, self.modified, self.flags | cut)
-        self.price = ENTRY_COST + len(name.encode('utf-8'))
+        self.price = ENTRY_COST + len(name.encode('utf-8')) + (len(self.look[0]) if self.look else 0)
 
 
 class _View:
@@ -212,6 +214,43 @@ class TreeModel:
             node = self._nodes.get(node_id)
             return None if node is None else node.kind
 
+    def mark(self, node_id, sealed, look, icon):
+        """Описание папки (письмо сессии gui 30.10): «запечатана» — флаг `FLAG_SEALED`, значок — `(байты, тип)` или
+        `None`, имя файла значка. Только у обычной папки; не менялось — журнал не пишется."""
+        with self._held():
+            node = self._nodes.get(node_id)
+            if node is None or node.kind != DIR:
+                return
+            node.icon = icon
+            flags = node.flags | FLAG_SEALED if sealed else node.flags & ~FLAG_SEALED
+            changed_flags = flags != node.flags
+            changed_look = look != node.look
+            if not changed_flags and not changed_look:
+                return
+            node.flags, node.look = flags, look
+            node.touch()
+            if changed_flags:
+                self._log((CHANGED, node.id))
+            if changed_look:
+                self._log((LOOK, node.id))
+
+    def inside_sealed(self, root_id, parts):
+        """Путь (имена от корня) лежит внутри запечатанной папки — события оттуда дереву не нужны."""
+        with self._held():
+            node = self._nodes.get(root_id)
+            for part in parts[:-1]:
+                if node is None or not node.children:
+                    return False
+                node = self._nodes.get(node.children.get(part))
+                if node is not None and node.flags & FLAG_SEALED:
+                    return True
+            return False
+
+    def icon_of(self, node_id):
+        with self._held():
+            node = self._nodes.get(node_id)
+            return None if node is None else node.icon
+
     def put(self, parent_id, name, kind, size, created, modified, flags):
         """Ребёнок папки появился или изменился → его id (`None` — папки нет либо модель полна: тогда ребёнок
         засчитан в невзятые). Смена вида (файл ↔ папка) — удаление и новая запись."""
@@ -227,6 +266,7 @@ class TreeModel:
             node = self._nodes[existing]
             if node.kind == kind:
                 created = node.created if not created else created
+                flags |= node.flags & FLAG_SEALED       # «запечатана» ставит описание папки (`mark`), не обход
                 if (node.size, node.created, node.modified, node.flags) != (size, created, modified, flags):
                     node.size, node.created, node.modified, node.flags = size, created, modified, flags
                     node.touch()
@@ -383,8 +423,10 @@ class TreeModel:
             if count:
                 view.more[node.id] = count
                 more.append((node.id, count))
+        looks = [[node_id, nodes[node_id].look[0], nodes[node_id].look[1]] for node_id in included
+                 if nodes[node_id].look is not None]
         body = {'budget': budget, 'used': used, 'cut': bool(more), 'seq': self._seq, 'entries': entries,
-                'more': more}
+                'more': more, 'looks': looks}
         self._composed = (self._seq, body, dict(included), dict(view.more))
         return dict(body)
 
@@ -477,6 +519,13 @@ class TreeModel:
                 self._exclude(view, op[3])
             elif kind == UNSTORED:
                 touched.add(op[1])
+            elif kind == LOOK:
+                node = nodes.get(op[1])
+                if node is not None and node.id in included:
+                    price = cost(node)
+                    view.used += price - included[node.id]
+                    included[node.id] = price
+                    out.append(_look_op(node))
         for folder in touched:
             node = nodes.get(folder)
             if node is None or folder not in included:
@@ -496,6 +545,8 @@ class TreeModel:
         view.included[node.id] = price
         view.used += price
         out.append((ADDED, record(node)))
+        if node.look is not None:
+            out.append(_look_op(node))
 
     def _exclude(self, view, ids):
         for node_id in ids:
@@ -525,6 +576,11 @@ class TreeModel:
         with self._held():
             return {'entries': len(self._nodes), 'roots': len(self._roots), 'journal': len(self._journal),
                     'seq': self._seq, 'contexts': len(self._views)}
+
+
+def _look_op(node):
+    """Операция P «значок папки»: поставить `(look, id, байты, тип)` или снять `(look, id, None, None)`."""
+    return (LOOK, node.id) + (tuple(node.look) if node.look is not None else (None, None))
 
 
 def sent_seq(prev_i, prev_p_list):

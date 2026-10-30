@@ -7,30 +7,26 @@
   режим «авто» и легенда — `modules.images.ascii`.
 - `processor_image_apply` — один обработчик на все операции с инструкцией `steps` (канон 043), за один проход.
 - `processor_image_fit` (доводчик под пределы), `processor_image_collage` и `processor_image_storyboard`
-  (раскадровка анимации в неподвижную сетку) — в пуле воркеров: им нужны декод и
-  кодирование, а кодеки исполняются только вне процесса системы, и звать другие эффекторы эффектор не может — поэтому
-  весь план (декод, уменьшение, кодирование) — в одном сеансе воркера. Картинка уже в пределах — доводчик отдаёт
-  входной чанк как есть (сигнал остановки рекурсии политики).
+  (раскадровка анимации в неподвижную сетку) — только сырьё → сырьё, в пуле воркеров (тяжёлая работа с пикселями);
+  декод и кодирование вокруг них ставят правила политик инференса и сжатия цепочкой (арх §6, решение владельца
+  30.10). Сырьё уже в пределах — доводчик отдаёт входной чанк как есть (сигнал остановки цепочки).
 - Генераторы полотна, диаграммы и графика — структура → сырьё `bgra8`."""
-import dataclasses
 import math
 
 from kernel.entities.chunks import TextChunk
 from kernel.multimodal import (EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, AsyncSingleShotSession, Converter,
                                Field, Generator, Processor, Schema)
-from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from modules.images import ascii, formats, measure, ops, raw, render, work
 from modules.images.effectors.common import (CODEC_DURATION, PROCESS_DURATION, ImageSession, body, cost,
-                                             jpeg_ready, native_field)
+                                             native_field)
 from modules.images.lib import microimg
 
 DEPTH = {'image/bgra8': 'image/bgra16', 'image/bgra16': 'image/bgra8', 'image/gray8': 'image/gray16',
          'image/gray16': 'image/gray8'}
 COLORSPACE = {'image/bgra8': 'image/gray8', 'image/gray8': 'image/bgra8', 'image/bgra16': 'image/gray16',
               'image/gray16': 'image/bgra16'}
-#: Входы доводчика и коллажа: растровые форматы и сырьё (вектор доводке не подлежит — он идёт текстом или плашкой).
+#: Входы ascii-конвертера: растровые форматы и сырьё (вектор идёт к модели текстом или плашкой).
 RASTER_INPUTS = tuple(fmt.hint for fmt in formats.RASTER) + formats.RAW_HINTS
-FIT_FORMATS = ('', 'png', 'jpeg')
 
 
 async def _read(chunk):
@@ -101,10 +97,20 @@ class ApplySession(AsyncSingleShotSession):
         return raw.to_chunk(await work.in_thread(ops.apply, image, parameters['steps']))
 
 
-def fit_plan(measures, parameters):
-    """Целевой размер по трём шагам подряд, самый строгий побеждает (арх §6 `.compress`): уменьшить в `factor` раз →
-    вписать большую сторону в `max_side` → вписать площадь в `max_pixels`."""
-    width, height = measures.width_px, measures.height_px
+#: Запас предела байт (арх §9 `processor_image_fit`): вес сырья ×1.02 — у png шумной картинки бывает чуть больше
+#: сырья, а после кодирования картинка обязана быть в пределах с первого раза.
+RAW_WEIGHT_MARGIN = 1.02
+
+
+def raw_weight(width, height, bytes_per_pixel):
+    """Вес сырья по канону (арх §6): ширина × высота × байт на пиксель."""
+    return width * height * bytes_per_pixel
+
+
+def fit_plan(width, height, bytes_per_pixel, parameters):
+    """Целевой размер по шагам подряд, самый строгий побеждает (арх §6): уменьшить в `factor` раз → вписать большую
+    сторону в `max_side` → вписать площадь в `max_pixels` → вписать вес сырья (с запасом 2%) в `max_bytes`. Предел
+    0 — без предела."""
     factor = max(1, parameters['factor'])
     width, height = width / factor, height / factor
     side = max(width, height)
@@ -114,62 +120,28 @@ def fit_plan(measures, parameters):
     if parameters['max_pixels'] > 0 and width * height > parameters['max_pixels']:
         scale = math.sqrt(parameters['max_pixels'] / (width * height))
         width, height = width * scale, height * scale
+    limit = parameters['max_bytes']
+    if limit > 0 and raw_weight(width, height, bytes_per_pixel) * RAW_WEIGHT_MARGIN > limit:
+        scale = math.sqrt(limit / (raw_weight(width, height, bytes_per_pixel) * RAW_WEIGHT_MARGIN))
+        width, height = width * scale, height * scale
     return max(1, math.floor(width)), max(1, math.floor(height))
 
 
-def _encode(image, fmt, quality):
-    animated = image.meta.frame_count > 1
-    if fmt == 'jpeg' and not animated:
-        return microimg.encode_jpeg(jpeg_ready(image.frames[0]), quality=quality), 'image/jpeg', 'jpg'
-    return microimg.encode_png(image), 'image/apng' if animated else 'image/png', 'png'
-
-
 class FitSession(ImageSession):
+    """Доводчик к пределам (арх §9, решение владельца 30.10): только сырьё → сырьё того же типа; декод и кодирование
+    вокруг него ставят правила политик. Уже в пределах — входной чанк как есть (ноль лишней работы, сигнал остановки
+    цепочки). Анимация уменьшается, оставаясь анимацией."""
+
     async def run(self, input, parameters):
-        fmt_name = parameters['format']
-        if fmt_name not in FIT_FORMATS:
-            raise ValueError(f'fit: format is png, jpeg or empty (keep), got {fmt_name!r}')
-        data = await body(input)
-        is_raw = input.type_hint in formats.RAW_HINTS
-        measures = measure.from_raw(input) if is_raw else measure.from_data(data)
-        source = None if is_raw else formats.recognize(data[:formats.HEAD])
-        # Доводчик — путь картинки в модель: снимок с пометкой EXIF «повернуть» ставится прямо (решение владельца
-        # 27.10, п. 16 (б)); тулы и скрипты видят файл как есть, если не включён автоповорот при декодировании.
-        orientation = ops.exif_orientation(data) if source is not None and source.name == 'jpeg' else None
-        turned = orientation in ops.EXIF_TURNED
-        sideways = orientation in ops.EXIF_SIDEWAYS
-        stored_w, stored_h = measures.width_px, measures.height_px
-        if sideways:
-            measures = dataclasses.replace(measures, width_px=stored_h, height_px=stored_w)
-        width, height = fit_plan(measures, parameters)
-        keep = source is not None and (not fmt_name or fmt_name == source.name) and source.writable and not turned
-        fits_bytes = parameters['max_bytes'] <= 0 or len(data) <= parameters['max_bytes']
-        if keep and (width, height) == (measures.width_px, measures.height_px) and fits_bytes:
+        if input.type_hint not in formats.RAW_HINTS:
+            raise ValueError(f'fit: raw pixels only (image/bgra8, bgra16, gray8, gray16), got {input.type_hint!r}')
+        measures = measure.from_raw(input)
+        width, height = fit_plan(measures.width_px, measures.height_px, microimg.bytes_per_pixel(measures.format),
+                                 parameters)
+        if (width, height) == (measures.width_px, measures.height_px):
             return input
-        same = source is not None and source.writable and source.name in ('png', 'jpeg')
-        target = fmt_name or (source.name if same else 'png')
-        if is_raw:
-            image = raw.from_bytes(input, data)
-        else:
-            scale = 1
-            if source.name == 'jpeg':
-                want_w, want_h = (height, width) if sideways else (width, height)
-                scale = ops.jpeg_scale(stored_w, stored_h, want_w, want_h)
-            image = microimg.decode(data, scale=scale)
-            if turned:
-                image = microimg.upright(image, orientation)
-        quality = parameters['quality']
-        while True:
-            current = image.frames[0].meta
-            if (current.width, current.height) != (width, height):
-                image = ops.resize(image, width, height)
-            encoded, hint, extension = _encode(image, target, quality)
-            if parameters['max_bytes'] <= 0 or len(encoded) <= parameters['max_bytes'] or width * height <= 64:
-                return DetachedBinaryChunk(encoded, type_hint=hint, extension=extension)
-            if target == 'jpeg' and quality > 40:
-                quality = max(40, quality - 15)
-            else:
-                width, height = max(1, int(width * 0.8)), max(1, int(height * 0.8))
+        image = raw.from_bytes(input, await body(input))
+        return raw.to_chunk(ops.resize(image, width, height))
 
 
 class CollageSession(ImageSession):
@@ -185,17 +157,15 @@ class CollageSession(ImageSession):
             raise ValueError(f'collage: shrink_factor is 1 or more, got {parameters["shrink_factor"]}')
         images = []
         for chunk in chunks:
-            data = await body(chunk)
-            image = raw.from_bytes(chunk, data) if chunk.type_hint in formats.RAW_HINTS else microimg.decode(data)
+            if chunk.type_hint not in formats.RAW_HINTS:
+                raise ValueError(f'collage: raw pixels only, got {chunk.type_hint!r} ({chunk.visible_name})')
+            image = raw.from_bytes(chunk, await body(chunk))
             images.append(image if image.meta.frame_count > 1 else image.frames[0])
         captions = [given[index] if index < len(given) else chunk.visible_name for index, chunk in enumerate(chunks)]
         bound = {'max_pixels': parameters['canvas_pixels']} if parameters['canvas_pixels'] > 0 else {}
         made = microimg.collage(images, caption=captions, caption_pos=parameters['caption_pos'],
                                 shrink=parameters['shrink_factor'], **bound)
-        image = ops.as_animation(made)
-        encoded = microimg.encode_png(image)
-        hint = 'image/apng' if image.meta.frame_count > 1 else 'image/png'
-        return DetachedBinaryChunk(encoded, type_hint=hint, extension='png')
+        return raw.to_chunk(ops.as_animation(made))
 
 
 def storyboard_picks(total, limit):
@@ -214,7 +184,7 @@ def storyboard_caption(template, index, total, start_ms):
 
 #: Раскадровка: полотно не меньше `STORYBOARD_FLOOR` пикселей; ячейка кадра не уже `STORYBOARD_CELL` — подпись под
 #: кадром влезает в строку-две (кадр уже — увеличивается целым множителем ближайшим соседом, не больше
-#: `STORYBOARD_ZOOM`; меньше при сжатии по байтам — полотно дальше не уменьшается); сжатая сетка не влезла в
+#: `STORYBOARD_ZOOM`; меньше при сжатии по байтам — полотно дальше не уменьшается); вес сырья сетки не влез в
 #: `max_bytes` — полотно уменьшается в `STORYBOARD_STEP` раз.
 STORYBOARD_FLOOR = 100_000
 STORYBOARD_CELL = 120
@@ -247,8 +217,8 @@ def storyboard_plan(sizes, captions, canvas):
 class StoryboardSession(ImageSession):
     """Раскадровка анимации (письмо головной сессии 28.10, решение владельца): кадры одной анимации по порядку — в
     неподвижную сетку близкую к квадрату, под каждым подпись по шаблону. Кадров больше `max_frames` — берутся
-    равномерно с пропусками; сетка с подписями — в `canvas_pixels`; сжатая больше `max_bytes` — полотно уменьшается.
-    Раскладку и уменьшение каждого кадра сразу до ячейки делает либа (`collage` над неподвижными кадрами — в отличие от
+    равномерно с пропусками; сетка с подписями — в `canvas_pixels`; вес сырья сетки больше `max_bytes` — полотно
+    уменьшается. Раскладку и уменьшение каждого кадра сразу до ячейки делает либа (`collage` над неподвижными кадрами — в отличие от
     коллажа анимаций, кадры не проигрываются параллельно)."""
 
     async def run(self, input, parameters):
@@ -257,8 +227,9 @@ class StoryboardSession(ImageSession):
         if parameters['canvas_pixels'] < STORYBOARD_FLOOR:
             raise ValueError(f'storyboard: canvas_pixels is {STORYBOARD_FLOOR} or more, got '
                              f'{parameters["canvas_pixels"]}')
-        data = await body(input)
-        image = raw.from_bytes(input, data) if input.type_hint in formats.RAW_HINTS else microimg.decode(data)
+        if input.type_hint not in formats.RAW_HINTS:
+            raise ValueError(f'storyboard: raw pixels only, got {input.type_hint!r}')
+        image = raw.from_bytes(input, await body(input))
         frames = image.frames
         starts, clock = [], 0
         for frame in frames:
@@ -276,13 +247,15 @@ class StoryboardSession(ImageSession):
         canvas = parameters['canvas_pixels']
         while True:
             plan = storyboard_plan(sizes, captions, canvas)
-            made = microimg.collage(chosen, caption=captions, caption_pos='under', plan=plan)
-            encoded = microimg.encode_png(ops.as_animation(made))
+            made = ops.as_animation(microimg.collage(chosen, caption=captions, caption_pos='under', plan=plan))
             smaller = int(canvas * STORYBOARD_STEP)
             limit = parameters['max_bytes']
-            if limit <= 0 or len(encoded) <= limit or smaller < STORYBOARD_FLOOR \
-                    or plan.cells[0].image[2] * STORYBOARD_STEP ** 0.5 < STORYBOARD_CELL:
-                return DetachedBinaryChunk(encoded, type_hint='image/png', extension='png')
+            # Предел — вес сырья сетки, мера та же, что у доводчика (решение владельца 30.10).
+            meta = made.frames[0].meta
+            weight = raw_weight(meta.width, meta.height, microimg.bytes_per_pixel(meta.pixel_format))
+            if limit <= 0 or weight <= limit or smaller < STORYBOARD_FLOOR or \
+                    plan.cells[0].image[2] * STORYBOARD_STEP ** 0.5 < STORYBOARD_CELL:
+                return raw.to_chunk(made)
             canvas = smaller
 
 
@@ -326,21 +299,20 @@ def effectors(settings):
     made += [
         Processor(name='processor_image_apply', session=ApplySession, types=formats.RAW_HINTS,
                   parameters=(Field('steps', 'list'),), lossy=True, cost=100, **local),
-        Processor(name='processor_image_fit', session=FitSession, types=RASTER_INPUTS,
+        Processor(name='processor_image_fit', session=FitSession, types=formats.RAW_HINTS,
                   parameters=(native_field(native), Field('max_side', 'int', default=limits.max_side),
                               Field('max_pixels', 'int', default=limits.max_pixels),
                               Field('max_bytes', 'int', default=limits.max_bytes),
-                              Field('format', 'str', default=''), Field('factor', 'int', default=1),
-                              Field('quality', 'int', default=settings.jpeg.default_quality)),
+                              Field('factor', 'int', default=1)),
                   lossy=True, **pooled),
-        Processor(name='processor_image_collage', session=CollageSession, types=RASTER_INPUTS,
+        Processor(name='processor_image_collage', session=CollageSession, types=formats.RAW_HINTS,
                   parameters=(native_field(native), Field('canvas_pixels', 'int',
                                                           default=settings.compress.canvas_pixels),
                               Field('shrink_factor', 'int', default=settings.compress.shrink_factor),
                               Field('captions', 'list', default=[]),
                               Field('caption_pos', 'str', default='under')),
                   lossy=True, **pooled),
-        Processor(name='processor_image_storyboard', session=StoryboardSession, types=RASTER_INPUTS,
+        Processor(name='processor_image_storyboard', session=StoryboardSession, types=formats.RAW_HINTS,
                   parameters=(native_field(native),
                               Field('max_frames', 'int', default=settings.storyboard.max_frames),
                               Field('canvas_pixels', 'int', default=settings.storyboard.canvas_pixels),

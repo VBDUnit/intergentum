@@ -15,7 +15,7 @@
 | События производные | 173 |
 | События модулей | 26 |
 | Ключи меты | 94 |
-| Настройки | 533 |
+| Настройки | 534 |
 | Оповещения | 232 |
 | Модули | 44 |
 | **Конфликты** | **46** |
@@ -984,13 +984,13 @@ _имена, которыми агент зовёт действие из лен
 | `assign_role_interroom` | docs_ru/canon/architecture/modules/architecture_module_roles.md | — |  |
 | `audio_concat` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio_convert` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
-| `audio_cut` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
-| `audio_delete` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `audio_delete_fragment` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio_dtmf` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio_filter` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio_gain` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio_generate` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio_info` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `audio_keep_fragment` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio_merge` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio_silence` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio_spectrogram` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
@@ -1850,6 +1850,7 @@ _из §13 арх-доков модулей_
 | `limits.tool_timeout_sec` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md, docs_ru/canon/architecture/modules/architecture_module_safe_shell.md, docs_ru/canon/architecture/modules/architecture_module_shell_commands.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
 | `limits.url_max_chars` | docs_ru/canon/architecture/modules/architecture_module_download.md | — |  |
 | `limits.variants_per_declaration` | docs_ru/canon/architecture/modules/architecture_module_hints.md | — |  |
+| `limits.whole_file_bytes` | docs_ru/canon/architecture/modules/architecture_module_safe_shell.md | — |  |
 | `limits.window_uploads_max` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `limits.word_bytes` | docs_ru/canon/architecture/modules/architecture_module_safe_shell.md | — |  |
 | `limits_audio.max_bytes` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |

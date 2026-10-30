@@ -250,6 +250,59 @@ class TreeFramesStand(FilesStandCase):
         self.assertEqual(self.scan.entry_id_of(os.path.join(self.folder, 'src', 'a.txt')), a)
         self.assertIsNone(self.scan.entry_id_of('/nowhere/at/all'))
 
+    SVG = b'<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>'
+
+    def describe(self, folder, text):
+        self.write(os.path.join(self.folder, folder, '.folder.toml'), text)
+
+    async def test_sealed_folder_with_an_icon_is_a_leaf(self):
+        """Описание папки (письмо сессии gui 30.10): запечатанная — флаг 8, детей нет и внутрь не сканируется; значок —
+        `looks` в I и операция `look` в P; описание и файл значка в дереве не показываются; события изнутри — мимо."""
+        self.write(os.path.join(self.folder, 'rec', 'chunk-1.bin'), 'x')
+        self.write(os.path.join(self.folder, 'rec', 'mark.svg'), self.SVG)
+        self.describe('rec', '[folder]\nicon = "mark.svg"\nsealed = true\n')
+        await self.scan_now()
+        rec = self.node('rec')
+        self.assertIsNotNone(rec)
+        self.assertIsNone(self.node('rec', 'chunk-1.bin'), 'внутрь не заходит')
+        await self.settled()
+        context = self.context()
+        _frame, i_state = self.frame(context)
+        tree = i_state['tree']
+        entry = [item for item in tree['entries'] if item[0] == rec][0]
+        self.assertEqual(entry[2], 'd')
+        self.assertTrue(entry[7] & 8, 'флаг «запечатана»')
+        self.assertEqual(tree['looks'], [[rec, self.SVG, 'image/svg+xml']])
+        names = [item[3] for item in tree['entries']]
+        self.assertNotIn('.folder.toml', names)
+        self.assertNotIn('mark.svg', names)
+        self.write(os.path.join(self.folder, 'rec', 'chunk-2.bin'), 'y')
+        await self.settled()
+        self.assertIsNone(self.node('rec', 'chunk-2.bin'), 'событие изнутри запечатанной — мимо')
+        self.describe('rec', '[folder]\nsealed = true\n')
+        self.assertTrue(await wait_until_async(lambda: self.module_state.TREE.icon_of(rec) is None, seconds=10))
+        await self.settled()
+        _frame, p_state = self.frame(context)
+        self.assertIn(('look', rec, None, None), [tuple(op) for op in p_state['tree']['ops']], 'значок снят')
+        self.describe('rec', '[folder]\n')
+        self.assertTrue(await wait_until_async(lambda: self.node('rec', 'chunk-1.bin') is not None, seconds=10),
+                        'распечатали — содержимое появилось')
+
+    async def test_broken_descriptor_warns_and_the_folder_is_ordinary(self):
+        self.write(os.path.join(self.folder, 'bad', 'a.txt'), 'a')
+        self.describe('bad', 'this is = = not toml')
+        await self.scan_now()
+        self.assertIsNotNone(self.node('bad', 'a.txt'))
+        warned = self.notifications(self.kernel, 'files.folder_descriptor_invalid')
+        self.assertTrue(warned)
+        self.assertIn('TOML', str(warned[0].payload))
+
+    async def scan_now(self):
+        """Описание пишется раньше, чем дерево его прочтёт по событию; надёжнее — пересканировать корень явно."""
+        found, root = self.module_state.TREE_ROOTS.try_get(self.scan.WORKDIR_KEY)
+        async with self.module_state.TREE_JOBS.held(self.module_state.alive):
+            await self.scan._scan(root, root.node, ())
+
     async def test_moved_out_of_the_root_leaves_the_model(self):
         import tempfile
         outside = tempfile.mkdtemp(prefix='fmaos-tree-outside-')

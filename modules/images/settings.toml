@@ -39,11 +39,6 @@ max_side = 2000
 #@ title = { ru = "Предел площади под модель, пикселей", en = "Area limit for the model, pixels" }
 #@ default = 4000000
 max_pixels = 4000000
-#@ title = { ru = "Формат под модель по умолчанию", en = "Default format for the model" }
-#@ type = "choice"
-#@ options = ["png", "jpeg"]
-#@ default = "png"
-default_format = "png"
 #@ title = { ru = "Предел байт под модель", en = "Byte limit for the model" }
 #@ help = { ru = "0 — без предела.", en = "0 means no limit." }
 #@ default = 0
@@ -79,10 +74,10 @@ max_frames = 16
 #@ default = 1000000
 canvas_pixels = 1000000
 #@ title = { ru = "Предел байт раскадровки", en = "Storyboard byte limit" }
-#@ help = { ru = "Сжатая сетка больше — полотно уменьшается, пока не влезет. 0 — без предела.", en = "If the encoded grid is bigger, the canvas shrinks until it fits. 0 means no limit." }
+#@ help = { ru = "Вес сырья сетки (ширина × высота × байт на пиксель) больше — полотно уменьшается, пока не влезет. 0 — без предела.", en = "If the raw grid weight (width × height × bytes per pixel) is bigger, the canvas shrinks until it fits. 0 means no limit." }
 #@ min = 0
-#@ default = 1500000
-max_bytes = 1500000
+#@ default = 4000000
+max_bytes = 4000000
 #@ title = { ru = "Подпись кадра", en = "Frame caption" }
 #@ help = { ru = "Шаблон подписи под каждым кадром: {index} — номер кадра в анимации (с 1), {total} — всего кадров, {time} — начало кадра в секундах.", en = "The caption template under every frame: {index} is the frame number in the animation (from 1), {total} the frame count, {time} the frame start in seconds." }
 #@ default = "{index}/{total} · {time} s"

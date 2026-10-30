@@ -46,6 +46,9 @@ ENCODED = RASTER + VECTOR
 #: Сырьё конвейера (сигнатуры нет: подсказка и мета размеров, которые ставит сам модуль, арх §11).
 RAW_FORMATS = ('bgra8', 'bgra16', 'gray8', 'gray16')
 RAW_HINTS = tuple(f'image/{name}' for name in RAW_FORMATS)
+#: Форматы с пометкой EXIF о повороте снимка, которую читает либа (`format_details['exif_orientation']`): их декодеры
+#: принимают `auto_orient` (арх §9).
+EXIF_FORMATS = frozenset(('jpeg',))
 ALL_HINTS = tuple(fmt.hint for fmt in ENCODED) + RAW_HINTS
 BY_NAME = {fmt.name: fmt for fmt in ENCODED}
 BY_HINT = {fmt.hint: fmt for fmt in ENCODED}

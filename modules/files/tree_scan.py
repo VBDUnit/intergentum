@@ -23,24 +23,28 @@
 
 Пути событий для корня-тома — в виде тома (`Ъ:/папка`, `/vol1/папка`, разделитель `/`), для рабочей папки — пути ОС."""
 import os
+import tomllib
 
 from kernel.acts import names as act_names
 from kernel.file_watch.watcher import MODE_STARTING
 from modules.files import state, tree_model, vdisks
 from sync.async_floor import AsyncManualResetEvent
 
-TREE_BEGIN = act_names.async_twin(act_names.FS_TREE_BEGIN_ACT_NAME)
-TREE_NEXT = act_names.async_twin(act_names.FS_TREE_NEXT_ACT_NAME)
-TREE_FINISH = act_names.async_twin(act_names.FS_TREE_FINISH_ACT_NAME)
+DIR_LIST = act_names.async_twin(act_names.FS_DIR_LIST_ACT_NAME)
+FILE_READ = act_names.async_twin(act_names.FS_FILE_READ_ACT_NAME)
 FILE_INFO = act_names.async_twin(act_names.FS_FILE_INFO_ACT_NAME)
 #: Ключ корня рабочей папки в `state.TREE_ROOTS`; корни дисков — по точке монтирования.
 WORKDIR_KEY = ':working_dir'
-NS_PER_US = 1000
 RESCAN = 'rescan'
 RENAMED = 'renamed'
 #: Ожидание начала наблюдения перед первым обходом корня: квант и их число (до ~10 с).
 WATCH_START_QUANTUM = 0.05
 WATCH_START_QUANTA = 200
+#: Описание папки (письмо сессии gui 30.10): имя файла, потолок его размера и размера значка; сигнатура PNG.
+DESCRIPTOR = '.folder.toml'
+DESCRIPTOR_MAX = 16 * 1024
+ICON_MAX = 64 * 1024
+PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 
 
 class Root:
@@ -271,31 +275,118 @@ def stop():
 
 
 async def _scan(root, folder_id, parts):
-    """Обход папки `parts` корня целиком и сверка состава всех её папок с моделью."""
-    entries = await _walk(_join(root, parts))
-    if not running():
-        return                               # выгрузка прервала обход: частичный состав модель не затирает
-    if entries is None:
-        state.TREE.sync_children(folder_id, {})
-        return
-    listings = {(): {}}
-    for entry in entries:
-        relative = _parts(entry.path)
-        if not relative:
-            continue
-        kind = entry_kind(entry)
-        if kind is None:
-            continue
-        listings.setdefault(relative[:-1], {})[relative[-1]] = (
-            kind, entry.size or 0, 0, 0 if entry.mtime_ns is None else entry.mtime_ns // NS_PER_US,
-            entry_flags(relative[-1]))
-        if kind == tree_model.DIR:
-            listings.setdefault(relative, {})
-    pending = [((), folder_id)]
+    """Обход папки `parts` корня папка за папкой и сверка состава каждой с моделью. У каждой папки сначала —
+    описание (`.folder.toml`): запечатанную не листаем вовсе, её содержимое не тратит ни обход, ни бюджет дерева;
+    описание и файл значка в дерево не попадают."""
+    pending = [(parts, folder_id)]
     while pending:
         relative, node_id = pending.pop()
-        folders = state.TREE.sync_children(node_id, listings.get(relative, {}))
+        path = _join(root, relative)
+        mark = await _descriptor(path)
+        if not running():
+            return                           # выгрузка прервала обход: частичный состав модель не затирает
+        state.TREE.mark(node_id, mark.sealed, mark.look, mark.icon)
+        if mark.sealed:
+            state.TREE.sync_children(node_id, {})
+            continue
+        entries = await _list(path)
+        if not running():
+            return
+        if entries is None:
+            state.TREE.sync_children(node_id, {})
+            continue
+        hidden = {DESCRIPTOR} | ({mark.icon} if mark.icon else set())
+        listing = {}
+        for entry in entries:
+            kind = entry_kind(entry)
+            if kind is None or entry.name in hidden:
+                continue
+            listing[entry.name] = (kind, 0 if kind == tree_model.DIR else entry.size or 0, 0, _micros(entry.modified),
+                                   entry_flags(entry.name))
+        folders = state.TREE.sync_children(node_id, listing)
         pending.extend((relative + (name,), child) for name, child in folders.items())
+
+
+async def _list(path):
+    """Перечень папки (`DirEntry` с временем изменения) либо `None` — папки нет или она недоступна."""
+    try:
+        return (await _act(DIR_LIST).run_async(path, True)).value
+    except OSError:
+        return None
+
+
+class FolderMark:
+    """Описание папки: запечатана ли, значок `(байты, тип)` или `None`, имя файла значка."""
+    __slots__ = ('sealed', 'look', 'icon')
+
+    def __init__(self, sealed=False, look=None, icon=None):
+        self.sealed, self.look, self.icon = sealed, look, icon
+
+
+async def _descriptor(path):
+    """Описание папки `.folder.toml` (письмо сессии gui 30.10): `[folder]`, `icon` — файл значка в этой же папке
+    (SVG или PNG, не больше `ICON_MAX` байт), `sealed` — в дереве как файл, внутрь не заходить. Нет описания —
+    обычная папка; описание битое или значок негодный — WARNING с причиной (раз на папку и причину), то, что годно,
+    берётся (битый значок — без значка; битый файл описания — обычная папка)."""
+    found = await _info(_child(path, DESCRIPTOR))
+    if found is None or not found.is_file:
+        return FolderMark()
+    if found.size > DESCRIPTOR_MAX:
+        _warn(path, f'{DESCRIPTOR} is larger than {DESCRIPTOR_MAX} bytes')
+        return FolderMark()
+    try:
+        data = (await _act(FILE_READ).run_async(_child(path, DESCRIPTOR))).value
+        folder = tomllib.loads(data.decode('utf-8')).get('folder', {})
+    except OSError:
+        return FolderMark()
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        _warn(path, f'{DESCRIPTOR} is not valid TOML: {error}')
+        return FolderMark()
+    if not isinstance(folder, dict):
+        _warn(path, f'{DESCRIPTOR}: [folder] is not a table')
+        return FolderMark()
+    sealed = folder.get('sealed', False)
+    if not isinstance(sealed, bool):
+        _warn(path, f'{DESCRIPTOR}: sealed must be true or false')
+        sealed = False
+    icon = folder.get('icon')
+    if icon is None:
+        return FolderMark(sealed)
+    if not isinstance(icon, str) or not icon or '/' in icon or '\\' in icon or icon in ('.', '..'):
+        _warn(path, f'{DESCRIPTOR}: icon must be a file name in the same folder')
+        return FolderMark(sealed)
+    return FolderMark(sealed, await _icon(path, icon), icon)
+
+
+async def _icon(path, name):
+    found = await _info(_child(path, name))
+    if found is None or not found.is_file:
+        _warn(path, f'icon {name!r} is not a file in the folder')
+        return None
+    if found.size > ICON_MAX:
+        _warn(path, f'icon {name!r} is larger than {ICON_MAX} bytes')
+        return None
+    try:
+        data = bytes((await _act(FILE_READ).run_async(_child(path, name))).value)
+    except OSError:
+        return None
+    if data.startswith(PNG_SIGNATURE):
+        return data, 'image/png'
+    head = data[:1024].lstrip().lower()
+    if head.startswith((b'<svg', b'<?xml')) and b'<svg' in data[:4096].lower():
+        return data, 'image/svg+xml'
+    _warn(path, f'icon {name!r} is neither SVG nor PNG')
+    return None
+
+
+def _child(path, name):
+    return path.rstrip('/\\') + ('/' if '/' in path or not path else os.sep) + name
+
+
+def _warn(path, reason):
+    if state.TREE_WARNED.try_add((path, reason), True):
+        state.CTX.kernel_notify_atomic('WARNING', 'files.folder_descriptor_invalid', {
+            'text': f'описание папки {path}: {reason} — папка в дереве обычная', 'path': path, 'reason': reason})
 
 
 def entry_kind(entry):
@@ -308,24 +399,6 @@ def entry_kind(entry):
     if entry.size is None:
         return None                          # исчез или недоступен на обходе — узнать нечего
     return tree_model.LINK
-
-
-async def _walk(path):
-    """Все записи обхода папки (`TreeEntry`) либо `None` — папки нет или она недоступна."""
-    try:
-        talon = (await _act(TREE_BEGIN).run_async(path, True, True)).value
-    except OSError:
-        return None
-    entries = []
-    try:
-        while running():
-            batch = (await _act(TREE_NEXT).run_async(talon)).value
-            if not batch:
-                break
-            entries.extend(batch)
-    finally:
-        await _act(TREE_FINISH).run_async(talon)
-    return entries
 
 
 async def _info(path):
@@ -351,6 +424,11 @@ async def on_change(key, change):
         if change.kind == RESCAN:
             await _rescan_near(root, parts)
             return
+        if parts and _is_mark_file(root, parts):
+            await _rescan_folder(root, parts[:-1])     # описание или значок папки — переоценить саму папку
+            return
+        if parts and state.TREE.inside_sealed(root.node, parts):
+            return                                       # внутри запечатанной папки дереву смотреть нечего
         if old is not None:
             moved = old and parts and state.TREE.resolve(root.node, old)
             target = None if not parts else state.TREE.resolve(root.node, parts[:-1])
@@ -383,6 +461,22 @@ async def _look(root, parts):
                              _micros(info.modified), entry_flags(parts[-1], info.mode))
     if node_id is not None and kind == tree_model.DIR and not was_dir:
         await _scan(root, node_id, parts)               # папку могли перенести внутрь целиком — её содержимое
+
+
+def _is_mark_file(root, parts):
+    """Путь — описание папки или её файл значка (их в дереве нет, они меняют саму папку)."""
+    if parts[-1] == DESCRIPTOR:
+        return True
+    folder = state.TREE.resolve(root.node, parts[:-1])
+    return folder is not None and state.TREE.icon_of(folder) == parts[-1]
+
+
+async def _rescan_folder(root, parts):
+    folder = state.TREE.resolve(root.node, parts)
+    if folder is None or state.TREE.kind_of(folder) not in tree_model.CONTAINERS:
+        await _rescan_near(root, parts)
+        return
+    await _scan(root, folder, parts)
 
 
 async def _rescan_near(root, parts):
