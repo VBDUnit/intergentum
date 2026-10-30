@@ -106,7 +106,8 @@ export function createFilesView(params, ctx) {
 
   function rebuild() {
     const items = buildItems();
-    const sig = items.map((i) => i.id + '|' + i.data.label + '|' + (i.data.expanded ? 1 : 0)).join('\n');
+    // значок тоже в подписи: свой значок папки может прийти позже строки (описание папки — следующим кадром)
+    const sig = items.map((i) => i.id + '|' + i.data.label + '|' + (i.data.expanded ? 1 : 0) + '|' + i.data.ext + '|' + (i.data.iconUrl || '') + '|' + (i.data.hasChildren ? 1 : 0)).join('\n');
     if (sig !== lastSig) { lastSig = sig; tree.setItems(items, [], []); }
     syncNote();
   }
@@ -183,6 +184,8 @@ export function createFilesView(params, ctx) {
         onSelect: select,
         onToggle: (rowId) => { const id = idOf(rowId); if (id != null) files.toggle(id); },
         onActivate: activate,
+        // правый щелчок по записи модуля файлов — её меню (files/files-menu.js); у файлов настроек меню нет
+        onContextMenu: ctx && ctx.filesMenu ? (kind, rowId, at) => { const id = idOf(rowId); if (typeof id === 'number') ctx.filesMenu(id, at.x, at.y); } : undefined,
       });
       offs.push(files.watch(markDirty), Lang.watch(() => { lastSig = null; markDirty(); }));
       offClock = Clock.add({

@@ -109,14 +109,14 @@ class Contracts:
     # Набор вкладов gui собирает асинхронно по «все модули загружены»; окно открывается раньше и спрашивает списки сразу.
     # Ответ — только по собранному набору: иначе окно получило бы пустой список и не узнало, что он появился (по
     # состоянию, не по порядку событий: уведомления «набор изменился» не нужны, и устаревшего ответа не бывает).
-    async def _scanned(self):
+    async def scanned(self):
         gui = self._server.activity_id
         await state.SCANNED.wait(lambda: self._ctx.kernel_find_activity_atomic(gui) is not None)
 
     # --- вкладки ---
 
     async def activity_tabs(self, args, command):
-        await self._scanned()
+        await self.scanned()
         language = command.language
         return {'tabs': [{'module': tab.module, 'tab': tab.tab, 'title': localized(tab.title, language),
                           'for': list(tab.for_), 'tools': list(tab.tools), 'order': tab.order, 'template': tab.template}
@@ -147,7 +147,7 @@ class Contracts:
     # --- меню ---
 
     async def menu_groups(self, args, command):
-        await self._scanned()
+        await self.scanned()
         return {'groups': [{'module': group.module, 'group': group.group, 'order': group.order,
                             'items': list(group.items)} for group in contributions().menus]}
 
@@ -205,7 +205,7 @@ class Contracts:
     # --- палитры ---
 
     async def palette_list(self, args, command):
-        await self._scanned()
+        await self.scanned()
         language = command.language
         return {'palettes': [{'module': item.module, 'palette': item.palette, 'title': localized(item.title, language),
                               'help': localized(item.help, language), 'hint': localized(item.hint, language),

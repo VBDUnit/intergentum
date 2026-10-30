@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#@ order = 30
+
+[[item]]
+id = "probe_file"
+title = { ru = "Проба файла", en = "Probe the file" }
+for = ["file"]
+
+[[item]]
+kind = "divider"
+
+[[item]]
+id = "probe_dir"
+title = { ru = "Проба папки", en = "Probe the folder" }
+for = ["dir", "workdir"]

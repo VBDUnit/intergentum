@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""«Показать в проводнике» для записи дерева файлов (решение владельца 30.10).
+
+Это рабочий стол машины бекенда, не браузера: проводник открывает бекенд, запуском программы ОС актами ядра
+`proc.*` (свой процесс не порождаем). Пункт имеет смысл, только когда окно на той же машине — иначе проводник
+откроется на чужом экране. Адреса клиента у транспорта нет, поэтому правило простое: сервер слушает только этот
+компьютер (`[server].bind` — loopback) — все окна локальные; слушает сеть — пункта нет.
+
+По ОС (`sys.platform`):
+- Windows — `explorer /select,<путь>` (папка с выделенной записью; код выхода у explorer ничего не значит);
+- macOS — `open -R <путь>`;
+- Linux — DBus `org.freedesktop.FileManager1.ShowItems` через `gdbus` (Nautilus, Dolphin, Nemo — с выделением);
+  не вышло — `xdg-open <папка>` (без выделения). Нет графики (`DISPLAY` / `WAYLAND_DISPLAY`) — пункта нет.
+Прочие ОС — пункта нет.
+
+Только настоящие файлы ОС: рабочая папка и её содержимое. Тома модуля файлов в проводнике не открыть."""
+import os
+import urllib.parse
+
+from kernel.acts import names as act_names
+
+from modules.gui.server import files_tree
+
+PLATFORM_ACT = act_names.PLATFORM_ACT_NAME
+ENV_ACT = act_names.ENV_GET_ACT_NAME
+SPAWN_ACT = act_names.PROC_SPAWN_ACT_NAME
+WAIT_ACT = act_names.PROC_WAIT_ACT_NAME
+KILL_ACT = act_names.PROC_KILL_ACT_NAME
+CLOSE_ACT = act_names.async_twin(act_names.STDIO_CLOSE_ACT_NAME)
+#: Сколько ждать, пока программа ОС отработает (проводник отдаёт управление сразу; запас — на медленный DBus).
+WAIT_S = 15
+REAP_S = 2
+SYSTEMS = ('Windows', 'Darwin', 'Linux')
+
+
+def system(ctx):
+    return ctx.kernel_get_act_atomic(PLATFORM_ACT).run().value.system
+
+
+def available(ctx, config):
+    """Может ли бекенд показать окну запись в проводнике: окно локальное и рабочий стол есть."""
+    if not config.loopback:
+        return False
+    kind = system(ctx)
+    if kind not in SYSTEMS:
+        return False
+    if kind == 'Linux':
+        env = ctx.kernel_get_act_atomic(ENV_ACT)
+        return bool(env.run('DISPLAY').value or env.run('WAYLAND_DISPLAY').value)
+    return True
+
+
+def commands_for(kind, path, is_dir):
+    """Кандидаты запуска по порядку → [(argv, успех по коду: True — только код 0)]."""
+    if kind == 'Windows':
+        return [(['explorer', '/select,' + path], False)]
+    if kind == 'Darwin':
+        return [(['open', '-R', path], True)]
+    uri = 'file://' + urllib.parse.quote(path)
+    folder = path if is_dir else os.path.dirname(path) or path
+    return [(['gdbus', 'call', '--session', '--dest', 'org.freedesktop.FileManager1',
+              '--object-path', '/org/freedesktop/FileManager1', '--method',
+              'org.freedesktop.FileManager1.ShowItems', f"['{uri}']", ''], True),
+            (['xdg-open', folder], True)]
+
+
+async def _run(ctx, argv):
+    """Запустить программу ОС, дождаться и прибрать → код выхода или None (не запустилась / не вышла в срок)."""
+    act = ctx.kernel_get_act_atomic
+    try:
+        # Синхронный акт: между рождением процесса и талонами нет точки ожидания — талоны не теряются при отмене.
+        talons = act(SPAWN_ACT).run(argv, None, None, True).value
+    except OSError:
+        return None
+    code = None
+    try:
+        code = (await act(WAIT_ACT).run_async(talons.process, WAIT_S)).value
+        if code is None:
+            try:
+                act(KILL_ACT).run(talons.process, True)
+            except OSError:
+                pass                                       # группы уже нет — все вышли
+            await act(WAIT_ACT).run_async(talons.process, REAP_S)
+    finally:
+        for stream in (talons.stdin, talons.stdout, talons.stderr):
+            await act(CLOSE_ACT).run_async(stream)
+    return code
+
+
+async def reveal(ctx, config, entry_id):
+    """Показать запись дерева в проводнике → None (сделано) или код отказа: `unavailable`, `not_found`,
+    `not_local_file` (том, не файл ОС), `failed` (программа ОС не справилась)."""
+    if not available(ctx, config):
+        return 'unavailable'
+    found = files_tree.entry_path(ctx, entry_id)
+    if found is None:
+        return 'not_found'
+    if found.get('kind') not in ('f', 'd', 'w', 'l') or not os.path.isabs(found['path']):
+        return 'not_local_file'
+    kind = system(ctx)
+    for argv, strict in commands_for(kind, found['path'], found.get('kind') in ('d', 'w')):
+        code = await _run(ctx, argv)
+        if code is not None and (code == 0 or not strict):
+            return None
+    return 'failed'

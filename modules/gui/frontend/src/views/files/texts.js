@@ -6,6 +6,11 @@ import { defineTexts } from '../../core/lang/index.js';
 
 export const filesTexts = defineTexts('files', {
   title: { en: 'Files and settings', ru: 'Файлы и настройки' },
+  // меню записи дерева (files/files-menu.js); «Проводник» — имя у каждой ОС своё: Explorer, Finder, файловый менеджер
+  copyPath: { en: 'Copy as path', ru: 'Копировать как путь' },
+  reveal: { en: 'Show in file manager', ru: 'Показать в проводнике' },
+  revealWin: { en: 'Show in Explorer', ru: 'Показать в проводнике' },
+  revealMac: { en: 'Show in Finder', ru: 'Показать в Finder' },
   empty: { en: 'No file tree in the stream yet (the files module did not send it).', ru: 'Дерева файлов в потоке пока нет (модуль файлов его не прислал).' },
   more: { en: '… {n} more not in the snapshot', ru: '… ещё {n} — не в снапшоте' },
   loading: { en: '…', ru: '…' },

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Стенд модуля gui: щелчки в дереве файлов — модулям, подписанным на них (`.gui/files_tree.toml`), и пульт
-«открой мою вкладку» (`action.open_custom_tab` → окну личное `custom_tab_open`) (решения владельца 30.10)."""
+"""Стенд модуля gui: щелчки в дереве файлов — модулям, подписанным на них (`.gui/files_tree.toml`), пульт
+«открой мою вкладку» (`action.open_custom_tab` → окну личное `custom_tab_open`) и меню записи дерева
+(`.gui/files_menu/`, «копировать как путь», «показать в проводнике») (решения владельца 30.10)."""
 from tests.stand.gui._support import PROBE
 from tests.stand.gui.test_actions_stand import ActionsCase
 from tests.stand.gui.test_stream_stand import NOTICE, records
@@ -9,13 +10,15 @@ from tests.stand.gui.test_stream_stand import NOTICE, records
 REC = {'id': 12, 'kind': 'd', 'name': 'rec-1402', 'sealed': True, 'cut': False, 'names': ['/work', 'recordings', 'rec-1402']}
 
 
-class FilesTreeTest(ActionsCase):
+class FilesTreeCase(ActionsCase):
     def notices(self, kind):
         return [r.fields[3] for r in records(bytes(self.stream.body), NOTICE) if r.fields[2] == kind]
 
     def clicks(self):
         return self.probe.TREE_CLICKS
 
+
+class FilesTreeTest(FilesTreeCase):
     async def test_scan_finds_the_subscription(self):
         await self.wait_for(lambda: self.state.CONTRIBUTIONS is not None, 5)
         self.assertIn(PROBE, self.state.CONTRIBUTIONS.tree_clicks)
@@ -53,3 +56,38 @@ class FilesTreeTest(ActionsCase):
         for bad in ({'click': 'triple'}, {'id': 'x'}, {'kind': 'q'}, {'names': 'a/b'}):
             status, reason, _, _ = await self.intent('files_tree_click', **{**REC, 'click': 'click', **bad})
             self.assertEqual((status, reason), ('refused', 'bad_command'), bad)
+
+
+class FilesMenuTest(FilesTreeCase):
+    """Меню записи дерева (`.gui/files_menu/`, решение владельца 30.10): та же механика, что у меню активности."""
+
+    async def test_groups_state_and_click(self):
+        groups = (await self.done('files_menu_groups'))['groups']
+        probe = next(g for g in groups if g['module'] == PROBE)
+        self.assertEqual([(i.get('id'), i.get('for')) for i in probe['items']],
+                         [('probe_file', ['file']), (None, None), ('probe_dir', ['dir', 'workdir'])])
+        self.assertEqual(await self.done('files_menu_state', modules=[{'module': PROBE, 'items': ['probe_dir']}], **REC), {})
+        self.assertTrue(await self.wait_for(lambda: self.notices('files_menu_state'), 5), 'ответ модуля — уведомлением')
+        answer = self.notices('files_menu_state')[0]
+        self.assertEqual((answer['entry'], answer['module'], answer['items']['probe_dir']['visible']), (12, PROBE, True))
+        self.assertEqual(self.probe.FILES_MENU[0][1]['path'], None, 'модуля файлов на стенде нет — пути нет')
+        value = await self.done('files_menu_click', module=PROBE, item='probe_dir', **REC)
+        self.assertEqual(value, {'error': 'probe refuses folders'})
+        self.assertTrue(await self.wait_for(lambda: self.notices('custom_tab_open'), 5), 'пульт меню открыл вкладку')
+        status, reason, _, _ = await self.intent('files_menu_click', module=PROBE, item='nope', **REC)
+        self.assertEqual((status, reason), ('refused', 'no_function'))
+
+    async def test_path_and_reveal_without_the_files_module(self):
+        status, reason, _, _ = await self.intent('fs_path', id=12)
+        self.assertEqual((status, reason), ('refused', 'not_found'), 'путь знает только модуль файлов')
+        status, reason, _, _ = await self.intent('fs_reveal', id=12)
+        self.assertIn(reason, ('unavailable', 'not_found'))
+
+    def test_file_manager_commands_per_system(self):
+        import importlib
+        commands_for = importlib.import_module('modules.gui.server.reveal').commands_for
+        self.assertEqual(commands_for('Windows', 'C:\\w\\a.txt', False), [(['explorer', '/select,C:\\w\\a.txt'], False)])
+        self.assertEqual(commands_for('Darwin', '/w/a b.txt', False), [(['open', '-R', '/w/a b.txt'], True)])
+        linux = commands_for('Linux', '/w/a b.txt', False)
+        self.assertEqual((linux[0][0][0], linux[0][0][-2], linux[1][0]), ('gdbus', "['file:///w/a%20b.txt']", ['xdg-open', '/w']))
+        self.assertEqual(commands_for('Linux', '/w/dir', True)[1][0], ['xdg-open', '/w/dir'])

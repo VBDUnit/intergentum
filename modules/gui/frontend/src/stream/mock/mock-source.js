@@ -666,6 +666,25 @@ export function createMockSource(opts = {}) {
     [INTENT.ACTIVITY_MENU_GROUPS]: () => actMenu.groups(),
     [INTENT.ACTIVITY_MENU_STATE]: (args) => actMenu.state(args),
     [INTENT.ACTIVITY_MENU_CLICK]: (args) => actMenu.click(args),
+    // меню записи дерева файлов: группы «модулей», их ответы — уведомлением; путь; проводника у макета нет
+    [INTENT.FILES_MENU_GROUPS]: () => ({ status: STATUS.DONE, value: { groups: customTabs.filesMenuGroups() } }),
+    [INTENT.FILES_MENU_STATE](args) {
+      for (const m of Array.isArray(args.modules) ? args.modules : []) {
+        notices.push({ kind: NOTICE.FILES_MENU_STATE, value: m.module === 'timeline_demo'
+          ? { entry: args.id, module: m.module, ...customTabs.filesMenuState(args) } : { entry: args.id, module: m.module, error: 'no_function' } });
+      }
+      return { status: STATUS.DONE, value: {} };
+    },
+    [INTENT.FILES_MENU_CLICK](args) {
+      const r = customTabs.filesMenuClick(args);
+      if (r.open) notices.push({ kind: NOTICE.CUSTOM_TAB_OPEN, value: r.open });
+      return { status: STATUS.DONE, value: { error: r.error } };
+    },
+    [INTENT.FS_PATH](args) {
+      const path = fs.pathOf(args.id);
+      return path ? { status: STATUS.DONE, value: { path } } : { status: STATUS.REFUSED, reason: 'not_found' };
+    },
+    [INTENT.FS_REVEAL]: () => ({ status: STATUS.REFUSED, reason: 'unavailable' }),
     [INTENT.PALETTE_LIST]: () => palettes.list(),
     [INTENT.PALETTE_ITEMS]: (args) => palettes.items(args),
     [INTENT.PALETTE_TARGETS]: (args) => palettes.targets(args),

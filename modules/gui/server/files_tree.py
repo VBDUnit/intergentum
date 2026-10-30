@@ -9,10 +9,12 @@
     gui_files_tree_click(entry, click, context, *, action)
 
 обязательной процедурой, каждого — отдельной задачей (медленный модуль не держит остальных). `click` — `click`
-(одиночный) или `double`; `entry` — что окно знает о записи: `{id, kind, name, sealed, cut, names}` (`id` — номер записи
-дерева модуля файлов; `names` — имена от корня до записи, как в дереве; `cut` — имя записи обрезано). Пути gui не
+(одиночный) или `double`; `entry` — `{id, kind, name, sealed, cut, names, path}` (`id` — номер записи дерева модуля
+файлов; `names` — имена от корня до записи, как в дереве; `cut` — имя записи обрезано; `path` — путь, который принимают
+тулы модуля файлов, по его публичной функции `get_tree_entry_path`, или `None`: модуля нет, запись ушла). Пути gui не
 строит: путь знает модуль файлов. `action` — пульт действия человека: тулы от имени человека и `open_custom_tab`.
 Ответ модуля не нужен; упал или функции нет — WARNING `gui.files_tree_click_failed`."""
+from kernel.modules import FUNCTION_ATOMIC
 from kernel.notifications import SEVERITY_WARNING
 
 from modules.gui import state
@@ -24,6 +26,28 @@ CLICK = 'gui_files_tree_click'
 CLICKS = ('click', 'double')
 KINDS = ('d', 'f', 'l', 'w', 'v')
 NAMES_MAX = 256
+FILES = 'files'
+PATH_FUNCTION = 'get_tree_entry_path'
+
+
+def entry_path(ctx, entry_id):
+    """Путь записи дерева у модуля файлов обязательной процедурой (модуль загружен, функция есть и атомарная) →
+    `{path, kind}` или `None` (модуля или функции нет, записи нет)."""
+    if not ctx.kernel_module_exists_atomic(FILES):
+        return None
+    if not any(info.name == PATH_FUNCTION and info.function_class == FUNCTION_ATOMIC
+               for info in ctx.kernel_get_module_public_functions_atomic(FILES)):
+        return None
+    found = ctx.kernel_call_module_function_atomic(FILES, PATH_FUNCTION, entry_id)
+    return found if isinstance(found, dict) and isinstance(found.get('path'), str) else None
+
+
+def entry_of(ctx, args):
+    """Запись из аргументов окна с путём от модуля файлов."""
+    entry = _entry(args)
+    found = entry_path(ctx, entry['id'])
+    entry['path'] = found['path'] if found is not None else None
+    return entry
 
 
 def _entry(args):
@@ -55,7 +79,7 @@ class FilesTreeIntents:
         click = args.get('click')
         if click not in CLICKS:
             raise Refused('bad_command', f'click — одно из {list(CLICKS)}')
-        entry = _entry(args)
+        entry = entry_of(self._ctx, args)
         found = state.CONTRIBUTIONS
         for module in (found.tree_clicks if found is not None else ()):
             self._server.spawn(self._tell(module, entry, click, command), f'gui-tree-click:{module}')

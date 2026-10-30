@@ -49,6 +49,7 @@ import { createRecView, REC_TITLE } from '../views/console/rec-view.js';
 import { createPalettesState } from '../palettes/palettes-state.js';
 import { definePaletteKind, contributePaletteButtons } from '../palettes/palette-kind.js';
 import { createCustomTabs, defineCustomTabKind, contributeCustomTabButtons } from '../custom-tabs/custom-tabs.js';
+import { createFilesMenu } from '../files/files-menu.js';
 import { sayByeOnClose } from './bye.js';
 import { createWorldView, contributeWorldViewBanner } from './world-view.js';
 import { contributeLinkBanner } from './link-banner.js';
@@ -133,6 +134,7 @@ definePaletteKind(panel, palettes);
 contributePaletteButtons('main', panel, palettes);
 // вкладки модулей (.gui/custom_tabs): кнопки за палитрами, вкладка — код модуля, модель — состояние модуля в кадрах
 const files = createFilesState(mirror, commands);       // дерево файлов: слепок из кадров + живое уточнение
+const filesMenu = createFilesMenu(mirror, commands, files);   // правый щелчок по записи дерева: свои пункты и модулей
 // мир модуля вместо живого — дерево файлов слепком из его кадров (без уточнений; момента gui не знает)
 worldView.watch((spec) => { if (files.live === !!spec) files.setLive(!spec); });
 if (worldView.active) files.setLive(false);
@@ -144,7 +146,7 @@ contributeCustomTabButtons('main', panel, customTabs);
 // Язык: по умолчанию — язык ядра (kernel_language); выбор пользователя — переключатель, просьба ядру — команда.
 const langKernel = createLangKernel(mirror, commands);
 contributeLangMenu('main', langKernel);
-const shell = createShell(root, defaultLayout(), { mirror, feeds, commands, panel, activityMenu, links, reach, files, colors, palettes }, { left: 'left', bottom: 'console', bottomTabs: 'console-tabs', mainBar: 'main' });
+const shell = createShell(root, defaultLayout(), { mirror, feeds, commands, panel, activityMenu, filesMenu, links, reach, files, colors, palettes }, { left: 'left', bottom: 'console', bottomTabs: 'console-tabs', mainBar: 'main' });
 
 // Для отладки из консоли браузера.
 window.__app = { Clock, Bus, Registry, Theme, Lang, shell, layout: shell.layout, mirror, commands, langKernel, feeds, panel, activityMenu, links, reach, ended, files, colors, palettes, customTabs, worldView };

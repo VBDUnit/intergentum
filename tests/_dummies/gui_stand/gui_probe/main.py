@@ -201,6 +201,22 @@ def fire(palette):
         handler(palette)
 
 
+#: Меню записи дерева (тест): (что, запись, пункт или пункты).
+FILES_MENU = []
+
+
+async def gui_files_menu_state(entry, items, context):
+    FILES_MENU.append(('state', dict(entry), list(items)))
+    return {'items': {item: {'visible': True, 'enabled': entry['kind'] != 'l', 'note': None} for item in items}}
+
+
+async def gui_files_menu_click(entry, item, context, *, action=None):
+    FILES_MENU.append(('click', dict(entry), item))
+    if entry['sealed']:
+        action.open_custom_tab('counter', {'from_menu': entry['name']})
+    return None if item != 'probe_dir' else 'probe refuses folders'
+
+
 async def gui_files_tree_click(entry, click, context, *, action=None):
     """Щелчок в дереве: запомнить; по запечатанной записи — открыть свою вкладку `counter` с выбранной записью (двойной —
     ещё и `play`); по записи с именем `boom` — поломка; по `ghost` — просьба открыть чужую (несуществующую) вкладку."""
@@ -215,7 +231,8 @@ async def gui_files_tree_click(entry, click, context, *, action=None):
 
 FUNCTIONS = (gui_activity_settings_get, gui_activity_setting_get, gui_activity_settings_set, gui_activity_menu_state,
              gui_activity_menu_click, gui_palette_items, gui_palette_targets, gui_palette_drop, gui_probe_viewer_render,
-             gui_probe_view_render, gui_custom_tab_call, gui_files_tree_click, gui_world_view_frames,
+             gui_probe_view_render, gui_custom_tab_call, gui_files_tree_click, gui_files_menu_state, gui_files_menu_click,
+             gui_world_view_frames,
              gui_world_view_body)
 
 
@@ -229,6 +246,7 @@ def init(ctx):
     VIEW_CALLS.clear()
     TAB_CALLS.clear()
     TREE_CLICKS.clear()
+    FILES_MENU.clear()
     SOURCES.clear()
     BODIES.clear()
     FRAME_CALLS.clear()

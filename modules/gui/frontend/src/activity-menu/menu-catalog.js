@@ -77,7 +77,13 @@ export function menuRows(module, items, answer, lang, errorNote = null) {
   return rows.filter((x, i, a) => x.kind !== 'divider' || (i > 0 && i < a.length - 1 && a[i - 1].kind !== 'divider'));
 }
 
-export function createMenuCatalog(mirror, commands) {
+/* Каталог одного вида меню. По умолчанию — меню активности; меню записи дерева файлов (files/files-menu.js) — тот же
+   каталог со своими командами: spec { groups, state, click, notice, target } — намерения, уведомление ответа модуля и
+   имя поля цели (activity | entry). У меню дерева уведомления «группы изменились» нет (changed: null). */
+const ACTIVITY_SPEC = { groups: INTENT.ACTIVITY_MENU_GROUPS, state: INTENT.ACTIVITY_MENU_STATE, click: INTENT.ACTIVITY_MENU_CLICK,
+  notice: NOTICE.MENU_STATE, changed: NOTICE.MENU_GROUPS_CHANGED, target: 'activity' };
+
+export function createMenuCatalog(mirror, commands, spec = ACTIVITY_SPEC) {
   let groups = null, asking = null, gen = 0;   // gen — поколение набора групп (как у каталога вкладок)
   const trees = new Map();   // `${activity}\n${module}` → последнее дерево, присланное модулем
   const subs = new Set();    // fn({ activity, module, answer })
@@ -87,7 +93,7 @@ export function createMenuCatalog(mirror, commands) {
   function ask() {
     if (asking && asking.gen === gen) return asking.promise;
     const mine = gen;
-    const promise = commands.send(INTENT.ACTIVITY_MENU_GROUPS, {}).then((r) => {
+    const promise = commands.send(spec.groups, {}).then((r) => {
       if (mine !== gen) return ask();
       asking = null;
       groups = r.status === 'done' && r.value && Array.isArray(r.value.groups) ? r.value.groups : (groups || []);
@@ -97,11 +103,13 @@ export function createMenuCatalog(mirror, commands) {
     return promise;
   }
   const offNotice = mirror.listen('notice', ({ kind, value }) => {
-    if (kind === NOTICE.MENU_GROUPS_CHANGED) { groups = null; gen++; ask(); return; }
-    if (kind !== NOTICE.MENU_STATE || !value || value.activity == null || !value.module) return;
-    if (Array.isArray(value.tree)) trees.set(key(value.activity, value.module), value.tree);
-    else if (value.items) trees.delete(key(value.activity, value.module));
-    for (const fn of subs) fn({ activity: value.activity, module: value.module, answer: value });
+    // новое окно бекенда (hello: бекенд перезапущен — набор модулей мог смениться) или «группы изменились» — заново
+    if (kind === 'hello' || (spec.changed && kind === spec.changed)) { groups = null; gen++; ask(); return; }
+    const target = value ? value[spec.target] : null;
+    if (kind !== spec.notice || target == null || !value.module) return;
+    if (Array.isArray(value.tree)) trees.set(key(target, value.module), value.tree);
+    else if (value.items) trees.delete(key(target, value.module));
+    for (const fn of subs) fn({ activity: target, target, module: value.module, answer: value });
   });
   const offGone = mirror.watch((ch) => {
     for (const g of ch.gone) for (const k of [...trees.keys()]) if (k.startsWith(g.id + '\n')) trees.delete(k);
@@ -127,13 +135,16 @@ export function createMenuCatalog(mirror, commands) {
       return out;
     },
     // Спросить модули о состоянии их пунктов: ответы — уведомлениями (watch)
+    // id — цель меню: id активности или запись дерева (объект аргументов записи — у меню дерева)
     askState(id, modules, language) {
-      return commands.send(INTENT.ACTIVITY_MENU_STATE, {
-        activity: id, language, modules: modules.map((m) => ({ module: m.module, items: itemIds(m.items) })),
+      const target = spec.target === 'entry' ? id : { activity: id };
+      return commands.send(spec.state, {
+        ...target, language, modules: modules.map((m) => ({ module: m.module, items: itemIds(m.items) })),
       });
     },
     click(id, module, item, language) {
-      return commands.send(INTENT.ACTIVITY_MENU_CLICK, { activity: id, module, item, language });
+      const target = spec.target === 'entry' ? id : { activity: id };
+      return commands.send(spec.click, { ...target, module, item, language });
     },
     watch(fn) { subs.add(fn); return () => subs.delete(fn); },
     destroy() { offNotice(); offGone(); subs.clear(); },

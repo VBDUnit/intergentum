@@ -48,6 +48,8 @@ export const NOTICE = Object.freeze({
   // { activity, module, items: { id: { visible, enabled, note } } | tree: [пункты] | error: 'no_function' | 'failed' |
   //   'timeout', text? } — ответ модуля о своих пунктах меню активности
   MENU_STATE: 'menu_state',
+  // личное: ответ модуля о пунктах меню записи дерева файлов { entry, module, items | tree | error } — как menu_state
+  FILES_MENU_STATE: 'files_menu_state',
   // { agent_size: [w, h], tool_size: [w, h], nav_hint } — размер нод агента и тула при рождении (настройка модуля gui [nodes],
   //   логические единицы); шлётся при подключении и при правке настройки; ключа нет — как было
   LOOK: 'look',
@@ -174,6 +176,18 @@ export const INTENT = Object.freeze({
   ACTIVITY_MENU_GROUPS: 'activity_menu_groups',
   ACTIVITY_MENU_STATE: 'activity_menu_state',
   ACTIVITY_MENU_CLICK: 'activity_menu_click',
+  // Меню записи дерева файлов (решение владельца 30.10; бекенд — server/files_menu.py): как меню активности, цель —
+  // запись дерева { id, kind, name, sealed, cut, names }; группы — .gui/files_menu/ модулей
+  //   files_menu_groups {} → value: { groups }; files_menu_state { …запись, modules } → {} (ответы — files_menu_state);
+  //   files_menu_click { …запись, module, item } → value: { error }
+  //   fs_path { id } → value: { path } — путь, как его принимают тулы модуля файлов; отказ not_found
+  //   fs_reveal { id } → value: {} — показать в проводнике машины бекенда; отказы unavailable · not_found ·
+  //     not_local_file · failed (виден, только если в hello files_reveal)
+  FILES_MENU_GROUPS: 'files_menu_groups',
+  FILES_MENU_STATE: 'files_menu_state',
+  FILES_MENU_CLICK: 'files_menu_click',
+  FS_PATH: 'fs_path',
+  FS_REVEAL: 'fs_reveal',
   LINK_TARGETS: 'link_targets',
   // Палитры модулей. Кнопка — .gui/palettes/<палитра>.toml модуля (id палитры — имя файла);
   // содержимое и реакция — функции модуля gui_palette_items / gui_palette_targets / gui_palette_drop.

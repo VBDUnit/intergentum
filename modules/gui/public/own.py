@@ -7,10 +7,15 @@
 «Внешний вид» — полулокальная мета владельца gui на активности (`gui.color`, `gui.link_to_emitter`, `gui.detached`,
 реестр `120`): чистое отображение, ни ядро, ни другие модули её не читают. «Сведения» — только чтение.
 «Завершить немедленно» — **не тул**: ручка ядра `kernel_delete_activity_async(id, cancel=True)` (вердикт 22.10: тул
-сноса делать запрещено). «Попросить закончить» — просьба сообщением: печать `send_message` (или межкомнатного близнеца
+сноса делать запрещено). Корневая активность комнаты и сама комната — одно целое (концепт 030): обычная дверь удаления
+на корневой отказывает намеренно (`RootActivityError`), чтобы комнату не снесли случайно; «завершить» корневую — снос её
+комнаты своей операцией ядра `kernel_delete_room_long_atomic` (владелец, 30.10). Комнату самого интерфейса так не
+снести — это закрыло бы окно, из которого жмут. «Попросить закончить» — просьба сообщением: печать `send_message` (или межкомнатного близнеца
 по `[actions].send_message`) лентой GUI-активности через контекст действия пользователя `action`."""
 import re
 
+from kernel.activities.errors import ActivityNotFoundError
+from kernel.entities.identifiers import Identifier, IdentifierError
 from kernel.entities.meta import AREA_SEMILOCAL
 
 from modules.gui import state
@@ -37,6 +42,7 @@ ERRORS = {
                    'en': 'Please wrap up your work: sum up and report.'},
     'not_agent': {'ru': 'попросить закончить можно только агента', 'en': 'only an agent can be asked to finish'},
     'floor': {'ru': 'оператор этого интерфейса выключил операторский этаж', 'en': 'the operator of this interface turned the operator floor off'},
+    'own_room': {'ru': 'это комната самого интерфейса: её так не завершить', 'en': 'this is the interface\'s own room: it cannot be finished this way'},
 }
 
 
@@ -141,6 +147,16 @@ async def gui_activity_menu_state(activity_id, items, context):
     return {'items': out}
 
 
+def _gui_room(context):
+    """Комната GUI-активности, из которой жмут (строка id) или None."""
+    try:
+        gui = Identifier.parse(str((context or {}).get('gui')))
+        room = state.CTX.kernel_get_activity_info_atomic(gui).room_id
+    except (IdentifierError, ActivityNotFoundError):
+        return None
+    return str(room.value) if room is not None else None
+
+
 def _language():
     from modules.gui import texts
     return texts.language()
@@ -159,6 +175,15 @@ async def gui_activity_menu_click(activity_id, item, context, *, action=None):
     if item == FINISH_NOW:
         if not ((context or {}).get('operator') or {}).get('allow_meta_edit'):
             return _text('floor', context)                   # рубильник [operator] — до ручки ядра (арх gui §8)
+        info = _info(activity_id)
+        if info.is_root:
+            if info.room_id is not None and str(info.room_id.value) == _gui_room(context):
+                return _text('own_room', context)
+            try:
+                state.CTX.kernel_delete_room_long_atomic(info.room_id)
+            except ActivityNotFoundError:
+                pass                                         # комнату уже снесли — итог тот же
+            return None
         await state.CTX.kernel_delete_activity_async(activity_id, cancel=True)
         return None
     return _text('unknown', context)

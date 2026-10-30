@@ -200,6 +200,18 @@ class MenuTest(ContributionsCase):
                                          item='finish_now'), {'error': None})
         self.assertFalse(self.kernel.activities.kernel_activity_exists_atomic(self.agent_id))
 
+    async def test_finish_now_on_a_room_root_deletes_the_room(self):
+        # Корневая и комната — одно целое: обычная дверь удаления корневую не трогает (RootActivityError), «завершить
+        # немедленно» сносит комнату своей операцией ядра (владелец, 30.10)
+        with as_module('tester'):
+            room = self.kernel.activities.kernel_create_agent_room_atomic(self.agent_id, AgentActivityParams())
+            root = self.kernel.activities.kernel_get_activity_info_atomic(room).root_activity_id
+        self.assertEqual(await self.done('activity_menu_click', activity=root.value, module=MODULE,
+                                         item='finish_now'), {'error': None})
+        self.assertFalse(self.kernel.activities.kernel_activity_exists_atomic(root))
+        self.assertFalse(self.kernel.activities.kernel_activity_exists_atomic(room))
+        self.assertTrue(self.kernel.activities.kernel_activity_exists_atomic(self.agent_id), 'эмиттер комнаты живёт')
+
     async def test_finish_now_respects_floor_and_spares_the_gui(self):
         value = await self.done('activity_menu_click', activity=self.activity_id.value, module=MODULE,
                                 item='finish_now')

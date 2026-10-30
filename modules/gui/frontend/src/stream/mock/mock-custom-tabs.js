@@ -47,6 +47,18 @@ export function createMockCustomTabs() {
       recorded.set(model.position, bytes);
       if (recorded.size > MAX_FRAMES) recorded.delete(recorded.keys().next().value);
     },
+    // меню записи дерева (как .gui/files_menu/ модуля): «Открыть в перемотке» — у запечатанных записей в recordings
+    filesMenuGroups: () => [{ module: DEMO_MODULE, group: 'timeline', order: 10, items: [
+      { id: 'open_record', kind: 'item', title: { ru: 'Открыть в «Перемотке»', en: 'Open in «Timeline»' }, for: ['dir'] }] }],
+    filesMenuState(args) {
+      const names = Array.isArray(args.names) ? args.names : [];
+      const ours = !!args.sealed && names[names.length - 2] === 'recordings';
+      return { items: { open_record: { visible: ours, enabled: ours, note: null } } };
+    },
+    filesMenuClick(args) {
+      if (args.item !== 'open_record') return { error: 'unknown item' };
+      return { error: null, open: { id: `${DEMO_MODULE}.${TAB}`, data: { recording: args.name, play: false } } };
+    },
     // щелчок в дереве файлов → данные «открой мою вкладку» или null (щелчок не по записи)
     treeClick(args) {
       const names = Array.isArray(args.names) ? args.names : [];

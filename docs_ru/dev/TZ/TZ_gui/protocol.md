@@ -137,6 +137,14 @@
   `name`, `sealed`, `cut`, `names` → `{}` сразу; модулям с `.gui/files_tree.toml` (`[clicks] enabled = true`) —
   `gui_files_tree_click(entry, click, context, *, action)`, каждому своей задачей. Отказ `bad_command` — аргументы не
   по форме. Падение модуля или нет функции — WARNING `gui.files_tree_click_failed`.
+- **Меню записи дерева** (30.10) — как меню активности, цель — запись дерева (`id, kind, name, sealed, cut, names`):
+  `files_menu_groups` (Ф) → `{groups}` (`.gui/files_menu/` модулей; `for` — `file` / `dir` / `workdir` / `disk`);
+  `files_menu_state {…запись, modules}` (Ф) → `{}`, ответы модулей — личным `files_menu_state {entry, module, items |
+  tree | error}`; `files_menu_click {…запись, module, item}` (Ф) → `{error}`. Модулю — `gui_files_menu_state(entry,
+  items, context)` и `gui_files_menu_click(entry, item, context, *, action)`, `entry` с `path` от модуля файлов.
+  Свои пункты окна: `fs_path {id}` (Ф) → `{path}` (отказ `not_found`) — «Копировать как путь»; `fs_reveal {id}` (Ф) →
+  `{}` — «Показать в проводнике» машины бекенда (отказы `unavailable`, `not_found`, `not_local_file`, `failed`); виден,
+  только если `hello.files_reveal` (сервер слушает только этот компьютер и рабочий стол есть).
 - **Вид папки** (30.10) — в дереве модуля файлов: флаг записи `8` — папка запечатана (не раскрывается); свой значок —
   `looks` у I (`[[id, байты, тип]]`) и операция P `('look', id, байты | None, тип | None)`. Описание папки читает модуль
   файлов (форма — за ним).
@@ -182,7 +190,7 @@
 
 | вид | общее / личное | `value` | когда | этап |
 |---|---|---|---|---|
-| `hello` | личное | `session, gui` (id своей GUI-активности), `room`, `user`, `position`, `kernel_language`, `languages`, `language_next`, `caps`, `look`, `lan_urls` (ссылки для входа из сети; пусто — сервер слушает только этот компьютер), `qr` (SVG-текст QR первой ссылки или None), `viewers` (реестр просмотрщиков, §5а), `tool_views` (реестр видов нод тулов, §5б), `custom_tabs` (реестр вкладок модулей, §5в) | первой записью нового потока | Э2 (`viewers` — Э9) |
+| `hello` | личное | `session, gui` (id своей GUI-активности), `room`, `user`, `position`, `kernel_language`, `languages`, `language_next`, `caps`, `look`, `lan_urls` (ссылки для входа из сети; пусто — сервер слушает только этот компьютер), `qr` (SVG-текст QR первой ссылки или None), `viewers` (реестр просмотрщиков, §5а), `tool_views` (реестр видов нод тулов, §5б), `custom_tabs` (реестр вкладок модулей, §5в), `world_view` (§5г), `files_reveal` (бекенд может показать запись дерева в проводнике) | первой записью нового потока | Э2 (`viewers` — Э9) |
 | `system` | общее | `kernel_language, languages, language_next` | после `change_language`, после смены настроек ядра | Э5 |
 | `caps` | общее | изменившиеся ключи: `draw_links, erase_links, cancel_waits, create_agent, send_message, empty_task, note_one, note_two` (полный набор — в `hello`; `send_message` — право на тул отправки, которым действует GUI: им выключаются поле ввода и «написать всем») | права — при подключении окна и по «права изменились» своей GUI, смене `[actions]`; `empty_task` — по рождению и смерти агентов зоны; тактом — никогда (решение 26.10) | Э7 |
 | `look` | общее | `agent_size: [w, h], tool_size: [w, h], nav_hint: bool` (подсказка навигации в углу холста) | подключение (в `hello`), правка `[nodes]` или `[canvas]` | Э4 |

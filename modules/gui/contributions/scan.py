@@ -26,6 +26,8 @@ LIST_ACT = 'fs.dir.list_async'
 INFO_ACT = 'fs.file.info_async'
 READ_ACT = 'fs.file.read_async'
 FOR_KINDS = ('agent', 'tool')
+#: На чём показывать пункт меню дерева файлов (`.gui/files_menu/`): файл, папка, корень рабочей папки, корень тома.
+FILE_KINDS = ('file', 'dir', 'workdir', 'disk')
 ITEM_KINDS = ('item', 'divider', 'header')
 ICON_TYPES = {'.svg': 'image/svg+xml', '.png': 'image/png'}
 #: Признаки кадра для условия `when` строк субтитров (арх gui, «Папка `.gui`», `subtitles/`; канон v26.103) — словарь
@@ -139,6 +141,8 @@ class Contributions:
     settings_icons: dict = dataclasses.field(default_factory=dict)
     #: Модули, подписанные на щелчки в дереве файлов (`.gui/files_tree.toml`, `[clicks] enabled = true`).
     tree_clicks: tuple = ()
+    #: Группы пунктов меню дерева файлов (`.gui/files_menu/<группа>.toml`).
+    files_menus: tuple = ()
 
     def tab(self, module, tab):
         return next((item for item in self.tabs if item.module == module and item.tab == tab), None)
@@ -149,8 +153,8 @@ class Contributions:
     def custom_tab(self, module, name):
         return next((item for item in self.custom_tabs if item.module == module and item.name == name), None)
 
-    def menu_item(self, module, item_id):
-        for group in self.menus:
+    def menu_item(self, module, item_id, files=False):
+        for group in self.files_menus if files else self.menus:
             if group.module == module:
                 found = _find_item(group.items, item_id)
                 if found is not None:
@@ -213,10 +217,10 @@ def _order(value):
     return value
 
 
-def _kinds(value):
+def _kinds(value, allowed=FOR_KINDS):
     kinds = tuple(value) if isinstance(value, list) else ((value,) if isinstance(value, str) else ())
-    if not kinds or any(kind not in FOR_KINDS for kind in kinds):
-        raise InvalidContribution(f'for — {list(FOR_KINDS)} (можно оба), получено {value!r}')
+    if not kinds or any(kind not in allowed for kind in kinds):
+        raise InvalidContribution(f'for — из {list(allowed)} (можно несколько), получено {value!r}')
     return kinds
 
 
@@ -237,7 +241,7 @@ def parse_tab(module, tab, text):
                _order(header.get('order')), text)
 
 
-def _items(items, ids, what):
+def _items(items, ids, what, kinds=FOR_KINDS):
     out = []
     for index, item in enumerate(items):
         if not isinstance(item, dict):
@@ -257,25 +261,27 @@ def _items(items, ids, what):
             if 'help' in item:
                 clean['help'] = text_bank(item['help'], f'{item_id}.help')
             if 'for' in item:
-                clean['for'] = list(_kinds(item['for']))
-            if 'tools' in item:
+                clean['for'] = list(_kinds(item['for'], kinds))
+            if 'tools' in item and kinds is FOR_KINDS:
                 clean['tools'] = list(_masks(item['tools']))
             if 'tool' in item:
                 # Канон v26.81: поля `tool` у пункта нет — действие только через контекст действия пользователя.
                 raise InvalidContribution(f'{item_id}: поля tool у пункта нет — действие делает функция модуля через action')
             if 'items' in item:
-                clean['items'] = _items(item['items'], ids, f'{item_id}.items')
+                clean['items'] = _items(item['items'], ids, f'{item_id}.items', kinds)
         out.append(clean)
     return out
 
 
-def parse_menu(module, group, text, ids):
+def parse_menu(module, group, text, ids, kinds=FOR_KINDS):
+    """Группа пунктов меню: `.gui/activity_menu/` (`for` — agent / tool, `tools` — маски) или `.gui/files_menu/`
+    (`for` — file / dir / workdir / disk, `tools` нет)."""
     header = header_of(text)
     body = _toml(text)
     items = body.get('item', [])
     if not isinstance(items, list):
         raise InvalidContribution('[[item]] — массив таблиц')
-    return MenuGroup(module, group, _order(header.get('order')), tuple(_items(items, ids, 'item')))
+    return MenuGroup(module, group, _order(header.get('order')), tuple(_items(items, ids, 'item', kinds)))
 
 
 def _color(value):
@@ -600,7 +606,7 @@ class Scanner:
     async def scan(self):
         found = Contributions()
         tabs, menus, palettes, about, subtitles, announcements, bank, rights = [], [], [], [], [], [], {}, []
-        viewers, tool_views, custom_tabs, tree_clicks = [], [], [], []
+        viewers, tool_views, custom_tabs, tree_clicks, files_menus = [], [], [], [], []
         settings_icons = {}
         for info in self._ctx.kernel_get_modules_atomic(STATE_LOADED):
             root = os.path.join(info.path, GUI_DIR)
@@ -617,6 +623,12 @@ class Scanner:
             async def menu(name, text, path):
                 return parse_menu(module, name, text, ids)
             menus += await self._each(module, os.path.join(root, 'activity_menu'), '.toml', menu)
+
+            file_ids = set()
+
+            async def files_menu(name, text, path):
+                return parse_menu(module, name, text, file_ids, FILE_KINDS)
+            files_menus += await self._each(module, os.path.join(root, 'files_menu'), '.toml', files_menu)
 
             folder = os.path.join(root, 'palettes')
 
@@ -675,4 +687,5 @@ class Scanner:
                                    texts=bank, rights=tuple(rights), viewers=tuple(viewers),
                                    tool_views=tuple(tool_views), settings_icons=settings_icons,
                                    tree_clicks=tuple(tree_clicks),
+                                   files_menus=tuple(sorted(files_menus, key=lambda m: (m.order, m.module, m.group))),
                                    custom_tabs=tuple(sorted(custom_tabs, key=lambda t: (t.order, t.module, t.name))))

@@ -387,8 +387,15 @@ export function createMockFs({ rnd, nowUs, budget = 4 * 1024 * 1024, notify }) {
 
   seedFs();
 
+  // путь записи, как его отдаёт модуль файлов (рабочая папка — путь ОС от корня) или null
+  function pathOf(id) {
+    const parts = [];
+    for (let n = byId.get(id); n; n = n.parent ? byId.get(n.parent) : null) parts.unshift(n.name);
+    return parts.length ? parts.join('/') : null;
+  }
+
   return {
-    step, stateI, stateP, list, read, readText, writeText,
+    step, stateI, stateP, list, read, readText, writeText, pathOf,
     // «Правка снаружи» для стенда: файл меняет кто-то другой (агент)
     debugTouch: (id) => { const n = byId.get(id); if (n && n.kind === 'f') touch(n); return !!n; },
     debug: () => ({ entries: byId.size, included: included.size, used, budget, cut: more.size > 0, roots: roots.map((r) => r.name) }),
