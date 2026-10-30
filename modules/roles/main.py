@@ -62,9 +62,10 @@ def _tools(ctx):
 
 def _request_handlers(ctx):
     from modules.roles.handlers import requests
-    from modules.roles.tools.roles import ASSIGN_KIND, REVOKE_KIND
+    from modules.roles.tools.roles import ASSIGN_KIND, BLOCK_KIND, REVOKE_KIND, UNBLOCK_KIND
     state.REQUEST_HANDLERS = tuple(ctx.kernel_register_request_handler_atomic(kind, handler) for kind, handler in (
-        (ASSIGN_KIND, requests.on_assign_request), (REVOKE_KIND, requests.on_revoke_request)))
+        (ASSIGN_KIND, requests.on_assign_request), (REVOKE_KIND, requests.on_revoke_request),
+        (BLOCK_KIND, requests.on_block_request), (UNBLOCK_KIND, requests.on_unblock_request)))
 
 
 def _subscriptions(ctx):

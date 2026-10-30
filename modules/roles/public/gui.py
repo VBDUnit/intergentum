@@ -14,11 +14,16 @@ GUI-активности — права проверяет распознава�
   права ленты — только чтение (выдача и отзыв отдельного права — TODO §2.14 ТЗ: дыра «выдающий не проверяется»).
   Разбор права — зона распознавателя: `recognizer_parse_right` по процедуре 060; нет функции — строк нет, с пояснением.
 
+- Меню агента (`.gui/activity_menu/rights.toml`; решение владельца 30.10): «Заблокировать все права» — тулом
+  `block_tools_interroom` от имени человека (`action.run_tool_async`); заблокирован (по ленте агента, `block.py`) —
+  вместо пункта дерево с «Снять блокировку прав» (`unblock_tools_interroom`). Агент в другом процессе — состояния
+  отсюда не видно: пункт «Заблокировать» (повтор безвреден, ответ — `tool_noop`).
+
 Публичного события «набор ролей изменился» нет: роли — файлы, слежения за ними нет (поиск на каждый вызов)."""
 from kernel.entities.activity import AgentActivity
 from kernel.entities.identifiers import AgentActivityId, Identifier, IdentifierError
 from kernel.modules import FUNCTION_NON_ATOMIC
-from modules.roles import catalog, install, state
+from modules.roles import block, catalog, install, state
 
 PALETTE = 'roles'
 TAB = 'rights'
@@ -29,6 +34,7 @@ ROLE_PATH = 'role.path'
 GRANTS = 'grants'
 
 TEXTS = {
+    'menu_unknown': {'ru': 'Неизвестный пункт меню.', 'en': 'Unknown menu item.'},
     'drop_target': {'ru': 'Роль кладут на агента или на ноду GUI.', 'en': 'A role goes onto an agent or onto the GUI node.'},
     'readonly': {'ru': 'Только чтение.', 'en': 'Read only.'},
     'grants_later': {'ru': 'Выдача и отзыв прав из интерфейса — позже; права даёт роль.',
@@ -165,6 +171,37 @@ async def gui_activity_settings_set(activity_id, tab, changes, reset, context):
     return {'results': results, 'calls': calls}
 
 
+MENU_BLOCK = 'block'
+MENU_UNBLOCK = 'unblock'
+UNBLOCK_ITEM = {'id': MENU_UNBLOCK, 'kind': 'item', 'for': ['agent'],
+                'title': {'ru': 'Снять блокировку прав', 'en': 'Take off the rights block'},
+                'help': {'ru': 'Агент снова может вызывать тулы по своим правам.',
+                         'en': 'The agent can call tools by its rights again.'}}
+MENU_TOOLS = {MENU_BLOCK: 'block_tools_interroom', MENU_UNBLOCK: 'unblock_tools_interroom'}
+
+
+async def gui_activity_menu_state(activity_id, items, context):
+    """Быстро, без внешнего мира: агент этого мира заблокирован — дерево с «Снять блокировку»; иначе — «Заблокировать»
+    (только агентам; агент в другом процессе — тоже «Заблокировать»)."""
+    agent_id = _id(activity_id)
+    agent_id = agent_id if isinstance(agent_id, AgentActivityId) else None
+    found = state.CTX.kernel_find_activity_atomic(agent_id) if agent_id is not None else None
+    agent = agent_id is not None and (found is None or isinstance(found, AgentActivity))
+    if agent and found is not None and block.is_blocked(state.CTX, agent_id):
+        return {'tree': [UNBLOCK_ITEM]}
+    return {'items': {item: {'visible': agent, 'enabled': agent, 'note': None} for item in items if item == MENU_BLOCK}}
+
+
+async def gui_activity_menu_click(activity_id, item, context, *, action=None):
+    """Нажатие — тулом от имени человека; ответ — `None` или текст отказа на языке окна."""
+    tool = MENU_TOOLS.get(item)
+    if tool is None:
+        return _text('menu_unknown', context)
+    target = activity_id if isinstance(activity_id, str) else activity_id.value
+    outcome = await action.run_tool_async(tool, {'target_activity_id': target})
+    return None if outcome['status'] in ('done', 'already') else (outcome.get('text') or outcome.get('reason'))
+
+
 FUNCTIONS = tuple((function.__name__, function) for function in (
     gui_palette_items, gui_palette_targets, gui_palette_drop, gui_activity_settings_get, gui_activity_setting_get,
-    gui_activity_settings_set))
+    gui_activity_settings_set, gui_activity_menu_state, gui_activity_menu_click))
