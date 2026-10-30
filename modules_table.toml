@@ -339,8 +339,6 @@ critical = true
 
 [files.files]
 ".gui/about.toml" = "541dc8615b86b9a2cd71209e1a497f08"
-".gui/activity_menu/written.toml" = "dd9c6e8f7df663408e2f3134d494f453"
-".gui/activity_settings/write.toml" = "59c92af873ad7fc9d5da92fa5b1e14d8"
 ".gui/subtitles/files.toml" = "ac36bfe43ee5eb7cd24bed55eb000aa2"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "acts/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
@@ -1019,7 +1017,7 @@ critical = false
 critical = true
 
 [inference.files]
-".gui/activity_settings/inference.toml" = "4b40a9a9ecd9951a1f3b098a2097bfc7"
+".gui/activity_settings/inference.toml" = "4d30bc234158ffff21c0e10020c253fe"
 ".gui/texts.toml" = "bdccde362bdcff10ad98b25b5ebcbe73"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "acts/__init__.py" = "7c4a8d66aab6c30ba00c5b5b30db2b59"
@@ -1083,7 +1081,7 @@ critical = true
 "public/adjust.py" = "8498fd0f91833636c69eba7990f15949"
 "public/api.py" = "e8c3d39f7d4e5a32475bf596f9da4e1b"
 "public/events.py" = "c2d22de7fcf1b981b1b2d7fb3181054d"
-"public/gui.py" = "07cec9f4f06c66a5ef19ab9fc88cdd5d"
+"public/gui.py" = "3bbf290919ee0a86fa31643f4f6dc8da"
 "schema.py" = "abd8743ba2e5301b13b5b64ad36b0bd5"
 "settings.toml" = "96d3850b1f304c3dcb7ba42f69b5d2e1"
 "state.py" = "34f5b84b78c1e3cb74dd76ca3ba7b2de"
@@ -1549,7 +1547,7 @@ critical = true
 "public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "public/api.py" = "35b935fe53ec7836d7e8ed35e480261d"
 "public/events.py" = "7c128f956144403bc29786cc76323193"
-"public/gui.py" = "7eac37d808ad7f8e88dae653f281e738"
+"public/gui.py" = "d68d93fcd466d14534f31a5b23c46454"
 "schema.py" = "7ba6c1b7153415f66a638d3cbc6ffb02"
 "settings.toml" = "e853cabef4b3de67e27c646361d5f2b1"
 "shelf/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"

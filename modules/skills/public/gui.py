@@ -33,6 +33,8 @@ TEXTS = {
                   'en': 'The agent is in another process — what it knows is not visible from here.'},
     'readonly': {'ru': 'Только чтение: навыку учат броском из палитры «Скиллы».',
                  'en': 'Read only: teach a skill by dropping it from the «Skills» palette.'},
+    'refused': {'ru': 'Только чтение: навыки необратимы до смены роли.',
+                'en': 'Read only: skills cannot be taken back until the role changes.'},
 }
 
 
@@ -97,9 +99,24 @@ async def gui_activity_settings_get(activity_id, tab, context):
     return {LOADED: {'value': rows, 'readonly': True, 'note': _text('readonly', context)}}
 
 
+async def gui_activity_setting_get(activity_id, tab, key, context):
+    """Одно поле вкладки — из общего ответа."""
+    return (await gui_activity_settings_get(activity_id, tab, context)).get(key)
+
+
+async def gui_activity_settings_set(activity_id, tab, changes, reset, context):
+    """Вкладка — только чтение (навыки необратимы до смены роли): на каждый ключ правки и сброса — честный отказ."""
+    if tab != TAB:
+        return {}
+    return {path: _text('refused', context) for path in list(changes or {}) + list(reset or ())}
+
+
 FUNCTIONS = (
     ('gui_palette_items', gui_palette_items, 'договор с модулем GUI (арх gui §8): элементы палитры «Скиллы»'),
     ('gui_palette_targets', gui_palette_targets, 'договор с модулем GUI: на кого можно положить навык'),
     ('gui_palette_drop', gui_palette_drop, 'договор с модулем GUI: вызовы тулов броска навыка'),
     ('gui_activity_settings_get', gui_activity_settings_get, 'договор с модулем GUI: вкладка «Скиллы» агента'),
+    ('gui_activity_setting_get', gui_activity_setting_get, 'договор с модулем GUI: одно поле вкладки «Скиллы»'),
+    ('gui_activity_settings_set', gui_activity_settings_set,
+     'договор с модулем GUI: правка вкладки «Скиллы» — только чтение, отказ на каждый ключ'),
 )

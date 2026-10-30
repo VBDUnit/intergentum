@@ -153,6 +153,18 @@ class SetTest(GuiStandCase):
         self.assertIsNone(self.agent_meta(agent, 'inference.sampling.temperature'))
         self.assertEqual((await self.get_one(agent, 'sampling.temperature'))['source'], 'base')
 
+    async def test_the_answer_limit_is_empty_by_default_and_zero_removes_it(self):
+        """Решение владельца 30.10: предела ответа по умолчанию нет (0 — «без предела»: решают провайдер и модель;
+        локальным моделям часто нужно долго думать). Ноль в поле снимает своё значение агента, а не пишет «0»."""
+        agent = self.agent()
+        limit = await self.get_one(agent, 'limits.max_tokens_per_answer')
+        self.assertEqual(limit['value'], 0, 'без предела, а не 8192')
+        await self.set(agent, {'limits.max_tokens_per_answer': 905})
+        answer = await self.set(agent, {'limits.max_tokens_per_answer': 0})
+        self.assertEqual(answer, {'limits.max_tokens_per_answer': None})
+        self.assertIsNone(self.agent_meta(agent, 'inference.max_tokens_per_answer'))
+        self.assertEqual((await self.get_one(agent, 'limits.max_tokens_per_answer'))['value'], 0)
+
     async def test_out_of_range_is_a_text_and_nothing_is_written(self):
         agent = self.agent()
         answer = await self.set(agent, {'sampling.temperature': 19.0, 'sampling.top_p': 0.5}, context=EN)

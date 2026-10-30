@@ -198,13 +198,18 @@ async def gui_activity_settings_set(activity_id, tab, changes, reset, context):
     _regs, _messages, provider, quirks, _info = _context_of(activity_id)
     out = {}
     values = {}
+    unlimited = []
     for path, value in dict(changes or {}).items():
         error, checked = _check(path, value, provider, quirks, activity_id, context)
         out[path] = error
-        if error is None:
+        if error is None and path == LIMIT_PATH and checked == 0:
+            unlimited.append(_param(path))               # предела нет (решение владельца 30.10) — снять своё значение
+        elif error is None:
             values[_param(path)] = checked
     if values:
         adjust.inference_adjust(activity_id, values)
+    if unlimited:
+        adjust.inference_reset(activity_id, unlimited, adjust.MODE_DELETE)
     for path in reset or ():
         if path not in state.GUI_TEMPLATE or path in READ_ONLY:
             out[path] = _text('error.unknown_key' if path not in state.GUI_TEMPLATE else 'error.readonly', context,
@@ -250,9 +255,9 @@ def _check(path, value, provider, quirks, activity_id, context):
             return _text('error.range', context, key=parameter, min=spec.min, max=spec.max), None
         return None, int(value) if spec.integer else float(value)
     if path == LIMIT_PATH:
-        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             return _text('error.type', context, key=path, kind=_text('kind.integer', context)), None
-        return None, value
+        return None, value                               # 0 — «без предела»: своё значение снимается (`set`)
     if path == MODE_PATH:
         if value not in MODES:
             return _text('error.values', context, key=path, values=', '.join(MODES)), None
