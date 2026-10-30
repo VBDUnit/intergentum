@@ -226,11 +226,11 @@ class ProcessingStand(ImagesStandCase):
             self.assertEqual(len({x for x, _y in cells}), __import__('math').ceil(count ** 0.5), (count, size))
 
     async def test_storyboard_fits_the_byte_limit(self):
-        """Предел — на сжатую сетку (арх §13): png результата не больше `max_bytes`."""
+        """Предел — вес сырья сетки, как у доводчика (решение владельца 30.10)."""
         result = await within(self.effector('processor_image_storyboard').invoke_async(
-            await self.decoded(self.gif(16, 200, 150)), {'canvas_pixels': 1000000, 'max_bytes': 20000}))
-        png = await within(self.effector('encoder_image_png').invoke_async(result))
-        self.assertLessEqual(png.size, 20000)
+            await self.decoded(self.gif(16, 200, 150)), {'canvas_pixels': 1000000, 'max_bytes': 1200000}))
+        width, height = self.size_of(result)
+        self.assertLessEqual(width * height * self.lib.bytes_per_pixel(self.raw.info(result)['pixel_format']), 1200000)
 
     async def test_apply_runs_steps_in_one_pass(self):
         raw_chunk = await within(self.effector('decoder_image_png').invoke_async(self.png(20, 10)))

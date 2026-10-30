@@ -184,7 +184,7 @@ def storyboard_caption(template, index, total, start_ms):
 
 #: Раскадровка: полотно не меньше `STORYBOARD_FLOOR` пикселей; ячейка кадра не уже `STORYBOARD_CELL` — подпись под
 #: кадром влезает в строку-две (кадр уже — увеличивается целым множителем ближайшим соседом, не больше
-#: `STORYBOARD_ZOOM`; меньше при сжатии по байтам — полотно дальше не уменьшается); сжатая сетка не влезла в
+#: `STORYBOARD_ZOOM`; меньше при сжатии по байтам — полотно дальше не уменьшается); вес сырья сетки не влез в
 #: `max_bytes` — полотно уменьшается в `STORYBOARD_STEP` раз.
 STORYBOARD_FLOOR = 100_000
 STORYBOARD_CELL = 120
@@ -217,8 +217,8 @@ def storyboard_plan(sizes, captions, canvas):
 class StoryboardSession(ImageSession):
     """Раскадровка анимации (письмо головной сессии 28.10, решение владельца): кадры одной анимации по порядку — в
     неподвижную сетку близкую к квадрату, под каждым подпись по шаблону. Кадров больше `max_frames` — берутся
-    равномерно с пропусками; сетка с подписями — в `canvas_pixels`; сжатая больше `max_bytes` — полотно уменьшается.
-    Раскладку и уменьшение каждого кадра сразу до ячейки делает либа (`collage` над неподвижными кадрами — в отличие от
+    равномерно с пропусками; сетка с подписями — в `canvas_pixels`; вес сырья сетки больше `max_bytes` — полотно
+    уменьшается. Раскладку и уменьшение каждого кадра сразу до ячейки делает либа (`collage` над неподвижными кадрами — в отличие от
     коллажа анимаций, кадры не проигрываются параллельно)."""
 
     async def run(self, input, parameters):
@@ -250,9 +250,11 @@ class StoryboardSession(ImageSession):
             made = ops.as_animation(microimg.collage(chosen, caption=captions, caption_pos='under', plan=plan))
             smaller = int(canvas * STORYBOARD_STEP)
             limit = parameters['max_bytes']
-            # Предел — на сжатую сетку (арх §13 `[storyboard].max_bytes`): мерка — png той же сетки, отдаётся сырьё.
-            if limit <= 0 or smaller < STORYBOARD_FLOOR or plan.cells[0].image[2] * STORYBOARD_STEP ** 0.5 < \
-                    STORYBOARD_CELL or len(microimg.encode_png(made)) <= limit:
+            # Предел — вес сырья сетки, мера та же, что у доводчика (решение владельца 30.10).
+            meta = made.frames[0].meta
+            weight = raw_weight(meta.width, meta.height, microimg.bytes_per_pixel(meta.pixel_format))
+            if limit <= 0 or weight <= limit or smaller < STORYBOARD_FLOOR or \
+                    plan.cells[0].image[2] * STORYBOARD_STEP ** 0.5 < STORYBOARD_CELL:
                 return raw.to_chunk(made)
             canvas = smaller
 

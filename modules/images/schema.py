@@ -50,10 +50,10 @@ class CompressSettings:
 @dataclasses.dataclass
 class StoryboardSettings:
     # Раскадровка анимации для модели (письмо головной сессии 28.10, решение владельца): кадров не больше `max_frames`
-    # (равномерно, с пропусками), сетка с подписями — в `canvas_pixels`, сжатая — в `max_bytes`.
+    # (равномерно, с пропусками), сетка с подписями — в `canvas_pixels`, вес её сырья — в `max_bytes`.
     max_frames: int = 16
     canvas_pixels: int = 1_000_000
-    max_bytes: int = 1_500_000
+    max_bytes: int = 4_000_000
     caption: str = '{index}/{total} · {time} s'
 
 
