@@ -59,8 +59,8 @@
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "f3df3f5a1524b41c0941e5841294b06b"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "5d69a2a691217ab65faae839e953c90c"
-"docs_ru/canon/architecture/modules/architecture_module_images.md" = "16b4f1fbd93cd7d52967f05216d7a0c0"
-"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "9d7ea90cfb162b6c48b413c9eb6d037c"
+"docs_ru/canon/architecture/modules/architecture_module_images.md" = "0f8aaf023278001afe62ded5a2e4d693"
+"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "7bde9be547b35c438741951398d39d71"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "612ae2f7eebfe9c8c430a6ee6f214af7"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "a3b97bd32d9142fc370293d312bce89e"
 "docs_ru/canon/architecture/modules/architecture_module_local_db.md" = "6644c7b792c92e8690aac81991b79da2"
@@ -106,7 +106,7 @@
 "docs_ru/canon/concept/kernel/concept_080_errors.md" = "e194e3848e5121f5d76f07fe7dcb28b9"
 "docs_ru/canon/concept/kernel/concept_085_generation_sync.md" = "5b6b3bf62517cf490ad60c456ffb64a8"
 "docs_ru/canon/concept/kernel/concept_090_snapshots.md" = "992986ccccf9ca40e1f855b7d1869798"
-"docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "b30de81eed70a8ed2b9aa1191becd6ac"
+"docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "b6816fac79428a0077ab7f8225cd0135"
 "docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "77ca3eef2c94effc9f63b51264537df2"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
 "docs_ru/canon/concept/modules/concept_module_audio.md" = "3c520312d1c8e50d3ce0c5e0c60d7a23"
@@ -126,7 +126,7 @@
 "docs_ru/canon/concept/modules/concept_module_gui.md" = "b046df33a164cd776be011895a84802d"
 "docs_ru/canon/concept/modules/concept_module_hints.md" = "f57d91028b842d6312ee04edeefda7b7"
 "docs_ru/canon/concept/modules/concept_module_idle_guard.md" = "6d3f26b9aa3f7e0abb6716faf992da90"
-"docs_ru/canon/concept/modules/concept_module_images.md" = "b54e2b0298e363543128c80a65e343e6"
+"docs_ru/canon/concept/modules/concept_module_images.md" = "9ac8dba085f6ed50e7a96f83b5bda532"
 "docs_ru/canon/concept/modules/concept_module_inference.md" = "c8a65d33ffd5aa49e41baa71991d06f5"
 "docs_ru/canon/concept/modules/concept_module_inference_effectors.md" = "73895696706b70819f51b724ae90aec8"
 "docs_ru/canon/concept/modules/concept_module_interroom.md" = "ca2427867556317f4a9610de867e7d48"
@@ -981,4 +981,9 @@ files = 153
 [[history]]
 date = "2026-10-30"
 verdict = "v26.149: решение владельца 30.10 — модуль files: рабочая папка по умолчанию Intergentum, стартовые файлы в созданную модулем папку ([working_dir].default_name, seed, seed_default_language)"
+files = 153
+
+[[history]]
+date = "2026-10-30"
+verdict = "v26.150: решения владельца 30.10 — картинки: доводчик processor_image_fit только «сырьё → сырьё» (стороны, площадь, вес сырья); политика инференса цепочкой правил (закодированное не в пределах → сырьё → доводчик → png), утверждение image.within_model_limits; раскадровка и коллаж по сырью; сжатие цепочкой действий декод → операция → кодирование; поворот EXIF — у декодеров (auto_orient); снята [limits_image].default_format; инференс §7.3 и 110 — доводчик по сырью; навыки — методика «как выразить задачу через правила»"
 files = 153
