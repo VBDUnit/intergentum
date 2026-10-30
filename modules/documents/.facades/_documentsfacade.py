@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # external-environment
-"""Фасад документов над семейством microdoc 1.2.1. TyphonHeavy 0.7.1 / 0.8.0.
+"""Фасад документов над семейством microdoc 1.2.2. TyphonHeavy 0.7.1 / 0.8.0.
 
 **Что видит модель.** Пять привычных пакетов — `docx` (python-docx), `openpyxl`, `pptx`
 (python-pptx), `pypdf` (и он же `PyPDF2`), `markitdown` — готовы без импорта, как после

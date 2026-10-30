@@ -7,14 +7,14 @@
 | yaml | kernel | — | — | — | НЕТ |  |
 | archivelib | archives | 2.1.1 |  | ready | да |  |
 | microbarcode | documents | 1.0.0 | поставка microbarcode 1.0.0 (чистка), 27.10 | ready | да |  |
-| microdocx | documents | 1.2.1 | поставка семейства microdoc 1.2.1, 29.10 | ready | да |  |
+| microdocx | documents | 1.2.2 | поставка семейства microdoc 1.2.2, 30.10 | ready | да |  |
 | microimg | documents | 1.4.0 |  | ready | да |  |
-| microooxml | documents | 1.2.1 | поставка семейства microdoc 1.2.1, 29.10 | ready | да |  |
-| micropdf | documents | 1.2.1 | поставка семейства microdoc 1.2.1, 29.10 | ready | да |  |
+| microooxml | documents | 1.2.2 | поставка семейства microdoc 1.2.2, 30.10 | ready | да |  |
+| micropdf | documents | 1.2.2 | поставка семейства microdoc 1.2.2, 30.10 | ready | да |  |
 | microplotlib | documents | 1.0.0 | поставка microplotlib 1.0.0, 27.10 | ready | да |  |
 | microqrdetect | documents | 1.1.0 | поставка microqrdetect 1.1.0, 28.10 | ready | да |  |
-| microread | documents | 1.2.1 | поставка семейства microdoc 1.2.1, 29.10 | ready | да |  |
-| microviz | documents | 1.2.1 | поставка семейства microdoc 1.2.1, 29.10 | ready | да |  |
+| microread | documents | 1.2.2 | поставка семейства microdoc 1.2.2, 30.10 | ready | да |  |
+| microviz | documents | 1.2.2 | поставка семейства microdoc 1.2.2, 30.10 | ready | да |  |
 | patchlib | files | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
 | vbdisk | files | 0.14.0 | поставка vbdisk 0.14.0 (23.10.2026) | ready | да |  |
 | markup | gui | 0.1.0 | оригинал — modules/gui/lib/markup | in_progress | да |  |
