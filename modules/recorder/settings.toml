@@ -58,3 +58,11 @@ default_acts = ["fs.file.read", "fs.file.read_async", "fs.file.write", "fs.file.
 #@ type = "float"
 #@ default = 1.0
 time_poll_seconds = 1.0
+
+#@ title = { ru = "Меню ноды", en = "Node menu" }
+[menu]
+#@ title = { ru = "Подменю «Отладка» на нодах", en = "«Debugging» submenu on nodes" }
+#@ help = { ru = "Точки останова прямо из меню агента и тула: встать, когда нода напишет, исчезнет или вызовет тул.", en = "Breakpoints right from the agent and tool menu: pause when the node writes, is gone or calls a tool." }
+#@ type = "bool"
+#@ default = true
+debug_menu = true

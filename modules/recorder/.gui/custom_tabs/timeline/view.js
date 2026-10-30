@@ -20,6 +20,8 @@
    Цвета — только переменные темы окна; тексты — ru и en. */
 
 const TX = {
+  intro: { ru: 'Можно замораживать работу системы, записывать её работу и просматривать записи, а также возвращать её в любое записанное состояние. Условные точки останова могут автоматически замораживать систему при наступлении тех или иных событий.',
+    en: 'You can freeze the system, record its work and view the recordings, and also return it to any recorded state. Conditional breakpoints can freeze the system automatically when certain events happen.' },
   running: { ru: 'Система работает', en: 'The system is running' },
   paused: { ru: 'Система приостановлена', en: 'The system is paused' },
   pause: { ru: 'Приостановить работу', en: 'Pause the system' },
@@ -80,6 +82,7 @@ const STYLE = `
   color: var(--ink); font-family: var(--font-ui, inherit); }
 .rt__block { display: flex; flex-direction: column; gap: var(--sp-2, 8px); }
 .rt__head { font-size: 1.15em; }
+.rt__intro { color: var(--ink-mut); font-size: var(--sz-sm, 0.9em); line-height: 1.4; }
 .rt__blink { animation: rt-blink 1s steps(2, start) infinite; }
 @keyframes rt-blink { to { visibility: hidden; } }
 .rt__wide > * { width: 100%; }
@@ -141,6 +144,9 @@ export function mount(host, api) {
   let busy = false;
   let restoring = false;             // окно уже смотрит запись (вкладку открыли заново) — подтянуть кадр
   let leaving = false;               // окно вышло из записи по нашему ответу, а модель с watching ещё старая
+
+  // --- пояснение (решение архитектора 30.10) ---
+  const intro = el('div', 'rt__intro', root);
 
   // --- статус системы ---
   const sysBlock = el('div', 'rt__block', root);
@@ -274,6 +280,7 @@ export function mount(host, api) {
   }
 
   function paintSystem() {
+    intro.textContent = tx('intro');
     sysHead.textContent = tx(model.paused ? 'paused' : 'running');
     sysHead.classList.toggle('rt__blink', !!model.paused);
     pauseBtn.update({ label: tx(model.paused ? 'resume' : 'pause'), variant: model.paused ? 'danger' : 'primary' });

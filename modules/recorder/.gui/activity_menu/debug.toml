@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Подменю «Отладка» в меню агента и тула (письмо головной сессии 30.10; решение владельца 30.10): точки останова на
+# этой ноде. Состояние и нажатие — gui_activity_menu_state / _click модуля (public/menu.py); видно всем, пока
+# включена настройка [menu].debug_menu.
+#@ order = 90
+
+[[item]]
+kind = "divider"
+
+[[item]]
+id = "debug"
+title = { ru = "Отладка", en = "Debugging" }
+help = { ru = "Точки останова на этой ноде: система встанет на паузу, когда событие случится.", en = "Breakpoints on this node: the system pauses when the event happens." }
+for = ["agent", "tool"]
+
+[[item.items]]
+id = "debug_wrote"
+title = { ru = "Встать, когда напишет", en = "Pause when it writes" }
+help = { ru = "Пауза системы, как только эта нода напишет любое сообщение. Повторное нажатие снимает точку.", en = "Pause the system as soon as this node writes any message. Click again to remove the breakpoint." }
+for = ["agent", "tool"]
+
+[[item.items]]
+id = "debug_gone"
+title = { ru = "Встать, когда исчезнет", en = "Pause when it is gone" }
+help = { ru = "Пауза системы, как только эта нода исчезнет. Повторное нажатие снимает точку.", en = "Pause the system as soon as this node is gone. Click again to remove the breakpoint." }
+for = ["agent", "tool"]
+
+[[item.items]]
+id = "debug_tool_call"
+title = { ru = "Встать, когда вызовет тул", en = "Pause when it calls a tool" }
+help = { ru = "Пауза системы, как только этот агент вызовет любой тул. Повторное нажатие снимает точку.", en = "Pause the system as soon as this agent calls any tool. Click again to remove the breakpoint." }
+for = ["agent"]
+
+[[item.items]]
+id = "debug_clear"
+title = { ru = "Снять точки этой ноды", en = "Remove this node's breakpoints" }
+help = { ru = "Снять все точки останова, в которых участвует эта нода.", en = "Remove all breakpoints this node takes part in." }
+for = ["agent", "tool"]

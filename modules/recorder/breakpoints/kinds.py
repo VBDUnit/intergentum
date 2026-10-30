@@ -6,7 +6,7 @@
 |---|---|---|---|
 | `wrote` | агент / тул (любой или из списка) написал что угодно / текст / нечто под дерево утверждений | события ленты | что угодно и текст — синхронно; текст при потоке — когда кусок дописан; дерево — асинхронно, с опозданием |
 | `agent_appeared` | появился агент | рождение агента и агентной комнаты | точно |
-| `tool_appeared` | вызвался тул (любой или из списка имён) | рождение тула и комнатного тула | точно |
+| `tool_appeared` | вызвался тул (любой или из списка имён; вызвал — любой или из списка агентов) | рождение тула и комнатного тула | точно |
 | `agent_gone` | исчез агент (любой или из списка id) | после удаления активности | точно |
 | `tool_gone` | исчез тул (любой или из списка имён) | перед удалением (имя ещё известно) | точно |
 | `act_called` | вызван акт из списка (по умолчанию — чтение и запись файлов) | перед актом, вне замка | начатый акт доработает |
@@ -188,17 +188,20 @@ class AgentAppeared(Breakpoint):
 class ToolAppeared(Breakpoint):
     KIND = 'tool_appeared'
     TITLE = {'ru': 'Вызвался тул', 'en': 'Tool called'}
-    PARAMS = (('list', {'ru': 'имена тулов; пусто — любой', 'en': 'tool names; empty — any'}),)
+    PARAMS = (('list', {'ru': 'имена тулов; пусто — любой', 'en': 'tool names; empty — any'}),
+              ('by', {'ru': 'кто вызвал: id агентов; пусто — кто угодно', 'en': 'called by: agent ids; empty — anyone'}))
 
     @classmethod
     def parse(cls, args):
-        return {'list': text_list(args, 'list')}
+        return {'list': text_list(args, 'list'), 'by': text_list(args, 'by')}
 
     def describe(self):
-        whom = self.args['list']
-        if not whom:
-            return {'ru': 'Вызвался любой тул', 'en': 'Any tool was called'}
-        return {'ru': f'Вызвался тул из [{joined(whom)}]', 'en': f'A tool of [{joined(whom)}] was called'}
+        whom, by = self.args['list'], self.args.get('by')
+        ru = f'Вызвался тул из [{joined(whom)}]' if whom else 'Вызвался любой тул'
+        en = f'A tool of [{joined(whom)}] was called' if whom else 'Any tool was called'
+        if by:
+            ru, en = f'{ru}, вызвал [{joined(by)}]', f'{en} by [{joined(by)}]'
+        return {'ru': ru, 'en': en}
 
     def events(self):
         return ((TOOL_CREATED, SYNC), (TOOL_ROOM_CREATED, SYNC))
@@ -206,8 +209,10 @@ class ToolAppeared(Breakpoint):
     def check(self, payload):
         if payload.restored:
             return False
-        whom = self.args['list']
-        return not whom or getattr(payload.params, 'tool_name', None) in whom
+        whom, by = self.args['list'], self.args.get('by')
+        if whom and getattr(payload.params, 'tool_name', None) not in whom:
+            return False
+        return not by or (payload.emitter_id is not None and payload.emitter_id.value in by)
 
 
 class AgentGone(Breakpoint):
