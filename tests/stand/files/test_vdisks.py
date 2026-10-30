@@ -7,6 +7,7 @@
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import importlib
+import os
 import types
 
 from kernel.acts import names as act_names
@@ -233,6 +234,52 @@ class VdiskSnapshotStand(FilesStandCase):
                                                self.module_state.VDISKS.contains('/disk')))
         self.assertTrue(await wait_until_async(lambda: self.get('/disk/a.txt') == b'two'),
                         'том заменён содержимым снимка (I + P)')
+
+
+class VdiskRestoreFailureStand(VdiskSnapshotStand):
+    """Находка 30.10 (Windows, «Вернуться сюда» рекордера): снос живого тома при подъёме тома из снимка упал
+    `PermissionError` — и вылетел из обработчика `snapshot_loaded_atomic` исключением. Отказ по тому — ERROR
+    `files.vdisk_restore_failed` по этому тому, обработчик живёт, остальные тома поднимаются."""
+
+    async def test_a_failed_delete_of_the_live_volume_is_a_restore_failure(self):
+        volume = self.make('/disk', 2 * 1024 * 1024, 'yes')
+        frame = self.context('embed').capture_frame()
+        self.addCleanup(frame.release)
+        vdisks = importlib.import_module(f'modules.{MODULE}.vdisks')
+        original = vdisks.delete
+
+        def refuse(volume):
+            raise PermissionError(13, 'файл занят другим процессом', 'disk.meta.lock')
+        vdisks.delete = refuse
+        self.addCleanup(setattr, vdisks, 'delete', original)
+        from kernel.snapshots.settings import LoadParams
+        with as_module('tester'):
+            materialized = await self.kernel.snapshots.kernel_materialize_snapshot_async(frame, (), None, LoadParams())
+            self.kernel.snapshots.kernel_set_snapshot_long_atomic(materialized, LoadParams())
+        self.assertTrue(await wait_until_async(lambda: self.module_state.VDISK_RESTORE.get() is None))
+        self.assertTrue(await wait_until_async(lambda: self.notifications(self.kernel, 'files.vdisk_restore_failed')))
+        failed = {n.payload['disk']: n.payload['reason']
+                  for n in self.notifications(self.kernel, 'files.vdisk_restore_failed')}
+        self.assertIn(volume.name, failed, 'отказ — по каждому тому, который не удалось снести')
+        self.assertIn('PermissionError', failed[volume.name])
+        self.assertFalse(self.notifications(self.kernel, 'errors.reported'), 'исключение не вылетело из обработчика')
+
+
+class VdiskLockFileStand(FilesStandCase):
+    """Файл замков тома закрывается вместе с замком (находка 30.10: дескриптор не закрывался — на Windows файл занят,
+    удалить его нельзя, `WinError 32`)."""
+
+    async def test_close_releases_the_lock_file_and_discard_removes_it(self):
+        from sync.os_world import os_world
+        from sync.shared_memory import LockFile
+        host = importlib.import_module(f'modules.{MODULE}.acts.vdisk_host')
+        lock = host._RWLock(f'lockfile_{os.getpid()}', os_world())
+        path = os.path.abspath(host._lock_path(f'lockfile_{os.getpid()}'))
+        self.assertIn(path, LockFile._registry)
+        lock.close()
+        self.assertNotIn(path, LockFile._registry, 'дескриптор файла замков закрыт')
+        lock.discard()
+        self.assertFalse(os.path.exists(path))
 
 
 class VdiskSharingStand(FilesStandCase):

@@ -140,11 +140,11 @@ async def apply_pending(payload):
                                      {'disk': params['name'], 'reason': 'the owner is not in the loaded world'})
             continue
         found, live = state.VDISKS.try_get(params['mount'])
-        if found:
-            vdisks.delete(live)
         library = vdisks.library_name(params['mount'])
         content = images.get(params['mount'])
         try:
+            if found:
+                vdisks.delete(live)        # снос живого тома — тоже часть подъёма: отказ ОС — отказ этого тома
             if content is not None:
                 act = ctx.kernel_get_act_atomic(vdisks.ACT_RESTORE)
                 summary = (await act.run_async(content['image'], library, content['key'])).value

@@ -91,7 +91,10 @@ class _RWLock:
         return self._segment.is_owner
 
     def close(self):
+        """Отключиться от блока держателей и отпустить файл замков: дескриптор закрывает последний пользователь
+        файла в процессе — пока он открыт, на Windows файл не удалить и том с тем же именем не поднять."""
         self._segment.close()
+        self._file.close()
 
     def discard(self):
         """Владелец уничтожил диск: имя блока держателей и файл замков больше не нужны."""
@@ -100,6 +103,10 @@ class _RWLock:
         try:
             os.remove(_lock_path(self._name))
         except FileNotFoundError:
+            pass
+        except PermissionError:
+            # Windows: файл ещё открыт живой ручкой тома в этом процессе (её операции либа закончит `VolumeGone`).
+            # Файл остаётся во временной папке пустым: следующий замок с этим именем откроет его заново.
             pass
 
 
