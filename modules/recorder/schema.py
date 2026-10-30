@@ -25,6 +25,7 @@ class Storage:
 class Playback:
     max_response_bytes: int = 4194304
     max_body_window_bytes: int = 4194304
+    freeze_graph_while_scrubbing: bool = True
 
 
 @dataclasses.dataclass

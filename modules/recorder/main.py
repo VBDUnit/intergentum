@@ -17,6 +17,7 @@ WORLD_RESUMED = 'world_resumed_atomic'
 
 def _settings(ctx):
     state.SETTINGS = schema.check(ctx.kernel_get_module_settings_atomic(schema.RecorderSettings))
+    model.set_values(**{model.UI: {'freeze_graph': state.SETTINGS.playback.freeze_graph_while_scrubbing}})
 
 
 def _public_functions(ctx):

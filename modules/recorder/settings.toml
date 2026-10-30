@@ -40,6 +40,11 @@ max_response_bytes = 4194304
 #@ type = "int"
 #@ default = 4194304
 max_body_window_bytes = 4194304
+#@ title = { ru = "Гасить анимацию графа, пока мотаю", en = "Freeze graph animation while scrubbing" }
+#@ help = { ru = "Пока тянешь ползунок записи, граф в этом окне перестраивается мгновенно, без анимации. Отпустил — через секунду анимация возвращается.", en = "While you drag the recording slider, the graph in this window rebuilds instantly, without animation. Released — the animation returns a second later." }
+#@ type = "bool"
+#@ default = true
+freeze_graph_while_scrubbing = true
 
 #@ title = { ru = "Точки останова", en = "Breakpoints" }
 [breakpoints]

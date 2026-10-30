@@ -9,7 +9,8 @@
      слева;
    - готовые записи; «Сейчас отображается: реальное состояние / запись» (запись — мигает). Выбрал запись — окно
      переходит к показу записи и появляются ◁ ползунок ▷ ×, дата-время кадра и номер, «Вернуться сюда» и «Завершить
-     воспроизведение». ◁ ▷: щелчок — кадр, удержание — перемотка с ускорением; ползунок — точно, модулю уходит итог.
+     воспроизведение». ◁ ▷: щелчок — кадр, удержание — перемотка с ускорением; ползунок — кадры грузятся на ходу,
+     анимация графа окна на это время гаснет (настройка модуля; ручка gui api.graph.holdAnimation, если есть).
    - «⚠ в этом моменте интерфейс ещё не существует» — у кадра, где ноды GUI этого окна ещё нет: «Вернуться сюда» туда
      нельзя (решение архитектора 30.10: отсеивает фронтенд, модуль перемотку разрешает).
 
@@ -176,8 +177,34 @@ export function mount(host, api) {
   const sliderBox = el('div', 'rt__grow', navRow);
   const slider = lease(Slider);
   slider.mount(sliderBox, { min: 0, max: 1, step: 1, value: 0,
-    onInput: (v) => { dragging = true; paintFrameLabel(Math.round(v)); },
-    onChange: (v) => { dragging = false; call('play_seek', { position: Math.round(v) }).then(take); } });
+    onInput: (v) => { dragging = true; holdGraph(); scrub(Math.round(v)); },
+    onChange: (v) => { dragging = false; stopHolding(); scrub(Math.round(v)); } });
+
+  // Перемотка на ходу (решение архитектора 30.10): каждое движение, давшее другой кадр, сразу уходит модулю — окно
+  // показывает кадр, пока ползунок тянут. В полёте не больше одного вызова; пока он идёт, копится только последний кадр.
+  let scrubBusy = false, scrubNext = null;
+  function scrub(position) {
+    if (shown && shown.frame && shown.frame.position === position && !scrubBusy) { paintFrameLabel(); return; }   // уже показан
+    paintFrameLabel(position);
+    if (scrubBusy) { scrubNext = position; return; }
+    scrubBusy = true;
+    call('play_seek', { position }).then((v) => {
+      scrubBusy = false;
+      take(v);
+      if (scrubNext !== null) { const next = scrubNext; scrubNext = null; scrub(next); }
+    });
+  }
+
+  // Анимация графа этого окна — погашена, пока тянут ползунок (настройка модуля, по умолчанию да). Ручка gui сама
+  // возвращает анимацию через секунду после последнего вызова; пока держат без движения — подтверждаем раз в 0,5 с.
+  let holdTimer = null;
+  function holdGraph() {
+    const g = api.graph;
+    if (!(model.ui && model.ui.freeze_graph) || !g || typeof g.holdAnimation !== 'function') return;
+    g.holdAnimation();
+    if (!holdTimer) holdTimer = setInterval(() => { if (dragging) api.graph.holdAnimation(); else stopHolding(); }, 500);
+  }
+  function stopHolding() { if (holdTimer) { clearInterval(holdTimer); holdTimer = null; } }
   const nextBtn = lease(Button);
   nextBtn.mount(navRow, { label: '▷', variant: 'ghost' });
   const closeBtn = lease(Button);
@@ -417,7 +444,7 @@ export function mount(host, api) {
   return {
     destroy() {
       offState(); offLang();
-      stopPrev(); stopNext();
+      stopPrev(); stopNext(); stopHolding();
       for (const off of offs) off();
       for (const row of bpRows) { Toggle.release(row.toggle); Button.release(row.del); }
       for (const [c, Cls] of formControls) Cls.release(c);
