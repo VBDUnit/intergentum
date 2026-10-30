@@ -493,6 +493,10 @@ body { background: var(--app-bg); }
 .asettings__note[hidden] { display: none; }
 .asettings__body { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0 var(--sp-3); }
 .asettings__body > .ctrl-tabs { flex: 1 1 auto; min-height: 0; }
+/* Высота вкладки ограничена панелью: тело вкладок и панель вкладки — по оставшемуся месту, прокрутка — у формы (.sform).
+   Без этого тело вкладок росло по содержимому и вылезало за панель: длинная форма не прокручивалась. */
+.asettings__body > .ctrl-tabs > .ctrl-tabs__body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.asettings__body > .ctrl-tabs > .ctrl-tabs__body > .ctrl-tabs__panel { flex: 1 1 auto; min-height: 0; }
 .asettings__empty { color: var(--ink-dim); padding: var(--sp-3) 0; }
 .asettings-tab { position: relative; height: 100%; display: flex; flex-direction: column; }
 .asettings-tab > .sform { flex: 1 1 auto; min-height: 0; padding-left: 0; padding-right: 0; }

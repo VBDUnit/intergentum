@@ -89,5 +89,21 @@ for (const budget of [4 * 1024 * 1024, 48 * 1024]) {
   src.stop();
 }
 
+
+// Форма модуля файлов (tree_model.combine): дерево — ключом tree словаря состояния; P с операцией reset — дерево заново
+{
+  const { applyFilesState, createFiles } = await import('../../modules/gui/frontend/src/world/files.js');
+  const F = createFiles();
+  const e = (id, parent, kind, name) => [id, parent, kind, name, 0, 0, 0, 0];
+  applyFilesState(F, 'i', { disks: {}, tree: { budget: 100, used: 10, cut: false, entries: [e(1, 0, 'w', '/work'), e(2, 1, 'f', 'poems.md')], more: [] } });
+  check(F.roots.length === 1 && F.live === 2, 'I: корень рабочей папки и файл из ключа tree', `корней ${F.roots.length}, записей ${F.live}`);
+  applyFilesState(F, 'p', { disks: {} });
+  check(F.live === 2, 'P без tree — дерево не менялось');
+  applyFilesState(F, 'p', { tree: { used: 5, cut: false, ops: [['reset', { budget: 100, used: 5, cut: false, entries: [e(7, 0, 'w', '/work2')], more: [] }]] } });
+  check(F.live === 1 && F.bySid.has(7) && !F.bySid.has(2), 'P reset — дерево заново из тела I');
+  applyFilesState(F, 'i', { disks: {} });
+  check(F.live === 0 && F.roots.length === 0, 'I без tree — дерева нет');
+}
+
 console.log(failed ? `\nПРОВАЛЕНО: ${failed}` : '\nвсё прошло');
 process.exit(failed ? 1 : 0);

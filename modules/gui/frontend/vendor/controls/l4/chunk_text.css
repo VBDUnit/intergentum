@@ -154,24 +154,29 @@
 .md-link:hover { text-decoration-thickness: 2px; }
 .md-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 
-/* Таблица: широкая НЕ растягивает пузырь — своя горизонтальная
-   прокрутка внутри. Высота строк кратна line-height, чтобы не ломать
-   «высота = строк × line-height». */
+/* Таблица — не шире пузыря и без своей прокрутки: ячейки переносят текст.
+   Колонки auto: короткие берут свою ширину, длинные делят остаток и
+   переносятся (overflow-wrap: anywhere — и длинные идентификаторы в `коде`).
+   Раньше ячейки были nowrap: таблица уезжала в горизонтальную прокрутку, а
+   инлайн-код, не помещаясь в колонку, налезал на соседнюю ячейку.
+   Высота строк по-прежнему кратна line-height. */
 .md-table-wrap {
   margin: var(--txt-block-gap) 0;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
+  min-width: 0;
+  max-width: 100%;
 }
 .md-table {
   display: grid;
-  grid-template-columns: repeat(var(--md-cols, 1), minmax(var(--txt-td-min), max-content));
+  grid-template-columns: repeat(var(--md-cols, 1), minmax(min(var(--txt-td-min), 100%), auto));
   gap: var(--txt-td-gap);
-  min-width: min-content;
+  max-width: 100%;
 }
 .md-td {
+  min-width: 0;
   padding: 0 var(--txt-td-pad-x);
   line-height: var(--feed-line-h);
-  white-space: nowrap;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   background: color-mix(in oklab, transparent, var(--ink) 4%);
 }
 .md-td[data-head] {

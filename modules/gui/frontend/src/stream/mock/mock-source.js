@@ -121,7 +121,8 @@ export function createMockSource(opts = {}) {
     agentByTool: (...a) => agentByTool(...a), waitFor: (x, y, o) => links.waitFor(x, y, { life: Infinity, ...o }),
     slotFor: (...a) => slotFor(...a), say: (...a) => say(...a),
   }) : null;
-  const fsValue = (st) => B.dict(st.ops ? { used: st.used, cut: st.cut, ops: st.ops } : { budget: st.budget, used: st.used, cut: st.cut, entries: st.entries, more: st.more });
+  // как у модуля файлов (tree_model.combine): словарь состояния, дерево — ключом tree, рядом — его прочее (диски)
+  const fsValue = (st) => B.dict({ disks: B.dict({}), tree: B.dict(st.ops ? { used: st.used, cut: st.cut, ops: st.ops } : { budget: st.budget, used: st.used, cut: st.cut, entries: st.entries, more: st.more }) });
   function flushNotices() {
     if (!onNotice) { notices.length = 0; results.length = 0; return; }
     for (const n of notices.splice(0)) onNotice(encodeNotice(n));
@@ -1124,7 +1125,8 @@ export function createMockSource(opts = {}) {
     if (tabP) pending.push(tabP);
     const records = pending;
     pending = [];
-    if (records.length === 0) { emit(encodeBlock([]), 'P'); flushNotices(); return; }
+    // пустой P — как у ядра: номер кадра сдвигается и на нём (база следующего P — его номер)
+    if (records.length === 0) { number++; emit(encodeBlock([]), 'P'); flushNotices(); return; }
     stats.records += records.length;
     emit(assemble('P', records), 'P');
     flushNotices();

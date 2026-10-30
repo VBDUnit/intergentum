@@ -38,12 +38,23 @@ class ModuleLifecycleTest(GuiStandCase):
         self.assertEqual(settings.create_agent.empty_task, schema.EMPTY_TASK, 'файл и схема — одно умолчание')
 
     async def test_empty_task_renders_by_kernel_language(self):
+        """Шаблон выбирает язык условием по глобальной `kernel_language` — рендер обязан подставлять глобальные (без
+        этого условие всегда ложно и приветствие всегда английское: найдено вживую 30.10). Русская ветка — той же
+        настройкой с глобальной-пробником (язык ядра стенда — английский)."""
         settings = importlib.import_module('modules.gui.state').SETTINGS
+        options = importlib.import_module('modules.gui.server.actions').EMPTY_TASK_RENDER
+        template = settings.create_agent.empty_task
+        russian, english = {'Привет!', 'Ку!', 'Как дела?'}, {'Hi!', 'Hey!', 'How are you?'}
         with as_module(MODULE):
-            text = self.kernel.kernel_try_render_text_non_atomic(settings.create_agent.empty_task)
-        language = self.kernel.language
-        variants = {'Привет!', 'Ку!', 'Как дела?'} if language == 'ru' else {'Hi!', 'Hey!', 'How are you?'}
-        self.assertIn(text, variants)
+            text = self.kernel.kernel_try_render_text_non_atomic(template, None, options)
+        self.assertIn(text, russian if self.kernel.language == 'ru' else english)
+        for value, variants in (('ru', russian), ('en', english), ('es', english)):
+            with as_module('tester'):
+                self.kernel.globals.kernel_global_set_atomic('language_probe', value)
+            probe = template.replace('global.kernel_language', 'global.language_probe')
+            with as_module(MODULE):
+                seen = {self.kernel.kernel_try_render_text_non_atomic(probe, None, options) for _ in range(12)}
+            self.assertTrue(seen <= variants, f'{value}: {seen}')
 
     async def test_ranges_refuse_out_of_table(self):
         schema = importlib.import_module('modules.gui.schema')

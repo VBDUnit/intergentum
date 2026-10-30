@@ -13,9 +13,11 @@
 
    Поле ввода (Р-3 — и у агента, и у тула) — composer-box.js: отправка, вложения через мешок загрузок. Черновик
    (текст и загрузки) переживает уход ноды с экрана. Поле показывается только на полном LOD и только когда нужно:
-   мышь над нодой, в поле фокус или черновик. Выезжает поверх низа ленты, а лента отодвигается заслонкой либы
-   (feed.setInsets — Л-13): каждый кадр выезда заслонка = видимая высота поля, прижатый хвост едет за кромкой поля,
-   стрим растёт над полем. Высоту самой ленты не меняем (либа узнала бы её на кадр позже — лента дёргалась бы).
+   мышь над нодой, в поле фокус или черновик. Выезжает поверх низа ленты; лента при этом стоит на месте (владелец,
+   30.10: прежде заслонка росла вместе с выездом и лента уезжала вверх-вниз на каждое наведение). Место под поле
+   зарезервировано заслонкой либы (feed.setInsets — Л-13) всегда, пока поле может появиться (полный LOD): ленту можно
+   домотать так, чтобы под последним сообщением было место ровно под поле. Высоту самой ленты не меняем (либа узнала
+   бы её на кадр позже — лента дёргалась бы).
 
    Тон контролов — по природе активности: у агента тёплые, у тула холодные (data-nature; форму — скругление или
    квадрат — ставит движок через data-shape слота).
@@ -175,7 +177,7 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
     const open = !!dockEl && lod === 2 && (inputMode === 'always' || hover || busy());
     if (open) {
       clearTimeout(hideTimer); hideTimer = 0;
-      if (!('input' in el.dataset)) { el.dataset.input = ''; dockH = dockEl.offsetHeight; slideDock(1); }
+      if (!('input' in el.dataset)) { el.dataset.input = ''; slideDock(1); }
       return;
     }
     if (!('input' in el.dataset) || hideTimer) return;
@@ -188,9 +190,17 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
   const ease = (x) => 1 - (1 - x) * (1 - x) * (1 - x);
   function applyDock() {
     if (!dockEl) return;
-    const e = ease(dockT), h = Math.round(e * dockH);
+    const e = ease(dockT);
     dockEl.style.transform = e < 1 ? `translateY(${((1 - e) * 100).toFixed(2)}%)` : 'none';
     dockEl.style.opacity = String(e);
+  }
+  // Резерв под поле — постоянный, не по выезду: лента не двигается, когда поле появляется и прячется. Меняется только
+  // с высотой поля (вторая строка, надпись), сменой поля на строку «завершил работу» и LOD.
+  let reserved = -1;
+  function syncReserve() {
+    const h = dockEl && lod === 2 ? dockH : 0;
+    if (h === reserved) return;
+    reserved = h;
     feed.setInsets({ bottom: h });
     el.style.setProperty('--dock-h', h + 'px');
   }
@@ -231,10 +241,11 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
   }
 
   // --- поле выросло (вторая-третья строка, надпись) — заслонка той же высоты ---
+  // Поле спрятано сдвигом (transform), но стоит в раскладке — его высота известна и до выезда.
   const dockRo = new ResizeObserver(() => {
-    if (!dockEl || !('input' in el.dataset)) return;
+    if (!dockEl) return;
     const h = dockEl.offsetHeight;
-    if (h !== dockH) { dockH = h; if (!dockRaf) applyDock(); }
+    if (h !== dockH) { dockH = h; syncReserve(); }
   });
   if (box) dockRo.observe(box.el);
   dockRo.observe(endEl);
@@ -291,7 +302,7 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
   function forgetAuthors() { for (const n of authorNo.values()) el.style.removeProperty('--a-' + n); authorNo.clear(); }
   const offColors = models.colors ? models.colors.watch((ids) => { if (act && (!ids || ids.includes(act))) paintHue(); paintAuthors(ids); }) : null;
 
-  const setLod = (l) => { lod = l; el.dataset.lod = String(l); syncDock(); };
+  const setLod = (l) => { lod = l; el.dataset.lod = String(l); syncDock(); syncReserve(); };
 
   return {
     el, feed,
@@ -338,8 +349,8 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
       if (text == null) {
         if (!ended) return;
         ended = false; endEl.hidden = true;
-        if (box) { box.el.hidden = false; dockEl = box.el; }
-        delete el.dataset.input; dockT = 0; syncDock();
+        if (box) { box.el.hidden = false; dockEl = box.el; dockH = dockEl.offsetHeight; }
+        delete el.dataset.input; dockT = 0; syncDock(); syncReserve();
         return;
       }
       endEl.textContent = text;
@@ -359,9 +370,9 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
         discardDraft(d);
         box.el.hidden = true;
       }
-      endEl.hidden = false; dockEl = endEl;
+      endEl.hidden = false; dockEl = endEl; dockH = endEl.offsetHeight;
       delete el.dataset.input; dockT = 0;
-      syncDock();
+      syncDock(); syncReserve();
     },
 
     /* Договор жизненного цикла: placeKey — ключ места показа (состояние прокрутки, раскрытые группы, черновик).
