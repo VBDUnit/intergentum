@@ -186,15 +186,17 @@ async def create_recording(moment):
 
 
 async def mark_folder(name, path):
-    """Папка записи в дереве файлов — запись: значок и «не раскрывать». Описание уже есть — не трогаем. Сначала
-    значок, потом описание: появившееся описание модуль файлов читает сразу и находит значок на месте. Отказ диска —
-    WARNING, запись живёт (в дереве она просто обычная папка)."""
+    """Папка записи в дереве файлов — запись: значок и «не раскрывать». Сначала значок, потом описание: появившееся
+    описание модуль файлов читает сразу и находит значок на месте. Описание уже есть — не трогаем; значок другой
+    (сменился значок модуля) — переписываем. Отказ диска — WARNING, запись живёт (в дереве — обычная папка)."""
     from kernel.notifications import SEVERITY_WARNING
     try:
-        if await run_act(EXISTS_ACT, os.path.join(path, DESCRIPTOR)):
-            return
-        await run_act(WRITE_ACT, os.path.join(path, ICON), await run_act(READ_ACT, ICON_SOURCE))
-        await run_act(WRITE_ACT, os.path.join(path, DESCRIPTOR), DESCRIPTOR_TEXT)
+        icon = await run_act(READ_ACT, ICON_SOURCE)
+        icon_path = os.path.join(path, ICON)
+        if not await run_act(EXISTS_ACT, icon_path) or await run_act(READ_ACT, icon_path) != icon:
+            await run_act(WRITE_ACT, icon_path, icon)
+        if not await run_act(EXISTS_ACT, os.path.join(path, DESCRIPTOR)):
+            await run_act(WRITE_ACT, os.path.join(path, DESCRIPTOR), DESCRIPTOR_TEXT)
     except OSError as error:
         state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'recorder.folder_mark_failed',
                                        {'recording': name, 'reason': str(error)})

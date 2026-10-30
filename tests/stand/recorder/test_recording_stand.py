@@ -155,6 +155,10 @@ class FolderLookTest(RecorderStandCase):
             os.remove(os.path.join(folder, name))
         await self.module('storage').scan()
         self.assertEqual(self.look(recording)[0]['sealed'], True)
+        with open(os.path.join(folder, 'recording.svg'), 'wb') as file:
+            file.write(b'<svg>old</svg>')                       # значок прежней версии модуля
+        await self.module('storage').scan()
+        self.assertIn(b'<circle', self.look(recording)[1], 'сменившийся значок модуля переписан')
         loud = [n for n in self.notifications(self.kernel) if n.severity in ('WARNING', 'ERROR', 'CRITICAL')]
         self.assertEqual(loud, [], [f'{n.severity} {n.code}' for n in loud])
 
