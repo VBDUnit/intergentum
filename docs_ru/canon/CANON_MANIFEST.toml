@@ -4,7 +4,7 @@
 # Расхождение хеша — отказ прогона: канон меняется вердиктом архитектора, а не по дороге.
 
 [files]
-"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "2855e99506702dc5fd1a25c27b79f4a0"
+"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "e475f759acb2527c157f2947fb3c295a"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "3d34a98ea7cc982123044206b4139ca2"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "0473ed4adca0acda11d1f7969951e7a3"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "fa40b24158bf7c9c0e8ffb1976951340"
@@ -53,7 +53,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "78ffa19d1cf8c5dd5ca8d83d5dfd85e7"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "c28da43971974c2c8bf715270ca47360"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "0a0d527d623ab7b7c64663f4be40b5db"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "f85c720963fc9c116c55d0ccb796f401"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "2e16814db4edc1ba336d02863e3c2a2c"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "3aa252d568d95fd0830e13afd38fe474"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "f3df3f5a1524b41c0941e5841294b06b"
@@ -75,10 +75,10 @@
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "56b9bebcdd4e7d3a15b3d3073b0cc3b2"
-"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "cee781d4fc01a04e09dcb194aef352de"
+"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "fb5f8ba506d28febac028e54db2a627f"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "dc5250e93e86a05377e0031606c35968"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
-"docs_ru/canon/architecture/modules/architecture_module_roles.md" = "0db76f827ce158b6c92b33628a63d407"
+"docs_ru/canon/architecture/modules/architecture_module_roles.md" = "2f0df760f528637c30acadae035e2aae"
 "docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "fdf02c704a6d2812a7d071b5b2d5d5b3"
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "b7c0c44cb9646a09cb995ba96a054ff6"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "2fa34b132837ce3158b16075780991cb"
@@ -86,6 +86,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "25735a1b10aeece7d705f608861b71d0"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "65fbcc73078faca1f50e2259c40dd844"
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "0869dd44a2322a037f3b9976ebfb5958"
+"docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "c6a107780bffdf879bc0b8b42869b879"
 "docs_ru/canon/canon.dontunpackthisinfrountedplease" = "8e96552a4000e0bb1d083bd6dec4bc47"
 "docs_ru/canon/concept/docs_conventions.md" = "cdcbce4fd6def7a222ff40e0406c02f0"
 "docs_ru/canon/concept/kernel/concept_000_overview.md" = "5a1d0f39100bea27faaeabf8ffd5c5b2"
@@ -107,9 +108,8 @@
 "docs_ru/canon/concept/kernel/concept_085_generation_sync.md" = "5b6b3bf62517cf490ad60c456ffb64a8"
 "docs_ru/canon/concept/kernel/concept_090_snapshots.md" = "992986ccccf9ca40e1f855b7d1869798"
 "docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "b6816fac79428a0077ab7f8225cd0135"
-"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "77ca3eef2c94effc9f63b51264537df2"
+"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "2e9630d7af4b224b65e36d95d339522c"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
-"docs_ru/canon/concept/modules/concept_module_audio.md" = "3c520312d1c8e50d3ce0c5e0c60d7a23"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "ea928cdcb81892655c71685fdd8cf006"
 "docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "adaa6cb30d09c140a623ca1b44b725e1"
 "docs_ru/canon/concept/modules/concept_module_bootstrap.md" = "1de4a3e6f2192259153022be04f7daeb"
@@ -156,6 +156,7 @@
 "docs_ru/canon/concept/modules/concept_module_typhon_heavy.md" = "c31e204c5309bbb023167b085bd35aef"
 "docs_ru/canon/concept/modules/concept_module_typhon_light.md" = "e81f7ba312500693ac79e37f5f38f730"
 "docs_ru/canon/concept/modules/concept_module_universal_access.md" = "e9416a1948ce336cfc01f3f377499bdd"
+"docs_ru/canon/concept/modules/concept_module_video_audio.md" = "495f8c4af6d01b70c54e62df0ceefe51"
 "docs_ru/canon/concept/modules/concept_modules_external_streams.md" = "93fb0bd1c1ec6dfe469858606692f5e9"
 
 [[history]]
@@ -987,3 +988,13 @@ files = 153
 date = "2026-10-30"
 verdict = "v26.150: решения владельца 30.10 — картинки: доводчик processor_image_fit только «сырьё → сырьё» (стороны, площадь, вес сырья); политика инференса цепочкой правил (закодированное не в пределах → сырьё → доводчик → png), утверждение image.within_model_limits; раскадровка и коллаж по сырью; сжатие цепочкой действий декод → операция → кодирование; поворот EXIF — у декодеров (auto_orient); снята [limits_image].default_format; инференс §7.3 и 110 — доводчик по сырью; навыки — методика «как выразить задачу через правила»"
 files = 153
+
+[[history]]
+date = "2026-10-30"
+verdict = "v26.151: решения владельца 30.10 (вклады модулей в GUI) — запрет-маска tool:\"*\"+deny в машине прав распознавателя (TODO v26.70 закрыт); тулы ролей block_tools_interroom/unblock_tools_interroom, пункт меню «Заблокировать все права», ключ tools_blocked (120), таймауты 600; у модуля файлов сняты вкладка «Запись» и пункт «Показать записанный файл»"
+files = 153
+
+[[history]]
+date = "2026-10-30"
+verdict = "v26.152: решения владельца 29–30.10 — модуль видео и звука video_audio: концепция (поглотила concept_module_audio.md — снят) и архитектура; тул audio_delete; реестр 120 — video_audio.pcm, video_audio.silence_stripped, frame_captions; таймауты тулов video_audio"
+files = 154
