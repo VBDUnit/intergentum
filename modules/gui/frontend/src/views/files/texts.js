@@ -11,6 +11,7 @@ export const filesTexts = defineTexts('files', {
   loading: { en: '…', ru: '…' },
   error: { en: 'Could not list: {reason}', ru: 'Не удалось получить содержимое: {reason}' },
   snapshot: { en: 'Snapshot of {time}: folders can be browsed, files cannot be opened', ru: 'Слепок на {time}: по папкам ходить можно, файлы не открываются' },
+  moduleWorld: { en: 'The window shows a module world: the tree is from its frames, folders can be browsed, files cannot be opened', ru: 'Окно показывает мир модуля: дерево — из его кадров, по папкам ходить можно, файлы не открываются' },
   cutNote: { en: 'The snapshot tree is cut by budget ({used} of {budget}); open folders are refined live', ru: 'Дерево в снапшоте обрезано по бюджету ({used} из {budget}); раскрытые папки уточняются вживую' },
   workdir: { en: 'Working folder: {path}', ru: 'Рабочая папка: {path}' },
   disk: { en: 'Public disk {name}, {size}', ru: 'Публичный диск {name}, {size}' },

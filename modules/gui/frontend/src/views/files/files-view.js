@@ -114,7 +114,7 @@ export function createFilesView(params, ctx) {
   function syncNote() {
     if (!note) return;
     const b = files.budget;
-    const tip = !files.live ? t(FT.snapshot, { time: format.date(files.at || Date.now(), { dateStyle: 'short', timeStyle: 'medium' }) })
+    const tip = !files.live ? (files.at ? t(FT.snapshot, { time: format.date(files.at, { dateStyle: 'short', timeStyle: 'medium' }) }) : t(FT.moduleWorld))
       : b.cut ? t(FT.cutNote, { used: format.bytes(b.used), budget: format.bytes(b.budget) }) : '';
     if (tip) titleEl.title = tip; else titleEl.removeAttribute('title');
     const text = files.roots.length ? '' : t(FT.empty);
@@ -132,7 +132,8 @@ export function createFilesView(params, ctx) {
   // щелчок по записи модуля файлов — модулям, подписанным на щелчки (у записей настроек id — строка: не их дерево)
   // запись — что окно о ней знает: вид, имя, запечатана ли, имена от корня (пути окно не строит — его знает модуль файлов)
   const tellModules = (id, click) => {
-    if (typeof id !== 'number' || !files.live || !ctx.commands) return;
+    // и в слепке (мир модуля в окне): щелчок — пульт модулю, а не правка мира
+    if (typeof id !== 'number' || !ctx.commands) return;
     const e = files.entry(id);
     if (!e) return;
     const names = [];

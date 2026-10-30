@@ -133,6 +133,9 @@ definePaletteKind(panel, palettes);
 contributePaletteButtons('main', panel, palettes);
 // вкладки модулей (.gui/custom_tabs): кнопки за палитрами, вкладка — код модуля, модель — состояние модуля в кадрах
 const files = createFilesState(mirror, commands);       // дерево файлов: слепок из кадров + живое уточнение
+// мир модуля вместо живого — дерево файлов слепком из его кадров (без уточнений; момента gui не знает)
+worldView.watch((spec) => { if (files.live === !!spec) files.setLive(!spec); });
+if (worldView.active) files.setLive(false);
 defineFileKind(panel, { files, commands });
 const customTabs = createCustomTabs(mirror, commands);
 // шестерёнка вкладки модуля — его настройки (вкладка файла «settings:<модуль>»)

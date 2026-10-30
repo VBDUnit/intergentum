@@ -10,8 +10,9 @@
    правка из слепка видна сразу, папка переспрашивается (пачкой, REFRESH_MS). Папка вне бюджета (её нет в слепке) —
    уточняется только при раскрытии: правок о ней кадры не несут.
 
-   Слепок (перемотка, live = false): только кадр; «ещё N» и «…» как есть, файлы не открываются. Перемотки в GUI пока
-   нет — режим заложен ручкой setLive.
+   Слепок (live = false): только кадр; «ещё N» и «…» как есть, файлы не открываются, уточнений нет. Включает его окно,
+   пока показывает мир модуля вместо живого (app/main.js по app/world-view.js): дерево тогда — из кадров модуля, а
+   уточнения (fs_list) окно на это время отклоняет само.
 
    Раскрытые папки помнятся в браузере (по пути корня: id записей стабильны, пока живёт модуль файлов).
 
@@ -204,10 +205,12 @@ export function createFilesState(mirror, commands) {
     settingsFileOf(module) { return extra.entries().find((e) => e.role && e.role.of === 'module' && e.role.name === module) || null; },
     /* Записи, которые узнал кто-то ещё (ответ fs_list в обход дерева: ссылки md) — в справочник entry(). */
     learn(tuples) { remember(tuples.map(fromTuple)); },
-    /* Слепок прошлого (перемотка): live = false — только кадр, уточнений нет; at — момент слепка (мс). */
+    /* Слепок: live = false — только кадр, уточнений нет; at — момент слепка (мс) или null (не известен). Отказы
+       уточнений чистятся в обе стороны: при входе — старые живые, при выходе — те, что пришли, пока окно не было
+       живым (отказ мог обогнать смену режима); раскрытые папки уточняются заново (syncWatch). */
     setLive(on, when = null) {
       live = !!on; at = live ? null : when;
-      if (!live) { liveLists.clear(); pending.clear(); stale.clear(); errors.clear(); }
+      liveLists.clear(); pending.clear(); stale.clear(); errors.clear();
       lastWatch = ''; syncWatch(); emit();
     },
     watch(fn) { watchers.add(fn); return () => watchers.delete(fn); },
