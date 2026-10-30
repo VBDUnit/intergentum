@@ -11,16 +11,27 @@ from kernel.serialization import kernel_deserialize_non_atomic
 from kernel.serialization.record import Record
 from tests.stand.gui._support import GuiStandCase, as_module
 
-FRAME, NOTICE, RESYNC, SNAPSHOT = 0x10010, 0x10011, 0x10012, 0x10013
+FRAME, NOTICE, RESYNC, SNAPSHOT, PULSE_FRAME = 0x10010, 0x10011, 0x10012, 0x10013, 0x10014
 PULSE = 'pulse'
 
 
 def blocks(data):
-    """Поток → записи по порядку: `Record` либо `PULSE` (вырожденный блок)."""
+    """Поток → записи по порядку: `Record` либо `PULSE` (пульс: запись с номером пустого кадра или голый блок)."""
     out, offset = [], 0
     while offset < len(data):
         values, offset = kernel_deserialize_non_atomic(data, offset)
-        out.append(values[0] if values else PULSE)
+        quiet = not values or (isinstance(values[0], Record) and values[0].label == PULSE_FRAME)
+        out.append(PULSE if quiet else values[0])
+    return out
+
+
+def pulse_numbers(data):
+    """Номера пустых кадров из пульсов потока по порядку."""
+    out, offset = [], 0
+    while offset < len(data):
+        values, offset = kernel_deserialize_non_atomic(data, offset)
+        if values and isinstance(values[0], Record) and values[0].label == PULSE_FRAME:
+            out.append(values[0].fields[1])
     return out
 
 
@@ -97,6 +108,16 @@ class HelloAndFramesTest(StreamCase):
         await self.broadcaster.tick()
         self.assertTrue(await self.wait_for(lambda: blocks(bytes(exchange.body))[-1] == PULSE),
                         'мир не изменился — пульс, позиция не растёт')
+        # пульс несёт номер пустого кадра: ядро сдвигает номер кадра контекста и на пустом P, и база следующего P —
+        # этот номер (письмо рекордера 30.10: без номера окно видело разрыв цепочки после каждого тихого такта)
+        last = records(bytes(exchange.body), FRAME)[-1]
+        header = kernel_deserialize_non_atomic(bytes(last.fields[2]))[0][0]
+        self.assertEqual(pulse_numbers(bytes(exchange.body))[-1], header.fields[3] + 1, 'номер пульса — следующий за кадром')
+        self.say(self.agent(), 'again')
+        await self.broadcaster.tick()
+        self.assertTrue(await self.wait_for(lambda: len(records(bytes(exchange.body), FRAME)) == before + 2))
+        after = kernel_deserialize_non_atomic(bytes(records(bytes(exchange.body), FRAME)[-1].fields[2]))[0][0]
+        self.assertEqual(after.fields[4], pulse_numbers(bytes(exchange.body))[-1], 'база следующего P — номер пульса')
         positions = [record.fields[1] for record in records(bytes(exchange.body), FRAME)]
         self.assertEqual(positions, sorted(set(positions)), 'позиции растут без повторов')
 
