@@ -4,7 +4,7 @@
 # Расхождение хеша — отказ прогона: канон меняется вердиктом архитектора, а не по дороге.
 
 [files]
-"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "e475f759acb2527c157f2947fb3c295a"
+"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "f37c3f63895316b5f60b7da0bdf9a033"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "3d34a98ea7cc982123044206b4139ca2"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "0473ed4adca0acda11d1f7969951e7a3"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "fa40b24158bf7c9c0e8ffb1976951340"
@@ -86,7 +86,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "25735a1b10aeece7d705f608861b71d0"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "65fbcc73078faca1f50e2259c40dd844"
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "0869dd44a2322a037f3b9976ebfb5958"
-"docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "c6a107780bffdf879bc0b8b42869b879"
+"docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "d15e3b909b3f454627675290d93feef6"
 "docs_ru/canon/canon.dontunpackthisinfrountedplease" = "8e96552a4000e0bb1d083bd6dec4bc47"
 "docs_ru/canon/concept/docs_conventions.md" = "cdcbce4fd6def7a222ff40e0406c02f0"
 "docs_ru/canon/concept/kernel/concept_000_overview.md" = "5a1d0f39100bea27faaeabf8ffd5c5b2"
@@ -997,4 +997,14 @@ files = 153
 [[history]]
 date = "2026-10-30"
 verdict = "v26.152: решения владельца 29–30.10 — модуль видео и звука video_audio: концепция (поглотила concept_module_audio.md — снят) и архитектура; тул audio_delete; реестр 120 — video_audio.pcm, video_audio.silence_stripped, frame_captions; таймауты тулов video_audio"
+files = 154
+
+[[history]]
+date = "2026-10-30"
+verdict = "v26.153: решение владельца 30.10 — тул audio_delete переименован в audio_delete_fragment (имя не читается как «удалить весь звук»)"
+files = 154
+
+[[history]]
+date = "2026-10-30"
+verdict = "v26.154: решение владельца 30.10 — тул audio_cut переименован в audio_keep_fragment (пара audio_delete_fragment; «Cut» в редакторах значит удалить)"
 files = 154
