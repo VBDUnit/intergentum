@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#c08a2d" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <!-- SPDX-License-Identifier: Apache-2.0 -->
+  <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
+  <!-- Запись мира в дереве файлов: шкала времени с бегунком и стрелкой назад, цвет вкладки «Перемотка». -->
+  <path d="M3 17h18"/><path d="M8 14v6"/><circle cx="8" cy="17" r="1.2" fill="#c08a2d"/>
+  <path d="M15 5a5 5 0 1 1-4.6 3"/><path d="M10 4v4h4"/>
+</svg>

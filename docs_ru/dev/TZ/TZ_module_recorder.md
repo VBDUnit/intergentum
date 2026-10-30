@@ -45,7 +45,7 @@ modules/recorder/
   model.py             # модель вкладки: одна дверь записи с версией, I/P для снимков
   storage.py           # корень записей, имена папок и кадров, индекс записи, удаление, обрезка будущего
   recording.py         # идущая запись: контекст захвата, тикер, писалка кадров
-  playback.py          # учёт окон «кто что смотрит», выдача кадров и тел для gui
+  playback.py          # учёт окон «кто что смотрит», выдача кадров и тел для gui (мир модуля в окне)
   seek.py              # «Вернуться сюда»
   breakpoints/
     base.py            # базовый класс точки останова
@@ -55,7 +55,9 @@ modules/recorder/
     lifecycle.py       # все модули загружены (скан записей), пауза/продолжение мира
   public/
     tabs.py            # gui_custom_tab_call
-    playback.py        # gui_playback_frames, gui_playback_body
+    playback.py        # gui_world_view_frames, gui_world_view_body
+    tree.py            # gui_files_tree_click — щелчок по папке записи в дереве файлов (§4.7)
+    menu.py            # подменю «Отладка» в меню ноды
     api.py             # recorder_* для оператора и других модулей (§9.3)
 ```
 
@@ -166,7 +168,9 @@ modules/recorder/
 
 ## 4. Просмотр записи (протокол gui, согласован)
 
-Все вызовы — от gui к рекордеру. Модуль gui рекордер не зовёт и не импортирует.
+Все вызовы — от gui к рекордеру. Модуль gui рекордер не зовёт и не импортирует. Договор у gui нейтральный —
+«мир модуля в окне» (`world_view`, протокол gui §5г; решение владельца 30.10): понятий «запись» и «воспроизведение»
+у gui нет, надпись плашки и кнопку возврата задаёт рекордер.
 
 ### 4.1 Окно
 
@@ -176,7 +180,10 @@ modules/recorder/
 ### 4.2 Войти в просмотр / двинуть / выйти — ответ вкладки
 
 - Действия вкладки (§7.2) `play_open`, `play_seek`, `play_step`, `play_close` отвечают словарём с ключом
-  `playback`: `{'recording': id, 'position': n, 'title': {ru, en}}` или `None` (окно — живой мир).
+  `world_view`: `{'source': id записи, 'position': {at, epoch}, 'banner': {ru, en}, 'button': {ru, en}}` или `None`
+  (окно — живой мир).
+- `banner` — надпись плашки окна (решение архитектора 30.10): «Сейчас отображается: запись <имя> · ДД.ММ.ГГГГ
+  ЧЧ:ММ:СС · кадр N из M»; `button` — «К живому миру». Сдвинули момент — новый `banner` с новой позицией.
 - `position` — номер позиции в индексе записи (0…N−1, только записанные файлы).
 - Вход в просмотр: **если идёт запись — она останавливается** (§3.4), до ответа.
 - Ответ несёт ещё `frame`: `{position, count, time, number}` — для подписи «дата-время + номер кадра»
@@ -187,7 +194,7 @@ modules/recorder/
   gui это законная операция. Рождения и смерти активностей по кадрам писалка запоминает из записей кадра; у записи с
   диска перечень строится разбором кадров при первом вопросе.
 
-### 4.3 `gui_playback_frames(recording, cursor, target, context)` — асинхронная публичная
+### 4.3 `gui_world_view_frames(source, cursor, target, context)` — асинхронная публичная
 
 - `cursor` — мой: `None` или `{'position': n}` (что у окна уже применено).
 - Записи нет → `{'gone': True}`.
@@ -200,7 +207,7 @@ modules/recorder/
   последнем отданном. Один кадр больше предела — отдаётся один (делить нельзя).
 - Окно запоминается/обновляется (окно → запись, позиция = отданная).
 
-### 4.4 `gui_playback_body(recording, token, offset, size, context)` — асинхронная публичная
+### 4.4 `gui_world_view_body(source, token, offset, size, context)` — асинхронная публичная
 
 - Файл `<запись>/bodies/<token>.body` (путь — по правилу ядра `body_file`; знак проверяется: только
   символы знака, без `/` и `..`).
@@ -213,18 +220,33 @@ modules/recorder/
 | op | что делаем |
 |---|---|
 | `gui.window_gone` | забыть окно |
-| `gui.playback_ended` | забыть просмотр окна (`reason` любой, в т. ч. `out_of_zone`, `replaced`, `user`, `gone`) |
+| `gui.world_view_ended` | забыть просмотр окна (`reason` любой, в т. ч. `out_of_zone`, `replaced`, `user`, `gone`) |
 | `gui.opened` / `gui.closed` / `gui.shown` / `gui.hidden` | ничего (`None`) |
 | неизвестный `gui.*` | `None`, не ошибка |
 
 ### 4.6 Вывод окон из просмотра по нашей инициативе
 
 Удалили запись или обрезали её будущее → запись помечается «нет» (удаление) или окна этой записи
-забываются (обрезка) → следующий `gui_playback_frames` по ней отвечает `{'gone': True}`. Обратного вызова
+забываются (обрезка) → следующий `gui_world_view_frames` по ней отвечает `{'gone': True}`. Обратного вызова
 в gui нет (решение владельца).
 
 При обрезке будущего запись остаётся, но окна выводятся: учёт окна помнит «поколение» записи
 (`epoch`); обрезка его сдвигает; вызов с курсором старого поколения → `gone`.
+
+### 4.7 Записи в дереве «Файлы и настройки» (письмо gui 30.10)
+
+- `.gui/files_tree.toml` (`[clicks] enabled = true`) и `gui_files_tree_click(entry, click, context, *, action)`.
+- Своя запись: папка (`kind == 'd'`), предпоследнее имя в `entry['names']` — `recordings`, последнее — запись из
+  индекса. Остальное — `None` сразу.
+- Одиночный щелчок → `action.open_custom_tab('timeline', {recording, play: False, open: n})`: вкладка выбирает
+  запись в списке, не включает. Двойной — то же с `play: True`: вкладка зовёт `play_open`, ответ несёт `world_view`.
+- `open` — номер щелчка (растёт): gui помнит данные последнего «открой» и отдаёт их вкладке при каждом монтировании;
+  исполненный номер вкладка держит в своём состоянии окна (`api.state`), повторно запись не включает.
+- Папка записи — со своим значком и не раскрывается (арх files §4 «Описание папки», v26.157): в папку записи
+  кладутся `recording.svg` (значок модуля, `assets/recording.svg`, цвет вкладки) и `.folder.toml`
+  (`[folder] icon = "recording.svg"`, `sealed = true`) — при создании записи; у записей, сделанных раньше, — при
+  скане. Сначала значок, потом описание. Описание уже есть — не трогается. Отказ диска — WARNING
+  `recorder.folder_mark_failed`, запись живёт обычной папкой. В индексе кадров оба файла не считаются.
 
 ---
 
@@ -242,7 +264,7 @@ modules/recorder/
    LoadParams())` (замещение). Отказ материализации — мир не тронут; ошибка — окну текстом, ERROR
    `recorder.seek_failed`.
 6. Мир стоит на паузе; продолжение — кнопкой «Продолжить работу».
-7. Ответ окну — `{'playback': None, …}` (окно возвращается к живому миру — он теперь в моменте P).
+7. Ответ окну — `{'world_view': None, …}` (окно возвращается к живому миру — он теперь в моменте P).
    INFO `recorder.seek_performed` (запись, позиция, время кадра, сколько кадров стёрто).
 
 Состояние рекордера из кадра **не берётся**: `restore_state` ничего не восстанавливает (точки останова,
@@ -346,11 +368,11 @@ modules/recorder/
 | `record_start` / `record_stop` | — | §3.1 / §3.4 | `None` или отказ |
 | `recordings` | `{from, count}` | страница списка: `{id, started, ended, frames, size?}` | `{total, items}` |
 | `recording_delete` | `{recording}` | §2.5 | `None` или отказ |
-| `play_open` | `{recording, position?}` | §4.2 (по умолчанию — последний кадр) | `{playback, frame}` |
-| `play_seek` | `{position}` или `{time}` | ближайший кадр | `{playback, frame}` |
-| `play_step` | `{delta}` (±1, ±N) | соседний кадр | `{playback, frame}` |
-| `play_close` | — | окно — живой мир | `{playback: None}` |
-| `play_return_here` | — | §5 | `{playback: None, seek: {...}}` или отказ |
+| `play_open` | `{recording, position?}` | §4.2 (по умолчанию — последний кадр) | `{world_view, frame, interface}` |
+| `play_seek` | `{position}` или `{time}` | ближайший кадр | `{world_view, frame, interface}` |
+| `play_step` | `{delta}` (±1, ±N) | соседний кадр | `{world_view, frame, interface}` |
+| `play_close` | — | окно — живой мир | `{world_view: None}` |
+| `play_return_here` | — | §5 | `{world_view: None, seek: {...}}` или отказ |
 | `breakpoint_add` | `{kind, …параметры вида}` | §6 | `{id}` |
 | `breakpoint_remove` | `{id}` | | `None` |
 | `breakpoint_toggle` | `{id, enabled}` | | `None` |
@@ -380,7 +402,8 @@ modules/recorder/
 ## 9. Публичные функции
 
 ### 9.1 Для gui (имена фиксирует gui)
-`gui_custom_tab_call`, `gui_playback_frames`, `gui_playback_body` — `FUNCTION_ASYNC`.
+`gui_custom_tab_call`, `gui_world_view_frames`, `gui_world_view_body`, `gui_files_tree_click`,
+`gui_activity_menu_state`, `gui_activity_menu_click` — `FUNCTION_ASYNC`.
 
 ### 9.2 Для оператора / других модулей (канон §8, урезанный)
 `recorder_start_recording()`, `recorder_stop_recording()` (async), `recorder_list_recordings()` (async),
@@ -406,6 +429,7 @@ modules/recorder/
 | `recorder.seek_failed` | ERROR | загрузка не удалась (мир не тронут, если упала материализация) |
 | `recorder.breakpoint_hit` | WARNING | точка сработала, мир на паузе |
 | `recorder.recording_deleted` | INFO | запись удалена |
+| `recorder.folder_mark_failed` | WARNING | не записались описание папки или значок записи (запись живёт обычной папкой) |
 
 Содержимое кадров и текстов сообщений в оповещениях — никогда (только id, имена, пути, счётчики).
 
@@ -448,10 +472,12 @@ modules/recorder/
    записи и кадров по формату; бинарный чанк — одно тело в `bodies/` при нескольких I; стоп → контекст
    освобождён; на паузе кадров нет.
 4. Цепочка: запись с пропусками пустых кадров → материализация группы с пустышками проходит.
-5. Просмотр: `play_open` останавливает идущую запись; `gui_playback_frames` с `cursor None` → reset + I
+5. Просмотр: `play_open` останавливает идущую запись, ответ `world_view` с надписью и кнопкой; `gui_world_view_frames`
+   с `cursor None` → reset + I
    + P до цели; вперёд в группе → только P; назад → reset; предел ответа → `more`; «жива ли» → пусто;
-   два окна — позиции независимы; `gui_playback_body` — окно тела, чужой знак `../x` — отказ.
-6. `gui.window_gone` / `gui.playback_ended` — окно забыто; неизвестный `gui.*` — `None`.
+   два окна — позиции независимы; `gui_world_view_body` — окно тела, чужой знак `../x` — отказ.
+6. `gui.window_gone` / `gui.world_view_ended` — окно забыто; неизвестный `gui.*` — `None`; щелчок в дереве: своя
+   запись — «открой вкладку» (одиночный — выбрать, двойной — включить), чужая запись и не папка — ничего.
 7. Удаление: идущую — отказ; смотрящие окна → `gone`.
 8. «Вернуться сюда»: мир в состоянии момента (сверка свежим I-кадром), на паузе, будущее стёрто, окна
    этой записи → `gone`, точки останова и учёт записей целы, запись не возобновилась.

@@ -22,6 +22,8 @@ BREAKPOINTS = None
 SUBSCRIPTIONS = ()
 #: Версия списка записей для модели вкладки (растёт на каждом изменении списка).
 LIST_VERSION = None
+#: Номер «открой вкладку» по щелчку в дереве: вкладка исполняет каждый номер один раз (данные пульта gui помнит).
+OPENS = None
 #: Взводится выгрузкой: задачи модуля выходят.
 STOP = None
 
@@ -32,7 +34,8 @@ def alive():
 
 
 def reset():
-    global CTX, SETTINGS, MODEL, OPERATIONS, RECORDING, INDEXES, WINDOWS, BREAKPOINTS, SUBSCRIPTIONS, STOP, LIST_VERSION
+    global CTX, SETTINGS, MODEL, OPERATIONS, RECORDING, INDEXES, WINDOWS, BREAKPOINTS, SUBSCRIPTIONS, STOP, LIST_VERSION, \
+        OPENS
     from sync.async_floor import AsyncLock, AsyncManualResetEvent
     from sync.atomic import Atomic
     from sync.collections_rw import ReadWriteDict
@@ -48,3 +51,4 @@ def reset():
     SUBSCRIPTIONS = ()
     STOP = AsyncManualResetEvent('recorder.stop')
     LIST_VERSION = Atomic(0)
+    OPENS = Atomic(0)

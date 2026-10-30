@@ -5,6 +5,8 @@
 Корень — `<рабочая папка>/recordings` (глобальная `working_dir` модуля файлов), без неё — `[storage].fallback_dir`,
 без него — `<папка настроек>/recorder/recordings`. Запись — папка `<слово>_<ГГГГММДД_ЧЧММСС>`; кадр — файл
 `<ГГГГММДД_ЧЧММСС_ммм>_<номер>_<I|P>.frame`; тела — `bodies/`, их пишет дверь ядра `kernel_write_snapshot_async`.
+В папке записи ещё описание папки модуля файлов `.folder.toml` и значок `recording.svg` (арх files §4 «Описание
+папки», v26.157): в дереве «Файлы и настройки» запись — со своим значком и не раскрывается.
 
 Номер кадра в имени — ради цепочки: пустые P на диск не пишутся, а загрузка ядра требует, чтобы база каждого P была
 номером предыдущего кадра (пустой — тоже кадр). Пропуски заполняются пустышками `EMPTY_MAGIC` при чтении (`chain`).
@@ -31,6 +33,12 @@ RECORDING_NAME = re.compile(r'^[a-z]+_\d{8}_\d{6}(_\d+)?$')
 FRAME_NAME = re.compile(r'^(\d{8}_\d{6}_\d{3})_(\d+)_([IP])\.frame$')
 TOKEN = re.compile(r'^[A-Za-z0-9_\-]{1,128}$')
 NAME_ATTEMPTS = 8
+#: Описание папки для модуля файлов: значок в той же папке, «не раскрывать».
+DESCRIPTOR = '.folder.toml'
+ICON = 'recording.svg'
+DESCRIPTOR_TEXT = f'[folder]\nicon = "{ICON}"\nsealed = true\n'.encode('utf-8')
+ICON_SOURCE = os.path.join(os.path.dirname(__file__), 'assets', ICON)
+SERVICE_FILES = (DESCRIPTOR, ICON)
 
 LIST_ACT = 'fs.dir.list_async'
 CREATE_ACT = 'fs.dir.create_async'
@@ -39,6 +47,7 @@ DELETE_FILE_ACT = 'fs.file.delete_async'
 EXISTS_ACT = 'fs.file.exists_async'
 RENAME_ACT = 'fs.file.rename_async'
 READ_ACT = 'fs.binary.read_async'
+WRITE_ACT = 'fs.binary.write_async'
 
 
 async def run_act(name, *args):
@@ -170,9 +179,25 @@ async def create_recording(moment):
         suffix += 1
     folder = os.path.join(path, name)
     await run_act(CREATE_ACT, folder, True)
+    await mark_folder(name, folder)
     index = Index(name, folder)
     state.INDEXES.set(name, index)
     return index
+
+
+async def mark_folder(name, path):
+    """Папка записи в дереве файлов — запись: значок и «не раскрывать». Описание уже есть — не трогаем. Сначала
+    значок, потом описание: появившееся описание модуль файлов читает сразу и находит значок на месте. Отказ диска —
+    WARNING, запись живёт (в дереве она просто обычная папка)."""
+    from kernel.notifications import SEVERITY_WARNING
+    try:
+        if await run_act(EXISTS_ACT, os.path.join(path, DESCRIPTOR)):
+            return
+        await run_act(WRITE_ACT, os.path.join(path, ICON), await run_act(READ_ACT, ICON_SOURCE))
+        await run_act(WRITE_ACT, os.path.join(path, DESCRIPTOR), DESCRIPTOR_TEXT)
+    except OSError as error:
+        state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'recorder.folder_mark_failed',
+                                       {'recording': name, 'reason': str(error)})
 
 
 # --- скан -------------------------------------------------------------------------------------------------------
@@ -189,6 +214,7 @@ async def scan():
             if not entry.is_dir or RECORDING_NAME.match(entry.name) is None or entry.name == live:
                 continue
             index = Index(entry.name, os.path.join(path, entry.name))
+            await mark_folder(entry.name, index.path)        # записи, сделанные до описаний папок
             await load_index(index)
             found[entry.name] = index
     for name in state.INDEXES.keys_snapshot():
@@ -210,7 +236,7 @@ async def load_index(index):
     entries = []
     strange = 0
     for item in await run_act(LIST_ACT, index.path):
-        if item.is_dir or item.name.endswith(TEMP_SUFFIX):
+        if item.is_dir or item.name.endswith(TEMP_SUFFIX) or item.name in SERVICE_FILES:
             continue
         parsed = parse_frame_name(item.name)
         if parsed is None:

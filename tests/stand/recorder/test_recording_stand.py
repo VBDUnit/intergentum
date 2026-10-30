@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд модуля записи: загрузка и выгрузка, модель вкладки в кадрах, запись (ТЗ `TZ_module_recorder` §13, п. 1–4)."""
 import os
+import tomllib
 
 from kernel.entities.message import Message
 from kernel.snapshots import records as frame_records
@@ -13,7 +14,7 @@ class LoadTest(RecorderStandCase):
     async def test_loads_registers_and_unloads_clean(self):
         with as_module('tester'):
             names = {item.name for item in self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)}
-        self.assertTrue({'gui_custom_tab_call', 'gui_playback_frames', 'gui_playback_body', 'recorder_seek',
+        self.assertTrue({'gui_custom_tab_call', 'gui_world_view_frames', 'gui_world_view_body', 'recorder_seek',
                          'recorder_start_recording', 'recorder_set_breakpoint'} <= names)
         await self.call('recorder_set_breakpoint', {'kind': 'agent_appeared'})
         await self.call('recorder_start_recording')
@@ -127,11 +128,42 @@ class RecordingTest(RecorderStandCase):
         self.assertEqual(listed['items'][0]['frames'], len(self.files(recording)))
 
 
+class FolderLookTest(RecorderStandCase):
+    """Папка записи в дереве файлов — запись: описание `.folder.toml` и значок (арх files §4 «Описание папки»)."""
+
+    def look(self, recording):
+        folder = os.path.join(self.root_dir, recording)
+        with open(os.path.join(folder, '.folder.toml'), 'rb') as file:
+            described = tomllib.load(file)['folder']
+        with open(os.path.join(folder, described['icon']), 'rb') as file:
+            icon = file.read()
+        return described, icon
+
+    async def test_new_recording_is_sealed_with_icon(self):
+        recording = await self.record_some(('a',))
+        described, icon = self.look(recording)
+        self.assertEqual(described, {'icon': 'recording.svg', 'sealed': True})
+        self.assertIn(b'<svg', icon)
+        self.assertLessEqual(len(icon), 64 * 1024, 'значок модуля файлов — до 64 КБ')
+        listed = await self.call('recorder_list_recordings')
+        self.assertEqual(listed['items'][0]['frames'], len(self.files(recording)), 'описание и значок — не кадры')
+
+    async def test_scan_marks_old_recordings_quietly(self):
+        recording = await self.record_some(('a',))
+        folder = os.path.join(self.root_dir, recording)
+        for name in ('.folder.toml', 'recording.svg'):
+            os.remove(os.path.join(folder, name))
+        await self.module('storage').scan()
+        self.assertEqual(self.look(recording)[0]['sealed'], True)
+        loud = [n for n in self.notifications(self.kernel) if n.severity in ('WARNING', 'ERROR', 'CRITICAL')]
+        self.assertEqual(loud, [], [f'{n.severity} {n.code}' for n in loud])
+
+
 class QuietTest(RecorderStandCase):
     async def test_routine_work_makes_no_warnings(self):
         recording = await self.record_some()
-        target = (await self.tab('play_open', {'recording': recording}))['playback']['position']
-        await self.call('gui_playback_frames', recording, None, target, self.window)
+        target = (await self.tab('play_open', {'recording': recording}))['world_view']['position']
+        await self.call('gui_world_view_frames', recording, None, target, self.window)
         await self.tab('play_close')
         loud = [n for n in self.notifications(self.kernel) if n.severity in ('WARNING', 'ERROR', 'CRITICAL')]
         self.assertEqual(loud, [], [f'{n.severity} {n.code}' for n in loud])

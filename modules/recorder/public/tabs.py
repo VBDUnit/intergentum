@@ -26,7 +26,7 @@ def _args(args, *names):
 
 
 def _gui_event(op, args, context):
-    if op in ('gui.window_gone', 'gui.playback_ended'):
+    if op in ('gui.window_gone', 'gui.world_view_ended'):
         try:
             playback.forget(playback.window_of(context))
         except playback.PlaybackError:
@@ -79,7 +79,7 @@ async def gui_custom_tab_call(tab, op, args, context, *, action=None):
         async with state.OPERATIONS.held(state.alive):
             summary = await seek.return_here(watch.recording, watch.position)
         playback.forget(playback.window_of(context))
-        return {'playback': None, 'seek': summary}
+        return {'world_view': None, 'seek': summary}
     if op == 'breakpoint_add':
         return {'id': api.recorder_set_breakpoint(args)}
     if op == 'breakpoint_remove':

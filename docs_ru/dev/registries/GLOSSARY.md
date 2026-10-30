@@ -15,8 +15,8 @@
 | События производные | 173 |
 | События модулей | 26 |
 | Ключи меты | 94 |
-| Настройки | 534 |
-| Оповещения | 232 |
+| Настройки | 540 |
+| Оповещения | 233 |
 | Модули | 44 |
 | **Конфликты** | **46** |
 
@@ -2023,6 +2023,10 @@ _из §13 арх-доков модулей_
 | `shells.windows_default` | docs_ru/canon/architecture/modules/architecture_module_shell_commands.md | — |  |
 | `silence.min_seconds` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `silence.threshold_db` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `snapshot_tree.budget_bytes` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
+| `snapshot_tree.context_idle_sec` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
+| `snapshot_tree.journal_limit` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
+| `snapshot_tree.max_entries` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `snapshots.enabled` | docs_ru/canon/architecture/modules/architecture_module_budget_control.md | — |  |
 | `snapshots.max_files` | docs_ru/canon/architecture/modules/architecture_module_budget_control.md | — |  |
 | `snapshots.on_reset` | docs_ru/canon/architecture/modules/architecture_module_budget_control.md | — |  |
@@ -2066,6 +2070,8 @@ _из §13 арх-доков модулей_
 | `tokens.stub_tokens` | docs_ru/canon/architecture/modules/architecture_module_images.md, docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `tokens.video_per_second` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `tools.ascii_cols` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
+| `tools.ascii_synthetic_repeat` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
+| `tools.ascii_synthetic_top16` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `tools.default_maxsplit` | docs_ru/canon/architecture/modules/architecture_module_typhon_light.md | — |  |
 | `tools.default_sub_count` | docs_ru/canon/architecture/modules/architecture_module_typhon_light.md | — |  |
 | `tools.deny_read_during_recording` | docs_ru/canon/architecture/modules/architecture_module_recorder.md | — |  |
@@ -2187,6 +2193,7 @@ _коды из §14а арх-доков модулей_
 | `external_db.name_collision` | docs_ru/canon/architecture/modules/architecture_module_external_db.md | — |  |
 | `external_db.provider_invalid` | docs_ru/canon/architecture/modules/architecture_module_external_db.md | — |  |
 | `files.canonize_link_depth` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
+| `files.folder_descriptor_invalid` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `files.vdisk_attach_failed` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `files.vdisk_dump_failed` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `files.vdisk_quota_denied` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
