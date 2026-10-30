@@ -32,6 +32,7 @@ export function createMirror() {
   const feedSubs = new Map();     // id → {refs, state, listeners:Set}
   const bodyReqs = new Map();
   let reqSeq = 0;
+  let fsWatched = [];              // раскрытые папки дерева — последний набор (новому воркеру после перезапуска)
 
   const A = {
     cap: 0, present: null, sgen: null, flags: null, kind: null, emitter: null, room: null, root: null, created: null,
@@ -97,11 +98,24 @@ export function createMirror() {
     // Дерево файлов из кадров: roots — записи корней; dirs — id папки → { entries, more } (только подписанные);
     // changes.fs = { reset, roots: bool, dirs: [id], gone: [id] }. Подписка — набором целиком (раскрытые папки).
     files: { roots: [], dirs: new Map(), budget: 0, used: 0, cut: false },
-    fsWatch(ids) { link.send({ type: 'fs_watch', ids: [...ids] }); },
+    fsWatch(ids) { fsWatched = [...ids]; link.send({ type: 'fs_watch', ids: fsWatched }); },
     // отладка стенда (только макет): например { op: 'fs_touch', args: { id } } — файл «поменял агент»
     mockDebug(op, args) { link.send({ type: 'mock', op, args }); },
     alive: (a) => (A.flags[a] & 1) === 1,
   };
+
+  // Воркер перезапущен сторожем (world/link.js): новый не знает ничего. Мир — новый (следующий пакет его соберёт:
+  // m.world не совпадёт ни с каким номером), источник, подписки лент и дерева, пауза — заново; тела, которых ждали от
+  // старого, не придут — отказ сразу; пакеты старого, не применённые ещё, — выброшены.
+  link.onRestart(() => {
+    packs.length = 0;
+    m.world = null;
+    for (const [req, r] of bodyReqs) { bodyReqs.delete(req); r.reject(new Error('воркер перезапущен')); }
+    if (m.sourceCfg) link.send({ type: 'start', source: m.sourceCfg });
+    if (m.paused) link.send({ type: 'pause', on: true });
+    for (const id of feedSubs.keys()) link.send({ type: 'subscribe', id });
+    if (fsWatched.length) link.send({ type: 'fs_watch', ids: fsWatched });
+  });
 
   link.onMessage((msg) => {
     if (msg.type === 'pack') { packs.push(msg); Clock.wake(); }

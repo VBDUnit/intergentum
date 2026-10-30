@@ -28,7 +28,8 @@ const check = (cond, what, detail) => { if (!cond) { failed++; console.log('FAIL
 // 1а. Клиент команд: команда-тул — accepted, итог уведомлением command_result (в т. ч. раньше ответа); функция — сразу
 {
   const ls = { reply: [], notice: [] }, sent = [];
-  const mirror = { listen: (k, fn) => ls[k].push(fn), link: { send: (m) => sent.push(m) } };
+  const restarts = [];
+  const mirror = { listen: (k, fn) => ls[k].push(fn), link: { send: (m) => sent.push(m), onRestart: (fn) => restarts.push(fn) } };
   const C = createCommands(mirror);
   const reply = (req, status, value = null) => ls.reply.forEach((f) => f({ req, status, reason: null, text: null, value }));
   const result = (request, status, value = null) => ls.notice.forEach((f) => f({ kind: NOTICE.COMMAND_RESULT, value: { request, status, reason: null, text: null, value } }));
@@ -48,6 +49,10 @@ const check = (cond, what, detail) => { if (!cond) { failed++; console.log('FAIL
   result(sent[2].req, 'refused');
   reply(sent[2].req, 'accepted');
   check((await p3).status === 'refused', 'клиент: command_result раньше ответа — не теряется');
+  const p4 = C.send(INTENT.FS_LIST, { id: 2 });
+  restarts.forEach((fn) => fn());
+  const r4 = await p4;
+  check(r4.status === 'error' && r4.reason === 'transport' && C.pending() === 0, 'клиент: воркер перезапущен — ожидание снято сразу');
 }
 
 // 2. Макет как бекенд: язык ядра на следующий старт

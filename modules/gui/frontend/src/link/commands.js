@@ -59,7 +59,12 @@ export function createCommands(mirror) {
     for (const [k, x] of early) if (now - x.at > EARLY_MS) early.delete(k);
     early.set(req, { result: result(value), at: now });
   });
-  let guard = null;             // (намерение) → отказ { reason, text } | null — например, окно показывает мир модуля
+  // воркер перезапущен (world/link.js): ответы старого не придут — итог «связь» сразу, а не через срок
+  mirror.link.onRestart(() => {
+    early.clear();
+    for (const req of [...waiting.keys()]) finish(req, { status: STATUS.ERROR, reason: 'transport', text: null, value: null });
+  });
+  let guard = null;            // (намерение) → отказ { reason, text } | null — например, окно показывает мир модуля
   return {
     send(intent, args) {
       const refusal = guard ? guard(intent) : null;
