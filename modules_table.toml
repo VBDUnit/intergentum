@@ -339,12 +339,7 @@ critical = true
 
 [files.files]
 ".gui/about.toml" = "541dc8615b86b9a2cd71209e1a497f08"
-<<<<<<< HEAD
-".gui/activity_menu/written.toml" = "dd9c6e8f7df663408e2f3134d494f453"
-".gui/activity_settings/write.toml" = "59c92af873ad7fc9d5da92fa5b1e14d8"
 ".gui/rights/files.yaml" = "4ba3869691d3c48c4239e5c5f2a9ffca"
-=======
->>>>>>> origin/main
 ".gui/subtitles/files.toml" = "ac36bfe43ee5eb7cd24bed55eb000aa2"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "acts/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
