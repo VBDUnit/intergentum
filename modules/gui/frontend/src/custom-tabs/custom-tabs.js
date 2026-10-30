@@ -24,6 +24,7 @@
      tab { id, module, name }        module — { i, p } | null          lang, theme, lod (всегда 2 — вкладка во всю ширину)
      on('state' | 'lang' | 'theme', fn) → снять
      call(op, args) → Promise<{ status, reason, text, value }>
+     graph.holdAnimation()            погасить анимацию графа этого окна на 1 с от последнего вызова (вернёт таймер)
      state / setState(v)              pick({ ru, en } | строка)        el(tag, cls, parent)
      controls { Button, TextField, TextArea, Toggle, Chip, Select, Slider, Splitter, Scrollbar, ColorField, Progress,
                 Spinner, Badge, Expander, Tabs, Tooltip } — контролы окна (lease / mount / update / release)
@@ -31,7 +32,11 @@
    События вкладки (решение владельца 30.10): открыта, закрыта, видна, не видна — командой custom_tab_event, модулю
    приходят служебным op gui.<событие> его функции вкладки.
 
-   Код вкладки сломался — вкладка показывает причину. */
+   Код вкладки сломался — вкладка показывает причину.
+
+   Шестерёнка (владелец, 30.10): в правом верхнем углу каждой вкладки, поверх содержимого — открывает настройки модуля,
+   чья вкладка (вкладка файла «settings:<модуль>», как из корня «Настройки»). Значок — иконка настроек модуля
+   (.gui/settings_icon.*), нет её — обычная шестерёнка. */
 
 import { Button } from '../../vendor/controls/l4/button.js';
 import { TextField } from '../../vendor/controls/l4/textfield.js';
@@ -50,6 +55,8 @@ import { Expander } from '../../vendor/controls/l4/expander.js';
 import { Tabs } from '../../vendor/controls/l4/tabs.js';
 import { Tooltip } from '../../vendor/controls/l4/tooltip.js';
 import { Registry } from '../core/registry.js';
+import { Bus } from '../core/bus.js';
+import { GRAPH_HOLD_ANIMATION } from '../views/graph/graph-commands.js';
 import { Lang, t } from '../core/lang/index.js';
 import { INTENT } from '../link/commands.js';
 import { NOTICE } from '../stream/command/schema.js';
@@ -57,6 +64,9 @@ import { iconButton } from '../app/icon-button.js';
 import { moduleIconOf, iconSrc, releaseIconSrc } from '../app/module-icon.js';
 import { createSandboxView, nativeModule, BASE_STYLES } from '../core/sandbox-view.js';
 import { customTabTexts as TT } from './texts.js';
+import { activitySettingsTexts as AST } from '../activity-settings/texts.js';
+
+const SETTINGS_TITLE = AST.open;
 
 export const CUSTOM_TAB = 'custom_tab';
 const TAB_W = 420;   // желаемая ширина панели с вкладкой (px; панель открывается заново — side-panel.js)
@@ -132,13 +142,26 @@ export function createCustomTabs(mirror, commands) {
 }
 
 // Содержимое вкладки правой панели: код модуля в странице или в песочнице.
-function createTabContent(id, tabs, mirror) {
+function createTabContent(id, tabs, mirror, { openSettings = null, settingsIcon = null } = {}) {
   const root = document.createElement('div');
   root.className = 'ctab';
   const host = document.createElement('div');
   host.className = 'ctab__host';
   host.dataset.lod = '2';
   root.append(host);
+  // шестерёнка — поверх содержимого (вёрстку вкладки не сдвигает)
+  let gear = null, offGear = null;
+  if (openSettings) {
+    gear = iconButton('src/icons/gear.svg', SETTINGS_TITLE, () => { const tb = tabs.byId(id); if (tb) openSettings(tb.module); }, 'settings');
+    gear.classList.add('ctab__gear');
+    root.append(gear);
+    const paintGear = () => {
+      const tb = tabs.byId(id), icon = tb && settingsIcon ? settingsIcon.of(tb.module) : null;
+      if (icon) gear.setIcon(icon.url, { raw: icon.raw }); else gear.setIcon('src/icons/gear.svg');
+    };
+    paintGear();
+    if (settingsIcon) offGear = settingsIcon.watch(paintGear);
+  }
 
   let mounted = null, sandbox = null, generation = 0, alive = true, tab = null;
   const listeners = { state: new Set(), lang: new Set(), theme: new Set() };
@@ -153,6 +176,9 @@ function createTabContent(id, tabs, mirror) {
     lod: 2,
     on(ev, fn) { const s = listeners[ev]; if (!s) return () => {}; s.add(fn); return () => s.delete(fn); },
     call(op, args) { return tab ? tabs.call(tab, op, args) : Promise.resolve({ status: 'refused', reason: 'no_tab', text: null }); },
+    // Граф окна. holdAnimation() — погасить анимацию графа этого окна на 1 с от последнего вызова (мотают запись:
+    // кадр показывается сразу, как при загрузке мира). Включает обратно таймер графа — парной «включи» нет.
+    graph: { holdAnimation() { Bus.emit(GRAPH_HOLD_ANIMATION, null, 'custom-tab'); } },
     get state() { return tabs.savedState(id); },
     setState(v) { tabs.saveState(id, v); },
     pick: pickText,
@@ -208,7 +234,7 @@ function createTabContent(id, tabs, mirror) {
       if (my !== generation || !alive) return;
       sandbox = createSandboxView({ host, src, title: id, controls: SANDBOX_CONTROLS, styles: SANDBOX_STYLES,
         fields: { tab: api.tab, module: frames ? { i: frames.i, p: frames.p.slice() } : null, lang: Lang.current(), theme: theme(), lod: 2, state: api.state },
-        events: ['state', 'lang', 'theme'], rpc: { call: (op, args) => api.call(op, args) },
+        events: ['state', 'lang', 'theme'], rpc: { call: (op, args) => api.call(op, args), 'graph.holdAnimation': () => { api.graph.holdAnimation(); return Promise.resolve(null); } },
         onState: (v) => api.setState(v), onError: (e) => failed(e) });
     } catch (err) { if (my === generation) failed(err); }
   }
@@ -242,15 +268,17 @@ function createTabContent(id, tabs, mirror) {
       unmount();
       if (offFrames) offFrames();
       offTabs(); offLang(); themeObs.disconnect();
+      if (offGear) offGear();
       root.remove();
     },
   };
 }
 
-export function defineCustomTabKind(panel, tabs, mirror) {
+/* opts: openSettings(module) — открыть настройки модуля; settingsIcon — { of(module) → { url, raw } | null, watch(fn) → снять }. */
+export function defineCustomTabKind(panel, tabs, mirror, opts = {}) {
   panel.defineKind(CUSTOM_TAB, {
     title: (id) => tabs.title(id),
-    create: (id) => createTabContent(id, tabs, mirror),
+    create: (id) => createTabContent(id, tabs, mirror, opts),
   });
 }
 

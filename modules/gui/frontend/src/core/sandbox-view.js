@@ -15,7 +15,7 @@
      Escape работают и с фокусом в кадре.
 
    api в кадре: поля fields — свойствами только для чтения (state — ещё и setState(v)); on(событие, fn) → снять — для
-   events; методы rpc — промисами ответа хозяина; pick, meta, el — помощники; controls — контролы по списку controls.
+   events; методы rpc — промисами ответа хозяина (имя с точкой — вложенный объект: 'graph.holdAnimation' → api.graph.holdAnimation); pick, meta, el — помощники; controls — контролы по списку controls.
    Поля lod и theme рантайм переносит ещё и на data-lod корня и data-theme документа.
    Поле кадров состояния (frames) рантайм складывает сам: { i, p } с последнего I — хозяин шлёт только новое.
 
@@ -53,7 +53,7 @@ const api={
   el(t,c,p){const e=document.createElement(t);if(c)e.className=c;if(p)p.append(e);return e;},
 };
 for(const n of FIELDS)Object.defineProperty(api,n,{get(){return S[n];},enumerable:true});
-for(const n of RPC)api[n]=(...args)=>{const id=++seq;return new Promise((r)=>{wait.set(id,r);P.postMessage({type:'sb:rpc',id,name:n,args},'*');});};
+for(const n of RPC){const k=n.split('.');let o=api;for(let j=0;j<k.length-1;j++)o=o[k[j]]||(o[k[j]]={});o[k[k.length-1]]=(...args)=>{const id=++seq;return new Promise((r)=>{wait.set(id,r);P.postMessage({type:'sb:rpc',id,name:n,args},'*');});};}
 const mirror=(n,v)=>{if(n==='lod')root.dataset.lod=String(v);else if(n==='theme')document.documentElement.dataset.theme=v;};
 addEventListener('keydown',(e)=>{const t=e.target&&e.target.tagName;if(e.defaultPrevented||t==='INPUT'||t==='TEXTAREA'||(e.target&&e.target.isContentEditable))return;
   P.postMessage({type:'sb:key',key:e.key,code:e.code,ctrlKey:e.ctrlKey,metaKey:e.metaKey,altKey:e.altKey,shiftKey:e.shiftKey},'*');

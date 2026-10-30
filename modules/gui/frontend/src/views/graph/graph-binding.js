@@ -38,6 +38,10 @@
 import { isGuiActivity, activityLook, roomTone, guiMeta, shortId } from '../activity-look.js';
 import { t, Lang } from '../../core/lang/index.js';
 import { graphTexts } from './texts.js';
+
+/* Сколько держится погашенная анимация после последней просьбы (api.graph.holdAnimation вкладки модуля; просьба
+   записки рекордера и владельца, 30.10: не дольше секунды). */
+export const HOLD_ANIMATION_MS = 1000;
 import { KIND, AF } from '../../world/world.js';
 import { NOTICE } from '../../stream/command/schema.js';
 
@@ -271,10 +275,16 @@ export function createGraphBinding(engine, mirror, colors = null) {
   // развёрнуты и уложены, без узелков, вспышек и полётов. Дальше — обычные рождения.
   let loading = true, instant = false;
   const killedAtBirth = new Set();               // слоты, убитые в ensure этой пачки (родились мёртвыми)
+  // Анимация погашена (вкладка модуля мотает запись — api.graph.holdAnimation): не дольше HOLD_ANIMATION_MS от
+  // последней просьбы; включает обратно только время — парной «включи» нет, сломанная вкладка не оставит окно без
+  // анимации. Пока погашена: рождения мгновенные (как загрузка мира), растворения — за такт.
+  let holdUntil = 0;
+  const held = () => performance.now() < holdUntil;
   function apply() {
     killedAtBirth.clear();
-    instant = loading && pending.created.size > 0;
-    if (instant) loading = false;
+    const quiet = held();
+    instant = (loading && pending.created.size > 0) || quiet;
+    if (loading && pending.created.size > 0) loading = false;
     const hadGone = pending.gone.length > 0 || pending.freed;
     pending.freed = false;
     if (pending.gone.length) {
@@ -294,7 +304,7 @@ export function createGraphBinding(engine, mirror, colors = null) {
         bodies.push({ i, id: g.id, fast: back.has(g.id) });
       }
       bodies.sort((x, y) => bornOf[y.i] - bornOf[x.i]);
-      for (const b of bodies) dissolveBody(b.i, b.id, b.fast ? 0 : undefined);
+      for (const b of bodies) dissolveBody(b.i, b.id, b.fast || quiet ? 0 : undefined);
       pending.gone.length = 0;
     }
     // тела, ждавшие ухода детей, — после того как ушедшие дети растворены (дети уходят только через gone);
@@ -345,6 +355,8 @@ export function createGraphBinding(engine, mirror, colors = null) {
   return {
     flush,
     stats,
+    // погасить анимацию на HOLD_ANIMATION_MS от этого вызова (повторный — продлевает от себя)
+    holdAnimation() { holdUntil = performance.now() + HOLD_ANIMATION_MS; },
     hasPending: () => !queued && hasPending(),
     // id активности → индекс тела движка (или −1); бусина — тоже тело активности
     nodeOfActivity(id) { return engine.bodyOfActivity(id); },

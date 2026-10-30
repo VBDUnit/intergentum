@@ -27,7 +27,7 @@
 import { Clock } from '../../core/clock.js';
 import { Bus } from '../../core/bus.js';
 import { Theme } from '../../core/theme.js';
-import { createGraphBinding } from './graph-binding.js';
+import { createGraphBinding, HOLD_ANIMATION_MS } from './graph-binding.js';
 import { createNodeHighlight } from './node-highlight.js';
 import { createAttention } from './attention.js';
 import { createCaptions } from './caption.js';
@@ -35,7 +35,7 @@ import { flySecTo } from './fly.js';
 import { createLinksLayer } from './links-layer.js';
 import { installLinkDraw } from './link-draw.js';
 import { installNodeContent } from './node-content.js';
-import { GRAPH_OVERVIEW, GRAPH_ARRANGE, GRAPH_ORIENT, GRAPH_ORIENTATION, GRAPH_DIRECTOR, GRAPH_DIRECTOR_ON, GRAPH_STORY, GRAPH_STORY_ON, savedOrientation, saveOrientation } from './graph-commands.js';
+import { GRAPH_OVERVIEW, GRAPH_ARRANGE, GRAPH_ORIENT, GRAPH_ORIENTATION, GRAPH_HOLD_ANIMATION, GRAPH_DIRECTOR, GRAPH_DIRECTOR_ON, GRAPH_STORY, GRAPH_STORY_ON, savedOrientation, saveOrientation } from './graph-commands.js';
 import { createCameraOwner } from './camera-owner.js';
 import { createDirector } from './director.js';
 import { GraphRec } from './graph-rec.js';
@@ -58,6 +58,7 @@ export function createGraphView(params, ctx) {
 
   let highlight = null;
   let attention = null, captions = null;
+  let holdTimer = 0;   // погашенная анимация (setScrubbing) — до него
   let engine = null, binding = null, content = null, linksLayer = null, linkDraw = null, offClock = null, offBus = [], visible = false;
   let keyZoom = null, theses = null;
   let inView = null, dropTarget = null, hiddenSync = null, cam = null, director = null, offDirClock = null;
@@ -197,6 +198,16 @@ export function createGraphView(params, ctx) {
       }));
 
       offBus.push(Bus.on(GRAPH_OVERVIEW, () => userFly([])));
+      // Погасить анимацию на секунду (вкладка модуля мотает запись — api.graph.holdAnimation): ручка движка
+      // setScrubbing — «всё мгновенно» (факт = цель, без стабилизаций и режиссёра); обратно включает только этот таймер,
+      // каждая просьба продлевает его от себя. Привязка на это время рождает тела мгновенно и растворяет за такт.
+      offBus.push(Bus.on(GRAPH_HOLD_ANIMATION, () => {
+        if (!engine) return;
+        if (binding) binding.holdAnimation();
+        engine.setScrubbing(true);
+        clearTimeout(holdTimer);
+        holdTimer = setTimeout(() => { holdTimer = 0; if (engine) engine.setScrubbing(false); }, HOLD_ANIMATION_MS);
+      }));
       // ориентация укладки (патч 33): движок сам упорядочивает всё и летит на общий план по новым целям
       const orient = (o) => { engine.setLayoutOrientation(o); Bus.set(GRAPH_ORIENTATION, { kind: 'orientation', id: o }, FROM); };
       offBus.push(Bus.on(GRAPH_ORIENT, () => {
@@ -263,6 +274,7 @@ export function createGraphView(params, ctx) {
       if (offClock) offClock();
       if (offDirClock) offDirClock();
       for (const off of offBus) off();
+      clearTimeout(holdTimer); holdTimer = 0;
       offBus = [];
       if (hiddenSync) hiddenSync.destroy();
       if (keyZoom) { keyZoom.destroy(); keyZoom = null; }
