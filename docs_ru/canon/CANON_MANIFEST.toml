@@ -79,7 +79,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "dc5250e93e86a05377e0031606c35968"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "2f0df760f528637c30acadae035e2aae"
-"docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "fdf02c704a6d2812a7d071b5b2d5d5b3"
+"docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "d6b74c34ee23d47264b2b779009988b4"
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "b7c0c44cb9646a09cb995ba96a054ff6"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "2fa34b132837ce3158b16075780991cb"
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "f6b79da569b3fe6822597a6b3c619deb"
@@ -1012,4 +1012,9 @@ files = 154
 [[history]]
 date = "2026-10-30"
 verdict = "v26.155: поставка microaudio 1.2.0 (30.10) — арх video_audio: версия либы, звук окнами и кусками (источник над чанком, open_file, open_encoder), хвост «чтение окнами» закрыт, известное про кодер WAV"
+files = 154
+
+[[history]]
+date = "2026-10-30"
+verdict = "v26.156: решения владельца 30.10 — safe_shell: файл больше [limits].whole_file_bytes (64 МиБ) рабочий процесс команды читает окнами, не целиком (пример — команды звука и видео); asyncio.to_thread допустим в коде внешней среды (команды, фасады); навыки effectors и content-modules"
 files = 154
