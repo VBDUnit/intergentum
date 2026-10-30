@@ -13,7 +13,9 @@
 import os
 import re
 
+from kernel.serialization import kernel_deserialize_non_atomic
 from kernel.serialization.format import EMPTY_MAGIC
+from kernel.snapshots import records as frame_records
 from kernel.snapshots.model import FRAME_I, FRAME_P
 from sync.collections_rw import ReadWriteList
 
@@ -44,15 +46,17 @@ async def run_act(name, *args):
 
 
 class Entry:
-    """Кадр в индексе: время (текст имени), номер в контексте захвата, вид, имя файла."""
+    """Кадр в индексе: время (текст имени), номер в контексте захвата, вид, имя файла; `delta` — какие активности
+    кадр несёт (`activities_delta`), `None` — ещё не разобран (запись с диска; разбор — при первом вопросе)."""
 
-    __slots__ = ('time', 'number', 'kind', 'name')
+    __slots__ = ('time', 'number', 'kind', 'name', 'delta')
 
-    def __init__(self, time, number, kind, name):
+    def __init__(self, time, number, kind, name, delta=None):
         self.time = time
         self.number = number
         self.kind = kind
         self.name = name
+        self.delta = delta
 
     def value(self, position):
         return {'position': position, 'time': self.time, 'number': self.number, 'kind': self.kind}
@@ -292,3 +296,50 @@ async def body_window(index, token, offset, size):
     if not await run_act(EXISTS_ACT, path):
         return None
     return bytes(await run_act(READ_ACT, path, offset, size))
+
+
+# --- активности кадра (справка «нода окна существует в этом кадре») -----------------------------------------------
+
+def _text(value):
+    return getattr(value, 'value', value)
+
+
+def activities_delta(kind, records):
+    """Из записей кадра: I → `(все активности,)`; P → `(родились, умерли)` — множества id текстом. Активности дочерних
+    миров (вложенные кадры) не разбираются: окно gui смотрит свой мир."""
+    if kind == FRAME_I:
+        return (frozenset(_text(record.fields[1]) for record in records
+                          if getattr(record, 'label', None) == frame_records.LABEL_ACTIVITY),)
+    born, gone = set(), set()
+    for record in records:
+        label = getattr(record, 'label', None)
+        if label == frame_records.LABEL_ACTIVITY_CREATED:
+            identifier = _text(frame_records.activity_of(record).fields[1])
+            born.add(identifier)
+            gone.discard(identifier)
+        elif label == frame_records.LABEL_ACTIVITY_REMOVED:
+            identifier = _text(record.fields[1])
+            gone.add(identifier)
+            born.discard(identifier)
+    return frozenset(born), frozenset(gone)
+
+
+async def _delta(index, entry):
+    if entry.delta is None:
+        values, _ = kernel_deserialize_non_atomic(await frame_bytes(index, entry))
+        entry.delta = activities_delta(entry.kind, values[1:])
+    return entry.delta
+
+
+async def activity_exists(index, position, activity_id):
+    """Была ли активность в мире кадра позиции: I группы + рождения и смерти P до позиции. Только справка."""
+    start = index.group(position)
+    if start is None:
+        return False
+    entries = index.snapshot()
+    alive = set((await _delta(index, entries[start]))[0])
+    for entry in entries[start + 1:position + 1]:
+        born, gone = await _delta(index, entry)
+        alive -= gone
+        alive |= born
+    return activity_id in alive

@@ -52,23 +52,28 @@ def watchers(name):
 
 # --- ответы вкладки -----------------------------------------------------------------------------------------------
 
-def answer(index, position):
+async def answer(index, position, window):
+    """Ответ вкладке. `interface` — справка для фронтенда (решение архитектора 30.10): была ли в этом кадре нода GUI
+    именно этого окна (`gui` контекста — id её активности). «Вернуться сюда» в момент, где её нет, бекенд не
+    запрещает — без gui это законная перемотка; отсеивает фронтенд вкладки."""
     entries = index.snapshot()
     entry = entries[position]
     frame = entry.value(position)
     frame['count'] = len(entries)
+    gui = window[0]
     return {'playback': {'recording': index.name, 'position': {'at': position, 'epoch': index.epoch},
                          'title': {'ru': f'Запись {index.name}', 'en': f'Recording {index.name}'}},
-            'frame': frame}
+            'frame': frame,
+            'interface': {'activity': gui, 'exists': await storage.activity_exists(index, position, gui)}}
 
 
-def _show(window, index, position):
+async def _show(window, index, position):
     count = index.count()
     if count == 0:
         raise PlaybackError(f'в записи {index.name} нет кадров')
     position = max(0, min(count - 1, position))
     state.WINDOWS.set(window, Watch(index.name, position, index.epoch))
-    return answer(index, position)
+    return await answer(index, position, window)
 
 
 async def open_recording(context, name, position=None):
@@ -80,7 +85,7 @@ async def open_recording(context, name, position=None):
     if state.RECORDING.get() is not None:
         await recording.stop()
     target = index.count() - 1 if position is None else _int(position, 'position')
-    return _show(window, index, target)
+    return await _show(window, index, target)
 
 
 def current(context):
@@ -95,7 +100,7 @@ def current(context):
     return window, watch, index
 
 
-def seek(context, position=None, time=None):
+async def seek(context, position=None, time=None):
     window, _, index = current(context)
     if time is not None:
         if not isinstance(time, str):
@@ -103,12 +108,12 @@ def seek(context, position=None, time=None):
         target = index.nearest(time)
     else:
         target = _int(position, 'position')
-    return _show(window, index, target)
+    return await _show(window, index, target)
 
 
-def step(context, delta):
+async def step(context, delta):
     window, watch, index = current(context)
-    return _show(window, index, watch.position + _int(delta, 'delta'))
+    return await _show(window, index, watch.position + _int(delta, 'delta'))
 
 
 def close(context):
