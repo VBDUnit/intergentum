@@ -10,7 +10,7 @@
 в папке инференс молча пропускает — здесь это тоже ошибка.
 
 Чинит файл сессия модуля-владельца: формат — навык `content-modules` («Политика инференса»), образец —
-`tests/stand/inference/fixtures/politics/images.toml`.
+`modules/images/.inference_politics/images.toml`.
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """

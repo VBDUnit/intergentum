@@ -1,42 +1,45 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-# Дополнение модуля изображений к политике инференса (арх images §6; арх inference «Уровни и дополнения»): как готовить
-# картинку под провайдера. Инференс типов не знает — правила приезжают отсюда. Формат инференса (ТЗ 2.2г §1 п.2):
-# `when` — дерево утверждений движка ядра над словарём-четвёркой (`chunk`, `type` — тип по байтам, `provider`, `model`,
-# `economy`), `action` — строка или таблица. Векторные правила — раньше общих. Результат действия прогоняется политикой
-# заново: доводку получает и картинка, отрендеренная чужим модулем, и раскадровка анимации.
+# Дополнение модуля изображений к политике инференса (арх images §6, v26.150; арх inference «Уровни и дополнения»): как
+# готовить картинку под провайдера. Формат инференса: `when` — дерево утверждений движка ядра над словарём (`chunk`,
+# `type` — тип по байтам, `provider`, `model`, `economy`), `action` — строка или таблица. Цепочка вместо дирижёра
+# (решение владельца 30.10): доводчик и раскадровка — только по сырью; тип подгоняет маршрутизатор, числа — доводчик;
+# шаги связывает повторный прогон политики. Худший случай — четыре прогона (анимация: в сырьё → раскадровка →
+# доводчик → png). Закодированная картинка в пределах ни одним правилом не берётся — дальше стоковый финал инференса.
 
 [meta]
 name = "images"
-description = "Images for the model: vectors as text or a stub, animations as a storyboard, raw pixels to png, blind models get ascii, seeing models get the image fitted to their limits"
+description = "Images for the model: vectors as text or a stub, animations as a storyboard, blind models get ascii, seeing models get raw pixels fitted to their limits and encoded"
 
+# Векторные — раньше всех: svg — это xml, модель поймёт код фигуры лучше растра.
 [[conversion]]
-# svg — это xml: модель поймёт код фигуры лучше мутного растра.
 when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["image/svg+xml"] } }
 action = "pass_through_as_text"
 
-[[conversion]]
 # emf/wmf — бинарные метафайлы, текстом не отдать; растеризует агент явно (image_render_vector).
+[[conversion]]
 when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["image/emf", "image/wmf"] } }
 action = "stub"
 
+# Анимация, ещё закодированная (gif, apng) — в сырьё: раскадровка работает только по сырью.
 [[conversion]]
-# Анимация (gif, apng, многокадровое сырьё) — в неподвижную раскадровку (письмо головной сессии 28.10): «анимация» —
-# свойство, не тип, маршрутизатор её не увидит. Раскадровка — обычная png: прогон дальше доведёт её зрячей модели и
-# переведёт в ascii слепой.
 when = { assert = "bool.all", inners = [
     { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "image/" } },
+    { assert = "dict.value_asserts", key = "chunk", inner = { assert = "bool.not", inner = { assert = "image.is_raw" } } },
+    { assert = "dict.value_asserts", key = "chunk", inner = { assert = "image.measure", measure_name = "frame_count", inner = { assert = "num.greater_than", value = 1 } } },
+] }
+action = { kind = "convert_auto", target = "image/bgra8" }
+
+# Анимация в сырье — в неподвижную раскадровку (сырьё): «анимация» — свойство, не тип, маршрутизатор её не увидит.
+[[conversion]]
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "chunk", inner = { assert = "image.is_raw" } },
     { assert = "dict.value_asserts", key = "chunk", inner = { assert = "image.measure", measure_name = "frame_count", inner = { assert = "num.greater_than", value = 1 } } },
 ] }
 action = { kind = "convert_direct", effector = "processor_image_storyboard" }
 
+# Слепой провайдер: растровую картинку — в ascii-текст (цепочку строит маршрутизатор).
 [[conversion]]
-# Сырьё конвейера — сначала в png; результат прогонится снова и попадёт в доводку.
-when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["image/bgra8", "image/bgra16", "image/gray8", "image/gray16"] } }
-action = { kind = "convert_direct", effector = "encoder_image_png" }
-
-[[conversion]]
-# Слепой провайдер: растровую картинку — в ascii-текст (цепочку декодер → конвертер строит маршрутизатор).
 when = { assert = "bool.all", inners = [
     { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "image/" } },
     { assert = "bool.none", inners = [
@@ -45,10 +48,24 @@ when = { assert = "bool.all", inners = [
 ] }
 action = { kind = "convert_auto", target = "text/plain" }
 
+# Зрячий провайдер, шаг 1: закодированная картинка не в пределах (стороны, площадь или байты) — в сырьё.
 [[conversion]]
-# Зрячий провайдер: довести до его пределов (сторона, площадь, байты, формат); уже в пределах — тот же чанк (терминал).
 when = { assert = "bool.all", inners = [
     { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "image/" } },
-    { assert = "dict.value_asserts", key = "model", inner = { assert = "dict.value_asserts", key = "modalities", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["image"] } } } },
+    { assert = "dict.value_asserts", key = "chunk", inner = { assert = "bool.not", inner = { assert = "image.is_raw" } } },
+    { assert = "bool.not", inner = { assert = "image.within_model_limits" } },
+] }
+action = { kind = "convert_auto", target = "image/bgra8" }
+
+# Зрячий провайдер, шаг 2: сырьё не в пределах (стороны, площадь или вес самого сырья) — доводчик уменьшает.
+[[conversion]]
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "chunk", inner = { assert = "image.is_raw" } },
+    { assert = "bool.not", inner = { assert = "image.within_model_limits" } },
 ] }
 action = { kind = "convert_direct", effector = "processor_image_fit", parameters = "{{model.limits.image}}" }
+
+# Шаг 3: сырьё (уже в пределах) — в png.
+[[conversion]]
+when = { assert = "dict.value_asserts", key = "chunk", inner = { assert = "image.is_raw" } }
+action = { kind = "convert_direct", effector = "encoder_image_png" }

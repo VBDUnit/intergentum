@@ -5,8 +5,8 @@
 модели, тип по байтам, нативная картинка в запросе и ascii-набросок для слепой модели, `open_attachment` по байтам.
 
 Набор стенда — копии модулей inference и images (эффекторы картинок, пул воркеров настоящий) и пробного модуля
-`politics_probe` (только папка `.inference_politics`, её файлы стенд пишет перед каждым ядром). Файл политики картинок
-в копии заменён предложением в формате инференса (`fixtures/politics/images.toml`): сам файл модуля меняет его сессия.
+`politics_probe` (только папка `.inference_politics`, её файлы стенд пишет перед каждым ядром). Политика картинок — файл
+самого модуля (арх images §6, цепочка правил v26.150).
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
@@ -29,7 +29,9 @@ PROBE = 'politics_probe'
 IMAGES = 'images'
 FOLDER = '.inference_politics'
 PROBE_SOURCE = os.path.join(ROOT, 'tests', '_dummies', 'inference', PROBE)
-IMAGES_POLICY = os.path.join(ROOT, 'tests', 'stand', 'inference', 'fixtures', 'politics', 'images.toml')
+#: Правила модуля изображений — его собственный файл (канон v26.150, арх images §6): копия-предложение в фикстурах
+#: снята, когда модуль принял формат и цепочку правил.
+IMAGES_POLICY = os.path.join(ROOT, 'modules', 'images', '.inference_politics', 'images.toml')
 SEEING = '[models."dummy-model"]\nmodalities = ["text", "image"]\n'
 #: Начало подписи о конвертации (`[render].converted_note`, ТЗ 2.2д §3).
 CONVERTED = 'this content was converted from its original format'
@@ -262,9 +264,9 @@ class ErrorActionTest(PoliticsStandCase):
 
 class RecursionTest(PoliticsStandCase):
     SETTINGS_TAIL = SEEING
-    # png → jpeg пробным правилом; jpeg — дальше правилом картинок (доводка, в пределах — тот же чанк)
-    ADDITIONS = {'a_jpeg.toml': rule(type_is('image/png'), {'kind': 'convert_direct', 'effector': 'processor_image_fit',
-                                                            'parameters': {'format': 'jpeg'}})}
+    # png → jpeg пробным правилом (маршрутизатор: декодер → кодировщик jpeg); jpeg в пределах модели правила картинок
+    # не берут — дальше стоковый финал, модель ест jpeg как есть
+    ADDITIONS = {'a_jpeg.toml': rule(type_is('image/png'), {'kind': 'convert_auto', 'target': 'image/jpeg'})}
 
     async def test_the_result_is_run_through_the_policy_again(self):
         content = await self.ask(self.binary(self.png_bytes(), 'image/png', 'png'))
@@ -273,10 +275,8 @@ class RecursionTest(PoliticsStandCase):
 
 class PassCapTest(PoliticsStandCase):
     SETTINGS_TAIL = SEEING
-    ADDITIONS = {'a_loop.toml': rule(type_is('image/png'), {'kind': 'convert_direct', 'effector': 'processor_image_fit',
-                                                            'parameters': {'format': 'jpeg'}})
-                 + rule(type_is('image/jpeg'), {'kind': 'convert_direct', 'effector': 'processor_image_fit',
-                                                'parameters': {'format': 'png'}})}
+    ADDITIONS = {'a_loop.toml': rule(type_is('image/png'), {'kind': 'convert_auto', 'target': 'image/jpeg'})
+                 + rule(type_is('image/jpeg'), {'kind': 'convert_auto', 'target': 'image/png'})}
 
     async def test_ping_pong_hits_the_cap(self):
         agent = self.agent()

@@ -13,6 +13,7 @@ from kernel.rules import AssertionParameter
 from kernel.rules.kit import NOT_READY, fail, fetch
 from kernel.multimodal import SyncAttemptRefusedError
 from modules.images import formats, measure
+from modules.images.lib import microimg
 
 P = AssertionParameter
 #: Границы диапазонов по умолчанию: «от нуля» и «без верхней границы» в пределах целого 32 бит.
@@ -187,6 +188,46 @@ async def frame_count_in_range_async(argument, min=LOW, max=HIGH, ctx=None):
     return True
 
 
+# --- пределы модели (над словарём политики инференса) ---
+
+LIMIT_KEYS = ('max_side', 'max_pixels', 'max_bytes')
+
+
+def model_limits(policy):
+    """Пределы картинки текущей модели: `model.limits.image` словаря политики, недостающее — `[limits_image]` модуля
+    (арх §6, §13: ключи раздела — наши, инференс передаёт их конвертом)."""
+    from modules.images import state
+    defaults = state.SETTINGS.limits_image
+    model = policy.get('model') if isinstance(policy.get('model'), dict) else {}
+    limits = model.get('limits') if isinstance(model.get('limits'), dict) else {}
+    given = limits.get('image') if isinstance(limits.get('image'), dict) else {}
+    return {key: int(given[key]) if isinstance(given.get(key), (int, float)) and not isinstance(given.get(key), bool)
+            else getattr(defaults, key) for key in LIMIT_KEYS}
+
+
+def within_model_limits(argument, ctx=None):
+    """Картинка в пределах модели (арх §11, решение владельца 30.10): большая сторона, площадь и байты — у сырья вес
+    сырья (ширина × высота × байт на пиксель), у закодированной — размер файла; предел 0 — без предела. Формат не
+    проверяет — это дело стокового финала инференса."""
+    if not isinstance(argument, dict) or argument.get('chunk') is None:
+        return fail(ctx, 'нужен словарь политики с чанком', 'a policy dictionary with a chunk is required')
+    chunk = argument['chunk']
+    if _chunks(chunk) is None:
+        return fail(ctx, f'аргумент не чанк: {type(chunk).__name__}', f'the argument is not a chunk: '
+                                                                      f'{type(chunk).__name__}')
+    limits = model_limits(argument)
+    m = _measures(chunk)
+    weight = (m.width_px * m.height_px * microimg.bytes_per_pixel(m.format) if chunk.type_hint in formats.RAW_HINTS
+              else chunk.size)
+    for key, value, ru, en in (('max_side', max_(m.width_px, m.height_px), 'большая сторона', 'the long side'),
+                               ('max_pixels', m.area_px, 'площадь', 'the area'),
+                               ('max_bytes', weight, 'вес', 'the weight')):
+        if limits[key] > 0 and value > limits[key]:
+            return fail(ctx, f'{chunk.visible_name}: {ru} {value} больше предела модели {limits[key]}',
+                        f'{chunk.visible_name}: {en} {value} is over the model limit {limits[key]}')
+    return True
+
+
 # --- комбинатор ---
 
 def _measure_value(m, what):
@@ -263,6 +304,10 @@ def assertions():
               'цветовое пространство из набора (rgb, rgba, gray, graya, cmyk)'),
         _sync('image.has_alpha', has_alpha, (), 'у изображения есть прозрачность', 'the image has an alpha channel',
               'есть альфа-канал'),
+        _sync('image.within_model_limits', within_model_limits, (), 'картинка в пределах модели',
+              'the image is within the model limits',
+              'над словарём политики инференса: сторона, площадь и байты (у сырья — вес сырья) не больше '
+              'model.limits.image (пусто — умолчания [limits_image])'),
         dict(name='image.frame_count_in_range', body=_unreachable, schema=RANGE, sync_allowed=False,
              description='число кадров в диапазоне (проход по файлу)', can_run_sync=_never,
              body_async=frame_count_in_range_async,

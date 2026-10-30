@@ -1,16 +1,237 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-# Дополнение модуля изображений к политике сжатия (арх images §6 «.compress»; арх compress §3а): цели и вклады-действия
-# по номерам фаз, своих фаз и лимитов нет. Фаза 1 — каждую картинку уменьшить (структура цела); фаза 2 — все картинки
-# пачки в один коллаж с подписями, каждое слияние уменьшает (рекурсия даёт старение: коллаж на следующем сжатии — обычная
-# картинка и уменьшится снова). Фаза 3 — от политики.
-# Параметры эффекторов — в поле `parameters` самого действия (арх compress §3, v26.113), значения — [compress] модуля
-# по умолчанию (settings.toml); ключи — по паспорту эффектора.
+# Дополнение модуля изображений к политике сжатия (арх images §6 «.compress», v26.150; арх compress §3а): цели и
+# вклады-действия по номерам фаз, своих фаз и лимитов нет. Обработчики модуля работают только с сырьём — поэтому каждая
+# фаза — цепочка действий по `priority` (навык `modules/compress_additions.md` §3а): декод (300) → операция (200) →
+# кодирование (100). Результат `REPLACE_EACH` виден следующему действию той же итерации; `MERGE_TO_ONE` — только со
+# следующей. Сжатие может закончиться на сырье — это штатно: инференс доведёт его до png сам.
+#
+# Фаза 1 — каждую картинку уменьшить (структура цела): каждая итерация уменьшает снова, нижний предел — отбор шага 200
+# (не меньше 64×64). Фаза 2 — все картинки пачки в один коллаж с подписями; рекурсия даёт старение (коллаж на
+# следующем сжатии — обычная картинка). Фаза 3 — от политики.
+#
+# Кодирование: неподвижное сырьё — `encoder_image_png`, многокадровое — `encoder_image_apng` (анимация остаётся
+# анимацией, арх §6: кадры сохранены; png пишет один кадр).
+# Параметры эффекторов — в поле `parameters` действия (арх compress §3); значения — [compress] модуля по умолчанию.
 
 [meta]
 name = "images"
-description = "Images shrink first, then merge into captioned collages"
+description = "Images shrink first (decode, fit, encode), then merge into captioned collages"
 source = "images"
+
+# --- фаза 1: декод по формату (300) — по действию на формат, отбор — тип по байтам ---
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_png"
+chunk_assertion = { assert = "image.is_png" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_apng"
+chunk_assertion = { assert = "image.is_apng" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_jpeg"
+chunk_assertion = { assert = "image.is_jpeg" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_gif"
+chunk_assertion = { assert = "image.is_gif" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_bmp"
+chunk_assertion = { assert = "image.is_bmp" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_dib"
+chunk_assertion = { assert = "image.is_dib" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_tga"
+chunk_assertion = { assert = "image.is_tga" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_qoi"
+chunk_assertion = { assert = "image.is_qoi" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_pnm"
+chunk_assertion = { assert = "image.is_pnm" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_pcx"
+chunk_assertion = { assert = "image.is_pcx" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_ico"
+chunk_assertion = { assert = "image.is_ico" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_tiff"
+chunk_assertion = { assert = "image.is_tiff" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_xbm"
+chunk_assertion = { assert = "image.is_xbm" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_xpm"
+chunk_assertion = { assert = "image.is_xpm" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+# --- фаза 1: уменьшить (200) — сырьё не меньше 64×64 ---
 
 [[contributions]]
 phase = 1
@@ -18,9 +239,58 @@ phase = 1
 [contributions.action]
 kind = "REPLACE_EACH"
 effector = "processor_image_fit"
-chunk_assertion = { assert = "image.is_raster" }
-priority = 100.0
+chunk_assertion = { assert = "bool.all", inners = [{ assert = "image.is_raw" }, { assert = "image.short_side_in_range", min = 64 }] }
+priority = 200.0
 parameters = { factor = 2, max_side = 1000, max_pixels = 1000000 }
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+# --- фаза 1: кодирование (100) ---
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "encoder_image_png"
+chunk_assertion = { assert = "bool.all", inners = [{ assert = "image.is_raw" }, { assert = "image.measure", measure_name = "frame_count", inner = { assert = "num.in_range", min = 1, max = 1 } }] }
+priority = 100.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "encoder_image_apng"
+chunk_assertion = { assert = "bool.all", inners = [{ assert = "image.is_raw" }, { assert = "image.measure", measure_name = "frame_count", inner = { assert = "num.greater_than", value = 1 } }] }
+priority = 100.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+# --- фаза 2: декод по формату (300) — по действию на формат, отбор — тип по байтам ---
+
+[[contributions]]
+phase = 2
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_png"
+chunk_assertion = { assert = "image.is_png" }
+priority = 300.0
 
 [[contributions.action.batch_limits]]
 analyzer = "analyzer_any_constant"
@@ -32,19 +302,247 @@ overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
 phase = 2
 
 [contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_apng"
+chunk_assertion = { assert = "image.is_apng" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 2
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_jpeg"
+chunk_assertion = { assert = "image.is_jpeg" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 2
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_gif"
+chunk_assertion = { assert = "image.is_gif" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 2
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_bmp"
+chunk_assertion = { assert = "image.is_bmp" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 2
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_dib"
+chunk_assertion = { assert = "image.is_dib" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 2
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_tga"
+chunk_assertion = { assert = "image.is_tga" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 2
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_qoi"
+chunk_assertion = { assert = "image.is_qoi" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 2
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_pnm"
+chunk_assertion = { assert = "image.is_pnm" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 2
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_pcx"
+chunk_assertion = { assert = "image.is_pcx" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 2
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_ico"
+chunk_assertion = { assert = "image.is_ico" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 2
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_tiff"
+chunk_assertion = { assert = "image.is_tiff" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 2
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_xbm"
+chunk_assertion = { assert = "image.is_xbm" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 2
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_image_xpm"
+chunk_assertion = { assert = "image.is_xpm" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+# --- фаза 2: все картинки пачки в один коллаж (200) — по сырью ---
+# Пачку держит площадь полотна (решение владельца 28.10): каждой картинке нужна ячейка хотя бы 64×64 = 4096 пикселей,
+# поэтому пачка переполнена, когда 4096 × число картинок больше полотна (1 000 000 / 4096 — до 244 картинок).
+
+[[contributions]]
+phase = 2
+
+[contributions.action]
 kind = "MERGE_TO_ONE"
 effector = "processor_image_collage"
-chunk_assertion = { assert = "image.is_raster" }
-priority = 100.0
+chunk_assertion = { assert = "image.is_raw" }
+priority = 200.0
 result_caption_template = "[collage of earlier images: {{chunk.names}}]"
 placeholder_template = "[image moved into a collage]"
 parameters = { canvas_pixels = 1000000, shrink_factor = 2 }
 
-# Пачку держит площадь полотна (решение владельца 28.10): эффектор раскладывает все картинки пачки на полотне
-# `canvas_pixels` с подписями и уменьшает каждую до её ячейки. Ячейке нужно хотя бы 64×64 = 4096 пикселей, поэтому
-# пачка переполнена, когда 4096 × число картинок больше полотна (1 000 000 / 4096 — до 244 картинок).
 [[contributions.action.batch_limits]]
 analyzer = "analyzer_any_constant"
 parameters = { value = 4096 }
 aggregator = { kind = "SUM", type = "int" }
 overflow_assertion = { assert = "num.in_range", min = 1000001, max = 9223372036854775807 }
+
+# --- фаза 2: кодирование (100) ---
+
+[[contributions]]
+phase = 2
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "encoder_image_png"
+chunk_assertion = { assert = "bool.all", inners = [{ assert = "image.is_raw" }, { assert = "image.measure", measure_name = "frame_count", inner = { assert = "num.in_range", min = 1, max = 1 } }] }
+priority = 100.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 2
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "encoder_image_apng"
+chunk_assertion = { assert = "bool.all", inners = [{ assert = "image.is_raw" }, { assert = "image.measure", measure_name = "frame_count", inner = { assert = "num.greater_than", value = 1 } }] }
+priority = 100.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }

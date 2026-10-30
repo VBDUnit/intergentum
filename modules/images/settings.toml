@@ -39,11 +39,6 @@ max_side = 2000
 #@ title = { ru = "Предел площади под модель, пикселей", en = "Area limit for the model, pixels" }
 #@ default = 4000000
 max_pixels = 4000000
-#@ title = { ru = "Формат под модель по умолчанию", en = "Default format for the model" }
-#@ type = "choice"
-#@ options = ["png", "jpeg"]
-#@ default = "png"
-default_format = "png"
 #@ title = { ru = "Предел байт под модель", en = "Byte limit for the model" }
 #@ help = { ru = "0 — без предела.", en = "0 means no limit." }
 #@ default = 0

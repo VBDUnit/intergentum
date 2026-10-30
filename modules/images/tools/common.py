@@ -96,7 +96,9 @@ async def load(chunk, *, allow_vector=False):
         return await raw.read(chunk), fmt
     if fmt.vector and not allow_vector:
         raise Refusal(texts.text('vector_first', name=chunk.visible_name, format=fmt.title))
-    decoded = await effector(f'decoder_image_{fmt.name}').invoke_async(typed(chunk, fmt))
+    # Тулы берут файл как есть (арх §9): поворот по EXIF у декодера выключен — он есть только у jpeg.
+    parameters = {'auto_orient': False} if fmt.name in formats.EXIF_FORMATS else None
+    decoded = await effector(f'decoder_image_{fmt.name}').invoke_async(typed(chunk, fmt), parameters)
     return await raw.read(decoded), fmt
 
 

@@ -47,6 +47,7 @@ class ImagesStandCase(ToolsAsyncContractCase):
         self.room_id, self.root = self.room(self.kernel)
         self.lib = importlib.import_module(f'modules.{MODULE}.lib.microimg')
         self.raw = importlib.import_module(f'modules.{MODULE}.raw')
+        self.raw_hints = importlib.import_module(f'modules.{MODULE}.formats').RAW_HINTS
 
     async def _shutdown_pool(self):
         await within(self.kernel.multimodal.shutdown_pool_async(emergency=True))

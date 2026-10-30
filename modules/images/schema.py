@@ -36,7 +36,6 @@ class LimitsImageSettings:
     # Пределы доводки под модель, когда карточка модели своих не называет (арх §13 — цели уменьшения, не защита).
     max_side: int = 2000
     max_pixels: int = 4_000_000
-    default_format: str = 'png'
     max_bytes: int = 0
 
 

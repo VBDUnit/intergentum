@@ -78,19 +78,43 @@ class CodecStand(ImagesStandCase):
 
 
 class ProcessingStand(ImagesStandCase):
+    """Доводчик, коллаж и раскадровка — только сырьё → сырьё (арх §9, решение владельца 30.10)."""
+
+    async def decoded(self, chunk):
+        """Закодированный чанк → сырьё декодером модуля (так его строит маршрутизатор и цепочка сжатия)."""
+        name = {'image/png': 'png', 'image/jpeg': 'jpeg', 'image/gif': 'gif'}[chunk.type_hint]
+        return await within(self.effector(f'decoder_image_{name}').invoke_async(chunk))
+
+    def size_of(self, raw_chunk):
+        info = self.raw.info(raw_chunk)
+        return info['width_px'], info['height_px']
+
     async def test_fit_returns_the_same_chunk_when_within_limits(self):
-        chunk = self.png(10, 10)
+        chunk = await self.decoded(self.png(10, 10))
         result = await within(self.effector('processor_image_fit').invoke_async(chunk, {'max_side': 100}))
         self.assertEqual(result.id, chunk.id)
 
     async def test_fit_shrinks_to_the_strictest_limit(self):
-        chunk = self.png(400, 200)
+        chunk = await self.decoded(self.png(400, 200))
         result = await within(self.effector('processor_image_fit').invoke_async(
-            chunk, {'max_side': 100, 'max_pixels': 1000, 'format': 'jpeg'}))
-        self.assertEqual(result.type_hint, 'image/jpeg')
-        frame = (await self.image_of(result)).frames[0].meta
-        self.assertLessEqual(frame.width * frame.height, 1000)
-        self.assertLessEqual(max(frame.width, frame.height), 100)
+            chunk, {'max_side': 100, 'max_pixels': 1000}))
+        self.assertEqual(result.type_hint, chunk.type_hint, 'сырьё того же типа')
+        width, height = self.size_of(result)
+        self.assertLessEqual(width * height, 1000)
+        self.assertLessEqual(max(width, height), 100)
+
+    async def test_fit_bytes_are_the_raw_weight_with_a_margin(self):
+        """Предел байт — вес сырья «ширина × высота × байт на пиксель» с запасом 2% (арх §6)."""
+        chunk = await self.decoded(self.png(400, 200))
+        bpp = self.lib.bytes_per_pixel(self.raw.info(chunk)['pixel_format'])
+        result = await within(self.effector('processor_image_fit').invoke_async(chunk, {'max_bytes': 40000}))
+        width, height = self.size_of(result)
+        self.assertLessEqual(width * height * bpp * 1.02, 40000)
+        self.assertLess(abs(width / height - 2), 0.1, 'пропорции сохранены')
+
+    async def test_fit_refuses_encoded_input(self):
+        with self.assertRaises(Exception):
+            await within(self.effector('processor_image_fit').invoke_async(self.png(10, 10), {'max_side': 5}))
 
     def jpeg_turned(self, width, height, orientation):
         """jpeg с пометкой EXIF «повернуть» (тег 0x0112) — сегмент APP1 руками сразу за SOI."""
@@ -105,57 +129,58 @@ class ProcessingStand(ImagesStandCase):
         return self.chunk(data[:2] + b'\xff\xe1' + struct.pack('>H', len(app1) + 2) + app1 + data[2:], 'image/jpeg',
                           'jpg')
 
-    async def test_fit_turns_an_exif_rotated_photo_upright(self):
-        """Доводчик — путь картинки в модель: снимок «боком» с пометкой EXIF 6 (повернуть на 90° по часовой) ставится
-        прямо (решение владельца 27.10); красная половина слева уходит наверх."""
+    async def test_jpeg_decoder_turns_an_exif_rotated_photo_upright_by_default(self):
+        """Поворот по EXIF — у декодера, умолчание «да» (решение владельца 30.10): сырьё маршрутизатора стоит прямо;
+        снимок с пометкой 6 (повернуть на 90° по часовой) — красная половина слева уходит наверх."""
         chunk = self.jpeg_turned(40, 20, 6)
-        result = await within(self.effector('processor_image_fit').invoke_async(chunk, {'max_side': 1000}))
-        self.assertNotEqual(result.id, chunk.id, 'в пределах, но боком — не «как есть»')
-        frame = (await self.image_of(result)).frames[0]
+        raw_chunk = await within(self.effector('decoder_image_jpeg').invoke_async(chunk))
+        frame = self.raw.from_bytes(raw_chunk, bytes(await raw_chunk.read_all_async())).frames[0]
         self.assertEqual((frame.meta.width, frame.meta.height), (20, 40))
         if frame.meta.pixel_format != 'bgra8':
             frame = self.lib.convert(frame, 'bgra8')
         pixel = lambda x, y: tuple(frame.data[(y * 20 + x) * 4:(y * 20 + x) * 4 + 4])     # b, g, r, a
         self.assertGreater(pixel(10, 5)[2], 200, 'красная половина — наверху')
         self.assertGreater(pixel(10, 34)[0], 200, 'синяя — внизу')
-
-    async def test_fit_keeps_an_upright_photo_as_is(self):
-        chunk = self.jpeg_turned(40, 20, 1)
-        result = await within(self.effector('processor_image_fit').invoke_async(chunk, {'max_side': 1000}))
-        self.assertEqual(result.id, chunk.id)
+        as_is = await within(self.effector('decoder_image_jpeg').invoke_async(chunk, {'auto_orient': False}))
+        self.assertEqual(self.size_of(as_is), (40, 20), 'тулам — файл как есть')
 
     async def test_collage_of_two_images_has_captions_and_fits_the_canvas(self):
         result = await within(self.effector('processor_image_collage').invoke_async(
-            [self.png(50, 40), self.png(30, 30, (0, 255, 0, 255))], {'canvas_pixels': 20000}))
-        self.assertEqual(result.type_hint, 'image/png')
-        frame = (await self.image_of(result)).frames[0].meta
-        self.assertLessEqual(frame.width * frame.height, 20000)
+            [await self.decoded(self.png(50, 40)), await self.decoded(self.png(30, 30, (0, 255, 0, 255)))],
+            {'canvas_pixels': 20000}))
+        self.assertIn(result.type_hint, self.raw_hints)
+        width, height = self.size_of(result)
+        self.assertLessEqual(width * height, 20000)
+
+    async def test_collage_refuses_encoded_input(self):
+        with self.assertRaises(Exception):
+            await within(self.effector('processor_image_collage').invoke_async([self.png(20, 20)], {}))
 
     async def test_collage_ages_on_the_next_round(self):
-        """Рекурсия сжатия (арх §6 «.compress»): коллаж — обычная картинка, и фаза 1 следующего круга уменьшает его."""
+        """Рекурсия сжатия (арх §6 «.compress»): коллаж — обычное сырьё, и фаза 1 следующего круга уменьшает его."""
         collage = await within(self.effector('processor_image_collage').invoke_async(
-            [self.png(200, 160), self.png(120, 120, (0, 255, 0, 255))], {'canvas_pixels': 100000}))
-        before = (await self.image_of(collage)).frames[0].meta
+            [await self.decoded(self.png(200, 160)), await self.decoded(self.png(120, 120, (0, 255, 0, 255)))],
+            {'canvas_pixels': 100000}))
+        before = self.size_of(collage)
         shrunk = await within(self.effector('processor_image_fit').invoke_async(
             collage, {'factor': 2, 'max_side': 1000, 'max_pixels': 1000000}))
-        after = (await self.image_of(shrunk)).frames[0].meta
         self.assertNotEqual(shrunk.id, collage.id)
-        self.assertLessEqual(after.width * 2, before.width + 1)
+        self.assertLessEqual(self.size_of(shrunk)[0] * 2, before[0] + 1)
 
     async def test_collage_puts_the_whole_batch_on_one_canvas(self):
         """Решение архитектора 28.10: все картинки пачки — в один коллаж не больше полотна, каждая уменьшена до ячейки."""
+        pictures = [await self.decoded(self.png(400, 300)) for _ in range(6)]
         result = await within(self.effector('processor_image_collage').invoke_async(
-            [self.png(400, 300) for _ in range(6)], {'canvas_pixels': 120000, 'captions': [''] * 6}))
-        frame = (await self.image_of(result)).frames[0].meta
-        self.assertLessEqual(frame.width * frame.height, 120000)
-        self.assertGreater(frame.width * frame.height, 120000 // 3, 'полотно занято картинками, а не пустотой')
+            pictures, {'canvas_pixels': 120000, 'captions': [''] * 6}))
+        width, height = self.size_of(result)
+        self.assertLessEqual(width * height, 120000)
+        self.assertGreater(width * height, 120000 // 3, 'полотно занято картинками, а не пустотой')
 
     async def test_collage_of_one_image_still_shrinks(self):
         """Любое слияние уменьшает (решение 28.10): пачка из одной картинки — в shrink_factor раз по стороне."""
         result = await within(self.effector('processor_image_collage').invoke_async(
-            [self.png(400, 300)], {'canvas_pixels': 1000000, 'shrink_factor': 2, 'captions': ['']}))
-        frame = (await self.image_of(result)).frames[0].meta
-        self.assertEqual((frame.width, frame.height), (200, 150))
+            [await self.decoded(self.png(400, 300))], {'canvas_pixels': 1000000, 'shrink_factor': 2, 'captions': ['']}))
+        self.assertEqual(self.size_of(result), (200, 150))
 
     def gif(self, count, width=60, height=40):
         """Анимированный gif: `count` кадров разного цвета по 100 мс."""
@@ -174,23 +199,22 @@ class ProcessingStand(ImagesStandCase):
 
     async def test_storyboard_of_a_gif_is_one_still_grid_in_the_canvas(self):
         result = await within(self.effector('processor_image_storyboard').invoke_async(
-            self.gif(40), {'canvas_pixels': 200000}))
-        self.assertEqual(result.type_hint, 'image/png')
-        image = await self.image_of(result)
-        self.assertEqual(image.meta.frame_count, 1, 'раскадровка — неподвижная картинка')
-        meta = image.frames[0].meta
-        self.assertLessEqual(meta.width * meta.height, 200000)
-        self.assertGreater(meta.width * meta.height, 200000 // 3, 'полотно занято кадрами, а не пустотой')
+            await self.decoded(self.gif(40)), {'canvas_pixels': 200000}))
+        self.assertIn(result.type_hint, self.raw_hints)
+        self.assertEqual(self.raw.frame_count(result), 1, 'раскадровка — неподвижное сырьё')
+        width, height = self.size_of(result)
+        self.assertLessEqual(width * height, 200000)
+        self.assertGreater(width * height, 200000 // 3, 'полотно занято кадрами, а не пустотой')
 
     async def test_storyboard_caps_frames_by_the_setting(self):
         """40 кадров при пределе 4 — сетка 2×2. Кадр 60×40 уже подписи — увеличен вдвое (120×80): два в ряд с
-        промежутком — 248."""
+        промежутком."""
         processing = __import__('modules.images.effectors.processing', fromlist=['STORYBOARD_GAP'])
         result = await within(self.effector('processor_image_storyboard').invoke_async(
-            self.gif(40), {'max_frames': 4, 'canvas_pixels': 1000000}))
-        meta = (await self.image_of(result)).frames[0].meta
-        self.assertEqual(meta.width, 240 + processing.STORYBOARD_GAP, 'два кадра в ряд')
-        self.assertLess(meta.height, meta.width * 2, 'два ряда, а не столбик')
+            await self.decoded(self.gif(40)), {'max_frames': 4, 'canvas_pixels': 1000000}))
+        width, height = self.size_of(result)
+        self.assertEqual(width, 240 + processing.STORYBOARD_GAP, 'два кадра в ряд')
+        self.assertLess(height, width * 2, 'два ряда, а не столбик')
 
     async def test_storyboard_grid_is_rows_of_frames_in_order(self):
         processing = __import__('modules.images.effectors.processing', fromlist=['storyboard_plan'])
@@ -202,9 +226,11 @@ class ProcessingStand(ImagesStandCase):
             self.assertEqual(len({x for x, _y in cells}), __import__('math').ceil(count ** 0.5), (count, size))
 
     async def test_storyboard_fits_the_byte_limit(self):
+        """Предел — на сжатую сетку (арх §13): png результата не больше `max_bytes`."""
         result = await within(self.effector('processor_image_storyboard').invoke_async(
-            self.gif(16, 200, 150), {'canvas_pixels': 1000000, 'max_bytes': 20000}))
-        self.assertLessEqual(result.size, 20000)
+            await self.decoded(self.gif(16, 200, 150)), {'canvas_pixels': 1000000, 'max_bytes': 20000}))
+        png = await within(self.effector('encoder_image_png').invoke_async(result))
+        self.assertLessEqual(png.size, 20000)
 
     async def test_apply_runs_steps_in_one_pass(self):
         raw_chunk = await within(self.effector('decoder_image_png').invoke_async(self.png(20, 10)))

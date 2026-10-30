@@ -270,7 +270,8 @@ class AdditionsCatalogTest(CompressStandCase):
         sources = [(module, name) for module, name, _addition in found]
         self.assertIn(('images', 'images.compress.toml'), sources)
         images = next(addition for module, _name, addition in found if module == 'images')
-        self.assertEqual([phase for phase, _action in images.contributions], [1, 2])
+        # Цепочки действий по фазам (арх images §6, v26.150): декоды, операция, кодирование — в фазах 1 и 2.
+        self.assertEqual(sorted({phase for phase, _action in images.contributions}), [1, 2])
         effective = code('policy').merge(await code('catalog').resolve_async(self.ctx, None), found)
         self.assertIn('images', [item.source for item in effective.composition])
 
