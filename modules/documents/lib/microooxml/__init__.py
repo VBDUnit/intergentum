@@ -541,6 +541,28 @@ def tag_attr(attrs, name):
     return None
 
 
+_HEX_BYTES = frozenset(b"0123456789abcdefABCDEF")      # коды байтов
+
+
+def percent_decode(text):
+    """Проценты URI (RFC 3986 §2.1) -> str: «%» и две шестнадцатеричные
+    цифры — байт, прочее как есть, «+» — не пробел; итог — из UTF-8 (битое —
+    U+FFFD). Семантика urllib.parse.unquote без urllib: модуль сети либе
+    импортировать нельзя (правило системы)."""
+    raw = text.encode("utf-8")
+    if b"%" not in raw:
+        return text
+    parts = raw.split(b"%")
+    out = bytearray(parts[0])
+    for part in parts[1:]:
+        if len(part) >= 2 and part[0] in _HEX_BYTES and part[1] in _HEX_BYTES:
+            out.append(int(part[:2], 16))
+            out += part[2:]
+        else:
+            out += b"%" + part
+    return out.decode("utf-8", "replace")
+
+
 def short_int(raw, maxlen=20):
     """`int(str(raw).strip())` с проверкой ШИРИНЫ ПОЛЯ по схеме (канон §25).
 
@@ -6091,9 +6113,8 @@ def parse_data_uri(uri, budget):
     if mime == "image/svg+xml" and not is_b64:
         budget.stress(1)
         budget.stress(len(payload) >> 8)
-        # проценты в svg-data: раскодируем минимально (пробелы/%20)
-        from urllib.parse import unquote
-        return "svg", unquote(payload).encode("utf-8")
+        # проценты в svg-data (%20, %3C…) — свой разбор, без urllib
+        return "svg", percent_decode(payload).encode("utf-8")
     data = _decode_transport(payload, "base64" if is_b64 else "base64", budget)
     if mime in _MIME_EXT:
         return _MIME_EXT[mime], data
