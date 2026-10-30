@@ -984,13 +984,13 @@ _имена, которыми агент зовёт действие из лен
 | `assign_role_interroom` | docs_ru/canon/architecture/modules/architecture_module_roles.md | — |  |
 | `audio_concat` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio_convert` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
-| `audio_cut` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
-| `audio_delete` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `audio_delete_fragment` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio_dtmf` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio_filter` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio_gain` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio_generate` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio_info` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `audio_keep_fragment` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio_merge` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio_silence` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio_spectrogram` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
