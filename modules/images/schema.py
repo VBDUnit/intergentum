@@ -71,7 +71,9 @@ class ToolsSettings:
     # Дефолты опциональных аргументов тулов (навык tools §4).
     resize_filter: str = 'lanczos'
     ascii_cols: int = 100
-    ascii_mode: str = 'block3'
+    ascii_mode: str = 'auto'
+    ascii_synthetic_top16: float = 0.5
+    ascii_synthetic_repeat: float = 0.5
     line_width: int = 1
     text_size: int = 16
     text_bg_pad: int = 4

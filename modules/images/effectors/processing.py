@@ -3,7 +3,8 @@
 """Конвертеры, обработчики и генераторы изображений (арх §9).
 
 - Конвертеры битности и цветности — над сырьём, в процессе системы (тяжёлое — в потоке слоя `sync`).
-- `converter_image_to_ascii` — из растра или сырья в пуле: декодирует сам, jpeg — сразу уменьшенным (по шапке).
+- `converter_image_to_ascii` — из растра или сырья в пуле: декодирует сам, jpeg — сразу уменьшенным (по шапке);
+  режим «авто» и легенда — `modules.images.ascii`.
 - `processor_image_apply` — один обработчик на все операции с инструкцией `steps` (канон 043), за один проход.
 - `processor_image_fit` (доводчик под пределы), `processor_image_collage` и `processor_image_storyboard`
   (раскадровка анимации в неподвижную сетку) — в пуле воркеров: им нужны декод и
@@ -18,7 +19,7 @@ from kernel.entities.chunks import TextChunk
 from kernel.multimodal import (EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, AsyncSingleShotSession, Converter,
                                Field, Generator, Processor, Schema)
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
-from modules.images import formats, measure, ops, raw, render, work
+from modules.images import ascii, formats, measure, ops, raw, render, work
 from modules.images.effectors.common import (CODEC_DURATION, PROCESS_DURATION, ImageSession, body, cost,
                                              jpeg_ready, native_field)
 from modules.images.lib import microimg
@@ -55,29 +56,17 @@ class ColorspaceSession(_ConvertSession):
     PAIRS = COLORSPACE
 
 
-#: Рабочих пикселей на символ по стороне у режимов ascii либы: по яркости — один, по форме — клетка 3×3 или 5×5.
-ASCII_CELL = {'brightness': 1, 'block3': 3, 'block5': 5}
-#: Знакоместо выше своей ширины вдвое (так считает строки либа).
-ASCII_CHAR_ASPECT = 2.0
-
-
-def ascii_grid(width, height, cols, mode):
-    """Рабочий растр ascii-арта прямой картинки: `(ширина, высота)` в пикселях, которые либа сводит в символы."""
-    cell = ASCII_CELL[mode]
-    rows = max(1, round(height * cols / (width * ASCII_CHAR_ASPECT)))
-    return cols * cell, rows * cell
-
-
 class AsciiSession(ImageSession):
-    """Картинка → ascii-арт одним шагом в воркере: декод сразу уменьшенный. Размер берётся из шапки, и jpeg
-    раскрывается шагом 1/2, 1/4 или 1/8 ровно настолько, чтобы хватило рабочего растра режима (фото 12 Мпикс на
-    100 колонок — 1/8: доли секунды вместо десяти). Прочие форматы либа уменьшает первым шагом после декода.
-    `auto_orient` — поставить снимок прямо по пометке EXIF (путь в модель; тул берёт файл как есть)."""
+    """Картинка → ascii-арт для текстовой модели одним шагом в воркере (`modules.images.ascii`): декод сразу
+    уменьшенный — размер из шапки, jpeg раскрывается шагом 1/2, 1/4 или 1/8 ровно настолько, чтобы хватило рабочего
+    растра режима (фото 12 Мпикс на 100 колонок — 1/8: доли секунды вместо десяти); режим «авто» — фото по яркости,
+    синтетика по контурам; `legend` — легенда первой строкой и арт в блоке кода. `auto_orient` — поставить снимок прямо
+    по пометке EXIF (путь в модель; тул берёт файл как есть)."""
 
     async def run(self, input, parameters):
         cols, mode = parameters['cols'], parameters['mode']
-        if mode not in ASCII_CELL:
-            raise ValueError(f'ascii: mode is brightness, block3 or block5, got {mode!r}')
+        if mode not in ascii.MODES:
+            raise ValueError(f'ascii: mode is {", ".join(ascii.MODES)}, got {mode!r}')
         if cols < 1:
             raise ValueError(f'ascii: cols is 1 or more, got {cols}')
         data = await body(input)
@@ -86,7 +75,9 @@ class AsciiSession(ImageSession):
         else:
             image = microimg.decode(data, scale=_ascii_scale(data, cols, mode, parameters['auto_orient']),
                                     auto_orient=parameters['auto_orient'])
-        text = microimg.to_ascii(image.frames[0], cols=cols, mode=mode, invert=parameters['invert'])
+        text = ascii.render(image.frames[0], cols=cols, mode=mode, invert=parameters['invert'],
+                            top16_at=parameters['synthetic_top16'], repeat_at=parameters['synthetic_repeat'],
+                            legend=parameters['legend'])
         return TextChunk(text, type_hint='text/plain')
 
 
@@ -98,9 +89,9 @@ def _ascii_scale(data, cols, mode, auto_orient):
     stored_w, stored_h = measures.width_px, measures.height_px
     sideways = auto_orient and ops.exif_orientation(data) in ops.EXIF_SIDEWAYS
     if sideways:
-        want_h, want_w = ascii_grid(stored_h, stored_w, cols, mode)
+        want_h, want_w = ascii.need(stored_h, stored_w, cols, mode)
     else:
-        want_w, want_h = ascii_grid(stored_w, stored_h, cols, mode)
+        want_w, want_h = ascii.need(stored_w, stored_h, cols, mode)
     return ops.jpeg_scale(stored_w, stored_h, want_w, want_h)
 
 
@@ -327,7 +318,10 @@ def effectors(settings):
                           parameters=(native_field(native), Field('cols', 'int', default=tools.ascii_cols),
                                       Field('mode', 'str', default=tools.ascii_mode),
                                       Field('invert', 'bool', default=False),
-                                      Field('auto_orient', 'bool', default=True)),
+                                      Field('auto_orient', 'bool', default=True),
+                                      Field('legend', 'bool', default=True),
+                                      Field('synthetic_top16', 'float', default=tools.ascii_synthetic_top16),
+                                      Field('synthetic_repeat', 'float', default=tools.ascii_synthetic_repeat)),
                           routable=True, lossy=True, **pooled))
     made += [
         Processor(name='processor_image_apply', session=ApplySession, types=formats.RAW_HINTS,
