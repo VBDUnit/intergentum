@@ -71,3 +71,20 @@ class RightsTest(RecognizerStandCase):
         ctx = self.state.CTX
         names = [tool.name for tool in self.machine.accessible(ctx, self.machine.snapshot(ctx, self.parent), True)]
         self.assertEqual(names, ['read_file'])
+
+    def test_deny_of_all_tools_wins_over_any_right(self):
+        """Запрет-маска `*` (решение владельца 30.10, «Заблокировать все права»): запрет всех тулов где угодно по
+        родословной сильнее любого права; каталог пуст. Право на `*` (не запрет) ничего не даёт."""
+        self.right(self.parent, 'read_file')
+        self.right(self.parent, 'sub_agent')
+        self.right(self.parent, '*', deny=True)
+        self.assertEqual(self.verdict(self.parent, 'read_file').reason, self.machine.DENIED)
+        child = self.child(self.parent)
+        self.right(child, 'read_file')
+        self.assertEqual(self.verdict(child, 'read_file').reason, self.machine.DENIED, 'и у потомков')
+        ctx = self.state.CTX
+        self.assertEqual(self.machine.accessible(ctx, self.machine.snapshot(ctx, self.parent), True), ())
+
+    def test_a_right_on_all_tools_gives_nothing(self):
+        self.right(self.parent, '*')
+        self.assertEqual(self.verdict(self.parent, 'read_file').reason, self.machine.NO_RIGHT)

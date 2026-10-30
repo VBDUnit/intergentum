@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Тулы ролей (ТЗ 2.5 §2.9; арх модуля §7, канон v26.69): список, своя роль, роль другого агента своей комнаты и
-межкомнатные близнецы, опознание, поиск по роли.
+межкомнатные близнецы, опознание, поиск по роли; блокировка всех прав агента и её снятие (решение владельца 30.10 —
+пункт меню агента в GUI; `block.py`).
 
 Пары «свой / чужой» зовут общие функции (`_assign`, `_revoke`) с разной обвязкой цели (DRY). Тулы без `_interroom`
 видят только свою комнату (граница — горизонт); межкомнатные близнецы — та же функция без проверки границы и с дальней
@@ -11,7 +12,7 @@
 идемпотентны)."""
 from kernel.channels import RequestError
 from kernel.entities.activity import AgentActivity
-from modules.roles import catalog, install, state, texts
+from modules.roles import block, catalog, install, state, texts
 from modules.roles.build.errors import RoleBuildError
 from modules.roles.tools.common import (ADDITIONAL_ARGUMENT, argument, local_target, me, noop_answer, parse_additional,
                                        parse_params, parse_target)
@@ -21,6 +22,8 @@ TIMEOUT = 600
 ONLY_DIRECT = (('only_direct_resolution', True),)
 ASSIGN_KIND = 'roles.assign'
 REVOKE_KIND = 'roles.revoke'
+BLOCK_KIND = 'roles.block'
+UNBLOCK_KIND = 'roles.unblock'
 
 ROLE_ARGUMENT = argument('role', 'роль: имя или абсолютный путь файла роли в папке модуля',
                          'the role: a name or an absolute path of a role file in a module folder')
@@ -86,12 +89,36 @@ async def _far(kind, payload, target_id):
             return await texts.say(ctx, 'refused_role', reason=reply['error'])
         if kind == ASSIGN_KIND:
             return await _assigned_answer(me_activity, reply['name'], target_id.value, reply['changed'])
+        if kind in (BLOCK_KIND, UNBLOCK_KIND):
+            return await _blocking_answer(me_activity, kind, reply['changed'], target_id.value)
         before = (reply['role'],) if reply.get('role') else None
         return await _revoked_answer(me_activity, before, reply['removed'], target_id.value)
     silent = [str(source) for source in outcome.missing] + ([f'+{outcome.pending}'] if outcome.pending else [])
     if silent:
         return await texts.say(ctx, 'refused_silent', target=target_id.value, seconds=seconds, silent=', '.join(silent))
     return await texts.say(ctx, 'refused_not_anywhere', target=target_id.value)
+
+
+async def _blocking(kind, target_text):
+    """Общее тело пары «заблокировать / снять блокировку»: цель — агент любой комнаты любого мира дерева."""
+    target_id, refusal = await parse_target(target_text)
+    if refusal is not None:
+        return refusal
+    ctx, me_activity = state.CTX, me()
+    target, refusal = await local_target(target_id, me_activity, interroom=True)
+    if refusal is not None:
+        return refusal
+    if target is None:
+        return await _far(kind, {'target': target_id.value, 'author': me_activity.id.value}, target_id)
+    changed = block.block(ctx, target.id, me_activity.id) if kind == BLOCK_KIND else block.unblock(ctx, target.id)
+    return await _blocking_answer(me_activity, kind, changed, target.id.value)
+
+
+async def _blocking_answer(me_activity, kind, changed, target):
+    key = 'blocked' if kind == BLOCK_KIND else 'unblocked'
+    if changed:
+        return await texts.say(state.CTX, key, target=target)
+    return noop_answer(me_activity, await texts.say(state.CTX, key + '_same', target=target))
 
 
 # --- тулы ---
@@ -165,6 +192,14 @@ async def _revoke_body(target_text, *, interroom):
     return await _revoke(target_id, interroom=interroom)
 
 
+async def block_tools_interroom(target_activity_id):
+    return await _blocking(BLOCK_KIND, target_activity_id)
+
+
+async def unblock_tools_interroom(target_activity_id):
+    return await _blocking(UNBLOCK_KIND, target_activity_id)
+
+
 async def get_role(context=None):
     found = install.identify(state.CTX, me().emitter_id)
     if found is None:
@@ -230,6 +265,15 @@ TOOLS = (
     _tool('revoke_role_interroom', revoke_role_interroom, 'Снять роль агента любой комнаты любого мира дерева.',
           'Remove the role of an agent of any room of any world of the tree.', (TARGET_ARGUMENT,), external=True,
           meta=ONLY_DIRECT),
+    _tool('block_tools_interroom', block_tools_interroom,
+          'Заблокировать все права агента любой комнаты: запрет всех тулов в его ленте сильнее любого права '
+          '(и у его потомков). Снимает unblock_tools_interroom.',
+          'Block all rights of an agent of any room: a deny of all tools in its feed beats any right (for its '
+          'descendants too). unblock_tools_interroom takes it off.', (TARGET_ARGUMENT,), external=True,
+          meta=ONLY_DIRECT),
+    _tool('unblock_tools_interroom', unblock_tools_interroom,
+          'Снять блокировку всех прав агента любой комнаты.', 'Take off the block of all rights of an agent of any room.',
+          (TARGET_ARGUMENT,), external=True, meta=ONLY_DIRECT),
     _tool('get_role', get_role, 'Какая у тебя роль (имя и файл); нет — «без роли».',
           'What your role is (name and file); none — «no role».', (CONTEXT_ARGUMENT,)),
     _tool('get_agent_role', get_agent_role, 'Какая роль у другого агента своей комнаты.',

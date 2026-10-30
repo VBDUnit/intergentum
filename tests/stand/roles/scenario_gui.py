@@ -91,7 +91,8 @@ class PaletteTest(GuiCase):
         path = self.gui_file('rights', 'roles.yaml')
         with open(path, encoding='utf-8') as stream:
             rights = self.kernel.kernel_parse_strict_yaml_non_atomic(stream.read())[0]
-        self.assertEqual(sorted(right['tool'] for right in rights), ['assign_role_interroom', 'revoke_role_interroom'])
+        self.assertEqual(sorted(right['tool'] for right in rights), ['assign_role_interroom', 'block_tools_interroom',
+                                                                   'revoke_role_interroom', 'unblock_tools_interroom'])
         self.assertTrue(os.path.isfile(path))
 
     async def test_drop_elsewhere_is_an_error_in_the_window_language(self):

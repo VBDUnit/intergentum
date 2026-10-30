@@ -239,8 +239,8 @@ function splitBlocks(text, base) {
 
 function renderBlock(b) {
   if (b.type === 'table') {
-    // Широкая таблица НЕ растягивает пузырь — у неё своя горизонтальная
-    // прокрутка внутри. Высота оценивается грубо (строк × line-height) —
+    // Таблица НЕ растягивает пузырь: ячейки переносят текст (chunk_text.css).
+    // Высота оценивается грубо (строк × line-height) —
     // точность не нужна: оценка только засевает новых жителей окна,
     // а факт читается из DOM за один кадр.
     const wrap = document.createElement('div');
@@ -589,6 +589,8 @@ function factory() {
   const instKey = 'inst' + (++instSeq);
   // Заголовки складок, которые переписываются при смене языка.
   let dynTitles = [];
+  // Незакрытая складка в хвосте (из _full) — для дописа стрима: {box, body, n}.
+  let tailFold = null;
 
   const hit = (e) => {
     const a = e.target.closest && e.target.closest('.md-link');
@@ -675,6 +677,7 @@ function factory() {
       node.textContent = '';
       rawText = null;
       dynTitles = [];
+      tailFold = null;
       hlSeq = chan.seq; hlChan = chan;
       HL = chan.q;
       HLN = 0;
@@ -693,6 +696,10 @@ function factory() {
           if (s.type === 'fold') node.appendChild(renderFold(s, chunkKey + '#' + (nf++), dynTitles));
           else for (const b of splitBlocks(s.text, s.base)) node.appendChild(renderBlock(b));
         }
+        // Хвост — незакрытая складка: стрим дописывает в неё (appendText).
+        const last = segs[segs.length - 1];
+        tailFold = (last && last.type === 'fold' && last.open && node.lastChild)
+          ? {box: node.lastChild, body: node.lastChild.lastChild, n: segs.length} : null;
       }
     },
 
@@ -711,11 +718,35 @@ function factory() {
         else { rawText = document.createTextNode(text); node.appendChild(rawText); }
         return;
       }
+      // Со складками общий хвостовой путь не годится: пришедшее закрытие
+      // меняет СТРУКТУРУ выше, а не только последний блок.
+      if (FOLDS.length) {
+        // Хвост внутри незакрытой складки (модель думает): шапка и рамка —
+        // те же узлы, дописывается только тело, его последний блок. Иначе на
+        // каждый токен шапка пересоздавалась, и щелчок по ней терялся (click
+        // требует, чтобы pointerdown и pointerup пришли в один узел).
+        // Добавленный хвост может повлиять только на последний сегмент:
+        // раньше складка была открыта до конца текста. Число сегментов то же
+        // и последний — складка ⇒ сменилось только её тело (и, может, она
+        // закрылась). Подсветка поиска нумерует вхождения по всему чанку —
+        // с ней по-старому, целиком.
+        const tf = tailFold;
+        if (tf && !(HL && HL.text) && tf.box.isConnected) {
+          const segs = scanFolds(text);
+          const last = segs[segs.length - 1];
+          if (segs.length === tf.n && last.type === 'fold') {
+            const fb = splitBlocks(last.body, last.bodyBase);
+            const body = tf.body, keep = fb.length - 1;
+            while (body.childNodes.length > keep) body.removeChild(body.lastChild);
+            for (let i = body.childNodes.length; i < fb.length; i++) body.appendChild(renderBlock(fb[i]));
+            if (!last.open) { delete tf.box.dataset.openEnded; tailFold = null; }
+            return;
+          }
+        }
+        this._full(text);
+        return;
+      }
       const blocks = splitBlocks(text, 0);
-      // Со складками хвостовой путь не годится: пришедшее закрытие меняет
-      // СТРУКТУРУ выше, а не только последний блок. Полная перерисовка
-      // всегда корректна, просто дороже.
-      if (FOLDS.length) { this._full(text); return; }
       const keep = blocks.length - 1;
       while (node.childNodes.length > keep) node.removeChild(node.lastChild);
       for (let i = node.childNodes.length; i < blocks.length; i++) {
@@ -757,7 +788,7 @@ function factory() {
       this.unmount();
       node.textContent = '';
       for (const k of Object.keys(node.dataset)) delete node.dataset[k];
-      rawText = null; text = ''; mode = 'raw'; onLink = null; dynTitles = [];
+      rawText = null; text = ''; mode = 'raw'; onLink = null; dynTitles = []; tailFold = null;
     },
   };
   return ctrl;

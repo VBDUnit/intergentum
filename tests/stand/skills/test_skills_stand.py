@@ -479,6 +479,19 @@ class SkillsTabTest(SkillsStandCase):
         self.assertEqual(await self.call_module_async(MODULE, 'gui_activity_settings_get', pupil, 'other',
                                                       {'language': 'en'}), {})
 
+    async def test_one_field_and_an_honest_refusal_to_write(self):
+        """Письмо сессии gui 30.10: вкладка — только чтение, но обе прочие функции договора есть: одно поле — из
+        общего ответа; правка и сброс — «только чтение» на языке окна, а не «у модуля нет функции»."""
+        pupil = self.agent()
+        whole = await self.call_module_async(MODULE, 'gui_activity_settings_get', pupil, 'skills', {'language': 'en'})
+        one = await self.call_module_async(MODULE, 'gui_activity_setting_get', pupil, 'skills', 'loaded',
+                                           {'language': 'en'})
+        self.assertEqual(one, whole['loaded'])
+        answer = await self.call_module_async(MODULE, 'gui_activity_settings_set', pupil, 'skills',
+                                              {'loaded': []}, ['loaded'], {'language': 'ru'})
+        self.assertEqual(list(answer), ['loaded'])
+        self.assertIn('Только чтение', answer['loaded'])
+
 
 class ListTest(SkillsStandCase):
     async def test_only_what_the_caller_may_load(self):
@@ -630,6 +643,7 @@ class ModuleTest(SkillsStandCase):
                                      'get_tool_description_variable_value': FUNCTION_NON_ATOMIC,
                                      'gui_palette_items': FUNCTION_ASYNC, 'gui_palette_targets': FUNCTION_ASYNC,
                                      'gui_palette_drop': FUNCTION_ASYNC, 'gui_activity_settings_get': FUNCTION_ASYNC,
+                                     'gui_activity_setting_get': FUNCTION_ASYNC, 'gui_activity_settings_set': FUNCTION_ASYNC,
                                      'subscribe_palette_items_changed_event_atomic': FUNCTION_ATOMIC,
                                      'unsubscribe_palette_items_changed_event_atomic': FUNCTION_ATOMIC})
         self.assertEqual(self.call_module(MODULE, 'skills_get_path', 'SKILL-sample'),

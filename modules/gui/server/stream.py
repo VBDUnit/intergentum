@@ -92,9 +92,10 @@ class Broadcaster:
         for outbox in self._streams.keys_snapshot():
             outbox.enqueue(block)
 
-    def _pulse(self):
+    def _pulse(self, number):
+        block = channel.pulse(number)
         for outbox in self._streams.keys_snapshot():
-            outbox.enqueue(channel.PULSE)
+            outbox.enqueue(block)
 
     def _remember_bodies(self, frame):
         for body in frame.bodies:
@@ -150,7 +151,7 @@ class Broadcaster:
         """Кадр в линию: вырожденный — пульс; иначе запись кольца. Тела — в карту знаков; скоупы тел — закрыть."""
         try:
             if frame.is_degenerate:
-                self._pulse()
+                self._pulse(frame.number)
             else:
                 if frame.kind == FRAME_I:
                     self._ring.clear()

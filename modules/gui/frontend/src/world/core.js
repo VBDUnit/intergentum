@@ -84,7 +84,7 @@ export function createCore(post) {
       note('info', `макет потока: сценарий ${cfg.scenario || 'calm'}, стриминг ${cfg.streaming || 'changed'}`);
     } else { note('error', `источник ${cfg.kind} неизвестен`); return; }
     // уведомления — в той же очереди, что кадры: после кадров, пришедших раньше них
-    source.start((u8) => { queue = queue.then(() => onFrame(u8)); }, (u8) => { queue = queue.then(() => onNotice(u8)); });
+    source.start((u8, pulse) => { queue = queue.then(() => onFrame(u8, pulse)); }, (u8) => { queue = queue.then(() => onNotice(u8)); });
   }
 
   // Уведомление: байты записи NOTICE (макет) или уже разобранное { kind, value } (источник «бекенд» разбирает поток сам).
@@ -177,12 +177,13 @@ export function createCore(post) {
     }
   }
 
-  async function onFrame(u8) {
+  // pulse — номер пустого кадра у пульса с номером (null — голый пульс или обычный кадр)
+  async function onFrame(u8, pulse = null) {
     const t0 = performance.now();
     let r;
     try {
       // окно показывает запись — живые кадры идут в живой мир (из него — пульты модулей); на экране — запись
-      r = await applyFrameBytes(playback && wLive ? wLive : w, u8);
+      r = await applyFrameBytes(playback && wLive ? wLive : w, u8, pulse);
     } catch (e) {
       st.errors++;
       note('error', `кадр не применён: ${e.message}; прошу I-кадр`);

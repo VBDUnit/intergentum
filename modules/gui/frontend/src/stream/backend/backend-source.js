@@ -62,10 +62,13 @@ export function createBackendSource(cfg) {
     onFrame(frame);
   }
 
-  function deliverPulse() {
+  // number — номер пустого кадра контекста (запись PULSE_FRAME); голый пульс — null («номер +1»). Пока ждём снимок,
+  // пульсы с номером копятся вместе с кадрами по порядку прихода: номер пустого кадра после I снимка нужен цепочке.
+  function deliverPulse(number = null) {
     stats.pulses++;
-    if (!ready || paused) return;
-    onFrame(PULSE.slice());
+    if (paused) return;
+    if (!ready) { if (number !== null) pending.push({ pulse: number }); return; }
+    onFrame(PULSE.slice(), number);
   }
 
   function notice(kind, value) {
@@ -87,9 +90,13 @@ export function createBackendSource(cfg) {
       position = f[CMD.SNAPSHOT.F.position];
       onFrame(f[CMD.SNAPSHOT.F.frame]);
       ready = true;
-      const later = pending.filter((p) => p.position > position).sort((a, b) => a.position - b.position);
+      // по порядку прихода: кадры — те, что после снимка; пульсы — все (старые номера кадр применит как «уже было»)
+      const later = pending.filter((p) => p.pulse !== undefined || p.position > position);
       pending = [];
-      for (const p of later) deliverFrame(p.position, p.frame);
+      for (const p of later) {
+        if (p.pulse !== undefined) onFrame(PULSE.slice(), p.pulse);
+        else deliverFrame(p.position, p.frame);
+      }
     })().finally(() => { snapshotting = null; });
     return snapshotting;
   }
@@ -128,6 +135,11 @@ export function createBackendSource(cfg) {
           return;
         }
         notice(kind, value);
+        return;
+      }
+      case CMD.PULSE_FRAME.label: {
+        const f = expect(v, CMD.PULSE_FRAME, 'пульс');
+        deliverPulse(Number(f[CMD.PULSE_FRAME.F.number]));
         return;
       }
       case CMD.RESYNC.label:
