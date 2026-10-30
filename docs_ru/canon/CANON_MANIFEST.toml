@@ -53,7 +53,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "78ffa19d1cf8c5dd5ca8d83d5dfd85e7"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "c28da43971974c2c8bf715270ca47360"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "2ac160f2a0b2f361d8f51a5f21575bde"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "0a0d527d623ab7b7c64663f4be40b5db"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "2e16814db4edc1ba336d02863e3c2a2c"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "3aa252d568d95fd0830e13afd38fe474"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "f3df3f5a1524b41c0941e5841294b06b"
@@ -120,7 +120,7 @@
 "docs_ru/canon/concept/modules/concept_module_documents.md" = "a49b7ebb6b8f70c6344726ea50328531"
 "docs_ru/canon/concept/modules/concept_module_download.md" = "25252dbd1e2e976d1d2ec89d305a1a42"
 "docs_ru/canon/concept/modules/concept_module_external_db.md" = "5e82949d14833d17888af3cec54113f2"
-"docs_ru/canon/concept/modules/concept_module_files.md" = "715c787e1d698d9fa4d2961346ceb99b"
+"docs_ru/canon/concept/modules/concept_module_files.md" = "cb38890a0ec41c59fc05796a45ca2f4f"
 "docs_ru/canon/concept/modules/concept_module_forwarding.md" = "7d9eb52b21c7e3a355ffbf0f306bddf4"
 "docs_ru/canon/concept/modules/concept_module_graphs.md" = "2c47b008fbfab28e35aa3a66ca4f6be5"
 "docs_ru/canon/concept/modules/concept_module_gui.md" = "b046df33a164cd776be011895a84802d"
@@ -976,4 +976,9 @@ files = 153
 [[history]]
 date = "2026-10-30"
 verdict = "v26.148: решения владельца 30.10 — 070 §2: скрипты простого запуска launch.bat/.sh/.command; навык modules/compress_additions: цепочка действий подряд (одно действие — один эффектор, действий много), цепочка может оборваться на сырье — инференс доведёт стоковым convert_auto"
+files = 153
+
+[[history]]
+date = "2026-10-30"
+verdict = "v26.149: решение владельца 30.10 — модуль files: рабочая папка по умолчанию Intergentum, стартовые файлы в созданную модулем папку ([working_dir].default_name, seed, seed_default_language)"
 files = 153
