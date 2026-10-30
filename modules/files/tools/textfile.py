@@ -8,8 +8,8 @@
 import hashlib
 
 from kernel.acts import names as act_names
-from modules.files import feed, router, state, textio
-from modules.files.tools.common import refuse
+from modules.files import feed, router, state, texts, textio
+from modules.files.tools.common import Refusal, refuse
 
 #: Подпись номера строки (арх §7: `   12→текст`): номер выровнен вправо в ширину самого длинного номера, не уже 4.
 NUMBER_ARROW = '→'
@@ -84,7 +84,7 @@ async def read_text(path, encoding=None, *, for_modify=False):
     data, found = await read_bytes(path)
     encoding = check_encoding(encoding)
     if encoding is None and textio.looks_binary(data[:state.SETTINGS.binary.probe_size]):
-        raise refuse('binary_file', path=path)
+        raise Refusal(texts.text('binary_file', path=path), {'not_text': True})
     settings = state.SETTINGS.encoding
     detect = settings.auto_detect_modify if for_modify else settings.auto_detect_read
     return textio.decode(data, encoding, detect=detect), found
@@ -121,7 +121,13 @@ def check_expect(path, found, expect):
         raise refuse('not_found', path=path)
     current = stamp(found, path)
     if wanted != current:
-        raise refuse('changed', path=path, expect=wanted, stamp=current, size=found.size)
+        raise Refusal(texts.text('changed', path=path, expect=wanted, stamp=current, size=found.size),
+                      {'changed': True, 'stamp': current, 'size': found.size, 'modified': moment(found.modified)})
+
+
+def moment(value):
+    """Время из сведений о файле для ответа данными и текстом: ISO до секунд; неизвестно — `?`."""
+    return value.isoformat(timespec='seconds') if value is not None else '?'
 
 
 def stamp(found, path):

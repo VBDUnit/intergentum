@@ -17,6 +17,7 @@ DECLARED = {
     'canonize_path': FUNCTION_NON_ATOMIC,
     'get_known_dir': FUNCTION_NON_ATOMIC,
     'set_working_directory_pf': FUNCTION_NON_ATOMIC,
+    'get_tree_entry_path': FUNCTION_ATOMIC,
 }
 #: Бинарные (арх §8): синхронная форма — долгая, `_async` — асинхронная.
 BINARY = ('read_binary_file_pf', 'write_binary_file_pf', 'append_binary_file_pf', 'edit_binary_file_pf',

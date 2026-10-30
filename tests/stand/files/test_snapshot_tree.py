@@ -235,6 +235,21 @@ class TreeFramesStand(FilesStandCase):
         _frame, p_state = self.frame(context)
         self.assertTrue(any(op[0] == '-' for op in p_state['tree']['ops']))
 
+    async def test_entry_path_and_listing_ids_for_the_gui(self):
+        """Письмо сессии gui 30.10: номер записи из кадра → путь, который примут тулы; листинг данными несёт те же
+        номера; записи нет — `None`."""
+        await self.settled()
+        a = self.node('src', 'a.txt')
+        modules = self.kernel.modules
+        with as_module('tester'):
+            found = modules.kernel_call_module_function_atomic(MODULE, 'get_tree_entry_path', a)
+            missing = modules.kernel_call_module_function_atomic(MODULE, 'get_tree_entry_path', 10 ** 12)
+        self.assertEqual(found, {'path': os.path.join(self.folder, 'src', 'a.txt'), 'kind': 'f'})
+        self.assertIsNone(missing)
+        self.assertEqual(self.scan.entry_id_of(os.path.join(self.folder, 'src')), self.node('src'))
+        self.assertEqual(self.scan.entry_id_of(os.path.join(self.folder, 'src', 'a.txt')), a)
+        self.assertIsNone(self.scan.entry_id_of('/nowhere/at/all'))
+
     async def test_moved_out_of_the_root_leaves_the_model(self):
         import tempfile
         outside = tempfile.mkdtemp(prefix='fmaos-tree-outside-')

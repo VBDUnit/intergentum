@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Права GUI-активности на файловые тулы (арх files §8 «Вклад в интерфейс», арх gui «Команды» и «Редактор текстовых
+# файлов»; решение владельца 30.10): дерево, просмотр и правка файла, раскрытие папки — вызовами тулов от имени
+# человека. Пути — рабочая папка и виртуальные диски (публичные; чужие приватные для GUI не существуют — их прячет
+# маршрутизатор модуля). Файлы настроек тулам закрыты устройством тулов. Силу права ставит gui.
+- tool: read_file
+  arguments:
+    path:
+      constraint: |
+        assert: bool.at_least_n
+        n: 1
+        inners:
+          - assert: path.inside
+            dir: "{{global.working_dir}}"
+          - assert: path.on_virtual
+    max_len:
+      constraint: |
+        assert: const.true
+    line_numbers:
+      constraint: |
+        assert: const.true
+    stamp:
+      constraint: |
+        assert: const.true
+    encoding:
+      constraint: |
+        assert: const.true
+    format:
+      constraint: |
+        assert: const.true
+    context:
+      constraint: |
+        assert: const.true
+- tool: write_file
+  arguments:
+    path:
+      constraint: |
+        assert: bool.at_least_n
+        n: 1
+        inners:
+          - assert: path.inside
+            dir: "{{global.working_dir}}"
+          - assert: path.on_virtual
+    text:
+      constraint: |
+        assert: const.true
+    content:
+      constraint: |
+        assert: const.true
+    expect:
+      constraint: |
+        assert: const.true
+    encoding:
+      constraint: |
+        assert: const.true
+    format:
+      constraint: |
+        assert: const.true
+- tool: list_files
+  arguments:
+    path:
+      constraint: |
+        assert: bool.at_least_n
+        n: 1
+        inners:
+          - assert: path.inside
+            dir: "{{global.working_dir}}"
+          - assert: path.on_virtual
+    filter:
+      constraint: |
+        assert: const.true
+    format:
+      constraint: |
+        assert: const.true
+    context:
+      constraint: |
+        assert: const.true
+- tool: list_directories
+  arguments:
+    path:
+      constraint: |
+        assert: bool.at_least_n
+        n: 1
+        inners:
+          - assert: path.inside
+            dir: "{{global.working_dir}}"
+          - assert: path.on_virtual
+    filter:
+      constraint: |
+        assert: const.true
+    format:
+      constraint: |
+        assert: const.true
+    context:
+      constraint: |
+        assert: const.true
+- tool: read_binary_file
+  arguments:
+    path:
+      constraint: |
+        assert: bool.at_least_n
+        n: 1
+        inners:
+          - assert: path.inside
+            dir: "{{global.working_dir}}"
+          - assert: path.on_virtual
+    context:
+      constraint: |
+        assert: const.true

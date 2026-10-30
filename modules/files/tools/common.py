@@ -58,11 +58,13 @@ FEED_NOTE = {
 
 
 class Refusal(Exception):
-    """Отказ по вине вызвавшего: текст — ответ агенту."""
+    """Отказ по вине вызвавшего: текст — ответ агенту; `data` — ключи, которые ответ данными кладёт рядом с `refused`,
+    чтобы программа различала отказы, не разбирая прозу (`changed` с текущим штампом, `not_text`)."""
 
-    def __init__(self, text):
+    def __init__(self, text, data=None):
         super().__init__(text)
         self.text = text
+        self.data = data or {}
 
 
 def refuse(key, **values):
@@ -77,14 +79,14 @@ def answers(body):
         try:
             return await body(**arguments)
         except Refusal as refusal:
-            return _refused(refusal.text, arguments.get('format'))
+            return _refused(refusal.text, arguments.get('format'), refusal.data)
         except OSError as error:
             return _refused(world_text(error), arguments.get('format'))
     return wrapper
 
 
-def _refused(text, form):
-    return as_yaml({'refused': text}) if _is_yaml(form) else text
+def _refused(text, form, data=None):
+    return as_yaml({'refused': text, **(data or {})}) if _is_yaml(form) else text
 
 
 def _is_yaml(value):
@@ -101,6 +103,15 @@ def as_format(value):
 def as_yaml(data):
     """Данные ответа → текст YAML дверью ядра (одна структура — всегда одни и те же байты)."""
     return state.CTX.kernel_dump_yaml_non_atomic(data)
+
+
+def data_answer(located, **values):
+    """Ответ данными: путь, заметка о попадании (если путь угадан), значения тула."""
+    data = {'path': located.path}
+    if located.note:
+        data['note'] = located.note
+    data.update(values)
+    return as_yaml(data)
 
 
 @contextlib.asynccontextmanager

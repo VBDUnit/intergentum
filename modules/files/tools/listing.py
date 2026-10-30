@@ -8,10 +8,11 @@ import stat
 
 from modules.files import globbing, state, texts
 from modules.files.tools import paths
-from modules.files.tools.common import (FORMAT_YAML, GROUP_LISTING, RESTART, argument, as_format, as_int, as_yaml,
-                                        context_argument, format_argument, joined, refuse, tool)
+from modules.files.tools.common import (FORMAT_YAML, GROUP_LISTING, RESTART, argument, as_format, as_int,
+                                        context_argument, data_answer, format_argument, joined, refuse, tool)
 from modules.files.tools.textfile import entries as folder_entries
 from modules.files.tools.textfile import info as file_info
+from modules.files.tools.textfile import moment
 from modules.files.tools.textfile import stamp
 
 COMPRESS = 'Из содержимого {{path}} оставь только то, что нужно для: {{context}}'
@@ -36,13 +37,27 @@ def _filtered(entries, filter_text, *, dirs):
     return sorted(chosen, key=lambda entry: entry.name.casefold())
 
 
-def _data(located, **values):
-    """Ответ данными: путь, заметка о попадании (если путь угадан), значения тула."""
-    data = {'path': located.path}
-    if located.note:
-        data['note'] = located.note
-    data.update(values)
-    return as_yaml(data)
+async def _rows(located, entries):
+    """Записи папки для ответа данными (письмо сессии gui 30.10): имя целиком, вид как в кадре дерева (`d` / `f` /
+    `l`), размер, даты, флаги, путь, который примут тулы, и номер записи дерева файлов (`None` — записи в дереве нет:
+    вне рабочей папки и публичных дисков или папка не взята в модель потолком). Даты и права — сведениями о каждой
+    записи; запись исчезла между перечнем и сведениями — без них."""
+    from modules.files import tree_model, tree_scan
+    rows = []
+    for entry in entries:
+        child = located.path.rstrip('/') + '/' + entry.name
+        try:
+            found = await file_info(child)
+        except OSError:
+            found = None
+        flags = tree_scan.entry_flags(entry.name, found.mode if found is not None else None)
+        rows.append({'name': entry.name, 'kind': tree_scan.entry_kind(entry) or tree_model.LINK,
+                     'size': found.size if found is not None else entry.size,
+                     'modified': moment(found.modified if found is not None else entry.modified),
+                     'created': moment(found.created if found is not None else None),
+                     'hidden': bool(flags & tree_model.FLAG_HIDDEN), 'readonly': bool(flags & tree_model.FLAG_READONLY),
+                     'id': tree_scan.entry_id_of(child), 'path': child})
+    return rows
 
 
 async def list_files(path, filter=None, format=None, context=None):
@@ -50,8 +65,7 @@ async def list_files(path, filter=None, format=None, context=None):
     located = await _folder(path)
     entries = _filtered(await folder_entries(located.path), filter or state.SETTINGS.tools.list_filter, dirs=False)
     if form == FORMAT_YAML:
-        return _data(located, files=[{'name': entry.name, 'size': entry.size} if entry.size is not None
-                                     else {'name': entry.name} for entry in entries])
+        return data_answer(located, files=await _rows(located, entries))
     if not entries:
         return joined(located.note, texts.text('listing_empty', path=located.path))
     lines = [texts.text('listing_header', path=located.path, count=len(entries))]
@@ -64,16 +78,12 @@ async def list_directories(path, filter=None, format=None, context=None):
     located = await _folder(path)
     entries = _filtered(await folder_entries(located.path), filter or state.SETTINGS.tools.list_filter, dirs=True)
     if form == FORMAT_YAML:
-        return _data(located, directories=[entry.name for entry in entries])
+        return data_answer(located, directories=await _rows(located, entries))
     if not entries:
         return joined(located.note, texts.text('listing_empty', path=located.path))
     lines = [texts.text('listing_header', path=located.path, count=len(entries))]
     lines += [entry.name + '/' for entry in entries]
     return joined(located.note, '\n'.join(lines))
-
-
-def _moment(value):
-    return value.isoformat(timespec='seconds') if value is not None else '?'
 
 
 def _mode(value):
@@ -87,10 +97,10 @@ async def get_file_info(path, format=None, context=None):
     if found.is_dir:
         raise refuse('not_a_file', path=located.path)
     if form == FORMAT_YAML:
-        return _data(located, size=found.size, modified=_moment(found.modified), created=_moment(found.created),
+        return data_answer(located, size=found.size, modified=moment(found.modified), created=moment(found.created),
                      mode=_mode(found.mode), stamp=stamp(found, located.path))
-    return texts.text('file_info', path=located.path, size=found.size, modified=_moment(found.modified),
-                      created=_moment(found.created), mode=_mode(found.mode), stamp=stamp(found, located.path))
+    return texts.text('file_info', path=located.path, size=found.size, modified=moment(found.modified),
+                      created=moment(found.created), mode=_mode(found.mode), stamp=stamp(found, located.path))
 
 
 async def get_directory_info(path, format=None, context=None):
@@ -101,10 +111,10 @@ async def get_directory_info(path, format=None, context=None):
         raise refuse('not_a_dir', path=located.path)
     count = len(await folder_entries(located.path))
     if form == FORMAT_YAML:
-        return _data(located, count=count, modified=_moment(found.modified), created=_moment(found.created),
+        return data_answer(located, count=count, modified=moment(found.modified), created=moment(found.created),
                      mode=_mode(found.mode))
-    return texts.text('dir_info', path=located.path, count=count, modified=_moment(found.modified),
-                      created=_moment(found.created), mode=_mode(found.mode))
+    return texts.text('dir_info', path=located.path, count=count, modified=moment(found.modified),
+                      created=moment(found.created), mode=_mode(found.mode))
 
 
 async def _sorted_entries(folder):
@@ -151,7 +161,7 @@ async def directory_tree(path, max_depth=None, max_entries=None, format=None, co
                 deep = True
     if form == FORMAT_YAML:
         limits = {'cut_at': entry_limit} if cut else {'depth_limit': depth_limit} if deep else {}
-        return _data(located, entries=root, **limits)
+        return data_answer(located, entries=root, **limits)
     if cut:
         lines.append(texts.text('tree_cut', limit=entry_limit))
     elif deep:

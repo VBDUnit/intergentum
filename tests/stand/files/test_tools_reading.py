@@ -53,6 +53,10 @@ class ToolsCase(FilesStandCase):
     def rel(self, name=''):
         return f'{self.folder()}/{name}' if name else self.folder()
 
+    def get(self, name):
+        with open(os.path.join(self.workspace, self.folder(), name), encoding='utf-8', newline='') as handle:
+            return handle.read()
+
 
 class RegistrationTest(ToolsCase):
     async def test_every_tool_has_a_virtual_twin(self):
@@ -167,10 +171,19 @@ class ListingYamlTest(ToolsCase):
         self.put('sub/c.py', 'z')
         files = await self.yaml('list_files', path=self.rel(), filter='*.py;*.md')
         self.assertTrue(files['path'].endswith(self.rel()), files)
-        self.assertEqual(files['files'], [{'name': 'a.py', 'size': 1}, {'name': 'b.md', 'size': 2}])
+        self.assertEqual([(entry['name'], entry['kind'], entry['size']) for entry in files['files']],
+                         [('a.py', 'f', 1), ('b.md', 'f', 2)])
+        first = files['files'][0]
+        for key in ('modified', 'created', 'hidden', 'readonly', 'id'):
+            self.assertIn(key, first)
+        self.assertEqual(first['path'], files['path'].rstrip('/') + '/a.py')
+        self.assertFalse(first['hidden'])
         self.assertNotIn('note', files)
         dirs = await self.yaml('list_directories', path=self.rel())
-        self.assertEqual(dirs['directories'], ['sub'])
+        self.assertEqual([(entry['name'], entry['kind']) for entry in dirs['directories']], [('sub', 'd')])
+        self.put('.hidden', 'h')
+        hidden = await self.yaml('list_files', path=self.rel(), filter='.hidden')
+        self.assertTrue(hidden['files'][0]['hidden'])
         empty = await self.yaml('list_files', path=self.rel('sub'), filter='*.txt')
         self.assertEqual(empty['files'], [])
 
@@ -215,6 +228,52 @@ class ListingYamlTest(ToolsCase):
         self.assertIn('json', bad)
         text = await self.call('list_files', path=self.rel('dir'))
         self.assertIn('f.txt  (1 B)', text, 'по умолчанию — текст, как был')
+
+class EditorYamlTest(ToolsCase):
+    """Редактор текстовых файлов окна GUI (письмо сессии gui 30.10): чтение и запись данными, «файл изменился» и
+    бинарный файл — отказами, которые программа различает без прозы."""
+
+    yaml = ListingYamlTest.yaml
+
+    async def test_read_file_data(self):
+        self.put('r.txt', 'one\r\ntwo\r\n')
+        data = await self.yaml('read_file', path=self.rel('r.txt'))
+        self.assertEqual(data['text'], 'one\r\ntwo\r\n', 'текст как в файле, без номеров строк')
+        self.assertEqual((data['encoding'], data['newline'], data['bom'], data['truncated']), ('utf-8', 'crlf', False,
+                                                                                               False))
+        self.assertEqual(data['size'], 10)
+        self.assertRegex(data['stamp'], r'^\d+:10$')
+        self.assertIn('modified', data)
+        cut = await self.yaml('read_file', path=self.rel('r.txt'), max_len='3')
+        self.assertEqual((cut['text'], cut['truncated']), ('one', True))
+
+    async def test_binary_file_is_a_not_text_refusal(self):
+        self.put('b.bin', bytes(range(256)) * 4)
+        data = await self.yaml('read_file', path=self.rel('b.bin'))
+        self.assertTrue(data['not_text'])
+        self.assertIn('refused', data)
+
+    async def test_write_file_data_and_changed(self):
+        self.put('w.txt', 'old\n')
+        stamp = (await self.yaml('read_file', path=self.rel('w.txt')))['stamp']
+        written = await self.yaml('write_file', path=self.rel('w.txt'), text='new text\n', expect=stamp)
+        self.assertEqual(written['size'], 9)
+        self.assertNotEqual(written['stamp'], stamp)
+        stale = await self.yaml('write_file', path=self.rel('w.txt'), text='lost\n', expect=stamp)
+        self.assertTrue(stale['changed'])
+        self.assertEqual((stale['stamp'], stale['size']), (written['stamp'], 9))
+        self.assertIn('refused', stale)
+        self.assertEqual(self.get('w.txt'), 'new text\n', 'файл не тронут')
+
+    async def test_write_file_takes_one_chunk_or_text(self):
+        chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
+            'большой текст\n'.encode('utf-8'), type_hint='text/plain', extension='txt')
+        await self.call('write_file', path=self.rel('c.txt'), content=[chunk])
+        self.assertEqual(self.get('c.txt'), 'большой текст\n')
+        both = await self.call('write_file', path=self.rel('c.txt'), text='x', content=[chunk])
+        self.assertIn('content', both)
+        self.assertEqual(self.get('c.txt'), 'большой текст\n')
+
 
 class ReadingTest(ToolsCase):
     async def test_read_file_with_numbers_and_limit(self):

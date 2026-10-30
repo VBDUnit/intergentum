@@ -153,6 +153,7 @@ def _effectors(ctx):
 
 
 def _public_functions(ctx):
+    from modules.files import tree_scan
     from modules.files.public import api
     functions = (
         ('canonize_path', api.canonize_path, 'Канонизировать путь от базы: ссылки по одному компоненту, выход за '
@@ -161,6 +162,8 @@ def _public_functions(ctx):
          'pictures, music, downloads, desktop); нет у ОС — папка в «Документах».', FUNCTION_NON_ATOMIC),
         ('set_working_directory_pf', api.set_working_directory_pf, 'Сменить рабочую папку {{global.working_dir}} '
          '(путь канонизуется и обязан быть папкой) → прежнее значение.', FUNCTION_NON_ATOMIC),
+        ('get_tree_entry_path', tree_scan.entry_path, 'Номер записи дерева файлов из кадров → {path, kind} (путь, '
+         'который принимают тулы модуля) или None; только память модели, без актов.', FUNCTION_ATOMIC),
     )
     from modules.files.public import binary, disks
     functions += tuple((name, function, description, FUNCTION_ASYNC if asynchronous else FUNCTION_NON_ATOMIC)

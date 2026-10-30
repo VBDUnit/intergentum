@@ -193,6 +193,20 @@ class TreeModel:
                 node = self._nodes.get(node.children.get(part))
             return None if node is None else node.id
 
+    def lineage(self, node_id):
+        """Запись → `(id корня, имена от корня, вид)`; нет такой — `None`. Имена — полные, не обрезанные для кадра."""
+        with self._held():
+            node = self._nodes.get(node_id)
+            if node is None:
+                return None
+            kind, names = node.kind, []
+            while node.parent != ROOT_PARENT:
+                names.append(node.name)
+                node = self._nodes.get(node.parent)
+                if node is None:
+                    return None
+            return node.id, tuple(reversed(names)), kind
+
     def kind_of(self, node_id):
         with self._held():
             node = self._nodes.get(node_id)

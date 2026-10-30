@@ -13,12 +13,13 @@
 import dataclasses
 
 from kernel.acts import names as act_names
+from kernel.entities.chunks import TextChunk
 from modules.files import fuzzy, markdown, state, texts
 from modules.files.public import binary
 from modules.files.tools import paths as pathing
 from modules.files.tools import textfile
-from modules.files.tools.common import (ABORT, GROUP_WRITING, RESTART, RESTARTED, TIMEOUT_HEAVY, argument, as_bool,
-                                        joined, locked, refuse, tool)
+from modules.files.tools.common import (ABORT, FORMAT_YAML, GROUP_WRITING, RESTART, RESTARTED, TIMEOUT_HEAVY, argument,
+                                        as_bool, as_format, data_answer, format_argument, joined, locked, refuse, tool)
 from modules.files.tools.reading import find_section
 
 
@@ -28,7 +29,9 @@ def _line_count(text):
 
 # --- целиком ---
 
-async def write_file(path, text, expect=None, encoding=None):
+async def write_file(path, text=None, content=None, expect=None, encoding=None, format=None):
+    form = as_format(format)
+    text = await _new_text(text, content)
     located = await pathing.locate_async(path, pathing.NEW, 'path')
     target = located.path
     async with locked(target):
@@ -41,7 +44,33 @@ async def write_file(path, text, expect=None, encoding=None):
             decoded = await textfile.file_format(target, encoding, found)
         data, codec = textfile.encoded(text, decoded, encoding)
         await textfile.write_bytes(target, data)
+        if form == FORMAT_YAML:
+            written = await textfile.info(target)
+            return data_answer(located, stamp=textfile.stamp(written, target), size=written.size,
+                               modified=textfile.moment(written.modified))
     return texts.text('written', path=target, lines=_line_count(text), size=len(data), codec=codec)
+
+
+async def _new_text(text, content):
+    """Новое содержимое `write_file`: ровно одно из `text` (строкой) и `content` (один чанк — большой текст из окна
+    едет чанком через мешок загрузок, а не копией в аргументах; канон gui «Редактор текстовых файлов»). Текстовый чанк
+    — его текст, бинарный — байты UTF-8, не больше `[tools].text_max_size`."""
+    if (text is None) == (not content):
+        raise refuse('text_or_content')
+    if text is not None:
+        return text
+    if len(content) != 1:
+        raise refuse('one_chunk', count=len(content))
+    chunk = content[0]
+    if isinstance(chunk, TextChunk):
+        return chunk.text
+    limit = state.SETTINGS.tools.text_max_size
+    if chunk.size > limit:
+        raise refuse('content_too_large', name=chunk.visible_name, size=chunk.size, limit=limit)
+    try:
+        return bytes(await chunk.read_all_async()).decode('utf-8')
+    except UnicodeDecodeError:
+        raise refuse('content_not_utf8', name=chunk.visible_name) from None
 
 
 async def create_file(path, text, encoding=None):
@@ -282,7 +311,10 @@ def descriptors():
              'пишется в своей кодировке, с его BOM и переводами строк. Для правки куска — edit_file.',
              'Overwrite a whole text file (create it when missing). An existing file keeps its encoding, BOM and '
              'line breaks. To change a piece — edit_file.',
-             (path, argument('text', 'новое содержимое', 'new content'), _expect(), _encoding()),
+             (path, argument('text', 'новое содержимое (или content)', 'new content (or content)', optional=True),
+              argument('content', 'или новое содержимое одним чанком: текстовым либо байтами UTF-8',
+                       'or the new content as one chunk: a text chunk or UTF-8 bytes', optional=True, kind='chunks'),
+              _expect(), _encoding(), format_argument()),
              reading=False, contract=RESTART),
         tool(create_file, GROUP_WRITING, 'Создать новый текстовый файл; уже существует — отказ.',
              'Create a new text file; refused when it exists.',

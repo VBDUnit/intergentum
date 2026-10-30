@@ -69,7 +69,8 @@ def _act(name):
     return state.CTX.kernel_get_act_atomic(name)
 
 
-def _flags(name, mode=None):
+def entry_flags(name, mode=None):
+    """Флаги записи как в кадре: скрытая (имя с точки), только чтение (нет ни одного права записи в `mode`)."""
     flags = tree_model.FLAG_HIDDEN if name.startswith('.') else 0
     if mode is not None and not mode & 0o222:
         flags |= tree_model.FLAG_READONLY
@@ -101,6 +102,44 @@ def _join(root, parts):
         return root.path
     separator = '/' if root.key != WORKDIR_KEY else os.sep
     return root.path.rstrip('/\\') + separator + separator.join(parts)
+
+
+def _root_of_node(node_id):
+    for root in state.TREE_ROOTS.values_snapshot():
+        if root.node == node_id:
+            return root
+    return None
+
+
+def entry_path(entry_id):
+    """Публичная функция `get_tree_entry_path` (письмо сессии gui 30.10): номер записи дерева из кадров → `{path,
+    kind}` — путь в том виде, который принимают тулы модуля (рабочая папка — путь ОС, том — путь тома), вид как в
+    записи кадра; записи нет (удалена, устарела, дерево не живёт) — `None`. Только память модели под её замком — без
+    актов и без ФС, поэтому зовётся и из-под замка ядра. Прав не обходит: дальше читают и пишут тулы."""
+    if not running() or isinstance(entry_id, bool) or not isinstance(entry_id, int):
+        return None
+    found = state.TREE.lineage(entry_id)
+    if found is None:
+        return None
+    root_id, parts, kind = found
+    root = _root_of_node(root_id)
+    if root is None:
+        return None
+    return {'path': _join(root, parts), 'kind': kind}
+
+
+def entry_id_of(path):
+    """Путь, как его разложили тулы (`located.path`) → номер записи дерева или `None` (вне корней, нет в модели)."""
+    if not running():
+        return None
+    wanted = path.replace('\\', '/').rstrip('/')
+    for root in state.TREE_ROOTS.values_snapshot():
+        base = root.path.replace('\\', '/').rstrip('/')
+        if wanted == base:
+            return root.node
+        if wanted.startswith(base + '/'):
+            return state.TREE.resolve(root.node, _parts(wanted[len(base) + 1:]))
+    return None
 
 
 def wanted_roots():
@@ -244,11 +283,12 @@ async def _scan(root, folder_id, parts):
         relative = _parts(entry.path)
         if not relative:
             continue
-        kind = _kind_of(entry)
+        kind = entry_kind(entry)
         if kind is None:
             continue
         listings.setdefault(relative[:-1], {})[relative[-1]] = (
-            kind, entry.size or 0, 0, 0 if entry.mtime_ns is None else entry.mtime_ns // NS_PER_US, _flags(relative[-1]))
+            kind, entry.size or 0, 0, 0 if entry.mtime_ns is None else entry.mtime_ns // NS_PER_US,
+            entry_flags(relative[-1]))
         if kind == tree_model.DIR:
             listings.setdefault(relative, {})
     pending = [((), folder_id)]
@@ -258,7 +298,9 @@ async def _scan(root, folder_id, parts):
         pending.extend((relative + (name,), child) for name, child in folders.items())
 
 
-def _kind_of(entry):
+def entry_kind(entry):
+    """Вид записи обхода или перечня папки (`TreeEntry`, `DirEntry`): папка, файл, иное (ссылка, устройство);
+    исчезнувшая или недоступная — `None`."""
     if entry.is_dir:
         return tree_model.DIR
     if entry.is_file:
@@ -338,7 +380,7 @@ async def _look(root, parts):
     known = state.TREE.child(parent, parts[-1])
     was_dir = known is not None and state.TREE.kind_of(known) == tree_model.DIR
     node_id = state.TREE.put(parent, parts[-1], kind, 0 if info.is_dir else info.size, _micros(info.created),
-                             _micros(info.modified), _flags(parts[-1], info.mode))
+                             _micros(info.modified), entry_flags(parts[-1], info.mode))
     if node_id is not None and kind == tree_model.DIR and not was_dir:
         await _scan(root, node_id, parts)               # папку могли перенести внутрь целиком — её содержимое
 

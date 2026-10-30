@@ -13,8 +13,9 @@ from modules.files.public import binary
 from modules.files.schema import HASH_ALGORITHMS
 from modules.files.tools import paths as pathing
 from modules.files.tools import textfile
-from modules.files.tools.common import (GROUP_READING, RESTART, TIMEOUT_HEAVY, Refusal, argument, as_bool, as_choice,
-                                        as_int, context_argument, joined, refuse, tool, world_text)
+from modules.files.tools.common import (FORMAT_YAML, GROUP_READING, RESTART, TIMEOUT_HEAVY, Refusal, argument, as_bool,
+                                        as_choice, as_format, as_int, context_argument, data_answer, format_argument,
+                                        joined, refuse, tool, world_text)
 
 COMPRESS = 'Из содержимого {{path}} оставь только то, что нужно для: {{context}}'
 COMPRESS_SECTION = 'Из раздела «{{section}}» файла {{path}} оставь только то, что нужно для: {{context}}'
@@ -54,10 +55,26 @@ async def _read_one(path_text, max_len, numbers, encoding, with_stamp=False):
     return joined(_header(located, decoded, found, with_stamp), body, tail)
 
 
-async def read_file(path, max_len=None, line_numbers=None, context=None, stamp=None, encoding=None):
+async def read_file(path, max_len=None, line_numbers=None, context=None, stamp=None, encoding=None, format=None):
     limit = as_int('max_len', max_len if max_len is not None else state.SETTINGS.tools.read_max_len, low=1)
+    if as_format(format) == FORMAT_YAML:
+        return await _read_data(path, limit, encoding)
     with_stamp = as_bool('stamp', stamp) if stamp is not None else False
     return await _read_one(path, limit, _numbers(line_numbers), encoding, with_stamp)
+
+
+async def _read_data(path_text, limit, encoding):
+    """Ответ данными (письмо сессии gui 30.10, редактор текстовых файлов): текст без номеров строк и всё, чтобы
+    сохранить файл так же, — кодировка, переводы строк, BOM — и штамп для `expect`, снятые на том же чтении.
+    Бинарный файл — отказ с `not_text`: окно покажет его двоичным."""
+    located = await pathing.locate_async(path_text, pathing.READ, 'path')
+    decoded, found = await textfile.read_text(located.path, encoding)
+    values = dict(text=decoded.text[:limit], encoding=decoded.codec, newline=decoded.newline, bom=bool(decoded.bom),
+                  stamp=textfile.stamp(found, located.path), size=found.size,
+                  modified=textfile.moment(found.modified), truncated=len(decoded.text) > limit)
+    if decoded.damaged:
+        values['damaged'] = True
+    return data_answer(located, **values)
 
 
 async def read_file_part(path, from_percent, len_percent, context=None, encoding=None):
@@ -285,7 +302,7 @@ def descriptors():
               argument('stamp', 'true — шапкой ответа кодировка, переводы строк, BOM и штамп для expect',
                        'true — the answer starts with the encoding, line breaks, BOM and the stamp for expect',
                        optional=True, default=False),
-              _encoding()), reading=True, contract=RESTART, compress=COMPRESS),
+              _encoding(), format_argument()), reading=True, contract=RESTART, compress=COMPRESS),
         tool(read_file_part, GROUP_READING, 'Прочитать примерный кусок файла по процентам длины: быстро, но '
              'неточно — для больших файлов.', 'Read an approximate piece of a file by percent of its length: fast '
              'but inexact — for big files.',
