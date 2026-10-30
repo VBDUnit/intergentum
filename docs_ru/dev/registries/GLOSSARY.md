@@ -8,14 +8,14 @@
 | Классы ядра | 32 |
 | Глобальные переменные ядерного сегмента | 5 |
 | Акты внешнего взаимодействия | 151 |
-| Утверждения | 226 |
+| Утверждения | 227 |
 | Эффекторы | 54 |
 | Тулы | 239 |
 | События смысловые | 44 |
 | События производные | 173 |
 | События модулей | 26 |
 | Ключи меты | 92 |
-| Настройки | 513 |
+| Настройки | 512 |
 | Оповещения | 232 |
 | Модули | 43 |
 | **Конфликты** | **46** |
@@ -728,6 +728,7 @@ _`<неймспейс>.<проверка>`_
 | `image.size_multiple_of` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `image.width_in_range` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `image.width_multiple_of` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
+| `image.within_model_limits` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `list.at_least_n` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
 | `list.concatenated_asserts` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
 | `list.each` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
@@ -1775,7 +1776,6 @@ _из §13 арх-доков модулей_
 | `limits.variants_per_declaration` | docs_ru/canon/architecture/modules/architecture_module_hints.md | — |  |
 | `limits.window_uploads_max` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `limits.word_bytes` | docs_ru/canon/architecture/modules/architecture_module_safe_shell.md | — |  |
-| `limits_image.default_format` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `limits_image.max_bytes` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `limits_image.max_pixels` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `limits_image.max_side` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |

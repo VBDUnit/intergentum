@@ -17,12 +17,17 @@ gui делает сам (`ActionClosedError`); с декоратором его 
 import asyncio
 
 from kernel.notifications import SEVERITY_WARNING
+from kernel.render import TextRenderOptions
 
 from modules.gui import state
 from modules.gui import texts
 from modules.gui.server import channel
 from modules.gui.server.calls import DONE, REFUSED
 from modules.gui.server.commands import TOOL, Refused
+
+#: Рендер текста агенту без задачи: шаблон выбирает язык условием по `global.kernel_language` — подстановка
+#: глобальных у рендера ядра по умолчанию выключена, без неё условие всегда ложно (приветствие всегда английское).
+EMPTY_TASK_RENDER = TextRenderOptions(substitute_globals=True)
 
 INTERROOM = 'interroom'
 
@@ -188,7 +193,7 @@ class ToolIntents:
             settings = state.SETTINGS.create_agent
             if self._server.agents_in_zone() > settings.empty_max:
                 raise Refused('task_required')
-            task = self._ctx.kernel_try_render_text_non_atomic(settings.empty_task)
+            task = self._ctx.kernel_try_render_text_non_atomic(settings.empty_task, None, EMPTY_TASK_RENDER)
             if not task:
                 self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.empty_task_invalid', None)
                 raise Refused('bad_empty_task')

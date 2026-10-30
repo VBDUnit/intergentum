@@ -13,7 +13,9 @@
 не тому, кто быстрее поднялся. Подъём после смерти (вызов аватара мёртвого сервера) синхронизирует аватары сам.
 """
 import dataclasses
+import os
 
+from kernel.acts import names as act_names
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.clock import ClockWaitAbandonedError
 from kernel.tools import ToolChanges, ToolNotFoundError
@@ -76,6 +78,10 @@ class McpServerManager:
         self.order = ()
         self._reloads = Rerun()
         self.statuses = StatusWriter(self, notify_text)
+        #: Импорты чужих клиентов для строки состояния (`status.import_statuses`): причина по непрочитанному файлу
+        #: включённого импорта и имена серверов в файле выключенного — путь → значение.
+        self.import_errors = {}
+        self.import_servers = {}
 
     def _sane(self):
         return self.ctx.is_alive
@@ -332,7 +338,9 @@ class McpServerManager:
                 errors = {}
                 entries = loading.read_configs(self.ctx, state.ADAPTERS, loading.config_files(self.settings), errors)
                 await self.reconfigure_async(entries)
-                await self.update_import_status_async(entries, errors)
+                self.import_errors = errors
+                self.import_servers = self._peek_disabled_imports()
+                self.statuses.schedule()
                 if self._reloads.finish(mark):
                     finished = True
                     return None
@@ -399,21 +407,28 @@ class McpServerManager:
                     self.ctx.kernel_spawn_task_non_atomic(self._delete_async, avatar.name,
                                                           name=f'mcp: снятие аватара {avatar.name}')
 
-    async def update_import_status_async(self, entries, errors):
-        """Состояние сущностей импорта (`[imports.<клиент>].status`, только чтение для человека): подключено N
-        серверов / ошибка / найдено и выключено. Пишется, только если изменилось."""
-        changes = {}
-        for name, entry in self.settings.imports.items():
-            if entry.enabled:
-                count = sum(1 for file, _config in entries if file == entry.path)
-                status = self._text('import_error', reason=errors[entry.path]) if entry.path in errors else \
-                    self._text('import_connected', count=count)
-            else:
-                status = self._text('import_found')
-            if status != entry.status:
-                changes[(IMPORTS, name, 'status')] = status
-        if changes:
-            await own_settings.write_async(self.ctx, changes)
+    def _peek_disabled_imports(self):
+        """Имена серверов в файлах выключенных импортов — только для строки состояния (решение владельца 30.10: человек
+        видит, что в файле, прежде чем включить; подключения нет). Файл не прочитан или не узнан — имён нет, без
+        оповещений: ошибкой это станет, только когда импорт включат."""
+        from modules.mcp_tools import state
+        from modules.mcp_tools.configs import loading
+        from modules.mcp_tools.configs.adapters import parse_config
+        from modules.mcp_tools.configs.model import ConfigError
+        from modules.mcp_tools.transports.base import HINTS
+        reader = self.ctx.kernel_get_act_atomic(act_names.FS_FILE_READ_ACT_NAME)
+        found = {}
+        for entry in self.settings.imports.values():
+            if entry.enabled or not entry.path or entry.path in found:
+                continue
+            full = loading.resolve(entry.path)
+            try:
+                text = reader.run(full, hints=HINTS).value.decode('utf-8-sig')
+                _, servers = parse_config(state.ADAPTERS, text, os.path.basename(full), entry.path)
+            except (OSError, UnicodeDecodeError, ConfigError):
+                continue
+            found[entry.path] = tuple(server.name for server in servers)
+        return found
 
     async def discover_async(self):
         """Поиск клиентов MCP на машине (Р4): новый найденный — выключенная сущность `[imports.<клиент>]` с путём.
@@ -426,6 +441,7 @@ class McpServerManager:
                                                   'status': self._text('import_found')}
         if create:
             await own_settings.write_async(self.ctx, create=create)
+            self.schedule_reload()          # имена серверов в найденных файлах — в строку состояния
         return None
 
     def retry_inputs(self):

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Импорт конфигов чужих клиентов и слежение за файлами (ТЗ модуля М5–М6; Р4, Р12): найденный клиент — выключенная
-сущность `[imports.<клиент>]` (его файл не читается); включили — серверы подключаются, статус «подключено»; правка
+сущность `[imports.<клиент>]` (его серверы не подключаются, в состоянии — их имена); включили — серверы подключаются, статус «подключено»; правка
 файла конфигов на ходу — новый сервер поднимается, изменённый переподнимается, пропавший снимается вместе с
 аватарами. Домашняя папка — временная (подмена окружения на время теста)."""
 import contextlib
@@ -43,11 +43,16 @@ class ImportsTest(McpStandCase):
         self.assertTrue(found, self.settings_text()[-600:])
         self.assertIn('title = "LM Studio"', self.settings_text(), 'человеческое название клиента')
         manager = importlib.import_module('modules.mcp_tools.state').MANAGER
-        self.assertEqual(manager.order, ('ref',), 'чужие файлы не читаются, пока сущность выключена')
+        self.assertEqual(manager.order, ('ref',), 'серверы выключенного импорта не подключаются')
+        self.assertTrue(await self.wait_for(lambda: 'found, off — servers: lm' in self.settings_text()
+                                            and 'found, off — servers: cur' in self.settings_text()),
+                        'в состоянии выключенного — имена серверов его файла (решение владельца 30.10)')
         await self.write_settings_async({('imports', 'lmstudio', 'enabled'): True})
         await self.wait_tools('mcp_echo')
         self.assertEqual(dict(self.tool('mcp_echo').meta)['mcp.config'], 'lm')
-        self.assertTrue(await self.wait_for(lambda: 'servers connected: 1' in self.settings_text()), 'статус')
+        self.assertTrue(await self.wait_for(lambda: 'servers connected: 1 — lm (' in self.settings_text()
+                                            and 'echo' in self.settings_text().split('servers connected: 1 — lm (')[1]
+                                            .split(')')[0]), 'статус включённого — сервер с его тулами')
         self.assertEqual(manager.order, ('ref', 'lm'))
 
 
