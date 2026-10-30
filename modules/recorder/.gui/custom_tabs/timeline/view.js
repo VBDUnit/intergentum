@@ -5,8 +5,8 @@
    Сверху вниз:
    - «Система работает / приостановлена» (на паузе мигает) и одна кнопка «Приостановить / Продолжить работу»;
    - точки останова: список (сработавшая горит до снятия паузы), вкл/выкл, удалить; форма новой точки;
-   - «Запись не идёт / Идёт запись» (мигает) и кнопка «Запись» (красная окружность) / «Запись…» (красный круг, точки
-     бегут каждые 0.3 с);
+   - «Запись не идёт / Идёт запись» (мигает) и кнопка «⭕ Запись» / «🔴 Запись идёт» (решение архитектора 30.10); подписи широких кнопок —
+     слева;
    - готовые записи; «Сейчас отображается: реальное состояние / запись» (запись — мигает). Выбрал запись — окно
      переходит к показу записи и появляются ◁ ползунок ▷ ×, дата-время кадра и номер, «Вернуться сюда» и «Завершить
      воспроизведение». ◁ ▷: щелчок — кадр, удержание — перемотка с ускорением; ползунок — точно, модулю уходит итог.
@@ -31,6 +31,7 @@ const TX = {
   notRecording: { ru: 'Запись не идёт', en: 'Not recording' },
   recordingNow: { ru: 'Идёт запись', en: 'Recording' },
   record: { ru: 'Запись', en: 'Record' },
+  recordOn: { ru: 'Запись идёт', en: 'Recording' },
   recordings: { ru: 'Готовые записи', en: 'Recordings' },
   noRecordings: { ru: 'Записей нет', en: 'No recordings' },
   showing: { ru: 'Сейчас отображается:', en: 'Now showing:' },
@@ -81,6 +82,7 @@ const STYLE = `
 .rt__blink { animation: rt-blink 1s steps(2, start) infinite; }
 @keyframes rt-blink { to { visibility: hidden; } }
 .rt__wide > * { width: 100%; }
+.rt__wide .ctrl-btn, .rt__grow .ctrl-btn { justify-content: flex-start; }
 .rt__row { display: flex; align-items: center; gap: var(--sp-2, 8px); flex-wrap: wrap; }
 .rt__grow { flex: 1; min-width: 120px; }
 .rt__grow > * { width: 100%; }
@@ -137,6 +139,7 @@ export function mount(host, api) {
   let dragging = false;
   let busy = false;
   let restoring = false;             // окно уже смотрит запись (вкладку открыли заново) — подтянуть кадр
+  let leaving = false;               // окно вышло из записи по нашему ответу, а модель с watching ещё старая
 
   // --- статус системы ---
   const sysBlock = el('div', 'rt__block', root);
@@ -161,8 +164,6 @@ export function mount(host, api) {
   const recRow = el('div', 'rt__wide', recBlock);
   const recBtn = lease(Button);
   recBtn.mount(recRow, { label: '', onClick: () => act(model.recording ? 'record_stop' : 'record_start') });
-  let dots = 1;
-  const dotsTimer = setInterval(() => { dots = dots % 3 + 1; if (model.recording) paintRecord(); }, 300);
 
   // --- готовые записи и просмотр ---
   const listBlock = el('div', 'rt__block', root);
@@ -186,7 +187,7 @@ export function mount(host, api) {
   const playRow = el('div', 'rt__row', play);
   const hereBox = el('div', 'rt__grow', playRow);
   const hereBtn = lease(Button);
-  hereBtn.mount(hereBox, { label: '', onClick: () => act('play_return_here').then(() => { shown = null; paint(); }) });
+  hereBtn.mount(hereBox, { label: '', onClick: () => call('play_return_here').then(take) });
   const stopBox = el('div', 'rt__grow', playRow);
   const stopBtn = lease(Button);
   stopBtn.mount(stopBox, { label: '', variant: 'ghost', onClick: () => call('play_close').then(take) });
@@ -229,8 +230,8 @@ export function mount(host, api) {
   // ответ просмотра: { playback, frame, interface } | { playback: null }
   function take(value) {
     if (value === undefined) return;
-    if (value && 'playback' in value && value.playback === null) shown = null;
-    else if (value && value.playback) shown = value;
+    if (value && 'playback' in value && value.playback === null) { shown = null; leaving = true; }
+    else if (value && value.playback) { shown = value; leaving = false; }
     paint();
   }
 
@@ -335,7 +336,7 @@ export function mount(host, api) {
     const on = !!model.recording;
     recHead.textContent = tx(on ? 'recordingNow' : 'notRecording');
     recHead.classList.toggle('rt__blink', on);
-    recBtn.update({ label: on ? `🔴 ${tx('record')}${'.'.repeat(dots)}` : `⭕ ${tx('record')}`, variant: on ? 'danger' : 'primary' });
+    recBtn.update({ label: on ? `🔴 ${tx('recordOn')}` : `⭕ ${tx('record')}`, variant: on ? 'danger' : 'primary' });
     const storage = model.storage;
     if (storage && storage.ok === false) note.textContent = tx('storage') + (storage.reason || '');
   }
@@ -349,8 +350,9 @@ export function mount(host, api) {
   }
 
   function paintPlayback() {
-    const watching = myWatch();
-    if (!watching) shown = null;                     // окно вышло из записи (кнопкой вкладки, плашкой gui, gone)
+    let watching = myWatch();
+    if (!watching) { shown = null; leaving = false; } // окно вышло из записи (кнопкой вкладки, плашкой gui, gone)
+    if (leaving) watching = null;                    // ответ «вышли» пришёл раньше модели — модели не верим
     if (watching && !shown && !restoring) {
       restoring = true;
       call('play_seek', { position: watching.at }).then((v) => { restoring = false; take(v); });
@@ -372,7 +374,7 @@ export function mount(host, api) {
   function paintList() {
     listHead.textContent = tx('recordings');
     listBox.textContent = '';
-    const watching = myWatch();
+    const watching = leaving ? null : myWatch();
     if (!recordings.items.length) { el('div', 'rt__mut', listBox).textContent = tx('noRecordings'); return; }
     for (const r of recordings.items) {
       const on = watching && watching.recording === r.id;
@@ -415,7 +417,6 @@ export function mount(host, api) {
   return {
     destroy() {
       offState(); offLang();
-      clearInterval(dotsTimer);
       stopPrev(); stopNext();
       for (const off of offs) off();
       for (const row of bpRows) { Toggle.release(row.toggle); Button.release(row.del); }
