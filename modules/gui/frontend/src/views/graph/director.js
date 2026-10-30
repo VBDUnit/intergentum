@@ -10,7 +10,9 @@
    1. Интерес (rankRegions — чистая функция, тесты). События греют активности («жар», полураспад HALF_MS); области:
       solo — агент, который много делает (и его горячие тулы); dialog — пара, пишущая друг другу (a — автор последнего
       письма, b — адресат); brood — родитель и только что родившиеся дети (всплеск рождений — «внезапное», p3); crowd —
-      комната, где горячо у нескольких (кучно вокруг самого горячего). Очки — жар × вес вида × новизна.
+      комната, где горячо у нескольких и они при этом пишут (идёт генерация — мета модуля инференса inference.phase;
+      жар один не годится: его дают и полученное письмо, и рождение — спящий агент считался «активным», владелец 30.10;
+      кучно вокруг самого горячего). Очки — жар × вес вида × новизна.
    2. Эпизод — какую область показывать. Темп мира (тихо / норма / кипит) задаёт длины эпизодов. Уйти раньше времени —
       только на границе плана и если новая область интереснее текущей в K раз и выше порога (гистерезис; порог после
       смены поднят и затухает). Следующую берём не жадно, а случайно из трёх лучших (softmax) — против пинг-понга; на
@@ -98,6 +100,9 @@ const GUI_RETELL_MS = 12000;
 const CALM_LEAVE_MS = 3500;
 const NEWCOMER_WAIT_MS = 8000;          // первого новенького ждём, пока развернётся его карточка, не дольше            // «всё тихо» прерывается появившимся интересным не раньше стольких после прилёта           // стоим на GUI — в «рассказе» фраза сменяется так часто
 const STORY_KEY = 'fmaos.director.story';   // режим субтитров: '1' — рассказ, '0' — события
+// Субтитр сцены — не на каждую смену сцены, а с этой вероятностью (владелец, 30.10: на каждую — надоедает). Решается
+// один раз на эпизод; события внутри сцены (ушёл агент) и смена режима субтитров человеком — как прежде.
+const SUB_CHANCE = 1 / 3;
 const SUB_SWAP_MS = 440;              // субтитр гаснет столько, прежде чем смениться (transition .director-sub)
 
 const lerp = (a, b, k) => a + (b - a) * k;
@@ -168,9 +173,9 @@ export function rankRegions(snap) {
     push('brood', 'brood:' + br.id, [br.id, ...br.kids.slice(-BROOD_MAX)], br.h, { a: br.id, n: br.kids.length });
     if ((br.burst || 0) >= P3_BURST) out[out.length - 1].p3 = true;   // всплеск рождений — внезапное (может прервать план)
   }
-  // crowd — комната, где горячо у нескольких
+  // crowd — комната, где горячо у нескольких пишущих (busy: false — агент сейчас не генерирует; нет поля — не известно)
   const byRoom = new Map();
-  for (const g of snap.agents) { const h = heat(g.id); if (h < MIN.crowdAgent) continue; if (!byRoom.has(g.room)) byRoom.set(g.room, []); byRoom.get(g.room).push([g.id, h]); }
+  for (const g of snap.agents) { const h = heat(g.id); if (h < MIN.crowdAgent || g.busy === false) continue; if (!byRoom.has(g.room)) byRoom.set(g.room, []); byRoom.get(g.room).push([g.id, h]); }
   for (const [room, list] of byRoom) {
     if (list.length < CROWD_MIN_AGENTS) continue;
     list.sort((p, q) => q[1] - p[1]);
@@ -210,6 +215,8 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
   let autoArm = true;                // новый мир: включиться самому, если он из одной GUI (решается один раз)
   let pulseSeen = null;              // { from, to, t } последний импульс — для склейки на действии
 
+  // агент пишет — идёт генерация: полулокальная мета модуля инференса inference.phase (любая фаза; нет ключа — не пишет)
+  const generating = (meta) => !!meta && meta.some((e) => e[2] === 'inference' && e[1] === 'inference.phase' && typeof e[3] === 'string');
   const idOf = (slot) => (slot >= 0 && A.present[slot] ? A.id[slot] : null);
   const alive = (slot) => A.present[slot] && mirror.alive(slot);
   const nodeOf = (id) => binding.nodeOfActivity(id);
@@ -256,7 +263,7 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
       const id = A.id[a];
       if (!isCard(id)) continue;   // узелки и тела, ещё летящие к месту, — не герои обычных сцен
       cards.push(id);
-      if (A.kind[a] === KIND.AGENT) agents.push({ id, room: idOf(A.room[a]) });
+      if (A.kind[a] === KIND.AGENT) agents.push({ id, room: idOf(A.room[a]), busy: generating(A.meta[a]) });
       else if (A.kind[a] === KIND.TOOL) {
         const e = idOf(A.emitter[a]);
         if (e) tools.push({ id, emitter: e });
@@ -356,8 +363,9 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
   // подпись события — текстом интерфейса; строка модуля — на языке окна (при смене языка show перепишет её сама)
   const sayLine = (l, pf) => show(() => (l.text ? pickTitle(l.text, Lang.current(), '') : t(l.key, pf ? pf() : l.params)));
   // «рассказ»: фраза плана — когда камера прилетела; нечего сказать — подпись области по-старому
-  function tell(now) {
+  function tell(now, force = false) {
     ep.told = true; ep.toldAt = now;
+    if (ep.mute && !force) { show(null); return; }
     const r = ep.region;
     const born = r.info && r.info.born && !ep.bornTold ? (r.info.born === 'agent' ? 'bornAgent' : 'bornTool') : null;   // новость — один раз за эпизод
     if (born) ep.bornTold = true;
@@ -435,6 +443,11 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
     return true;
   }
 
+  // подпись новой сцены: молчит ли эпизод — жребий SUB_CHANCE; «рассказ» скажет фразу, когда камера прилетит (tell)
+  function sceneCaption() {
+    ep.mute = rng.next() >= SUB_CHANCE;
+    if ((story && teller) || ep.mute) show(null); else say(ep.region);
+  }
   function startEpisode(region, now, busy) {
     if (ep && ep.region.key !== region.key) { shown.set(ep.region.key, now); prevKey = ep.region.key; prevLeftAt = now; }
     episodes++;
@@ -449,7 +462,7 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
       const fly = f ? op.go(f, true) : op.overview(true);
       const dur = (region.calm ? 10000 : 5000) * tier(TIER.shotK, busy);
       ep = { region, shots: [], i: 0, epStart: now, shotStart: now, arriveAt: now + fly, shotEnd: now + fly + dur, drifted: true, spec: { size: 'WS' } };
-      if (story && teller) show(null); else say(region);
+      sceneCaption();
       wake();
       return;
     }
@@ -459,7 +472,7 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
     recentIdioms = [idiom.id, ...recentIdioms].slice(0, 2);
     ep = { region, idiom: idiom.id, shots: idiom.shots, i: 0, epStart: now };
     floor = FLOOR_MIN * 1.5; floorAt = now;
-    if (story && teller) show(null); else say(region);
+    sceneCaption();
     if (!playShot(now, true, busy)) ep = null;
   }
 
@@ -512,7 +525,7 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
     const f = op.frameOf([i], 'MS'), fly = f ? op.go(f, true) : 0;
     ep = { region: { type: 'gui', key: 'gui', ids: [id], info: {}, score: 0, heat: 0 }, shots: [], i: 0, epStart: now, shotStart: now,
       arriveAt: now + fly, shotEnd: Infinity, drifted: true, spec: { size: 'MS' }, nodes: [i], frame: f, catches: 0, lookAt: 0, who: [id], told: false };
-    if (story && teller) show(null); else say(ep.region);
+    sceneCaption();
     wake();
   }
   const overviewRegion = (calm) => ({ type: 'overview', key: 'overview', ids: [], score: 0, heat: 0, calm });
@@ -662,7 +675,7 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
       if (v === story) return;
       story = v;
       try { localStorage.setItem(STORY_KEY, v ? '1' : '0'); } catch (e) { /* без памяти */ }
-      if (ep && on) { if (story && teller) tell(performance.now()); else say(ep.region); }
+      if (ep && on) { if (story && teller) tell(performance.now(), true); else say(ep.region); }
       for (const fn of storySubs) fn(story);
     },
     toggleStory() { this.setStory(!story); },

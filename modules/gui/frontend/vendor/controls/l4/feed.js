@@ -384,6 +384,9 @@ export class Feed {
     const row = this.rowOfMsg(i);
     if (row < 0 || this.rows[row].kind === 'svc') return;
     this.reel.setWeight(row, weightOf(this.msgs[i]));
+    // Вне окна — высота устарела, замера не будет: забыть. В окне — перемонтаж
+    // со старым замером до нового (без кадра оценки, Л-40).
+    this.reel.forgetRow(row);
     this.reel.invalidateRow(row);
   }
 
@@ -402,8 +405,9 @@ export class Feed {
       if (this.lod === 1 && h.__txt) for (let k = 0; k < h.__txt.length; k++) this._unbar(h.__txt[k]);
     }
     // Невидимой строке высоту никто не перемерит — забыть кэш (тумб станет
-    // оценочным до её следующего появления в окне).
-    else if (!h) this.reel.invalidateRow(row);
+    // оценочным до её следующего появления в окне). Житель окна держит
+    // прежний замер до нового (Л-40).
+    else if (!h) this.reel.forgetRow(row);
     Ticker.request();
   }
 

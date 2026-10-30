@@ -239,7 +239,7 @@ class Broadcaster:
     def send_personal(self, session, block):
         """Личное уведомление сессии — в её текущий поток. Потока нет (обрыв, переподключение) — блок не доходит: всё
         личное, что окну нужно знать и после обрыва, повторяется при подключении (`replay_results`, ожидания и
-        воспроизведение — `GuiServer.connected`)."""
+        подмена мира — `GuiServer.connected`)."""
         outbox = session.outbox
         if outbox is not None:
             outbox.enqueue(block)

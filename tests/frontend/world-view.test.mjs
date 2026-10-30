@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-// Окно показывает запись модуля (решение владельца 30.10): ядро контура 1 на макете потока. Вкладка «перемотка»
-// открыта — модуль-образец пишет кадры мира; «смотреть» — мир окна из кадров записи (не меняется, пока живой идёт),
+// Окно показывает мир модуля вместо живого (решение владельца 30.10): ядро контура 1 на макете потока. Вкладка
+// «перемотка» открыта — модуль-образец пишет кадры мира; «смотреть» — мир окна из кадров модуля (не меняется, пока живой идёт),
 // состояния модулей (пульты) при этом живые; «к живому миру» — снова живой мир.
-// Запуск: node tests/frontend/playback.test.mjs
+// Запуск: node tests/frontend/world-view.test.mjs
 import { createCore } from '../../modules/gui/frontend/src/world/core.js';
 import { INTENT, NOTICE } from '../../modules/gui/frontend/src/stream/command/schema.js';
 
@@ -32,23 +32,23 @@ const liveWorld = last().world;
 
 const r1 = await cmd(INTENT.CUSTOM_TAB_CALL, { ...TAB, op: 'watch', args: {} });
 const answer = r1.value && r1.value.value;
-check(r1.status === 'done' && answer && answer.playback && answer.playback.recording === 'demo', 'ответ модуля несёт playback', JSON.stringify(answer));
+check(r1.status === 'done' && answer && answer.world_view && answer.world_view.source === 'demo' && answer.world_view.banner && answer.world_view.button, 'ответ модуля несёт world_view с надписью и кнопкой', JSON.stringify(answer));
 await sleep(400);
-check(notices.some((n) => n.kind === NOTICE.PLAYBACK && n.value && n.value.module === 'timeline_demo'), 'окну — уведомление playback');
-check(last().world !== liveWorld, 'мир окна — новый (запись)');
+check(notices.some((n) => n.kind === NOTICE.WORLD_VIEW && n.value && n.value.module === 'timeline_demo' && n.value.banner), 'окну — уведомление world_view');
+check(last().world !== liveWorld, 'мир окна — новый (мир модуля)');
 const a1 = acts();
 const tabBefore = packs.filter((p) => p.modules && p.modules.frames && p.modules.frames.some(([n]) => n === 'timeline_demo')).length;
 await sleep(600);
-check(acts() === a1, 'мир записи стоит, пока живой идёт', `${a1} → ${acts()}`);
+check(acts() === a1, 'мир модуля стоит, пока живой идёт', `${a1} → ${acts()}`);
 const tabAfter = packs.filter((p) => p.modules && p.modules.frames && p.modules.frames.some(([n]) => n === 'timeline_demo')).length;
 check(tabAfter > tabBefore, 'пульт модуля живой: его состояние идёт из живого мира', `${tabBefore} → ${tabAfter}`);
-check(a1 > 0, 'в записи есть мир', a1);
+check(a1 > 0, 'в кадрах модуля есть мир', a1);
 
 const recWorld = last().world;
-const r2 = await cmd(INTENT.PLAYBACK_LEAVE, {});
+const r2 = await cmd(INTENT.WORLD_VIEW_LEAVE, {});
 check(r2.status === 'done', 'к живому миру — принято');
 await sleep(500);
-check(notices.some((n) => n.kind === NOTICE.PLAYBACK && (!n.value || !n.value.module)), 'окну — playback пустой (живой мир)');
+check(notices.some((n) => n.kind === NOTICE.WORLD_VIEW && (!n.value || !n.value.module)), 'окну — world_view пустой (живой мир)');
 check(last().world !== recWorld, 'мир окна — снова новый (живой)');
 const a2 = acts();
 await sleep(600);

@@ -53,10 +53,16 @@ export const kernelLangTexts = defineTexts('kernelLang', {
   'reason.other': { en: '{text}', ru: '{text}' },
 });
 
-// окно показывает запись модуля вместо живого мира (app/playback.js)
-export const playbackTexts = defineTexts('playback', {
-  showing: { en: 'Now showing: recording', ru: 'Сейчас отображается: запись' },
+// окно показывает мир модуля вместо живого (app/world-view.js); надпись и кнопку задаёт модуль, здесь — запасные
+export const worldViewTexts = defineTexts('worldView', {
+  banner: { en: 'The window shows the world of module {module}', ru: 'Окно показывает мир модуля {module}' },
   back: { en: 'To the live world', ru: 'К живому миру' },
-  backHint: { en: 'Stop showing the recording and return to the current state of the system', ru: 'Перестать показывать запись и вернуться к текущему состоянию системы' },
-  blocked: { en: 'the window shows a recording — the world cannot be changed from it', ru: 'окно показывает запись — менять мир из неё нельзя' },
+  backHint: { en: 'Return the window to the current state of the system', ru: 'Вернуть окно к текущему состоянию системы' },
+  blocked: { en: 'the window shows a module world — the live world cannot be changed from it', ru: 'окно показывает мир модуля — менять живой мир из него нельзя' },
+});
+
+// связи с бекендом нет (app/link-banner.js)
+export const linkTexts = defineTexts('link', {
+  offline: { en: 'No connection to the backend — reconnecting…', ru: 'Нет связи с бекендом — переподключаюсь…' },
+  offlineHint: { en: 'The window tries again every few seconds; the world on screen is the last one received', ru: 'Окно пробует снова каждые несколько секунд; на экране — последний полученный мир' },
 });

@@ -26,9 +26,12 @@ export const NAME_MAX = 512;                 // предел длины пост
 const FS_DISK_MS = 60000;                    // публичный диск подключается через минуту после старта
 const READ_MAX = 256 * 1024;                 // кусок fs_read за раз
 const TEXT_MAX = 10 * 1024 * 1024;           // запись текста больше — отказ too_large
-const F_HIDDEN = 1, F_READONLY = 2, F_CUT = 4;
+const F_HIDDEN = 1, F_READONLY = 2, F_CUT = 4, F_SEALED = 8;
 
 const enc = new TextEncoder();
+// Описание папки (решение владельца 30.10; читает модуль файлов): записи модуля-образца «перемотка» — запечатанные
+// папки со своим значком (внутрь модуль файлов не ходит, в дереве они как файлы)
+const RECORDING_ICON = enc.encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#c08a2d" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8" cy="12" r="2.5"/><circle cx="16" cy="12" r="2.5"/><path d="M8 14.5h8"/></svg>');
 const utf8 = (s) => enc.encode(s).length;
 // Оценка поставляемого размера записи: кортеж из 8 полей 078 (метки, целые, время) + имя в UTF-8.
 const entryBytes = (n) => 48 + utf8(shownName(n));
@@ -50,6 +53,7 @@ export function createMockFs({ rnd, nowUs, budget = 4 * 1024 * 1024, notify }) {
   const byId = new Map();          // id → узел
   let seq = 0;
   const roots = [];
+  const looks = new Map();         // id папки → байты значка из её описания (запечатанные записи образца)
   const startedMs = Date.now();
   let diskMounted = false;
 
@@ -137,6 +141,11 @@ export function createMockFs({ rnd, nowUs, budget = 4 * 1024 * 1024, notify }) {
     file(w, '.env', 120, F_HIDDEN);
     file(w, 'LICENSE', 1070, F_READONLY);
     node(w, 'l', 'shared', 0);                       // ссылка — показываем строкой, внутрь не ходим (Ф-8)
+    const recs = dir(w, 'recordings');
+    for (const name of ['rec-2026-10-30-1402', 'rec-2026-10-30-1517', 'rec-2026-10-30-1630']) {
+      const r = dir(recs, name, F_SEALED);
+      looks.set(r.id, RECORDING_ICON);
+    }
   }
 
   function mountDisk() {
@@ -205,7 +214,8 @@ export function createMockFs({ rnd, nowUs, budget = 4 * 1024 * 1024, notify }) {
     fit(roots, false);
     const entries = [];
     for (const r of roots) walk(r, (n) => { if (included.has(n.id)) entries.push(entry(n)); });
-    return { budget, used, cut: more.size > 0, entries, more: [...more] };
+    return { budget, used, cut: more.size > 0, entries, more: [...more],
+      looks: [...looks].filter(([id]) => included.has(id)).map(([id, icon]) => [id, icon, 'image/svg+xml']) };
   }
   function walk(n, fn) { fn(n); if (n.children) for (const c of n.children) walk(byId.get(c), fn); }
   function stateP() {

@@ -6,20 +6,23 @@
    Модель складывается из кадров состояния модуля: I — { v, model }, P — { v, set }; api.module — { i, p } с последнего
    I, событие 'state' — на каждый новый кадр. Действия — api.call(op, args); ответ ждать не нужно: новое приедет кадром.
    Ползунок двигается здесь сам, модулю уходит seek при отпускании (onChange), а не на каждое движение.
-   «Смотреть этот момент» — окно показывает запись модуля (ответ с ключом playback), ползунок двигает момент записи;
-   «Живой мир» — назад. */
+   «Смотреть этот момент» — окно показывает мир «модуля» (ответ с ключом world_view), ползунок двигает момент;
+   «Живой мир» — назад.
+   «Модуль» открыл вкладку щелчком по своей записи в дереве файлов — api.opened / событие 'open': { recording, play }. */
 
 const TEXTS = {
   pause: { ru: 'Пауза', en: 'Pause' },
   resume: { ru: 'Пуск', en: 'Run' },
   add: { ru: 'Точка останова здесь', en: 'Breakpoint here' },
-  watch: { ru: 'Смотреть этот момент', en: 'Watch this moment' },
-  live: { ru: 'Живой мир', en: 'Live world' },
   breakpoints: { ru: 'Точки останова', en: 'Breakpoints' },
   none: { ru: 'нет', en: 'none' },
   paused: { ru: 'на паузе', en: 'paused' },
   running: { ru: 'идёт', en: 'running' },
   failed: { ru: 'Не вышло: ', en: 'Failed: ' },
+  watch: { ru: 'Смотреть этот момент', en: 'Watch this moment' },
+  live: { ru: 'Живой мир', en: 'Live world' },
+  chosen: { ru: 'Выбрана запись: ', en: 'Recording chosen: ' },
+  playing: { ru: ' — воспроизведение', en: ' — playing' },
 };
 
 const STYLE = `
@@ -49,11 +52,13 @@ export function mount(host, api) {
   const head = api.el('div', 'tl__head', root);
   const marks = api.el('div', 'tl__row', root);
   const note = api.el('div', 'tl__note', root);
+  const chosen = api.el('div', 'tl__head', root);
+  let pick = api.opened;              // запись, выбранная щелчком в дереве файлов (данные «открой вкладку»)
 
   const toggle = Button.lease();
   const add = Button.lease();
   const watch = Button.lease();
-  let watching = false;               // окно показывает запись (ответ модуля с ключом playback)
+  let watching = false;               // окно показывает мир «модуля» (ответ с ключом world_view)
   const state = api.el('span', 'tl__pos', top);
   const sliderBox = api.el('div', 'tl__slider', line);
   const pos = api.el('span', 'tl__pos', line);
@@ -64,7 +69,7 @@ export function mount(host, api) {
     const r = await api.call(op, args);
     note.textContent = r && r.status === 'done' ? '' : tx('failed') + ((r && (r.text || r.reason)) || '');
     const v = r && r.status === 'done' ? r.value : null;
-    if (v && typeof v === 'object' && 'playback' in v) { watching = !!v.playback; paint(); }
+    if (v && typeof v === 'object' && 'world_view' in v) { watching = !!v.world_view; paint(); }
   };
   toggle.mount(top, { label: '', onClick: () => act(model.paused ? 'resume' : 'pause') });
   top.prepend(toggle.node);
@@ -84,6 +89,7 @@ export function mount(host, api) {
       pos.textContent = `${model.position ?? 0} / ${model.length ?? 0}`;
     }
     head.textContent = tx('breakpoints');
+    chosen.textContent = pick && pick.recording ? tx('chosen') + pick.recording + (pick.play ? tx('playing') : '') : '';
     for (const c of chips) Chip.release(c);
     chips = [];
     const list = Array.isArray(model.breakpoints) ? model.breakpoints : [];
@@ -98,10 +104,11 @@ export function mount(host, api) {
   }
   const offState = api.on('state', (ev) => { model = fold(ev); paint(); });
   const offLang = api.on('lang', paint);
+  const offOpen = api.on('open', (d) => { pick = d; paint(); });
   paint();
   return {
     destroy() {
-      offState(); offLang();
+      offState(); offLang(); offOpen();
       for (const c of chips) Chip.release(c);
       Button.release(toggle); Button.release(add); Button.release(watch); Slider.release(slider);
     },

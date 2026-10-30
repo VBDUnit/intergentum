@@ -59,9 +59,12 @@ export const NOTICE = Object.freeze({
   // Вкладки модулей (.gui/custom_tabs/<имя>/): { tabs: [{ id, module, tab, title, help, icon, icon_type, order, color,
   //   native }] } — реестр целиком (первый раз — в hello, поле custom_tabs); title, help — банками языков
   CUSTOM_TABS: 'custom_tabs',
-  // личное: окно показывает запись модуля { module, recording, position, title, check_s } или null — снова живой мир
-  // (первый раз — в hello, поле playback)
-  PLAYBACK: 'playback',
+  // личное: модуль пультом открыл свою вкладку в этом окне { id, data } (id вкладки — «модуль.вкладка»; data — значение
+  // модуля как есть, вкладка получит его событием 'open')
+  CUSTOM_TAB_OPEN: 'custom_tab_open',
+  // личное: окно показывает мир модуля вместо живого { module, source, position, banner, button, check_s } или null —
+  // снова живой (первый раз — в hello, поле world_view); banner, button — тексты модуля (строка или банк языков)
+  WORLD_VIEW: 'world_view',
 });
 
 export const STATUS = Object.freeze({ DONE: 'done', ACCEPTED: 'accepted', REFUSED: 'refused', ERROR: 'error' });
@@ -199,12 +202,16 @@ export const INTENT = Object.freeze({
   CUSTOM_TAB_EVENT: 'custom_tab_event',
   // Окно закрывает страницу — модулям, которых оно касалось, gui.window_gone сразу (не дожидаясь срока)
   BYE: 'bye',
-  // Воспроизведение записи модуля в окне (уведомление playback): кадры у модуля через gui и выход к живому миру
-  //   playback_frames { fresh } → value: { reset, frames: [байты кадров], more, position } | { gone: true }
-  //   playback_leave {} → value: {}
-  //   отказы: no_playback · no_function · failed
-  PLAYBACK_FRAMES: 'playback_frames',
-  PLAYBACK_LEAVE: 'playback_leave',
+  // Мир модуля в окне (уведомление world_view): кадры у модуля через gui и возврат к живому миру
+  //   world_view_frames { fresh } → value: { reset, frames: [байты кадров], more, position } | { gone: true }
+  //   world_view_leave {} → value: {}
+  //   отказы: no_world_view · no_function · failed
+  WORLD_VIEW_FRAMES: 'world_view_frames',
+  WORLD_VIEW_LEAVE: 'world_view_leave',
+  // Щелчок по записи дерева файлов (модуль файлов) → модулям, подписанным на щелчки (.gui/files_tree.toml), их функция
+  // gui_files_tree_click с пультом (решение владельца 30.10). Своё действие окно делает само, ответа не ждёт.
+  //   files_tree_click { id, click: click | double } → value: {}
+  FILES_TREE_CLICK: 'files_tree_click',
 });
 
 // Команды-тулы: ответ accepted, итог — уведомлением command_result (канон: все файловые операции, создание агента,

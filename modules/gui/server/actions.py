@@ -24,6 +24,7 @@ from modules.gui import texts
 from modules.gui.server import channel
 from modules.gui.server.calls import DONE, REFUSED
 from modules.gui.server.commands import TOOL, Refused
+from modules.gui.server.custom_tabs import opener
 
 #: Рендер текста агенту без задачи: шаблон выбирает язык условием по `global.kernel_language` — подстановка
 #: глобальных у рендера ядра по умолчанию выключена, без неё условие всегда ложно (приветствие всегда английское).
@@ -37,21 +38,34 @@ class ActionClosedError(RuntimeError):
 
 
 class Action:
-    """Контекст действия пользователя: печать вызовов тулов от имени этой GUI-активности."""
+    """Контекст действия пользователя (пульт): печать вызовов тулов от имени этой GUI-активности и просьбы к окну, откуда
+    пришло действие, — открыть вкладку модуля, которому пульт выдан (`opener` — `custom_tabs.opener`; нет — окна нет)."""
 
-    __slots__ = ('_calls', '_open')
+    __slots__ = ('_calls', '_open', '_opener')
 
-    def __init__(self, calls):
+    def __init__(self, calls, opener=None):
         self._calls = calls
         self._open = True
+        self._opener = opener
 
     def close(self):
         self._open = False
 
-    async def run_tool_async(self, tool, arguments):
+    def _check(self):
         if not self._open:
-            raise ActionClosedError('контекст действия пользователя закрыт: печатать вызовы можно только во время '
+            raise ActionClosedError('контекст действия пользователя закрыт: пультом можно пользоваться только во время '
                                     'вызова функции договора, в который он передан')
+
+    def open_custom_tab(self, tab, data=None):
+        """Открыть свою вкладку `.gui/custom_tabs/<tab>/` в окне, откуда пришло действие (открыта — встаёт вперёд);
+        `data` — значение 078, вкладка получит его (`api.opened`, событие `open`). Вкладки нет — `LookupError`."""
+        self._check()
+        if self._opener is None:
+            raise LookupError('у этого действия нет окна: открыть вкладку некому')
+        self._opener(tab, data)
+
+    async def run_tool_async(self, tool, arguments):
+        self._check()
         outcome = await self._calls.run(tool, tuple((str(name), str(value)) for name, value in dict(arguments).items()))
         return {'status': outcome.status, 'reason': outcome.reason, 'text': outcome.text, 'activity': outcome.activity}
 
@@ -226,7 +240,7 @@ class ToolIntents:
         item = args.get('item')
 
         async def job():
-            action = Action(self._server.calls)
+            action = Action(self._server.calls, opener(self._server, command.session, palette.module))
             try:
                 answer = await self._contracts.call(palette.module, 'gui_palette_drop', palette.palette, item, activity_id,
                                                     self._contracts.context(command), action=action)

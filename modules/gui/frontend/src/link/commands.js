@@ -59,7 +59,7 @@ export function createCommands(mirror) {
     for (const [k, x] of early) if (now - x.at > EARLY_MS) early.delete(k);
     early.set(req, { result: result(value), at: now });
   });
-  let guard = null;             // (намерение) → отказ { reason, text } | null — например, окно показывает запись
+  let guard = null;             // (намерение) → отказ { reason, text } | null — например, окно показывает мир модуля
   return {
     send(intent, args) {
       const refusal = guard ? guard(intent) : null;

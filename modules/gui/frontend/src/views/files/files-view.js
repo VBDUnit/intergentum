@@ -7,6 +7,12 @@
      настроек ядра и модулей — подписью модуля, ядро первым, «после перезапуска», «нет доступа» — серым, не открывается). Папки сверху, по алфавиту (числа — по числу).
    - Шеврон или двойной щелчок по папке — раскрыть / свернуть. Щелчок по файлу — просмотр во вкладке правой панели
      (вид 'file'), двойной — закрепить. В слепке прошлого файлы не открываются.
+   - Описание папки (модуль файлов, решение владельца 30.10): свой значок — из её описания; запечатанная папка не
+     раскрывается и ведёт себя как файл, но своей вкладки у gui для неё нет — щелчок по ней значит только то, что
+     скажет модуль, подписанный на щелчки.
+   - Щелчки по записям модуля файлов (одиночный и двойной) — ещё и модулям, подписанным на щелчки в дереве
+     (`.gui/files_tree.toml`, команда files_tree_click): модуль отвечает своим пультом (например, открывает свою
+     вкладку). Своё действие gui от этого не меняется.
    - Служебные строки: «…» — ответ уточнения в пути; «ещё N — не в снапшоте» — у папки, урезанной бюджетом (в живом
      режиме уточнение их снимает); ошибка уточнения — строкой с причиной.
    - Дерево в снапшоте обрезано по бюджету или это слепок прошлого — подсказкой у заголовка «Файлы» (владелец,
@@ -19,6 +25,7 @@ import { Clock } from '../../core/clock.js';
 import { bindText, t, format, Lang } from '../../core/lang/index.js';
 import { filesTexts as FT } from './texts.js';
 import { settingsTitle } from '../../files/settings-root.js';
+import { INTENT } from '../../stream/command/schema.js';
 
 const REBUILD_MS = 120;
 const P_FILE = 'f:', P_MORE = 'more:', P_LOAD = 'load:', P_ERR = 'err:';
@@ -38,7 +45,7 @@ export function iconOf(e) {
   if (e.kind === 's') return 'settings';
   if (e.role && e.role.kind === 'settings') return e.access === false ? 'settings-locked' : 'settings-module';
   if (e.access === false) return 'locked';
-  if (e.dir) return 'dir';
+  if (e.dir || e.sealed) return 'dir';
   const m = /\.([^.]{1,10})$/.exec(e.name);
   const x = m ? m[1].toLowerCase() : e.name.toLowerCase();
   return EXT_OF.get(x) || 'file';
@@ -49,13 +56,12 @@ const sortEntries = (list) => list.slice().sort((a, b) => (a.order != null && b.
   : a.dir !== b.dir ? (a.dir ? -1 : 1) : byName.compare(a.name, b.name)));
 const baseName = (p) => { const s = String(p).replace(/[\\/]+$/, ''); const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\')); return i >= 0 ? s.slice(i + 1) || s : s; };
 
-// Значок файла настроек: иконка модуля из его .gui (как есть, без перекраски); нет её или нет доступа — шестерёнка маской.
+// Свой значок записи: у файла настроек — иконка модуля из его .gui (без доступа — нет); у папки — из её описания.
+// Как есть, без перекраски; нет — значок по виду (у настроек — серая шестерёнка маской).
 // Картинка — ссылкой на объект в памяти браузера (не data-URL с base64); одна на содержимое, пока жива страница.
 const iconUrls = new Map();
-function settingsIcon(e) {
-  if (!e.role || e.role.kind !== 'settings') return '';
-  // без доступа и без своей иконки — серая незалитая шестерёнка маской (цвет контура — от темы, app.css)
-  if (e.access === false) return '';
+function ownIcon(e) {
+  if (e.role && e.role.kind === 'settings' && e.access === false) return '';
   const data = e.icon, type = e.icon_type;
   if (!data || (type !== 'image/svg+xml' && type !== 'image/png')) return '';
   const key = e.id + '|' + type + '|' + (data.length || data.byteLength || 0);
@@ -86,7 +92,7 @@ export function createFilesView(params, ctx) {
       for (const e of sortEntries(list)) {
         const open = e.dir && files.isOpen(e.id);
         items.push({ id: P_FILE + e.id, kind: 'file', level,
-          data: { label: label(e), ext: iconOf(e), iconUrl: settingsIcon(e), hasChildren: e.dir, expanded: open } });
+          data: { label: label(e), ext: iconOf(e), iconUrl: ownIcon(e), hasChildren: e.dir, expanded: open } });
         if (!open) continue;
         const d = files.entriesOf(e.id);
         walk(d.entries, level + 1);
@@ -123,11 +129,24 @@ export function createFilesView(params, ctx) {
     return /^\d+$/.test(s) ? Number(s) : s;
   };
 
+  // щелчок по записи модуля файлов — модулям, подписанным на щелчки (у записей настроек id — строка: не их дерево)
+  // запись — что окно о ней знает: вид, имя, запечатана ли, имена от корня (пути окно не строит — его знает модуль файлов)
+  const tellModules = (id, click) => {
+    if (typeof id !== 'number' || !files.live || !ctx.commands) return;
+    const e = files.entry(id);
+    if (!e) return;
+    const names = [];
+    for (let x = e, guard = 0; x && guard < 256; x = x.parent ? files.entry(x.parent) : null, guard++) names.unshift(x.name);
+    ctx.commands.send(INTENT.FILES_TREE_CLICK, { id, click, kind: e.kind, name: e.name, sealed: !!e.sealed,
+      cut: ((e.flags | 0) & 4) !== 0, names });
+  };
   function select(sel) {
     const id = sel && sel.kind === 'row' ? idOf(sel.id) : null;
     if (id == null) return;
     const e = files.entry(id);
-    if (!e || e.dir || e.access === false || !files.live || !ctx.panel) return;
+    if (!e) return;
+    tellModules(id, 'click');
+    if (e.dir || e.sealed || e.access === false || !files.live || !ctx.panel) return;
     ctx.panel.open('file', id);
   }
   function activate(kind, rowId) {
@@ -135,8 +154,9 @@ export function createFilesView(params, ctx) {
     if (id == null) return;
     const e = files.entry(id);
     if (!e) return;
+    tellModules(id, 'double');
     if (e.dir) files.toggle(id);
-    else if (e.access !== false && files.live && ctx.panel) ctx.panel.open('file', id, { pin: true });
+    else if (!e.sealed && e.access !== false && files.live && ctx.panel) ctx.panel.open('file', id, { pin: true });
   }
 
   const markDirty = () => { dirty = true; Clock.wake(); };

@@ -22,7 +22,9 @@
 
    api вкладки:
      tab { id, module, name }        module — { i, p } | null          lang, theme, lod (всегда 2 — вкладка во всю ширину)
-     on('state' | 'lang' | 'theme', fn) → снять
+     on('state' | 'lang' | 'theme' | 'open', fn) → снять
+    opened                           данные последнего «открой вкладку» от модуля (пульт action.open_custom_tab) | null;
+                                     новое — событием 'open' с этими данными
      call(op, args) → Promise<{ status, reason, text, value }>
      graph.holdAnimation()            погасить анимацию графа этого окна на 1 с от последнего вызова (вернёт таймер)
      state / setState(v)              pick({ ru, en } | строка)        el(tag, cls, parent)
@@ -35,8 +37,12 @@
    Код вкладки сломался — вкладка показывает причину.
 
    Шестерёнка (владелец, 30.10): в правом верхнем углу каждой вкладки, поверх содержимого — открывает настройки модуля,
-   чья вкладка (вкладка файла «settings:<модуль>», как из корня «Настройки»). Значок — иконка настроек модуля
-   (.gui/settings_icon.*), нет её — обычная шестерёнка. */
+   чья вкладка (вкладка файла «settings:<модуль>», как из корня «Настройки»). Значок — серая шестерёнка настроек.
+
+   Модуль открывает свою вкладку сам (решение владельца 30.10): пульт action.open_custom_tab(tab, data) в функции,
+   вызванной действием человека (меню, палитра, щелчок в дереве файлов, вызов вкладки), → окну, откуда пришло
+   действие, личное уведомление custom_tab_open { id, data }: вкладка открывается в панели (открыта — встаёт
+   вперёд), data — вкладке (api.opened и событие 'open'). */
 
 import { Button } from '../../vendor/controls/l4/button.js';
 import { TextField } from '../../vendor/controls/l4/textfield.js';
@@ -91,6 +97,8 @@ export function createCustomTabs(mirror, commands) {
   const sources = new Map();          // id вкладки → Promise<текст>
   const watchers = new Set();
   const saved = new Map();            // id вкладки → своё состояние окна (api.state)
+  const opened = new Map();           // id вкладки → данные последнего «открой» от модуля (api.opened)
+  const openers = new Set();          // fn(id, data) — модуль просит открыть вкладку
   const set = (tabs) => {
     list = (Array.isArray(tabs) ? tabs.filter((x) => x && x.id && x.module && x.tab) : [])
       .map((x) => Object.assign({}, x, { icon: moduleIconOf(x) }))
@@ -101,6 +109,11 @@ export function createCustomTabs(mirror, commands) {
   const off = mirror.listen('notice', ({ kind, value }) => {
     if (kind === 'hello' && value) set(value.custom_tabs);
     else if (kind === NOTICE.CUSTOM_TABS && value) set(value.tabs);
+    else if (kind === NOTICE.CUSTOM_TAB_OPEN && value && typeof value.id === 'string') {
+      const data = value.data === undefined ? null : value.data;
+      opened.set(value.id, data);
+      for (const fn of openers) fn(value.id, data);
+    }
   });
   function source(tab) {
     let p = sources.get(tab.id);
@@ -135,6 +148,8 @@ export function createCustomTabs(mirror, commands) {
         .then((r) => ({ ...r, value: r.value && typeof r.value === 'object' && 'value' in r.value ? r.value.value : null }));
     },
     savedState: (id) => saved.get(id),
+    openedData: (id) => (opened.has(id) ? opened.get(id) : null),
+    onOpen(fn) { openers.add(fn); return () => openers.delete(fn); },
     saveState: (id, v) => saved.set(id, v),
     watch(fn) { watchers.add(fn); return () => watchers.delete(fn); },
     destroy() { off(); watchers.clear(); },
@@ -142,29 +157,24 @@ export function createCustomTabs(mirror, commands) {
 }
 
 // Содержимое вкладки правой панели: код модуля в странице или в песочнице.
-function createTabContent(id, tabs, mirror, { openSettings = null, settingsIcon = null } = {}) {
+function createTabContent(id, tabs, mirror, { openSettings = null } = {}) {
   const root = document.createElement('div');
   root.className = 'ctab';
   const host = document.createElement('div');
   host.className = 'ctab__host';
   host.dataset.lod = '2';
   root.append(host);
-  // шестерёнка — поверх содержимого (вёрстку вкладки не сдвигает)
-  let gear = null, offGear = null;
+  // шестерёнка — поверх содержимого (вёрстку вкладки не сдвигает); значок — серая незалитая шестерёнка настроек модуля,
+  // та же, что у файлов настроек в «Файлах» (владелец, 30.10; цвет — --settings-gear темы, app.css)
+  let gear = null;
   if (openSettings) {
-    gear = iconButton('src/icons/gear.svg', SETTINGS_TITLE, () => { const tb = tabs.byId(id); if (tb) openSettings(tb.module); }, 'settings');
+    gear = iconButton('src/icons/settings-outline.svg', SETTINGS_TITLE, () => { const tb = tabs.byId(id); if (tb) openSettings(tb.module); });
     gear.classList.add('ctab__gear');
     root.append(gear);
-    const paintGear = () => {
-      const tb = tabs.byId(id), icon = tb && settingsIcon ? settingsIcon.of(tb.module) : null;
-      if (icon) gear.setIcon(icon.url, { raw: icon.raw }); else gear.setIcon('src/icons/gear.svg');
-    };
-    paintGear();
-    if (settingsIcon) offGear = settingsIcon.watch(paintGear);
   }
 
   let mounted = null, sandbox = null, generation = 0, alive = true, tab = null;
-  const listeners = { state: new Set(), lang: new Set(), theme: new Set() };
+  const listeners = { state: new Set(), lang: new Set(), theme: new Set(), open: new Set() };
   const fire = (ev, v) => { for (const fn of listeners[ev]) { try { fn(v); } catch (e) { console.error('[вкладка модуля]', e); } } };
   let frames = null;                  // { i, p } своего модуля
 
@@ -180,6 +190,7 @@ function createTabContent(id, tabs, mirror, { openSettings = null, settingsIcon 
     // кадр показывается сразу, как при загрузке мира). Включает обратно таймер графа — парной «включи» нет.
     graph: { holdAnimation() { Bus.emit(GRAPH_HOLD_ANIMATION, null, 'custom-tab'); } },
     get state() { return tabs.savedState(id); },
+    get opened() { return tabs.openedData(id); },
     setState(v) { tabs.saveState(id, v); },
     pick: pickText,
     controls: CONTROLS,
@@ -198,6 +209,12 @@ function createTabContent(id, tabs, mirror, { openSettings = null, settingsIcon 
     });
   }
   const offLang = Lang.watch(() => { fire('lang', Lang.current()); if (sandbox) sandbox.set('lang', Lang.current()); });
+  // модуль снова попросил открыть эту вкладку — данные ей (уже открытой)
+  const offOpen = tabs.onOpen((which, data) => {
+    if (which !== id) return;
+    fire('open', data);
+    if (sandbox) sandbox.set('opened', data, { event: 'open', payload: data });
+  });
   const themeObs = new MutationObserver(() => { fire('theme', theme()); if (sandbox) sandbox.set('theme', theme()); });
   themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
@@ -233,8 +250,8 @@ function createTabContent(id, tabs, mirror, { openSettings = null, settingsIcon 
       const src = await tabs.source(tab);
       if (my !== generation || !alive) return;
       sandbox = createSandboxView({ host, src, title: id, controls: SANDBOX_CONTROLS, styles: SANDBOX_STYLES,
-        fields: { tab: api.tab, module: frames ? { i: frames.i, p: frames.p.slice() } : null, lang: Lang.current(), theme: theme(), lod: 2, state: api.state },
-        events: ['state', 'lang', 'theme'], rpc: { call: (op, args) => api.call(op, args), 'graph.holdAnimation': () => { api.graph.holdAnimation(); return Promise.resolve(null); } },
+        fields: { tab: api.tab, module: frames ? { i: frames.i, p: frames.p.slice() } : null, lang: Lang.current(), theme: theme(), lod: 2, state: api.state, opened: api.opened },
+        events: ['state', 'lang', 'theme', 'open'], rpc: { call: (op, args) => api.call(op, args), 'graph.holdAnimation': () => { api.graph.holdAnimation(); return Promise.resolve(null); } },
         onState: (v) => api.setState(v), onError: (e) => failed(e) });
     } catch (err) { if (my === generation) failed(err); }
   }
@@ -267,19 +284,20 @@ function createTabContent(id, tabs, mirror, { openSettings = null, settingsIcon 
       if (tb) tabs.event(tb, 'closed');
       unmount();
       if (offFrames) offFrames();
-      offTabs(); offLang(); themeObs.disconnect();
-      if (offGear) offGear();
+      offTabs(); offLang(); offOpen(); themeObs.disconnect();
       root.remove();
     },
   };
 }
 
-/* opts: openSettings(module) — открыть настройки модуля; settingsIcon — { of(module) → { url, raw } | null, watch(fn) → снять }. */
+/* opts: openSettings(module) — открыть настройки модуля (шестерёнка вкладки). */
 export function defineCustomTabKind(panel, tabs, mirror, opts = {}) {
   panel.defineKind(CUSTOM_TAB, {
     title: (id) => tabs.title(id),
     create: (id) => createTabContent(id, tabs, mirror, opts),
   });
+  // модуль пультом попросил открыть свою вкладку в этом окне: открыть (открыта — вперёд); данные она возьмёт сама
+  tabs.onOpen((id) => { if (tabs.byId(id)) panel.open(CUSTOM_TAB, id, { width: TAB_W }); });
 }
 
 /* Кнопки вкладок в полосе barKey — сразу за кнопками палитр. Регистрировать до сборки раскладки. */

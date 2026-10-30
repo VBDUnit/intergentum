@@ -114,6 +114,7 @@
 }
 
 .md-pre {
+  position: relative;   /* якорь кнопок «копировать» (absolute, высоты не меняют) */
   margin: var(--txt-block-gap) 0;
   padding: var(--txt-pre-pad);
   border-radius: var(--radius-sm);
@@ -183,3 +184,38 @@
   font-weight: 600;
   background: color-mix(in oklab, transparent, var(--ink) 10%);
 }
+
+/* Кнопка «копировать» блока кода — одна пара на документ, приезжает в <pre>
+ * под курсором (chunk_text.js). Absolute: раскладку строки не трогает. */
+.md-copy {
+  position: absolute;
+  right: var(--txt-copy-inset);
+  width: var(--txt-copy-size);
+  height: var(--txt-copy-size);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: color-mix(in oklab, transparent, var(--ink) 10%);
+  color: var(--ink-mut);
+  cursor: pointer;
+  white-space: normal;
+}
+.md-copy[data-slot='top'] { top: var(--txt-copy-inset); }
+.md-copy[data-slot='bot'] { bottom: var(--txt-copy-inset); }
+.md-copy:hover { background: color-mix(in oklab, transparent, var(--ink) 18%); color: var(--ink); }
+.md-copy:active { background: color-mix(in oklab, color-mix(in oklab, transparent, var(--ink) 18%), var(--press-ink) var(--press-mix)); }
+.md-copy:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.md-copy__i {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.md-copy__i--done { display: none; }
+.md-copy[data-done] .md-copy__i--copy { display: none; }
+.md-copy[data-done] .md-copy__i--done { display: block; }

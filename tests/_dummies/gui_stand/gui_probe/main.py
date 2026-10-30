@@ -24,13 +24,15 @@ _VERSIONS = {}
 _CLOCK = [0]
 #: Вызовы функции вкладки (тест).
 TAB_CALLS = []
-#: Записи для воспроизведения в окне (тест кладёт байты кадров): имя → список кадров (первый — I, дальше P).
-RECORDINGS = {}
-#: Тела записей: знак → байты.
+#: Щелчки в дереве файлов (тест): (запись, щелчок, контекст).
+TREE_CLICKS = []
+#: Источники кадров мира для окна (тест кладёт байты кадров): имя → список кадров (первый — I, дальше P).
+SOURCES = {}
+#: Тела: знак → байты.
 BODIES = {}
 #: Сколько кадров отдавать за один ответ (проверка `more`).
 FRAMES_PER_ANSWER = [16]
-#: Вызовы `gui_playback_frames`: (запись, курсор, цель).
+#: Вызовы `gui_world_view_frames`: (источник, курсор, цель).
 FRAME_CALLS = []
 
 
@@ -158,17 +160,18 @@ async def gui_custom_tab_call(tab, op, args, context, *, action=None):
     if op == 'boom':
         raise RuntimeError('probe tab broke')
     if op == 'watch':
-        return {'playback': {'recording': args['recording'], 'position': args['position'], 'title': 'probe'}}
+        return {'world_view': {'source': args['source'], 'position': args['position'],
+                               'banner': {'ru': 'пробник', 'en': 'probe'}, 'button': {'ru': 'назад', 'en': 'back'}}}
     if op == 'stop':
-        return {'playback': None}
+        return {'world_view': None}
     return None
 
 
-async def gui_playback_frames(recording, cursor, target, context):
-    """Запись пробника: кадры по списку; курсор — индекс последнего отданного кадра. Вперёд — только недостающие,
-    назад — с начала (`reset`). Записи нет — `gone`."""
-    FRAME_CALLS.append((recording, cursor, target))
-    frames = RECORDINGS.get(recording)
+async def gui_world_view_frames(source, cursor, target, context):
+    """Кадры пробника по списку; курсор — индекс последнего отданного кадра. Вперёд — только недостающие, назад — с
+    начала (`reset`). Источника нет — `gone`."""
+    FRAME_CALLS.append((source, cursor, target))
+    frames = SOURCES.get(source)
     if frames is None:
         return {'gone': True}
     target = min(int(target), len(frames) - 1)
@@ -179,7 +182,7 @@ async def gui_playback_frames(recording, cursor, target, context):
             'more': end < target}
 
 
-async def gui_playback_body(recording, token, offset, size, context):
+async def gui_world_view_body(source, token, offset, size, context):
     data = BODIES.get(token)
     return None if data is None else data[offset:offset + size]
 
@@ -198,9 +201,22 @@ def fire(palette):
         handler(palette)
 
 
+async def gui_files_tree_click(entry, click, context, *, action=None):
+    """Щелчок в дереве: запомнить; по запечатанной записи — открыть свою вкладку `counter` с выбранной записью (двойной —
+    ещё и `play`); по записи с именем `boom` — поломка; по `ghost` — просьба открыть чужую (несуществующую) вкладку."""
+    TREE_CLICKS.append((dict(entry), click, dict(context)))
+    if entry['name'] == 'boom':
+        raise RuntimeError('probe tree click broke')
+    if entry['name'] == 'ghost':
+        action.open_custom_tab('nope', None)
+    if entry['sealed']:
+        action.open_custom_tab('counter', {'recording': entry['name'], 'play': click == 'double'})
+
+
 FUNCTIONS = (gui_activity_settings_get, gui_activity_setting_get, gui_activity_settings_set, gui_activity_menu_state,
              gui_activity_menu_click, gui_palette_items, gui_palette_targets, gui_palette_drop, gui_probe_viewer_render,
-             gui_probe_view_render, gui_custom_tab_call, gui_playback_frames, gui_playback_body)
+             gui_probe_view_render, gui_custom_tab_call, gui_files_tree_click, gui_world_view_frames,
+             gui_world_view_body)
 
 
 ATOMIC = (subscribe_palette_items_changed_event_atomic, unsubscribe_palette_items_changed_event_atomic)
@@ -212,7 +228,8 @@ def init(ctx):
     LISTENERS.clear()
     VIEW_CALLS.clear()
     TAB_CALLS.clear()
-    RECORDINGS.clear()
+    TREE_CLICKS.clear()
+    SOURCES.clear()
     BODIES.clear()
     FRAME_CALLS.clear()
     FRAMES_PER_ANSWER[0] = 16

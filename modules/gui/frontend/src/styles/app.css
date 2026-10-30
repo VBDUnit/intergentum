@@ -541,21 +541,25 @@ body { background: var(--app-bg); }
 /* ── Палитры модулей ── */
 .shell-group { display: contents; }
 .shell-group[hidden] { display: none; }
-/* окно показывает запись модуля (app/playback.js): плашка мигает, пока окно не вернётся к живому миру */
-.playback-banner { display: inline-flex; align-items: center; gap: 8px; margin-left: 8px; padding: 2px 4px 2px 10px; border-radius: 999px;
+/* окно показывает мир модуля (app/world-view.js): плашка мигает, пока окно не вернётся к живому миру */
+.world-view-banner { display: inline-flex; align-items: center; gap: 8px; margin-left: 8px; padding: 2px 4px 2px 10px; border-radius: 999px;
   background: color-mix(in oklab, var(--danger, hsl(5 70% 58%)) 22%, transparent); color: var(--ink); font: 12px/1.4 var(--font-body); white-space: nowrap; }
-.playback-banner[hidden] { display: none; }
-.playback-banner__text { animation: playback-blink 1.6s ease-in-out infinite; }
-@keyframes playback-blink { 50% { opacity: 0.35; } }
-@media (prefers-reduced-motion: reduce) { .playback-banner__text { animation: none; } }
-.playback-banner__back { border: 0; border-radius: 999px; padding: 2px 10px; background: var(--bg-elev); color: var(--ink); font: inherit; cursor: pointer; }
-.playback-banner__back:hover { background: var(--line); }
-/* на время записи — поле ввода ленты недоступно: мир не настоящий */
-:root[data-playback] .fv__input { pointer-events: none; opacity: 0.4; }
+.world-view-banner[hidden] { display: none; }
+.world-view-banner__text { animation: world-view-blink 1.6s ease-in-out infinite; }
+@keyframes world-view-blink { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .world-view-banner__text { animation: none; } }
+.world-view-banner__back { border: 0; border-radius: 999px; padding: 2px 10px; background: var(--bg-elev); color: var(--ink); font: inherit; cursor: pointer; }
+.world-view-banner__back:hover { background: var(--line); }
+/* пока окно показывает мир модуля — поле ввода ленты недоступно: мир не настоящий */
+:root[data-world-view] .fv__input { pointer-events: none; opacity: 0.4; }
+/* нет связи с бекендом (app/link-banner.js) */
+.link-banner { display: inline-flex; align-items: center; margin-left: 8px; padding: 2px 10px; border-radius: 999px;
+  background: color-mix(in oklab, var(--danger, hsl(5 70% 58%)) 32%, transparent); color: var(--ink); font: 12px/1.4 var(--font-body); white-space: nowrap; }
+.link-banner[hidden] { display: none; }
 /* вкладка модуля (custom-tabs/custom-tabs.js): код модуля во всю вкладку */
 .ctab { background: var(--app-bg); display: flex; flex-direction: column; height: 100%; min-height: 0; position: relative; }
 /* шестерёнка настроек модуля — поверх содержимого вкладки, в правом верхнем углу (вёрстку вкладки не сдвигает) */
-.ctab__gear { position: absolute; top: 6px; right: 6px; z-index: 5; }
+.ctab__gear { position: absolute; top: 6px; right: 6px; z-index: 5; color: var(--settings-gear); }
 .ctab__host { flex: 1; min-height: 0; overflow: auto; position: relative; }
 .ctab__note { padding: 12px 14px; color: var(--ink-mut); font-size: 13px; }
 .palette { background: var(--app-bg); }

@@ -9,12 +9,18 @@
    Изменения копятся как «папки, чьё содержимое (или записи в нём) поменялось» — по id папки; главный поток получает
    содержимое только подписанных папок (core.js, buildFs). Корни — всегда.
 
-   Запись в кадре: [id, родитель, вид, имя, размер, создан, изменён, флаги]; вид: 'd' 'f' 'l' 'w' 'v'. */
+   Запись в кадре: [id, родитель, вид, имя, размер, создан, изменён, флаги]; вид: 'd' 'f' 'l' 'w' 'v'.
+
+   Описание папки (файл-описание в самой папке; читает его модуль файлов, gui только рисует — решение владельца
+   30.10): флаг SEALED — папку не раскрывать, в дереве она как файл (модуль файлов её содержимое не сканирует); свой
+   значок — `looks` у I ([[id, байты, тип]]) и операция P `('look', id, байты | null, тип | null)`. */
 
 import { T } from '../stream/codec078/format.js';
 
 const KINDS = 'dflwv';
 export const FILE_KIND = Object.freeze({ DIR: 0, FILE: 1, LINK: 2, WORKDIR: 3, DISK: 4 });
+// флаги записи (как у модуля файлов): скрытая, только чтение, имя обрезано, папка запечатана (не раскрывать)
+export const FILE_FLAG = Object.freeze({ HIDDEN: 1, READONLY: 2, CUT: 4, SEALED: 8 });
 
 export function createFiles() {
   const F = {
@@ -22,6 +28,7 @@ export function createFiles() {
     id: null, parent: null, kind: null, size: null, ctime: null, mtime: null, flags: null, more: null,
     name: [], kids: [],            // kids[slot] — массив слотов детей (у папок), иначе null
     bySid: new Map(),              // id модуля → слот
+    looks: new Map(),              // id модуля → { icon: байты, type } — свой значок папки из её описания
     roots: [],                     // слоты корней по порядку
     budget: 0, used: 0, cut: false,   // cut — модуль сказал «это не всё» (бюджет)
     dirty: new Set(),              // id папок, у которых что-то поменялось внутри
@@ -89,7 +96,7 @@ function remove(F, s) {
   unlink(F, s);
   (function free(x) {
     if (F.kids[x]) for (const c of F.kids[x]) free(c);
-    F.bySid.delete(F.id[x]); F.dirty.delete(F.id[x]);
+    F.bySid.delete(F.id[x]); F.dirty.delete(F.id[x]); F.looks.delete(F.id[x]);
     F.kids[x] = null; F.name[x] = null;
     F.free.push(x); F.live--;
   })(s);
@@ -97,10 +104,11 @@ function remove(F, s) {
 
 /* I: модель заново. */
 export function applyFilesI(F, v) {
-  F.top = 0; F.free = []; F.live = 0; F.bySid.clear(); F.roots = []; F.dirty.clear();
+  F.top = 0; F.free = []; F.live = 0; F.bySid.clear(); F.roots = []; F.dirty.clear(); F.looks.clear();
   F.budget = num(field(v, 'budget')); F.used = num(field(v, 'used')); F.cut = !!field(v, 'cut');
   for (const e of field(v, 'entries') || []) put(F, e);
   for (const [id, n] of field(v, 'more') || []) { const s = F.bySid.get(num(id)); if (s !== undefined) F.more[s] = num(n); }
+  for (const l of field(v, 'looks') || []) setLook(F, l[0], l[1], l[2]);
   F.dirty.clear();
   F.reset = true; F.rootsDirty = true;
 }
@@ -143,18 +151,30 @@ export function applyFilesP(F, v) {
         F.dirty.add(F.id[s]);
         break;
       }
+      case 'look': setLook(F, op[1], op[2], op[3]); break;
       case 'reset': applyFilesI(F, op[1]); break;
       default: break;
     }
   }
 }
 
-/* Запись слота — для главного потока: { id, parent (id | 0), kind, name, size, ctime, mtime, flags, more, dir }. */
+// Свой значок записи (описание папки): байты SVG/PNG и тип; нет байтов — значок снят.
+function setLook(F, id, icon, type) {
+  id = num(id);
+  if (icon && (icon instanceof Uint8Array) && (type === 'image/svg+xml' || type === 'image/png')) F.looks.set(id, { icon, type });
+  else F.looks.delete(id);
+  const s = F.bySid.get(id);
+  if (s !== undefined) touch(F, F.parent[s]);
+}
+
+/* Запись слота — для главного потока: { id, parent (id | 0), kind, name, size, ctime, mtime, flags, more, dir, sealed,
+   icon, icon_type }. dir — раскрывается ли (запечатанная папка — нет); icon — свой значок из описания папки или null. */
 export function plainEntry(F, s) {
-  const p = F.parent[s];
+  const p = F.parent[s], sealed = (F.flags[s] & FILE_FLAG.SEALED) !== 0, look = F.looks.get(F.id[s]);
   return {
     id: F.id[s], parent: p >= 0 ? F.id[p] : 0, kind: KINDS[F.kind[s]], name: F.name[s], size: F.size[s],
-    ctime: F.ctime[s], mtime: F.mtime[s], flags: F.flags[s], more: F.more[s], dir: !!F.kids[s],
+    ctime: F.ctime[s], mtime: F.mtime[s], flags: F.flags[s], more: F.more[s], dir: !!F.kids[s] && !sealed, sealed,
+    icon: look ? look.icon : null, icon_type: look ? look.type : null,
   };
 }
 

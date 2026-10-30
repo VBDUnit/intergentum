@@ -39,6 +39,6 @@ export const feedTexts = defineTexts('feed', {
   'reason.upload_failed': { en: 'an attachment was not uploaded — remove it and attach again', ru: 'вложение не загрузилось — уберите его и прикрепите заново' },
   'reason.upload_missing': { en: 'the backend no longer has an attachment — attach it again', ru: 'вложения у бекенда больше нет — прикрепите заново' },
   'reason.upload_too_large': { en: 'the file is too large', ru: 'файл слишком большой' },
-  'reason.playback': { en: 'the window shows a recording', ru: 'окно показывает запись' },
+  'reason.world_view': { en: 'the window shows a module world, not the live one', ru: 'окно показывает мир модуля, а не живой' },
   'reason.other': { en: '{text}', ru: '{text}' },
 });

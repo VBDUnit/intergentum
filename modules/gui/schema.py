@@ -54,9 +54,9 @@ class UploadsSettings:
 
 
 @dataclasses.dataclass
-class PlaybackSettings:
-    """Воспроизведение записи в окне (решение владельца 30.10): как часто окно, стоящее на месте, спрашивает модуль
-    «запись жива?», и потолок ответа модуля с кадрами."""
+class WorldViewSettings:
+    """Подмена мира окна модулем (решение владельца 30.10): как часто окно, стоящее на месте, спрашивает модуль
+    «источник жив?», и потолок ответа модуля с кадрами."""
     check_s: int = 2
     frames_max: int = 16 * 1024 * 1024
 
@@ -151,7 +151,7 @@ class GuiSettings:
     limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
     uploads: UploadsSettings = dataclasses.field(default_factory=UploadsSettings)
     viewer: ViewerSettings = dataclasses.field(default_factory=ViewerSettings)
-    playback: PlaybackSettings = dataclasses.field(default_factory=PlaybackSettings)
+    world_view: WorldViewSettings = dataclasses.field(default_factory=WorldViewSettings)
     feed: FeedSettings = dataclasses.field(default_factory=FeedSettings)
     menu: MenuSettings = dataclasses.field(default_factory=MenuSettings)
     create_agent: CreateAgentSettings = dataclasses.field(default_factory=CreateAgentSettings)
@@ -172,8 +172,8 @@ RANGES = (
     ('stream.session_buffer_max', 64 * 1024, None),
     ('stream.write_timeout_s', 1, None),
     ('stream.window_gone_s', 1, None),
-    ('playback.check_s', 1, None),
-    ('playback.frames_max', 64 * 1024, None),
+    ('world_view.check_s', 1, None),
+    ('world_view.frames_max', 64 * 1024, None),
     ('limits.command_body_max', 4 * 1024, None),
     ('limits.chunk_upload_max', 64 * 1024, None),
     ('uploads.keep_s', 1, None),

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Окна браузера и модули: события вкладок и окна, воспроизведение записи модуля в окне (решения владельца 30.10).
+"""Окна браузера и модули: события вкладок и окна, подмена мира окна модулем (решения владельца 30.10).
 
 Все вызовы идут от gui к модулю (решение «без обратного вызова»): функций «gui, сделай» у gui нет, модуль отвечает на
 вызовы gui, gui применяет ответ.
@@ -11,22 +11,24 @@
   `custom_tab_event`);
 - `gui.window_gone` — окна больше нет: оно сказало «пока» при закрытии страницы (намерение `bye`) или его потока нет
   дольше `[stream].window_gone_s`. Получают модули, которых окно касается: их вкладка в нём открывалась или они
-  включали в нём воспроизведение;
-- `gui.playback_ended {recording, reason}` — окно вышло из записи модуля не по его ответу: `user` (кнопка «К живому
-  миру»), `window_gone`, `gone` (модуль ответил, что записи нет), `replaced` (другой модуль включил свою),
+  подменяли в нём мир;
+- `gui.world_view_ended {source, reason}` — окно вернулось к живому миру не по ответу модуля: `user` (кнопка на
+  плашке), `window_gone`, `gone` (модуль ответил, что источника нет), `replaced` (другой модуль подменил мир своим),
   `out_of_zone`.
 Падение модуля на событии — WARNING `gui.custom_tab_call_failed`; окну ответ не нужен.
 
-**Воспроизведение.**
-- Включить, сменить момент, выключить — ключ `playback` в ответе `gui_custom_tab_call` (`{recording, position,
-  title}` или `None`); применяется к окну, откуда пришёл вызов. Окну — личное уведомление `playback` (и поле `playback`
-  в `hello` переподключённого окна).
-- Кадры окно тянет у gui (намерение `playback_frames`), gui — у модуля-владельца:
-  `gui_playback_frames(recording, cursor, target, context) → {reset, frames, cursor, more} | {gone: True}`. Курсор
-  держит gui: окно говорит только `fresh` — «мир у меня не из этой записи, начни заново».
-- Тела записи — `GET /api/playback/body/<знак>` → `gui_playback_body(recording, token, offset, size, context)`.
-- **Зона (первая версия):** окно GUI видит только свою комнату и вложенные, а запись — весь мир. Воспроизведение —
-  только у GUI главной комнаты мира; иначе ответ модуля не применяется, модулю — `gui.playback_ended` с
+**Подмена мира окна.** gui не знает, откуда у модуля кадры и что они значат: это кадры мира, которые окно показывает
+вместо живого, и два текста модуля — для плашки и для кнопки возврата.
+- Включить, сдвинуть, выключить — ключ `world_view` в ответе `gui_custom_tab_call` (`{source, position, banner,
+  button}` или `None`); применяется к окну, откуда пришёл вызов. Окну — личное уведомление `world_view` (и поле
+  `world_view` в `hello` переподключённого окна).
+- Кадры окно тянет у gui (намерение `world_view_frames`), gui — у модуля-владельца:
+  `gui_world_view_frames(source, cursor, target, context) → {reset, frames, cursor, more} | {gone: True}`. Курсор
+  держит gui: окно говорит только `fresh` — «мир у меня не из этого источника, начни заново».
+- Тела бинарных чанков — `GET /api/world_view/body/<знак>` → `gui_world_view_body(source, token, offset, size,
+  context)`.
+- **Зона (первая версия):** окно GUI видит только свою комнату и вложенные, а кадры модуля — весь мир. Подмена —
+  только у GUI главной комнаты мира; иначе ответ модуля не применяется, модулю — `gui.world_view_ended` с
   `out_of_zone`. Фильтр кадров по комнатам — позже, решением архитектора.
 """
 import dataclasses
@@ -40,26 +42,30 @@ from modules.gui.server.commands import FUNCTION, Refused
 from modules.gui.server.live import BINARY, WINDOW, body_content_type
 
 CALL = 'gui_custom_tab_call'
-FRAMES = 'gui_playback_frames'
-BODY = 'gui_playback_body'
-BODY_PREFIX = '/api/playback/body/'
+FRAMES = 'gui_world_view_frames'
+BODY = 'gui_world_view_body'
+BODY_PREFIX = '/api/world_view/body/'
 TAB_EVENTS = ('opened', 'closed', 'shown', 'hidden')
 RESERVED = 'gui.'
-NOTICE = 'playback'
+NOTICE = 'world_view'
+ENDED = RESERVED + 'world_view_ended'
 
 
 @dataclasses.dataclass
-class Playback:
+class WorldView:
+    """Окно показывает мир модуля: `source` и `position` — значения модуля (gui их не разбирает), `banner` и `button` —
+    его тексты плашки и кнопки возврата (строка или банк языков)."""
     module: str
     tab: str
-    recording: object
+    source: object
     position: object
-    title: object
+    banner: object
+    button: object
     cursor: object = None
 
     def notice(self):
-        return {'module': self.module, 'recording': self.recording, 'position': self.position, 'title': self.title,
-                'check_s': state.SETTINGS.playback.check_s}
+        return {'module': self.module, 'source': self.source, 'position': self.position, 'banner': self.banner,
+                'button': self.button, 'check_s': state.SETTINGS.world_view.check_s}
 
 
 class Windows:
@@ -69,14 +75,14 @@ class Windows:
         self._contracts = contracts
         #: Окно → модули, которых оно касается: `{модуль: имя вкладки}` (событие идёт через вкладку модуля).
         self._touched = ConcurrentDict(name='gui-window-modules')
-        #: Окно → `Playback`.
-        self._playback = ConcurrentDict(name='gui-window-playback')
+        #: Окно → `WorldView`.
+        self._views = ConcurrentDict(name='gui-window-world-view')
         #: Окно без потока → с какого момента (часы — срок внешней среды).
         self._orphans = ConcurrentDict(name='gui-window-orphans')
         #: Окно → номер последнего выданного билета: билет берёт каждый вызов вкладки до ответа модуля и каждый выход из
-        #: записи. Ответы модулей приходят в порядке готовности, а не в порядке вызовов: `playback` из ответа
-        #: применяется, только если его билет новее последнего применённого (`_applied`). Так поздний ответ «перемотать»
-        #: не вернёт окно в запись после «К живому миру», а из двух перемоток побеждает последняя вызванная.
+        #: подмены мира. Ответы модулей приходят в порядке готовности, а не в порядке вызовов: `world_view` из ответа
+        #: применяется, только если его билет новее последнего применённого (`_applied`). Так поздний ответ «сдвинь» не
+        #: вернёт окно в подмену после кнопки возврата, а из двух сдвигов побеждает последний вызванный.
         #: Ушедшее окно билеты не теряет (поздний ответ ему — устаревший).
         self._tickets = ConcurrentDict(name='gui-window-tickets')
         self._applied = ConcurrentDict(name='gui-window-applied')
@@ -90,7 +96,7 @@ class Windows:
 
     def register(self, commands, routes):
         for name, handler in (('custom_tab_event', self.tab_event), ('bye', self.bye),
-                              ('playback_frames', self.frames), ('playback_leave', self.leave)):
+                              ('world_view_frames', self.frames), ('world_view_leave', self.leave)):
             commands.add(name, FUNCTION, handler)
         routes.api_prefixes.append(('GET', BODY_PREFIX, self.body))
 
@@ -176,10 +182,10 @@ class Windows:
 
     def tick(self):
         """Такт трансляции: окна без потока дольше `[stream].window_gone_s` — ушли."""
-        if self._touched.size() == 0 and self._playback.size() == 0 and self._orphans.size() == 0:
+        if self._touched.size() == 0 and self._views.size() == 0 and self._orphans.size() == 0:
             return
         sessions = self._server.broadcaster.sessions
-        ids = {key for key, _ in self._touched.snapshot()} | {key for key, _ in self._playback.snapshot()}
+        ids = {key for key, _ in self._touched.snapshot()} | {key for key, _ in self._views.snapshot()}
         now = None
         for session_id in ids:
             found, session = sessions.try_get(session_id)
@@ -194,33 +200,33 @@ class Windows:
                 self._gone(session_id, None)
 
     def _gone(self, session_id, language):
-        """Окно ушло: владельцу записи — `gui.playback_ended` (`window_gone`), всем модулям окна — `gui.window_gone`."""
+        """Окно ушло: модулю, чей мир оно показывало, — `gui.world_view_ended` (`window_gone`), всем модулям окна —
+        `gui.window_gone`."""
         context = self._context(session_id, language)
         self._claim(session_id, self.ticket(session_id))    # поздние ответы ушедшему окну — устаревшие
-        _, entry = self._playback.try_remove(session_id)     # снять и взять — одной операцией: между ними не вклиниться
+        _, entry = self._views.try_remove(session_id)     # снять и взять — одной операцией: между ними не вклиниться
         _, touched = self._touched.try_remove(session_id)
         self._orphans.try_remove(session_id)
         modules = dict(touched or {})
         if entry is not None:
-            self._spawn_event(entry.module, entry.tab, RESERVED + 'playback_ended',
-                              {'recording': entry.recording, 'reason': 'window_gone'}, context)
+            self._spawn_event(entry.module, entry.tab, ENDED, {'source': entry.source, 'reason': 'window_gone'}, context)
             modules.setdefault(entry.module, entry.tab)
         for module, tab in modules.items():
             self._spawn_event(module, tab, RESERVED + 'window_gone', None, context)
 
-    # --- воспроизведение ---
+    # --- подмена мира окна ---
 
-    def playback_of(self, session_id):
+    def view_of(self, session_id):
         """Для `hello` переподключённого окна: что оно сейчас показывает (`None` — живой мир)."""
-        found, entry = self._playback.try_get(session_id)
+        found, entry = self._views.try_get(session_id)
         return entry.notice() if found else None
 
     def in_zone(self):
-        """Первая версия: воспроизведение — только у GUI главной комнаты мира (её зона — весь мир)."""
+        """Первая версия: подмена мира — только у GUI главной комнаты мира (её зона — весь мир)."""
         return self._server.room_id == self._ctx.kernel_get_main_room_atomic()
 
     def ticket(self, session_id):
-        """Новый билет окна (растущее целое) — до вызова модуля, ответ которого может нести `playback`."""
+        """Новый билет окна (растущее целое) — до вызова модуля, ответ которого может нести `world_view`."""
         found, previous = self._tickets.add(session_id, 1)
         return (previous if found else 0) + 1
 
@@ -230,74 +236,71 @@ class Windows:
             session_id, lambda has, was: (True, ticket if not has or was < ticket else was))
         return not found or previous < ticket
 
-    def resend_playback(self, session):
-        """Подключение потока окна: что оно сейчас показывает — запись или живой мир (`None`). Личное уведомление,
+    def resend_view(self, session):
+        """Подключение потока окна: что оно сейчас показывает — мир модуля или живой (`None`). Личное уведомление,
         отправленное, пока потока не было, не доходит; состояние повторяется."""
-        self._send(session, self.playback_of(session.id))
+        self._send(session, self.view_of(session.id))
 
     def _send(self, session, value):
         self._server.broadcaster.send_personal(session, channel.notice(None, NOTICE, value))
 
     def apply_answer(self, module, tab, value, command, ticket):
-        """Ответ `gui_custom_tab_call` с ключом `playback` — окну, откуда пришёл вызов; `ticket` — билет, взятый до
+        """Ответ `gui_custom_tab_call` с ключом `world_view` — окну, откуда пришёл вызов; `ticket` — билет, взятый до
         вызова (`ticket()`). Устаревший ответ (после него окно уже меняли) не применяется: модуль своё уже узнал —
-        `gui.playback_ended` при выходе или ответ на более поздний вызов."""
-        if not isinstance(value, dict) or 'playback' not in value:
+        `gui.world_view_ended` при выходе или ответ на более поздний вызов."""
+        if not isinstance(value, dict) or 'world_view' not in value:
             return
-        spec, session = value['playback'], command.session
+        spec, session = value['world_view'], command.session
         if not self._claim(session.id, ticket):
             return
         context = self._contracts.context(command)
-        found, was = self._playback.try_get(session.id)
+        found, was = self._views.try_get(session.id)
         if spec is None:
             if found and was.module == module:
-                self._playback.try_remove(session.id)
+                self._views.try_remove(session.id)
                 self._send(session, None)
             return
-        if not isinstance(spec, dict) or 'recording' not in spec:
-            raise Refused('failed', 'playback — {recording, position, title} или None')
-        recording = spec['recording']
+        if not isinstance(spec, dict) or 'source' not in spec:
+            raise Refused('failed', 'world_view — {source, position, banner, button} или None')
+        source = spec['source']
         if not self.in_zone():
-            self._spawn_event(module, tab, RESERVED + 'playback_ended',
-                              {'recording': recording, 'reason': 'out_of_zone'}, context)
+            self._spawn_event(module, tab, ENDED, {'source': source, 'reason': 'out_of_zone'}, context)
             return
         if found and was.module != module:
-            self._spawn_event(was.module, was.tab, RESERVED + 'playback_ended',
-                              {'recording': was.recording, 'reason': 'replaced'}, context)
-        same = found and was.module == module and was.recording == recording
-        entry = Playback(module, tab, recording, spec.get('position'), spec.get('title'),
+            self._spawn_event(was.module, was.tab, ENDED, {'source': was.source, 'reason': 'replaced'}, context)
+        same = found and was.module == module and was.source == source
+        entry = WorldView(module, tab, source, spec.get('position'), spec.get('banner'), spec.get('button'),
                          was.cursor if same else None)
-        self._playback.set(session.id, entry)
+        self._views.set(session.id, entry)
         self.touch(session.id, module, tab)
         self._send(session, entry.notice())
 
     def _entry(self, command):
-        found, entry = self._playback.try_get(command.session.id)
+        found, entry = self._views.try_get(command.session.id)
         if not found:
-            raise Refused('no_playback')
+            raise Refused('no_world_view')
         return entry
 
     def _end(self, session, entry, reason, context):
-        """Окно выходит из записи не по ответу модуля: окну — живой мир, модулю — `gui.playback_ended`."""
-        # Снять, только если окно всё ещё показывает именно эту запись — одной операцией под замком словаря (между
-        # проверкой и снятием другая задача могла сменить запись). Окно уже показывает другое (модуль сменил запись,
-        # другой модуль включил свою, окно вышло) — выход устаревший: ответ на запрос кадров старой записи пришёл позже
-        # смены; прежний владелец своё `playback_ended` уже получил при смене, окно не трогать.
-        found, now = self._playback.update_or_remove(session.id, lambda has, was: (has and was is not entry, was))
+        """Окно возвращается к живому миру не по ответу модуля: окну — живой мир, модулю — `gui.world_view_ended`."""
+        # Снять, только если окно всё ещё показывает именно этот мир — одной операцией под замком словаря (между
+        # проверкой и снятием другая задача могла его сменить). Окно уже показывает другое (модуль сменил источник,
+        # другой модуль подменил мир своим, окно вышло) — выход устаревший: ответ на запрос кадров старого источника
+        # пришёл позже смены; прежний владелец своё `world_view_ended` уже получил при смене, окно не трогать.
+        found, now = self._views.update_or_remove(session.id, lambda has, was: (has and was is not entry, was))
         if not (found and now is entry):
             return
         self._claim(session.id, self.ticket(session.id))   # ответы на вызовы, начатые до выхода, — устаревшие
         self._send(session, None)
-        self._spawn_event(entry.module, entry.tab, RESERVED + 'playback_ended',
-                          {'recording': entry.recording, 'reason': reason}, context)
+        self._spawn_event(entry.module, entry.tab, ENDED, {'source': entry.source, 'reason': reason}, context)
 
     async def frames(self, args, command):
-        """Окно тянет кадры записи до текущей позиции. `fresh` — мир окна не из этой записи: курсор заново."""
+        """Окно тянет кадры модуля до текущей позиции. `fresh` — мир окна не из этого источника: курсор заново."""
         entry = self._entry(command)
         context = self._contracts.context(command)
         cursor = None if args.get('fresh') else entry.cursor
         try:
-            value = await self._contracts.call(entry.module, FRAMES, entry.recording, cursor, entry.position, context)
+            value = await self._contracts.call(entry.module, FRAMES, entry.source, cursor, entry.position, context)
         except Refused as refusal:
             if refusal.reason == 'no_function':
                 self._end(command.session, entry, 'gone', context)
@@ -306,28 +309,29 @@ class Windows:
             self._end(command.session, entry, 'gone', context)
             return {'gone': True}
         if not isinstance(value, dict) or not isinstance(value.get('frames'), (list, tuple)):
-            raise Refused('failed', 'gui_playback_frames: ждали {reset, frames, cursor, more} или {gone: True}')
+            raise Refused('failed', 'gui_world_view_frames: ждали {reset, frames, cursor, more} или {gone: True}')
         frames = [bytes(item) for item in value['frames']]
-        if sum(len(item) for item in frames) > state.SETTINGS.playback.frames_max:
-            raise Refused('failed', f'кадров больше потолка [playback].frames_max ({state.SETTINGS.playback.frames_max} Б)')
-        found, now = self._playback.try_get(command.session.id)
+        limit = state.SETTINGS.world_view.frames_max
+        if sum(len(item) for item in frames) > limit:
+            raise Refused('failed', f'кадров больше потолка [world_view].frames_max ({limit} Б)')
+        found, now = self._views.try_get(command.session.id)
         if found and now is entry:
             entry.cursor = value.get('cursor')
         return {'reset': bool(value.get('reset')), 'frames': frames, 'more': bool(value.get('more')),
                 'position': entry.position}
 
     async def leave(self, args, command):
-        """Кнопка «К живому миру»."""
-        found, entry = self._playback.try_get(command.session.id)
+        """Кнопка возврата к живому миру на плашке."""
+        found, entry = self._views.try_get(command.session.id)
         if found:
             self._end(command.session, entry, 'user', self._contracts.context(command))
         return {}
 
     async def body(self, request, user, body):
-        """Тело чанка записи по знаку — у модуля-владельца, окнами чтения."""
+        """Тело чанка подменённого мира по знаку — у модуля-владельца, окнами чтения."""
         token = request.path[len(BODY_PREFIX):]
         found, session = self._server.broadcaster.sessions.try_get(request.headers.get('x-session', ''))
-        entry = self._playback.try_get(session.id)[1] if found else None
+        entry = self._views.try_get(session.id)[1] if found else None
         if entry is None or not token:
             return await self._missing(request)
         context = self._context(session.id)
@@ -338,7 +342,7 @@ class Windows:
         offset, status = 0, 200
         while True:
             try:
-                data = await self._contracts.call(entry.module, BODY, entry.recording, token, offset, WINDOW, context)
+                data = await self._contracts.call(entry.module, BODY, entry.source, token, offset, WINDOW, context)
             except Refused:
                 data = None
             if data is None and offset == 0:

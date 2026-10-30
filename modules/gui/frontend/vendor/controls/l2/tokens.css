@@ -193,6 +193,8 @@
   --txt-block-gap:   6px;
   --txt-code-pad-x:  3px;
   --txt-pre-pad:     6px 8px;
+  --txt-copy-size:   24px;   /* кнопка «копировать» у блока кода */
+  --txt-copy-inset:  4px;
   --txt-quote-pad:   8px;
   --txt-li-pad:      12px;
   --txt-open-bar:    2px;

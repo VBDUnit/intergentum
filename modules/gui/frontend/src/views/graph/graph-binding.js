@@ -67,6 +67,7 @@ export function createGraphBinding(engine, mirror, colors = null) {
   let edgeOf = new Uint8Array(1024);              // ребро от эмиттера уже есть
   let slotOf = new Int32Array(1024).fill(-1);     // индекс тела движка → слот активности
   let bornOf = new Float64Array(1024);            // индекс тела → порядковый номер рождения (родитель всегда раньше детей)
+  let deadOf = new Uint8Array(1024);              // индекс тела → 1, если тело уже убито (бусина): повторный kill движка — вторая вспышка смерти
   let born = 0;
   const size = { agent: NODE_SIZE.agent.slice(), tool: NODE_SIZE.tool.slice() };
   const okSize = (v) => Array.isArray(v) && v.length === 2 && v.every((x) => Number.isFinite(x) && x >= 40 && x <= 4000);
@@ -119,8 +120,8 @@ export function createGraphBinding(engine, mirror, colors = null) {
 
   function bind(a, i) {
     nodeOf = grow(nodeOf, a, -1); sgenOf = grow(sgenOf, a); edgeOf = grow(edgeOf, a);
-    slotOf = grow(slotOf, i, -1); bornOf = grow(bornOf, i);
-    nodeOf[a] = i; sgenOf[a] = A.sgen[a]; edgeOf[a] = 0; slotOf[i] = a; bornOf[i] = ++born; actOf[i] = A.id[a];
+    slotOf = grow(slotOf, i, -1); bornOf = grow(bornOf, i); deadOf = grow(deadOf, i);
+    nodeOf[a] = i; sgenOf[a] = A.sgen[a]; edgeOf[a] = 0; slotOf[i] = a; bornOf[i] = ++born; actOf[i] = A.id[a]; deadOf[i] = 0;
     stats.spawned++;
   }
 
@@ -154,7 +155,7 @@ export function createGraphBinding(engine, mirror, colors = null) {
     if (!gui && i >= 0) { const s = A.kind[a] === KIND_TOOL ? size.tool : size.agent; engine.setNodeSize(i, s[0], s[1], { animate: false }); }
     tryEdge(a, guard);
     metaLook(a);
-    if (!(A.flags[a] & ALIVE)) { d.kill(i); stats.killed++; killedAtBirth.add(a); }
+    if (!(A.flags[a] & ALIVE) && i >= 0) { if (d.kill(i)) deadOf[i] = 1; stats.killed++; killedAtBirth.add(a); }
     return i;
   }
 
@@ -208,7 +209,8 @@ export function createGraphBinding(engine, mirror, colors = null) {
     const bound = a >= 0 && a < nodeOf.length ? nodeOf[a] : -1;
     const i = node(a);
     if (i < 0) { if (bound >= 0 && sgenOf[a] === A.sgen[a] && A.present[a]) lost(bound, A.id[a], 'kill'); return; }
-    if (d.kill(i)) stats.killed++;
+    if (deadOf[i]) return;                         // уже бусина: I «назад во времени» прислал её живой, P снова убил (Б-18)
+    if (d.kill(i)) { deadOf[i] = 1; stats.killed++; }
   }
 
   // Отдать накопленное движку одной командой (исполнится шагом 2 ближайшего тика). → было ли что отдавать.
@@ -220,7 +222,7 @@ export function createGraphBinding(engine, mirror, colors = null) {
     pending.world = false;
     engine.clearWorld();
     queued = false;
-    nodeOf.fill(-1); slotOf.fill(-1); edgeOf.fill(0); undissolved.clear(); fading.clear(); actOf.length = 0; sent.clear();
+    nodeOf.fill(-1); slotOf.fill(-1); edgeOf.fill(0); deadOf.fill(0); undissolved.clear(); fading.clear(); actOf.length = 0; sent.clear();
     loading = true;
     for (let a = 0; a < A.cap; a++) if (A.present[a]) pending.created.add(a);   // всё, что есть в новом мире
     stats.worlds++;
@@ -314,6 +316,20 @@ export function createGraphBinding(engine, mirror, colors = null) {
       for (const [i, id] of [...undissolved].sort((x, y) => bornOf[y[0]] - bornOf[x[0]])) dissolveBody(i, id);
       progress = undissolved.size < before;
     }
+    // Перерождение: тело в графе разошлось с моделью, а слот тот же (I-кадр сохранил слот узелку, world.js
+    // upsertActivity, Б-18) — тело бусиной, а активность жива, или тело уже гаснет, а таяние в модели снято. Воскресить
+    // тело движок не умеет: бусину растворяем без гашения, гаснущее просто отпускаем, активность рождается заново.
+    const reborn = [];
+    for (const set of [pending.attr, pending.died]) for (const a of set) {
+      if (a >= nodeOf.length || nodeOf[a] < 0 || sgenOf[a] !== A.sgen[a] || !A.present[a]) continue;
+      const i = nodeOf[a];
+      const dissolving = fading.has(a) && !(A.flags[a] & FADING);
+      if (!dissolving && !(deadOf[i] && (A.flags[a] & ALIVE))) continue;
+      slotOf[i] = -1; nodeOf[a] = -1; fading.delete(a); sent.delete(A.id[a]);
+      if (!dissolving) dissolveBody(i, A.id[a], 0);
+      reborn.push(a);
+    }
+    for (const a of reborn) ensure(a, 0);
     for (const a of pending.created) ensure(a, 0);
     // узелок, пришедший уже гаснущим (загрузка мира, снос), — сразу на шаг 1
     for (const a of pending.created) if (A.present[a] && (A.flags[a] & FADING)) startFade(a);

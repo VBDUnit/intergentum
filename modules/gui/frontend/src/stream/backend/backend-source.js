@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 /* ИСТОЧНИК «БЕКЕНД» — настоящий поток модуля gui (протокол канала «браузер ↔ бекенд»: modules/gui/server/channel.py,
    live.py, commands.py). Живёт в воркере контура 1 рядом с макетом и даёт ядру контура (world/core.js) тот же договор:
-   start(onFrame, onNotice), stop, pause, requestI, fetchBody(знак), fetchPlaybackBody(знак, тип), command(байты), stats.
+   start(onFrame, onNotice), stop, pause, requestI, fetchBody(знак), fetchViewBody(знак, тип), command(байты), stats.
 
    Поток вниз — GET /api/stream: блоки 078 подряд. Запись FRAME — кадр мира (байты блока кадра как есть) с позицией
    кольца бекенда; NOTICE — уведомление (позиция null — личное); RESYNC — позиция ушла из кольца; вырожденный блок —
@@ -23,7 +23,12 @@ import { CMD } from '../command/schema.js';
 import { fromDict } from '../command/codec.js';
 
 const RETRY_MIN_MS = 500;
-const RETRY_MAX_MS = 5000;
+const RETRY_MAX_MS = 5000;            // переподключение: 0,5 → 1 → 2 → 4 → 5 с и дальше раз в 5 с
+// Сторож связи: бекенд шлёт что-то каждый такт трансляции (кадр или пульс, [stream].fps — 10 в секунду). Поток молчит
+// дольше STALL_MS — связь считаем мёртвой (сеть пропала, процесс завис, а сокет не закрылся) и переподключаемся.
+// Проверка — сравнение двух чисел раз в STALL_CHECK_MS, только пока поток открыт. Бекенд закрыт — поток рвётся сразу.
+const STALL_MS = 10000;
+const STALL_CHECK_MS = 3000;
 const PULSE = Uint8Array.from(EMPTY_MAGIC);
 
 const same = (u8, at, magic) => magic.every((b, i) => u8[at + i] === b);
@@ -50,6 +55,14 @@ export function createBackendSource(cfg) {
   const stats = { connects: 0, reconnects: 0, frames: 0, pulses: 0, notices: 0, snapshots: 0, resyncs: 0, bytes: 0,
     errors: 0, lastError: null, connected: false };
   let hello = null;
+  // Связь для окна: { online } — по переходам (на связи / нет); окно рисует плашку (app/link-banner.js)
+  let online = null, lastByteAt = 0, watchdog = null;
+  const linkWatchers = new Set();
+  function setOnline(v) {
+    if (online === v) return;
+    online = v;
+    for (const fn of linkWatchers) fn({ online: v });
+  }
 
   const headers = (extra) => Object.assign({ 'X-Token': token }, extra || {});
   const url = (path) => origin + path;
@@ -165,6 +178,7 @@ export function createBackendSource(cfg) {
       }
       buf.set(value, len);
       len += value.length;
+      lastByteAt = performance.now();
       let at = 0;
       while (len - at >= 4) {
         if (same(buf, at, EMPTY_MAGIC)) { at += 4; deliverPulse(); continue; }
@@ -192,19 +206,31 @@ export function createBackendSource(cfg) {
     controller = new AbortController();
     const q = session && position !== null ? `?session=${encodeURIComponent(session)}&from=${position}` : '';
     stats.connects++;
+    let stalled = false;
     try {
       const r = await fetch(url('/api/stream' + q), { headers: headers(), cache: 'no-store', signal: controller.signal });
       if (!r.ok || !r.body) throw new Error(`поток: HTTP ${r.status}`);
       stats.connected = true;
       retryMs = RETRY_MIN_MS;
+      lastByteAt = performance.now();
+      const ctl = controller;
+      watchdog = setInterval(() => {
+        if (performance.now() - lastByteAt <= STALL_MS) return;
+        stalled = true;
+        ctl.abort();
+      }, STALL_CHECK_MS);
+      setOnline(true);
       await readStream(r.body);
       stats.lastError = 'поток закрыт бекендом';
     } catch (e) {
       if (!alive) return;
-      stats.errors++; stats.lastError = e.message;
+      stats.errors++; stats.lastError = stalled ? `поток молчит дольше ${STALL_MS / 1000} с` : e.message;
     } finally {
       stats.connected = false;
+      clearInterval(watchdog); watchdog = null;
     }
+    if (!alive) return;
+    setOnline(false);
     reconnectSoon();
   }
 
@@ -216,6 +242,8 @@ export function createBackendSource(cfg) {
   }
 
   return {
+    // fn({ online }) — связь с бекендом появилась / пропала → снять
+    watchLink(fn) { linkWatchers.add(fn); return () => linkWatchers.delete(fn); },
     async start(frameCb, noticeCb) {
       onFrame = frameCb;
       onNotice = noticeCb || null;
@@ -225,6 +253,7 @@ export function createBackendSource(cfg) {
     stop() {
       alive = false;
       clearTimeout(retryTimer); retryTimer = null;
+      clearInterval(watchdog); watchdog = null;
       if (controller) controller.abort();
     },
     pause(on) {
@@ -239,11 +268,11 @@ export function createBackendSource(cfg) {
       if (!r.ok) throw new Error(`тело: HTTP ${r.status}`);
       return new Uint8Array(await r.arrayBuffer());
     },
-    // тело чанка записи, которую окно сейчас показывает (воспроизведение, server/windows.py): по знаку, с сессией окна
-    async fetchPlaybackBody(sign, hint) {
+    // тело чанка мира модуля, который окно сейчас показывает (подмена мира, server/windows.py): по знаку, с сессией окна
+    async fetchViewBody(sign, hint) {
       const q = hint ? `?hint=${encodeURIComponent(hint)}` : '';
-      const r = await fetch(url('/api/playback/body/' + encodeURIComponent(sign) + q), { headers: headers(session ? { 'X-Session': session } : {}) });
-      if (!r.ok) throw new Error(`тело записи: HTTP ${r.status}`);
+      const r = await fetch(url('/api/world_view/body/' + encodeURIComponent(sign) + q), { headers: headers(session ? { 'X-Session': session } : {}) });
+      if (!r.ok) throw new Error(`тело мира модуля: HTTP ${r.status}`);
       return new Uint8Array(await r.arrayBuffer());
     },
     async command(bytes) {

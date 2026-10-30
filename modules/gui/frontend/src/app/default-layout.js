@@ -26,8 +26,9 @@ export function defaultLayout() {
       { key: 'left', size: 0.22, min: 180, node: {
         type: 'split', dir: 'col',
         children: [
-          { size: 1 / 2, min: 80, node: { type: 'view', key: 'files', view: 'files' } },     // файлы и «агенты и тулы» — пополам (владелец, 29.10.2026)
-          { size: 1 / 2, min: 120, node: { type: 'view', key: 'activities', view: 'activity-tree' } },
+          // «агенты и тулы» — четверть высоты, их обычно мало; файлы и настройки — остальное (владелец, 30.10.2026)
+          { size: 3 / 4, min: 80, node: { type: 'view', key: 'files', view: 'files' } },
+          { size: 1 / 4, min: 120, node: { type: 'view', key: 'activities', view: 'activity-tree' } },
         ],
       } },
       { size: 0.78, min: 320, node: {

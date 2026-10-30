@@ -1,0 +1,3 @@
+# Пробник подписан на щелчки в дереве файлов: gui зовёт gui_files_tree_click с пультом.
+[clicks]
+enabled = true

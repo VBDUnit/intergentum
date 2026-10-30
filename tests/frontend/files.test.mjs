@@ -105,5 +105,23 @@ for (const budget of [4 * 1024 * 1024, 48 * 1024]) {
   check(F.live === 0 && F.roots.length === 0, 'I без tree — дерева нет');
 }
 
+// Описание папки (30.10): запечатанная папка (флаг 8) не раскрывается; свой значок — looks у I и операция look у P
+{
+  const { applyFilesState, createFiles, dirListing: listing } = await import('../../modules/gui/frontend/src/world/files.js');
+  const F = createFiles();
+  const svg = new TextEncoder().encode('<svg/>');
+  applyFilesState(F, 'i', { tree: { budget: 100, used: 10, cut: false, more: [],
+    entries: [[1, 0, 'w', '/work', 0, 0, 0, 0], [2, 1, 'd', 'rec-1', 0, 0, 0, 8], [3, 1, 'd', 'plain', 0, 0, 0, 0]],
+    looks: [[2, svg, 'image/svg+xml']] } });
+  const kids = listing(F, 1).entries;
+  const rec = kids.find((x) => x.id === 2), plain = kids.find((x) => x.id === 3);
+  check(rec.sealed && !rec.dir && rec.icon === svg && rec.icon_type === 'image/svg+xml', 'запечатанная папка: не раскрывается, свой значок', JSON.stringify({ ...rec, icon: !!rec.icon }));
+  check(!plain.sealed && plain.dir && plain.icon === null, 'обычная папка — как прежде');
+  applyFilesState(F, 'p', { tree: { used: 10, cut: false, ops: [['look', 2, null, null], ['look', 3, svg, 'image/png']] } });
+  const after = listing(F, 1).entries;
+  check(after.find((x) => x.id === 2).icon === null && after.find((x) => x.id === 3).icon_type === 'image/png', 'P look: значок снят и поставлен');
+  check(F.dirty.has(1), 'смена значка трогает папку-родителя');
+}
+
 console.log(failed ? `\nПРОВАЛЕНО: ${failed}` : '\nвсё прошло');
 process.exit(failed ? 1 : 0);

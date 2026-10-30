@@ -141,18 +141,18 @@ call_timeout_s = 60
 #@ default = 268435456
 cache_bytes = 268435456
 
-#@ title = { ru = "Воспроизведение записи", en = "Recording playback" }
+#@ title = { ru = "Мир модуля в окне", en = "Module world in a window" }
 #@ advanced = true
-[playback]
-#@ title = { ru = "Проверка записи", en = "Recording check" }
-#@ help = { ru = "Окно, которое показывает запись и стоит на месте, так часто спрашивает модуль, жива ли запись. Не меньше 1 с.", en = "A window that shows a recording and stands still asks the module this often whether the recording is still there. At least 1 s." }
+[world_view]
+#@ title = { ru = "Проверка источника", en = "Source check" }
+#@ help = { ru = "Окно, которое показывает мир модуля вместо живого и стоит на месте, так часто спрашивает модуль, жив ли источник кадров. Не меньше 1 с.", en = "A window that shows a module's world instead of the live one and stands still asks the module this often whether the frame source is still there. At least 1 s." }
 #@ type = "duration"
 #@ unit = "s"
 #@ default = 2
 #@ apply = "hot"
 check_s = 2
 #@ title = { ru = "Потолок кадров", en = "Frames ceiling" }
-#@ help = { ru = "Сколько байт кадров записи модуль отдаёт окну за один ответ; больше — окно дотягивает следующим запросом. Не меньше 64 КБ.", en = "How many bytes of recording frames a module gives a window in one answer; more — the window fetches the rest with the next request. At least 64 KB." }
+#@ help = { ru = "Сколько байт кадров модуль отдаёт окну за один ответ; больше — окно дотягивает следующим запросом. Не меньше 64 КБ.", en = "How many bytes of frames a module gives a window in one answer; more — the window fetches the rest with the next request. At least 64 KB." }
 #@ type = "size"
 #@ unit = "B"
 #@ default = 16777216

@@ -137,6 +137,8 @@ class Contributions:
     custom_tabs: tuple = ()
     #: Иконки настроек модулей из `.gui/settings_icon.svg|png`: модуль → `(тип, байты)`.
     settings_icons: dict = dataclasses.field(default_factory=dict)
+    #: Модули, подписанные на щелчки в дереве файлов (`.gui/files_tree.toml`, `[clicks] enabled = true`).
+    tree_clicks: tuple = ()
 
     def tab(self, module, tab):
         return next((item for item in self.tabs if item.module == module and item.tab == tab), None)
@@ -300,6 +302,18 @@ def parse_custom_tab(module, name, folder, text):
     return CustomTab(module, name, folder, text_bank(manifest['title'], 'title'),
                      text_bank(manifest['help'], 'help') if 'help' in manifest else {}, None, None,
                      _order(manifest.get('order')), _color(manifest.get('color'))), manifest.get('icon')
+
+
+def parse_files_tree(module, text):
+    """`.gui/files_tree.toml` → подписан ли модуль на щелчки в дереве файлов (`[clicks] enabled`, по умолчанию нет)."""
+    data = _toml(text)
+    clicks = data.get('clicks', {})
+    if not isinstance(clicks, dict):
+        raise InvalidContribution('[clicks] — таблица')
+    enabled = clicks.get('enabled', False)
+    if not isinstance(enabled, bool):
+        raise InvalidContribution('[clicks].enabled — true или false')
+    return enabled
 
 
 def parse_lines(text, what):
@@ -586,7 +600,7 @@ class Scanner:
     async def scan(self):
         found = Contributions()
         tabs, menus, palettes, about, subtitles, announcements, bank, rights = [], [], [], [], [], [], {}, []
-        viewers, tool_views, custom_tabs = [], [], []
+        viewers, tool_views, custom_tabs, tree_clicks = [], [], [], []
         settings_icons = {}
         for info in self._ctx.kernel_get_modules_atomic(STATE_LOADED):
             root = os.path.join(info.path, GUI_DIR)
@@ -635,7 +649,8 @@ class Scanner:
             if icon is not None:
                 settings_icons[module] = icon
 
-            for name, parse, target in (('about.toml', parse_about, about), ('texts.toml', parse_texts, None)):
+            for name, parse, target in (('about.toml', parse_about, about), ('texts.toml', parse_texts, None),
+                                        ('files_tree.toml', parse_files_tree, tree_clicks)):
                 path = os.path.join(root, name)
                 try:
                     text = await self._read_text(path)
@@ -648,6 +663,9 @@ class Scanner:
                     continue
                 if target is None:
                     bank.update(value)
+                elif target is tree_clicks:
+                    if value:
+                        tree_clicks.append(module)
                 else:
                     target.append(value)
         return dataclasses.replace(found, tabs=tuple(sorted(tabs, key=lambda t: (t.order, t.module, t.tab))),
@@ -656,4 +674,5 @@ class Scanner:
                                    about=tuple(about), subtitles=tuple(subtitles), announcements=tuple(announcements),
                                    texts=bank, rights=tuple(rights), viewers=tuple(viewers),
                                    tool_views=tuple(tool_views), settings_icons=settings_icons,
+                                   tree_clicks=tuple(tree_clicks),
                                    custom_tabs=tuple(sorted(custom_tabs, key=lambda t: (t.order, t.module, t.name))))

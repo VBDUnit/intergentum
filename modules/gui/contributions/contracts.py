@@ -187,7 +187,8 @@ class Contracts:
         if item is None:
             raise Refused('no_function')
         from modules.gui.server.actions import Action
-        action = Action(self._server.calls)
+        from modules.gui.server.custom_tabs import opener
+        action = Action(self._server.calls, opener(self._server, command.session, module))
         try:
             error = await self.call(module, MENU_CLICK, activity_id, item_id, self.context(command), action=action)
         except Refused as refusal:

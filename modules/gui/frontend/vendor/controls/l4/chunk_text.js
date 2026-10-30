@@ -20,6 +20,7 @@ import {Pool}       from '../l1/pool.js';
 import {ChunkState} from '../l1/state_bank.js';
 import {Ticker} from '../l1/ticker.js';
 import {Texts}  from '../l1/texts.js';
+import {Tooltip} from './tooltip.js';
 
 // ── Markdown: построчный блочный разбор + инлайны ─────────────────
 // Подмножество выбрано по принципу «что не ломает строчную модель»:
@@ -270,7 +271,9 @@ function renderBlock(b) {
     // живут именно здесь, и поиск по ним основной сценарий. Раньше find
     // попадание возвращал, navigate доезжал, а подсветки не было — ровно
     // то «нашлось, но не видно», против чего писался §22.
-    markInto(pre, b.lines.join('\n'), linesMap(b.lines, b.offs));
+    const code = b.lines.join('\n');
+    markInto(pre, code, linesMap(b.lines, b.offs));
+    pre.__code = code;   // исходник для «копировать» — свойство, не атрибут DOM
     return pre;
   }
   if (b.type === 'h') {
@@ -302,6 +305,124 @@ function renderBlock(b) {
   inlineInto(p, b.lines.join('\n'), linesMap(b.lines, b.offs));
   return p;
 }
+
+// ── Копирование блока кода ───────────────────────────────────────
+// ОДНА пара кнопок на весь документ, а не на блок: при наведении она
+// переезжает в <pre> под курсором (вверху справа и внизу справа) и уходит из
+// него, когда курсор ушёл. Сколько бы ни было сообщений и блоков — два узла
+// и три слушателя на document, без подписок на строку. Кнопки — absolute
+// внутри <pre>: ни высоты, ни раскладки строки не меняют (кэш высот ленты
+// цел), едут вместе с лентой без пересчёта позиций. Ушёл <pre> в пул или
+// перерисовался стримом — кнопки уходят вместе с ним, а следующее
+// наведение заберёт их снова. Чтение раскладки — одно, на наведение
+// (высота блока: нижняя кнопка — только у блока выше max(300 px, пол-окна)). LOD 1/0 и тач — без
+// кнопок: текста под полосами нет, наведения на таче нет.
+const SVGNS = 'http://www.w3.org/2000/svg';
+const CP = {top: null, bot: null, pre: null, timer: 0, done: false};
+function cpIcon(paths, cls) {
+  const svg = document.createElementNS(SVGNS, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', cls);
+  for (const d of paths) {
+    const p = document.createElementNS(SVGNS, 'path');
+    p.setAttribute('d', d);
+    svg.appendChild(p);
+  }
+  return svg;
+}
+function cpButton(slot) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'md-copy';
+  b.dataset.slot = slot;
+  b.append(
+    cpIcon(['M5.5 5.5h7v7h-7z', 'M3.5 10.5v-7h7'], 'md-copy__i md-copy__i--copy'),
+    cpIcon(['M3.5 8.5l3 3 6-7'], 'md-copy__i md-copy__i--done'));
+  b.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+  b.addEventListener('click', cpClick);
+  return b;
+}
+function cpTip() {
+  const s = Texts.t(CP.done ? 'text.copied' : 'text.copyCode');
+  for (const b of [CP.top, CP.bot]) {
+    Tooltip.update(b, s);
+    if (b.getAttribute('aria-label') !== s) b.setAttribute('aria-label', s);
+  }
+}
+function cpInit() {
+  if (CP.top || typeof document === 'undefined') return;
+  CP.top = cpButton('top');
+  CP.bot = cpButton('bot');
+  Tooltip.attach(CP.top, Texts.t('text.copyCode'));
+  Tooltip.attach(CP.bot, Texts.t('text.copyCode'));
+  cpTip();
+  Texts.onChange(cpTip);
+  document.addEventListener('pointerover', cpOver, true);
+  document.addEventListener('pointerout', (e) => { if (!e.relatedTarget) cpDetach(); }, true);
+  // Нажатие мимо кнопок (выделение, перетаскивание строки) — кнопки прочь:
+  // не мешают выделению и не попадают в копию перетаскивания.
+  document.addEventListener('pointerdown', (e) => {
+    if (CP.pre && e.target !== CP.top && e.target !== CP.bot &&
+        !(e.target.closest && e.target.closest('.md-copy'))) cpDetach();
+  }, true);
+}
+function cpDetach() {
+  if (!CP.pre) return;
+  CP.pre = null;
+  if (CP.top.parentNode) CP.top.parentNode.removeChild(CP.top);
+  if (CP.bot.parentNode) CP.bot.parentNode.removeChild(CP.bot);
+}
+function cpOver(e) {
+  if (e.pointerType === 'touch') return;
+  const t = e.target;
+  if (t === CP.top || t === CP.bot) return;
+  const pre = t.closest ? t.closest('.md-pre') : null;
+  if (pre === CP.pre && (!pre || pre.isConnected)) return;
+  cpDetach();
+  if (!pre) return;
+  const chunk = pre.closest('.ctrl-chunk-txt');
+  if (!chunk || chunk.hasAttribute('data-bars')) return;
+  const lodEl = chunk.closest('[data-lod]');
+  if (lodEl && lodEl.dataset.lod !== '2') return;
+  CP.pre = pre;
+  pre.appendChild(CP.top);
+  // Нижняя кнопка — только у высокого блока, у которого верх уезжает с
+  // экрана: выше max(300 px, пол-окна). innerHeight раскладку не трогает;
+  // offsetHeight — единственное чтение, раз на наведение.
+  if (pre.offsetHeight > Math.max(CP_TWO_MIN, window.innerHeight * 0.5)) pre.appendChild(CP.bot);
+}
+const CP_TWO_MIN = 300;
+async function cpClick(e) {
+  e.preventDefault();
+  e.stopPropagation();
+  const pre = CP.pre;
+  if (!pre) return;
+  const code = pre.__code != null ? pre.__code : pre.textContent;
+  let ok = false;
+  try { await navigator.clipboard.writeText(code); ok = true; }
+  catch (_) {
+    // Запасной путь (нет разрешения / не secure context): один временный узел.
+    const ta = document.createElement('textarea');
+    ta.value = code;
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+    ta.remove();
+  }
+  if (!ok) return;
+  CP.done = true;
+  CP.top.dataset.done = ''; CP.bot.dataset.done = '';
+  cpTip();
+  clearTimeout(CP.timer);
+  CP.timer = setTimeout(() => {
+    CP.done = false;
+    delete CP.top.dataset.done; delete CP.bot.dataset.done;
+    cpTip();
+  }, 1400);
+}
+cpInit();
 
 // ── Просмотрщик ──────────────────────────────────────────────────
 // ── Складки (folds) ───────────────────────────────────────

@@ -22,7 +22,7 @@ from modules.gui.server import channel
 from modules.gui.contributions.contracts import Contracts
 from modules.gui.handlers import links
 from modules.gui.public import viewers
-from modules.gui.server import custom_tabs, tool_views
+from modules.gui.server import custom_tabs, files_tree, tool_views
 from modules.gui.server.actions import ToolIntents
 from modules.gui.server.calls import Calls
 from modules.gui.server.auth import TokenGate
@@ -92,6 +92,7 @@ class GuiServer:
         self.windows = Windows(ctx, self, contracts)
         self.windows.register(self.commands, self.routes)
         custom_tabs.CustomTabIntents(ctx, self, contracts).register(self.commands)
+        files_tree.FilesTreeIntents(ctx, self, contracts).register(self.commands)
 
     def _on_tick(self):
         """Такт трансляции: ловля итогов вызовов и выброс загрузок ушедших окон."""
@@ -150,7 +151,7 @@ class GuiServer:
                 'look': look_of(settings),
                 'lan_urls': [], 'qr': None, 'caps': self.reach.snapshot(), 'viewers': viewers.registry_value(),
                 'tool_views': tool_views.registry_value(), 'custom_tabs': custom_tabs.registry_value(),
-                'playback': self.windows.playback_of(session.id)}
+                'world_view': self.windows.view_of(session.id)}
 
     def agents_in_zone(self):
         """Сколько живых агентов в зоне интерфейса."""
@@ -163,11 +164,11 @@ class GuiServer:
     def connected(self, session, resumed=False):
         """Поток окна подключился: личное `waits` — текущие ожидания зоны (`protocol.md` §6). Переподключилось после
         обрыва (`resumed`) — ещё и всё личное, что могло не дойти, пока потока не было: что окно показывает
-        (`playback`: запись или живой мир; новому окну это несёт `hello`) и итоги команд-тулов. Окно применяет их по
-        состоянию: та же запись — без изменений, итог уже полученного запроса — мимо."""
+        (`world_view`: мир модуля или живой; новому окну это несёт `hello`) и итоги команд-тулов. Окно применяет их по
+        состоянию: тот же мир — без изменений, итог уже полученного запроса — мимо."""
         self.broadcaster.send_personal(session, channel.notice(None, 'waits', {'list': links.watch().waits_of(self)}))
         if resumed:
-            self.windows.resend_playback(session)
+            self.windows.resend_view(session)
             self.broadcaster.replay_results(session)
 
     async def serve(self):

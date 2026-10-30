@@ -5,7 +5,7 @@
 import { defineTexts } from '../../core/lang/index.js';
 
 export const filesTexts = defineTexts('files', {
-  title: { en: 'Files', ru: 'Файлы' },
+  title: { en: 'Files and settings', ru: 'Файлы и настройки' },
   empty: { en: 'No file tree in the stream yet (the files module did not send it).', ru: 'Дерева файлов в потоке пока нет (модуль файлов его не прислал).' },
   more: { en: '… {n} more not in the snapshot', ru: '… ещё {n} — не в снапшоте' },
   loading: { en: '…', ru: '…' },

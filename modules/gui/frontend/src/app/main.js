@@ -49,7 +49,9 @@ import { createRecView, REC_TITLE } from '../views/console/rec-view.js';
 import { createPalettesState } from '../palettes/palettes-state.js';
 import { definePaletteKind, contributePaletteButtons } from '../palettes/palette-kind.js';
 import { createCustomTabs, defineCustomTabKind, contributeCustomTabButtons } from '../custom-tabs/custom-tabs.js';
-import { createPlayback, contributePlaybackBanner } from './playback.js';
+import { sayByeOnClose } from './bye.js';
+import { createWorldView, contributeWorldViewBanner } from './world-view.js';
+import { contributeLinkBanner } from './link-banner.js';
 import { CLOCK_TITLE } from '../views/placeholder/clock-stats-view.js';
 import { createActivityTreeView } from '../views/activities/activity-tree-view.js';
 import { createFilesView } from '../views/files/files-view.js';
@@ -102,9 +104,12 @@ followLanguageInControls();          // тексты либы контролов
 contributeGraphCommands('main');      // кнопки «общий план» и «упорядочить всё» — до сборки раскладки
 // Канал команд бекенду (намерения пользователя; 078 — в воркере).
 const commands = createCommands(mirror);
-// окно показывает запись модуля вместо живого мира: плашка, действия над миром — отказ, «пока» при закрытии страницы
-const playback = createPlayback(mirror, commands);
-contributePlaybackBanner('main', playback);
+// «пока» бекенду при закрытии страницы; плашка «нет связи с бекендом»
+sayByeOnClose(mirror);
+contributeLinkBanner('main', mirror);
+// окно показывает мир модуля вместо живого: плашка с надписью и кнопкой модуля, действия над миром — отказ
+const worldView = createWorldView(mirror, commands);
+contributeWorldViewBanner('main', worldView);
 // виды нод тулов от модулей (.gui/tool_views): реестр из hello — слушать с самого начала
 mirror.toolViews = createToolViews(mirror);
 const links = createLinksState(mirror, commands);    // связи: кто кому может писать, ожидания, импульсы
@@ -130,21 +135,8 @@ contributePaletteButtons('main', panel, palettes);
 const files = createFilesState(mirror, commands);       // дерево файлов: слепок из кадров + живое уточнение
 defineFileKind(panel, { files, commands });
 const customTabs = createCustomTabs(mirror, commands);
-// шестерёнка вкладки модуля — его настройки (вкладка файла «settings:<модуль>»); значок — иконка настроек модуля
-const settingsIconUrls = new Map();
-const moduleSettingsIcon = {
-  of(module) {
-    const e = files.entry('settings:' + module);
-    const data = e && e.icon, type = e && e.icon_type;
-    if (!data || (type !== 'image/svg+xml' && type !== 'image/png')) return null;
-    const key = module + '|' + type + '|' + (data.length || data.byteLength || 0);
-    let url = settingsIconUrls.get(key);
-    if (!url) { url = URL.createObjectURL(new Blob([data], { type })); settingsIconUrls.set(key, url); }
-    return { url, raw: type === 'image/png' };
-  },
-  watch: (fn) => files.watch(fn),
-};
-defineCustomTabKind(panel, customTabs, mirror, { openSettings: (module) => panel.open('file', 'settings:' + module), settingsIcon: moduleSettingsIcon });
+// шестерёнка вкладки модуля — его настройки (вкладка файла «settings:<модуль>»)
+defineCustomTabKind(panel, customTabs, mirror, { openSettings: (module) => panel.open('file', 'settings:' + module) });
 contributeCustomTabButtons('main', panel, customTabs);
 // Язык: по умолчанию — язык ядра (kernel_language); выбор пользователя — переключатель, просьба ядру — команда.
 const langKernel = createLangKernel(mirror, commands);
@@ -152,4 +144,4 @@ contributeLangMenu('main', langKernel);
 const shell = createShell(root, defaultLayout(), { mirror, feeds, commands, panel, activityMenu, links, reach, files, colors, palettes }, { left: 'left', bottom: 'console', bottomTabs: 'console-tabs', mainBar: 'main' });
 
 // Для отладки из консоли браузера.
-window.__app = { Clock, Bus, Registry, Theme, Lang, shell, layout: shell.layout, mirror, commands, langKernel, feeds, panel, activityMenu, links, reach, ended, files, colors, palettes, customTabs, playback };
+window.__app = { Clock, Bus, Registry, Theme, Lang, shell, layout: shell.layout, mirror, commands, langKernel, feeds, panel, activityMenu, links, reach, ended, files, colors, palettes, customTabs, worldView };

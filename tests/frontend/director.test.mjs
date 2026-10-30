@@ -51,6 +51,16 @@ check(rankRegions(snap({ agents: [{ id: 'a', room: 'r' }] })).length === 0, 'т�
   check(c2 && c2.ids.join() === 'g0,g2,g3,g5', 'толкучка снимается кучно — горячий и его ближайшие соседи');
 }
 
+// «активные» в толкучке — только те, кто пишет: спящий с жаром (получил письмо, только родился) не в счёт (30.10)
+{
+  const agents = [{ id: 'w1', room: 'R', busy: true }, { id: 'w2', room: 'R', busy: true }, { id: 'z', room: 'R', busy: false }];
+  const heat = { w1: 2, w2: 2, z: 3 };
+  check(!rankRegions(snap({ agents, heat })).some((x) => x.type === 'crowd'), 'двое пишут, третий спит — не толкучка');
+  agents.push({ id: 'w3', room: 'R', busy: true }); heat.w3 = 2;
+  const c = rankRegions(snap({ agents, heat })).find((x) => x.type === 'crowd');
+  check(c && c.info.n === 3 && !c.ids.includes('z'), 'трое пишут — толкучка, активных 3, спящего в кадре нет');
+}
+
 // новизна: только что показанная область дешевле той же, но давно не виденной
 {
   const base = { agents: [{ id: 'a', room: 'r' }, { id: 'b', room: 'r' }], heat: { a: 5, b: 5 } };

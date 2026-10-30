@@ -33,7 +33,10 @@ function readOpen() { const v = loadValue(KEY, null); return v && typeof v === '
 function writeOpen(v) { saveValue(KEY, v); }
 
 // запись кадра (объект из воркера) или ответа fs_list (кортеж) → одна форма
-const fromTuple = (e) => ({ id: e[0], parent: e[1], kind: e[2], name: e[3], size: e[4], ctime: e[5], mtime: e[6], flags: e[7], more: 0, dir: DIR_KINDS.has(e[2]) });
+// запечатанная папка (флаг 8, описание папки) — не раскрывается; свой значок приходит только в слепке кадров
+const SEALED = 8;
+const fromTuple = (e) => ({ id: e[0], parent: e[1], kind: e[2], name: e[3], size: e[4], ctime: e[5], mtime: e[6], flags: e[7], more: 0,
+  dir: DIR_KINDS.has(e[2]) && !((e[7] | 0) & SEALED), sealed: ((e[7] | 0) & SEALED) !== 0 });
 
 export function createFilesState(mirror, commands) {
   const M = mirror.files;
@@ -72,13 +75,20 @@ export function createFilesState(mirror, commands) {
     return open.has(id);
   }
 
+  // Уточнение (fs_list) значков папок не несёт: значок из описания папки — только в слепке кадров, берём оттуда
+  function withLooks(entries, snap) {
+    if (!snap || !snap.entries.some((e) => e.icon)) return entries;
+    const icons = new Map();
+    for (const e of snap.entries) if (e.icon) icons.set(e.id, e);
+    return entries.map((e) => { const x = icons.get(e.id); return x && !e.icon ? { ...e, icon: x.icon, icon_type: x.icon_type } : e; });
+  }
   function entriesOf(id) {
     const ex = extra.entriesOf(id);
     if (ex) return ex;
     const snap = M.dirs.get(id) || null;
     const L = live ? liveLists.get(id) : null;
     if (!snap && !L) return { entries: [], more: 0, loading: live && pending.has(id), error: errors.get(id) || null, unknown: true };
-    const entries = L ? L.entries : snap.entries;
+    const entries = L ? withLooks(L.entries, snap) : snap.entries;
     return { entries, more: L ? 0 : snap.more, loading: live && pending.has(id) && !L, error: errors.get(id) || null, unknown: false };
   }
 

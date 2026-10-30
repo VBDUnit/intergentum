@@ -13,6 +13,9 @@
   функций договора (сессия окна, GUI-активность, пользователь, язык); `action` — пульт: печать вызовов тулов лентой
   GUI-активности, действителен только во время вызова. Ответ модуля — значение 078, оно уходит окну `value`.
   Модель модуль меняет у себя — изменение приедет следующим кадром во все окна.
+- **Открыть свою вкладку** (решение владельца 30.10) — пульт любого действия человека (вызов вкладки, пункт меню,
+  палитра, щелчок в дереве файлов): `action.open_custom_tab(tab, data)` → окну, откуда пришло действие, личное
+  уведомление `custom_tab_open {id, data}`. Только вкладки модуля, которому выдан пульт.
 - **Доверие** — как у видов нод тулов (`[views].trusted`): вкладка доверенного модуля — в странице окна, прочие — в
   песочнице. Решает бекенд (поле `native`).
 
@@ -21,12 +24,25 @@
 from kernel.notifications import SEVERITY_WARNING
 
 from modules.gui import state
+from modules.gui.server import channel
 from modules.gui.server.commands import FUNCTION, Refused
 from modules.gui.server.windows import RESERVED
 
 PREFIX = '/api/custom_tab/'
 CALL = 'gui_custom_tab_call'
 INTENT_CALL = 'custom_tab_call'
+OPEN_NOTICE = 'custom_tab_open'
+
+
+def opener(server, session, module):
+    """Просьба пульта «открой мою вкладку» — окну `session`, вкладки только модуля `module`."""
+    def open_tab(tab, data=None):
+        found = state.CONTRIBUTIONS
+        item = found.custom_tab(module, tab) if found is not None else None
+        if item is None:
+            raise LookupError(f'у модуля {module} нет вкладки {tab!r} (.gui/custom_tabs/{tab}/)')
+        server.broadcaster.send_personal(session, channel.notice(None, OPEN_NOTICE, {'id': item.id, 'data': data}))
+    return open_tab
 
 
 def registry_value():
@@ -74,7 +90,7 @@ class CustomTabIntents:
         if op.startswith(RESERVED):
             raise Refused('bad_command', f'op с «{RESERVED}» шлёт только сам gui (события вкладки и окна)')
         from modules.gui.server.actions import Action
-        action = Action(self._server.calls)
+        action = Action(self._server.calls, opener(self._server, command.session, tab.module))
         ticket = self._server.windows.ticket(command.session.id)   # до вызова: ответы приходят не по порядку вызовов
         try:
             value = await self._contracts.call(tab.module, CALL, tab.name, op, args.get('args'),
@@ -87,5 +103,5 @@ class CustomTabIntents:
         finally:
             action.close()
         self._server.windows.touch(command.session.id, tab.module, tab.name)
-        self._server.windows.apply_answer(tab.module, tab.name, value, command, ticket)   # ключ `playback` — окну вызова
+        self._server.windows.apply_answer(tab.module, tab.name, value, command, ticket)   # ключ `world_view` — окну вызова
         return {'value': value}

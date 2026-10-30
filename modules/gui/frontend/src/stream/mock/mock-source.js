@@ -122,7 +122,7 @@ export function createMockSource(opts = {}) {
     slotFor: (...a) => slotFor(...a), say: (...a) => say(...a),
   }) : null;
   // как у модуля файлов (tree_model.combine): словарь состояния, дерево — ключом tree, рядом — его прочее (диски)
-  const fsValue = (st) => B.dict({ disks: B.dict({}), tree: B.dict(st.ops ? { used: st.used, cut: st.cut, ops: st.ops } : { budget: st.budget, used: st.used, cut: st.cut, entries: st.entries, more: st.more }) });
+  const fsValue = (st) => B.dict({ disks: B.dict({}), tree: B.dict(st.ops ? { used: st.used, cut: st.cut, ops: st.ops } : { budget: st.budget, used: st.used, cut: st.cut, entries: st.entries, more: st.more, looks: st.looks || [] }) });
   function flushNotices() {
     if (!onNotice) { notices.length = 0; results.length = 0; return; }
     for (const n of notices.splice(0)) onNotice(encodeNotice(n));
@@ -671,16 +671,23 @@ export function createMockSource(opts = {}) {
     [INTENT.PALETTE_TARGETS]: (args) => palettes.targets(args),
     [INTENT.PALETTE_DROP]: (args) => palettes.drop(args),
     [INTENT.ABOUT]: () => about.about(),
-    // вкладки модулей: вызов, события, воспроизведение записи (как gui: ключ playback в ответе модуля — окну уведомление)
+    // вкладки модулей: вызов, события, мир модуля в окне (как gui: ключ world_view в ответе модуля — окну уведомление)
     [INTENT.CUSTOM_TAB_CALL](args) {
       const r = customTabs.call(args);
       const answer = r.status === STATUS.DONE && r.value ? r.value.value : null;
-      if (answer && typeof answer === 'object' && 'playback' in answer) notices.push({ kind: NOTICE.PLAYBACK, value: answer.playback ? { module: args.module, ...answer.playback, check_s: 2 } : null });
+      if (answer && typeof answer === 'object' && 'world_view' in answer) notices.push({ kind: NOTICE.WORLD_VIEW, value: answer.world_view ? { module: args.module, ...answer.world_view, check_s: 2 } : null });
       return r;
     },
     [INTENT.CUSTOM_TAB_EVENT]: (args) => customTabs.event(args),
-    [INTENT.PLAYBACK_FRAMES]: (args) => customTabs.frames(args),
-    [INTENT.PLAYBACK_LEAVE]() { customTabs.leave(); notices.push({ kind: NOTICE.PLAYBACK, value: null }); return { status: STATUS.DONE, value: {} }; },
+    [INTENT.WORLD_VIEW_FRAMES]: (args) => customTabs.frames(args),
+    [INTENT.WORLD_VIEW_LEAVE]() { customTabs.leave(); notices.push({ kind: NOTICE.WORLD_VIEW, value: null }); return { status: STATUS.DONE, value: {} }; },
+    // щелчок в дереве файлов — «модулям», подписанным на щелчки (как gui: их функция с пультом; пульт может открыть
+    // их вкладку — окну уведомление custom_tab_open)
+    [INTENT.FILES_TREE_CLICK](args) {
+      const open = customTabs.treeClick(args);
+      if (open) notices.push({ kind: NOTICE.CUSTOM_TAB_OPEN, value: open });
+      return { status: STATUS.DONE, value: {} };
+    },
     [INTENT.BYE]: () => ({ status: STATUS.DONE, value: {} }),
     // файлы: дерево и чтение — модуль файлов; файлы настроек файловым тулам закрыты (канон) — только тулами настроек
     [INTENT.FS_LIST]: (args) => fs.list(args),
