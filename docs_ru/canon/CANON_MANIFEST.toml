@@ -4,7 +4,7 @@
 # Расхождение хеша — отказ прогона: канон меняется вердиктом архитектора, а не по дороге.
 
 [files]
-"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "1d9c67e75d699a503c832267390d662b"
+"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "e475f759acb2527c157f2947fb3c295a"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "3d34a98ea7cc982123044206b4139ca2"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "0473ed4adca0acda11d1f7969951e7a3"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "fa40b24158bf7c9c0e8ffb1976951340"
@@ -86,6 +86,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "25735a1b10aeece7d705f608861b71d0"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "65fbcc73078faca1f50e2259c40dd844"
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "0869dd44a2322a037f3b9976ebfb5958"
+"docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "c6a107780bffdf879bc0b8b42869b879"
 "docs_ru/canon/canon.dontunpackthisinfrountedplease" = "8e96552a4000e0bb1d083bd6dec4bc47"
 "docs_ru/canon/concept/docs_conventions.md" = "cdcbce4fd6def7a222ff40e0406c02f0"
 "docs_ru/canon/concept/kernel/concept_000_overview.md" = "5a1d0f39100bea27faaeabf8ffd5c5b2"
@@ -107,9 +108,8 @@
 "docs_ru/canon/concept/kernel/concept_085_generation_sync.md" = "5b6b3bf62517cf490ad60c456ffb64a8"
 "docs_ru/canon/concept/kernel/concept_090_snapshots.md" = "992986ccccf9ca40e1f855b7d1869798"
 "docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "b6816fac79428a0077ab7f8225cd0135"
-"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "99e83607d7bebc995dadae1884b7e197"
+"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "2e9630d7af4b224b65e36d95d339522c"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
-"docs_ru/canon/concept/modules/concept_module_audio.md" = "3c520312d1c8e50d3ce0c5e0c60d7a23"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "ea928cdcb81892655c71685fdd8cf006"
 "docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "adaa6cb30d09c140a623ca1b44b725e1"
 "docs_ru/canon/concept/modules/concept_module_bootstrap.md" = "1de4a3e6f2192259153022be04f7daeb"
@@ -156,6 +156,7 @@
 "docs_ru/canon/concept/modules/concept_module_typhon_heavy.md" = "c31e204c5309bbb023167b085bd35aef"
 "docs_ru/canon/concept/modules/concept_module_typhon_light.md" = "e81f7ba312500693ac79e37f5f38f730"
 "docs_ru/canon/concept/modules/concept_module_universal_access.md" = "e9416a1948ce336cfc01f3f377499bdd"
+"docs_ru/canon/concept/modules/concept_module_video_audio.md" = "495f8c4af6d01b70c54e62df0ceefe51"
 "docs_ru/canon/concept/modules/concept_modules_external_streams.md" = "93fb0bd1c1ec6dfe469858606692f5e9"
 
 [[history]]
@@ -992,3 +993,8 @@ files = 153
 date = "2026-10-30"
 verdict = "v26.151: решения владельца 30.10 (вклады модулей в GUI) — запрет-маска tool:\"*\"+deny в машине прав распознавателя (TODO v26.70 закрыт); тулы ролей block_tools_interroom/unblock_tools_interroom, пункт меню «Заблокировать все права», ключ tools_blocked (120), таймауты 600; у модуля файлов сняты вкладка «Запись» и пункт «Показать записанный файл»"
 files = 153
+
+[[history]]
+date = "2026-10-30"
+verdict = "v26.152: решения владельца 29–30.10 — модуль видео и звука video_audio: концепция (поглотила concept_module_audio.md — снят) и архитектура; тул audio_delete; реестр 120 — video_audio.pcm, video_audio.silence_stripped, frame_captions; таймауты тулов video_audio"
+files = 154
