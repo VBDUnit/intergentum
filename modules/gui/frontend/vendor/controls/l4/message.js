@@ -205,6 +205,11 @@ function factory() {
       setTone(node, o.tone);
       // Служебная строка (развёрнутая из группы) — тише разговора.
       if (o.service) node.dataset.service = ''; else delete node.dataset.service;
+      // Л-39. Житель развёрнутой группы со своим заголовком: 'mid' | 'last' —
+      // строка рисует свой кусок общего контейнера (плашка — его шапка).
+      // Запись в DOM — только при смене (строки из пула монтируются часто).
+      const ig = o.inGroup || undefined;
+      if (node.dataset.ingroup !== ig) { if (ig) node.dataset.ingroup = ig; else delete node.dataset.ingroup; }
       // Анимация появления — ТОЛЬКО opacity и translateY, высота сразу
       // настоящая. Анимировать высоту нельзя: Reel читает её из DOM в
       // measure-фазе, то есть растущая высота = пересборка границ окна
@@ -557,14 +562,23 @@ function svcFactory() {
   };
   const onKey = (e) => { if (e.key === 'Enter' || e.key === ' ') fire(e); };
 
-  // Счётчик с множественным числом: «1 служебное / 5 служебных»,
-  // «1 service message / 5 service messages». Явная подпись — шаблон с {n}
-  // или функция ({n}) → строка.
+  // Подпись плашки. Своя группа — title (строка или функция, как у складок
+  // setFolds; зовётся на каждой отрисовке и на смене языка — _relabel).
+  // Служебная (title == null) — счётчик с множественным числом: «1 служебное
+  // / 5 служебных»; явная подпись — шаблон с {n} или функция ({n}) → строка.
+  const titleOf = (t) => {
+    if (typeof t !== 'function') return String(t);
+    try { const v = t(); return v == null ? '' : String(v); }
+    catch (e) { console.error('[feed] title группы упал:', e); return ''; }
+  };
   const paint = (o) => {
     const n = o.count | 0;
-    text.textContent = o.expanded
+    let s;
+    if (o.title != null) s = titleOf(o.title);
+    else s = o.expanded
       ? labelOf(o.labelOpen, 'svc.hide', {n})
       : labelOf(o.label, 'svc.count', {n}, 'n');
+    if (text.textContent !== s) text.textContent = s;
     plate.setAttribute('aria-expanded', o.expanded ? 'true' : 'false');
   };
 

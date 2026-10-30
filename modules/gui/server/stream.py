@@ -37,15 +37,21 @@ DROP_WRITE_TIMEOUT = 'write_timeout'
 DROP_REPLACED = 'replaced'
 
 
-class Session:
-    """Сессия браузера: id, пользователь; текущее подключение потока — своя очередь исходящих."""
+#: Сколько последних итогов команд-тулов сессия помнит, чтобы повторить их переподключённому окну.
+RESULTS_KEEP = 64
 
-    __slots__ = ('id', 'user', 'outbox')
+
+class Session:
+    """Сессия браузера: id, пользователь; текущее подключение потока — своя очередь исходящих; последние итоги
+    команд-тулов (номер запроса → блок уведомления) — повторяются окну при каждом подключении потока."""
+
+    __slots__ = ('id', 'user', 'outbox', 'results')
 
     def __init__(self, session_id, user):
         self.id = session_id
         self.user = user
         self.outbox = None
+        self.results = ConcurrentDict(name=f'gui-results:{session_id}')
 
 
 class Broadcaster:
@@ -230,10 +236,27 @@ class Broadcaster:
         return self._streams.size() > 0
 
     def send_personal(self, session, block):
-        """Личное уведомление сессии — в её текущий поток (нет потока — окно переспросит при подключении)."""
+        """Личное уведомление сессии — в её текущий поток. Потока нет (обрыв, переподключение) — блок не доходит: всё
+        личное, что окну нужно знать и после обрыва, повторяется при подключении (`replay_results`, ожидания и
+        воспроизведение — `GuiServer.connected`)."""
         outbox = session.outbox
         if outbox is not None:
             outbox.enqueue(block)
+
+    def send_result(self, session, request_id, block):
+        """Итог команды-тула: запомнить (окно могло быть без потока или блок ушёл в оборванный поток) и отправить.
+        Окно берёт итог по номеру запроса один раз, повтор уже полученного игнорирует."""
+        session.results.set(request_id, block)
+        if session.results.size() > RESULTS_KEEP:
+            keys = sorted(key for key, _ in session.results.snapshot())
+            for key in keys[:len(keys) - RESULTS_KEEP]:
+                session.results.try_remove(key)
+        self.send_personal(session, block)
+
+    def replay_results(self, session):
+        """Подключение потока: повторить запомненные итоги по порядку запросов."""
+        for _, block in sorted(session.results.snapshot(), key=lambda pair: pair[0]):
+            self.send_personal(session, block)
 
     def detach(self, session, outbox):
         self._streams.try_remove(outbox)

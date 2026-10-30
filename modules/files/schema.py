@@ -22,7 +22,9 @@ POINT_ON_WRITE = ('none', 'unset', 'set_group')
 @dataclasses.dataclass
 class WorkingDirSettings:
     override: str = ''
-    default_name: str = 'agent_system_workspace'
+    default_name: str = 'Intergentum'
+    seed: bool = True
+    seed_default_language: str = 'en'
 
     def __post_init__(self):
         if not self.default_name or '/' in self.default_name or '\\' in self.default_name:

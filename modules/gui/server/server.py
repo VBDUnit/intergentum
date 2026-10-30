@@ -160,9 +160,15 @@ class GuiServer:
                 count += 1
         return count
 
-    def connected(self, session):
-        """Окно подключилось: личное `waits` — текущие ожидания зоны (`protocol.md` §6)."""
+    def connected(self, session, resumed=False):
+        """Поток окна подключился: личное `waits` — текущие ожидания зоны (`protocol.md` §6). Переподключилось после
+        обрыва (`resumed`) — ещё и всё личное, что могло не дойти, пока потока не было: что окно показывает
+        (`playback`: запись или живой мир; новому окну это несёт `hello`) и итоги команд-тулов. Окно применяет их по
+        состоянию: та же запись — без изменений, итог уже полученного запроса — мимо."""
         self.broadcaster.send_personal(session, channel.notice(None, 'waits', {'list': links.watch().waits_of(self)}))
+        if resumed:
+            self.windows.resend_playback(session)
+            self.broadcaster.replay_results(session)
 
     async def serve(self):
         """Принимать запросы, пока слушатель жив и тело не отменено."""

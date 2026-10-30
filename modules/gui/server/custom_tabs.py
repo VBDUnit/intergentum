@@ -75,6 +75,7 @@ class CustomTabIntents:
             raise Refused('bad_command', f'op с «{RESERVED}» шлёт только сам gui (события вкладки и окна)')
         from modules.gui.server.actions import Action
         action = Action(self._server.calls)
+        ticket = self._server.windows.ticket(command.session.id)   # до вызова: ответы приходят не по порядку вызовов
         try:
             value = await self._contracts.call(tab.module, CALL, tab.name, op, args.get('args'),
                                                self._contracts.context(command), action=action)
@@ -86,5 +87,5 @@ class CustomTabIntents:
         finally:
             action.close()
         self._server.windows.touch(command.session.id, tab.module, tab.name)
-        self._server.windows.apply_answer(tab.module, tab.name, value, command)   # ключ `playback` — окну вызова
+        self._server.windows.apply_answer(tab.module, tab.name, value, command, ticket)   # ключ `playback` — окну вызова
         return {'value': value}

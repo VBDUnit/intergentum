@@ -5,6 +5,8 @@
 Все вызовы — от gui к модулю: события — служебными `op` `gui.*` функции вкладки; включить запись — ключ `playback` в
 ответе вкладки; кадры и тела gui тянет у модуля (`gui_playback_frames`, `gui_playback_body`); вывести окно — ответ
 `gone`. Кадры записи пробника — настоящие кадры мира, снятые своим контекстом захвата."""
+import importlib
+
 from kernel.snapshots.settings import CaptureSettings
 from tests.stand.gui._support import PROBE, as_module
 from tests.stand.gui.test_actions_stand import ActionsCase
@@ -163,6 +165,71 @@ class PlaybackTest(PlaybackCase):
         self.assertEqual(missing.status, 404)
         anonymous = await self.request('GET', '/api/playback/body/tok1', {'X-Session': self.session})
         self.assertEqual(anonymous.status, 401)
+
+
+class OrderTest(PlaybackCase):
+    """Ответы и события приходят в порядке готовности, а не отправки: решает состояние и номера (30.10)."""
+
+    # Модуль gui стенд грузит копией: его пакеты — только после загрузки (импорт из репо занял бы имя `modules.gui`)
+    def command(self):
+        _, session = self.broadcaster.sessions.try_get(self.session)
+        return importlib.import_module('modules.gui.server.commands').CommandContext(session, None, 'ru', 0)
+
+    def entry(self):
+        return self.windows._playback.try_get(self.session)[1]
+
+    async def test_tab_event_older_than_the_last_is_dropped(self):
+        # «закрыли» (номер 2) обогнал «открыли» (номер 1): у модуля вкладка закрыта, а не открыта навсегда
+        await self.done('custom_tab_event', module=PROBE, tab='counter', event='closed', seq=2)
+        await self.done('custom_tab_event', module=PROBE, tab='counter', event='opened', seq=1)
+        self.assertTrue(await self.wait_for(lambda: self.calls('gui.closed'), 5))
+        await self.done('custom_tab_event', module=PROBE, tab='counter', event='shown', seq=3)
+        self.assertTrue(await self.wait_for(lambda: self.calls('gui.shown'), 5))
+        self.assertEqual([item[1] for item in self.probe.TAB_CALLS], ['gui.closed', 'gui.shown'])
+
+    async def test_late_answer_does_not_override_a_newer_one(self):
+        self.probe.RECORDINGS['r1'] = self.record(3)
+        old = self.windows.ticket(self.session)                       # вызов «перемотать на 0» начат первым
+        await self.watch('r1', 2)                                     # а этот — позже и ответил раньше
+        self.windows.apply_answer(PROBE, 'counter', {'playback': {'recording': 'r1', 'position': 0}}, self.command(), old)
+        self.assertEqual(self.entry().position, 2, 'поздний ответ старого вызова не применён')
+
+    async def test_late_answer_after_leave_does_not_return_the_window(self):
+        self.probe.RECORDINGS['r1'] = self.record(2)
+        await self.watch('r1', 0)
+        seek = self.windows.ticket(self.session)                      # «перемотать» в пути…
+        await self.done('playback_leave')                             # …а человек нажал «К живому миру»
+        self.windows.apply_answer(PROBE, 'counter', {'playback': {'recording': 'r1', 'position': 1}}, self.command(), seek)
+        self.assertIsNone(self.entry(), 'окно осталось в живом мире')
+
+    async def test_stale_gone_does_not_end_the_new_recording(self):
+        self.probe.RECORDINGS['r1'] = self.record(2)
+        self.probe.RECORDINGS['r2'] = self.record(2)
+        await self.watch('r1', 0)
+        old = self.entry()
+        await self.watch('r2', 0)
+        before = len(self.notices('playback'))
+        self.windows._end(self.command().session, old, 'gone', self.windows._contracts.context(self.command()))
+        self.assertEqual(self.entry().recording, 'r2', 'окно показывает новую запись')
+        self.assertEqual(len(self.notices('playback')), before, 'окну ничего не послано')
+
+    async def test_resumed_stream_gets_lost_results_and_playback_again(self):
+        self.probe.RECORDINGS['r1'] = self.record(2)
+        await self.watch('r1', 1)
+        await self.wait_notice('playback', 1)
+        _, session = self.broadcaster.sessions.try_get(self.session)
+        position = self.broadcaster.position
+        self.broadcaster.detach(session, session.outbox)                  # поток оборвался
+        channel = importlib.import_module('modules.gui.server.channel')
+        self.broadcaster.send_result(session, 77, channel.notice(None, 'command_result', {
+            'request': 77, 'status': 'done', 'reason': None, 'text': '', 'value': None}))
+        again = await self.open_stream(f'?session={self.session}&from={position}')
+        kinds = lambda: [(r.fields[2], r.fields[3]) for r in records(bytes(again.body), NOTICE)]
+        self.assertTrue(await self.wait_for(lambda: any(k == 'command_result' for k, _ in kinds()), 5),
+                        'итог команды, отправленный без потока, пришёл после подключения')
+        self.assertIn(77, [v['request'] for k, v in kinds() if k == 'command_result'])
+        playback = [v for k, v in kinds() if k == 'playback']
+        self.assertTrue(playback and playback[-1]['recording'] == 'r1', 'окну заново — что оно показывает')
 
 
 class ZoneTest(PlaybackCase):

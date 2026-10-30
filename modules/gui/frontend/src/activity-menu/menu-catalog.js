@@ -78,22 +78,26 @@ export function menuRows(module, items, answer, lang, errorNote = null) {
 }
 
 export function createMenuCatalog(mirror, commands) {
-  let groups = null, asking = null;
+  let groups = null, asking = null, gen = 0;   // gen — поколение набора групп (как у каталога вкладок)
   const trees = new Map();   // `${activity}\n${module}` → последнее дерево, присланное модулем
   const subs = new Set();    // fn({ activity, module, answer })
   const key = (id, module) => id + '\n' + module;
 
+  // Вопрос, заданный до «набор изменился», — устаревший: его ответ не применяется, ждущие получают ответ нового.
   function ask() {
-    if (asking) return asking;
-    asking = commands.send(INTENT.ACTIVITY_MENU_GROUPS, {}).then((r) => {
+    if (asking && asking.gen === gen) return asking.promise;
+    const mine = gen;
+    const promise = commands.send(INTENT.ACTIVITY_MENU_GROUPS, {}).then((r) => {
+      if (mine !== gen) return ask();
       asking = null;
       groups = r.status === 'done' && r.value && Array.isArray(r.value.groups) ? r.value.groups : (groups || []);
       return groups;
     });
-    return asking;
+    asking = { gen: mine, promise };
+    return promise;
   }
   const offNotice = mirror.listen('notice', ({ kind, value }) => {
-    if (kind === NOTICE.MENU_GROUPS_CHANGED) { groups = null; ask(); return; }
+    if (kind === NOTICE.MENU_GROUPS_CHANGED) { groups = null; gen++; ask(); return; }
     if (kind !== NOTICE.MENU_STATE || !value || value.activity == null || !value.module) return;
     if (Array.isArray(value.tree)) trees.set(key(value.activity, value.module), value.tree);
     else if (value.items) trees.delete(key(value.activity, value.module));

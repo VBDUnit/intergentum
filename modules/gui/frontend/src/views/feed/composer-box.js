@@ -17,7 +17,9 @@
       (черновик и загрузки целы);
    2. send — вызов напечатан, ждём итог тула: «Отправка…» с крутилкой; поле недоступно;
    3. wait — доставлено: поле снова доступно, «Доставлено · агент готовит ответ» с крутилкой, пока адресат не ответил
-      (awaitReply() снаружи → { promise, cancel } | null; null — адресат не агент: «Доставлено» на пару секунд). */
+      (awaitReply() снаружи → { promise, cancel, phase(), watch(fn) } | null; null — адресат не агент: «Доставлено» на
+      пару секунд). Дальше строку ведёт фаза генерации агента (мета модуля инференса inference.phase): готовит запрос,
+      отправляет модели, модель читает контекст (с долей, если есть), сбой — повтор. Пошли токены — строка гаснет. */
 
 import { Composer } from '../../../vendor/controls/l4/composer.js';
 import { Lang, T, t, bindText, bindAttr, format } from '../../core/lang/index.js';
@@ -33,7 +35,9 @@ function reasonRef(r) {
   return r && r.reason && feedTexts[k] ? T(feedTexts[k]) : T(feedTexts['reason.other'], { text: (r && (r.text || r.reason)) || '?' });
 }
 
-const DELIVERED_MS = 2500;   // «Доставлено» без ожидания ответа (адресат — не агент) — столько висит строка
+const DELIVERED_MS = 2500;
+// фаза генерации агента → текст строки ожидания (receiving не нужен: пошли токены — ожидание кончилось)
+const WAIT_TEXTS = { preparing: 'phasePreparing', sending: 'phaseSendingModel', prefill: 'phasePrefill', waiting_retry: 'phaseRetry' };   // «Доставлено» без ожидания ответа (адресат — не агент) — столько висит строка
 
 /* host — куда встать; send(чанки) → Promise<{status, reason, text}>; uploads — мешок (uploads.js);
    onState() — сменилось «занято ли поле» (busy(): фокус, черновик, отправка, надпись) — место показа решает, прятать ли;
@@ -200,6 +204,13 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, awa
     statusFill.style.transform = `scaleX(${total ? Math.min(1, done / total) : 1})`;
     bindText(statusText, T(feedTexts.phaseUpload, { done: format.bytes(done), total: format.bytes(total) }));
   }
+  // строка ожидания по фазе генерации агента (inference.phase)
+  function waitText(p) {
+    const key = p && WAIT_TEXTS[p.phase];
+    if (!key) return feedTexts.phaseWait;
+    const pct = p.progress != null ? ` · ${Math.round(p.progress * 100)} %` : '';
+    return T(feedTexts[key], { progress: pct });
+  }
   const loadingAtoms = (owner) => [...owner.atoms.values()].filter((up) => up.state().loading);
 
   async function submit() {
@@ -240,6 +251,8 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, awa
     setPhase('wait');
     const waitRun = phaseRun;
     waitReply = w;
+    const paintWait = (p) => { if (phaseRun === waitRun) bindText(statusText, waitText(p)); };
+    if (w.watch) { w.watch(paintWait); paintWait(w.phase()); }
     w.promise.then(() => { if (phaseRun === waitRun) { waitReply = null; setPhase(null); } });
   }
 

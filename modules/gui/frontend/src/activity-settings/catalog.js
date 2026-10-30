@@ -28,22 +28,29 @@ export function pickTabs(tabs, nature, toolName) {
 }
 
 export function createActivityCatalog(mirror, commands) {
-  let tabs = null, asking = null, error = null;
+  // gen — поколение набора: растёт на каждое «набор изменился». Вопрос, заданный до изменения, — устаревший: его
+  // ответ не применяется, и ждущие его получают ответ нового вопроса (иначе старый список остался бы до следующего
+  // изменения).
+  let tabs = null, asking = null, error = null, gen = 0;
   const subs = new Set();
   function ask() {
-    if (asking) return asking;
-    asking = commands.send(INTENT.ACTIVITY_TABS, {}).then((r) => {
+    if (asking && asking.gen === gen) return asking.promise;
+    const mine = gen;
+    const promise = commands.send(INTENT.ACTIVITY_TABS, {}).then((r) => {
+      if (mine !== gen) return ask();
       asking = null;
       if (r.status !== 'done' || !r.value) { error = r.reason || r.status; tabs = tabs || []; return tabs; }
       error = null;
       tabs = (r.value.tabs || []).map((x) => ({ ...x, model: buildModel(String(x.template || '')) }));
       return tabs;
     });
-    return asking;
+    asking = { gen: mine, promise };
+    return promise;
   }
   const off = mirror.listen('notice', ({ kind }) => {
     if (kind !== NOTICE.TABS_CHANGED) return;
     tabs = null;
+    gen++;
     ask().then(() => { for (const fn of subs) fn(); });
   });
   return {

@@ -22,7 +22,7 @@
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "8f199e9a8348104ca0ebbc11d7660927"
-"docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "8d7fdcd0c28e6a2d7f1051b3ffd16dcc"
+"docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "f08ee2267a6d978706e704176684415f"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "096c4c5ff1b5c177d390c0ce52a8c520"
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "c924efc6baa5641caf30e579de199bfc"
 "docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "9be444a08a45bee222a15a1dbbb34610"
@@ -53,7 +53,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "78ffa19d1cf8c5dd5ca8d83d5dfd85e7"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "c28da43971974c2c8bf715270ca47360"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "2ac160f2a0b2f361d8f51a5f21575bde"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "0a0d527d623ab7b7c64663f4be40b5db"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "2e16814db4edc1ba336d02863e3c2a2c"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "3aa252d568d95fd0830e13afd38fe474"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "f3df3f5a1524b41c0941e5841294b06b"
@@ -120,7 +120,7 @@
 "docs_ru/canon/concept/modules/concept_module_documents.md" = "a49b7ebb6b8f70c6344726ea50328531"
 "docs_ru/canon/concept/modules/concept_module_download.md" = "25252dbd1e2e976d1d2ec89d305a1a42"
 "docs_ru/canon/concept/modules/concept_module_external_db.md" = "5e82949d14833d17888af3cec54113f2"
-"docs_ru/canon/concept/modules/concept_module_files.md" = "715c787e1d698d9fa4d2961346ceb99b"
+"docs_ru/canon/concept/modules/concept_module_files.md" = "cb38890a0ec41c59fc05796a45ca2f4f"
 "docs_ru/canon/concept/modules/concept_module_forwarding.md" = "7d9eb52b21c7e3a355ffbf0f306bddf4"
 "docs_ru/canon/concept/modules/concept_module_graphs.md" = "2c47b008fbfab28e35aa3a66ca4f6be5"
 "docs_ru/canon/concept/modules/concept_module_gui.md" = "b046df33a164cd776be011895a84802d"
@@ -971,4 +971,14 @@ files = 153
 [[history]]
 date = "2026-10-29"
 verdict = "v26.147: свод сессии модулей контента 29.10 (решения владельца 28–29.10) — архивы: алиасы аргументов сняты, archive_create (files/paths/names/format/dest/overwrite), упаковщик — универсальный немаршрутизируемый конвертер converter_pack_<формат> (восемь форматов), [create].default_format, хвост allow_unsafe_paths; картинки: политика инференса в формате 2.2г по коду, правило и эффектор раскадровки processor_image_storyboard, [storyboard]; картинки и документы: перетипизация входа с чужой подсказкой копией kernel_copy_chunk_atomic"
+files = 153
+
+[[history]]
+date = "2026-10-30"
+verdict = "v26.148: решения владельца 30.10 — 070 §2: скрипты простого запуска launch.bat/.sh/.command; навык modules/compress_additions: цепочка действий подряд (одно действие — один эффектор, действий много), цепочка может оборваться на сырье — инференс доведёт стоковым convert_auto"
+files = 153
+
+[[history]]
+date = "2026-10-30"
+verdict = "v26.149: решение владельца 30.10 — модуль files: рабочая папка по умолчанию Intergentum, стартовые файлы в созданную модулем папку ([working_dir].default_name, seed, seed_default_language)"
 files = 153

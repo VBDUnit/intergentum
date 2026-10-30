@@ -107,6 +107,7 @@ export function createCustomTabs(mirror, commands) {
     return p;
   }
   const byId = (id) => list.find((x) => x.id === id) || null;
+  let eventSeq = 0;
   return {
     get list() { return list; },
     byId,
@@ -114,8 +115,10 @@ export function createCustomTabs(mirror, commands) {
     help: (id) => { const x = byId(id); return x ? pickText(x.help) : ''; },
     color: (id) => { const x = byId(id); return x && typeof x.color === 'string' ? x.color : null; },
     source,
-    // событие вкладки → модулю служебным op gui.<событие> (opened | closed | shown | hidden)
-    event(tab, event) { return commands.send(INTENT.CUSTOM_TAB_EVENT, { module: tab.module, tab: tab.tab, event }); },
+    // событие вкладки → модулю служебным op gui.<событие> (opened | closed | shown | hidden). Команды идут отдельными
+    // запросами и могут обогнать друг друга в сети: seq — номер события окна, бекенд отбрасывает событие старее
+    // последнего полученного по этой вкладке (быстрое «открыли и закрыли» не превратится у модуля в «открыта навсегда»).
+    event(tab, event) { return commands.send(INTENT.CUSTOM_TAB_EVENT, { module: tab.module, tab: tab.tab, event, seq: ++eventSeq }); },
     call(tab, op, args) {
       // value итога — ответ модуля как есть (бекенд кладёт его полем value ответа)
       return commands.send(INTENT.CUSTOM_TAB_CALL, { module: tab.module, tab: tab.tab, op: String(op), args: args === undefined ? null : args, language: Lang.current() })

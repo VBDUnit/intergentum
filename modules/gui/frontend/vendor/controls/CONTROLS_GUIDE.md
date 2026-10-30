@@ -439,7 +439,9 @@ const feed = new Feed({
   selfId,                       // id своей активности: своё/чужое
   isOwn: (m) => …,              // необязательно: свой предикат «своё» (иначе author === selfId)
   ownSide: 'right',             // 'right' | 'left': где стоит своё (Л-7)
-  isService: (m) => …,          // предикат служебного (свёртка в плашку)
+  isService: (m) => …,          // предикат служебного (свёртка в плашку «N служебных»)
+  group: (m) => ({key, title}) | null, // Л-39: подряд с одним key — одна плашка-складка с заголовком title
+                                //   (строка или функция — зовётся на отрисовке и смене языка); важнее isService
   caption: (m) => '12:30',      // подвал
   onEditCommit(id, chunks) {},  // есть — есть карандаш; модель правит приложение
   onReply, onForward, onLink, onDownload, onQuoteClick,

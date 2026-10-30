@@ -175,9 +175,7 @@ check(a.ops.includes('changed') && obj8.chars === 'начало второй т�
   m.meta = undefined;
   check(toLibMessage(m, who).chunks[0].text.endsWith(THINK_CLOSE), 'нет признака «пишется» — складка закрыта');
   const raw = toLibMessage({ ...m, chunks: [{ kind: 'text', id: null, text: '<think>долго думаю' }] }, who);
-  check(raw.chunks[0].text === '<think>долго думаю</think>', 'сырой тег модели в дописанном сообщении — закрыт');
-  const rawLive = toLibMessage({ ...m, meta: receiving(true), chunks: [{ kind: 'text', id: null, text: '<think>долго думаю' }] }, who);
-  check(rawLive.chunks[0].text === '<think>долго думаю', 'сырой тег, сообщение пишется — открыт');
+  check(raw.chunks[0].text === '<think>долго думаю', 'текст модели не разбирается: теги — дело модуля инференса');
   m.meta = receiving(true);
   m.chunks.push({ kind: 'text', id: null, text: 'ответ' });
   const closed = toLibMessage(m, who);
@@ -186,24 +184,34 @@ check(a.ops.includes('changed') && obj8.chars === 'начало второй т�
   check(closed.chunks[0].text.startsWith(open.chunks[0].text), 'закрытие — дописывание (стрим идёт хвостом)');
 }
 
-// 9г. Служебное под спойлером (владелец, 29.10): роль, навык, права, вызов тула — по мете, текст не разбирается
+// 9г. Служебное (владелец, 29.10 и 30.10): пачка роли и навыка — группа ленты (lm.meta.group), право и запрет —
+// свой спойлер «право / запрет на инструмент», вызов тула — спойлер вызова. Признаки — мета; запрет — строка формата
+// права «deny: true»
 {
   const fold = (cap, text) => FOLD_OPEN.replace('*', cap) + text + FOLD_CLOSE;
   const meta = (...e) => e.map(([area, name, owner, value]) => ({ area, name, owner, value }));
   const base = { slot: 60, sgen: 1, id: 'mf', authorKind: AUTHOR.NONE, author: null, timeUs: 0, gen: 1 };
   const role = toLibMessage({ ...base, meta: meta(['global', 'type', null, 'system'], ['semilocal', 'role', 'roles', 'concierge']),
     chunks: [{ kind: 'text', id: null, text: 'проза роли' }] }, who);
-  check(role.chunks[0].text === fold('role|concierge', 'проза роли'), 'проза роли — спойлер с именем роли', role.chunks[0].text);
+  check(role.chunks[0].text === 'проза роли', 'проза роли — без своего спойлера', role.chunks[0].text);
+  check(JSON.stringify(role.meta.group) === '["role","concierge"]', 'проза роли — в группе роли');
   const right = toLibMessage({ ...base, meta: meta(['global', 'type', null, 'tool'], ['semilocal', 'role', 'roles', 'concierge']),
     chunks: [{ kind: 'text', id: null, text: 'tool: x' }] }, who);
-  check(right.chunks[0].text === fold('role|concierge', 'tool: x'), 'право роли — тот же спойлер роли');
+  check(right.chunks[0].text === fold('right|', 'tool: x'), 'право роли — спойлер «право на инструмент»');
+  check(JSON.stringify(right.meta.group) === '["role","concierge"]', 'право роли — в той же группе');
+  const deny = toLibMessage({ ...base, meta: meta(['global', 'type', null, 'tool'], ['semilocal', 'role', 'roles', 'concierge']),
+    chunks: [{ kind: 'text', id: null, text: 'tool: x\ndeny: true\n' }] }, who);
+  check(deny.chunks[0].text === fold('deny|', 'tool: x\ndeny: true\n'), 'запрет — спойлер «запрет на инструмент»');
+  const nested = toLibMessage({ ...base, meta: meta(['global', 'type', null, 'tool']),
+    chunks: [{ kind: 'text', id: null, text: 'tool: x\narguments:\n  a:\n    deny: true\n' }] }, who);
+  check(nested.chunks[0].text.startsWith(FOLD_OPEN.replace('*', 'right|')), 'deny не верхнего уровня — не запрет');
   const skill = toLibMessage({ ...base, meta: meta(['global', 'skill_name', null, 'pdf'], ['semilocal', 'role', 'roles', 'concierge']),
     chunks: [{ kind: 'text', id: null, text: 'методичка' }] }, who);
-  check(skill.chunks[0].text === fold('skill|pdf', 'методичка'), 'навык (и его права с меткой роли) — спойлер навыка');
+  check(skill.chunks[0].text === 'методичка' && JSON.stringify(skill.meta.group) === '["skill","pdf"]', 'проза навыка — в группе навыка');
   const loose = toLibMessage({ ...base, meta: meta(['global', 'type', null, 'tool']), chunks: [{ kind: 'text', id: null, text: 'tool: y' }] }, who);
-  check(loose.chunks[0].text === fold('rights|', 'tool: y'), 'право вне роли — «права на тул»');
+  check(loose.chunks[0].text === fold('right|', 'tool: y') && loose.meta.group === null, 'право вне роли — спойлер без группы');
   const plain = toLibMessage({ ...base, chunks: [{ kind: 'text', id: null, text: 'привет' }] }, who);
-  check(plain.chunks[0].text === 'привет', 'обычное сообщение — без спойлера');
+  check(plain.chunks[0].text === 'привет' && plain.meta.group === null, 'обычное сообщение — без спойлера и группы');
   // вызов: текстовый — слоты под сообщением; имя тула — из слота
   const fm2 = fakeMirror();
   const model2 = createFeedModel({ open: fm2.open, who });

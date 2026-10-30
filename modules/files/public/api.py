@@ -10,7 +10,7 @@ import unicodedata
 
 from kernel.acts import names as act_names
 from kernel.notifications import SEVERITY_WARNING
-from modules.files import state, vdisks
+from modules.files import state, texts, vdisks, workspace_seed
 from modules.files.acts import known_dir as known_dir_act
 from modules.files.acts import links as links_act
 
@@ -207,10 +207,11 @@ def working_dir():
 
 
 def default_working_dir():
-    """Рабочая папка по умолчанию: `[working_dir].override` либо `<документы>/<default_name>` (создаётся)."""
+    """Рабочая папка по умолчанию: `[working_dir].override` либо `<документы>/<default_name>` — создаётся, и новая
+    получает стартовые файлы на языке системы (`workspace_seed.py`)."""
     override = state.SETTINGS.working_dir.override
     if override:
         return override
     path = get_known_dir('documents').rstrip('/\\') + '/' + state.SETTINGS.working_dir.default_name
-    _run(act_names.FS_DIR_CREATE_ACT_NAME, path, True)
+    workspace_seed.ensure(path, texts.language())
     return path

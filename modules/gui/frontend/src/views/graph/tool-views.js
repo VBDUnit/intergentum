@@ -105,7 +105,10 @@ export function createToolViewControl({ view, activityId, toolName, mirror, comm
   let generation = 0;
   const listeners = { feed: new Set(), lod: new Set(), lang: new Set(), theme: new Set() };
   const fire = (ev, v) => { for (const fn of listeners[ev]) { try { fn(v); } catch (e) { console.error('[вид тула]', e); } } };
-  const activity = { id: activityId, tool: toolName, alive: true };
+  // Жив ли тул — по состоянию зеркала, а не только по событию смерти: тул мог умереть раньше, чем построили его ноду
+  // (перезагрузка страницы, I-кадр) — события тогда уже не будет.
+  const aliveNow = () => { const a = mirror.byId.get(activityId); return a !== undefined && !!mirror.A.present[a] && mirror.alive(a); };
+  const activity = { id: activityId, tool: toolName, alive: aliveNow() };
 
   const api = {
     activity,
@@ -133,9 +136,13 @@ export function createToolViewControl({ view, activityId, toolName, mirror, comm
     fire('feed', feed);
     if (sandbox) sandbox.set('feed', feed);
   });
-  const offWatch = mirror.watch((ch) => {
-    if (!ch.died || !activity.alive) return;
-    for (const a of ch.died) if (mirror.A.id[a] === activityId) { activity.alive = false; fire('feed', feed); if (sandbox) sandbox.set('activity', { ...activity }, { event: 'feed', payload: feed }); }
+  // Не защёлка: мир могут собрать заново (I-кадр, вход в запись и выход) — признак следует за зеркалом в обе стороны.
+  const offWatch = mirror.watch(() => {
+    const now = aliveNow();
+    if (now === activity.alive) return;
+    activity.alive = now;
+    fire('feed', feed);
+    if (sandbox) sandbox.set('activity', { ...activity }, { event: 'feed', payload: feed });
   });
   const offLang = Lang.watch(() => { syncToggle(); fire('lang', Lang.current()); if (sandbox) sandbox.set('lang', Lang.current()); });
   const themeObs = new MutationObserver(() => { fire('theme', theme()); if (sandbox) sandbox.set('theme', theme()); });

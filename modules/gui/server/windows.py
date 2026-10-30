@@ -32,7 +32,7 @@
 import dataclasses
 
 from kernel.notifications import SEVERITY_WARNING
-from sync.collections_concurrent import ConcurrentDict
+from sync.collections_concurrent import ConcurrentDict, ConcurrentQueue
 
 from modules.gui import state
 from modules.gui.server import auth, channel
@@ -73,6 +73,20 @@ class Windows:
         self._playback = ConcurrentDict(name='gui-window-playback')
         #: Окно без потока → с какого момента (часы — срок внешней среды).
         self._orphans = ConcurrentDict(name='gui-window-orphans')
+        #: Окно → номер последнего выданного билета: билет берёт каждый вызов вкладки до ответа модуля и каждый выход из
+        #: записи. Ответы модулей приходят в порядке готовности, а не в порядке вызовов: `playback` из ответа
+        #: применяется, только если его билет новее последнего применённого (`_applied`). Так поздний ответ «перемотать»
+        #: не вернёт окно в запись после «К живому миру», а из двух перемоток побеждает последняя вызванная.
+        #: Ушедшее окно билеты не теряет (поздний ответ ему — устаревший).
+        self._tickets = ConcurrentDict(name='gui-window-tickets')
+        self._applied = ConcurrentDict(name='gui-window-applied')
+        #: (окно, модуль, вкладка) → номер последнего принятого события вкладки (`seq` окна): команды окна идут
+        #: отдельными запросами и могут обогнать друг друга — старое событие отбрасывается.
+        self._event_seq = ConcurrentDict(name='gui-window-event-seq')
+        #: (окно, модуль) → очередь событий модулю и признак «её разбирает задача»: события одного окна одному модулю
+        #: доходят по одному и в том порядке, в каком gui их принял (отдельная задача на событие — в любом порядке).
+        self._event_queues = ConcurrentDict(name='gui-window-event-queues')
+        self._event_pumps = ConcurrentDict(name='gui-window-event-pumps')
 
     def register(self, commands, routes):
         for name, handler in (('custom_tab_event', self.tab_event), ('bye', self.bye),
@@ -114,7 +128,26 @@ class Windows:
             # нет функции — модулю событие не нужно
 
     def _spawn_event(self, module, tab, op, args, context):
-        self._server.spawn(self._event(module, tab, op, args, context), f'gui-tab-event:{module}:{op}')
+        """Событие модулю — в очередь (окно, модуль); разбирает её одна задача, по порядку."""
+        key = (context.get('session'), module)
+        self._event_queues.get_or_add(key, lambda: ConcurrentQueue(name=f'gui-tab-events:{module}')).enqueue(
+            (tab, op, args, context))
+        if self._event_pumps.try_add(key, True):
+            self._server.spawn(self._pump(key), f'gui-tab-events:{module}')
+
+    async def _pump(self, key):
+        queue = self._event_queues.get_or_add(key, lambda: ConcurrentQueue(name=f'gui-tab-events:{key[1]}'))
+        while True:
+            found, item = queue.try_dequeue()
+            if found:
+                tab, op, args, context = item
+                await self._event(key[1], tab, op, args, context)
+                continue
+            # Очередь пуста — снять признак; событие могло лечь между проверкой и снятием: тогда разбирать дальше,
+            # если признак удалось взять снова (иначе его взял `_spawn_event` и запустил свою задачу).
+            self._event_pumps.try_remove(key)
+            if queue.size() == 0 or not self._event_pumps.try_add(key, True):
+                return
 
     async def tab_event(self, args, command):
         """Окно: вкладку модуля открыли, закрыли, показали, спрятали → модулю `gui.<событие>`."""
@@ -125,6 +158,13 @@ class Windows:
         event = args.get('event')
         if event not in TAB_EVENTS:
             raise Refused('bad_command', f'event — одно из {list(TAB_EVENTS)}')
+        seq = args.get('seq')
+        if isinstance(seq, int) and not isinstance(seq, bool):
+            key = (command.session.id, tab.module, tab.name)
+            found, previous = self._event_seq.update_or_remove(
+                key, lambda has, was: (True, seq if not has or was < seq else was))
+            if found and previous >= seq:
+                return {}                               # обогнано более поздним событием этой вкладки — устарело
         self.touch(command.session.id, tab.module, tab.name)
         self._spawn_event(tab.module, tab.name, RESERVED + event, None, self._contracts.context(command))
         return {}
@@ -156,10 +196,10 @@ class Windows:
     def _gone(self, session_id, language):
         """Окно ушло: владельцу записи — `gui.playback_ended` (`window_gone`), всем модулям окна — `gui.window_gone`."""
         context = self._context(session_id, language)
-        _, entry = self._playback.try_get(session_id)
-        _, touched = self._touched.try_get(session_id)
-        for table in (self._playback, self._touched, self._orphans):
-            table.try_remove(session_id)
+        self._claim(session_id, self.ticket(session_id))    # поздние ответы ушедшему окну — устаревшие
+        _, entry = self._playback.try_remove(session_id)     # снять и взять — одной операцией: между ними не вклиниться
+        _, touched = self._touched.try_remove(session_id)
+        self._orphans.try_remove(session_id)
         modules = dict(touched or {})
         if entry is not None:
             self._spawn_event(entry.module, entry.tab, RESERVED + 'playback_ended',
@@ -179,14 +219,34 @@ class Windows:
         """Первая версия: воспроизведение — только у GUI главной комнаты мира (её зона — весь мир)."""
         return self._server.room_id == self._ctx.kernel_get_main_room_atomic()
 
+    def ticket(self, session_id):
+        """Новый билет окна (растущее целое) — до вызова модуля, ответ которого может нести `playback`."""
+        found, previous = self._tickets.add(session_id, 1)
+        return (previous if found else 0) + 1
+
+    def _claim(self, session_id, ticket):
+        """Поставить билет последним применённым, если он новее, → удалось ли (одной операцией под замком словаря)."""
+        found, previous = self._applied.update_or_remove(
+            session_id, lambda has, was: (True, ticket if not has or was < ticket else was))
+        return not found or previous < ticket
+
+    def resend_playback(self, session):
+        """Подключение потока окна: что оно сейчас показывает — запись или живой мир (`None`). Личное уведомление,
+        отправленное, пока потока не было, не доходит; состояние повторяется."""
+        self._send(session, self.playback_of(session.id))
+
     def _send(self, session, value):
         self._server.broadcaster.send_personal(session, channel.notice(None, NOTICE, value))
 
-    def apply_answer(self, module, tab, value, command):
-        """Ответ `gui_custom_tab_call` с ключом `playback` — окну, откуда пришёл вызов."""
+    def apply_answer(self, module, tab, value, command, ticket):
+        """Ответ `gui_custom_tab_call` с ключом `playback` — окну, откуда пришёл вызов; `ticket` — билет, взятый до
+        вызова (`ticket()`). Устаревший ответ (после него окно уже меняли) не применяется: модуль своё уже узнал —
+        `gui.playback_ended` при выходе или ответ на более поздний вызов."""
         if not isinstance(value, dict) or 'playback' not in value:
             return
         spec, session = value['playback'], command.session
+        if not self._claim(session.id, ticket):
+            return
         context = self._contracts.context(command)
         found, was = self._playback.try_get(session.id)
         if spec is None:
@@ -219,9 +279,14 @@ class Windows:
 
     def _end(self, session, entry, reason, context):
         """Окно выходит из записи не по ответу модуля: окну — живой мир, модулю — `gui.playback_ended`."""
-        found, now = self._playback.try_get(session.id)
-        if found and now is entry:
-            self._playback.try_remove(session.id)
+        # Снять, только если окно всё ещё показывает именно эту запись — одной операцией под замком словаря (между
+        # проверкой и снятием другая задача могла сменить запись). Окно уже показывает другое (модуль сменил запись,
+        # другой модуль включил свою, окно вышло) — выход устаревший: ответ на запрос кадров старой записи пришёл позже
+        # смены; прежний владелец своё `playback_ended` уже получил при смене, окно не трогать.
+        found, now = self._playback.update_or_remove(session.id, lambda has, was: (has and was is not entry, was))
+        if not (found and now is entry):
+            return
+        self._claim(session.id, self.ticket(session.id))   # ответы на вызовы, начатые до выхода, — устаревшие
         self._send(session, None)
         self._spawn_event(entry.module, entry.tab, RESERVED + 'playback_ended',
                           {'recording': entry.recording, 'reason': reason}, context)

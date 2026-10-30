@@ -212,7 +212,9 @@ export function installLinkDraw({ engine, host, binding, mirror, links, layer, c
     const x = info && info.activityId;
     if (mode !== 'erase' || !canDetach(x)) return;
     // тот же вызов, что у формы настроек активности: модуль gui, вкладка «Внешний вид», ключ detached
+    const my = token;                                       // включение режима: за время вопроса его могли сменить
     const r = await commands.send(INTENT.ACTIVITY_SETTINGS_SET, { activity: x, module: 'gui', tab: 'look', changes: { detached: true }, reset: [], language: Lang.current() });
+    if (my !== token) return;                               // режим уже другой — ответ не про него
     const err = r.status === 'done' ? r.value && r.value.result && r.value.result.detached : null;
     if (r.status === 'done' && !err) { done(); return; }   // нода оторвётся по факту (мета gui.detached)
     if (mode === 'erase') showReason(resolve(T(LT.notDetached, { reason: err ? err : reasonText(r) })));
@@ -225,12 +227,13 @@ export function installLinkDraw({ engine, host, binding, mirror, links, layer, c
     if (line.kind === 'wait' && !links.caps.cancelWaits) return;
     if (!eraseAllowed({ kind: line.kind, from: line.kind === 'pair' ? line.a : line.tool, to: line.kind === 'pair' ? line.b : line.target })) return;
     ov.fade(h, 0.3, 150); engine.wakeUpDude();               // «удаляется» — до ответа
+    const my = token;
     const r = line.kind === 'pair'
       ? await commands.send(INTENT.LINK_REMOVE, { from: line.a, to: line.b })
       : await commands.send(INTENT.WAIT_CANCEL, { tool: line.tool });
-    if (r.status === 'done') { done(); return; }          // линия уйдёт по факту (права / «ожидание закончилось»)
+    if (r.status === 'done') { if (my === token) done(); return; }   // линия уйдёт по факту; режим сменили — не трогать
     if (ov.isLive(h)) { ov.fade(h, 1, 150); engine.wakeUpDude(); }
-    if (mode === 'erase') showReason(resolve(T(line.kind === 'pair' ? LT.notRemoved : LT.notCancelled, { reason: reasonText(r) })));
+    if (my === token && mode === 'erase') showReason(resolve(T(line.kind === 'pair' ? LT.notRemoved : LT.notCancelled, { reason: reasonText(r) })));
   };
 
   // --- события движка ---
@@ -270,9 +273,10 @@ export function installLinkDraw({ engine, host, binding, mirror, links, layer, c
       return { keepMode: true, keepLink: false };
     }
     if (field) closeField(true);
-    layer.setPending(x, y, mode === 'two');            // одна линия на пару — её рисует слой (обязанность хозяина)
+    const stamp = layer.setPending(x, y, mode === 'two');   // одна линия на пару — её рисует слой (обязанность хозяина)
     layer.reconcileNow(performance.now());
     openField(x, y, mode === 'two');
+    if (field) field.stamp = stamp;
     return { keepMode: true, keepLink: false };
   };
 
@@ -384,7 +388,7 @@ export function installLinkDraw({ engine, host, binding, mirror, links, layer, c
     cancelAnimationFrame(f.raf);
     f.offLang();
     f.box.remove();
-    if (cancel) layer.clearPending(f.x, f.y);
+    if (cancel) layer.clearPending(f.x, f.y, f.stamp);
     engine.wakeUpDude(); Clock.wake();
   }
 
@@ -394,12 +398,13 @@ export function installLinkDraw({ engine, host, binding, mirror, links, layer, c
     f.busy = true;
     f.input.disabled = true;
     const note = f.input.value.trim();
+    const my = token;                                          // включение режима на момент отправки
     const r = await commands.send(INTENT.LINK_ADD, { from: f.x, to: f.y, direction: f.both ? 'both' : 'forward', note });
     if (r.status === 'done') {
       // Права по факту приходят штатно (уведомление «права изменились» → переспрос); нарисованное снимаем, когда
       // права подтвердились (или через CONFIRM_MS — тогда линия покажет то, что есть на самом деле).
       if (field === f) closeField(false);
-      done();                                                  // на одно действие — режим выключается
+      if (my === token) done();                                // на одно действие — режим выключается (если не сменили)
       const have = () => can(f.x, f.y) && (!f.both || can(f.y, f.x));
       await new Promise((ok) => {
         if (have()) { ok(); return; }
@@ -407,10 +412,10 @@ export function installLinkDraw({ engine, host, binding, mirror, links, layer, c
         const off = links.watch((what) => { if (what === 'rights' && have()) fin(); });
         function fin() { clearTimeout(t); off(); ok(); }
       });
-      layer.clearPending(f.x, f.y);
+      layer.clearPending(f.x, f.y, f.stamp);
       return;
     }
-    layer.clearPending(f.x, f.y);
+    layer.clearPending(f.x, f.y, f.stamp);
     if (field !== f) return;
     f.box.classList.add('link-note--error');
     f.hint.dataset.error = '1';

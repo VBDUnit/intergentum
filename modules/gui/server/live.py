@@ -74,7 +74,7 @@ class LiveRoutes:
         await self._transport.send(request.session, 200, STREAM_HEADERS, b'', True, self._timeout)
         outbox = await self._broadcaster.attach(session, since, first)
         if self._connected is not None:
-            self._connected(session)
+            self._connected(session, not new)
         self._ctx.kernel_notify_atomic(SEVERITY_INFO, 'gui.session_connected',
                                        {'session': session.id, 'user': session.user, 'resumed': not new})
         reason = DROP_CLOSED
