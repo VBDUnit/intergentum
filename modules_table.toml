@@ -1370,7 +1370,7 @@ critical = false
 "seek.py" = "72a5f6079625ef18b27200e4397d30ef"
 "settings.toml" = "aa6b1a2ede9708c47c5b59139e7d975b"
 "state.py" = "f13dbd0c96a673404a8afa77b642f6f3"
-"storage.py" = "fec61d3bb378e5722632ffadd8a4bfac"
+"storage.py" = "18f63f66073604a80f42959d664c1824"
 "words.py" = "36b3a46d5d23a54cf847256ecf247f97"
 
 [roles]

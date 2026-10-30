@@ -1946,6 +1946,10 @@ setting = [
     "shells.windows_default",
     "silence.min_seconds",
     "silence.threshold_db",
+    "snapshot_tree.budget_bytes",
+    "snapshot_tree.context_idle_sec",
+    "snapshot_tree.journal_limit",
+    "snapshot_tree.max_entries",
     "snapshots.enabled",
     "snapshots.max_files",
     "snapshots.on_reset",
@@ -1989,6 +1993,8 @@ setting = [
     "tokens.stub_tokens",
     "tokens.video_per_second",
     "tools.ascii_cols",
+    "tools.ascii_synthetic_repeat",
+    "tools.ascii_synthetic_top16",
     "tools.default_maxsplit",
     "tools.default_sub_count",
     "tools.deny_read_during_recording",
@@ -2106,6 +2112,7 @@ notification = [
     "external_db.name_collision",
     "external_db.provider_invalid",
     "files.canonize_link_depth",
+    "files.folder_descriptor_invalid",
     "files.vdisk_attach_failed",
     "files.vdisk_dump_failed",
     "files.vdisk_quota_denied",
@@ -2353,7 +2360,7 @@ event_semantic = 44
 event_derived = 173
 event_module = 26
 meta_key = 94
-setting = 534
-notification = 232
+setting = 540
+notification = 233
 module = 44
 conflicts = 46
