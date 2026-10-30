@@ -39,12 +39,21 @@ export function createLinksState(mirror, commands) {
   const emit = (what) => { for (const fn of watchers) fn(what); };
   const isAgent = (slot) => A.present[slot] && A.kind[slot] === KIND.AGENT;
 
+  // Номер вопроса по id: ответы пачек приходят в порядке готовности, а не отправки. Ответ применяется только к тем
+  // id, для которых эта пачка — последний заданный вопрос (иначе ответ, заданный до «права изменились» или до нового
+  // мира, затёр бы свежий).
+  const asked = new Map();   // id → номер пачки последнего вопроса
+  let batchNo = 0;
   function ask(id) { want.add(id); if (!timer) timer = setTimeout(flush, BATCH_MS); }
   async function flush() {
     timer = 0;
-    const ids = [...want]; want.clear();
-    if (!ids.length) return;
-    const r = await commands.send(INTENT.MESSAGE_TARGETS, { activities: ids });
+    const all = [...want]; want.clear();
+    if (!all.length) return;
+    const no = ++batchNo;
+    for (const id of all) asked.set(id, no);
+    const r = await commands.send(INTENT.MESSAGE_TARGETS, { activities: all });
+    const ids = all.filter((id) => asked.get(id) === no);
+    for (const id of ids) asked.delete(id);
     const got = (r.value && r.value.rights) || {};
     if (r.status === 'done') {
       for (const id of ids) {
@@ -57,7 +66,10 @@ export function createLinksState(mirror, commands) {
   }
 
   const offWatch = mirror.watch((ch) => {
-    if (ch.world) { rights.clear(); waits.clear(); emit('rights'); emit('waits'); }
+    // Новый мир: права — переспросить (created ниже принесёт всех агентов). Ожидания НЕ стираются: их источник —
+    // уведомления, не кадры; сервер шлёт полный список при подключении окна, и он приходит раньше первого кадра —
+    // стёртый новым миром, он пропал бы до следующей смены ожиданий. Линии рисуются только между живыми нодами.
+    if (ch.world) { rights.clear(); emit('rights'); emit('waits'); }
     for (const a of ch.created) if (isAgent(a)) ask(A.id[a]);
     let gone = false;
     for (const g of ch.gone) if (rights.delete(g.id)) gone = true;

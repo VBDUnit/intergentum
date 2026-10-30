@@ -38,7 +38,8 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
   const ov = engine.overlay;
   const A = mirror.A;
   const lines = new Map();         // ключ → { h, from, to, asset, arrow, head }
-  const pending = new Map();       // ключ пары → { a, b, ab, ba } — нарисовано человеком, ждём бекенд
+  const pending = new Map();       // ключ пары → { a, b, ab, ba, stamp } — нарисовано человеком, ждём бекенд
+  let pendingSeq = 0;
   let dirty = true, retryAt = 0;
   // какие линии кликабельны: 'nav' — без режима, линия с концом за кадром (С-28); 'erase' — стёрка (все связи, ожидания —
   // при праве; С-21); 'off' — рисование
@@ -214,16 +215,23 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
     // линии пар (связи) — { a, b, h }: живые
     pairLines() { const out = []; for (const [k, c] of lines) if (k[0] === 'p' && ov.isLive(c.h)) out.push({ a: c.from, b: c.to, h: c.h }); return out; },
     waitLines() { const out = []; for (const [k, c] of lines) if (k[0] === 'w' && ov.isLive(c.h)) out.push({ tool: c.from, target: c.to, h: c.h }); return out; },
-    // нарисовано человеком: x → y (и y → x, если both); снять — clearPending
+    // нарисовано человеком: x → y (и y → x, если both) → метка рисования; снять — clearPending(x, y, метка). Снимает
+    // только своё: ответ на прежнее рисование той же пары, пришедший позже нового, новую линию не тронет.
     setPending(x, y, both) {
       const k = pairKey(x, y), a = x < y ? x : y;
-      const p = pending.get(k) || { a, b: a === x ? y : x, ab: false, ba: false };
+      const p = pending.get(k) || { a, b: a === x ? y : x, ab: false, ba: false, stamp: 0 };
       if (x === p.a || both) p.ab = true;
       if (x === p.b || both) p.ba = true;
+      p.stamp = ++pendingSeq;
       pending.set(k, p);
       dirty = true;
+      return p.stamp;
     },
-    clearPending(x, y) { if (pending.delete(pairKey(x, y))) dirty = true; },
+    clearPending(x, y, stamp) {
+      const k = pairKey(x, y), p = pending.get(k);
+      if (!p || (stamp !== undefined && p.stamp !== stamp)) return;
+      pending.delete(k); dirty = true;
+    },
     reconcileNow(now) { reconcile(now); },
     // кто кликабелен: 'nav' (без режима) | 'erase' (стёрка; waits — и линии ожиданий; allowed(line) — что разрешил бекенд,
     // null — всё) | 'off' (рисование); вспышки — никогда

@@ -3,11 +3,11 @@
 // Feed — лента сообщений одним контролом (было: склейка в стенде).
 //
 // Внутри: движок Reel (l1/reel.js), проекция модели в строки (свёртка
-// служебных, строка правки), строки MessageRow / ServiceGroupRow / EditorRow,
+// групп, строка правки), строки MessageRow / ServiceGroupRow / EditorRow,
 // свой скроллбар с демпфером ошибки, поиск по модели, договор жизненного
 // цикла (l1/lifecycle.js).
 //
-//   const feed = new Feed({host, selfId, isOwn?, ownSide, isService, caption, onEditCommit, …});
+//   const feed = new Feed({host, selfId, isOwn?, ownSide, isService, group, caption, onEditCommit, …});
 //   feed.setMessages(list);        // вся модель (старт, сжатие контекста)
 //   feed.append(m) / insertAt(i, m) / removeAt(i, n) / changed(id) / appendTail(id, tail)
 //   feed.onShow / onHide / onLODChanged   — договор жизненного цикла
@@ -51,6 +51,9 @@ function normSide(v) {
 
 const TEXT_OPTS = new Set(['forwardedLabel', 'waitLabel', 'svcLabel', 'svcLabelOpen', 'caption']);
 
+// Дескриптор служебной группы (_bundleOf) — один на всё.
+const SVC_BUNDLE = Object.freeze({key: 'svc', title: null, service: true});
+
 const SB_SPAN = 1000;          // условные единицы хода тумба
 const RESTORE_TRIES = 12;      // кадров на смысловое восстановление
 
@@ -71,7 +74,7 @@ export class Feed {
       // gui, другие активности, ядро) справа с шапкой. Чужое — всегда на
       // противоположной стороне; отступы, узкий режим и появление зеркальны.
       ownSide: 'right',
-      isService: null,          // (m) → bool; нет — служебных нет
+      isService: null,          // (m) → bool: служебное — частный случай группы (см. group)
       caption: null,            // (m) → текст подвала
       editOutside: 'ignore',    // клик мимо правки: ignore | commit | cancel
       // Живость чанков-контролов — ПРЕДИКАТ ПРИЛОЖЕНИЯ (СПЕКА реестра §1.2):
@@ -100,6 +103,12 @@ export class Feed {
       draggable: false,
       onDragStart: null,
       padScreens: 1,
+      // Группа: (m) → {key, title?} | null. Подряд идущие с одним key — одна
+      // плашка-шапка, по умолчанию свёрнута; развёрнутая — контейнер. title —
+      // строка или функция (зовётся на отрисовке и смене языка), по умолчанию
+      // key. Важнее isService. Служебные — та же группа с общим ключом и
+      // счётчиком «N служебных» вместо заголовка (_bundleOf).
+      group: null,
     }, opts || {});
 
     this.node = document.createElement('div');
@@ -108,13 +117,14 @@ export class Feed {
     o.host.appendChild(this.node);
 
     this.msgs = [];
-    this.rows = [];             // {kind:'msg', i, svc?} | {kind:'svc', key, from, count} | {kind:'editor', i}
+    this.rows = [];             // {kind:'msg', i, svc?, grp?} | {kind:'svc', key, from, count, title} | {kind:'editor', i}
+                                // grp: 'mid' | 'last' — житель развёрнутой группы; title: null — служебная (счётчик)
     // Дескриптор строки для веса (Reel.setCount) — одна функция на жизнь ленты, без
     // промежуточного массива на каждую дозапись.
     const SVC_ITEM = {chars: 0, chunks: 0};
     this._rowItem = (k) => { const r = this.rows[k]; return r.kind === 'svc' ? SVC_ITEM : this.msgs[r.i]; };
     this._idx = new Map();      // id сообщения → индекс в msgs
-    this.expanded = new Set();  // ключи развёрнутых служебных групп
+    this.expanded = new Set();  // ключи развёрнутых групп
     this.editId = null;
     this.drafts = new Map();
     this.viewKey = null;
@@ -314,15 +324,27 @@ export class Feed {
 
   insertAt(i, m) {
     i = Math.max(0, Math.min(this.msgs.length, i | 0));
-    const rowBefore = i < this.msgs.length ? this.rowOfMsg(i) : -1;
+    const nBefore = this.rows.length;
     this.msgs.splice(i, 0, m);
+    this._reproject();
+    const rowNew0 = this.rowOfMsg(i);
     // Структурный сдвиг ДО setCount: иначе смонтированные строки остались
-    // бы со старыми индексами — чужой житель в слоте.
-    if (rowBefore >= 0) this.reel.applyInsert(rowBefore, 1);
-    this._push();
+    // бы со старыми индексами — чужой житель в слоте. Сдвиг — только когда
+    // вставка дала ровно одну новую строку-сообщение. Ушло в свёрнутую группу
+    // (строк столько же) — перерисовать плашку; иначе (группа разорвалась или
+    // склеилась) индексы сдвинулись не на один — окно заново (Л-39).
+    const plainIns = this.rows.length === nBefore + 1 && rowNew0 >= 0 && this.rows[rowNew0].kind !== 'svc';
+    if (plainIns) { if (rowNew0 < nBefore) this.reel.applyInsert(rowNew0, 1); else this.reel.expectTail(); }
+    this.reel.setCount(this.rows.length, this._rowItem);
+    if (!plainIns) {
+      if (this.rows.length === nBefore && rowNew0 >= 0) this.reel.invalidateRow(rowNew0);
+      else this.reel.invalidateAll();
+    }
     // У нижнего соседа сменился верхний — шапка могла появиться/исчезнуть.
     const rowNew = this.rowOfMsg(i);
     if (rowNew >= 0) this.reel.invalidateRow(rowNew + 1);
+    // Дописали в хвост развёрнутой группы — прежний «последний» стал серединой.
+    if (rowNew > 0 && this.rows[rowNew].grp) this.reel.invalidateRow(rowNew - 1);
   }
 
   removeAt(i, n) {
@@ -336,10 +358,18 @@ export class Feed {
     for (let k = i; k < i + n && k < this.msgs.length; k++) {
       if (this.msgs[k] && this.msgs[k].id === this.editId) { this.drafts.delete(this.editId); this.editId = null; }
     }
+    const nBefore = this.rows.length;
     this.msgs.splice(i, n);
     if (plain) this.reel.applyRemove(r0, r1 - r0 + 1);
     this._push();
-    if (r0 >= 0) this.reel.invalidateRow(r0);
+    // Не «целые строки» и число строк сменилось (группа исчезла или
+    // склеилась с соседней) — индексы сдвинулись неизвестно как: окно заново.
+    if (!plain && this.rows.length !== nBefore) this.reel.invalidateAll();
+    else if (r0 >= 0) {
+      this.reel.invalidateRow(r0);
+      // Удалили последнего в развёрнутой группе — предыдущий стал последним.
+      if (r0 > 0 && this.rows[r0 - 1] && this.rows[r0 - 1].grp) this.reel.invalidateRow(r0 - 1);
+    }
   }
 
   // Предикат живости зависит от чего-то вне ленты (ответ пришёл в другую
@@ -378,7 +408,25 @@ export class Feed {
   }
 
   // ── Проекция ────────────────────────────────────────────────
-  _isSvc(m) { const f = this.opts.isService; return !!(f && m && f(m)); }
+  // ЕДИНСТВЕННЫЙ классификатор группировки: (m) → {key, title, service} | null.
+  // Подряд идущие с равным key — одна группа (_reproject). Свои группы
+  // (opts.group) важнее служебных; служебные — общий ключ и title = null
+  // (плашка пишет счётчик). Ключи своих групп — с префиксом, со служебным не
+  // совпадут. Служебный дескриптор — один на ленту, без аллокаций.
+  _bundleOf(m) {
+    if (!m) return null;
+    const o = this.opts;
+    if (o.group) {
+      let g = null;
+      try { g = o.group(m); } catch (e) { console.error('[feed] group упал:', e); }
+      if (g && g.key != null) {
+        const k = String(g.key);
+        return {key: 'g:' + k, title: g.title != null ? g.title : k, service: false};
+      }
+    }
+    if (o.isService && o.isService(m)) return SVC_BUNDLE;
+    return null;
+  }
   _isOwn(m) {
     const o = this.opts;
     if (typeof o.isOwn === 'function') return !!(m && o.isOwn(m));
@@ -393,14 +441,23 @@ export class Feed {
     let i = 0;
     while (i < msgs.length) {
       if (this.editId != null && msgs[i] && msgs[i].id === this.editId) { rows.push({kind: 'editor', i: i++}); continue; }
-      if (!this._isSvc(msgs[i])) { rows.push({kind: 'msg', i: i++}); continue; }
-      // Подряд идущие служебные — одна группа. Ключ — по ПЕРВОМУ: пополнение
-      // снизу ключ не меняет, разворот не слетает.
-      const from = i;
-      while (i < msgs.length && this._isSvc(msgs[i])) i++;
+      // Группа: подряд идущие с равным key (строка правки разрывает). Ключ
+      // разворота — по ПЕРВОМУ сообщению: пополнение снизу ключ не меняет,
+      // разворот не слетает. Развёрнутая — шапка + жители 'mid'…'last'
+      // (рисуют тело контейнера).
+      const b = this._bundleOf(msgs[i]);
+      if (!b) { rows.push({kind: 'msg', i: i++, svc: false, grp: null}); continue; }
+      const from = i++;
+      for (; i < msgs.length; i++) {
+        if (this.editId != null && msgs[i] && msgs[i].id === this.editId) break;
+        const b2 = this._bundleOf(msgs[i]);
+        if (!b2 || b2.key !== b.key) break;
+      }
       const key = 'svc:' + msgs[from].id;
-      rows.push({kind: 'svc', key, from, count: i - from});
-      if (this.expanded.has(key)) for (let k = from; k < i; k++) rows.push({kind: 'msg', i: k, svc: true});
+      rows.push({kind: 'svc', key, from, count: i - from, title: b.title});
+      if (this.expanded.has(key)) for (let k = from; k < i; k++) {
+        rows.push({kind: 'msg', i: k, svc: b.service, grp: k === i - 1 ? 'last' : 'mid'});
+      }
     }
     this.rows = rows;
   }
@@ -470,7 +527,7 @@ export class Feed {
       const n = l[k];
       // Узел мог прийти из пула с чужим размером — до замера он «неизвестен».
       n.__lh = 0; this._unbar(n);
-      this._txtRO.observe(n);
+      this._txtRO.observe(n, {box: 'border-box'});
     }
   }
   _unwatchTxt(h) {
@@ -486,6 +543,7 @@ export class Feed {
       h.mount(parent, {
         id: r.key, count: r.count, expanded: this.expanded.has(r.key),
         label: o.svcLabel, labelOpen: o.svcLabelOpen,
+        title: r.title,
         onToggle: () => this.toggleGroup(r.key),
       });
       return h;
@@ -513,6 +571,7 @@ export class Feed {
       msg: it, own, side, tone,
       group: this._groupOfRow(k),
       service: !!r.svc,
+      inGroup: r.grp || null,
       bubbleW: this._bubbleW(),
       caption: o.caption ? o.caption(it) : null,
       forwardedLabel: o.forwardedLabel,
@@ -553,10 +612,26 @@ export class Feed {
     }
   }
 
-  // Развернуть/свернуть служебную группу. Плашка остаётся на своей Y.
+  // Развернуть/свернуть группу. Плашка остаётся на своей Y.
+  // Структурно: жители вставляются/снимаются applyInsert/applyRemove сразу
+  // под плашкой — остальные строки окна не пересобираются, кэш высот цел
+  // (раньше — invalidateAll: перемонтаж всего окна и сброс кэша на каждый
+  // клик). Плашка обновляется на месте; её новую высоту (нижний зазор)
+  // подхватит наблюдатель размеров.
   toggleGroup(key) {
-    if (this.expanded.has(key)) this.expanded.delete(key); else this.expanded.add(key);
-    this._keepInPlace(key, () => {});
+    const r = this.reel, row = this.rowOfId(key);
+    const open = !this.expanded.has(key);
+    if (open) this.expanded.add(key); else this.expanded.delete(key);
+    if (row < 0 || this.rows[row].kind !== 'svc') { this._push(); return; }
+    const n = this.rows[row].count;
+    const screenY = (row >= r.first && row <= r.last) ? r.offsets[row - r.first] - r.winY : null;
+    this._reproject();
+    if (open) r.applyInsert(row + 1, n); else r.applyRemove(row + 1, n);
+    r.setCount(this.rows.length, this._rowItem);
+    const h = r.mounted.get(row);
+    if (h && h.opts) { h.opts.expanded = open; h.update(h.opts); }
+    if (screenY != null) r.anchorAt(row, screenY);
+    Ticker.request();
   }
 
   // Удержать строку с этим id на её экранной Y через перепроекцию.
@@ -637,7 +712,8 @@ export class Feed {
     const hi = o.range ? Math.min(msgs.length - 1, o.range.to | 0) : msgs.length - 1;
     for (let i = lo; i <= hi; i++) {
       const m = msgs[i];
-      if (!m || (!o.inService && this._isSvc(m))) continue;
+      // Сообщения групп (служебных и своих) — под флагом inService.
+      if (!m || (!o.inService && this._bundleOf(m))) continue;
       for (const ch of (m.chunks || [])) {
         if (!ch || ch.type !== 'text') continue;
         for (const h of TextChunk.findInText(ch.text, o)) {

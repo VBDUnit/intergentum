@@ -38,9 +38,18 @@
 import { Feed } from '../../../vendor/controls/l4/feed.js';
 import { Lifecycle } from '../../../vendor/controls/l1/lifecycle.js';
 import { Ticker } from '../../../vendor/controls/l1/ticker.js';
-import { format, bindAttr } from '../../core/lang/index.js';
+import { format, bindAttr, t } from '../../core/lang/index.js';
 import { feedTexts } from './texts.js';
 import { isServiceMessage } from './chunks.js';
+
+// группа ленты (Л-39) по lm.meta.group = [код, имя]: ключ — «код|имя», заголовок — на языке окна при отрисовке
+const GROUP_TEXT = { role: feedTexts.groupRole, skill: feedTexts.groupSkill };
+function feedGroup(lm) {
+  const g = lm && lm.meta && lm.meta.group;
+  if (!g || !GROUP_TEXT[g[0]]) return null;
+  const [code, name] = g;
+  return { key: `${code}|${name}`, title: () => t(GROUP_TEXT[code], { name }) };
+}
 import { createComposerBox, discardDraft } from './composer-box.js';
 
 const TO_END_MIN = 50;            // сообщений, начиная с которых есть кнопка «к последним»
@@ -85,6 +94,8 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
     toneOf: (m) => authorTone(m.author),
     ownSide: 'left',
     isService: isServiceMessage,
+    // пачка роли или навыка — одна плашка-складка «Роль: имя» / «Навык: имя» (Л-39; chunks.js — lm.meta.group)
+    group: feedGroup,
     caption,
     // узкого режима либы нет: ширина пузыря — одна плавная функция от ширины ленты (.fv .ctrl-feed в app.css)
     narrowPx: 0,
@@ -109,18 +120,47 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
   let hover = false, hideTimer = 0;
   let box = null;
   let dockEl = null, ended = false;   // dockEl — что сейчас выезжает снизу: поле ввода или строка «завершил работу»
-  // ждать ответа адресата после доставки: новое сообщение самой активности (агент начал отвечать), её завершение или
-  // смена ленты; адресат не агент — не ждать (null)
+  // Ждать ответа адресата после доставки. Конец ожидания — по СОСТОЯНИЮ, не по порядку событий: ответ команды и кадры
+  // потока идут разными путями, и агент может начать (и даже кончить) отвечать раньше, чем окно узнает о доставке.
+  // Поэтому: (1) в ленте после отметки отправки (sendMark — длина ленты модели в момент нажатия) уже есть сообщение
+  // самой активности; (2) фаза генерации (мета модуля инференса inference.phase) — receiving, или была и ушла;
+  // (3) активность завершилась или лента сменилась. Адресат не агент — не ждать (null).
   const replyWaits = new Set();
+  let sendMark = -1;
   const settleReplies = () => { for (const w of [...replyWaits]) w(); };
+  const replied = (mark) => {
+    if (mark < 0) return false;
+    const list = feed.msgs;
+    for (let i = Math.min(mark, modelLen); i < modelLen; i++) if (list[i] && list[i].author === act) return true;
+    return false;
+  };
+  const checkReplies = () => { for (const w of [...replyWaits]) if (replied(w.mark)) w(); };
   function awaitReply() {
     if (!act || models.who(act).nature !== 'agent') return null;
-    let done;
-    const promise = new Promise((resolve) => { done = () => { replyWaits.delete(done); resolve(); }; });
+    const id = act, mark = sendMark;
+    let done, seen = false, offWatch = null;
+    const listeners = new Set();
+    const promise = new Promise((resolve) => {
+      done = () => { replyWaits.delete(done); if (offWatch) { offWatch(); offWatch = null; } listeners.clear(); resolve(); };
+    });
+    done.mark = mark;
     replyWaits.add(done);
-    return { promise, cancel: () => replyWaits.delete(done) };
+    const phase = () => models.phaseOf(id);
+    const look = () => {
+      const p = phase();
+      if (p) seen = true;
+      if ((p && p.phase === 'receiving') || (!p && seen) || replied(mark)) { done(); return; }
+      for (const fn of listeners) fn(p);
+    };
+    offWatch = models.watchActivity(id, look);
+    look();   // состояние на момент доставки: ответ мог уже прийти
+    return {
+      promise, phase,
+      watch(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+      cancel() { replyWaits.delete(done); if (offWatch) { offWatch(); offWatch = null; } listeners.clear(); },
+    };
   }
-  if (send) box = createComposerBox(dock, { send: (chunks) => send(act, chunks), uploads: models.uploads, onState: syncDock, awaitReply });
+  if (send) box = createComposerBox(dock, { send: (chunks) => { sendMark = modelLen; return send(act, chunks); }, uploads: models.uploads, onState: syncDock, awaitReply });
   // активность завершилась: вместо поля — строка (dockEl — что сейчас выезжает снизу: поле или эта строка)
   const endEl = document.createElement('div');
   endEl.className = 'fv__ended';
@@ -206,14 +246,15 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
       modelLen = list.length;
       feed.setMessages(extras.length ? list.concat(extras) : list);
       if (waiting) { const w = waiting; waiting = null; Lifecycle.show(feed, w.key, w.ctx); }
+      if (replyWaits.size) checkReplies();
     },
     append(items) {
-      if (replyWaits.size && items.some((m) => m.author === act)) settleReplies();
       if (!extras.length) feed.append(items);
       else items.forEach((m, k) => feed.insertAt(modelLen + k, m));
       modelLen += items.length;
+      if (replyWaits.size) checkReplies();
     },
-    insert(i, m) { feed.insertAt(i, m); modelLen++; },
+    insert(i, m) { feed.insertAt(i, m); modelLen++; if (replyWaits.size) checkReplies(); },
     remove(i, n) { feed.removeAt(i, n); modelLen -= n; },
     changed(id) { feed.changed(id); },
     tail(id, text) { feed.appendTail(id, text); },

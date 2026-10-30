@@ -162,7 +162,7 @@ export function createMockSource(opts = {}) {
     if (kind !== 'room' && rnd() < sc.colorRate) a.meta.push(['semilocal', 'gui.color', 'gui', MOCK_COLORS[Math.floor(rnd() * MOCK_COLORS.length)]]);
     // семья: родитель — by или эмиттер; у корневой комнаты — эмиттер комнаты (через комнату)
     const e = emitter ? acts.get(emitter) : null;
-    const p = by || e;
+    const p = by || (e && e.kind !== 'room' ? e : null);   // корневая: эмиттер — комната, семьи у неё нет
     if (p) { p.kids++; if (kind === 'tool') p.tools++; a.fam = p.id; }
     const via = p || (isRoot && room ? acts.get(room) : null);
     a.top = via ? (via === gui ? a.id : via.top) : null;
@@ -194,7 +194,9 @@ export function createMockSource(opts = {}) {
   // (тул launch_gui модуля gui): агенты, созданные пользователем, — её дети.
   function newRoom(parentRoom = null, emitter = null, guiRoot = false) {
     const room = makeAct('room', { room: parentRoom, emitter, toolName: 'room' });
-    const root = guiRoot ? makeAct('tool', { room: room.id, isRoot: true, toolName: 'launch_gui' }) : makeAct('agent', { room: room.id, isRoot: true });
+    // эмиттер корневой — сама комната, как у ядра (kernel/activities/manager.py)
+    const root = guiRoot ? makeAct('tool', { emitter: room.id, room: room.id, isRoot: true, toolName: 'launch_gui' })
+      : makeAct('agent', { emitter: room.id, room: room.id, isRoot: true });
     if (guiRoot) { root.owner = 'gui'; root.lifeLeft = Infinity; gui = root; }
     room.rootId = root.id;
     return [room, root];
@@ -246,15 +248,25 @@ export function createMockSource(opts = {}) {
   // Ответ агента пишется — у сообщения полулокальная мета инференса inference.token_receiving = true; дописан — false
   // (как у модуля инференса: по ней окно знает, что сообщение ещё пополняется).
   const RECEIVING = (on) => [['semilocal', 'inference.token_receiving', 'inference', on]];
+  // Фаза генерации агента — полулокальная мета модуля инференса inference.phase на активности агента (как у
+  // настоящего модуля: preparing → sending → prefill → receiving; кончил — ключа нет)
+  function genPhase(a, phase) {
+    a.meta = (a.meta || []).filter((e) => !(e[1] === 'inference.phase' && e[2] === 'inference'));
+    if (phase == null) { pending.push(B.metaDeletedRec('activity', a.id, 'semilocal', 'inference.phase', 'inference')); return; }
+    a.meta.push(['semilocal', 'inference.phase', 'inference', phase]);
+    pending.push(B.metaSetRec('activity', a.id, 'semilocal', 'inference.phase', 'inference', phase));
+  }
   function startReply(a) {
     const m = addMessage(a, [thinkChunk('')]);
     m.meta = RECEIVING(true);
+    if (acts.has(a.id)) genPhase(a, 'receiving');
     a.reply = { m, left: sc.replyTokens * (0.5 + rnd()), think: sc.replyTokens * 0.3 * (0.5 + rnd()) };
     return m;
   }
   function endReply(a) {
     const m = a.reply && a.reply.m;
     a.reply = null;
+    if (acts.has(a.id)) genPhase(a, null);
     if (!m || !a.feed.includes(m)) return;
     m.meta = RECEIVING(false);
     m.gen++;
@@ -827,8 +839,12 @@ export function createMockSource(opts = {}) {
       const right = { id: nextId('msg'), authorKind: 'none', author: null, timeUs: nowUs(), gen: 1,
         chunks: [textChunk('tool: send_message\ndescription: |\n  Write to another agent.\narguments:\n  text:\n    constraint: |\n      assert: const.true')],
         meta: roleMeta('tool') };
-      a.feed.unshift(m, right); a.role = args.role; a.roleMsgs = [m, right];
-      pending.push(B.messageInserted(a.id, 0, msgRec(m)), B.messageInserted(a.id, 1, msgRec(right)));
+      // запрет — как rights.deny_text модуля ролей
+      const deny = { id: nextId('msg'), authorKind: 'none', author: null, timeUs: nowUs(), gen: 1,
+        chunks: [textChunk('tool: delete_file\ndeny: true\n')], meta: roleMeta('tool') };
+      a.feed.unshift(right, deny, m); a.role = args.role; a.roleMsgs = [right, deny, m];
+      pending.push(B.messageInserted(a.id, 0, msgRec(right)), B.messageInserted(a.id, 1, msgRec(deny)),
+        B.messageInserted(a.id, 2, msgRec(m)));
       answer(`роль «${r.title}» назначена: ${a.id}`);
       resolve({ value: a.id });
       return;
@@ -1033,11 +1049,19 @@ export function createMockSource(opts = {}) {
   }
 
   function answer(a, asked) {
+    // агент получил сообщение: готовит запрос, отправляет, модель читает контекст — фазы видны в строке поля ввода
+    if (a.kind === 'agent' && !a.reply && !hasOpenSlot(a)) {
+      soon.push(() => { if (acts.has(a.id) && !a.reply) genPhase(a, 'preparing'); });
+      setTimeout(() => soon.push(() => { if (acts.has(a.id) && !a.reply) genPhase(a, 'sending'); }), 250);
+      setTimeout(() => soon.push(() => { if (acts.has(a.id) && !a.reply) genPhase(a, 'prefill'); }), 450);
+    }
     setTimeout(() => soon.push(() => {
       if (!acts.has(a.id)) return;
-      if (life && life.wake(a)) return;                   // живой мир: простаивающий берётся за задачу, работающий учтёт
+      const phaseSet = a.kind === 'agent' && (a.meta || []).some((e) => e[1] === 'inference.phase' && e[3] !== 'receiving');
+      const idle = () => { if (phaseSet && !a.reply) genPhase(a, null); };   // ответа не будет сейчас — фазы нет
+      if (life && life.wake(a)) { idle(); return; }       // живой мир: простаивающий берётся за задачу, работающий учтёт
       if (a.kind === 'agent') {
-        if (a.reply || hasOpenSlot(a)) return;            // уже отвечает — допишет; ждёт тул — сообщение в очереди
+        if (a.reply || hasOpenSlot(a)) { idle(); return; } // уже отвечает — допишет; ждёт тул — сообщение в очереди
         pending.push(B.messageAdded(a.id, msgRec(startReply(a))));
       } else {
         const r = addMessage(a, [textChunk(`принято: «${asked}» — ${words(5)}`)]);
