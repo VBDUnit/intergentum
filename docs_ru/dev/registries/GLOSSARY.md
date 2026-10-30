@@ -15,7 +15,7 @@
 | События производные | 173 |
 | События модулей | 26 |
 | Ключи меты | 94 |
-| Настройки | 533 |
+| Настройки | 534 |
 | Оповещения | 232 |
 | Модули | 44 |
 | **Конфликты** | **46** |
@@ -1850,6 +1850,7 @@ _из §13 арх-доков модулей_
 | `limits.tool_timeout_sec` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md, docs_ru/canon/architecture/modules/architecture_module_safe_shell.md, docs_ru/canon/architecture/modules/architecture_module_shell_commands.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
 | `limits.url_max_chars` | docs_ru/canon/architecture/modules/architecture_module_download.md | — |  |
 | `limits.variants_per_declaration` | docs_ru/canon/architecture/modules/architecture_module_hints.md | — |  |
+| `limits.whole_file_bytes` | docs_ru/canon/architecture/modules/architecture_module_safe_shell.md | — |  |
 | `limits.window_uploads_max` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `limits.word_bytes` | docs_ru/canon/architecture/modules/architecture_module_safe_shell.md | — |  |
 | `limits_audio.max_bytes` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |

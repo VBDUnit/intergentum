@@ -1773,6 +1773,7 @@ setting = [
     "limits.tool_timeout_sec",
     "limits.url_max_chars",
     "limits.variants_per_declaration",
+    "limits.whole_file_bytes",
     "limits.window_uploads_max",
     "limits.word_bytes",
     "limits_audio.max_bytes",
@@ -2352,7 +2353,7 @@ event_semantic = 44
 event_derived = 173
 event_module = 26
 meta_key = 94
-setting = 533
+setting = 534
 notification = 232
 module = 44
 conflicts = 46
