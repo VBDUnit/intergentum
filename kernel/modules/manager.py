@@ -324,7 +324,10 @@ class KernelModuleManager(KernelSubsystem):
         except (ValidationError, TypeError) as error:
             raise ModuleLoadError((f'табель модулей не по форме: {error}',)) from None
         fatal = []
-        candidates, skipped = discovery.discover(self._kernel.acts, directory)
+        try:
+            candidates, skipped = discovery.discover(self._kernel.acts, directory)
+        except OSError as error:                         # папки нет, не папка, нет прав — критическая проблема загрузки
+            raise ModuleLoadError((f'папка модулей не читается: {error}',)) from None
         for folder in skipped:
             self._notify(SEVERITY_INFO, 'modules.folder_skipped', f'папка «{folder}» без main.py — не модуль')
         discovery.check_infinite_priority(candidates)
