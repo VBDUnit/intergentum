@@ -1,0 +1,36 @@
+{
+ "models": [
+  {
+   "type": "llm",
+   "publisher": "lab",
+   "key": "llama-1992",
+   "display_name": "Llama 1992",
+   "loaded_instances": [],
+   "max_context_length": 32768,
+   "format": "gguf",
+   "capabilities": {"vision": false, "trained_for_tool_use": true}
+  },
+  {
+   "type": "embedding",
+   "publisher": "lab",
+   "key": "nomic-embed-905",
+   "loaded_instances": [],
+   "max_context_length": 2048,
+   "format": "gguf"
+  },
+  {
+   "type": "llm",
+   "publisher": "lab",
+   "key": "qwen-905",
+   "display_name": "Qwen 905",
+   "loaded_instances": [
+    {"id": "qwen-905", "config": {"context_length": 19920, "parallel": 1}},
+    {"id": "qwen-905:2", "config": {"context_length": 92050, "parallel": 1}}
+   ],
+   "max_context_length": 262144,
+   "format": "gguf",
+   "capabilities": {"vision": true, "trained_for_tool_use": true,
+                    "reasoning": {"allowed_options": ["off", "on"], "default": "on"}}
+  }
+ ]
+}

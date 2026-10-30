@@ -28,6 +28,7 @@ from modules.inference.metrics import bank
 from modules.inference.providers import knowledge
 from modules.inference.providers import manager
 from modules.inference.providers.families import base as families
+from modules.inference.providers.families import catalogs
 
 #: Ключи селектора-словаря (вердикт 4 к отчёту 2.2).
 SELECTOR_PROVIDER = 'provider'
@@ -91,7 +92,7 @@ def _considered(ctx, selector):
     cooled = False
     for name in state.PROVIDERS.names():
         provider = state.PROVIDERS.get(name)
-        if not provider.usable or families.serializer(provider.family) is None \
+        if not provider.usable or families.family_of(provider.family) is None \
                 or not _matches(ctx, selector.get(SELECTOR_PROVIDER), provider.name):
             continue
         if _cooling(ctx, provider):
@@ -141,15 +142,29 @@ def _pick_model(ctx, provider, conditions, target):
     if not isinstance(conditions, dict):
         return None
     for name in names:
-        quirks = state.DIALECTS.get(provider.dialect)
-        card = _card(name, quirks)
+        card = _card(provider, name)
         if any(_matches(ctx, condition, card.get(parameter)) for parameter, condition in conditions.items()):
             return name
     return None
 
 
-def _card(name, quirks):
-    info = knowledge.model_info(state.SETTINGS, quirks, name, state.CARDS) if quirks is not None else None
+def live_facts(provider, model):
+    """Сведения поставщика о модели из последнего опроса (`ModelFacts`) либо `None`."""
+    found, listed = state.DISCOVERED.try_get(provider.name)
+    return listed.facts.get(model) if found else None
+
+
+def info_of(provider, model):
+    """Слитая карточка модели провайдера (арх §4.1: оператор → живой опрос → карточки → умолчание); диалекта нет в
+    сборке — `None`. Одна точка сборки карточки для селекции, публичных функций, GUI и генерации."""
+    quirks = state.DIALECTS.get(provider.dialect)
+    if quirks is None:
+        return None
+    return knowledge.model_info(state.SETTINGS, quirks, model, state.CARDS, live_facts(provider, model))
+
+
+def _card(provider, name):
+    info = info_of(provider, name)
     card = {'name': name}
     if info is not None:
         card.update(context_window=info.context_window, max_output=info.max_output,
@@ -178,7 +193,7 @@ def lists_to_refresh(ctx, regs, now):
     селекторы-словари агента либо у выбранного провайдера модель не задана («та, что загружена»)."""
     term = state.SETTINGS.knowledge.models_ttl_sec
     wanted = [provider for selector in _dict_selectors(ctx, regs) for provider in _considered(ctx, selector)[0]]
-    wanted += _implicit(ctx, regs)
+    wanted += _named(ctx, regs)
     out = []
     for provider in wanted:
         found, listed = state.DISCOVERED.try_get(provider.name)
@@ -194,11 +209,11 @@ def _silent(provider, now):
     return found and now - failed_at < state.SETTINGS.knowledge.models_failure_ttl_sec
 
 
-def _implicit(ctx, regs):
-    """Провайдеры строк-селекторов и провайдер по умолчанию, у которых модель не задана и мягкого предпочтения нет."""
+def _named(ctx, regs):
+    """Провайдеры строк-селекторов и провайдер по умолчанию, которым нужен список: поставщик даёт сведения о моделях
+    (живой слой карточки выбранной модели) либо модель не задана и мягкого предпочтения нет («та, что загружена»)."""
     found, target = regs.try_get(regulations.TARGET_MODEL)
-    if found and isinstance(target, str) and target:
-        return []
+    targeted = found and isinstance(target, str) and target
     found, raw = regs.try_get(regulations.PROVIDER)
     selectors = raw if isinstance(raw, list) else [raw] if found else []
     names = [item for item in (_rendered(ctx, selector) for selector in selectors) if isinstance(item, str)]
@@ -206,7 +221,7 @@ def _implicit(ctx, regs):
         names.append(state.PROVIDERS.default)
     providers = (state.PROVIDERS.get(name) for name in names)
     return [provider for provider in providers if provider is not None and provider.usable
-            and not provider.default_model]
+            and (gives_facts(provider) or not (targeted or provider.default_model))]
 
 
 def lists_to_ask_again(ctx, regs, fresh, now):
@@ -231,9 +246,21 @@ def _dict_selectors(ctx, regs):
     return [selector for selector in (_rendered(ctx, item) for item in selectors) if isinstance(selector, dict)]
 
 
+def gives_facts(provider):
+    """Поставщик даёт сведения о моделях: у диалекта объявлены источники списка (`models_sources`)."""
+    quirks = state.DIALECTS.get(provider.dialect)
+    return quirks is not None and bool(quirks.models_sources)
+
+
 def _discoverable(provider):
-    """Опрашивать есть смысл: в списке моделей есть шаблоны."""
-    return any(mark in model for model in provider.models for mark in WILDCARDS)
+    """Опрашивать есть смысл: в списке моделей есть шаблоны или поставщик даёт сведения о моделях."""
+    return gives_facts(provider) or any(mark in model for model in provider.models for mark in WILDCARDS)
+
+
+def forget(provider):
+    """Сведения поставщика устарели (запрос отвергнут окончательно — например, переполнено окно): список
+    переспрашивается перед следующей генерацией, не дожидаясь срока (ТЗ 2.2д §7 п.2)."""
+    state.DISCOVERED.try_remove(provider.name)
 
 
 async def discover(ctx, providers, now, *, on_miss=False):
@@ -243,10 +270,12 @@ async def discover(ctx, providers, now, *, on_miss=False):
     generation = state.SETTINGS.generation
     asked = set()
     for provider in providers:
+        quirks = state.DIALECTS.get(provider.dialect)
         options = {'extra': provider.extra, 'connect_timeout': generation.connect_timeout_sec,
-                   'read_timeout': generation.read_timeout_sec, 'transport': state.SETTINGS.transport.options()}
+                   'read_timeout': generation.read_timeout_sec, 'transport': state.SETTINGS.transport.options(),
+                   'sources': list(quirks.models_sources) if quirks is not None else []}
         try:
-            names = (await act.run_async(provider.family, provider.dialect, provider.base_url, options,
+            listed = (await act.run_async(provider.family, provider.dialect, provider.base_url, options,
                                          await manager.token_async(ctx, provider))).value
         except OSError as error:
             state.DISCOVERY_FAILED.set(provider.name, now)
@@ -256,9 +285,27 @@ async def discover(ctx, providers, now, *, on_miss=False):
                                      f'{state.SETTINGS.knowledge.models_failure_ttl_sec:g} с)')
             continue
         state.DISCOVERY_FAILED.try_remove(provider.name)
-        state.DISCOVERED.set(provider.name, state.ModelList(tuple(str(item) for item in names), now, on_miss))
+        facts = tuple(catalogs.ModelFacts.of_value(item) for item in listed)
+        state.DISCOVERED.set(provider.name, state.ModelList(tuple(item.name for item in facts), now, on_miss,
+                                                            {item.name: item for item in facts}))
         asked.add(provider.name)
+    if asked:
+        _unmatched_overrides(ctx)
     return asked
+
+
+def _unmatched_overrides(ctx):
+    """Запись оператора `[models.<имя>]`, не совпавшая ни с одной моделью опрошенных поставщиков, — WARNING раз на
+    запись: сравнение по точному имени, и запись под чужим именем иначе молча не работает."""
+    listed = {name: entry.names for name, entry in state.DISCOVERED.snapshot()}
+    known = {model for names in listed.values() for model in names}
+    for name in state.SETTINGS.models:
+        if name in known or not state.OVERRIDES_WARNED.try_add(name, True):
+            continue
+        offered = ', '.join(model for names in listed.values() for model in names[:9])
+        ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.model_override_unmatched',
+                                 f'запись [models.{name}] не подошла ни к одной модели опрошенных поставщиков '
+                                 f'({", ".join(listed)}); имена у поставщиков: {offered or "—"}')
 
 
 def _model(provider, target):

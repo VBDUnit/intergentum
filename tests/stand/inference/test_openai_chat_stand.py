@@ -102,10 +102,74 @@ class ParserTest(OpenAIChatCase):
         self.assertEqual((call['id'], call['name'], call['arguments']), ('call_d1992', 'read_file', {'path': 'b.txt'}))
         self.assertEqual((events[-1]['reason'], events[-1]['usage']), ('tool_calls', {'input': 9, 'output': 5}))
 
-    async def test_model_lists(self):
-        self.assertEqual(self.family.parse_models(fixture('models.json')), ['qwen-905', 'llama-1992'])
-        self.assertEqual(self.family.parse_models(fixture('models_v0.json'), loaded_first=True),
-                         ['qwen-905', 'llama-1992'], 'загруженная — первой: модель «по умолчанию» у LM Studio')
+
+
+class CatalogTest(OpenAIChatCase):
+    """Живой опрос моделей (ТЗ 2.2д §2): источники списка и единый вид сведений. Образцы LM Studio — обезличенные
+    живые ответы владельца (v1 — все скачанные, v0 — старый вид)."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.catalogs = importlib.import_module('modules.inference.providers.families.catalogs')
+
+    def facts(self, source, name):
+        return {item.name: item for item in self.catalogs.SOURCES[source].parse(fixture(name))}
+
+    async def test_openai_models_are_names(self):
+        facts = self.catalogs.SOURCES['openai'].parse(fixture('models.json'))
+        self.assertEqual([item.name for item in facts], ['qwen-905', 'llama-1992'])
+        self.assertTrue(all(item.context_window == 0 and item.modalities == () for item in facts), 'поля нет — молчит')
+
+    async def test_compatible_fields_are_read(self):
+        facts = self.facts('openai', 'models_openrouter.json')
+        self.assertEqual((facts['vendor/seer-905:free'].context_window, facts['vendor/seer-905:free'].modalities),
+                         (131072, ('text', 'image')), 'OpenRouter: context_length и input_modalities')
+        self.assertEqual(facts['vllm-1992'].context_window, 19920, 'vLLM: max_model_len')
+
+    async def test_lmstudio_v1_gives_loaded_window_and_vision(self):
+        facts = self.facts('lmstudio_v1', 'models_v1.json')
+        self.assertNotIn('nomic-embed-905', facts, 'модели вида embedding генерацией не отвечают')
+        qwen, llama = facts['qwen-905'], facts['llama-1992']
+        self.assertEqual((qwen.loaded, qwen.context_window, qwen.modalities), (True, 19920, ('text', 'image')),
+                         'окно — загруженного экземпляра (меньшее из двух), не предел обучения')
+        self.assertEqual((llama.loaded, llama.context_window, llama.modalities), (False, 0, ('text',)),
+                         'не загружена — окно молчит; зрение сказано явно')
+        names = [item.name for item in self.catalogs.SOURCES['lmstudio_v1'].parse(fixture('models_v1.json'))]
+        self.assertEqual(names[0], 'qwen-905', 'загруженная — первой: модель «по умолчанию» у LM Studio')
+
+    async def test_lmstudio_v0_gives_loaded_window_and_vision(self):
+        facts = self.facts('lmstudio_v0', 'models_v0.json')
+        self.assertNotIn('nomic-embed-905', facts)
+        self.assertEqual((facts['qwen-905'].context_window, facts['qwen-905'].modalities), (19920, ('text', 'image')))
+        self.assertEqual((facts['llama-1992'].context_window, facts['llama-1992'].modalities), (0, ('text',)))
+        names = [item.name for item in self.catalogs.SOURCES['lmstudio_v0'].parse(fixture('models_v0.json'))]
+        self.assertEqual(names[0], 'qwen-905')
+
+    async def test_a_foreign_shape_is_a_value_error(self):
+        with self.assertRaises(ValueError, msg='ответ не того вида — тело акта спросит следующий источник'):
+            self.catalogs.SOURCES['lmstudio_v1'].parse(fixture('models.json'))
+
+    async def test_lmstudio_addresses(self):
+        source = self.catalogs.SOURCES
+        self.assertEqual(source['lmstudio_v1'].url('http://127.0.0.1:1234/v1'), 'http://127.0.0.1:1234/api/v1/models')
+        self.assertEqual(source['lmstudio_v0'].url('http://127.0.0.1:1234/v1/'), 'http://127.0.0.1:1234/api/v0/models')
+        self.assertEqual(source['openai'].url('http://127.0.0.1:1234/v1'), 'http://127.0.0.1:1234/v1/models')
+
+    async def test_merge_order(self):
+        """Оператор → живой опрос → карточки → умолчание; молчание живого слоя — умолчание."""
+        facts = self.catalogs.ModelFacts('qwen-905', True, 19920, ('text', 'image'))
+        quirks = self.quirks('lmstudio')
+        settings = importlib.import_module('modules.inference.state').SETTINGS
+        info = self.knowledge.model_info(settings, quirks, 'qwen-905', (), facts)
+        self.assertEqual((info.context_window, info.modalities), (19920, ('text', 'image')))
+        silent = self.knowledge.model_info(settings, quirks, 'qwen-905', (), self.catalogs.ModelFacts('qwen-905'))
+        self.assertEqual((silent.context_window, silent.modalities),
+                         (self.knowledge.DEFAULT_CONTEXT_WINDOW, self.knowledge.DEFAULT_MODALITIES))
+
+    async def test_facts_cross_the_act_boundary(self):
+        facts = self.catalogs.ModelFacts('qwen-905', False, 19920, ('text', 'image'))
+        self.assertEqual(self.catalogs.ModelFacts.of_value(facts.as_value()), facts)
+        self.assertEqual(self.catalogs.ModelFacts.of_value('llama-1992'), self.catalogs.ModelFacts('llama-1992'))
 
 
 class SerializerTest(OpenAIChatCase):

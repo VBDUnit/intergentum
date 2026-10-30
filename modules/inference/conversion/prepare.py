@@ -11,6 +11,10 @@
 прогон идёт к следующему. Потолок проходов — `[multimodal.policy].max_passes`: превышен — ERROR
 `inference.policy_pass_cap` с цепочкой правил, генерация не запускается (как у действия `error`).
 
+Сменился формат (итоговый чанк — другого типа, чем исходный) — у текстовой и нативной формы подпись `note`
+(`[render].converted_note`, ТЗ 2.2д §3): модель знает, что видит не оригинал. Инференс типов не знает — подпись общая,
+по двум типам; у заглушки и выброса подписи нет.
+
 Кеш форм — по ключу «id чанка, состав модулей, провайдер, модель, уровень экономии» (чанки неизменяемы): хранит
 итоговый чанк, байты нативного вложения читаются при каждой сборке (менеджер блоков вправе охладить тело). В снимок не
 входит."""
@@ -47,6 +51,7 @@ class Form:
     media_type: str = ''
     data: bytes = b''
     name: str = ''
+    note: str = ''
 
 
 class PolicyChunkError(Exception):
@@ -152,7 +157,7 @@ async def _convert_async(ctx, rule, chunk, content_type, data, family):
             return given, await chain.run_async(given, {rule.effector: parameters})
         except MultimodalError:
             return None                                  # эффектор отказал: тело ядро уже доложило на своей границе
-    targets = (rule.target,) if rule.target else families.accepted_types(family, data['model']['modalities'])
+    targets = (rule.target,) if rule.target else family.accepted_types(data['model']['modalities'])
     if content_type in targets:
         return chunk, chunk
     chain = _route(ctx, content_type, targets)
@@ -170,7 +175,7 @@ async def _final_async(ctx, chunk, content_type, original, family):
     заглушкой."""
     if is_text(chunk):
         return Form(FORM_TEXT, text=chunk.text)
-    if families.delivers(family, content_type):
+    if family.delivers(content_type):
         return Form(FORM_NATIVE, media_type=content_type, name=original.visible_name)
     return Form(FORM_STUB, text=original.visible_name, name=original.visible_name)
 
@@ -258,12 +263,24 @@ async def prepare_async(ctx, messages, provider, info, economy):
             if found:
                 form, final = entry
             else:
-                form, final = await _run_async(ctx, chunk, policy, base, provider.family)
+                form, final = await _run_async(ctx, chunk, policy, base, families.family_of(provider.family))
+                form = await _noted_async(ctx, form, chunk, final)
                 _remember(cache_key, (form, final), capacity)
             if form.kind == FORM_NATIVE:
                 form = dataclasses.replace(form, data=bytes(await final.read_all_async()))
             out[key] = form
     return out
+
+
+async def _noted_async(ctx, form, original, final):
+    """Форма с подписью о конвертации, если цепочка правил сменила формат чанка."""
+    if form.kind not in (FORM_TEXT, FORM_NATIVE) or final.id == original.id:
+        return form
+    source = await content_type_async(ctx, original)
+    target = form.media_type if form.kind == FORM_NATIVE else await content_type_async(ctx, final)
+    if source == target:
+        return form
+    return dataclasses.replace(form, note=state.SETTINGS.render.converted_note.format(source=source, target=target))
 
 
 def _remember(key, value, capacity):

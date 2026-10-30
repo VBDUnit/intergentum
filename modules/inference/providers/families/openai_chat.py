@@ -25,6 +25,7 @@ import base64
 import json
 
 from modules.inference.providers.errors import StreamBodyError
+from modules.inference.providers.families import family
 
 FIELD_CONTENT = 'content'
 FIELD_THINKING = 'thinking'
@@ -269,11 +270,29 @@ def usage_rows(usage):
     return rows
 
 
-def parse_models(text, *, loaded_first=False):
-    """Имена моделей из ответа `GET /models` (`{"data": [{"id": …}]}`); `loaded_first` — загруженные (`state = loaded`,
-    LM Studio `/api/v0/models`) первыми."""
-    body = json.loads(text)
-    items = [item for item in (body.get('data') or ()) if isinstance(item, dict) and isinstance(item.get('id'), str)]
-    if loaded_first:
-        items.sort(key=lambda item: item.get('state') != 'loaded')
-    return [item['id'] for item in items]
+class OpenAIChatFamily(family.Family):
+    """Chat Completions и совместимые: тело — `serialize`, поток — SSE (`StreamParser`), ответ целиком —
+    `parse_whole`."""
+    name = 'OPENAI_CHAT'
+    native_types = IMAGE_TYPES
+    continuation_styles = frozenset(CONTINUATION_STYLES)
+    chat_path = '/chat/completions'
+
+    def serialize(self, request, quirks):
+        return serialize(request, quirks)
+
+    def parser_flags(self, quirks):
+        return parser_flags(quirks)
+
+    def request_headers(self, streaming, token):
+        headers = {'Content-Type': 'application/json', 'Accept': 'text/event-stream' if streaming
+                   else 'application/json'}
+        if token:
+            headers['Authorization'] = f'Bearer {token}'
+        return headers
+
+    def parser(self, flags):
+        return StreamParser(flags)
+
+    def parse_whole(self, text):
+        return parse_whole(text)

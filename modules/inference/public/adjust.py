@@ -11,7 +11,7 @@ from kernel.entities.message import Message
 from kernel.entities.meta import AREA_SEMILOCAL
 from modules.inference import state
 from modules.inference.agents import regulations
-from modules.inference.providers import knowledge, selection
+from modules.inference.providers import selection
 from modules.inference.public import api
 
 MODE_DELETE = 'delete'
@@ -76,7 +76,7 @@ def inference_get_effective(activity_id):
     base = {name: (value, regulations.SOURCE_PROVIDER) for name, value in regulations.defaults(provider).items()}
     quirks = state.DIALECTS.get(provider.dialect) if provider is not None else None
     if quirks is not None:
-        info = knowledge.model_info(state.SETTINGS, quirks, model, state.CARDS)
+        info = selection.info_of(provider, model)
         for name, value in info.sampling.items():
             base.setdefault(regulations.SAMPLING_PREFIX + name, (value, info.sampling_sources[name]))
     messages = ctx.kernel_get_feed_snapshot_non_atomic(activity_id).messages

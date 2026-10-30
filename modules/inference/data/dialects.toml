@@ -3,10 +3,13 @@
 # Таблица диалектов — данные, не код (арх инференса §4.2, канон v26.55; ТЗ 2.2 §2.6). Новый совместимый поставщик —
 # новая секция. Поля: имя поля предела ответа; стиль рассуждений; эхо рассуждений; `system` посреди ленты; склейка
 # соседних реплик «мира»; флаг ошибки у нативного результата; форма идентификатора вызова (префикс и длина; 0 — как
-# есть); куда объявлять тулы по умолчанию (модель может переопределить); ошибки шаблона и ошибки в теле потока.
+# есть); куда объявлять тулы по умолчанию (модель может переопределить); ошибки шаблона и ошибки в теле потока;
+# источники списка моделей по порядку (`models_sources`, `providers/families/catalogs.py`; ТЗ 2.2д §2): объявлены —
+# поставщик даёт сведения о моделях (окно, модальности), и его спрашивают для карточки выбранной модели.
 
 [dummy]
 tools_placement = "field"
+models_sources = ["openai"]               # дамми отвечает списком `extra.models`: сведения о моделях — как у поставщика
 mid_system = "native"
 merge_consecutive = false
 requires_reasoning_echo = false
@@ -30,6 +33,7 @@ tool_choice_mode = "none"
 template_error_is_client = true
 stream_error_in_body = true
 keep_special_tokens = false
+models_sources = ["lmstudio_v1", "lmstudio_v0", "openai"]
 
 [openrouter]
 tools_placement = "field"
@@ -44,6 +48,7 @@ reasoning_style = "none"
 stream_usage_optin = true
 sse_comment_skip = true
 stream_error_in_body = true
+models_sources = ["openai"]
 
 [openai]
 tools_placement = "field"

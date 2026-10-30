@@ -109,7 +109,18 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
   let hover = false, hideTimer = 0;
   let box = null;
   let dockEl = null, ended = false;   // dockEl — что сейчас выезжает снизу: поле ввода или строка «завершил работу»
-  if (send) box = createComposerBox(dock, { send: (chunks) => send(act, chunks), uploads: models.uploads, onState: syncDock });
+  // ждать ответа адресата после доставки: новое сообщение самой активности (агент начал отвечать), её завершение или
+  // смена ленты; адресат не агент — не ждать (null)
+  const replyWaits = new Set();
+  const settleReplies = () => { for (const w of [...replyWaits]) w(); };
+  function awaitReply() {
+    if (!act || models.who(act).nature !== 'agent') return null;
+    let done;
+    const promise = new Promise((resolve) => { done = () => { replyWaits.delete(done); resolve(); }; });
+    replyWaits.add(done);
+    return { promise, cancel: () => replyWaits.delete(done) };
+  }
+  if (send) box = createComposerBox(dock, { send: (chunks) => send(act, chunks), uploads: models.uploads, onState: syncDock, awaitReply });
   // активность завершилась: вместо поля — строка (dockEl — что сейчас выезжает снизу: поле или эта строка)
   const endEl = document.createElement('div');
   endEl.className = 'fv__ended';
@@ -197,6 +208,7 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
       if (waiting) { const w = waiting; waiting = null; Lifecycle.show(feed, w.key, w.ctx); }
     },
     append(items) {
+      if (replyWaits.size && items.some((m) => m.author === act)) settleReplies();
       if (!extras.length) feed.append(items);
       else items.forEach((m, k) => feed.insertAt(modelLen + k, m));
       modelLen += items.length;
@@ -267,6 +279,7 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
     },
     unbind() {
       if (!act) return;
+      settleReplies();
       if (shown) this.onHide();
       detach(); models.release(act);
       act = null; model = null; detach = null;
@@ -280,6 +293,7 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
     /* Активность завершилась: text — строка вместо поля ввода (null — снова поле); unsent(текст черновика) → текст
        сообщения «не отправлено» (черновик был — встаёт в конец ленты серым). */
     setEnded(text, unsent) {
+      if (text != null) settleReplies();
       if (text == null) {
         if (!ended) return;
         ended = false; endEl.hidden = true;

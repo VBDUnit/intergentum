@@ -24,6 +24,14 @@ _VERSIONS = {}
 _CLOCK = [0]
 #: Вызовы функции вкладки (тест).
 TAB_CALLS = []
+#: Записи для воспроизведения в окне (тест кладёт байты кадров): имя → список кадров (первый — I, дальше P).
+RECORDINGS = {}
+#: Тела записей: знак → байты.
+BODIES = {}
+#: Сколько кадров отдавать за один ответ (проверка `more`).
+FRAMES_PER_ANSWER = [16]
+#: Вызовы `gui_playback_frames`: (запись, курсор, цель).
+FRAME_CALLS = []
 
 
 def _always():
@@ -149,7 +157,31 @@ async def gui_custom_tab_call(tab, op, args, context, *, action=None):
         return outcome['status']
     if op == 'boom':
         raise RuntimeError('probe tab broke')
+    if op == 'watch':
+        return {'playback': {'recording': args['recording'], 'position': args['position'], 'title': 'probe'}}
+    if op == 'stop':
+        return {'playback': None}
     return None
+
+
+async def gui_playback_frames(recording, cursor, target, context):
+    """Запись пробника: кадры по списку; курсор — индекс последнего отданного кадра. Вперёд — только недостающие,
+    назад — с начала (`reset`). Записи нет — `gone`."""
+    FRAME_CALLS.append((recording, cursor, target))
+    frames = RECORDINGS.get(recording)
+    if frames is None:
+        return {'gone': True}
+    target = min(int(target), len(frames) - 1)
+    reset = cursor is None or target < cursor
+    start = 0 if reset else cursor + 1
+    end = min(target, start + FRAMES_PER_ANSWER[0] - 1)
+    return {'reset': reset, 'frames': frames[start:end + 1], 'cursor': end if end >= start else cursor,
+            'more': end < target}
+
+
+async def gui_playback_body(recording, token, offset, size, context):
+    data = BODIES.get(token)
+    return None if data is None else data[offset:offset + size]
 
 
 def subscribe_palette_items_changed_event_atomic(handler):
@@ -168,7 +200,7 @@ def fire(palette):
 
 FUNCTIONS = (gui_activity_settings_get, gui_activity_setting_get, gui_activity_settings_set, gui_activity_menu_state,
              gui_activity_menu_click, gui_palette_items, gui_palette_targets, gui_palette_drop, gui_probe_viewer_render,
-             gui_probe_view_render, gui_custom_tab_call)
+             gui_probe_view_render, gui_custom_tab_call, gui_playback_frames, gui_playback_body)
 
 
 ATOMIC = (subscribe_palette_items_changed_event_atomic, unsubscribe_palette_items_changed_event_atomic)
@@ -180,6 +212,10 @@ def init(ctx):
     LISTENERS.clear()
     VIEW_CALLS.clear()
     TAB_CALLS.clear()
+    RECORDINGS.clear()
+    BODIES.clear()
+    FRAME_CALLS.clear()
+    FRAMES_PER_ANSWER[0] = 16
     _MODEL.clear()
     _VERSIONS.clear()
     _CLOCK[0] = 0

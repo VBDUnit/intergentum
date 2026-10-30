@@ -16,7 +16,7 @@
   открытые потоки — и те, к которым на паузе не пришло ни одной порции (арх §8б)."""
 from modules.inference import state
 from modules.inference.build import view
-from modules.inference.pipeline import gate, watchdog
+from modules.inference.pipeline import gate, phase, watchdog
 from modules.inference.pipeline.answer import TOKEN_RECEIVING_KEY
 from modules.inference.tools import finish_task
 
@@ -77,6 +77,7 @@ async def reassess(ctx):
         state.RESTORED.try_remove(agent_id)
         if not ctx.kernel_activity_exists_atomic(agent_id):
             continue
+        phase.clear(ctx, agent_id)                       # фаза из снимка — чужой жизни генерации
         orphaned = False
         finished = False
         for message in ctx.kernel_get_feed_snapshot_non_atomic(agent_id).messages:

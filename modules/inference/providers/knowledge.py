@@ -3,12 +3,14 @@
 """Знание о моделях и диалектах (арх §4.1–§4.2; ТЗ 2.2 §2.6): таблица диалектов `data/dialects.toml` — данные, не код;
 слитая карточка модели — слой (1) ручного оверрайда `[models.<имя>]`, слой (3) карточной базы (рекомендованная выборка
 производителя: пользовательские файлы `[knowledge].card_files`, затем встроенная `data/models.toml`; заход 2.2в) и
-слой (4) консервативного умолчания диалекта. Слой (2) живого опроса — впереди."""
+слой (4) консервативного умолчания диалекта; слой (2) живого опроса (ТЗ 2.2д §2) — сведения поставщика о модели
+(`families/catalogs.py::ModelFacts`): окно загруженной модели и модальности, между оператором и карточками."""
 import dataclasses
 import os
 import tomllib
 
 from kernel.acts import names as act_names
+from modules.inference.providers.families import catalogs
 
 DIALECTS_FILE = os.path.join('data', 'dialects.toml')
 #: Консервативное окно контекста, когда о модели не известно ничего (арх §4.1 слой 4).
@@ -37,6 +39,7 @@ class DialectQuirks:
     stream_usage_optin: bool = False
     sse_comment_skip: bool = False
     field_whitelist: tuple = ()           # пусто — диалект берёт любые поля сэмплинга (Groq: неизвестное поле → 400)
+    models_sources: tuple = ()            # источники списка моделей по порядку (`families/catalogs.py`); пусто — openai
 
 
 @dataclasses.dataclass(frozen=True)
@@ -69,6 +72,7 @@ def load_dialects(ctx, folder):
             raise ValueError(f'{DIALECTS_FILE}: диалект «{name}» — неизвестные поля {sorted(unknown)}')
         out[name] = DialectQuirks(name=name, **{key: tuple(value) if isinstance(value, list) else value
                                                 for key, value in values.items()})
+        catalogs.sources_of(out[name].models_sources)    # неизвестный источник — ошибка загрузки
     return out
 
 
@@ -166,8 +170,9 @@ def card_of(cards, model):
     return None
 
 
-def model_info(settings, quirks, model, cards=()):
-    """Слитая карточка: оверрайд оператора поверх карточной базы и умолчаний диалекта."""
+def model_info(settings, quirks, model, cards=(), live=None):
+    """Слитая карточка: оверрайд оператора поверх живого опроса (`live` — `ModelFacts` или `None`), карточной базы и
+    умолчаний диалекта. Живой слой молчит, где поставщик не сказал: окно `0`, модальности пусто."""
     override = settings.models.get(model)
     card = card_of(cards, model) if model else None
     sampling = dict(card.sampling) if card else {}
@@ -175,7 +180,10 @@ def model_info(settings, quirks, model, cards=()):
     if override:
         sampling.update(override.sampling)
         sources.update(dict.fromkeys(override.sampling, SOURCE_MODEL))
-    window = override.context_window if override and override.context_window else DEFAULT_CONTEXT_WINDOW
+    window = (override.context_window if override and override.context_window
+              else live.context_window if live is not None and live.context_window else DEFAULT_CONTEXT_WINDOW)
+    modalities = (tuple(override.modalities) if override and override.modalities
+                  else tuple(live.modalities) if live is not None and live.modalities else DEFAULT_MODALITIES)
     return ModelInfo(name=model, context_window=window,
                      max_output=override.max_output if override else 0,
                      tools_placement=(override.tools_placement if override and override.tools_placement
@@ -183,5 +191,5 @@ def model_info(settings, quirks, model, cards=()):
                      continuation_style=(override.continuation_style if override and override.continuation_style
                                          else 'none'),
                      sampling=sampling, sampling_sources=sources, card_source=card.source if card else '',
-                     modalities=tuple(override.modalities) if override and override.modalities else DEFAULT_MODALITIES,
+                     modalities=modalities,
                      limits=dict(override.limits) if override else {})

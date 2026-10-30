@@ -31,6 +31,10 @@ def provider_section(name, *, base_url, models=('*',), default_model='', script=
 
 
 class ProviderStandCase(InferenceStandCase):
+    def lab_listings(self):
+        """Опросы моделей провайдера `lab` (дамми по умолчанию тоже опрашивается: его диалект даёт сведения)."""
+        return [arguments for arguments in self.listings if arguments[2] == 'dummy://lab']
+
     def set_agent_meta(self, agent, *pairs):
         """Индивидуальные параметры агента — регулировкой (канон v26.57); имена — как у прежних ключей без `inference.`."""
         self.regulate(agent, {key[len('inference.'):]: value for key, value in pairs})
@@ -436,7 +440,7 @@ class DiscoveryTest(ProviderStandCase):
         for turn in range(3):
             await self.generate(agent, f'turn {turn}', turn + 1)
         self.assertEqual(self.requests[-1][3], 'lab-big', 'модель — из ответа поставщика')
-        self.assertEqual(len(self.listings), 1, 'список живёт свой срок')
+        self.assertEqual(len(self.lab_listings()), 1, 'список живёт свой срок')
 
     async def test_a_missing_model_asks_again_once_per_term(self):
         selector = {'provider': 'lab', 'model': {'name': 'lab-huge'}}
@@ -444,7 +448,7 @@ class DiscoveryTest(ProviderStandCase):
         for turn in range(3):
             await self.generate(agent, f'turn {turn}', turn + 1)
         self.assertEqual(self.requests[-1][3], 'dummy-model', 'не нашлось — дальше по цепочке')
-        self.assertEqual(len(self.listings), 2, 'промах — один перезапрос за срок, не на каждую генерацию')
+        self.assertEqual(len(self.lab_listings()), 2, 'промах — один перезапрос за срок, не на каждую генерацию')
 
 
 class DiscoveryTermTest(DiscoveryTest):
@@ -455,7 +459,7 @@ class DiscoveryTermTest(DiscoveryTest):
         agent = self.agent(adjust={'provider': [selector]})
         for turn in range(3):
             await self.generate(agent, f'turn {turn}', turn + 1)
-        self.assertGreaterEqual(len(self.listings), 3, 'срок истёк — опрос на каждой генерации')
+        self.assertGreaterEqual(len(self.lab_listings()), 3, 'срок истёк — опрос на каждой генерации')
 
     async def test_a_missing_model_asks_again_once_per_term(self):
         pass                                               # двойник класса: здесь проверяется только срок
@@ -471,7 +475,7 @@ class DiscoveryFailureTest(ProviderStandCase):
         agent = self.agent(adjust={'provider': [selector, 'dummy']})
         for turn in range(3):
             await self.generate(agent, f'turn {turn}', turn + 1)
-        self.assertEqual(len(self.listings), 1, 'неудача помнится свой срок: опрос не повторяется')
+        self.assertEqual(len(self.lab_listings()), 1, 'неудача помнится свой срок: опрос не повторяется')
         self.assertEqual(len(self.notifications(self.kernel, 'inference.models_discovery_failed')), 1)
 
 
@@ -483,4 +487,4 @@ class DiscoveryFailureTermTest(DiscoveryFailureTest):
         agent = self.agent(adjust={'provider': [selector, 'dummy']})
         for turn in range(3):
             await self.generate(agent, f'turn {turn}', turn + 1)
-        self.assertGreaterEqual(len(self.listings), 3, 'нулевой срок — опрос на каждой генерации')
+        self.assertGreaterEqual(len(self.lab_listings()), 3, 'нулевой срок — опрос на каждой генерации')

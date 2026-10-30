@@ -180,12 +180,20 @@ inline_data_instruction = "Names like report.png are inline data of this convers
 #@ title = { ru = "Блок тулов в system", en = "Tools block in system" }
 #@ default = "Available tools:"
 tools_heading = "Available tools:"
+#@ title = { ru = "Подпись о конвертации вложения", en = "Attachment conversion note" }
+#@ help = { ru = "Ставится перед вложением, которое подготовка сконвертировала в другой формат; {source} — исходный тип, {target} — поддерживаемый.", en = "Put before an attachment the preparation converted to another format; {source} — the original type, {target} — the supported one." }
+#@ default = "[Attention: this content was converted from its original format ({source}) to a supported one ({target}).]"
+converted_note = "[Attention: this content was converted from its original format ({source}) to a supported one ({target}).]"
 
 [thinking]
 #@ title = { ru = "Рассуждения прошлых ходов", en = "Past turns reasoning" }
 #@ values = ["drop"]
 #@ default = "drop"
 history = "drop"
+#@ title = { ru = "Теги размышлений в тексте ответа", en = "Reasoning tags in the answer text" }
+#@ help = { ru = "Имена тегов, которыми модель пишет размышление прямо в тексте (<think>…</think>): такой текст уходит в размышление. Пусто — не разбирать.", en = "Names of tags a model writes its reasoning with right in the text (<think>…</think>): such text goes to reasoning. Empty — do not parse." }
+#@ default = ["think"]
+tags = ["think"]
 
 [sampling]
 #@ title = { ru = "Затухание дельт сэмплинга", en = "Sampling delta decay" }

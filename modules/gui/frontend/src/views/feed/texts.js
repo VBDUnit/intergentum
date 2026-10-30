@@ -7,11 +7,21 @@ import { defineTexts } from '../../core/lang/index.js';
 export const feedTexts = defineTexts('feed', {
   placeholder: { en: 'Message…', ru: 'Сообщение…' },
   thinking: { en: 'Thinking', ru: 'Размышление' },   // заголовок складки размышлений модели
+  // заголовки спойлеров служебного (chunks.js): роль — просто её имя; {name} — имя навыка, тула
+  foldSkill: { en: 'skill: {name}', ru: 'навык: {name}' },
+  foldRights: { en: 'tool rights', ru: 'права на тул' },
+  foldCall: { en: 'call: {name}', ru: 'вызов: {name}' },
+  foldCallAny: { en: 'tool call', ru: 'вызов тула' },
   send: { en: 'Send (Enter)', ru: 'Отправить (Enter)' },
   attachFile: { en: 'Attach…', ru: 'Вложить…' },   // пункт контекстного меню поля ввода
   toEnd: { en: 'To the latest', ru: 'К последним' },   // круглая кнопка «домотать до низа»
   // не отправлено: {reason} — одна из причин ниже
   notSent: { en: 'Not sent: {reason}.', ru: 'Не отправлено: {reason}.' },
+  // цикл отправки (строка над полем ввода, composer-box.js)
+  phaseUpload: { en: 'Uploading {done} / {total} · Esc — cancel', ru: 'Загрузка {done} / {total} · Esc — отменить' },
+  phaseSend: { en: 'Sending…', ru: 'Отправка…' },
+  phaseWait: { en: 'Delivered · the agent is preparing an answer', ru: 'Доставлено · агент готовит ответ' },
+  phaseDelivered: { en: 'Delivered', ru: 'Доставлено' },
   // вложение не загрузилось: {name} — имя файла, {reason} — причина
   uploadFailed: { en: '{name} was not uploaded: {reason}.', ru: '{name} не загрузился: {reason}.' },
   // причины отказа (коды бекенда и канала команд); незнакомый код — 'reason.other' с текстом бекенда или кодом
@@ -22,5 +32,6 @@ export const feedTexts = defineTexts('feed', {
   'reason.upload_failed': { en: 'an attachment was not uploaded — remove it and attach again', ru: 'вложение не загрузилось — уберите его и прикрепите заново' },
   'reason.upload_missing': { en: 'the backend no longer has an attachment — attach it again', ru: 'вложения у бекенда больше нет — прикрепите заново' },
   'reason.upload_too_large': { en: 'the file is too large', ru: 'файл слишком большой' },
+  'reason.playback': { en: 'the window shows a recording', ru: 'окно показывает запись' },
   'reason.other': { en: '{text}', ru: '{text}' },
 });

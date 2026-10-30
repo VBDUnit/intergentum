@@ -4,7 +4,7 @@
 // Зеркало — подделка, которая ведёт себя как mirror.applyFeed (полная лента, дельта: изменённые, хвосты, порядок).
 // Запуск: node tests/frontend/feed.test.mjs
 import { createFeedModel, REVEAL_MS } from '../../modules/gui/frontend/src/views/feed/feed-model.js';
-import { isServiceMessage, toLibMessage, THINK_OPEN, THINK_CLOSE } from '../../modules/gui/frontend/src/views/feed/chunks.js';
+import { isServiceMessage, toLibMessage, THINK_OPEN, THINK_CLOSE, FOLD_OPEN, FOLD_CLOSE, answerToolOf } from '../../modules/gui/frontend/src/views/feed/chunks.js';
 import { AUTHOR } from '../../modules/gui/frontend/src/world/world.js';
 import { createFeedState, applyFeedPack } from '../../modules/gui/frontend/src/mirror/feed-state.js';
 import { createCore } from '../../modules/gui/frontend/src/world/core.js';
@@ -165,15 +165,60 @@ check(a.ops.includes('changed') && obj8.chars === 'начало второй т�
 
 // 9в. Размышление (Р-10): подряд идущие чанки-размышления — одна складка; закрыта, когда за ней есть ответ
 {
-  const m = { slot: 50, sgen: 1, id: 'mt', authorKind: AUTHOR.ACTIVITY, author: 'agent_a', timeUs: 0, gen: 1,
+  const receiving = (on) => [{ area: 'semilocal', name: 'inference.token_receiving', owner: 'inference', value: on }];
+  const m = { slot: 50, sgen: 1, id: 'mt', authorKind: AUTHOR.ACTIVITY, author: 'agent_a', timeUs: 0, gen: 1, meta: receiving(true),
     chunks: [{ kind: 'text', id: null, text: 'думаю', thinking: true }, { kind: 'text', id: null, text: ' ещё', thinking: true }] };
   const open = toLibMessage(m, who);
-  check(open.chunks.length === 1 && open.chunks[0].text === THINK_OPEN + 'думаю ещё', 'размышление в конце — одна открытая складка');
+  check(open.chunks.length === 1 && open.chunks[0].text === THINK_OPEN + 'думаю ещё', 'размышление в конце, сообщение пишется — одна открытая складка');
+  m.meta = receiving(false);
+  check(toLibMessage(m, who).chunks[0].text === THINK_OPEN + 'думаю ещё' + THINK_CLOSE, 'сообщение дописано — складка закрыта (не мигает вечно)');
+  m.meta = undefined;
+  check(toLibMessage(m, who).chunks[0].text.endsWith(THINK_CLOSE), 'нет признака «пишется» — складка закрыта');
+  const raw = toLibMessage({ ...m, chunks: [{ kind: 'text', id: null, text: '<think>долго думаю' }] }, who);
+  check(raw.chunks[0].text === '<think>долго думаю</think>', 'сырой тег модели в дописанном сообщении — закрыт');
+  const rawLive = toLibMessage({ ...m, meta: receiving(true), chunks: [{ kind: 'text', id: null, text: '<think>долго думаю' }] }, who);
+  check(rawLive.chunks[0].text === '<think>долго думаю', 'сырой тег, сообщение пишется — открыт');
+  m.meta = receiving(true);
   m.chunks.push({ kind: 'text', id: null, text: 'ответ' });
   const closed = toLibMessage(m, who);
   check(closed.chunks.length === 2 && closed.chunks[0].text === THINK_OPEN + 'думаю ещё' + THINK_CLOSE && closed.chunks[1].text === 'ответ',
     'за размышлением ответ — складка закрыта, ответ отдельно');
   check(closed.chunks[0].text.startsWith(open.chunks[0].text), 'закрытие — дописывание (стрим идёт хвостом)');
+}
+
+// 9г. Служебное под спойлером (владелец, 29.10): роль, навык, права, вызов тула — по мете, текст не разбирается
+{
+  const fold = (cap, text) => FOLD_OPEN.replace('*', cap) + text + FOLD_CLOSE;
+  const meta = (...e) => e.map(([area, name, owner, value]) => ({ area, name, owner, value }));
+  const base = { slot: 60, sgen: 1, id: 'mf', authorKind: AUTHOR.NONE, author: null, timeUs: 0, gen: 1 };
+  const role = toLibMessage({ ...base, meta: meta(['global', 'type', null, 'system'], ['semilocal', 'role', 'roles', 'concierge']),
+    chunks: [{ kind: 'text', id: null, text: 'проза роли' }] }, who);
+  check(role.chunks[0].text === fold('role|concierge', 'проза роли'), 'проза роли — спойлер с именем роли', role.chunks[0].text);
+  const right = toLibMessage({ ...base, meta: meta(['global', 'type', null, 'tool'], ['semilocal', 'role', 'roles', 'concierge']),
+    chunks: [{ kind: 'text', id: null, text: 'tool: x' }] }, who);
+  check(right.chunks[0].text === fold('role|concierge', 'tool: x'), 'право роли — тот же спойлер роли');
+  const skill = toLibMessage({ ...base, meta: meta(['global', 'skill_name', null, 'pdf'], ['semilocal', 'role', 'roles', 'concierge']),
+    chunks: [{ kind: 'text', id: null, text: 'методичка' }] }, who);
+  check(skill.chunks[0].text === fold('skill|pdf', 'методичка'), 'навык (и его права с меткой роли) — спойлер навыка');
+  const loose = toLibMessage({ ...base, meta: meta(['global', 'type', null, 'tool']), chunks: [{ kind: 'text', id: null, text: 'tool: y' }] }, who);
+  check(loose.chunks[0].text === fold('rights|', 'tool: y'), 'право вне роли — «права на тул»');
+  const plain = toLibMessage({ ...base, chunks: [{ kind: 'text', id: null, text: 'привет' }] }, who);
+  check(plain.chunks[0].text === 'привет', 'обычное сообщение — без спойлера');
+  // вызов: текстовый — слоты под сообщением; имя тула — из слота
+  const fm2 = fakeMirror();
+  const model2 = createFeedModel({ open: fm2.open, who });
+  const s2 = sink(); model2.attach(s2);
+  const call = fm2.msg(1, 'tool: read_file');
+  fm2.full([call]);
+  check(model2.list[0].chunks[0].text === 'tool: read_file', 'вызов без слота — ещё не вызов');
+  const slot = { ...fm2.msg(2, ''), author: 'tool_x', chunks: [], meta: meta(['semilocal', 'answer', 'recognizer', true], ['semilocal', 'recognizer.tool', 'recognizer', 'read_file']) };
+  fm2.delta({ add: [slot] });
+  check(model2.list[0].chunks[0].text === fold('call|read_file', 'tool: read_file'), 'под сообщением слот — спойлер «вызов: read_file»', model2.list[0].chunks[0].text);
+  check(model2.list[1].chunks.length === 0 && model2.list[1].meta.answerTool === 'read_file', 'слот сам не сворачивается');
+  // вызов полем модели: сворачивается только чанк tool_calls, проза — нет
+  const native = toLibMessage({ ...base, authorKind: AUTHOR.ACTIVITY, author: 'agent_a',
+    chunks: [{ kind: 'text', id: null, text: 'сейчас прочитаю' }, { kind: 'text', id: null, text: '{"name":"read_file"}', field: 'tool_calls' }] }, who, ['read_file']);
+  check(native.chunks[0].text === 'сейчас прочитаю' && native.chunks[1].text === fold('call|read_file', '{"name":"read_file"}'), 'поле tool_calls — свёрнут только вызов');
 }
 
 // 10. Пустая дельта — без операций
@@ -207,7 +252,7 @@ function renderSink() {
     },
   };
 }
-const plainTexts = (m) => toLibMessage(m, who).chunks.map((x) => (x.type === 'text' ? x.text : `[${x.type}:${x.id}]`));
+const plainTexts = (m, calls = null) => toLibMessage(m, who, calls).chunks.map((x) => (x.type === 'text' ? x.text : `[${x.type}:${x.id}]`));
 
 async function endToEnd(scenario, streaming) {
   const states = new Map(), models = new Map(), sinks = new Map(), listeners = new Map();
@@ -253,7 +298,11 @@ async function endToEnd(scenario, streaming) {
     if (st.closed) continue;
     if (sk.shown.length !== st.order.length) { problems.push(`${id}: на экране ${sk.shown.length}, в ленте ${st.order.length}`); continue; }
     for (let i = 0; i < st.order.length; i++) {
-      const want = plainTexts(st.msgs.get(st.order[i])).join('¦'), got = sk.shown[i].texts.join('¦');
+      // имена тулов слотов ответов сразу под сообщением — спойлер вызова (как в модели ленты)
+      const calls = [];
+      for (let j = i + 1; j < st.order.length; j++) { const tool = answerToolOf(st.msgs.get(st.order[j])); if (tool === null) break; calls.push(tool); }
+      const self = answerToolOf(st.msgs.get(st.order[i])) !== null;
+      const want = plainTexts(st.msgs.get(st.order[i]), !self && calls.length ? calls : null).join('¦'), got = sk.shown[i].texts.join('¦');
       if (want !== got) { problems.push(`${id}#${i}: «${got.slice(-40)}» ≠ «${want.slice(-40)}»`); break; }
       msgs++;
     }

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 /* ИСТОЧНИК «БЕКЕНД» — настоящий поток модуля gui (протокол канала «браузер ↔ бекенд»: modules/gui/server/channel.py,
    live.py, commands.py). Живёт в воркере контура 1 рядом с макетом и даёт ядру контура (world/core.js) тот же договор:
-   start(onFrame, onNotice), stop, pause, requestI, fetchBody(знак), command(байты), stats.
+   start(onFrame, onNotice), stop, pause, requestI, fetchBody(знак), fetchPlaybackBody(знак, тип), command(байты), stats.
 
    Поток вниз — GET /api/stream: блоки 078 подряд. Запись FRAME — кадр мира (байты блока кадра как есть) с позицией
    кольца бекенда; NOTICE — уведомление (позиция null — личное); RESYNC — позиция ушла из кольца; вырожденный блок —
@@ -225,6 +225,13 @@ export function createBackendSource(cfg) {
     async fetchBody(sign) {
       const r = await fetch(url('/api/body/' + encodeURIComponent(sign)), { headers: headers() });
       if (!r.ok) throw new Error(`тело: HTTP ${r.status}`);
+      return new Uint8Array(await r.arrayBuffer());
+    },
+    // тело чанка записи, которую окно сейчас показывает (воспроизведение, server/windows.py): по знаку, с сессией окна
+    async fetchPlaybackBody(sign, hint) {
+      const q = hint ? `?hint=${encodeURIComponent(hint)}` : '';
+      const r = await fetch(url('/api/playback/body/' + encodeURIComponent(sign) + q), { headers: headers(session ? { 'X-Session': session } : {}) });
+      if (!r.ok) throw new Error(`тело записи: HTTP ${r.status}`);
       return new Uint8Array(await r.arrayBuffer());
     },
     async command(bytes) {
