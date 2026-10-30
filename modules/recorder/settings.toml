@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль записи, перемотки и отладки (ТЗ `TZ_module_recorder` §12).
+
+#@ title = { ru = "Запись и перемотка", en = "Recording and rewind" }
+#@ help = { ru = "Пишет жизнь системы кадрами на диск, показывает запись в окне, перематывает систему на записанный момент, ставит её на паузу по точкам останова.", en = "Records the life of the system as frames on disk, shows a recording in the window, rewinds the system to a recorded moment, pauses it at breakpoints." }
+
+[module]
+name = "recorder"
+
+#@ title = { ru = "Запись", en = "Recording" }
+[record]
+#@ title = { ru = "Кадров в секунду", en = "Frames per second" }
+#@ help = { ru = "Как часто снимать кадр во время записи. Кадр, в котором ничего не изменилось, на диск не пишется. На паузе системы кадры не снимаются.", en = "How often a frame is taken while recording. A frame with no changes is not written to disk. No frames are taken while the system is paused." }
+#@ type = "float"
+#@ default = 10.0
+fps = 10.0
+#@ title = { ru = "Полный кадр каждые N кадров", en = "Full frame every N frames" }
+#@ help = { ru = "Полный кадр — опора перемотки: чем реже, тем меньше места и тем дольше доматывать до нужного момента.", en = "A full frame is the anchor of rewinding: the rarer, the less disk space and the longer it takes to reach a moment." }
+#@ type = "int"
+#@ default = 300
+i_every_frames = 300
+
+#@ title = { ru = "Хранилище", en = "Storage" }
+[storage]
+#@ title = { ru = "Папка записей без модуля файлов", en = "Recordings folder without the files module" }
+#@ help = { ru = "Записи лежат в рабочей папке, в подпапке recordings. Если рабочей папки нет — здесь. Пусто — папка настроек пользователя.", en = "Recordings live in the working folder, subfolder recordings. If there is no working folder — here. Empty — the user settings folder." }
+#@ default = ""
+fallback_dir = ""
+
+#@ title = { ru = "Просмотр", en = "Playback" }
+[playback]
+#@ title = { ru = "Предел ответа с кадрами, байт", en = "Frames answer limit, bytes" }
+#@ help = { ru = "Сколько байт кадров отдавать окну за один запрос; остальное окно дотянет следующим.", en = "How many bytes of frames are given to a window per request; the window fetches the rest with the next one." }
+#@ type = "int"
+#@ default = 4194304
+max_response_bytes = 4194304
+#@ title = { ru = "Предел окна тела, байт", en = "Body window limit, bytes" }
+#@ help = { ru = "Сколько байт тела бинарного чанка отдавать окну за один запрос.", en = "How many bytes of a binary chunk body are given to a window per request." }
+#@ type = "int"
+#@ default = 4194304
+max_body_window_bytes = 4194304
+
+#@ title = { ru = "Точки останова", en = "Breakpoints" }
+[breakpoints]
+#@ title = { ru = "Акты по умолчанию", en = "Default acts" }
+#@ help = { ru = "Какие акты ловит точка «вызван акт», если список не задан: чтение и запись файлов.", en = "Which acts the «act called» breakpoint catches when no list is given: reading and writing files." }
+#@ type = "list"
+#@ default = ["fs.file.read", "fs.file.read_async", "fs.file.write", "fs.file.write_async", "fs.file.append", "fs.file.append_async", "fs.binary.read", "fs.binary.read_async", "fs.binary.write", "fs.binary.write_async", "fs.binary.append", "fs.binary.append_async", "fs.binary.patch", "fs.binary.patch_async", "fs.binary.stream_read.begin", "fs.binary.stream_write.begin", "fs.file.session.open", "fs.file.session.open_async"]
+default_acts = ["fs.file.read", "fs.file.read_async", "fs.file.write", "fs.file.write_async", "fs.file.append", "fs.file.append_async", "fs.binary.read", "fs.binary.read_async", "fs.binary.write", "fs.binary.write_async", "fs.binary.append", "fs.binary.append_async", "fs.binary.patch", "fs.binary.patch_async", "fs.binary.stream_read.begin", "fs.binary.stream_write.begin", "fs.file.session.open", "fs.file.session.open_async"]
+#@ title = { ru = "Проверка точек по времени, с", en = "Time breakpoints check, s" }
+#@ help = { ru = "Как часто проверять точки «наступили дата и время».", en = "How often «date and time reached» breakpoints are checked." }
+#@ type = "float"
+#@ default = 1.0
+time_poll_seconds = 1.0

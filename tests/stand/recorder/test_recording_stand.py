@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Стенд модуля записи: загрузка и выгрузка, модель вкладки в кадрах, запись (ТЗ `TZ_module_recorder` §13, п. 1–4)."""
+import os
+
+from kernel.entities.message import Message
+from kernel.snapshots import records as frame_records
+from kernel.snapshots.settings import CaptureSettings
+from tests.stand.recorder._support import MODULE, RecorderStandCase, as_module
+
+
+class LoadTest(RecorderStandCase):
+    async def test_loads_registers_and_unloads_clean(self):
+        with as_module('tester'):
+            names = {item.name for item in self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)}
+        self.assertTrue({'gui_custom_tab_call', 'gui_playback_frames', 'gui_playback_body', 'recorder_seek',
+                         'recorder_start_recording', 'recorder_set_breakpoint'} <= names)
+        await self.call('recorder_set_breakpoint', {'kind': 'agent_appeared'})
+        await self.call('recorder_start_recording')
+        await self.kernel.kernel_shutdown_async()
+        self.assertFalse(self.notifications(self.kernel, code='modules.registration_auto_removed'))
+
+    async def test_storage_is_in_the_working_folder(self):
+        storage = self.module('model').get('storage')
+        self.assertEqual(storage, {'ok': True, 'root': self.root_dir, 'reason': None})
+
+
+class ModelTest(RecorderStandCase):
+    def capture(self):
+        with as_module('tester'):
+            context = self.kernel.snapshots.kernel_create_capture_context_atomic(CaptureSettings())
+        self.addCleanup(self.release, context)
+        return context
+
+    def release(self, context):
+        with as_module('tester'):
+            self.kernel.snapshots.kernel_release_capture_context_atomic(context)
+
+    @staticmethod
+    def mine(frame):
+        found = [record.fields[3] for record in frame.records
+                 if record.label == frame_records.LABEL_MODULE_STATE and record.fields[1] == MODULE]
+        frame.release()
+        return found[0] if found else None
+
+    async def test_model_goes_whole_in_i_and_only_changes_in_p(self):
+        context = self.capture()
+        first = self.mine(context.capture_frame())
+        self.assertIn('paused', first['model'])
+        self.assertIsNone(self.mine(context.try_capture_p_frame()), 'без изменений — записи нет')
+        await self.tab('pause')
+        changed = self.mine(context.try_capture_p_frame())
+        self.assertEqual(changed['set'], {'paused': True})
+        other = self.capture()
+        whole = self.mine(other.capture_frame())
+        self.assertTrue(whole['model']['paused'], 'второй контекст — своё: I целиком')
+        self.resume()
+
+
+class RecordingTest(RecorderStandCase):
+    async def test_recording_writes_i_then_changes_and_no_empty_frames(self):
+        recording = await self.record_some()
+        files = self.files(recording)
+        self.assertTrue(files[0].endswith('_I.frame'), files)
+        self.assertGreaterEqual(len(files), 4, f'I + три изменения: {files}')
+        for file in files:
+            size = os.path.getsize(os.path.join(self.root_dir, recording, file))
+            self.assertGreater(size, 4, f'пустой кадр (4 байта) на диск не пишется: {file}')
+        name, stamp = recording.split('_', 1)
+        self.assertIn(name, self.module('words').NOUNS)
+        self.assertRegex(stamp, r'^\d{8}_\d{6}$')
+        numbers = [int(file.split('_')[3]) for file in files]
+        self.assertEqual(numbers, sorted(numbers))
+        self.assertGreater(numbers[-1] - numbers[0], 3, 'между записанными — номера пустых кадров (пропуски)')
+        self.assertIsNone(self.module('model').get('recording'))
+        self.assertEqual(self.kernel.snapshots.contexts_count(), 0, 'контекст записи освобождён')
+
+    async def test_binary_body_written_once(self):
+        recording = await self.call('recorder_start_recording')
+        session = self.state.RECORDING.get()
+        with as_module('tester'):
+            chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'\x89PNG' + b'x' * 5000,
+                                                                           type_hint='image/png')
+            self.acts.kernel_add_message_atomic(self.root, Message((chunk,)))
+        await self.wait_for(lambda: session.frames >= 2, 5)
+        with as_module(MODULE):
+            session.context.update_settings(i_frame_interval=1)
+        before = session.frames
+        self.say('ещё')
+        await self.wait_for(lambda: session.frames > before + 1, 5)
+        await self.call('recorder_stop_recording')
+        bodies = os.listdir(os.path.join(self.root_dir, recording, 'bodies'))
+        self.assertEqual(len(bodies), 1, bodies)
+
+    async def test_no_frames_while_paused(self):
+        recording = await self.call('recorder_start_recording')
+        session = self.state.RECORDING.get()
+        await self.tab('pause')
+        frames = session.frames
+        self.say('на паузе')
+        await self.wait_for(lambda: False, 0.5)
+        self.assertEqual(session.frames, frames, 'на паузе кадры не снимаются')
+        await self.tab('resume')
+        self.assertTrue(await self.wait_for(lambda: session.frames > frames, 5), 'после паузы — кадр с изменением')
+        await self.call('recorder_stop_recording')
+        self.assertTrue(self.files(recording))
+
+    async def test_second_start_refused(self):
+        await self.call('recorder_start_recording')
+        with self.assertRaises(RuntimeError):
+            await self.call('recorder_start_recording')
+
+    async def test_chain_with_gaps_materializes(self):
+        recording = await self.record_some()
+        storage = self.module('storage')
+        _, index = self.state.INDEXES.try_get(recording)
+        chain = await storage.chain_bytes(index, index.snapshot())
+        self.assertGreater(len(chain), index.count(), 'пустышки на местах пропусков')
+        with as_module(MODULE):
+            world = await self.kernel.snapshots.kernel_materialize_snapshot_async(chain[0], tuple(chain[1:]))
+        self.assertTrue(world.activities)
+
+    async def test_recordings_scanned_on_start(self):
+        recording = await self.record_some(('a',))
+        listed = await self.call('recorder_list_recordings')
+        self.assertEqual([item['id'] for item in listed['items']], [recording])
+        self.assertEqual(listed['items'][0]['frames'], len(self.files(recording)))
+
+
+class QuietTest(RecorderStandCase):
+    async def test_routine_work_makes_no_warnings(self):
+        recording = await self.record_some()
+        target = (await self.tab('play_open', {'recording': recording}))['playback']['position']
+        await self.call('gui_playback_frames', recording, None, target, self.window)
+        await self.tab('play_close')
+        loud = [n for n in self.notifications(self.kernel) if n.severity in ('WARNING', 'ERROR', 'CRITICAL')]
+        self.assertEqual(loud, [], [f'{n.severity} {n.code}' for n in loud])

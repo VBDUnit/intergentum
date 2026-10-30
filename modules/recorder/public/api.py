@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Публичные функции для оператора и других модулей (ТЗ `TZ_module_recorder` §9.2; канон §8, урезанный).
+
+Вкладка (`tabs.py`) зовёт те же функции. Отказ по вине вызвавшего — `ValueError`/`RuntimeError` с понятным текстом
+(окно gui покажет его человеку). Операции над записями — по одной (`state.OPERATIONS`)."""
+from kernel.notifications import SEVERITY_INFO
+
+from modules.recorder import model, playback, recording, seek, state, storage
+
+#: Потолок страницы списка записей.
+PAGE_LIMIT = 200
+
+
+async def recorder_start_recording():
+    """Начать запись → id записи."""
+    async with state.OPERATIONS.held(state.alive):
+        return (await recording.start()).index.name
+
+
+async def recorder_stop_recording():
+    """Остановить запись → шла ли."""
+    async with state.OPERATIONS.held(state.alive):
+        return await recording.stop()
+
+
+async def recorder_list_recordings(start=0, count=50):
+    """Страница списка записей, новые первыми → `{total, items: [{id, frames, started, ended, recording}]}`."""
+    if type(start) is not int or start < 0 or type(count) is not int or not 0 < count <= PAGE_LIMIT:
+        raise ValueError(f'страница — from ≥ 0 и 0 < count ≤ {PAGE_LIMIT}')
+    found = storage.recordings()
+    live = state.RECORDING.get()
+    items = []
+    for index in found[start:start + count]:
+        item = index.summary()
+        item['recording'] = live is not None and live.index is index
+        items.append(item)
+    return {'total': len(found), 'items': items}
+
+
+async def recorder_delete_recording(name):
+    """Удалить запись; идущую — отказ. Окна, смотревшие её, на следующем запросе кадров получат `gone`."""
+    async with state.OPERATIONS.held(state.alive):
+        index = playback.index_of(name)
+        if index is None:
+            raise ValueError(f'записи {name!r} нет')
+        live = state.RECORDING.get()
+        if live is not None and live.index is index:
+            raise RuntimeError('запись идёт — сначала остановите её')
+        frames = index.count()
+        await storage.delete(index)
+        playback.forget_recording(index.name)
+        model.set_values(**{model.RECORDINGS: recording.recordings_value()})
+        state.CTX.kernel_notify_atomic(SEVERITY_INFO, 'recorder.recording_deleted',
+                                       {'recording': index.name, 'frames': frames})
+        return True
+
+
+async def recorder_seek(name, position):
+    """Перемотать мир на кадр записи («Вернуться сюда» без окна) → сводка; мир остаётся на паузе."""
+    if type(position) is not int:
+        raise ValueError(f'position — целое, получено {position!r}')
+    async with state.OPERATIONS.held(state.alive):
+        return await seek.return_here(name, position)
+
+
+def recorder_set_breakpoint(params):
+    """Поставить точку останова → id; негодные параметры — `ValueError` с текстом."""
+    return state.BREAKPOINTS.add(params)
+
+
+def recorder_remove_breakpoint(identifier):
+    return state.BREAKPOINTS.remove(identifier)
+
+
+def recorder_toggle_breakpoint(identifier, enabled):
+    if not isinstance(enabled, bool):
+        raise ValueError('enabled — да/нет')
+    try:
+        state.BREAKPOINTS.toggle(identifier, enabled)
+    except KeyError:
+        raise ValueError(f'точки {identifier!r} нет') from None
+    return True
+
+
+def recorder_list_breakpoints():
+    return [item.value() for item in state.BREAKPOINTS.ordered()]
+
+
+def recorder_get_state():
+    """Пауза, идущая запись, хранилище — как в модели вкладки."""
+    return {'paused': state.CTX.kernel_is_world_paused_atomic(), 'recording': model.get(model.RECORDING),
+            'storage': model.get(model.STORAGE)}
+
+
+#: (имя, функция, описание, класс) — регистрирует `main.py`.
+def registrations():
+    from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
+    return (
+        ('recorder_start_recording', recorder_start_recording, 'начать запись мира → id записи', FUNCTION_ASYNC),
+        ('recorder_stop_recording', recorder_stop_recording, 'остановить запись → шла ли', FUNCTION_ASYNC),
+        ('recorder_list_recordings', recorder_list_recordings, 'страница списка записей', FUNCTION_ASYNC),
+        ('recorder_delete_recording', recorder_delete_recording, 'удалить запись (не идущую)', FUNCTION_ASYNC),
+        ('recorder_seek', recorder_seek, 'перемотать мир на кадр записи; мир остаётся на паузе', FUNCTION_ASYNC),
+        ('recorder_set_breakpoint', recorder_set_breakpoint, 'поставить точку останова → id', FUNCTION_NON_ATOMIC),
+        ('recorder_remove_breakpoint', recorder_remove_breakpoint, 'снять точку останова', FUNCTION_NON_ATOMIC),
+        ('recorder_toggle_breakpoint', recorder_toggle_breakpoint, 'включить или выключить точку останова',
+         FUNCTION_NON_ATOMIC),
+        ('recorder_list_breakpoints', recorder_list_breakpoints, 'перечень точек останова', FUNCTION_ATOMIC),
+        ('recorder_get_state', recorder_get_state, 'пауза, идущая запись, хранилище', FUNCTION_ATOMIC),
+    )
