@@ -86,7 +86,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "25735a1b10aeece7d705f608861b71d0"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "65fbcc73078faca1f50e2259c40dd844"
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "0869dd44a2322a037f3b9976ebfb5958"
-"docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "d15e3b909b3f454627675290d93feef6"
+"docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "1d04d49c310fa9106905ea84a4e565d1"
 "docs_ru/canon/canon.dontunpackthisinfrountedplease" = "8e96552a4000e0bb1d083bd6dec4bc47"
 "docs_ru/canon/concept/docs_conventions.md" = "cdcbce4fd6def7a222ff40e0406c02f0"
 "docs_ru/canon/concept/kernel/concept_000_overview.md" = "5a1d0f39100bea27faaeabf8ffd5c5b2"
@@ -1007,4 +1007,9 @@ files = 154
 [[history]]
 date = "2026-10-30"
 verdict = "v26.154: решение владельца 30.10 — тул audio_cut переименован в audio_keep_fragment (пара audio_delete_fragment; «Cut» в редакторах значит удалить)"
+files = 154
+
+[[history]]
+date = "2026-10-30"
+verdict = "v26.155: поставка microaudio 1.2.0 (30.10) — арх video_audio: версия либы, звук окнами и кусками (источник над чанком, open_file, open_encoder), хвост «чтение окнами» закрыт, известное про кодер WAV"
 files = 154
