@@ -127,11 +127,25 @@ const palettes = createPalettesState(mirror, commands);
 definePaletteKind(panel, palettes);
 contributePaletteButtons('main', panel, palettes);
 // вкладки модулей (.gui/custom_tabs): кнопки за палитрами, вкладка — код модуля, модель — состояние модуля в кадрах
-const customTabs = createCustomTabs(mirror, commands);
-defineCustomTabKind(panel, customTabs, mirror);
-contributeCustomTabButtons('main', panel, customTabs);
 const files = createFilesState(mirror, commands);       // дерево файлов: слепок из кадров + живое уточнение
 defineFileKind(panel, { files, commands });
+const customTabs = createCustomTabs(mirror, commands);
+// шестерёнка вкладки модуля — его настройки (вкладка файла «settings:<модуль>»); значок — иконка настроек модуля
+const settingsIconUrls = new Map();
+const moduleSettingsIcon = {
+  of(module) {
+    const e = files.entry('settings:' + module);
+    const data = e && e.icon, type = e && e.icon_type;
+    if (!data || (type !== 'image/svg+xml' && type !== 'image/png')) return null;
+    const key = module + '|' + type + '|' + (data.length || data.byteLength || 0);
+    let url = settingsIconUrls.get(key);
+    if (!url) { url = URL.createObjectURL(new Blob([data], { type })); settingsIconUrls.set(key, url); }
+    return { url, raw: type === 'image/png' };
+  },
+  watch: (fn) => files.watch(fn),
+};
+defineCustomTabKind(panel, customTabs, mirror, { openSettings: (module) => panel.open('file', 'settings:' + module), settingsIcon: moduleSettingsIcon });
+contributeCustomTabButtons('main', panel, customTabs);
 // Язык: по умолчанию — язык ядра (kernel_language); выбор пользователя — переключатель, просьба ядру — команда.
 const langKernel = createLangKernel(mirror, commands);
 contributeLangMenu('main', langKernel);

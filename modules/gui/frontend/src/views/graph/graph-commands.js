@@ -31,6 +31,9 @@ export const GRAPH_OVERVIEW = 'graph.overview';
 export const GRAPH_ARRANGE = 'graph.arrange';
 export const GRAPH_ORIENT = 'graph.orient';
 export const GRAPH_ORIENTATION = 'graphOrientation';   // состояние шины
+// команда: погасить анимацию графа этого окна на HOLD_ANIMATION_MS от последней команды (вкладка модуля мотает запись,
+// api.graph.holdAnimation); обратно включает только таймер привязки графа — парной «включи» нет
+export const GRAPH_HOLD_ANIMATION = 'graph.holdAnimation';
 export const GRAPH_DIRECTOR = 'graph.director';       // команда: режиссёр вкл / выкл
 export const GRAPH_DIRECTOR_ON = 'graphDirector';      // состояние шины { kind: 'director', id: 'on' | 'off' }
 export const GRAPH_STORY = 'graph.story';              // команда: субтитры режиссёра «рассказ» / «события»

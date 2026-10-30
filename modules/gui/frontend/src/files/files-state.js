@@ -46,6 +46,9 @@ export function createFilesState(mirror, commands) {
   const known = new Map();           // id → запись (из слепка и уточнений) — для вкладки файла и подписей
   const watchers = new Set();
   let live = true, at = null, timer = 0, saved = readOpen(), lastWatch = '';
+  // Уточнения у бекенда нет (ответ unavailable — возможность ещё не сделана): дерево — слепок из кадров, это не ошибка
+  // и не повод спрашивать снова. Снова спросить — с новым миром (I-кадр: бекенд мог смениться).
+  let refineOff = false;
 
   const emit = () => { for (const fn of watchers) fn(); };
   const rootKey = () => (M.roots[0] ? M.roots[0].name : '');
@@ -81,7 +84,7 @@ export function createFilesState(mirror, commands) {
 
   // --- уточнение ---
   async function refine(id) {
-    if (!live || pending.has(id)) return;
+    if (!live || refineOff || pending.has(id)) return;
     pending.add(id);
     stale.delete(id);
     const r = await commands.send(INTENT.FS_LIST, { id });
@@ -92,6 +95,10 @@ export function createFilesState(mirror, commands) {
       remember(entries);
       liveLists.set(id, { entries, at: performance.now() });
       errors.delete(id);
+    } else if (r.reason === 'unavailable') {
+      refineOff = true;
+      liveLists.delete(id);
+      stale.clear();
     } else {
       liveLists.delete(id);
       errors.set(id, r.reason || r.status);
@@ -150,7 +157,7 @@ export function createFilesState(mirror, commands) {
   const off = mirror.watch((ch) => {
     const f = ch.fs;
     if (!f) return;
-    if (f.reset) { liveLists.clear(); errors.clear(); stale.clear(); }
+    if (f.reset) { liveLists.clear(); errors.clear(); stale.clear(); refineOff = false; }
     if (f.roots) {
       remember(M.roots);
       const sig = rootKey();

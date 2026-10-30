@@ -74,6 +74,7 @@ export const filesTexts = defineTexts('files', {
   'reason.not_dir': { en: 'not a folder', ru: 'это не папка' },
   'reason.not_file': { en: 'not a file', ru: 'это не файл' },
   'reason.denied': { en: 'access denied', ru: 'доступ запрещён' },
+  'reason.unavailable': { en: 'viewing file contents is not available in this version yet', ru: 'просмотр содержимого файлов в этой версии ещё не сделан' },
   'reason.too_large': { en: 'too large', ru: 'слишком большой' },
   'reason.other': { en: '{text}', ru: '{text}' },
 });

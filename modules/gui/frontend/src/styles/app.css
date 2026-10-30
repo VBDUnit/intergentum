@@ -553,7 +553,9 @@ body { background: var(--app-bg); }
 /* на время записи — поле ввода ленты недоступно: мир не настоящий */
 :root[data-playback] .fv__input { pointer-events: none; opacity: 0.4; }
 /* вкладка модуля (custom-tabs/custom-tabs.js): код модуля во всю вкладку */
-.ctab { background: var(--app-bg); display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.ctab { background: var(--app-bg); display: flex; flex-direction: column; height: 100%; min-height: 0; position: relative; }
+/* шестерёнка настроек модуля — поверх содержимого вкладки, в правом верхнем углу (вёрстку вкладки не сдвигает) */
+.ctab__gear { position: absolute; top: 6px; right: 6px; z-index: 5; }
 .ctab__host { flex: 1; min-height: 0; overflow: auto; position: relative; }
 .ctab__note { padding: 12px 14px; color: var(--ink-mut); font-size: 13px; }
 .palette { background: var(--app-bg); }
