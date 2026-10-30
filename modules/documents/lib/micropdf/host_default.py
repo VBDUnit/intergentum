@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# external-environment
 """host_default — дверь хоста по умолчанию на stdlib (контракт —
 host.HostMethods). Единственное место либы, которое касается внешнего
 мира: файловая система, окружение, реестр Windows, соседние библиотеки,
@@ -13,6 +14,7 @@ host.HostMethods). Единственное место либы, которое 
 
 import io
 import os
+import re
 import sys
 import threading
 import warnings
@@ -146,6 +148,10 @@ class OsHost(object):
         """Стандартный механизм Python: хозяин управляет им фильтрами
         warnings (по умолчанию — строка в stderr)."""
         warnings.warn(warning, stacklevel=4)
+
+    def regex(self, pattern, flags=0):
+        """Шаблон вызывающего — стандартным re (вне системы доверенный)."""
+        return re.compile(pattern, flags)
 
     def lock(self, name):
         """Именованный повторно входимый замок (один на имя)."""

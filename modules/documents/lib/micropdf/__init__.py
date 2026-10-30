@@ -509,6 +509,35 @@ def xml_attr(text):
     return (xml_escape(text).replace('"', "&quot;").replace("'", "&apos;"))
 
 
+_XML_SPACE = " \t\r\n"
+
+
+def tag_attr(attrs, name):
+    """Значение атрибута `name` в тексте тега (или его атрибутов) -> str или
+    None. Кавычки любые (XML 1.0 §2.3), пробелы у «=» допустимы (§3.1);
+    перед именем — не буква, цифра или «_» (как \\b: «a:val» находит «val»,
+    «lastval» — нет). Без регекса: имя не попадает в шаблон."""
+    n = len(name)
+    at = attrs.find(name) if n else -1
+    while at >= 0:
+        prev = attrs[at - 1] if at else " "
+        if not (prev.isalnum() or prev == "_"):
+            k = at + n
+            while k < len(attrs) and attrs[k] in _XML_SPACE:
+                k += 1
+            if attrs[k:k + 1] == "=":
+                k += 1
+                while k < len(attrs) and attrs[k] in _XML_SPACE:
+                    k += 1
+                quote = attrs[k:k + 1]
+                if quote in ('"', "'"):
+                    end = attrs.find(quote, k + 1)
+                    if end >= 0:
+                        return attrs[k + 1:end]
+        at = attrs.find(name, at + 1)
+    return None
+
+
 def short_int(raw, maxlen=20):
     """`int(str(raw).strip())` с проверкой ШИРИНЫ ПОЛЯ по схеме (канон §25).
 
@@ -3401,9 +3430,6 @@ _BLOCK_TAGS = frozenset(("p", "div", "h1", "h2", "h3", "h4", "h5", "h6",
                          "hr", "thead", "tbody")) | _WRAPPER_TAGS
 # img НЕ в _BLOCK_TAGS: по умолчанию картинка inline (в строке). Одинокая
 # картинка в абзаце обрабатывается как блок отдельно (см. _lone_img_in).
-# инлайновые теги (текут внутри строки)
-_INLINE_TAGS = frozenset(("span", "b", "strong", "i", "em", "u", "s", "br",
-                          "code"))
 
 
 def _key_from_style(computed):
@@ -3741,7 +3767,7 @@ class Rule:
         self.upper = upper
         self.align = align
         self.page_break = page_break
-        self._rx = (re.compile(pattern, flags) if isinstance(pattern, str)
+        self._rx = (_host_pattern(pattern, flags) if isinstance(pattern, str)
                     else pattern)
 
     def has_inline_delta(self):
@@ -3758,6 +3784,15 @@ class Rule:
         if self.page_break:
             out["page_break"] = True
         return out
+
+
+def _host_pattern(pattern, flags):
+    """Шаблон-строка вызывающего -> объект двери (HostMethods.regex)."""
+    compile_ = getattr(get_host(), "regex", None)
+    if compile_ is None:
+        raise UnsupportedError("the host compiles no patterns; pass a compiled "
+                               "pattern to Rule")
+    return compile_(pattern, flags)
 
 
 def _transform_match_text(text, rule):
@@ -3871,10 +3906,11 @@ class GostProfile(TranslationProfile):
         import re as _re
         flags = _re.IGNORECASE | _re.MULTILINE
         return [
-            Rule(r"^#{1,6}\s*введение\s*$", scope="block", upper=True,
-                 align="center", page_break=True, flags=flags),
-            Rule(r"^#{1,6}\s*заключение\s*$", scope="block", upper=True,
-                 align="center", page_break=True, flags=flags),
+            # шаблоны свои — компилируются здесь, без двери хоста
+            Rule(_re.compile(r"^#{1,6}\s*введение\s*$", flags), scope="block",
+                 upper=True, align="center", page_break=True),
+            Rule(_re.compile(r"^#{1,6}\s*заключение\s*$", flags),
+                 scope="block", upper=True, align="center", page_break=True),
         ]
 
 
@@ -6440,9 +6476,6 @@ class _DedupState:
         self.my = 0.0
 
 
-_MICRO = 3.0   # (legacy; the micro-stroke dedup now scales with thickness-1)
-
-
 def _put_pixel(buf, width, height, x, y, color, bpp, stride, clip=None):
     if clip is not None:
         if x < clip[0] or y < clip[1] or x >= clip[2] or y >= clip[3]:
@@ -6986,7 +7019,6 @@ def blend_mask(buf, width, height, mask, fmt, levels):
 # --------------------------------------------------------------------------
 
 
-
 def draw_polyline(buf, width, height, points, color, thickness=1,
                   closed=False, clip=None, *, org, limits=None,
                   dash=None, dash_offset=0.0):
@@ -7198,8 +7230,6 @@ def _flatten_cubic(p0, p1, p2, p3, tol, out, org):
             abcd = _mid(abc, bcd)
             stack.append((abcd, bcd, cd, d, depth + 1))   # right half
             stack.append((a, ab, abc, abcd, depth + 1))   # left half (popped first)
-
-
 
 
 def _vec_angle(ux, uy, vx, vy):
@@ -7650,7 +7680,6 @@ def draw_arc(buf, width, height, cx, cy, rx, ry, rotation, start_deg, sweep_deg,
 # bounding-box scan. Rings are implicitly closed; horizontal and non-finite
 # edges are dropped. Sampling is at pixel centres (scanline yy+0.5).
 # --------------------------------------------------------------------------
-
 
 
 #: Грубая пугливая оценка живой памяти одного ребра (список из 5 чисел в
@@ -8154,7 +8183,6 @@ def _blend_cov_spans_src(buf, row_off, spans, src, src_off, bpp, lin, delin):
             if has_alpha:
                 buf[off + 3] = int(buf[off + 3] * inv +
                                    src[soff + 3] * cc + 0.5)
-
 
 
 _AA_SAMPLES_4 = (0.125, 0.375, 0.625, 0.875)     # K=4 subrows inside one pixel
@@ -13691,11 +13719,6 @@ _WAVE_POINT_BYTES = 128
 # поэтому им безопасно помечать выключенную моноширинность.
 MONO_OFF = -1.0
 
-# Категории знаков, по которым различаются ширины. Один усреднённый
-# коэффициент на алфавит ошибается на почти полных строках: прописные,
-# строчные, цифры и кириллица расходятся между гарнитурами по-разному.
-_CATEGORIES = ("lower", "upper", "digit", "punct", "cyr_lower", "cyr_upper")
-
 
 class FontRecord(object):
     """Строка базы: всё, что известно о гарнитуре."""
@@ -13757,8 +13780,6 @@ def _cat_of(cp):
 # Таблица заполняется лениво: распаковка шрифта стоит дорого, а документы
 # в этих гарнитурах встречаются не всегда.
 
-_OWN_FAMILY = {"STIX Two Text": "serif", "Noto Sans": "sans"}
-_own_loaded = set()
 
 def glyph_cell_offset(cell, own, size):
     """Сдвиг НАШЕЙ буквы внутри её ячейки: (ячейка − наша ширина) / 2.
@@ -15090,11 +15111,6 @@ class Scene:
 # ---- viz_formula ----
 # Извлечение формул OMML (ooxml) — в viz_omml_formulas (производители OOXML):
 # этот модуль входит в общий слой сцены, в том числе в micropdf.
-
-# Движок формул подключается лениво: он большой, а документ может не
-# содержать ни одной формулы.
-_engine = None
-_engine_tried = False
 
 
 def _math_engine():
@@ -19263,10 +19279,6 @@ def _maybe_ref(lex, first):
 # Возврат: (num, gen, obj, charged) — charged = сколько кортизола занял объект
 # (строки + сырьё потока); владелец обязан release(charged) по окончании.
 # ==========================================================================
-def _find_token(data, start, token, limit):
-    """Найти ровно лексему token начиная с start, не дальше limit."""
-    idx = data.find(token, start, limit)
-    return idx
 
 
 def _parse_indirect(data, off, budget, resolve_len=None):
@@ -19492,8 +19504,6 @@ _FILTER_FUNCS = {
     "RunLengthDecode": _filter_runlength, "RL": _filter_runlength,
     "LZWDecode": _filter_lzw, "LZW": _filter_lzw,
 }
-# фильтры, после которых может стоять предиктор
-_PREDICTABLE = ("FlateDecode", "Fl", "LZWDecode", "LZW")
 # фильтры-образы: их не разворачиваем, отдаём наружу как есть
 _IMAGE_FILTERS = ("DCTDecode", "DCT", "JPXDecode", "JBIG2Decode", "CCITTFaxDecode", "CCF")
 

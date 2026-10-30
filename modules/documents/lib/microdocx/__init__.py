@@ -494,6 +494,35 @@ def xml_attr(text):
     return (xml_escape(text).replace('"', "&quot;").replace("'", "&apos;"))
 
 
+_XML_SPACE = " \t\r\n"
+
+
+def tag_attr(attrs, name):
+    """Значение атрибута `name` в тексте тега (или его атрибутов) -> str или
+    None. Кавычки любые (XML 1.0 §2.3), пробелы у «=» допустимы (§3.1);
+    перед именем — не буква, цифра или «_» (как \\b: «a:val» находит «val»,
+    «lastval» — нет). Без регекса: имя не попадает в шаблон."""
+    n = len(name)
+    at = attrs.find(name) if n else -1
+    while at >= 0:
+        prev = attrs[at - 1] if at else " "
+        if not (prev.isalnum() or prev == "_"):
+            k = at + n
+            while k < len(attrs) and attrs[k] in _XML_SPACE:
+                k += 1
+            if attrs[k:k + 1] == "=":
+                k += 1
+                while k < len(attrs) and attrs[k] in _XML_SPACE:
+                    k += 1
+                quote = attrs[k:k + 1]
+                if quote in ('"', "'"):
+                    end = attrs.find(quote, k + 1)
+                    if end >= 0:
+                        return attrs[k + 1:end]
+        at = attrs.find(name, at + 1)
+    return None
+
+
 def short_int(raw, maxlen=20):
     """`int(str(raw).strip())` с проверкой ШИРИНЫ ПОЛЯ по схеме (канон §25).
 
@@ -3080,9 +3109,6 @@ _BLOCK_TAGS = frozenset(("p", "div", "h1", "h2", "h3", "h4", "h5", "h6",
                          "hr", "thead", "tbody")) | _WRAPPER_TAGS
 # img НЕ в _BLOCK_TAGS: по умолчанию картинка inline (в строке). Одинокая
 # картинка в абзаце обрабатывается как блок отдельно (см. _lone_img_in).
-# инлайновые теги (текут внутри строки)
-_INLINE_TAGS = frozenset(("span", "b", "strong", "i", "em", "u", "s", "br",
-                          "code"))
 
 
 def _key_from_style(computed):
@@ -3420,7 +3446,7 @@ class Rule:
         self.upper = upper
         self.align = align
         self.page_break = page_break
-        self._rx = (re.compile(pattern, flags) if isinstance(pattern, str)
+        self._rx = (_host_pattern(pattern, flags) if isinstance(pattern, str)
                     else pattern)
 
     def has_inline_delta(self):
@@ -3437,6 +3463,15 @@ class Rule:
         if self.page_break:
             out["page_break"] = True
         return out
+
+
+def _host_pattern(pattern, flags):
+    """Шаблон-строка вызывающего -> объект двери (HostMethods.regex)."""
+    compile_ = getattr(get_host(), "regex", None)
+    if compile_ is None:
+        raise UnsupportedError("the host compiles no patterns; pass a compiled "
+                               "pattern to Rule")
+    return compile_(pattern, flags)
 
 
 def _transform_match_text(text, rule):
@@ -3550,10 +3585,11 @@ class GostProfile(TranslationProfile):
         import re as _re
         flags = _re.IGNORECASE | _re.MULTILINE
         return [
-            Rule(r"^#{1,6}\s*введение\s*$", scope="block", upper=True,
-                 align="center", page_break=True, flags=flags),
-            Rule(r"^#{1,6}\s*заключение\s*$", scope="block", upper=True,
-                 align="center", page_break=True, flags=flags),
+            # шаблоны свои — компилируются здесь, без двери хоста
+            Rule(_re.compile(r"^#{1,6}\s*введение\s*$", flags), scope="block",
+                 upper=True, align="center", page_break=True),
+            Rule(_re.compile(r"^#{1,6}\s*заключение\s*$", flags),
+                 scope="block", upper=True, align="center", page_break=True),
         ]
 
 

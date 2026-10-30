@@ -500,6 +500,35 @@ def xml_attr(text):
     return (xml_escape(text).replace('"', "&quot;").replace("'", "&apos;"))
 
 
+_XML_SPACE = " \t\r\n"
+
+
+def tag_attr(attrs, name):
+    """Значение атрибута `name` в тексте тега (или его атрибутов) -> str или
+    None. Кавычки любые (XML 1.0 §2.3), пробелы у «=» допустимы (§3.1);
+    перед именем — не буква, цифра или «_» (как \\b: «a:val» находит «val»,
+    «lastval» — нет). Без регекса: имя не попадает в шаблон."""
+    n = len(name)
+    at = attrs.find(name) if n else -1
+    while at >= 0:
+        prev = attrs[at - 1] if at else " "
+        if not (prev.isalnum() or prev == "_"):
+            k = at + n
+            while k < len(attrs) and attrs[k] in _XML_SPACE:
+                k += 1
+            if attrs[k:k + 1] == "=":
+                k += 1
+                while k < len(attrs) and attrs[k] in _XML_SPACE:
+                    k += 1
+                quote = attrs[k:k + 1]
+                if quote in ('"', "'"):
+                    end = attrs.find(quote, k + 1)
+                    if end >= 0:
+                        return attrs[k + 1:end]
+        at = attrs.find(name, at + 1)
+    return None
+
+
 def short_int(raw, maxlen=20):
     """`int(str(raw).strip())` с проверкой ШИРИНЫ ПОЛЯ по схеме (канон §25).
 
@@ -3392,9 +3421,6 @@ _BLOCK_TAGS = frozenset(("p", "div", "h1", "h2", "h3", "h4", "h5", "h6",
                          "hr", "thead", "tbody")) | _WRAPPER_TAGS
 # img НЕ в _BLOCK_TAGS: по умолчанию картинка inline (в строке). Одинокая
 # картинка в абзаце обрабатывается как блок отдельно (см. _lone_img_in).
-# инлайновые теги (текут внутри строки)
-_INLINE_TAGS = frozenset(("span", "b", "strong", "i", "em", "u", "s", "br",
-                          "code"))
 
 
 def _key_from_style(computed):
@@ -3732,7 +3758,7 @@ class Rule:
         self.upper = upper
         self.align = align
         self.page_break = page_break
-        self._rx = (re.compile(pattern, flags) if isinstance(pattern, str)
+        self._rx = (_host_pattern(pattern, flags) if isinstance(pattern, str)
                     else pattern)
 
     def has_inline_delta(self):
@@ -3749,6 +3775,15 @@ class Rule:
         if self.page_break:
             out["page_break"] = True
         return out
+
+
+def _host_pattern(pattern, flags):
+    """Шаблон-строка вызывающего -> объект двери (HostMethods.regex)."""
+    compile_ = getattr(get_host(), "regex", None)
+    if compile_ is None:
+        raise UnsupportedError("the host compiles no patterns; pass a compiled "
+                               "pattern to Rule")
+    return compile_(pattern, flags)
 
 
 def _transform_match_text(text, rule):
@@ -3862,10 +3897,11 @@ class GostProfile(TranslationProfile):
         import re as _re
         flags = _re.IGNORECASE | _re.MULTILINE
         return [
-            Rule(r"^#{1,6}\s*введение\s*$", scope="block", upper=True,
-                 align="center", page_break=True, flags=flags),
-            Rule(r"^#{1,6}\s*заключение\s*$", scope="block", upper=True,
-                 align="center", page_break=True, flags=flags),
+            # шаблоны свои — компилируются здесь, без двери хоста
+            Rule(_re.compile(r"^#{1,6}\s*введение\s*$", flags), scope="block",
+                 upper=True, align="center", page_break=True),
+            Rule(_re.compile(r"^#{1,6}\s*заключение\s*$", flags),
+                 scope="block", upper=True, align="center", page_break=True),
         ]
 
 
@@ -6431,9 +6467,6 @@ class _DedupState:
         self.my = 0.0
 
 
-_MICRO = 3.0   # (legacy; the micro-stroke dedup now scales with thickness-1)
-
-
 def _put_pixel(buf, width, height, x, y, color, bpp, stride, clip=None):
     if clip is not None:
         if x < clip[0] or y < clip[1] or x >= clip[2] or y >= clip[3]:
@@ -6977,7 +7010,6 @@ def blend_mask(buf, width, height, mask, fmt, levels):
 # --------------------------------------------------------------------------
 
 
-
 def draw_polyline(buf, width, height, points, color, thickness=1,
                   closed=False, clip=None, *, org, limits=None,
                   dash=None, dash_offset=0.0):
@@ -7189,8 +7221,6 @@ def _flatten_cubic(p0, p1, p2, p3, tol, out, org):
             abcd = _mid(abc, bcd)
             stack.append((abcd, bcd, cd, d, depth + 1))   # right half
             stack.append((a, ab, abc, abcd, depth + 1))   # left half (popped first)
-
-
 
 
 def _vec_angle(ux, uy, vx, vy):
@@ -7641,7 +7671,6 @@ def draw_arc(buf, width, height, cx, cy, rx, ry, rotation, start_deg, sweep_deg,
 # bounding-box scan. Rings are implicitly closed; horizontal and non-finite
 # edges are dropped. Sampling is at pixel centres (scanline yy+0.5).
 # --------------------------------------------------------------------------
-
 
 
 #: Грубая пугливая оценка живой памяти одного ребра (список из 5 чисел в
@@ -8145,7 +8174,6 @@ def _blend_cov_spans_src(buf, row_off, spans, src, src_off, bpp, lin, delin):
             if has_alpha:
                 buf[off + 3] = int(buf[off + 3] * inv +
                                    src[soff + 3] * cc + 0.5)
-
 
 
 _AA_SAMPLES_4 = (0.125, 0.375, 0.625, 0.875)     # K=4 subrows inside one pixel
@@ -13682,11 +13710,6 @@ _WAVE_POINT_BYTES = 128
 # поэтому им безопасно помечать выключенную моноширинность.
 MONO_OFF = -1.0
 
-# Категории знаков, по которым различаются ширины. Один усреднённый
-# коэффициент на алфавит ошибается на почти полных строках: прописные,
-# строчные, цифры и кириллица расходятся между гарнитурами по-разному.
-_CATEGORIES = ("lower", "upper", "digit", "punct", "cyr_lower", "cyr_upper")
-
 
 class FontRecord(object):
     """Строка базы: всё, что известно о гарнитуре."""
@@ -13748,8 +13771,6 @@ def _cat_of(cp):
 # Таблица заполняется лениво: распаковка шрифта стоит дорого, а документы
 # в этих гарнитурах встречаются не всегда.
 
-_OWN_FAMILY = {"STIX Two Text": "serif", "Noto Sans": "sans"}
-_own_loaded = set()
 
 def glyph_cell_offset(cell, own, size):
     """Сдвиг НАШЕЙ буквы внутри её ячейки: (ячейка − наша ширина) / 2.
@@ -15081,11 +15102,6 @@ class Scene:
 # ---- viz_formula ----
 # Извлечение формул OMML (ooxml) — в viz_omml_formulas (производители OOXML):
 # этот модуль входит в общий слой сцены, в том числе в micropdf.
-
-# Движок формул подключается лениво: он большой, а документ может не
-# содержать ни одной формулы.
-_engine = None
-_engine_tried = False
 
 
 def _math_engine():
@@ -18797,7 +18813,6 @@ DEFAULT_CT = {
 
 # Типы отношений (Relationship Type). Короткое имя -> URI.
 _OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-_PACKAGE = "http://schemas.openxmlformats.org/package/2006/relationships"
 
 REL_TYPES = {
     "officeDocument": _OFFICE + "/officeDocument",
@@ -23866,17 +23881,6 @@ def _w_first(node, *tags):
     return None
 
 
-def _w_text_of(node):
-    out, stack = [], [node]
-    while stack:
-        n = stack.pop()
-        if n.is_element():
-            stack.extend(reversed(n.children))
-        elif n.text:
-            out.append(n.text)
-    return "".join(out).strip()
-
-
 # --------------------------------------------------------------------------
 # Инлайн-прогоны абзаца
 # --------------------------------------------------------------------------
@@ -24168,7 +24172,6 @@ def _list(node, theme, budget, level, out):
                     _list(sub, theme, budget, level + 1, out)
     finally:
         budget.ascend()
-
 
 
 def _table(node, theme, budget, ctx=None):
@@ -27305,8 +27308,6 @@ def parse_settings(source, budget):
 
 # ---- docx_model ----
 _W_MODEL = NS["w"]
-_M_MODEL = NS.get("m",
-                  "http://schemas.openxmlformats.org/officeDocument/2006/math")
 _R_MODEL = NS.get(
     "r", "http://schemas.openxmlformats.org/officeDocument/2006/relationships")
 
@@ -27314,7 +27315,6 @@ _R_MODEL = NS.get(
 #: так, будто их нет. `sdt` — структурированный тег, `ins` — вставленное
 #: при отслеживании изменений, `hyperlink` — ссылка.
 _TRANSPARENT = ("sdtContent", "smartTag", "customXml")
-
 
 
 # --------------------------------------------------------------------------
@@ -27864,9 +27864,6 @@ def _parse_table(node, *, budget):
 #: Кегль индексов — доля от основного (§17.3.2.42 vertAlign).
 #: Точного значения стандарт не задаёт; это наблюдение за Word.
 _SCRIPT_SIZE_RATIO = 0.65
-
-#: Ширины и метрики, когда о гарнитуре ничего не известно.
-_FALLBACK_LINE = (0.9, 0.22, 0.0)
 
 
 class DocxLineMetrics(object):
@@ -29299,27 +29296,6 @@ def _content_bottom(page):
     return max(bottoms) if bottoms else 0.0
 
 
-def _column_bottom(items, column, column_top):
-    """Низ занятого места в колонке: куда встанет следующий элемент."""
-    used = [item.y + item.height for item in items
-            if getattr(item, "column", 0) == column and item.y is not None]
-    return max(used) if used else column_top
-
-
-def _column_top_of(page):
-    """Верх колонок страницы: где начинается многоколоночная секция.
-
-    При `continuous` секция стартует под текстом предыдущей, и колонки
-    считаются от этого места, а не от верха листа.
-    """
-    in_columns = [item for item in page.items if item.column > 0]
-    if not in_columns:
-        return 0.0
-    # Элементы второй и дальше колонок начинаются с верха колонок —
-    # берём наименьшее их место.
-    return min(item.y for item in in_columns)
-
-
 def _can_split_here(item, y, column_top, target):
     """Можно ли разрезать элемент на этой высоте.
 
@@ -29504,11 +29480,6 @@ def _add_page(pages, cursor, section, limit, org):
 def _items_in_column(page, column):
     """Есть ли что-то в указанной колонке страницы."""
     return [item for item in page.items if item.column == column]
-
-
-def _column_started(page, cursor):
-    """Начата ли текущая колонка: пустую разрывать незачем."""
-    return bool(_items_in_column(page, cursor.column))
 
 
 def _starts_new_page(section):
@@ -31080,25 +31051,6 @@ def _layout_cell(cell, width, context, settings, table_margins,
     return box
 
 
-def _cell_graphics(block):
-    """Графика абзаца ячейки.
-
-    Собирается тем же разбором, что и в основном потоке: ячейка — это
-    обычные абзацы, и картинка в ней ничем не отличается от картинки в
-    тексте.
-    """
-    out = []
-    for run in getattr(block, "runs", None) or ():
-        if getattr(run, "is_deleted", False):
-            continue
-        out.extend(graphics_of_run(run))
-    return out
-
-
-def _empty_props():
-    return RunProps()
-
-
 def _row_given_height(cell):
     """Заданная высота строки ячейки в пунктах или 0.
 
@@ -31165,9 +31117,6 @@ def _resolve_vertical_merges(box):
 #: расстояние до черты каждый раз своё. Значит она не часть разделителя,
 #: а просто незанятое место страницы — резервировать её не нужно.
 _FOOTNOTE_SEPARATOR_PT = 8.4
-
-#: Длина разделительной черты, измерено по эталону.
-_FOOTNOTE_RULE_WIDTH_PT = 144.0
 
 
 class DocxLaidOutPage(object):
@@ -32433,11 +32382,6 @@ def _flow_items(blocks, sections, resolved_sections, context, settings,
     return items, floating, (drop_rects, drop_places)
 
 
-def _shift_rect(rect, offset):
-    left, top, right, bottom = rect
-    return (left, top + offset, right, bottom + offset)
-
-
 def _drop_cap_of(block, context, geometry, org):
     """Абзац-буквица -> (препятствие, разложенная буква) или None.
 
@@ -32591,47 +32535,6 @@ def _extend_obstacles(obstacles, block, geometry, top, context=None,
         # принадлежность нужна перенабору и проверке инварианта.
         if own is not None:
             own.extend(made)
-
-
-
-def _wrapping_line_height(laid, fallback_props, next_block=None,
-                          context=None):
-    """Высота строки ОБТЕКАЮЩЕГО текста.
-
-    Буквица занимает `w:lines` строк ТОГО ТЕКСТА, который её обтекает. В
-    docx она стоит ОТДЕЛЬНЫМ абзацем с одной буквой, и мерить по нему
-    нельзя: там кегль буквы (59 pt против 13 pt у текста), и высота
-    выходит впятеро больше.
-
-    Поэтому берём высоту строки СЛЕДУЮЩЕГО абзаца — он и обтекает.
-    """
-    if next_block is not None and context is not None:
-        height = _first_line_height(next_block, context)
-        if height > 0:
-            return height
-    lines = getattr(laid, "lines", None) if laid is not None else None
-    if lines and len(lines) > 1 and lines[1].height > 0:
-        return lines[1].height
-    return docx_line_metrics(fallback_props).natural
-
-
-def _first_line_height(block, context):
-    """Естественная высота строки абзаца по его оформлению."""
-    try:
-        para = resolve_para_props(block.props, context)
-        run = next((r for r in getattr(block, "runs", [])
-                    if not r.is_deleted and r.text().strip()), None)
-        if run is None:
-            return 0.0
-        props = resolve_run_props(run.props, context,
-                                  para_style_id=para.style_id)
-        return docx_line_metrics(props).natural
-    except LimitExceededError:
-        raise
-    except INPUT_ERRORS:
-        # Ноль означает «мерить нечем», и вызывающий возьмёт запасное
-        # значение. Это НЕ ошибка: абзац может не иметь ранов вовсе.
-        return 0.0
 
 
 def _table_item(block, context, settings, geometry, section_index, warn,
@@ -32904,9 +32807,6 @@ def _section_boundaries(sections, block_count):
     for index in range(current, block_count):
         boundaries[index] = max(0, len(sections) - 1)
     return boundaries
-
-
-
 
 
 def _paragraph_item(block, context, settings, geometry,
@@ -33206,30 +33106,6 @@ def _place_graphic(graphic, column, geometry=None):
     # §20.4.2.3: слой объекта. Отрисовка расставит по нему порядок.
     graphic.behind = bool(getattr(obj, "behind_text", False))
     graphic.z_order = getattr(obj, "z_order", 0) or 0
-
-
-def _wrap_area(obj, left, top, right, bottom, column_width):
-    """Зона обтекания вокруг объекта: зазоры и сторона.
-
-    §20.4.2: `distT`/`distB`/`distL`/`distR` расширяют прямоугольник, а
-    `wrapText` решает, занята ли полоса до края колонки.
-    """
-    left -= obj.dist_left
-    right += obj.dist_right
-    top -= obj.dist_top
-    bottom += obj.dist_bottom
-
-    if obj.wrap == "topAndBottom":
-        return (0.0, top, column_width, bottom)
-    if obj.wrap_side == "left":
-        return (left, top, column_width, bottom)
-    if obj.wrap_side == "right":
-        return (0.0, top, right, bottom)
-    if obj.wrap_side == "largest":
-        if left >= column_width - right:
-            return (left, top, column_width, bottom)
-        return (0.0, top, right, bottom)
-    return (left, top, right, bottom)
 
 
 class _PageGeometry(object):
@@ -33554,25 +33430,6 @@ def _has_more(items, pages):
 # --------------------------------------------------------------------------
 # Результат
 # --------------------------------------------------------------------------
-
-def _has_floats_in_columns(pages):
-    """Есть ли плавающие объекты на многоколоночных страницах.
-
-    Такие страницы надо набрать заново: зона обтекания задана в
-    координатах полосы, а проекция на колонку возможна только когда
-    колонка известна — то есть после пагинации.
-    """
-    for page in pages:
-        section = getattr(page, "section", None)
-        columns = getattr(section, "columns", None) if section else None
-        if not columns or columns.count < 2:
-            continue
-        for placed in getattr(page, "items", None) or ():
-            source = getattr(placed, "source", None)
-            for graphic in getattr(source, "graphics", None) or ():
-                if getattr(graphic, "anchor_node", None) is not None:
-                    return True
-    return False
 
 
 def _resolve_page_anchors(pages, sections):
@@ -34194,11 +34051,9 @@ BODY_LEVEL = 9
 #: Имена встроенных стилей заголовков. Word пишет `Heading 1`, локали —
 #: свои варианты; сравнение по имени, потому что идентификаторы у
 #: каждого документа свои (`a5`, `11`).
-_HEADING_NAMES = ("heading", "заголовок", "überschrift", "titre",
-                  "título", "titolo", "rubrik", "nagłówek")
-
 _HEADING_RE = re.compile(
-    r"^(%s)\s*([1-9])$" % "|".join(_HEADING_NAMES), re.IGNORECASE)
+    r"^(heading|заголовок|überschrift|titre|título|titolo|rubrik|nagłówek)"
+    r"\s*([1-9])$", re.IGNORECASE)
 
 
 class TocEntry(object):
@@ -34466,8 +34321,6 @@ def suppress_style_highlight(props):
     props.highlight = None
 
 # ---- docx_textbridge ----
-_W_BRIDGE = NS["w"]
-
 _TWIP_BRIDGE = 20.0
 _LINE_UNIT_BRIDGE = 240.0
 
@@ -36033,7 +35886,6 @@ def frame_to_object(frame, width=0.0, height=0.0):
     return obj
 
 # ---- docx_graphic ----
-_W_GR = NS["w"]
 _A_GR = "http://schemas.openxmlformats.org/drawingml/2006/main"
 _WP_GR = ("http://schemas.openxmlformats.org/drawingml/2006/"
           "wordprocessingDrawing")
@@ -36617,11 +36469,20 @@ def docx_field_switch(instruction, switch):
     """Значение ключа вида `\\* ROMAN` или `\\# "0,00"`."""
     if not instruction:
         return None
-    pattern = r'\\%s\s+("[^"]*"|\S+)' % re.escape(switch)
-    found = re.search(pattern, str(instruction))
-    if not found:
-        return None
-    return found.group(1).strip('"')
+    text = str(instruction)
+    key = "\\" + switch
+    at = text.find(key)
+    while at >= 0:
+        k = at + len(key)
+        if k < len(text) and text[k].isspace():
+            rest = text[k:].lstrip()
+            end = rest.find('"', 1) if rest.startswith('"') else -1
+            if end >= 0:                     # "в кавычках" — с пробелами
+                return rest[1:end]
+            if rest:
+                return rest.split(None, 1)[0].strip('"')
+        at = text.find(key, at + 1)
+    return None
 
 
 def docx_compute_field(instruction, context):
@@ -37524,14 +37385,6 @@ def image_matrix(angle, flip_h, flip_v, x, y, width, height):
     return (a, b, c, d, e, f)
 
 # ---- docx_paint ----
-#: Цвет текста, когда в документе не задано ничего и тема молчит.
-_DEFAULT_INK = (0, 0, 0)
-
-#: Толщина границы таблицы по умолчанию, в восьмых долях пункта
-#: (§17.4.66: `w:sz` границ измеряется именно так).
-_BORDER_EIGHTH_PT = 8.0
-
-
 #: Виды, которые рисуются общим разбором фигур: у них есть геометрия
 #: и заливка. Холст и группа сами вида не имеют — рисуются их дети, но
 #: путь тот же.
@@ -37540,7 +37393,6 @@ SHAPE_LIKE_KINDS = ("shape", "group", "canvas", "chart")
 #: Всё, что отрисовка умеет показать. Сверяется с `GRAPHIC_KINDS`
 #: разбора: вид, объявленный там и забытый здесь, терялся бы молча.
 PAINTABLE_KINDS = ("picture", "vml") + SHAPE_LIKE_KINDS
-
 
 
 def paint_document(document, org=None):
@@ -37726,15 +37578,6 @@ def _paint_image_watermark(page, mark):
     alpha = WASHOUT_ALPHA if getattr(mark, "washout", False) else 1.0
     return [Image(x, y, width, height, kind, data, alpha=alpha,
                   meta={"role": "watermark"})]
-
-
-def _blend_white(colour, opacity):
-    """Цвет, наложенный на белый лист с заданной прозрачностью."""
-    if opacity >= 1.0:
-        return colour
-    share = max(0.0, min(1.0, opacity))
-    return tuple(int(round(channel * share + 255 * (1.0 - share)))
-                 for channel in colour)
 
 
 def _paint_watermark(page):
@@ -38509,25 +38352,6 @@ def _shape_extent(node, attribute):
     return None
 
 
-def _old_shape_width(node):
-    """Ширина фигуры из `a:xfrm/a:ext`, в пунктах."""
-    for child in node.elements():
-        if child.local() != "spPr" and child.local() != "grpSpPr":
-            continue
-        xfrm = next((el for el in child.elements()
-                     if el.local() in ("xfrm", "grpSpPr")), None)
-        if xfrm is None:
-            continue
-        ext = next((el for el in xfrm.elements() if el.local() == "ext"), None)
-        if ext is None:
-            continue
-        try:
-            return float(ext.get("cx")) / 12700.0
-        except (TypeError, ValueError):
-            return None
-    return None
-
-
 def _one_shape_text(holder, width, x, y, page, box_height=0.0,
                     body=None, *, org):
     """Один блок текста фигуры -> примитивы."""
@@ -38747,53 +38571,6 @@ def _shift_items(items, offset_x, offset_y, column=None):
             moved.meta = meta
         out.append(moved)
     return out
-
-
-def _paint_line_pieces(lines, offset_x, offset_y):
-    """Строки абзаца -> текстовые примитивы.
-
-    Координаты строк уже абсолютны внутри текстовой области: прибавляем
-    только поля страницы и смещение колонки.
-    """
-    out = []
-    for line in lines:
-        for piece in line.pieces:
-            if not piece.text or not piece.text.strip():
-                continue
-            out.append(_paint_text_run(piece, line, offset_x, offset_y))
-    return out
-
-
-def _paint_text_run(piece, line, offset_x, offset_y):
-    props = piece.props
-    size = (props.size_half_points or 24) / 2.0
-    if getattr(props, "vert_align", None) in ("superscript", "subscript"):
-        # Индексы набираются уменьшенным кеглем — тем же, каким мерились.
-        size = docx_effective_size(props)
-
-    colour = _paint_ink(props)
-    font = _paint_font(props)
-    baseline = offset_y + line.baseline
-
-    # `w:position` (§17.3.2.24) сдвигает базовую линию, в полупунктах.
-    position = getattr(props, "position", 0) or 0
-    if position:
-        baseline -= position / 2.0
-
-    # Кернинг (w:kern) меняет шаги знаков: ран рисуется по тем же шагам, по
-    # которым измерен (docx_char_advances), а не по собственным ширинам.
-    advances = docx_char_advances(piece.text, props) \
-        if docx_kerns(props, size) else None
-    return TextRun(offset_x + piece.x, baseline, piece.text, font, size,
-                   colour, advances=advances)
-
-
-def _paint_ink(props):
-    """Цвет текста. `auto` означает «по фону» — на белом это чёрный."""
-    colour = getattr(props, "color", None)
-    if isinstance(colour, tuple) and len(colour) >= 3:
-        return colour[:3]
-    return _DEFAULT_INK
 
 
 def _paint_font(props):
@@ -39336,14 +39113,6 @@ _COLOR_RE = re.compile(
 _CHILD_RE = re.compile(r"<a:(\w+)\b([^>]*?)/?>")
 
 
-def _clr_attr(attrs, name):
-    m = re.search(r'\b%s\s*=\s*"([^"]*)"' % name, attrs)
-    if m:
-        return m.group(1)
-    m = re.search(r"\b%s\s*=\s*'([^']*)'" % name, attrs)
-    return m.group(1) if m else None
-
-
 def parse_color(xml, scheme, clr_map=None):
     """Первый цвет в фрагменте -> ((r, g, b), alpha) или (None, 1.0)."""
     m = _COLOR_RE.search(xml or "")
@@ -39353,21 +39122,21 @@ def parse_color(xml, scheme, clr_map=None):
 
     rgb = hls = None
     if kind == "srgbClr":
-        rgb = parse_hex_rgb(_clr_attr(attrs, "val"))
+        rgb = parse_hex_rgb(tag_attr(attrs, "val"))
     elif kind == "schemeClr":
-        slot = _clr_attr(attrs, "val") or ""
+        slot = tag_attr(attrs, "val") or ""
         if clr_map:
             slot = clr_map.get(slot, slot)
         rgb = parse_hex_rgb((scheme or {}).get(slot))
     elif kind == "prstClr":
-        rgb = parse_hex_rgb(PRESET_COLORS.get(_clr_attr(attrs, "val") or ""))
+        rgb = parse_hex_rgb(PRESET_COLORS.get(tag_attr(attrs, "val") or ""))
     elif kind == "sysClr":
-        rgb = parse_hex_rgb(_clr_attr(attrs, "lastClr")) or \
-            parse_hex_rgb(SYSTEM_COLORS.get(_clr_attr(attrs, "val") or ""))
+        rgb = parse_hex_rgb(tag_attr(attrs, "lastClr")) or \
+            parse_hex_rgb(SYSTEM_COLORS.get(tag_attr(attrs, "val") or ""))
     elif kind == "hslClr":
         try:
             # short_int: гейт длины ДО int() (канон §14).
-            h, s, l = (transform_value(_clr_attr(attrs, k) or 0)
+            h, s, l = (transform_value(tag_attr(attrs, k) or 0)
                        for k in ("hue", "sat", "lum"))
             hls = (h / 60000.0 / 360.0, l / _CLR_PCT, s / _CLR_PCT)
             rgb = hls_to_rgb(*hls)
@@ -39377,7 +39146,7 @@ def parse_color(xml, scheme, clr_map=None):
         try:
             # §20.1.2.3.30: «линейная гамма 1,0» (пример: 50 % = BCBCBC)
             rgb = tuple(_clr_from_linear(transform_value(
-                _clr_attr(attrs, k) or 0) / _CLR_PCT) for k in ("r", "g", "b"))
+                tag_attr(attrs, k) or 0) / _CLR_PCT) for k in ("r", "g", "b"))
         except (TypeError, ValueError):
             rgb = None
 
@@ -39387,7 +39156,7 @@ def parse_color(xml, scheme, clr_map=None):
     alpha = 1.0
     for cm in _CHILD_RE.finditer(body):
         name = cm.group(1)
-        num = transform_value(_clr_attr(cm.group(2), "val"))
+        num = transform_value(tag_attr(cm.group(2), "val"))
         if hls is not None and name in HLS_TRANSFORMS:
             # цвет задан в HSL: оттенок не теряется на чёрном/белом
             # (пример §20.1.2.3.19: lum 0 % + <lum 50 %> = исходный оттенок)
@@ -40725,24 +40494,17 @@ def cell_rect(row, col, width, height, cols, rows):
     return (x0, y0, x1, y1)
 
 # ---- viz_graphics_check ----
-#: Элементы, каждый из которых должен дать хотя бы один примитив.
-#: Имена локальные: пространство у них разное в трёх форматах, а роль
-#: одна.
-_SHAPE_TAGS = ("wsp", "sp", "pic", "cxnSp")
-
-#: Группы и холсты: сами примитивов не дают, но их содержимое обязано.
-_CONTAINER_TAGS = ("wgp", "grpSp", "wpc")
+#: Элементы, каждый из которых должен дать хотя бы один примитив: wsp, sp,
+#: pic, cxnSp. Имена локальные: пространство у них разное в трёх форматах,
+#: а роль одна. `<wps:wsp>` и `<wps:wsp ...>`, но не `<wps:wspPr>`.
+_SHAPE_TAG_RE = re.compile(r"<[a-zA-Z0-9]*:?(?:wsp|sp|pic|cxnSp)[\s/>]")
 
 
 def count_shapes_in_xml(xml):
     """Сколько фигур в разметке. Считаются листья, не контейнеры."""
     if not xml:
         return 0
-    total = 0
-    for tag in _SHAPE_TAGS:
-        # `<wps:wsp>` и `<wps:wsp ...>`, но не `<wps:wspPr>`
-        total += len(re.findall(r"<[a-zA-Z0-9]*:?%s[\s/>]" % tag, xml))
-    return total
+    return len(_SHAPE_TAG_RE.findall(xml))
 
 
 def count_shapes_in_scene(items):
@@ -42140,14 +41902,6 @@ class CellStyle(object):
         # §18.8.4: направление диагонали задают флаги границы, а не стиль
         self.diagonal_up = diagonal_up
         self.diagonal_down = diagonal_down
-
-
-def _sml_color_of(parent, theme, indexed, for_text=True):
-    """<color> внутри элемента -> rgb или None."""
-    if parent is None:
-        return None
-    el = parent.first_ns(_XNS, "color")
-    return resolve_sml_color(el, theme, indexed, for_text)
 
 
 def _parse_font(el):
@@ -44471,10 +44225,6 @@ def _rgb_of(el):
     return None
 
 
-def _has_no_fill(sp):
-    return sp is not None and sp.first_ns(_A, "noFill") is not None
-
-
 def _def_rpr_size(container):
     """c:txPr/a:p/a:pPr/a:defRPr@sz -> размер в пунктах или None."""
     if container is None:
@@ -44990,21 +44740,6 @@ def _point_rgb(series, point_idx, series_idx, theme=None, *, budget):
         if rgb != "none":
             return rgb
     return None
-
-
-def _nice_step(span, target_ticks=5):
-    """Шаг делений «красивыми» числами: 1, 2, 5 × 10^n.
-
-    Применяется, только когда majorUnit не задан в файле.
-    """
-    if span <= 0:
-        return 1.0
-    raw = span / max(1, target_ticks)
-    mag = 10.0 ** math.floor(math.log10(raw))
-    for mult in (1.0, 2.0, 5.0, 10.0):
-        if raw <= mult * mag:
-            return mult * mag
-    return 10.0 * mag
 
 
 def stacked_values(plot):
@@ -45753,30 +45488,6 @@ def _draw_bar_horizontal(model, plots, left, top, right, bottom, fs, theme, *,
     return out
 
 
-def _tick_marks(axis, px0, py0, py1, vy, lo, hi, step, stroke,
-                horizontal=False):
-    """Засечки делений (§21.2.2.130 majorTickMark/minorTickMark).
-
-    in — внутрь области, out — наружу, cross — по обе стороны, none — нет.
-    """
-    if axis is None:
-        return []
-    out = []
-    for kind, ln, sub in ((axis.major_tick, 4.0, 1.0),
-                          (axis.minor_tick, 2.0, 0.5)):
-        if kind in (None, "none"):
-            continue
-        v = lo
-        while v <= hi + step * 0.001:
-            y = vy(v)
-            x_in = px0 + (ln if kind in ("in", "cross") else 0.0)
-            x_out = px0 - (ln if kind in ("out", "cross") else 0.0)
-            if x_in != x_out:
-                out.append(Line(x_out, y, x_in, y, stroke))
-            v += step * sub
-    return out
-
-
 def _draw_category_plots(plots, px0, py0, px1, py1, lo, hi, vy, fs, theme,
                          cat_hidden, horizontal, cat_ax=None,
                          cat_offset=None, *, org):
@@ -46485,11 +46196,6 @@ def _preset_density(name):
 
 
 _PCT = 100000.0
-
-
-def _int_attr(xml, name, default=None):
-    m = re.search(r'\b%s="(-?\d+)"' % name, xml)
-    return short_int(m.group(1)) if m else default
 
 
 def _color_from(node, scheme, clr_map, with_alpha=False, *, budget):
@@ -47686,24 +47392,6 @@ ARROW_SCALE = {"sm": 2.0, "med": 3.5, "lg": 5.0}
 MIN_ARROW_PT = 5.5
 
 
-
-
-def _cxn_attr(xml, name):
-    """Значение атрибута. XML допускает обе формы кавычек (XML 1.0 §2.3),
-    и файлы с одинарными встречаются — искать только двойные значит терять
-    данные молча."""
-    m = re.search(r'\b%s\s*=\s*"([^"]*)"' % name, xml)
-    if m:
-        return m.group(1)
-    m = re.search(r"\b%s\s*=\s*'([^']*)'" % name, xml)
-    return m.group(1) if m else None
-
-
-def _cxn_flag(xml, name):
-    """Булев атрибут по общему соглашению (viz_bool)."""
-    return bool(xml_bool(_cxn_attr(xml, name)))
-
-
 class Connector(object):
     """Описание соединителя."""
 
@@ -48888,15 +48576,6 @@ def _ends_word_at(text, end):
     return end >= len(text) or not text[end].isalpha()
 
 
-def _ends_word(part, text):
-    """Кусок завершает слово: за ним пробел или конец строки."""
-    position = text.find(part)
-    if position < 0:
-        return True
-    after = position + len(part)
-    return after >= len(text) or not text[after].isalpha()
-
-
 #: Шаги поиска места для ОДНОЙ строки (опускание под препятствие/в форму).
 #: Метод §10: жизнь — препятствие во всю страницу (~800 pt) при мелком
 #: шрифте = ~300 шагов по четверти строки; ×10 -> колено 3000. До колена —
@@ -49821,7 +49500,6 @@ def layout(paragraphs, box, opts=None, *, org):
         lay = new_lay
 
 
-
 def _stroke(color, w):
     return Stroke(SolidPaint(color), w)
 
@@ -49864,17 +49542,10 @@ _DA = NS["a"]
 _DML_A = NS["a"]
 
 
-
-
 # Доля базового кегля для над- и подстрочного текста (§21.1.2.2.7 задаёт
 # только смещение, размер выбирает приложение). Та же величина, что в xlsx:
 # оформление должно выглядеть одинаково во всех форматах.
 _VERT_SIZE_RATIO = 0.66
-
-def _attr(s, name):
-    m = re.search(r'%s="([^"]*)"' % name, s)
-    return m.group(1) if m else None
-
 
 def _dml_node(fragment, *, budget):
     """Узел из фрагмента DrawingML: пространства имён и единый корень.
@@ -49947,7 +49618,6 @@ def _xfrm_matrix(xfrm_xml, *, budget):
     return ((a, b, c, d, e, f), x, y, w, h)
 
 
-
 # --------------------------------------------------------------------------
 # Guide-формулы автофигур (ECMA-376 §20.1.9.11)
 # --------------------------------------------------------------------------
@@ -49976,24 +49646,6 @@ _GUIDE_OPS = {
 }
 
 
-def _guide_env(w, h):
-    """Встроенные переменные геометрии (в единицах пути = наши pt)."""
-    ss = min(w, h); ls = max(w, h)
-    return {
-        "w": w, "h": h, "ss": ss, "ls": ls,
-        "hc": w / 2.0, "vc": h / 2.0,
-        "wd2": w / 2.0, "hd2": h / 2.0, "ssd2": ss / 2.0,
-        "wd4": w / 4.0, "hd4": h / 4.0, "ssd4": ss / 4.0,
-        "wd6": w / 6.0, "hd6": h / 6.0, "ssd6": ss / 6.0,
-        "wd8": w / 8.0, "hd8": h / 8.0, "ssd8": ss / 8.0,
-        "wd10": w / 10.0, "hd10": h / 10.0,
-        "l": 0.0, "t": 0.0, "r": w, "b": h,
-        "cd2": 10800000.0, "cd4": 5400000.0, "cd8": 2700000.0,
-        "3cd4": 16200000.0, "3cd8": 8100000.0, "5cd8": 13500000.0,
-        "7cd8": 18900000.0, "cd": 21600000.0,
-    }
-
-
 def _eval_guides(gd_list, env):
     """Вычислить список <a:gd name= fmla=> в порядке объявления. Формула —
     постфиксная: 'op arg1 arg2 arg3', аргументы — числа или имена переменных."""
@@ -50019,18 +49671,6 @@ def _eval_guides(gd_list, env):
         except (TypeError, ValueError, ZeroDivisionError):
             env[name] = 0.0
     return env
-
-_PRST_RE = re.compile(r"<a:prstGeom\b([^>]*)>")
-_GD_RE = re.compile(r"<a:gd\b([^>]*?)/?>")
-
-
-def _xml_attr(attrs, name):
-    """Значение атрибута: порядок не значим, кавычки любые (XML 1.0 §3.1)."""
-    m = re.search(r'\b%s\s*=\s*"([^"]*)"' % name, attrs)
-    if m:
-        return m.group(1)
-    m = re.search(r"\b%s\s*=\s*'([^']*)'" % name, attrs)
-    return m.group(1) if m else None
 
 
 def _preset_geometry(sppr_xml, *, budget):
@@ -50088,33 +49728,10 @@ def _preset_path(preset, w, h, adjust=None, warn=None):
     return [[(0, 0), (w, 0), (w, h), (0, h)]]
 
 
-def _round_rect(w, h, r, n=6):
-    pts = []
-    corners = [(w-r, r, -math.pi/2, 0), (w-r, h-r, 0, math.pi/2),
-               (r, h-r, math.pi/2, math.pi), (r, r, math.pi, 3*math.pi/2)]
-    for (cx, cy, a0, a1) in corners:
-        for i in range(n+1):
-            t = a0 + (a1-a0)*i/n
-            pts.append((cx + r*math.cos(t), cy + r*math.sin(t)))
-    return pts
-
-
 def _ellipse_pts(w, h, n=48):
     cx, cy, rx, ry = w/2, h/2, w/2, h/2
     return [(cx+rx*math.cos(2*math.pi*i/n), cy+ry*math.sin(2*math.pi*i/n))
             for i in range(n)]
-
-
-def _star(w, h, points):
-    cx, cy = w/2, h/2
-    ro, ri = min(w, h)/2, min(w, h)/4
-    pts = []
-    for i in range(points*2):
-        r = ro if i % 2 == 0 else ri
-        ang = -math.pi/2 + math.pi*i/points
-        pts.append((cx + r*math.cos(ang)*(w/min(w,h)),
-                    cy + r*math.sin(ang)*(h/min(w,h))))
-    return pts
 
 
 def _parse_custom_geom(cust_xml, w, h, *, budget):
@@ -50650,8 +50267,6 @@ def _arrow_heads(sppr_xml, subs, stroke, *, budget):
     return out
 
 
-
-
 def _is_axis_rect(pts, eps=0.01):
     """Осевой прямоугольник? (4 точки, все стороны параллельны осям)"""
     if len(pts) != 4:
@@ -50660,49 +50275,6 @@ def _is_axis_rect(pts, eps=0.01):
     ys = sorted(set(round(p[1] / eps) * eps for p in pts))
     return len(xs) == 2 and len(ys) == 2
 
-
-def _shape_text_obstacles(subs, w, h, steps=12):
-    """Зоны ВНЕ формы (слева/справа) как препятствия для раскладки текста.
-
-    Office переносит строки по фактической форме: в параллелограмме, круге,
-    облаке доступная ширина зависит от высоты. Мы режем форму на горизонтальные
-    полосы, для каждой находим левую/правую границу многоугольника и отдаём
-    зоны вне неё как obstacles (TextLayout вычитает их из строки).
-    Прямоугольник даёт пустой список — быстрый путь без накладных расходов.
-    """
-    if not subs or not subs[0] or len(subs[0]) < 3:
-        return []
-    poly = subs[0]
-    xs = [p[0] for p in poly]; ys = [p[1] for p in poly]
-    # прямоугольник (4 точки, осевые) -> препятствий нет
-    if len(poly) == 4:
-        sx = sorted(set(round(x, 3) for x in xs))
-        sy = sorted(set(round(y, 3) for y in ys))
-        if len(sx) == 2 and len(sy) == 2:
-            return []
-    out = []
-    band = h / float(steps)
-    for i in range(steps):
-        y0 = i * band; y1 = y0 + band
-        ym = (y0 + y1) / 2.0
-        # пересечения горизонтали ym с рёбрами многоугольника
-        cuts = []
-        n = len(poly)
-        for k in range(n):
-            ax, ay = poly[k]; bx, by = poly[(k + 1) % n]
-            if (ay <= ym < by) or (by <= ym < ay):
-                t = (ym - ay) / (by - ay) if by != ay else 0.0
-                cuts.append(ax + (bx - ax) * t)
-        if len(cuts) < 2:
-            # полоса вне формы целиком — препятствие на всю ширину
-            out.append(Rect(0, y0, w, band))
-            continue
-        left = min(cuts); right = max(cuts)
-        if left > 0.01:
-            out.append(Rect(0, y0, left, band))
-        if right < w - 0.01:
-            out.append(Rect(right, y0, w - right, band))
-    return out
 
 def _pptx_face(name, ctx):
     """Гарнитура рана: имя по цепочке или ссылка на тему -> имя из схемы
@@ -51054,13 +50626,6 @@ def _auto_num_text(kind, n):
     if kind.endswith("ParenBoth"):
         return "(" + body + ")"
     return body + "."
-
-
-def _unesc_dml(s):
-    return (s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"')
-             .replace("&apos;", "'").replace("&amp;", "&"))
-
-
 
 
 def _cell_borders(tc_xml, ctx, *, budget):
@@ -51501,34 +51066,6 @@ def group_to_drawables(grp_xml, ctx, tag_prefix="p", *, org):
     return [Group(children, matrix)] if children else []
 
 
-def _find_close_tag(s, start, tag):
-    """Конец элемента <tag ...>...</tag> (или самозакрытого) от позиции start."""
-    gt = s.find(">", start)
-    if gt < 0:
-        return -1
-    if s[gt - 1] == "/":
-        return gt + 1
-    close = "</%s>" % tag
-    open_re = re.compile(r"<%s\b" % re.escape(tag))
-    depth = 1
-    pos = gt + 1
-    while pos < len(s):
-        nc = s.find(close, pos)
-        if nc < 0:
-            return len(s)
-        no = open_re.search(s, pos)
-        if no and no.start() < nc:
-            depth += 1
-            pos = no.end()
-        else:
-            depth -= 1
-            pos = nc + len(close)
-            if depth == 0:
-                return pos
-    return len(s)
-
-
-
 # --------------------------------------------------------------------------
 # Свойства фигуры (CT_ShapeProperties) — общий разбор
 # --------------------------------------------------------------------------
@@ -51626,12 +51163,6 @@ def shape_alpha(sp):
     return None
 
 # ---- viz_xlsx ----
-# Цвета значков светофора (§18.3.1.49): красный, жёлтый, зелёный.
-_ICON_COLORS = ((0xF8, 0x69, 0x6B), (0xFF, 0xEB, 0x84),
-                (0x63, 0xBE, 0x7B), (0x5A, 0x8A, 0xC6),
-                (0x96, 0x96, 0x96))
-
-
 _MC_UNDERSTOOD = {"a14", "p14", "c14", "x14", "wps", "wpg", "x14ac", "xr"}
 
 
@@ -51784,24 +51315,9 @@ _A = NS["a"]
 _XL_SANS = Font(family="sans", bold=False, italic=False)
 
 
-def _col_to_num(ref):
-    """A->0, B->1, AA->26 (буквенная часть ссылки ячейки)."""
-    m = re.match(r"([A-Z]+)(\d+)", ref)
-    if not m:
-        return 0, 0
-    letters, row = m.group(1), short_int(m.group(2))
-    n = 0
-    for c in letters:
-        n = n * 26 + (ord(c) - 64)
-    return n - 1, row - 1
-
-
 # (Прежде здесь была _col_chars_to_pt — мёртвая копия формулы ширины столбца
 # со ссылками на УДАЛЁННЫЕ константы _MDW_PX/_PX_TO_PT: вызов дал бы NameError.
 # Формула одна — viz_sheet.col_width_to_pt, §18.3.1.13. Нашёл pyflakes.)
-
-
-
 
 
 def _paint_cell_frame(cs, cx, cy, cw, ch, fill_layer, edge_layer):
@@ -54033,51 +53549,6 @@ class PptxSceneBuilder:
                         warn.failed(exc, part=cpath, what="диаграмма")
         return []
 
-
-def _attr2(s, name):
-    m = re.search(r'%s="([^"]*)"' % name, s)
-    return m.group(1) if m else None
-
-
-def _inject_xfrm(frag, geom):
-    """Вставить <a:xfrm> с геометрией в <p:spPr> фигуры (у которой нет своего)."""
-    x, y, w, h = geom
-    xfrm = ('<a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm>'
-            % (int(x*12700), int(y*12700), int(w*12700), int(h*12700)))
-    # вставить после <p:spPr> (или <p:spPr/>)
-    if "<p:spPr>" in frag:
-        return frag.replace("<p:spPr>", "<p:spPr>" + xfrm, 1)
-    if "<p:spPr/>" in frag:
-        return frag.replace("<p:spPr/>", "<p:spPr>" + xfrm + "</p:spPr>", 1)
-    # нет spPr — добавить перед txBody
-    return frag.replace("<p:txBody>", "<p:spPr>" + xfrm + "</p:spPr><p:txBody>", 1)
-
-
-def _find_close(s, start, tag):
-    """Найти конец элемента <tag ...>...</tag> или <tag .../> от позиции start."""
-    # самозакрытый?
-    gt = s.find(">", start)
-    if gt > 0 and s[gt-1] == "/":
-        return gt + 1
-    close = "</%s>" % tag
-    depth = 1
-    pos = gt + 1
-    open_re = re.compile(r"<%s\b" % re.escape(tag))
-    while pos < len(s):
-        nc = s.find(close, pos)
-        no = open_re.search(s, pos)
-        if nc < 0:
-            return len(s)
-        if no and no.start() < nc:
-            depth += 1
-            pos = no.end()
-        else:
-            depth -= 1
-            pos = nc + len(close)
-            if depth == 0:
-                return pos
-    return len(s)
-
 # ---- pdf_syntax ----
 #: Порция выхода распаковки: zlib отдаёт не больше этого за вызов — кортизол
 #: проверяется по мере роста, а не после выделения гиганта (прежде предел
@@ -54563,10 +54034,6 @@ def _maybe_ref(lex, first):
 # Возврат: (num, gen, obj, charged) — charged = сколько кортизола занял объект
 # (строки + сырьё потока); владелец обязан release(charged) по окончании.
 # ==========================================================================
-def _find_token(data, start, token, limit):
-    """Найти ровно лексему token начиная с start, не дальше limit."""
-    idx = data.find(token, start, limit)
-    return idx
 
 
 def _parse_indirect(data, off, budget, resolve_len=None):
@@ -54792,8 +54259,6 @@ _FILTER_FUNCS = {
     "RunLengthDecode": _filter_runlength, "RL": _filter_runlength,
     "LZWDecode": _filter_lzw, "LZW": _filter_lzw,
 }
-# фильтры, после которых может стоять предиктор
-_PREDICTABLE = ("FlateDecode", "Fl", "LZWDecode", "LZW")
 # фильтры-образы: их не разворачиваем, отдаём наружу как есть
 _IMAGE_FILTERS = ("DCTDecode", "DCT", "JPXDecode", "JBIG2Decode", "CCITTFaxDecode", "CCF")
 
