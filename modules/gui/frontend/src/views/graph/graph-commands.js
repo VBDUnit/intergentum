@@ -54,9 +54,10 @@ export function contributeGraphCommands(barKey) {
   // значок (владелец, 15.10.2026): уголок, внутри дуга, стрелка на её конце — куда повернётся граф по щелчку (растёт
   // вправо — стрелка к вертикальной стороне, вниз — к горизонтальной). Вторая позиция — зеркало по диагонали уголка:
   // при смене значок переворачивается вокруг диагонали (CSS, app.css); подсказка — что будет по щелчку
-  // режиссёр-оператор (director.js): камера сама обозревает работу агентов и тулов; нажата — работает
+  // режиссёр-оператор (director.js): камера сама обозревает работу агентов и тулов; нажата — работает. Значок — телевизор
+  // со звёздочкой: «шоу» (владелец, 30.10; камера — у модуля записи)
   Registry.contribute('bar:' + barKey + ':end', { id: 'graph.director', order: 23, render(host) {
-    const b = iconButton('src/icons/camera.svg', directorTexts.button, () => Bus.emit(GRAPH_DIRECTOR, null, 'command'), 'graph');
+    const b = iconButton('src/icons/show.svg', directorTexts.button, () => Bus.emit(GRAPH_DIRECTOR, null, 'command'), 'graph');
     b.classList.add('shell-btn--toggle');
     const sync = () => { const v = Bus.get(GRAPH_DIRECTOR_ON); b.setAttribute('aria-pressed', v && v.id === 'on' ? 'true' : 'false'); };
     sync();

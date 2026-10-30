@@ -70,7 +70,8 @@ export function createPalettesState(mirror, commands) {
   }
 
   const offNotice = mirror.listen('notice', ({ kind, value }) => {
-    if (kind === NOTICE.PALETTES_CHANGED) { askList(); dropItems(null); return; }
+    // новое окно бекенда (первое подключение, бекенд перезапущен — набор модулей мог смениться): спросить заново
+    if (kind === NOTICE.PALETTES_CHANGED || kind === 'hello') { askList(); dropItems(null); return; }
     if (kind === NOTICE.PALETTE_ITEMS_CHANGED && value) dropItems(paletteKey(value));
   });
   const offLang = Lang.watch(() => { askList(); dropItems(null); });

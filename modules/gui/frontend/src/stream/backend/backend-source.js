@@ -55,6 +55,9 @@ export function createBackendSource(cfg) {
   const stats = { connects: 0, reconnects: 0, frames: 0, pulses: 0, notices: 0, snapshots: 0, resyncs: 0, bytes: 0,
     errors: 0, lastError: null, connected: false };
   let hello = null;
+  // Команда без сессии бекенду не нужна: он ответит no_session. Окно шлёт первые вопросы (палитры и прочее) сразу при
+  // старте, а сессию знает только из hello потока, — команда ждёт первое hello (срок ей ставит вызывающий: commands.js).
+  const sessionWaiters = [];
   // Связь для окна: { online } — по переходам (на связи / нет); окно рисует плашку (app/link-banner.js)
   let online = null, lastByteAt = 0, watchdog = null;
   const linkWatchers = new Set();
@@ -140,6 +143,7 @@ export function createBackendSource(cfg) {
           const fresh = value.session !== session;
           session = value.session;
           hello = value;
+          for (const fn of sessionWaiters.splice(0)) fn();
           // hello несёт полный набор: возможности и вид нод — как отдельные уведомления (их слушают фичи)
           if (value.caps) notice('caps', value.caps);
           if (value.look) notice('look', value.look);
@@ -276,6 +280,7 @@ export function createBackendSource(cfg) {
       return new Uint8Array(await r.arrayBuffer());
     },
     async command(bytes) {
+      if (!session) await new Promise((resolve) => sessionWaiters.push(resolve));
       const r = await fetch(url('/api/command'), {
         method: 'POST', body: bytes, cache: 'no-store',
         headers: headers(Object.assign({ 'Content-Type': 'application/octet-stream' }, session ? { 'X-Session': session } : {})),
