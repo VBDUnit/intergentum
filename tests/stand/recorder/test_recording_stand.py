@@ -13,7 +13,7 @@ class LoadTest(RecorderStandCase):
     async def test_loads_registers_and_unloads_clean(self):
         with as_module('tester'):
             names = {item.name for item in self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)}
-        self.assertTrue({'gui_custom_tab_call', 'gui_playback_frames', 'gui_playback_body', 'recorder_seek',
+        self.assertTrue({'gui_custom_tab_call', 'gui_world_view_frames', 'gui_world_view_body', 'recorder_seek',
                          'recorder_start_recording', 'recorder_set_breakpoint'} <= names)
         await self.call('recorder_set_breakpoint', {'kind': 'agent_appeared'})
         await self.call('recorder_start_recording')
@@ -130,8 +130,8 @@ class RecordingTest(RecorderStandCase):
 class QuietTest(RecorderStandCase):
     async def test_routine_work_makes_no_warnings(self):
         recording = await self.record_some()
-        target = (await self.tab('play_open', {'recording': recording}))['playback']['position']
-        await self.call('gui_playback_frames', recording, None, target, self.window)
+        target = (await self.tab('play_open', {'recording': recording}))['world_view']['position']
+        await self.call('gui_world_view_frames', recording, None, target, self.window)
         await self.tab('play_close')
         loud = [n for n in self.notifications(self.kernel) if n.severity in ('WARNING', 'ERROR', 'CRITICAL')]
         self.assertEqual(loud, [], [f'{n.severity} {n.code}' for n in loud])

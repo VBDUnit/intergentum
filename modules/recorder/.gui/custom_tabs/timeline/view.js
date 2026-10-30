@@ -98,6 +98,7 @@ const STYLE = `
 .rt__item--pick { cursor: pointer; }
 .rt__item--pick:hover { background: var(--bg-elev); }
 .rt__item--on { background: var(--bg-elev); font-weight: 600; }
+.rt__item--sel { outline: 1px solid var(--ink-mut); }
 .rt__desc { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .rt__mut { color: var(--ink-mut); font-size: var(--sz-sm, 0.9em); }
 .rt__err { color: var(--danger); font-size: var(--sz-sm, 0.9em); }
@@ -137,13 +138,15 @@ export function mount(host, api) {
 
   let model = fold(api.module);
   let myKey = null;                  // ключ этого окна в model.watching
-  let shown = null;                  // последний ответ просмотра: { playback, frame, interface }
+  let shown = null;                  // последний ответ просмотра: { world_view, frame, interface }
   let recordings = { total: 0, items: [] };
   let listVersion = null;
   let dragging = false;
   let busy = false;
   let restoring = false;             // окно уже смотрит запись (вкладку открыли заново) — подтянуть кадр
   let leaving = false;               // окно вышло из записи по нашему ответу, а модель с watching ещё старая
+  let selected = null;               // запись, выбранная щелчком в дереве файлов (не включена)
+  let reveal = false;                // прокрутить список к выбранной
 
   // --- пояснение (решение архитектора 30.10) ---
   const intro = el('div', 'rt__intro', root);
@@ -260,11 +263,11 @@ export function mount(host, api) {
   }
   const act = (op, args) => call(op, args).then((v) => { paint(); return v; });
 
-  // ответ просмотра: { playback, frame, interface } | { playback: null }
+  // ответ просмотра: { world_view, frame, interface } | { world_view: null }
   function take(value) {
     if (value === undefined) return;
-    if (value && 'playback' in value && value.playback === null) { shown = null; leaving = true; }
-    else if (value && value.playback) { shown = value; leaving = false; }
+    if (value && 'world_view' in value && value.world_view === null) { shown = null; leaving = true; }
+    else if (value && value.world_view) { shown = value; leaving = false; }
     paint();
   }
 
@@ -412,7 +415,9 @@ export function mount(host, api) {
     if (!recordings.items.length) { el('div', 'rt__mut', listBox).textContent = tx('noRecordings'); return; }
     for (const r of recordings.items) {
       const on = watching && watching.recording === r.id;
-      const item = el('div', 'rt__item rt__item--pick' + (on ? ' rt__item--on' : ''), listBox);
+      const sel = !on && r.id === selected;
+      const item = el('div', 'rt__item rt__item--pick' + (on ? ' rt__item--on' : '') + (sel ? ' rt__item--sel' : ''), listBox);
+      if ((on || sel) && reveal) { reveal = false; item.scrollIntoView({ block: 'nearest' }); }
       const desc = el('div', 'rt__desc', item);
       desc.textContent = `${r.recording ? '● ' : ''}${r.id}`;
       const meta = el('span', 'rt__mut', item);
@@ -422,10 +427,29 @@ export function mount(host, api) {
       del.title = tx('remove');
       item.addEventListener('click', (e) => {
         if (e.target === del) { act('recording_delete', { recording: r.id }); return; }
-        restoring = true;                            // ответ сам принесёт кадр — не дотягивать по модели
-        call('play_open', { recording: r.id }).then((v) => { restoring = false; take(v); });
+        openRecording(r.id);
       });
     }
+  }
+
+  function openRecording(id) {
+    selected = id;
+    restoring = true;                              // ответ сам принесёт кадр — не дотягивать по модели
+    call('play_open', { recording: id }).then((v) => { restoring = false; take(v); });
+  }
+
+  // щелчок по папке записи в дереве файлов: модуль открыл вкладку с { recording, play, open }. gui помнит данные
+  // последнего «открой» (api.opened) и при новом монтировании отдаёт их снова — исполненный номер open помним в
+  // состоянии окна, чтобы повторно не включать запись
+  function opened(data) {
+    if (!data || typeof data.recording !== 'string') return;
+    const st = api.state || {};
+    if (data.open !== undefined && st.open === data.open) return;
+    api.setState(Object.assign({}, st, { open: data.open }));
+    selected = data.recording;
+    reveal = true;
+    if (data.play) openRecording(data.recording);
+    else paintList();
   }
 
   function paint() {
@@ -444,13 +468,15 @@ export function mount(host, api) {
 
   const offState = api.on('state', (ev) => { model = fold(ev); onModel(); });
   const offLang = api.on('lang', () => { paintForm(); paint(); });
+  const offOpen = api.on('open', opened);
   call('whoami').then((v) => { if (v) { myKey = v.window; paint(); } });
   paintForm();
   onModel();
+  opened(api.opened);
 
   return {
     destroy() {
-      offState(); offLang();
+      offState(); offLang(); offOpen();
       stopPrev(); stopNext(); stopHolding();
       for (const off of offs) off();
       for (const row of bpRows) { Toggle.release(row.toggle); Button.release(row.del); }

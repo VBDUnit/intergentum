@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Щелчки в дереве «Файлы и настройки» (навык modules/gui.md §2.14): по папке записи — открыть вкладку «Перемотка».
+[clicks]
+enabled = true

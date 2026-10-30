@@ -15,42 +15,45 @@ class PlaybackTest(RecorderStandCase):
         args = {'recording': recording} if position is None else {'recording': recording, 'position': position}
         return await self.tab('play_open', args, window)
 
-    async def test_open_stops_recording_and_answers_playback(self):
+    async def test_open_stops_recording_and_answers_world_view(self):
         recording = await self.record_some(('a',))
         live = await self.call('recorder_start_recording')
         shown = await self.open(recording)
         self.assertIsNone(self.state.RECORDING.get(), 'вход в просмотр останавливает запись')
         self.assertTrue(os.listdir(os.path.join(self.root_dir, live)))
-        playback = shown['playback']
-        self.assertEqual(playback['recording'], recording)
+        view = shown['world_view']
+        self.assertEqual(view['source'], recording)
         count = len(self.files(recording))
-        self.assertEqual(playback['position'], {'at': count - 1, 'epoch': 0})
+        self.assertEqual(view['position'], {'at': count - 1, 'epoch': 0})
         self.assertEqual(shown['frame']['count'], count)
-        self.assertEqual(set(playback['title']), {'ru', 'en'})
+        self.assertEqual(set(view['banner']), {'ru', 'en'})
+        self.assertIn(f'запись {recording}', view['banner']['ru'])
+        self.assertIn(f'кадр {count} из {count}', view['banner']['ru'])
+        self.assertEqual(view['button'], {'ru': 'К живому миру', 'en': 'To the live world'})
 
     async def test_frames_reset_forward_backward_and_ping(self):
         recording = await self.record_some()
         count = len(self.files(recording))
-        target = (await self.open(recording, count - 1))['playback']['position']
-        first = await self.call('gui_playback_frames', recording, None, target, self.window)
+        target = (await self.open(recording, count - 1))['world_view']['position']
+        first = await self.call('gui_world_view_frames', recording, None, target, self.window)
         self.assertTrue(first['reset'])
         self.assertFalse(first['more'])
         self.assertIn(EMPTY_MAGIC, first['frames'], 'пропуски пустых кадров заполнены пустышками')
         self.assertGreater(len(first['frames']), count)
-        ping = await self.call('gui_playback_frames', recording, first['cursor'], target, self.window)
+        ping = await self.call('gui_world_view_frames', recording, first['cursor'], target, self.window)
         self.assertEqual(ping['frames'], [])
-        back = (await self.tab('play_seek', {'position': 1}))['playback']['position']
-        backward = await self.call('gui_playback_frames', recording, first['cursor'], back, self.window)
+        back = (await self.tab('play_seek', {'position': 1}))['world_view']['position']
+        backward = await self.call('gui_world_view_frames', recording, first['cursor'], back, self.window)
         self.assertTrue(backward['reset'], 'назад — заново от I')
-        forward = await self.call('gui_playback_frames', recording, backward['cursor'], target, self.window)
+        forward = await self.call('gui_world_view_frames', recording, backward['cursor'], target, self.window)
         self.assertFalse(forward['reset'], 'вперёд в той же группе — только P')
         self.assertEqual(forward['cursor'], target)
 
     async def test_frames_are_loadable_by_the_kernel(self):
         recording = await self.record_some(('один', 'два'))
         count = len(self.files(recording))
-        target = (await self.open(recording, count - 1))['playback']['position']
-        answer = await self.call('gui_playback_frames', recording, None, target, self.window)
+        target = (await self.open(recording, count - 1))['world_view']['position']
+        answer = await self.call('gui_world_view_frames', recording, None, target, self.window)
         with as_module(MODULE):
             world = await self.kernel.snapshots.kernel_materialize_snapshot_async(answer['frames'][0],
                                                                                  tuple(answer['frames'][1:]))
@@ -59,12 +62,12 @@ class PlaybackTest(RecorderStandCase):
     async def test_answer_limit_gives_more(self):
         recording = await self.record_some()
         count = len(self.files(recording))
-        target = (await self.open(recording, count - 1))['playback']['position']
+        target = (await self.open(recording, count - 1))['world_view']['position']
         self.state.SETTINGS.playback.max_response_bytes = 1
-        part = await self.call('gui_playback_frames', recording, None, target, self.window)
+        part = await self.call('gui_world_view_frames', recording, None, target, self.window)
         self.assertTrue(part['more'])
         self.assertEqual(len(part['frames']), 1, 'один кадр больше предела — отдаётся один')
-        rest = await self.call('gui_playback_frames', recording, part['cursor'], target, self.window)
+        rest = await self.call('gui_world_view_frames', recording, part['cursor'], target, self.window)
         self.assertFalse(rest['reset'])
 
     async def test_windows_are_independent_and_forgotten(self):
@@ -72,9 +75,9 @@ class PlaybackTest(RecorderStandCase):
         await self.open(recording, 0)
         await self.open(recording, 2, OTHER)
         step = await self.tab('play_step', {'delta': 1})
-        self.assertEqual(step['playback']['position']['at'], 1)
+        self.assertEqual(step['world_view']['position']['at'], 1)
         other = await self.tab('play_step', {'delta': -1}, OTHER)
-        self.assertEqual(other['playback']['position']['at'], 1)
+        self.assertEqual(other['world_view']['position']['at'], 1)
         watching = self.module('model').get('watching')
         self.assertEqual(watching, {'gui_test/window-1': {'recording': recording, 'at': 1},
                                     'gui_test/window-2': {'recording': recording, 'at': 1}})
@@ -84,7 +87,7 @@ class PlaybackTest(RecorderStandCase):
         with self.assertRaises(ValueError):
             await self.tab('play_step', {'delta': 1}, OTHER)
         self.assertIsNone(await self.tab('gui.something_new'))
-        self.assertEqual(await self.tab('play_close'), {'playback': None})
+        self.assertEqual(await self.tab('play_close'), {'world_view': None})
 
     async def test_body_window(self):
         recording = await self.call('recorder_start_recording')
@@ -96,11 +99,11 @@ class PlaybackTest(RecorderStandCase):
         await self.wait_for(lambda: session.frames >= 2, 5)
         await self.call('recorder_stop_recording')
         token = os.listdir(os.path.join(self.root_dir, recording, 'bodies'))[0][:-len('.body')]
-        window = await self.call('gui_playback_body', recording, token, 4, 10, self.window)
+        window = await self.call('gui_world_view_body', recording, token, 4, 10, self.window)
         self.assertEqual(window, data[4:14])
-        self.assertIsNone(await self.call('gui_playback_body', recording, 'nope', 0, 10, self.window))
+        self.assertIsNone(await self.call('gui_world_view_body', recording, 'nope', 0, 10, self.window))
         with self.assertRaises(ValueError):
-            await self.call('gui_playback_body', recording, '../x', 0, 10, self.window)
+            await self.call('gui_world_view_body', recording, '../x', 0, 10, self.window)
 
     async def test_bad_args_are_refused_with_text(self):
         with self.assertRaises(ValueError):
@@ -118,14 +121,14 @@ class PlaybackTest(RecorderStandCase):
 class DeleteAndSeekTest(RecorderStandCase):
     async def test_delete_refuses_running_and_makes_watchers_gone(self):
         recording = await self.record_some(('a',))
-        target = (await self.tab('play_open', {'recording': recording}))['playback']['position']
+        target = (await self.tab('play_open', {'recording': recording}))['world_view']['position']
         running = await self.call('recorder_start_recording')
         with self.assertRaises(RuntimeError):
             await self.tab('recording_delete', {'recording': running})
         await self.call('recorder_stop_recording')
         await self.tab('recording_delete', {'recording': recording})
         self.assertFalse(os.path.exists(os.path.join(self.root_dir, recording)))
-        gone = await self.call('gui_playback_frames', recording, None, target, self.window)
+        gone = await self.call('gui_world_view_frames', recording, None, target, self.window)
         self.assertEqual(gone, {'gone': True})
         listed = await self.tab('recordings')
         self.assertEqual([item['id'] for item in listed['items']], [running])
@@ -135,16 +138,16 @@ class DeleteAndSeekTest(RecorderStandCase):
         recording = await self.record_some(('раз', 'два', 'три'))
         files = self.files(recording)
         position = len(files) - 2
-        other = (await self.tab('play_open', {'recording': recording, 'position': position}, OTHER))['playback']
+        other = (await self.tab('play_open', {'recording': recording, 'position': position}, OTHER))['world_view']
         await self.tab('play_open', {'recording': recording, 'position': position})
         self.say('после записи')
         answer = await self.tab('play_return_here')
-        self.assertIsNone(answer['playback'])
+        self.assertIsNone(answer['world_view'])
         self.assertEqual(answer['seek']['dropped'], 1)
         self.assertEqual(self.texts(self.kernel, self.root), ['раз', 'два'])
         self.assertTrue(self.paused(), 'мир остаётся на паузе')
         self.assertEqual(len(self.files(recording)), len(files) - 1, 'будущее стёрто')
-        gone = await self.call('gui_playback_frames', recording, None, other['position'], OTHER)
+        gone = await self.call('gui_world_view_frames', recording, None, other['position'], OTHER)
         self.assertEqual(gone, {'gone': True})
         self.assertIsNone(self.state.RECORDING.get())
         listed = await self.call('recorder_list_breakpoints')
@@ -194,3 +197,37 @@ class InterfaceTest(RecorderStandCase):
         self.assertEqual(summary['position'], 0)
         with as_module('tester'):
             self.assertFalse(self.acts.kernel_activity_exists_atomic(node), 'бекенд перемотку не запрещает')
+
+
+class FilesTreeTest(RecorderStandCase):
+    """Щелчок по папке записи в дереве файлов открывает вкладку (письмо сессии gui 30.10)."""
+
+    class Remote:
+        def __init__(self):
+            self.opened = []
+
+        def open_custom_tab(self, tab, data=None):
+            self.opened.append((tab, data))
+
+    async def click(self, names, click='click', kind='d'):
+        remote = self.Remote()
+        entry = {'id': 7, 'kind': kind, 'name': names[-1], 'sealed': True, 'cut': False, 'names': list(names)}
+        self.assertIsNone(await self.module('public.tree').gui_files_tree_click(entry, click, self.window,
+                                                                               action=remote))
+        return remote.opened
+
+    async def test_single_selects_double_plays(self):
+        recording = await self.record_some(('a',))
+        single = await self.click(['work', 'recordings', recording])
+        double = await self.click(['work', 'recordings', recording], 'double')
+        self.assertEqual([(tab, data['recording'], data['play']) for tab, data in single + double],
+                         [('timeline', recording, False), ('timeline', recording, True)])
+        self.assertLess(single[0][1]['open'], double[0][1]['open'], 'номер «открой» растёт на каждом щелчке')
+
+    async def test_not_ours_is_ignored(self):
+        recording = await self.record_some(('a',))
+        self.assertEqual(await self.click(['work', 'other', recording]), [], 'не в папке записей')
+        self.assertEqual(await self.click(['work', 'recordings', 'nope_20260101_000000']), [], 'записи нет')
+        self.assertEqual(await self.click(['work', 'recordings', recording], kind='f'), [], 'не папка')
+        self.assertEqual(await self.click([recording]), [], 'без родителя')
+        self.assertEqual(await self.click(['work', 'recordings', recording], 'triple'), [])

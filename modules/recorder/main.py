@@ -4,9 +4,10 @@
 `architecture_module_recorder.md`).
 
 Пишет мир кадрами контекста захвата в `<рабочая папка>/recordings/<слово>_<время>/`, показывает запись окнам gui
-(кадры и тела gui тянет сам), перематывает мир на записанный кадр («Вернуться сюда»), ставит мир на паузу по точкам
-останова; подменю «Отладка» в меню ноды — точки на этой ноде. Тулов, актов, утверждений, эффекторов нет. `init`: состояние → настройки → публичные функции → подписки
-(все модули загружены, пауза мира и её снятие). Контекст захвата — только на время записи.
+(«мир модуля в окне»: кадры и тела gui тянет сам), перематывает мир на записанный кадр («Вернуться сюда»), ставит мир
+на паузу по точкам останова; подменю «Отладка» в меню ноды — точки на этой ноде; щелчок по папке записи в дереве
+файлов открывает вкладку. Тулов, актов, утверждений, эффекторов нет. `init`: состояние → настройки → публичные
+функции → подписки (все модули загружены, пауза мира и её снятие). Контекст захвата — только на время записи.
 Состояние в кадре — модель вкладки (показ); `restore_state` ничего не восстанавливает: перемотка не откатывает пульт."""
 from modules.recorder import model, schema, state
 
@@ -22,23 +23,25 @@ def _settings(ctx):
 
 def _public_functions(ctx):
     from kernel.modules import FUNCTION_ASYNC
-    from modules.recorder.public import api, menu, playback, tabs
+    from modules.recorder.public import api, menu, playback, tabs, tree
     for name, function, description, function_class in api.registrations():
         ctx.kernel_register_public_function_atomic(name, function, description, function_class)
     for name, function, description in menu.FUNCTIONS:
         ctx.kernel_register_public_function_atomic(name, function, description, FUNCTION_ASYNC)
     ctx.kernel_register_public_function_atomic('gui_custom_tab_call', tabs.gui_custom_tab_call,
                                                'действие на вкладке «Перемотка» в интерфейсе', FUNCTION_ASYNC)
-    ctx.kernel_register_public_function_atomic('gui_playback_frames', playback.gui_playback_frames,
+    ctx.kernel_register_public_function_atomic('gui_world_view_frames', playback.gui_world_view_frames,
                                                'кадры записи окну gui до цели', FUNCTION_ASYNC)
-    ctx.kernel_register_public_function_atomic('gui_playback_body', playback.gui_playback_body,
+    ctx.kernel_register_public_function_atomic('gui_world_view_body', playback.gui_world_view_body,
                                                'окно тела бинарного чанка из записи', FUNCTION_ASYNC)
+    ctx.kernel_register_public_function_atomic('gui_files_tree_click', tree.gui_files_tree_click,
+                                               'щелчок по папке записи в дереве файлов: открыть вкладку', FUNCTION_ASYNC)
 
 
 def _public_names():
     from modules.recorder.public import api, menu
     return tuple(name for name, *_ in api.registrations()) + tuple(name for name, *_ in menu.FUNCTIONS) + (
-        'gui_custom_tab_call', 'gui_playback_frames', 'gui_playback_body')
+        'gui_custom_tab_call', 'gui_world_view_frames', 'gui_world_view_body', 'gui_files_tree_click')
 
 
 def _subscriptions(ctx):

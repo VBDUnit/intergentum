@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Просмотр записи окнами gui (ТЗ `TZ_module_recorder` §4; протокол сессии gui от 30.10, согласован владельцем).
+"""Просмотр записи окнами gui (ТЗ `TZ_module_recorder` §4; договор gui «мир модуля в окне» от 30.10, согласован
+владельцем).
 
-Все вызовы — от gui: вкладка отвечает ключом `playback` (окну, откуда пришёл вызов), кадры и тела gui тянет сам
-(`gui_playback_frames`, `gui_playback_body`). Окно — пара `(gui, session)` контекста. Позиция в ответе `playback` —
+Все вызовы — от gui: вкладка отвечает ключом `world_view` (окну, откуда пришёл вызов; источник — имя записи, надпись
+плашки и кнопки — наши), кадры и тела gui тянет сам (`gui_world_view_frames`, `gui_world_view_body`). Окно — пара
+`(gui, session)` контекста. Позиция в ответе `world_view` —
 `{'at': позиция в индексе, 'epoch': поколение записи}`: обрезка будущего сдвигает поколение, и окна этой записи на
 следующем запросе получают `gone`. Удалённая запись — тоже `gone`. Обратного вызова в gui нет (решение владельца)."""
 import collections
@@ -70,6 +72,16 @@ def watchers(name):
     return [window for window, watch in state.WINDOWS.snapshot() if watch.recording == name]
 
 
+BUTTON = {'ru': 'К живому миру', 'en': 'To the live world'}
+
+
+def banner(name, time, position, count):
+    """Надпись плашки окна (решение архитектора 30.10): запись, дата и время кадра, «кадр N из M»."""
+    moment = f'{time[6:8]}.{time[4:6]}.{time[0:4]} {time[9:11]}:{time[11:13]}:{time[13:15]}'
+    return {'ru': f'Сейчас отображается: запись {name} · {moment} · кадр {position + 1} из {count}',
+            'en': f'Now showing: recording {name} · {moment} · frame {position + 1} of {count}'}
+
+
 # --- ответы вкладки -----------------------------------------------------------------------------------------------
 
 async def answer(index, position, window):
@@ -81,8 +93,8 @@ async def answer(index, position, window):
     frame = entry.value(position)
     frame['count'] = len(entries)
     gui = window[0]
-    return {'playback': {'recording': index.name, 'position': {'at': position, 'epoch': index.epoch},
-                         'title': {'ru': f'Запись {index.name}', 'en': f'Recording {index.name}'}},
+    return {'world_view': {'source': index.name, 'position': {'at': position, 'epoch': index.epoch},
+                           'banner': banner(index.name, entry.time, position, len(entries)), 'button': BUTTON},
             'frame': frame,
             'interface': {'activity': gui, 'exists': await storage.activity_exists(index, position, gui)}}
 
@@ -138,7 +150,7 @@ async def step(context, delta):
 
 def close(context):
     forget(window_of(context))
-    return {'playback': None}
+    return {'world_view': None}
 
 
 def _int(value, name):
@@ -159,7 +171,7 @@ def _position(value):
 
 
 async def frames(name, cursor, target, context):
-    """→ `{'reset', 'frames', 'cursor', 'more'}` или `{'gone': True}` (протокол gui §3)."""
+    """→ `{'reset', 'frames', 'cursor', 'more'}` или `{'gone': True}` (протокол gui §5г)."""
     index = index_of(name)
     aim = _position(target)
     if index is None or aim is None or aim[1] != index.epoch:
