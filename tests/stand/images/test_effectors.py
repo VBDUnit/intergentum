@@ -224,19 +224,52 @@ class ProcessingStand(ImagesStandCase):
         for hint in ('image/png', 'image/jpeg'):
             route = self.kernel.multimodal.kernel_find_route_non_atomic(hint, 'text/plain')
             self.assertEqual(tuple(route.names), ('converter_image_to_ascii',))
-        text = await within(self.effector('converter_image_to_ascii').invoke_async(self.png(40, 20), {'cols': 10}))
+        text = await within(self.effector('converter_image_to_ascii').invoke_async(self.png(40, 20),
+                                                                                   {'cols': 10, 'legend': False}))
         self.assertEqual(len(text.text.splitlines()[0]), 10)
 
     def test_ascii_decodes_big_jpeg_reduced(self):
-        from modules.images import ops
+        from modules.images import ascii, ops
         from modules.images.effectors import processing
-        # 4000×3000 на 100 колонок: block3 — растр 300×75, хватит 1/8 (500×375); block5 — 500×125, тоже 1/8.
-        self.assertEqual(ops.jpeg_scale(4000, 3000, *processing.ascii_grid(4000, 3000, 100, 'block3')), 8)
-        self.assertEqual(ops.jpeg_scale(4000, 3000, *processing.ascii_grid(4000, 3000, 100, 'block5')), 8)
-        # Маленькое фото не уменьшается ниже рабочего растра.
-        self.assertEqual(ops.jpeg_scale(640, 480, *processing.ascii_grid(640, 480, 200, 'block3')), 1)
+        # 4000×3000 на 100 колонок: block3 — растр 300×114, хватит 1/8 (500×375); block5 — 500×190, тоже 1/8.
+        self.assertEqual(ops.jpeg_scale(4000, 3000, *ascii.grid(4000, 3000, 100, 'block3')), 8)
+        self.assertEqual(ops.jpeg_scale(4000, 3000, *ascii.grid(4000, 3000, 100, 'block5')), 8)
+        # Маленькое фото не уменьшается ниже рабочего растра; «авто» берёт растр block3 (вид ещё не известен).
+        self.assertEqual(ops.jpeg_scale(640, 480, *ascii.grid(640, 480, 200, 'block3')), 1)
+        self.assertEqual(ascii.need(4000, 3000, 100, 'auto'), ascii.grid(4000, 3000, 100, 'block3'))
         jpeg = self.lib.encode_jpeg(self.frame(1600, 1200), quality=80)
         self.assertEqual(processing._ascii_scale(jpeg, 100, 'block3', True), 4)
+
+    def noisy(self, width, height):
+        """Подобие фото: плавный перелив с шумом — сотни цветов вразнобой, соседи почти не повторяются."""
+        seed, data = 12345, bytearray()
+        for y in range(height):
+            for x in range(width):
+                seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+                noise = (seed >> 16) % 48
+                data += bytes(((x * 3 + noise) % 256, (y * 2 + noise) % 256, (x + y + noise) % 256, 255))
+        return self.lib.make_frame(width, height, 'bgra8', bytes(data))
+
+    def test_ascii_auto_tells_photo_from_synthetic(self):
+        from modules.images import ascii, render
+        chart = render.chart({'series': [{'name': 'A', 'values': [3, 5, 2, 8]}], 'width_px': 400, 'height_px': 250})
+        chart = chart.frames[0] if hasattr(chart, 'frames') else chart
+        photo = self.noisy(200, 150)
+        self.assertEqual(ascii.classify(chart, 0.5, 0.5), ascii.SYNTHETIC)
+        self.assertEqual(ascii.classify(photo, 0.5, 0.5), ascii.PHOTO)
+        # После jpeg график остаётся синтетикой (число цветов растёт, концентрация — нет).
+        again = self.lib.decode(self.lib.encode_jpeg(chart, quality=80)).frames[0]
+        self.assertEqual(ascii.classify(again, 0.5, 0.5), ascii.SYNTHETIC)
+
+    async def test_ascii_for_the_model_carries_a_legend(self):
+        text = (await within(self.effector('converter_image_to_ascii').invoke_async(self.png(40, 20), {'cols': 10}))).text
+        first, fence = text.split('\n')[:2]
+        self.assertIn('ASCII art made automatically', first)
+        self.assertEqual(fence, '```text')
+        self.assertTrue(text.endswith('```'))
+        bare = await within(self.effector('converter_image_to_ascii').invoke_async(
+            self.png(40, 20), {'cols': 10, 'mode': 'brightness', 'legend': False}))
+        self.assertEqual(len(bare.text.splitlines()[0]), 10)
 
     async def test_chart_generator(self):
         made = await within(self.effector('generator_image_chart').invoke_async(

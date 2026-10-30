@@ -111,10 +111,23 @@ resize_filter = "lanczos"
 #@ default = 100
 ascii_cols = 100
 #@ title = { ru = "Режим ascii-арта", en = "Ascii art mode" }
+#@ help = { ru = "auto — фото по яркости (после лёгкого размытия и растяжки контраста), скриншоты, схемы, графики и логотипы по контурам (block3). Этим режимом картинка идёт к модели, которая не видит картинок, и он же — умолчание тула.", en = "auto: photos by brightness (after a light blur and a contrast stretch), screenshots, diagrams, charts and logos by edges (block3). Images go to a model that cannot see pictures in this mode, and it is the tool default too." }
 #@ type = "choice"
-#@ options = ["block3", "block5", "brightness"]
-#@ default = "block3"
-ascii_mode = "block3"
+#@ options = ["auto", "block3", "block5", "brightness"]
+#@ default = "auto"
+ascii_mode = "auto"
+#@ title = { ru = "Порог «синтетики»: доля 16 частых цветов", en = "«Synthetic» threshold: share of the 16 most common colours" }
+#@ help = { ru = "Режим auto: картинка считается скриншотом, схемой или графиком, если 16 самых частых цветов покрывают не меньше этой доли пикселей (или сработал второй порог). Стартовое значение из исследования; калибруется прогоном.", en = "auto mode: an image counts as a screenshot, diagram or chart when its 16 most common colours cover at least this share of pixels (or the other threshold fires). A starting value from the research; calibrate by a run." }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.5
+ascii_synthetic_top16 = 0.5
+#@ title = { ru = "Порог «синтетики»: доля повторов соседа", en = "«Synthetic» threshold: share of repeated neighbours" }
+#@ help = { ru = "Режим auto: картинка считается синтетикой, если не меньше этой доли пикселей равна соседу справа (или сработал первый порог).", en = "auto mode: an image counts as synthetic when at least this share of pixels equals its right neighbour (or the other threshold fires)." }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.5
+ascii_synthetic_repeat = 0.5
 #@ title = { ru = "Толщина линий рисования, пикселей", en = "Drawing line width, pixels" }
 #@ default = 1
 line_width = 1

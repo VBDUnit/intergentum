@@ -5,7 +5,7 @@
 без автоповорота).
 Ничего в мире не меняют — снапшот-контракт «рестарт»."""
 from kernel.tools import ToolArgument
-from modules.images import measure, ops, parse, texts, work
+from modules.images import ascii, measure, ops, parse, texts, work
 from modules.images.lib import microimg
 from modules.images.tools.common import Refusal, descriptor, effector, kind_of, load, refusing, single, typed
 
@@ -55,8 +55,8 @@ async def image_sample_colors(image, points, absolute='false'):
 
 @refusing
 async def image_to_ascii(image, cols, mode, invert='false'):
-    if mode not in ('block3', 'block5', 'brightness'):
-        raise ValueError('mode: block3, block5 or brightness')
+    if mode not in ascii.MODES:
+        raise ValueError(f'mode: {", ".join(ascii.MODES)}')
     chunk = single(image)
     fmt = kind_of(chunk)
     if fmt != 'raw':
@@ -65,7 +65,7 @@ async def image_to_ascii(image, cols, mode, invert='false'):
         chunk = typed(chunk, fmt)
     made = await effector('converter_image_to_ascii').invoke_async(chunk, {
         'cols': int(parse.number(cols, 'cols', minimum=1)), 'mode': mode, 'invert': parse.flag(invert, 'invert'),
-        'auto_orient': False})
+        'auto_orient': False, 'legend': False})
     return made.text
 
 
@@ -89,13 +89,16 @@ def tools(settings):
              ToolArgument('absolute', 'text', {'ru': 'true — координаты в пикселях', 'en': 'true: pixel coordinates'},
                           optional=True, default='false'))), image_sample_colors),
         (descriptor('image_to_ascii', {
-            'ru': 'Ascii-арт из изображения. Режимы: block3 — по форме глифов, block5 — детальнее, brightness — по '
-                  'яркости. Брать, когда нужен текстовый набросок картинки.',
-            'en': 'Ascii art from an image. Modes: block3 picks glyphs by shape, block5 is more detailed, brightness '
+            'ru': 'Ascii-арт из изображения. Режимы: auto — фото по яркости, скриншоты, схемы и графики по контурам; '
+                  'block3 — штрихи по краям, block5 — по форме глифов, детальнее; brightness — по яркости. Брать, '
+                  'когда нужен текстовый набросок картинки.',
+            'en': 'Ascii art from an image. Modes: auto draws photos by brightness and screenshots, diagrams and charts '
+                  'by edges; block3 draws strokes along edges, block5 picks glyphs by shape, more detailed; brightness '
                   'goes by brightness. Use it when a text sketch of the picture is needed.'},
             (IMAGE, ToolArgument('cols', 'text', {'ru': 'ширина в символах', 'en': 'width in characters'},
                                  optional=True, default=str(t.ascii_cols)),
-             ToolArgument('mode', 'text', {'ru': 'block3, block5 или brightness', 'en': 'block3, block5 or brightness'},
+             ToolArgument('mode', 'text', {'ru': 'auto, block3, block5 или brightness',
+                                          'en': 'auto, block3, block5 or brightness'},
                           optional=True, default=t.ascii_mode),
              ToolArgument('invert', 'text', {'ru': 'true — светлое на тёмном', 'en': 'true: light on dark'},
                           optional=True, default='false'))), image_to_ascii),
