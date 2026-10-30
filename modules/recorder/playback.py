@@ -8,7 +8,7 @@
 следующем запросе получают `gone`. Удалённая запись — тоже `gone`. Обратного вызова в gui нет (решение владельца)."""
 import collections
 
-from modules.recorder import recording, state, storage
+from modules.recorder import model, recording, state, storage
 
 Watch = collections.namedtuple('Watch', 'recording position epoch')
 
@@ -35,15 +35,35 @@ def index_of(name):
     return index
 
 
+def key_of(window):
+    """Ключ окна в модели вкладки: `gui/session`."""
+    return f'{window[0]}/{window[1]}'
+
+
+def publish():
+    """Модель вкладки: какое окно что смотрит — `{ключ окна: {recording, at}}`. Вкладка окна узнаёт свой ключ вызовом
+    `whoami` и по модели видит, что окно вышло из записи само (плашка gui «К живому миру», `gone`)."""
+    model.set_values(**{model.WATCHING: {key_of(window): {'recording': watch.recording, 'at': watch.position}
+                                         for window, watch in state.WINDOWS.snapshot()}})
+
+
+def watch(window, value):
+    state.WINDOWS.set(window, value)
+    publish()
+
+
 def forget(window):
-    state.WINDOWS.try_remove(window)
+    removed, _ = state.WINDOWS.try_remove(window)
+    if removed:
+        publish()
 
 
 def forget_recording(name):
     """Забыть окна записи (удалена или обрезана): их следующий запрос кадров и так получит `gone`."""
-    for window, watch in state.WINDOWS.snapshot():
-        if watch.recording == name:
+    for window, watched in state.WINDOWS.snapshot():
+        if watched.recording == name:
             state.WINDOWS.try_remove(window)
+    publish()
 
 
 def watchers(name):
@@ -72,7 +92,7 @@ async def _show(window, index, position):
     if count == 0:
         raise PlaybackError(f'в записи {index.name} нет кадров')
     position = max(0, min(count - 1, position))
-    state.WINDOWS.set(window, Watch(index.name, position, index.epoch))
+    watch(window, Watch(index.name, position, index.epoch))
     return await answer(index, position, window)
 
 
@@ -177,17 +197,7 @@ async def frames(name, cursor, target, context):
         size += weight
         last = position
         previous = entry.number
-    window = _window_or_none(context)
-    if window is not None:
-        state.WINDOWS.set(window, Watch(index.name, last, index.epoch))
     return {'reset': reset, 'frames': out, 'cursor': {'at': last, 'epoch': index.epoch}, 'more': last < goal}
-
-
-def _window_or_none(context):
-    try:
-        return window_of(context)
-    except PlaybackError:
-        return None
 
 
 async def body(name, token, offset, size, context):

@@ -18,6 +18,7 @@ RECORDING = 'recording'
 STORAGE = 'storage'
 BREAKPOINTS = 'breakpoints'
 RECORDINGS = 'recordings'
+WATCHING = 'watching'
 
 
 def set_values(**values):

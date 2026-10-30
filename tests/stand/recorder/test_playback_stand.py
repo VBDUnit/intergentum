@@ -75,7 +75,12 @@ class PlaybackTest(RecorderStandCase):
         self.assertEqual(step['playback']['position']['at'], 1)
         other = await self.tab('play_step', {'delta': -1}, OTHER)
         self.assertEqual(other['playback']['position']['at'], 1)
+        watching = self.module('model').get('watching')
+        self.assertEqual(watching, {'gui_test/window-1': {'recording': recording, 'at': 1},
+                                    'gui_test/window-2': {'recording': recording, 'at': 1}})
+        self.assertEqual(await self.tab('whoami', None, OTHER), {'window': 'gui_test/window-2'})
         await self.tab('gui.window_gone', None, OTHER)
+        self.assertNotIn('gui_test/window-2', self.module('model').get('watching'), 'ушедшее окно — из модели вон')
         with self.assertRaises(ValueError):
             await self.tab('play_step', {'delta': 1}, OTHER)
         self.assertIsNone(await self.tab('gui.something_new'))

@@ -1,0 +1,426 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+/* Вкладка «Перемотка» модуля записи (эскиз архитектора 29.10; навык modules/custom_tabs.md).
+
+   Сверху вниз:
+   - «Система работает / приостановлена» (на паузе мигает) и одна кнопка «Приостановить / Продолжить работу»;
+   - точки останова: список (сработавшая горит до снятия паузы), вкл/выкл, удалить; форма новой точки;
+   - «Запись не идёт / Идёт запись» (мигает) и кнопка «Запись» (красная окружность) / «Запись…» (красный круг, точки
+     бегут каждые 0.3 с);
+   - готовые записи; «Сейчас отображается: реальное состояние / запись» (запись — мигает). Выбрал запись — окно
+     переходит к показу записи и появляются ◁ ползунок ▷ ×, дата-время кадра и номер, «Вернуться сюда» и «Завершить
+     воспроизведение». ◁ ▷: щелчок — кадр, удержание — перемотка с ускорением; ползунок — точно, модулю уходит итог.
+   - «⚠ в этом моменте интерфейс ещё не существует» — у кадра, где ноды GUI этого окна ещё нет: «Вернуться сюда» туда
+     нельзя (решение архитектора 30.10: отсеивает фронтенд, модуль перемотку разрешает).
+
+   Модель модуля (общая на все окна) складывается из кадров: I — { v, model }, P — { v, set }. Что смотрит именно это
+   окно — ключ модели watching[ключ окна]; ключ окна вкладка спрашивает у модуля (whoami). Окно могли вывести из записи
+   и без вкладки (плашка gui «К живому миру», запись удалили) — тогда ключа в watching нет и блок просмотра прячется.
+   Цвета — только переменные темы окна; тексты — ru и en. */
+
+const TX = {
+  running: { ru: 'Система работает', en: 'The system is running' },
+  paused: { ru: 'Система приостановлена', en: 'The system is paused' },
+  pause: { ru: 'Приостановить работу', en: 'Pause the system' },
+  resume: { ru: 'Продолжить работу', en: 'Resume the system' },
+  breakpoints: { ru: 'Точки останова', en: 'Breakpoints' },
+  noBreakpoints: { ru: 'Точек останова нет', en: 'No breakpoints' },
+  add: { ru: 'Добавить', en: 'Add' },
+  kind: { ru: 'Условие', en: 'Condition' },
+  hits: { ru: 'срабатываний', en: 'hits' },
+  notRecording: { ru: 'Запись не идёт', en: 'Not recording' },
+  recordingNow: { ru: 'Идёт запись', en: 'Recording' },
+  record: { ru: 'Запись', en: 'Record' },
+  recordings: { ru: 'Готовые записи', en: 'Recordings' },
+  noRecordings: { ru: 'Записей нет', en: 'No recordings' },
+  showing: { ru: 'Сейчас отображается:', en: 'Now showing:' },
+  live: { ru: 'реальное состояние', en: 'the live state' },
+  replay: { ru: 'запись', en: 'a recording' },
+  frame: { ru: 'кадр', en: 'frame' },
+  of: { ru: 'из', en: 'of' },
+  dateTime: { ru: 'Дата/время:', en: 'Date/time:' },
+  returnHere: { ru: 'Вернуться сюда', en: 'Return here' },
+  stop: { ru: 'Завершить воспроизведение', en: 'Stop playback' },
+  noInterface: { ru: 'в этом моменте интерфейс ещё не существует', en: 'the interface does not exist yet at this moment' },
+  frames: { ru: 'кадров', en: 'frames' },
+  remove: { ru: 'Удалить', en: 'Delete' },
+  failed: { ru: 'Не вышло: ', en: 'Failed: ' },
+  storage: { ru: 'Папка записей недоступна: ', en: 'Recordings folder unavailable: ' },
+  who: { ru: 'Кто', en: 'Who' },
+  agent: { ru: 'агент', en: 'agent' },
+  tool: { ru: 'тул', en: 'tool' },
+  what: { ru: 'Что', en: 'What' },
+  any: { ru: 'что угодно', en: 'anything' },
+  text: { ru: 'текст', en: 'text' },
+  tree: { ru: 'дерево утверждений', en: 'assertion tree' },
+  caseOn: { ru: 'учитывать регистр', en: 'case-sensitive' },
+  listHint: { ru: 'список через запятую; пусто — любой', en: 'comma-separated list; empty — any' },
+  actsHint: { ru: 'акты через запятую; пусто — чтение и запись файлов', en: 'acts, comma-separated; empty — file reads and writes' },
+  textHint: { ru: 'текст', en: 'text' },
+  treeHint: { ru: 'дерево утверждений (TOML) над текстом сообщения', en: 'assertion tree (TOML) over the message text' },
+  dateHint: { ru: 'дата ГГГГ-ММ-ДД', en: 'date YYYY-MM-DD' },
+  timeHint: { ru: 'время ЧЧ:ММ[:СС]', en: 'time HH:MM[:SS]' },
+};
+
+const KINDS = ['wrote', 'agent_appeared', 'tool_appeared', 'agent_gone', 'tool_gone', 'act_called', 'time_reached'];
+const KIND_TITLES = {
+  wrote: { ru: 'Написал', en: 'Wrote' },
+  agent_appeared: { ru: 'Появился агент', en: 'Agent appeared' },
+  tool_appeared: { ru: 'Вызвался тул', en: 'Tool called' },
+  agent_gone: { ru: 'Исчез агент', en: 'Agent gone' },
+  tool_gone: { ru: 'Исчез тул', en: 'Tool gone' },
+  act_called: { ru: 'Вызван акт', en: 'Act called' },
+  time_reached: { ru: 'Наступило время', en: 'Time reached' },
+};
+
+const STYLE = `
+.rt { box-sizing: border-box; padding: var(--sp-3, 12px); display: flex; flex-direction: column; gap: var(--sp-3, 12px);
+  color: var(--ink); font-family: var(--font-ui, inherit); }
+.rt__block { display: flex; flex-direction: column; gap: var(--sp-2, 8px); }
+.rt__head { font-size: 1.15em; }
+.rt__blink { animation: rt-blink 1s steps(2, start) infinite; }
+@keyframes rt-blink { to { visibility: hidden; } }
+.rt__wide > * { width: 100%; }
+.rt__row { display: flex; align-items: center; gap: var(--sp-2, 8px); flex-wrap: wrap; }
+.rt__grow { flex: 1; min-width: 120px; }
+.rt__grow > * { width: 100%; }
+.rt__box { border: 1px solid var(--line); border-radius: var(--radius-sm, 4px); background: var(--bg-sunk, transparent);
+  padding: var(--sp-2, 8px); display: flex; flex-direction: column; gap: var(--sp-1, 4px); max-height: 260px; overflow: auto; }
+.rt__item { display: flex; align-items: center; gap: var(--sp-2, 8px); padding: 2px 4px; border-radius: var(--radius-xs, 3px); }
+.rt__item--hit { outline: 2px solid var(--danger); }
+.rt__item--hit .rt__desc { color: var(--danger); }
+.rt__item--pick { cursor: pointer; }
+.rt__item--pick:hover { background: var(--bg-elev); }
+.rt__item--on { background: var(--bg-elev); font-weight: 600; }
+.rt__desc { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rt__mut { color: var(--ink-mut); font-size: var(--sz-sm, 0.9em); }
+.rt__err { color: var(--danger); font-size: var(--sz-sm, 0.9em); }
+.rt__warn { color: var(--danger); font-size: var(--sz-sm, 0.9em); }
+.rt__mono { font-family: var(--font-mono, monospace); }
+.rt__form { display: flex; flex-direction: column; gap: var(--sp-1, 4px); }
+`;
+
+// модель из кадров: полное состояние и изменения после него
+function fold(frames) {
+  const model = Object.assign({}, frames && frames.i ? frames.i.model : null);
+  for (const p of frames ? frames.p : []) Object.assign(model, p.set);
+  return model;
+}
+
+// «20261030_142233_123» → «2026-10-30 14:22:33.123»
+function niceTime(text) {
+  const m = /^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(?:_(\d{3}))?$/.exec(text || '');
+  return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]}${m[7] ? '.' + m[7] : ''}` : (text || '');
+}
+
+function splitList(text) {
+  return String(text || '').split(',').map((x) => x.trim()).filter(Boolean);
+}
+
+export function mount(host, api) {
+  const { Button, Slider, Toggle, Select, TextField, TextArea } = api.controls;
+  const tx = (k) => api.pick(TX[k]);
+  const el = (tag, cls, parent) => api.el(tag, cls, parent);
+  el('style', null, host).textContent = STYLE;
+  const root = el('div', 'rt', host);
+
+  const leased = [];                 // [контрол, класс] — вернуть в пул в destroy
+  const lease = (Cls) => { const c = Cls.lease(); leased.push([c, Cls]); return c; };
+  const offs = [];                   // свои слушатели на узлах контролов — снять до release
+  const listen = (node, ev, fn) => { node.addEventListener(ev, fn); offs.push(() => node.removeEventListener(ev, fn)); };
+
+  let model = fold(api.module);
+  let myKey = null;                  // ключ этого окна в model.watching
+  let shown = null;                  // последний ответ просмотра: { playback, frame, interface }
+  let recordings = { total: 0, items: [] };
+  let listVersion = null;
+  let dragging = false;
+  let busy = false;
+  let restoring = false;             // окно уже смотрит запись (вкладку открыли заново) — подтянуть кадр
+
+  // --- статус системы ---
+  const sysBlock = el('div', 'rt__block', root);
+  const sysHead = el('div', 'rt__head', sysBlock);
+  const sysRow = el('div', 'rt__wide', sysBlock);
+  const pauseBtn = lease(Button);
+  pauseBtn.mount(sysRow, { label: '', onClick: () => act(model.paused ? 'resume' : 'pause') });
+
+  // --- точки останова ---
+  const bpBlock = el('div', 'rt__block', root);
+  const bpHead = el('div', 'rt__head', bpBlock);
+  const bpBox = el('div', 'rt__box', bpBlock);
+  const form = el('div', 'rt__form', bpBlock);
+  const draft = Object.assign({ kind: 'wrote', who: 'agent', what: 'any', case: false }, (api.state && api.state.draft) || {});
+  const saveDraft = () => api.setState(Object.assign({}, api.state || {}, { draft }));
+  let bpRows = [];                   // [{ toggle, del }]
+  let formControls = [];
+
+  // --- запись ---
+  const recBlock = el('div', 'rt__block', root);
+  const recHead = el('div', 'rt__head', recBlock);
+  const recRow = el('div', 'rt__wide', recBlock);
+  const recBtn = lease(Button);
+  recBtn.mount(recRow, { label: '', onClick: () => act(model.recording ? 'record_stop' : 'record_start') });
+  let dots = 1;
+  const dotsTimer = setInterval(() => { dots = dots % 3 + 1; if (model.recording) paintRecord(); }, 300);
+
+  // --- готовые записи и просмотр ---
+  const listBlock = el('div', 'rt__block', root);
+  const listHead = el('div', 'rt__head', listBlock);
+  const showing = el('div', null, listBlock);
+  const play = el('div', 'rt__block', listBlock);
+  const navRow = el('div', 'rt__row', play);
+  const prevBtn = lease(Button);
+  prevBtn.mount(navRow, { label: '◁', variant: 'ghost' });
+  const sliderBox = el('div', 'rt__grow', navRow);
+  const slider = lease(Slider);
+  slider.mount(sliderBox, { min: 0, max: 1, step: 1, value: 0,
+    onInput: (v) => { dragging = true; paintFrameLabel(Math.round(v)); },
+    onChange: (v) => { dragging = false; call('play_seek', { position: Math.round(v) }).then(take); } });
+  const nextBtn = lease(Button);
+  nextBtn.mount(navRow, { label: '▷', variant: 'ghost' });
+  const closeBtn = lease(Button);
+  closeBtn.mount(navRow, { label: '×', variant: 'ghost', onClick: () => call('play_close').then(take) });
+  const frameLabel = el('div', 'rt__mono', play);
+  const warn = el('div', 'rt__warn', play);
+  const playRow = el('div', 'rt__row', play);
+  const hereBox = el('div', 'rt__grow', playRow);
+  const hereBtn = lease(Button);
+  hereBtn.mount(hereBox, { label: '', onClick: () => act('play_return_here').then(() => { shown = null; paint(); }) });
+  const stopBox = el('div', 'rt__grow', playRow);
+  const stopBtn = lease(Button);
+  stopBtn.mount(stopBox, { label: '', variant: 'ghost', onClick: () => call('play_close').then(take) });
+  const listBox = el('div', 'rt__box', listBlock);
+  const note = el('div', 'rt__err', root);
+
+  // ◁ ▷: щелчок — кадр; удержание — перемотка с ускорением (шаг растёт, пока держат)
+  function holdStep(btn, sign) {
+    let timer = null, held = 0;
+    const tick = async () => {
+      held += 1;
+      const delta = sign * (held < 6 ? 1 : held < 15 ? 3 : held < 30 ? 10 : 30);
+      if (!busy) await call('play_step', { delta }).then(take);
+      timer = setTimeout(tick, held < 6 ? 220 : 90);
+    };
+    const start = (e) => { if (e.button !== undefined && e.button !== 0) return; held = 0; stop(); tick(); };
+    const stop = () => { if (timer) clearTimeout(timer); timer = null; };
+    listen(btn.node, 'pointerdown', start);
+    listen(btn.node, 'pointerup', stop);
+    listen(btn.node, 'pointerleave', stop);
+    listen(btn.node, 'pointercancel', stop);
+    return stop;
+  }
+  const stopPrev = holdStep(prevBtn, -1);
+  const stopNext = holdStep(nextBtn, +1);
+
+  // --- вызовы ---
+  async function call(op, args) {
+    busy = true;
+    try {
+      const r = await api.call(op, args);
+      note.textContent = r && r.status === 'done' ? '' : tx('failed') + ((r && (r.text || r.reason)) || '');
+      return r && r.status === 'done' ? r.value : undefined;
+    } finally {
+      busy = false;
+    }
+  }
+  const act = (op, args) => call(op, args).then((v) => { paint(); return v; });
+
+  // ответ просмотра: { playback, frame, interface } | { playback: null }
+  function take(value) {
+    if (value === undefined) return;
+    if (value && 'playback' in value && value.playback === null) shown = null;
+    else if (value && value.playback) shown = value;
+    paint();
+  }
+
+  async function refreshList() {
+    const value = await call('recordings', { from: 0, count: 200 });
+    if (value) { recordings = value; paintList(); }
+  }
+
+  // --- рисование ---
+  function myWatch() {
+    const w = model.watching || {};
+    return myKey && w[myKey] ? w[myKey] : null;
+  }
+
+  function paintSystem() {
+    sysHead.textContent = tx(model.paused ? 'paused' : 'running');
+    sysHead.classList.toggle('rt__blink', !!model.paused);
+    pauseBtn.update({ label: tx(model.paused ? 'resume' : 'pause'), variant: model.paused ? 'danger' : 'primary' });
+  }
+
+  function paintBreakpoints() {
+    bpHead.textContent = tx('breakpoints');
+    for (const row of bpRows) { Toggle.release(row.toggle); Button.release(row.del); }
+    bpRows = [];
+    bpBox.textContent = '';
+    const list = Array.isArray(model.breakpoints) ? model.breakpoints : [];
+    if (!list.length) { el('div', 'rt__mut', bpBox).textContent = tx('noBreakpoints'); return; }
+    for (const bp of list) {
+      const item = el('div', 'rt__item' + (bp.hit ? ' rt__item--hit rt__blink' : ''), bpBox);
+      const toggle = Toggle.lease();
+      toggle.mount(item, { checked: !!bp.enabled, onToggle: (on) => act('breakpoint_toggle', { id: bp.id, enabled: !!on }) });
+      const desc = el('div', 'rt__desc', item);
+      desc.textContent = api.pick(bp.describe || {});
+      const hits = el('span', 'rt__mut', item);
+      hits.textContent = bp.hits ? `${bp.hits} ${tx('hits')}` : '';
+      const del = Button.lease();
+      del.mount(item, { label: '×', variant: 'ghost', title: tx('remove'), onClick: () => act('breakpoint_remove', { id: bp.id }) });
+      bpRows.push({ toggle, del });
+    }
+  }
+
+  function paintForm() {
+    for (const [c, Cls] of formControls) Cls.release(c);
+    formControls = [];
+    form.textContent = '';
+    const use = (Cls) => { const c = Cls.lease(); formControls.push([c, Cls]); return c; };
+    const row = el('div', 'rt__row', form);
+    const kindBox = el('div', 'rt__grow', row);
+    use(Select).mount(kindBox, { value: draft.kind, options: KINDS.map((k) => ({ value: k, label: api.pick(KIND_TITLES[k]) })),
+      onChange: (v) => { draft.kind = v; saveDraft(); paintForm(); } });
+    const field = (key, hint) => {
+      const box = el('div', 'rt__wide', form);
+      use(TextField).mount(box, { value: draft[key] || '', placeholder: hint, onInput: (v) => { draft[key] = v; saveDraft(); } });
+    };
+    if (draft.kind === 'wrote') {
+      const r = el('div', 'rt__row', form);
+      const whoBox = el('div', 'rt__grow', r);
+      use(Select).mount(whoBox, { value: draft.who, options: [{ value: 'agent', label: tx('agent') }, { value: 'tool', label: tx('tool') }],
+        onChange: (v) => { draft.who = v; saveDraft(); } });
+      const whatBox = el('div', 'rt__grow', r);
+      use(Select).mount(whatBox, { value: draft.what, options: ['any', 'text', 'tree'].map((w) => ({ value: w, label: tx(w) })),
+        onChange: (v) => { draft.what = v; saveDraft(); paintForm(); } });
+      field('list', tx('listHint'));
+      if (draft.what === 'text') {
+        field('text', tx('textHint'));
+        use(Toggle).mount(el('div', null, form), { checked: !!draft.case, label: tx('caseOn'), onToggle: (on) => { draft.case = !!on; saveDraft(); } });
+      }
+      if (draft.what === 'tree') {
+        const box = el('div', 'rt__wide', form);
+        use(TextArea).mount(box, { value: draft.tree || '', placeholder: tx('treeHint'), onInput: (v) => { draft.tree = v; saveDraft(); } });
+      }
+    } else if (draft.kind === 'act_called') {
+      field('list', tx('actsHint'));
+    } else if (draft.kind === 'time_reached') {
+      field('date', tx('dateHint'));
+      field('time', tx('timeHint'));
+    } else if (draft.kind !== 'agent_appeared') {
+      field('list', tx('listHint'));
+    }
+    const addBox = el('div', 'rt__wide', form);
+    use(Button).mount(addBox, { label: tx('add'), variant: 'ghost', onClick: () => act('breakpoint_add', params()) });
+  }
+
+  function params() {
+    const p = { kind: draft.kind };
+    const list = splitList(draft.list);
+    if (draft.kind === 'wrote') {
+      p.who = draft.who; p.what = draft.what;
+      if (list.length) p.list = list;
+      if (draft.what === 'text') { p.text = draft.text || ''; p.case = !!draft.case; }
+      if (draft.what === 'tree') p.tree = draft.tree || '';
+    } else if (draft.kind === 'time_reached') {
+      if (draft.date) p.date = draft.date.trim();
+      if (draft.time) p.time = draft.time.trim();
+    } else if (draft.kind !== 'agent_appeared' && list.length) {
+      p.list = list;
+    }
+    return p;
+  }
+
+  function paintRecord() {
+    const on = !!model.recording;
+    recHead.textContent = tx(on ? 'recordingNow' : 'notRecording');
+    recHead.classList.toggle('rt__blink', on);
+    recBtn.update({ label: on ? `🔴 ${tx('record')}${'.'.repeat(dots)}` : `⭕ ${tx('record')}`, variant: on ? 'danger' : 'primary' });
+    const storage = model.storage;
+    if (storage && storage.ok === false) note.textContent = tx('storage') + (storage.reason || '');
+  }
+
+  function paintFrameLabel(position) {
+    const f = shown && shown.frame;
+    if (!f) { frameLabel.textContent = ''; return; }
+    const pos = position === undefined ? f.position : position;
+    const time = position === undefined ? niceTime(f.time) : '…';
+    frameLabel.textContent = `${tx('dateTime')} ${time} · ${tx('frame')} ${pos + 1} ${tx('of')} ${f.count}`;
+  }
+
+  function paintPlayback() {
+    const watching = myWatch();
+    if (!watching) shown = null;                     // окно вышло из записи (кнопкой вкладки, плашкой gui, gone)
+    if (watching && !shown && !restoring) {
+      restoring = true;
+      call('play_seek', { position: watching.at }).then((v) => { restoring = false; take(v); });
+    }
+    const replay = !!(watching && shown);
+    showing.textContent = `${tx('showing')} ${tx(replay ? 'replay' : 'live')}`;
+    showing.classList.toggle('rt__blink', replay);
+    play.style.display = replay ? '' : 'none';
+    if (!replay) return;
+    const f = shown.frame;
+    if (!dragging) slider.update({ min: 0, max: Math.max(1, f.count - 1), value: f.position });
+    paintFrameLabel();
+    const missing = shown.interface && shown.interface.exists === false;
+    warn.textContent = missing ? `⚠ ${tx('noInterface')}` : '';
+    hereBtn.update({ label: tx('returnHere'), disabled: missing });
+    stopBtn.update({ label: tx('stop') });
+  }
+
+  function paintList() {
+    listHead.textContent = tx('recordings');
+    listBox.textContent = '';
+    const watching = myWatch();
+    if (!recordings.items.length) { el('div', 'rt__mut', listBox).textContent = tx('noRecordings'); return; }
+    for (const r of recordings.items) {
+      const on = watching && watching.recording === r.id;
+      const item = el('div', 'rt__item rt__item--pick' + (on ? ' rt__item--on' : ''), listBox);
+      const desc = el('div', 'rt__desc', item);
+      desc.textContent = `${r.recording ? '● ' : ''}${r.id}`;
+      const meta = el('span', 'rt__mut', item);
+      meta.textContent = `${niceTime(r.started)} · ${r.frames} ${tx('frames')}`;
+      const del = el('span', 'rt__mut', item);
+      del.textContent = '×';
+      del.title = tx('remove');
+      item.addEventListener('click', (e) => {
+        if (e.target === del) { act('recording_delete', { recording: r.id }); return; }
+        restoring = true;                            // ответ сам принесёт кадр — не дотягивать по модели
+        call('play_open', { recording: r.id }).then((v) => { restoring = false; take(v); });
+      });
+    }
+  }
+
+  function paint() {
+    paintSystem();
+    paintBreakpoints();
+    paintRecord();
+    paintPlayback();
+    paintList();
+  }
+
+  function onModel() {
+    const version = model.recordings ? model.recordings.version : null;
+    if (version !== listVersion) { listVersion = version; refreshList(); }
+    paint();
+  }
+
+  const offState = api.on('state', (ev) => { model = fold(ev); onModel(); });
+  const offLang = api.on('lang', () => { paintForm(); paint(); });
+  call('whoami').then((v) => { if (v) { myKey = v.window; paint(); } });
+  paintForm();
+  onModel();
+
+  return {
+    destroy() {
+      offState(); offLang();
+      clearInterval(dotsTimer);
+      stopPrev(); stopNext();
+      for (const off of offs) off();
+      for (const row of bpRows) { Toggle.release(row.toggle); Button.release(row.del); }
+      for (const [c, Cls] of formControls) Cls.release(c);
+      for (const [c, Cls] of leased) Cls.release(c);
+    },
+  };
+}

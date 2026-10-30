@@ -1339,6 +1339,7 @@ critical = true
 critical = false
 
 [recorder.files]
+".gui/custom_tabs/timeline/tab.toml" = "bf11924b645ce0954bc92f38c4cc3574"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "breakpoints/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "breakpoints/base.py" = "049153b20e659e9d42a93cfbeaf5a124"
@@ -1347,12 +1348,12 @@ critical = false
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "handlers/lifecycle.py" = "13a579e6e515f4c06bf9cc87913838bf"
 "main.py" = "6941d338e1a84209ec781d4843ee95c2"
-"model.py" = "a2234097d625a2c5a18f700b6be733e2"
-"playback.py" = "346732bcb1acc57a25ec11a38cdd65c7"
+"model.py" = "9b8eb518ccca7f68a1f4a01bc7c3e9e6"
+"playback.py" = "657f7e11e5034065ffd53131fbd71bb4"
 "public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "public/api.py" = "01ee5d60450b1613c0ab2a1beec30c05"
 "public/playback.py" = "2fea0e1f9d44fef07b78368a083f1d35"
-"public/tabs.py" = "10fc8f42f6b782af8913cde19ce8ce53"
+"public/tabs.py" = "a59c65dee6f82112caafbad5b655d221"
 "recording.py" = "2fe32bdedb840df17a7e561e1484ccd6"
 "schema.py" = "331aa6c9999145f1287898f350b8aeb4"
 "seek.py" = "72a5f6079625ef18b27200e4397d30ef"
