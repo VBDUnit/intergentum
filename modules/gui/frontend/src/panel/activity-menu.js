@@ -12,7 +12,10 @@
 
    Тема меню — как у страницы (source — корень документа с data-theme): в тёмной теме меню тёмное. Меню узелка
    (владелец, 13.10.2026): узелок растворился, пока его меню открыто, — меню закрывается само (только меню этой
-   активности). */
+   активности).
+
+   Выделен текст в ленте под курсором — первым пунктом «Копировать» (с разделителем): правый щелчок по ноде графа
+   браузерное меню не показывает (его гасит движок), а копировать выделенное из ленты нужно (владелец, 30.10). */
 
 import { ContextMenu } from '../../vendor/controls/l4/contextmenu.js';
 import { Bus } from '../core/bus.js';
@@ -37,12 +40,30 @@ export function createActivityMenu(panel, mirror, { openSettings = null, menuCat
 
   const errorNote = (e) => t(e === 'no_function' ? M.noFunction : e === 'timeout' ? M.timeout : M.failed);
 
+  // Текст, выделенный в той ленте, над которой щёлкнули (x, y — экранные), или '' — копировать нечего
+  function selectedTextAt(x, y) {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return '';
+    const at = document.elementFromPoint(x, y);
+    const feed = at && at.closest ? at.closest('.fv') : null;
+    const node = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+    if (!feed || !node || !feed.contains(node)) return '';
+    return String(sel);
+  }
+  // Копирование выделенного: как Ctrl+C (команда браузера по текущему выделению — с разметкой); браузер отказал —
+  // запись текста в буфер.
+  function copyText(text) {
+    const done = document.execCommand('copy');
+    if (!done && navigator.clipboard) navigator.clipboard.writeText(text).catch((e) => console.warn('[меню] буфер обмена не принял текст:', e && e.message));
+  }
+
   // пункты меню m; пункты модулей — заново из каталога (модуль мог прислать другое дерево)
   function items(m) {
     const a = mirror.byId.get(m.id);
     const nature = mirror.A.kind[a] === KIND.TOOL ? 'tool' : 'agent';
     m.modules = menuCatalog ? menuCatalog.forActivity(m.id, nature, mirror.A.toolName[a]) : [];
     const own = [
+      ...(m.copy ? [{ id: 'copy', label: t(M.copy), shortcut: 'Ctrl+C' }, { kind: 'divider' }] : []),
       { kind: 'header', label: activityLook(mirror.A, a).title },
       { id: 'open', label: t(M.open) },
       { id: 'pin', label: t(M.openPinned) },
@@ -59,7 +80,8 @@ export function createActivityMenu(panel, mirror, { openSettings = null, menuCat
 
   function onSelect(m, cmd) {
     const id = m.id;
-    if (cmd === 'open') panel.open('activity', id);
+    if (cmd === 'copy') copyText(m.copy);
+    else if (cmd === 'open') panel.open('activity', id);
     else if (cmd === 'pin') panel.open('activity', id, { pin: true });
     else if (cmd === 'fly') Bus.emit('open', { kind: 'activity', id }, 'menu');
     else if (cmd === 'settings' && openSettings) openSettings(id);
@@ -72,7 +94,7 @@ export function createActivityMenu(panel, mirror, { openSettings = null, menuCat
   return function openActivityMenu(id, x, y) {
     const a = mirror.byId.get(id);
     if (a === undefined) return;
-    const m = { id, answers: new Map(), modules: [] };
+    const m = { id, answers: new Map(), modules: [], copy: selectedTextAt(x, y) };
     cur = m;
     ContextMenu.open({
       x, y, source: document.documentElement, items: items(m),

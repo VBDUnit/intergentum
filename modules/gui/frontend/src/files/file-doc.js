@@ -216,6 +216,7 @@ export function createFileDoc({ id, name, first, els, files, commands, uploads, 
     clearBanner();
     recomputeDirty();
     syncTools(); flash(FT.reloaded);
+    check();   // кадр дерева, пришедший во время чтения, check пропустил (reading) — диск мог смениться ещё раз
   }
   // Кадр дерева тронул файл: mtime НОВЕЕ того, что знаю я, — чужая правка. Не «не равно»: ответ на свою запись приходит
   // раньше кадра, и дерево какое-то время показывает старое время — это не правка снаружи.
@@ -234,6 +235,7 @@ export function createFileDoc({ id, name, first, els, files, commands, uploads, 
         if (!alive) return;
         if (v) Object.assign(info, { mtime: v.mtime, size: v.size, expect: v.expect });
         clearBanner(); syncTools();
+        if (v) check();   // диск мог смениться, пока читали
       } },
     ]);
   }

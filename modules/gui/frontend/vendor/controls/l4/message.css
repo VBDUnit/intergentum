@@ -408,22 +408,33 @@
   border-radius: var(--radius-xs, var(--radius-sm));
 }
 
-/* ── Свёрнутая группа служебных ────────────────────────────────
+/* ── Группа сообщений (служебные и свои — одна механика) ─────────
  * Синтетический стабильный якорь: группа определяется НАЧАЛОМ, не
- * диапазоном (НЕЛЬЗЯ-7), поэтому пополнение её не пересобирает. */
+ * диапазоном (НЕЛЬЗЯ-7), поэтому пополнение её не пересобирает.
+ *
+ * Свёрнутая — одна плашка на всю полосу ленты. Развёрнутая — КОНТЕЙНЕР:
+ * строки виртуальные (каждая — свой абсолютный узел Reel), вложить их в
+ * один DOM-узел нельзя, поэтому он рисуется кусками: плашка — шапка
+ * (скругление сверху), каждый житель — фон своей строки на всю её высоту
+ * вместе с зазором (::before), последний — низ со скруглением. Куски
+ * стыкуются без щелей, сообщения стоят внутри с отступом --msg-grp-pad. */
 .ctrl-msg-svc {
   display: flex;
-  justify-content: center;
   box-sizing: border-box;
   padding: 0 var(--feed-gutter) var(--msg-gap) var(--feed-pad-x);
 }
 .ctrl-msg-svc__plate {
   display: flex;
   align-items: center;
-  gap: var(--msg-svc-gap);
-  padding: var(--msg-svc-pad);
-  border-radius: var(--radius-round);
-  background: color-mix(in oklab, transparent, var(--ink) 7%);
+  flex: 1 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+  gap: var(--fold-gap);
+  padding: var(--fold-pad);
+  padding-left: calc(var(--msg-grp-pad) + var(--fold-pad-x));
+  line-height: var(--feed-line-h);
+  border-radius: var(--nature-agent-radius);
+  background: var(--msg-grp-bg);
   font-family: var(--font-mono);
   font-size: var(--sz-xs);
   color: var(--ink-mut);
@@ -431,26 +442,63 @@
   user-select: none;
   transition: background var(--chunk-fb-press-out) linear;
 }
-.ctrl-msg-svc__plate:hover {
-  background: color-mix(in oklab, transparent, var(--ink) 12%);
-}
+.ctrl-msg-svc__plate:hover { background: var(--msg-grp-bg-hover); }
 .ctrl-msg-svc__plate:active {
-  background: color-mix(in oklab,
-    color-mix(in oklab, transparent, var(--ink) 12%), var(--press-ink) var(--press-mix));
+  background: color-mix(in oklab, var(--msg-grp-bg-hover), var(--press-ink) var(--press-mix));
   transition-duration: 0ms;
 }
 .ctrl-msg-svc__plate:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
+.ctrl-msg-svc__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* Шеврон крутится transform-ом — layout не трогается. */
 .ctrl-msg-svc__chev {
   display: inline-block;
   transition: transform var(--msg-svc-chev-dur) ease-out;
 }
-.ctrl-msg-svc[data-expanded] .ctrl-msg-svc__chev {
-  transform: rotate(90deg);
+.ctrl-msg-svc[data-expanded] .ctrl-msg-svc__chev { transform: rotate(90deg); }
+/* Развёрнута: шапка без нижнего зазора и нижнего скругления — дальше тело. */
+.ctrl-msg-svc[data-expanded] { padding-bottom: 0; }
+.ctrl-msg-svc[data-expanded] .ctrl-msg-svc__plate {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
 }
+/* Тело контейнера: фон строки жителя на всю её высоту (с зазором до соседа). */
+.ctrl-msg[data-ingroup]::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--feed-pad-x);
+  right: var(--feed-gutter);
+  background: var(--msg-grp-bg);
+  pointer-events: none;
+}
+.ctrl-msg[data-ingroup='last'] { padding-bottom: calc(var(--msg-grp-pad) + var(--msg-gap)); }
+.ctrl-msg[data-ingroup='last']::before {
+  bottom: var(--msg-gap);
+  border-bottom-left-radius: var(--nature-agent-radius);
+  border-bottom-right-radius: var(--nature-agent-radius);
+}
+/* Сообщения — внутри контейнера: отступ с обеих сторон поверх обычных. */
+.ctrl-msg[data-ingroup] {
+  padding-left:  calc(var(--feed-pad-x) + var(--msg-grp-pad));
+  padding-right: calc(var(--feed-gutter) + var(--msg-grp-pad));
+}
+.ctrl-msg[data-ingroup][data-side='end'] {
+  padding-left: calc(var(--feed-pad-x) + var(--msg-indent) + var(--msg-grp-pad));
+}
+.ctrl-msg[data-ingroup][data-side='start'] {
+  padding-right: calc(var(--feed-gutter) + var(--msg-indent) + var(--msg-grp-pad));
+}
+.ctrl-feed[data-narrow] .ctrl-msg[data-ingroup][data-side='end']   { padding-left:  calc(var(--feed-pad-x) + var(--msg-grp-pad)); }
+.ctrl-feed[data-narrow] .ctrl-msg[data-ingroup][data-side='start'] { padding-right: calc(var(--feed-gutter) + var(--msg-grp-pad)); }
 
 /* Развёрнутая служебка: та же строка сообщения, но тише остальных —
    она служебная и не должна конкурировать с разговором. */

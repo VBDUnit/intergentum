@@ -63,6 +63,7 @@ export function weightOf(item) {
 
 // Добор высот целиком — только для коротких списков (см. _rebuildWindow).
 const PROBE_MAX = 32;
+const RO_BORDER = {box: 'border-box'};
 
 export class Reel {
   constructor(opts) {
@@ -413,7 +414,11 @@ export class Reel {
   _watch(node) {
     if (!this._ro) return;
     this._awaiting.add(node);
-    this._ro.observe(node);   // первый размер наблюдатель шлёт сам
+    // border-box: высота строки — с её отступами (зазор до соседа живёт в
+    // padding). По умолчанию наблюдатель смотрит content-box и молчит, когда
+    // меняется только padding — так отвалилась шапка развёрнутой группы
+    // (нижний зазор плашки снят, а высота строки осталась старой, Л-39).
+    this._ro.observe(node, RO_BORDER);   // первый размер наблюдатель шлёт сам
   }
 
   // Л-18: колбэк наблюдателя — после раскладки, до отрисовки. Высоты строк
@@ -1126,15 +1131,23 @@ export class Reel {
     this.htree.fill(0);
     this.hknown = 0; this.htotal = 0;
   }
-  // Окно → кэш: измеренные высоты жителей. O(окно), без аллокаций.
+  // Окно → кэш: ИЗМЕРЕННЫЕ высоты жителей. O(окно), без аллокаций.
+  // Л-39: в heights[] лежат и оценки (засев средним до первого наблюдения),
+  // а в кэш — только замер. Признак замера — _nodeH: пишется на наблюдении,
+  // стирается при возврате узла в пул. Иначе оценка считалась известной
+  // высотой: тумб «точный» по средним, а на пересборке окна (драг тумба —
+  // каждый кадр) кэш качался между средним и замером — высота тумба скакала,
+  // перевод доли в пиксель промахивался.
   _hpxSyncWindow(n) {
     if (this._hpxN !== this.count) return;
     const f = this.first, hp = this.hpx;
     for (let k = 0; k < n; k++) {
-      const h = this.heights[k];
-      if (!(h > 0)) continue;
       const i = f + k;
       if (i >= this._hpxN) break;
+      const m = this.mounted.get(i);
+      if (!m) continue;
+      const h = this._nodeH.get(m.node || m);
+      if (!(h > 0)) continue;
       const old = hp[i];
       if (Math.abs(h - old) <= 0.05) continue;
       if (old === 0) this.hknown++;
@@ -1474,8 +1487,12 @@ export class Reel {
       // Истина о высоте — на узле. Есть принятая — ставим её, даже если
       // ячейка уже чем-то заполнена (пересборка могла переложить в неё
       // значение соседа). Нет — засев оценкой до первого наблюдения.
+      // Л-39: до первого наблюдения — высота из кэша строк, и только если
+      // её нет — среднее. Раньше всегда среднее, и оно затирало в кэше
+      // настоящую высоту (см. _hpxSyncWindow).
       const known = this._nodeH.get(node);
       if (known !== undefined) this.heights[i - first] = known;
+      else if (i < this._hpxN && this.hpx[i] > 0) this.heights[i - first] = this.hpx[i];
       else if (this.heights[i - first] === 0) this.heights[i - first] = avg;
     }
     this._recomputeOffsets();

@@ -84,7 +84,8 @@ class ToolIntents:
         async def run():
             status, reason, text, value = await job()
             notice = {'request': command.request_id, 'status': status, 'reason': reason, 'text': text, 'value': value}
-            self._server.broadcaster.send_personal(command.session, channel.notice(None, 'command_result', notice))
+            self._server.broadcaster.send_result(command.session, command.request_id,
+                                                 channel.notice(None, 'command_result', notice))
         self._server.spawn(run(), f'gui-command:{command.request_id}')
         return None
 
