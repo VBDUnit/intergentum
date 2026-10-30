@@ -57,8 +57,31 @@ export function createFeedModels(mirror, commands = null, colors = null) {
     },
   });
 
+  // Фаза генерации агента (модуль инференса, решение владельца 30.10): полулокальная мета активности агента
+  // inference.phase — preparing | sending | prefill | receiving | waiting_retry, нет ключа — не генерирует;
+  // inference.phase_progress — доля 0…1, если провайдер её даёт. → { phase, progress } | null
+  function phaseOf(id) {
+    const a = mirror.byId.get(id);
+    const meta = a === undefined ? null : mirror.A.meta[a];
+    if (!meta) return null;
+    let phase = null, progress = null;
+    for (const e of meta) {
+      if (e[2] !== 'inference') continue;
+      if (e[1] === 'inference.phase' && typeof e[3] === 'string') phase = e[3];
+      else if (e[1] === 'inference.phase_progress' && typeof e[3] === 'number') progress = Math.max(0, Math.min(1, e[3]));
+    }
+    return phase ? { phase, progress } : null;
+  }
+  // fn() — у активности поменялось что-то из записи (мета в том числе), она родилась или мир собран заново
+  function watchActivity(id, fn) {
+    return mirror.watch((ch) => {
+      const a = mirror.byId.get(id);
+      if (ch.resets || (a !== undefined && (ch.attr.includes(a) || ch.created.includes(a) || ch.died.includes(a)))) fn();
+    });
+  }
+
   return {
-    bodies, uploads, who,
+    bodies, uploads, who, phaseOf, watchActivity,
     colors,                      // цвета активностей (activity-color.js): тон ленты — цвет её активности
     /* Модель ленты активности (подписка на зеркало — при первом взятии). */
     acquire(id) {

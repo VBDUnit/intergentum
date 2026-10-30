@@ -4,6 +4,7 @@
 файла); вкладки, меню, палитры, рассказы и анонсы — намерениями; обязательная процедура вызова (`no_function`,
 `failed`, срок ответа меню); зона и рубильник оператора; своя вкладка «Внешний вид» пишет мету `gui.*`;
 «Завершить немедленно» — ручкой ядра."""
+import asyncio
 import importlib
 import os
 
@@ -55,6 +56,26 @@ class ScanTest(ContributionsCase):
                           (PROBE, 'tool_views/grabby')])
         bad = next(n for n in invalid if n.payload['file'] == 'subtitles/lines.toml')
         self.assertIn('sunset', bad.payload['reason'], 'строка с незнакомым признаком кадра не берётся, остальные — да')
+
+    async def test_lists_asked_before_the_scan_wait_for_it(self):
+        """Окно открывается раньше, чем кончился скан `.gui` (он идёт по «все модули загружены»), и сразу спрашивает
+        палитры, вкладки и меню. Ответ — по собранному набору, а не пустой: переспрашивать окну не по чему (найдено
+        вживую 30.10: кнопок палитр ролей и скиллов не было до перезагрузки страницы)."""
+        found = self.state.CONTRIBUTIONS
+        self.state.CONTRIBUTIONS = None
+        self.state.SCANNED.clear()
+        try:
+            asks = [asyncio.ensure_future(self.done(name, language='ru'))
+                    for name in ('palette_list', 'activity_tabs', 'activity_menu_groups')]
+            await asyncio.sleep(0.3)
+            self.assertFalse(any(ask.done() for ask in asks), 'список отдан до конца скана — окно получило бы пустой')
+            self.state.CONTRIBUTIONS = found
+            self.state.SCANNED.set()
+            palettes, tabs, groups = await asyncio.wait_for(asyncio.gather(*asks), 10)
+            self.assertTrue(palettes['palettes'] and tabs['tabs'] and groups['groups'], 'после скана — полный набор')
+        finally:
+            self.state.CONTRIBUTIONS = found
+            self.state.SCANNED.set()
 
     async def test_tabs_menus_palettes_about_announcements(self):
         tabs = (await self.done('activity_tabs', language='ru'))['tabs']

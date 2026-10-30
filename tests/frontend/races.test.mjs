@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+// Гонки «ответ команды ↔ кадры ↔ уведомления»: ответы приходят в порядке готовности, а не отправки; уведомление может
+// обогнать кадр и наоборот. Всё решается по состоянию и номерам вопросов.
+// Запуск: node tests/frontend/races.test.mjs
+import { INTENT, NOTICE } from '../../modules/gui/frontend/src/stream/command/schema.js';
+import { KIND } from '../../modules/gui/frontend/src/world/world.js';
+import { createLinksState } from '../../modules/gui/frontend/src/links/links-state.js';
+import { createMessageReach } from '../../modules/gui/frontend/src/links/message-reach.js';
+import { createMenuCatalog } from '../../modules/gui/frontend/src/activity-menu/menu-catalog.js';
+
+let failed = 0;
+const check = (cond, what, detail) => { if (!cond) { failed++; console.log('FAIL', what, detail ?? ''); } else console.log('ok  ', what); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Зеркало: два агента в слотах 0 и 1; watch / listen — ручные.
+function fakeMirror() {
+  const A = { present: [1, 1], kind: [KIND.AGENT, KIND.AGENT], id: ['ag_a', 'ag_b'], flags: [1, 1] };
+  const watchers = new Set(), listeners = new Set();
+  return {
+    A, byId: new Map([['ag_a', 0], ['ag_b', 1]]), alive: (a) => (A.flags[a] & 1) === 1,
+    watch(fn) { watchers.add(fn); return () => watchers.delete(fn); },
+    listen(kind, fn) { if (kind === 'notice') listeners.add(fn); return () => listeners.delete(fn); },
+    change(ch) { for (const fn of [...watchers]) fn({ world: false, created: [], gone: [], died: [], ...ch }); },
+    notice(kind, value) { for (const fn of [...listeners]) fn({ kind, value }); },
+  };
+}
+// Команды: каждый вопрос ждёт, пока тест не ответит на него сам (по номеру, в любом порядке).
+function fakeCommands() {
+  const asked = [];
+  return {
+    asked,
+    send(intent, args) { return new Promise((resolve) => asked.push({ intent, args, resolve })); },
+    answer(i, value) { asked[i].resolve({ status: 'done', reason: null, text: null, value }); },
+  };
+}
+
+// 1. Ожидания — уведомлением при подключении, РАНЬШЕ первого кадра; новый мир их не стирает.
+{
+  const m = fakeMirror(), c = fakeCommands();
+  const links = createLinksState(m, c);
+  m.notice(NOTICE.WAITS, { list: [{ tool: 'tool_x', from: 'ag_a', target: 'ag_b' }] });
+  m.change({ world: true, created: [0, 1] });
+  check(links.waits.has('tool_x'), 'ожидания пережили первый кадр нового мира');
+  links.destroy();
+}
+
+// 2. Права: ответ старой пачки, пришедший после ответа новой, не затирает свежие права.
+{
+  const m = fakeMirror(), c = fakeCommands();
+  const links = createLinksState(m, c);
+  m.change({ created: [0] });
+  await sleep(150);                                         // пачка 1
+  m.notice(NOTICE.GRANTS_CHANGED, { activity: 'ag_a' });
+  await sleep(150);                                         // пачка 2
+  check(c.asked.length === 2, 'две пачки вопросов', c.asked.length);
+  c.answer(1, { rights: { ag_a: { any: false, targets: ['ag_b'] } } });   // свежий — первым
+  await sleep(0);
+  c.answer(0, { rights: { ag_a: { any: true, targets: [] } } });         // устаревший — позже
+  await sleep(0);
+  const r = links.rights.get('ag_a');
+  check(r && r.any === false && r.targets.has('ag_b'), 'права — из последнего вопроса, не из последнего ответа', JSON.stringify(r && { any: r.any }));
+  links.destroy();
+}
+
+// 3. «Кому может писать» GUI: то же для перечня.
+{
+  const m = fakeMirror(), c = fakeCommands();
+  const reach = createMessageReach(m, c);
+  reach.of('ag_a');
+  await sleep(200);
+  m.notice(NOTICE.GRANTS_CHANGED, { activity: 'ag_a' });
+  await sleep(200);
+  check(c.asked.length === 2, 'два вопроса перечня', c.asked.length);
+  c.answer(1, { targets: ['ag_b'] });
+  await sleep(0);
+  c.answer(0, { targets: [] });
+  await sleep(0);
+  check(JSON.stringify(reach.of('ag_a')) === '["ag_b"]', 'перечень — из последнего вопроса', JSON.stringify(reach.of('ag_a')));
+  reach.destroy();
+}
+
+// 4. Каталог меню: «набор изменился», пока вопрос в пути, — ответ старого вопроса не применяется.
+{
+  const m = fakeMirror(), c = fakeCommands();
+  const menu = createMenuCatalog(m, c);
+  check(c.asked.length === 1 && c.asked[0].intent === INTENT.ACTIVITY_MENU_GROUPS, 'каталог меню спросил группы');
+  m.notice(NOTICE.MENU_GROUPS_CHANGED, {});
+  check(c.asked.length === 2, 'после «набор изменился» — новый вопрос, а не прежний', c.asked.length);
+  const item = (id) => ({ module: 'mod', group: 'g', order: 1, items: [{ id, title: { ru: id, en: id }, for: ['agent'] }] });
+  c.answer(1, { groups: [item('new')] });
+  await sleep(0);
+  c.answer(0, { groups: [item('old')] });
+  await sleep(0);
+  const rows = menu.forActivity('ag_a', 'agent', null);
+  check(rows.length === 1 && rows[0].items[0].id === 'new', 'в каталоге — набор после изменения', JSON.stringify(rows));
+}
+
+console.log(failed ? `\nПРОВАЛЕНО: ${failed}` : '\nвсё прошло');
+process.exit(failed ? 1 : 0);

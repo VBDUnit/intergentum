@@ -7,9 +7,11 @@ import { defineTexts } from '../../core/lang/index.js';
 export const feedTexts = defineTexts('feed', {
   placeholder: { en: 'Message…', ru: 'Сообщение…' },
   thinking: { en: 'Thinking', ru: 'Размышление' },   // заголовок складки размышлений модели
-  // заголовки спойлеров служебного (chunks.js): роль — просто её имя; {name} — имя навыка, тула
-  foldSkill: { en: 'skill: {name}', ru: 'навык: {name}' },
-  foldRights: { en: 'tool rights', ru: 'права на тул' },
+  // заголовки спойлеров служебного (chunks.js); {name} — имя роли, навыка, тула
+  groupRole: { en: 'Role: {name}', ru: 'Роль: {name}' },
+  groupSkill: { en: 'Skill: {name}', ru: 'Навык: {name}' },
+  foldRight: { en: 'tool right', ru: 'право на инструмент' },
+  foldDeny: { en: 'tool denial', ru: 'запрет на инструмент' },
   foldCall: { en: 'call: {name}', ru: 'вызов: {name}' },
   foldCallAny: { en: 'tool call', ru: 'вызов тула' },
   send: { en: 'Send (Enter)', ru: 'Отправить (Enter)' },
@@ -22,6 +24,11 @@ export const feedTexts = defineTexts('feed', {
   phaseSend: { en: 'Sending…', ru: 'Отправка…' },
   phaseWait: { en: 'Delivered · the agent is preparing an answer', ru: 'Доставлено · агент готовит ответ' },
   phaseDelivered: { en: 'Delivered', ru: 'Доставлено' },
+  // фаза генерации агента после доставки (мета модуля инференса inference.phase); {progress} — « · 45 %» или пусто
+  phasePreparing: { en: 'The agent is preparing the request{progress}', ru: 'Агент готовит запрос{progress}' },
+  phaseSendingModel: { en: 'Sending to the model{progress}', ru: 'Отправка модели{progress}' },
+  phasePrefill: { en: 'The model is reading the context{progress}', ru: 'Модель читает контекст{progress}' },
+  phaseRetry: { en: 'The model did not answer — retrying{progress}', ru: 'Модель не ответила — повтор{progress}' },
   // вложение не загрузилось: {name} — имя файла, {reason} — причина
   uploadFailed: { en: '{name} was not uploaded: {reason}.', ru: '{name} не загрузился: {reason}.' },
   // причины отказа (коды бекенда и канала команд); незнакомый код — 'reason.other' с текстом бекенда или кодом

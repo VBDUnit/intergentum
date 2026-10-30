@@ -17,25 +17,27 @@
    думает»), только пока размышление — последний чанк сообщения и сообщение ещё пишется (полулокальная мета инференса
    inference.token_receiving = true); иначе — закрыта.
 
-   Служебное — под спойлер, свёрнутый по умолчанию (владелец, 29.10). Признаки — только мета, текст не разбирается:
-   - роль: проза и права роли (полулокальная мета модуля ролей role) — заголовок «имя роли»;
-   - навык: проза и права навыка (мета skill_name) — «навык: имя»;
-   - прочие права на тул (глобальная type = tool) — «права на тул»;
+   Служебное — под спойлер, свёрнутый по умолчанию (владелец, 29.10 и 30.10). Признаки — мета:
+   - пачка роли (полулокальная мета модуля ролей role: проза роли, её права и запреты) — одна группа ленты (опция
+     group либы, Л-39) с заголовком «Роль: имя»; пачка навыка (мета skill_name) — группа «Навык: имя». Группу даёт
+     lm.meta.group = [код, имя] (feed-view.js);
+   - право на тул (глобальная type = tool) — свой спойлер «право на инструмент», запрет — «запрет на инструмент».
+     Запрет отличается только текстом права: это строгий YAML ядра (формат права, навык tool-rights) с ключом верхнего
+     уровня deny: true — его и смотрим (одна строка формата, не текст модели; меты запрета у модуля ролей нет);
    - вызов тула: чанк поля tool_calls (мета инференса inference.field) — только он; текстовый вызов — сообщение, под
      которым стоят слоты ответов распознавателя (мета answer, recognizer.tool) — все его текстовые чанки. Имена тулов
      для заголовка — из слотов: calls (их собирает модель ленты, feed-model.js).
    Спойлер — складка либы нашими маркерами FOLD_OPEN «код|имя» … FOLD_CLOSE (chunk-types.js); у сообщения-слота имя тула
    — lm.meta.answerTool, у вызова — lm.meta.calls.
 
-   Запасной путь (владелец, 29.10): модель прислала размышление тегами прямо в тексте (<think>…</think>, <thinking>…) —
-   складка по этим тегам (chunk-types.js). Сообщение уже не пишется, а тег не закрыт — закрывается здесь, иначе
-   складка мигала бы вечно. Основной путь — вынос размышления модулем инференса. */
+   Теги размышлений в тексте модели (<think>…) разбирает модуль инференса: размышление приходит чанком с метой
+   inference.field = thinking (решение владельца 30.10: фронтенд текст модели не разбирает). */
 
 import { AUTHOR } from '../../world/world.js';
 
 export const THINK_OPEN = '\uE000fmaos-think\uE001';
 export const THINK_CLOSE = '\uE000/fmaos-think\uE001';
-// спойлер служебного: захват — «код|имя» (role | skill | rights | call); заголовок по нему — chunk-types.js
+// спойлер служебного: захват — «код|имя» (right | deny | call); заголовок по нему — chunk-types.js
 export const FOLD_OPEN = '\uE000fmaos-fold:*\uE001';
 export const FOLD_CLOSE = '\uE000/fmaos-fold\uE001';
 const foldOpen = (code, name) => FOLD_OPEN.replace('*', `${code}|${String(name || '').replace(/[\uE000\uE001|]/g, '')}`);
@@ -50,14 +52,22 @@ export function answerToolOf(m) {
   const tool = metaValue(m, 'recognizer.tool', 'recognizer');
   return typeof tool === 'string' ? tool : '';
 }
-// спойлер всего сообщения по его мете → [код, имя] | null
-function messageFold(m) {
+// группа ленты по мете сообщения → [код, имя] | null: пачка навыка (skill_name) или роли (role модуля ролей)
+function messageGroup(m) {
   const skill = metaValue(m, 'skill_name');
   if (typeof skill === 'string' && skill) return ['skill', skill];
   const role = metaValue(m, 'role', 'roles');
   if (typeof role === 'string' && role) return ['role', role];
-  if (metaValue(m, 'type') === 'tool') return ['rights', ''];
   return null;
+}
+// запрет — право со строкой формата «deny: true» на верхнем уровне строгого YAML (rights.deny_text модуля ролей)
+const DENY_LINE = /^deny:[ \t]*true[ \t]*$/m;
+// спойлер всего сообщения по его мете → [код, ''] | null: право — «право на инструмент», запрет — «запрет на
+// инструмент». Проза роли и навыка своего спойлера не имеет: она внутри группы.
+function messageFold(m) {
+  if (metaValue(m, 'type') !== 'tool') return null;
+  const deny = m.chunks.some((c) => c.kind === 'text' && DENY_LINE.test(c.text || ''));
+  return [deny ? 'deny' : 'right', ''];
 }
 
 // Тип чанка либы по подсказке типа: картинки — свой тип с ленивым телом (chunk-types.js — imageComplex, тело — bodies.js), остальное — плашка «Скачать»
@@ -70,13 +80,6 @@ export function messageKey(m) { return m.id || `${m.slot}:${m.sgen}`; }
 // сообщение ещё пишется моделью (мета модуля инференса)
 export const isReceiving = (m) => (m.meta || []).some((e) => e.name === 'inference.token_receiving' && e.value === true);
 
-// теги размышлений, которые модели пишут прямо в текст (запасной путь; паттерны складок — chunk-types.js)
-export const RAW_THINK_TAGS = ['think', 'thinking'];
-function closeRawThink(text) {
-  let out = text;
-  for (const tag of RAW_THINK_TAGS) if (out.lastIndexOf(`<${tag}>`) > out.lastIndexOf(`</${tag}>`)) out += `</${tag}>`;
-  return out;
-}
 
 /* Чанк модели → чанк либы. msgKey — ключ сообщения (для id чанка без своего id: состояние складок в банке либы). */
 export function toLibChunk(c, msg, index) {
@@ -87,7 +90,9 @@ export function toLibChunk(c, msg, index) {
   // id бинарного чанка у либы — имя файла: по нему либа подписывает плашку «Скачать» (своего id у чанка нет — имя
   // с ключом сообщения, чтобы не совпасть с чужим)
   const id = c.id ? name : `${messageKey(msg)}#${index}${c.ext ? '.' + c.ext : ''}`;
-  const ref = { slot: msg.slot, sgen: msg.sgen, index };   // где взять тело (mirror.fetchBody)
+  // где взять тело (mirror.fetchBody); cid — id чанка ядра, если он есть: ключ кэша тел, который переживает I-кадр
+  // (слоты сообщений в нём выдаются заново — ключ «слот:поколение» сменился бы, и тело грузилось бы второй раз)
+  const ref = { slot: msg.slot, sgen: msg.sgen, index, cid: c.id || null };
   if (isImage(c.hint)) return { type: IMAGE_TYPE, id, mime: c.hint, size: c.size, name, ref };
   return { type: 'blob', id, mime: c.hint || null, size: c.size, name, ref };
 }
@@ -98,7 +103,7 @@ export function toLibMessage(m, who, calls = null) {
   const chunks = [];
   const receiving = isReceiving(m);
   const answerTool = answerToolOf(m);
-  // весь текст — под спойлер: роль, навык, права; текстовый вызов (под сообщением слоты, своего поля вызова нет)
+  // весь текст — под спойлер: право или запрет; текстовый вызов (под сообщением слоты, своего поля вызова нет)
   const whole = answerTool === null ? messageFold(m) : null;
   const nativeCall = m.chunks.some((c) => c.kind === 'text' && c.field === 'tool_calls');
   const callName = calls && calls.length ? calls.join(', ') : '';
@@ -107,7 +112,6 @@ export function toLibMessage(m, who, calls = null) {
     const c = m.chunks[i];
     if (!(c.kind === 'text' && c.thinking)) {
       const lc = toLibChunk(c, m, i);
-      if (lc.type === 'text' && !receiving) lc.text = closeRawThink(lc.text);
       if (lc.type === 'text' && lc.text) {
         const fold = c.field === 'tool_calls' ? ['call', callName] : wholeFold;
         // складка закрыта всегда: служебное не «пишется» (вызов модели допишется — сообщение заменится целиком)
@@ -132,7 +136,8 @@ export function toLibMessage(m, who, calls = null) {
   } else author = m.authorKind === AUTHOR.SERVICE ? '~service' : '~none';
   return {
     id: messageKey(m), author, nature, name, chunks, chars, editable: false,
-    meta: { slot: m.slot, sgen: m.sgen, authorKind: m.authorKind, timeUs: m.timeUs, answerTool, calls },
+    meta: { slot: m.slot, sgen: m.sgen, authorKind: m.authorKind, timeUs: m.timeUs, answerTool, calls,
+      group: answerTool === null ? messageGroup(m) : null },
   };
 }
 

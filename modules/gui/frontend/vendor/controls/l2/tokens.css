@@ -168,6 +168,9 @@
   --msg-svc-pad:    4px 10px;
   --msg-svc-gap:    6px;
   --msg-svc-chev-dur: 140ms;
+  --msg-grp-pad:    6px;    /* Л-39: внутренний отступ контейнера группы */
+  --msg-grp-bg:       color-mix(in oklab, transparent, var(--ink) 5%);
+  --msg-grp-bg-hover: color-mix(in oklab, transparent, var(--ink) 9%);
   --msg-cap-gap:    2px;
   --msg-cap-fs:     6px;    /* подпись в подвале — вдвое мельче --sz-xs */
   --msg-pen-sz:     16px;   /* карандашик правки */

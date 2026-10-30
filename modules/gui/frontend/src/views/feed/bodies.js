@@ -11,7 +11,8 @@
 
 const CACHE_CAP = 96;
 
-const keyOf = (ref) => `${ref.slot}:${ref.sgen}:${ref.index}`;
+// Ключ тела: id чанка ядра (чанк неизменяем — тот же id, те же байты; переживает I-кадр), нет id — где лежит сейчас
+const keyOf = (ref) => (ref.cid ? `id:${ref.cid}` : `${ref.slot}:${ref.sgen}:${ref.index}`);
 
 export function createBodies(mirror) {
   const images = new Map();     // ключ → { state: 'loading'|'ready', url, w, h, promise } (порядок — давность)

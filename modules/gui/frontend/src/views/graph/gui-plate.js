@@ -231,11 +231,17 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
 
   // Выделить активность, когда она появится в зеркале (ответ бекенда приходит раньше кадра с её рождением; выделение
   // неизвестной строки дерево сбросило бы).
+  // Пока ждём, человек мог выделить другое — тогда его выбор не перебивать (выделяем, только если выделение то же, что
+  // было при создании). Ожидания снимаются при разборке плашки.
+  const selectWaits = new Set();
   function selectWhenKnown(id) {
-    const set = () => Bus.set('selected', { kind: 'activity', id }, 'gui-plate');
+    const before = Bus.get('selected');
+    const set = () => { if (Bus.get('selected') === before) Bus.set('selected', { kind: 'activity', id }, 'gui-plate'); };
     if (mirror.byId.has(id)) { set(); return; }
-    const off = mirror.watch(() => { if (mirror.byId.has(id)) { off(); clearTimeout(timer); set(); } });
-    const timer = setTimeout(off, 10000);
+    const stop = () => { off(); clearTimeout(timer); selectWaits.delete(stop); };
+    const off = mirror.watch(() => { if (mirror.byId.has(id)) { stop(); set(); } });
+    const timer = setTimeout(stop, 10000);
+    selectWaits.add(stop);
   }
 
   btn.addEventListener('click', () => { if (!setup) create(); });
@@ -293,7 +299,7 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
     renderProviders(list);
     setSetup(!list.some((p) => p.name === prov));
   });
-  c.destroy = () => { offGui(); if (offCaps) offCaps(); };
+  c.destroy = () => { offGui(); if (offCaps) offCaps(); for (const stop of [...selectWaits]) stop(); };
 
   const setLod = (lod) => { root.setAttribute('data-ctrl-lod', String(lod)); ta.readOnly = lod !== 2; ta.tabIndex = lod === 2 ? 0 : -1; };
   c.onShow = (nodeId, ctx) => { c.node = nodeId; setLod(ctx.lod); };

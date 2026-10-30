@@ -22,7 +22,7 @@
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "8f199e9a8348104ca0ebbc11d7660927"
-"docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "8d7fdcd0c28e6a2d7f1051b3ffd16dcc"
+"docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "f08ee2267a6d978706e704176684415f"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "096c4c5ff1b5c177d390c0ce52a8c520"
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "c924efc6baa5641caf30e579de199bfc"
 "docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "9be444a08a45bee222a15a1dbbb34610"
@@ -971,4 +971,9 @@ files = 153
 [[history]]
 date = "2026-10-29"
 verdict = "v26.147: свод сессии модулей контента 29.10 (решения владельца 28–29.10) — архивы: алиасы аргументов сняты, archive_create (files/paths/names/format/dest/overwrite), упаковщик — универсальный немаршрутизируемый конвертер converter_pack_<формат> (восемь форматов), [create].default_format, хвост allow_unsafe_paths; картинки: политика инференса в формате 2.2г по коду, правило и эффектор раскадровки processor_image_storyboard, [storyboard]; картинки и документы: перетипизация входа с чужой подсказкой копией kernel_copy_chunk_atomic"
+files = 153
+
+[[history]]
+date = "2026-10-30"
+verdict = "v26.148: решения владельца 30.10 — 070 §2: скрипты простого запуска launch.bat/.sh/.command; навык modules/compress_additions: цепочка действий подряд (одно действие — один эффектор, действий много), цепочка может оборваться на сырье — инференс доведёт стоковым convert_auto"
 files = 153
