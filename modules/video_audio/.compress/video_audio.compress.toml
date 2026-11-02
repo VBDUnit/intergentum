@@ -1,0 +1,246 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Дополнение модуля видео и звука к политике сжатия (арх video_audio §6 «.compress»; арх compress §3а): вклады-действия
+# по номерам фаз, своих фаз, целей и лимитов нет. Обработчики модуля работают только с сырьём — фаза звука собрана
+# цепочкой действий по `priority` (навык `modules/compress_additions.md` §3а): декод (300) → операция (200) →
+# кодирование (100). Результат `REPLACE_EACH` виден следующему действию той же итерации. Цепочка может оборваться на
+# сырье — штатно: инференс доведёт его сам.
+#
+# Звук, фаза 1 — вырезать тишину (структура цела); метка `video_audio.silence_stripped` (`result_meta_pairs`) и у
+# сырья, и у mp3 — против повторов цепочки. Звук короче `[compress].min_seconds` (10 с) не трогается. Ускорения
+# (фаза 2) нет, пока в библиотеке нет сдвига тона. Звук, фаза 3 — спектрограмма картинкой (дальше жмёт модуль
+# картинок). Видео, фаза 1 — ключевые кадры (дальше раскадровку и уменьшение делает модуль картинок). Видео, фазы 2–3
+# (рассказ через LLM, рассказ на кадре) — вопрос архитектору (отчёт захода).
+#
+# Подпись после вырезания — без числа секунд: шаблон подписи рендерится по исходному чанку, у которого сведений о
+# вырезанном ещё нет (отчёт захода).
+
+[meta]
+name = "video_audio"
+description = "Audio loses its silence first, then becomes a spectrogram image; video becomes key frames"
+source = "video_audio"
+
+# --- звук, фаза 1: декод по формату (300) — ещё не вырезанное, не короче 10 с ---
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_audio_wav"
+chunk_assertion = { assert = "bool.all", inners = [{ assert = "audio.is_wav" }, { assert = "chunk.meta_asserts", inner = { assert = "bool.not", inner = { assert = "dict.has_key", key = "video_audio.silence_stripped" } } }, { assert = "audio.duration", inner = { assert = "num.greater_or_equal", value = 10000 } }] }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_audio_flac"
+chunk_assertion = { assert = "bool.all", inners = [{ assert = "audio.is_flac" }, { assert = "chunk.meta_asserts", inner = { assert = "bool.not", inner = { assert = "dict.has_key", key = "video_audio.silence_stripped" } } }, { assert = "audio.duration", inner = { assert = "num.greater_or_equal", value = 10000 } }] }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_audio_mpeg"
+chunk_assertion = { assert = "bool.all", inners = [{ assert = "audio.is_mpeg" }, { assert = "chunk.meta_asserts", inner = { assert = "bool.not", inner = { assert = "dict.has_key", key = "video_audio.silence_stripped" } } }, { assert = "audio.duration", inner = { assert = "num.greater_or_equal", value = 10000 } }] }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_audio_aac"
+chunk_assertion = { assert = "bool.all", inners = [{ assert = "audio.is_aac" }, { assert = "chunk.meta_asserts", inner = { assert = "bool.not", inner = { assert = "dict.has_key", key = "video_audio.silence_stripped" } } }, { assert = "audio.duration", inner = { assert = "num.greater_or_equal", value = 10000 } }] }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_audio_ogg"
+chunk_assertion = { assert = "bool.all", inners = [{ assert = "audio.is_ogg" }, { assert = "chunk.meta_asserts", inner = { assert = "bool.not", inner = { assert = "dict.has_key", key = "video_audio.silence_stripped" } } }, { assert = "audio.duration", inner = { assert = "num.greater_or_equal", value = 10000 } }] }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+# --- звук, фаза 1: вырезать тишину (200) ---
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "processor_audio_strip_silence"
+chunk_assertion = { assert = "bool.all", inners = [{ assert = "audio.is_pcm" }, { assert = "chunk.meta_asserts", inner = { assert = "bool.not", inner = { assert = "dict.has_key", key = "video_audio.silence_stripped" } } }, { assert = "audio.duration", inner = { assert = "num.greater_or_equal", value = 10000 } }] }
+priority = 200.0
+result_meta_pairs = { "video_audio.silence_stripped" = true }
+per_chunk_caption_template = "{[silence cut out of the recording above]|[the recording above: quiet parts removed]}"
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+# --- звук, фаза 1: кодирование (100) — то, что вырезали ---
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "encoder_audio_mpeg"
+chunk_assertion = { assert = "bool.all", inners = [{ assert = "audio.is_pcm" }, { assert = "chunk.meta_asserts", inner = { assert = "dict.has_key", key = "video_audio.silence_stripped" } }] }
+priority = 100.0
+result_meta_pairs = { "video_audio.silence_stripped" = true }
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+# --- звук, фаза 3: декод (300) → спектрограмма картинкой (200) ---
+
+[[contributions]]
+phase = 3
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_audio_wav"
+chunk_assertion = { assert = "audio.is_wav" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 3
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_audio_flac"
+chunk_assertion = { assert = "audio.is_flac" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 3
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_audio_mpeg"
+chunk_assertion = { assert = "audio.is_mpeg" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 3
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_audio_aac"
+chunk_assertion = { assert = "audio.is_aac" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 3
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "decoder_audio_ogg"
+chunk_assertion = { assert = "audio.is_ogg" }
+priority = 300.0
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+[[contributions]]
+phase = 3
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "converter_audio_spectrogram"
+chunk_assertion = { assert = "audio.is_pcm" }
+priority = 200.0
+per_chunk_caption_template = "{[the recording above is now its spectrogram]|[spectrogram of an earlier recording]}"
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
+# --- видео, фаза 1: ключевые кадры (200) — дальше раскадровку и уменьшение делает модуль картинок ---
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "converter_video_keyframes"
+chunk_assertion = { assert = "bool.all", inners = [{ assert = "video.is_content" }, { assert = "video.is_decodable" }] }
+priority = 200.0
+per_chunk_caption_template = "{[key frames of an earlier video]|[an earlier video, now its key frames]}"
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }

@@ -257,3 +257,155 @@ class ResurrectionTest(_ResurrectionMixin, SnapshotsAsyncContractCase):
             kernel.activities.kernel_finish_activity_atomic(inner_root)
         await self.wait_gone(kernel, inner_room)
         self.assertTrue(kernel.activities.kernel_activity_exists_atomic(root_id))
+
+
+#: Журнал тела с медленным финалом (наложение старого и нового исполнения при замещении мира).
+SLOW_LOG = []
+
+
+async def slow_finally(**kwargs):
+    """Первый запуск тула с флагом: при отмене не сразу уходит — доживает в `finally` (сокет закрывается не мгновенно)."""
+    SLOW_LOG.append('started')
+    try:
+        while True:
+            await asyncio.sleep(0.02)
+    finally:
+        await asyncio.sleep(0.3)
+        SLOW_LOG.append('old_finished')
+
+
+class PauseAwareResurrectionTest(_ResurrectionMixin, SnapshotsAsyncContractCase):
+    """Воскрешение тулов с флагом `pause_aware` на паузе (арх 044 §7г; решение владельца 30.10): тело стартует сразу,
+    без флага — ждёт снятия; флаг — из текущей регистрации тула, у тела-обёртки и под джиттером — тот же."""
+
+    HOLD = 0.4
+
+    def flagged(self, name='snap_aware', body=None, pause_aware=True):
+        from modules.snap_restore.tools import bodies
+        ctx = module_state('snap_restore').CTX
+        return ctx.kernel_register_tool_atomic(name, body or bodies.hold, bodies.HOLD_DESCRIPTION, (),
+                                               default_timeout=0, pause_aware=pause_aware)
+
+    def names(self, state):
+        return [run[1] for run in state.BODY_RUNS]
+
+    async def paused_load(self, kernel, frame, params=None):
+        kernel.globals.kernel_pause_world_atomic()
+        self.addCleanup(kernel.globals.kernel_resume_world_atomic)
+        return await self.load_world(kernel, frame, params=params)
+
+    async def test_a_flagged_tool_resurrected_on_pause_starts_at_once(self):
+        kernel = self.make_snapshot_kernel()
+        self.load(kernel, SET)
+        state = module_state('snap_restore')
+        self.assertIs(self.flagged().pause_aware, True, 'флаг прошёл дверью контекста модуля')
+        _room_id, root_id = self.room(kernel)
+        self.launch(kernel, root_id, 'snap_aware')
+        self.launch(kernel, root_id, 'snap_hold')
+        await self.wait_for(lambda: len(state.BODY_RUNS) >= 2)
+        frame = self.snapshot_i(kernel)
+        state.BODY_RUNS.clear()
+        await self.paused_load(kernel, frame)
+        self.assertTrue(await self.wait_for(lambda: 'snap_aware' in self.names(state), 2.0),
+                        'тул с флагом стартовал на паузе')
+        await asyncio.sleep(self.HOLD)
+        self.assertEqual(self.names(state), ['snap_aware'], 'тул без флага на паузе держится')
+        kernel.globals.kernel_resume_world_atomic()
+        self.assertTrue(await self.wait_for(lambda: 'snap_hold' in self.names(state), 2.0), 'после снятия пошёл')
+
+    async def test_jitter_does_not_hold_a_flagged_tool(self):
+        kernel = self.make_snapshot_kernel()
+        self.load(kernel, SET)
+        state = module_state('snap_restore')
+        self.flagged()
+        _room_id, root_id = self.room(kernel)
+        self.launch(kernel, root_id, 'snap_aware')
+        await self.wait_for(lambda: state.BODY_RUNS)
+        frame = self.snapshot_i(kernel)
+        state.BODY_RUNS.clear()
+        await self.paused_load(kernel, frame, LoadParams(jitter_threshold=0, jitter_factor=0.001))
+        self.assertTrue(await self.wait_for(lambda: 'snap_aware' in self.names(state), 2.0),
+                        'обёртка джиттера не держит: флаг — у записи исполнения, не у тела')
+
+    async def test_a_body_wrapped_by_a_subscriber_starts_on_pause(self):
+        from kernel.events import HandlerResult
+        kernel = self.make_snapshot_kernel()
+        self.load(kernel, SET)
+        state = module_state('snap_restore')
+        self.flagged()
+        _room_id, root_id = self.room(kernel)
+        aware = self.launch(kernel, root_id, 'snap_aware')
+        await self.wait_for(lambda: state.BODY_RUNS)
+        frame = self.snapshot_i(kernel)
+        wrapped = []
+
+        def wrap(payload):
+            if payload.activity_id != aware:
+                return None
+            original = payload.body
+
+            async def wrapper():
+                wrapped.append(payload.activity_id)
+                return await original()
+            return HandlerResult.substitute(body=wrapper)
+        self.subscribe(kernel, TOOL_ACTIVITY_RESTORING, wrap, module='wrapper')
+        state.BODY_RUNS.clear()
+        await self.paused_load(kernel, frame)
+        self.assertTrue(await self.wait_for(lambda: wrapped and state.BODY_RUNS, 2.0),
+                        'флаг принадлежит тулу: подменённое тело стартует так же')
+
+    async def test_the_flag_is_taken_from_the_current_registration(self):
+        kernel = self.make_snapshot_kernel()
+        self.load(kernel, SET)
+        state = module_state('snap_restore')
+        self.flagged()
+        _room_id, root_id = self.room(kernel)
+        aware = self.launch(kernel, root_id, 'snap_aware')
+        await self.wait_for(lambda: state.BODY_RUNS)
+        frame = self.snapshot_i(kernel)
+        with as_module('tester'):
+            await kernel.activities.kernel_delete_activity_async(aware)
+        with as_module('snap_restore'):
+            kernel.tools.kernel_delete_tool_atomic('snap_aware')
+        self.flagged(pause_aware=False)
+        state.BODY_RUNS.clear()
+        await self.paused_load(kernel, frame)
+        await asyncio.sleep(self.HOLD)
+        self.assertEqual(state.BODY_RUNS, [], 'в снимке тул был с флагом, в регистрации — без: держится')
+
+    async def test_a_flagged_room_root_restarts_on_pause_with_its_room(self):
+        from kernel.entities.activity import ToolLaunchParams
+        kernel = self.make_snapshot_kernel()
+        self.load(kernel, SET)
+        state = module_state('snap_restore')
+        self.flagged()
+        room_id = state.CTX.kernel_create_tool_room_atomic(None, ToolLaunchParams('snap_aware', ()), 'local')
+        await self.wait_for(lambda: state.BODY_RUNS)
+        frame = self.snapshot_i(kernel)
+        state.BODY_RUNS.clear()
+        await self.paused_load(kernel, frame)
+        self.assertTrue(await self.wait_for(lambda: 'snap_aware' in self.names(state), 2.0),
+                        'корень комнаты с флагом стартовал на паузе')
+        running = await self.running(kernel)
+        self.assertIn(room_id, running, 'ждун комнаты жив')
+        self.assertTrue(kernel.activities.kernel_activity_exists_atomic(room_id), 'комната жива')
+
+    async def test_the_old_body_finishing_late_does_not_kill_the_new_one(self):
+        kernel = self.make_snapshot_kernel()
+        self.load(kernel, SET)
+        state = module_state('snap_restore')
+        SLOW_LOG.clear()
+        self.flagged('snap_slow', slow_finally)
+        _room_id, root_id = self.room(kernel)
+        slow = self.launch(kernel, root_id, 'snap_slow')
+        await self.wait_for(lambda: SLOW_LOG)
+        frame = self.snapshot_i(kernel)
+        state.BODY_RUNS.clear()
+        await self.paused_load(kernel, frame)
+        self.assertTrue(await self.wait_for(lambda: 'snap_slow' in self.names(state), 2.0))
+        self.assertNotIn('old_finished', SLOW_LOG, 'новое тело стартовало, пока старое ещё в finally')
+        self.assertTrue(await self.wait_for(lambda: 'old_finished' in SLOW_LOG, 2.0))
+        await asyncio.sleep(0.1)
+        self.assertTrue(kernel.activities.kernel_activity_exists_atomic(slow), 'финал старого не снёс активность')
+        running = await self.running(kernel)
+        self.assertIn(slow, running, 'запись нового исполнения жива')

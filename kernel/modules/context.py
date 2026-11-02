@@ -1382,8 +1382,8 @@ class ModuleContext:
 
     @atomic_door
     @_registration
-    def kernel_register_tool_atomic(self, name, body, description, arguments=(), *, aliases=(), group=None, external=False, meta=(), visible=True, required=True, wraps_next_call=False, default_timeout, timeout_text=None):
-        result = self._invoke(self._kernel.tools.kernel_register_tool_atomic, name, body, description, arguments, aliases=aliases, group=group, external=external, meta=meta, visible=visible, required=required, wraps_next_call=wraps_next_call, default_timeout=default_timeout, timeout_text=timeout_text)
+    def kernel_register_tool_atomic(self, name, body, description, arguments=(), *, aliases=(), group=None, external=False, meta=(), visible=True, required=True, wraps_next_call=False, default_timeout, timeout_text=None, pause_aware=False):
+        result = self._invoke(self._kernel.tools.kernel_register_tool_atomic, name, body, description, arguments, aliases=aliases, group=group, external=external, meta=meta, visible=visible, required=required, wraps_next_call=wraps_next_call, default_timeout=default_timeout, timeout_text=timeout_text, pause_aware=pause_aware)
         self._journal_add(JOURNAL_TOOL, name)
         return result
 

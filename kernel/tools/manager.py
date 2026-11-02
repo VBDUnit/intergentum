@@ -119,7 +119,7 @@ class Execution:
 
     __slots__ = ('activity_id', 'tool', 'tool_name', 'owner', 'room_id', 'caller', 'launch_check', 'body',
                  'real_arguments', 'external', 'timeout', 'elapsed_ticks', 'handle', 'stage', 'stop_reason', 'started',
-                 'is_waiter', 'kernel_body', 'deferred_configure', 'error_code')
+                 'is_waiter', 'kernel_body', 'pause_aware', 'deferred_configure', 'error_code')
 
     def __init__(self, activity_id, tool, tool_name, owner, room_id, caller, launch_check, body, real_arguments,
                  external, timeout, is_waiter=False, kernel_body=False):
@@ -143,6 +143,9 @@ class Execution:
         #: Тело ставит ядро (ждун и тело удалённой комнаты, обрыв воскрешения): на паузе его запуск не держится —
         #: это движок, не работа агентов (вердикт 8 ТЗ 1.15з); функция-проверка модуля держится всегда.
         self.kernel_body = kernel_body or is_waiter
+        #: Тул сам соблюдает паузу (арх 044 §7г): флаг — из регистрации на момент создания записи (у воскрешённого — из
+        #: текущей регистрации по имени), не у тела: подменённое подписчиком тело стартует так же.
+        self.pause_aware = tool is not None and tool.pause_aware
         #: У ждуна комнаты с корнем-агентом и функцией-проверкой: `(комнатный тул, аргументы вызова)` — настройка
         #: корневой отложена до успеха проверки (приложение §4а); иначе `None`.
         self.deferred_configure = None
@@ -150,8 +153,9 @@ class Execution:
 
     @property
     def holds_on_pause(self):
-        """Запуск ждёт снятия паузы: тело модуля или функция-проверка модуля (ТЗ 1.15з §2.4)."""
-        return not self.kernel_body or self.launch_check is not None
+        """Запуск ждёт снятия паузы: тело модуля без флага `pause_aware` (ТЗ 1.15з §2.4; арх 044 §7г) или функция-проверка
+        — она код вызывающего и держится всегда."""
+        return (not self.kernel_body and not self.pause_aware) or self.launch_check is not None
 
     def snapshot(self):
         return RunningTool(self.activity_id, self.tool_name, self.owner, self.room_id, self.started, self.stage,
@@ -254,7 +258,7 @@ class KernelToolManager(KernelSubsystem):
         fields = (tool.name, tool.aliases, dict(tool.description), tool.group, tool.visible, tool.required,
                   tool.external, tool.meta, tool.arguments, tool.wraps_next_call, tool.default_timeout,
                   self._effective_timeout(tool), dict(tool.timeout_text) if tool.timeout_text else None,
-                  tool.owner, self._language)
+                  tool.owner, tool.pause_aware, self._language)
         if tool.is_room_tool:
             return RoomToolInfo(*fields, tool.room_root)
         return ToolInfo(*fields)
@@ -293,8 +297,9 @@ class KernelToolManager(KernelSubsystem):
             execution.tool_name == name and not execution.is_waiter for execution in self._executions.values_snapshot())
 
     def _build(self, name, body, description, arguments, *, aliases, group, external, meta, visible, required,
-               wraps_next_call, default_timeout, timeout_text, owner, room_root=None):
+               wraps_next_call, default_timeout, timeout_text, owner, room_root=None, pause_aware=False):
         key = gates.check_tool_name(name)
+        pause_aware = gates.check_pause_aware(key, pause_aware)
         aliases = gates.check_aliases(key, aliases)
         if room_root is None:
             gates.check_body(key, body)
@@ -312,7 +317,7 @@ class KernelToolManager(KernelSubsystem):
         return Tool(key, aliases, description, group, bool(visible), bool(required), bool(external),
                     gates.check_meta(key, meta), arguments, body, bool(wraps_next_call),
                     gates.check_timeout(key, default_timeout), gates.check_timeout_text(key, timeout_text), owner,
-                    room_root)
+                    room_root, pause_aware)
 
     def _add(self, tool):
         self._check_collisions(tool.name, tool.aliases)
@@ -332,12 +337,14 @@ class KernelToolManager(KernelSubsystem):
     @atomic_operation('tools.register')
     def kernel_register_tool_atomic(self, name, body, description, arguments=(), *, aliases=(), group=None,
                                     external=False, meta=(), visible=True, required=True, wraps_next_call=False,
-                                    default_timeout, timeout_text=None):
-        """Полная регистрация от имени вызывающего (идентичность из контекста); гейты — `kernel/tools/gates.py`."""
+                                    default_timeout, timeout_text=None, pause_aware=False):
+        """Полная регистрация от имени вызывающего (идентичность из контекста); гейты — `kernel/tools/gates.py`.
+        `pause_aware` — тул сам соблюдает паузу (арх 044 §7г): только по перечню архитектора, сверяет линтер."""
         owner = current_identity()
         tool = self._build(name, body, description, arguments, aliases=aliases, group=group, external=external,
                            meta=meta, visible=visible, required=required, wraps_next_call=wraps_next_call,
-                           default_timeout=default_timeout, timeout_text=timeout_text, owner=owner)
+                           default_timeout=default_timeout, timeout_text=timeout_text, owner=owner,
+                           pause_aware=pause_aware)
         self._check_collisions(tool.name, tool.aliases)
         self._registry_event(REGISTER, 0, tool.name, owner, 'регистрация')
         self._add(tool)
@@ -472,7 +479,7 @@ class KernelToolManager(KernelSubsystem):
                                wraps_next_call=values['wraps_next_call'], default_timeout=values['default_timeout'],
                                timeout_text=values['timeout_text'], owner=owner,
                                room_root=(tool.room_root if changes.root is ABSENT else changes.root)
-                               if tool.is_room_tool else None)
+                               if tool.is_room_tool else None, pause_aware=tool.pause_aware)
         self._registry_event(UPDATE, 0, tool.name, owner, 'изменение')
         self._registry.set(tool.name, replaced)
         self._registry_event(UPDATE, 1, tool.name, owner, 'изменение')

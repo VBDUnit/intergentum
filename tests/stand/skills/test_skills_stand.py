@@ -542,7 +542,7 @@ class AuthoringTest(SkillsStandCase):
 
     async def test_rights_are_checked_by_the_role_module(self):
         grants = """tools:
-  - tool: write_file
+  - tool: create_file
     arguments:
       path:
         constraint: |
@@ -583,7 +583,7 @@ deny:
         self.assertEqual(self.call_module('roles', 'roles_check_rights', rights, ()), (), 'текст годится в блок как есть')
 
     async def test_build_tool_grant_lists_what_is_missing(self):
-        answer = await self.build('write_file', 'path:\n  assert: const.true\n')
+        answer = await self.build('create_file', 'path:\n  assert: const.true\n')   # text у create_file обязателен
         self.assertIn('text', answer)
         self.assertNotIn('No problems found', answer)
         self.assertIn('not YAML', await self.build('write_file', 'path: [unclosed'))

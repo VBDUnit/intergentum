@@ -233,6 +233,8 @@ tests/_out/
 # нативные ядра наших либ (`modules/<имя>/lib/<либа>/native/`, перечень — `LIB.toml` `binary_paths`): правило `*.so` выше
 # проглотило бы собранное из нашего исходника ускорение.
 !modules/*/lib/*/native/*.so
+# у microvideo ядро Rust лежит в `h264dec_native/` (`LIB.toml` `binary_paths`) — то же правило.
+!modules/*/lib/*/h264dec_native/*.so
 
 # Защищённые настройки модулей и главный ключ — данные пользователя, не код (ТЗ TZ_kernel_protected_settings §2.6;
 # проверка — tools/check_ignored.py)
