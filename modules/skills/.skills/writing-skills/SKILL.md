@@ -36,8 +36,8 @@ Copy this checklist and tick items as you go:
 ## Rights
 Rights are the dangerous part: the agent keeps them until its role changes. Ask for the minimum.
 1. Find the tool: `find_tools("write file")`, then `describe_any_tool("write_file")` for its arguments.
-2. Every argument the skill lets the agent pass gets a constraint. Find the assertion: `list_assertions("path inside")`, then `describe_assertion("path.inside")` for the parameters.
-3. Build the right: `build_tool_grant("write_file", "path:\n  assert: path.inside\n  dir: '{{global.working_dir}}/reports'\ntext:\n  assert: const.true\n")`. Fix what it lists.
+2. Every argument the skill lets the agent pass gets a real constraint — no argument is harmless, `const.true` is refused. Find the assertion: `list_assertions("path inside")`, then `describe_assertion("path.inside")` for the parameters.
+3. Build the right: `build_tool_grant("write_file", "path:\n  assert: path.inside\n  dir: '{{global.working_dir}}/reports'\ntext:\n  assert: str.length_in_range\n  min: 0\n  max: 199205\n")`. Fix what it lists.
 4. Put all rights into one block in the body, right under "Tools and their limits": a fenced code block whose info string is `tool-grants`, with the sections `tools:` (the rights) and `deny:` (tool names to forbid). Format and examples: `references/rights.md`.
 5. Repeat every limit in prose next to the block: the model reads prose, the system enforces the block. They must say the same.
 Never ask for: role changes, the full tool list, creating agents, teaching skills to others — a skill cannot grant them. Reading the skill's own folder is given automatically; do not add it.

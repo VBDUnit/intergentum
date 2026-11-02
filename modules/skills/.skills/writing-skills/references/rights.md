@@ -17,7 +17,9 @@ tools:
           dir: "{{global.working_dir}}/reports"
       text:
         constraint: |
-          assert: const.true
+          assert: str.length_in_range
+          min: 0
+          max: 199205
 deny:
   - delete_file
 ```
@@ -30,7 +32,12 @@ deny:
 
 ## 2. Constraints
 - `assert: <assertion name>` plus its parameters as sibling keys. `describe_assertion` prints a skeleton.
-- `const.true` lets any value through: only for harmless arguments (free text, a reason) and for read-only tools, never for paths, commands or addresses.
+- No argument is harmless. `const.true` lets any value through, and the linter refuses it in a right. Constrain what the tool really accepts:
+  - text — its length (`str.length_in_range`);
+  - a number — digits and a range (`str.chars_only_from` + `str.as_number` with `num.in_range`);
+  - a flag — `str.value_in` with `["true", "false"]` in quotes (bare true/false are YAML booleans and break the tree);
+  - a name from a closed set — `str.value_in` with the whole set;
+  - a path — `path.inside` the working folder, plus no spaces at the ends and no control characters (the tool trims and splits lines, the assertion does not).
 - Nested assertions combine conditions; their parameters take trees (see the skeleton from `describe_assertion`).
 - `{{global.working_dir}}` and other `{{global.x}}` are filled in when the right is checked: use them instead of fixed paths.
 - A required argument without a constraint makes the whole right useless; `build_tool_grant` and `check_skill` report it.
@@ -61,7 +68,9 @@ tools:
           dir: "{{global.working_dir}}/reports"
       text:
         constraint: |
-          assert: const.true
+          assert: str.length_in_range
+          min: 0
+          max: 199205
 deny:
   - delete_file
   - run_shell_command

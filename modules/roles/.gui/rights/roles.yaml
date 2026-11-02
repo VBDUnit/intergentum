@@ -6,22 +6,28 @@
   arguments:
     target_activity_id:
       constraint: |
-        assert: const.true
+        assert: activity.is_descendant_of_caller
+        across_rooms: true
     role:
       constraint: |
-        assert: const.true
+        assert: roles.depth_in_range
+        min: 0
+        max: 9
 - tool: revoke_role_interroom
   arguments:
     target_activity_id:
       constraint: |
-        assert: const.true
+        assert: activity.is_descendant_of_caller
+        across_rooms: true
 - tool: block_tools_interroom
   arguments:
     target_activity_id:
       constraint: |
-        assert: const.true
+        assert: activity.is_descendant_of_caller
+        across_rooms: true
 - tool: unblock_tools_interroom
   arguments:
     target_activity_id:
       constraint: |
-        assert: const.true
+        assert: activity.is_descendant_of_caller
+        across_rooms: true

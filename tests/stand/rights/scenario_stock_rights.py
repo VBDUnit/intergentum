@@ -1,0 +1,262 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Права стоковых ролей и прав окон GUI своих модулей — настоящие ограничения (решение владельца 02.11: «безобидных
+аргументов не бывает»; разбор прав — рабочий файл `rights_constraints.md`, шаблоны части В).
+
+Стенд грузит все модули (кроме видео-аудио — его права пишет его модуль) и проверяет каждое право каждого файла:
+- `const.true` нет нигде, каждое ограничение загружается строго (как его загрузит распознаватель);
+- по каждому аргументу — не меньше пяти легитимных значений проходят, не меньше пяти нелегитимных отвергаются, краевые
+  значения — по своей стороне границы;
+- умолчание необязательного аргумента тула проходит ограничение (иначе право отвергнет вызов без аргумента —
+  проверяется то значение, которое получит тул).
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
+import importlib
+import os
+import shutil
+import tempfile
+
+from kernel.entities.activity import AgentActivityParams
+from kernel.entities.chunks import TextChunk
+from kernel.launch_config import LaunchConfiguration
+from kernel.lib.strict_yaml import loads
+from kernel.rules import CheckContext
+from tests._support.frames import as_activity, as_module
+from tests._support.module_packages import load_modules
+from tests.base import ROOT
+from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase
+
+#: Файлы прав своих модулей (от `modules/`).
+FILES = ('roles/.roles/concierge.md', 'roles/.roles/skill_author.md', 'roles/.gui/rights/roles.yaml',
+         'skills/.gui/rights/skills.yaml', 'compress/.gui/rights/compress.yaml',
+         'basic_tools/.gui/rights/settings.yaml', 'files/.gui/rights/files.yaml')
+SKIP = {'video_audio'}
+
+LONG = 'x' * 4400
+
+
+def _many(n, line='a'):
+    return '\n'.join([line] * n)
+
+
+#: (тул, аргумент) → (пропускает, отвергает); строки-заглушки «@…» подставляются на стенде (пути, чанки, активности).
+CASES = {
+    ('*', 'text'): (['Готово.', 'а\nб\nв', 'x' * 19000, 'Привет 👋', '?', 'x' * 19920],
+                    ['', 'x' * 19921, 'x' * 199205, LONG * 10, 'y' * 92050]),
+    ('*', 'chunks'): (['@chunk', '@chunks2', '@chunks16', '@chunk_empty', '@chunk_binary'],
+                      ['@chunks17', '@chunks92', '', 'abc', '@chunks0']),
+    ('*', 'variants'): (['да\nнет', '\n'.join('abcdefghi'), 'x' * 205, 'A\nB\nC', 'один вариант',
+                         '\n'.join(['y' * 205] * 9)],
+                        ['\n'.join('abcdefghij'), 'x' * 206, '', _many(1992), 'x' * 2000]),
+    ('*', 'flag'): (['true', 'false', 'TRUE', 'False', 'fAlSe'], ['yes', '1', 'да', ' true', 'truee', '']),
+    ('*', 'answer'): (['Готово: файл report.md', 'x' * 50000, 'x' * 92050, '| a | b |\n|---|---|', 'Done.'],
+                      ['', 'x' * 92051, 'x' * 199205, LONG * 30, 'y' * 100000]),
+    ('*', 'wait_ack_sec'): (['1', '30', '92', '205', '300', '0300'],
+                            ['0', '301', 'inf', '1e400', '-5', '2.5', '30s', '', '+30', '٣٠', '1_0', 'nan']),
+    ('*', 'max_generations'): (['1', '2', '5', '9', '09'], ['0', '10', 'inf', '0.5', '-1', '', '2 ']),
+    ('*', 'question'): (['Какой формат?', 'Файл 1992 строк — делить?', 'x' * 1992, 'а\nб', '?'],
+                        ['', 'x' * 1993, 'x' * 19920, LONG, 'y' * 5000]),
+    ('concierge', 'role'): (['skill_author', 'report_writer', 'illustrator', 'Skill_Author', 'coder'],
+                            ['concierge', 'CONCIERGE', 'images.operator', '/home/x/modules/roles/.roles/concierge.md',
+                             '../x', '', 'a b']),
+    ('gui', 'role'): (['concierge', 'skill_author', 'images.operator', 'a.b.c', 'coding.python'],
+                      ['/home/x/modules/roles/.roles/concierge.md', '../x', '', 'a b', 'a..b', '.a']),
+    ('*', 'task'): (['Нарисуй график.', '1. собери\n2. проверь', 'x' * 19920, 'see /mnt/feed/a.png', 'Fix it.'],
+                    ['', 'x' * 19921, 'x' * 92050, LONG * 10, 'y' * 30000]),
+    ('*', 'isolation'): (['local', 'process'], ['container', 'Local', 'PROCESS', ' local', '', 'remote']),
+    ('*', 'query'): (['файл запись', 'path', 'image resize', 'send', 'q' * 205],
+                     ['', 'q' * 206, 'q' * 19920, LONG, 'z' * 300]),
+    ('*', 'tool_name'): (['write_file', 'read_file', 'send_message', 'image_resize', 'spawn_agent'],
+                         ['', 'Write File', '../x', 'write-file', 'a' * 65, 'write_file;rm', 'WRITE_FILE']),
+    ('*', 'assertion_name'): (['path.inside', 'str.length_in_range', 'roles.depth_in_range', 'const.false',
+                               'typhon.regex_fullmatch'],
+                              ['', 'Path.Inside', 'path inside', 'path/inside', 'a' * 93]),
+    ('*', 'constraints'): (['path:\n  assert: path.inside\n  dir: x', 'a: b', 'x' * 19920, 'text:\n  assert: x', '{}'],
+                           ['', 'x' * 19921, 'x' * 92050, LONG * 10, 'y' * 50000]),
+    ('*', 'file_text'): (['', 'x' * 20000, 'x' * 199205, '﻿BOM', 'key: value\n'],
+                         ['x' * 199206, 'x' * 1992050, LONG * 50, 'y' * 300000, 'z' * 250000]),
+    ('*', 'expect'): (['1730505600000000:1992', '1:0', '1730505600000000:205:0a1b2c3d4e5f', '0:0', '92:5'],
+                      ['', 'abc', 'a:b', '1:2:3:4', ':5', '1::', '1730505600:1992 ', '../x', '1;2']),
+    ('*', 'encoding'): (['utf-8', 'UTF-8', 'cp1251', 'koi8-r', 'utf-8-sig', 'latin-1'],
+                        ['base64', 'zlib', 'rot13', 'unicode_escape', 'utf-7', '', 'undefined', 'hex']),
+    ('skill_author', 'encoding'): (['utf-8', 'UTF-8', 'utf8', 'utf-8-sig', 'utf8_bom'],
+                                   ['cp1251', 'base64', 'zlib', 'rot13', 'latin-1', '', 'utf-16']),
+    ('*', 'max_len'): (['1', '10000', '92050', '199205', '0500'], ['0', '199206', '-1', '1e5', 'inf', '', LONG]),
+    ('*', 'context'): (['что нужно для отчёта', 'x' * 1992, 'why', 'а\nб', '?'],
+                       ['', 'x' * 1993, 'x' * 19920, LONG, 'y' * 3000]),
+    ('*', 'format'): (['text', 'yaml', 'TEXT', 'Yaml', 'YAML'], ['json', '', 'txt', ' yaml', 'xml']),
+    ('*', 'filter'): (['*', '*.py;*.md', 'report_??.txt', '[a-c]*', '*.PNG'], ['', '../*', '/etc/*', 'a\\b', 'x' * 206]),
+    ('*', 'content'): (['@chunk', '@chunk_empty', '@chunk_binary', '@chunk_text_big', '@chunk'],
+                       ['@chunks2', '@chunks16', '', 'abc', '@chunks0']),
+    ('*', 'target_name'): (['kernel', 'inference', 'files', 'basic_tools', 'gui'],
+                           ['', '../kernel', 'Kernel ', 'a/b', 'modules.files', 'k' * 65]),
+    ('*', 'changes'): (['wait.progress_interval_sec: 19', 'a: 1\nb: 2', 'x' * 19920, 'k: null', 'x: "y"'],
+                       ['', 'x' * 19921, 'x' * 92050, LONG * 10, 'y' * 30000]),
+    ('*', 'field'): (['providers.lmstudio.token', 'token', 'a.b', 'x_1.y_2', 'k' * 128],
+                     ['', 'Token', 'a/b', 'a b', 'k' * 129]),
+    ('*', 'secret_value'): (['', 'pw1992x0905', 'x' * 4096, 'токен', 'a b c'],
+                            ['x' * 4097, 'x' * 19920, LONG * 2, 'y' * 5000, 'z' * 92050]),
+    ('*', 'skill'): (['naming', 'writing-skills', 'images-basics', 'a', 'skill-92'],
+                     ['', 'Naming', ' naming', '../naming', 'naming/SKILL.md']),
+    ('*', 'policy'): (['default', 'aggressive', 'light_2', 'a', 'policy-92'],
+                      ['', '../default', 'default.yaml', '/tmp/x', 'Default']),
+    ('*', 'target'): (['@descendant', '@grand', '@inner_agent', '@descendant_text', '@grand_text'],
+                      ['@self', '@parent', '@stranger', 'agent_x', '']),
+    ('gui', 'path'): (['notes/a.txt', '@workdir/notes/a.txt', 'a.txt', '/mnt/temp/x.txt', '@workdir'],
+                      ['/etc/passwd', ' /etc', '/etc ', 'a\r/etc', '../outside', '', 'a\n/etc', 'a b']),
+    ('skill_author', 'path'): (['notes/a.txt', '@workdir/notes/a.txt', 'a.txt', 'skills/x/SKILL.md', '@workdir'],
+                               ['/etc/passwd', ' /etc', 'a\r/etc', '../outside', '', '/mnt/temp/x.txt']),
+}
+
+#: Закрытые перечни, где законных значений меньше пяти по построению: пропускаются все — список целиком.
+CLOSED = {'isolation'}
+
+#: (тул, аргумент) → ключ набора примеров; аргумента нет — ключ — его имя.
+KIND = {('create_agent', 'additional_roles'): 'role', ('create_agent_room', 'additional_roles'): 'role',
+        ('get_alive_parent_id', 'agents'): 'flag', ('get_alive_parent_id', 'tools'): 'flag',
+        ('list_descendants', 'agents'): 'flag', ('list_descendants', 'tools'): 'flag',
+        ('list_descendants', 'rooms'): 'flag', ('read_file', 'line_numbers'): 'flag', ('read_file', 'stamp'): 'flag',
+        ('read_settings', 'full'): 'flag', ('send_message', 'chunks'): 'chunks',
+        ('send_message_interroom', 'chunks'): 'chunks', ('create_agent', 'attachments'): 'chunks',
+        ('create_agent_room', 'attachments'): 'chunks', ('describe_any_tool', 'name'): 'tool_name',
+        ('describe_assertion', 'name'): 'assertion_name', ('write_file', 'text'): 'file_text',
+        ('write_secret_setting', 'value'): 'secret_value', ('read_settings', 'target'): 'target_name',
+        ('write_settings', 'target'): 'target_name', ('write_secret_setting', 'target'): 'target_name',
+        ('finish_task', 'answer'): 'answer', ('compress_context', 'target_activity_id'): 'target',
+        ('assign_role_interroom', 'target_activity_id'): 'target', ('revoke_role_interroom', 'target_activity_id'): 'target',
+        ('block_tools_interroom', 'target_activity_id'): 'target',
+        ('unblock_tools_interroom', 'target_activity_id'): 'target', ('load_skill_for_interroom', 'activity_id'): 'target'}
+#: Уже ограниченные до разбора и не переписанные — проверяются своими тестами модулей.
+OWN_TESTS = {('send_message', 'target_activity_id'), ('send_message_interroom', 'target_activity_id'),
+             ('load_skill', 'skill_name')}
+
+
+def _who(rel):
+    if rel.endswith('concierge.md'):
+        return 'concierge'
+    if rel.endswith('skill_author.md'):
+        return 'skill_author'
+    return 'gui'
+
+
+def _rights(path):
+    with open(path, encoding='utf-8') as stream:
+        text = stream.read()
+    if path.endswith('.md'):
+        return loads(text.split('\n---', 1)[0][3:])[0]['tools']
+    return loads(text)[0]
+
+
+class StockRightsTest(SnapshotsAsyncContractCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        folder = tempfile.mkdtemp(prefix='rights-')
+        self.addCleanup(shutil.rmtree, folder, True)
+        modules = os.path.join(folder, 'modules')
+        os.makedirs(modules)
+        for name in os.listdir(os.path.join(ROOT, 'modules')):
+            source = os.path.join(ROOT, 'modules', name)
+            if name in SKIP or name == '__pycache__':
+                continue
+            (shutil.copytree if os.path.isdir(source) else shutil.copy)(source, os.path.join(modules, name))
+        self.workdir = os.path.join(folder, 'workspace')
+        os.makedirs(os.path.join(self.workdir, 'notes'))
+        settings = os.path.join(modules, 'files', 'settings.toml')
+        with open(settings, encoding='utf-8') as stream:
+            text = stream.read()
+        with open(settings, 'w', encoding='utf-8') as stream:
+            stream.write(text.replace('override = ""', f'override = {self.workdir!r}', 1))
+        self.kernel = self.make_snapshot_kernel(launch=LaunchConfiguration(settings_dir=self.tmp_dir('s-')))
+        load_modules(self.kernel, modules, {})
+        self.addAsyncCleanup(self.kernel.kernel_shutdown_async, 0)
+        self.workdir = importlib.import_module('modules.files.public.api').working_dir()
+        acts = self.kernel.activities
+        with as_module('tester'):
+            self.room_id = acts.kernel_create_agent_room_atomic(None, AgentActivityParams())
+            self.root = acts.kernel_get_activity_info_atomic(self.room_id).root_activity_id
+            self.stranger_room = acts.kernel_create_agent_room_atomic(None, AgentActivityParams())
+        self.caller = self.agent(self.root, self.room_id)
+        self.descendant = self.agent(self.caller, self.room_id)
+        self.grand = self.agent(self.descendant, self.room_id)
+        with as_activity('tester', self.grand, self.room_id):
+            inner = acts.kernel_create_agent_room_atomic(self.grand, AgentActivityParams())
+        self.inner_agent = self.agent(acts.kernel_get_activity_atomic(inner).root_id, inner)
+        stranger_root = acts.kernel_get_activity_info_atomic(self.stranger_room).root_activity_id
+        self.stranger = self.agent(stranger_root, self.stranger_room)
+
+    def agent(self, emitter, room_id):
+        with as_activity('tester', emitter, room_id):
+            created = self.kernel.activities.kernel_create_agent_activity_atomic(room_id, AgentActivityParams())
+        return getattr(created, 'id', created)
+
+    def value(self, sample):
+        """Заглушка примера → настоящее значение стенда."""
+        if not isinstance(sample, str) or not sample.startswith('@'):
+            return sample
+        chunk = TextChunk('a')
+        with as_module('tester'):
+            binary = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(b'\x89PNG' + b'0' * 92)
+        table = {
+            '@chunk': chunk, '@chunk_empty': TextChunk(''), '@chunk_binary': binary,
+            '@chunk_text_big': TextChunk('x' * 199205), '@chunks0': (),
+            '@chunks2': (chunk, binary), '@chunks16': (chunk,) * 16, '@chunks17': (chunk,) * 17,
+            '@chunks92': (chunk,) * 92,
+            '@descendant': self.descendant, '@grand': self.grand, '@inner_agent': self.inner_agent,
+            '@descendant_text': self.descendant.value, '@grand_text': self.grand.value,
+            '@self': self.caller, '@parent': self.root, '@stranger': self.stranger,
+        }
+        if sample.startswith('@workdir'):
+            return self.workdir + sample[len('@workdir'):]
+        return table[sample]
+
+    def samples(self, who, tool, argument):
+        kind = KIND.get((tool, argument), argument)
+        for key in ((who, kind), ('*', kind)):
+            if key in CASES:
+                return CASES[key]
+        self.fail(f'нет примеров для {who}/{tool}.{argument} (вид {kind})')
+
+    async def check(self, tree, value):
+        with as_module('tester'):
+            return await self.kernel.rules.kernel_check_assertion_tree_async(tree, value,
+                                                                              CheckContext(caller=self.caller))
+
+    def tool(self, name):
+        with as_module('tester'):
+            found = self.kernel.tools.kernel_find_tool_atomic(name, False)
+        self.assertIsNotNone(found, f'право на тул «{name}», которого нет в системе')
+        return found[0]
+
+    async def test_every_right_is_a_real_constraint(self):
+        problems = []
+        checked = 0
+        for rel in FILES:
+            who = _who(rel)
+            for right in _rights(os.path.join(ROOT, 'modules', rel)):
+                info = self.tool(right['tool'])
+                defaults = {argument.name: argument.default for argument in info.arguments}
+                for argument, spec in (right.get('arguments') or {}).items():
+                    where = f'{rel}: {right["tool"]}.{argument}'
+                    text = spec['constraint']
+                    self.assertNotIn('const.true', text, where)
+                    with as_module('tester'):
+                        tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(text, 'yaml', name=where,
+                                                                                         strict=True)
+                    if (right['tool'], argument) in OWN_TESTS:
+                        continue
+                    accept, reject = self.samples(who, right['tool'], argument)
+                    if KIND.get((right['tool'], argument), argument) not in CLOSED:
+                        self.assertGreaterEqual(len(accept), 5, where)
+                    self.assertGreaterEqual(len(reject), 5, where)
+                    for sample, want in [(s, True) for s in accept] + [(s, False) for s in reject]:
+                        got = await self.check(tree, self.value(sample))
+                        checked += 1
+                        if (got is True) != want:
+                            problems.append(f'{where}: {str(sample)[:40]!r} → {"пропущено" if got is True else got}')
+                    if defaults.get(argument) is not None:
+                        got = await self.check(tree, defaults[argument])
+                        if got is not True:
+                            problems.append(f'{where}: умолчание {defaults[argument]!r} не проходит: {got}')
+        self.assertEqual(problems, [], '\n'.join(problems))
+        self.assertGreater(checked, 900, 'проверок слишком мало — примеры не подставились')
