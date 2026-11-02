@@ -161,6 +161,19 @@ class SeeingModelTest(PoliticsStandCase):
         self.assertIn('look at', self.text(content))
         self.assertNotIn(CONVERTED, self.text(content), 'тип не менялся — подписи нет')
 
+    async def test_the_visible_name_stands_in_place_of_the_attachment(self):
+        """Арх инференса §7.4 (инвариант для всех семейств): бинарный чанк в тексте — его видимое имя на том месте, где
+        он стоит в сообщении; само вложение едет следом. Имя ставит общая сборка, а не адаптер провайдера."""
+        first, second = self.png_bytes(), self.png_bytes(color=(9, 5, 19, 255))
+        a = self.binary(first, 'image/png', 'png')
+        b = self.binary(second, 'image/png', 'png')
+        content = await self.ask(a, b)
+        kinds = [(part['type'], part.get('text', '').splitlines()[-1] if part['type'] == 'text' else None)
+                 for part in content]
+        self.assertEqual(kinds, [('text', a.visible_name), ('image', None), ('text', b.visible_name), ('image', None)],
+                         repr(content))
+        self.assertIn('look at', content[0]['text'], 'текст до вложения — на своём месте')
+
     async def test_lying_hint_is_overruled_by_bytes(self):
         content = await self.ask(self.binary(self.png_bytes(), 'application/octet-stream'))
         images = self.parts(content, 'image')
@@ -412,7 +425,8 @@ class OpenAiChatImageTest(PoliticsStandCase):
         image = {'type': 'image', 'media_type': 'image/png', 'data': data, 'name': 'a.png'}
         request = {'model': 'm', 'system': '', 'messages': [
             {'role': 'assistant', 'content': '', 'tool_calls': [{'id': 'c1', 'name': 't', 'arguments': {}}]},
-            {'role': 'tool', 'tool_call_id': 'c1', 'content': [{'type': 'text', 'text': 'see'}, image]},
+            # имя вложения на его месте ставит сборка (`view.content`, арх §7.4), не адаптер
+            {'role': 'tool', 'tool_call_id': 'c1', 'content': [{'type': 'text', 'text': 'see\na.png'}, image]},
             {'role': 'user', 'content': 'and?'}]}
         body = json.loads(families.serialize(request, knowledge.DialectQuirks(name='generic')))
         roles = [message['role'] for message in body['messages']]

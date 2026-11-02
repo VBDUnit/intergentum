@@ -40,6 +40,8 @@ class DialectQuirks:
     sse_comment_skip: bool = False
     field_whitelist: tuple = ()           # пусто — диалект берёт любые поля сэмплинга (Groq: неизвестное поле → 400)
     models_sources: tuple = ()            # источники списка моделей по порядку (`families/catalogs.py`); пусто — openai
+    #: Способ доделать оборванный ответ, если запись оператора о модели не назвала свой (арх §17а); `none` — не умеет.
+    continuation_style: str = 'none'
 
 
 @dataclasses.dataclass(frozen=True)
@@ -189,7 +191,7 @@ def model_info(settings, quirks, model, cards=(), live=None):
                      tools_placement=(override.tools_placement if override and override.tools_placement
                                       else quirks.tools_placement),
                      continuation_style=(override.continuation_style if override and override.continuation_style
-                                         else 'none'),
+                                         else quirks.continuation_style),
                      sampling=sampling, sampling_sources=sources, card_source=card.source if card else '',
                      modalities=modalities,
                      limits=dict(override.limits) if override else {})

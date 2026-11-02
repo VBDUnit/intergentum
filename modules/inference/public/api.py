@@ -3,13 +3,13 @@
 """Публичные функции инференса (арх инференса §8). Классы — самодекларация (060): селекция — долгие синхронные (деревья
 утверждений вне замка, без побочек); метрики — атомарно-быстрые (чтение снимка банка из словаря слоя, без актов и
 ожиданий)."""
-import asyncio
 
 from kernel.entities.activity import AgentActivity
 from kernel.entities.meta import AREA_GLOBAL
 from modules.inference import state
 from modules.inference.agents import regulations
 from modules.inference.metrics import bank
+from modules.inference.pipeline import stop
 from modules.inference.pipeline.gate import DISABLE_KEY
 from modules.inference.providers import knowledge, selection
 
@@ -96,19 +96,7 @@ def inference_get_provider_metrics(provider):
 async def inference_abort_generation(activity_id):
     """Вежливо прервать генерацию агента (стык loop_guard): поток закрывается `abort`, полученное остаётся, М-5,
     `inference.interrupted`; ретраев нет — прерывание воля звонящего. Генерации нет — `False`."""
-    if not state.STREAMS.contains(activity_id):
-        return False                              # поток не открыт: прерывать нечего
-    found, entry = state.TASKS.try_get(activity_id)
-    if not found:
-        return False
-    ctx = state.CTX
-    _token, handle = entry
-    handle.cancel()
-    try:
-        await handle.result_async(lambda: state.CTX is ctx)
-    except asyncio.CancelledError:
-        pass                                      # отменили мы: так задача и кончается
-    return True
+    return await stop.abort(activity_id)
 
 
 def inference_get_provider_budget_info(provider):
