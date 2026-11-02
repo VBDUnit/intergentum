@@ -62,10 +62,19 @@ export function createBackendSource(cfg) {
   // Связь для окна: { online } — по переходам (на связи / нет); окно рисует плашку (app/link-banner.js)
   let online = null, lastByteAt = 0, watchdog = null;
   const linkWatchers = new Set();
-  function setOnline(v) {
-    if (online === v) return;
+  // Пароль окна не принят (401): система перезапускалась — автопароль новый, а вкладка помнит старый. Стучаться дальше
+  // нельзя: каждый отказ ставит паузу на весь адрес клиента (сервер, защита от подбора), и тогда 429 получают и
+  // правильные окна с этой машины. Окно перестаёт переподключаться и просит открыть свежую ссылку (Б-35).
+  let rejected = false;
+  function setOnline(v, reason = null) {
+    if (online === v && !reason) return;
     online = v;
-    for (const fn of linkWatchers) fn({ online: v });
+    for (const fn of linkWatchers) fn({ online: v, reason });
+  }
+  function reject(what) {
+    rejected = true;
+    stats.errors++; stats.lastError = `${what}: пароль окна не принят (401) — переподключения нет`;
+    setOnline(false, 'token');
   }
 
   const headers = (extra) => Object.assign({ 'X-Token': token }, extra || {});
@@ -98,6 +107,7 @@ export function createBackendSource(cfg) {
     snapshotting = (async () => {
       ready = false;
       const r = await fetch(url('/api/snapshot'), { headers: headers(), cache: 'no-store' });
+      if (r.status === 401) { reject('снимок'); throw new Error('снимок: HTTP 401'); }
       if (!r.ok) throw new Error(`снимок: HTTP ${r.status}`);
       const block = new Uint8Array(await r.arrayBuffer());
       const { values } = await decodeBlock(block);
@@ -119,7 +129,7 @@ export function createBackendSource(cfg) {
   }
 
   function snapshotSoon() {
-    takeSnapshot().catch((e) => { stats.errors++; stats.lastError = e.message; reconnectSoon(); });
+    takeSnapshot().catch((e) => { if (rejected) return; stats.errors++; stats.lastError = e.message; reconnectSoon(); });
   }
 
   async function handleBlock(values) {
@@ -214,6 +224,7 @@ export function createBackendSource(cfg) {
     let stalled = false;
     try {
       const r = await fetch(url('/api/stream' + q), { headers: headers(), cache: 'no-store', signal: controller.signal });
+      if (r.status === 401) { reject('поток'); return; }
       if (!r.ok || !r.body) throw new Error(`поток: HTTP ${r.status}`);
       stats.connected = true;
       retryMs = RETRY_MIN_MS;
@@ -240,7 +251,7 @@ export function createBackendSource(cfg) {
   }
 
   function reconnectSoon() {
-    if (!alive || retryTimer) return;
+    if (!alive || retryTimer || rejected) return;
     stats.reconnects++;
     retryTimer = setTimeout(() => { retryTimer = null; connect(); }, retryMs);
     retryMs = Math.min(RETRY_MAX_MS, retryMs * 2);

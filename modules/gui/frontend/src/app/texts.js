@@ -72,4 +72,6 @@ export const worldPauseTexts = defineTexts('worldPause', {
 export const linkTexts = defineTexts('link', {
   offline: { en: 'No connection to the backend — reconnecting…', ru: 'Нет связи с бекендом — переподключаюсь…' },
   offlineHint: { en: 'The window tries again every few seconds; the world on screen is the last one received', ru: 'Окно пробует снова каждые несколько секунд; на экране — последний полученный мир' },
+  badToken: { en: 'The window password is not accepted — open the fresh link from the GUI feed', ru: 'Пароль окна не принят — откройте свежую ссылку из ленты GUI' },
+  badTokenHint: { en: 'The system was probably restarted and made a new password. The window no longer reconnects with the old one: every refusal briefly blocks all windows of this computer', ru: 'Скорее всего, систему перезапускали и пароль новый. Со старым окно больше не переподключается: каждый отказ ненадолго закрывает доступ всем окнам этого компьютера' },
 });
