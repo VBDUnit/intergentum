@@ -161,6 +161,30 @@ critical = true
 "settings.toml" = "61a98ff4a6ecf09caef6ab1e076b4b06"
 "state.py" = "63ff62d49fde453647655f3583ae033b"
 
+[budget_control]
+critical = false
+
+[budget_control.files]
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"accounting.py" = "e5907692eb4284c99d26f8bd3b2b5ed3"
+"articles.py" = "a43bf2887d20fa4f815e323f88754974"
+"banks/reminders_en.toml" = "da9331d922c35f5b18ff7af5d8030182"
+"handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"handlers/inference.py" = "719eeb0e9841215aae01ce9879da545c"
+"handlers/lifecycle.py" = "5547f572dfa7f49288e6d785e54ef2ee"
+"main.py" = "e48be5f69269ed7cd5dbade1dd44d467"
+"periods.py" = "dfb06df936d9f8103a43b3dae1da8f3c"
+"pressure.py" = "111aac70306edeb5e6f3a16be1deb5e1"
+"public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"public/api.py" = "ffce76ac8e13740203637520c1bc2fe8"
+"public/long.py" = "49b35bd296f6b14bf4800380cf37f40e"
+"schema.py" = "c3033aeab91898caaadcfba5d54e2ab8"
+"settings.toml" = "3d60fab96c609d8a97ec05f84ba378e8"
+"state.py" = "9ce9d063a7a74c4361ec3a63f0e8e766"
+"tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"tools/status.py" = "3e303589d49e6c0bdddd766ca049292e"
+
 [compress]
 critical = true
 
