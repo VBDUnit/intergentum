@@ -179,6 +179,15 @@ keep_last = 200
 #@ apply = "hot"
 state_timeout_s = 3
 
+#@ title = { ru = "Журнал действий в окне", en = "Window action journal" }
+#@ advanced = true
+[journal]
+#@ title = { ru = "Сколько последних нажатий хранить", en = "How many last clicks to keep" }
+#@ help = { ru = "Нажатия пунктов меню едут в снимки состоянием модуля — трасса видит, что жал человек. 0 — не вести журнал.", en = "Menu item clicks go into snapshots as module state, so a trace shows what the human clicked. 0 — keep no journal." }
+#@ default = 256
+#@ apply = "hot"
+keep = 256
+
 #@ title = { ru = "Новый агент", en = "New agent" }
 [create_agent]
 #@ title = { ru = "Первое сообщение без задачи", en = "First message without a task" }

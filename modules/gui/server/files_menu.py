@@ -20,7 +20,7 @@
 from kernel.notifications import SEVERITY_WARNING
 from sync.async_floor import AsyncManualResetEvent
 
-from modules.gui import state
+from modules.gui import journal, state
 from modules.gui.server import channel, files_tree, reveal
 from modules.gui.server.commands import FUNCTION, Refused
 from modules.gui.server.custom_tabs import opener
@@ -86,27 +86,37 @@ class FilesMenuIntents:
             raise Refused('no_function')
         from modules.gui.server.actions import Action
         action = Action(self._server.calls, opener(self._server, command.session, module))
+        error = None
         try:
             error = await self._contracts.call(module, MENU_CLICK, dict(entry), item_id,
                                                self._contracts.context(command), action=action)
         except Refused as refusal:
+            error = refusal.text or refusal.reason
             if refusal.reason == 'failed':
                 self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.files_menu_click_failed',
                                                {'module': module, 'item': item_id})
             raise
         finally:
             action.close()
+            self._journal(command, module, item_id, entry, error)
         if error is not None:
             self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.files_menu_click_failed',
                                            {'module': module, 'item': item_id})
         return {'error': error}
 
+    def _journal(self, command, module, item, entry, error):
+        """Нажатие — в журнал действий (`journal.py`): трасса видит, что жал человек."""
+        journal.record(journal.FILES_MENU, command, self._server.activity_id, module=module, item=item, error=error,
+                       entry=entry.get('id'), path=entry.get('path'))
+
     async def path(self, args, command):
-        """Путь записи дерева, как его принимают тулы модуля файлов → `{path}`."""
+        """Путь записи дерева, как его принимают тулы модуля файлов → `{path}` («Копировать как путь»)."""
         entry_id = args.get('id')
         if not isinstance(entry_id, int) or isinstance(entry_id, bool):
             raise Refused('bad_command', 'id — номер записи дерева')
         found = files_tree.entry_path(self._ctx, entry_id)
+        self._journal(command, 'gui', 'copy_path', {'id': entry_id, 'path': found and found['path']},
+                      None if found else 'not_found')
         if found is None:
             raise Refused('not_found')
         return {'path': found['path']}
@@ -117,6 +127,8 @@ class FilesMenuIntents:
         if not isinstance(entry_id, int) or isinstance(entry_id, bool):
             raise Refused('bad_command', 'id — номер записи дерева')
         refused = await reveal.reveal(self._ctx, self._server.config, entry_id)
+        found = files_tree.entry_path(self._ctx, entry_id)
+        self._journal(command, 'gui', 'reveal', {'id': entry_id, 'path': found and found['path']}, refused)
         if refused is not None:
             raise Refused(refused)
         return {}
