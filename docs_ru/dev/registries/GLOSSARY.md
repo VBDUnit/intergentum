@@ -15,8 +15,8 @@
 | События производные | 173 |
 | События модулей | 26 |
 | Ключи меты | 94 |
-| Настройки | 542 |
-| Оповещения | 233 |
+| Настройки | 543 |
+| Оповещения | 237 |
 | Модули | 44 |
 | **Конфликты** | **46** |
 
@@ -1790,6 +1790,7 @@ _из §13 арх-доков модулей_
 | `isolation.image` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md | — |  |
 | `isolation.mode` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md | — |  |
 | `isolation.network` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md | — |  |
+| `journal.keep` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `jpeg.default_quality` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `keyframes.count` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `kill.grace_seconds` | docs_ru/canon/architecture/modules/architecture_module_process_manager.md | — |  |
@@ -2226,8 +2227,12 @@ _коды из §14а арх-доков модулей_
 | `gui.ask_answered` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.ask_timeout` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.browser_failed` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
+| `gui.caption_template_invalid` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.chunk_upload_rejected` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
+| `gui.custom_tab_call_failed` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.empty_task_invalid` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
+| `gui.files_menu_click_failed` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
+| `gui.files_tree_click_failed` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.gui_file_invalid` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.insecure_bind` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.menu_click_failed` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |

@@ -1713,6 +1713,7 @@ setting = [
     "isolation.image",
     "isolation.mode",
     "isolation.network",
+    "journal.keep",
     "jpeg.default_quality",
     "keyframes.count",
     "kill.grace_seconds",
@@ -2145,8 +2146,12 @@ notification = [
     "gui.ask_answered",
     "gui.ask_timeout",
     "gui.browser_failed",
+    "gui.caption_template_invalid",
     "gui.chunk_upload_rejected",
+    "gui.custom_tab_call_failed",
     "gui.empty_task_invalid",
+    "gui.files_menu_click_failed",
+    "gui.files_tree_click_failed",
     "gui.gui_file_invalid",
     "gui.insecure_bind",
     "gui.menu_click_failed",
@@ -2379,7 +2384,7 @@ event_semantic = 44
 event_derived = 173
 event_module = 26
 meta_key = 94
-setting = 542
-notification = 233
+setting = 543
+notification = 237
 module = 44
 conflicts = 46
