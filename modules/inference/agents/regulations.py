@@ -374,3 +374,23 @@ def imprint(ctx, agent_id):
             values[name] = value
     if values:
         write(ctx, agent_id, values)
+
+
+def newborn_economy(ctx, agent_id):
+    """Уровень экономии для новорождённых (`inference_set_newborn_economy`; заявка бюджетов 02.11, решение владельца
+    (б)): у провайдера, которого агент выберет при рождении, задан уровень выше действующего — он пишется агенту в
+    регулировку. Живых агентов это не касается по построению: зовётся только из рождения. Ниже действующего (наследованное
+    наказание родителя, уровень провайдера) не опускает."""
+    from modules.inference.providers import selection
+    regs = of(ctx, agent_id)
+    candidates, _reason = selection.chain(ctx, regs)
+    if not candidates:
+        return
+    provider = candidates[0][0]
+    found, level = state.NEWBORN_ECONOMY.try_get(provider.name)
+    if not found:
+        return
+    has, current = regs.try_get(ECONOMY)
+    current = current if has and isinstance(current, int) else provider_economy(provider)
+    if level > current:
+        write(ctx, agent_id, {ECONOMY: level})

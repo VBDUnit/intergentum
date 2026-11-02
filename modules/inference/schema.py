@@ -39,6 +39,8 @@ class ModelSettings:
     modalities: list[str] = dataclasses.field(default_factory=list)
     #: Разделы пределов контента по модальностям (`limits.image` …) — непрозрачные словари для эффекторов (§7.3).
     limits: dict[str, typing.Any] = dataclasses.field(default_factory=dict)
+    #: Цены модели (за 1 млн токенов; `currency`, `date`) — запись оператора выше карточки: цены устаревают.
+    prices: dict[str, typing.Any] = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass

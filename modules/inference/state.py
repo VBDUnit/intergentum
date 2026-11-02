@@ -49,6 +49,9 @@ FUNCTIONS = ()
 EVENTS = None
 BANKS = ConcurrentDict('inference-metric-banks')
 PROVIDER_STATS = ConcurrentDict('inference-provider-stats')
+#: Уровень экономии для новорождённых по провайдеру (`inference_set_newborn_economy`; заявка бюджетов 02.11): читает
+#: только рождение агента. Надстройка в памяти поверх настроек, в файл не пишется.
+NEWBORN_ECONOMY = ConcurrentDict('inference-newborn-economy')
 SAMPLING = ()
 #: Карточки моделей (`providers/knowledge.py::Card`) по порядку сопоставления: пользовательские, затем встроенные.
 CARDS = ()
