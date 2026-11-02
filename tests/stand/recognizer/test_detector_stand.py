@@ -172,6 +172,28 @@ class RepairsTest(DetectorCase):
         self.assertEqual(call.track, 'xml_function')
         self.assertEqual(self.kinds(call), {self.model.MISSING_OPEN})
 
+    def test_xml_envelopes_read_arguments_in_every_xml_notation(self):
+        """Решение владельца 02.11: модель смешивает обёртку одного XML-формата с записью аргументов другого (Qwen
+        `<parameter=К>`, MiniMax `<parameter name="К">`, Cline `<К>`). Аргументы читаются в любой из трёх записей,
+        смешение — дефект `foreign_arguments`, а не потерянные аргументы."""
+        notations = {'qwen': '<parameter=path>a.txt</parameter>', 'minimax': '<parameter name="path">a.txt</parameter>',
+                     'cline': '<path>a.txt</path>'}
+        envelopes = {
+            'qwen': lambda body: f'<tool_call>\n<function=read_file>\n{body}\n</function>\n</tool_call>',
+            'minimax': lambda body: f'<minimax:tool_call>\n<invoke name="read_file">\n{body}\n</invoke>\n'
+                                    '</minimax:tool_call>',
+            'cline': lambda body: f'<read_file>\n{body}\n</read_file>',
+        }
+        for envelope, wrap in envelopes.items():
+            for notation, body in notations.items():
+                with self.subTest(envelope=envelope, notation=notation):
+                    call = self.one(wrap(body))
+                    self.assertEqual((call.name, call.arguments), ('read_file', (('path', 'a.txt'),)))
+                    if notation == envelope:
+                        self.assertNotIn(self.model.FOREIGN_ARGUMENTS, self.kinds(call))
+                    else:
+                        self.assertIn(self.model.FOREIGN_ARGUMENTS, self.kinds(call))
+
     def test_name_tag_with_parameters_of_unknown_name_is_not_a_call(self):
         report = self.detect('<tool_call>\n<svg>\n<parameter=path>\na.txt\n</parameter>\n</function>\n</tool_call>')
         self.assertEqual(report.calls, ())
