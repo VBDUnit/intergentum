@@ -38,12 +38,14 @@ INDEX = b'<!doctype html><title>gui stand</title>'
 SCRIPT = b'console.log("gui stand");\n'
 BIG = bytes(range(256)) * 600                       # 150 КиБ — больше окна чтения: ответ несколькими порциями
 CLOCK_PERIOD_MS = 50
-_SET = []
+FILES = 'files'
+_SET = {}
 
 
-def module_set():
-    """Папка набора: копия модуля gui (с фронтендом стенда) и подставной `net` — одна на процесс тестов."""
-    if not _SET:
+def module_set(with_files=False):
+    """Папка набора: копия модуля gui (с фронтендом стенда) и подставной `net` — одна на процесс тестов; `with_files` —
+    отдельный набор ещё и с настоящим модулем файлов (рабочая папка — свой временный каталог `workspace` набора)."""
+    if with_files not in _SET:
         import atexit
         folder = tempfile.mkdtemp(prefix='gui-stand-')
         atexit.register(shutil.rmtree, folder, True)
@@ -51,15 +53,23 @@ def module_set():
         shutil.copytree(SOURCE_DIR, os.path.join(folder, MODULE), ignore=ignore)
         shutil.copytree(NET_DIR, os.path.join(folder, NET), ignore=ignore)
         shutil.copytree(PROBE_DIR, os.path.join(folder, PROBE), ignore=ignore)
-        for name in REAL:
+        for name in REAL + ((FILES,) if with_files else ()):
             shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name), ignore=ignore)
+        if with_files:
+            workspace = os.path.join(folder, 'workspace')
+            os.makedirs(workspace)
+            settings = os.path.join(folder, FILES, 'settings.toml')
+            with open(settings, encoding='utf-8') as handle:
+                text = handle.read()
+            with open(settings, 'w', encoding='utf-8') as handle:
+                handle.write(text.replace('override = ""', f'override = {workspace!r}', 1))
         frontend = os.path.join(folder, MODULE, 'frontend')
         os.makedirs(os.path.join(frontend, 'js'), exist_ok=True)
         for name, data in (('index.html', INDEX), (os.path.join('js', 'app.js'), SCRIPT), ('big.bin', BIG)):
             with open(os.path.join(frontend, name), 'wb') as stream:
                 stream.write(data)
-        _SET.append(folder)
-    return _SET[0]
+        _SET[with_files] = folder
+    return _SET[with_files]
 
 
 class Response:
@@ -83,7 +93,9 @@ class GuiStandCase(SnapshotsAsyncContractCase):
 
     #: Табель: оба критические, как в поставке (арх gui §3, арх net §3).
     TABLE = {MODULE: {'critical': True}, NET: {'critical': True}, PROBE: {'critical': False}, ROLES: {'critical': False},
-             **{name: {'critical': True} for name in REAL}}
+             FILES: {'critical': False}, **{name: {'critical': True} for name in REAL}}
+    #: Набор с настоящим модулем файлов (окно файлов: просмотр, правка, папка).
+    WITH_FILES = False
     #: Что отвечает «системный браузер» на `webbrowser.open`.
     BROWSER_OPENS = True
 
@@ -96,7 +108,7 @@ class GuiStandCase(SnapshotsAsyncContractCase):
         self.settings_dir = self.tmp_dir('settings-')
         self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS,
                                                 launch=LaunchConfiguration(settings_dir=self.settings_dir))
-        self.report = load_modules(self.kernel, module_set(), self.TABLE)
+        self.report = load_modules(self.kernel, module_set(self.WITH_FILES), self.TABLE)
         self.wire = importlib.import_module('modules.net.wire')
         self.state = importlib.import_module('modules.gui.state')
         self.room_id, self.root = self.room(self.kernel)

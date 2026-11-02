@@ -53,10 +53,11 @@ class RightsTest(ActionsCase):
     async def test_rights_printed_for_registered_own_tools(self):
         rights = [message for message in self.gui_feed() if self.meta(message).get('type') == 'tool']
         heads = sorted(message.chunks[0].text.split('\n')[0] for message in rights)
-        self.assertEqual(heads, ['tool: assign_role_interroom', 'tool: cancel_wait', 'tool: change_language',
-                                 'tool: create_agent', 'tool: read_settings', 'tool: revoke_role_interroom',
-                                 'tool: send_message', 'tool: send_message_interroom', 'tool: send_to_all',
-                                 'tool: send_to_all_interroom', 'tool: write_secret_setting', 'tool: write_settings'],
+        self.assertEqual(heads, ['tool: assign_role_interroom', 'tool: block_tools_interroom', 'tool: cancel_wait',
+                                 'tool: change_language', 'tool: create_agent', 'tool: read_settings',
+                                 'tool: revoke_role_interroom', 'tool: send_message', 'tool: send_message_interroom',
+                                 'tool: send_to_all', 'tool: send_to_all_interroom', 'tool: unblock_tools_interroom',
+                                 'tool: write_secret_setting', 'tool: write_settings'],
                          'свои тулы GUI ([rights].tools; create_agent — тул модуля ролей), тулы настроек — из '
                          '.gui/rights базовых тулов (решения архитектора 27.10), межкомнатные тулы ролей — из '
                          '.gui/rights ролей (письмо сессии ролей 27.10)')
