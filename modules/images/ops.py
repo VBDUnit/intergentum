@@ -6,7 +6,7 @@
 потоке слоя `sync` (тяжёлая работа не душит цикл событий)."""
 import math
 
-from modules.images import parse
+from modules.images import limits, parse
 from modules.images.lib import microimg
 
 #: Фильтры масштаба: имена канона (Pillow) и имена либы.
@@ -77,6 +77,9 @@ def rotate(image, degrees, background=None):
     first = image.frames[0].meta
     width = math.ceil(abs(first.width * cos) + abs(first.height * sin) - 1e-9)
     height = math.ceil(abs(first.width * sin) + abs(first.height * cos) - 1e-9)
+    if max(width, height) > limits.SIDE_IN:
+        raise ValueError(f'rotate: the result would be {width}x{height}; its long side must be at most '
+                         f'{limits.SIDE_IN} px — crop or shrink the image first')
     cx, cy, ncx, ncy = first.width / 2, first.height / 2, width / 2, height / 2
     transform = (cos, sin, -sin, cos, ncx - (cos * cx - sin * cy), ncy - (sin * cx + cos * cy))
     out = []

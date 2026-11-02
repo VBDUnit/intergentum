@@ -30,6 +30,8 @@ TEXTS = {
     'failed': {'ru': 'обработка не удалась: {error}', 'en': 'processing failed: {error}'},
     'one_of': {'ru': 'аргумент {argument}: одно из {choices}, получено {value!r}.',
                'en': 'argument {argument}: one of {choices}, got {value!r}.'},
+    'over_limit': {'ru': '{name}: {what} — {value}, допустимо {limit}; уменьшите и повторите.',
+                   'en': '{name}: {what} is {value}, {limit} is allowed; reduce it and try again.'},
     'mark_or_text': {'ru': 'нужен ровно один знак: картинка в mark или текст в text.',
                      'en': 'give exactly one mark: an image in mark or text in text.'},
     'info': {'ru': 'формат: {format}; размер: {width}x{height}; режим: {mode}; прозрачность: {alpha}; кадров: {frames}'

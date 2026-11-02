@@ -67,3 +67,18 @@ class AssertionsStand(ImagesStandCase):
         tree = self.tree({'assert': 'image.width_in_range', 'min': 1, 'max': 2000})
         self.assertEqual(tree.prose('ru'), 'ширина изображения — от 1 до 2000 пикселей')
         self.assertEqual(tree.prose('en'), 'image width is 1–2000 px')
+
+    async def test_measure_reads_on_when_the_header_is_long(self):
+        """jpeg с EXIF 10 КиБ перед размерами: синхронные свойства по шапке — ошибка проверки, комбинатор
+        `image.measure` дочитывает тело асинхронно (на нём стоят права ролей)."""
+        data = self.lib.encode_jpeg(self.frame(40, 30))
+        payload = b'Exif\x00\x00' + b'\x00' * 10240
+        jpeg = self.chunk(data[:2] + b'\xff\xe1' + (len(payload) + 2).to_bytes(2, 'big') + payload + data[2:],
+                          'image/jpeg', 'jpg')
+        with self.assertRaises(Exception):
+            self.check({'assert': 'image.width_in_range', 'min': 1, 'max': 100}, jpeg)
+        spec = {'assert': 'image.measure', 'measure_name': 'height',
+                'inner': {'assert': 'num.in_range', 'min': 30, 'max': 30}}
+        self.assertIs(await self.check_async(spec, jpeg), True)
+        spec['inner'] = {'assert': 'num.in_range', 'min': 1, 'max': 20}
+        self.assertIn('30', str(await self.check_async(spec, jpeg)))

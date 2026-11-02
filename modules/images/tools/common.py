@@ -12,7 +12,7 @@ import functools
 
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import EffectorExecutionError
-from modules.images import formats, measure, raw, state, texts, work
+from modules.images import formats, limits, measure, raw, state, texts, work
 from modules.images.lib import microimg
 
 GROUP = 'image'
@@ -89,17 +89,70 @@ def typed(chunk, fmt):
     return state.CTX.kernel_copy_chunk_atomic(chunk, type_hint=fmt.hint)
 
 
-async def load(chunk, *, allow_vector=False):
-    """Чанк-картинка → `(анимация либы, формат)`; вектор — отказ «растеризуйте сначала»."""
-    fmt = kind_of(chunk)
+def over_limit(chunk, what, value, limit):
+    """Отказ «больше потолка» (`limits`) текстом для агента."""
+    return Refusal(texts.text('over_limit', name=chunk.visible_name, what=what, value=value, limit=limit))
+
+
+def bytes_within(chunk, limit=limits.BYTES_IN):
+    if chunk.size > limit:
+        raise over_limit(chunk, 'bytes', chunk.size, f'at most {limit}')
+
+
+async def _measures(chunk, fmt):
+    """Показатели по шапке (у jpeg с длинным EXIF — по большему окну тела) до декодирования."""
     if fmt == 'raw':
-        return await raw.read(chunk), fmt
-    if fmt.vector and not allow_vector:
+        return measure.from_raw(chunk)
+    try:
+        return await measure.of_chunk_async(chunk)
+    except ValueError as error:
+        raise Refusal(texts.text('broken', name=chunk.visible_name, error=error)) from error
+
+
+async def load(chunk, *, allow_vector=False, side=limits.SIDE_IN, frames=limits.FRAMES_IN, min_side=1):
+    """Чанк-картинка → `(анимация либы, формат)`; вектор — отказ «растеризуйте сначала». Потолки (`limits`): байты и
+    стороны — по шапке до декодирования, кадры — по декодированной картинке до операции над ними."""
+    fmt = kind_of(chunk)
+    if fmt != 'raw' and fmt.vector and not allow_vector:
         raise Refusal(texts.text('vector_first', name=chunk.visible_name, format=fmt.title))
-    # Тулы берут файл как есть (арх §9): поворот по EXIF у декодера выключен — он есть только у jpeg.
-    parameters = {'auto_orient': False} if fmt.name in formats.EXIF_FORMATS else None
-    decoded = await effector(f'decoder_image_{fmt.name}').invoke_async(typed(chunk, fmt), parameters)
-    return await raw.read(decoded), fmt
+    bytes_within(chunk)
+    if fmt == 'raw' or not fmt.vector:
+        m = await _measures(chunk, fmt)
+        if max(m.width_px, m.height_px) > side:
+            raise over_limit(chunk, 'long side, px', max(m.width_px, m.height_px), f'at most {side}')
+        if min(m.width_px, m.height_px) < min_side:
+            raise over_limit(chunk, 'short side, px', min(m.width_px, m.height_px), f'at least {min_side}')
+    if fmt == 'raw':
+        image = await raw.read(chunk)
+    else:
+        # Тулы берут файл как есть (арх §9): поворот по EXIF у декодера выключен — он есть только у jpeg.
+        parameters = {'auto_orient': False} if fmt.name in formats.EXIF_FORMATS else None
+        decoded = await effector(f'decoder_image_{fmt.name}').invoke_async(typed(chunk, fmt), parameters)
+        image = await raw.read(decoded)
+    count = len(image.frames)
+    if count > frames:
+        raise over_limit(chunk, 'frames', count, f'at most {frames}')
+    return image, fmt
+
+
+def text_within(text, limit, what):
+    """Длина текстового аргумента — не больше потолка (`limits`)."""
+    if len(text) > limit:
+        raise ValueError(f'{what}: at most {limit} characters, got {len(text)}')
+    return text
+
+
+def coordinates(values, what):
+    """Координаты рисования и вставки — в пределах `±limits.COORD`."""
+    if any(abs(value) > limits.COORD for value in values):
+        raise ValueError(f'{what}: coordinates must be within -{limits.COORD}..{limits.COORD}')
+    return values
+
+
+def result_side_within(chunk, width, height, source_long, limit=limits.SIDE_OUT):
+    """Сторона результата, который задаёт агент, — не больше `limit`; уменьшение большой картинки законно всегда."""
+    if max(width, height) > max(limit, source_long):
+        raise over_limit(chunk, 'result long side, px', max(width, height), f'at most {limit}')
 
 
 def raw_chunk(image):

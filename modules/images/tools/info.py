@@ -5,9 +5,10 @@
 без автоповорота).
 Ничего в мире не меняют — снапшот-контракт «рестарт»."""
 from kernel.tools import ToolArgument
-from modules.images import ascii, measure, ops, parse, texts, work
+from modules.images import ascii, limits, measure, ops, parse, texts, work
 from modules.images.lib import microimg
-from modules.images.tools.common import Refusal, descriptor, effector, kind_of, load, refusing, single, typed
+from modules.images.tools.common import (Refusal, bytes_within, descriptor, effector, kind_of, load, refusing, single,
+                                         typed)
 
 IMAGE = ToolArgument('image', 'chunks', {'ru': 'одно изображение', 'en': 'one image'})
 
@@ -34,6 +35,7 @@ async def image_info(image):
         m = measure.from_raw(chunk)
         name = f'raw {m.format}'
     else:
+        bytes_within(chunk, limits.BYTES_VECTOR if fmt.vector else limits.BYTES_IN)
         data = bytes(await chunk.read_all_async())
         try:
             m, name = measure.from_data(data, fmt), fmt.title
@@ -62,9 +64,10 @@ async def image_to_ascii(image, cols, mode, invert='false'):
     if fmt != 'raw':
         if fmt.vector:
             raise Refusal(texts.text('vector_first', name=chunk.visible_name, format=fmt.title))
+        bytes_within(chunk)
         chunk = typed(chunk, fmt)
     made = await effector('converter_image_to_ascii').invoke_async(chunk, {
-        'cols': int(parse.number(cols, 'cols', minimum=1)), 'mode': mode, 'invert': parse.flag(invert, 'invert'),
+        'cols': int(parse.number(cols, 'cols', minimum=1, maximum=limits.ASCII_COLS)), 'mode': mode, 'invert': parse.flag(invert, 'invert'),
         'auto_orient': False, 'legend': False})
     return made.text
 

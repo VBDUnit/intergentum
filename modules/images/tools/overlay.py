@@ -5,8 +5,9 @@
 import functools
 
 from kernel.tools import ToolArgument
-from modules.images import ops, parse, texts, work
-from modules.images.tools.common import Refusal, descriptor, load, refusing, save, single, transform
+from modules.images import limits, ops, parse, texts, work
+from modules.images.tools.common import (Refusal, coordinates, descriptor, load, over_limit, refusing, save, single,
+                                         text_within, transform)
 
 
 @refusing
@@ -14,20 +15,38 @@ async def image_watermark(image, opacity, mark=None, text=None, mode='single', c
                           wobble=None):
     if (mark is None or not mark) == (text is None or not text.strip()):
         raise Refusal(texts.text('mark_or_text'))
-    base, fmt = await load(single(image))
-    overlay = (await load(single(mark, 'mark')))[0] if mark else None
+    if not mark:
+        text_within(text, limits.TEXT_MARK, 'text')
+    step_x = parse.number(gap_x, 'gap_x', minimum=0, maximum=limits.GAP) if gap_x else None
+    step_y = parse.number(gap_y, 'gap_y', minimum=0, maximum=limits.GAP) if gap_y else None
+    chunk = single(image)
+    base, fmt = await load(chunk)
+    overlay = None
+    if mark:
+        overlay = (await load(single(mark, 'mark'), side=limits.MARK_SIDE[1], min_side=limits.MARK_SIDE[0]))[0]
+        if mode == 'tile':
+            _tiles_within(chunk, base.frames[0].meta, overlay.frames[0].meta, step_x, step_y)
     made = await work.in_thread(functools.partial(
         ops.watermark, base, text=text if not mark else None, mark=overlay, mode=mode,
         opacity=parse.number(opacity, 'opacity', minimum=0, maximum=1),
-        color=parse.color(color) if color else (255, 255, 255, 255),
-        gap_x=parse.number(gap_x, 'gap_x', minimum=0) if gap_x else None,
-        gap_y=parse.number(gap_y, 'gap_y', minimum=0) if gap_y else None,
-        wobble=parse.number(wobble, 'wobble', minimum=0) if wobble else 0.0))
+        color=parse.color(color) if color else (255, 255, 255, 255), gap_x=step_x, gap_y=step_y,
+        wobble=parse.number(wobble, 'wobble', minimum=0, maximum=limits.WOBBLE) if wobble else 0.0))
     return await save(made, fmt)
+
+
+def _tiles_within(chunk, base, sprite, gap_x, gap_y):
+    """Плитка знаком-картинкой — цикл Python по площади кадра: повторов на кадр не больше потолка (шаг — как в
+    `ops.watermark`)."""
+    step_x = sprite.width + int(gap_x if gap_x is not None else sprite.width)
+    step_y = sprite.height + int(gap_y if gap_y is not None else sprite.height)
+    tiles = -(-base.height // step_y) * (-(-base.width // step_x) + 1)
+    if tiles > limits.TILES:
+        raise over_limit(chunk, 'watermark tiles per frame', tiles, f'at most {limits.TILES}')
 
 
 @refusing
 async def image_caption(image, text, position='bottom', bg_color=None, text_color=None, wrap='true'):
+    text_within(text, limits.TEXT_CAPTION, 'text')
     return await transform(image, ops.caption, text, position, parse.color(bg_color) if bg_color else (0, 0, 0, 255),
                            parse.color(text_color) if text_color else (255, 255, 255, 255), parse.flag(wrap, 'wrap'))
 
@@ -37,7 +56,7 @@ async def image_paste(base, overlay, xy, mask=None, opacity='1', src_rect=None):
     target, fmt = await load(single(base, 'base'))
     sprite = (await load(single(overlay, 'overlay')))[0]
     coverage = (await load(single(mask, 'mask')))[0] if mask else None
-    x, y = parse.numbers(xy, count=2, what='xy')
+    x, y = coordinates(parse.numbers(xy, count=2, what='xy'), 'xy')
     rect = None
     if src_rect:
         first = sprite.frames[0].meta

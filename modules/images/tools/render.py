@@ -6,16 +6,17 @@
 «рестарт»."""
 from kernel.multimodal import StructureError
 from kernel.tools import ToolArgument
-from modules.images import parse, raw, render, state, texts, work
+from modules.images import limits, parse, raw, render, state, texts, work
 from modules.images.lib import microimg
-from modules.images.tools.common import (GROUP_RENDER, Refusal, descriptor, effector, kind_of, refusing, save, single,
-                                         typed)
+from modules.images.tools.common import (GROUP_RENDER, Refusal, bytes_within, descriptor, effector, kind_of, refusing,
+                                         save, single, text_within, typed)
 
 SPEC_HELP = {'ru': 'описание в YAML (блочный стиль)', 'en': 'a description in YAML (block style)'}
 
 
 def _spec(text, schema):
     """Описание от модели — строгим YAML ядра (свой разбор не пишется)."""
+    text_within(text, limits.SPEC, 'spec')
     try:
         documents = state.CTX.kernel_parse_strict_yaml_non_atomic(text)
     except ValueError as error:
@@ -50,14 +51,18 @@ async def image_render_vector(image, size=None, antialias='true', aa_samples='4'
     fmt = kind_of(chunk)
     if fmt == 'raw' or not fmt.vector:
         raise Refusal(texts.text('not_vector', name=chunk.visible_name))
+    bytes_within(chunk, limits.BYTES_VECTOR)
     width = height = 0
     if size and size.strip():
         values = size.lower().replace(' ', '').split('x')
-        width = int(parse.number(values[0], 'size', minimum=0)) if values[0] else 0
-        height = int(parse.number(values[1], 'size', minimum=0)) if len(values) > 1 and values[1] else 0
+        if len(values) > 2:
+            raise ValueError(f'size {size!r}: use WxH, Wx or xH')
+        width = int(parse.number(values[0], 'size', minimum=0, maximum=limits.SIDE_OUT)) if values[0] else 0
+        height = (int(parse.number(values[1], 'size', minimum=0, maximum=limits.SIDE_OUT))
+                  if len(values) > 1 and values[1] else 0)
     decoded = await effector(f'decoder_image_{fmt.name}').invoke_async(typed(chunk, fmt), {
         'width': width, 'height': height, 'antialias': parse.flag(antialias, 'antialias'),
-        'aa_samples': int(parse.number(aa_samples, 'aa_samples', minimum=1))})
+        'aa_samples': int(parse.number(aa_samples, 'aa_samples', minimum=1, maximum=limits.AA_SAMPLES))})
     return await save(await raw.read(decoded), None, 'png')
 
 

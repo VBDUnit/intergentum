@@ -100,3 +100,55 @@ class ToolsStand(ImagesStandCase):
         (answer,) = await self.answer('image_resize', image=(self.chunk(b'\x89PNG\r\n\x1a\nbroken', None),),
                                       size='50%')
         self.assertIsInstance(answer, TextChunk)
+
+    async def test_limits_and_non_finite_numbers_are_text_refusals(self):
+        """Потолки `limits` и особые числа (`nan` проходит сравнения диапазона, `inf` роняет перевод в целое) — отказ
+        текстом агенту, а не поломка тела."""
+        header_only = self.chunk(b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x13\x88\x00\x00\x00\n\x08\x06\x00\x00'
+                                 b'\x00\x00\x00\x00\x00', 'image/png', 'png')         # шапка png 5000x10
+        cases = (
+            ('image_rotate', dict(degrees='nan'), 'finite'),
+            ('image_rotate', dict(degrees='inf'), 'finite'),
+            ('image_rotate', dict(degrees='361'), '-360..360'),
+            ('image_rotate', dict(degrees='30', background='rgb(inf,0,0)'), 'finite'),
+            ('image_crop', dict(rect='infx2+0+0'), 'rectangle'),
+            ('image_resize', dict(size='inf%'), 'finite'),
+            ('image_resize', dict(size='0x6'), 'positive'),
+            ('image_resize', dict(size='100000x100000!'), 'result long side'),
+            ('image_resize', dict(size='1601%'), '1600'),
+            ('image_crop_multi', dict(rects=';'.join(['2x2+0+0'] * 65)), 'rectangles'),
+            ('image_crop_multi', dict(rects='2x2+0+0@9'), '0.01..8'),
+            ('image_sample_colors', dict(points=';'.join(['0.5,0.5'] * 257)), 'at most 256'),
+            ('image_curves', dict(r=';'.join(['0.5,0.5'] * 17)), 'at most 16'),
+            ('image_draw_text', dict(xy='2,2', text='x' * 1993), 'at most 1992'),
+            ('image_draw_text', dict(xy='nan,2', text='a'), 'finite'),
+            ('image_draw_text', dict(xy='2,2', text='a', bg_opacity='nan'), 'finite'),
+            ('image_draw_text', dict(xy='2,2', text='a', size='3000'), '4..2048'),
+            ('image_draw_line', dict(xy='0,0,5,5,7', width='1'), 'odd'),
+            ('image_draw_rectangle', dict(xy='0,0,20000,5', width='1'), 'coordinates'),
+            ('image_draw_rectangle', dict(xy='0,0,5,5', width='0'), '0.1..256'),
+            ('image_caption', dict(text='x' * 921), 'at most 920'),
+            ('image_watermark', dict(text='x' * 206), 'at most 205'),
+            ('image_watermark', dict(text='A', wobble='5'), '0..1'),
+            ('image_adjust_color', dict(brightness='inf'), 'finite'),
+            ('image_adjust_color', dict(saturation='9'), '-1..4'),
+        )
+        for name, arguments, fragment in cases:
+            with self.subTest(tool=name, arguments=str(arguments)[:60]):
+                (answer,) = await self.answer(name, image=(self.png(20, 20),), **arguments)
+                self.assertIsInstance(answer, TextChunk)
+                self.assertIn(fragment, answer.text)
+        (answer,) = await self.answer('image_frames', image=(header_only,))
+        self.assertIn('long side', answer.text)
+        (answer,) = await self.answer('image_animate', frames=(self.png(),), duration='5')
+        self.assertIn('10..60000', answer.text)
+        (answer,) = await self.answer('image_watermark', image=(self.png(),), mark=(self.png(8, 6),))
+        self.assertIn('short side', answer.text)
+        (answer,) = await self.answer('image_render_chart', spec='series:\n  - values: [1e400]\n')
+        self.assertIn('finite', answer.text)
+        (answer,) = await self.answer('image_render_chart', spec='series: [1, 2]\n')
+        self.assertIn('mapping', answer.text)
+        (answer,) = await self.answer('image_render_diagram', spec='nodes: [a]\nfont_size: 100000\n')
+        self.assertIn('font_size', answer.text)
+        (answer,) = await self.answer('image_render_diagram', spec='x' * 19921)
+        self.assertIn('at most 19920', answer.text)

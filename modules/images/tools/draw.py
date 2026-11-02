@@ -5,8 +5,8 @@
 цвет или градиент (`linear:`, `radial:`, `conic:`, `corner:`). Координаты — пиксели от левого верхнего угла.
 Снапшот-контракт «рестарт»."""
 from kernel.tools import ToolArgument
-from modules.images import ops, parse
-from modules.images.tools.common import GROUP_DRAW, descriptor, refusing, transform
+from modules.images import limits, ops, parse
+from modules.images.tools.common import GROUP_DRAW, coordinates, descriptor, refusing, text_within, transform
 
 IMAGE = ToolArgument('image', 'chunks', {'ru': 'изображение, по которому рисовать', 'en': 'the image to draw on'})
 COLOR_HELP = {'ru': 'цвет: имя, #RRGGBB, transparent', 'en': 'colour: a name, #RRGGBB, transparent'}
@@ -23,10 +23,18 @@ def _color(value):
 
 
 def _width(value):
-    return parse.number(value, 'width', minimum=0)
+    return parse.number(value, 'width', minimum=limits.LINE_WIDTH[0], maximum=limits.LINE_WIDTH[1])
+
+
+def _xy(xy, what='xy', **counts):
+    """Координаты фигуры: конечные числа, не больше вершин потолка, в пределах `±limits.COORD`."""
+    return coordinates(parse.numbers(xy, what=what, maximum=2 * limits.VERTICES, **counts), what)
 
 
 async def _shape(image, shape, xy, fill=None, outline=None, width='1'):
+    xy = _xy(xy) if isinstance(xy, str) else coordinates(xy, 'xy')
+    if shape in ('line', 'polygon') and len(xy) % 2:
+        raise ValueError(f'xy: x,y pairs are expected, got an odd count of numbers ({len(xy)})')
     fill, outline = _paint(fill), _color(outline)
     if shape in ('line', 'arc') and outline is None and fill is not None:
         outline = fill[1] if fill[0] == 'solid' else fill[1][0]
@@ -57,7 +65,8 @@ async def image_draw_polygon(image, xy, width, outline=None, fill=None):
 
 @refusing
 async def image_draw_arc(image, xy, start, sweep, width, fill=None):
-    values = parse.numbers(xy, count=4, what='xy') + [parse.number(start, 'start'), parse.number(sweep, 'sweep')]
+    values = _xy(xy, count=4) + [parse.number(start, 'start', minimum=-limits.COORD, maximum=limits.COORD),
+                                 parse.number(sweep, 'sweep', minimum=-limits.COORD, maximum=limits.COORD)]
     return await _shape(image, 'arc', values, None, fill or 'black', width)
 
 
@@ -66,7 +75,7 @@ async def image_draw_shape(image, type, xy, width, fill=None, outline=None):
     if type not in ops.SHAPES:
         raise ValueError(f'type: one of {", ".join(ops.SHAPES)}')
     if type == 'arc':
-        values = parse.numbers(xy, count=6, what='xy (cx,cy,rx,ry,start,sweep)')
+        values = _xy(xy, 'xy (cx,cy,rx,ry,start,sweep)', count=6)
         return await _shape(image, 'arc', values, None, outline or fill or 'black', width)
     return await _shape(image, type, xy, fill, outline, width)
 
@@ -74,12 +83,14 @@ async def image_draw_shape(image, type, xy, width, fill=None, outline=None):
 @refusing
 async def image_draw_text(image, xy, text, fill=None, size=None, align='left', valign='top', stroke_width='0',
                           stroke_fill=None, bg=None, bg_pad='4', bg_opacity='0.75'):
-    x, y = parse.numbers(xy, count=2, what='xy')
+    x, y = _xy(xy, count=2)
+    text_within(text, limits.TEXT_DRAW, 'text')
     return await transform(image, ops.draw_text, x, y, text, _color(fill) or (0, 0, 0, 255),
-                           parse.number(size, 'size', minimum=1), align, valign,
-                           int(parse.number(stroke_width, 'stroke_width', minimum=0)),
+                           parse.number(size, 'size', minimum=limits.TEXT_SIZE[0], maximum=limits.TEXT_SIZE[1]),
+                           align, valign,
+                           int(parse.number(stroke_width, 'stroke_width', minimum=0, maximum=limits.STROKE_WIDTH)),
                            _color(stroke_fill) or (255, 255, 255, 255), _color(bg),
-                           parse.number(bg_pad, 'bg_pad', minimum=0),
+                           parse.number(bg_pad, 'bg_pad', minimum=0, maximum=limits.BG_PAD),
                            parse.number(bg_opacity, 'bg_opacity', minimum=0, maximum=1))
 
 
