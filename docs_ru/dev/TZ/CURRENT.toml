@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # права: шаблон вложений — chunk.each_asserts
-tz = "kernel_attachments_each"                    # ТЗ 02.11: каждое вложение — X, всего min..max
+area = "modules"                                  # распознаватель: документ прав у комнаты, замечание о записи вызова
+tz = "recognizer_trace_fir"                       # трасса fir 2.2, 2.3

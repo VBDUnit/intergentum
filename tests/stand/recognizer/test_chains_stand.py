@@ -8,7 +8,7 @@
 from kernel.entities.activity import ToolLaunchParams
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
-from kernel.tools import RoomToolRootCreateParameters
+from kernel.tools import RoomAgentRootCreateParameters, RoomToolRootCreateParameters
 from tests._support.waiting import wait_until_async
 from tests.stand.recognizer._support import RecognizerStandCase, TESTER, A, as_module
 
@@ -219,3 +219,58 @@ class RoomRootTest(ChainCase):
         self.assertNotIn('recognizer.refused', inner_answers[0], 'нагрузка корня нашла право в копии')
         # Тело `read_file` здесь не ждём: корень-обёртка тут же вернулся, а смерть корневой — смерть комнаты со всеми
         # жильцами (арх 044 §4а); слот под вызовом внутри комнаты — и есть проверка прав.
+
+
+#: Корни-агенты, которые настроила функция комнатного тула (функция настройки — уровня модуля, без замыканий).
+CONFIGURED = []
+
+
+def configure_root(agent, **arguments):
+    CONFIGURED.append(agent.id)
+    return True
+
+
+class AgentRoomRootTest(ChainCase):
+    """Комнатный тул с корнем-агентом через распознаватель (трасса fir 2.2): у корня-агента лента при вызове пуста —
+    настройку ядро откладывает до успеха проверки, а проверка живёт на комнате (её и восстанавливают по id комнаты).
+    Раньше документ ссылок искал «сообщение корня от корня» и падал на пустой ленте (ERROR распознавателя, вызов без
+    ответа). Документ — отдельным скрытым от модели сообщением от имени комнаты."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        CONFIGURED.clear()
+        with as_module(TESTER):
+            self.tools.kernel_register_agent_room_tool_atomic(
+                'agent_room', {'ru': 'комната с агентом', 'en': 'agent room'}, (A('task'),),
+                RoomAgentRootCreateParameters(configure=configure_root), default_timeout=0)
+
+    def rooms(self):
+        with as_module(TESTER):
+            return [item for item in self.acts.kernel_get_descendants_atomic(self.agent_id)
+                    if getattr(item, 'value', str(item)).startswith('room_')]
+
+    async def test_the_call_starts_and_the_root_is_configured(self):
+        self.right(self.agent_id, 'agent_room')
+        self.say(self.agent_id, call('agent_room', '{"task": "x"}'))
+        answers = self.answers()
+        self.assertEqual(len(answers), 1, 'слот под вызовом встал')
+        self.assertNotIn('recognizer.refused', self.meta_of(answers[0]))
+        await wait_until_async(lambda: bool(CONFIGURED))
+        self.assertEqual(len(CONFIGURED), 1, 'проверка прошла — корень настроен')
+
+    async def test_the_document_is_found_by_the_room_and_hidden_from_the_model(self):
+        from modules.recognizer import state
+        from modules.recognizer.launch import check
+        self.right(self.agent_id, 'agent_room')
+        self.say(self.agent_id, call('agent_room', '{"task": "x"}'))
+        await wait_until_async(lambda: bool(CONFIGURED))
+        room_id = self.rooms()[0]
+        self.assertTrue(check.is_mine(state.CTX, room_id), 'восстановление найдёт документ по id комнаты')
+        with as_module(TESTER):
+            feed = self.acts.kernel_get_feed_messages_non_atomic(room_id)
+        documents = [m for m in feed if any(getattr(c, 'text', '').startswith(check.DOCUMENT_PREFIX)
+                                           for c in m.chunks_non_atomic())]
+        self.assertEqual(len(documents), 1)
+        with as_module(TESTER):
+            hidden = documents[0].meta.find_visible('inference.hidden')
+        self.assertEqual(hidden, (True, True), 'документ модели не показывается')

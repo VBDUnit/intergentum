@@ -12,6 +12,8 @@ TYPE_TOOL = 'tool'
 EXTENDED_KEY = 'extended_tool'
 ONLY_DIRECT_KEY = 'only_direct_resolution'
 TOKEN_RECEIVING_KEY = 'inference.token_receiving'
+#: Скрыть сообщение от трансляции в LLM (реестр мета-ключей 120: писатель — любой, читатель — инференс).
+HIDDEN_KEY = 'inference.hidden'
 WHO_CAN_LAUNCH_KEY = 'who_can_launch_tools'
 FIELD_KEY = 'inference.field'
 CALL_ID_KEY = 'inference.call_id'

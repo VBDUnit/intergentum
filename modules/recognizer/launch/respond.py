@@ -15,7 +15,7 @@
 помечается отсканированным."""
 import dataclasses
 
-from kernel.entities.activity import PAYLOAD_ARGUMENT, RoomActivity, ToolLaunchParams
+from kernel.entities.activity import PAYLOAD_ARGUMENT, RoomActivity, ToolActivity, ToolLaunchParams
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
@@ -28,8 +28,8 @@ from modules.recognizer.detector import loose_json
 from modules.recognizer.detector.model import (FAIL_TRUNCATED, ZONE_FENCE, ZONE_QUOTE, ZONE_THINKING_CLOSED,
                                                ZONE_THINKING_OPEN)
 from modules.recognizer.launch import answers, attachments, check, interrupt, secret_args
-from modules.recognizer.launch.common import (AUTO_EXPORT_MARK_KEY, EXPORT_KEY, EXTENDED_KEY, MALFORMED_KEY,
-                                             SCANNED_KEY, TYPE_KEY, TYPE_TOOL, mark_scanned)
+from modules.recognizer.launch.common import (AUTO_EXPORT_MARK_KEY, EXPORT_KEY, EXTENDED_KEY, HIDDEN_KEY,
+                                             MALFORMED_KEY, SCANNED_KEY, TYPE_KEY, TYPE_TOOL, mark_scanned)
 from modules.recognizer.remarks import notes, samples
 from modules.recognizer.rights import machine
 from modules.recognizer.scoring import outcome as outcomes
@@ -281,12 +281,21 @@ def _right_refs(turn, tool_name):
 
 
 def _write_document(ctx, created, links):
-    """Документ ссылок на права — чанком в первое сообщение активности (у комнаты — её корневой: туда ядро переносит
-    функцию-проверку), до старта тела: обработчик ещё держит замок."""
-    target = created
+    """Документ ссылок на права — там, где живёт функция-проверка, до старта тела (обработчик ещё держит замок).
+
+    - Инструментальная активность и комната с корнем-тулом: чанком в первое сообщение активности (у комнаты — её
+      корневой: туда ядро переносит проверку, её же восстанавливают).
+    - Комната с корнем-агентом: проверка живёт на самой комнате (ядро откладывает настройку корня до её успеха), лента
+      корня при вызове пуста (общая с комнатой) — документ отдельным сообщением от имени комнаты, скрытым от модели
+      (`inference.hidden`): восстановление находит его по id комнаты (трасса fir 2.2)."""
     activity = ctx.kernel_find_activity_atomic(created)
-    if isinstance(activity, RoomActivity):
-        target = activity.root_id
+    if isinstance(activity, RoomActivity) and not isinstance(ctx.kernel_find_activity_atomic(activity.root_id),
+                                                              ToolActivity):
+        message = Message((TextChunk(check.document(links)),), author=created)
+        message.meta.set(AREA_GLOBAL, HIDDEN_KEY, True)
+        ctx.kernel_add_message_atomic(created, message)
+        return
+    target = activity.root_id if isinstance(activity, RoomActivity) else created
     found = ctx.kernel_find_message_ascending_atomic(target, MessagePredicate(author=target), check.OWN_FEED_FROM_START)
     ctx.kernel_append_chunk_atomic(target, found[1].id, TextChunk(check.document(links)))
 
