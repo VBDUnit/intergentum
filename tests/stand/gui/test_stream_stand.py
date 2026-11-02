@@ -219,6 +219,9 @@ class BodiesTest(StreamCase):
         self.assertEqual(response.headers['content-type'], 'image/png')
         self.assertIn('immutable', response.headers['cache-control'])
         self.assertGreater(response.exchange.portions, 1, 'окнами, порциями')
+        # запуск ядра в адресе — ключ кеша браузера (Б-32), бекенд его не читает
+        with_run = await self.request('GET', f'/api/body/{token}?run=seg.1.2.3', self.headers())
+        self.assertEqual((with_run.status, with_run.body), (200, data))
         download = await self.request('GET', f'/api/body/{token}?download=1', self.headers())
         self.assertEqual((download.headers['content-type'], download.headers['content-disposition']),
                          ('application/octet-stream', 'attachment'))
