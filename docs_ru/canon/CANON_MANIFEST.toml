@@ -16,7 +16,7 @@
 "docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "21b37ce8cd65924778992eb7d7dbae64"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "7bb8984ee4c8115be7e8b2080598a580"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "00f8fdda194d6f4e9b78a2556b27f802"
-"docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "bbcd0eda77e9bb96beb1e6f299843c13"
+"docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "636f049dc73f1996f3bb2ec0a1ad00ff"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "95668f8c58a346443cd3a6f60af076fa"
 "docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "937c3390086cd2e66424b533e826fdd1"
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "2dff54f7caedbe33f7926e4be4caaff7"
@@ -1043,4 +1043,9 @@ files = 155
 [[history]]
 date = "2026-11-02"
 verdict = "v26.161: решение владельца 02.11 — 042: утверждение chunk.each_asserts (вложения аргумента тула: от min до max чанков, для каждого — вложенное)"
+files = 155
+
+[[history]]
+date = "2026-11-02"
+verdict = "v26.162: решение владельца 02.11 — 042: утверждение str.as_yaml (строка — YAML схемы core, для разобранного значения — вложенное; ограничение YAML-аргументов тулов по смыслу — calculate.inputs)"
 files = 155

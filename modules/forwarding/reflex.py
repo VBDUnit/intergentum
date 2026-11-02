@@ -16,6 +16,7 @@ from kernel.entities.predicates import (COND_EQUALS, COND_EXISTS, KIND_EMPTY, KI
 from kernel.notifications import SEVERITY_INFO
 
 ANSWER_KEY = 'answer'
+NO_FORWARD_KEY = 'no_forward'
 COMPRESS_DISABLE_KEY = 'compress.disable'
 ESCALATION_KEY = 'escalated_from_chain'
 FORWARD_GROUP_KEY = 'forward_group'
@@ -39,13 +40,25 @@ def slot_predicate(author_id):
                             kind=KIND_EMPTY)
 
 
+def _last_forwardable(ctx, dying_id):
+    """Последнее непустое сообщение своей ленты без `no_forward` (арх §3 п.1, v26.57: служебные сообщения любых
+    модулей — регулировки, справки, напоминания — ответом не уходят; кто их писал, пересылка не знает). Одним
+    предикатом ядра «нет ключа» не выразить — непустые собираются с конца и первое без метки берётся здесь."""
+    for _activity_id, message in ctx.kernel_collect_messages_ascending_atomic(dying_id, LAST_NON_EMPTY,
+                                                                              OWN_FEED_BACKWARDS):
+        found, value = message.meta.find_visible(NO_FORWARD_KEY)
+        if not (found and value is True):
+            return message
+    return None
+
+
 def deliver(ctx, dying_id, settings, stub_text):
     """Доставить последнее сообщение умирающей `dying_id`; вернуть `(куда, id сообщения)` либо `None` — некуда."""
     dying = ctx.kernel_get_activity_atomic(dying_id)
     taken = set()
-    found = ctx.kernel_find_message_ascending_atomic(dying_id, LAST_NON_EMPTY, OWN_FEED_BACKWARDS)
+    found = _last_forwardable(ctx, dying_id)
     if found is not None:
-        last = found[1]
+        last = found
         taken.add(last.id)
         chunks = list(last.chunks_non_atomic())
         author = last.author

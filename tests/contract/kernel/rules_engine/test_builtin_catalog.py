@@ -194,6 +194,15 @@ CASES = {
                       ({'inner': inner('num.greater_than', value=10)}, '5', False),
                       ({'inner': inner('num.greater_than', value=10)}, 'abc', False),
                       ({'inner': inner('num.greater_than', value=10)}, '3.5e2', True)],
+    # str.as_yaml: тот же разбор, что у тела тула (схема core) — проверяется разобранное значение, а не текст;
+    # словарь в одну строку и ключ в кавычках обхода не дают.
+    'str.as_yaml': [({'inner': inner('dict.each_key', inner=value_in('message', 'sender'))}, 'message: hi\nsender: a', True),
+                    ({'inner': inner('dict.each_key', inner=value_in('message', 'sender'))}, '{secret: 1}', False),
+                    ({'inner': inner('dict.each_key', inner=value_in('message', 'sender'))}, '"secret": 1', False),
+                    ({'inner': inner('dict.each_key', inner=value_in('message', 'sender'))}, 'x: [1, 2', False),
+                    ({'inner': inner('dict.each_key', inner=value_in('message', 'sender'))}, '- message', False),
+                    ({'inner': inner('dict.each_key', inner=value_in('message', 'sender'))},
+                     'message: |\n  строка 1\n  «строка» 2', True)],
     # --- str.norm ---
     'str.norm.cased': [({'mode': 'lower', 'inner': value_in('abc')}, 'AbC', True),
                        ({'mode': 'upper', 'inner': value_in('ABC')}, 'abc', True),

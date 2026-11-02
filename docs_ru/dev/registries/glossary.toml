@@ -636,6 +636,7 @@ assertion = [
     "bytes.length_in_range",
     "bytes.sequence_count_in_range",
     "bytes.starts_with",
+    "calculate.inputs",
     "chunk.binary_asserts",
     "chunk.content_asserts",
     "chunk.each_asserts",
@@ -784,6 +785,7 @@ assertion = [
     "roles.activity_id_is",
     "str.alternation_as_list",
     "str.as_number",
+    "str.as_yaml",
     "str.at_least_n_words",
     "str.at_most_n_words",
     "str.chars_only_from",
@@ -2378,7 +2380,7 @@ kernel_function = 376
 kernel_class = 32
 global_variable = 5
 act = 151
-assertion = 261
+assertion = 263
 effector = 83
 tool = 261
 event_semantic = 44

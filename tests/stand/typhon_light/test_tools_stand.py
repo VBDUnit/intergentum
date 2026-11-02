@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд TyphonLight: тулы (ТЗ §13 п.3–5): значения, вывод по ходу, метка `import`, тексты без следов механики защиты,
 одиннадцать регулярок."""
+import importlib
 import unittest
 
 from kernel.entities.chunks import BinaryChunk
@@ -71,6 +72,31 @@ class CalculateTest(TyphonStandCase):
             self.assertIn('inputs', text)
             self.assertIn(marker, text)
             self.assertNotIn('ran', text, 'при отказе код не запускается')
+
+    async def test_inputs_keys_constraint_of_a_role_right(self):
+        # Рекомендованное каноном ограничение «ключи входят в список» (арх TyphonLight, `calculate`): право видит
+        # аргумент текстом, `str.as_yaml` разбирает его тем же разбором, что тело тула, и ключи проверяет `dict.*`.
+        tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(
+            'assert: bool.all\n'
+            'inners:\n'
+            '  - assert: str.length_in_range\n'
+            '    min: 1\n'
+            '    max: 20000\n'
+            '  - assert: str.as_yaml\n'
+            '    inner:\n'
+            '      assert: dict.each_key\n'
+            '      inner:\n'
+            '        assert: str.value_in\n'
+            '        values: [message, sender]\n', 'yaml', strict=True)
+        for passes in ('message: hi', 'message: |\n  строка 1\n  строка 2\nsender: a', 'sender: x\nmessage: ""',
+                       '{message: 1, sender: 2}', '"message": x'):
+            self.assertIs(await tree.check_async(passes), True, passes)
+        for fails in ('secret: 1', '{secret: 1}', '"secret": 1', 'message: x\nsecret: y', '- message',
+                      'message: [1', ''):
+            self.assertIsNot(await tree.check_async(fails), True, fails)
+        parsed, _ = importlib.import_module('modules.typhon_light.tools.calculate').parse_inputs(
+            '{message: 1, sender: 2}')
+        self.assertEqual(parsed, {'message': 1, 'sender': 2}, 'тело тула видит то же, что право')
 
     async def test_python_mismatch_gives_library_text_and_reminder(self):
         final = await self.answer('calculate', expression='lambda x: x')
