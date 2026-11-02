@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+[[line]]
+ru = "Сделай раскадровку этого видео"
+en = "Make a storyboard of this video"
+
+[[line]]
+ru = "Вырежи тишину из этой записи"
+en = "Cut the silence out of this recording"
+
+[[line]]
+ru = "Достань из ролика субтитры и звук"
+en = "Take the subtitles and the sound out of the clip"
+
+[[line]]
+ru = "Что звучит в этой записи?"
+en = "What can be heard in this recording?"

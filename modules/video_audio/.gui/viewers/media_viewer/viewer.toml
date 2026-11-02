@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Просмотрщик звука и видео (арх video_audio §6 `.gui/viewers`): один на оба типа. Браузер сам играет mp4/mov с H.264 и
+# обычный звук (wav, mp3, aac, ogg, flac) — кадр берёт байты как есть (`gui.body`). Чего браузер не покажет —
+# бекенд-частью, публичной функцией модуля `render_media_view`: mkv, ts, webm и прочее видео — раскадровкой (png),
+# сырой PCM — как wav.
+name = "media_viewer"
+types = [
+    "audio/wav", "audio/flac", "audio/mpeg", "audio/aac", "audio/ogg",
+    "audio/pcm_u8", "audio/pcm_s16", "audio/pcm_s24", "audio/pcm_s32", "audio/pcm_f32", "audio/pcm_f64",
+    "video/mp4", "video/quicktime", "video/x-matroska", "video/webm", "video/mp2t", "video/h264",
+]
+backend = "render_media_view"
+scripts = ["bridge.js", "view.js"]
+styles = ["view.css"]
+
+[options]
+interactive = true
+wants_wheel = false
+
+[options.view]
+audio_height = 64       # высота слота под звук, пикселей
+storyboard_count = 9    # кадров в раскадровке видео, которое браузер не играет

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Видео и звук", en = "Video and audio" }
+summary = { ru = "Звук и видео в ленте: система узнаёт их по байтам, показывает и проигрывает, правит звук, достаёт из роликов кадры, звук и субтитры, готовит под модель — слышит она или нет, видит или нет — и ужимает при переполнении. Резать и пережимать видео нельзя: кодировщика видео нет.", en = "Audio and video in the feed: the system recognises them by their bytes, shows and plays them, edits audio, takes frames, sound and subtitles out of clips, prepares them for the model — whether it hears or sees — and shrinks them when the feed overflows. Video cannot be cut or re-encoded: there is no video encoder." }

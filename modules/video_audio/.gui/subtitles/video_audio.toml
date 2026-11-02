@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+[[line]]
+ru = "Звук и видео система узнаёт по первым байтам, а не по имени файла"
+en = "The system recognises audio and video by their first bytes, not by the file name"
+when = [["media"]]
+
+[[line]]
+ru = "Модели, которая не слышит, звук приходит спектрограммой — картинкой или текстом"
+en = "A model that cannot hear gets audio as a spectrogram — a picture or text"
+when = [["media"]]
+
+[[line]]
+ru = "Модели, которая не видит видео, ролик приходит ключевыми кадрами с репликами субтитров"
+en = "A model that cannot watch video gets the clip as key frames with subtitle lines"
+when = [["media"]]
+
+[[line]]
+ru = "Когда лента переполнена, из старых записей вырезается тишина, а потом они становятся спектрограммами"
+en = "When the feed overflows, old recordings lose their silence and later become spectrograms"
+
+[[line]]
+ru = "Со звуком и видео можно работать тулами, командами ffmpeg и sox или скриптом в духе PyAV, OpenCV и pydub"
+en = "Audio and video can be handled with tools, ffmpeg and sox commands or a PyAV, OpenCV or pydub style script"
+when = [["tool"]]

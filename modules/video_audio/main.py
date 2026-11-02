@@ -59,6 +59,14 @@ def _effectors(ctx):
     state.EFFECTORS = tuple(names)
 
 
+def _public_functions(ctx):
+    from kernel.modules.model import FUNCTION_ASYNC
+    from modules.video_audio.public import viewer
+    for name, function, description in viewer.FUNCTIONS:
+        ctx.kernel_register_public_function_atomic(name, function, description, FUNCTION_ASYNC)
+    state.PUBLIC_FUNCTIONS = tuple(name for name, _, _ in viewer.FUNCTIONS)
+
+
 def _tools(ctx):
     from modules.video_audio import tools
     names = []
@@ -76,6 +84,7 @@ def init(ctx):
     _hosts()
     _assertions(ctx)
     _effectors(ctx)
+    _public_functions(ctx)
     _tools(ctx)
     return None
 

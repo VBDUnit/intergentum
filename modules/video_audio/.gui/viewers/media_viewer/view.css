@@ -1,0 +1,10 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+html, body { margin: 0; padding: 0; background: transparent; font: 12px/1.4 system-ui, sans-serif; }
+#stage { display: flex; justify-content: center; align-items: center; }
+#stage audio { width: 100%; }
+#stage video, #stage img { max-width: 100%; max-height: 100vh; display: block; }
+#caption { padding: 2px 6px; opacity: 0.7; }
+#message { padding: 8px; }
+body.dark { color: #ddd; }
+body.light { color: #222; }

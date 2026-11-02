@@ -174,7 +174,7 @@ def tools(settings):
          video_storyboard),
         (d('video_subtitles', 'Субтитры фрагмента с временами, текстом; дорожка — номер или язык.',
            'Subtitles of a fragment with times, as text; the track is a number or a language.',
-           (VIDEO,) + span + (track,), TIMEOUT_INFO), video_subtitles),
+           (VIDEO,) + span + (track,)), video_subtitles),
         (d('video_extract_audio', 'Звуковую дорожку фрагмента — в ленту звуком WAV.',
            'The audio track of a fragment — into the feed as WAV audio.', (VIDEO, track) + span),
          video_extract_audio),
