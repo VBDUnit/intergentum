@@ -26,7 +26,8 @@ _FLOAT = Schema((Field('value', 'float'),))
 _BOOL = Schema((Field('value', 'bool'),))
 _INFO = Schema((Field('container', 'str'), Field('duration_s', 'float'), Field('width_px', 'int'),
                 Field('height_px', 'int'), Field('frame_rate_fps', 'float'), Field('frame_count', 'int'),
-                Field('tracks', 'list'), Field('is_decodable', 'bool'), Field('has_subtitles', 'bool')))
+                Field('tracks', 'list'), Field('is_decodable', 'bool'), Field('has_subtitles', 'bool'),
+                Field('error', 'str', default='')))
 
 
 def _span():

@@ -62,16 +62,30 @@ def describe(session):
             'frame_count': int(info.frame_count or 0),
             'tracks': [_track(t) for t in info.video_tracks + info.audio_tracks + info.subtitle_tracks],
             'is_decodable': bool(info.video_tracks) and session.video_status is None,
-            'has_subtitles': any(t.supported for t in info.subtitle_tracks)}
+            'has_subtitles': any(t.supported for t in info.subtitle_tracks), 'error': ''}
+
+
+def broken(error):
+    """Сведения ролика, чей контейнер либа не разобрала: пусто, кадры не читаются, `error` — почему."""
+    return {'container': '', 'duration_s': 0.0, 'width_px': 0, 'height_px': 0, 'frame_rate_fps': 0.0,
+            'frame_count': 0, 'tracks': [], 'is_decodable': False, 'has_subtitles': False,
+            'error': f'{type(error).__name__}: {error}'}
 
 
 class InfoSession(SingleShotSession):
     """Сведения целиком (`measure` = `all`) или одно число / признак (`{value: …}`)."""
 
     def process(self, input, parameters):
-        with _open(input, parameters) as session:
-            found = describe(session)
         what = parameters['measure']
+        try:
+            with _open(input, parameters) as session:
+                found = describe(session)
+        except microvideo.DecodeError as error:
+            if what not in ('all', 'is_decodable', 'has_subtitles'):
+                raise
+            # Битый или неразобранный контейнер: «кадры не читаются, субтитров нет» — честный ответ на эти вопросы
+            # (политика инференса даст плашку); числа без контейнера не посчитать — там ошибка.
+            found = broken(error)
         if what == 'all':
             return found
         if what == 'duration_ms':

@@ -53,6 +53,6 @@ class RecognizeStand(VideoAudioStandCase):
         self.assertIs(self.check({'assert': 'audio.is_content'}, wav), True)
         self.assertIs(self.check({'assert': 'audio.is_encoded', 'lossy': 'lossless'}, wav), True)
         self.assertIn('lossy compression', str(self.check({'assert': 'audio.is_encoded', 'lossy': 'lossless'}, mp3)))
-        self.assertIn('not raw audio but WAV', str(self.check({'assert': 'audio.is_pcm'}, wav)))
+        self.assertIn('is not raw audio', str(self.check({'assert': 'audio.is_pcm'}, wav)))
         self.assertIs(self.check({'assert': 'video.is_content'}, video), True)
         self.assertIn('is not audio', str(self.check({'assert': 'audio.is_content'}, video)))

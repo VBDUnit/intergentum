@@ -44,6 +44,8 @@ def _measure(key, scale=1.0):
             return not_a_chunk(argument, ctx)
         for chunk in chunks:
             info = yield _info(chunk)
+            if info['error']:
+                raise ValueError(f'{chunk.visible_name}: the container is not readable ({info["error"]})')
             result = yield inner(info[key] * scale if scale != 1.0 else info[key])
             if result is not True:
                 return result
@@ -91,6 +93,9 @@ def within_model_limits(argument, ctx=None):
                     f'{chunk.visible_name}: the weight {chunk.size} bytes is over the model limit '
                     f'{limits["max_bytes"]}')
     info = yield _info(chunk)
+    if info['error']:
+        return fail(ctx, f'{chunk.visible_name}: контейнер не разбирается ({info["error"]})',
+                    f'{chunk.visible_name}: the container is not readable ({info["error"]})')
     if limits['max_duration_sec'] > 0 and info['duration_s'] > limits['max_duration_sec']:
         return fail(ctx, f'{chunk.visible_name}: длительность {info["duration_s"]:.1f} с больше предела модели '
                          f'{limits["max_duration_sec"]} с',
@@ -114,17 +119,17 @@ def assertions():
                                                             'нет видеодорожки)',
                                             'the frames cannot be decoded (not H.264 8-bit 4:2:0, or no video '
                                             'track)'), (),
-                'кадры {value} читаются', 'the frames of {value} can be decoded',
+                'кадры видео читаются', 'the video frames can be decoded',
                 'видео H.264, кадры которого декодирует библиотека модуля'),
         _awaits('video.has_subtitles', _flag('has_subtitles', 'текстовых субтитров нет', 'there are no text subtitles'),
-                (), 'у {value} есть субтитры', '{value} has subtitles', 'есть текстовые субтитры'),
+                (), 'у видео есть субтитры', 'the video has subtitles', 'есть текстовые субтитры'),
         _awaits('video.duration', _measure('duration_s', 1000.0), (INNER,),
-                'длительность {value} (мс): {inner}', 'the duration of {value} (ms): {inner}',
+                'для длительности видео (мс) верно: {inner}', 'for the video duration (ms): {inner}',
                 'для длительности ролика (мс) верно вложенное'),
-        _awaits('video.width', _measure('width_px'), (INNER,), 'ширина кадра {value}: {inner}',
-                'the frame width of {value}: {inner}', 'для ширины кадра (пиксели) верно вложенное'),
-        _awaits('video.height', _measure('height_px'), (INNER,), 'высота кадра {value}: {inner}',
-                'the frame height of {value}: {inner}', 'для высоты кадра (пиксели) верно вложенное'),
+        _awaits('video.width', _measure('width_px'), (INNER,), 'для ширины кадра верно: {inner}',
+                'for the frame width: {inner}', 'для ширины кадра (пиксели) верно вложенное'),
+        _awaits('video.height', _measure('height_px'), (INNER,), 'для высоты кадра верно: {inner}',
+                'for the frame height: {inner}', 'для высоты кадра (пиксели) верно вложенное'),
         _awaits('video.within_model_limits', within_model_limits, (), 'ролик в пределах модели',
                 'the video is within the model limits',
                 'над словарём политики инференса: формат, длительность, сторона кадра и вес в пределах '

@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Дополнение модуля видео и звука к политике инференса (арх video_audio §6; арх inference «Уровни и дополнения»): как
+# готовить звук и видео под провайдера. Формат инференса: `when` — дерево утверждений движка ядра над словарём
+# (`chunk`, `type` — тип по байтам, `provider`, `model`, `economy`), `action` — строка или таблица. Цепочкой правил, как у
+# картинок: доводчик — только «сырьё → сырьё»; тип подгоняет маршрутизатор, числа — доводчик; шаги связывает повторный
+# прогон политики. Звук, худший случай — три прогона (в сырьё → доводчик → кодирование). Закодированный звук в пределах
+# ни одним правилом не берётся — дальше стоковый финал инференса. Видео без декодируемых кадров — плашка: звук и
+# субтитры агент возьмёт тулами.
+
+[meta]
+name = "video_audio"
+description = "Audio and video for the model: deaf models get a spectrogram, hearing ones get audio fitted to their limits; video passes as is when the model sees it and it fits, otherwise key frames, otherwise a stub"
+
+# --- звук ---
+
+# Модель не слышит: звук — в то, что она ест (маршрутизатор выберет спектрограмму картинкой для зрячей, текстом для
+# слепой; дальше — политика картинок).
+[[conversion]]
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "audio/" } },
+    { assert = "bool.none", inners = [
+        { assert = "dict.value_asserts", key = "model", inner = { assert = "dict.value_asserts", key = "modalities", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["audio"] } } } },
+    ] },
+] }
+action = { kind = "convert_auto" }
+
+# Слышит, шаг 1: закодированный звук не в пределах (длительность, частота, каналы, вес) — в сырьё.
+[[conversion]]
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "audio/" } },
+    { assert = "dict.value_asserts", key = "chunk", inner = { assert = "bool.not", inner = { assert = "audio.is_pcm" } } },
+    { assert = "bool.not", inner = { assert = "audio.within_model_limits" } },
+] }
+action = { kind = "convert_auto", target = "audio/pcm_s16" }
+
+# Шаг 2: сырьё не в пределах (у сырья вес — вес самого сырья) — доводчик.
+[[conversion]]
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "chunk", inner = { assert = "audio.is_pcm" } },
+    { assert = "bool.not", inner = { assert = "audio.within_model_limits" } },
+] }
+action = { kind = "convert_direct", effector = "processor_audio_fit", parameters = "{{model.limits.audio}}" }
+
+# Шаг 3: сырьё (уже в пределах) — в тип, который модель ест (wav, mp3 — маршрутизатор).
+[[conversion]]
+when = { assert = "dict.value_asserts", key = "chunk", inner = { assert = "audio.is_pcm" } }
+action = { kind = "convert_auto" }
+
+# --- видео ---
+
+# Модель видит видео и ролик в её пределах — как есть, даже если наша либа этот кодек не декодирует (кодек —
+# ограничение либы, не модели).
+[[conversion]]
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "video/" } },
+    { assert = "dict.value_asserts", key = "model", inner = { assert = "dict.value_asserts", key = "modalities", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["video"] } } } },
+    { assert = "video.within_model_limits" },
+] }
+action = "pass_through"
+
+# Кадры декодируются — ключевые кадры (многокадровое сырьё); дальше их готовит политика картинок.
+[[conversion]]
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "video/" } },
+    { assert = "dict.value_asserts", key = "chunk", inner = { assert = "video.is_decodable" } },
+] }
+action = { kind = "convert_direct", effector = "converter_video_keyframes" }
+
+# Иначе — плашка.
+[[conversion]]
+when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "video/" } }
+action = "stub"
