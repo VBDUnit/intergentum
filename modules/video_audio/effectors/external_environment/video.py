@@ -122,16 +122,25 @@ def _span(parameters):
     return (start if start > 0 else None), (end if end is not None and end >= 0 else None)
 
 
+def _is_track(wanted, number, track):
+    """Дорожка по номеру среди дорожек своего типа (с 0) или по языку."""
+    if wanted.isdigit():
+        return int(wanted) == number
+    return (track.language or '').casefold() == wanted.casefold()
+
+
 class ExtractSession(SingleShotSession):
-    """Разбор контейнера: звуковые дорожки сырьём, субтитры текстом."""
+    """Разбор контейнера: звуковые дорожки сырьём, субтитры текстом; `track` (номер или язык) — только эта звуковая
+    дорожка, без субтитров."""
 
     def process(self, input, parameters):
         start, end = _span(parameters)
         with _open(input, parameters, video=None) as probe:
             info = probe.info
         made = []
+        wanted = str(parameters.get('track') or '').strip()
         for number, track in enumerate(info.audio_tracks):
-            if not track.supported:
+            if not track.supported or wanted and not _is_track(wanted, number, track):
                 continue
             with _open(input, parameters, video=None, audio=number) as session:
                 if session.audio is None:
@@ -140,7 +149,7 @@ class ExtractSession(SingleShotSession):
                 sound.source_format = track.codec
                 made.append(pcm.to_chunk(sound))
         for number, track in enumerate(info.subtitle_tracks):
-            if not track.supported:
+            if not track.supported or wanted:
                 continue
             with _open(input, parameters, video=None, subtitles=number) as session:
                 text = cues_text(session.subtitles.cues(start, end))

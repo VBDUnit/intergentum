@@ -5,4 +5,5 @@
 
 
 def all_tools(settings):
-    return []
+    from modules.video_audio.tools import audio, video
+    return list(audio.tools(settings)) + list(video.tools(settings))

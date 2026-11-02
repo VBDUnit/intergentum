@@ -59,6 +59,15 @@ def _effectors(ctx):
     state.EFFECTORS = tuple(names)
 
 
+def _tools(ctx):
+    from modules.video_audio import tools
+    names = []
+    for descriptor, body in tools.all_tools(state.SETTINGS):
+        ctx.kernel_register_tool_atomic(body=body, **descriptor)
+        names.append(descriptor['name'])
+    state.TOOLS = tuple(names)
+
+
 def init(ctx):
     state.reset()
     state.CTX = ctx
@@ -67,6 +76,7 @@ def init(ctx):
     _hosts()
     _assertions(ctx)
     _effectors(ctx)
+    _tools(ctx)
     return None
 
 

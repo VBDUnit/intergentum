@@ -99,6 +99,27 @@ class DtmfSession(SingleShotSession):
                            'end_s': tone['end_ms'] / 1000.0} for tone in tones]}
 
 
+class InfoSession(SingleShotSession):
+    """Сведения целиком для тула `audio_info`: формат и разновидность, частота, каналы, формат отсчёта, длительность,
+    битрейт, пик и среднее (дБ), доля тишины."""
+
+    def process(self, input, parameters):
+        found = info(input)
+        if formats.is_pcm_hint(input.type_hint):
+            name, subtype = 'pcm', input.type_hint
+        else:
+            probed = microaudio.probe(ChunkSource(input))
+            name, subtype = probed.format, probed.subtype or ''
+        sound = load_any(input)
+        seconds = found['duration_ms'] / 1000.0
+        return {'format': name, 'subtype': subtype, 'sample_rate': found['sample_rate'],
+                'track_count': found['track_count'], 'sample_format': found['sample_format'],
+                'duration_ms': found['duration_ms'],
+                'bitrate_kbps': input.size * 8 / seconds / 1000.0 if seconds > 0 else 0.0,
+                'peak_db': max(FLOOR_DB, microaudio.peak_db(sound)), 'mean_db': max(FLOOR_DB, microaudio.rms_db(sound)),
+                'silence_ratio': silence_ratio(sound, parameters['threshold_db'])}
+
+
 class TracksSession(SingleShotSession):
     """По дорожке: номер, роль, частота, формат, длительность, пик и среднее (дБ полной шкалы)."""
 
@@ -174,6 +195,13 @@ def effectors(settings):
         Analyzer(name='analyzer_audio_dtmf', session=DtmfSession,
                  parameters=(Field('two_tracks', 'bool', default=False), Field('inverted', 'bool', default=False)),
                  output_schema=Schema((Field('tones', 'list'),)), **common),
+        Analyzer(name='analyzer_audio_info', session=InfoSession,
+                 parameters=(Field('threshold_db', 'float', default=silence.threshold_db),),
+                 output_schema=Schema((Field('format', 'str'), Field('subtype', 'str'), Field('sample_rate', 'int'),
+                                       Field('track_count', 'int'), Field('sample_format', 'str'),
+                                       Field('duration_ms', 'float'), Field('bitrate_kbps', 'float'),
+                                       Field('peak_db', 'float'), Field('mean_db', 'float'),
+                                       Field('silence_ratio', 'float'))), **common),
         Analyzer(name='analyzer_audio_tracks', session=TracksSession,
                  output_schema=Schema((Field('tracks', 'list'),)), **common),
         Analyzer(name='analyzer_audio_band_peak_db', session=BandPeakSession,

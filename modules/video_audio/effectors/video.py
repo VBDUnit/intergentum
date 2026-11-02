@@ -61,7 +61,8 @@ def effectors(settings, processes):
     for name in CONTAINERS:
         hint = formats.BY_NAME[name].hint
         made.append(Converter(name=f'converter_video_{name}_extract', session=extract,
-                              pairs=tuple((hint, out) for out in outputs), parameters=base + _span(),
+                              pairs=tuple((hint, out) for out in outputs),
+                              parameters=base + (Field('track', 'str', default=''),) + _span(),
                               routable=False, lossy=False, **pool))
     made += [
         Converter(name='converter_video_keyframes',
