@@ -166,7 +166,7 @@ critical = true
 
 [compress.files]
 ".gui/activity_menu/compress.toml" = "103348d429b213ab52b02e16d98603ca"
-".gui/rights/compress.yaml" = "2cff8f8cdff5558dd3c3ef6fd581eb25"
+".gui/rights/compress.yaml" = "73880e2d1b07e89935af74157fb7be33"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "aggregators.py" = "11fc5441b52808ec3abb115366e5fa42"
 "catalog.py" = "d646030c102964366baef2131dfaf678"
@@ -1394,7 +1394,7 @@ critical = true
 ".gui/activity_menu/rights.toml" = "c9153eee49c6cbccac3d77473089c588"
 ".gui/activity_settings/rights.toml" = "ed858bcb4a08691d3147d405cff133a8"
 ".gui/palettes/roles.toml" = "bd1aea0b958572f7fd038a49c6692a3b"
-".gui/rights/roles.yaml" = "a33132ddcbd9b380a152c7b34b2250c0"
+".gui/rights/roles.yaml" = "4bb8b6a20a01202b143ab4b73ac5f1ed"
 ".gui/subtitles/roles.toml" = "5eba4e3e0e168ac008978e3181137efd"
 ".roles/concierge.md" = "253f3d455a9be1f3c4d7b443a461fb43"
 ".roles/skill_author.md" = "e88a9b8c0dcf145618e683aa3c8a1dd5"
@@ -1550,7 +1550,7 @@ critical = true
 [skills.files]
 ".gui/activity_settings/skills.toml" = "747ce9c4307798b987b638cbd00599a0"
 ".gui/palettes/skills.toml" = "6b1186617951047f88bef28fdb60da50"
-".gui/rights/skills.yaml" = "9543ee663f3f286c2017ec5f79e1d064"
+".gui/rights/skills.yaml" = "517d2a15fdc47d623b7f4f9ba775eb81"
 ".skills/color-and-light/references/lighting.md" = "357b08c11908606a20d7e5fecc678d52"
 ".skills/color-and-light/references/models.md" = "2bd217728676476912ce6eaafb6def17"
 ".skills/color-and-light/references/palettes.md" = "2bb8ee3887a20f854f6198b9dbd3e615"
