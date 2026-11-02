@@ -266,6 +266,136 @@ tools:
                 n: 10
                 inner:
                   assert: any.is_provided
+  - tool: set_reminder
+    arguments:
+      text:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1000
+      every:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 24
+            - assert: str.split_nth_asserts
+              separators: [" "]
+              n: 1
+              from_end: false
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: str.length_in_range
+                    min: 1
+                    max: 5
+                  - assert: str.chars_only_from
+                    chars: "0123456789"
+            - assert: str.split_nth_asserts
+              separators: [" "]
+              n: 2
+              from_end: false
+              inner:
+                assert: str.value_in
+                values: [messages, message, answers, answer, minutes, minute, min, ktokens, ktoken]
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: [" "]
+                n: 3
+                inner:
+                  assert: any.is_provided
+      scope:
+        constraint: |
+          assert: str.value_in
+          values: [me, me_and_subagents]
+      times:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 3
+            - assert: str.chars_only_from
+              chars: "0123456789"
+  - tool: remove_reminder
+    arguments:
+      declaration_id:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 5
+              max: 120
+            - assert: str.starts_with
+              prefix: "msg_"
+            - assert: str.chars_only_from
+              chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+  - tool: change_reminder
+    arguments:
+      declaration_id:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 5
+              max: 120
+            - assert: str.starts_with
+              prefix: "msg_"
+            - assert: str.chars_only_from
+              chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+      text:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1000
+      every:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 24
+            - assert: str.split_nth_asserts
+              separators: [" "]
+              n: 1
+              from_end: false
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: str.length_in_range
+                    min: 1
+                    max: 5
+                  - assert: str.chars_only_from
+                    chars: "0123456789"
+            - assert: str.split_nth_asserts
+              separators: [" "]
+              n: 2
+              from_end: false
+              inner:
+                assert: str.value_in
+                values: [messages, message, answers, answer, minutes, minute, min, ktokens, ktoken]
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: [" "]
+                n: 3
+                inner:
+                  assert: any.is_provided
+      scope:
+        constraint: |
+          assert: str.value_in
+          values: [me, me_and_subagents]
+      times:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 3
+            - assert: str.chars_only_from
+              chars: "0123456789"
   - tool: finish_task
     arguments:
       answer:

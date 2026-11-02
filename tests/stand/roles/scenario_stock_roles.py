@@ -21,6 +21,10 @@ EXPECTED = {
     'list_descendants': {'max_generations', 'agents', 'tools', 'rooms'},
     'ask_user': {'question', 'variants'},
     'finish_task': {'answer'},
+    # Подсказки «себе» (ТЗ фазы 3 hints, решение владельца 02.11: консьерж и skill_author).
+    'set_reminder': {'text', 'every', 'scope', 'times'},
+    'remove_reminder': {'declaration_id'},
+    'change_reminder': {'declaration_id', 'text', 'every', 'scope', 'times'},
 }
 NOT_GIVEN = {'provider', 'model', 'generation_params'}
 

@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль контроля бюджетов (архитектура модуля budget_control §13; ТЗ фазы 3 §5–§6).
+# Умолчания — «локальщиков не трогать, облачным помогать, вмешиваться слабо» (решение владельца 02.11): счёт всегда,
+# давление — только где у комнаты объявлен бюджет; из коробки бюджетов нет.
+
+[module]
+name = "budget_control"
+requires_modules = ["inference"]
+
+[metrics]
+#@ title = { ru = "Счёт затрат", en = "Spending accounting" }
+#@ help = { ru = "Глобальный рубильник: выключено — модуль невесом.", en = "Global switch: off — the module costs nothing." }
+enabled = true
+#@ title = { ru = "Железные интегралы", en = "Hardware integrals" }
+#@ help = { ru = "∫CPU / ∫GPU / ∫SSD — источника пока нет (семплер железа инференса); включённое молчит с предупреждением.", en = "∫CPU / ∫GPU / ∫SSD — no source yet (the inference hardware sampler); when on, stays silent with a warning." }
+hardware_integrals = false
+
+[metrics.kinds]
+tokens = true
+tokens_full = true
+tokens_hidden = true
+tokens_out = true
+tokens_reasoning = true
+time_wall = true
+generations = true
+interruptions = true
+
+#@ type = "entities"
+#@ title = { ru = "Производные величины", en = "Derived quantities" }
+#@ help = { ru = "Своя память у каждой (деньги, ватт-часы): пополняется в момент траты, сброс одной не трогает другие. Хочешь — включи и напиши, сколько стоит.", en = "Each has its own memory (money, watt-hours): grows at the moment of spending, resetting one does not touch others. Want one — turn it on and write the price." }
+[derived]
+
+# Доллары облачных провайдеров (решение владельца 02.11): прайс уровня ниже флагманов — Claude Opus 5.5 по сторонним
+# сводкам 11.2026: вход $4 / 1М, выход $20 / 1М, чтение кеша $0,20 / 1М; размышления — по выходу. Свой прайс
+# провайдера — строкой [derived.usd.providers.<имя>].
+[derived.usd]
+enabled = true
+unit = "USD"
+scale = 1000000
+additive = true
+placement = ["cloud"]
+formula = "linear"
+per = 1000000
+rates = { tokens_full = 4.0, tokens_hidden = 0.2, tokens_out = 20.0, tokens_reasoning = 20.0 }
+
+[derived.usd.providers]
+
+# Примеры, выключены: «если надо — включи и напиши сколько стоит».
+[derived.euro]
+enabled = false
+unit = "EUR"
+additive = true
+placement = ["cloud"]
+formula = "portion"
+portion_kind = "tokens"
+portion_size = 1000000
+portion_price = 2.0
+
+[derived.watt_hour]
+enabled = false
+unit = "Wh"
+scale = 1000
+additive = true
+formula = "linear"
+per = 3600000
+rates = { time_wall = 300.0 }
+
+#@ type = "entities"
+#@ title = { ru = "Представления", en = "Views" }
+#@ help = { ru = "Посмотреть в другой единице: памяти нет, бюджет на представление запрещён.", en = "Look in another unit: no memory, a budget on a view is forbidden." }
+[views]
+
+[views.usd_as_rub_rough]
+enabled = false
+unit = "RUB"
+inputs = { usd = 95.0 }
+
+[snapshots]
+#@ title = { ru = "CSV-слепки затрат", en = "CSV spending snapshots" }
+enabled = true
+#@ title = { ru = "Период слепков", en = "Snapshot period" }
+#@ type = "duration"
+#@ unit = "s"
+period = 86400
+#@ title = { ru = "Файлов слепков", en = "Snapshot files kept" }
+max_files = 365
+#@ title = { ru = "Слепок перед сбросом", en = "Snapshot before a reset" }
+on_reset = true
+#@ title = { ru = "Папка слепков", en = "Snapshot folder" }
+#@ help = { ru = "Внутри рабочей папки модуля файлов.", en = "Inside the working folder of the files module." }
+folder = "budget"
+
+[reminders]
+#@ title = { ru = "Напоминания об экономии", en = "Economy reminders" }
+enabled = true
+#@ title = { ru = "Кривая вероятности", en = "Probability curve" }
+#@ help = { ru = "Точки [безнадёжность, вероятность вставки]. Насыщение 0,5 — мягко (решение владельца 02.11).", en = "Points [hopelessness, insert probability]. Saturation 0.5 — gentle (owner decision 02.11)." }
+#@ type = "raw"
+probability_curve = [[0.0, 0.0], [0.5, 0.0], [0.7, 0.15], [0.85, 0.35], [1.0, 0.5]]
+#@ type = "raw"
+weak_curve = [[0.0, 1.0], [0.6, 1.0], [0.8, 0.3], [1.0, 0.1]]
+#@ type = "raw"
+medium_curve = [[0.0, 0.0], [0.5, 0.2], [0.7, 1.0], [0.9, 0.6], [1.0, 0.4]]
+#@ type = "raw"
+strong_curve = [[0.0, 0.0], [0.85, 0.0], [0.9, 0.4], [1.0, 1.0]]
+banks_path = "banks/reminders_en.toml"
+variants_per_template = 3
+
+[provider]
+#@ title = { ru = "Смена провайдера по умолчанию", en = "Default provider switch" }
+#@ help = { ru = "Новорождённым агентам — другой провайдер по безнадёжности голой складываемой статьи. Выключено (решение владельца 02.11).", en = "Newborn agents get another provider by the hopelessness of a bare additive article. Off (owner decision 02.11)." }
+enabled = false
+
+[provider.mapping]
+
+[finish]
+#@ title = { ru = "Порог вежливой просьбы завершиться", en = "Polite finish threshold" }
+#@ help = { ru = "0 — выключено.", en = "0 — off." }
+polite_threshold = 0.0
+polite_message = "The budget of this work is spent. Wrap up now: finish with what you have — a partial result is better than none."
+#@ title = { ru = "Порог жёсткого завершения", en = "Hard finish threshold" }
+hard_threshold = 0.0
+hard_message = "Stopped: the budget is exhausted."
+
+[reset]
+#@ title = { ru = "Сброс насквозь по умолчанию", en = "Reset through by default" }
+#@ help = { ru = "Выключено — барьер: сброс останавливается на вложенных комнатах со своим бюджетом той же статьи.", en = "Off — barrier: a reset stops at nested rooms with their own budget of the same article." }
+default_through = false
+#@ title = { ru = "Тик условий сброса", en = "Reset condition tick" }
+#@ type = "duration"
+#@ unit = "s"
+tick_period = 30
+
+[defaults]
+#@ title = { ru = "Бюджет корневой комнаты, $", en = "Root room budget, $" }
+#@ help = { ru = "0 — не ставить. Иначе при старте корневой комнате ставится budget.usd, если его там нет.", en = "0 — do not set. Otherwise the root room gets budget.usd at start if it has none." }
+root_budget_usd = 0.0

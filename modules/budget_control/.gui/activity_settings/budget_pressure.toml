@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#@ title = { ru = "Бюджеты", en = "Budgets" }
+#@ for = ["agent"]
+#@ order = 40
+
+#@ type = "entities"
+#@ title = { ru = "Что давит на агента", en = "What presses on the agent" }
+#@ help = { ru = "Статьи по лестнице комнат вверх (ближняя — истина): кто держит, сколько потрачено, безнадёжность. Править — на комнате-держателе.", en = "Articles up the ladder of rooms (the nearest wins): who holds it, how much is spent, hopelessness. Edit on the holder room." }
+#@ item = { ru = "статья", en = "article" }
+#@ label = "article"
+#@ readonly = true
+pressure = []
