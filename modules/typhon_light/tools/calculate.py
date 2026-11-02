@@ -8,8 +8,11 @@
 по порядку (арх §6). К каждому ответу — короткое напоминание «здесь разрешена только часть Python» из банка вариантов. Остатка запаса в
 ответе нет ни числом, ни словами (арх §7).
 
-Аргумента `inputs` пока нет: его YAML разбирается строгим YAML ядра, а двери к нему у модулей ещё нет (заявка
-ядру — в отчёте захода). Описание с промптом языка библиотеки собирается в `init` (`build_descriptor`)."""
+`inputs` — YAML-словарь «имя: значение» (письмо сессии графов 02.11; арх §7): разбирается дверью YAML ядра
+(`kernel_load_yaml_non_atomic`, схема `core`), ключи становятся переменными кода; не YAML, не словарь, ключ — не имя
+переменной → отказ текстом агенту, код не запускается. Описание с промптом языка библиотеки собирается в `init` (`build_descriptor`)."""
+import keyword
+
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL
@@ -44,16 +47,35 @@ def _output_block(output):
     return [texts.text('output_block', output=text)]
 
 
-async def calculate(expression, context=None):
+def parse_inputs(text):
+    """Текст аргумента `inputs` → `(словарь | None, None)` либо `(None, текст отказа)`."""
+    if text is None or not text.strip():
+        return None, None
+    try:
+        value = state.CTX.kernel_load_yaml_non_atomic(text, schema='core')
+    except ValueError as error:                      # YamlError — ValueError: строка и позиция в тексте ошибки
+        return None, texts.text('inputs_bad_yaml', error=error)
+    if not isinstance(value, dict):
+        return None, texts.text('inputs_not_mapping', kind=type(value).__name__ if value is not None else 'empty')
+    for name in value:
+        if not isinstance(name, str) or not name.isidentifier() or keyword.iskeyword(name):
+            return None, texts.text('inputs_bad_name', name=name)
+    return value, None
+
+
+async def calculate(expression, inputs=None, context=None):
     activity_id = own_activity().id
     ctx = state.CTX
+    values, refusal = parse_inputs(inputs)
+    if refusal is not None:
+        return refusal
 
     def on_output(piece):
         message = Message((TextChunk(piece),))
         message.meta.set(AREA_GLOBAL, IMPORT_KEY, MODULE)
         ctx.kernel_add_message_atomic(activity_id, message)
 
-    result = await run.execute(run.code_job(expression), run.PATH_TOOL, on_output=on_output)
+    result = await run.execute(run.code_job(expression, values), run.PATH_TOOL, on_output=on_output)
     if result.ok:
         parts = _value_parts(result.value) if result.value is not None else [texts.text('no_value')]
     else:
@@ -65,11 +87,11 @@ DESCRIPTION_HEAD = {
     'ru': 'Посчитать выражение или выполнить короткий алгоритм на Python. Запрещено всё, кроме: значений, if/for/'
           'while, включений, f-строк, `def` верхнего уровня с вызовом по имени, встроенных функций, `math` и `tre` '
           'без импорта, `print` и `exit(значение)`. Результат — значение последнего выражения или exit(значение); '
-          'печать print видна в ответе.',
+          'печать print видна в ответе. Входные данные — аргументом inputs: ключи приходят переменными.',
     'en': 'Calculate an expression or run a short algorithm in Python. Everything is forbidden except: values, if/for/'
           'while, comprehensions, f-strings, top-level `def` called by name, the built-in functions, `math` and `tre` '
           'without import, `print` and `exit(value)`. The result is the value of the last expression or exit(value); '
-          'print output is shown in the answer.',
+          'print output is shown in the answer. Input data — the inputs argument: its keys arrive as variables.',
 }
 DESCRIPTION_MEDIUM = {
     'ru': 'Есть: целые произвольной длины, float, Decimal, строки, байты, списки, словари, множества, кортежи; if/while/'
@@ -112,5 +134,9 @@ def build_descriptor():
         description=description,
         arguments=(argument('expression', 'код на Python: что посчитать; результат — последнее выражение либо exit(значение)',
                             'Python code: what to compute; the result is the last expression or exit(value)'),
+                   argument('inputs', 'входные значения YAML-словарём «имя: значение» (например «x: 21»); каждый ключ — '
+                                      'переменная в коде; длинный текст — блоком «|»',
+                            'input values as a YAML mapping "name: value" (e.g. "x: 21"); every key is a variable in '
+                            'the code; long text — as a "|" block', optional=True),
                    CONTEXT_ARGUMENT),
         group='python', external=True, meta=META, required=False, default_timeout=DEFAULT_TIMEOUT)

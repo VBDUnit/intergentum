@@ -54,6 +54,24 @@ class CalculateTest(TyphonStandCase):
         self.assertTrue(all('слишком много' in t or 'too much' in t for t in texts), texts)
         self.assertLessEqual(len(stopped), 2)
 
+    async def test_inputs_arrive_as_variables(self):
+        # Письмо сессии графов 02.11: входы — YAML-словарём, ключи — переменные кода.
+        final = await self.answer('calculate', expression='x * 2', inputs='x: 21')
+        self.assertEqual(final.chunks[0].text, '42')
+        text = 'text: |\n  строка 1\n  «строка» 2 "в кавычках"\n'
+        final = await self.answer('calculate', expression='(len(text.splitlines()), text.splitlines()[1])',
+                                  inputs=text)
+        self.assertEqual(final.chunks[0].text, '2')
+        self.assertEqual(final.chunks[1].text, '«строка» 2 "в кавычках"', 'строка доходит до кода без порчи')
+
+    async def test_bad_inputs_refuse_without_running(self):
+        for inputs, marker in (('x: [1, 2', 'YAML'), ('- 1\n- 2', 'mapping'), ('2x: 1', '2x')):
+            final = await self.answer('calculate', expression='print("ran")\n1', inputs=inputs)
+            text = self.text_of(final)
+            self.assertIn('inputs', text)
+            self.assertIn(marker, text)
+            self.assertNotIn('ran', text, 'при отказе код не запускается')
+
     async def test_python_mismatch_gives_library_text_and_reminder(self):
         final = await self.answer('calculate', expression='lambda x: x')
         text = self.text_of(final)

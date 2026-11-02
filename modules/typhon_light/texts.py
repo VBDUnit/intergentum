@@ -27,8 +27,13 @@ FIXED = {
     'output_cut': {'ru': '\n… (вывод обрезан: показаны первые {limit} символов)',
                    'en': '\n… (output cut: first {limit} characters shown)'},
     'no_value': {'ru': 'Скрипт выполнен, значения нет.', 'en': 'The script finished without a value.'},
-    'inputs_unavailable': {'ru': 'аргумент inputs пока не поддерживается: передай значения прямо в выражении',
-                           'en': 'the inputs argument is not supported yet: put the values right into the expression'},
+    'inputs_bad_yaml': {'ru': 'Аргумент inputs — не YAML: {error}. Передай словарь, например «x: 21».',
+                        'en': 'The inputs argument is not YAML: {error}. Pass a mapping, e.g. "x: 21".'},
+    'inputs_not_mapping': {'ru': 'Аргумент inputs — YAML-словарь «имя: значение», а пришло: {kind}.',
+                           'en': 'The inputs argument must be a YAML mapping "name: value", got: {kind}.'},
+    'inputs_bad_name': {'ru': 'Ключ inputs {name!r} — не имя переменной: нужны буквы, цифры и «_», не с цифры.',
+                        'en': 'The inputs key {name!r} is not a variable name: use letters, digits and "_", not '
+                              'starting with a digit.'},
     # --- регулярки ---
     'matches_whole': {'ru': 'текст полностью соответствует шаблону', 'en': 'the text matches the pattern entirely'},
     'not_matches_whole': {'ru': 'текст не соответствует шаблону целиком', 'en': 'the text does not match the pattern as a whole'},
