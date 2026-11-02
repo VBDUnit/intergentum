@@ -57,7 +57,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "a097cc0b7dfe855a3486dc39d5e0fc29"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "2e16814db4edc1ba336d02863e3c2a2c"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "3aa252d568d95fd0830e13afd38fe474"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "c2ab93969150ed07ca17612ac0a58f22"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "31c8364db900b239e140b3a050ddab45"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "5d69a2a691217ab65faae839e953c90c"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "27e9b23267f53ecf8b90677e66e62a9d"
@@ -87,7 +87,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "25735a1b10aeece7d705f608861b71d0"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "65fbcc73078faca1f50e2259c40dd844"
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "0869dd44a2322a037f3b9976ebfb5958"
-"docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "ac8b0343b70961c0376dd9b928a5b875"
+"docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "6581bf3a00eaa5ff5874fda88da52edd"
 "docs_ru/canon/canon.dontunpackthisinfrountedplease" = "8e96552a4000e0bb1d083bd6dec4bc47"
 "docs_ru/canon/concept/docs_conventions.md" = "cdcbce4fd6def7a222ff40e0406c02f0"
 "docs_ru/canon/concept/kernel/concept_000_overview.md" = "5a1d0f39100bea27faaeabf8ffd5c5b2"
@@ -1033,4 +1033,9 @@ files = 155
 [[history]]
 date = "2026-11-02"
 verdict = "v26.159: решения владельца 02.11 — video_audio: тулы external=True, вход/выход файлом (path/dest) через тулы файлов со слабыми правами; 30 конвертеров формата отсчёта; генератор и конвертеры pool_only; один декод на машину — замок на файле ОС, parallel=shards; сжатие видео — одна фаза converter_video_keyframes_subtitles; подпись «Silence removed»; утверждения о видео асинхронные, прозы без {value}, утверждения по сигнатуре; [tokens].*_fallback_kbps; pcm trimmed_ms/stripped_ms; новые анализаторы; 043 и навыки — тяжёлое только в пуле; основание флага внешней среды — акты (чтение чанка); images — флаг да"
+files = 155
+
+[[history]]
+date = "2026-11-02"
+verdict = "v26.160: решения владельца 02.11 — video_audio: временное исключение до релиза — pickle двери microvideo 1.2.0 (запрет остаётся; убрать первым после релиза); gui: журнал нажатий в состоянии для снимков ([journal].keep), четыре кода оповещений"
 files = 155

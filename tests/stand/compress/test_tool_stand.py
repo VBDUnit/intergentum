@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """С4 ТЗ `module_compress`: тул `compress_context` (арх §7, решение архитектора 27.10), пункт меню GUI «Сжать
 контекст» (арх §7а; договор gui §8) и рестарт тула после снимка."""
+import asyncio
 import dataclasses
 
 from kernel.entities.chunks import TextChunk
@@ -127,6 +128,19 @@ class MenuTest(ToolStandCase):
         self.fill()
         await code('feed').compress_feed(self.root, policy='tiny')
         self.assertFalse(code('state').RUNNING.try_get(self.root)[0])
+
+    async def test_running_mark_stands_while_the_feed_is_compressed(self):
+        """Метка `compress.running` на активности — пока жмут (решение владельца 02.11), снята после."""
+        from kernel.entities.meta import AREA_GLOBAL
+        meta = self.acts.kernel_get_activity_atomic(self.root).meta
+        self.fill()
+        samples.GATE['open'].clear()
+        run = asyncio.ensure_future(code('feed').compress_feed(self.root, policy='tiny'))
+        self.assertTrue(await self.wait_for(lambda: meta.try_get(AREA_GLOBAL, 'compress.running') == (True, True), 5),
+                        'метка стоит, пока модель отвечает')
+        samples.GATE['open'].set()
+        await run
+        self.assertFalse(meta.try_get(AREA_GLOBAL, 'compress.running')[0], 'снята после сжатия')
 
 
 class GuiFilesTest(ToolStandCase):

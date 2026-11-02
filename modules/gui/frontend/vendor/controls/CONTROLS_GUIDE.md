@@ -823,7 +823,9 @@ Heavy.unregister(me);
 
 ```js
 const c = Composer.lease();
-c.mount(host, {placeholder, dnd: false, onChange, onSelectionChange, onFiles});
+c.mount(host, {placeholder, dnd: false, onChange, onSelectionChange, onFiles,
+                endInset: 34});   // px справа под свою кнопку (или --comp-end-inset снаружи)
+// Щелчок в любом месте рамки (отступ, полоса endInset) ставит каретку как в теле.
 c.setChunks(list);            // задать содержимое
 c.getChunks();                // прочитать: текст → текстовые чанки (markdown)
 c.insertChunk(ch);            // вставить в каретку

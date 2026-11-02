@@ -258,6 +258,23 @@ class CaptionTest(AutocompressCase):
         self.assertEqual(self.code('caption').text(record), '{{original}} 97k/(~128k?)')
         record.known = True
         self.assertEqual(self.code('caption').text(record), '{{original}} 97k/128k')
+        record.running = True
+        self.assertEqual(self.code('caption').text(record), '{{original}} — Compressing the context… 97k/128k')
+
+    async def test_compressing_is_shown_while_the_mark_stands_and_blocks_a_second_run(self):
+        """Метка модуля сжатия `compress.running` (ручное сжатие) — «Сжатие контекста…» в заголовке; пока стоит,
+        автосжатие поверх не запускается; снята — заголовок обычный, порог работает (решение владельца 02.11)."""
+        agent = self.quiet_agent()
+        with as_module(COMPRESS):
+            self.acts.kernel_get_activity_atomic(agent).meta.set(AREA_GLOBAL, 'compress.running', True)
+        self.fill(agent, 10)
+        self.assertTrue(await self.wait_for(lambda: 'Compressing' in (self.caption(agent)[0][1] or ''), SECONDS))
+        await self.ticks()
+        self.assertFalse(any(self.cut(agent)), 'ленту уже жмут — второе сжатие не пускается')
+        with as_module(COMPRESS):
+            self.acts.kernel_get_activity_atomic(agent).meta.try_delete(AREA_GLOBAL, 'compress.running')
+        self.assertTrue(await self.wait_for(lambda: 'Compressing' not in (self.caption(agent)[0][1] or 'x'), SECONDS))
+        self.assertTrue(await self.wait_for(lambda: any(self.cut(agent)), SECONDS), 'метки нет — порог работает')
 
     async def test_service_rooms_get_no_caption(self):
         ctx = self.code('state').CTX

@@ -1223,6 +1223,7 @@
     // ВРЕМЕННО-ОТЛАДКА-УКЛАДОЧНЫЕ · третья строка (мировая укладочная + напряжение) и тултип на любом LOD
     // (узелок — точка без строк, ему — только тултип). Раз в 10 кадров. Прибор: читает укладочные под своим
     // открытием скоупа чтения, как стенды. Выпиливается грепом по маркеру ВРЕМЕННО-ОТЛАДКА-УКЛАДОЧНЫЕ.
+    // Тултип (title) — только при cfg.debugNodeTooltip (по умолчанию выкл): в продакшне подсказки делает фронт своими стилями.
     if (R26.Relax && ((frame % 10) === 0 || el._dbgl === undefined)) {
       if (el._dbgl === undefined) el._dbgl = el._chrome.querySelector('[data-dbgl]') || null;
       const S = u.scope; S.layoutRead++;
@@ -1234,7 +1235,8 @@
       if (el._dbgl && el._dbglTxt !== lTxt) { el._dbgl.textContent = lTxt; el._dbglTxt = lTxt; }
       const tip = '#' + i + ' · цель ' + _dbgW2[0].toFixed(1) + ' ' + _dbgW2[1].toFixed(1) + '\nукладка ' + _dbgL2[0].toFixed(1) + ' ' + _dbgL2[1].toFixed(1) +
                   '\nнапряжение своё ' + own.toFixed(2) + ' px · абсолютное ' + tn.toFixed(2) + ' px' + (pin ? '\nпин ' + pin : '') + (u.get_target_morph(i) < 0.5 ? '\nузелок' : '');
-      if (el._tip !== tip) { el.title = tip; el._tip = tip; }
+      if (CFG.debugNodeTooltip === true) { if (el._tip !== tip) { el.title = tip; el._tip = tip; } }
+      else if (el._tip) { el.removeAttribute('title'); el._tip = ''; }
     }
     if (el._pin !== pin) {
       el._pin = pin;

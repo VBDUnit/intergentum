@@ -368,6 +368,7 @@ modules/recorder/
 | `record_start` / `record_stop` | — | §3.1 / §3.4 | `None` или отказ |
 | `recordings` | `{from, count}` | страница списка: `{id, started, ended, frames, size?}` | `{total, items}` |
 | `recording_delete` | `{recording}` | §2.5 | `None` или отказ |
+| `recording_pack` | `{recording}` | упаковка в `recordings/<запись>.tar.xz` задачей модуля (решение владельца 02.11); ход — `packing` модели | `{archive}` или отказ |
 | `play_open` | `{recording, position?}` | §4.2 (по умолчанию — последний кадр) | `{world_view, frame, interface}` |
 | `play_seek` | `{position}` или `{time}` | ближайший кадр | `{world_view, frame, interface}` |
 | `play_step` | `{delta}` (±1, ±N) | соседний кадр | `{world_view, frame, interface}` |
@@ -430,6 +431,8 @@ modules/recorder/
 | `recorder.breakpoint_hit` | WARNING | точка сработала, мир на паузе |
 | `recorder.recording_deleted` | INFO | запись удалена |
 | `recorder.folder_mark_failed` | WARNING | не записались описание папки или значок записи (запись живёт обычной папкой) |
+| `recorder.recording_packed` | INFO | запись упакована в `.tar.xz` (путь, размер, файлов) |
+| `recorder.pack_failed` | WARNING | упаковка не удалась (причина); временный файл удалён |
 
 Содержимое кадров и текстов сообщений в оповещениях — никогда (только id, имена, пути, счётчики).
 

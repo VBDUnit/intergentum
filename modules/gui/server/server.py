@@ -155,7 +155,7 @@ class GuiServer:
                 'lan_urls': [], 'qr': None, 'caps': self.reach.snapshot(), 'viewers': viewers.registry_value(),
                 'tool_views': tool_views.registry_value(), 'custom_tabs': custom_tabs.registry_value(),
                 'world_view': self.windows.view_of(session.id),
-                'files_reveal': reveal.available(self._ctx, self.config)}
+                'files_reveal': reveal.available(self._ctx, session.address)}
 
     def agents_in_zone(self):
         """Сколько живых агентов в зоне интерфейса."""

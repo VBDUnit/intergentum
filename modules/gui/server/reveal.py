@@ -4,11 +4,12 @@
 
 Это рабочий стол машины бекенда, не браузера: проводник открывает бекенд, запуском программы ОС актами ядра
 `proc.*` (свой процесс не порождаем). Пункт имеет смысл, только когда окно на той же машине — иначе проводник
-откроется на чужом экране. Адреса клиента у транспорта нет, поэтому правило простое: сервер слушает только этот
-компьютер (`[server].bind` — loopback) — все окна локальные; слушает сеть — пункта нет.
+откроется на чужом экране. Решает адрес клиента: у потока окна (поле `files_reveal` в `hello`) и у самого запроса
+`fs_reveal` — адрес петли (127.0.0.0/8, ::1). Окно из сети — пункта нет, даже если сервер слушает сеть.
 
 По ОС (`sys.platform`):
-- Windows — `explorer /select,<путь>` (папка с выделенной записью; код выхода у explorer ничего не значит);
+- Windows — `explorer /select, <путь>` с обратными слешами (папка с выделенной записью; код выхода у explorer
+  ничего не значит);
 - macOS — `open -R <путь>`;
 - Linux — DBus `org.freedesktop.FileManager1.ShowItems` через `gdbus` (Nautilus, Dolphin, Nemo — с выделением);
   не вышло — `xdg-open <папка>` (без выделения). Нет графики (`DISPLAY` / `WAYLAND_DISPLAY`) — пункта нет.
@@ -37,9 +38,20 @@ def system(ctx):
     return ctx.kernel_get_act_atomic(PLATFORM_ACT).run().value.system
 
 
-def available(ctx, config):
-    """Может ли бекенд показать окну запись в проводнике: окно локальное и рабочий стол есть."""
-    if not config.loopback:
+def local(address):
+    """Клиент на этой же машине: адрес петли (IPv4 127.0.0.0/8, IPv6 ::1, IPv4 в IPv6). Адреса нет — не локальный."""
+    text = (address or '').strip().lower()
+    if text.startswith('[') and text.endswith(']'):
+        text = text[1:-1]
+    if text.startswith('::ffff:'):
+        text = text[len('::ffff:'):]
+    return text == '::1' or text.startswith('127.')
+
+
+def available(ctx, address):
+    """Может ли бекенд показать окну запись в проводнике: окно на этой машине (адрес его запроса — петля) и рабочий
+    стол есть."""
+    if not local(address):
         return False
     kind = system(ctx)
     if kind not in SYSTEMS:
@@ -53,7 +65,10 @@ def available(ctx, config):
 def commands_for(kind, path, is_dir):
     """Кандидаты запуска по порядку → [(argv, успех по коду: True — только код 0)]."""
     if kind == 'Windows':
-        return [(['explorer', '/select,' + path], False)]
+        # Проводник понимает в /select только обратные слеши: путь модуля файлов бывает смешанным (корень рабочей папки
+        # с «/», части — через os.sep) — с «/» проводник открывает папку по умолчанию (Б-36). Путь — отдельным
+        # аргументом после «/select,»: строка с пробелами уйдёт в кавычках как путь, а не вместе с ключом.
+        return [(['explorer', '/select,', path.replace('/', '\\')], False)]
     if kind == 'Darwin':
         return [(['open', '-R', path], True)]
     uri = 'file://' + _percent(path)
@@ -87,10 +102,10 @@ async def _run(ctx, argv):
     return code
 
 
-async def reveal(ctx, config, entry_id):
+async def reveal(ctx, address, entry_id):
     """Показать запись дерева в проводнике → None (сделано) или код отказа: `unavailable`, `not_found`,
     `not_local_file` (том, не файл ОС), `failed` (программа ОС не справилась)."""
-    if not available(ctx, config):
+    if not available(ctx, address):
         return 'unavailable'
     found = files_tree.entry_path(ctx, entry_id)
     if found is None:

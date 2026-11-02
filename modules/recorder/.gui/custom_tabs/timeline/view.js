@@ -48,6 +48,7 @@ const TX = {
   noInterface: { ru: 'в этом моменте интерфейс ещё не существует', en: 'the interface does not exist yet at this moment' },
   frames: { ru: 'кадров', en: 'frames' },
   remove: { ru: 'Удалить', en: 'Delete' },
+  packHelp: { ru: 'Упаковать запись в один архив .tar.xz рядом с её папкой (распаковка — tar -xf или 7-Zip)', en: 'Pack the recording into one .tar.xz archive next to its folder (unpack with tar -xf or 7-Zip)' },
   failed: { ru: 'Не вышло: ', en: 'Failed: ' },
   storage: { ru: 'Папка записей недоступна: ', en: 'Recordings folder unavailable: ' },
   who: { ru: 'Кто', en: 'Who' },
@@ -99,6 +100,7 @@ const STYLE = `
 .rt__item--pick:hover { background: var(--bg-elev); }
 .rt__item--on { background: var(--bg-elev); font-weight: 600; }
 .rt__item--sel { outline: 1px solid var(--ink-mut); }
+.rt__pack { cursor: pointer; white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 4.2em; text-align: right; }
 .rt__desc { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .rt__mut { color: var(--ink-mut); font-size: var(--sz-sm, 0.9em); }
 .rt__err { color: var(--danger); font-size: var(--sz-sm, 0.9em); }
@@ -418,15 +420,20 @@ export function mount(host, api) {
       const sel = !on && r.id === selected;
       const item = el('div', 'rt__item rt__item--pick' + (on ? ' rt__item--on' : '') + (sel ? ' rt__item--sel' : ''), listBox);
       if ((on || sel) && reveal) { reveal = false; item.scrollIntoView({ block: 'nearest' }); }
+      item.title = r.id;                           // имя записи — подсказкой: в строке оно не помещается
       const desc = el('div', 'rt__desc', item);
-      desc.textContent = `${r.recording ? '● ' : ''}${r.id}`;
-      const meta = el('span', 'rt__mut', item);
-      meta.textContent = `${niceTime(r.started)} · ${r.frames} ${tx('frames')}`;
+      desc.textContent = `${r.recording ? '● ' : ''}${niceTime(r.started)} · ${r.frames} ${tx('frames')}`;
+      const progress = (model.packing || {})[r.id];
+      const packing = typeof progress === 'number';
+      const pk = el('span', 'rt__mut rt__pack', item);
+      pk.textContent = r.recording ? '' : packing ? `⤓ ${progress}%` : r.packed ? '⤓ ✓' : '⤓';
+      pk.title = tx('packHelp');
       const del = el('span', 'rt__mut', item);
       del.textContent = '×';
       del.title = tx('remove');
       item.addEventListener('click', (e) => {
         if (e.target === del) { act('recording_delete', { recording: r.id }); return; }
+        if (e.target === pk) { if (!packing && !r.recording) act('recording_pack', { recording: r.id }); return; }
         openRecording(r.id);
       });
     }

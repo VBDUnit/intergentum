@@ -45,11 +45,13 @@ class Session:
     """Сессия браузера: id, пользователь; текущее подключение потока — своя очередь исходящих; последние итоги
     команд-тулов (номер запроса → блок уведомления) — повторяются окну при каждом подключении потока."""
 
-    __slots__ = ('id', 'user', 'outbox', 'results')
+    __slots__ = ('id', 'user', 'outbox', 'results', 'address')
 
-    def __init__(self, session_id, user):
+    def __init__(self, session_id, user, address=None):
         self.id = session_id
         self.user = user
+        #: Адрес клиента потока (последнего подключения): окно на этой машине или нет («Показать в проводнике»).
+        self.address = address
         self.outbox = None
         self.results = ConcurrentDict(name=f'gui-results:{session_id}')
 
