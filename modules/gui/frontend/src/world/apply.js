@@ -71,7 +71,7 @@ export function applyBody(w, st) {
   maybeCompact(w);
 
   w.frame = {
-    kind: header.kind, number: header.number, world: header.world, epoch: header.epoch, contextId: header.contextId,
+    kind: header.kind, number: header.number, world: header.world, pid: header.pid, epoch: header.epoch, contextId: header.contextId,
     time: header.time, bodiesPolicy: header.bodiesPolicy, selection: header.selection, mainRoom: header.mainRoom,
   };
   return { ok: true, kind: header.kind, number: header.number, records: cx.records, unknown: cx.unknown, ignored: cx.ignored, anomalies: cx.anomalies };

@@ -367,6 +367,9 @@ webp, woff2, ico, json, map, wasm; прочее — `application/octet-stream`);
 недоступно»). Чтение — окнами `chunk.read_async(offset, size)` потоковым ответом; `Content-Type` — из подсказки типа
 (`kernel_normalize_type_hint_atomic`); SVG — только `image/svg+xml`, никогда как HTML; `?download=1` →
 `application/octet-stream` + `Content-Disposition: attachment`; `Cache-Control: private, max-age=31536000, immutable`.
+Знак тела (ключ блока) уникален только внутри одного запуска процесса, поэтому окно добавляет к адресу запуск ядра из
+заголовка кадра — `?run=<мир>.<pid>` (бекенд его не читает): иначе после перезапуска системы браузер отдал бы из
+кеша тело прошлого запуска с тем же знаком.
 Тела из кадров дочерних миров (вложенные кадры) бекенд прочитать не может (виды запросов ядра модулям закрыты) — 404 до
 вердикта (вопрос В4).
 
