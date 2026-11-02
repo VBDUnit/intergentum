@@ -43,9 +43,11 @@ def _banks(ctx):
 
 def _public_functions(ctx):
     from kernel.modules.model import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
-    from modules.budget_control.public import api, long
+    from modules.budget_control.public import api, gui, long
     for name, function, description in api.FUNCTIONS:
         ctx.kernel_register_public_function_atomic(name, function, description, FUNCTION_ATOMIC)
+    for name, function, description in gui.FUNCTIONS:
+        ctx.kernel_register_public_function_atomic(name, function, description, FUNCTION_ASYNC)
     ctx.kernel_register_public_function_atomic('budget_reset', long.budget_reset,
                                                'ручной сброс статьи комнаты (вниз, с барьером)', FUNCTION_NON_ATOMIC)
     ctx.kernel_register_public_function_atomic('budget_snapshot', long.budget_snapshot,
@@ -104,7 +106,7 @@ def init(ctx):
 
 def unload(ctx):
     from kernel.modules.model import FUNCTION_NON_ATOMIC
-    from modules.budget_control.public import api
+    from modules.budget_control.public import api, gui
     from modules.budget_control.tools import status
     state.RUNNING.set(0)
     for task in state.TASKS:
@@ -121,7 +123,8 @@ def unload(ctx):
                 caller(INFERENCE, name, subscription)
     for descriptor, _body in reversed(status.TOOLS):
         ctx.kernel_delete_tool_atomic(descriptor['name'])
-    for name in ('budget_snapshot', 'budget_reset') + tuple(name for name, _f, _d in reversed(api.FUNCTIONS)):
+    for name in (tuple(name for name, _f, _d in reversed(gui.FUNCTIONS)) + ('budget_snapshot', 'budget_reset')
+                 + tuple(name for name, _f, _d in reversed(api.FUNCTIONS))):
         ctx.kernel_unregister_public_function_atomic(name)
     state.reset()
     return None

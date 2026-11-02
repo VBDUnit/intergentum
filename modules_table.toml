@@ -165,6 +165,8 @@ critical = true
 critical = false
 
 [budget_control.files]
+".gui/activity_settings/budget.toml" = "f4d82a121a2aacb7919e8cd63383b1f9"
+".gui/activity_settings/budget_pressure.toml" = "9603f86d763a41299dc0a6d7f6d7eff8"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "accounting.py" = "e5907692eb4284c99d26f8bd3b2b5ed3"
@@ -173,11 +175,12 @@ critical = false
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "handlers/inference.py" = "719eeb0e9841215aae01ce9879da545c"
 "handlers/lifecycle.py" = "5547f572dfa7f49288e6d785e54ef2ee"
-"main.py" = "e48be5f69269ed7cd5dbade1dd44d467"
+"main.py" = "a44a50886e1c72726cc707b5d20e8b8c"
 "periods.py" = "dfb06df936d9f8103a43b3dae1da8f3c"
 "pressure.py" = "111aac70306edeb5e6f3a16be1deb5e1"
 "public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "public/api.py" = "ffce76ac8e13740203637520c1bc2fe8"
+"public/gui.py" = "712a3d7187e2178fc6a985e6c50f325e"
 "public/long.py" = "49b35bd296f6b14bf4800380cf37f40e"
 "schema.py" = "c3033aeab91898caaadcfba5d54e2ab8"
 "settings.toml" = "3d60fab96c609d8a97ec05f84ba378e8"
@@ -963,15 +966,17 @@ critical = true
 critical = false
 
 [hints.files]
+".gui/activity_settings/hints.toml" = "03bbe126a2b9bfb6a08f173d5559cce7"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "declarations.py" = "efee9fbbc3cb512f7a3de08b5347f2bd"
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "handlers/feed.py" = "8e74e47e1c8780ec1bffde54439c006c"
-"main.py" = "78e11d8e402ed5ce0e9afe9b7e71f571"
+"main.py" = "ad129fd31523e1f877457ec97e1b7f23"
 "prose.py" = "5cc7e9798aa372adcc6b31eb10a7d203"
 "public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "public/api.py" = "be7c7805886a8dc47912a9b81bc18495"
+"public/gui.py" = "6608719a87cc95107bc321233cd182ba"
 "schema.py" = "0448c1d7a0835fab4bfb60289a7b049b"
 "settings.toml" = "0c47d4ede6e4ca978d88de9a186e4f16"
 "state.py" = "eecbaadf7825f8b6b3b80190c526ff03"
