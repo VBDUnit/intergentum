@@ -55,6 +55,14 @@ class DangerousAssertionsTest(FmaosTestCase):
                                         ('modules/demo/.roles/demo.md', 7),
                                         ('modules/demo/.skills/demo-skill/SKILL.md', 7)])
 
+    def test_rights_built_by_code_are_not_judged(self):
+        """Решение владельца 02.11 (поправка): запрет — для ролей и навыков; право, которое модуль выдаёт себе кодом,
+        не судится: тул и так волен делать кодом что угодно."""
+        from tools.lint import run
+        self.assertNotIn('dangerous_assertion', {rule.id for rule in run.ALL_RULES})
+        bad = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dangerous_assertion')
+        self.assertFalse(os.path.exists(bad), 'пары нарушитель/соблюдатель у снятого правила нет')
+
     def test_real_constraints_and_other_folders_are_silent(self):
         self.write('modules/demo/.roles/demo.md', CLEAN)
         self.write('modules/demo/.compress/default.yaml', ROLE)
