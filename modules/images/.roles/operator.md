@@ -8,12 +8,13 @@ titles:
 description:
   ru: |
     Обрабатывает изображения как профессионал: размер, обрезка, поворот, цвет и тон, рисование и надписи,
-    водяные знаки, подписи, монтаж, анимация, графики и диаграммы, растеризация вектора. Возвращает готовые
-    картинки. Брать для любой правки или изготовления картинок. Не брать, чтобы понять, что изображено
+    водяные знаки, подписи, монтаж, анимация, графики и диаграммы, растеризация вектора, рисунок с нуля на
+    пустом холсте или из svg. Возвращает готовые картинки. Брать для любой правки или изготовления картинок. Не брать, чтобы понять, что изображено
     (images.viewer).
   en: |
     Processes images like a professional: size, crop, rotation, colour and tone, drawing and text, watermarks,
-    captions, compositing, animation, charts and diagrams, vector rasterization. Returns finished images. Use for
+    captions, compositing, animation, charts and diagrams, vector rasterization, drawing from scratch on a blank
+    canvas or from svg. Returns finished images. Use for
     any editing or making of pictures. Do not use to understand what a picture shows (use images.viewer).
 tools:
   - tool: image_info
@@ -2677,6 +2678,147 @@ tools:
               - assert: image.frame_count_in_range
                 min: 1
                 max: 256
+  - tool: image_create_canvas
+    arguments:
+      width:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 5
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 8192
+      height:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 5
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 8192
+      color:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 32
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: str.value_in
+                  values: ["transparent", "none", black, white, red, green, lime, blue, yellow, cyan, aqua, magenta, fuchsia, gray, grey, silver, maroon, olive, navy, purple, teal, orange, pink, brown, gold, violet, indigo, darkgray, darkgrey, lightgray, lightgrey, darkred, darkgreen, darkblue, lightblue, beige, coral, salmon, khaki, crimson, turquoise, tan]
+                  case_sensitive: false
+                - assert: bool.all
+                  inners:
+                    - assert: str.starts_with
+                      prefix: "#"
+                    - assert: bool.not
+                      inner:
+                        assert: str.split_at_least_n
+                        separators: ["#"]
+                        n: 3
+                        inner:
+                          assert: any.is_provided
+                    - assert: str.chars_only_from
+                      chars: "#0123456789abcdef"
+                      case_sensitive: false
+                    - assert: bool.at_least_n
+                      n: 1
+                      inners:
+                        - assert: str.length_in_range
+                          min: 4
+                          max: 5
+                        - assert: str.length_in_range
+                          min: 7
+                          max: 7
+                        - assert: str.length_in_range
+                          min: 9
+                          max: 9
+                - assert: bool.all
+                  inners:
+                    - assert: bool.at_least_n
+                      n: 1
+                      inners:
+                        - assert: str.starts_with
+                          prefix: "rgb("
+                          case_sensitive: false
+                        - assert: str.starts_with
+                          prefix: "rgba("
+                          case_sensitive: false
+                    - assert: str.ends_with
+                      suffix: ")"
+                    - assert: str.chars_only_from
+                      chars: "rgba()0123456789.,% "
+                      case_sensitive: false
+                    - assert: bool.not
+                      inner:
+                        assert: str.split_at_least_n
+                        separators: ["("]
+                        n: 3
+                        inner:
+                          assert: any.is_provided
+                    - assert: bool.not
+                      inner:
+                        assert: str.split_at_least_n
+                        separators: [")"]
+                        n: 3
+                        inner:
+                          assert: any.is_provided
+                    - assert: str.slice_between
+                      start_marker: "("
+                      end_marker: ")"
+                      inner:
+                        assert: bool.all
+                        inners:
+                          - assert: str.split_at_least_n
+                            separators: [","]
+                            n: 3
+                            inner:
+                              assert: any.is_provided
+                          - assert: bool.not
+                            inner:
+                              assert: str.split_at_least_n
+                              separators: [","]
+                              n: 5
+                              inner:
+                                assert: any.is_provided
+                          - assert: str.split_each
+                            separators: [","]
+                            inner:
+                              assert: str.norm.trimmed
+                              inner:
+                                assert: bool.all
+                                inners:
+                                  - assert: str.length_in_range
+                                    min: 1
+                                    max: 6
+                                  - assert: str.chars_only_from
+                                    chars: "0123456789.%"
+                          - assert: str.numbers_as_list
+                            inner:
+                              assert: bool.all
+                              inners:
+                                - assert: list.size_in_range
+                                  min: 3
+                                  max: 4
+                                - assert: list.each
+                                  inner:
+                                    assert: num.in_range
+                                    min: 0
+                                    max: 255
   - tool: image_render_vector
     arguments:
       image:
@@ -2691,6 +2833,22 @@ tools:
                 min: 1
                 max: 16777216
               - assert: image.is_vector
+      svg:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 6
+              max: 262144
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: str.contains
+                  fragment: "<svg"
+                  case_sensitive: false
+                - assert: str.contains
+                  fragment: ":svg"
+                  case_sensitive: false
       size:
         constraint: |
           assert: bool.all
@@ -3662,11 +3820,14 @@ answer and you have looked at it.
   its format when possible, otherwise png; an animation stays an animation.
 - Order matters: crop before resizing, resize down once at the end rather than in several steps.
 - Vectors (svg, emf, wmf) are rasterized with image_render_vector before any other operation.
+- Drawing from scratch: start from a blank canvas (image_create_canvas: width, height, color), or write svg yourself
+  and pass the text in the svg argument of image_render_vector (best for logos and icons).
 - Text that gets lost on a busy background needs a plate (bg) or an outline (stroke_width).
 - Charts and diagrams are drawn from a YAML description with image_render_chart and image_render_diagram.
 {{#or}}
 # Notes
 - Results: png, apng, jpeg or gif. Rasterize vectors first with image_render_vector.
+- From scratch: image_create_canvas for a blank image; svg text in the svg argument of image_render_vector.
 - Crop before resizing; add a plate or outline to text on busy backgrounds.
 {{/lod}}
 

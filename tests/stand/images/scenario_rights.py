@@ -37,6 +37,7 @@ MODULES = ('images', 'basic_tools', 'inference', 'roles')
 ROLES = ('viewer', 'operator')
 
 NAN_INF = ['nan', 'inf', '-inf', '1e400', 'NaN']
+SVG_TEXT = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>'
 
 
 def _many(n, line='a'):
@@ -80,6 +81,8 @@ CASES = {
              NAN_INF + ['', '-1', '65536', '1.5', '1e3', ' 1', '٣', '+1', '99999']),
     'duration': (['10', '40', '100', '1000', '60000'], NAN_INF + ['9', '0', '60001', '100.5', '1e9', '100ms', '']),
     'aa_samples': (['1', '2', '4', '8', '16'], NAN_INF + ['0', '17', '4.5', '1000', '']),
+    'canvas_side': (['1', '20', '400', '8192', '0300'],
+                    NAN_INF + ['0', '8193', '1.5', '-5', '', ' 300', '300px', '+300', '1e3', '٣']),
     # --- перечни ---
     'filter': (['lanczos', 'box'], ['Lanczos', 'nearest', 'bicubic', ' box', '', 'lanczos3']),
     'type': (['rectangle', 'ellipse', 'line', 'polygon', 'arc'], ['Rectangle', 'circle', 'rect', '', ' line', 'arc ']),
@@ -95,6 +98,11 @@ CASES = {
     'mark_text': (['© ACME', 'DRAFT', 'x' * 205, 'Черновик 2026', 'a b'], ['', ' ', '\n', ' \t ', 'x' * 206]),
     'text': (['Готово.', 'а\nб\nв', 'x' * 19000, 'Привет 👋', '?', 'x' * 19920],
              ['', 'x' * 19921, 'x' * 199205, 'y' * 30000, 'z' * 92050]),
+    'svg': (['<svg/>', SVG_TEXT, '<?xml version="1.0"?>\n' + SVG_TEXT, '<SVG viewBox="0 0 1 1"></SVG>',
+             '<x:svg xmlns:x="http://www.w3.org/2000/svg"/>',
+             SVG_TEXT[:-6] + ' ' * (256 * 1024 - len(SVG_TEXT)) + '</svg>'],
+            ['', '<svg', 'a drawing of a cat', '<html><body/></html>', 'x' * 300,
+             SVG_TEXT[:-6] + ' ' * (256 * 1024) + '</svg>']),
     'answer': (['Готово: файл a.png', 'x' * 50000, 'x' * 92050, 'RESULT: 3 кота', 'Done.'],
                ['', 'x' * 92051, 'x' * 199205, 'y' * 100000, 'z' * 92060]),
     'variants': (['да\nнет', '\n'.join('abcdefghi'), 'x' * 205, 'A\nB\nC', 'один вариант'],
@@ -189,6 +197,8 @@ KIND = {
     ('*', 'image_sample_colors', 'points'): 'sample_points',
     ('*', 'image_sample_colors', 'absolute'): 'flag',
     ('*', 'image_render_vector', 'size'): 'vector_size',
+    ('*', 'image_create_canvas', 'width'): 'canvas_side',
+    ('*', 'image_create_canvas', 'height'): 'canvas_side',
     ('*', 'image_render_vector', 'antialias'): 'flag',
     ('*', 'image_render_chart', 'spec'): 'chart',
     ('*', 'image_render_diagram', 'spec'): 'diagram',

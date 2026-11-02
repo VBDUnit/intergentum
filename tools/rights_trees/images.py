@@ -534,6 +534,29 @@ inner:
     - assert: image.is_vector'''
 
 
+#: СВ — svg текстом (`image_render_vector`, аргумент `svg`): длина от `<svg/>` (6 знаков) до `L.SVG_TEXT` — довод
+#: потолка в `limits.py` (длиннее одного ответа модели svg не пишет, это уже вставленная выгрузка); корень — элемент svg
+#: (тело распознаёт его по шапке: `<svg` или `<префикс:svg`). Остальной разбор — дело декодера в воркере.
+SVG_TEXT = f'''assert: bool.all
+inners:
+  - assert: str.length_in_range
+    min: 6
+    max: {L.SVG_TEXT}
+  - assert: bool.at_least_n
+    n: 1
+    inners:
+      - assert: str.contains
+        fragment: "<svg"
+        case_sensitive: false
+      - assert: str.contains
+        fragment: ":svg"
+        case_sensitive: false'''
+
+#: СТ — сторона пустого холста (`image_create_canvas`): целое из цифр 1..`L.SIDE_OUT` — та же сторона результата, которую
+#: задаёт агент (печать A3 при 300 dpi с запасом).
+CANVAS_SIDE = INT(1, L.SIDE_OUT)
+
+
 def FRAMES():
     """ЧК — кадры анимации: одна анимация (перевыпуск с другой длительностью) или 2..n неподвижных картинок; смесь
     анимаций отвергается — сложить их кадры правом нельзя (нет утверждения «сумма кадров»), а тело держит все кадры в
@@ -807,7 +830,8 @@ RIGHTS = {
         ('image_animate', {'frames': FRAMES(), 'direction': VALUES('forward', 'pingpong'), 'loop': INT(0, L.LOOP),
                            'duration': INT(*L.DURATION)}),
         ('image_frames', {'image': RASTER(L.SIDE_SPLIT, L.FRAMES_SPLIT)}),
-        ('image_render_vector', {'image': VECTOR, 'size': VSIZE(), 'antialias': FLAG,
+        ('image_create_canvas', {'width': CANVAS_SIDE, 'height': CANVAS_SIDE, 'color': COLOR(True)}),
+        ('image_render_vector', {'image': VECTOR, 'svg': SVG_TEXT, 'size': VSIZE(), 'antialias': FLAG,
                                  'aa_samples': INT(1, L.AA_SAMPLES)}),
         ('image_render_chart', {'spec': CHART}),
         ('image_render_diagram', {'spec': DIAGRAM}),
