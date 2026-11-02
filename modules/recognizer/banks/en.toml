@@ -19,6 +19,7 @@
 "refused.chain_depth" = "A chain of {count} calls is longer than the limit of {limit}: it did not start."
 "check.group" = "Argument check"
 "check.failed" = "{Tool|The tool} {tool}: argument «{argument}» failed the right's constraint. Rule: {rule}. {Why|Reason}: {reason}"
+"check.reason_hidden" = "not shown: the argument is secret"
 "check.several" = "Several constraints apply to the tool at once ({count}); the right {where} did not let it through."
 "check.no_constraint" = "{Tool|The tool} {tool}: no right sets a constraint for argument «{argument}» — it may not be passed."
 "check.error" = "{Tool|The tool} {tool}: the check of argument «{argument}» did not run — check error: {detail}"
