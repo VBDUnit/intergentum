@@ -8,7 +8,7 @@
 | Классы ядра | 32 |
 | Глобальные переменные ядерного сегмента | 5 |
 | Акты внешнего взаимодействия | 151 |
-| Утверждения | 261 |
+| Утверждения | 263 |
 | Эффекторы | 83 |
 | Тулы | 261 |
 | События смысловые | 44 |
@@ -685,6 +685,7 @@ _`<неймспейс>.<проверка>`_
 | `bytes.length_in_range` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
 | `bytes.sequence_count_in_range` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
 | `bytes.starts_with` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
+| `calculate.inputs` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
 | `chunk.binary_asserts` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
 | `chunk.content_asserts` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
 | `chunk.each_asserts` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
@@ -833,6 +834,7 @@ _`<неймспейс>.<проверка>`_
 | `roles.activity_id_is` | docs_ru/canon/architecture/modules/architecture_module_roles.md | — |  |
 | `str.alternation_as_list` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
 | `str.as_number` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
+| `str.as_yaml` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
 | `str.at_least_n_words` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
 | `str.at_most_n_words` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
 | `str.chars_only_from` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
