@@ -221,7 +221,7 @@ def _answer(turn, chain, index):
         key, reason = _ATTACHMENT_REFUSALS[type(missing)]
         _refuse(turn, call.name, index, call.call_id, texts.text(key, tool=call.name, name=missing.name), reason)
         return False
-    links = check.links_of(params, lambda name: _right_refs(turn, name))
+    links = check.links_of(turn.ctx, params, lambda name: _right_refs(turn, name))
     return _execute(turn, chain, index, dataclasses.replace(params, launch_check=check.make(turn.ctx, links)), links)
 
 

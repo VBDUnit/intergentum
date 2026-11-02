@@ -10,6 +10,7 @@ from kernel.activities import added_messages
 from kernel.entities.activity import ToolLaunchParams
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.events import FORM_SYNC
+from kernel.tools import ToolArgument
 from tests._support.waiting import wait_until_async
 from tests.stand.recognizer._support import RecognizerStandCase, TESTER, A, as_module
 
@@ -141,6 +142,72 @@ class VariablesTest(CheckCase):
         await self.finished()
         self.assertEqual(self.started, [])
         self.assertIn('nothing', self.explained[0])
+
+
+class DefaultsTest(CheckCase):
+    """Проверяется значение, которое в итоге получит тул (концепт распознавателя «Этап 2»; арх модуля §8, умолчание у
+    `recognizer_tool_targets`; решение владельца 02.11): переданное плюс умолчание неуказанного необязательного.
+    Умолчание без ограничения в праве — можно (оно и есть «если не указывать»); с ограничением — его проходит или
+    нет; доп-переменная по `uses` берёт умолчание; право, которое умолчание не проходит, — предупреждение."""
+    MODE = 'constraint: |\n      assert: str.value_in\n      values: [{value}]\n'
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+
+        async def body(**kwargs):
+            self.started.append(kwargs)
+            return 'done'
+        words = {'ru': 'аргумент', 'en': 'argument'}
+        self.register_tool('peek', body, arguments=(ToolArgument('path', description=words),
+                                                    ToolArgument('mode', description=words, optional=True,
+                                                                 default='fast')))
+
+    async def test_a_default_without_a_constraint_is_allowed(self):
+        self.grant(self.agent_id, 'peek', argument('path', STARTS.format(prefix='a')))
+        self.say(self.agent_id, call('peek', '{"path": "a.txt"}'))
+        await self.finished()
+        self.assertEqual(self.started, [{'path': 'a.txt', 'mode': 'fast'}])
+
+    async def test_a_default_passing_its_constraint_starts(self):
+        self.grant(self.agent_id, 'peek', argument('path', STARTS.format(prefix='a')),
+                   argument('mode', self.MODE.format(value='fast')))
+        self.say(self.agent_id, call('peek', '{"path": "a.txt"}'))
+        await self.finished()
+        self.assertEqual(self.started, [{'path': 'a.txt', 'mode': 'fast'}])
+
+    async def test_a_default_failing_its_constraint_refuses(self):
+        self.grant(self.agent_id, 'peek', argument('path', STARTS.format(prefix='a')),
+                   argument('mode', self.MODE.format(value='slow')))
+        self.say(self.agent_id, call('peek', '{"path": "a.txt"}'))
+        await self.finished()
+        self.assertEqual(self.started, [], 'тул получил бы mode=fast, а право его не пропускает')
+        self.assertIn('mode', self.explained[0])
+
+    async def test_a_passed_value_is_still_checked(self):
+        self.grant(self.agent_id, 'peek', argument('path', STARTS.format(prefix='a')),
+                   argument('mode', self.MODE.format(value='slow')))
+        self.say(self.agent_id, call('peek', '{"path": "a.txt", "mode": "slow"}'))
+        await self.finished()
+        self.assertEqual(self.started, [{'path': 'a.txt', 'mode': 'slow'}])
+
+    async def test_uses_takes_the_default_of_an_unpassed_argument(self):
+        by_mode = ('uses:\n      - mode\n    constraint: |\n      assert: dict.value_asserts\n      key: mode\n'
+                   '      inner:\n        assert: str.value_in\n        values: [fast]\n')
+        self.grant(self.agent_id, 'peek', argument('path', by_mode), argument('mode', self.MODE.format(value='fast')))
+        self.say(self.agent_id, call('peek', '{"path": "a.txt"}'))
+        await self.finished()
+        self.assertEqual(self.started, [{'path': 'a.txt', 'mode': 'fast'}], self.explained)
+
+    async def test_a_right_its_default_fails_is_a_warning(self):
+        self.grant(self.agent_id, 'peek', argument('path', STARTS.format(prefix='a')),
+                   argument('mode', self.MODE.format(value='slow')))
+        self.say(self.agent_id, call('peek', '{"path": "a.txt", "mode": "slow"}'))
+        await self.finished()
+        warned = self.notifications(self.kernel, 'recognizer.default_fails_constraint')
+        self.assertEqual(len(warned), 1, 'право разобрано — предупреждение одно')
+        self.assertIn('peek', str(warned[0].payload))
+        self.assertIn('mode', str(warned[0].payload))
+        self.assertNotIn('fast', str(warned[0].payload), 'значений аргументов в оповещениях нет (арх §14а, Redaction)')
 
 
 class DocumentTest(CheckCase):

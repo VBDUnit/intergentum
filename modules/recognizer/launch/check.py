@@ -24,6 +24,7 @@ from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.entities.predicates import COND_EXISTS, MessagePredicate, SearchOptions
 from kernel.rules import CheckContext
+from kernel.notifications import SEVERITY_WARNING
 from kernel.rules.errors import AssertionCheckError
 from modules.recognizer import state, texts
 from modules.recognizer.launch.common import EXPORT_KEY, FORWARD_GROUP_KEY, IMPORT_KEY
@@ -51,10 +52,13 @@ class RightRef:
 
 @dataclasses.dataclass(frozen=True)
 class CheckLink:
-    """Звено вызова для проверки: тул, аргументы без нагрузки (настоящие значения), права снимка на этот тул."""
+    """Звено вызова для проверки: тул, аргументы без нагрузки (настоящие значения), права снимка на этот тул,
+    умолчания неуказанных необязательных аргументов — пары «имя, значение», которые тул получит, если их не указать.
+    Проверяется то, что в итоге пойдёт в тул (концепт «Этап 2»; решение владельца 02.11)."""
     tool: str
     arguments: tuple
     rights: tuple
+    defaults: tuple = ()
 
 
 #: Вид отказа «аргумент без единого ограничения» — его различает `targets`: нет ограничения — нельзя ничего.
@@ -70,14 +74,27 @@ class _Refusal(Exception):
         self.kind = kind
 
 
-def links_of(params, rights_of):
-    """Звенья вызова от головы к хвосту нагрузки: `rights_of(имя тула)` → кортеж `RightRef`."""
+def links_of(ctx, params, rights_of):
+    """Звенья вызова от головы к хвосту нагрузки: `rights_of(имя тула)` → кортеж `RightRef`; у каждого — умолчания
+    неуказанных необязательных аргументов из регистрации тула (их ядро подставит при запуске)."""
     out = []
     while params is not None:
         arguments = tuple(pair for pair in params.arguments if pair[0] != PAYLOAD_ARGUMENT)
-        out.append(CheckLink(params.tool_name, arguments, rights_of(params.tool_name)))
+        out.append(CheckLink(params.tool_name, arguments, rights_of(params.tool_name),
+                             defaults_of(ctx, params.tool_name, arguments)))
         params = dict(params.arguments).get(PAYLOAD_ARGUMENT)
     return tuple(out)
+
+
+def defaults_of(ctx, tool_name, arguments):
+    """Умолчания необязательных аргументов, которых нет в `arguments`: `ToolArgument.default` регистрации (`044` §2);
+    аргумент без умолчания тело не получает вовсе — проверять нечего."""
+    found = ctx.kernel_find_tool_atomic(tool_name, False)
+    if found is None:
+        return ()
+    given = {name.casefold() for name, _value in arguments}
+    return tuple((argument.name, argument.default) for argument in found[0].arguments
+                 if argument.default is not None and argument.name.casefold() not in given)
 
 
 def refs_of(rights):
@@ -142,9 +159,10 @@ async def _run(ctx, links):
                 try:
                     result = await ctx.kernel_check_assertion_tree_async(rule.tree, root, context)
                 except AssertionCheckError as error:
-                    raise _Refusal(texts.text('check.error', tool=link.tool, argument=name, detail=str(error)))
+                    raise _Refusal(texts.text('check.error', tool=link.tool, argument=name,
+                                                          detail=_detail(ctx, link, name, rule, str(error))))
                 if result is not True:
-                    raise _Refusal(_failure(link, name, right, rule, result, count))
+                    raise _Refusal(_failure(ctx, link, name, right, rule, result, count))
     except _Refusal as refusal:
         _explain(ctx, refusal.text)
         return False
@@ -167,9 +185,10 @@ def check_sync(ctx, activity_id, links, *, cached_only):
                 try:
                     result = tree.check(root, context)
                 except AssertionCheckError as error:
-                    raise _Refusal(texts.text('check.error', tool=link.tool, argument=name, detail=str(error)))
+                    raise _Refusal(texts.text('check.error', tool=link.tool, argument=name,
+                                                          detail=_detail(ctx, link, name, rule, str(error))))
                 if result is not True:
-                    raise _Refusal(_failure(link, name, right, rule, result, count))
+                    raise _Refusal(_failure(ctx, link, name, right, rule, result, count))
     except NotCached:
         return False, None, ''
     except _Refusal as refusal:
@@ -201,14 +220,43 @@ def jobs(ctx, activity_id, link, variables, *, cached_only=False, known=()):
             raise _Refusal(texts.text('check.broken_right', tool=link.tool, where=_where(right), detail=str(error)))
     if state.SETTINGS.triad.deny_lethal_triad and any(body.lethal for _, body in parsed):
         raise _Refusal(texts.text('check.triad', tool=link.tool))
-    given = {name.casefold(): value for name, value in tuple(known) + link.arguments}
+    given = {name.casefold(): value for name, value in tuple(known) + link.defaults + link.arguments}
+    _warn_failing_defaults(ctx, link, parsed)
     for name, value in link.arguments:
-        rules = [(right, body.arguments[name.casefold()]) for right, body in parsed
-                 if name.casefold() in body.arguments and body.arguments[name.casefold()].tree is not None]
+        rules = _rules(parsed, name)
         if not rules:
             raise _Refusal(texts.text('check.no_constraint', tool=link.tool, argument=name), NO_CONSTRAINT)
         for right, rule in rules:
             yield name, right, rule, root_of(ctx, activity_id, link, rule, name, value, given, variables), len(rules)
+    for name, value in link.defaults:
+        # умолчание без ограничения — можно: это и есть «если не указывать» (арх модуля §8, `recognizer_tool_targets`)
+        rules = _rules(parsed, name)
+        for right, rule in rules:
+            yield name, right, rule, root_of(ctx, activity_id, link, rule, name, value, given, variables), len(rules)
+
+
+def _rules(parsed, name):
+    return [(right, body.arguments[name.casefold()]) for right, body in parsed
+            if name.casefold() in body.arguments and body.arguments[name.casefold()].tree is not None]
+
+
+def _warn_failing_defaults(ctx, link, parsed):
+    """Право, чьё ограничение не пропускает умолчание необязательного аргумента тула, — предупреждение один раз на
+    (право, поколение, аргумент): вызов без этого аргумента такое право отвергнет всегда. Синхронные деревья без
+    доп-переменных проверяются сразу; остальные — честным отказом при вызове (подсказка, не защита)."""
+    for name, value in defaults_of(ctx, link.tool, ()):
+        for right, rule in _rules(parsed, name):
+            key = (right.message_id.value, right.generation, link.tool, name.casefold())
+            if rule.uses or not rule.tree.is_sync_allowed or not state.DEFAULTS_CHECKED.try_add(key, True):
+                continue
+            try:
+                passed = rule.tree.check(value, CheckContext()) is True
+            except AssertionCheckError:
+                continue
+            if not passed:
+                ctx.kernel_notify_atomic(SEVERITY_WARNING, 'recognizer.default_fails_constraint',
+                                         {'tool': link.tool, 'argument': name, 'activity': right.activity_id.value,
+                                          'message': right.message_id.value})
 
 
 def targets(ctx, activity_id, tool, refs, argument, candidates, known):
@@ -255,12 +303,30 @@ def _by_default(tool, argument, candidates):
             if (candidate.value if isinstance(candidate, Identifier) else candidate) == declared.default]
 
 
-def _failure(link, name, right, rule, reason, count):
-    text = texts.text('check.failed', tool=link.tool, argument=name,
-                      rule=rule.description or rule.tree.prose(), reason=_reason(reason))
+def _failure(ctx, link, name, right, rule, reason, count):
+    """Объяснение провала в ленту. Причина движка цитирует значения; если проверялся секретный аргумент — сам или
+    доп-переменной по `uses`, — причина не пишется: значение секрета в ленту не попадает (концепт «Секретные
+    аргументы тулов»; разбор прав 02.11)."""
+    secret = _secret_names(ctx, link.tool)
+    hidden = name.casefold() in secret or any(used in secret for used in rule.uses)
+    text = texts.text('check.failed', tool=link.tool, argument=name, rule=rule.description or rule.tree.prose(),
+                      reason=texts.text('check.reason_hidden') if hidden else _reason(reason))
     if count > 1:
         text += '\n' + texts.text('check.several', where=_where(right), count=count)
     return text
+
+
+def _detail(ctx, link, name, rule, text):
+    """Текст ошибки проверки в ленту — без значения секрета (как у причины провала)."""
+    secret = _secret_names(ctx, link.tool)
+    if name.casefold() in secret or any(used in secret for used in rule.uses):
+        return texts.text('check.reason_hidden')
+    return text
+
+
+def _secret_names(ctx, tool_name):
+    found = ctx.kernel_find_tool_atomic(tool_name, False)
+    return {argument.name.casefold() for argument in found[0].arguments if argument.secret} if found else set()
 
 
 def root_of(ctx, activity_id, link, rule, name, value, given, variables):
@@ -393,7 +459,7 @@ def _links_from_document(ctx, activity_id, tool_name, arguments):
             refs.append(RightRef(owner, message_id, item['generation'], text))
         by_tool.setdefault(entry['tool'], tuple(refs))
     params = ToolLaunchParams(tool_name, tuple(arguments))
-    links = links_of(params, lambda name: by_tool.get(name, ()))
+    links = links_of(ctx, params, lambda name: by_tool.get(name, ()))
     if [link.tool for link in links] != [entry['tool'] for entry in entries][:len(links)]:
         raise _Refusal(texts.text('check.rights_changed', tool=tool_name))
     return links
