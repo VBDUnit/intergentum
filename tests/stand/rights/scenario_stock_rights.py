@@ -101,8 +101,16 @@ CASES = {
                      ['', 'Naming', ' naming', '../naming', 'naming/SKILL.md']),
     ('*', 'policy'): (['default', 'aggressive', 'light_2', 'a', 'policy-92'],
                       ['', '../default', 'default.yaml', '/tmp/x', 'Default']),
-    ('*', 'target'): (['@descendant', '@grand', '@inner_agent', '@descendant_text', '@grand_text'],
-                      ['@self', '@parent', '@stranger', 'agent_x', '']),
+    # Человек в окне — вершина системы: цель — любой агент мира (агенты окна — не обязательно потомки GUI-активности:
+    # корень комнаты и жильцы — соседи); мусор — всё, что не id агента.
+    ('*', 'target'): (['@descendant_text', '@grand_text', '@inner_agent_text', '@stranger_text', '@self_text',
+                       'agent_x_0905_1992', 'agent_ranger_0214453157_q5n_lasting_shrine__0L7RgtGH'],
+                      ['', 'tool_x_1992_0905', 'room_x_1992_0905', 'agent x 1992', 'agent_../x', '../agent_x',
+                       'agent_' + 'x' * 260, 'Agent_x_1992_0905']),
+    ('*', 'any_target'): (['@descendant_text', 'tool_x_1992_0905', 'room_x_1992_0905', '@stranger_text',
+                           'agent_ranger_0214453157_q5n_lasting_shrine'],
+                          ['', 'agent x 1992', 'file_x_1992_0905', '../agent_x', 'agent_' + 'x' * 260,
+                           'agent_x\n1992']),
     ('gui', 'path'): (['notes/a.txt', '@workdir/notes/a.txt', 'a.txt', '/mnt/temp/x.txt', '@workdir'],
                       ['/etc/passwd', ' /etc', '/etc ', 'a\r/etc', '../outside', '', 'a\n/etc', 'a b']),
     ('skill_author', 'path'): (['notes/a.txt', '@workdir/notes/a.txt', 'a.txt', 'skills/x/SKILL.md', '@workdir'],
@@ -123,7 +131,7 @@ KIND = {('create_agent', 'additional_roles'): 'role', ('create_agent_room', 'add
         ('describe_assertion', 'name'): 'assertion_name', ('write_file', 'text'): 'file_text',
         ('write_secret_setting', 'value'): 'secret_value', ('read_settings', 'target'): 'target_name',
         ('write_settings', 'target'): 'target_name', ('write_secret_setting', 'target'): 'target_name',
-        ('finish_task', 'answer'): 'answer', ('compress_context', 'target_activity_id'): 'target',
+        ('finish_task', 'answer'): 'answer', ('compress_context', 'target_activity_id'): 'any_target',
         ('assign_role_interroom', 'target_activity_id'): 'target', ('revoke_role_interroom', 'target_activity_id'): 'target',
         ('block_tools_interroom', 'target_activity_id'): 'target',
         ('unblock_tools_interroom', 'target_activity_id'): 'target', ('load_skill_for_interroom', 'activity_id'): 'target'}
@@ -204,6 +212,8 @@ class StockRightsTest(SnapshotsAsyncContractCase):
             '@chunks92': (chunk,) * 92,
             '@descendant': self.descendant, '@grand': self.grand, '@inner_agent': self.inner_agent,
             '@descendant_text': self.descendant.value, '@grand_text': self.grand.value,
+            '@inner_agent_text': self.inner_agent.value, '@stranger_text': self.stranger.value,
+            '@self_text': self.caller.value,
             '@self': self.caller, '@parent': self.root, '@stranger': self.stranger,
         }
         if sample.startswith('@workdir'):

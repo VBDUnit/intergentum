@@ -6,8 +6,16 @@
   arguments:
     target_activity_id:
       constraint: |
-        assert: activity.is_descendant_of_caller
-        across_rooms: true
+        assert: bool.all
+        inners:
+          - assert: str.length_in_range
+            min: 8
+            max: 256
+          - assert: str.chars_only_from
+            chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+          - assert: str.prefix_until_in
+            marker: "_"
+            values: [agent]
     role:
       constraint: |
         assert: roles.depth_in_range
@@ -17,17 +25,41 @@
   arguments:
     target_activity_id:
       constraint: |
-        assert: activity.is_descendant_of_caller
-        across_rooms: true
+        assert: bool.all
+        inners:
+          - assert: str.length_in_range
+            min: 8
+            max: 256
+          - assert: str.chars_only_from
+            chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+          - assert: str.prefix_until_in
+            marker: "_"
+            values: [agent]
 - tool: block_tools_interroom
   arguments:
     target_activity_id:
       constraint: |
-        assert: activity.is_descendant_of_caller
-        across_rooms: true
+        assert: bool.all
+        inners:
+          - assert: str.length_in_range
+            min: 8
+            max: 256
+          - assert: str.chars_only_from
+            chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+          - assert: str.prefix_until_in
+            marker: "_"
+            values: [agent]
 - tool: unblock_tools_interroom
   arguments:
     target_activity_id:
       constraint: |
-        assert: activity.is_descendant_of_caller
-        across_rooms: true
+        assert: bool.all
+        inners:
+          - assert: str.length_in_range
+            min: 8
+            max: 256
+          - assert: str.chars_only_from
+            chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+          - assert: str.prefix_until_in
+            marker: "_"
+            values: [agent]
