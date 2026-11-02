@@ -4,8 +4,10 @@
 переживает обработчик — у вызова без ошибок заменяется только литерал значения, у кривого или неоднозначного — весь
 вызов эталоном ядра с заглушками; тело получает настоящее значение; отказ по правам секрет тоже прячет; чужая мета
 чанка (метка поля инференса) на месте — замена через копию чанка и «сравнить и заменить» ядра."""
+from kernel.activities import added_messages
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
+from kernel.events import FORM_SYNC
 from tests._support.waiting import wait_until_async
 from tests.stand.recognizer._support import SEMILOCAL, RecognizerStandCase, TESTER, A, as_module
 
@@ -128,3 +130,44 @@ class CanonicalTest(SecretsCase):
         text = self.message_text(message_id)
         self.assertTrue(text.startswith('пароль ' + SECRET + '\n'))
         self.assertEqual(text.count(SECRET), 1)
+
+
+class RefusalReasonTest(SecretsCase):
+    """Причина провала ограничения уходит текстом в ленту (объяснение отказа); у секретного аргумента значение в ней —
+    утечка секрета. Значение секрета в объяснение не попадает ни прямо, ни через доп-переменную `uses` (разбор прав
+    02.11, дыра Д13)."""
+    # причина `str.as_number` цитирует значение («строка '…' — не число») — как и многие утверждения движка
+    SHORT = ('    constraint: |\n      assert: str.as_number\n      inner:\n        assert: num.in_range\n'
+             '        min: 0\n        max: 9\n')
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.explained = []
+
+        def explained(payload):                 # объяснение отказа — в ленту инструментальной активности
+            for _activity, message in added_messages(payload):
+                if message.meta.find_visible('forward_group')[0]:
+                    self.explained.append(''.join(chunk.text for chunk in message.chunks_non_atomic()))
+        with as_module(TESTER):
+            self.kernel.events.kernel_subscribe_atomic('after_kernel_add_message_atomic', explained, FORM_SYNC)
+
+    async def refused(self, extra):
+        self.right(self.agent_id, 'login', extra=extra)
+        self.say(self.agent_id, CALL.format(args='{"user": "bob", "password": "%s"}' % SECRET))
+        await wait_until_async(lambda: bool(self.explained))
+        self.assertEqual(self.started, [], 'тул не запущен')
+        return '\n'.join(self.explained)
+
+    async def test_a_failed_secret_constraint_keeps_the_value_out_of_the_feed(self):
+        user = '  user:\n    constraint: |\n      assert: str.length_in_range\n      min: 1\n      max: 92\n'
+        text = await self.refused('arguments:\n' + user + '  password:\n' + self.SHORT)
+        self.assertNotIn(SECRET, text)
+        self.assertIn('password', text, 'аргумент назван — модель знает, что не прошло')
+
+    async def test_a_secret_used_by_another_constraint_keeps_the_value_out_of_the_feed(self):
+        user = ('  user:\n    uses:\n      - password\n    constraint: |\n      assert: dict.value_asserts\n'
+                '      key: password\n      inner:\n        assert: str.as_number\n        inner:\n'
+                '          assert: num.in_range\n          min: 0\n          max: 9\n')
+        password = '  password:\n    constraint: |\n      assert: str.length_in_range\n      min: 1\n      max: 92\n'
+        text = await self.refused('arguments:\n' + user + password)
+        self.assertNotIn(SECRET, text)

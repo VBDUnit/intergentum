@@ -188,7 +188,9 @@ async def inside_async(argument, dir, ctx=None, case='auto'):
     folder, reason = await _canonical(dir, None, ctx)
     if folder is None:
         return reason
-    path, reason = await _canonical(argument, folder, ctx)
+    # аргумент — от рабочей папки, как его разрешит тул: право судит фактический путь (иначе при `dir` = подпапке
+    # относительный путь прошёл бы как `dir/x`, а тул записал бы `рабочая/x`)
+    path, reason = await _canonical(argument, None, ctx)
     if path is None:
         return reason
     if not _starts(path, folder, _case_sensitive(case)):
@@ -269,7 +271,9 @@ async def _virtual(argument, ctx):
     path, reason = await _canonical(argument, None, ctx)
     if path is None:
         return None, None, reason
-    return path, router.target_of(path).place is not None, None
+    target = router.target_of(path)
+    # виртуальный — лентовая точка или том в ОЗУ: судим по фактическому исполнению (арх §11)
+    return path, target.place is not None or target.volume is not None, None
 
 
 async def on_virtual_async(argument, ctx=None):
@@ -457,7 +461,7 @@ ASSERTIONS = (
     _sync('path.matches_glob', matches_glob, (AssertionParameter('glob', 'str'), CASE),
           'имя соответствует маске {glob}', 'the name matches the mask {glob}', 'имя под маску * ? [..]'),
     _leaf('path.on_virtual', on_virtual_async, (), 'путь на виртуальном носителе', 'the path is on a virtual medium',
-          'путь ведёт на виртуальный носитель (лентовые точки)'),
+          'путь ведёт на виртуальный носитель (лентовые точки, тома в ОЗУ)'),
     _leaf('path.on_real', on_real_async, (), 'путь на реальном носителе', 'the path is on a real medium',
           'путь ведёт на реальный носитель'),
     _leaf('file.size_le', size_le_async, (AssertionParameter('max', 'int'),), 'размер файла не больше {max} байт',

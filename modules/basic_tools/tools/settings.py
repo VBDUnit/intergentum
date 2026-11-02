@@ -234,6 +234,21 @@ def _parse_changes(text):
     return out, None
 
 
+#: Выключатель модуля — `[module].disabled`.
+MODULE_SWITCH = ('module', 'disabled')
+
+
+def _switches_module(path, value):
+    """Изменение трогает выключатель модуля — прямо (`module.disabled`) или вложенным словарём (`module: {disabled}`).
+    Решение владельца 02.11: тул его не пишет — выключенный модуль пропадает, и вернуть его этим же тулом (из окна
+    интерфейса) уже нельзя; включают и выключают модули правкой файла настроек."""
+    folded = tuple(part.casefold() for part in path)
+    if folded == MODULE_SWITCH:
+        return True
+    return folded == MODULE_SWITCH[:1] and isinstance(value, dict) and \
+        any(str(name).casefold() == MODULE_SWITCH[1] for name in value)
+
+
 async def write_settings(target, changes):
     parsed, refusal = _parse_changes(changes)
     if refusal is not None:
@@ -244,6 +259,8 @@ async def write_settings(target, changes):
         return texts.text('refused', reason=str(error))
     for path, value in parsed.items():
         key = _dotted(path)
+        if _switches_module(path, value):
+            return texts.refusal('settings_module_switch', key='module.disabled')
         if value is not None and settings.is_secret(path):
             return texts.refusal('settings_secret_value', key=key)
         try:

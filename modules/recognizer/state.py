@@ -19,6 +19,8 @@ FALLBACK = None
 REFILLING = None
 #: Кеш разобранных прав: (id сообщения, поколение) → разобранное право (деревья ограничений). Не канон, не в снимок.
 RIGHTS = ConcurrentDict()
+#: Проверенные на умолчания права: (id сообщения, поколение, тул, аргумент) → True — предупреждение одно на право.
+DEFAULTS_CHECKED = ConcurrentDict()
 #: Прерывание чужим сообщением (арх модуля справочный блок §5 п.6): вызвавшая активность → кортеж `(слот, тул)`.
 INTERRUPTS = ConcurrentDict()
 #: Влитые из снимка инструментальные активности тулов с ключом прерывания — до разбора по «снимок загружен».
@@ -31,7 +33,7 @@ ASSERTIONS = ()
 
 def reset():
     global CTX, SETTINGS, DETECTOR, SCORER, PLANES, TEXTS, BANKS, FALLBACK, REFILLING, RIGHTS, SUBSCRIPTIONS, TOOLS, \
-        PUBLIC, ASSERTIONS, INTERRUPTS, INTERRUPT_RESTORED
+        PUBLIC, ASSERTIONS, INTERRUPTS, INTERRUPT_RESTORED, DEFAULTS_CHECKED
     CTX = None
     SETTINGS = None
     DETECTOR = None
@@ -42,6 +44,7 @@ def reset():
     FALLBACK = None
     REFILLING = None
     RIGHTS = ConcurrentDict()
+    DEFAULTS_CHECKED = ConcurrentDict()
     INTERRUPTS = ConcurrentDict()
     INTERRUPT_RESTORED = ConcurrentDict()
     SUBSCRIPTIONS = ()

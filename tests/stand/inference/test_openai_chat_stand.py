@@ -237,18 +237,14 @@ class SerializerTest(OpenAIChatCase):
         self.assertEqual(result, {'role': 'tool', 'tool_call_id': 'call_1', 'content': 'text of a'},
                          'флага ошибки у результата OpenAI нет')
 
-    async def test_a_tool_result_with_an_image_names_it_once(self):
-        """Имя вложения ставит общая сборка (арх инференса §7.4): адаптер его не дописывает — в ответе тула имя одно, на
-        своём месте; сама картинка — следом репликой пользователя, помеченной тем же именем (отдельное вложение)."""
+    async def test_a_tool_result_with_parts_is_refused_not_trimmed(self):
+        """Вложения ответа тула переносит общая сборка (`tool_result_attachments = False`, арх §7.4): адаптер получает
+        ответ тула строкой; пришли части — нарушение договора, громкая ошибка, а не молчаливое выбрасывание картинки."""
         image = {'type': 'image', 'media_type': 'image/png', 'data': b'\x89PNG', 'name': 'chart.png'}
         request = {**self.REQUEST, 'messages': self.REQUEST['messages'][:2] + [
             {'role': 'tool', 'tool_call_id': 'call_1', 'content': [{'type': 'text', 'text': 'done\nchart.png'}, image]}]}
-        messages = self.body(self.quirks('openai'), request)['messages']
-        self.assertEqual(messages[3], {'role': 'tool', 'tool_call_id': 'call_1', 'content': 'done\nchart.png'})
-        follow = messages[4]
-        self.assertEqual(follow['role'], 'user')
-        self.assertEqual([part['type'] for part in follow['content']], ['text', 'image_url'])
-        self.assertEqual(follow['content'][0]['text'], 'chart.png')
+        with self.assertRaises(TypeError):
+            self.body(self.quirks('openai'), request)
 
     async def test_a_user_reply_with_an_image_keeps_the_parts_as_given(self):
         image = {'type': 'image', 'media_type': 'image/png', 'data': b'\x89PNG', 'name': 'chart.png'}

@@ -79,6 +79,8 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
             out.extend(_assistant(ctx, messages, index, own_stamp, quirks, render, consumed, forms))
             continue
         out.append({'role': ROLE_USER, 'content': view.content(message, forms)})
+    if not families.family_of(provider.family).tool_result_attachments:
+        out = _carry_tool_attachments(out)
     if quirks.merge_consecutive:
         out = _merge_users(out)
     if not out:
@@ -212,6 +214,25 @@ def _text_result(message, values, render, forms):
     args = values.get(view.RECOGNIZER_ARGS_KEY)
     prefix = render.tool_result_prefix.format(tool=tool, args=f' ({args})' if args else '')
     return {'role': ROLE_USER, 'content': view.joined(prefix, view.content(message, forms), '\n')}
+
+
+def _carry_tool_attachments(items):
+    """Протокол семейства не несёт вложений в ответе тула: ответ тула — его текст (имена на местах), вложения подряд
+    идущих ответов тулов — одной репликой пользователя сразу после них (арх §7.4; решение владельца 02.11)."""
+    out = []
+    carried = []
+    for item in items:
+        if item['role'] != ROLE_TOOL and carried:
+            out.append({'role': ROLE_USER, 'content': carried})
+            carried = []
+        if item['role'] == ROLE_TOOL:
+            text, attachments = view.split_attachments(item['content'])
+            item = {**item, 'content': text}
+            carried += attachments
+        out.append(item)
+    if carried:
+        out.append({'role': ROLE_USER, 'content': carried})
+    return out
 
 
 def _merge_users(items):
