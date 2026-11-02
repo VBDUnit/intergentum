@@ -4,13 +4,14 @@
 # Расхождение хеша — отказ прогона: канон меняется вердиктом архитектора, а не по дороге.
 
 [files]
+"docs_ru/canon/architecture/kernel/APPENDIX_pause_aware_tools.md" = "262b444f5dff9aa9b265fec77204068c"
 "docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "f37c3f63895316b5f60b7da0bdf9a033"
-"docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "3d34a98ea7cc982123044206b4139ca2"
+"docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "1d6c5949dd22f8d7cb86f76cc0ebe6bf"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "0473ed4adca0acda11d1f7969951e7a3"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "fa40b24158bf7c9c0e8ffb1976951340"
 "docs_ru/canon/architecture/kernel/architecture_010_message.md" = "e3d757db6721166d66992921183a68e8"
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "06cb6435dcee903fc2f1e0fd1f395447"
-"docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "b83a645748df7ee52705aae31276d9d7"
+"docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "01026b0fec814c44003c79e32e30f068"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "8668c7fbbcb3d404e21cfc8d3b5410c5"
 "docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "21b37ce8cd65924778992eb7d7dbae64"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "7bb8984ee4c8115be7e8b2080598a580"
@@ -18,7 +19,7 @@
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "074fcdcec860875f82ff6b61d21e1ca7"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "95668f8c58a346443cd3a6f60af076fa"
 "docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "2639fd7983cebaa1b27e8e2ccf916153"
-"docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "07fad21fa91e18f110d6923f4a23192f"
+"docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "2dff54f7caedbe33f7926e4be4caaff7"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "8f199e9a8348104ca0ebbc11d7660927"
@@ -56,7 +57,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "a097cc0b7dfe855a3486dc39d5e0fc29"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "2e16814db4edc1ba336d02863e3c2a2c"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "3aa252d568d95fd0830e13afd38fe474"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "f3df3f5a1524b41c0941e5841294b06b"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "c2ab93969150ed07ca17612ac0a58f22"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "5d69a2a691217ab65faae839e953c90c"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "2cb529fa4ab19ef46ae9a2abcefcf7de"
@@ -1023,3 +1024,8 @@ files = 154
 date = "2026-10-30"
 verdict = "v26.157: решения владельца 30.10 — files: ответ данными read_file/write_file (format yaml, content чанком), записи list_* целиком, get_tree_entry_path, права GUI, раздел «Дерево файлов в кадрах» с описанием папки .folder.toml, [snapshot_tree], files.folder_descriptor_invalid; images: converter_image_to_ascii (сам декодирует, режим auto), ascii-настройки, apng в сжатии, auto_orient у decoder_image_jpeg, [storyboard].max_bytes — вес сырья; safe_shell: порог whole_file_bytes держит сторона системы (отказ too_large)"
 files = 154
+
+[[history]]
+date = "2026-11-02"
+verdict = "v26.158: решения владельца 30.10 — документы двойного назначения (000); старт тела на паузе держит обвязка исполнения (044 §7г, 020), флаг тула pause_aware и перечень APPENDIX_pause_aware_tools.md (машинный раздел для линтера pause_aware_listed); gui: launch_gui с флагом, тело воскрешения ждёт порт"
+files = 155
