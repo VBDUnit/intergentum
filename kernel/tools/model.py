@@ -141,6 +141,9 @@ class Tool:
     timeout_text: types.MappingProxyType | None
     owner: str
     room_root: object = None
+    #: Тул сам соблюдает паузу мира (арх 044 §7г; решение владельца 30.10): ядро не задерживает старт его тела на
+    #: паузе — ни при рождении, ни при воскрешении. Только по перечню `APPENDIX_pause_aware_tools.md`.
+    pause_aware: bool = False
 
     @property
     def is_room_tool(self):
@@ -218,6 +221,7 @@ class ToolInfo:
     effective_timeout: int
     timeout_text: dict | None
     owner: str
+    pause_aware: bool = False
     _language: object = dataclasses.field(default=None, repr=False, compare=False)
 
     def describe(self, language=None):

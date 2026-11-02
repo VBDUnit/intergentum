@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 /* ИСТОЧНИК «БЕКЕНД» — настоящий поток модуля gui (протокол канала «браузер ↔ бекенд»: modules/gui/server/channel.py,
    live.py, commands.py). Живёт в воркере контура 1 рядом с макетом и даёт ядру контура (world/core.js) тот же договор:
-   start(onFrame, onNotice), stop, pause, requestI, fetchBody(знак), fetchViewBody(знак, тип), command(байты), stats.
+   start(onFrame, onNotice), stop, pause, requestI, fetchBody(знак, запуск), fetchViewBody(знак, тип), command(байты), stats.
 
    Поток вниз — GET /api/stream: блоки 078 подряд. Запись FRAME — кадр мира (байты блока кадра как есть) с позицией
    кольца бекенда; NOTICE — уведомление (позиция null — личное); RESYNC — позиция ушла из кольца; вырожденный блок —
@@ -12,7 +12,8 @@
    сессией: бекенд докатывает из кольца, иначе — RESYNC и снимок; сессию не узнал (перезапуск) — новое hello и снимок.
 
    Команды — POST /api/command (блок с одной записью COMMAND → блок с одной записью REPLY), тела бинарных чанков —
-   GET /api/body/<знак>. Токен — заголовком X-Token, сессия команд — X-Session.
+   GET /api/body/<знак>?run=<запуск ядра> (запуск — только ключ кеша браузера, бекенд его не читает). Токен — заголовком
+   X-Token, сессия команд — X-Session.
 
    Все записи потока, снимка и ответов — строго по одной, в порядке прихода: ядро контура применяет кадры очередью. */
 
@@ -267,8 +268,10 @@ export function createBackendSource(cfg) {
       for (const h of out) deliverFrame(h.position, h.frame);
     },
     requestI() { if (alive) snapshotSoon(); },
-    async fetchBody(sign) {
-      const r = await fetch(url('/api/body/' + encodeURIComponent(sign)), { headers: headers() });
+    // run — запуск ядра, чьи кадры принесли знак (бекенд его не читает): часть адреса, по которому браузер кеширует тело
+    async fetchBody(sign, run = '') {
+      const q = run ? `?run=${encodeURIComponent(run)}` : '';
+      const r = await fetch(url('/api/body/' + encodeURIComponent(sign) + q), { headers: headers() });
       if (!r.ok) throw new Error(`тело: HTTP ${r.status}`);
       return new Uint8Array(await r.arrayBuffer());
     },

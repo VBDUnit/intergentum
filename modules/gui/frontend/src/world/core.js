@@ -431,6 +431,12 @@ export function createCore(post) {
 
   // --- тела ---------------------------------------------------------------------------------------------------
 
+  // Запуск ядра, чьи кадры пришли: идентичность мира (сегмент, pid корня, жетон старта корня) и pid процесса, снявшего
+  // кадр. Знак тела — ключ блока, он уникален только внутри одного запуска процесса (после перезапуска системы те же
+  // номера — другие тела), а бекенд разрешает браузеру кешировать тело навсегда; в адрес тела входит запуск — тело
+  // прошлого запуска из кеша браузера не подменит тело этого (Б-32).
+  const runOf = (frame) => (frame ? [...(frame.world || []), frame.pid].map(String).join('.') : '');
+
   async function fetchBody({ req, msg, sgen, index }) {
     const M = w.M, C = w.C, B = w.B;
     if (!M.used[msg] || M.sgen[msg] !== sgen) { post({ type: 'body', req, ok: false, error: 'сообщения уже нет' }); return; }
@@ -443,7 +449,7 @@ export function createCore(post) {
     B.state[b] = BODY.FETCHING;
     try {
       const bytes = view && source.fetchViewBody
-        ? await source.fetchViewBody(B.token[b], C.hint[c]) : await source.fetchBody(B.token[b]);
+        ? await source.fetchViewBody(B.token[b], C.hint[c]) : await source.fetchBody(B.token[b], runOf(w.frame));
       if (B.used[b] && B.sgen[b] === bsgen) { B.state[b] = BODY.HERE; B.data[b] = bytes; }
       const copy = bytes.slice();
       post({ type: 'body', req, ok: true, bytes: copy }, [copy.buffer]);
