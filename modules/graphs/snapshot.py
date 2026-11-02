@@ -3,10 +3,10 @@
 """Пер-туловая тройка снимков (арх §7): у всех тулов модуля I/P — `None` (состояние — ленты и права), контракт —
 РЕСТАРТ: тело заново с теми же аргументами; сверку «уже сделано» делает само тело (идемпотентные расширение и
 проекция; у узлов — отметки обработанных писем в своей ленте). Имена протокола носят только функции `main.py`."""
-from modules.graphs.tools import edges, node
+from modules.graphs.tools import edges, graph, node
 
 BODIES = {}
-for _descriptor, _body in edges.TOOLS + node.TOOLS:
+for _descriptor, _body in edges.TOOLS + node.TOOLS + graph.TOOLS:
     BODIES[_descriptor['name']] = _body
 
 

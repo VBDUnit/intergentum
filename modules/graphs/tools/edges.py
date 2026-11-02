@@ -67,6 +67,20 @@ def _projection_line(target, description, tool, interroom):
     return texts.text('channels_line', target=target.id.value, description=description)
 
 
+async def connect(sender, target, description, tool, interroom=False):
+    """Одна связь «sender пишет target»: право (расширение ролей) и строка проекции у агента → `(строка ответа,
+    изменилось ли)`. Отказ ролей — `ValueError`, нет ролей — `RolesMissing` (решает вызывающий). Общая для тулов связей
+    и `graph_io`."""
+    before = common.recognizer_allows(sender.id, tool, {common.TARGET_ARGUMENT: target.id.value}) is True
+    await common.roles_extend_async(sender.id, tool, common.TARGET_ARGUMENT, target.id.value,
+                                    common.other_arguments(tool))
+    projected = channels.is_agent(sender) and channels.put(
+        sender, target.id.value, _projection_line(target, description, tool, interroom))
+    if before and not projected:
+        return texts.text('already', source=sender.id.value, target=target.id.value), False
+    return texts.text('linked', source=sender.id.value, target=target.id.value, tool=tool), True
+
+
 async def _link(from_activity_id, to_activity_id, description, direction, interroom):
     description = (description or '').strip()
     if not description:
@@ -77,23 +91,16 @@ async def _link(from_activity_id, to_activity_id, description, direction, interr
     pairs, tool, refusal = _ends(from_activity_id, to_activity_id, direction, FORWARD, interroom)
     if refusal is not None:
         return refusal
-    others = common.other_arguments(tool)
     lines, changed = [], False
     for sender, target in pairs:
         try:
-            before = common.recognizer_allows(sender.id, tool, {common.TARGET_ARGUMENT: target.id.value}) is True
-            await common.roles_extend_async(sender.id, tool, common.TARGET_ARGUMENT, target.id.value, others)
+            line, done = await connect(sender, target, description, tool, interroom)
         except common.RolesMissing:
             return texts.refusal('no_roles')
         except ValueError as error:                   # GrantError ролей: запрет по цепочке, дерево не годится
             return texts.refusal('grant_refused', source=sender.id.value, target=target.id.value, reason=error)
-        projected = channels.is_agent(sender) and channels.put(
-            sender, target.id.value, _projection_line(target, description, tool, interroom))
-        if before and not projected:
-            lines.append(texts.text('already', source=sender.id.value, target=target.id.value))
-        else:
-            changed = True
-            lines.append(texts.text('linked', source=sender.id.value, target=target.id.value, tool=tool))
+        changed = changed or done
+        lines.append(line)
     return _answer(lines, noop=not changed)
 
 

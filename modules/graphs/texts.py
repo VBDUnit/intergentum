@@ -53,6 +53,32 @@ BANK = {
                       'en': 'the program answer is longer than {limit} characters — not sent'},
     'node_empty_output': {'ru': 'программа вернула пустой ответ — отправлять нечего',
                           'en': 'the program returned an empty answer — nothing to send'},
+    # --- граф ---
+    'graph_bad_yaml': {'ru': 'описание графа — не YAML: {error}', 'en': 'the graph description is not YAML: {error}'},
+    'graph_no_nodes': {'ru': 'в описании нет списка nodes', 'en': 'the description has no nodes list'},
+    'graph_bad_links': {'ru': 'links — список связей', 'en': 'links is a list of links'},
+    'graph_too_many_nodes': {'ru': 'узлов больше {limit}', 'en': 'more than {limit} nodes'},
+    'graph_too_many_links': {'ru': 'связей больше {limit}', 'en': 'more than {limit} links'},
+    'graph_node_without_name': {'ru': 'у узла нет имени (name)', 'en': 'a node has no name'},
+    'graph_duplicate_name': {'ru': 'имя «{name}» встречается дважды', 'en': 'the name «{name}» occurs twice'},
+    'graph_unknown_node': {'ru': 'узел «{name}»: вида «{kind}» нет; есть: {known}',
+                           'en': 'node «{name}»: there is no kind «{kind}»; known: {known}'},
+    'graph_agent_empty': {'ru': 'агенту «{name}» нужна роль (role) или промпт (prompt)',
+                          'en': 'the agent «{name}» needs a role or a prompt'},
+    'graph_bad_link': {'ru': 'связь {link}: between — два имени', 'en': 'link {link}: between is two names'},
+    'graph_link_without_description': {'ru': 'связь {link}: нет description — когда и что писать',
+                                       'en': 'link {link}: no description — when and what to write'},
+    'graph_unknown_end': {'ru': 'в связях — неизвестное имя «{name}»', 'en': 'the links name an unknown «{name}»'},
+    'graph_not_allowed': {'ru': 'тебе нельзя создать эти узлы: {nodes}', 'en': 'you may not create these nodes: '
+                                                                              '{nodes}'},
+    'graph_node_not_started': {'ru': 'узел «{name}» не запустился: {reason}', 'en': 'the node «{name}» did not start: '
+                                                                                  '{reason}'},
+    'graph_node_gone': {'ru': 'узел «{name}» исчез во время создания', 'en': 'the node «{name}» vanished during '
+                                                                            'creation'},
+    'graph_failed': {'ru': 'граф не создан: {reason}', 'en': 'the graph is not created: {reason}'},
+    'graph_created': {'ru': 'граф создан: узлов {count}', 'en': 'the graph is created: {count} nodes'},
+    'graph_nobody_to_forward': {'ru': 'письмо графу некому передать: у графа нет исходящих связей',
+                                'en': 'nobody to pass the letter to: the graph has no outgoing links'},
     # --- проекция «Каналы связи» в ленте агента-отправителя ---
     'channels_header': {'ru': 'Каналы связи:', 'en': 'Communication channels:'},
     'channels_line': {'ru': '— {target}: {description}', 'en': '— {target}: {description}'},

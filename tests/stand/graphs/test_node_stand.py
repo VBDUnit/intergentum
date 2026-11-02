@@ -3,32 +3,13 @@
 """Узел-программа (ТЗ graphs §3, §10 п.3) на поддельном `calculate` стенда: письмо → вызов тула исполнения в ленте
 узла (распознаватель, пересылка — настоящие) → чанк `script_output` → `send_message` адресату. Программа поддельного
 тула — шаблон `str.format` с `message` и `sender` из `inputs`."""
-from kernel.entities.chunks import TextChunk
-from kernel.entities.message import Message
-from kernel.entities.meta import AREA_GLOBAL
-from tests.contract.kernel.tools_manager._support import A
-from tests.stand.graphs._support import TESTER, GraphsStandCase, as_module
+from tests.stand.graphs._support import GraphsStandCase
 
 
 class NodeTest(GraphsStandCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        self.runs = []
-        kernel = self.kernel
-
-        async def calculate(expression, inputs=None, context=None):
-            values = kernel.kernel_load_yaml_non_atomic(inputs) if inputs else {}
-            self.runs.append(values)
-            me = kernel.tools.kernel_get_current_activity_atomic()
-            header = TextChunk('Результат:')
-            value = TextChunk(expression.format(**values))
-            with as_module(TESTER):
-                value.meta.set(AREA_GLOBAL, 'script_output', 'value')
-                kernel.activities.kernel_add_message_atomic(me.id, Message((header, value), author=me.id))
-            return None
-
-        self.register(kernel, 'calculate', calculate, (A('expression'), A('inputs', optional=True),
-                                                       A('context', optional=True)), external=True)
+        self.fake_calculate()
         self.a, self.b = self.agent(), self.agent()
 
     async def start_node(self, script):
