@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # recorder: дамп утверждений в файл
-tz = "module_recorder"                            # письмо головной сессии 02.11
+area = "modules"                                  # graphs: связи и узлы-программы
+tz = "module_graphs"                              # ТЗ docs_ru/dev/TZ/TZ_module_graphs.md
