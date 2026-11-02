@@ -39,21 +39,21 @@ def _hosts():
 
 
 def _assertions(ctx):
-    from modules.video_audio.assertions import audio, recognize
+    from modules.video_audio.assertions import audio, recognize, video
     names = []
-    for descriptor in recognize.assertions() + audio.assertions():
+    for descriptor in recognize.assertions() + audio.assertions() + video.assertions():
         ctx.kernel_register_assertion_atomic(**descriptor)
         names.append(descriptor['name'])
     state.ASSERTIONS = tuple(names)
 
 
 def _effectors(ctx):
-    from modules.video_audio.effectors import analyzers, audio_analysis, audio_codecs, audio_processing
+    from modules.video_audio.effectors import analyzers, audio_analysis, audio_codecs, audio_processing, video
     settings = state.SETTINGS
     names = []
     for effector in (analyzers.effectors(settings, ctx.kernel_normalize_type_hint_atomic)
-                     + audio_analysis.effectors(settings) + audio_codecs.effectors(settings)
-                     + audio_processing.effectors(settings)):
+                     + audio_analysis.effectors(settings) + video.effectors(settings, state.DECODE_PROCESSES)
+                     + audio_codecs.effectors(settings) + audio_processing.effectors(settings)):
         ctx.kernel_register_effector_atomic(effector)
         names.append(effector.name)
     state.EFFECTORS = tuple(names)

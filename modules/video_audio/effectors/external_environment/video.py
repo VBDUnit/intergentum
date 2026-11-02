@@ -1,0 +1,206 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# external-environment
+"""Сеансы видео-эффекторов (арх §9, §9.2) — код внешней среды: исполняются только в воркере пула, паспорта ссылаются
+на них `ExternalClass`. Каждый сеанс ставит дверь хоста воркера (`video_host.install`) и открывает ролик окнами из
+чанка.
+
+- сведения (`InfoSession`): контейнер, длительность, размер кадра, частота кадров, дорожки с кодеками, декодируются ли
+  кадры, есть ли текстовые субтитры;
+- разбор контейнера (`ExtractSession`): звуковые дорожки — сырым звуком (мета `video_audio.pcm`), субтитры —
+  текстом с временами; несколько выходов у входа;
+- ключевые кадры (`KeyframesSession`): N кадров равномерно по ролику перемоткой к ближайшему ключевому — одним
+  многокадровым сырьём `image/bgra8`; длительность кадра — промежуток до следующего взятого, реплики субтитров —
+  в мете `frame_captions`;
+- субтитры (`SubtitlesSession`): реплики дорожки с временами текстом.
+
+Режим параллельности — `parallel="auto"` либы: сессия сама декодирует пачками кусков между ключевыми кадрами в
+процессах двери; число процессов — `processes` (предел из `[decode].max_processes`)."""
+from fractions import Fraction
+
+from kernel.entities.chunks import TextChunk
+from kernel.multimodal import SingleShotSession
+from modules.video_audio import pcm, rawimage
+from modules.video_audio.effectors.external_environment.video_host import ChunkPath, install
+from modules.video_audio.lib import microaudio, microimg, microvideo
+
+
+class VideoInputError(ValueError):
+    """Ролик нельзя разобрать так, как просят: нет дорожки, кадры не декодируются."""
+
+
+def _open(chunk, parameters, video=0, audio=None, subtitles=None):
+    install(parameters.get('native', True), parameters.get('processes', 1))
+    options = microvideo.Options(backend='auto' if parameters.get('native', True) else 'python', parallel='auto')
+    return microvideo.open(ChunkPath(chunk), video=video, audio=audio, subtitles=subtitles, options=options)
+
+
+def _seconds(value):
+    return float(Fraction(value)) if value is not None else 0.0
+
+
+def clock(seconds):
+    """`ч:мм:сс.мс` — время реплики для модели."""
+    millis = int(round(seconds * 1000))
+    hours, rest = divmod(millis, 3_600_000)
+    minutes, rest = divmod(rest, 60_000)
+    return f'{hours}:{minutes:02d}:{rest // 1000:02d}.{rest % 1000:03d}'
+
+
+def _track(info):
+    return {'index': info.index, 'kind': info.kind, 'codec': info.codec, 'is_supported': bool(info.supported),
+            'reason': info.reason or '', 'language': info.language or '', 'title': info.title or ''}
+
+
+def describe(session):
+    """Сведения ролика словарём (значение структуры анализаторов)."""
+    info = session.info
+    video = info.video_tracks[0].format if info.video_tracks else None
+    return {'container': info.container, 'duration_s': _seconds(info.duration),
+            'width_px': video.width if video else 0, 'height_px': video.height if video else 0,
+            'frame_rate_fps': float(video.fps) if video and video.fps else 0.0,
+            'frame_count': int(info.frame_count or 0),
+            'tracks': [_track(t) for t in info.video_tracks + info.audio_tracks + info.subtitle_tracks],
+            'is_decodable': bool(info.video_tracks) and session.video_status is None,
+            'has_subtitles': any(t.supported for t in info.subtitle_tracks)}
+
+
+class InfoSession(SingleShotSession):
+    """Сведения целиком (`measure` = `all`) или одно число / признак (`{value: …}`)."""
+
+    def process(self, input, parameters):
+        with _open(input, parameters) as session:
+            found = describe(session)
+        what = parameters['measure']
+        if what == 'all':
+            return found
+        if what == 'duration_ms':
+            return {'value': found['duration_s'] * 1000.0}
+        if what == 'tracks':
+            return {'container': found['container'], 'tracks': found['tracks']}
+        return {'value': found[{'width': 'width_px', 'height': 'height_px', 'frame_rate': 'frame_rate_fps'}
+                               .get(what, what)]}
+
+
+def sound_of(frame, view):
+    """Звук отрезка (`AudioFrame` — дорожки раздельно) → звук microaudio."""
+    roles = list(frame.format.channel_roles or ()) if frame.format is not None else []
+    tracks = []
+    for index, samples in enumerate(frame.samples):
+        role = roles[index] if index < len(roles) else ('mono' if len(frame.samples) == 1 else f'channel_{index + 1}')
+        tracks.append(microaudio.Track(bytearray(samples), view.sample_rate, view.sample_format, channel_role=role))
+    return microaudio.Sound(tracks)
+
+
+def cues_text(cues, start=0.0):
+    """Реплики текстом: строка — `[начало → конец] текст`."""
+    lines = []
+    for cue in cues:
+        text = ' '.join((cue.plain or '').split())
+        if text:
+            lines.append(f'[{clock(_seconds(cue.start) + start)} → {clock(_seconds(cue.end) + start)}] {text}')
+    return '\n'.join(lines)
+
+
+def _span(parameters):
+    start = parameters.get('from_s', 0.0) or 0.0
+    end = parameters.get('to_s', -1.0)
+    return (start if start > 0 else None), (end if end is not None and end >= 0 else None)
+
+
+class ExtractSession(SingleShotSession):
+    """Разбор контейнера: звуковые дорожки сырьём, субтитры текстом."""
+
+    def process(self, input, parameters):
+        start, end = _span(parameters)
+        with _open(input, parameters, video=None) as probe:
+            info = probe.info
+        made = []
+        for number, track in enumerate(info.audio_tracks):
+            if not track.supported:
+                continue
+            with _open(input, parameters, video=None, audio=number) as session:
+                if session.audio is None:
+                    continue
+                sound = sound_of(session.audio.read(start, end), session.audio)
+                sound.source_format = track.codec
+                made.append(pcm.to_chunk(sound))
+        for number, track in enumerate(info.subtitle_tracks):
+            if not track.supported:
+                continue
+            with _open(input, parameters, video=None, subtitles=number) as session:
+                text = cues_text(session.subtitles.cues(start, end))
+            if text:
+                made.append(TextChunk(text, type_hint='text/plain'))
+        return made
+
+
+class SubtitlesSession(SingleShotSession):
+    """Реплики одной дорожки субтитров (номер или язык) с временами."""
+
+    def process(self, input, parameters):
+        start, end = _span(parameters)
+        with _open(input, parameters, video=None) as probe:
+            tracks = probe.info.subtitle_tracks
+        wanted = str(parameters.get('track') or '').strip()
+        number = 0
+        if wanted:
+            if wanted.isdigit():
+                number = int(wanted)
+            else:
+                matches = [i for i, t in enumerate(tracks) if (t.language or '').casefold() == wanted.casefold()]
+                if not matches:
+                    raise VideoInputError(f'no subtitle track in language {wanted!r}')
+                number = matches[0]
+        if not 0 <= number < len(tracks):
+            raise VideoInputError(f'the video has {len(tracks)} subtitle track(s), #{number} does not exist')
+        with _open(input, parameters, video=None, subtitles=number) as session:
+            return TextChunk(cues_text(session.subtitles.cues(start, end)), type_hint='text/plain')
+
+
+def _caption(session, at):
+    if session.subtitles is None:
+        return ''
+    return ' '.join(' '.join((cue.plain or '').split()) for cue in session.subtitles.at(at)).strip()
+
+
+def _bgra(image):
+    frame = microimg.make_frame(image.width, image.height, 'bgr8', bytes(image.to_bgr()))
+    return microimg.convert(frame, 'bgra8').data
+
+
+class KeyframesSession(SingleShotSession):
+    """N кадров равномерно по отрезку ролика, перемоткой к ближайшему ключевому кадру."""
+
+    def process(self, input, parameters):
+        with _open(input, parameters, subtitles=0) as session:
+            if session.video_status is not None:
+                raise VideoInputError(f'the frames cannot be decoded: {session.video_status}')
+            duration = _seconds(session.info.duration)
+            start, end = _span(parameters)
+            start = start or 0.0
+            end = min(end, duration) if end is not None else duration
+            count = max(1, int(parameters['count']))
+            picked, seen = [], set()
+            for index in range(count):
+                at = start + (end - start) * (index + 0.5) / count
+                session.seek(at, exact=parameters.get('exact', False))
+                frame = session.read()
+                if frame is None or frame.video is None:
+                    continue
+                pts = _seconds(frame.video.pts)
+                if pts in seen:
+                    continue
+                seen.add(pts)
+                picked.append((pts, frame.video.width, frame.video.height, _bgra(frame.video),
+                               _caption(session, at)))
+        if not picked:
+            raise VideoInputError('no frame could be read from the video')
+        width, height = picked[0][1], picked[0][2]
+        frames = [entry[3] for entry in picked if entry[1] == width and entry[2] == height]
+        times = [entry[0] for entry in picked if entry[1] == width and entry[2] == height]
+        durations = [max(1, int(round(((times[i + 1] if i + 1 < len(times) else end) - times[i]) * 1000)))
+                     for i in range(len(times))]
+        captions = [[entry[0], entry[4]] for entry in picked if entry[1] == width and entry[2] == height]
+        return rawimage.to_chunk(width, height, frames, durations if len(frames) > 1 else None,
+                                 source_format='video', captions=captions)
