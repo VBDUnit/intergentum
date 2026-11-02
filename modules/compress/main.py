@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Модуль сжатия — `compress` (арх `architecture_module_compress.md`; ТЗ `module_compress`).
 
-Машина политик сжатия над набором сообщений. `init`: состояние → настройки → публичные функции → тул → подписки. Функций состояния
+Машина политик сжатия над набором сообщений. `init`: состояние → настройки → публичные функции → тул → подписки; по «все модули
+загружены» поднимается раздатчик задач машины сжатия (`jobs.py`). Функций состояния
 нет: операция сжатия либо влилась в ленту, либо не начиналась (транзакционность заменяет снапшот-контракт, арх §4)."""
 import os
 
@@ -10,6 +11,8 @@ from modules.compress import schema, state
 
 #: «Перед созданием инструментальной активности» — пара событий операции `kernel_create_tool_activity_atomic`.
 TOOL_CREATING = 'before_kernel_create_tool_activity_atomic'
+#: «Все модули загружены» — поднять раздатчик задач машины сжатия (`jobs.py`).
+ALL_MODULES_LOADED = 'all_modules_loaded_atomic'
 FOLDER = os.path.dirname(__file__)                   # путь пакета абсолютный: папку модуля ядро импортирует по абсолютному пути
 
 
@@ -36,11 +39,13 @@ def _tools(ctx):
 def _subscriptions(ctx):
     from kernel.events import FORM_SYNC
     from kernel.snapshots import TOOL_ACTIVITY_RESTORING
+    from modules.compress import jobs
     from modules.compress.handlers import results
     # Ядро несёт тело запуска тула подменяемым (Я2): тулу с пометкой `compress.result_prompt` — обёртка сжатия ответа.
     state.SUBSCRIPTIONS.append(ctx.kernel_subscribe_atomic(TOOL_CREATING, results.on_tool_creating, FORM_SYNC))
     state.SUBSCRIPTIONS.append(ctx.kernel_subscribe_atomic(TOOL_ACTIVITY_RESTORING, results.on_tool_restoring,
                                                            FORM_SYNC))
+    state.SUBSCRIPTIONS.append(ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, jobs.on_all_modules_loaded, FORM_SYNC))
 
 
 def init(ctx):

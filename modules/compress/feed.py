@@ -26,7 +26,7 @@ from kernel.events import FORM_SYNC
 from kernel.globals import WORLD_RESUMED
 from kernel.entities.message import Message
 from kernel.notifications import SEVERITY_WARNING
-from modules.compress import catalog, report as reports, runner, state
+from modules.compress import catalog, jobs, report as reports, runner, state
 from sync.async_floor import AsyncManualResetEvent
 
 ANCHOR_LOST = 'compress.anchor_lost'
@@ -185,16 +185,15 @@ async def _compress_async(ctx, activity_id, from_message_id, to_message_id, reso
             if not frozen:
                 return reports.CompressionReport(policy=resolved.name, outcome=reports.DONE,
                                                  reason='лента пуста').as_value()
-            operation.handle = ctx.kernel_spawn_task_non_atomic(_machine, ctx, resolved, frozen, excluded,
-                                                                model_selector, activity_id,
-                                                                name='compress.feed.machine',
-                                                                awaited=True)
+            operation.handle = await jobs.spawn_async(_machine, ctx, resolved, frozen, excluded, model_selector,
+                                                      activity_id, name='compress.feed.machine')
             if operation.dead:
                 operation.handle.cancel()
             try:
                 result = await operation.handle.result_async(lambda: ctx.is_alive)
             except asyncio.CancelledError:
                 if not operation.dead:
+                    operation.handle.cancel()            # отменили вызывающего (тул) — машина за ним
                     raise
                 return reports.CompressionReport(policy=resolved.name, outcome=CANCELLED,
                                                  reason='цель сжатия удалена').as_value()
