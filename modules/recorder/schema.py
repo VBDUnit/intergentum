@@ -45,6 +45,12 @@ class Pack:
 
 
 @dataclasses.dataclass
+class Debug:
+    assertions_dump: bool = False
+    assertions_dump_path: str = 'assertions.md'
+
+
+@dataclasses.dataclass
 class RecorderSettings:
     record: Record = dataclasses.field(default_factory=Record)
     storage: Storage = dataclasses.field(default_factory=Storage)
@@ -52,6 +58,7 @@ class RecorderSettings:
     breakpoints: Breakpoints = dataclasses.field(default_factory=Breakpoints)
     menu: Menu = dataclasses.field(default_factory=Menu)
     pack: Pack = dataclasses.field(default_factory=Pack)
+    debug: Debug = dataclasses.field(default_factory=Debug)
 
 
 def check(settings):
@@ -68,4 +75,6 @@ def check(settings):
                          f'{settings.breakpoints.time_poll_seconds}')
     if not 0 <= settings.pack.preset <= 9:
         raise ValueError(f'[pack].preset — 0…9, получено {settings.pack.preset}')
+    if not settings.debug.assertions_dump_path.strip():
+        raise ValueError('[debug].assertions_dump_path — непустой путь')
     return settings

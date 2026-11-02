@@ -183,7 +183,7 @@ critical = false
 "public/gui.py" = "712a3d7187e2178fc6a985e6c50f325e"
 "public/long.py" = "49b35bd296f6b14bf4800380cf37f40e"
 "schema.py" = "c3033aeab91898caaadcfba5d54e2ab8"
-"settings.toml" = "3d60fab96c609d8a97ec05f84ba378e8"
+"settings.toml" = "13199e176e0f98282a7b99467d7b2411"
 "state.py" = "9ce9d063a7a74c4361ec3a63f0e8e766"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/status.py" = "3e303589d49e6c0bdddd766ca049292e"
@@ -479,6 +479,27 @@ critical = true
 "settings.toml" = "d3fb9dd4faa27195e2081a73a5eafd65"
 "state.py" = "4fca2d082b13689fb6565b1ab68c428f"
 "stub.py" = "661bc5a4fa662f2f07254537d4bc3465"
+
+[graphs]
+critical = false
+
+[graphs.files]
+".gui/rights/graphs.yaml" = "6fa7a1babd01b375666891c1a399b7e2"
+".gui/tool_views/node/view.toml" = "f4b265dc39459e3a520eea89a54c0c5f"
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"channels.py" = "3b3b828f9a5082836a203ef35a5f48ed"
+"common.py" = "4d35a9411c8c598c8087acc0727ce413"
+"handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"handlers/feeds.py" = "c8bff00cde9e3f32fd254161844a95a2"
+"main.py" = "f3c3d94f167cfeb9eaef7c1c2561f150"
+"schema.py" = "4107ec5b435279004bd29d46b0c0db37"
+"settings.toml" = "5f65e298c183d89f0947ec82545c93f8"
+"snapshot.py" = "153d50f2844123caa86d5b5d2d952ad9"
+"state.py" = "183c30c06fe557a265466a70b1145b01"
+"texts.py" = "449012d13b3e1c5827d9f2aca8298e6b"
+"tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"tools/edges.py" = "27d6c2fdc0a55cdd232db37cc5d76c9f"
+"tools/node.py" = "6d3bc81790c2a60e61940a09ffdc053a"
 
 [gui]
 critical = true
@@ -1415,12 +1436,13 @@ critical = false
 ".gui/custom_tabs/timeline/tab.toml" = "bf11924b645ce0954bc92f38c4cc3574"
 ".gui/files_tree.toml" = "da087cfe2905be4b7065896926ecb128"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"assertions_dump.py" = "2d919e97f0943043deea310f1b2db025"
 "breakpoints/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "breakpoints/base.py" = "049153b20e659e9d42a93cfbeaf5a124"
 "breakpoints/kinds.py" = "63fef7689711be741394f3f0db2185a7"
 "breakpoints/manager.py" = "2ef4c68ec49e34f67327a67fa1980335"
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
-"handlers/lifecycle.py" = "13a579e6e515f4c06bf9cc87913838bf"
+"handlers/lifecycle.py" = "87a58a5af1e9234330ee7bf0b672a63f"
 "main.py" = "4cf961daabfa9020858846dce3cdbac8"
 "model.py" = "bce7df28ccfeb38c4917f53f51b429aa"
 "pack.py" = "174d2f597b460650ec6323d837573824"
@@ -1432,9 +1454,9 @@ critical = false
 "public/tabs.py" = "b1304ed88fb37e25e014d2323038ccdc"
 "public/tree.py" = "9c05d46bb021556208799fd7d4334923"
 "recording.py" = "2fe32bdedb840df17a7e561e1484ccd6"
-"schema.py" = "5aca3cd8c94cf8f457c1250635a28df5"
+"schema.py" = "ea745d48be52060340ec78405505e7b8"
 "seek.py" = "72a5f6079625ef18b27200e4397d30ef"
-"settings.toml" = "c1e67bf0aa14077d7201bec61a581712"
+"settings.toml" = "8fbaeed892048fb8be79295b5875c5cb"
 "state.py" = "f13dbd0c96a673404a8afa77b642f6f3"
 "storage.py" = "2970a02856df68cecddee3d975578c02"
 "words.py" = "36b3a46d5d23a54cf847256ecf247f97"
