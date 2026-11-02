@@ -40,6 +40,39 @@ class CalculateTest(TyphonStandCase):
         self.module_state.SETTINGS.limits.max_console_chars = 10
         final = await self.answer('calculate', expression='print("x" * 50)\n1')
         self.assertNotIn('x' * 11, self.text_of(final))
+        # Письмо сессии графов 02.11: метка — на обрезанный вывод, пометка «обрезано» — отдельным чанком без метки.
+        self.assertEqual([chunk.text for chunk in self.script_output(final, 'stdout')], ['x' * 10])
+        index = final.chunks.index(self.script_output(final, 'stdout')[0])
+        self.assertIn('10', final.chunks[index + 1].text)
+        self.assertFalse(final.chunks[index + 1].meta.pairs())
+
+    async def test_script_output_value_is_one_chunk_with_exactly_the_value(self):
+        # Письмо сессии графов 02.11: ровно один чанк `script_output = value`, его текст — ровно значение.
+        final = await self.answer('calculate', expression='print("напечатано")\n"a\\nb"')
+        self.assertEqual([chunk.text for chunk in self.script_output(final, 'value')], ['a\nb'])
+        self.assertEqual([chunk.text for chunk in self.script_output(final, 'stdout')], ['напечатано\n'])
+        tagged = {id(chunk) for chunk in self.script_output(final, 'value') + self.script_output(final, 'stdout')}
+        rest = [chunk for chunk in final.chunks if id(chunk) not in tagged]
+        self.assertTrue(rest, 'оформление (заголовок вывода, напоминание) — в чанках без метки')
+        for chunk in rest:
+            self.assertFalse(chunk.meta.pairs(), 'у оформления метки нет')
+        # Агент видит прежний текст: чанки склеиваются переводом строки (сборка инференса).
+        joined = '\n'.join(chunk.text for chunk in final.chunks)
+        self.assertTrue(joined.startswith('a\nb\nВывод скрипта:\nнапечатано\n\n')
+                        or joined.startswith('a\nb\nScript output:\nнапечатано\n\n'), joined)
+        final = await self.answer('calculate', expression='("кому", "что\\nещё")')
+        self.assertEqual([chunk.text for chunk in self.script_output(final, 'value')], ['кому\nчто\nещё'])
+        final = await self.answer('calculate', expression='(1, ("x", 2.5))')
+        self.assertEqual([chunk.text for chunk in self.script_output(final, 'value')], ['1\nx\n2.5'])
+        final = await self.answer('calculate', expression='[1, "x"]')
+        self.assertEqual([chunk.text for chunk in self.script_output(final, 'value')], ["[1, 'x']"])
+
+    async def test_no_value_and_bytes_have_no_value_chunk(self):
+        for expression in ('x = 1', 'b"\\x00"', '("a", b"\\x00")', 'exit(b"\\x01")', '1 / 0'):
+            final = await self.answer('calculate', expression=expression)
+            self.assertEqual(self.script_output(final, 'value'), [], expression)
+        final = await self.answer('calculate', expression='exit("готово")')
+        self.assertEqual([chunk.text for chunk in self.script_output(final, 'value')], ['готово'])
 
     async def test_burnout_text_is_one_and_leaks_nothing(self):
         texts = []
@@ -62,11 +95,15 @@ class CalculateTest(TyphonStandCase):
         text = 'text: |\n  строка 1\n  «строка» 2 "в кавычках"\n'
         final = await self.answer('calculate', expression='(len(text.splitlines()), text.splitlines()[1])',
                                   inputs=text)
-        self.assertEqual(final.chunks[0].text, '2')
-        self.assertEqual(final.chunks[1].text, '«строка» 2 "в кавычках"', 'строка доходит до кода без порчи')
+        self.assertEqual(final.chunks[0].text, '2\n«строка» 2 "в кавычках"',
+                         'строка доходит до кода без порчи; кортеж — одним чанком, элементы через перевод строки')
+        final = await self.answer('calculate', expression='message', inputs="message: |-\n  раз\n  'два' \"три\"\n  «ёлочки»")
+        self.assertEqual([chunk.text for chunk in self.script_output(final, 'value')],
+                         ['раз\n\'два\' "три"\n«ёлочки»'])
 
     async def test_bad_inputs_refuse_without_running(self):
-        for inputs, marker in (('x: [1, 2', 'YAML'), ('- 1\n- 2', 'mapping'), ('2x: 1', '2x')):
+        for inputs, marker in (('x: [1, 2', 'YAML'), ('- 1\n- 2', 'mapping'), ('2x: 1', '2x'),
+                               ('x: !tag y', "'x'")):
             final = await self.answer('calculate', expression='print("ran")\n1', inputs=inputs)
             text = self.text_of(final)
             self.assertIn('inputs', text)

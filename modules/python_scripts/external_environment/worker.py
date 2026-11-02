@@ -284,6 +284,9 @@ def _run(link, job):
     sfs = _sfs(link, job, organism)
     milieu = FacadeMilieu(organism, sfs, link)
     namespace = {'__name__': '__main__', '__builtins__': builtins, 'sfs': sfs}
+    # Входы аргумента `inputs` — переменными скрипта (письмо сессии графов 02.11); совпадение с `sfs` и точками входа
+    # пакетов хозяин отверг до запуска.
+    namespace.update(job.get('inputs') or {})
     for index, path in enumerate(job.get('facades') or ()):
         try:
             facade = _facade(index, path)

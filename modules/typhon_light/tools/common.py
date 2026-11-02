@@ -11,6 +11,11 @@ from modules.typhon_light.lib import typhon_light as lib
 
 MODULE = 'typhon_light'
 IMPORT_KEY = 'import'
+#: Глобальный ключ меты чанка «что в чанке из продукта скрипта» (письмо сессии графов 02.11; правило для всех модулей
+#: исполнения кода): помеченный чанк — ровно содержимое, без оформления; оформление — в чанках без метки.
+SCRIPT_OUTPUT_KEY = 'script_output'
+SCRIPT_VALUE = 'value'
+SCRIPT_STDOUT = 'stdout'
 #: Таймаут жизни всех тулов модуля, секунды (принцип таймаутов 19.10: покрывает самый медленный честный сценарий с
 #: запасом; вычисления и регулярки — «мгновенные» тулы, им 1–5 минут; верх диапазона — потому что первый запуск
 #: поднимает процесс-песочницу).
@@ -69,6 +74,13 @@ def failure_text(error, *, regex=False):
     if regex and error.kind == lib.ErrorKind.SYNTAX:
         return error.message + '\n' + texts.variant('regex_syntax_hint')
     return error.message
+
+
+def script_output(text, kind):
+    """Текстовый чанк продукта скрипта с меткой `script_output` = `kind` (`value` / `stdout`): ровно содержимое."""
+    chunk = TextChunk(text)
+    chunk.meta.set(AREA_GLOBAL, SCRIPT_OUTPUT_KEY, kind)
+    return chunk
 
 
 def imported(parts):

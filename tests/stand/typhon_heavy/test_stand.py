@@ -54,6 +54,43 @@ class RunTest(HeavyStandCase):
         self.assertTrue(all(self.meta_of(m, 'import') == MODULE for m in streamed))
         self.assert_no_warnings(self.kernel)
 
+    async def test_script_output_value_and_stdout_chunks(self):
+        # Письмо сессии графов 02.11: ровно один чанк `script_output = value` с ровно значением; вывод — `stdout`;
+        # оформление — без метки; текст агенту (чанки через перевод строки) — прежний.
+        _, answer = await self.call(script='print("HELLO")\n"a\\nb"')
+        self.assertEqual(self.script_output(answer, 'value'), ['a\nb'])
+        self.assertEqual(self.script_output(answer, 'stdout'), ['HELLO\n'])
+        texts = importlib.import_module(f'modules.{MODULE}.texts')
+        joined = self.text_of(answer)
+        self.assertTrue(joined.startswith(texts.text('value_header') + '\na\nb\n\n' + texts.text('output_header')
+                                          + '\nHELLO\n\n\n'), joined)
+        for chunk in answer.chunks:
+            if chunk.text not in ('a\nb', 'HELLO\n'):
+                self.assertFalse(chunk.meta.pairs(), f'у оформления метки нет: {chunk.text!r}')
+        _, answer = await self.call(script='x = [1, "y"]\nx')
+        self.assertEqual(self.script_output(answer, 'value'), ["[1, 'y']"])
+        for script in ('x = 1', 'b"\\x00"', '1 / 0'):
+            _, answer = await self.call(script=script)
+            self.assertEqual(self.script_output(answer, 'value'), [], script)
+            self.assertEqual(self.script_output(answer, 'stdout'), [], script)
+
+    async def test_trimmed_output_is_tagged_and_the_mark_is_apart(self):
+        self.module_state.SETTINGS.limits.max_console_chars = 10
+        _, answer = await self.call(script='print("x" * 50)\n1')
+        self.assertEqual(self.script_output(answer, 'stdout'), ['x' * 10])
+        self.assertEqual(self.script_output(answer, 'value'), ['1'])
+
+    async def test_inputs_arrive_as_variables_unspoiled(self):
+        text = "message: |-\n  раз\n  'два' \"три\"\n  «ёлочки»\nsender: agt_1\nn: 21\n"
+        _, answer = await self.call(script='f"{sender}|{message}|{n * 2}"', inputs=text)
+        self.assertEqual(self.script_output(answer, 'value'), ['agt_1|раз\n\'два\' "три"\n«ёлочки»|42'])
+        for inputs, marker in (('x: [1, 2', 'YAML'), ('- 1', 'mapping'), ('2x: 1', '2x'), ('x: !tag y', "'x'")):
+            _, answer = await self.call(script='print("ran")\n1', inputs=inputs)
+            text = self.text_of(answer)
+            self.assertIn('inputs', text)
+            self.assertIn(marker, text)
+            self.assertNotIn('ran', text, 'при отказе скрипт не запускается')
+
     async def test_errors_are_our_own_words(self):
         _, answer = await self.call(script='x = 1\ny = (')
         text = self.text_of(answer)
@@ -156,6 +193,14 @@ class FileChannelTest(HeavyStandCase):
         await self.catalog_ready()
         _, answer = await self.call(script=script, packages='FileProbe', paths=paths)
         return self.text_of(answer)
+
+    async def test_inputs_key_clashing_with_a_package_entry_is_refused(self):
+        await self.catalog_ready()
+        _, answer = await self.call(script='print("ran")\n1', packages='FileProbe', inputs='probe: 1')
+        text = self.text_of(answer)
+        self.assertIn("'probe'", text)
+        self.assertNotIn('ran', text, 'при отказе скрипт не запускается')
+        self.assert_no_warnings(self.kernel)
 
     async def test_read_write_list_under_rules(self):
         self.put('in.txt', b'payload')

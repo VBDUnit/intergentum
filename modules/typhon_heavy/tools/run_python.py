@@ -22,9 +22,16 @@
 
 Вывод `print` пишется в ленту тула по мере поступления сообщениями с меткой `import` и дублируется в конец ответа с
 потолком `[limits].max_console_chars` (арх II.8.4). Ответ — с меткой `import` целиком (арх §15) и напоминанием о
-природе языка из банка вариантов (арх §7 «Напоминание»)."""
+природе языка из банка вариантов (арх §7 «Напоминание»).
+
+**Метка `script_output`** (письмо сессии графов 02.11; правило всех модулей исполнения кода): значение скрипта —
+отдельным чанком `value` (ровно значение; байты — без метки), вывод `print` в ответе — чанком `stdout` (обрезанный
+потолком); заголовки, пометка обрезки и напоминание — в чанках без метки. Текст агенту прежний: сборка инференса
+склеивает чанки переводом строки, оформление отдаёт ему свой. **`inputs`** — YAML-словарь «имя: значение», ключи —
+переменные скрипта; разбор — как у `calculate` TyphonLight (дверь YAML ядра, схема `core`)."""
 import codecs
 import hashlib
+import keyword
 
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
@@ -40,6 +47,10 @@ MODULE = 'typhon_heavy'
 MARKS = ('process', 'filesystem')
 META = (('auto_export_mark', MARKS), ('auto_import_mark', MARKS))
 IMPORT_KEY = 'import'
+#: Глобальный ключ меты чанка (без префикса модуля — письмо сессии графов 02.11) и его значения у этого тула.
+SCRIPT_OUTPUT_KEY = 'script_output'
+SCRIPT_VALUE = 'value'
+SCRIPT_STDOUT = 'stdout'
 STOPPED_KEY = 'typhon_heavy.stopped_by_guard'
 PACKAGES_SEPARATOR = ';'
 #: Остановка защитой и падение исполнителя — одна формулировка (арх II.3.5, II.8.3).
@@ -50,7 +61,8 @@ DESCRIPTION = {
     'en': 'Run a Python script. Everything is forbidden except: values (int, float, Decimal, str, bytes, bool, None, '
           'list, dict, set, tuple), if/elif/else, for, while, comprehensions, f-strings, top-level `def` called by '
           'name, the built-in functions, `math` and `tre` (regular expressions) ready without import, `print` and '
-          '`exit(value)`. The value of the last expression is returned; `print` output is returned too.\n'
+          '`exit(value)`. The value of the last expression is returned; `print` output is returned too. Input data — '
+          'the inputs argument (a YAML mapping): its keys arrive as variables.\n'
           'Libraries: everything is forbidden except the packages declared in the packages argument, under their '
           'usual names; in a package everything is forbidden except what its description lists.\n'
           '{{#if package_count}}Available packages ({{package_count}}):\n{{package_list}}\n'
@@ -70,7 +82,8 @@ DESCRIPTION = {
     'ru': 'Выполнить скрипт на Python. Запрещено всё, кроме: значений (int, float, Decimal, str, bytes, bool, None, '
           'list, dict, set, tuple), if/elif/else, for, while, включений, f-строк, `def` верхнего уровня с вызовом по '
           'имени, встроенных функций, `math` и `tre` (регулярные выражения) без импорта, `print` и `exit(значение)`. '
-          'Возвращается значение последнего выражения и вывод `print`.\n'
+          'Возвращается значение последнего выражения и вывод `print`. Входные данные — аргументом inputs '
+          '(YAML-словарь): ключи приходят переменными.\n'
           'Библиотеки: запрещено всё, кроме пакетов, объявленных в аргументе packages, под их привычными именами; в '
           'пакете запрещено всё, кроме перечисленного в его описании.\n'
           '{{#if package_count}}Доступные пакеты ({{package_count}}):\n{{package_list}}\n'
@@ -120,6 +133,10 @@ ARGUMENTS = (
               optional=True),
     _argument('paths', 'text', 'реальные пути, нужные скрипту: по строке «путь режим», режим r, w или rw',
               'real paths the script needs: one «path mode» per line, mode r, w or rw', optional=True),
+    _argument('inputs', 'text', 'входные значения YAML-словарём «имя: значение» (например «x: 21»); каждый ключ — '
+                                'переменная в скрипте; длинный текст — блоком «|»',
+              'input values as a YAML mapping "name: value" (e.g. "x: 21"); every key is a variable in the script; '
+              'long text — as a "|" block', optional=True),
     _argument('context', 'text', 'зачем запускается — что хотим узнать (для сжатия больших ответов)',
               'why it is run — what we want to learn (used to compress large answers)', optional=True),
 )
@@ -132,12 +149,78 @@ def build_descriptor():
 
 
 def _imported(parts, stopped=False):
-    """Сообщение с меткой `import` целиком (арх §15): продукт скрипта, даже если часть текста написана нами."""
-    message = Message(tuple(TextChunk(part) for part in parts if part))
+    """Сообщение с меткой `import` целиком (арх §15): продукт скрипта, даже если часть текста написана нами. Части —
+    строки или готовые чанки (помеченные `script_output`)."""
+    message = Message(tuple(TextChunk(part) if isinstance(part, str) else part for part in parts if part))
     message.meta.set(AREA_GLOBAL, IMPORT_KEY, MODULE)
     if stopped:
         message.meta.set(AREA_SEMILOCAL, STOPPED_KEY, True)
     return message
+
+
+def _script_output(text, kind):
+    chunk = TextChunk(text)
+    chunk.meta.set(AREA_GLOBAL, SCRIPT_OUTPUT_KEY, kind)
+    return chunk
+
+
+def _compose(segments):
+    """Ответ из отрезков → части сообщения так, чтобы агент видел прежний текст. Отрезок — строка оформления или пара
+    `(текст, вид)` продукта скрипта; прежний ответ — склейка всех отрезков подряд. Помеченный отрезок — свой чанк
+    `script_output` ровно с содержимым; соседнее оформление сливается в один чанк. Сборка инференса склеивает чанки
+    сообщения переводом строки — поэтому оформление на каждом стыке отдаёт ему по одному своему переводу строки."""
+    groups = []
+    for segment in segments:
+        text, kind = (segment, None) if isinstance(segment, str) else segment
+        if not text:
+            continue
+        if kind is None and groups and groups[-1][1] is None:
+            groups[-1][0] += text
+        else:
+            groups.append([text, kind])
+    parts = []
+    for index, (text, kind) in enumerate(groups):
+        if kind is not None:
+            parts.append(_script_output(text, kind))
+            continue
+        if index > 0 and text.startswith('\n'):
+            text = text[1:]
+        if index < len(groups) - 1 and text.endswith('\n'):
+            text = text[:-1]
+        if text:
+            parts.append(text)
+    return parts
+
+
+def parse_inputs(text):
+    """Текст аргумента `inputs` → `(словарь | None, None)` либо `(None, текст отказа)`: тот же разбор, что у `calculate`
+    TyphonLight (письмо сессии графов 02.11) — дверь YAML ядра, схема `core`, ключи — имена переменных."""
+    if text is None or not text.strip():
+        return None, None
+    try:
+        value = state.CTX.kernel_load_yaml_non_atomic(text, schema='core')
+    except ValueError as error:                      # YamlError — ValueError: строка и позиция в тексте ошибки
+        return None, texts.text('inputs_bad_yaml', error=error)
+    if not isinstance(value, dict):
+        return None, texts.text('inputs_not_mapping', kind=type(value).__name__ if value is not None else 'empty')
+    for name, item in value.items():
+        if not isinstance(name, str) or not name.isidentifier() or keyword.iskeyword(name):
+            return None, texts.text('inputs_bad_name', name=name)
+        if not _plain(item):
+            return None, texts.text('inputs_bad_value', name=name)
+    return value, None
+
+
+def _plain(value):
+    """Значение YAML из простых типов (строки, числа, логические, пусто, списки, словари): тег YAML разбор отдаёт
+    объектом `Tagged`, песочнице его не передать."""
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return True
+    if isinstance(value, list):
+        return all(_plain(item) for item in value)
+    if isinstance(value, dict):
+        return all(_plain(key) and _plain(item) for key, item in value.items())
+    return False
 
 
 def _describe_source(script):
@@ -172,10 +255,11 @@ class _Output:
             self._size += len(piece)
 
     def block(self):
+        """Блок вывода отрезками для `_compose`: заголовок, вывод (`script_output = stdout`), пометка обрезки."""
         if not self._kept and not self.trimmed:
-            return ''
-        body = ''.join(self._kept) + (texts.text('output_trimmed') if self.trimmed else '')
-        return texts.text('output_header') + '\n' + body
+            return []
+        return [texts.text('output_header') + '\n', (''.join(self._kept), SCRIPT_STDOUT),
+                texts.text('output_trimmed') if self.trimmed else '']
 
 
 def _packages(text):
@@ -197,10 +281,14 @@ def _packages(text):
     return tuple(found), None
 
 
-def _value_text(value):
+def _value_segments(value):
+    """Значение отрезками: заголовок «Результат:» и само значение (`script_output = value`: строка как есть, иное —
+    `repr`, как агент видел и прежде). Байты — тем же текстом `repr`, но без метки: узел графа шлёт только текст."""
     if value is None:
-        return texts.text('no_value')
-    return texts.text('value_header') + '\n' + (value if isinstance(value, str) else repr(value))
+        return [texts.text('no_value')]
+    if isinstance(value, (bytes, bytearray)):
+        return [texts.text('value_header') + '\n' + repr(value)]
+    return [texts.text('value_header') + '\n', (value if isinstance(value, str) else repr(value), SCRIPT_VALUE)]
 
 
 def _report(script, result):
@@ -228,9 +316,9 @@ def _report_files(result):
                                                                          else item for item in denied[:32]]})
 
 
-def _answer_parts(script, result):
+def _answer_segments(script, result):
     if result.ok:
-        return [_value_text(result.value)], False
+        return _value_segments(result.value), False
     error = result.error
     if error.kind in STOPPED_KINDS:
         return [texts.variant('stopped')], True
@@ -239,11 +327,24 @@ def _answer_parts(script, result):
     return [texts.script_error(script, error.kind, error.position, error.mismatch)], False
 
 
-async def run_python(script, packages=None, attachments=None, paths=None, context=None):
+def _name_taken(values, declared):
+    """Ключ `inputs`, совпавший с именем точки входа объявленного пакета (библиотека такое отвергает: под одним именем
+    не бывает и данных, и объекта) → имя, иначе `None`."""
+    taken = {alias for package in declared for alias, _ in package.entries}
+    return next((name for name in values if name in taken), None)
+
+
+async def run_python(script, packages=None, attachments=None, paths=None, inputs=None, context=None):
     limits = state.SETTINGS.limits
+    values_in, refusal = parse_inputs(inputs)
+    if refusal is not None:
+        return _imported([texts.text('refused', reason=refusal)])
     declared, refusal = _packages(packages)
     if refusal is not None:
         return _imported([refusal])
+    taken = _name_taken(values_in or (), declared)
+    if taken is not None:
+        return _imported([texts.text('refused', reason=texts.text('inputs_name_taken', name=taken))])
     if attachments and len(attachments) > limits.max_attachments:
         return _imported([texts.text('refused', reason=texts.text(
             'too_many_attachments', count=len(attachments), limit=limits.max_attachments))])
@@ -256,17 +357,20 @@ async def run_python(script, packages=None, attachments=None, paths=None, contex
     values = [lib.create(type_name, as_=alias) for package in declared for alias, type_name in package.entries]
     output = _Output(state.CTX.kernel_get_current_activity_atomic(), limits.max_console_chars)
     result = await lib.run_async(
-        script, serotonin=limits.serotonin, values=values or None, multiplier=limits.multiplier,
+        script, serotonin=limits.serotonin, inputs=values_in, values=values or None, multiplier=limits.multiplier,
         cortisol_cap=limits.cortisol_cap_bytes, facade_module=[package.path for package in declared],
         core_module=state.CORE_PATH if rules else None, fs_rules=rules, fs_base=base if rules else None,
         on_core_request=channel.serve if rules else None, timeout=None, on_output=output)
     if not result.ok:
         _report(script, result)
     _report_files(result)
-    parts, stopped = _answer_parts(script, result)
-    parts.append(output.block())
-    parts.append(texts.variant('reminder'))
-    return _imported(['\n\n'.join(part for part in parts if part)], stopped=stopped)
+    segments, stopped = _answer_segments(script, result)
+    # Прежний ответ — блоки «значение», «вывод», «напоминание» через пустую строку; теперь те же отрезки, разложенные
+    # по чанкам (`_compose`): агент видит тот же текст, значение и вывод — в своих помеченных чанках.
+    for block in (output.block(), [texts.variant('reminder')]):
+        if block:
+            segments += ['\n\n'] + block
+    return _imported(_compose(segments), stopped=stopped)
 
 
 TOOLS = ((build_descriptor, run_python),)
