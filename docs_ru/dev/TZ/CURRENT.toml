@@ -6,4 +6,4 @@
 
 [session]
 area = "modules"                                  # рекордер: мир модуля в окне, щелчки в дереве
-tz = "TZ_module_recorder"                        # письма gui 30.10: world_view, дерево и своя вкладка
+tz = "TZ_module_recorder"                        # значок папки записи — катушка
