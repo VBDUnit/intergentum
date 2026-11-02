@@ -2,6 +2,9 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # Модуль TyphonHeavy (архитектура модуля typhon_heavy §13).
 
+#@ title = { ru = "Безопасность Typhon", en = "Typhon security" }
+#@ help = { ru = "Безопасность Typhon — гормональная система, как у живого организма. Каждый запуск скрипта получает запас серотонина — спокойствия: любая операция тратит его хотя бы на единицу, а странное и опасное стоит дороже (глубокая вложенность, долгий однообразный поток, огромные заявленные величины). Кортизол — стресс от памяти: растёт ещё до выделения памяти и упирается в свой потолок. Серотонин кончился или кортизол упёрся — запуск обрывается, процесс системы цел. Честная работа дешёвая; для честного гиганта — множитель гормонов.", en = "Typhon security is a hormonal system, like a living organism. Every script run gets an allowance of serotonin — calm: every operation spends at least one unit, and the strange and dangerous costs more (deep nesting, a long monotonous stream, huge declared sizes). Cortisol is memory stress: it rises before memory is allocated and hits its ceiling. When serotonin runs out or cortisol hits the ceiling the run stops, the system process stays intact. Honest work is cheap; for an honest giant there is the hormone multiplier." }
+
 [module]
 name = "typhon_heavy"
 
@@ -11,16 +14,19 @@ name = "typhon_heavy"
 #@ default = 8
 max_workers = 8
 
+#@ title = { ru = "Серотонин и кортизол", en = "Serotonin and cortisol" }
+#@ help = { ru = "Гормоны одного запуска скрипта и стены памяти процесса.", en = "Hormones of one script run and the memory walls of the process." }
 [limits]
-#@ title = { ru = "Запас на запуск скрипта", en = "Allowance per script run" }
-#@ help = { ru = "Сколько работы может сделать скрипт за один запуск (единицы вегетативной защиты библиотеки). Не больше 4294967295.", en = "How much work a script may do in one run (units of the library's vegetative protection). At most 4294967295." }
+#@ title = { ru = "Серотонин запуска", en = "Run serotonin" }
+#@ help = { ru = "Запас серотонина скрипта на один запуск: чем больше, тем терпимее к опасному. Не больше 4294967295.", en = "Serotonin allowance of a script per run: the bigger, the more patient with danger. At most 4294967295." }
 #@ default = 200000000
 serotonin = 200000000
-#@ title = { ru = "Множитель запасов", en = "Allowance multiplier" }
-#@ help = { ru = "Поднимает и запас работы, и потолок памяти скрипта — рычаг для тяжёлых задач.", en = "Raises both the work allowance and the script memory ceiling — a lever for heavy tasks." }
+#@ title = { ru = "Множитель гормонов", en = "Hormone multiplier" }
+#@ help = { ru = "Поднимает и серотонин, и потолок кортизола — рычаг для честного гиганта (огромной, но нормальной задачи).", en = "Raises both serotonin and the cortisol ceiling — a lever for an honest giant (a huge but normal task)." }
 #@ default = 1
 multiplier = 1
-#@ title = { ru = "Потолок памяти скрипта, байт", en = "Script memory ceiling, bytes" }
+#@ title = { ru = "Потолок кортизола, байт", en = "Cortisol ceiling, bytes" }
+#@ help = { ru = "Сколько памяти скрипт может держать живой одновременно (при множителе 1).", en = "How much memory a script may hold alive at once (with multiplier 1)." }
 #@ default = 1073741824
 cortisol_cap_bytes = 1073741824
 #@ title = { ru = "Мягкий потолок памяти процесса, МБ", en = "Soft process memory ceiling, MB" }
