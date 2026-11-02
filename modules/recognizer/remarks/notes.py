@@ -10,14 +10,14 @@
 Частота замечаний — накопитель `recognizer.remark_debt` в мете активности (вердикт Р22): исполненный вызов прибавляет
 `1 − похожесть`, долг дошёл до порога `[remarks].debt_threshold` — замечание и минус порог. При пороге 1 пять
 вызовов с похожестью 0.8 — ровно одно замечание. Сила
-замечания — по `1 − похожесть` (вердикт Р21): уровень 0 — мелочь, 9 — жёстко."""
+замечания — по `1 − похожесть` (вердикт Р21): уровень 0 — мелочь, 9 — жёстко. Замечание и вопрос — без образца
+вызова и без перечня поломок (решение владельца 02.11)."""
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from modules.recognizer import state, texts
 from modules.recognizer.launch.common import (AUTHOR_OVERRIDE_KEY, AUTHOR_OVERRIDE_USER, REMARK_DEBT_KEY,
                                              SCANNED_KEY)
-from modules.recognizer.remarks import samples
 
 LEVELS = 10
 HARDEST = LEVELS - 1
@@ -35,19 +35,10 @@ def level(similarity):
     return min(HARDEST, max(0, int((1.0 - similarity) * LEVELS)))
 
 
-def remark(ctx, call, tool, arguments, similarity, defects, secrets=frozenset(), head=None):
-    """Текст замечания: тон по похожести, конкретика по дефектам, образец правильного вызова в колее модели."""
-    parts = [head if head is not None else texts.text(f'remark.level.{level(similarity)}', tool=call.name)]
-    kinds = []
-    for defect in defects:
-        kind = getattr(defect, 'kind', defect)
-        if kind not in kinds and texts.has(f'defect.{kind}'):
-            kinds.append(kind)
-    if kinds:
-        parts.append(texts.text('remark.defects', list='; '.join(texts.text(f'defect.{kind}') for kind in kinds)))
-    parts.append(texts.text('remark.sample'))
-    parts.append(samples.sample(ctx, call, tool, arguments, secrets))
-    return '\n'.join(parts)
+def remark(ctx, call, similarity, head=None):
+    """Текст замечания — одна обтекаемая фраза с именем тула, тон по похожести (решение владельца 02.11): ни образца
+    вызова, ни перечня поломок — подробный разбор модель принимала за инструкцию и зацикливалась на нём."""
+    return head if head is not None else texts.text(f'remark.level.{level(similarity)}', tool=call.name)
 
 
 def owe(ctx, activity_id, similarity):
@@ -62,7 +53,3 @@ def owe(ctx, activity_id, similarity):
     if found or debt > 0:
         meta.set(AREA_SEMILOCAL, REMARK_DEBT_KEY, round(debt, 6))
     return due
-
-
-def secrets_of(tool_info):
-    return frozenset(argument.name for argument in tool_info.arguments if argument.secret) if tool_info else frozenset()
