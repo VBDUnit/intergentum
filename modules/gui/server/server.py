@@ -22,7 +22,7 @@ from modules.gui.server import channel
 from modules.gui.contributions.contracts import Contracts
 from modules.gui.handlers import links
 from modules.gui.public import viewers
-from modules.gui.server import custom_tabs, files_io, files_menu, files_tree, reveal, tool_views
+from modules.gui.server import custom_tabs, files_io, files_menu, files_tree, reveal, tool_views, world_pause
 from modules.gui.server.actions import ToolIntents
 from modules.gui.server.calls import Calls
 from modules.gui.server.auth import TokenGate
@@ -95,6 +95,7 @@ class GuiServer:
         files_tree.FilesTreeIntents(ctx, self, contracts).register(self.commands)
         files_menu.FilesMenuIntents(ctx, self, contracts).register(self.commands)
         files_io.FilesIoIntents(ctx, self).register(self.commands)
+        world_pause.WorldPauseIntents(ctx).register(self.commands)
 
     def _on_tick(self):
         """Такт трансляции: ловля итогов вызовов и выброс загрузок ушедших окон."""

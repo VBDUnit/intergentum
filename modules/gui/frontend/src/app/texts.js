@@ -61,6 +61,13 @@ export const worldViewTexts = defineTexts('worldView', {
   blocked: { en: 'the window shows a module world — the live world cannot be changed from it', ru: 'окно показывает мир модуля — менять живой мир из него нельзя' },
 });
 
+// мир на паузе, а модуль своей надписи в полосу не дал (app/world-pause.js)
+export const worldPauseTexts = defineTexts('worldPause', {
+  banner: { en: 'The world is paused', ru: 'Мир приостановлен' },
+  resume: { en: 'Resume work', ru: 'Возобновить работу' },
+  resumeHint: { en: 'Agents and tools continue from where they stopped', ru: 'Агенты и тулы продолжат с того места, где остановились' },
+});
+
 // связи с бекендом нет (app/link-banner.js)
 export const linkTexts = defineTexts('link', {
   offline: { en: 'No connection to the backend — reconnecting…', ru: 'Нет связи с бекендом — переподключаюсь…' },
