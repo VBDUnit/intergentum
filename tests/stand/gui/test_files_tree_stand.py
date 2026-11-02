@@ -76,6 +76,10 @@ class FilesMenuTest(FilesTreeCase):
         self.assertTrue(await self.wait_for(lambda: self.notices('custom_tab_open'), 5), 'пульт меню открыл вкладку')
         status, reason, _, _ = await self.intent('files_menu_click', module=PROBE, item='nope', **REC)
         self.assertEqual((status, reason), ('refused', 'no_function'))
+        import importlib
+        rows = importlib.import_module('modules.gui.journal').entries()
+        self.assertEqual([(r['kind'], r['module'], r['item'], r['entry'], r['error']) for r in rows][-1:],
+                         [('files_menu', PROBE, 'probe_dir', 12, 'probe refuses folders')], 'нажатие — в журнал')
 
     async def test_path_and_reveal_without_the_files_module(self):
         status, reason, _, _ = await self.intent('fs_path', id=12)
