@@ -7,6 +7,7 @@
 комнаты, наружу уходит этот текст. Доделка после снимка — пустая лента корня комнаты нашего тула → повторить."""
 from kernel.entities.activity import RoomActivity
 from tests.stand.roles._support import MODULE, TESTER, RolesStandCase, as_module, role_text
+from tests.stand.roles.scenario_additional import RIGHT_NET
 
 
 def text(message):
@@ -48,6 +49,26 @@ class AgentRoomTest(RolesStandCase):
         self.assertEqual(text(feed[-1]), 'fix it')
         self.assertEqual(self.call_atomic('roles_identify', root), ('coding', self.coding))
         self.assertTrue(self.acts.kernel_activity_exists_atomic(room_id), 'комната живёт, пока жив корень')
+
+    async def test_additional_roles_give_the_root_their_rights(self):
+        """Канон модуля ролей (таблица аргументов `create_agent_room`): доп-роли — их права и запреты, как у
+        `create_agent`; раньше тело комнаты аргумент принимало и не применяло (разбор прав 02.11)."""
+        pdf = self.put_role('pdf.md', role_text('pdf', tools=RIGHT_NET, prose='You read PDF.\n'))
+        room_id = self.launch(self.kernel, self.root, 'create_agent_room',
+                              (('role', 'coding'), ('task', 'fix it'), ('additional_roles', 'pdf')))
+        root = self.root_of(room_id)
+        self.assertTrue(await self.wait_for(lambda: len(self.feed(root)) >= 2))
+        extra = [message for message in self.feed(root) if meta(message, 'role') == 'pdf']
+        self.assertTrue(extra, 'право доп-роли в ленте корня')
+        self.assertTrue(all(meta(message, 'role_filepath') == pdf for message in extra))
+        self.assertNotIn('You read PDF.\n', [text(message) for message in self.feed(root)], 'проза доп-роли — нет')
+
+    async def test_a_bad_additional_role_ends_the_room_with_the_text(self):
+        self.allow_loud('roles.role_not_found')
+        room_id = self.launch(self.kernel, self.root, 'create_agent_room',
+                              (('role', 'coding'), ('task', 'x'), ('additional_roles', 'nobody')))
+        await self.wait_gone(self.kernel, room_id)
+        self.assertIn('nobody', text(self._last.get(room_id)))
 
     async def test_role_error_ends_the_room_with_the_text(self):
         self.allow_loud('roles.role_not_found')

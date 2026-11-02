@@ -21,7 +21,7 @@ from modules.roles import grants, state, texts
 from modules.roles.build import assemble
 from modules.roles.build.errors import RoleBuildError
 from modules.roles.tools import agents
-from modules.roles.tools.common import argument
+from modules.roles.tools.common import argument, parse_additional
 
 NAME = 'create_agent_room'
 
@@ -57,9 +57,13 @@ async def setup_async(root_id, arguments):
     params, refusal = agents.parse_generation_params(arguments.get('generation_params'))
     if refusal is not None:
         return await _fail(ctx, root_id, await texts.say(ctx, 'refused_generation_params', reason=refusal), epoch)
+    additional, refusal = await parse_additional(arguments.get('additional_roles'))
+    if refusal is not None:
+        return await _fail(ctx, root_id, refusal, epoch)
     task = arguments.get('task')
     try:
-        built = await assemble.build_async(ctx, arguments.get('role'), {'task': task} if task else None)
+        built = await assemble.build_async(ctx, arguments.get('role'), {'task': task} if task else None,
+                                           additional=additional)
     except RoleBuildError as error:
         return await _fail(ctx, root_id, await texts.say(ctx, 'refused_role', reason=error), epoch)
     if state.EPOCH.get() != epoch:
