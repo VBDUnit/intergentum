@@ -15,7 +15,7 @@
 помечается отсканированным."""
 import dataclasses
 
-from kernel.entities.activity import PAYLOAD_ARGUMENT, RoomActivity, ToolLaunchParams
+from kernel.entities.activity import PAYLOAD_ARGUMENT, RoomActivity, ToolActivity, ToolLaunchParams
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
@@ -28,8 +28,8 @@ from modules.recognizer.detector import loose_json
 from modules.recognizer.detector.model import (FAIL_TRUNCATED, ZONE_FENCE, ZONE_QUOTE, ZONE_THINKING_CLOSED,
                                                ZONE_THINKING_OPEN)
 from modules.recognizer.launch import answers, attachments, check, interrupt, secret_args
-from modules.recognizer.launch.common import (AUTO_EXPORT_MARK_KEY, EXPORT_KEY, EXTENDED_KEY, MALFORMED_KEY,
-                                             SCANNED_KEY, TYPE_KEY, TYPE_TOOL, mark_scanned)
+from modules.recognizer.launch.common import (AUTO_EXPORT_MARK_KEY, EXPORT_KEY, EXTENDED_KEY, HIDDEN_KEY,
+                                             MALFORMED_KEY, SCANNED_KEY, TYPE_KEY, TYPE_TOOL, mark_scanned)
 from modules.recognizer.remarks import notes, samples
 from modules.recognizer.rights import machine
 from modules.recognizer.scoring import outcome as outcomes
@@ -95,14 +95,14 @@ def respond(ctx, activity_id, message, report):
     items = [item[2] for item in items]
     links = {id(item): _resolve(turn, item, known(ctx, item.name)) for item in items if _is_call(item)}
     hidden = [link.hidden for link in links.values() if link.hidden is not None]
-    remarks = []                                         # замечания и вопросы — в конец ленты, после всех ответов
+    remarks = {}                                         # замечания и вопросы — в конец ленты, после всех ответов
     index = 0
     position = 0
     while position < len(items):
         item = items[position]
         position += 1
         if not _is_call(item):
-            remarks.append(_attempt_text(item))         # потуга с маркером: замечание всегда, мимо накопителя
+            _note(remarks, ('attempt', item.reason), _attempt_text(item))   # потуга с маркером: всегда, мимо накопителя
             message.meta.set(AREA_SEMILOCAL, MALFORMED_KEY, True)
             continue
         chain = [links[id(item)]]
@@ -113,19 +113,27 @@ def respond(ctx, activity_id, message, report):
             chain.append(links[id(items[position])])     # обёртка съедает следующий вызов той же зоны
             position += 1
         if chain[0].kind == NOTE:
-            remarks.append(chain[0].text)                # вопрос или замечание с образцом — не ответ на вызов
+            _note(remarks, (chain[0].reason, chain[0].tool.name, chain[0].arguments), chain[0].text)  # не ответ на вызов
             continue
         if _answer(turn, chain, index):
             remark = _after_execution(turn, chain[0])
             if remark is not None:
-                remarks.append(remark)
+                _note(remarks, ('executed', chain[0].tool.name, chain[0].arguments), remark)
         index += 1
     for record in secret_args.hide(ctx, activity_id, message, hidden):
-        remarks.append(notes.remark(ctx, None, record.tool, record.arguments, 0.0, record.call.defects,
-                                    record.secrets, head=texts.text('remark.replaced', tool=record.call.name)))
+        _note(remarks, ('replaced', record.tool, record.arguments),
+              notes.remark(ctx, None, record.tool, record.arguments, 0.0, record.call.defects, record.secrets,
+                           head=texts.text('remark.replaced', tool=record.call.name)))
     mark_scanned(message)
-    for text in remarks:
-        notes.put(ctx, activity_id, text)
+    if remarks:
+        notes.put(ctx, activity_id, '\n\n'.join(remarks.values()))
+
+
+def _note(remarks, key, text):
+    """Замечание или вопрос к сообщению (трасса fir 2.3): на сообщение — одно сообщение-замечание, одинаковый вызов,
+    повторённый моделью несколько раз, — один раз. Ключ — что сломано и у какого вызова, не текст: тексты
+    вариативные, у повторов они разные."""
+    remarks.setdefault(repr(key), text)
 
 
 def _is_call(item):
@@ -281,12 +289,21 @@ def _right_refs(turn, tool_name):
 
 
 def _write_document(ctx, created, links):
-    """Документ ссылок на права — чанком в первое сообщение активности (у комнаты — её корневой: туда ядро переносит
-    функцию-проверку), до старта тела: обработчик ещё держит замок."""
-    target = created
+    """Документ ссылок на права — там, где живёт функция-проверка, до старта тела (обработчик ещё держит замок).
+
+    - Инструментальная активность и комната с корнем-тулом: чанком в первое сообщение активности (у комнаты — её
+      корневой: туда ядро переносит проверку, её же восстанавливают).
+    - Комната с корнем-агентом: проверка живёт на самой комнате (ядро откладывает настройку корня до её успеха), лента
+      корня при вызове пуста (общая с комнатой) — документ отдельным сообщением от имени комнаты, скрытым от модели
+      (`inference.hidden`): восстановление находит его по id комнаты (трасса fir 2.2)."""
     activity = ctx.kernel_find_activity_atomic(created)
-    if isinstance(activity, RoomActivity):
-        target = activity.root_id
+    if isinstance(activity, RoomActivity) and not isinstance(ctx.kernel_find_activity_atomic(activity.root_id),
+                                                              ToolActivity):
+        message = Message((TextChunk(check.document(links)),), author=created)
+        message.meta.set(AREA_GLOBAL, HIDDEN_KEY, True)
+        ctx.kernel_add_message_atomic(created, message)
+        return
+    target = activity.root_id if isinstance(activity, RoomActivity) else created
     found = ctx.kernel_find_message_ascending_atomic(target, MessagePredicate(author=target), check.OWN_FEED_FROM_START)
     ctx.kernel_append_chunk_atomic(target, found[1].id, TextChunk(check.document(links)))
 

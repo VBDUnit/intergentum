@@ -213,6 +213,9 @@ class Detector:
         if stripped.startswith(loose_yaml.NAME_KEY + ':'):
             return 'yaml', loose_yaml.parse_documents(stripped, budget)
         if stripped.startswith('<'):
+            named = dialects.decode_xml_function_name_tag(stripped, known, budget, self._nesting)
+            if named is not None:
+                return 'xml_function', [named]
             return 'xml', [dialects.decode_xml_generic(stripped, known, budget)]
         if _PYTHON_CALL.match(stripped):
             return 'python', pycall.decode_many(stripped, budget, self._nesting)

@@ -162,6 +162,20 @@ class RepairsTest(DetectorCase):
         self.assertEqual(self.kinds(call), {self.model.MISSING_OPEN})
         self.assertEqual(call.arguments, (('path', 'a.txt'),))
 
+    def test_qwen_parameters_under_a_name_tag_are_the_qwen_track(self):
+        """Трасса fir 2.3: модель Qwen-семейства пишет имя тегом `<ИМЯ>` вместо `<function=ИМЯ>`, а параметры и
+        закрывающий `</function>` — по своей колее. Это колея Qwen3-Coder с испорченным открывающим тегом: аргументы
+        разбираются, а не теряются."""
+        call = self.one('<tool_call>\n<read_file>\n<parameter=path>\na.txt\n</parameter>\n</function>\n</tool_call>')
+        self.assertEqual(call.name, 'read_file')
+        self.assertEqual(call.arguments, (('path', 'a.txt'),))
+        self.assertEqual(call.track, 'xml_function')
+        self.assertEqual(self.kinds(call), {self.model.MISSING_OPEN})
+
+    def test_name_tag_with_parameters_of_unknown_name_is_not_a_call(self):
+        report = self.detect('<tool_call>\n<svg>\n<parameter=path>\na.txt\n</parameter>\n</function>\n</tool_call>')
+        self.assertEqual(report.calls, ())
+
     def test_foreign_track_in_tool_call(self):
         call = self.one('<tool_call>read_file(path="a.txt")</tool_call>')
         self.assertEqual(self.kinds(call), {self.model.FOREIGN_MARKER})
