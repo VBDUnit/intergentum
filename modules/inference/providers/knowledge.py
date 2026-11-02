@@ -39,6 +39,9 @@ class DialectQuirks:
     keep_special_tokens: bool = False
     stream_usage_optin: bool = False
     sse_comment_skip: bool = False
+    temp_zero_workaround: float = 0.0   # Groq: температура 0 → это значение (0 сервер отвергает); 0.0 — как есть
+    auth_header: str = ''               # заголовок ключа вместо `Authorization: Bearer` (Azure — `api-key`)
+    usage_container: str = ''           # объект чанка, где лежит usage вместо верхнего уровня (Groq — `x_groq`)
     field_whitelist: tuple = ()           # пусто — диалект берёт любые поля сэмплинга (Groq: неизвестное поле → 400)
     models_sources: tuple = ()            # источники списка моделей по порядку (`families/catalogs.py`); пусто — openai
     #: Способ доделать оборванный ответ, если запись оператора о модели не назвала свой (арх §17а); `none` — не умеет.

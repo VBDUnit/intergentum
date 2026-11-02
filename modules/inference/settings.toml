@@ -18,7 +18,7 @@ priority = 199
 #@ item = { ru = "провайдер", en = "provider" }
 #@ label = "base_url"
 #@ template.family = { default = "OPENAI_CHAT", values = ["OPENAI_CHAT", "ANTHROPIC", "GEMINI", "OLLAMA_NATIVE"] }
-#@ template.dialect = { default = "generic", values = ["lmstudio", "llamacpp", "openrouter", "openai", "generic", "anthropic", "gemini", "ollama"] }
+#@ template.dialect = { default = "generic", values = ["lmstudio", "llamacpp", "openrouter", "openai", "generic", "anthropic", "gemini", "ollama", "deepseek", "vllm", "groq", "mistral", "azure_openai", "xai", "together", "fireworks", "cerebras", "perplexity", "ollama_openai", "gemini_openai"] }
 #@ template.placement = { default = "local", values = ["local", "cloud"] }
 #@ template.base_url = { default = "" }
 #@ template.token = { type = "secret", default = "" }

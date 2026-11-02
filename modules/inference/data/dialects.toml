@@ -145,3 +145,150 @@ max_tokens_field = "max_tokens"
 reasoning_style = "ollama_think"
 field_whitelist = ["temperature", "top_p", "top_k", "min_p", "presence_penalty", "frequency_penalty", "repetition_penalty"]
 models_sources = ["ollama_tags"]
+
+# --- OpenAI-совместимые облачные и локальные поставщики (ТЗ семейств Э7; ресерч 01 §2.1, арх §4.2) ---
+
+[deepseek]
+# DeepSeek: рассуждения — `reasoning_content`; в режиме размышлений с тулами его эхо обязано быть во ВСЕХ прошлых
+# репликах ассистента (иначе 400; пустая строка принимается).
+tools_placement = "field"
+mid_system = "native"
+merge_consecutive = false
+requires_reasoning_echo = true
+call_id_prefix = "call_"
+call_id_length = 0
+max_tokens_field = "max_tokens"
+reasoning_style = "deepseek_content"
+stream_usage_optin = true
+
+[vllm]
+# vLLM: окно — `max_model_len` в `/v1/models`; служебные токены не вырезать (`skip_special_tokens: false`) — иначе
+# теряются маркеры вызовов тулов; ошибка шаблона — 500 с текстом рендера.
+tools_placement = "field"
+mid_system = "to_user"
+merge_consecutive = true
+call_id_prefix = "call_"
+call_id_length = 24
+max_tokens_field = "max_tokens"
+reasoning_style = "none"
+keep_special_tokens = true
+stream_usage_optin = true
+template_error_is_client = true
+continuation_style = "continue_final_message"
+
+[groq]
+# Groq: любое неизвестное поле — 400 (белый список); температура 0 — отказ (→ 1e-8); usage — в `x_groq` последнего
+# чанка; имени у реплик нет.
+tools_placement = "field"
+mid_system = "native"
+merge_consecutive = false
+call_id_prefix = "call_"
+call_id_length = 0
+max_tokens_field = "max_completion_tokens"
+reasoning_style = "none"
+field_whitelist = ["temperature", "top_p", "presence_penalty", "frequency_penalty"]
+temp_zero_workaround = 1e-8
+usage_container = "x_groq"
+
+[mistral]
+# Mistral: id вызова — ровно 9 символов [a-zA-Z0-9] (чужие id переписываются детерминированно); ошибка — объект
+# `{"object":"error"}`; продолжение — флаг `prefix` у последней реплики ассистента.
+tools_placement = "field"
+mid_system = "native"
+merge_consecutive = false
+call_id_prefix = ""
+call_id_length = 9
+max_tokens_field = "max_tokens"
+reasoning_style = "none"
+continuation_style = "prefix_flag"
+
+[azure_openai]
+# Azure OpenAI (v1, `https://<ресурс>.openai.azure.com/openai/v1/`): ключ — заголовком `api-key`; имя развёртывания —
+# в `model`; фильтры содержимого — в чанках (пропускаются разборщиком как неизвестные поля).
+tools_placement = "field"
+mid_system = "native"
+merge_consecutive = false
+call_id_prefix = "call_"
+call_id_length = 0
+max_tokens_field = "max_completion_tokens"
+reasoning_style = "openai_effort"
+stream_usage_optin = true
+auth_header = "api-key"
+
+[xai]
+# xAI (`https://api.x.ai/v1`): совместим с Chat Completions.
+tools_placement = "field"
+mid_system = "native"
+merge_consecutive = false
+call_id_prefix = "call_"
+call_id_length = 0
+max_tokens_field = "max_tokens"
+reasoning_style = "none"
+stream_usage_optin = true
+
+[together]
+# Together (`https://api.together.xyz/v1`): совместим с Chat Completions.
+tools_placement = "field"
+mid_system = "native"
+merge_consecutive = false
+call_id_prefix = "call_"
+call_id_length = 0
+max_tokens_field = "max_tokens"
+reasoning_style = "none"
+stream_usage_optin = true
+
+[fireworks]
+# Fireworks (`https://api.fireworks.ai/inference/v1`): совместим с Chat Completions.
+tools_placement = "field"
+mid_system = "native"
+merge_consecutive = false
+call_id_prefix = "call_"
+call_id_length = 0
+max_tokens_field = "max_tokens"
+reasoning_style = "none"
+stream_usage_optin = true
+
+[cerebras]
+# Cerebras (`https://api.cerebras.ai/v1`): совместим с Chat Completions.
+tools_placement = "field"
+mid_system = "native"
+merge_consecutive = false
+call_id_prefix = "call_"
+call_id_length = 0
+max_tokens_field = "max_completion_tokens"
+reasoning_style = "none"
+stream_usage_optin = true
+
+[perplexity]
+# Perplexity (`https://api.perplexity.ai`): совместим с Chat Completions; `citations` / `search_results` в ответе —
+# неизвестные поля, разборщик их пропускает.
+tools_placement = "system_text"
+mid_system = "to_user"
+merge_consecutive = true
+call_id_prefix = "call_"
+call_id_length = 0
+max_tokens_field = "max_tokens"
+reasoning_style = "none"
+
+[ollama_openai]
+# Ollama через OpenAI-слой (`http://<хост>:11434/v1`); родной API — диалект `ollama` семейства OLLAMA_NATIVE.
+tools_placement = "field"
+mid_system = "native"
+merge_consecutive = false
+call_id_prefix = "call_"
+call_id_length = 0
+max_tokens_field = "max_tokens"
+reasoning_style = "none"
+stream_usage_optin = true
+
+[gemini_openai]
+# Gemini через OpenAI-слой (`…/v1beta/openai/`); родной API — диалект `gemini` семейства GEMINI. Подписи мыслей в
+# `extra_content.google.thought_signature` этот слой здесь не возит: вызовы тулов с моделями Gemini 3+ — родным API.
+tools_placement = "field"
+mid_system = "native"
+merge_consecutive = false
+call_id_prefix = "call_"
+call_id_length = 0
+max_tokens_field = "max_tokens"
+reasoning_style = "none"
+stream_usage_optin = true
