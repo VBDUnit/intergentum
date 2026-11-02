@@ -50,6 +50,10 @@ RECOGNIZER = 'recognizer'
 Binding = collections.namedtuple('Binding', 'tool program_argument output')
 
 
+def text_of(message):
+    return _text(message)
+
+
 def _text(message):
     chunks = message.chunks if not callable(getattr(message, 'chunks', None)) else message.chunks_non_atomic()
     return ''.join(chunk.text for chunk in chunks if hasattr(chunk, 'text'))
@@ -74,7 +78,7 @@ def _read_letter(message):
     return ctx.kernel_call_module_function_atomic(BASIC, READ_LETTER, message)
 
 
-async def _grant_self(me_activity, tool):
+async def grant_self(me_activity, tool):
     """Право узлу на тул исполнения — самовыдачей через Grant-API ролей (сильное, все аргументы — любые)."""
     ctx = state.CTX
     found = ctx.kernel_find_tool_atomic(tool, False)
@@ -198,6 +202,43 @@ class _Node:
         return None
 
 
+class Router(_Node):
+    """Корень графа (`graph_io`): те же лента, отметки и будильник, что у узла, но без программы — письма снаружи
+    он пересылает по своим связям, письмо узла графа — ответ графа."""
+
+    TASK = 'task'
+
+    def __init__(self, me_activity, inner):
+        super().__init__(me_activity, None, None)
+        self.inner = inner
+
+    def started(self):
+        return any(mark.get('letter') == self.TASK for mark in (_mark_of(message) for message in self.snapshot())
+                   if mark)
+
+    async def next_letter(self):
+        return await _wait(self, lambda: (lambda pair: pair if pair[0] is not None else None)(_Node.next_letter(self)))
+
+    def forward_outside(self, text, targets, letter_id=None):
+        letter = letter_id.value if letter_id is not None else self.TASK
+        if not targets:
+            self._print_value(texts.text('graph_nobody_to_forward'), letter, STEP_NOTE)
+            return
+        for target in targets:
+            call = state.CTX.kernel_generate_tool_call_text_atomic(SEND, (('target_activity_id', target.value),
+                                                                          ('text', text)))
+            self._print_value(call, letter, STEP_SEND)
+
+    def finish(self, message, text):
+        """Ответ графа — последним сообщением корня."""
+        self._print_value(text, message.id.value, STEP_NOTE)
+
+    def _print_value(self, text, letter_value, step):
+        out = Message((TextChunk(text),), author=self.me.id)
+        out.meta.set(AREA_SEMILOCAL, TOOL_STATE_KEY, {'letter': letter_value, 'step': step})
+        state.CTX.kernel_add_message_atomic(self.me.id, out)
+
+
 async def _wait(node, predicate):
     """Ждать изменения своей ленты (событие будит обработчик модуля), пока `predicate()` не даст значение (не `None`).
     Секундомер ядра — страховочный пересмотр раз в `RECHECK` рабочих секунд (окно отправок освобождается без событий
@@ -262,7 +303,7 @@ async def _run_node(binding, program, description=None):
     if not any(item.name == 'inputs' for item in found[0].arguments):
         return texts.refusal('node_no_inputs', tool=binding.tool)
     try:
-        await _grant_self(me_activity, binding.tool)
+        await grant_self(me_activity, binding.tool)
     except common.RolesMissing:
         return texts.refusal('no_roles')
     node = _Node(me_activity, binding, program)

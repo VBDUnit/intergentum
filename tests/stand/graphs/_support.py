@@ -108,6 +108,34 @@ class GraphsStandCase(ToolsAsyncContractCase):
     def can_write(self, sender, target):
         return self.allowed(sender, 'send_message', {'target_activity_id': target.value})
 
+    def fake_calculate(self):
+        """Поддельный тул исполнения `calculate`: программа — шаблон `str.format` с `message` и `sender` из `inputs`;
+        значение — отдельным чанком с меткой `script_output = "value"`, рядом — заголовок (как у настоящих модулей)."""
+        from kernel.entities.chunks import TextChunk
+        from kernel.entities.message import Message
+        from kernel.entities.meta import AREA_GLOBAL
+        from tests.contract.kernel.tools_manager._support import A
+        self.runs = []
+        kernel = self.kernel
+
+        async def calculate(expression, inputs=None, context=None):
+            values = kernel.kernel_load_yaml_non_atomic(inputs) if inputs else {}
+            self.runs.append(values)
+            me = kernel.tools.kernel_get_current_activity_atomic()
+            value = TextChunk(expression.format(**values))
+            with as_module(TESTER):
+                value.meta.set(AREA_GLOBAL, 'script_output', 'value')
+                kernel.activities.kernel_add_message_atomic(me.id, Message((TextChunk('Результат:'), value),
+                                                                           author=me.id))
+            return None
+
+        self.register(kernel, 'calculate', calculate, (A('expression'), A('inputs', optional=True),
+                                                       A('context', optional=True)), external=True)
+
+    async def call_module_async(self, module, function, *args):
+        with as_module(TESTER):
+            return await self.kernel.modules.kernel_call_module_function_async(module, function, *args)
+
     def channels(self, activity_id):
         """Текст проекции «Каналы связи» в ленте или `None`."""
         for message in self.acts.kernel_get_feed_snapshot_non_atomic(activity_id).messages:
