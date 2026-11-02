@@ -5,7 +5,7 @@
 # давление — только где у комнаты объявлен бюджет; из коробки бюджетов нет.
 
 #@ title = { ru = "Контроль бюджетов", en = "Budget control" }
-#@ help.ru = """Зачем: считает, сколько тратят агенты (токены, время, деньги), и там, где вы задали бюджет, мягко подталкивает их тратить меньше. Это давление, а не стена: работу он не обрывает (если сами не включите завершения).
+#@ help.ru = """Этот модуль считает, сколько тратят агенты (токены, время, деньги), и там, где вы задали бюджет, мягко подталкивает их тратить меньше. Это давление, а не стена: работу он не обрывает (если сами не включите завершения).
 #@
 #@ Как работает, по шагам:
 #@ 1) Собирает. После каждого ответа модели берёт точные цифры у модуля инференса: новые и кешированные входные токены, выходные, рассуждения, время ответа. Других источников нет — по лентам он не гадает.
@@ -21,7 +21,7 @@
 #@ • Живым агентам ничего не переключается: смена провайдера по умолчанию (выключена) касается только новых.
 #@ • Агент может сам спросить свой бюджет тулом get_budget_status.
 #@ • Раз в сутки пишется CSV-слепок затрат в папку budget рабочей папки."""
-#@ help.en = """Why: it counts what agents spend (tokens, time, money) and, where you set a budget, gently nudges them to spend less. It is pressure, not a wall: it does not stop work (unless you turn finishing on yourself).
+#@ help.en = """This module counts what agents spend (tokens, time, money) and, where you set a budget, gently nudges them to spend less. It is pressure, not a wall: it does not stop work (unless you turn finishing on yourself).
 #@
 #@ How it works, step by step:
 #@ 1) Collects. After every model answer it takes the exact figures from the inference module: new and cached input tokens, output, reasoning, answer time. No other source — it never guesses from feeds.
