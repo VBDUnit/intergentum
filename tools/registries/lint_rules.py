@@ -18,11 +18,12 @@ def update(root: str) -> str:
     from tools.lint import core
     from tools.lint import run as lint_run
 
-    rules = sorted(lint_run.ALL_RULES, key=lambda r: r.id)
+    rules = sorted(lint_run.ALL_RULES + tuple(rule for rule, _check in lint_run.REPO_RULES), key=lambda r: r.id)
     lines = [
         HEADER, '',
-        f'Правил: {len(rules)}. Каждое — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: '
-        '`bad` обязан сработать ровно на помеченных строках, `good` — промолчать.', '',
+        f'Правил: {len(rules)}. Правило по файлу — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: '
+        '`bad` обязан сработать ровно на помеченных строках, `good` — промолчать. Правило по репозиторию целиком '
+        f'({", ".join(f"`{rule.id}`" for rule, _check in lint_run.REPO_RULES)}) — с тестом на временном дереве.', '',
         '| Правило | Уровень | Области | Источник канона | Что запрещает |',
         '|---|---|---|---|---|',
     ]
