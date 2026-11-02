@@ -11,6 +11,11 @@
 правом выше по родословной (у агента, который позвал тул), и ограничения обоих пересекаются по «И» (110 §8). Агент без
 права читать файл не прочтёт его и через этот тул; запреты ищутся вверх по родословной сами.
 
+Ограничения слабого права — реальные, по смыслу вызова (решение владельца 02.11: «безобидных аргументов не бывает»,
+«всегда истина» в правах запрещено): путь — ровно тот, что передаёт тул (`str.value_in`), вложение записи — ровно один
+бинарный чанк ровно его размера. Дерево собирается структурой и печатается писателем строгого YAML ядра — путь с
+двоеточием или скобкой не ломает разметку.
+
 Ждать заполнения слота — секундомером ядра квантами (пауза мира срок не двигает), с проверкой «ещё жив»; сам срок —
 таймаут тула (ядро)."""
 from kernel.entities.chunks import BinaryChunk, TextChunk
@@ -24,8 +29,6 @@ ROLES = 'roles'
 BUILD_RIGHTS = 'roles_build_rights'
 READ = 'read_binary_file'
 WRITE = 'write_binary_file'
-#: Аргументы файловых тулов, на которые печатается слабое право (каждому переданному нужно ограничение).
-_ARGUMENTS = {READ: ('path', 'context'), WRITE: ('path', 'content', 'expect')}
 ANSWER_KEY = 'answer'
 REFUSED_KEY = 'recognizer.refused'
 #: Квант ожидания слота, секунды.
@@ -36,8 +39,28 @@ class FileRefusal(Exception):
     """Файловый тул отказал или не запустился: текст для агента."""
 
 
-async def _grant_weak(me, tool):
-    """Слабое право на файловый тул в свою ленту (один раз за исполнение)."""
+def _exact_path(path):
+    return {'assert': 'str.value_in', 'values': [path], 'case_sensitive': True}
+
+
+def _exact_chunk(chunk):
+    if isinstance(chunk, BinaryChunk):
+        inner = {'assert': 'chunk.is_binary_with_size_in_range', 'min': chunk.size, 'max': chunk.size}
+    else:
+        inner = {'assert': 'chunk.is_text_with_length_in_range', 'min': len(chunk.text), 'max': len(chunk.text)}
+    return {'assert': 'chunk.each_asserts', 'min': 1, 'max': 1, 'inner': inner}
+
+
+def constraints(path, chunk=None):
+    """Ограничения слабого права на вызов: `{аргумент: дерево}` — только для передаваемых аргументов."""
+    trees = {'path': _exact_path(path)}
+    if chunk is not None:
+        trees['content'] = _exact_chunk(chunk)
+    return trees
+
+
+async def _grant_weak(me, tool, trees):
+    """Слабое право на файловый тул в свою ленту — на этот вызов: ограничение у каждого передаваемого аргумента."""
     ctx = state.CTX
     if not ctx.kernel_module_exists_atomic(ROLES):
         raise FileRefusal(texts.text('no_files_door', tool=tool))
@@ -45,7 +68,8 @@ async def _grant_weak(me, tool):
     found = functions.get(BUILD_RIGHTS)
     if found is None or found.function_class != FUNCTION_ASYNC:
         raise FileRefusal(texts.text('no_files_door', tool=tool))
-    right = {'tool': tool, 'arguments': {name: {'constraint': 'assert: const.true\n'} for name in _ARGUMENTS[tool]}}
+    right = {'tool': tool, 'arguments': {name: {'constraint': ctx.kernel_dump_strict_yaml_non_atomic(tree)}
+                                         for name, tree in trees.items()}}
     for message in await ctx.kernel_call_module_function_async(ROLES, BUILD_RIGHTS, [right], False):
         me.feed.add_message_atomic(message)
 
@@ -70,12 +94,13 @@ def _answer_after(me, call_id):
     return None
 
 
-async def call_tool(tool, arguments, chunks=()):
+async def call_tool(tool, arguments, chunks=(), trees=None):
     """Вызвать файловый тул из тела тула модуля → чанки его ответа. `arguments` — пары «имя, текст»; `chunks` —
-    вложения вызова (идут в сообщение за текстом вызова, аргумент называет их видимым именем)."""
+    вложения вызова (идут в сообщение за текстом вызова, аргумент называет их видимым именем); `trees` — ограничения
+    слабого права по аргументам (`constraints`)."""
     ctx = state.CTX
     me = ctx.kernel_get_current_activity_atomic()
-    await _grant_weak(me, tool)
+    await _grant_weak(me, tool, trees)
     text = ctx.kernel_generate_tool_call_text_atomic(tool, tuple(arguments))
     call_id = me.feed.add_message_atomic(Message((TextChunk(text), *chunks), author=me.id))
     event = AsyncManualResetEvent(name='video_audio.file_call')
@@ -95,7 +120,7 @@ def _text_of(message):
 
 async def read(path):
     """Файл → бинарный чанк (холодный, привязанный к файлу: так его создаёт модуль файлов)."""
-    chunks = await call_tool(READ, (('path', path),))
+    chunks = await call_tool(READ, (('path', path),), trees=constraints(path))
     binary = [chunk for chunk in chunks if isinstance(chunk, BinaryChunk)]
     if not binary:
         raise FileRefusal(' '.join(chunk.text for chunk in chunks if isinstance(chunk, TextChunk)).strip()
@@ -111,6 +136,7 @@ def _echo(words, tool):
 
 async def write(chunk, dest):
     """Чанк → файл `dest` тулом модуля файлов → `None` (записано) или текст отказа тула."""
-    answer = await call_tool(WRITE, (('path', dest), ('content', chunk.visible_name)), (chunk,))
+    answer = await call_tool(WRITE, (('path', dest), ('content', chunk.visible_name)), (chunk,),
+                           trees=constraints(dest, chunk))
     words = ' '.join(item.text for item in answer if isinstance(item, TextChunk)).strip()
     return None if _echo(words, WRITE) else (words or texts.text('file_tool_failed', tool=WRITE, error='—'))

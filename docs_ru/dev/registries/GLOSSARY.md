@@ -8,7 +8,7 @@
 | Классы ядра | 32 |
 | Глобальные переменные ядерного сегмента | 5 |
 | Акты внешнего взаимодействия | 151 |
-| Утверждения | 260 |
+| Утверждения | 261 |
 | Эффекторы | 83 |
 | Тулы | 261 |
 | События смысловые | 44 |
@@ -687,6 +687,7 @@ _`<неймспейс>.<проверка>`_
 | `bytes.starts_with` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
 | `chunk.binary_asserts` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
 | `chunk.content_asserts` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
+| `chunk.each_asserts` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
 | `chunk.equals_bytes` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
 | `chunk.equals_text` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
 | `chunk.has_magic` | docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md | — |  |
