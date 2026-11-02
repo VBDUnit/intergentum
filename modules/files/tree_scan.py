@@ -328,14 +328,14 @@ async def _descriptor(path):
     (SVG или PNG, не больше `ICON_MAX` байт), `sealed` — в дереве как файл, внутрь не заходить. Нет описания —
     обычная папка; описание битое или значок негодный — WARNING с причиной (раз на папку и причину), то, что годно,
     берётся (битый значок — без значка; битый файл описания — обычная папка)."""
-    found = await _info(_child(path, DESCRIPTOR))
+    found = await _info(child_path(path, DESCRIPTOR))
     if found is None or not found.is_file:
         return FolderMark()
     if found.size > DESCRIPTOR_MAX:
         _warn(path, f'{DESCRIPTOR} is larger than {DESCRIPTOR_MAX} bytes')
         return FolderMark()
     try:
-        data = (await _act(FILE_READ).run_async(_child(path, DESCRIPTOR))).value
+        data = (await _act(FILE_READ).run_async(child_path(path, DESCRIPTOR))).value
         folder = tomllib.loads(data.decode('utf-8')).get('folder', {})
     except OSError:
         return FolderMark()
@@ -359,7 +359,7 @@ async def _descriptor(path):
 
 
 async def _icon(path, name):
-    found = await _info(_child(path, name))
+    found = await _info(child_path(path, name))
     if found is None or not found.is_file:
         _warn(path, f'icon {name!r} is not a file in the folder')
         return None
@@ -367,7 +367,7 @@ async def _icon(path, name):
         _warn(path, f'icon {name!r} is larger than {ICON_MAX} bytes')
         return None
     try:
-        data = bytes((await _act(FILE_READ).run_async(_child(path, name))).value)
+        data = bytes((await _act(FILE_READ).run_async(child_path(path, name))).value)
     except OSError:
         return None
     if data.startswith(PNG_SIGNATURE):
@@ -379,7 +379,7 @@ async def _icon(path, name):
     return None
 
 
-def _child(path, name):
+def child_path(path, name):
     return path.rstrip('/\\') + ('/' if '/' in path or not path else os.sep) + name
 
 

@@ -165,9 +165,10 @@ def _public_functions(ctx):
         ('get_tree_entry_path', tree_scan.entry_path, 'Номер записи дерева файлов из кадров → {path, kind} (путь, '
          'который принимают тулы модуля) или None; только память модели, без актов.', FUNCTION_ATOMIC),
     )
-    from modules.files.public import binary, disks
+    from modules.files.public import binary, disks, gui
     functions += tuple((name, function, description, FUNCTION_ASYNC if asynchronous else FUNCTION_NON_ATOMIC)
                        for name, function, description, asynchronous in binary.FUNCTIONS + disks.FUNCTIONS)
+    functions += tuple((name, function, description, FUNCTION_ASYNC) for name, function, description in gui.FUNCTIONS)
     for name, function, description, function_class in functions:
         ctx.kernel_register_public_function_atomic(name, function, description, function_class)
     state.PUBLIC_FUNCTIONS = tuple(name for name, *_ in functions)
