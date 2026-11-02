@@ -5,18 +5,18 @@
 
 Шаги: оглавление — анализатором в пуле; маски `members` — утилитой ядра `kernel_match_wildcard_atomic`; вынуть —
 конвертером извлечения в пуле. В ленту: видимое имя вынутого — имя члена (идентификатор с хвостом рождается здесь, в
-процессе системы, и уходит конвертеру параметром). На диск: имя — `scan_name` либы, путь — `canonize_path` модуля
-файлов от `dest` (выход за папку — отказ), запись — потоковыми актами ядра во временный файл и переименованием на
-место. Опасные члены (побег, абсолютный путь, ссылки, спецфайлы) не пишутся никогда и называются в ответе (арх §7а:
+процессе системы, и уходит конвертеру параметром). На диск: сама `dest` — только в рабочей папке или на виртуальном
+диске (арх §7), иначе отказ; имя — `scan_name` либы, путь — `canonize_path` модуля файлов от `dest` (выход за папку —
+отказ), запись — потоковыми актами ядра во временный файл и переименованием на место. Опасные члены (побег, абсолютный путь, ссылки, спецфайлы) не пишутся никогда и называются в ответе (арх §7а:
 защита не выключается). Между членами — дверь паузы мира. Снапшот: в ленту — рестарт, на диск — обрыв."""
 from kernel.entities.chunks import TextChunk
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.tools import ToolArgument
 from modules.archives import engine, state, texts
-from modules.archives.tools.common import (Refusal, archive, argument_text, canonize, descriptor, destination,
-                                           extractor, flag, lines, make_dirs, notify, refusing, run_effector,
-                                           structure, write_chunk)
+from modules.archives.tools.common import (Refusal, archive, argument_text, canonize, descriptor, extractor, flag,
+                                           lines, make_dirs, notify, place, refusing, run_effector, structure,
+                                           write_chunk)
 from modules.archives.tools.inspect import ARCHIVE, PASSWORD
 
 UNSAFE_FOUND = 'archives.unsafe_found'
@@ -81,7 +81,7 @@ async def _to_feed(chunk, fmt, files, password, unsafe):
 
 async def _to_disk(chunk, fmt, members, files, dest, password, overwrite, unsafe):
     ctx = state.CTX
-    root = destination(dest)
+    root = await place(dest)
     await make_dirs(root)
     targets = []
     for member in files:
