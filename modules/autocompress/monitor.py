@@ -4,7 +4,8 @@
 
 Тик обходит перечень агентов модуля. По каждому: служебная верхняя комната (`service_room=true`) — мимо навсегда;
 поколение ленты совпало с кешем — ноль работы; иначе пары «сообщение → поколение» и токены только у новых и
-изменившихся сообщений, удалённые — из кеша вон. Порог превышен и гистерезис пускает — задача сжатия (`trigger`).
+изменившихся сообщений, удалённые — из кеша вон. Метка модуля сжатия `compress.running` сменилась — заголовок
+перерисовывается (до проверки «сжатие уже идёт»: «Сжатие контекста…» видно и при своём сжатии). Порог превышен и гистерезис пускает — задача сжатия (`trigger`).
 Окно — публичной функцией модуля сжатия `compress_get_context_window` (окно модели агента либо условное окно настроек
 сжатия; одно место на порог и шапку ноды — решение архитектора 29.10), заново только при смене поколения ленты:
 регулировки модели живут в ленте. Заполнение пишется в шапку ноды окна (`caption`)."""
@@ -25,7 +26,7 @@ class Record:
     сжатия (пишет задача сжатия до того, как снимет агента из «в работе»; кулдаун 0 — `None`)."""
 
     __slots__ = ('service', 'feed_generation', 'total', 'messages', 'window', 'known', 'held',
-                 'compressed_generation', 'cooldown')
+                 'compressed_generation', 'cooldown', 'running')
 
     def __init__(self, service):
         self.service = service
@@ -37,6 +38,7 @@ class Record:
         self.held = False
         self.compressed_generation = None
         self.cooldown = None
+        self.running = False                # метка сжатия на агенте — как показана в заголовке
 
 
 def _service(ctx, agent_id):
@@ -112,13 +114,24 @@ def _check(ctx, key, agent_id):
     if not found:
         record = Record(_service(ctx, agent_id))
         state.CACHE.set(key, record)
-    if record.service or state.RUNNING.contains(key):
+    if record.service:
         return
-    generation = ctx.kernel_get_feed_generation_atomic(agent_id)
-    if generation != record.feed_generation:
-        _recount(ctx, agent_id, record, generation)
-        record.held = over_threshold(record)
-        caption.show(activity, record)
+    own = state.RUNNING.contains(key)       # своё сжатие идёт — ленту не пересчитываем, заголовок — по метке
+    changed = False
+    if not own:
+        generation = ctx.kernel_get_feed_generation_atomic(agent_id)
+        if generation != record.feed_generation:
+            _recount(ctx, agent_id, record, generation)
+            record.held = over_threshold(record)
+            changed = True
+    running = caption.running(activity)
+    if running != record.running:           # сжатие началось или кончилось (ручное или своё)
+        record.running = running
+        changed = True
+    if changed:
+        caption.show(activity, record, ctx)
+    if own or running:                      # ленту уже жмут (своё или ручное) — второе сжатие поверх не пускаем
+        return
     if record.held and state.COMPRESS_PRESENT and _released(record):
         trigger.start(ctx, key, agent_id, record)
 

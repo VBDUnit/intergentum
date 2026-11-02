@@ -19,6 +19,8 @@ STORAGE = 'storage'
 BREAKPOINTS = 'breakpoints'
 RECORDINGS = 'recordings'
 WATCHING = 'watching'
+#: Идущие упаковки записей в `.tar.xz`: id записи → проценты (решение владельца 02.11).
+PACKING = 'packing'
 #: Настройки вида для вкладки: `{'freeze_graph': гасить ли анимацию графа, пока тянут ползунок}`.
 UI = 'ui'
 

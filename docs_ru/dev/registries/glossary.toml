@@ -600,9 +600,14 @@ assertion = [
     "audio.band_peak_db",
     "audio.dominant_frequency",
     "audio.duration",
+    "audio.is_aac",
     "audio.is_content",
     "audio.is_encoded",
+    "audio.is_flac",
+    "audio.is_mpeg",
+    "audio.is_ogg",
     "audio.is_pcm",
+    "audio.is_wav",
     "audio.peak_db",
     "audio.sample_format",
     "audio.sample_rate",
@@ -825,6 +830,12 @@ assertion = [
     "video.height",
     "video.is_content",
     "video.is_decodable",
+    "video.is_h264",
+    "video.is_mp2t",
+    "video.is_mp4",
+    "video.is_quicktime",
+    "video.is_webm",
+    "video.is_x_matroska",
     "video.width",
     "video.within_model_limits",
 ]
@@ -835,9 +846,15 @@ effector = [
     "analyzer_application_pdf_is_content",
     "analyzer_archive_integrity",
     "analyzer_archive_is_content",
+    "analyzer_audio_band_peak_db",
+    "analyzer_audio_info",
+    "analyzer_audio_is_content",
+    "analyzer_audio_tracks",
     "analyzer_document_is_content",
     "analyzer_image_is_content",
     "analyzer_text_regex_count",
+    "analyzer_video_info",
+    "analyzer_video_is_content",
     "converter_application_gzip_extract",
     "converter_application_pdf_extract",
     "converter_application_vnd_openxmlformats_officedocument_presentationml_presentation_extract",
@@ -851,7 +868,6 @@ effector = [
     "converter_application_x_tar_extract",
     "converter_application_x_xz_extract",
     "converter_application_zip_extract",
-    "converter_audio_sample_format",
     "converter_audio_spectrogram",
     "converter_audio_spectrogram_text",
     "converter_document_qr_read",
@@ -868,6 +884,7 @@ effector = [
     "converter_pack_xz",
     "converter_pack_zip",
     "converter_video_keyframes",
+    "converter_video_keyframes_subtitles",
     "converter_video_mp2t_extract",
     "converter_video_mp4_extract",
     "converter_video_quicktime_extract",
@@ -1987,10 +2004,12 @@ setting = [
     "timeouts.*",
     "timeouts.capture_s",
     "timeouts.packet_timeout_s",
+    "tokens.audio_fallback_kbps",
     "tokens.audio_per_second",
     "tokens.chars_per_token",
     "tokens.pixels_per_token",
     "tokens.stub_tokens",
+    "tokens.video_fallback_kbps",
     "tokens.video_per_second",
     "tools.ascii_cols",
     "tools.ascii_synthetic_repeat",
@@ -2353,14 +2372,14 @@ kernel_function = 376
 kernel_class = 32
 global_variable = 5
 act = 151
-assertion = 249
-effector = 77
+assertion = 260
+effector = 83
 tool = 261
 event_semantic = 44
 event_derived = 173
 event_module = 26
 meta_key = 94
-setting = 540
+setting = 542
 notification = 233
 module = 44
 conflicts = 46

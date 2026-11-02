@@ -8,19 +8,33 @@
 Вне ленты меты в новые сообщения не переносится никогда (решение архитектора 27.10): сообщение, которое осталось как
 было, возвращается тем же объектом; сообщение с новыми чанками и результат слияния — новыми сообщениями без меты.
 `compress_feed` — ленточная обёртка с атомарным вливанием (`feed.py`)."""
+import asyncio
+
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_NON_ATOMIC
-from modules.compress import catalog, feed, runner, state
+from modules.compress import catalog, feed, jobs, runner, state
 from modules.compress.window import context_window
 
 
+async def _machine(ctx, effective, messages, context_meta, model_selector):
+    return await runner.CompressionRun(ctx, effective, messages, context_meta=context_meta,
+                                       model_selector=model_selector).run_async()
+
+
 async def _run(messages, policy, context_meta, model_selector):
+    """Машина — задачей раздатчика модуля (`jobs.py`): вызов из тела тула (обёртка сжатия ответа) иначе не завёл бы
+    служебную комнату LLM-шага. Отменили вызывающего — отменяется и машина."""
     ctx = state.CTX
     resolved = await catalog.resolve_async(ctx, policy)
     effective = await catalog.build_effective_policy_async(ctx, resolved)
-    return await runner.CompressionRun(ctx, effective, messages, context_meta=context_meta,
-                                       model_selector=model_selector).run_async()
+    handle = await jobs.spawn_async(_machine, ctx, effective, messages, context_meta, model_selector,
+                                    name='compress.messages.machine')
+    try:
+        return await handle.result_async(lambda: ctx.is_alive)
+    except asyncio.CancelledError:
+        handle.cancel()
+        raise
 
 
 def _messages(entries):

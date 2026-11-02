@@ -18,7 +18,7 @@
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "00f8fdda194d6f4e9b78a2556b27f802"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "074fcdcec860875f82ff6b61d21e1ca7"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "95668f8c58a346443cd3a6f60af076fa"
-"docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "2639fd7983cebaa1b27e8e2ccf916153"
+"docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "937c3390086cd2e66424b533e826fdd1"
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "2dff54f7caedbe33f7926e4be4caaff7"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
@@ -60,7 +60,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "c2ab93969150ed07ca17612ac0a58f22"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "5d69a2a691217ab65faae839e953c90c"
-"docs_ru/canon/architecture/modules/architecture_module_images.md" = "2cb529fa4ab19ef46ae9a2abcefcf7de"
+"docs_ru/canon/architecture/modules/architecture_module_images.md" = "27e9b23267f53ecf8b90677e66e62a9d"
 "docs_ru/canon/architecture/modules/architecture_module_inference.md" = "7bde9be547b35c438741951398d39d71"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "612ae2f7eebfe9c8c430a6ee6f214af7"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "a3b97bd32d9142fc370293d312bce89e"
@@ -87,7 +87,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "25735a1b10aeece7d705f608861b71d0"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "65fbcc73078faca1f50e2259c40dd844"
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "0869dd44a2322a037f3b9976ebfb5958"
-"docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "1d04d49c310fa9106905ea84a4e565d1"
+"docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "ac8b0343b70961c0376dd9b928a5b875"
 "docs_ru/canon/canon.dontunpackthisinfrountedplease" = "8e96552a4000e0bb1d083bd6dec4bc47"
 "docs_ru/canon/concept/docs_conventions.md" = "cdcbce4fd6def7a222ff40e0406c02f0"
 "docs_ru/canon/concept/kernel/concept_000_overview.md" = "5a1d0f39100bea27faaeabf8ffd5c5b2"
@@ -98,7 +98,7 @@
 "docs_ru/canon/concept/kernel/concept_040_kernel.md" = "b3076b1572eb5e28c9cde99c99bf713b"
 "docs_ru/canon/concept/kernel/concept_041_external_acts.md" = "5b2a0b55f91fcfd732f8b1cd5f40a825"
 "docs_ru/canon/concept/kernel/concept_042_kernel_rules_engine.md" = "dd859720779707dd2ee750d1050e23d7"
-"docs_ru/canon/concept/kernel/concept_043_kernel_multimodal.md" = "2d12385995c02089fdc4fc75d34f274f"
+"docs_ru/canon/concept/kernel/concept_043_kernel_multimodal.md" = "8526aa564f1ffa82d84ddbf7831953b5"
 "docs_ru/canon/concept/kernel/concept_044_kernel_tools.md" = "6ab6658998dd0f4751930ffe068867a0"
 "docs_ru/canon/concept/kernel/concept_050_events.md" = "baa9e623c804ef4c9c80cf6d0c3e5e26"
 "docs_ru/canon/concept/kernel/concept_060_modules.md" = "0346ddc2d481a57924b536b704db1975"
@@ -109,7 +109,7 @@
 "docs_ru/canon/concept/kernel/concept_085_generation_sync.md" = "5b6b3bf62517cf490ad60c456ffb64a8"
 "docs_ru/canon/concept/kernel/concept_090_snapshots.md" = "992986ccccf9ca40e1f855b7d1869798"
 "docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "b6816fac79428a0077ab7f8225cd0135"
-"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "2e9630d7af4b224b65e36d95d339522c"
+"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "7b405df24134cbdedbc17892f4ba227c"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "ea928cdcb81892655c71685fdd8cf006"
 "docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "adaa6cb30d09c140a623ca1b44b725e1"
@@ -1028,4 +1028,9 @@ files = 154
 [[history]]
 date = "2026-11-02"
 verdict = "v26.158: решения владельца 30.10 — документы двойного назначения (000); старт тела на паузе держит обвязка исполнения (044 §7г, 020), флаг тула pause_aware и перечень APPENDIX_pause_aware_tools.md (машинный раздел для линтера pause_aware_listed); gui: launch_gui с флагом, тело воскрешения ждёт порт"
+files = 155
+
+[[history]]
+date = "2026-11-02"
+verdict = "v26.159: решения владельца 02.11 — video_audio: тулы external=True, вход/выход файлом (path/dest) через тулы файлов со слабыми правами; 30 конвертеров формата отсчёта; генератор и конвертеры pool_only; один декод на машину — замок на файле ОС, parallel=shards; сжатие видео — одна фаза converter_video_keyframes_subtitles; подпись «Silence removed»; утверждения о видео асинхронные, прозы без {value}, утверждения по сигнатуре; [tokens].*_fallback_kbps; pcm trimmed_ms/stripped_ms; новые анализаторы; 043 и навыки — тяжёлое только в пуле; основание флага внешней среды — акты (чтение чанка); images — флаг да"
 files = 155

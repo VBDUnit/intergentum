@@ -114,6 +114,21 @@ gui от 30.10, согласован владельцем. Маркер `area = 
   `play: true`; вкладка в Chromium с заглушкой — одиночный выбирает без включения, двойной включает, повторное
   монтирование не включает снова.
 
+## Упаковка записи в .tar.xz (02.11, решение владельца)
+
+- Кнопка «упаковать» в строке записи вкладки → `recording_pack` / `recorder_pack_recording(name)`: задача модуля
+  пакует папку записи целиком (кадры, `bodies/`, описание папки, значок) в `recordings/<запись>.tar.xz`; ход — в
+  модели вкладки (`packing`: запись → проценты), итог — INFO `recorder.recording_packed` (путь, размер, файлов) или
+  WARNING `recorder.pack_failed`; в списке — «✓ .tar.xz».
+- Непрерывный архив: заголовки tar (`tarfile.TarInfo`) и потоковый `lzma.LZMACompressor` — чистые вычисления stdlib;
+  файлы читаются и пишутся актами ядра (`fs.binary.read_async`, `fs.binary.stream_write.*`) кусками, кадр за кадром с
+  ожиданием акта между ними; временное имя `.part` и переименование; отказ — временный файл удалён. Модуль архивов не
+  нужен. Идущая запись не пакуется.
+- Настройка `[pack].preset` (0…9, по умолчанию 6).
+- Замер на записи владельца `flask_20261102_152708` (7450 кадров, 22 МБ): zip — 13,2 МБ, `.tar.xz` — 0,42 МБ,
+  упаковка — 27,5 с фоном (в основном — акты по файлам).
+- Стенд: архив распаковывается `tarfile` в ту же запись байт в байт; идущая и неизвестная — отказ.
+
 ## Вопросы архитектору
 
 Закрыты 30.10:
@@ -150,7 +165,8 @@ gui от 30.10, согласован владельцем. Маркер `area = 
   `[playback].max_body_window_bytes`, `[breakpoints].default_acts`, `[breakpoints].time_poll_seconds`.
 - Оповещения: `recorder.storage_unavailable`, `recorder.recording_started`, `recorder.recording_stopped`,
   `recorder.frame_write_failed`, `recorder.frame_name_invalid`, `recorder.seek_performed`, `recorder.seek_failed`,
-  `recorder.breakpoint_hit`, `recorder.recording_deleted`, `recorder.folder_mark_failed`.
+  `recorder.breakpoint_hit`, `recorder.recording_deleted`, `recorder.folder_mark_failed`, `recorder.recording_packed`,
+  `recorder.pack_failed`.
 - `words.py` — копия существительных `kernel/entities/words.py` (решение архитектора: дубль осознанный).
 - Ключи модели вкладки: `paused`, `recording`, `storage`, `breakpoints`, `recordings`, `watching`; действие вкладки
   `whoami`. Позиция показа:

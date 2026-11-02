@@ -18,10 +18,14 @@ SUBSCRIPTIONS = []
 #: Идущие сжатия лент: id активности → сколько операций сейчас жмут её ленту (пункт меню «Сжать контекст» выключен,
 #: пока жмут). Счётчик, а не флаг: две операции по одной ленте законны (вторая откажет сверкой при вливании).
 RUNNING = ConcurrentDict()
+#: Очередь заявок раздатчику задач машины сжатия (`jobs.py`) и ручка самого раздатчика (`None` — не поднят).
+JOBS = None
+DISPATCHER = None
 
 
 def reset():
-    global CTX, SETTINGS, FOLDER, WARNED, PUBLIC, TOOLS, SUBSCRIPTIONS, RUNNING
+    global CTX, SETTINGS, FOLDER, WARNED, PUBLIC, TOOLS, SUBSCRIPTIONS, RUNNING, JOBS, DISPATCHER
+    from sync.async_floor import AsyncQueue
     CTX = None
     SETTINGS = None
     FOLDER = None
@@ -30,3 +34,5 @@ def reset():
     TOOLS = []
     SUBSCRIPTIONS = []
     RUNNING = ConcurrentDict()
+    JOBS = AsyncQueue('compress.jobs')
+    DISPATCHER = None

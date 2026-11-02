@@ -24,12 +24,15 @@ import asyncio
 from kernel.activities import ACTIVITY_DELETED_EVENT, FeedRangeError
 from kernel.events import FORM_SYNC
 from kernel.globals import WORLD_RESUMED
+from kernel.entities.meta import AREA_GLOBAL
 from kernel.entities.message import Message
 from kernel.notifications import SEVERITY_WARNING
-from modules.compress import catalog, report as reports, runner, state
+from modules.compress import catalog, jobs, report as reports, runner, state
 from sync.async_floor import AsyncManualResetEvent
 
 ANCHOR_LOST = 'compress.anchor_lost'
+#: Метка «ленту этой активности сейчас жмут» (глобальная, владелец — сжатие; реестр 120 §4).
+RUNNING_KEY = 'compress.running'
 DURATION_EXCEEDED = 'compress.duration_exceeded'
 RETRY_ONCE = 'retry_once'
 #: Попыток CAS подряд, когда лента сдвигается между чтением и вливанием (стрим пишет в соседнее сообщение): каждая —
@@ -164,12 +167,33 @@ async def compress_feed(activity_id, from_message_id=None, to_message_id=None, p
     if ctx.kernel_is_world_paused_atomic():
         await ctx.kernel_wait_world_resumed_async()
     resolved = await catalog.resolve_async(ctx, policy)
-    state.RUNNING.update_or_remove(activity_id, lambda found, count: (True, (count or 0) + 1))
+    _running(ctx, activity_id, +1)
     try:
         return await _compress_async(ctx, activity_id, from_message_id, to_message_id, resolved, model_selector)
     finally:
-        state.RUNNING.update_or_remove(activity_id, lambda found, count: (bool(count and count > 1),
-                                                                           (count or 1) - 1))
+        _running(ctx, activity_id, -1)
+
+
+def _running(ctx, activity_id, delta):
+    """Счётчик идущих сжатий ленты и метка `compress.running` на её активности (свойство «сейчас сжимается»; по нему
+    автосжатие пишет «Сжатие контекста…» в заголовок ноды — решение владельца 02.11): ставится на 0 → 1, снимается на
+    1 → 0. Счётчик и мета — подряд, без ожиданий между ними: две операции одной ленты в цикле событий не перемешаются.
+    Цели уже нет — снимать нечего."""
+    counts = []
+
+    def step(found, count):
+        count = (count or 0) + delta
+        counts.append(count)
+        return count > 0, count
+    state.RUNNING.update_or_remove(activity_id, step)
+    first, last = delta > 0 and counts[0] == 1, delta < 0 and counts[0] == 0
+    activity = ctx.kernel_find_activity_atomic(activity_id) if first or last else None
+    if activity is None:
+        return
+    if first:
+        activity.meta.set(AREA_GLOBAL, RUNNING_KEY, True)
+    else:
+        activity.meta.try_delete(AREA_GLOBAL, RUNNING_KEY)
 
 
 async def _compress_async(ctx, activity_id, from_message_id, to_message_id, resolved, model_selector):
@@ -185,16 +209,15 @@ async def _compress_async(ctx, activity_id, from_message_id, to_message_id, reso
             if not frozen:
                 return reports.CompressionReport(policy=resolved.name, outcome=reports.DONE,
                                                  reason='лента пуста').as_value()
-            operation.handle = ctx.kernel_spawn_task_non_atomic(_machine, ctx, resolved, frozen, excluded,
-                                                                model_selector, activity_id,
-                                                                name='compress.feed.machine',
-                                                                awaited=True)
+            operation.handle = await jobs.spawn_async(_machine, ctx, resolved, frozen, excluded, model_selector,
+                                                      activity_id, name='compress.feed.machine')
             if operation.dead:
                 operation.handle.cancel()
             try:
                 result = await operation.handle.result_async(lambda: ctx.is_alive)
             except asyncio.CancelledError:
                 if not operation.dead:
+                    operation.handle.cancel()            # отменили вызывающего (тул) — машина за ним
                     raise
                 return reports.CompressionReport(policy=resolved.name, outcome=CANCELLED,
                                                  reason='цель сжатия удалена').as_value()

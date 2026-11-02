@@ -171,3 +171,43 @@ class QuietTest(RecorderStandCase):
         await self.tab('play_close')
         loud = [n for n in self.notifications(self.kernel) if n.severity in ('WARNING', 'ERROR', 'CRITICAL')]
         self.assertEqual(loud, [], [f'{n.severity} {n.code}' for n in loud])
+
+
+class PackTest(RecorderStandCase):
+    """Упаковка записи в `.tar.xz` рядом с её папкой (решение владельца 02.11)."""
+
+    def tree(self, root):
+        out = {}
+        for folder, _dirs, files in os.walk(root):
+            for name in files:
+                path = os.path.join(folder, name)
+                with open(path, 'rb') as stream:
+                    out[os.path.relpath(path, root)] = stream.read()
+        return out
+
+    async def test_archive_unpacks_into_the_same_recording(self):
+        import tarfile
+        recording = await self.record_some()
+        answer = await self.call('recorder_pack_recording', recording)
+        archive = os.path.join(self.root_dir, recording + '.tar.xz')
+        self.assertEqual(answer, {'archive': archive})
+        model = self.module('model')
+        self.assertTrue(await self.wait_for(lambda: not (model.get(model.PACKING) or {}) and os.path.exists(archive), 10))
+        self.assertFalse(os.path.exists(archive + '.part'), 'временного файла нет')
+        target = self.tmp_dir()
+        with tarfile.open(archive, 'r:xz') as packed:
+            packed.extractall(target, filter='data')
+        self.assertEqual(self.tree(os.path.join(target, recording)), self.tree(os.path.join(self.root_dir, recording)))
+        listed = await self.call('recorder_list_recordings')
+        self.assertTrue(listed['items'][0]['packed'])
+        self.assertTrue(self.notifications(self.kernel, code='recorder.recording_packed'))
+        loud = [n for n in self.notifications(self.kernel) if n.severity in ('WARNING', 'ERROR', 'CRITICAL')]
+        self.assertEqual(loud, [], [f'{n.severity} {n.code}' for n in loud])
+
+    async def test_live_and_unknown_are_refused(self):
+        live = await self.call('recorder_start_recording')
+        with self.assertRaises(RuntimeError):
+            await self.tab('recording_pack', {'recording': live})
+        await self.call('recorder_stop_recording')
+        with self.assertRaises(ValueError):
+            await self.tab('recording_pack', {'recording': 'nope_20200101_000000'})
