@@ -59,6 +59,7 @@ export function createMockSource(opts = {}) {
   let seq = 0, number = 0, timer = null, paused = false, onFrame = null, wantI = true;
   let gui = null;                    // GUI-активность этой сессии (корневая первой комнаты)
   let pending = [];                  // P-записи следующего кадра
+  let worldPaused = false;          // пауза мира (kernel_pause): world_pause / world_resume окна
   let frameBodies = null;            // знак → номер тела в собираемом кадре
   const stats = { frames: 0, iFrames: 0, degenerate: 0, bytes: 0, records: 0, lastFrameBytes: 0 };
   const nowUs = () => Date.now() * 1000;
@@ -699,6 +700,8 @@ export function createMockSource(opts = {}) {
     },
     [INTENT.CUSTOM_TAB_EVENT]: (args) => customTabs.event(args),
     [INTENT.WORLD_VIEW_FRAMES]: (args) => customTabs.frames(args),
+    [INTENT.WORLD_PAUSE]() { worldPaused = true; pending.push(B.globalVar('kernel_pause', true)); return { status: STATUS.DONE, value: { paused: true } }; },
+    [INTENT.WORLD_RESUME]() { worldPaused = false; pending.push(B.globalVar('kernel_pause', false)); return { status: STATUS.DONE, value: { paused: false } }; },
     [INTENT.WORLD_VIEW_LEAVE]() { customTabs.leave(); notices.push({ kind: NOTICE.WORLD_VIEW, value: null }); return { status: STATUS.DONE, value: {} }; },
     // щелчок в дереве файлов — «модулям», подписанным на щелчки (как gui: их функция с пультом; пульт может открыть
     // их вкладку — окну уведомление custom_tab_open)
@@ -1103,7 +1106,7 @@ export function createMockSource(opts = {}) {
     frameBodies = new Map();
     const records = [];
     for (const a of acts.values()) records.push(actRec(a));
-    records.push(B.globalVar('kernel_pause', false));
+    records.push(B.globalVar('kernel_pause', worldPaused));
     records.push(B.globalVar('kernel_language', language));   // язык ядра (kernel/language.py)
     records.push(B.moduleState('gui', 'i', guiState()));
     records.push(B.moduleState('files', 'i', fsValue(fs.stateI())));

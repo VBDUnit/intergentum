@@ -5,6 +5,7 @@
 восстановимы наблюдением). Реестр просмотрщиков придёт со своим шагом; в снимок из этого едет только реестр просмотрщиков (`get_i_state`), а конфиг
 исполнения — I-состоянием тула (`snapshot.py`)."""
 from sync.async_floor import AsyncManualResetEvent
+from sync.atomic import Atomic
 from sync.collections_concurrent import ConcurrentDict
 
 CTX = None
@@ -35,6 +36,10 @@ GRANTS_SUBSCRIPTION = None
 #: Реестр просмотрщиков (`public/viewers.py`): id → `Viewer`; тип контента → id. Едет в снимок.
 VIEWERS = ConcurrentDict(name='gui-viewers')
 VIEWER_TYPES = ConcurrentDict(name='gui-viewer-types')
+#: Журнал действий человека в окне (`journal.py`): сквозной номер → запись; кольцо последних `[journal].keep`.
+#: Едет в снимок — трасса видит, какие пункты меню жал человек (письмо сессии модулей 02.11).
+JOURNAL = ConcurrentDict(name='gui-journal')
+JOURNAL_SEQ = Atomic(0)
 #: Ждущие ответа человека тела `ask_user`: id своей активности → ждун (будит синхронный обработчик «сообщение
 #: добавлено»). Восстановимо: тело после вливания снимка встаёт заново.
 ASK_WAITERS = ConcurrentDict(name='gui-ask-waiters')
@@ -42,7 +47,7 @@ ASK_WAITERS = ConcurrentDict(name='gui-ask-waiters')
 
 def reset():
     global CTX, SETTINGS, ACTS, TOOLS, SERVERS, PORTS, TOKEN_WORDS, CONTRIBUTIONS, FUNCTIONS, SUBSCRIPTIONS, PALETTE_SUBSCRIPTIONS
-    global LINKS, GRANTS_SUBSCRIPTION, VIEWERS, VIEWER_TYPES, SCANNED, ASK_WAITERS
+    global LINKS, GRANTS_SUBSCRIPTION, VIEWERS, VIEWER_TYPES, SCANNED, ASK_WAITERS, JOURNAL, JOURNAL_SEQ
     CTX = None
     SETTINGS = None
     ACTS = ()
@@ -60,3 +65,5 @@ def reset():
     VIEWERS = ConcurrentDict(name='gui-viewers')
     VIEWER_TYPES = ConcurrentDict(name='gui-viewer-types')
     ASK_WAITERS = ConcurrentDict(name='gui-ask-waiters')
+    JOURNAL = ConcurrentDict(name='gui-journal')
+    JOURNAL_SEQ = Atomic(0)

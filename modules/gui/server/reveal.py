@@ -16,7 +16,6 @@
 
 Только настоящие файлы ОС: рабочая папка и её содержимое. Тома модуля файлов в проводнике не открыть."""
 import os
-import urllib.parse
 
 from kernel.acts import names as act_names
 
@@ -57,7 +56,7 @@ def commands_for(kind, path, is_dir):
         return [(['explorer', '/select,' + path], False)]
     if kind == 'Darwin':
         return [(['open', '-R', path], True)]
-    uri = 'file://' + urllib.parse.quote(path)
+    uri = 'file://' + _percent(path)
     folder = path if is_dir else os.path.dirname(path) or path
     return [(['gdbus', 'call', '--session', '--dest', 'org.freedesktop.FileManager1',
               '--object-path', '/org/freedesktop/FileManager1', '--method',
@@ -104,3 +103,12 @@ async def reveal(ctx, config, entry_id):
         if code is not None and (code == 0 or not strict):
             return None
     return 'failed'
+
+
+#: Символы пути, которые в адресе file:// остаются как есть (RFC 3986: незарезервированные и разделитель «/»).
+_KEEP = frozenset(b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/')
+
+
+def _percent(path):
+    """Путь → часть адреса file:// (UTF-8, остальное — %XX). Своё: `urllib` — дверь наружу, ему в модуле не место."""
+    return ''.join(chr(byte) if byte in _KEEP else f'%{byte:02X}' for byte in path.encode('utf-8'))

@@ -5,5 +5,5 @@ version = "1.4.0"
 source_repo = ""
 source_commit = ""
 status = "ready"
-mirrors = ["modules/documents/lib/microimg"]
+mirrors = ["modules/documents/lib/microimg", "modules/video_audio/lib/microimg"]
 binary_paths = ["native/microimg-arm64.dylib", "native/microimg-x64.dll", "native/microimg-x64.so"]

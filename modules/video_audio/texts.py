@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Тексты модуля для агента на двух языках (навык tools §9а: тул сам ничего не переводит — словарь и язык системы).
+Язык — глобальная переменная `kernel_language`; нет текста на языке — английский. Механизм защиты библиотек в
+текстах не упоминается: «слишком тяжело» — без слов о том, почему (арх §14а: ни содержимого, ни имён сверх видимого
+имени чанка)."""
+from modules.video_audio import state
+
+LANGUAGE_VARIABLE = 'kernel_language'
+DEFAULT_LANGUAGE = 'en'
+
+TEXTS = {
+    'not_audio': {'ru': '{name} — не звук (по содержимому формат не распознан).',
+                  'en': '{name} is not audio (no known format in its content).'},
+    'not_video': {'ru': '{name} — не видео (по содержимому контейнер не распознан).',
+                  'en': '{name} is not a video (no known container in its content).'},
+    'one_chunk': {'ru': 'нужно ровно одно вложение в аргументе {argument}, получено {count}.',
+                  'en': 'exactly one attachment is expected in {argument}, got {count}.'},
+    'two_or_more': {'ru': 'нужно два вложения или больше в аргументе {argument}, получено {count}.',
+                    'en': 'two or more attachments are expected in {argument}, got {count}.'},
+    'bad_argument': {'ru': 'неверный аргумент: {error}', 'en': 'invalid argument: {error}'},
+    'broken': {'ru': 'файл повреждён или не поддерживается ({error}).',
+               'en': 'the file is broken or not supported ({error}).'},
+    'too_heavy': {'ru': 'задача слишком тяжёлая или необычная для обработки: возьмите фрагмент короче и повторите.',
+                  'en': 'the task is too heavy or unusual to process: take a shorter fragment and try again.'},
+    'failed': {'ru': 'обработка не удалась: {error}', 'en': 'processing failed: {error}'},
+    'not_decodable': {'ru': '{name}: кадры этого видео не читаются (нужен H.264 8 бит 4:2:0); звук и субтитры '
+                            'доступны тулами video_extract_audio и video_subtitles.',
+                      'en': '{name}: the frames of this video cannot be decoded (H.264 8-bit 4:2:0 is needed); the '
+                            'audio and subtitles are available through video_extract_audio and video_subtitles.'},
+    'no_audio_track': {'ru': '{name}: звуковой дорожки {track} нет (всего читаемых дорожек: {count}).',
+                       'en': '{name}: there is no audio track {track} (readable audio tracks: {count}).'},
+    'too_many_frames': {'ru': 'кадров вышло {count}, за вызов можно не больше {limit}: увеличьте шаг или сузьте '
+                              'фрагмент.',
+                        'en': '{count} frames requested, at most {limit} per call: increase the step or narrow the '
+                              'fragment.'},
+    'to_or_length': {'ru': 'нужно ровно одно из двух: to (конец куска) или length (длина куска).',
+                     'en': 'give exactly one of the two: to (the end of the piece) or length (its length).'},
+    'empty_result': {'ru': 'после операции звука не осталось.', 'en': 'no audio is left after the operation.'},
+    'no_subtitles': {'ru': 'реплик в этом фрагменте нет.', 'en': 'there are no subtitle lines in this fragment.'},
+    'no_dtmf': {'ru': 'сигналов DTMF не найдено.', 'en': 'no DTMF tones found.'},
+    'audio_info': {'ru': 'формат: {format}; длительность: {duration}; частота: {rate} Гц; каналов: {channels}; '
+                         'формат отсчёта: {sample_format}; битрейт: {bitrate} кбит/с; пик: {peak} дБ; среднее: {mean} '
+                         'дБ; тишина: {silence}%',
+                   'en': 'format: {format}; duration: {duration}; sample rate: {rate} Hz; channels: {channels}; '
+                         'sample format: {sample_format}; bitrate: {bitrate} kbit/s; peak: {peak} dB; mean: {mean} '
+                         'dB; silence: {silence}%'},
+    'video_info': {'ru': 'контейнер: {container}; длительность: {duration}; кадр: {width}x{height}; частота кадров: '
+                         '{fps}; кадров: {frames}; кадры читаются: {decodable}; дорожки: {tracks}',
+                   'en': 'container: {container}; duration: {duration}; frame: {width}x{height}; frame rate: {fps}; '
+                         'frames: {frames}; frames decodable: {decodable}; tracks: {tracks}'},
+    'no_files_door': {'ru': 'файлы недоступны: нет модуля ролей, чтобы выдать права на {tool}; дайте звук или видео '
+                            'вложением.',
+                      'en': 'files are not available: there is no roles module to grant rights on {tool}; give the '
+                            'audio or video as an attachment.'},
+    'file_tool_failed': {'ru': '{tool} не удался: {error}', 'en': '{tool} failed: {error}'},
+    'written': {'ru': 'записано: {path} ({size} байт)', 'en': 'written: {path} ({size} bytes)'},
+    'path_or_attachment': {'ru': 'нужно ровно одно из двух: вложение в {argument} или путь к файлу в path.',
+                           'en': 'give exactly one of the two: an attachment in {argument} or a file path in path.'},
+    'yes': {'ru': 'да', 'en': 'yes'},
+    'no': {'ru': 'нет', 'en': 'no'},
+    'not_supported': {'ru': 'не поддержан', 'en': 'not supported'},
+    'silence_line': {'ru': '{start} – {end}: {kind}', 'en': '{start} – {end}: {kind}'},
+    'silence': {'ru': 'тишина', 'en': 'silence'},
+    'sound': {'ru': 'звук', 'en': 'sound'},
+    'spectrum_head': {'ru': 'доминирующая частота: {dominant} Гц; спектр (Гц: дБ):',
+                      'en': 'dominant frequency: {dominant} Hz; spectrum (Hz: dB):'},
+}
+
+
+def language():
+    found, value = state.CTX.kernel_global_try_get_atomic(LANGUAGE_VARIABLE)
+    return value if found and value in ('ru', 'en') else DEFAULT_LANGUAGE
+
+
+def text(key, **values):
+    entry = TEXTS[key]
+    return entry.get(language(), entry[DEFAULT_LANGUAGE]).format(**values)

@@ -63,14 +63,16 @@ async def _port_released(port):
     await previous.stopped.wait(sane)
 
 
-async def run(config, *, fresh):
-    """Поднять сервер конфигом и жить; `fresh` — первый старт (ссылка в ленту, браузер), иначе рестарт обвязки."""
+async def run(config, *, fresh, wait_port=False):
+    """Поднять сервер конфигом и жить; `fresh` — первый старт (ссылка в ленту, браузер), иначе рестарт обвязки.
+    `wait_port` — тело воскрешения из снимка: прежний сервер этого процесса на том же порту ещё может гаснуть (ядро
+    стартует новое тело, пока старое отменяется), — сначала дождаться порта."""
     ctx = state.CTX
     activity = ctx.kernel_get_current_activity_atomic()
     activity_id = activity.id
     server = GuiServer(ctx, config, state.SETTINGS, activity_id, activity.room_id)
     try:
-        if not fresh:
+        if wait_port:
             await _port_released(config.port)
         try:
             await server.start()
@@ -99,12 +101,21 @@ def _open_browser(url):
 
 
 async def body(port, bind, open_browser, tls_cert=None, tls_key=None, users=None, context=None):
+    return await _launch(port, bind, open_browser, tls_cert, tls_key, users, wait_port=False)
+
+
+async def resume(port, bind, open_browser, tls_cert=None, tls_key=None, users=None, context=None):
+    """Тело воскрешения без состояния тула (снимок снят до старта сервера): как первый старт, но порт — дождаться."""
+    return await _launch(port, bind, open_browser, tls_cert, tls_key, users, wait_port=True)
+
+
+async def _launch(port, bind, open_browser, tls_cert, tls_key, users, *, wait_port):
     config, refusal = build(port, bind, open_browser, tls_cert, tls_key, users)
     if refusal:
         return refusal
     if not config.users:
         config = config.with_auto_token(await auth.auto_token(state.CTX))
-    return await run(config, fresh=True)
+    return await run(config, fresh=True, wait_port=wait_port)
 
 
 def _argument(name, ru, en, *, default=None, secret=False):
@@ -116,6 +127,9 @@ def descriptor(settings):
     server = settings.server
     return dict(
         name=NAME,
+        # операторский слой работает на паузе (арх gui §8б; перечень APPENDIX_pause_aware_tools.md): ядро не держит
+        # старт тела сервера на паузе — ни при первом запуске, ни при воскрешении из снимка
+        pause_aware=True,
         description={
             'ru': 'Поднять веб-интерфейс системы для человека: сервер в браузер с живой картиной мира и руками для '
                   'действий. Живёт, пока его не остановят. Ответ — ссылка для браузера с паролем.',

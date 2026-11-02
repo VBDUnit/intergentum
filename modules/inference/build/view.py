@@ -80,17 +80,17 @@ def plain_text(message, forms=None):
 
 
 def content(message, forms=None):
-    """Содержимое реплики «мира»: строка без нативных вложений, иначе список частей."""
+    """Содержимое реплики «мира»: строка без нативных вложений, иначе список частей. Бинарный чанк в тексте — его
+    видимое имя на своём месте (арх §7.4, инвариант для всех семейств: имя ставит сборка, не адаптер); нативное
+    вложение — частью сразу за своим именем."""
     parts = []
     texts = []
     for chunk in message.chunks:
         form = forms.get(str(chunk.id)) if forms else None
         if form is not None and form.kind == FORM_NATIVE:
-            if form.note:
-                texts.append(form.note)
-            if texts:
-                parts.append({'type': 'text', 'text': '\n'.join(texts)})
-                texts = []
+            texts.append(chunk_text(chunk, forms))
+            parts.append({'type': 'text', 'text': '\n'.join(texts)})
+            texts = []
             parts.append({'type': form.media_type.split('/', 1)[0], 'media_type': form.media_type, 'data': form.data,
                           'name': form.name})
             continue

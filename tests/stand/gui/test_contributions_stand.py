@@ -195,6 +195,27 @@ class MenuTest(ContributionsCase):
         self.assertEqual((status, value), ('done', {'error': None}), 'модуль печатает вызов через action')
         self.assertIn('printed by probe', self.bodies(self.kernel, self.agent_id))
 
+    async def test_clicks_go_to_the_journal_in_module_state(self):
+        """Нажатия пунктов меню — в журнале действий, который модуль отдаёт в своём состоянии для кадров: I — весь,
+        P — только новое для этого контекста захвата (письмо сессии модулей 02.11)."""
+        main = importlib.import_module('modules.gui.main')
+        before = (main.get_i_state(None, None, ()) or {}).get('journal', [])
+        await self.done('activity_menu_click', activity=self.agent_id.value, module=PROBE, item='poke')
+        await self.done('activity_menu_click', activity=self.agent_id.value, module=PROBE, item='refuse')
+        first = main.get_i_state(None, None, ())
+        rows = first['journal'][len(before):]
+        self.assertEqual([(row['kind'], row['module'], row['item'], row['activity'], row['error']) for row in rows],
+                         [('activity_menu', PROBE, 'poke', self.agent_id.value, None),
+                          ('activity_menu', PROBE, 'refuse', self.agent_id.value, 'refused by probe')])
+        self.assertEqual(rows[0]['gui'], self.activity_id.value)
+        self.assertIsNone(main.get_p_state(None, None, (), first, ()), 'нового нет — P пуст')
+        await self.done('activity_menu_click', activity=self.agent_id.value, module=PROBE, item='printed')
+        delta = main.get_p_state(None, None, (), first, ())
+        self.assertEqual([row['item'] for row in delta['journal']], ['printed'], 'P — только новое')
+        self.assertIsNone(main.get_p_state(None, None, (), first, (delta,)), 'уже отдано этому контексту')
+        other = main.get_p_state(None, None, (), None, ())
+        self.assertIn('printed', [row['item'] for row in other['journal']], 'другой контекст получает своё')
+
     async def test_finish_now_deletes_through_the_kernel_handle(self):
         self.assertEqual(await self.done('activity_menu_click', activity=self.agent_id.value, module=MODULE,
                                          item='finish_now'), {'error': None})

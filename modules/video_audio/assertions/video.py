@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Утверждения о видео (арх §11): декодируется ли, есть ли субтитры, длительность и размер, ролик в пределах модели.
+
+Сведения ролика — анализатор модуля `analyzer_video_info` в пуле воркеров: чтобы узнать кодек, размер и длительность,
+надо разобрать контейнер (оглавление mp4 бывает в конце файла), а разбирать чужой контейнер в процессе системы нельзя.
+Поэтому утверждения о видео — асинхронные (составные с `kit.fetch`); распознавание (`video.is_content`) —
+синхронное, по шапке. CANON-QUESTION: арх §11 отмечает их синхронными (вопрос в отчёте захода)."""
+from kernel.rules import AssertionParameter
+from kernel.rules.kit import NOT_READY, fail, fetch
+from modules.video_audio import formats, state
+from modules.video_audio.assertions.common import chunks_of, not_a_chunk, prose
+
+P = AssertionParameter
+INNER = P('inner', 'assertion')
+
+
+async def info_async(chunk):
+    return await state.CTX.kernel_get_effector_atomic('analyzer_video_info').invoke_async(chunk)
+
+
+def _info(chunk):
+    return fetch(lambda: NOT_READY, lambda: info_async(chunk), 'analyzer_video_info')
+
+
+def _flag(key, ru, en):
+    def body(argument, ctx=None):
+        chunks = chunks_of(argument)
+        if chunks is None:
+            return not_a_chunk(argument, ctx)
+        for chunk in chunks:
+            info = yield _info(chunk)
+            if not info[key]:
+                return fail(ctx, f'{chunk.visible_name}: {ru}', f'{chunk.visible_name}: {en}')
+        return True
+    body.__name__ = f'{key}_body'
+    return body
+
+
+def _measure(key, scale=1.0):
+    def body(argument, inner, ctx=None):
+        chunks = chunks_of(argument)
+        if chunks is None:
+            return not_a_chunk(argument, ctx)
+        for chunk in chunks:
+            info = yield _info(chunk)
+            if info['error']:
+                raise ValueError(f'{chunk.visible_name}: the container is not readable ({info["error"]})')
+            result = yield inner(info[key] * scale if scale != 1.0 else info[key])
+            if result is not True:
+                return result
+        return True
+    body.__name__ = f'{key}_body'
+    return body
+
+
+LIMIT_KEYS = ('formats', 'max_duration_sec', 'max_side', 'max_bytes')
+
+
+def model_limits(policy):
+    """Пределы ролика текущей модели: `model.limits.video` словаря политики, недостающее — `[limits_video]`."""
+    defaults = state.SETTINGS.limits_video
+    model = policy.get('model') if isinstance(policy.get('model'), dict) else {}
+    limits = model.get('limits') if isinstance(model.get('limits'), dict) else {}
+    given = limits.get('video') if isinstance(limits.get('video'), dict) else {}
+    made = {}
+    for key in LIMIT_KEYS:
+        value = given.get(key)
+        if key == 'formats':
+            made[key] = [str(v) for v in value] if isinstance(value, (list, tuple)) else list(defaults.formats)
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            made[key] = int(value)
+        else:
+            made[key] = getattr(defaults, key)
+    return made
+
+
+def within_model_limits(argument, ctx=None):
+    """Ролик в пределах модели (арх §11): формат — из списка модели (по байтам), длительность, большая сторона кадра,
+    вес; предел 0 — без предела. Кодек не проверяет: кодек — ограничение нашей либы, не модели (арх §6)."""
+    if not isinstance(argument, dict) or argument.get('chunk') is None:
+        return fail(ctx, 'нужен словарь политики с чанком', 'a policy dictionary with a chunk is required')
+    chunk = argument['chunk']
+    if chunks_of(chunk) is None:
+        return not_a_chunk(chunk, ctx)
+    limits = model_limits(argument)
+    hint = argument.get('type') if argument.get('type') in formats.VIDEO_HINTS else chunk.type_hint
+    if limits['formats'] and hint not in limits['formats']:
+        return fail(ctx, f'{chunk.visible_name}: формат {hint} модель не ест',
+                    f'{chunk.visible_name}: the model does not take {hint}')
+    if limits['max_bytes'] > 0 and chunk.size > limits['max_bytes']:
+        return fail(ctx, f'{chunk.visible_name}: вес {chunk.size} байт больше предела модели {limits["max_bytes"]}',
+                    f'{chunk.visible_name}: the weight {chunk.size} bytes is over the model limit '
+                    f'{limits["max_bytes"]}')
+    info = yield _info(chunk)
+    if info['error']:
+        return fail(ctx, f'{chunk.visible_name}: контейнер не разбирается ({info["error"]})',
+                    f'{chunk.visible_name}: the container is not readable ({info["error"]})')
+    if limits['max_duration_sec'] > 0 and info['duration_s'] > limits['max_duration_sec']:
+        return fail(ctx, f'{chunk.visible_name}: длительность {info["duration_s"]:.1f} с больше предела модели '
+                         f'{limits["max_duration_sec"]} с',
+                    f'{chunk.visible_name}: the duration {info["duration_s"]:.1f} s is over the model limit '
+                    f'{limits["max_duration_sec"]} s')
+    side = max(info['width_px'], info['height_px'])
+    if limits['max_side'] > 0 and side > limits['max_side']:
+        return fail(ctx, f'{chunk.visible_name}: сторона кадра {side} больше предела модели {limits["max_side"]}',
+                    f'{chunk.visible_name}: the frame side {side} is over the model limit {limits["max_side"]}')
+    return True
+
+
+def _awaits(name, body, schema, ru, en, description):
+    return dict(name=name, body=body, schema=schema, sync_allowed=False, awaits=True, description=description,
+                prose=prose(ru, en))
+
+
+def assertions():
+    return [
+        _awaits('video.is_decodable', _flag('is_decodable', 'кадры не читаются (кодек не H.264 8 бит 4:2:0 или '
+                                                            'нет видеодорожки)',
+                                            'the frames cannot be decoded (not H.264 8-bit 4:2:0, or no video '
+                                            'track)'), (),
+                'кадры видео читаются', 'the video frames can be decoded',
+                'видео H.264, кадры которого декодирует библиотека модуля'),
+        _awaits('video.has_subtitles', _flag('has_subtitles', 'текстовых субтитров нет', 'there are no text subtitles'),
+                (), 'у видео есть субтитры', 'the video has subtitles', 'есть текстовые субтитры'),
+        _awaits('video.duration', _measure('duration_s', 1000.0), (INNER,),
+                'для длительности видео (мс) верно: {inner}', 'for the video duration (ms): {inner}',
+                'для длительности ролика (мс) верно вложенное'),
+        _awaits('video.width', _measure('width_px'), (INNER,), 'для ширины кадра верно: {inner}',
+                'for the frame width: {inner}', 'для ширины кадра (пиксели) верно вложенное'),
+        _awaits('video.height', _measure('height_px'), (INNER,), 'для высоты кадра верно: {inner}',
+                'for the frame height: {inner}', 'для высоты кадра (пиксели) верно вложенное'),
+        _awaits('video.within_model_limits', within_model_limits, (), 'ролик в пределах модели',
+                'the video is within the model limits',
+                'над словарём политики инференса: формат, длительность, сторона кадра и вес в пределах '
+                'model.limits.video (пусто — умолчания [limits_video])'),
+    ]

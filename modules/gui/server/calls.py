@@ -36,11 +36,13 @@ ERROR = 'error'
 @dataclasses.dataclass(frozen=True)
 class Outcome:
     """Итог вызова: `status` (`done` / `refused` / `error`), `reason` (код `protocol.md` §7 или `None`), текст ответа
-    тула или отказа, рождённая активность (id текстом или `None`)."""
+    тула или отказа, рождённая активность (id текстом или `None`), не текстовые чанки ответа (тело файла у
+    `read_binary_file` — для команды `fs_read`)."""
     status: str
     reason: str | None
     text: str
     activity: str | None = None
+    chunks: tuple = ()
 
 
 def _meta(message):
@@ -126,7 +128,8 @@ class Calls:
                 if meta.get(NOOP_KEY):
                     outcome = Outcome(REFUSED, 'already', _text(slot))
                 else:
-                    outcome = Outcome(DONE, None, _text(slot), self._born(pending.tool_activity))
+                    outcome = Outcome(DONE, None, _text(slot), self._born(pending.tool_activity),
+                                      tuple(chunk for chunk in slot.chunks if not hasattr(chunk, 'text')))
                 self._resolve(pending, outcome)
             elif not self._ctx.kernel_activity_exists_atomic(pending.tool_activity):
                 pending.idle += 1

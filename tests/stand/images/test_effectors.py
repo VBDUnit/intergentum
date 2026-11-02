@@ -197,6 +197,19 @@ class ProcessingStand(ImagesStandCase):
         self.assertEqual(processing.storyboard_picks(7, 1), [0])
         self.assertEqual(processing.storyboard_caption('{index}/{total} · {time} s', 3, 40, 300), '4/40 · 0.30 s')
 
+    async def test_storyboard_captions_from_frame_captions(self):
+        """Реплики кадров от модуля видео (реестр 120: `frame_captions`) — подпись «время · реплика»; число записей
+        не совпало с числом кадров — шаблон по умолчанию."""
+        from kernel.entities.meta import AREA_GLOBAL
+        processing = __import__('modules.images.effectors.processing', fromlist=['frame_captions'])
+        chunk = await self.decoded(self.gif(3))
+        chunk.meta.set(AREA_GLOBAL, 'frame_captions', [[0.5, 'Hello'], [12.25, ''], [30.0, '  two   words ']])
+        self.assertEqual(processing.frame_captions(chunk, 3), ['0.50 s · Hello', '12.25 s', '30.00 s · two words'])
+        self.assertIsNone(processing.frame_captions(chunk, 4))
+        result = await within(self.effector('processor_image_storyboard').invoke_async(chunk,
+                                                                                        {'canvas_pixels': 200000}))
+        self.assertEqual(self.raw.frame_count(result), 1)
+
     async def test_storyboard_of_a_gif_is_one_still_grid_in_the_canvas(self):
         result = await within(self.effector('processor_image_storyboard').invoke_async(
             await self.decoded(self.gif(40)), {'canvas_pixels': 200000}))

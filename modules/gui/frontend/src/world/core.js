@@ -85,7 +85,7 @@ export function createCore(post) {
       note('info', `макет потока: сценарий ${cfg.scenario || 'calm'}, стриминг ${cfg.streaming || 'changed'}`);
     } else { note('error', `источник ${cfg.kind} неизвестен`); return; }
     // связь с бекендом (есть / нет) — окну сразу, мимо очереди кадров: о пропаже связи кадры не скажут
-    if (source.watchLink) source.watchLink((v) => post({ type: 'link', online: v.online }));
+    if (source.watchLink) source.watchLink((v) => post({ type: 'link', online: v.online, reason: v.reason || null }));
     // уведомления — в той же очереди, что кадры: после кадров, пришедших раньше них
     source.start((u8, pulse) => { queue = queue.then(() => onFrame(u8, pulse)); }, (u8) => { queue = queue.then(() => onNotice(u8)); });
   }

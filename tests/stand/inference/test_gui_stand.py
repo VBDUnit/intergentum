@@ -219,3 +219,48 @@ class WhitelistGuiTest(GuiStandCase):
         self.assertIn('min_p', min_p['note'])
         answer = await self.set(agent, {'sampling.min_p': 0.05}, context=EN)
         self.assertIn('min_p', answer['sampling.min_p'])
+
+
+class StopMenuTest(GuiStandCase):
+    """Пункт меню агента «Остановить генерацию» (решение владельца 02.11): виден, только пока агент генерирует;
+    нажатие останавливает генерацию той же ручкой, что `inference_abort_generation`; ответ модели не повторяется."""
+    SCRIPT = ([{'content': 'one two three four five six seven eight nine ten'}],)
+    EXTRA = {'portion_delay_sec': 0.1}
+    OVERRIDES = {('generation', 'chunk_tokens'): 1}
+
+    async def state(self, agent):
+        with as_module('gui'):
+            return await self.kernel.modules.kernel_call_module_function_async(
+                MODULE, 'gui_activity_menu_state', agent, ['stop'], RU)
+
+    async def click(self, agent):
+        with as_module('gui'):
+            return await self.kernel.modules.kernel_call_module_function_async(
+                MODULE, 'gui_activity_menu_click', agent, 'stop', RU)
+
+    async def test_the_menu_file_parses(self):
+        path = os.path.join(module_set(), MODULE, '.gui', 'activity_menu', 'generation.toml')
+        with open(path, 'rb') as stream:
+            items = tomllib.load(stream)['item']
+        self.assertEqual([(item['id'], item['for']) for item in items], [('stop', ['agent'])])
+        self.assertTrue(all(items[0]['title'].get(language) for language in ('ru', 'en')))
+
+    async def test_the_item_is_seen_only_while_generating_and_stops_it(self):
+        agent = self.agent()
+        self.assertFalse((await self.state(agent))['items']['stop']['visible'], 'агент молчит — пункта нет')
+        self.add(agent, 'hi')
+        await self.wait_for(lambda: self.answers(agent) and self.answers(agent)[0].chunks)
+        self.assertTrue((await self.state(agent))['items']['stop']['visible'], 'генерирует — пункт виден')
+        self.assertIsNone(await self.click(agent))
+        meta = self.meta_of(self.answers(agent)[0])
+        self.assertIs(meta.get('inference.interrupted'), True, 'написанное осталось, помечено прерванным')
+        self.assertFalse((await self.state(agent))['items']['stop']['visible'], 'остановлен — пункта нет')
+        await self.quiet()
+        self.assertEqual(len(self.requests), 1, 'остановка — воля человека: повтора нет')
+        self.add(agent, 'go on')
+        self.assertTrue(await self.wait_for(lambda: len(self.requests) == 2), 'новое сообщение — агент отвечает снова')
+
+    async def test_a_click_without_a_generation_is_a_refusal_text(self):
+        agent = self.agent()
+        text = await self.click(agent)
+        self.assertIn('не генерирует', text)

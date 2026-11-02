@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Пункт «Остановить генерацию» (решение владельца 02.11): агентам, виден, только пока агент генерирует (функция
+# состояния). Нажатие останавливает генерацию: полученное остаётся с меткой «прервано», повторов нет.
+#@ order = 15
+
+[[item]]
+id = "stop"
+title = { ru = "Остановить генерацию", en = "Stop generating" }
+help = { ru = "Агент перестаёт писать текущий ответ: написанное остаётся, помеченное как прерванное. Агент ответит снова, когда в его ленте появится новое сообщение.", en = "The agent stops writing the current answer: what is written stays, marked as interrupted. The agent answers again when a new message appears in its feed." }
+for = ["agent"]

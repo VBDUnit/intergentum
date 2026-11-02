@@ -16,7 +16,7 @@ from kernel.modules import FUNCTION_ASYNC
 from kernel.notifications import SEVERITY_WARNING
 from sync.async_floor import AsyncManualResetEvent
 
-from modules.gui import state
+from modules.gui import journal, state
 from modules.gui.server import channel
 from modules.gui.server.commands import FUNCTION, Refused
 
@@ -189,15 +189,19 @@ class Contracts:
         from modules.gui.server.actions import Action
         from modules.gui.server.custom_tabs import opener
         action = Action(self._server.calls, opener(self._server, command.session, module))
+        error = None
         try:
             error = await self.call(module, MENU_CLICK, activity_id, item_id, self.context(command), action=action)
         except Refused as refusal:
+            error = refusal.text or refusal.reason
             if refusal.reason == 'failed':
                 self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.menu_click_failed',
                                                {'module': module, 'item': item_id})
             raise
         finally:
             action.close()
+            journal.record(journal.ACTIVITY_MENU, command, self._server.activity_id, module=module, item=item_id,
+                           error=error, activity=activity_id.value)
         if error is not None:
             self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.menu_click_failed', {'module': module, 'item': item_id})
         return {'error': error}

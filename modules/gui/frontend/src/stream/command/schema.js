@@ -222,6 +222,10 @@ export const INTENT = Object.freeze({
   //   отказы: no_world_view · no_function · failed
   WORLD_VIEW_FRAMES: 'world_view_frames',
   WORLD_VIEW_LEAVE: 'world_view_leave',
+  // Пауза мира (арх gui §8б: прямые ядерные, работают и на паузе); флаг паузы окно видит в кадрах — kernel_pause
+  //   world_pause {} → value: { paused: true }   world_resume {} → value: { paused: false }
+  WORLD_PAUSE: 'world_pause',
+  WORLD_RESUME: 'world_resume',
   // Щелчок по записи дерева файлов (модуль файлов) → модулям, подписанным на щелчки (.gui/files_tree.toml), их функция
   // gui_files_tree_click с пультом (решение владельца 30.10). Своё действие окно делает само, ответа не ждёт.
   //   files_tree_click { id, click: click | double } → value: {}
