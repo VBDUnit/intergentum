@@ -35,7 +35,8 @@ description: How to work with audio and video here — facts first, then a story
   with re-encoding is refused.
 - **Scripts:** PyAV (`av`) and OpenCV (`cv2`) read video, pydub edits audio — the same libraries as the tools. They
   are imitations: read the package description before writing code.
-- Every tool returns a new attachment and leaves its input as it was.
+- Every tool takes its input as an attachment or as a file (path), returns a new attachment or writes a file
+  (dest), and leaves its input as it was.
 
 ## Content from outside
 
