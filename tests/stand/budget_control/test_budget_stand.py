@@ -260,3 +260,22 @@ class PeriodsTest(BudgetStandCase):
             text = stream.read()
         self.assertTrue(text.startswith('snapshot_time;carrier;path;provider;unit;value;last_reset'))
         self.assertIn(';cloudy;tokens;800;', text)
+
+
+class GuiTest(BudgetStandCase):
+    async def call(self, name, *args):
+        with as_module('gui'):
+            return await self.kernel.modules.kernel_call_module_function_async('budget_control', name, *args)
+
+    async def test_room_tab_writes_articles_and_refuses_nonsense(self):
+        row = {'provider': 'cloudy', 'unit': 'tokens', 'limit': 5000, 'reset': '', 'through': False}
+        answer = await self.call('gui_activity_settings_set', self.room_id, 'budget', {'budgets': [row]}, (), {})
+        self.assertEqual(answer, {'budgets': None})
+        values = await self.call('gui_activity_settings_get', self.room_id, 'budget', {})
+        self.assertEqual([r['article'] for r in values['budgets']['value']], ['cloudy.tokens'])
+        bad = {'provider': '', 'unit': 'tokens', 'limit': 5, 'reset': '', 'through': False}
+        answer = await self.call('gui_activity_settings_set', self.room_id, 'budget', {'budgets': [bad]}, (), {})
+        self.assertIn('additive', answer['budgets'])
+        pressure = await self.call('gui_activity_settings_get', self.agent_id, 'budget_pressure', {})
+        self.assertEqual(pressure['pressure']['value'][0]['holder'], self.room_id.value)
+        self.assertTrue(pressure['pressure']['readonly'])

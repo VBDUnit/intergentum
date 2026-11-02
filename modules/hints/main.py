@@ -20,10 +20,12 @@ def _settings(ctx):
 
 
 def _public_functions(ctx):
-    from kernel.modules.model import FUNCTION_NON_ATOMIC
-    from modules.hints.public import api
+    from kernel.modules.model import FUNCTION_ASYNC, FUNCTION_NON_ATOMIC
+    from modules.hints.public import api, gui
     for name, function, description in api.FUNCTIONS:
         ctx.kernel_register_public_function_atomic(name, function, description, FUNCTION_NON_ATOMIC)
+    for name, function, description in gui.FUNCTIONS:
+        ctx.kernel_register_public_function_atomic(name, function, description, FUNCTION_ASYNC)
 
 
 def _tools(ctx):
@@ -56,13 +58,13 @@ def init(ctx):
 
 
 def unload(ctx):
-    from modules.hints.public import api
+    from modules.hints.public import api, gui
     from modules.hints.tools import reminders
     for subscription in reversed(state.SUBSCRIPTIONS):
         ctx.kernel_unsubscribe_atomic(subscription)
     for descriptor, _body in reversed(reminders.TOOLS):
         ctx.kernel_delete_tool_atomic(descriptor['name'])
-    for name, _function, _description in reversed(api.FUNCTIONS):
+    for name, _function, _description in reversed(api.FUNCTIONS + gui.FUNCTIONS):
         ctx.kernel_unregister_public_function_atomic(name)
     state.reset()
     return None

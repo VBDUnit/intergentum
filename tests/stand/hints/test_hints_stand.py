@@ -197,3 +197,23 @@ class RoomsAndUnloadTest(HintsStandCase):
         for name in ('set_reminder', 'list_reminders_for'):
             self.assertFalse(self.kernel.tools.kernel_tool_exists_atomic(name))
         self.assertEqual(self.notifications(self.kernel, severity='WARNING'), ())
+
+
+class GuiTest(HintsStandCase):
+    async def call(self, name, *args):
+        with as_module('gui'):
+            return await self.kernel.modules.kernel_call_module_function_async('hints', name, *args)
+
+    async def test_tab_adds_changes_and_removes_own_declarations(self):
+        row = {'id': '', 'text': 'mind the format', 'every': '4 messages', 'scope': 'me', 'times': 0}
+        self.assertEqual(await self.call('gui_activity_settings_set', self.agent_id, 'hints',
+                                         {'declarations': [row]}, (), {}), {'declarations': None})
+        rows = (await self.call('gui_activity_settings_get', self.agent_id, 'hints', {}))['declarations']['value']
+        self.assertEqual(len(rows), 1)
+        rows[0]['every'] = '6 messages'
+        await self.call('gui_activity_settings_set', self.agent_id, 'hints', {'declarations': rows}, (), {})
+        rows = (await self.call('gui_activity_settings_get', self.agent_id, 'hints', {}))['declarations']['value']
+        self.assertEqual(rows[0]['every'], '6 messages')
+        await self.call('gui_activity_settings_set', self.agent_id, 'hints', {'declarations': []}, (), {})
+        rows = (await self.call('gui_activity_settings_get', self.agent_id, 'hints', {}))['declarations']['value']
+        self.assertEqual(rows, [])

@@ -76,7 +76,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "56b9bebcdd4e7d3a15b3d3073b0cc3b2"
-"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "fb5f8ba506d28febac028e54db2a627f"
+"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "b2fce5617819ee3ca1845da7e5174e79"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "dc5250e93e86a05377e0031606c35968"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "2f0df760f528637c30acadae035e2aae"
@@ -144,7 +144,7 @@
 "docs_ru/canon/concept/modules/concept_module_process_manager.md" = "74cdbd2253708d29e118575671f93d66"
 "docs_ru/canon/concept/modules/concept_module_processes.md" = "64f5919c4ad2981d23a443e3f1eba545"
 "docs_ru/canon/concept/modules/concept_module_python_scripts.md" = "94d052f4456fc323b83a9faa5c1186a8"
-"docs_ru/canon/concept/modules/concept_module_recognizer.md" = "69b1148803c91d0da23af593fe56946d"
+"docs_ru/canon/concept/modules/concept_module_recognizer.md" = "749118ef724549f5fa21f97a0b00dcbb"
 "docs_ru/canon/concept/modules/concept_module_recorder.md" = "dda992e166eff83fbc7a97098b6e8ecc"
 "docs_ru/canon/concept/modules/concept_module_resource_locks.md" = "b645774c9fb31a05867805a595be43f7"
 "docs_ru/canon/concept/modules/concept_module_roles.md" = "1c395ed0c41cf090fff06ec91674d969"
@@ -1048,4 +1048,9 @@ files = 155
 [[history]]
 date = "2026-11-02"
 verdict = "v26.162: решение владельца 02.11 — 042: утверждение str.as_yaml (строка — YAML схемы core, для разобранного значения — вложенное; ограничение YAML-аргументов тулов по смыслу — calculate.inputs)"
+files = 155
+
+[[history]]
+date = "2026-11-02"
+verdict = "v26.162: решение владельца 02.11 (трасса fir) — распознаватель: замечания обтекаемые, без образца и без перечня дефектов; вопрос — только имена тулов; одно замечание на сообщение модели; дефект foreign_arguments"
 files = 155
