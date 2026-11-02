@@ -102,10 +102,13 @@ def _relative(root, path):
 
 
 def _join(root, parts):
+    """Путь записи в одном виде — с `/`, как корень рабочей папки и как пути тулов (`split_path` / `join_path`);
+    раньше части рабочей папки клеились `os.sep`, и на Windows выходил смешанный `C:/…\\…` (письмо сессии gui 02.11).
+    Родной вид для человека (`\\` на Windows) — забота показывающего."""
+    base = root.path.replace('\\', '/') if root.key == WORKDIR_KEY else root.path
     if not parts:
-        return root.path
-    separator = '/' if root.key != WORKDIR_KEY else os.sep
-    return root.path.rstrip('/\\') + separator + separator.join(parts)
+        return base
+    return base.rstrip('/\\') + '/' + '/'.join(parts)
 
 
 def _root_of_node(node_id):
