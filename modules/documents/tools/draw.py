@@ -14,6 +14,15 @@ from modules.documents.tools.common import (GROUP, GROUP_PLOT, Refusal, argument
                                             flag, integer, parse_yaml, refusing, single)
 
 FORMAT = ('png', 'svg')
+PROJECTIONS_2D = ('rect', 'log', 'polar')
+PROJECTIONS_3D = ('cartesian', 'spherical')
+ECC_LEVELS = ('l', 'm', 'q', 'h')
+BARCODES = ('code128', 'ean13', 'ean8', 'upca')
+#: Ёмкость QR версии 40 (цифровой режим): больше формат не кодирует ни в каком режиме — отказ до библиотеки.
+QR_MAX_CHARS = 7089
+#: Длина данных штрихкода: дальше библиотека считает вход вредным (code128 — «тяжело-честно» 200 символов), а
+#: сканер такую полосу всё равно не прочтёт.
+BARCODE_MAX_CHARS = 200
 #: Поля ряда графика: ключи структуры менеджера — свои, `snake_case` (имена рядов — значением поля `name`).
 SERIES_FIELDS = ('name', 'x', 'y', 'z', 'r', 'theta', 'phi', 'u', 'v', 'yerr', 'y1', 'y2', 'ys', 'values', 'labels')
 
@@ -43,19 +52,20 @@ async def _chart(spec, format):
 @refusing
 async def plot_chart(data, type, projection='rect', format='png', theme='', title='', xlabel='', ylabel=''):
     kind = choice(type, 'type', engine.PLOT_2D)
-    where = choice(projection, 'projection', ('rect', 'log', 'polar'))
+    where = choice(projection, 'projection', PROJECTIONS_2D)
+    look = choice(theme, 'theme', engine.THEMES) if theme.strip() else ''
     values = parse_yaml(data, 'data')
     named = isinstance(values, dict) and any(isinstance(item, dict) and item.get('name')
                                              for item in values.get('series') or ())
     spec = {'kind': '2d', 'type': kind, 'data': _series(values), 'projection': '' if where == 'rect' else where,
-            'theme': theme, 'title': title, 'xlabel': xlabel, 'ylabel': ylabel, 'legend': named}
+            'theme': look, 'title': title, 'xlabel': xlabel, 'ylabel': ylabel, 'legend': named}
     return await _chart(spec, format)
 
 
 @refusing
 async def plot_3d(data, type, projection='cartesian', format='png', title=''):
     kind = choice(type, 'type', engine.PLOT_3D)
-    where = choice(projection, 'projection', ('cartesian', 'spherical'))
+    where = choice(projection, 'projection', PROJECTIONS_3D)
     spec = {'kind': '3d', 'type': kind, 'data': _series(parse_yaml(data, 'data')), 'projection': where,
             'title': title}
     return await _chart(spec, format)
@@ -83,7 +93,8 @@ async def render_formula(formula, format='png', dpi='200'):
 @refusing
 async def generate_qr(data, error_correction='M', version='', module_shape='square', eye_shape='', gradient='',
                       logo='', frame=''):
-    ecc = choice(error_correction, 'error_correction', ('l', 'm', 'q', 'h')).upper()
+    ecc = choice(error_correction, 'error_correction', ECC_LEVELS).upper()
+    _length(data, 'data', QR_MAX_CHARS)
     spec = {'data': data, 'symbology': 'qr', 'ecc': ecc, 'shape': module_shape.strip(), 'eye_shape': eye_shape.strip(),
             'gradient': gradient.strip(), 'frame': frame.strip(),
             'version': integer(version, 'version', 1, 40) if version.strip() else None,
@@ -93,8 +104,14 @@ async def generate_qr(data, error_correction='M', version='', module_shape='squa
 
 @refusing
 async def generate_barcode(data, type='code128'):
-    symbology = choice(type, 'type', ('code128', 'ean13', 'ean8', 'upca'))
+    symbology = choice(type, 'type', BARCODES)
+    _length(data, 'data', BARCODE_MAX_CHARS)
     return await effector('generator_document_code').invoke_async({'data': data, 'symbology': symbology})
+
+
+def _length(value, argument, limit):
+    if len(value) > limit:
+        raise Refusal(texts.text('too_long', argument=argument, limit=limit, count=len(value)))
 
 
 def _region(text):
@@ -120,6 +137,9 @@ async def _photo(chunk):
 @refusing
 async def read_qr(image, region='', max_pixels='1000000', max_version='20', all='false'):
     chunk = await _photo(single(image, 'image'))
+    if chunk.type_hint not in PHOTO_HINTS:
+        # Не снимок — отказ текстом здесь: конвертер пула отказал бы исключением о типе входа.
+        raise Refusal(texts.text('not_image', name=chunk.visible_name))
     made = await effector('converter_document_qr_read').invoke_async(
         chunk, {'region': _region(region), 'max_pixels': integer(max_pixels, 'max_pixels', 10000),
                 'max_version': integer(max_version, 'max_version', 1, 40), 'every': flag(all, 'all')})
@@ -146,8 +166,8 @@ def tools(settings):
              ToolArgument('type', 'text', argument_text('тип графика', 'chart type')),
              ToolArgument('projection', 'text', argument_text('rect, log или polar', 'rect, log or polar'),
                           optional=True, default='rect'), out,
-             ToolArgument('theme', 'text', argument_text('clean, ggplot или fivethirtyeight',
-                                                         'clean, ggplot or fivethirtyeight'), optional=True,
+             ToolArgument('theme', 'text', argument_text('clean, default, ggplot или fivethirtyeight',
+                                                         'clean, default, ggplot or fivethirtyeight'), optional=True,
                           default=plot.default_theme), title,
              ToolArgument('xlabel', 'text', argument_text('подпись оси x', 'x axis label'), optional=True, default=''),
              ToolArgument('ylabel', 'text', argument_text('подпись оси y', 'y axis label'), optional=True,
@@ -190,12 +210,16 @@ def tools(settings):
                           default=str(plot.formula_dpi))), group=GROUP_PLOT),
          render_formula),
         (descriptor('generate_qr', {
-            'ru': 'QR-код → svg. error_correction L, M, Q, H (логотипу нужен H); module_shape — square, rounded, '
-                  'dot, connected; eye_shape — square, rounded, circle; logo — доля окна под логотип 0–0.3. '
-                  'Красивость против читаемости: держите контраст.',
-            'en': 'A QR code → svg. error_correction L, M, Q, H (a logo needs H); module_shape — square, rounded, dot, '
-                  'connected; eye_shape — square, rounded, circle; logo — share of a logo window 0–0.3. Styling '
-                  'fights readability: keep the contrast.'},
+            'ru': 'QR-код → svg. error_correction L, M, Q, H (под окно логотипа лучше H); module_shape — square, '
+                  'rounded, dot, connected; eye_shape — square, rounded, circle; logo — пустое окно в центре под '
+                  'логотип: сторона окна долей стороны кода, 0.01–0.39 (картинку логотипа тул не вставляет); '
+                  'frame — цвет рамки: имя (navy, black) или #rgb, #rrggbb. Красивость против читаемости: держите '
+                  'контраст.',
+            'en': 'A QR code → svg. error_correction L, M, Q, H (H suits a logo window best); module_shape — square, '
+                  'rounded, dot, connected; eye_shape — square, rounded, circle; logo — an empty window in the '
+                  'centre for a logo: its side as a share of the code side, 0.01–0.39 (the tool does not insert a '
+                  'logo picture); frame — the border colour: a name (navy, black) or #rgb, #rrggbb. Styling fights '
+                  'readability: keep the contrast.'},
             (ToolArgument('data', 'text', argument_text('что закодировать', 'what to encode')),
              ToolArgument('error_correction', 'text', argument_text('L, M, Q или H', 'L, M, Q or H'), optional=True,
                           default='M'),
@@ -208,16 +232,19 @@ def tools(settings):
                           default=''),
              ToolArgument('gradient', 'text', argument_text('пресет градиента', 'gradient preset'), optional=True,
                           default=''),
-             ToolArgument('logo', 'text', argument_text('доля окна под логотип', 'logo window share'), optional=True,
-                          default=''),
-             ToolArgument('frame', 'text', argument_text('рамка: square, rounded, circle', 'frame: square, rounded, '
-                                                                                         'circle'), optional=True,
-                          default='')), group=GROUP), generate_qr),
+             ToolArgument('logo', 'text', argument_text('сторона пустого окна под логотип долей стороны кода, '
+                                                        '0.01–0.39', 'side of the empty logo window as a share of '
+                                                                     'the code side, 0.01–0.39'),
+                          optional=True, default=''),
+             ToolArgument('frame', 'text', argument_text('цвет рамки: имя или #rrggbb; пусто — без рамки',
+                                                         'border colour: a name or #rrggbb; empty means no border'),
+                          optional=True, default='')), group=GROUP), generate_qr),
         (descriptor('generate_barcode', {
-            'ru': 'Штрихкод → svg: code128 — буквы и цифры любой длины; ean13 — 12 цифр (+ контрольная); ean8 — '
-                  '7 цифр; upca — 11 цифр.',
-            'en': 'A barcode → svg: code128 — letters and digits of any length; ean13 — 12 digits (+ check digit); '
-                  'ean8 — 7 digits; upca — 11 digits.'},
+            'ru': 'Штрихкод → svg: code128 — латинские буквы, цифры и знаки ASCII (не длиннее 80 символов: '
+                  'длиннее сканер не прочтёт); ean13 — 12 цифр (+ контрольная); ean8 — 7 цифр; upca — 11 цифр.',
+            'en': 'A barcode → svg: code128 — Latin letters, digits and ASCII signs (at most 80 characters: a '
+                  'scanner will not read a longer one); ean13 — 12 digits (+ check digit); ean8 — 7 digits; upca — '
+                  '11 digits.'},
             (ToolArgument('data', 'text', argument_text('что закодировать', 'what to encode')),
              ToolArgument('type', 'text', argument_text('code128, ean13, ean8 или upca', 'code128, ean13, ean8 or upca'),
                           optional=True, default='code128')), group=GROUP), generate_barcode),

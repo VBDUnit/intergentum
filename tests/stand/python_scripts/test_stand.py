@@ -104,6 +104,42 @@ class RunTest(PythonStandCase):
         self.assertEqual(len(binaries), 1)
         self.assertEqual(await binaries[0].read_all_async(), b'\x89PNG')
 
+    async def test_script_output_value_stdout_stderr_chunks(self):
+        # Письмо сессии графов 02.11: ровно один чанк `value` с ровно значением; вывод — `stdout` и `stderr`;
+        # оформление — без метки; текст агенту (чанки через перевод строки) — прежний.
+        _, answer = await self.call(script='import sys\nprint("fine")\nsys.stderr.write("oops\\n")\n"a\\nb"')
+        self.assertEqual(self.script_output(answer, 'value'), ['a\nb'])
+        self.assertEqual(self.script_output(answer, 'stdout'), ['fine\n'])
+        self.assertEqual(self.script_output(answer, 'stderr'), ['oops\n'])
+        self.assertEqual(self.text_of(answer), 'Result:\na\nb\n\n[stdout output]\nfine\n\n\n[stderr diagnostics]\noops\n')
+        for chunk in answer.chunks:
+            if chunk.text not in ('a\nb', 'fine\n', 'oops\n'):
+                self.assertFalse(chunk.meta.pairs(), f'у оформления метки нет: {chunk.text!r}')
+        _, answer = await self.call(script='("кому", "что")')
+        self.assertEqual(self.script_output(answer, 'value'), ['кому\nчто'])
+        for script in ('x = 1', 'b"\\x00"', '[b"\\x00", "t"]', '1 / 0', 'import sys\nsys.exit(2)'):
+            _, answer = await self.call(script=script)
+            self.assertEqual(self.script_output(answer, 'value'), [], script)
+
+    async def test_trimmed_output_is_tagged_and_the_mark_is_apart(self):
+        self.module_state.SETTINGS.limits.max_console_chars = 10
+        _, answer = await self.call(script='print("x" * 50)')
+        self.assertEqual(self.script_output(answer, 'stdout'), ['x' * 10])
+        self.assertIn('trimmed', self.text_of(answer))
+
+    async def test_inputs_arrive_as_variables_unspoiled(self):
+        text = "message: |-\n  раз\n  'два' \"три\"\n  «ёлочки»\nsender: agt_1\nn: 21\nd: {k: [1, 2.5, null]}\n"
+        _, answer = await self.call(script='f"{sender}|{message}|{n * 2}|{d}"', inputs=text)
+        self.assertEqual(self.script_output(answer, 'value'),
+                         ['agt_1|раз\n\'два\' "три"\n«ёлочки»|42|{\'k\': [1, 2.5, None]}'])
+        for inputs, marker in (('x: [1, 2', 'YAML'), ('- 1', 'mapping'), ('2x: 1', '2x'), ('x: !tag y', "'x'"),
+                               ('sfs: 1', "'sfs'")):
+            _, answer = await self.call(script='print("ran")\n1', inputs=inputs)
+            text = self.text_of(answer)
+            self.assertIn('inputs', text)
+            self.assertIn(marker, text)
+            self.assertNotIn('ran', text, 'при отказе скрипт не запускается')
+
     async def test_exit_code(self):
         _, answer = await self.call(script='import sys\nsys.exit(3)')
         self.assertIn('code 3', self.text_of(answer))

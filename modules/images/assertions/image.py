@@ -6,7 +6,8 @@
 Аргумент — чанк (или набор чанков: тогда верно для каждого). Проверяются байты, а не подсказка типа: подсказка бывает
 пустой, лживой и добросовестно неверной. Синхронные читают только шапку (первые килобайты всегда в памяти) —
 показатели берёт `measure`, те же функции, что у анализаторов модуля (одна реализация). Шапка, чей заголовок не влез в
-первые килобайты (длинный EXIF перед размерами jpeg), — третий исход: ошибка проверки с объяснением, не «ложь».
+первые килобайты (длинный EXIF перед размерами jpeg), — у синхронных третий исход: ошибка проверки с объяснением, не
+«ложь»; комбинатор `image.measure` в таком случае дочитывает тело асинхронно.
 Причины провала — словами на языке проверки."""
 from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.rules import AssertionParameter
@@ -246,13 +247,27 @@ def measure_body(argument, measure_name, inner, ctx=None):
         return result
     for chunk in chunks:
         if measure_name in SYNC_MEASURES:
-            value = _measure_value(_measures(chunk), measure_name)
+            # Шапка, чей заголовок не влез в первые килобайты (длинный EXIF перед размерами jpeg), — не ошибка
+            # проверки, а асинхронное дочитывание: так права проверяют стороны любой картинки.
+            value = yield fetch(lambda chunk=chunk: _header_now(chunk, measure_name),
+                                lambda chunk=chunk: _header_later(chunk, measure_name), 'image header')
         else:
             value = yield fetch(lambda: NOT_READY, lambda chunk=chunk: _frames(chunk), 'frame count')
         result = yield inner(value)
         if result is not True:
             return result
     return True
+
+
+def _header_now(chunk, what):
+    try:
+        return _measure_value(measure.of_chunk(chunk), what)
+    except SyncAttemptRefusedError:
+        return NOT_READY
+
+
+async def _header_later(chunk, what):
+    return _measure_value(await measure.of_chunk_async(chunk), what)
 
 
 async def _frames(chunk):

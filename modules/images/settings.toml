@@ -145,3 +145,7 @@ frame_duration_ms = 100
 #@ max = 1.0
 #@ default = 0.3
 watermark_opacity = 0.3
+#@ title = { ru = "Цвет пустого холста", en = "Blank canvas colour" }
+#@ help = { ru = "Умолчание тула image_create_canvas: имя (white), #RRGGBB, #RRGGBBAA, rgb(…) или transparent.", en = "Default of the image_create_canvas tool: a name (white), #RRGGBB, #RRGGBBAA, rgb(…) or transparent." }
+#@ default = "white"
+canvas_color = "white"

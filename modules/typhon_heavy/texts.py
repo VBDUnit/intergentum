@@ -41,6 +41,21 @@ FIXED = {
     'too_many_attachments': {'ru': 'вложений больше, чем можно за один запуск: {count} из {limit}',
                              'en': 'more attachments than one run allows: {count} of {limit}'},
     'refused': {'ru': 'Скрипт не запущен: {reason}.', 'en': 'The script was not run: {reason}.'},
+    'inputs_bad_yaml': {'ru': 'аргумент inputs — не YAML ({error}); передай словарь, например «x: 21»',
+                        'en': 'the inputs argument is not YAML ({error}); pass a mapping, e.g. "x: 21"'},
+    'inputs_not_mapping': {'ru': 'аргумент inputs — YAML-словарь «имя: значение», а пришло: {kind}',
+                           'en': 'the inputs argument must be a YAML mapping "name: value", got: {kind}'},
+    'inputs_bad_name': {'ru': 'ключ inputs {name!r} — не имя переменной: нужны буквы, цифры и «_», не с цифры',
+                        'en': 'the inputs key {name!r} is not a variable name: use letters, digits and "_", not '
+                              'starting with a digit'},
+    'inputs_bad_value': {'ru': 'значение inputs {name!r} нельзя передать скрипту: годятся строки, числа, true/false, '
+                               'null, списки и словари, без тегов YAML',
+                         'en': 'the inputs value {name!r} cannot be passed to the script: use strings, numbers, '
+                               'true/false, null, lists and mappings, without YAML tags'},
+    'inputs_name_taken': {'ru': 'ключ inputs {name!r} совпадает с именем из объявленного пакета — назови переменную '
+                                'иначе',
+                          'en': 'the inputs key {name!r} clashes with a name of a declared package — rename the '
+                                'variable'},
     'package_line': {'ru': '- {name}: {description}', 'en': '- {name}: {description}'},
     'package_name_line': {'ru': '- {name}', 'en': '- {name}'},
     'package_source': {'ru': '- {name} (модуль {module}): {description}', 'en': '- {name} (module {module}): {description}'},

@@ -20,6 +20,10 @@ FILE = ToolArgument('file_path', 'chunks', argument_text('один докуме�
 PAGES = ToolArgument('pages', 'text', argument_text(
     'страницы, слайды или листы: «3», «1-5», «2,4-6»; пусто — весь документ',
     'pages, slides or sheets: "3", "1-5", "2,4-6"; empty means the whole document'), optional=True, default='')
+#: Закрытые наборы значений аргументов (их же перечисляют права ролей: `tools/rights_trees/documents.py`).
+READ_FORMATS = ('markdown', 'html')
+HIDDEN_MODES = ('ignore', 'report', 'extract')
+TABLE_FORMATS = ('markdown', 'csv')
 
 
 async def _pages(chunk, pages):
@@ -30,8 +34,8 @@ async def _pages(chunk, pages):
 @refusing
 async def read_document(file_path, format='markdown', pages='', context='', hidden='ignore'):
     chunk, fmt = await document(file_path)
-    out = choice(format, 'format', ('markdown', 'html'))
-    mode = choice(hidden, 'hidden', ('ignore', 'report', 'extract'))
+    out = choice(format, 'format', READ_FORMATS)
+    mode = choice(hidden, 'hidden', HIDDEN_MODES)
     await _pages(chunk, pages)
     made = await extractor(fmt).invoke_async(chunk, {'part': 'content', 'format': out, 'pages': pages,
                                                      'hidden': mode})
@@ -47,7 +51,7 @@ async def read_document(file_path, format='markdown', pages='', context='', hidd
 @refusing
 async def extract_tables(file_path, pages='', format='markdown'):
     chunk, fmt = await document(file_path)
-    out = choice(format, 'format', ('markdown', 'csv'))
+    out = choice(format, 'format', TABLE_FORMATS)
     await _pages(chunk, pages)
     made = await extractor(fmt).invoke_async(chunk, {'part': 'tables', 'pages': pages, 'table_format': out})
     if not made:

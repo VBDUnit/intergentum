@@ -19,6 +19,9 @@ description: How vector pictures (svg, emf, wmf) behave — svg reaches you as i
 Render it explicitly: `image_render_vector` (alias `image_render_svg`) with an optional `size` such as `800x600`.
 You get a png; look at it. emf and wmf are rendered the same way.
 
+svg you write yourself (a logo, an icon, a simple drawing) needs no file: pass the whole text, from `<svg …>` to
+`</svg>`, in the `svg` argument of the same tool instead of `image`. Give one of the two, never both.
+
 ## Editing
 
 - To change an svg, edit its text and render again to check.

@@ -11,6 +11,7 @@
 Отказы по вине вызвавшего (не звук, кривой аргумент, битый файл, слишком тяжёлая задача) — текстом ответа, не
 исключением (навык tools §15): исключение остаётся для поломки самого тула."""
 import functools
+import math
 import re
 
 from kernel.multimodal import EffectorExecutionError, EffectorRouteError, SyncAttemptRefusedError
@@ -166,6 +167,8 @@ def seconds(value, name, default=None):
         result = float(text)
     except ValueError as error:
         raise ValueError(f'{name}: seconds or hh:mm:ss.ff, got {value!r}') from error
+    if not math.isfinite(result):
+        raise ValueError(f'{name}: seconds or hh:mm:ss.ff, got {value!r}')
     if result < 0:
         raise ValueError(f'{name}: time cannot be negative, got {value!r}')
     return result
@@ -181,6 +184,8 @@ def number(value, name, minimum=None, maximum=None, default=None):
         result = float(text)
     except ValueError as error:
         raise ValueError(f'{name}: a number is expected, got {value!r}') from error
+    if not math.isfinite(result):                       # nan проходит любые сравнения диапазона
+        raise ValueError(f'{name}: a finite number is expected, got {value!r}')
     if minimum is not None and result < minimum or maximum is not None and result > maximum:
         raise ValueError(f'{name}: {minimum}..{maximum}, got {value!r}')
     return result

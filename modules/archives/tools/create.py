@@ -5,16 +5,19 @@
 tar.xz и одиночные gz, bz2, xz.
 
 Файлы с диска — чанками, привязанными к файлу (`kernel_create_binary_chunk_from_file_async(..., want_cold=True)`):
-в память не поднимаются, конвертер читает их окнами. Папки обходятся актом `fs.dir.list`. Пусто `dest` — архив
-вложением к ответу; `dest` — файлом на диске (потоковые акты, временный файл и переименование). Снапшот: в ленту —
-рестарт, на диск — обрыв."""
+в память не поднимаются, конвертер читает их окнами. Пути `paths` и `dest` — только в рабочей папке или на
+виртуальном диске (арх §7), иначе отказ текстом. Папки обходятся актом `fs.dir.list`; символьная ссылка внутри папки
+проходится, только если ведёт в рабочую папку или на виртуальный диск, и каждая настоящая папка упаковывается один раз
+(петли ссылок не ходят по кругу) — остальное называется в ответе. Имена членов проверяются до сборки (`scan_name`
+либы, повторы): опасное или повторное имя — отказ текстом. Пусто `dest` — архив вложением к ответу; `dest` — файлом
+на диске (потоковые акты, временный файл и переименование). Снапшот: в ленту — рестарт, на диск — обрыв."""
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.tools import ToolArgument
 from modules.archives import engine, state, texts
 from modules.archives.effectors.pack import BY_FORMAT
-from modules.archives.tools.common import (Refusal, argument_text, choice, descriptor, destination, effector, exists,
-                                           file_chunk, flag, info, lines, list_dir, refusing, run_effector,
-                                           write_chunk)
+from modules.archives.tools.common import (Refusal, allowed, argument_text, choice, descriptor, destination, effector,
+                                           exists, file_chunk, flag, info, is_link, lines, list_dir, place, refusing,
+                                           run_effector, write_chunk)
 
 SINGLE = ('gz', 'bz2', 'xz')
 
@@ -24,19 +27,82 @@ def _mtime(found):
     return int(modified.timestamp()) if modified is not None else None
 
 
-async def _gather_path(path, arcname, items, dirs):
-    """Файл или папка с диска → члены (`(имя, чанк, время)`) и пустые папки."""
+class _Walk:
+    """Обход путей одного вызова: члены, пустые папки, уже упакованные настоящие папки, отложенные ссылки, не
+    пройденные ссылки."""
+
+    def __init__(self):
+        self.items, self.dirs, self.seen, self.links, self.skipped = [], [], set(), [], []
+
+
+async def _gather_path(path, arcname, walk):
+    """Файл или папка с диска (`path` — канонический: ссылок в нём нет) → члены (`(имя, чанк, время)`) и пустые
+    папки. Символьные ссылки внутри папки откладываются (`_follow_links`): сначала обходится настоящее дерево, и
+    настоящая папка попадает в архив под своим именем, а не под именем ссылки на неё. Настоящая папка — один раз на
+    вызов."""
     found = await info(path)
     if not found.is_dir:
         chunk = await file_chunk(path, engine.split_name(arcname)[1] or 'bin')
-        items.append((arcname, chunk, _mtime(found)))
+        walk.items.append((arcname, chunk, _mtime(found)))
         return
+    if path in walk.seen:
+        walk.skipped.append(arcname)
+        return
+    walk.seen.add(path)
     entries = await list_dir(path)
     if not entries:
-        dirs.append(arcname)
+        walk.dirs.append(arcname)
     for entry in sorted(entries, key=lambda item: item.name):
         child = path.rstrip('/\\') + '/' + entry.name
-        await _gather_path(child, arcname.rstrip('/') + '/' + entry.name, items, dirs)
+        name = arcname.rstrip('/') + '/' + entry.name
+        if await is_link(child):
+            walk.links.append((name, child))
+            continue
+        await _gather_path(child, name, walk)
+
+
+async def _follow_links(walk):
+    """Отложенные ссылки — по канонической цели, если та в рабочей папке или на виртуальном диске и (папка) ещё не
+    упакована; иначе — имя в ответ. Каждая настоящая папка входит один раз, поэтому петля ссылок конечна."""
+    while walk.links:
+        name, link = walk.links.pop(0)
+        target = await _link_target(link)
+        if target is None:
+            walk.skipped.append(name)
+            continue
+        await _gather_path(target, name, walk)
+
+
+async def _link_target(link):
+    """Каноническая цель ссылки, если она в рабочей папке или на виртуальном диске; иначе (наружу, битая, петля
+    развёртки) — `None`."""
+    try:
+        target = destination(link)
+    except Refusal:
+        return None
+    if not await exists(target) or not await allowed(target):
+        return None
+    return target
+
+
+def _check_names(items, dirs):
+    """Имена членов и пустых папок до сборки — как их проверит библиотека (`scan_name`, повтор имени файла): опасное
+    или повторное — отказ текстом, а не ошибка тула."""
+    for name in dirs:
+        _check_name(name)
+    taken = set()
+    for name, _chunk, _time in items:
+        _check_name(name)
+        safe = engine.safe_name(name)
+        if safe in taken:
+            raise Refusal(texts.text('duplicate_name', name=safe))
+        taken.add(safe)
+
+
+def _check_name(name):
+    code = engine.unsafe_reason(name)
+    if code is not None:
+        raise Refusal(texts.text('bad_name', name=name, reason=texts.reason(code)))
 
 
 def _name_of(stem, fmt):
@@ -53,19 +119,24 @@ async def archive_create(files=None, paths='', names='', format=None, dest='', o
     total = len(files or ()) + len(sources)
     if given and len(given) != total:
         raise Refusal(texts.text('names_count', names=len(given), count=total))
-    items, dirs = [], []
+    to_disk = (dest or '').strip()
+    target = await place(to_disk) if to_disk else None
+    walk = _Walk()
     for index, chunk in enumerate(files or ()):
-        items.append((given[index] if given else chunk.visible_name, chunk, None))
-    for offset, source in enumerate(sources):
-        path = destination(source)
+        walk.items.append((given[index] if given else chunk.visible_name, chunk, None))
+    places = [await place(source) for source in sources]       # все места — до чтения: путь наружу — отказ сразу
+    for offset, (source, path) in enumerate(zip(sources, places)):
         if not await exists(path):
             raise Refusal(texts.text('no_path', path=source))
         arcname = given[len(files or ()) + offset] if given else path.replace('\\', '/').rstrip('/').rsplit('/', 1)[-1]
-        await _gather_path(path, arcname, items, dirs)
+        await _gather_path(path, arcname, walk)
+    await _follow_links(walk)
+    items, dirs = walk.items, walk.dirs
     if not items:
         raise Refusal(texts.text('nothing_to_pack'))
     if fmt in SINGLE and (len(items) != 1 or dirs):
         raise Refusal(texts.text('one_member', format=fmt, count=len(items) + len(dirs)))
+    _check_names(items, dirs)
     part, _hint, _extension = BY_FORMAT[fmt]
     stem = engine.split_name(items[0][0])[0] if len(items) == 1 and not dirs else 'archive'
     try:
@@ -76,16 +147,15 @@ async def archive_create(files=None, paths='', names='', format=None, dest='', o
     made = await run_effector(chunks[0], effector(f'converter_pack_{part}'), chunks, {
         'names': [name for name, _chunk, _time in items], 'mtimes': [mtime for _n, _c, mtime in items],
         'dirs': dirs, 'identifier': identifier})
-    to_disk = (dest or '').strip()
-    if not to_disk:
-        return texts.text('created_feed', format=fmt, count=len(items), size=made.size), made
-    target = destination(to_disk)
+    skipped = ('\n' + texts.text('skipped_links', names=', '.join(walk.skipped))) if walk.skipped else ''
+    if target is None:
+        return texts.text('created_feed', format=fmt, count=len(items), size=made.size) + skipped, made
     write_over = flag(overwrite, 'overwrite', state.SETTINGS.extract.default_overwrite)
     try:
         await write_chunk(made, target, write_over)
     except FileExistsError:
         raise Refusal(texts.text('exists', dest=target)) from None
-    return texts.text('created_disk', format=fmt, dest=target, count=len(items), size=made.size)
+    return texts.text('created_disk', format=fmt, dest=target, count=len(items), size=made.size) + skipped
 
 
 def tools(settings):

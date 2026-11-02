@@ -7,7 +7,7 @@ name = "shell_commands"
 
 [pool]
 #@ title = { ru = "Одновременных команд", en = "Concurrent commands" }
-#@ help = { ru = "Сколько команд оболочки идут одновременно. Сверх потолка вызовы ждут очереди в пределах таймаута тула. От 1 до 64.", en = "How many shell commands run at once. Above the cap calls wait in a queue within the tool timeout. From 1 to 64." }
+#@ help = { ru = "Сколько команд оболочки и программ (оба тула вместе) идут одновременно. Сверх потолка вызовы ждут очереди в пределах таймаута тула. От 1 до 64.", en = "How many shell commands and programs (both tools together) run at once. Above the cap calls wait in a queue within the tool timeout. From 1 to 64." }
 #@ default = 4
 max_concurrent = 4
 
@@ -26,8 +26,8 @@ allow_wsl = true
 extra = []
 
 [limits]
-#@ title = { ru = "Таймаут тула run_shell_command_full, секунд", en = "Timeout of run_shell_command_full, seconds" }
-#@ help = { ru = "Значение, объявляемое менеджеру тулов; оператор переопределяет его в [tool_timeouts]. Команды бывают долгими (сборки, установки). От 10 до 86400.", en = "The value declared to the tool manager; the operator overrides it in [tool_timeouts]. Commands can be long (builds, installs). From 10 to 86400." }
+#@ title = { ru = "Таймаут тулов run_shell_command_full и run_process, секунд", en = "Timeout of run_shell_command_full and run_process, seconds" }
+#@ help = { ru = "Значение, объявляемое менеджеру тулов для обоих тулов; оператор переопределяет его в [tool_timeouts] по имени тула. Команды и программы бывают долгими (сборки, установки). От 10 до 86400.", en = "The value declared to the tool manager for both tools; the operator overrides it in [tool_timeouts] by tool name. Commands and programs can be long (builds, installs). From 10 to 86400." }
 #@ default = 600
 tool_timeout_sec = 600
 #@ title = { ru = "Потолок вывода в ответе, символов", en = "Output cap in the answer, characters" }

@@ -11,6 +11,7 @@ import os
 import shutil
 import tempfile
 
+from kernel.entities.meta import AREA_GLOBAL
 from tests._support.module_packages import load_modules
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
@@ -100,6 +101,12 @@ class PythonStandCase(ToolsAsyncContractCase):
     def binaries_of(message):
         chunks = message.chunks if hasattr(message, 'chunks') else message.chunks_non_atomic()
         return [chunk for chunk in chunks if not hasattr(chunk, 'text')]
+
+    @staticmethod
+    def script_output(message, kind):
+        """Тексты чанков сообщения с глобальной меткой `script_output` = `kind` (письмо сессии графов 02.11)."""
+        return [chunk.text for chunk in message.chunks
+                if chunk.meta.try_get(AREA_GLOBAL, 'script_output') == (True, kind)]
 
     @staticmethod
     def meta_of(message, name):

@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Запуск команды оболочки и возка текста (арх §10, II.7): всё, что пересекает границу процесса, — актами.
+"""Запуск процесса и возка текста (арх §10, II.7): всё, что пересекает границу процесса, — актами. Общий для обоих
+тулов модуля: `run_shell_command_full` приносит argv оболочки, `run_process` — argv программы (письмо сессии графов
+02.11).
 
 Процесс поднимается `proc.spawn` в своей группе (`new_group=True`): тогда снятие по таймауту убивает и потомков
-(`proc.kill(tree=True)`). Вход закрывается сразу (`stdio.close`): аргумента ввода у тула нет, иначе команда, ждущая
-ввода, висела бы до таймаута (В6). Два потока вывода читаются параллельно задачами-насосами (`stdio.read.*`),
+(`proc.kill(tree=True)`). Вход: без аргумента `stdin` закрывается сразу (`stdio.close`), иначе команда, ждущая ввода,
+висела бы до таймаута (В6); с аргументом — текст уходит процессу задачей-питателем (`stdio.write` порциями, в
+кодировке локали, как и вывод), затем вход закрывается. Питатель — отдельная задача, а не шаг перед ожиданием: процесс
+читает вход и одновременно пишет вывод, и запись большого входа, пока никто не читает вывод, встала бы взаимно. Два
+потока вывода читаются параллельно задачами-насосами (`stdio.read.*`),
 декодируются по локали с заменой битых байт и идут в ленту тула по мере поступления — stdout как есть, stderr с
 пометкой, чтобы агент отличил результат от диагностики (II.3.2). Для ответа тула вывод копится в ограниченный
 накопитель (голова и хвост с пометкой в середине — §II.7, В5); полный вывод остаётся в ленте тула.
@@ -74,24 +79,26 @@ class Accumulator:
         elif self.tail_cap:
             self.tail = (self.tail + text)[-self.tail_cap:]
 
-    def render(self, marker):
-        """`(текст, обрезан ли)` для ответа тула."""
+    def pieces(self):
+        """`(куски вывода, обрезан ли)` для меченых чанков ответа: без обрезки — один кусок, с обрезкой — голова и хвост
+        порознь (пометка обрезки — чужой текст, ей место в своём чанке между ними); пустые куски выброшены."""
         if self.limit == 0:
-            return '', self.total > 0
+            return (), self.total > 0
         if not self.overflow:
-            return self.buf, False
-        return self.head + marker + self.tail, True
+            return tuple(piece for piece in (self.buf,) if piece), False
+        return tuple(piece for piece in (self.head, self.tail) if piece), True
 
 
 class Execution:
     """Один запуск команды: процесс, два насоса вывода, накопители ответа, снятие."""
 
-    def __init__(self, ctx, activity_id, argv, cwd, encoding, output_limit):
+    def __init__(self, ctx, activity_id, argv, cwd, encoding, output_limit, stdin_data=None):
         self._ctx = ctx
         self._activity_id = activity_id
         self._argv = argv
         self._cwd = cwd
         self._encoding = encoding
+        self._stdin_data = stdin_data               # байты на вход процессу или None — вход закрыть сразу
         self._talons = None
         self._readers = []
         self._terminated = False
@@ -136,8 +143,29 @@ class Execution:
             if state.alive():
                 await self._act(act_names.STDIO_READ_FINISH_ACT_NAME).run_async(reader)
 
+    async def _feed(self, data):
+        """Единственный писатель входа процесса: байты порциями (каждая — один акт со своим дедлайном), затем вход
+        закрывается. Процесс закрыл вход, не дочитав (`head`, программа, которой вход не нужен), — это обычная
+        семантика трубы, а не сбой: остаток не нужен никому, вход закрывается так же."""
+        try:
+            for start in range(0, len(data), PUMP_CHUNK):
+                if not state.alive():
+                    return
+                await self._act(act_names.STDIO_WRITE_ACT_NAME).run_async(self._talons.stdin,
+                                                                         data[start:start + PUMP_CHUNK])
+        except BrokenPipeError:
+            pass
+        self._close_stdin()
+
+    def _close_stdin(self):
+        """Закрыть вход процесса (синхронный акт — миллисекунды). Повторное закрытие своего талона — тихий успех акта:
+        вход закрывают и питатель (дописав), и `terminate` (на любом пути снятия)."""
+        if state.alive():
+            self._act(act_names.STDIO_CLOSE_ACT_NAME).run(self._talons.stdin)
+
     async def start(self):
-        """Поднять процесс в своей группе, закрыть вход, пустить насосы. Сбой запуска — `started=False` и причина."""
+        """Поднять процесс в своей группе, пустить насосы, закрыть вход сразу или пустить питателя входа. Сбой запуска
+        — `started=False` и причина."""
         try:
             # Синхронный акт, а не двойник `_async`: отмена ожидания двойника прерывает лишь ожидание, а процесс в
             # потоке пула рождается всё равно — талоны пропали бы, и процесс некому было бы снять (найдено стендом
@@ -147,13 +175,17 @@ class Execution:
             self.launch_error = str(error)
             return False
         self.started = True
-        await self._act(act_names.async_twin(act_names.STDIO_CLOSE_ACT_NAME)).run_async(self._talons.stdin)
+        if not self._stdin_data:
+            await self._act(act_names.async_twin(act_names.STDIO_CLOSE_ACT_NAME)).run_async(self._talons.stdin)
         self._readers = [
             self._ctx.kernel_spawn_task_non_atomic(self._pump, self._talons.stdout, False, name='оболочка: stdout',
                                                    awaited=True),
             self._ctx.kernel_spawn_task_non_atomic(self._pump, self._talons.stderr, True, name='оболочка: stderr',
                                                    awaited=True),
         ]
+        if self._stdin_data:
+            self._readers.append(self._ctx.kernel_spawn_task_non_atomic(self._feed, self._stdin_data,
+                                                                        name='оболочка: stdin', awaited=True))
         return True
 
     async def wait(self):
@@ -164,20 +196,26 @@ class Execution:
                 self.code = code
                 self.natural_exit = True
                 break
-        for reader in self._readers:                    # дочитать концы потоков (трубы закрылись с выходом процесса)
+        for reader in self._readers:                    # дочитать концы потоков (трубы закрылись с выходом процесса);
+            #                                             питатель к этому мигу дописал или получил «труба закрыта»
             await reader.result_async(state.alive)
         return self.code
 
     async def terminate(self):
-        """Снять группу, дождаться насосов, прибрать процесс. Идемпотентно: нормальному завершению не вредит (процесс
-        уже вышел — сигнал не посылается)."""
+        """Снять группу, дождаться насосов, прибрать процесс, закрыть вход. Идемпотентно: нормальному завершению не
+        вредит (процесс уже вышел — сигнал не посылается, вход уже закрыт — повторное закрытие тихое)."""
         if not self.started or self._terminated:
             return
         self._terminated = True
         for reader in self._readers:                    # сперва отменить насосы: их `finally` освободит талоны чтения
             reader.cancel()
-        if self.code is not None:
-            return                                      # процесс уже завершился и прибран (`proc.wait` погасил талон)
+        if self.code is None:
+            await self._kill_and_reap()
+        # Вход — последним: после снятия и уборки процесса шаг записи питателя, оставшийся в потоке пула, уже получил
+        # «труба закрыта», и поток закрывается не из-под живой записи.
+        self._close_stdin()
+
+    async def _kill_and_reap(self):
         try:
             await self._act(act_names.async_twin(act_names.PROC_KILL_ACT_NAME)).run_async(self._talons.process, True)
         except OSError:

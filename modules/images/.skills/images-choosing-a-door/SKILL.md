@@ -32,4 +32,6 @@ Write it as you would with Pillow: `Image.open`, `img.resize`, `ImageDraw.Draw(i
 - Loops, conditions, computed geometry → script.
 - Diagrams and charts from a description or data → `image_render_diagram`, `image_render_chart` (no command or
   script equivalent needed).
+- A picture from scratch → a blank canvas from `image_create_canvas` (then draw on it), or svg text in the `svg`
+  argument of `image_render_vector`.
 - Whatever you choose, look at the result before moving on.

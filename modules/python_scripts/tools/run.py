@@ -19,9 +19,18 @@
 
 Ответ — значение (байты — бинарным чанком, список и кортеж — поэлементно, арх §6), трассировка ошибки скрипта как
 есть (это настоящий CPython), вывод отдельными блоками в конце с потолком `[limits].max_console_chars`; метка
-`import` на всё сообщение (арх §15), в мете — режим изоляции и свёртки окружения."""
+`import` на всё сообщение (арх §15), в мете — режим изоляции и свёртки окружения.
+
+**Метка `script_output`** (письмо сессии графов 02.11; правило всех модулей исполнения кода): значение скрипта —
+отдельным чанком `value` (ровно значение; список и кортеж — элементы через перевод строки одним чанком; есть байты —
+прежний вид без метки), вывод — чанками `stdout` и `stderr` (обрезанные потолком); заголовки, пометки обрезки и
+прочее оформление — в чанках без метки. Текст агенту прежний, кроме значения-списка: там теперь один заголовок
+«Результат:» на все элементы (сборка инференса склеивает чанки переводом строки, оформление отдаёт ему свой).
+**`inputs`** — YAML-словарь «имя: значение», ключи — переменные скрипта; разбор — как у `calculate` TyphonLight
+(дверь YAML ядра, схема `core`)."""
 import codecs
 import hashlib
+import keyword
 
 from kernel.acts import names as act_names
 from kernel.entities.chunks import TextChunk
@@ -37,6 +46,13 @@ GROUP = 'executable'
 MODULE = 'python_scripts'
 MARKS = ('external_code', 'filesystem')
 IMPORT_KEY = 'import'
+#: Глобальный ключ меты чанка (без префикса модуля — письмо сессии графов 02.11) и его значения у этого тула.
+SCRIPT_OUTPUT_KEY = 'script_output'
+SCRIPT_VALUE = 'value'
+SCRIPT_STDOUT = 'stdout'
+SCRIPT_STDERR = 'stderr'
+#: Готовое имя в пространстве скрипта (объект файлов) — ключ `inputs` его не заслоняет.
+SFS_NAME = 'sfs'
 ISOLATION_KEY = 'python_scripts.isolation'
 ENV_HASH_KEY = 'python_scripts.env_hash'
 PACKAGES_SEPARATOR = ';'
@@ -60,6 +76,7 @@ DESCRIPTION = {
           'Environment: {{environment}}. Libraries are installed with an ordinary console tool; what is installed '
           'persists between runs but may change — check in the script rather than rely on memory.\n'
           'Pass file_hash to run a file: then script is a path to a .py file, its hash is checked before the run.\n'
+          'Input data — the inputs argument (a YAML mapping): its keys arrive as variables.\n'
           '{{encoding_hint}}',
     'ru': 'Выполнить скрипт на Python в отдельном процессе на {{os}}. Изоляция: {{isolation}}. Разрешён весь язык '
           'и любые установленные библиотеки. Возвращается значение последнего выражения, а также stdout и stderr '
@@ -78,6 +95,7 @@ DESCRIPTION = {
           'Окружение: {{environment}}. Библиотеки ставятся обычной консольной утилитой; установленное живёт между '
           'запусками, но может измениться — проверяй в скрипте, а не полагайся на память.\n'
           'Передай file_hash, чтобы запустить файл: тогда script — путь к .py-файлу, его хеш сверяется до запуска.\n'
+          'Входные данные — аргументом inputs (YAML-словарь): ключи приходят переменными.\n'
           '{{encoding_hint}}',
 }
 
@@ -110,6 +128,10 @@ ARGUMENTS = (
               'real paths for sfs: one «path mode» per line, mode r, w or rw', optional=True),
     _argument('file_hash', 'text', 'хеш файла-скрипта: сверить до запуска; script тогда — путь к файлу',
               'hash of the script file: verify before the run; script is then a path to the file', optional=True),
+    _argument('inputs', 'text', 'входные значения YAML-словарём «имя: значение» (например «x: 21»); каждый ключ — '
+                                'переменная в скрипте; длинный текст — блоком «|»',
+              'input values as a YAML mapping "name: value" (e.g. "x: 21"); every key is a variable in the script; '
+              'long text — as a "|" block', optional=True),
     _argument('context', 'text', 'зачем запускается — что хотим узнать (для сжатия больших ответов)',
               'why it is run — what we want to learn (used to compress large answers)', optional=True),
 )
@@ -133,6 +155,78 @@ def _imported(chunks, meta=()):
 
 def _refused(reason):
     return _imported([texts.text('refused', reason=reason)])
+
+
+def _script_output(text, kind):
+    chunk = TextChunk(text)
+    chunk.meta.set(AREA_GLOBAL, SCRIPT_OUTPUT_KEY, kind)
+    return chunk
+
+
+def _compose(segments):
+    """Ответ из отрезков → части сообщения так, чтобы агент видел прежний текст. Отрезок — строка оформления или пара
+    `(текст, вид)` продукта скрипта; прежний ответ — склейка всех отрезков подряд. Помеченный отрезок — свой чанк
+    `script_output` ровно с содержимым; соседнее оформление сливается в один чанк. Сборка инференса склеивает чанки
+    сообщения переводом строки — поэтому оформление на каждом стыке отдаёт ему по одному своему переводу строки."""
+    groups = []
+    for segment in segments:
+        text, kind = (segment, None) if isinstance(segment, str) else segment
+        if not text:
+            continue
+        if kind is None and groups and groups[-1][1] is None:
+            groups[-1][0] += text
+        else:
+            groups.append([text, kind])
+    parts = []
+    for index, (text, kind) in enumerate(groups):
+        if kind is not None:
+            parts.append(_script_output(text, kind))
+            continue
+        if index > 0 and text.startswith('\n'):
+            text = text[1:]
+        if index < len(groups) - 1 and text.endswith('\n'):
+            text = text[:-1]
+        if text:
+            parts.append(text)
+    return parts
+
+
+def parse_inputs(text):
+    """Текст аргумента `inputs` → `(словарь | None, None)` либо `(None, текст отказа)`: тот же разбор, что у `calculate`
+    TyphonLight (письмо сессии графов 02.11) — дверь YAML ядра, схема `core`, ключи — имена переменных."""
+    if text is None or not text.strip():
+        return None, None
+    try:
+        value = state.CTX.kernel_load_yaml_non_atomic(text, schema='core')
+    except ValueError as error:                      # YamlError — ValueError: строка и позиция в тексте ошибки
+        return None, texts.text('inputs_bad_yaml', error=error)
+    if not isinstance(value, dict):
+        return None, texts.text('inputs_not_mapping', kind=type(value).__name__ if value is not None else 'empty')
+    for name, item in value.items():
+        if not isinstance(name, str) or not name.isidentifier() or keyword.iskeyword(name):
+            return None, texts.text('inputs_bad_name', name=name)
+        if not _plain(item):
+            return None, texts.text('inputs_bad_value', name=name)
+    return value, None
+
+
+def _plain(value):
+    """Значение YAML из простых типов (строки, числа, логические, пусто, списки, словари): тег YAML разбор отдаёт
+    объектом `Tagged`, процессу скрипта его не передать."""
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return True
+    if isinstance(value, list):
+        return all(_plain(item) for item in value)
+    if isinstance(value, dict):
+        return all(_plain(key) and _plain(item) for key, item in value.items())
+    return False
+
+
+def _name_taken(values, declared):
+    """Ключ `inputs`, совпавший с готовым именем скрипта (`sfs`, точка входа объявленного пакета) → имя, иначе `None`:
+    молча заслонить объект данными — скрипт написал бы `sfs`, а получил строку."""
+    taken = {SFS_NAME} | {name for package in declared for name in package.entries}
+    return next((name for name in values if name in taken), None)
 
 
 def _describe_source(script):
@@ -166,10 +260,12 @@ class _Stream:
             self._kept.append(piece)
             self._size += len(piece)
 
-    def block(self, header):
+    def block(self, header, kind):
+        """Блок вывода отрезками для `_compose`: заголовок, вывод (`script_output = kind`), пометка обрезки."""
         if not self._kept and not self.trimmed:
-            return ''
-        return texts.text(header) + '\n' + ''.join(self._kept) + (texts.text('output_trimmed') if self.trimmed else '')
+            return []
+        return [texts.text(header) + '\n', (''.join(self._kept), kind),
+                texts.text('output_trimmed') if self.trimmed else '']
 
 
 def _packages(text):
@@ -210,10 +306,11 @@ async def _script_from_file(path, file_hash):
     return data.decode('utf-8', 'replace'), None
 
 
-def _job(script, declared, rules, base):
+def _job(script, declared, rules, base, inputs):
     settings = state.SETTINGS
     limits, mounts = settings.limits, settings.mounts
-    return {'script': script, 'facades': [package.path for package in declared], 'rules': rules, 'base': base,
+    return {'script': script, 'inputs': inputs or {}, 'facades': [package.path for package in declared],
+            'rules': rules, 'base': base,
             'window': mounts.read_window_bytes, 'inline': mounts.inline_threshold_bytes,
             'limits': {'bytes': limits.sfs_max_bytes, 'writes': limits.sfs_max_writes,
                        'operation': limits.sfs_max_operation_bytes},
@@ -260,53 +357,65 @@ class _Run:
                 raise worker_link.WorkerProtocolError(f'unknown frame {kind!r}')
 
 
-def _value_chunks(value):
-    """Значение скрипта → части ответа (арх §6): текст — блоком «Результат», байты — бинарным чанком (`bin`)."""
+def _value_blocks(value):
+    """Значение скрипта → `(блоки, бинарные чанки)` (арх §6). Блок — список отрезков для `_compose`. Без байтов — один
+    блок «Результат:» и значение чанком `script_output = value` (список и кортеж — элементы через перевод строки,
+    как у `calculate`: прежде — блок на элемент); пустой текст — без блока. Есть байты — прежний вид без метки: строка
+    «N двоичных значений», блок на текстовый элемент, байты — бинарными чанками (`bin`) в конце ответа."""
     if value is None:
-        return [texts.text('no_value')]
+        return [[texts.text('no_value')]], []
     items = value[1] if value[0] == 'items' else [value[1]]
-    parts = []
-    binary = 0
+    if not any(kind == 'bytes' for kind, _ in items):
+        text = '\n'.join(data for _, data in items)
+        return ([[texts.text('value_header') + '\n', (text, SCRIPT_VALUE)]] if text else []), []
+    blocks = [[texts.text('binary_value', count=sum(1 for kind, _ in items if kind == 'bytes'))]]
+    binaries = []
     for kind, data in items:
         if kind == 'bytes':
-            binary += 1
-            parts.append(state.CTX.kernel_create_binary_chunk_from_bytes_atomic(data, type_hint=None, extension='bin'))
+            binaries.append(state.CTX.kernel_create_binary_chunk_from_bytes_atomic(data, type_hint=None,
+                                                                                   extension='bin'))
         else:
-            parts.append(texts.text('value_header') + '\n' + data)
-    if binary:
-        parts.insert(0, texts.text('binary_value', count=binary))
-    return parts
+            blocks.append([texts.text('value_header') + '\n' + data])
+    return blocks, binaries
 
 
-def _outcome_parts(script, run, worker, declared):
+def _outcome_blocks(script, run, worker, declared):
+    """Итог прогона → `(блоки, бинарные чанки)`; блок — список отрезков для `_compose`."""
     result = run.result
     if result is None:
         state.CTX.kernel_notify_atomic(SEVERITY_ERROR, 'python_scripts.worker_crashed',
                                        dict(_describe_source(script), code=worker.code,
                                             detail=run.broken or worker.diagnostics[-worker_link.DIAG_TAIL:]))
-        return [texts.variant('crashed')]
+        return [[texts.variant('crashed')]], []
     outcome = result['outcome']
     if outcome == 'ok':
-        return _value_chunks(result['value'])
+        return _value_blocks(result['value'])
     if outcome == 'exit':
-        return [texts.text('exit_code', code=result['exit_code'])]
+        return [[texts.text('exit_code', code=result['exit_code'])]], []
     if outcome == 'facade':
         package = next((item for item in declared if item.path == result['path']), None)
         name = package.name if package is not None else result['path']
         catalog.failed(package.module if package is not None else None, result['path'], result['error'])
-        return [texts.text('refused', reason=texts.text('facade_failed', name=name, reason=result['error']))]
+        return [[texts.text('refused', reason=texts.text('facade_failed', name=name, reason=result['error']))]], []
     if result.get('kind') == 'memory':
         state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'python_scripts.memory_cap_hit',
                                        dict(_describe_source(script), cap_mb=state.SETTINGS.limits.memory_cap_mb))
-        return [texts.text('memory_error', cap=state.SETTINGS.limits.memory_cap_mb) + '\n' + result['error']]
-    return [texts.text('error_header') + '\n' + result['error']]
+        return [[texts.text('memory_error', cap=state.SETTINGS.limits.memory_cap_mb) + '\n' + result['error']]], []
+    return [[texts.text('error_header') + '\n' + result['error']]], []
 
 
-async def run_python_full(script, packages=None, attachments=None, paths=None, file_hash=None, context=None):
+async def run_python_full(script, packages=None, attachments=None, paths=None, file_hash=None, inputs=None,
+                          context=None):
     limits = state.SETTINGS.limits
+    values, refusal = parse_inputs(inputs)
+    if refusal is not None:
+        return _refused(refusal)
     declared, refusal = _packages(packages)
     if refusal is not None:
         return _refused(refusal)
+    taken = _name_taken(values or (), declared)
+    if taken is not None:
+        return _refused(texts.text('inputs_name_taken', name=taken))
     if attachments and len(attachments) > limits.max_attachments:
         return _refused(texts.text('too_many_attachments', count=len(attachments), limit=limits.max_attachments))
     try:
@@ -328,7 +437,7 @@ async def run_python_full(script, packages=None, attachments=None, paths=None, f
                 state.CTX.kernel_notify_atomic(SEVERITY_ERROR, 'python_scripts.worker_crashed',
                                                dict(_describe_source(script), detail=worker.launch_error))
                 return _refused(texts.text('launch_failed', reason=worker.launch_error))
-            await worker.send(('run', _job(script, declared, rules, base)))
+            await worker.send(('run', _job(script, declared, rules, base, values)))
             try:
                 await run.pump(worker)
             except worker_link.WorkerProtocolError as error:
@@ -340,16 +449,20 @@ async def run_python_full(script, packages=None, attachments=None, paths=None, f
             await worker.terminate()
     run.stdout.feed(b'', final=True)
     run.stderr.feed(b'', final=True)
-    parts = _outcome_parts(script, run, worker, declared)
+    blocks, binaries = _outcome_blocks(script, run, worker, declared)
     if run.limits:
-        parts.append(texts.text('sfs_limit'))       # текст либы — только оператору (оповещение `sfs_limit_hit`)
-    parts += [run.stdout.block('output_header'), run.stderr.block('stderr_header')]
+        blocks.append([texts.text('sfs_limit')])    # текст либы — только оператору (оповещение `sfs_limit_hit`)
+    blocks += [run.stdout.block('output_header', SCRIPT_STDOUT), run.stderr.block('stderr_header', SCRIPT_STDERR)]
     meta = [(ISOLATION_KEY, runtime.isolation)]
     if run.environment is not None:
         meta.append((ENV_HASH_KEY, (run.environment.names_hash, run.environment.versions_hash)))
-    text_parts = [part for part in parts if isinstance(part, str) and part]
-    chunks = [part for part in parts if not isinstance(part, str)]
-    return _imported(['\n\n'.join(text_parts)] + chunks, meta)
+    # Прежний ответ — текстовые блоки через пустую строку, бинарные чанки — за ними; теперь те же отрезки, разложенные
+    # по чанкам (`_compose`): значение и вывод — в своих помеченных чанках.
+    segments = []
+    for block in blocks:
+        if block:
+            segments += (['\n\n'] if segments else []) + block
+    return _imported(_compose(segments) + binaries, meta)
 
 
 TOOLS = ((build_descriptor, run_python_full),)

@@ -10,7 +10,7 @@
 import math
 
 from kernel.multimodal import Field, Schema
-from modules.images import parse
+from modules.images import limits, parse
 from modules.images.lib import microimg
 
 PALETTE = ((31, 119, 180), (255, 127, 14), (44, 160, 44), (214, 39, 40), (148, 103, 189), (140, 86, 75),
@@ -88,17 +88,43 @@ def _ranks(ids, edges):
     return rank
 
 
+def _at_most(items, limit, what):
+    if len(items) > limit:
+        raise ValueError(f'{what}: at most {limit}, got {len(items)}')
+    return items
+
+
+def _font(spec, default):
+    """Кегль описания — конечное число в пределах `limits.SPEC_FONT`."""
+    value = spec.get('font_size', default)
+    low, high = limits.SPEC_FONT
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) \
+            or not low <= value <= high:
+        raise ValueError(f'font_size: a number {low}..{high}, got {value!r}')
+    return float(value)
+
+
+def _canvas_within(width, height, what):
+    if max(width, height) > limits.SIDE_OUT:
+        raise ValueError(f'{what}: the picture would be {width}x{height} px, its long side must be at most '
+                         f'{limits.SIDE_OUT}; give fewer nodes or a smaller font_size')
+
+
 def diagram(spec):
-    nodes = spec.get('nodes') or []
+    nodes = _at_most(spec.get('nodes') or [], limits.SPEC_NODES, 'diagram nodes')
     if not nodes:
         raise ValueError('diagram: give at least one node')
     labels, ids = {}, []
     for node in nodes:
+        if isinstance(node, dict) and 'id' not in node:
+            raise ValueError('diagram: a node given as a mapping needs an id')
         node_id = str(node['id'] if isinstance(node, dict) else node)
         labels[node_id] = str(node.get('label', node_id) if isinstance(node, dict) else node)
         ids.append(node_id)
     edges, edge_labels = [], {}
-    for edge in spec.get('edges') or []:
+    for edge in _at_most(spec.get('edges') or [], limits.SPEC_EDGES, 'diagram edges'):
+        if not isinstance(edge, dict):
+            raise ValueError('diagram: every edge is a mapping {from, to, label}')
         source, target = str(edge.get('from')), str(edge.get('to'))
         if source not in labels or target not in labels:
             raise ValueError(f'diagram: edge {source} -> {target} names an unknown node')
@@ -108,7 +134,7 @@ def diagram(spec):
     direction = str(spec.get('direction', 'TB')).upper()
     if direction not in DIRECTIONS:
         raise ValueError('diagram: direction is TB (top to bottom) or LR (left to right)')
-    size = float(spec.get('font_size', 14))
+    size = _font(spec, 14.0)
     rank = _ranks(ids, edges)
     layers = {}
     for node in ids:
@@ -132,6 +158,7 @@ def diagram(spec):
     across = widest + 2 * margin
     along = count * layer_width + (count - 1) * gap_y + 2 * margin
     width, height = (round(across), round(along)) if direction == 'TB' else (round(along), round(across))
+    _canvas_within(width, height, 'diagram')
     target = microimg.Canvas(max(1, width), max(1, height), 'bgra8')
     graphics = target.graphics()
     graphics.fill(_rgba(spec.get('background'), (255, 255, 255, 255)))
@@ -208,14 +235,21 @@ def chart(spec):
     kind = str(spec.get('type', 'bar')).lower()
     if kind not in CHART_TYPES:
         raise ValueError(f'chart: type is one of {", ".join(CHART_TYPES)}')
-    series = spec.get('series') or []
+    series = _at_most(spec.get('series') or [], limits.SPEC_SERIES, 'chart series')
     if not series:
         raise ValueError('chart: give at least one series ({name, values})')
-    values = [[float(v) for v in item.get('values', [])] for item in series]
+    if not all(isinstance(item, dict) and isinstance(item.get('values', []), list) for item in series):
+        raise ValueError('chart: every series is a mapping {name, values} with a list of values')
+    values = [[_value(v) for v in _at_most(item.get('values', []), limits.SPEC_VALUES, 'chart values')]
+              for item in series]
     if not all(values):
         raise ValueError('chart: every series needs values')
+    _at_most(spec.get('x') or [], limits.SPEC_VALUES, 'chart x labels')
+    _at_most(spec.get('labels') or [], limits.SPEC_VALUES, 'chart labels')
     width, height = int(spec.get('width_px', 800)), int(spec.get('height_px', 500))
-    size = float(spec.get('font_size', 13))
+    if not (1 <= width <= limits.SIDE_OUT and 1 <= height <= limits.SIDE_OUT):
+        raise ValueError(f'chart: width_px and height_px are 1..{limits.SIDE_OUT}, got {width}x{height}')
+    size = _font(spec, 13.0)
     target = microimg.Canvas(max(50, width), max(50, height), 'bgra8')
     graphics = target.graphics()
     graphics.fill(_rgba(spec.get('background'), (255, 255, 255, 255)))
@@ -238,6 +272,17 @@ def chart(spec):
             graphics.fill_rect(right + size, y, size, size, PALETTE[i % len(PALETTE)] + (255,))
             graphics.text(right + size * 2.5, y, str(name), size, ink)
     return target.to_frame()
+
+
+def _value(value):
+    """Значение ряда — конечное число (`nan` и `inf` ломают шкалу)."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f'chart: values are numbers, got {value!r}') from None
+    if not math.isfinite(number):
+        raise ValueError(f'chart: values are finite numbers, got {value!r}')
+    return number
 
 
 def _axes_chart(graphics, kind, values, spec, width, height, top, right, size, ink):

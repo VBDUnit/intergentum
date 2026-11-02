@@ -5,7 +5,10 @@
 Вывод `print` идёт в ленту тула по мере работы — сообщениями с меткой `import`; в конце дублируется в финальное
 сообщение отдельным блоком с потолком `[limits].max_console_chars` (лента тула умирает с активностью, наружу уезжает
 только ответ). Значение: строка — текстом, байты — бинарным чанком (`bin`, подсказки типа нет), кортеж — поэлементно
-по порядку (арх §6). К каждому ответу — короткое напоминание «здесь разрешена только часть Python» из банка вариантов. Остатка запаса в
+по порядку (арх §6). Метка `script_output` (письмо сессии графов 02.11): значение без байтов — одним чанком `value`
+(кортеж — элементы через перевод строки; CANON-QUESTION: арх §6 говорит «каждый элемент отдельно» — правило письма
+расходится с ним только числом чанков, текст агенту тот же), вывод `print` в ответе — чанком `stdout`; заголовки,
+пометка обрезки и напоминание — отдельными чанками без метки. К каждому ответу — короткое напоминание «здесь разрешена только часть Python» из банка вариантов. Остатка запаса в
 ответе нет ни числом, ни словами (арх §7).
 
 `inputs` — YAML-словарь «имя: значение» (письмо сессии графов 02.11; арх §7): разбирается дверью YAML ядра
@@ -18,33 +21,50 @@ from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL
 from modules.typhon_light import run, state, texts
 from modules.typhon_light.lib import typhon_light as lib
-from modules.typhon_light.tools.common import (CONTEXT_ARGUMENT, DEFAULT_TIMEOUT, IMPORT_KEY, META, MODULE, argument,
-                                               failure_text, imported, own_activity)
+from modules.typhon_light.tools.common import (CONTEXT_ARGUMENT, DEFAULT_TIMEOUT, IMPORT_KEY, META, MODULE,
+                                               SCRIPT_STDOUT, SCRIPT_VALUE, argument, failure_text, imported,
+                                               own_activity, script_output)
 
 NAME = 'calculate'
 
 
-def _value_parts(value):
+def _flat(value):
+    """Элементы значения по порядку: кортеж (и вложенный) — поэлементно, прочее — само значение."""
     if isinstance(value, tuple):
-        parts = []
         for item in value:
-            parts.extend(_value_parts(item))
-        return parts
-    if isinstance(value, bytes):
-        return [state.CTX.kernel_create_binary_chunk_from_bytes_atomic(value, type_hint=None, extension='bin')]
-    if isinstance(value, str):
-        return [value]
-    return [repr(value)]
+            yield from _flat(item)
+    else:
+        yield value
 
 
-def _output_block(output):
+def _item_text(item):
+    return item if isinstance(item, str) else repr(item)
+
+
+def _value_parts(value):
+    """Значение → части ответа. Без байтов — ОДИН чанк `script_output = value`: строка как есть, иное — `repr`,
+    кортеж — элементы через перевод строки (кортеж из строк `(кому, что)` ложится в правило узла графа само; агент
+    видит тот же текст, что прежде давали отдельные чанки элементов). Пустой текст — чанка нет. Есть байты — прежний
+    вид по элементам (байты — бинарным чанком `bin`) и без метки: узел графа шлёт только текст."""
+    items = list(_flat(value))
+    if any(isinstance(item, bytes) for item in items):
+        return [state.CTX.kernel_create_binary_chunk_from_bytes_atomic(item, type_hint=None, extension='bin')
+                if isinstance(item, bytes) else _item_text(item) for item in items]
+    text = '\n'.join(_item_text(item) for item in items)
+    return [script_output(text, SCRIPT_VALUE)] if text else []
+
+
+def _output_parts(output):
+    """Вывод `print` в ответе: заголовок, сам вывод (`script_output = stdout`, обрезанный потолком) и пометка обрезки —
+    отдельными чанками."""
     text = ''.join(output)
     if not text:
         return []
     limit = state.SETTINGS.limits.max_console_chars
+    parts = [texts.text('output_header'), script_output(text[:limit], SCRIPT_STDOUT)]
     if len(text) > limit:
-        text = text[:limit] + texts.text('output_cut', limit=limit)
-    return [texts.text('output_block', output=text)]
+        parts.append(texts.text('output_cut', limit=limit))
+    return parts
 
 
 def parse_inputs(text):
@@ -57,10 +77,25 @@ def parse_inputs(text):
         return None, texts.text('inputs_bad_yaml', error=error)
     if not isinstance(value, dict):
         return None, texts.text('inputs_not_mapping', kind=type(value).__name__ if value is not None else 'empty')
-    for name in value:
+    for name, item in value.items():
         if not isinstance(name, str) or not name.isidentifier() or keyword.iskeyword(name):
             return None, texts.text('inputs_bad_name', name=name)
+        if not _plain(item):
+            # Тег YAML (`!имя …`) разбор отдаёт объектом `Tagged`: песочнице его не передать — отказ текстом, а не
+            # «внутренняя ошибка» исполнителя.
+            return None, texts.text('inputs_bad_value', name=name)
     return value, None
+
+
+def _plain(value):
+    """Значение YAML из простых типов (строки, числа, логические, пусто, списки, словари) — его можно отдать коду."""
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return True
+    if isinstance(value, list):
+        return all(_plain(item) for item in value)
+    if isinstance(value, dict):
+        return all(_plain(key) and _plain(item) for key, item in value.items())
+    return False
 
 
 async def calculate(expression, inputs=None, context=None):
@@ -80,7 +115,7 @@ async def calculate(expression, inputs=None, context=None):
         parts = _value_parts(result.value) if result.value is not None else [texts.text('no_value')]
     else:
         parts = [failure_text(result.error)]
-    return imported(parts + _output_block(result.output) + [texts.variant('reminder')])
+    return imported(parts + _output_parts(result.output) + [texts.variant('reminder')])
 
 
 DESCRIPTION_HEAD = {

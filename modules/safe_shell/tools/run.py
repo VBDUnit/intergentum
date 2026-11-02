@@ -24,6 +24,11 @@ MODULE = 'safe_shell'
 MARKS = ('external_code', 'filesystem')
 META = (('auto_export_mark', MARKS), ('auto_import_mark', MARKS))
 IMPORT_KEY = 'import'
+#: Глобальный ключ меты чанка (без префикса модуля — письмо сессии графов 02.11; правило всех модулей исполнения кода):
+#: помеченный чанк — ровно вывод строки, без заголовков и кода завершения; оформление — в чанках без метки.
+SCRIPT_OUTPUT_KEY = 'script_output'
+SCRIPT_STDOUT = 'stdout'
+SCRIPT_STDERR = 'stderr'
 EXIT_CODE_KEY = 'safe_shell.exit_code'
 COMMANDS_USED_KEY = 'safe_shell.commands_used'
 COMMANDS_SEPARATOR = ','
@@ -81,12 +86,22 @@ def _answer(parts, code, used):
     return message
 
 
+def _script_output(text, kind):
+    """Текстовый чанк вывода строки с глобальной меткой `script_output` = `kind` (`stdout` / `stderr`): ровно вывод."""
+    chunk = TextChunk(text)
+    chunk.meta.set(AREA_GLOBAL, SCRIPT_OUTPUT_KEY, kind)
+    return chunk
+
+
 def _output_parts(outcome):
+    """Вывод строки → части ответа. Текстовый вывод — чанком `script_output = stdout`; двоичный — пометкой и бинарным
+    чанком, без метки (узел графа шлёт только текст). Диагностика — заголовком «[диагностика]» и чанком `stderr` (агент
+    видит прежний текст: сборка инференса склеивает чанки переводом строки)."""
     parts = []
     value = outcome.value or b''
     if value:
         try:
-            parts.append(value.decode(TEXT_ENCODING))
+            parts.append(_script_output(value.decode(TEXT_ENCODING), SCRIPT_STDOUT))
         except UnicodeDecodeError:
             parts.append(texts.text('binary_output'))
             parts.append(state.CTX.kernel_create_binary_chunk_from_bytes_atomic(
@@ -95,7 +110,8 @@ def _output_parts(outcome):
         parts.append(texts.text('refused', text=outcome.error.get('text', '')))
     diagnostic = (outcome.diagnostic or b'').decode(TEXT_ENCODING, 'replace')
     if diagnostic:
-        parts.append(texts.text('diagnostic', text=diagnostic))
+        parts.append(texts.text('diagnostic_header'))
+        parts.append(_script_output(diagnostic, SCRIPT_STDERR))
     return parts
 
 

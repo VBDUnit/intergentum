@@ -22,7 +22,8 @@ VARIANT_KEYS = ('aborted',)
 FIXED = {
     'exit_code': {'ru': '[код завершения: {code}]', 'en': '[exit code: {code}]'},
     'stderr_prefix': {'ru': '[stderr] ', 'en': '[stderr] '},
-    'stderr_block': {'ru': '[поток ошибок]\n{text}', 'en': '[stderr]\n{text}'},
+    # заголовок потока ошибок — свой чанк без метки `script_output`: сам вывод — следующим чанком, ровно текстом
+    'stderr_header': {'ru': '[поток ошибок]', 'en': '[stderr]'},
     'output_truncated': {'ru': '\n… [вывод обрезан до {limit} символов; полный — в ленте тула] …\n',
                          'en': '\n… [output trimmed to {limit} characters; the full one is in the tool feed] …\n'},
     'hash_mismatch': {'ru': 'команда не выполнена: хеш файла «{path}» не совпал с переданным — файл изменён или не тот.',
@@ -35,6 +36,16 @@ FIXED = {
                      'en': 'the command was not run: the file «{path}» is heavier than {limit} bytes — hash protection '
                            'does not work on such a file (arch §II.4).'},
     'launch_failed': {'ru': 'команда не запущена: {reason}', 'en': 'the command did not start: {reason}'},
+    'stdin_not_encodable': {'ru': 'процесс не запущен: текст stdin не кодируется в кодировку системы {encoding} '
+                                  '({reason}) — портить вход заменой символов нельзя.',
+                            'en': 'the process was not started: the stdin text cannot be encoded in the system encoding '
+                                  '{encoding} ({reason}) — the input must not be spoiled by replacing characters.'},
+    'no_program': {'ru': 'программа не запущена: путь к программе (path) пуст.',
+                   'en': 'the program was not started: the program path (path) is empty.'},
+    'nul_in_argument': {'ru': 'программа не запущена: в пути или аргументе есть нулевой символ — ОС такой аргумент не '
+                              'передаёт.',
+                        'en': 'the program was not started: the path or an argument contains a NUL character — the OS '
+                              'cannot pass such an argument.'},
     'no_shell': {'ru': 'оболочка «{shell}» недоступна; доступны: {available}',
                  'en': 'the shell «{shell}» is unavailable; available: {available}'},
 }

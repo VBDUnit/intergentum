@@ -19,64 +19,594 @@ tools:
     arguments:
       image:
         constraint: |
-          assert: const.true
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_content
+              - assert: bool.at_least_n
+                n: 1
+                inners:
+                  - assert: image.is_raster
+                  - assert: chunk.size_in_range
+                    min: 1
+                    max: 16777216
   - tool: image_crop
     arguments:
       image:
         constraint: |
-          assert: const.true
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_raster
+              - assert: image.measure
+                measure_name: width
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.measure
+                measure_name: height
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.frame_count_in_range
+                min: 1
+                max: 1000
       rect:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 23
+            - assert: str.chars_only_from
+              chars: "0123456789x+"
+            - assert: str.split_at_least_n
+              separators: ["x"]
+              n: 2
+              inner:
+                assert: any.is_provided
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: ["x"]
+                n: 3
+                inner:
+                  assert: any.is_provided
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: ["+"]
+                n: 4
+                inner:
+                  assert: any.is_provided
+            - assert: str.split_nth_asserts
+              separators: ["+"]
+              n: 1
+              inner:
+                assert: str.numbers_as_list
+                inner:
+                  assert: bool.all
+                  inners:
+                    - assert: list.size_in_range
+                      min: 2
+                      max: 2
+                    - assert: list.each
+                      inner:
+                        assert: num.in_range
+                        min: 1
+                        max: 16384
+            - assert: str.numbers_as_list
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: list.size_in_range
+                    min: 2
+                    max: 4
+                  - assert: list.each
+                    inner:
+                      assert: num.in_range
+                      min: 0
+                      max: 16384
   - tool: image_crop_multi
     arguments:
       image:
         constraint: |
-          assert: const.true
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_raster
+              - assert: image.measure
+                measure_name: width
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.measure
+                measure_name: height
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.frame_count_in_range
+                min: 1
+                max: 1000
       rects:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 2112
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: [";", "\n"]
+                n: 65
+                inner:
+                  assert: any.is_provided
+            - assert: str.split_at_least_n
+              separators: [";", "\n"]
+              n: 1
+              inner:
+                assert: str.norm.trimmed
+                inner:
+                  assert: str.length_in_range
+                  min: 1
+                  max: 32
+            - assert: str.split_each
+              separators: [";", "\n"]
+              inner:
+                assert: str.norm.trimmed
+                inner:
+                  assert: bool.at_least_n
+                  n: 1
+                  inners:
+                    - assert: str.length_in_range
+                      min: 0
+                      max: 0
+                    - assert: bool.all
+                      inners:
+                        - assert: str.length_in_range
+                          min: 3
+                          max: 32
+                        - assert: bool.not
+                          inner:
+                            assert: str.split_at_least_n
+                            separators: ["@"]
+                            n: 3
+                            inner:
+                              assert: any.is_provided
+                        - assert: str.split_nth_asserts
+                          separators: ["@"]
+                          n: 1
+                          inner:
+                            assert: bool.all
+                            inners:
+                              - assert: str.chars_only_from
+                                chars: "0123456789x+"
+                              - assert: str.split_at_least_n
+                                separators: ["x"]
+                                n: 2
+                                inner:
+                                  assert: any.is_provided
+                              - assert: bool.not
+                                inner:
+                                  assert: str.split_at_least_n
+                                  separators: ["x"]
+                                  n: 3
+                                  inner:
+                                    assert: any.is_provided
+                              - assert: bool.not
+                                inner:
+                                  assert: str.split_at_least_n
+                                  separators: ["+"]
+                                  n: 4
+                                  inner:
+                                    assert: any.is_provided
+                              - assert: str.split_nth_asserts
+                                separators: ["+"]
+                                n: 1
+                                inner:
+                                  assert: str.numbers_as_list
+                                  inner:
+                                    assert: bool.all
+                                    inners:
+                                      - assert: list.size_in_range
+                                        min: 2
+                                        max: 2
+                                      - assert: list.each
+                                        inner:
+                                          assert: num.in_range
+                                          min: 1
+                                          max: 16384
+                              - assert: str.numbers_as_list
+                                inner:
+                                  assert: bool.all
+                                  inners:
+                                    - assert: list.size_in_range
+                                      min: 2
+                                      max: 4
+                                    - assert: list.each
+                                      inner:
+                                        assert: num.in_range
+                                        min: 0
+                                        max: 16384
+                        - assert: bool.at_least_n
+                          n: 1
+                          inners:
+                            - assert: str.contains_none_of_chars
+                              chars: "@"
+                            - assert: str.split_nth_asserts
+                              separators: ["@"]
+                              n: 2
+                              inner:
+                                assert: bool.all
+                                inners:
+                                  - assert: str.chars_only_from
+                                    chars: "0123456789.x"
+                                  - assert: str.numbers_as_list
+                                    inner:
+                                      assert: bool.all
+                                      inners:
+                                        - assert: list.size_in_range
+                                          min: 1
+                                          max: 1
+                                        - assert: list.each
+                                          inner:
+                                            assert: num.in_range
+                                            min: 0.01
+                                            max: 8
   - tool: image_rotate
     arguments:
       image:
         constraint: |
-          assert: const.true
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_raster
+              - assert: image.measure
+                measure_name: width
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.measure
+                measure_name: height
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.frame_count_in_range
+                min: 1
+                max: 1000
       degrees:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 12
+            - assert: str.chars_only_from
+              chars: "0123456789.-"
+            - assert: str.as_number
+              inner:
+                assert: num.is_finite_in_range
+                min: -360
+                max: 360
       background:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 32
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: str.value_in
+                  values: ["transparent", "none", black, white, red, green, lime, blue, yellow, cyan, aqua, magenta, fuchsia, gray, grey, silver, maroon, olive, navy, purple, teal, orange, pink, brown, gold, violet, indigo, darkgray, darkgrey, lightgray, lightgrey, darkred, darkgreen, darkblue, lightblue, beige, coral, salmon, khaki, crimson, turquoise, tan]
+                  case_sensitive: false
+                - assert: bool.all
+                  inners:
+                    - assert: str.starts_with
+                      prefix: "#"
+                    - assert: bool.not
+                      inner:
+                        assert: str.split_at_least_n
+                        separators: ["#"]
+                        n: 3
+                        inner:
+                          assert: any.is_provided
+                    - assert: str.chars_only_from
+                      chars: "#0123456789abcdef"
+                      case_sensitive: false
+                    - assert: bool.at_least_n
+                      n: 1
+                      inners:
+                        - assert: str.length_in_range
+                          min: 4
+                          max: 5
+                        - assert: str.length_in_range
+                          min: 7
+                          max: 7
+                        - assert: str.length_in_range
+                          min: 9
+                          max: 9
+                - assert: bool.all
+                  inners:
+                    - assert: bool.at_least_n
+                      n: 1
+                      inners:
+                        - assert: str.starts_with
+                          prefix: "rgb("
+                          case_sensitive: false
+                        - assert: str.starts_with
+                          prefix: "rgba("
+                          case_sensitive: false
+                    - assert: str.ends_with
+                      suffix: ")"
+                    - assert: str.chars_only_from
+                      chars: "rgba()0123456789.,% "
+                      case_sensitive: false
+                    - assert: bool.not
+                      inner:
+                        assert: str.split_at_least_n
+                        separators: ["("]
+                        n: 3
+                        inner:
+                          assert: any.is_provided
+                    - assert: bool.not
+                      inner:
+                        assert: str.split_at_least_n
+                        separators: [")"]
+                        n: 3
+                        inner:
+                          assert: any.is_provided
+                    - assert: str.slice_between
+                      start_marker: "("
+                      end_marker: ")"
+                      inner:
+                        assert: bool.all
+                        inners:
+                          - assert: str.split_at_least_n
+                            separators: [","]
+                            n: 3
+                            inner:
+                              assert: any.is_provided
+                          - assert: bool.not
+                            inner:
+                              assert: str.split_at_least_n
+                              separators: [","]
+                              n: 5
+                              inner:
+                                assert: any.is_provided
+                          - assert: str.split_each
+                            separators: [","]
+                            inner:
+                              assert: str.norm.trimmed
+                              inner:
+                                assert: bool.all
+                                inners:
+                                  - assert: str.length_in_range
+                                    min: 1
+                                    max: 6
+                                  - assert: str.chars_only_from
+                                    chars: "0123456789.%"
+                          - assert: str.numbers_as_list
+                            inner:
+                              assert: bool.all
+                              inners:
+                                - assert: list.size_in_range
+                                  min: 3
+                                  max: 4
+                                - assert: list.each
+                                  inner:
+                                    assert: num.in_range
+                                    min: 0
+                                    max: 255
   - tool: image_resize
     arguments:
       image:
         constraint: |
-          assert: const.true
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_raster
+              - assert: image.measure
+                measure_name: width
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.measure
+                measure_name: height
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.frame_count_in_range
+                min: 1
+                max: 1000
       size:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 2
+              max: 10
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: bool.all
+                  inners:
+                    - assert: str.chars_only_from
+                      chars: "0123456789%"
+                    - assert: str.ends_with
+                      suffix: "%"
+                    - assert: bool.not
+                      inner:
+                        assert: str.split_at_least_n
+                        separators: ["%"]
+                        n: 3
+                        inner:
+                          assert: any.is_provided
+                    - assert: str.numbers_as_list
+                      inner:
+                        assert: bool.all
+                        inners:
+                          - assert: list.size_in_range
+                            min: 1
+                            max: 1
+                          - assert: list.each
+                            inner:
+                              assert: num.in_range
+                              min: 1
+                              max: 1600
+                - assert: bool.all
+                  inners:
+                    - assert: str.chars_only_from
+                      chars: "0123456789x!<>^"
+                    - assert: str.split_at_least_n
+                      separators: ["x"]
+                      n: 2
+                      inner:
+                        assert: any.is_provided
+                    - assert: bool.not
+                      inner:
+                        assert: str.split_at_least_n
+                        separators: ["x"]
+                        n: 3
+                        inner:
+                          assert: any.is_provided
+                    - assert: bool.not
+                      inner:
+                        assert: str.split_at_least_n
+                        separators: ["!", "<", ">", "^"]
+                        n: 3
+                        inner:
+                          assert: any.is_provided
+                    - assert: bool.at_least_n
+                      n: 1
+                      inners:
+                        - assert: str.chars_only_from
+                          chars: "0123456789x"
+                        - assert: str.ends_with
+                          suffix: "!"
+                        - assert: str.ends_with
+                          suffix: "<"
+                        - assert: str.ends_with
+                          suffix: ">"
+                        - assert: str.ends_with
+                          suffix: "^"
+                    - assert: str.numbers_as_list
+                      inner:
+                        assert: bool.all
+                        inners:
+                          - assert: list.size_in_range
+                            min: 1
+                            max: 2
+                          - assert: list.each
+                            inner:
+                              assert: num.in_range
+                              min: 1
+                              max: 4096
       filter:
         constraint: |
-          assert: const.true
-  - tool: send_to_parent
+          assert: str.value_in
+          values: [lanczos, box]
+  - tool: get_alive_parent_id
     arguments:
+      agents:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      tools:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+  - tool: send_message
+    arguments:
+      target_activity_id:
+        constraint: |
+          assert: activity.is_ancestor_of_caller
       text:
         constraint: |
-          assert: const.true
+          assert: str.length_in_range
+          min: 1
+          max: 19920
       chunks:
         constraint: |
-          assert: const.true
-      to_agents:
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_content
+      variants:
         constraint: |
-          assert: const.true
-      to_tools:
-        constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 1854
+            - assert: str.split_each
+              separators: ["\n"]
+              inner:
+                assert: str.length_in_range
+                min: 0
+                max: 205
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: ["\n"]
+                n: 10
+                inner:
+                  assert: any.is_provided
   - tool: finish_task
     arguments:
       answer:
         constraint: |
-          assert: const.true
+          assert: str.length_in_range
+          min: 1
+          max: 92050
 ---
 # Role
 You are the image viewer in a multi-agent system: another agent sends you one or more images with a question, and
@@ -118,7 +648,8 @@ in the requested form, or when you have stated precisely what cannot be seen.
 - If the model you run on cannot see images, say so in the answer with STATUS: failed.
 
 # Questions
-If you cannot answer without more information, ask your creator with send_to_parent.
+If you cannot answer without more information, ask your creator one precise question: get_alive_parent_id,
+then send_message to that id.
 
 # Final answer
 Call finish_task with answer:
