@@ -638,6 +638,7 @@ assertion = [
     "bytes.starts_with",
     "chunk.binary_asserts",
     "chunk.content_asserts",
+    "chunk.each_asserts",
     "chunk.equals_bytes",
     "chunk.equals_text",
     "chunk.has_magic",
@@ -2377,7 +2378,7 @@ kernel_function = 376
 kernel_class = 32
 global_variable = 5
 act = 151
-assertion = 260
+assertion = 261
 effector = 83
 tool = 261
 event_semantic = 44
