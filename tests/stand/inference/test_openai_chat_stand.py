@@ -155,6 +155,24 @@ class CatalogTest(OpenAIChatCase):
         self.assertEqual(source['lmstudio_v0'].url('http://127.0.0.1:1234/v1/'), 'http://127.0.0.1:1234/api/v0/models')
         self.assertEqual(source['openai'].url('http://127.0.0.1:1234/v1'), 'http://127.0.0.1:1234/v1/models')
 
+    async def test_llamacpp_continues_the_final_message_by_default(self):
+        """Продолжение оборванного ответа (арх §17а): у llama.cpp способ — умолчание диалекта `continue_final_message`
+        (флаг запроса сильнее серверного `--no-prefill-assistant`); запись оператора о модели — сильнее диалекта."""
+        settings = importlib.import_module('modules.inference.state').SETTINGS
+        info = self.knowledge.model_info(settings, self.quirks('llamacpp'), 'qwen-905')
+        self.assertEqual(info.continuation_style, 'continue_final_message')
+        self.assertTrue(self.family.OpenAIChatFamily().continues(info.continuation_style), 'семейство этот способ умеет')
+        body = json.loads(self.family.serialize({'model': 'm', 'messages': [
+            {'role': 'user', 'content': 'hi'}, {'role': 'assistant', 'content': 'half'}],
+            'continuation': info.continuation_style}, self.quirks('llamacpp')))
+        self.assertEqual((body['continue_final_message'], body['add_generation_prompt']), (True, False))
+        self.assertEqual(body['messages'][-1], {'role': 'assistant', 'content': 'half'}, 'полуответ — последней репликой')
+
+    async def test_a_dialect_without_a_style_does_not_continue(self):
+        settings = importlib.import_module('modules.inference.state').SETTINGS
+        info = self.knowledge.model_info(settings, self.quirks('openai'), 'gpt-1992')
+        self.assertEqual(info.continuation_style, 'none')
+
     async def test_merge_order(self):
         """Оператор → живой опрос → карточки → умолчание; молчание живого слоя — умолчание."""
         facts = self.catalogs.ModelFacts('qwen-905', True, 19920, ('text', 'image'))
@@ -218,6 +236,27 @@ class SerializerTest(OpenAIChatCase):
         self.assertNotIn('reasoning_content', assistant, 'рассуждения openai не принимает')
         self.assertEqual(result, {'role': 'tool', 'tool_call_id': 'call_1', 'content': 'text of a'},
                          'флага ошибки у результата OpenAI нет')
+
+    async def test_a_tool_result_with_an_image_names_it_once(self):
+        """Имя вложения ставит общая сборка (арх инференса §7.4): адаптер его не дописывает — в ответе тула имя одно, на
+        своём месте; сама картинка — следом репликой пользователя, помеченной тем же именем (отдельное вложение)."""
+        image = {'type': 'image', 'media_type': 'image/png', 'data': b'\x89PNG', 'name': 'chart.png'}
+        request = {**self.REQUEST, 'messages': self.REQUEST['messages'][:2] + [
+            {'role': 'tool', 'tool_call_id': 'call_1', 'content': [{'type': 'text', 'text': 'done\nchart.png'}, image]}]}
+        messages = self.body(self.quirks('openai'), request)['messages']
+        self.assertEqual(messages[3], {'role': 'tool', 'tool_call_id': 'call_1', 'content': 'done\nchart.png'})
+        follow = messages[4]
+        self.assertEqual(follow['role'], 'user')
+        self.assertEqual([part['type'] for part in follow['content']], ['text', 'image_url'])
+        self.assertEqual(follow['content'][0]['text'], 'chart.png')
+
+    async def test_a_user_reply_with_an_image_keeps_the_parts_as_given(self):
+        image = {'type': 'image', 'media_type': 'image/png', 'data': b'\x89PNG', 'name': 'chart.png'}
+        request = {**self.REQUEST, 'messages': [
+            {'role': 'user', 'content': [{'type': 'text', 'text': 'look at\nchart.png'}, image]}]}
+        content = self.body(self.quirks('openai'), request)['messages'][1]['content']
+        self.assertEqual([part['type'] for part in content], ['text', 'image_url'])
+        self.assertEqual(content[0]['text'], 'look at\nchart.png', 'адаптер текст не трогает и имени не дописывает')
 
     async def test_lmstudio_dialect_fields(self):
         body = self.body(self.quirks('lmstudio'))

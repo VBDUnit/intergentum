@@ -107,10 +107,11 @@ def _content(content):
 
 
 def _tool_text(content):
-    """Текст ответа тула: строка как есть; у частей — тексты и имена вложений (сами вложения едут репликой после)."""
+    """Текст ответа тула: строка как есть; у частей — их тексты (имена вложений в них уже стоят на своих местах —
+    сборка, арх §7.4); сами вложения роль тула не несёт — они едут репликой после."""
     if isinstance(content, str):
         return content
-    return '\n'.join(part['text'] if part['type'] == 'text' else part['name'] for part in content)
+    return '\n'.join(part['text'] for part in content if part['type'] == 'text')
 
 
 def _message(item, quirks):

@@ -552,6 +552,15 @@ body { background: var(--app-bg); }
 .world-view-banner__back:hover { background: var(--line); }
 /* пока окно показывает мир модуля — поле ввода ленты недоступно: мир не настоящий */
 :root[data-world-view] .fv__input { pointer-events: none; opacity: 0.4; }
+/* мир на паузе, полоса не занята миром модуля (app/world-pause.js): значок паузы мигает, кнопка снимает паузу */
+.world-pause-banner { display: inline-flex; align-items: center; gap: 8px; margin-left: 8px; padding: 2px 4px 2px 8px; border-radius: 999px;
+  background: color-mix(in oklab, hsl(42 85% 52%) 24%, transparent); color: var(--ink); font: 12px/1.4 var(--font-body); white-space: nowrap; }
+.world-pause-banner[hidden] { display: none; }
+.world-pause-banner__icon { width: 14px; height: 14px; background: currentColor; animation: world-view-blink 1.6s ease-in-out infinite;
+  -webkit-mask: url('../icons/pause.svg') center / contain no-repeat; mask: url('../icons/pause.svg') center / contain no-repeat; }
+@media (prefers-reduced-motion: reduce) { .world-pause-banner__icon { animation: none; } }
+.world-pause-banner__resume { border: 0; border-radius: 999px; padding: 2px 10px; background: var(--bg-elev); color: var(--ink); font: inherit; cursor: pointer; }
+.world-pause-banner__resume:hover { background: var(--line); }
 /* нет связи с бекендом (app/link-banner.js) */
 .link-banner { display: inline-flex; align-items: center; margin-left: 8px; padding: 2px 10px; border-radius: 999px;
   background: color-mix(in oklab, var(--danger, hsl(5 70% 58%)) 32%, transparent); color: var(--ink); font: 12px/1.4 var(--font-body); white-space: nowrap; }

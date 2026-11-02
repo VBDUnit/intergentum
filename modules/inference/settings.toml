@@ -18,7 +18,7 @@ priority = 199
 #@ item = { ru = "провайдер", en = "provider" }
 #@ label = "base_url"
 #@ template.family = { default = "OPENAI_CHAT", values = ["OPENAI_CHAT"] }
-#@ template.dialect = { default = "generic", values = ["lmstudio", "openrouter", "openai", "generic"] }
+#@ template.dialect = { default = "generic", values = ["lmstudio", "llamacpp", "openrouter", "openai", "generic"] }
 #@ template.placement = { default = "local", values = ["local", "cloud"] }
 #@ template.base_url = { default = "" }
 #@ template.token = { type = "secret", default = "" }

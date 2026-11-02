@@ -7,10 +7,14 @@
 сессии, контекст захвата) не едет. P — `None`: конфиг по ходу не меняется. Восстановление — **рестарт обвязки**: тело
 поднимает сервер заново тем же конфигом (браузеры переподключаются тем же токеном), браузер не открывает, ссылку не
 печатает. Конфига в кадре нет (снят до старта сервера) — первый старт заново по аргументам из записи активности, без
-`users`: секретный аргумент в записи — заглушка, пользователи берутся из настроек."""
+`users`: секретный аргумент в записи — заглушка, пользователи берутся из настроек. В обоих случаях тело сначала ждёт,
+пока прежний сервер этого процесса отпустит порт: ядро стартует воскрешённое тело, пока старое ещё гаснет.
+
+`ask_user`: вопрос уже в ленте — тело ждёт ответ дальше. `set_attention`: мгновенный и идемпотентный — та же мета
+ещё раз."""
 from modules.gui import state
 from modules.gui.server.config import ServerConfig
-from modules.gui.tools import ask_user, launch_gui
+from modules.gui.tools import ask_user, launch_gui, set_attention
 
 SECRET_ARGUMENTS = ('users',)
 
@@ -31,18 +35,24 @@ def tool_restore_body(ctx, tool_activity, i_state, p_states, load_params):
         async def ask_again():                     # вопрос уже в ленте: тело ждёт ответ дальше, второй раз не спрашивает
             return await ask_user.body(**arguments)
         return ask_again
+    if tool_activity.tool_name == set_attention.NAME:
+        arguments = dict(tool_activity.arguments)
+
+        async def mark_again():                    # мгновенный и идемпотентный: та же мета ещё раз
+            return await set_attention.body(**arguments)
+        return mark_again
     if tool_activity.tool_name != launch_gui.NAME:
         raise LookupError(f'модуль gui: тула «{tool_activity.tool_name}» у модуля нет — восстанавливать нечего')
     if i_state is not None:
         config = ServerConfig.from_state(i_state)
 
         async def restart():
-            return await launch_gui.run(config, fresh=False)
+            return await launch_gui.run(config, fresh=False, wait_port=True)
         return restart
     arguments = {name: value for name, value in tool_activity.arguments if name not in SECRET_ARGUMENTS}
 
-    async def again():
-        return await launch_gui.body(**arguments)
+    async def again():                             # порт ждёт и он: прежний сервер ещё может гаснуть
+        return await launch_gui.resume(**arguments)
     return again
 
 

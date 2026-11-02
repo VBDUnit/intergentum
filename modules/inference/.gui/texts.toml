@@ -62,3 +62,11 @@ en = "a table “token = bias”"
 ["inference.kind.text"]
 ru = "непустой текст"
 en = "non-empty text"
+
+["inference.menu.not_generating"]
+ru = "Агент сейчас не генерирует — останавливать нечего."
+en = "The agent is not generating now — there is nothing to stop."
+
+["inference.menu.unknown"]
+ru = "У инференса нет пункта меню «{item}»."
+en = "Inference has no menu item “{item}”."

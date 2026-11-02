@@ -149,6 +149,9 @@ class AbortTest(ToolsStandCase):
         self.assertIs(meta.get('inference.token_receiving'), False, 'М-5 и при прерывании')
         await self.quiet()
         self.assertEqual(len(self.requests), 1, 'прерывание — воля звонящего, не сбой: ретрая нет')
+        self.add(agent, 'go on')
+        self.assertTrue(await self.wait_for(lambda: len(self.requests) == 2),
+                        'после прерывания агент жив: новое сообщение — новая генерация (замок отпущен)')
 
     async def test_abort_without_a_generation_is_false(self):
         agent = self.agent()
