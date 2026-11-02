@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль видео и звука (архитектура модуля video_audio §13). Потолков на «вредный вход» здесь нет: это забота библиотек.
+# Пределы ниже — цели доводки под модель и бюджет контекста.
+
+#@ title = { ru = "Видео и звук", en = "Video and audio" }
+#@ help = { ru = "Звук и видео в ленте: распознавание, обработка, подготовка под модель (слышит она или нет, видит или нет) и сжатие старого. Кодировщика видео нет: резать и пережимать ролики модуль не умеет — кадры, звук и субтитры из них достаёт.", en = "Audio and video in the feed: recognition, processing, preparation for the model (whether it hears or sees) and compression of old content. There is no video encoder: the module cannot cut or re-encode clips — it takes frames, audio and subtitles out of them." }
+
+[module]
+name = "video_audio"
+
+[decode]
+#@ title = { ru = "Процессов декода видео на машину", en = "Video decode processes per machine" }
+#@ help = { ru = "Сколько процессов занимает многопроцессный декод видео. 0 — без ограничения (все ядра машины). Отрицательное число — «ядра машины минус столько», но не меньше одного: −1 на восьми ядрах даёт семь. Положительное — ровно столько, но не больше числа ядер. Одновременно на машине идёт один такой декод, остальные ждут очереди. Когда в системе появится модуль контроля ресурсов, ставится 0 — ядра будет делить он.", en = "How many processes the multi-process video decode takes. 0 means no limit (all cores of the machine). A negative number means «cores minus that many», but at least one: −1 on eight cores gives seven. A positive number means exactly that many, but no more than the cores. Only one such decode runs on the machine at a time, others wait in line. When the system gets a resource control module, set 0 — it will share the cores." }
+#@ default = -1
+max_processes = -1
+
+[native]
+#@ title = { ru = "Нативное ускорение видео", en = "Native video acceleration" }
+#@ help = { ru = "Собранное ядро декодера H.264 в процессах-воркерах. Выключено — чистый Python, кадры те же байт в байт, только в разы медленнее. Меняется после перезапуска.", en = "The compiled H.264 decoder core in worker processes. Off means pure Python: byte-identical frames, only several times slower. Takes effect after a restart." }
+#@ default = true
+enabled = true
+
+[keyframes]
+#@ title = { ru = "Кадров из ролика для модели", en = "Frames from a clip for the model" }
+#@ help = { ru = "Сколько кадров равномерно по длине ролика берётся, когда модель не видит видео или ролик ей велик.", en = "How many frames evenly along the clip are taken when the model does not see video or the clip is too big for it." }
+#@ min = 1
+#@ max = 64
+#@ default = 16
+count = 16
+
+[frames]
+#@ title = { ru = "Кадров за вызов video_frames, не больше", en = "Frames per video_frames call, at most" }
+#@ default = 32
+max_per_call = 32
+
+[spectrogram]
+#@ title = { ru = "Площадь спектрограммы картинкой, пикселей", en = "Spectrogram image area, pixels" }
+#@ help = { ru = "Размер картинки не зависит от длины записи.", en = "The image size does not depend on the recording length." }
+#@ default = 1000000
+canvas_pixels = 1000000
+#@ title = { ru = "Строк спектрограммы текстом", en = "Text spectrogram rows" }
+#@ help = { ru = "Длина текста не зависит от длины записи.", en = "The text length does not depend on the recording length." }
+#@ default = 60
+text_rows = 60
+
+[silence]
+#@ title = { ru = "Порог тишины, дБ", en = "Silence threshold, dB" }
+#@ help = { ru = "Что тише — тишина. Умолчание тулов вырезания и поиска тишины.", en = "Anything quieter is silence. Default of the tools that strip and find silence." }
+#@ default = -45.0
+threshold_db = -45.0
+#@ title = { ru = "Тишина короче — не вырезается, секунд", en = "Shorter silence is kept, seconds" }
+#@ default = 0.5
+min_seconds = 0.5
+
+[convert]
+#@ title = { ru = "Формат audio_convert по умолчанию", en = "Default audio_convert format" }
+#@ type = "choice"
+#@ options = ["wav", "mp3"]
+#@ default = "wav"
+default_format = "wav"
+#@ title = { ru = "Битрейт MP3 по умолчанию, кбит/с", en = "Default MP3 bitrate, kbit/s" }
+#@ default = 128
+mp3_bitrate = 128
+
+[limits_audio]
+#@ title = { ru = "Предел длительности звука под модель, секунд", en = "Audio duration limit for the model, seconds" }
+#@ help = { ru = "Если карточка модели не называет свой.", en = "When the model card names none." }
+#@ default = 600
+max_duration_sec = 600
+#@ title = { ru = "Частоты, которые ест модель, Гц", en = "Sample rates the model takes, Hz" }
+#@ default = [16000, 24000, 44100, 48000]
+sample_rates = [16000, 24000, 44100, 48000]
+#@ title = { ru = "Каналов под модель, не больше", en = "Channels for the model, at most" }
+#@ default = 2
+max_channels = 2
+#@ title = { ru = "Предел байт звука под модель", en = "Audio byte limit for the model" }
+#@ help = { ru = "0 — без предела. У сырого звука считается вес самого сырья.", en = "0 means no limit. Raw audio counts the weight of the raw samples themselves." }
+#@ default = 0
+max_bytes = 0
+
+[limits_video]
+#@ title = { ru = "Контейнеры, которые ест модель", en = "Containers the model takes" }
+#@ default = ["video/mp4"]
+formats = ["video/mp4"]
+#@ title = { ru = "Предел длительности ролика под модель, секунд", en = "Clip duration limit for the model, seconds" }
+#@ default = 300
+max_duration_sec = 300
+#@ title = { ru = "Предел стороны кадра под модель, пикселей", en = "Frame side limit for the model, pixels" }
+#@ default = 1920
+max_side = 1920
+#@ title = { ru = "Предел байт ролика под модель", en = "Clip byte limit for the model" }
+#@ help = { ru = "0 — без предела.", en = "0 means no limit." }
+#@ default = 0
+max_bytes = 0
+
+[compress]
+#@ title = { ru = "Звук короче — сжатие не трогает, секунд", en = "Shorter audio is not compressed, seconds" }
+#@ default = 10
+min_seconds = 10
+
+[tokens]
+#@ title = { ru = "Цена секунды звука в токенах", en = "Token price of an audio second" }
+#@ help = { ru = "Грубая оценка для бюджета контекста.", en = "A rough estimate for the context budget." }
+#@ default = 32.0
+audio_per_second = 32.0
+#@ title = { ru = "Цена секунды видео в токенах", en = "Token price of a video second" }
+#@ default = 300.0
+video_per_second = 300.0
+#@ title = { ru = "Цена плашки в токенах", en = "Token price of a stub" }
+#@ default = 40
+stub_tokens = 40
+#@ title = { ru = "Битрейт звука для оценки, кбит/с", en = "Audio bitrate for the estimate, kbit/s" }
+#@ help = { ru = "Когда длительность по шапке не узнать, она оценивается по весу файла и этому битрейту.", en = "When the header does not tell the duration, it is estimated from the file weight and this bitrate." }
+#@ default = 128
+audio_fallback_kbps = 128
+#@ title = { ru = "Битрейт видео для оценки, кбит/с", en = "Video bitrate for the estimate, kbit/s" }
+#@ help = { ru = "Когда длительность по шапке не узнать, она оценивается по весу файла и этому битрейту.", en = "When the header does not tell the duration, it is estimated from the file weight and this bitrate." }
+#@ default = 2000
+video_fallback_kbps = 2000
+
+[assertions]
+#@ title = { ru = "Утверждения декодируют звук сами", en = "Assertions decode audio themselves" }
+#@ help = { ru = "Утверждения над отсчётами (пик, тишина, частоты) сами декодируют закодированный звук. true — все форматы, false — никакие, список — только эти (wav, flac, mp3, aac, ogg).", en = "Assertions over samples (peak, silence, frequencies) decode encoded audio themselves. true means every format, false none, a list only these (wav, flac, mp3, aac, ogg)." }
+#@ default = true
+auto_decode = true

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+name = "microvideo"
+version = "1.2.0"
+source_repo = "поставка 02.11; пометка внешней среды у host_default и mv_async — хозяин"
+source_commit = ""
+status = "checking"
+mirrors = []
+binary_paths = ["h264dec_native/h264dec-x86_64-unknown-linux-gnu.so", "h264dec_native/h264dec-x86_64-pc-windows-gnu.dll"]

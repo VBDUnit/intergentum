@@ -29,6 +29,9 @@
 | milieu_fs | typhon_heavy | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026), папка facades/ | ready | да |  |
 | typhon_heavy | typhon_heavy | 0.8.0 | поставка TyphonHeavy 0.8.0 (27.10.2026) | ready | да |  |
 | typhon_light | typhon_light | 0.6.6 | поставка TyphonLight 0.6.6 (21.10.2026) | ready | да |  |
+| microaudio | video_audio | 1.2.0 | поставка 02.11; пометка внешней среды у host_default — хозяин | ready | да |  |
+| microimg | video_audio | 1.4.0 |  | ready | да |  |
+| microvideo | video_audio | 1.2.0 | поставка 02.11; пометка внешней среды у host_default и mv_async — хозяин | checking | да |  |
 
 ## Ожидаемые либы (план; переезжают в таблицу по мере появления папок)
 
