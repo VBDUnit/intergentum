@@ -1,10 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#c08a2d" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#c08a2d" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">
   <!-- SPDX-License-Identifier: Apache-2.0 -->
   <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
   <!-- Запись мира в дереве файлов: катушка с киноплёнкой, лента уходит вправо, в цвет вкладки. -->
   <circle cx="10" cy="10" r="7.5"/>
   <circle cx="10" cy="10" r="1.2" fill="#c08a2d"/>
-  <circle cx="10" cy="5.4" r="1.6"/><circle cx="14.4" cy="8.6" r="1.6"/><circle cx="12.7" cy="13.8" r="1.6"/>
-  <circle cx="7.3" cy="13.8" r="1.6"/><circle cx="5.6" cy="8.6" r="1.6"/>
+  <circle cx="10" cy="5.4" r="1.6"/>
+  <circle cx="14.4" cy="8.6" r="1.6"/>
+  <circle cx="12.7" cy="13.8" r="1.6"/>
+  <circle cx="7.3" cy="13.8" r="1.6"/>
+  <circle cx="5.6" cy="8.6" r="1.6"/>
   <path d="M10 17.5h11"/>
 </svg>

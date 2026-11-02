@@ -35,6 +35,7 @@ function reasonRef(r) {
   return r && r.reason && feedTexts[k] ? T(feedTexts[k]) : T(feedTexts['reason.other'], { text: (r && (r.text || r.reason)) || '?' });
 }
 
+const SEND_INSET = 24;                    // полоса справа под стрелку «отправить» (с отступом поля — те же 34 px, что раньше)
 const DELIVERED_MS = 2500;
 // фаза генерации агента → текст строки ожидания (receiving не нужен: пошли токены — ожидание кончилось)
 const WAIT_TEXTS = { preparing: 'phasePreparing', sending: 'phaseSendingModel', prefill: 'phasePrefill', waiting_retry: 'phaseRetry' };   // «Доставлено» без ожидания ответа (адресат — не агент) — столько висит строка
@@ -80,6 +81,7 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, awa
   const composer = Composer.lease();
   composer.mount(row, {
     placeholder: t(feedTexts.placeholder),
+    endInset: SEND_INSET,                         // место под стрелку «отправить» внутри поля (Л-41)
     dnd: !!uploads,                               // нет мешка — файлов не принимаем
     onChange: () => { if (!note.hidden) note.hidden = true; dropRemoved(); syncEmpty(); onState(); },
     onFiles: uploads ? (files, stamped) => attach(files, stamped) : null,

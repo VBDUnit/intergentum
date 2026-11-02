@@ -7,7 +7,9 @@
 
    Живой режим (не перемотка): уточняем ровно то, что человек смотрит, — содержимое корней сразу, раскрытой папки — при
    раскрытии (fs_list у тула gui): имена целиком, все записи. Пока ответа нет — слепок. P-кадр тронул уточнённую папку —
-   правка из слепка видна сразу, папка переспрашивается (пачкой, REFRESH_MS). Папка вне бюджета (её нет в слепке) —
+   правка из слепка видна сразу, папка переспрашивается (пачкой, REFRESH_MS) — но одна папка не чаще раза в
+   REFINE_COOLDOWN_MS: уточнение — вызовы тулов модуля файлов лентой GUI, а файл, который растёт без остановки (архиватор
+   пишет zip), трогает папку каждым кадром (Б-37). Между уточнениями правки видны из слепка. Папка вне бюджета (её нет в слепке) —
    уточняется только при раскрытии: правок о ней кадры не несут.
 
    Слепок (live = false): только кадр; «ещё N» и «…» как есть, файлы не открываются, уточнений нет. Включает его окно,
@@ -28,6 +30,7 @@ import { loadValue, saveValue } from '../core/local-store.js';
 
 const KEY = 'fmaos.files.open';
 const REFRESH_MS = 200;
+const REFINE_COOLDOWN_MS = 2000;
 const DIR_KINDS = new Set(['d', 'w', 'v']);
 
 function readOpen() { const v = loadValue(KEY, null); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; }
@@ -47,6 +50,7 @@ export function createFilesState(mirror, commands) {
   const pending = new Set();         // id папок, по которым fs_list в пути
   const errors = new Map();          // id папки → причина отказа
   const stale = new Set();           // уточнённые папки, тронутые кадром — переспросить
+  const askedAt = new Map();         // id папки → когда последний раз уточняли (performance.now) — кулдаун
   const known = new Map();           // id → запись (из слепка и уточнений) — для вкладки файла и подписей
   const watchers = new Set();
   let live = true, at = null, timer = 0, saved = readOpen(), lastWatch = '';
@@ -107,6 +111,7 @@ export function createFilesState(mirror, commands) {
     if (!live || refineOff || pending.has(id)) return;
     pending.add(id);
     stale.delete(id);
+    askedAt.set(id, performance.now());
     const r = await commands.send(INTENT.FS_LIST, { id });
     pending.delete(id);
     if (!live) return;
@@ -126,9 +131,21 @@ export function createFilesState(mirror, commands) {
     if (stale.has(id)) schedule();                    // пока спрашивали, кадр тронул её ещё раз
     emit();
   }
-  function schedule() {
+  // Переспросить тронутые папки пачкой; папку, которую уточняли недавно, — когда выйдет её кулдаун (Б-37)
+  function schedule(delay = REFRESH_MS) {
     if (timer) return;
-    timer = setTimeout(() => { timer = 0; for (const id of [...stale]) if (visibleOpen().has(id)) refine(id); else { stale.delete(id); liveLists.delete(id); } }, REFRESH_MS);
+    timer = setTimeout(() => {
+      timer = 0;
+      const now = performance.now(), shown = visibleOpen();
+      let next = Infinity;
+      for (const id of [...stale]) {
+        if (!shown.has(id)) { stale.delete(id); liveLists.delete(id); continue; }
+        const wait = (askedAt.get(id) ?? -Infinity) + REFINE_COOLDOWN_MS - now;
+        if (wait > 0) next = Math.min(next, wait);
+        else refine(id);
+      }
+      if (next !== Infinity) schedule(Math.max(REFRESH_MS, next));
+    }, delay);
   }
 
   // раскрытые папки, чьи предки тоже раскрыты (их и показываем, на них и подписка)

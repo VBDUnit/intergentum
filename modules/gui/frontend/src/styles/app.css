@@ -244,8 +244,8 @@ body { background: var(--app-bg); }
 /* поле — одна строка, растёт до трёх, дальше своя прокрутка */
 .fv__input { --comp-min-h: var(--feed-line-h); --comp-max-h: calc(var(--feed-line-h) * 3); }
 .fv__row { position: relative; }
-.fv__row > .ctrl-composer { padding-right: 34px; cursor: text; }   /* справа — место под стрелку «отправить» */
-.fv__row .ctrl-composer__body { cursor: text; }
+/* справа в поле — место под стрелку «отправить»: штатная полоса поля (Л-41, mount({ endInset })), щелчок мимо стрелки
+   ставит курсор как в поле */
 .fv__input[data-phase="upload"] .ctrl-composer, .fv__input[data-phase="send"] .ctrl-composer { opacity: 0.6; pointer-events: none; }
 .fv__input[data-phase="upload"] .fv__send, .fv__input[data-phase="send"] .fv__send { opacity: 0.4; pointer-events: none; }
 /* строка цикла отправки (composer-box.js): крутилка или полоса и текст */
@@ -552,13 +552,18 @@ body { background: var(--app-bg); }
 .world-view-banner__back:hover { background: var(--line); }
 /* пока окно показывает мир модуля — поле ввода ленты недоступно: мир не настоящий */
 :root[data-world-view] .fv__input { pointer-events: none; opacity: 0.4; }
-/* мир на паузе, полоса не занята миром модуля (app/world-pause.js): значок паузы мигает, кнопка снимает паузу */
+/* мир на паузе, полоса не занята миром модуля (app/world-pause.js). Не заметить нельзя (владелец, 02.11: не заметив,
+   человек решит, что система сломалась): значок паузы мигает жёстко — есть / нет, фон пульсирует от яркого янтарного
+   к приглушённому. Без анимации (prefers-reduced-motion) — просто яркий фон. */
 .world-pause-banner { display: inline-flex; align-items: center; gap: 8px; margin-left: 8px; padding: 2px 4px 2px 8px; border-radius: 999px;
-  background: color-mix(in oklab, hsl(42 85% 52%) 24%, transparent); color: var(--ink); font: 12px/1.4 var(--font-body); white-space: nowrap; }
+  background: hsl(42 90% 52%); color: hsl(30 60% 10%); font: 600 12px/1.4 var(--font-body); white-space: nowrap;
+  animation: world-pause-pulse 1.2s ease-in-out infinite; }
 .world-pause-banner[hidden] { display: none; }
-.world-pause-banner__icon { width: 14px; height: 14px; background: currentColor; animation: world-view-blink 1.6s ease-in-out infinite;
+@keyframes world-pause-pulse { 50% { background: color-mix(in oklab, hsl(42 90% 52%) 35%, transparent); color: var(--ink); } }
+.world-pause-banner__icon { width: 14px; height: 14px; background: currentColor; animation: world-pause-blink 1.2s steps(1, end) infinite;
   -webkit-mask: url('../icons/pause.svg') center / contain no-repeat; mask: url('../icons/pause.svg') center / contain no-repeat; }
-@media (prefers-reduced-motion: reduce) { .world-pause-banner__icon { animation: none; } }
+@keyframes world-pause-blink { 50% { visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { .world-pause-banner, .world-pause-banner__icon { animation: none; } }
 .world-pause-banner__resume { border: 0; border-radius: 999px; padding: 2px 10px; background: var(--bg-elev); color: var(--ink); font: inherit; cursor: pointer; }
 .world-pause-banner__resume:hover { background: var(--line); }
 /* нет связи с бекендом (app/link-banner.js) */
