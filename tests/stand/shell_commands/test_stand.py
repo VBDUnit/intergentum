@@ -15,7 +15,8 @@ from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
 from tests.stand.shell_commands._support import MODULE, TOOL, ShellStandCase, module_set
 
 ASSERTIONS = {'shell_command.uses_only_listed', 'shell_command.is_plain_chain_of_listed',
-              'shell_command.is_single_listed'}
+              'shell_command.is_single_listed', 'process_arguments.each', 'process_arguments.count_in_range',
+              'process_arguments.starts_with'}
 
 
 class RegistrationsTest(ShellStandCase):
