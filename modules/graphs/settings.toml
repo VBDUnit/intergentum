@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль статичных графов (арх graphs §13; ТЗ graphs §6).
+
+#@ title = { ru = "Статичные графы", en = "Static graphs" }
+#@ help = { ru = "Связи между агентами и узлами-программами: кто кому может писать. Графа как сущности нет — только права на отправку сообщений.", en = "Links between agents and program nodes: who may write to whom. There is no graph entity — only rights to send messages." }
+
+[module]
+name = "graphs"
+requires_modules = ["roles"]
+
+#@ title = { ru = "Пределы", en = "Limits" }
+[limits]
+#@ title = { ru = "Узлов в одном графе", en = "Nodes per graph" }
+#@ help = { ru = "Потолок узлов в одном описании графа.", en = "The ceiling of nodes in one graph description." }
+#@ type = "int"
+#@ default = 64
+max_nodes_per_graph = 64
+#@ title = { ru = "Связей в одном графе", en = "Links per graph" }
+#@ help = { ru = "Потолок связей в одном описании графа.", en = "The ceiling of links in one graph description." }
+#@ type = "int"
+#@ default = 256
+max_links_per_graph = 256
+#@ title = { ru = "Писем в минуту от узла-программы", en = "Letters per minute from a program node" }
+#@ help = { ru = "Сколько писем узел-программа может отправить за минуту. Защищает от бесконечного обмена двух программ, которых некому остановить.", en = "How many letters a program node may send per minute. Protects against an endless exchange of two programs that nobody stops." }
+#@ type = "int"
+#@ default = 60
+node_letters_per_minute = 60
+#@ title = { ru = "Длина ответа программы, символов", en = "Program answer length, characters" }
+#@ help = { ru = "Ответ программы длиннее не пересылается: узел пишет себе «слишком длинно».", en = "A longer program answer is not forwarded: the node notes «too long» to itself." }
+#@ type = "int"
+#@ default = 16000
+max_script_output_chars = 16000
+#@ title = { ru = "Длина описания связи, символов", en = "Link description length, characters" }
+#@ help = { ru = "Потолок текста «когда и что писать» у одной связи.", en = "The ceiling of the «when and what to write» text of one link." }
+#@ type = "int"
+#@ default = 2000
+max_description_chars = 2000

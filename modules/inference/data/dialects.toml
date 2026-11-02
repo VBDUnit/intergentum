@@ -94,3 +94,54 @@ max_tokens_field = "max_tokens"
 reasoning_style = "none"
 template_error_is_client = true
 stream_error_in_body = true
+
+[anthropic]
+# Messages API (семейство ANTHROPIC, ТЗ семейств Э1): тулы — полем; system только полем — посреди ленты к пользователю;
+# у результата тула есть флаг ошибки `is_error`; id вызова — `toolu_…`; рассуждения — блоки thinking с подписью;
+# сэмплинг — три поля, которые API принимает; список моделей — `GET /v1/models` (вид OpenAI: `data[].id`).
+tools_placement = "field"
+mid_system = "to_user"
+merge_consecutive = true
+requires_reasoning_echo = false
+tool_result_error_flag = true
+call_id_prefix = "toolu_"
+call_id_length = 24
+max_tokens_field = "max_tokens"
+reasoning_style = "anthropic_thinking"
+# Протокол требует max_tokens в каждом запросе. 4096 — наименьший максимум ответа среди моделей Claude (Claude 3 Haiku
+# и Opus): его примет любая; больше — записью оператора `[models.<имя>].max_output` или регулировкой агента.
+default_max_tokens = 4096
+field_whitelist = ["temperature", "top_p", "top_k"]
+models_sources = ["openai"]
+
+[gemini]
+# generateContent (семейство GEMINI, ТЗ семейств Э2): тулы — полем; system только полем — посреди ленты к пользователю;
+# флага ошибки у результата нет (ошибка — ключом `error` ответа); id вызова — как пришёл или свой (`responseId_N`);
+# сэмплинг — поля generationConfig; список моделей — `GET /models` (`gemini`).
+tools_placement = "field"
+mid_system = "to_user"
+merge_consecutive = true
+requires_reasoning_echo = false
+tool_result_error_flag = false
+call_id_prefix = "call_"
+call_id_length = 0
+max_tokens_field = "max_tokens"
+reasoning_style = "none"
+field_whitelist = ["temperature", "top_p", "top_k", "presence_penalty", "frequency_penalty"]
+models_sources = ["gemini"]
+
+[ollama]
+# Родной API Ollama `/api/chat` (семейство OLLAMA_NATIVE, ТЗ семейств Э3): тулы — полем; system посреди ленты —
+# родной; флага ошибки у результата нет; id вызова у Ollama нет — свой (`ollama_call_N`), как есть; сэмплинг — поля
+# `options`; список моделей — `GET /api/tags`.
+tools_placement = "field"
+mid_system = "native"
+merge_consecutive = false
+requires_reasoning_echo = false
+tool_result_error_flag = false
+call_id_prefix = "call_"
+call_id_length = 0
+max_tokens_field = "max_tokens"
+reasoning_style = "ollama_think"
+field_whitelist = ["temperature", "top_p", "top_k", "min_p", "presence_penalty", "frequency_penalty", "repetition_penalty"]
+models_sources = ["ollama_tags"]

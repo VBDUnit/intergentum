@@ -147,7 +147,40 @@ class LMStudioV0(_LMStudio):
         return loaded_first(out)
 
 
-SOURCES = {source.name: source for source in (OpenAIModels(), LMStudioV1(), LMStudioV0())}
+class GeminiModels(ModelSource):
+    """Gemini `GET /models`: имя — `name` без `models/`; в список — только генерирующие (`generateContent` в
+    `supportedGenerationMethods`); окно — `inputTokenLimit` (облачная модель всегда «загружена» с ним)."""
+    name = 'gemini'
+    PREFIX = 'models/'
+
+    def url(self, base_url):
+        return base_url.rstrip('/') + '/models'
+
+    def parse(self, text):
+        out = []
+        for item in _items(text, 'models'):
+            name = item.get('name')
+            if not isinstance(name, str) or 'generateContent' not in (item.get('supportedGenerationMethods') or ()):
+                continue
+            out.append(ModelFacts(name=name[len(self.PREFIX):] if name.startswith(self.PREFIX) else name,
+                                  context_window=_positive(item.get('inputTokenLimit'))))
+        return out
+
+
+class OllamaTags(ModelSource):
+    """Ollama `GET /api/tags`: скачанные модели (`models[].name`). Окна и модальностей список не даёт (их даёт
+    `POST /api/show` на каждую модель — не этот опрос)."""
+    name = 'ollama_tags'
+
+    def url(self, base_url):
+        return base_url.rstrip('/') + '/api/tags'
+
+    def parse(self, text):
+        return [ModelFacts(name=item['name']) for item in _items(text, 'models') if isinstance(item.get('name'), str)]
+
+
+SOURCES = {source.name: source for source in (OpenAIModels(), LMStudioV1(), LMStudioV0(), GeminiModels(),
+                                              OllamaTags())}
 DEFAULT_SOURCES = (OpenAIModels.name,)
 
 

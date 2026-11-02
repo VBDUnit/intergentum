@@ -121,7 +121,7 @@ def _message(item, quirks):
     return out
 
 
-def parser_flags(quirks):
+def wire_options(quirks):
     """Что парсеру нужно знать о диалекте — значения для опций `begin` (тело акта конфигурации не видит)."""
     return {'sse_comment_skip': quirks.sse_comment_skip, 'stream_error_in_body': quirks.stream_error_in_body}
 
@@ -276,10 +276,10 @@ class OpenAIChatFamily(family.Family):
     def serialize(self, request, quirks):
         return serialize(request, quirks)
 
-    def parser_flags(self, quirks):
-        return parser_flags(quirks)
+    def wire_options(self, quirks):
+        return wire_options(quirks)
 
-    def request_headers(self, streaming, token):
+    def request_headers(self, streaming, token, wire, *, url, body, now):
         headers = {'Content-Type': 'application/json', 'Accept': 'text/event-stream' if streaming
                    else 'application/json'}
         if token:

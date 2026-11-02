@@ -1,0 +1,69 @@
+---
+# SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+name: how-to-make-static-graph
+description: How to decide that a task needs a static graph of agents and program nodes, design it and launch it with static_graph. Use before calling static_graph or when a task splits into fixed roles that pass work to each other.
+---
+
+# Designing a static graph
+
+A static graph is a fixed team: agents and program nodes, each allowed to write only to its neighbours. You describe
+it once in YAML, `static_graph` builds it in its own room, sends your task in, and returns the answer.
+
+## When a graph is worth it
+
+- Yes: the work is a repeatable pipeline with clear hand-offs — writer → reviewer → fixer; collector → analyst →
+  summary; code → checker → build. Steps that need no thinking (format, filter, count, validate) are program nodes.
+- No: one agent with a clear task does it (use `create_agent`), or the steps are unknown in advance (then you
+  decide as you go).
+
+## Checklist
+
+1. Write the steps as a list. For each: does it need judgement? → agent. Is it a fixed rule? → program node.
+2. Name every node with a short word: `writer`, `review`, `count`.
+3. Draw who writes to whom. The graph itself is `{{self}}`: it receives your task and gets the final answer.
+   Every graph needs a link from `{{self}}` to the first node and a link from the last node back to `{{self}}`.
+4. For every link write `description`: when and what to write over it. Agents read it; be concrete.
+5. Pick directions: `forward` (first writes to second), `backward`, `both`.
+6. Make sure the work ends: some node must eventually write to `{{self}}` — that letter is the answer and stops the
+   graph.
+7. Call `static_graph(graph=…, task=…)`.
+
+## Nodes
+
+- Agent: `role` (a role name) and/or `prompt` (its own instructions), optional `task`.
+- `script_node_python_simple`: Python for calculations and text parsing. The letter arrives as `message` (text) and
+  `sender` (id). The result: one line — the answer to the sender; several lines — the first line is the addressee id,
+  the rest is the text.
+- `script_node_python`: the same with packages from the catalogue, no access to the machine.
+- `script_node_python_full`: real Python with full access to the machine.
+
+## Example
+
+```yaml
+nodes:
+  - name: writer
+    prompt: "Write a short product description from the facts you get. Check its length with the length node; when it says ok, send the text to the graph."
+  - name: length
+    node: script_node_python_simple
+    script: |
+      "ok" if len(message) <= 400 else "too long: " + str(len(message)) + " characters, shorten to 400"
+links:
+  - between: ["{{self}}", writer]
+    direction: forward
+    description: the facts to describe
+  - between: [writer, length]
+    direction: both
+    description: your draft for a length check; the answer comes back to you
+  - between: [writer, "{{self}}"]
+    direction: forward
+    description: the final text when the length check said ok
+```
+
+
+## Traps
+
+- Two program nodes writing to each other loop forever — nobody stops them. Put an agent or a stop rule between.
+- A program node answers its sender unless the first line names another addressee; it can write only where a link
+  allows.
+- A link the node needs but you did not draw is simply refused — check the arrows before launching.

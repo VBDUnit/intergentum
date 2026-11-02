@@ -31,6 +31,7 @@ class DialectQuirks:
     call_id_prefix: str = 'call_'
     call_id_length: int = 0
     max_tokens_field: str = 'max_tokens'
+    default_max_tokens: int = 0         # предел ответа, когда протокол его требует, а регулировка и модель молчат
     reasoning_style: str = 'none'
     tool_choice_mode: str = ''
     template_error_is_client: bool = False

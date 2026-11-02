@@ -271,7 +271,9 @@ async def discover(ctx, providers, now, *, on_miss=False):
     asked = set()
     for provider in providers:
         quirks = state.DIALECTS.get(provider.dialect)
+        family = families.family_of(provider.family)
         options = {'extra': provider.extra, 'connect_timeout': generation.connect_timeout_sec,
+                   'wire': family.wire_options(quirks) if family is not None and quirks is not None else {},
                    'read_timeout': generation.read_timeout_sec, 'transport': state.SETTINGS.transport.options(),
                    'sources': list(quirks.models_sources) if quirks is not None else []}
         try:

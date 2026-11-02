@@ -11,12 +11,16 @@
 Реестр семейств: имя → экземпляр наследника `Family` (`family.py`); выбор семейства — только здесь (ТЗ 2.2д §1)."""
 import json
 
-from modules.inference.providers.families import dummy, openai_chat
+from modules.inference.providers.families import anthropic, dummy, gemini, ollama, openai_chat
 from modules.inference.providers.families.family import STYLE_USER_INSTRUCTION
 
 FAMILY_DUMMY = dummy.DummyFamily.name
 FAMILY_OPENAI_CHAT = openai_chat.OpenAIChatFamily.name
-FAMILIES = {item.name: item for item in (dummy.DummyFamily(), openai_chat.OpenAIChatFamily())}
+FAMILY_ANTHROPIC = anthropic.AnthropicFamily.name
+FAMILY_GEMINI = gemini.GeminiFamily.name
+FAMILY_OLLAMA_NATIVE = ollama.OllamaFamily.name
+FAMILIES = {item.name: item for item in (dummy.DummyFamily(), openai_chat.OpenAIChatFamily(),
+                                         anthropic.AnthropicFamily(), gemini.GeminiFamily(), ollama.OllamaFamily())}
 
 
 def family_of(name):
