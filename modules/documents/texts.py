@@ -81,8 +81,18 @@ TEXTS = {
     'edited': {'ru': 'изменено: {what}.', 'en': 'changed: {what}.'},
     'symbology': {'ru': 'неизвестная симвология {value}: qr, code128, ean13, ean8 или upca.',
                   'en': 'unknown symbology {value}: qr, code128, ean13, ean8 or upca.'},
-    'bad_color': {'ru': 'цвет «{value}»: white, black, transparent или #rrggbb.',
-                  'en': 'colour "{value}": white, black, transparent or #rrggbb.'},
+    'bad_color': {'ru': 'цвет «{value}»: white, black, transparent, #rrggbb или #rrggbbaa.',
+                  'en': 'colour "{value}": white, black, transparent, #rrggbb or #rrggbbaa.'},
+    'not_image': {'ru': '{name} — не картинка: QR читается с png, jpeg, gif, bmp, tiff или webp (страницу документа '
+                        'сначала отрисуйте render_page).',
+                  'en': '{name} is not a picture: QR codes are read from png, jpeg, gif, bmp, tiff or webp (render a '
+                        'document page with render_page first).'},
+    'shape_name': {'ru': 'автофигура {value!r} неизвестна: имя ECMA-376 точно, с учётом регистра — например rect, '
+                         'roundRect, ellipse, rightArrow, flowChartDecision, wedgeRectCallout.',
+                   'en': 'autoshape {value!r} is unknown: give the exact case-sensitive ECMA-376 name — for example '
+                         'rect, roundRect, ellipse, rightArrow, flowChartDecision, wedgeRectCallout.'},
+    'too_long': {'ru': 'аргумент {argument}: не длиннее {limit} символов, получено {count}.',
+                 'en': 'argument {argument}: at most {limit} characters, got {count}.'},
     'no_qr': {'ru': 'QR-код не найден.', 'en': 'no QR code found.'},
     'qr_found': {'ru': 'найдено QR-кодов: {count}. Положение box — x,y,w,h в пикселях картинки.\n\n{text}',
                  'en': 'QR codes found: {count}. box is x,y,w,h in pixels of the picture.\n\n{text}'},

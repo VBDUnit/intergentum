@@ -482,6 +482,43 @@ PLOT_2D = ('plot', 'scatter', 'bar', 'barh', 'hist', 'pie', 'box', 'violin', 'st
            'stackplot', 'imshow', 'heatmap', 'contour', 'contourf', 'hexbin', 'quiver')
 PLOT_3D = ('surface', 'wireframe', 'scatter3d', 'bar3d', 'plot3d')
 PLOT_STAT = ('line', 'bar', 'hist', 'kde', 'scatter')
+#: Темы графиков `microplotlib` (`Session(theme=…)`: имена точные, нижним регистром).
+THEMES = ('clean', 'default', 'ggplot', 'fivethirtyeight')
+#: Имена автофигур Office (ECMA-376 `prstGeom`), у которых есть геометрия в `microviz` (`shape_names()`): только их
+#: тул пишет в атрибут `prst` разметки — имя вне перечня было бы вставкой в XML документа. Перечень — данные, а не
+#: импорт: библиотеки работают в воркерах, процесс системы их не грузит; совпадение с `shape_names()` держит тест.
+SHAPES = (
+          'accentBorderCallout1', 'accentBorderCallout2', 'accentBorderCallout3', 'accentCallout1', 'accentCallout2',
+          'accentCallout3', 'actionButtonBackPrevious', 'actionButtonBeginning', 'actionButtonBlank',
+          'actionButtonDocument', 'actionButtonEnd', 'actionButtonForwardNext', 'actionButtonHelp',
+          'actionButtonHome', 'actionButtonInformation', 'actionButtonMovie', 'actionButtonReturn',
+          'actionButtonSound', 'arc', 'bentArrow', 'bentConnector2', 'bentConnector3', 'bentConnector4',
+          'bentConnector5', 'bentUpArrow', 'bevel', 'blockArc', 'borderCallout1', 'borderCallout2', 'borderCallout3',
+          'bracePair', 'bracketPair', 'callout1', 'callout2', 'callout3', 'can', 'chartPlus', 'chartStar', 'chartX',
+          'chevron', 'chord', 'circularArrow', 'cloud', 'cloudCallout', 'corner', 'cornerTabs', 'cube',
+          'curvedConnector2', 'curvedConnector3', 'curvedConnector4', 'curvedConnector5', 'curvedDownArrow',
+          'curvedLeftArrow', 'curvedRightArrow', 'curvedUpArrow', 'decagon', 'diagStripe', 'diamond', 'dodecagon',
+          'donut', 'doubleWave', 'downArrow', 'downArrowCallout', 'ellipse', 'ellipseRibbon', 'ellipseRibbon2',
+          'flowChartAlternateProcess', 'flowChartCollate', 'flowChartConnector', 'flowChartDecision',
+          'flowChartDelay', 'flowChartDisplay', 'flowChartDocument', 'flowChartExtract', 'flowChartInputOutput',
+          'flowChartInternalStorage', 'flowChartMagneticDisk', 'flowChartMagneticDrum', 'flowChartMagneticTape',
+          'flowChartManualInput', 'flowChartManualOperation', 'flowChartMerge', 'flowChartMultidocument',
+          'flowChartOfflineStorage', 'flowChartOffpageConnector', 'flowChartOnlineStorage', 'flowChartOr',
+          'flowChartPredefinedProcess', 'flowChartPreparation', 'flowChartProcess', 'flowChartPunchedCard',
+          'flowChartPunchedTape', 'flowChartSort', 'flowChartSummingJunction', 'flowChartTerminator', 'foldedCorner',
+          'frame', 'funnel', 'gear6', 'gear9', 'halfFrame', 'heart', 'heptagon', 'hexagon', 'homePlate',
+          'horizontalScroll', 'irregularSeal1', 'irregularSeal2', 'leftArrow', 'leftArrowCallout', 'leftBrace',
+          'leftBracket', 'leftCircularArrow', 'leftRightArrow', 'leftRightArrowCallout', 'leftRightCircularArrow',
+          'leftRightRibbon', 'leftRightUpArrow', 'leftUpArrow', 'lightningBolt', 'line', 'lineInv', 'mathDivide',
+          'mathEqual', 'mathMinus', 'mathMultiply', 'mathNotEqual', 'mathPlus', 'moon', 'noSmoking',
+          'nonIsoscelesTrapezoid', 'notchedRightArrow', 'octagon', 'parallelogram', 'pentagon', 'pie', 'pieWedge',
+          'plaque', 'plaqueTabs', 'plus', 'quadArrow', 'quadArrowCallout', 'rect', 'ribbon', 'ribbon2', 'rightArrow',
+          'rightArrowCallout', 'rightBrace', 'rightBracket', 'round1Rect', 'round2DiagRect', 'round2SameRect',
+          'roundRect', 'rtTriangle', 'smileyFace', 'snip1Rect', 'snip2DiagRect', 'snip2SameRect', 'snipRoundRect',
+          'squareTabs', 'star10', 'star12', 'star16', 'star24', 'star32', 'star4', 'star5', 'star6', 'star7', 'star8',
+          'straightConnector1', 'stripedRightArrow', 'sun', 'swooshArrow', 'teardrop', 'trapezoid', 'triangle',
+          'upArrowCallout', 'upDownArrow', 'upDownArrowCallout', 'uturnArrow', 'verticalScroll', 'wave',
+          'wedgeEllipseCallout', 'wedgeRectCallout', 'wedgeRoundRectCallout')
 
 
 def _series(data):
@@ -591,21 +628,27 @@ def code(spec):
     """QR или штрихкод → svg."""
     from modules.documents.lib import microbarcode
     symbology = (spec.get('symbology') or 'qr').casefold()
-    if symbology in ('qr', 'qrcode'):
-        options = {'ecc': spec.get('ecc') or 'M'}
-        for key in ('version', 'shape', 'eye_shape', 'gradient', 'frame'):
-            if spec.get(key) not in (None, ''):
-                options[key] = spec[key]
-        if spec.get('logo') not in (None, ''):
-            options['logo'] = float(spec['logo'])
-        return microbarcode.qr(spec['data'], **options)
-    builder = {'code128': microbarcode.code128, 'code-128': microbarcode.code128, 'ean13': microbarcode.ean13,
-               'ean-13': microbarcode.ean13, 'ean': microbarcode.ean13, 'ean8': microbarcode.ean8,
-               'ean-8': microbarcode.ean8, 'upca': microbarcode.upca, 'upc-a': microbarcode.upca,
-               'upc': microbarcode.upca}.get(symbology)
-    if builder is None:
-        raise Refusal('symbology', value=symbology)
-    return builder(spec['data'])
+    try:
+        if symbology in ('qr', 'qrcode'):
+            options = {'ecc': spec.get('ecc') or 'M'}
+            for key in ('version', 'shape', 'eye_shape', 'gradient', 'frame'):
+                if spec.get(key) not in (None, ''):
+                    options[key] = spec[key]
+            if spec.get('logo') not in (None, ''):
+                options['logo'] = float(spec['logo'])
+            return microbarcode.qr(spec['data'], **options)
+        builder = {'code128': microbarcode.code128, 'code-128': microbarcode.code128, 'ean13': microbarcode.ean13,
+                   'ean-13': microbarcode.ean13, 'ean': microbarcode.ean13, 'ean8': microbarcode.ean8,
+                   'ean-8': microbarcode.ean8, 'upca': microbarcode.upca, 'upc-a': microbarcode.upca,
+                   'upc': microbarcode.upca}.get(symbology)
+        if builder is None:
+            raise Refusal('symbology', value=symbology)
+        return builder(spec['data'])
+    except microbarcode.VegetativeError as error:
+        # Коды рисуются в процессе системы (эффектор `in_process_only`): исключение библиотеки «слишком тяжело»
+        # (`Exhausted`, `Overload`) дошло бы до тула как есть, мимо разбора ошибок пула, — здесь оно становится
+        # отказом модуля, который тул отдаёт текстом.
+        raise Refusal('too_heavy') from error
 
 
 def merge_pdf(parts):

@@ -10,13 +10,17 @@
 `text:<что заменить>` — во всех форматах; xlsx — `<лист>!<ячейка>`, `<ячейка>`, `<лист>!append`, `<лист>!row:<N>`;
 docx — `paragraph:<N>`; pptx — `slide:<N>`."""
 from kernel.tools import ToolArgument
-from modules.documents import formats, state, texts
+from modules.documents import engine, formats, state, texts
 from modules.documents.tools.common import (Refusal, argument_text, choice, descriptor, document, effector, extractor,
-                                            parse_yaml, refusing, single, typed)
+                                            flag, parse_yaml, refusing, single, typed)
 
 TARGETS = ('docx', 'pptx', 'xlsx', 'pdf')
 CONVERT_TARGETS = ('markdown', 'html', 'docx', 'pptx', 'xlsx', 'pdf')
 CHART_TYPES = ('bar', 'line', 'pie')
+CHART_FORMATS = ('docx', 'pptx', 'xlsx')
+#: Положения легенды диаграммы Office (`microooxml.Chart.set_legend`): иное библиотека не проверяет — проверка здесь.
+LEGENDS = ('none', 'top', 'bottom', 'left', 'right')
+SHAPE_FORMATS = ('pptx', 'docx')
 GOST = ('gost-7.32', 'gost-2.105-eskd', 'gost-r-7.0.97')
 #: Картинки для вставки едут во входе генератора — в пределах потолка структуры менеджера (1 МиБ по умолчанию).
 IMAGES_LIMIT = 900 * 1024
@@ -183,21 +187,27 @@ async def add_office_chart(type, series, format='docx', title='', legend='', sta
     if kind not in CHART_TYPES:
         raise Refusal(texts.text('chart_type', value=type))
     data = parse_yaml(series, 'series')
-    if not isinstance(data, dict) or not data:
-        raise Refusal(texts.text('bad_argument', error='series: "name: [values]" or "name:" with "category: value" lines'))
-    to = choice(format, 'format', ('docx', 'pptx', 'xlsx'))
+    shape = 'series: "name: [values]" or "name:" with "category: value" lines'
+    if not isinstance(data, dict) or not data or not all(isinstance(values, (list, dict)) and values
+                                                         for values in data.values()):
+        raise Refusal(texts.text('bad_argument', error=shape))
+    to = choice(format, 'format', CHART_FORMATS)
+    where = choice(legend, 'legend', LEGENDS) if legend.strip() else None
     series = [[str(name), list(values.items()) if isinstance(values, dict) else values]
               for name, values in data.items()]
-    chart = {'type': kind, 'series': series, 'title': title, 'legend': legend.strip().casefold() or None,
-             'stacked': stacked.strip().casefold() == 'true'}
+    chart = {'type': kind, 'series': series, 'title': title, 'legend': where, 'stacked': flag(stacked, 'stacked')}
     return await effector('generator_document_office').invoke_async({'format': to, 'chart': chart})
 
 
 @refusing
 async def add_office_shape(shape, format='pptx', text='', style=''):
-    to = choice(format, 'format', ('docx', 'pptx'))
+    to = choice(format, 'format', SHAPE_FORMATS)
+    name = shape.strip()
+    if name not in engine.SHAPES:
+        # Имя уходит в атрибут разметки документа как есть: вне перечня — отказ, а не вставка в XML.
+        raise Refusal(texts.text('shape_name', value=shape))
     return await effector('generator_document_office').invoke_async(
-        {'format': to, 'shape': {'shape': shape.strip(), 'text': text, 'style': style}})
+        {'format': to, 'shape': {'shape': name, 'text': text, 'style': style}})
 
 
 FORMAT = ToolArgument('format', 'text', argument_text('docx, pptx, xlsx или pdf', 'docx, pptx, xlsx or pdf'))
