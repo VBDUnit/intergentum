@@ -76,3 +76,16 @@ debug_menu = true
 #@ max = 9
 #@ default = 6
 preset = 6
+
+#@ title = { ru = "Отладка сборки", en = "Build debugging" }
+[debug]
+#@ title = { ru = "Дамп утверждений при старте", en = "Dump assertions at start" }
+#@ help = { ru = "После загрузки всех модулей записать в файл перечень всех утверждений движка правил: имя, владелец, параметры, фразы. Нужно, чтобы составлять права на тулы.", en = "After all modules load, write the list of all rules-engine assertions to a file: name, owner, parameters, phrases. Useful for writing tool rights." }
+#@ type = "bool"
+#@ default = false
+assertions_dump = false
+#@ title = { ru = "Файл дампа утверждений", en = "Assertions dump file" }
+#@ help = { ru = "Относительный путь — от рабочей папки (без неё — от папки настроек пользователя).", en = "A relative path is taken from the working folder (without one — from the user settings folder)." }
+#@ type = "string"
+#@ default = "assertions.md"
+assertions_dump_path = "assertions.md"
