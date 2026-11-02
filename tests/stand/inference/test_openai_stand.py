@@ -32,9 +32,11 @@ def free_port():
         return probe.getsockname()[1]
 
 
-def lab_section(base_url, *, dialect='lmstudio', model='qwen-905', token='', streaming=True, extra=None):
-    return '\n'.join(['', '[providers.lab]', 'family = "OPENAI_CHAT"', f'dialect = {toml_value(dialect)}',
-                      'placement = "local"', f'base_url = {toml_value(base_url)}', f'token = {toml_value(token)}',
+def lab_section(base_url, *, dialect='lmstudio', model='qwen-905', token='', streaming=True, extra=None,
+                family='OPENAI_CHAT', placement='local'):
+    return '\n'.join(['', '[providers.lab]', f'family = {toml_value(family)}', f'dialect = {toml_value(dialect)}',
+                      f'placement = {toml_value(placement)}', f'base_url = {toml_value(base_url)}',
+                      f'token = {toml_value(token)}',
                       'models = ["*"]', f'default_model = {toml_value(model)}', f'streaming = {toml_value(streaming)}',
                       f'extra = {toml_value(extra or {})}'])
 

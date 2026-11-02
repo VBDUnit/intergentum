@@ -34,7 +34,7 @@ class OpenAIChatCase(InferenceStandCase):
 
     def parse(self, name, *, quirks=None):
         """Все события потока фикстуры: строки по одной, как их отдаёт транспорт."""
-        parser = self.family.StreamParser(self.family.parser_flags(quirks or self.quirks()))
+        parser = self.family.StreamParser(self.family.wire_options(quirks or self.quirks()))
         events = []
         for line in fixture(name).split('\n'):
             events.extend(parser.feed(line))
