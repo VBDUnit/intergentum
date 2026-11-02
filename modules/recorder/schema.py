@@ -40,12 +40,18 @@ class Menu:
 
 
 @dataclasses.dataclass
+class Pack:
+    preset: int = 6
+
+
+@dataclasses.dataclass
 class RecorderSettings:
     record: Record = dataclasses.field(default_factory=Record)
     storage: Storage = dataclasses.field(default_factory=Storage)
     playback: Playback = dataclasses.field(default_factory=Playback)
     breakpoints: Breakpoints = dataclasses.field(default_factory=Breakpoints)
     menu: Menu = dataclasses.field(default_factory=Menu)
+    pack: Pack = dataclasses.field(default_factory=Pack)
 
 
 def check(settings):
@@ -60,4 +66,6 @@ def check(settings):
     if not 0.05 <= settings.breakpoints.time_poll_seconds <= 60:
         raise ValueError(f'[breakpoints].time_poll_seconds — 0.05…60, получено '
                          f'{settings.breakpoints.time_poll_seconds}')
+    if not 0 <= settings.pack.preset <= 9:
+        raise ValueError(f'[pack].preset — 0…9, получено {settings.pack.preset}')
     return settings

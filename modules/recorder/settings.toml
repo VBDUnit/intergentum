@@ -66,3 +66,13 @@ time_poll_seconds = 1.0
 #@ type = "bool"
 #@ default = true
 debug_menu = true
+
+#@ title = { ru = "Упаковка записи", en = "Packing a recording" }
+[pack]
+#@ title = { ru = "Степень сжатия архива", en = "Archive compression level" }
+#@ help = { ru = "Сжатие .tar.xz: 0 — быстро и крупно, 9 — медленно и мельче всего. 6 — разумная середина.", en = "The .tar.xz compression: 0 — fast and large, 9 — slow and smallest. 6 is a sensible middle." }
+#@ type = "int"
+#@ min = 0
+#@ max = 9
+#@ default = 6
+preset = 6
