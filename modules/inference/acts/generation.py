@@ -192,14 +192,16 @@ async def models_list(family, dialect, base_url, options, token, *, quarantine):
         if extra.get('models_refused'):
             raise ConnectionRefusedError('dummy: опрос моделей — соединение отказано')
         return [facts.as_value() for facts in family.models(extra)]
-    headers = family.catalog_headers(token, dict(options.get('wire') or {}))
+    wire = dict(options.get('wire') or {})
     try:
         sources = catalogs.sources_of(options.get('sources'))
     except ValueError as error:
         raise ActRefusedValueError(f'inference.models.list: {error}') from None
     for index, source in enumerate(sources):
         try:
-            facts = source.parse(await _get_text(source.url(base_url), headers, options, quarantine))
+            url = source.url(base_url)
+            headers = family.catalog_headers(token, wire, url=url, now=time.time())   # подпись — на адрес источника
+            facts = source.parse(await _get_text(url, headers, options, quarantine))
         except (ProviderHTTPError, ValueError):
             if index + 1 == len(sources):
                 raise

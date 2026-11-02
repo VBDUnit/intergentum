@@ -11,7 +11,8 @@
 Реестр семейств: имя → экземпляр наследника `Family` (`family.py`); выбор семейства — только здесь (ТЗ 2.2д §1)."""
 import json
 
-from modules.inference.providers.families import anthropic, dummy, gemini, ollama, openai_chat
+from modules.inference.providers.families import (anthropic, bedrock, cohere, dummy, gemini, ollama, openai_chat,
+                                                openai_responses)
 from modules.inference.providers.families.family import STYLE_USER_INSTRUCTION
 
 FAMILY_DUMMY = dummy.DummyFamily.name
@@ -19,8 +20,13 @@ FAMILY_OPENAI_CHAT = openai_chat.OpenAIChatFamily.name
 FAMILY_ANTHROPIC = anthropic.AnthropicFamily.name
 FAMILY_GEMINI = gemini.GeminiFamily.name
 FAMILY_OLLAMA_NATIVE = ollama.OllamaFamily.name
+FAMILY_OPENAI_RESPONSES = openai_responses.OpenAIResponsesFamily.name
+FAMILY_COHERE = cohere.CohereFamily.name
+FAMILY_BEDROCK = bedrock.BedrockFamily.name
 FAMILIES = {item.name: item for item in (dummy.DummyFamily(), openai_chat.OpenAIChatFamily(),
-                                         anthropic.AnthropicFamily(), gemini.GeminiFamily(), ollama.OllamaFamily())}
+                                         anthropic.AnthropicFamily(), gemini.GeminiFamily(), ollama.OllamaFamily(),
+                                         openai_responses.OpenAIResponsesFamily(), cohere.CohereFamily(),
+                                         bedrock.BedrockFamily())}
 
 
 def family_of(name):

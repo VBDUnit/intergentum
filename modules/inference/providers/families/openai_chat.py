@@ -298,7 +298,7 @@ class OpenAIChatFamily(family.Family):
         headers.update(auth_headers(token, wire))
         return headers
 
-    def catalog_headers(self, token, wire):
+    def catalog_headers(self, token, wire, *, url=None, now=None):
         return {'Accept': 'application/json', **auth_headers(token, wire)}
 
     def parser(self, flags):

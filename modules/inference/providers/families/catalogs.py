@@ -179,8 +179,40 @@ class OllamaTags(ModelSource):
         return [ModelFacts(name=item['name']) for item in _items(text, 'models') if isinstance(item.get('name'), str)]
 
 
+class CohereModels(ModelSource):
+    """Cohere `GET /v1/models`: в список — только модели чата (`chat` в `endpoints`); окно — `context_length`."""
+    name = 'cohere'
+
+    def url(self, base_url):
+        return base_url.rstrip('/') + '/v1/models'
+
+    def parse(self, text):
+        return [ModelFacts(name=item['name'], context_window=_positive(item.get('context_length')))
+                for item in _items(text, 'models')
+                if isinstance(item.get('name'), str) and 'chat' in (item.get('endpoints') or ())]
+
+
+class BedrockModels(ModelSource):
+    """Bedrock `ListFoundationModels` (`GET /foundation-models` на управляющем хосте `bedrock.<регион>`, не
+    `bedrock-runtime`): в список — модели с текстом на выходе; модальности входа — `inputModalities` строчными."""
+    name = 'bedrock'
+
+    def url(self, base_url):
+        root = base_url.rstrip('/').replace('://bedrock-runtime.', '://bedrock.', 1)
+        return root + '/foundation-models'
+
+    def parse(self, text):
+        out = []
+        for item in _items(text, 'modelSummaries'):
+            if not isinstance(item.get('modelId'), str) or 'TEXT' not in (item.get('outputModalities') or ()):
+                continue
+            out.append(ModelFacts(name=item['modelId'], modalities=tuple(
+                str(kind).lower() for kind in item.get('inputModalities') or ())))
+        return out
+
+
 SOURCES = {source.name: source for source in (OpenAIModels(), LMStudioV1(), LMStudioV0(), GeminiModels(),
-                                              OllamaTags())}
+                                              OllamaTags(), CohereModels(), BedrockModels())}
 DEFAULT_SOURCES = (OpenAIModels.name,)
 
 

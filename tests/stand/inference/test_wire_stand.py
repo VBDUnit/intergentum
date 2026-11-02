@@ -50,7 +50,7 @@ def _fake_family():
             Fake.seen.append((url, body, now, dict(wire)))
             return {'X-Sign': f'{len(body)}:{url.rsplit("/", 1)[-1]}:{token}'}
 
-        def catalog_headers(self, token, wire):
+        def catalog_headers(self, token, wire, *, url=None, now=None):
             return {'X-Key': token, 'X-Version': wire.get('version', '')}
 
         def parser(self, wire):

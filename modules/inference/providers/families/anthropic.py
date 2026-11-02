@@ -280,7 +280,7 @@ class AnthropicFamily(family.Family):
             headers['x-api-key'] = token
         return headers
 
-    def catalog_headers(self, token, wire):
+    def catalog_headers(self, token, wire, *, url=None, now=None):
         headers = {'Accept': 'application/json', 'anthropic-version': wire.get('api_version') or API_VERSION}
         if token:
             headers['x-api-key'] = token

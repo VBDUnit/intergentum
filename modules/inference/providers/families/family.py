@@ -71,8 +71,8 @@ class Family:
         """Заголовки запроса генерации: `url` и `body` — то, что уйдёт на провод, `now` — секунды эпохи (подпись)."""
         return {}
 
-    def catalog_headers(self, token, wire):
-        """Заголовки опроса моделей."""
+    def catalog_headers(self, token, wire, *, url=None, now=None):
+        """Заголовки опроса моделей: `url` — адрес источника, `now` — секунды эпохи (подпись запроса)."""
         headers = {'Accept': 'application/json'}
         if token:
             headers['Authorization'] = f'Bearer {token}'

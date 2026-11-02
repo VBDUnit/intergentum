@@ -246,7 +246,7 @@ class GeminiFamily(family.Family):
             headers['x-goog-api-key'] = token
         return headers
 
-    def catalog_headers(self, token, wire):
+    def catalog_headers(self, token, wire, *, url=None, now=None):
         headers = {'Accept': 'application/json'}
         if token:
             headers['x-goog-api-key'] = token

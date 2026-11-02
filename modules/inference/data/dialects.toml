@@ -292,3 +292,58 @@ call_id_length = 0
 max_tokens_field = "max_tokens"
 reasoning_style = "none"
 stream_usage_optin = true
+
+# --- Responses API (семейство OPENAI_RESPONSES, ТЗ семейств Э4) ---
+
+[openai_responses]
+# OpenAI Responses (`https://api.openai.com/v1`): тулы — полем; system — `instructions`, посреди ленты — родной;
+# флага ошибки у результата нет; рассуждения — зашифрованными элементами (`include`), хранения нет (`store: false`).
+tools_placement = "field"
+mid_system = "native"
+merge_consecutive = false
+call_id_prefix = "call_"
+call_id_length = 0
+max_tokens_field = "max_output_tokens"
+reasoning_style = "openai_effort"
+models_sources = ["openai"]
+
+[azure_responses]
+# Azure OpenAI Responses (`https://<ресурс>.openai.azure.com/openai/v1`): ключ — заголовком `api-key`.
+tools_placement = "field"
+mid_system = "native"
+merge_consecutive = false
+call_id_prefix = "call_"
+call_id_length = 0
+max_tokens_field = "max_output_tokens"
+reasoning_style = "openai_effort"
+auth_header = "api-key"
+models_sources = ["openai"]
+
+[cohere]
+# Cohere Chat v2 (`https://api.cohere.com`; семейство COHERE, ТЗ семейств Э5): тулы — полем; system посреди ленты —
+# родной; флага ошибки у результата нет; сэмплинг — `p` / `k`; список моделей — `GET /v1/models` (только чат).
+tools_placement = "field"
+mid_system = "native"
+merge_consecutive = false
+call_id_prefix = "call_"
+call_id_length = 0
+max_tokens_field = "max_tokens"
+reasoning_style = "none"
+field_whitelist = ["temperature", "top_p", "top_k", "presence_penalty", "frequency_penalty"]
+models_sources = ["cohere"]
+
+[bedrock]
+# Amazon Bedrock Converse (`https://bedrock-runtime.<регион>.amazonaws.com`; семейство BEDROCK, ТЗ семейств Э6):
+# тулы — полем; system только полем — посреди ленты к пользователю; у результата есть флаг ошибки (`status: error`);
+# рассуждения — блоки reasoningContent с подписью; сэмплинг — temperature / topP; список моделей —
+# `ListFoundationModels` на хосте `bedrock.<регион>`.
+tools_placement = "field"
+mid_system = "to_user"
+merge_consecutive = true
+tool_result_error_flag = true
+call_id_prefix = "tooluse_"
+call_id_length = 22
+max_tokens_field = "max_tokens"
+reasoning_style = "anthropic_thinking"
+field_whitelist = ["temperature", "top_p"]
+models_sources = ["bedrock"]
