@@ -48,6 +48,14 @@ def check_body(name, body):
     return body
 
 
+def check_pause_aware(name, value):
+    """Флаг «сам соблюдает паузу» (арх 044 §7г) — строго `bool`: линтер перечня сверяет литерал `True`, а «истинное
+    значение» вроде `1` или `'yes'` прошло бы мимо смысла."""
+    if type(value) is not bool:
+        raise ToolRegistrationError(f'тул «{name}»: pause_aware — True или False, получено {value!r}')
+    return value
+
+
 def check_description(name, description, what='описание тула'):
     """Словарь «язык → непустой текст» с обязательными `ru` и `en` (общий гейт словарей языков); вернуть
     неизменяемое отображение."""
