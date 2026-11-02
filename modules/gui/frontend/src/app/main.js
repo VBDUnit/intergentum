@@ -52,6 +52,7 @@ import { createCustomTabs, defineCustomTabKind, contributeCustomTabButtons } fro
 import { createFilesMenu } from '../files/files-menu.js';
 import { sayByeOnClose } from './bye.js';
 import { createWorldView, contributeWorldViewBanner } from './world-view.js';
+import { createWorldPause, contributeWorldPauseBanner } from './world-pause.js';
 import { contributeLinkBanner } from './link-banner.js';
 import { CLOCK_TITLE } from '../views/placeholder/clock-stats-view.js';
 import { createActivityTreeView } from '../views/activities/activity-tree-view.js';
@@ -111,6 +112,8 @@ contributeLinkBanner('main', mirror);
 // окно показывает мир модуля вместо живого: плашка с надписью и кнопкой модуля, действия над миром — отказ
 const worldView = createWorldView(mirror, commands);
 contributeWorldViewBanner('main', worldView);
+const worldPause = createWorldPause(mirror, commands, worldView);
+contributeWorldPauseBanner('main', worldPause);
 // виды нод тулов от модулей (.gui/tool_views): реестр из hello — слушать с самого начала
 mirror.toolViews = createToolViews(mirror);
 const links = createLinksState(mirror, commands);    // связи: кто кому может писать, ожидания, импульсы
@@ -149,4 +152,4 @@ contributeLangMenu('main', langKernel);
 const shell = createShell(root, defaultLayout(), { mirror, feeds, commands, panel, activityMenu, filesMenu, links, reach, files, colors, palettes }, { left: 'left', bottom: 'console', bottomTabs: 'console-tabs', mainBar: 'main' });
 
 // Для отладки из консоли браузера.
-window.__app = { Clock, Bus, Registry, Theme, Lang, shell, layout: shell.layout, mirror, commands, langKernel, feeds, panel, activityMenu, links, reach, ended, files, colors, palettes, customTabs, worldView };
+window.__app = { Clock, Bus, Registry, Theme, Lang, shell, layout: shell.layout, mirror, commands, langKernel, feeds, panel, activityMenu, links, reach, ended, files, colors, palettes, customTabs, worldView, worldPause };

@@ -56,8 +56,9 @@ class LiveRoutes:
         """Сессия по `?session=` или новая (бекенд перезапущен, первое окно) → (сессия, новая ли)."""
         found, session = self._broadcaster.sessions.try_get(request.query.get('session', ''))
         if found:
+            session.address = request.address
             return session, False
-        session = Session(auth.random_hex(self._ctx, 16), user)
+        session = Session(auth.random_hex(self._ctx, 16), user, request.address)
         self._broadcaster.sessions.set(session.id, session)
         return session, True
 

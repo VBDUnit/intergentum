@@ -69,3 +69,16 @@ class VideoAssertionsStand(VideoAudioStandCase):
         self.assertIs(await self.check_async(tree, policy), True)
         policy['model']['limits']['video']['formats'] = ['video/mp4']
         self.assertIn('does not take', str(await self.check_async(tree, policy)))
+
+
+class VideoCompressStand(VideoAudioStandCase):
+    async def test_keyframes_with_subtitles_text(self):
+        """Сжатие ленты: видео → кадры + субтитры отдельным текстом (решение владельца 02.11)."""
+        out = await self.effector('converter_video_keyframes_subtitles').invoke_async(
+            self.golden('video.mkv', 'video/x-matroska'), {'count': 3})
+        self.assertEqual([chunk.type_hint for chunk in out], ['image/bgra8', 'text/plain'])
+        self.assertIn('Hello', out[1].text)
+        alone = await self.effector('converter_video_keyframes_subtitles').invoke_async(
+            self.golden('video.mp4', 'video/mp4'), {'count': 2})
+        self.assertEqual([chunk.type_hint for chunk in (alone if isinstance(alone, list) else [alone])],
+                         ['image/bgra8'])

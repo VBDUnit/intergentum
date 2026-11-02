@@ -13,7 +13,7 @@
 - `generator_audio_tone` — структура `{wave, frequency, seconds, db, sample_rate}` → `audio/pcm_f32`."""
 import math
 
-from kernel.multimodal import (EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, Field, Generator, Processor, Schema,
+from kernel.multimodal import (EXECUTION_POOL_ONLY, Field, Generator, Processor, Schema,
                                SingleShotSession)
 from modules.video_audio import formats, pcm
 from modules.video_audio.effectors.audio_common import duration_ms, load_raw, map_tracks, raws, segments
@@ -318,6 +318,6 @@ def effectors(settings):
                   parameters=(Field('gap_ms', 'float', default=0.0),), **common),
         Processor(name='processor_audio_merge', session=MergeSession, lossy=False, **common),
         Generator(name='generator_audio_tone', session=ToneSession, output_types=('audio/pcm_f32',),
-                  input_schema=TONE_SCHEMA, execution=EXECUTION_IN_PROCESS_ONLY, max_duration=PROCESS_DURATION,
+                  input_schema=TONE_SCHEMA, execution=EXECUTION_POOL_ONLY, max_duration=PROCESS_DURATION,
                   cost=PYTHON_COST),
     ]

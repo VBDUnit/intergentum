@@ -7,11 +7,19 @@
 раскадровки модуля картинок по имени (реплики субтитров в подписях — мета `frame_captions`); нет его — кадры сырьём."""
 from kernel.tools import ToolArgument
 from modules.video_audio import texts
-from modules.video_audio.tools.common import (GROUP_VIDEO, TIMEOUT_INFO, TIMEOUT_VIDEO, Refusal, clock, descriptor,
-                                              effector, encode, flag, number, png_or_raw, refusing, seconds, text,
-                                              video_input)
+from modules.video_audio.tools.common import (GROUP_VIDEO, TIMEOUT_INFO, TIMEOUT_VIDEO, Refusal, clock, deliver,
+                                              descriptor, effector, encode, flag, number, png_or_raw, refusing,
+                                              seconds, text, video_input)
 
-VIDEO = ToolArgument('video', 'chunks', text('один чанк видео', 'one video attachment'))
+VIDEO = ToolArgument('video', 'chunks', text('одно вложение видео; либо path', 'one video attachment; or path'),
+                     optional=True)
+PATH = ToolArgument('path', 'text', text('путь к видеофайлу вместо вложения',
+                                         'a path to a video file instead of an attachment'), optional=True, default='')
+DEST = ToolArgument('dest', 'text', text('записать результат в этот файл; пусто — вложением',
+                                         'write the result to this file; empty — as an attachment'),
+                    optional=True, default='')
+#: Тулы с одним результатом-файлом — у них есть `dest` (кадры набором — вложениями).
+_WRITERS = ('video_frame', 'video_storyboard', 'video_extract_audio')
 
 
 def _optional(name, ru, en, default=''):
@@ -38,8 +46,8 @@ async def _frame(chunk, at, exact):
 
 
 @refusing
-async def video_info(video):
-    chunk = await video_input(video)
+async def video_info(video=None, path=''):
+    chunk = await video_input(video, path)
     found = await effector('analyzer_video_info').invoke_async(chunk)
     if found['error']:
         raise Refusal(texts.text('broken', error=found['error']))
@@ -54,10 +62,10 @@ async def video_info(video):
 
 
 @refusing
-async def video_frame(video, at, exact):
-    chunk = await video_input(video)
+async def video_frame(at, exact, video=None, path='', dest=''):
+    chunk = await video_input(video, path)
     await _decodable(chunk)
-    return await _frame(chunk, seconds(at, 'at', 0.0), flag(exact, 'exact'))
+    return await deliver(await _frame(chunk, seconds(at, 'at', 0.0), flag(exact, 'exact')), dest)
 
 
 def _times(times, span, step, limit):
@@ -79,8 +87,8 @@ def _times(times, span, step, limit):
 
 def _video_frames(limit):
     @refusing
-    async def video_frames(video, times, step, **span):
-        chunk = await video_input(video)
+    async def video_frames(times, step, video=None, path='', **span):
+        chunk = await video_input(video, path)
         await _decodable(chunk)
         exact = True
         return [await _frame(chunk, at, exact) for at in _times(times, span, step, limit)]
@@ -88,20 +96,20 @@ def _video_frames(limit):
 
 
 @refusing
-async def video_storyboard(video, count, **span):
-    chunk = await video_input(video)
+async def video_storyboard(count, video=None, path='', dest='', **span):
+    chunk = await video_input(video, path)
     await _decodable(chunk)
     raw = await effector('converter_video_keyframes').invoke_async(
         chunk, _span(span) | {'count': int(number(count, 'count', 1, 64))})
     storyboard = effector('processor_image_storyboard')
     if storyboard is not None:
         raw = await storyboard.invoke_async(raw)
-    return await png_or_raw(raw)
+    return await deliver(await png_or_raw(raw), dest)
 
 
 @refusing
-async def video_subtitles(video, track, **span):
-    chunk = await video_input(video)
+async def video_subtitles(track, video=None, path='', **span):
+    chunk = await video_input(video, path)
     made = await effector('converter_video_subtitles').invoke_async(chunk, _span(span) | {'track': track or ''})
     return made.text or texts.text('no_subtitles')
 
@@ -124,14 +132,14 @@ def _container(chunk):
 
 
 @refusing
-async def video_extract_audio(video, track, **span):
-    chunk = await video_input(video)
-    return await encode(await _audio_track(chunk, track, span), None, 'wav')
+async def video_extract_audio(track, video=None, path='', dest='', **span):
+    chunk = await video_input(video, path)
+    return await deliver(await encode(await _audio_track(chunk, track, span), None, 'wav'), dest)
 
 
 @refusing
-async def video_audio_text(video, track, musical, **span):
-    chunk = await video_input(video)
+async def video_audio_text(track, musical, video=None, path='', **span):
+    chunk = await video_input(video, path)
     sound = await _audio_track(chunk, track, span)
     made = await effector('converter_audio_spectrogram_text').invoke_async(sound, {'musical': flag(musical, 'musical')})
     return made.text
@@ -145,6 +153,11 @@ def tools(settings):
                       'track: a number (from 0) or a language; empty — the first')
 
     def d(name, ru, en, arguments, timeout=TIMEOUT_VIDEO):
+        arguments = tuple(arguments)
+        if arguments and arguments[0] is VIDEO:
+            arguments = (VIDEO, PATH) + arguments[1:]
+        if name in _WRITERS:
+            arguments += (DEST,)
         return descriptor(name, text(ru, en), arguments, group=GROUP_VIDEO, timeout=timeout)
 
     return (

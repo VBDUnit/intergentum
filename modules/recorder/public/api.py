@@ -4,9 +4,9 @@
 
 Вкладка (`tabs.py`) зовёт те же функции. Отказ по вине вызвавшего — `ValueError`/`RuntimeError` с понятным текстом
 (окно gui покажет его человеку). Операции над записями — по одной (`state.OPERATIONS`)."""
-from kernel.notifications import SEVERITY_INFO
+from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 
-from modules.recorder import model, playback, recording, seek, state, storage
+from modules.recorder import model, pack, playback, recording, seek, state, storage
 
 #: Потолок страницы списка записей.
 PAGE_LIMIT = 200
@@ -25,7 +25,7 @@ async def recorder_stop_recording():
 
 
 async def recorder_list_recordings(start=0, count=50):
-    """Страница списка записей, новые первыми → `{total, items: [{id, frames, started, ended, recording}]}`."""
+    """Страница списка записей, новые первыми → `{total, items: [{id, frames, started, ended, recording, packed}]}`."""
     if type(start) is not int or start < 0 or type(count) is not int or not 0 < count <= PAGE_LIMIT:
         raise ValueError(f'страница — from ≥ 0 и 0 < count ≤ {PAGE_LIMIT}')
     found = storage.recordings()
@@ -34,8 +34,39 @@ async def recorder_list_recordings(start=0, count=50):
     for index in found[start:start + count]:
         item = index.summary()
         item['recording'] = live is not None and live.index is index
+        item['packed'] = await pack.packed(index)
         items.append(item)
     return {'total': len(found), 'items': items}
+
+
+async def recorder_pack_recording(name):
+    """Упаковать запись в `recordings/<запись>.tar.xz` задачей модуля → `{'archive': путь}` сразу; ход — в модели вкладки
+    (`packing`), итог — оповещением. Идущую, неизвестную и уже пакуемую — отказ."""
+    index = playback.index_of(name)
+    if index is None:
+        raise ValueError(f'записи {name!r} нет')
+    live = state.RECORDING.get()
+    if live is not None and live.index is index:
+        raise RuntimeError('запись идёт — сначала остановите её')
+    if index.name in (model.get(model.PACKING) or {}):
+        raise RuntimeError(f'запись {index.name} уже упаковывается')
+    pack.publish(index.name, 0)
+    state.CTX.kernel_spawn_task_non_atomic(_pack_task, index, name=f'recorder.pack {index.name}')
+    return {'archive': pack.archive_path(index)}
+
+
+async def _pack_task(index):
+    ctx = state.CTX
+    try:
+        result = await pack.pack(index)
+    except OSError as error:
+        ctx.kernel_notify_atomic(SEVERITY_WARNING, 'recorder.pack_failed',
+                                 {'recording': index.name, 'reason': f'{type(error).__name__}: {error}'})
+    else:
+        ctx.kernel_notify_atomic(SEVERITY_INFO, 'recorder.recording_packed', {'recording': index.name, **result})
+    finally:
+        pack.publish(index.name, None)
+        model.set_values(**{model.RECORDINGS: recording.recordings_value()})
 
 
 async def recorder_delete_recording(name):
@@ -101,6 +132,7 @@ def registrations():
         ('recorder_stop_recording', recorder_stop_recording, 'остановить запись → шла ли', FUNCTION_ASYNC),
         ('recorder_list_recordings', recorder_list_recordings, 'страница списка записей', FUNCTION_ASYNC),
         ('recorder_delete_recording', recorder_delete_recording, 'удалить запись (не идущую)', FUNCTION_ASYNC),
+        ('recorder_pack_recording', recorder_pack_recording, 'упаковать запись в .tar.xz рядом с ней', FUNCTION_ASYNC),
         ('recorder_seek', recorder_seek, 'перемотать мир на кадр записи; мир остаётся на паузе', FUNCTION_ASYNC),
         ('recorder_set_breakpoint', recorder_set_breakpoint, 'поставить точку останова → id', FUNCTION_NON_ATOMIC),
         ('recorder_remove_breakpoint', recorder_remove_breakpoint, 'снять точку останова', FUNCTION_NON_ATOMIC),

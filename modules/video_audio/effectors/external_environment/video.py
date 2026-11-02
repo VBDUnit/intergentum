@@ -31,7 +31,9 @@ class VideoInputError(ValueError):
 
 def _open(chunk, parameters, video=0, audio=None, subtitles=None):
     install(parameters.get('native', True), parameters.get('processes', 1))
-    options = microvideo.Options(backend='auto' if parameters.get('native', True) else 'python', parallel='auto')
+    # 'shards' — процессы только кусками между ключевыми кадрами (`parallel_map` двери — под замком одного декода на
+    # машину); перемотка и одиночный кадр идут в одном процессе.
+    options = microvideo.Options(backend='auto' if parameters.get('native', True) else 'python', parallel='shards')
     return microvideo.open(ChunkPath(chunk), video=video, audio=audio, subtitles=subtitles, options=options)
 
 
@@ -225,5 +227,12 @@ class KeyframesSession(SingleShotSession):
         durations = [max(1, int(round(((times[i + 1] if i + 1 < len(times) else end) - times[i]) * 1000)))
                      for i in range(len(times))]
         captions = [[entry[0], entry[4]] for entry in picked if entry[1] == width and entry[2] == height]
-        return rawimage.to_chunk(width, height, frames, durations if len(frames) > 1 else None,
+        made = rawimage.to_chunk(width, height, frames, durations if len(frames) > 1 else None,
                                  source_format='video', captions=captions)
+        if not parameters.get('subtitles', False):
+            return made
+        # Кадры + субтитры всего ролика отдельным текстом (сжатие ленты: видео → картинка и текст, дальше — чужие
+        # юрисдикции, решение владельца 02.11).
+        with _open(input, parameters, video=None, subtitles=0) as subtitles:
+            text = cues_text(subtitles.subtitles.cues(None, None)) if subtitles.subtitles is not None else ''
+        return [made, TextChunk(text, type_hint='text/plain')] if text else [made]

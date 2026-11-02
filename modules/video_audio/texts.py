@@ -49,6 +49,14 @@ TEXTS = {
                          '{fps}; кадров: {frames}; кадры читаются: {decodable}; дорожки: {tracks}',
                    'en': 'container: {container}; duration: {duration}; frame: {width}x{height}; frame rate: {fps}; '
                          'frames: {frames}; frames decodable: {decodable}; tracks: {tracks}'},
+    'no_files_door': {'ru': 'файлы недоступны: нет модуля ролей, чтобы выдать права на {tool}; дайте звук или видео '
+                            'вложением.',
+                      'en': 'files are not available: there is no roles module to grant rights on {tool}; give the '
+                            'audio or video as an attachment.'},
+    'file_tool_failed': {'ru': '{tool} не удался: {error}', 'en': '{tool} failed: {error}'},
+    'written': {'ru': 'записано: {path} ({size} байт)', 'en': 'written: {path} ({size} bytes)'},
+    'path_or_attachment': {'ru': 'нужно ровно одно из двух: вложение в {argument} или путь к файлу в path.',
+                           'en': 'give exactly one of the two: an attachment in {argument} or a file path in path.'},
     'yes': {'ru': 'да', 'en': 'yes'},
     'no': {'ru': 'нет', 'en': 'no'},
     'not_supported': {'ru': 'не поддержан', 'en': 'not supported'},

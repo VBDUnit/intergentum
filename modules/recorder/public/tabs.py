@@ -58,6 +58,8 @@ async def gui_custom_tab_call(tab, op, args, context, *, action=None):
     if op == 'recordings':
         found = _args(args, 'from', 'count')
         return await api.recorder_list_recordings(found.get('from', 0), found.get('count', 50))
+    if op == 'recording_pack':
+        return await api.recorder_pack_recording(_args(args, 'recording').get('recording'))
     if op == 'recording_delete':
         await api.recorder_delete_recording(_args(args, 'recording').get('recording'))
         return None

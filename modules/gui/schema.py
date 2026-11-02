@@ -79,6 +79,11 @@ class MenuSettings:
 
 
 @dataclasses.dataclass
+class JournalSettings:
+    keep: int = 256
+
+
+@dataclasses.dataclass
 class CreateAgentSettings:
     empty_task: str = EMPTY_TASK
     empty_max: int = 3
@@ -154,6 +159,7 @@ class GuiSettings:
     world_view: WorldViewSettings = dataclasses.field(default_factory=WorldViewSettings)
     feed: FeedSettings = dataclasses.field(default_factory=FeedSettings)
     menu: MenuSettings = dataclasses.field(default_factory=MenuSettings)
+    journal: JournalSettings = dataclasses.field(default_factory=JournalSettings)
     create_agent: CreateAgentSettings = dataclasses.field(default_factory=CreateAgentSettings)
     nodes: NodesSettings = dataclasses.field(default_factory=NodesSettings)
     canvas: CanvasSettings = dataclasses.field(default_factory=CanvasSettings)
@@ -173,6 +179,7 @@ RANGES = (
     ('stream.write_timeout_s', 1, None),
     ('stream.window_gone_s', 1, None),
     ('world_view.check_s', 1, None),
+    ('journal.keep', 0, 4096),
     ('world_view.frames_max', 64 * 1024, None),
     ('limits.command_body_max', 4 * 1024, None),
     ('limits.chunk_upload_max', 64 * 1024, None),

@@ -96,7 +96,8 @@
 | `fs_list` | Т | `id` | тулы `list_directories` и `list_files` (`format = yaml`) | `{entries, total}`; запись — кортеж как в кадре: `[id, родитель, вид, имя, размер, создан, изменён, флаги]` (время — мкс; флаги — скрытый, только чтение, запечатана — если листинг знает); строки без номера записи дерева не отдаются, но считаются в `total` | `not_found`, `not_dir`, `refused`, `denied` | — |
 | `fs_read` | Т | `id, offset, limit` | тул `read_binary_file(path)` → чанк файла; кусок — окном чтения чанка (не больше 1 МиБ); `offset > 0` — из того же чанка (последние 8 файлов), без нового вызова | `{size, hint, bytes}` | `not_found`, `not_file`, `refused`, `denied` | — |
 | `set_default_provider` | — | — | В9 | — | `unavailable` | — |
-| `timeline_*`, `world_pause`, `world_resume` | — | — | recorder отложен | — | `unavailable` | — |
+| `world_pause`, `world_resume` | Ф | — | прямые ядерные `kernel_pause_world_atomic` / `kernel_resume_world_atomic` (арх gui §8б: работают и на паузе); идемпотентны. Флаг паузы окно видит в кадрах — глобальная `kernel_pause`; пока окно показывает живой мир, оно само выводит «Мир приостановлен» и кнопку «Возобновить работу» (`world_resume`) | `{paused}` | — | — |
+| `timeline_*` | — | — | recorder отложен | — | `unavailable` | — |
 
 `activity_menu_click` для собственных пунктов gui: «Попросить закончить» — функция gui печатает `send_message` с текстом
 просьбы лентой GUI (итог — `command_result`); «Завершить немедленно» — `kernel_delete_activity_async(id, cancel=True)`
@@ -147,7 +148,8 @@
   items, context)` и `gui_files_menu_click(entry, item, context, *, action)`, `entry` с `path` от модуля файлов.
   Свои пункты окна: `fs_path {id}` (Ф) → `{path}` (отказ `not_found`) — «Копировать как путь»; `fs_reveal {id}` (Ф) →
   `{}` — «Показать в проводнике» машины бекенда (отказы `unavailable`, `not_found`, `not_local_file`, `failed`); виден,
-  только если `hello.files_reveal` (сервер слушает только этот компьютер и рабочий стол есть).
+  только если `hello.files_reveal` (окно на машине бекенда — адрес клиента потока и самого запроса `fs_reveal` —
+  петля, — и рабочий стол есть; сервер может слушать и сеть).
 - **Вид папки** (30.10) — в дереве модуля файлов: флаг записи `8` — папка запечатана (не раскрывается); свой значок —
   `looks` у I (`[[id, байты, тип]]`) и операция P `('look', id, байты | None, тип | None)`. Описание папки читает модуль
   файлов (форма — за ним).

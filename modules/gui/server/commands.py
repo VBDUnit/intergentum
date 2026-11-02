@@ -26,7 +26,7 @@ TOOL = 'tool'
 NOT_YET = frozenset((
     'palette_drop', 'send_message', 'create_agent', 'change_language', 'wait_cancel',
     'link_targets', 'link_add', 'link_remove',
-    'set_default_provider', 'timeline_preview', 'timeline_commit', 'timeline_cancel', 'world_pause', 'world_resume',
+    'set_default_provider', 'timeline_preview', 'timeline_commit', 'timeline_cancel',
 ))
 
 
@@ -45,6 +45,8 @@ class CommandContext:
     user: str | None
     language: str | None
     request_id: int = 0
+    #: Адрес клиента этого запроса (транспорт: `client.address`) — окно на машине бекенда или нет.
+    address: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -88,7 +90,7 @@ class Commands:
             reason = 'unavailable' if name in NOT_YET else 'unknown_intent'
             return await self._reply(request, channel.reply(request_id, REFUSED, reason))
         language = args.get('language') if isinstance(args.get('language'), str) else None
-        context = CommandContext(session, session.user, language, request_id)
+        context = CommandContext(session, session.user, language, request_id, request.address)
         try:
             value = await intent.handler(args, context)
         except Refused as refusal:

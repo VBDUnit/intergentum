@@ -281,5 +281,37 @@ class StockCompressionTest(EffectorsCase):
         self.assert_rooms_gone()
 
 
+
+class CompressFromToolTest(EffectorsCase):
+    """Сквозной: «Сжать контекст» — тул `compress_context`, т. е. сжатие из тела тула. Служебная комната LLM-шага —
+    ничья, а ядро разрешает такую только коду модуля, не телу тула: машину ставит раздатчик модуля сжатия (решение
+    владельца 02.11). Прежде тул падал на первом LLM-шаге (`ActivityParamsError`), до модели запрос не доходил."""
+    SCRIPT = ([{'content': '## Point\nthe short version'}],)
+    TABLE = {**TABLE, COMPRESS: {'critical': True}}
+
+    async def test_tool_reaches_the_model_and_compresses(self):
+        self.add(self.root, 'word ' * 30000)
+        tool = self.launch(self.root, 'compress_context', (('target_activity_id', self.root.value),))
+        self.assertTrue(await self.wait_for(lambda: not self.acts.kernel_activity_exists_atomic(tool), SECONDS),
+                        'тул сжатия закончил')
+        self.assertGreaterEqual(len(self.requests), 1, 'запрос дошёл до модели')
+        self.assertTrue(any('the short version' in self.text_of(message) for message in self.feed(self.root)),
+                        'лента сжата выжимкой модели')
+        notices = self.kernel.notifications.ring_snapshot()
+        self.assertFalse([n for n in notices if n.code == 'errors.reported'], 'без ошибок исполнения')
+        self.assert_rooms_gone()
+
+    async def test_marked_tool_answer_is_compressed_by_the_model(self):
+        """Сжатие ответа тула по пометке `compress.result_prompt` — обёртка над телом тула, тоже из тела тула."""
+        async def body(**kwargs):
+            return 'word ' * 30000
+        self.register_tool('search_big', body, meta=(('compress.result_prompt', 'Keep the point'),))
+        tool = self.launch(self.root, 'search_big')
+        self.assertTrue(await self.wait_for(lambda: not self.acts.kernel_activity_exists_atomic(tool), SECONDS))
+        self.assertGreaterEqual(len(self.requests), 1, 'запрос дошёл до модели')
+        notices = self.kernel.notifications.ring_snapshot()
+        self.assertFalse([n for n in notices if n.code == 'errors.reported'], 'без ошибок исполнения')
+        self.assert_rooms_gone()
+
 if __name__ == '__main__':
     unittest.main()

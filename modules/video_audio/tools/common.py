@@ -109,8 +109,8 @@ async def video_kind(chunk):
     return fmt
 
 
-async def video_input(chunks, argument='video'):
-    chunk = single(chunks, argument)
+async def video_input(chunks, path='', argument='video'):
+    chunk = await source(chunks, path, argument)
     return typed(chunk, await video_kind(chunk))
 
 
@@ -212,3 +212,52 @@ def text(ru, en):
 def descriptor(name, description, arguments, *, group, timeout):
     return dict(name=name, description=description, arguments=tuple(arguments), group=group, external=True,
                 meta=META, required=False, default_timeout=timeout)
+
+
+# --- вход и выход: вложение или файл (решение владельца 02.11) ---
+
+def _given(value):
+    return bool(value) if not isinstance(value, str) else bool(value.strip())
+
+
+async def source(chunks, path, argument):
+    """Вход тула: вложение в `argument` или файл `path` (ровно одно); файл берёт тул модуля файлов."""
+    from modules.video_audio.tools import files
+    if _given(chunks) == _given(path):
+        raise Refusal(texts.text('path_or_attachment', argument=argument))
+    if _given(chunks):
+        return single(chunks, argument)
+    try:
+        return await files.read(path.strip())
+    except files.FileRefusal as refusal:
+        raise Refusal(str(refusal)) from None
+
+
+async def sources(chunks, path, argument):
+    """Несколько входов: вложения или файлы — путь на строку."""
+    from modules.video_audio.tools import files
+    if _given(chunks) == _given(path):
+        raise Refusal(texts.text('path_or_attachment', argument=argument))
+    if _given(chunks):
+        return several(chunks, argument)
+    made = []
+    for line in path.splitlines():
+        if line.strip():
+            try:
+                made.append(await files.read(line.strip()))
+            except files.FileRefusal as refusal:
+                raise Refusal(str(refusal)) from None
+    return several(made, 'path')
+
+
+async def deliver(chunk, dest):
+    """Выход тула: без `dest` — вложение; с `dest` — файл тулом модуля файлов, в ответ — что записано."""
+    from modules.video_audio.tools import files
+    if not _given(dest):
+        return chunk
+    try:
+        refusal = await files.write(chunk, dest.strip())
+    except files.FileRefusal as error:
+        raise Refusal(str(error)) from None
+    return refusal or texts.text('written', path=dest.strip(), size=chunk.size)
+

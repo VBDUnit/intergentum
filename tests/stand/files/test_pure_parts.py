@@ -95,3 +95,16 @@ class TextIoTest(FilesStandCase):
         decoded = textio.decode(b'abc\xff\xfedef', 'utf-8')
         self.assertTrue(decoded.damaged)
         self.assertIn('�', decoded.text)
+
+
+class TreeEntryPathTest(FilesStandCase):
+    async def test_entry_path_is_one_form_with_forward_slashes(self):
+        # Письмо сессии gui 02.11: на Windows корень рабочей папки хранится с `/`, а части клеились `os.sep` —
+        # выходил смешанный путь. Путь записи — целиком с `/`, и у рабочей папки, и у тома.
+        scan = part('tree_scan')
+        workdir = scan.Root(scan.WORKDIR_KEY, 1, 'C:\\Users\\user/Documents\\Intergentum')
+        self.assertEqual(scan._join(workdir, ('recordings', 'flask')),
+                         'C:/Users/user/Documents/Intergentum/recordings/flask')
+        self.assertEqual(scan._join(workdir, ()), 'C:/Users/user/Documents/Intergentum')
+        volume = scan.Root('/mnt/data', 2, '/mnt/data/')
+        self.assertEqual(scan._join(volume, ('a', 'b.txt')), '/mnt/data/a/b.txt')

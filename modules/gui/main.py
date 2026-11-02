@@ -114,19 +114,28 @@ def unload(ctx):
 
 
 def get_i_state(ctx, capture, tool_activities):
-    """Реестр просмотрщиков — кухня модуля, невосстановимая наблюдением (арх gui §4)."""
+    """Реестр просмотрщиков — кухня модуля, невосстановимая наблюдением (арх gui §4); журнал действий человека в окне
+    (`journal.py`) — последние нажатия, чтобы трасса их видела."""
+    from modules.gui import journal
     from modules.gui.public import viewers
     value = viewers.i_state()
-    return value if value['viewers'] else None
+    clicks = journal.entries()
+    if clicks:
+        value[journal.KEY] = clicks
+    return value if value['viewers'] or clicks else None
 
 
 def get_p_state(ctx, capture, tool_activities, prev_i, prev_p_list):
-    return None
+    """Новые нажатия после последнего кадра этого контекста захвата; реестр просмотрщиков по ходу не меняется."""
+    from modules.gui import journal
+    clicks = journal.entries(journal.last_seq(prev_i, prev_p_list))
+    return {journal.KEY: clicks} if clicks else None
 
 
 def restore_state(ctx, i_state, p_state_list, load_params):
+    """Реестр просмотрщиков — из I, если он там был; журнал действий не восстанавливается: это след, не состояние."""
     from modules.gui.public import viewers
-    viewers.restore(i_state)
+    viewers.restore(i_state if isinstance(i_state, dict) and i_state.get('viewers') else None)
     return None
 
 

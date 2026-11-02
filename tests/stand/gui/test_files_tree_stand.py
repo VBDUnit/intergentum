@@ -76,6 +76,10 @@ class FilesMenuTest(FilesTreeCase):
         self.assertTrue(await self.wait_for(lambda: self.notices('custom_tab_open'), 5), 'пульт меню открыл вкладку')
         status, reason, _, _ = await self.intent('files_menu_click', module=PROBE, item='nope', **REC)
         self.assertEqual((status, reason), ('refused', 'no_function'))
+        import importlib
+        rows = importlib.import_module('modules.gui.journal').entries()
+        self.assertEqual([(r['kind'], r['module'], r['item'], r['entry'], r['error']) for r in rows][-1:],
+                         [('files_menu', PROBE, 'probe_dir', 12, 'probe refuses folders')], 'нажатие — в журнал')
 
     async def test_path_and_reveal_without_the_files_module(self):
         status, reason, _, _ = await self.intent('fs_path', id=12)
@@ -83,10 +87,25 @@ class FilesMenuTest(FilesTreeCase):
         status, reason, _, _ = await self.intent('fs_reveal', id=12)
         self.assertIn(reason, ('unavailable', 'not_found'))
 
+    async def test_reveal_only_for_a_window_on_this_machine(self):
+        """«Показать в проводнике» решает адрес клиента запроса, а не то, что слушает сервер."""
+        import importlib
+        local = importlib.import_module('modules.gui.server.reveal').local
+        self.assertEqual([local(a) for a in ('127.0.0.1', '127.5.0.1', '::1', '[::1]', '::ffff:127.0.0.1')], [True] * 5)
+        self.assertEqual([local(a) for a in ('192.168.1.5', '10.0.0.1', '::ffff:192.168.1.5', '', None)], [False] * 5)
+        from tests.stand.gui.test_commands_stand import command, reply_of
+        headers = {'X-Token': self.token, 'X-Session': self.session}
+        response = await self.request('POST', '/api/command', headers, command(901, 'fs_reveal', {'id': 12}),
+                                      client=('192.168.1.5', 50000))
+        self.assertEqual(reply_of(response)[1:3], ('refused', 'unavailable'), 'окно из сети — пункта нет')
+
     def test_file_manager_commands_per_system(self):
         import importlib
         commands_for = importlib.import_module('modules.gui.server.reveal').commands_for
-        self.assertEqual(commands_for('Windows', 'C:\\w\\a.txt', False), [(['explorer', '/select,C:\\w\\a.txt'], False)])
+        self.assertEqual(commands_for('Windows', 'C:\\w\\a.txt', False), [(['explorer', '/select,', 'C:\\w\\a.txt'], False)])
+        # путь модуля файлов бывает смешанным: корень рабочей папки с «/», части через os.sep (Б-36)
+        self.assertEqual(commands_for('Windows', 'C:/Users/u/Documents/W\\rec\\flask', True)[0][0],
+                         ['explorer', '/select,', 'C:\\Users\\u\\Documents\\W\\rec\\flask'])
         self.assertEqual(commands_for('Darwin', '/w/a b.txt', False), [(['open', '-R', '/w/a b.txt'], True)])
         linux = commands_for('Linux', '/w/a b.txt', False)
         self.assertEqual((linux[0][0][0], linux[0][0][-2], linux[1][0]), ('gdbus', "['file:///w/a%20b.txt']", ['xdg-open', '/w']))

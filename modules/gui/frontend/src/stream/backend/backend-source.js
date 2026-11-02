@@ -23,6 +23,8 @@ import { expect } from '../frame/frame.js';
 import { CMD } from '../command/schema.js';
 import { fromDict } from '../command/codec.js';
 
+// Срок команды целиком (ожидание сессии + ответ): дольше, чем ждёт окно (15 с), — запрос не переживает ожидающего.
+const COMMAND_DEADLINE_MS = 20000;
 const RETRY_MIN_MS = 500;
 const RETRY_MAX_MS = 5000;            // переподключение: 0,5 → 1 → 2 → 4 → 5 с и дальше раз в 5 с
 // Сторож связи: бекенд шлёт что-то каждый такт трансляции (кадр или пульс, [stream].fps — 10 в секунду). Поток молчит
@@ -62,10 +64,19 @@ export function createBackendSource(cfg) {
   // Связь для окна: { online } — по переходам (на связи / нет); окно рисует плашку (app/link-banner.js)
   let online = null, lastByteAt = 0, watchdog = null;
   const linkWatchers = new Set();
-  function setOnline(v) {
-    if (online === v) return;
+  // Пароль окна не принят (401): система перезапускалась — автопароль новый, а вкладка помнит старый. Стучаться дальше
+  // нельзя: каждый отказ ставит паузу на весь адрес клиента (сервер, защита от подбора), и тогда 429 получают и
+  // правильные окна с этой машины. Окно перестаёт переподключаться и просит открыть свежую ссылку (Б-35).
+  let rejected = false;
+  function setOnline(v, reason = null) {
+    if (online === v && !reason) return;
     online = v;
-    for (const fn of linkWatchers) fn({ online: v });
+    for (const fn of linkWatchers) fn({ online: v, reason });
+  }
+  function reject(what) {
+    rejected = true;
+    stats.errors++; stats.lastError = `${what}: пароль окна не принят (401) — переподключения нет`;
+    setOnline(false, 'token');
   }
 
   const headers = (extra) => Object.assign({ 'X-Token': token }, extra || {});
@@ -98,6 +109,7 @@ export function createBackendSource(cfg) {
     snapshotting = (async () => {
       ready = false;
       const r = await fetch(url('/api/snapshot'), { headers: headers(), cache: 'no-store' });
+      if (r.status === 401) { reject('снимок'); throw new Error('снимок: HTTP 401'); }
       if (!r.ok) throw new Error(`снимок: HTTP ${r.status}`);
       const block = new Uint8Array(await r.arrayBuffer());
       const { values } = await decodeBlock(block);
@@ -119,7 +131,7 @@ export function createBackendSource(cfg) {
   }
 
   function snapshotSoon() {
-    takeSnapshot().catch((e) => { stats.errors++; stats.lastError = e.message; reconnectSoon(); });
+    takeSnapshot().catch((e) => { if (rejected) return; stats.errors++; stats.lastError = e.message; reconnectSoon(); });
   }
 
   async function handleBlock(values) {
@@ -214,6 +226,7 @@ export function createBackendSource(cfg) {
     let stalled = false;
     try {
       const r = await fetch(url('/api/stream' + q), { headers: headers(), cache: 'no-store', signal: controller.signal });
+      if (r.status === 401) { reject('поток'); return; }
       if (!r.ok || !r.body) throw new Error(`поток: HTTP ${r.status}`);
       stats.connected = true;
       retryMs = RETRY_MIN_MS;
@@ -240,7 +253,7 @@ export function createBackendSource(cfg) {
   }
 
   function reconnectSoon() {
-    if (!alive || retryTimer) return;
+    if (!alive || retryTimer || rejected) return;
     stats.reconnects++;
     retryTimer = setTimeout(() => { retryTimer = null; connect(); }, retryMs);
     retryMs = Math.min(RETRY_MAX_MS, retryMs * 2);
@@ -282,14 +295,31 @@ export function createBackendSource(cfg) {
       if (!r.ok) throw new Error(`тело мира модуля: HTTP ${r.status}`);
       return new Uint8Array(await r.arrayBuffer());
     },
-    async command(bytes) {
-      if (!session) await new Promise((resolve) => sessionWaiters.push(resolve));
-      const r = await fetch(url('/api/command'), {
-        method: 'POST', body: bytes, cache: 'no-store',
-        headers: headers(Object.assign({ 'Content-Type': 'application/octet-stream' }, session ? { 'X-Session': session } : {})),
-      });
-      if (!r.ok) throw new Error(`команда: HTTP ${r.status}`);
-      return new Uint8Array(await r.arrayBuffer());
+    // Срок на всё — ожидание сессии и ответ (COMMAND_DEADLINE_MS): вечного ожидания нет. Окно своей команде ставит срок
+    // короче (link/commands.js) и по нему уже ответило «timeout»; здесь запрос обрывается, чтобы не висел в сети и не
+    // держал соединение (у браузера их на адрес немного), а свои команды воркера (кадры мира модуля) не ждали вечно.
+    async command(bytes, deadlineMs = COMMAND_DEADLINE_MS) {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), deadlineMs);
+      try {
+        if (!session) {
+          await new Promise((resolve, reject) => {
+            sessionWaiters.push(resolve);
+            ctl.signal.addEventListener('abort', () => reject(new Error('команда: сессии нет')), { once: true });
+          });
+        }
+        const r = await fetch(url('/api/command'), {
+          method: 'POST', body: bytes, cache: 'no-store', signal: ctl.signal,
+          headers: headers(Object.assign({ 'Content-Type': 'application/octet-stream' }, session ? { 'X-Session': session } : {})),
+        });
+        if (!r.ok) throw new Error(`команда: HTTP ${r.status}`);
+        return new Uint8Array(await r.arrayBuffer());
+      } catch (e) {
+        if (ctl.signal.aborted) throw new Error(`команда: нет ответа за ${deadlineMs / 1000} с`);
+        throw e;
+      } finally {
+        clearTimeout(timer);
+      }
     },
     stats: () => ({ kind: 'backend', session, position, ready, hello: hello ? { gui: hello.gui, room: hello.room } : null,
       ...stats }),

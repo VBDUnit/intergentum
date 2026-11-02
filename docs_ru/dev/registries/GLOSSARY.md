@@ -8,15 +8,15 @@
 | Классы ядра | 32 |
 | Глобальные переменные ядерного сегмента | 5 |
 | Акты внешнего взаимодействия | 151 |
-| Утверждения | 249 |
-| Эффекторы | 77 |
+| Утверждения | 260 |
+| Эффекторы | 83 |
 | Тулы | 261 |
 | События смысловые | 44 |
 | События производные | 173 |
 | События модулей | 26 |
 | Ключи меты | 94 |
-| Настройки | 540 |
-| Оповещения | 233 |
+| Настройки | 543 |
+| Оповещения | 237 |
 | Модули | 44 |
 | **Конфликты** | **46** |
 
@@ -649,9 +649,14 @@ _`<неймспейс>.<проверка>`_
 | `audio.band_peak_db` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio.dominant_frequency` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio.duration` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `audio.is_aac` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio.is_content` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio.is_encoded` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `audio.is_flac` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `audio.is_mpeg` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `audio.is_ogg` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio.is_pcm` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `audio.is_wav` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio.peak_db` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio.sample_format` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `audio.sample_rate` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
@@ -874,6 +879,12 @@ _`<неймспейс>.<проверка>`_
 | `video.height` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `video.is_content` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `video.is_decodable` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `video.is_h264` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `video.is_mp2t` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `video.is_mp4` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `video.is_quicktime` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `video.is_webm` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `video.is_x_matroska` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `video.width` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `video.within_model_limits` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 
@@ -888,9 +899,15 @@ _конвенция имени ждёт вердикта — обе формы �
 | `analyzer_application_pdf_is_content` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
 | `analyzer_archive_integrity` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
 | `analyzer_archive_is_content` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
+| `analyzer_audio_band_peak_db` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `analyzer_audio_info` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `analyzer_audio_is_content` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `analyzer_audio_tracks` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `analyzer_document_is_content` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
 | `analyzer_image_is_content` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `analyzer_text_regex_count` | docs_ru/canon/architecture/modules/architecture_module_typhon_light.md | — |  |
+| `analyzer_video_info` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `analyzer_video_is_content` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `converter_application_gzip_extract` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
 | `converter_application_pdf_extract` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
 | `converter_application_vnd_openxmlformats_officedocument_presentationml_presentation_extract` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
@@ -904,7 +921,6 @@ _конвенция имени ждёт вердикта — обе формы �
 | `converter_application_x_tar_extract` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
 | `converter_application_x_xz_extract` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
 | `converter_application_zip_extract` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
-| `converter_audio_sample_format` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `converter_audio_spectrogram` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `converter_audio_spectrogram_text` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `converter_document_qr_read` | docs_ru/canon/architecture/modules/architecture_module_documents.md | — |  |
@@ -921,6 +937,7 @@ _конвенция имени ждёт вердикта — обе формы �
 | `converter_pack_xz` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
 | `converter_pack_zip` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
 | `converter_video_keyframes` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `converter_video_keyframes_subtitles` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `converter_video_mp2t_extract` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `converter_video_mp4_extract` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `converter_video_quicktime_extract` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
@@ -1773,6 +1790,7 @@ _из §13 арх-доков модулей_
 | `isolation.image` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md | — |  |
 | `isolation.mode` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md | — |  |
 | `isolation.network` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md | — |  |
+| `journal.keep` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `jpeg.default_quality` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `keyframes.count` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `kill.grace_seconds` | docs_ru/canon/architecture/modules/architecture_module_process_manager.md | — |  |
@@ -2064,10 +2082,12 @@ _из §13 арх-доков модулей_
 | `timeouts.*` | docs_ru/canon/architecture/modules/architecture_module_download.md | — | семейство |
 | `timeouts.capture_s` | docs_ru/canon/architecture/modules/architecture_module_peripherals.md | — |  |
 | `timeouts.packet_timeout_s` | docs_ru/canon/architecture/modules/architecture_module_download.md | — |  |
+| `tokens.audio_fallback_kbps` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `tokens.audio_per_second` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `tokens.chars_per_token` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `tokens.pixels_per_token` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `tokens.stub_tokens` | docs_ru/canon/architecture/modules/architecture_module_images.md, docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `tokens.video_fallback_kbps` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `tokens.video_per_second` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `tools.ascii_cols` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `tools.ascii_synthetic_repeat` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
@@ -2207,8 +2227,12 @@ _коды из §14а арх-доков модулей_
 | `gui.ask_answered` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.ask_timeout` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.browser_failed` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
+| `gui.caption_template_invalid` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.chunk_upload_rejected` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
+| `gui.custom_tab_call_failed` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.empty_task_invalid` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
+| `gui.files_menu_click_failed` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
+| `gui.files_tree_click_failed` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.gui_file_invalid` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.insecure_bind` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `gui.menu_click_failed` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
