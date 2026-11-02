@@ -6,4 +6,4 @@
 
 [session]
 area = "modules"                                  # сжатие: раздатчик задач машины
-tz = "module_compress"                           # «Сжать контекст» из тела тула — решение владельца 02.11
+tz = "module_compress"                           # метка compress.running и шапка автосжатия — решение владельца 02.11
