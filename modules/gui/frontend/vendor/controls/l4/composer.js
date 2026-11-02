@@ -596,6 +596,45 @@ function factory() {
     return null;
   }
 
+  // Щелчок в рамке мимо тела (полоса отступа, место под чужую кнопку) —
+  // как в теле (письмо gui, 02.11.2026). Точку щелчка прижимаем внутрь
+  // видимого прямоугольника тела и ставим каретку по ней (caretAt — он же
+  // отталкивает от атомов). Фокус не теряется: preventDefault на mousedown.
+  // Протяжка из полосы — выделение, как из тела; Shift — расширить.
+  // Слушатель — в mount/unmount (правило гайда); на жест — два слушателя
+  // document на время протяжки. Чтение раскладки — rect тела на событие.
+  const EDGE = 1;
+  const caretNear = (x, y) => {
+    const b = body.getBoundingClientRect();
+    const cx = x < b.left + EDGE ? b.left + EDGE : (x > b.right - EDGE ? b.right - EDGE : x);
+    const cy = y < b.top + EDGE ? b.top + EDGE : (y > b.bottom - EDGE ? b.bottom - EDGE : y);
+    const r = caretAt(cx, cy);
+    return r && body.contains(r.startContainer) ? r : null;
+  };
+  const onEdgeDown = (e) => {
+    if (e.button !== 0 || e.target !== node) return;
+    if (body.isContentEditable === false) return;
+    e.preventDefault();
+    const r = caretNear(e.clientX, e.clientY);
+    const ws = window.getSelection();
+    if (document.activeElement !== body) body.focus({preventScroll: true});
+    if (!r || !ws) return;
+    let aN = r.startContainer, aO = r.startOffset;
+    if (e.shiftKey && ws.rangeCount && body.contains(ws.anchorNode)) { aN = ws.anchorNode; aO = ws.anchorOffset; }
+    ws.setBaseAndExtent(aN, aO, r.startContainer, r.startOffset);
+    const move = (ev) => {
+      const q = caretNear(ev.clientX, ev.clientY);
+      if (q) ws.setBaseAndExtent(aN, aO, q.startContainer, q.startOffset);
+    };
+    const up = () => {
+      document.removeEventListener('mousemove', move, true);
+      document.removeEventListener('mouseup', up, true);
+    };
+    document.addEventListener('mousemove', move, true);
+    document.addEventListener('mouseup', up, true);
+  };
+  let endInset = 0;
+
   const ctrl = {
     node, body, opts: null,
 
@@ -793,6 +832,7 @@ function factory() {
       node.addEventListener('dragover',  onDragOver);
       node.addEventListener('dragleave', onDragLeave);
       node.addEventListener('drop',      onDrop);
+      node.addEventListener('mousedown', onEdgeDown);
       this._dnd = {onDragEnter, onDragOver, onDragLeave, onDrop};
       body.addEventListener('contextmenu', onCtx);
       // Выделение кэшируем: контекстное меню забирает фокус, браузер роняет
@@ -805,6 +845,14 @@ function factory() {
       opts = this.opts = Object.assign({}, opts || {}, o || {});
       ph.textContent = opts.placeholder || '';
       if (opts.menu) menuIds = opts.menu;
+      // Место справа под чужую кнопку (px): поле держит полосу само, щелчок
+      // в ней мимо кнопки — как в теле (см. mousedown выше).
+      const ei = +opts.endInset > 0 ? +opts.endInset : 0;
+      if (ei !== endInset) {
+        endInset = ei;
+        if (ei) node.style.setProperty('--comp-end-inset', ei + 'px');
+        else node.style.removeProperty('--comp-end-inset');
+      }
     },
 
     // ── Содержимое ──
@@ -987,6 +1035,7 @@ function factory() {
         node.removeEventListener('dragover',  d.onDragOver);
         node.removeEventListener('dragleave', d.onDragLeave);
         node.removeEventListener('drop',      d.onDrop);
+        node.removeEventListener('mousedown', onEdgeDown);
         this._dnd = null;
       }
       if (node.parentNode) node.parentNode.removeChild(node);

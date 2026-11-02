@@ -126,7 +126,7 @@ class FilesMenuIntents:
         entry_id = args.get('id')
         if not isinstance(entry_id, int) or isinstance(entry_id, bool):
             raise Refused('bad_command', 'id — номер записи дерева')
-        refused = await reveal.reveal(self._ctx, self._server.config, entry_id)
+        refused = await reveal.reveal(self._ctx, command.address, entry_id)
         found = files_tree.entry_path(self._ctx, entry_id)
         self._journal(command, 'gui', 'reveal', {'id': entry_id, 'path': found and found['path']}, refused)
         if refused is not None:

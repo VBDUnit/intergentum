@@ -23,6 +23,8 @@ import { expect } from '../frame/frame.js';
 import { CMD } from '../command/schema.js';
 import { fromDict } from '../command/codec.js';
 
+// Срок команды целиком (ожидание сессии + ответ): дольше, чем ждёт окно (15 с), — запрос не переживает ожидающего.
+const COMMAND_DEADLINE_MS = 20000;
 const RETRY_MIN_MS = 500;
 const RETRY_MAX_MS = 5000;            // переподключение: 0,5 → 1 → 2 → 4 → 5 с и дальше раз в 5 с
 // Сторож связи: бекенд шлёт что-то каждый такт трансляции (кадр или пульс, [stream].fps — 10 в секунду). Поток молчит
@@ -293,14 +295,31 @@ export function createBackendSource(cfg) {
       if (!r.ok) throw new Error(`тело мира модуля: HTTP ${r.status}`);
       return new Uint8Array(await r.arrayBuffer());
     },
-    async command(bytes) {
-      if (!session) await new Promise((resolve) => sessionWaiters.push(resolve));
-      const r = await fetch(url('/api/command'), {
-        method: 'POST', body: bytes, cache: 'no-store',
-        headers: headers(Object.assign({ 'Content-Type': 'application/octet-stream' }, session ? { 'X-Session': session } : {})),
-      });
-      if (!r.ok) throw new Error(`команда: HTTP ${r.status}`);
-      return new Uint8Array(await r.arrayBuffer());
+    // Срок на всё — ожидание сессии и ответ (COMMAND_DEADLINE_MS): вечного ожидания нет. Окно своей команде ставит срок
+    // короче (link/commands.js) и по нему уже ответило «timeout»; здесь запрос обрывается, чтобы не висел в сети и не
+    // держал соединение (у браузера их на адрес немного), а свои команды воркера (кадры мира модуля) не ждали вечно.
+    async command(bytes, deadlineMs = COMMAND_DEADLINE_MS) {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), deadlineMs);
+      try {
+        if (!session) {
+          await new Promise((resolve, reject) => {
+            sessionWaiters.push(resolve);
+            ctl.signal.addEventListener('abort', () => reject(new Error('команда: сессии нет')), { once: true });
+          });
+        }
+        const r = await fetch(url('/api/command'), {
+          method: 'POST', body: bytes, cache: 'no-store', signal: ctl.signal,
+          headers: headers(Object.assign({ 'Content-Type': 'application/octet-stream' }, session ? { 'X-Session': session } : {})),
+        });
+        if (!r.ok) throw new Error(`команда: HTTP ${r.status}`);
+        return new Uint8Array(await r.arrayBuffer());
+      } catch (e) {
+        if (ctl.signal.aborted) throw new Error(`команда: нет ответа за ${deadlineMs / 1000} с`);
+        throw e;
+      } finally {
+        clearTimeout(timer);
+      }
     },
     stats: () => ({ kind: 'backend', session, position, ready, hello: hello ? { gui: hello.gui, room: hello.room } : null,
       ...stats }),
