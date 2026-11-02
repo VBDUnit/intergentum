@@ -268,22 +268,13 @@ tools:
           max: 19920
       chunks:
         constraint: |
-          assert: bool.at_least_n
-          n: 1
-          inners:
-            - assert: chunk.size_in_range
-              min: 0
-              max: 2147483647
-            - assert: bool.all
-              inners:
-                - assert: list.size_in_range
-                  min: 2
-                  max: 16
-                - assert: list.each
-                  inner:
-                    assert: chunk.size_in_range
-                    min: 0
-                    max: 2147483647
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       variants:
         constraint: |
           assert: bool.all

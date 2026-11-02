@@ -100,22 +100,13 @@
         max: 199205
     content:
       constraint: |
-        assert: bool.at_least_n
-        n: 1
-        inners:
-          - assert: chunk.size_in_range
-            min: 0
-            max: 33554432
-          - assert: bool.all
-            inners:
-              - assert: list.size_in_range
-                min: 2
-                max: 1
-              - assert: list.each
-                inner:
-                  assert: chunk.size_in_range
-                  min: 0
-                  max: 33554432
+        assert: chunk.each_asserts
+        min: 1
+        max: 1
+        inner:
+          assert: chunk.size_in_range
+          min: 0
+          max: 33554432
     expect:
       constraint: |
         assert: bool.all
