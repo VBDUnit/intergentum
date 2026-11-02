@@ -104,6 +104,20 @@ def content(message, forms=None):
     return parts
 
 
+def split_attachments(content):
+    """Содержимое → `(текст, вложения)`: текст — тексты частей (имена вложений уже стоят на своих местах); вложения —
+    части той же формы «имя, затем вложение», что у `content` (арх §7.4: отдельное вложение помечено тем же именем).
+    Строка — `(строка, [])`."""
+    if isinstance(content, str):
+        return content, []
+    text = '\n'.join(part['text'] for part in content if part['type'] == 'text')
+    attachments = []
+    for part in content:
+        if part['type'] != 'text':
+            attachments += [{'type': 'text', 'text': part['name']}, part]
+    return text, attachments
+
+
 def joined(first, second, glue='\n\n'):
     """Склейка двух содержимых реплики (строк или списков частей)."""
     if isinstance(first, str) and isinstance(second, str):

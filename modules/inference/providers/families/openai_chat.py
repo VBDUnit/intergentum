@@ -12,9 +12,9 @@
 байты (кеш-инвариант §7.2).
 
 Вложения: реплика со списком частей — `content` частями `text` и `image_url` (data-URL base64; доставляемые типы —
-`IMAGE_TYPES`), без вложений — строкой, как была. Ответ тула картинку нести не может (Chat Completions принимает в
-`role=tool` только текст): у него остаётся текст и имена вложений, а сами картинки уходят репликой пользователя сразу
-после ответов тулов — каждая с подписью своим именем.
+`IMAGE_TYPES`), без вложений — строкой, как была. Ответ тула вложений не несёт (`role=tool` — только текст): семейство
+объявляет это `tool_result_attachments = False`, и перенос вложений делает общая сборка (арх §7.4); сюда ответ тула
+приходит строкой. Имён адаптер не ставит и не знает.
 
 Парсер потока: строки `data:` копятся до пустой строки (граница события SSE), комментарии `:` пропускаются, `[DONE]` —
 конец; дельта `choices[0].delta` — текст `content`, рассуждения `reasoning_content` / `reasoning`, `tool_calls[i]` —
@@ -57,17 +57,8 @@ def serialize(request, quirks):
     messages = []
     if request.get('system'):
         messages.append({'role': 'system', 'content': request['system']})
-    pending = []
     for item in request.get('messages', ()):
-        if item['role'] != ROLE_TOOL and pending:
-            messages.append({'role': 'user', 'content': pending})
-            pending = []
-        if item['role'] == ROLE_TOOL and not isinstance(item.get('content', ''), str):
-            pending += [part for attachment in item['content'] if attachment['type'] != 'text'
-                        for part in _content([{'type': 'text', 'text': attachment['name']}, attachment])]
         messages.append(_message(item, quirks))
-    if pending:
-        messages.append({'role': 'user', 'content': pending})
     style = request.get('continuation')
     if style == 'prefix_flag':
         messages[-1]['prefix'] = True
@@ -107,11 +98,12 @@ def _content(content):
 
 
 def _tool_text(content):
-    """Текст ответа тула: строка как есть; у частей — их тексты (имена вложений в них уже стоят на своих местах —
-    сборка, арх §7.4); сами вложения роль тула не несёт — они едут репликой после."""
-    if isinstance(content, str):
-        return content
-    return '\n'.join(part['text'] for part in content if part['type'] == 'text')
+    """Текст ответа тула. Части сюда не приходят: семейство объявило `tool_result_attachments = False`, и вложения
+    перенесла сборка; части — нарушение договора сборки, а не повод что-то выкинуть молча."""
+    if not isinstance(content, str):
+        raise TypeError('ответ тула для Chat Completions — строка: вложения переносит общая сборка '
+                        '(tool_result_attachments = False), а пришли части')
+    return content
 
 
 def _message(item, quirks):
@@ -276,6 +268,8 @@ class OpenAIChatFamily(family.Family):
     `parse_whole`."""
     name = 'OPENAI_CHAT'
     native_types = IMAGE_TYPES
+    #: `role=tool` в Chat Completions — только текст.
+    tool_result_attachments = False
     continuation_styles = frozenset(CONTINUATION_STYLES)
     chat_path = '/chat/completions'
 

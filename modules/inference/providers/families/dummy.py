@@ -103,6 +103,7 @@ class DummyFamily(family.Family):
     name = 'DUMMY'
     driver = family.DRIVER_LOCAL
     native_types = openai_chat.IMAGE_TYPES
+    tool_result_attachments = False
     continuation_styles = frozenset(('autoprefill', 'prefix_flag', 'continue_final_message', 'prefill'))
 
     def serialize(self, request, quirks):

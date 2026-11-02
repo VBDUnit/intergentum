@@ -17,8 +17,10 @@ import os
 import shutil
 import struct
 import tempfile
+from unittest import mock
 
 from kernel.entities.chunks import TextChunk
+from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from tests.base import ROOT
 from tests._support.module_packages import load_modules
 from tests._support.waiting import within
@@ -184,6 +186,61 @@ class SeeingModelTest(PoliticsStandCase):
         self.add(agent, 'plain words')
         await self.settle(agent)
         self.assertEqual(self.request()['messages'][-1]['content'], 'plain words', 'без вложений — строка, как было')
+
+
+class ToolResultAttachmentsTest(PoliticsStandCase):
+    """Вложения ответа тула (арх инференса §7.4; решение владельца 02.11, вариант (а)): имя бинарного чанка ставит общая
+    сборка везде одинаково; куда физически едет само вложение — свойство протокола семейства. Семейство, чей протокол
+    не несёт вложений в ответе тула (`tool_result_attachments = False`, как Chat Completions), получает ответ тула
+    текстом с именами на местах, а вложения — следующей репликой пользователя, собранной тем же правилом «имя, затем
+    вложение». Адаптер про имена не знает."""
+    SETTINGS_TAIL = SEEING
+
+    def _family(self):
+        return importlib.import_module(f'modules.{MODULE}.providers.families.dummy').DummyFamily
+
+    async def _request_with_tool_image(self):
+        self.register_tool('instant')
+        author = self.launch(self.root, 'instant')
+        agent = self.agent()
+        with _support.as_module(_support.TESTER):
+            self.acts.kernel_get_activity_atomic(agent).meta.set(AREA_GLOBAL, 'inference.disable', 1)
+        self.add(agent, 'draw it')
+        call = TextChunk(self.kernel.kernel_generate_tool_call_text_atomic('draw', {'what': 'chart'}))
+        with _support.as_module('inference'):
+            call.meta.set(AREA_SEMILOCAL, 'inference.field', 'tool_calls')
+            call.meta.set(AREA_SEMILOCAL, 'inference.call_id', 'c1')
+            call.meta.set(AREA_SEMILOCAL, 'inference.provider_stamp', 'dummy/dummy-model')
+        self.add(agent, chunks=(call,), author=agent)
+        image = self.binary(self.png_bytes(), 'image/png', 'png')
+        self.put_slot(agent, author, tool='draw', call_id='c1', chunks=(TextChunk('done'), image))
+        with _support.as_module(_support.TESTER):
+            self.acts.kernel_get_activity_atomic(agent).meta.delete(AREA_GLOBAL, 'inference.disable')
+        self.add(agent, 'thanks')
+        await self.settle(agent, seconds=30.0)
+        return self.request()['messages'], image.visible_name
+
+    async def test_without_attachments_in_tool_results_they_follow_as_a_user_reply(self):
+        self.assertIs(self._family().tool_result_attachments, False, 'дамми повторяет протокол Chat Completions')
+        messages, name = await self._request_with_tool_image()
+        roles = [message['role'] for message in messages]
+        tool = roles.index('tool')
+        self.assertEqual(messages[tool]['content'], f'done\n{name}', 'ответ тула — текст, имя на своём месте')
+        follow = messages[tool + 1]
+        self.assertEqual(follow['role'], 'user', repr(messages))
+        self.assertEqual([part['type'] for part in follow['content'][:2]], ['text', 'image'], repr(follow))
+        self.assertEqual(follow['content'][0]['text'], name, 'вложение помечено тем же именем — общим правилом')
+        self.assertEqual(follow['content'][1]['name'], name)
+        self.assertIn('thanks', self.text(messages[-1]['content']), 'реплика после — на месте')
+
+    async def test_with_attachments_in_tool_results_they_stay_in_place(self):
+        with mock.patch.object(self._family(), 'tool_result_attachments', True):
+            messages, name = await self._request_with_tool_image()
+        tool = next(message for message in messages if message['role'] == 'tool')
+        self.assertEqual([part['type'] for part in tool['content']], ['text', 'image'], repr(tool))
+        self.assertEqual(tool['content'][0]['text'], f'done\n{name}')
+        self.assertEqual(sum(1 for m in messages if m['role'] == 'user' and not isinstance(m['content'], str)), 0,
+                         'переносить нечего')
 
 
 class LiveSeeingModelTest(PoliticsStandCase):
@@ -417,22 +474,6 @@ class OpenAiChatImageTest(PoliticsStandCase):
         self.assertEqual(parts[1]['type'], 'image_url')
         self.assertEqual(parts[1]['image_url']['url'],
                          'data:image/png;base64,' + base64.b64encode(data).decode('ascii'))
-
-    async def test_tool_result_images_follow_as_a_user_reply(self):
-        families = importlib.import_module(f'modules.{MODULE}.providers.families.openai_chat')
-        knowledge = importlib.import_module(f'modules.{MODULE}.providers.knowledge')
-        data = self.png_bytes()
-        image = {'type': 'image', 'media_type': 'image/png', 'data': data, 'name': 'a.png'}
-        request = {'model': 'm', 'system': '', 'messages': [
-            {'role': 'assistant', 'content': '', 'tool_calls': [{'id': 'c1', 'name': 't', 'arguments': {}}]},
-            # имя вложения на его месте ставит сборка (`view.content`, арх §7.4), не адаптер
-            {'role': 'tool', 'tool_call_id': 'c1', 'content': [{'type': 'text', 'text': 'see\na.png'}, image]},
-            {'role': 'user', 'content': 'and?'}]}
-        body = json.loads(families.serialize(request, knowledge.DialectQuirks(name='generic')))
-        roles = [message['role'] for message in body['messages']]
-        self.assertEqual(roles, ['assistant', 'tool', 'user', 'user'], 'картинка ответа тула — репликой после него')
-        self.assertEqual(body['messages'][1]['content'], 'see\na.png', 'у ответа тула — только текст')
-        self.assertEqual(body['messages'][2]['content'][-1]['type'], 'image_url')
 
     async def test_plain_content_stays_a_string(self):
         families = importlib.import_module(f'modules.{MODULE}.providers.families.openai_chat')
