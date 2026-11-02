@@ -1,0 +1,199 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Стенд модуля подсказок (ТЗ `TZ_phase3_hints_budget.md` §9): проза туда-обратно; повод и вставка под скоупом
+`inference.disable`; счёт «каждые N ответов»; служебное и заглушённый агент — не повод; тулы «себе» и мягкий кэп;
+`_for` — только своя комната; «все внутри» в новую комнату; выгрузка без следов.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
+import importlib
+import os
+import shutil
+import tempfile
+
+from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
+from kernel.entities.meta import AREA_GLOBAL
+from tests._support.frames import as_module
+from tests._support.module_packages import load_modules
+from tests.base import ROOT
+from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
+
+MODULE = 'hints'
+SOURCE_DIR = os.path.join(ROOT, 'modules', MODULE)
+_SET = []
+
+
+def module_set():
+    if not _SET:
+        import atexit
+        folder = tempfile.mkdtemp(prefix='fmaos-hints-')
+        atexit.register(shutil.rmtree, folder, True)
+        shutil.copytree(SOURCE_DIR, os.path.join(folder, MODULE), ignore=shutil.ignore_patterns('__pycache__', 'tests'))
+        _SET.append(folder)
+    return _SET[0]
+
+
+def meta(message):
+    return {key.name: value for key, value in message.meta} if isinstance(message.meta, tuple) else {}
+
+
+class HintsStandCase(ToolsAsyncContractCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.kernel = self.make_tools_kernel()
+        self.acts = self.kernel.activities
+        load_modules(self.kernel, module_set(), {MODULE: {'critical': True}})
+        self.room_id, self.root = self.room(self.kernel)
+        self.agent_id = self.agent(self.kernel, self.room_id)
+        self.api = importlib.import_module(f'modules.{MODULE}.public.api')
+        self.state = importlib.import_module(f'modules.{MODULE}.state')
+        self.prose = importlib.import_module(f'modules.{MODULE}.prose')
+
+    def say(self, author=None, text='hello', activity=None, no_forward=False):
+        message = Message((TextChunk(text),), author=author)
+        if no_forward:
+            message.meta.set(AREA_GLOBAL, 'no_forward', True)
+        with as_module('tester'):
+            return self.acts.kernel_add_message_atomic(activity or self.agent_id, message)
+
+    def feed(self, activity=None):
+        return self.acts.kernel_get_feed_snapshot_non_atomic(activity or self.agent_id).messages
+
+    def reminders(self, activity=None):
+        return [m for m in self.feed(activity) if meta(m).get('hint') is True]
+
+    def declare(self, every='2 messages', scope='me', times=None, text='{Keep|Always keep} timecodes'):
+        with as_module(MODULE):
+            return self.api.hints_add_declaration(self.agent_id, text, every, scope, times)
+
+
+class ProseTest(HintsStandCase):
+    async def test_render_and_parse_round_trip(self):
+        p = self.prose
+        for scope in p.SCOPES:
+            for kind in p.EVERY_KINDS:
+                for times in (None, 4):
+                    d = p.Declaration(scope, kind, 7, times, 'say «hi» {a|b} {{global.x}}.')
+                    self.assertEqual(p.parse(p.render(d)), d)
+        self.assertIsNone(p.parse('I will remind you every two messages: «x».'))
+
+
+class OccasionTest(HintsStandCase):
+    async def test_every_n_answers_inserts_under_the_occasion(self):
+        declaration = self.declare(every='2 messages')
+        self.say(self.agent_id, 'answer 1')
+        self.say(None, 'user 1')
+        self.assertEqual(self.reminders(), [], 'одного ответа мало')
+        self.say(self.agent_id, 'answer 2')
+        user = self.say(None, 'user 2')
+        reminders = self.reminders()
+        self.assertEqual(len(reminders), 1)
+        reminder = reminders[0]
+        feed = self.feed()
+        self.assertEqual(feed[-2].id, user, 'напоминание — сразу под поводом')
+        self.assertEqual(feed[-1].id, reminder.id)
+        self.assertIsNone(reminder.author)
+        self.assertEqual(meta(reminder)['hint.of'], declaration.value)
+        self.assertIs(meta(reminder)['no_forward'], True)
+        self.assertIn(reminder.chunks[0].text, ('Keep timecodes', 'Always keep timecodes'))
+        self.assertFalse(self.acts.kernel_get_activity_atomic(self.agent_id).meta.is_in_scope(
+            AREA_GLOBAL, 'inference.disable'), 'скоуп снят после вставки')
+        self.say(None, 'user 3')
+        self.assertEqual(len(self.reminders()), 1, 'отсчёт — от прошлого напоминания')
+
+    async def test_service_and_muted_agent_are_not_occasions(self):
+        self.declare(every='1 messages')
+        self.say(self.agent_id, 'answer')
+        self.say(None, 'service', no_forward=True)
+        self.assertEqual(self.reminders(), [])
+        agent = self.acts.kernel_get_activity_atomic(self.agent_id)
+        with as_module('roles'):
+            with agent.meta.scope(AREA_GLOBAL, 'inference.disable'):
+                self.say(None, 'while muted')
+        self.assertEqual(self.reminders(), [])
+        self.say(None, 'now')
+        self.assertEqual(len(self.reminders()), 1)
+
+    async def test_times_ends_the_declaration(self):
+        self.declare(every='1 messages', times=1)
+        for index in range(3):
+            self.say(self.agent_id, f'answer {index}')
+            self.say(None, f'user {index}')
+        self.assertEqual(len(self.reminders()), 1)
+
+
+class ToolsTest(HintsStandCase):
+    async def answer(self, name, *arguments):
+        feeds = {}
+        launched = []
+
+        def grab(payload):
+            if launched and payload.activity_id == launched[0]:
+                feeds['feed'] = self.acts.kernel_get_feed_snapshot_non_atomic(payload.activity_id).messages
+        self.subscribe(self.kernel, 'before_kernel_delete_activity_atomic', grab, module='grab')
+        launched.append(self.launch(self.kernel, self.agent_id, name, tuple(arguments)))
+        await self.wait_gone(self.kernel, launched[0])
+        return ''.join(c.text for c in feeds['feed'][-1].chunks if hasattr(c, 'text'))
+
+    async def test_set_reminder_puts_a_declaration_by_the_agent(self):
+        text = await self.answer('set_reminder', ('text', 'check twice'), ('every', '3 messages'))
+        self.assertIn('I will remind you every 3 messages, 20 times: «check twice».', text)
+        declarations = [m for m in self.feed() if meta(m).get('hint.declaration') is True]
+        self.assertEqual(len(declarations), 1)
+        self.assertEqual(meta(declarations[0])['hint.by'], self.agent_id.value)
+        again = await self.answer('set_reminder', ('text', 'check twice'), ('every', '3 messages'))
+        self.assertIn(declarations[0].id.value, again, 'дубль не ставится')
+
+    async def test_minimum_period_and_bad_arguments_are_refused(self):
+        self.assertIn('30', await self.answer('set_reminder', ('text', 'x'), ('every', '5 minutes')))
+        self.assertIn('every', await self.answer('set_reminder', ('text', 'x'), ('every', 'often')))
+        self.assertIn('times', await self.answer('set_reminder', ('text', 'x'), ('every', '3 messages'),
+                                                 ('times', '-1')))
+
+    async def test_hard_cap_refuses_with_the_list(self):
+        self.state.SETTINGS.softcap.soft = 1        # одно — молча, со второго — жёсткий предел без броска
+        self.state.SETTINGS.softcap.hard = 1
+        await self.answer('set_reminder', ('text', 'first'), ('every', '3 messages'))
+        text = await self.answer('set_reminder', ('text', 'second'), ('every', '3 messages'))
+        self.assertIn('first', text)
+        self.assertEqual(len([m for m in self.feed() if meta(m).get('hint.declaration') is True]), 1)
+
+    async def test_remove_and_change_only_own_declarations(self):
+        await self.answer('set_reminder', ('text', 'first'), ('every', '3 messages'))
+        declaration = [m for m in self.feed() if meta(m).get('hint.declaration') is True][0]
+        changed = await self.answer('change_reminder', ('declaration_id', declaration.id.value), ('every', '4 messages'))
+        self.assertIn('every 4 messages', changed)
+        removed = await self.answer('remove_reminder', ('declaration_id', declaration.id.value))
+        self.assertIn(declaration.id.value, removed)
+        self.assertEqual([m for m in self.feed() if meta(m).get('hint.declaration') is True], [])
+
+    async def test_for_tools_stay_inside_the_room(self):
+        other_room, _other_root = self.room(self.kernel)
+        stranger = self.agent(self.kernel, other_room)
+        text = await self.answer('set_reminder_for', ('target_activity_id', stranger.value), ('text', 'x'),
+                                 ('every', '3 messages'))
+        self.assertIn('outside', text)
+        neighbour = self.agent(self.kernel, self.room_id)
+        await self.answer('set_reminder_for', ('target_activity_id', neighbour.value), ('text', 'mind the format'),
+                          ('every', '3 messages'))
+        listed = await self.answer('list_reminders_for', ('target_activity_id', neighbour.value))
+        self.assertIn('mind the format', listed)
+        self.assertIn(self.agent_id.value, listed, 'видно, кто поставил')
+
+
+class RoomsAndUnloadTest(HintsStandCase):
+    async def test_everything_inside_goes_into_a_new_room(self):
+        self.declare(every='3 messages', scope='everything_inside', text='be brief')
+        room_id, root = self.room(self.kernel, emitter=self.agent_id)
+        copies = [m for m in self.feed(root) if meta(m).get('hint.declaration') is True]
+        self.assertEqual(len(copies), 1)
+        self.assertIn('everyone inside', copies[0].chunks[0].text)
+
+    async def test_unload_leaves_nothing(self):
+        module = importlib.import_module(f'modules.{MODULE}.main')
+        ctx = self.state.CTX
+        module.unload(ctx)
+        for name in ('set_reminder', 'list_reminders_for'):
+            self.assertFalse(self.kernel.tools.kernel_tool_exists_atomic(name))
+        self.assertEqual(self.notifications(self.kernel, severity='WARNING'), ())

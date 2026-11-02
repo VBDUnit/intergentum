@@ -447,7 +447,7 @@ critical = true
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "handlers/on_activity_deleting.py" = "7fbcd046ccfb9f1771970b4505372b66"
 "main.py" = "c844c68cd36d2cacea3ff1aea0eb51f1"
-"reflex.py" = "ac1935bdbb5cb56becd9efb68dacefc9"
+"reflex.py" = "b340347e5cb8ce5d24101bd2cfc5a129"
 "schema.py" = "4aae999ef260e932c409225101ff324f"
 "settings.toml" = "d3fb9dd4faa27195e2081a73a5eafd65"
 "state.py" = "4fca2d082b13689fb6565b1ab68c428f"
@@ -935,6 +935,27 @@ critical = true
 "tools/launch_gui.py" = "2139163353f6a158dbd32997293375fc"
 "tools/set_attention.py" = "82c319edc47b1ed77674127752a858a2"
 
+[hints]
+critical = false
+
+[hints.files]
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"declarations.py" = "efee9fbbc3cb512f7a3de08b5347f2bd"
+"handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"handlers/feed.py" = "8e74e47e1c8780ec1bffde54439c006c"
+"main.py" = "78e11d8e402ed5ce0e9afe9b7e71f571"
+"prose.py" = "5cc7e9798aa372adcc6b31eb10a7d203"
+"public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"public/api.py" = "be7c7805886a8dc47912a9b81bc18495"
+"schema.py" = "0448c1d7a0835fab4bfb60289a7b049b"
+"settings.toml" = "0c47d4ede6e4ca978d88de9a186e4f16"
+"state.py" = "eecbaadf7825f8b6b3b80190c526ff03"
+"texts.py" = "a9a31e190c2c606aca64144094467d49"
+"tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"tools/common.py" = "bf289e9e05029b53fc9e90285ac7b2fc"
+"tools/reminders.py" = "1821d6829e0213026ef4033e5d269127"
+
 [images]
 critical = false
 
@@ -1396,8 +1417,8 @@ critical = true
 ".gui/palettes/roles.toml" = "bd1aea0b958572f7fd038a49c6692a3b"
 ".gui/rights/roles.yaml" = "4bb8b6a20a01202b143ab4b73ac5f1ed"
 ".gui/subtitles/roles.toml" = "5eba4e3e0e168ac008978e3181137efd"
-".roles/concierge.md" = "79f8ce10ef4aafe074625d641ccf57c8"
-".roles/skill_author.md" = "d9b0848aca0ce53d2d83092293b3fc72"
+".roles/concierge.md" = "1b5bd312714c67e1e236925201732eab"
+".roles/skill_author.md" = "adade73c6f34fc5d487912adf0eedb48"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "assertions/names.py" = "484c46487d05a2fdd97b752654aeec33"
