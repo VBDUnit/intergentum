@@ -20,8 +20,12 @@ microvideo 1.2.0. Канон (арх §9.2) требует 078 и функцию
 что есть, и убрать pickle в самой либе (TODO модуля)."""
 import concurrent.futures
 import concurrent.futures.process
+import contextlib
 import ctypes
+import os
 import sys
+import tempfile
+import time
 
 from modules.video_audio.lib import microaudio, microvideo
 from modules.video_audio.lib.microvideo.host_default import DefaultHost
@@ -80,6 +84,54 @@ def _child_run(config, target, args):
     target(*args)
 
 
+#: Многопроцессный декод на машине — один (решение владельца 02.11): замок на файле ОС, общий для всех процессов
+#: машины; ждут его без бесконечного ожидания — попытка, сон `DECODE_LOCK_PAUSE` секунд, проверка, что родитель
+#: (процесс системы, держащий пул) ещё жив, снова попытка. Умер процесс — ОС отпускает замок сама.
+DECODE_LOCK_NAME = 'fmaos-video-audio-decode.lock'
+DECODE_LOCK_PAUSE = 1.0
+
+
+def _try_lock(handle):
+    if sys.platform == 'win32':
+        import msvcrt
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError:
+            return False
+    import fcntl
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+
+
+def _unlock(handle):
+    if sys.platform == 'win32':
+        import msvcrt
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def decode_lock():
+    """Один многопроцессный декод на машину: остальные ждут очереди квантами по секунде."""
+    parent = os.getppid()
+    with open(os.path.join(tempfile.gettempdir(), DECODE_LOCK_NAME), 'a+b') as handle:
+        while not _try_lock(handle):
+            if os.getppid() != parent:
+                raise OSError('the system process is gone: the decode is not needed any more')
+            time.sleep(DECODE_LOCK_PAUSE)
+        try:
+            yield
+        finally:
+            _unlock(handle)
+
+
 class WorkerVideoHost(DefaultHost):
     """Дверь microvideo в воркере пула и в его детях."""
 
@@ -106,7 +158,7 @@ class WorkerVideoHost(DefaultHost):
     def parallel_map(self, target, tasks, workers):
         tasks = list(tasks)
         try:
-            with concurrent.futures.ProcessPoolExecutor(
+            with decode_lock(), concurrent.futures.ProcessPoolExecutor(
                     max_workers=max(1, min(int(workers), self._worker['processes'])), mp_context=self._spawn,
                     initializer=_child_install, initargs=(self._worker,)) as executor:
                 return list(executor.map(target, tasks))

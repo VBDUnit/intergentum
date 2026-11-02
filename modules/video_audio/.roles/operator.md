@@ -23,9 +23,15 @@ tools:
       audio:
         constraint: |
           assert: const.true
+      path:
+        constraint: |
+          assert: const.true
   - tool: audio_keep_fragment
     arguments:
       audio:
+        constraint: |
+          assert: const.true
+      path:
         constraint: |
           assert: const.true
       from:
@@ -34,9 +40,15 @@ tools:
       to:
         constraint: |
           assert: const.true
+      dest:
+        constraint: |
+          assert: const.true
   - tool: audio_delete_fragment
     arguments:
       audio:
+        constraint: |
+          assert: const.true
+      path:
         constraint: |
           assert: const.true
       from:
@@ -48,9 +60,15 @@ tools:
       length:
         constraint: |
           assert: const.true
+      dest:
+        constraint: |
+          assert: const.true
   - tool: audio_convert
     arguments:
       audio:
+        constraint: |
+          assert: const.true
+      path:
         constraint: |
           assert: const.true
       format:
@@ -65,12 +83,21 @@ tools:
       bitrate:
         constraint: |
           assert: const.true
+      dest:
+        constraint: |
+          assert: const.true
   - tool: audio_concat
     arguments:
       audio:
         constraint: |
           assert: const.true
+      path:
+        constraint: |
+          assert: const.true
       gap:
+        constraint: |
+          assert: const.true
+      dest:
         constraint: |
           assert: const.true
   - tool: audio_merge
@@ -78,17 +105,32 @@ tools:
       audio:
         constraint: |
           assert: const.true
+      path:
+        constraint: |
+          assert: const.true
+      dest:
+        constraint: |
+          assert: const.true
   - tool: audio_gain
     arguments:
       audio:
         constraint: |
           assert: const.true
+      path:
+        constraint: |
+          assert: const.true
       db:
+        constraint: |
+          assert: const.true
+      dest:
         constraint: |
           assert: const.true
   - tool: audio_filter
     arguments:
       audio:
+        constraint: |
+          assert: const.true
+      path:
         constraint: |
           assert: const.true
       kind:
@@ -100,9 +142,15 @@ tools:
       q:
         constraint: |
           assert: const.true
+      dest:
+        constraint: |
+          assert: const.true
   - tool: audio_strip_silence
     arguments:
       audio:
+        constraint: |
+          assert: const.true
+      path:
         constraint: |
           assert: const.true
       threshold_db:
@@ -111,9 +159,15 @@ tools:
       min_seconds:
         constraint: |
           assert: const.true
+      dest:
+        constraint: |
+          assert: const.true
   - tool: audio_silence
     arguments:
       audio:
+        constraint: |
+          assert: const.true
+      path:
         constraint: |
           assert: const.true
       threshold_db:
@@ -127,6 +181,9 @@ tools:
       audio:
         constraint: |
           assert: const.true
+      path:
+        constraint: |
+          assert: const.true
       from:
         constraint: |
           assert: const.true
@@ -136,6 +193,9 @@ tools:
   - tool: audio_spectrogram
     arguments:
       audio:
+        constraint: |
+          assert: const.true
+      path:
         constraint: |
           assert: const.true
       as:
@@ -148,6 +208,9 @@ tools:
         constraint: |
           assert: const.true
       musical:
+        constraint: |
+          assert: const.true
+      dest:
         constraint: |
           assert: const.true
   - tool: audio_generate
@@ -164,9 +227,15 @@ tools:
       db:
         constraint: |
           assert: const.true
+      dest:
+        constraint: |
+          assert: const.true
   - tool: audio_dtmf
     arguments:
       audio:
+        constraint: |
+          assert: const.true
+      path:
         constraint: |
           assert: const.true
   - tool: video_info
@@ -174,9 +243,15 @@ tools:
       video:
         constraint: |
           assert: const.true
+      path:
+        constraint: |
+          assert: const.true
   - tool: video_frame
     arguments:
       video:
+        constraint: |
+          assert: const.true
+      path:
         constraint: |
           assert: const.true
       at:
@@ -185,9 +260,15 @@ tools:
       exact:
         constraint: |
           assert: const.true
+      dest:
+        constraint: |
+          assert: const.true
   - tool: video_frames
     arguments:
       video:
+        constraint: |
+          assert: const.true
+      path:
         constraint: |
           assert: const.true
       times:
@@ -207,6 +288,9 @@ tools:
       video:
         constraint: |
           assert: const.true
+      path:
+        constraint: |
+          assert: const.true
       from:
         constraint: |
           assert: const.true
@@ -216,9 +300,15 @@ tools:
       count:
         constraint: |
           assert: const.true
+      dest:
+        constraint: |
+          assert: const.true
   - tool: video_subtitles
     arguments:
       video:
+        constraint: |
+          assert: const.true
+      path:
         constraint: |
           assert: const.true
       from:
@@ -235,6 +325,9 @@ tools:
       video:
         constraint: |
           assert: const.true
+      path:
+        constraint: |
+          assert: const.true
       track:
         constraint: |
           assert: const.true
@@ -244,9 +337,15 @@ tools:
       to:
         constraint: |
           assert: const.true
+      dest:
+        constraint: |
+          assert: const.true
   - tool: video_audio_text
     arguments:
       video:
+        constraint: |
+          assert: const.true
+      path:
         constraint: |
           assert: const.true
       track:
@@ -298,7 +397,8 @@ Do exactly what the task asks with the attached audio or video and hand back the
 Done when every asked thing is in your answer.
 
 # Inputs
-- Audio and video come as attachments of your task; you refer to them by their file names.
+- Audio and video come as attachments of your task (refer to them by their file names) or as files on disk: pass
+  the file in path instead of the attachment. dest writes the result to a file instead of an attachment.
 - If the task names no attachment or is unclear, ask your creator (get_alive_parent_id, then send_message) or finish
   with STATUS: blocked.
 

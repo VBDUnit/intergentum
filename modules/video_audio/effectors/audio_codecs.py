@@ -7,10 +7,11 @@ wav». Декодер отдаёт сырьё в формате отсчёта �
 формат: частоты 44100 (MPEG-1) и 16000/22050/24000 (MPEG-2), моно или стерео — иные частоты он ресемплирует к
 ближайшей годной, больше двух каналов сводит в стерео: это часть кодирования с потерями, а не конвертация входа.
 
+Тяжёлое (по каждому отсчёту на чистом Python) — только в пуле воркеров, как кодеки (решение владельца 02.11).
 Конвертеры формата отсчёта — по паре на ребро маршрута (`converter_audio_pcm_<из>_to_pcm_<в>`): у маршрутизируемого
 конвертера у входа один выход, а потери у пары свои (CANON-QUESTION в отчёте: арх §9 называет один конвертер
 `converter_audio_sample_format`)."""
-from kernel.multimodal import (EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, Converter, Decoder, Encoder, Field,
+from kernel.multimodal import (EXECUTION_POOL_ONLY, Converter, Decoder, Encoder, Field,
                                SingleShotSession)
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from modules.video_audio import formats, pcm
@@ -87,5 +88,5 @@ def effectors(settings):
                                   pairs={pcm.hint_of(source): pcm.hint_of(target)},
                                   parameters=(Field('target', 'str', default=target),), routable=True,
                                   lossy=lossy_pair(source, target), cost=PYTHON_COST,
-                                  execution=EXECUTION_IN_PROCESS_ONLY, max_duration=PROCESS_DURATION))
+                                  execution=EXECUTION_POOL_ONLY, max_duration=PROCESS_DURATION))
     return made

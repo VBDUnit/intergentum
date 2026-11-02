@@ -71,9 +71,8 @@ class AudioEffectorsStand(VideoAudioStandCase):
         self.assertAlmostEqual(self.pcm.info(joined)['duration_ms'], 1250.0, delta=1.0)
         merged = await self.effector('processor_audio_merge').invoke_async([raw, raw])
         self.assertEqual([t['role'] for t in self.pcm.info(merged)['tracks']], ['left', 'right'])
-        ok, tone = self.effector('generator_audio_tone').try_invoke(
+        tone = await self.effector('generator_audio_tone').invoke_async(
             {'wave': 'sine', 'frequency': 1000, 'seconds': 0.25, 'sample_rate': 8000})
-        self.assertTrue(ok)
         self.assertEqual(tone.type_hint, 'audio/pcm_f32')
         dominant = await self.effector('analyzer_audio_dominant_frequency').invoke_async(tone)
         self.assertAlmostEqual(dominant['value'], 1000.0, delta=10.0)

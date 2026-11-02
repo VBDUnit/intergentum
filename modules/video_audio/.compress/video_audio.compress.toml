@@ -9,11 +9,10 @@
 # Звук, фаза 1 — вырезать тишину (структура цела); метка `video_audio.silence_stripped` (`result_meta_pairs`) и у
 # сырья, и у mp3 — против повторов цепочки. Звук короче `[compress].min_seconds` (10 с) не трогается. Ускорения
 # (фаза 2) нет, пока в библиотеке нет сдвига тона. Звук, фаза 3 — спектрограмма картинкой (дальше жмёт модуль
-# картинок). Видео, фаза 1 — ключевые кадры (дальше раскадровку и уменьшение делает модуль картинок). Видео, фазы 2–3
-# (рассказ через LLM, рассказ на кадре) — вопрос архитектору (отчёт захода).
+# картинок). Видео, фаза 1 — ключевые кадры и субтитры отдельным текстом: дальше это картинка и текст — их жмут модуль
+# картинок и механика сжатия текста (решение владельца 02.11; других фаз у видео нет).
 #
-# Подпись после вырезания — без числа секунд: шаблон подписи рендерится по исходному чанку, у которого сведений о
-# вырезанном ещё нет (отчёт захода).
+# Подпись после вырезания — «Silence removed», без числа секунд (решение владельца 02.11).
 
 [meta]
 name = "video_audio"
@@ -108,7 +107,7 @@ effector = "processor_audio_strip_silence"
 chunk_assertion = { assert = "bool.all", inners = [{ assert = "audio.is_pcm" }, { assert = "chunk.meta_asserts", inner = { assert = "bool.not", inner = { assert = "dict.has_key", key = "video_audio.silence_stripped" } } }, { assert = "audio.duration", inner = { assert = "num.greater_or_equal", value = 10000 } }] }
 priority = 200.0
 result_meta_pairs = { "video_audio.silence_stripped" = true }
-per_chunk_caption_template = "{[silence cut out of the recording above]|[the recording above: quiet parts removed]}"
+per_chunk_caption_template = "[Silence removed]"
 
 [[contributions.action.batch_limits]]
 analyzer = "analyzer_any_constant"
@@ -227,14 +226,15 @@ parameters = { value = 1 }
 aggregator = { kind = "SUM", type = "int" }
 overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
 
-# --- видео, фаза 1: ключевые кадры (200) — дальше раскадровку и уменьшение делает модуль картинок ---
+# --- видео, фаза 1: ключевые кадры + субтитры текстом (200) — дальше картинки жмёт модуль картинок, текст — механика
+# сжатия текста ---
 
 [[contributions]]
 phase = 1
 
 [contributions.action]
 kind = "REPLACE_EACH"
-effector = "converter_video_keyframes"
+effector = "converter_video_keyframes_subtitles"
 chunk_assertion = { assert = "bool.all", inners = [{ assert = "video.is_content" }, { assert = "video.is_decodable" }] }
 priority = 200.0
 per_chunk_caption_template = "{[key frames of an earlier video]|[an earlier video, now its key frames]}"
