@@ -77,11 +77,20 @@ export function createFilesState(mirror, commands) {
   }
 
   // Уточнение (fs_list) значков папок не несёт: значок из описания папки — только в слепке кадров, берём оттуда
+  // Уточнение (листинг тулами модуля файлов) не знает того, что знает только кадр: свой значок папки и «запечатана»
+  // (описание папки) — берём у той же записи слепка.
   function withLooks(entries, snap) {
-    if (!snap || !snap.entries.some((e) => e.icon)) return entries;
-    const icons = new Map();
-    for (const e of snap.entries) if (e.icon) icons.set(e.id, e);
-    return entries.map((e) => { const x = icons.get(e.id); return x && !e.icon ? { ...e, icon: x.icon, icon_type: x.icon_type } : e; });
+    if (!snap || !snap.entries.some((e) => e.icon || e.sealed)) return entries;
+    const known = new Map();
+    for (const e of snap.entries) if (e.icon || e.sealed) known.set(e.id, e);
+    return entries.map((e) => {
+      const x = known.get(e.id);
+      if (!x) return e;
+      let out = e;
+      if (x.icon && !e.icon) out = { ...out, icon: x.icon, icon_type: x.icon_type };
+      if (x.sealed && !e.sealed) out = { ...out, sealed: true, dir: false, flags: (e.flags | 0) | SEALED };
+      return out;
+    });
   }
   function entriesOf(id) {
     const ex = extra.entriesOf(id);

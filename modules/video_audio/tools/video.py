@@ -1,0 +1,187 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Тулы видео (арх §7.2): сведения, кадр, кадры, раскадровка, субтитры, звуковая дорожка, звук текстом. Резать и
+пережимать видео нельзя — кодировщика видео нет; описания говорят это прямо. Снапшот-контракт у всех — «рестарт».
+
+Кадры — эффектором ключевых кадров модуля (сырьё `image/bgra8`), дальше png маршрутом ядра; раскадровка — эффектором
+раскадровки модуля картинок по имени (реплики субтитров в подписях — мета `frame_captions`); нет его — кадры сырьём."""
+from kernel.tools import ToolArgument
+from modules.video_audio import texts
+from modules.video_audio.tools.common import (GROUP_VIDEO, TIMEOUT_INFO, TIMEOUT_VIDEO, Refusal, clock, descriptor,
+                                              effector, encode, flag, number, png_or_raw, refusing, seconds, text,
+                                              video_input)
+
+VIDEO = ToolArgument('video', 'chunks', text('один чанк видео', 'one video attachment'))
+
+
+def _optional(name, ru, en, default=''):
+    return ToolArgument(name, 'text', text(ru, en), optional=True, default=default)
+
+
+def _span(span):
+    start = seconds(span.get('from'), 'from', 0.0)
+    end = seconds(span.get('to'), 'to')
+    if end is not None and end <= start:
+        raise ValueError(f'to must be after from: {span.get("from")!r} .. {span.get("to")!r}')
+    return {'from_s': start, 'to_s': -1.0 if end is None else end}
+
+
+async def _decodable(chunk):
+    if not (await effector('analyzer_video_is_decodable').invoke_async(chunk))['value']:
+        raise Refusal(texts.text('not_decodable', name=chunk.visible_name))
+
+
+async def _frame(chunk, at, exact):
+    raw = await effector('converter_video_keyframes').invoke_async(
+        chunk, {'count': 1, 'exact': exact, 'from_s': at, 'to_s': at})
+    return await png_or_raw(raw)
+
+
+@refusing
+async def video_info(video):
+    chunk = await video_input(video)
+    found = await effector('analyzer_video_info').invoke_async(chunk)
+    if found['error']:
+        raise Refusal(texts.text('broken', error=found['error']))
+    tracks = ', '.join(f'{t["kind"]} {t["codec"]}' + (f' [{t["language"]}]' if t['language'] not in ('', 'und')
+                                                       else '') + ('' if t['is_supported'] else
+                                                                   f' ({texts.text("not_supported")})')
+                       for t in found['tracks'])
+    return texts.text('video_info', container=found['container'], duration=clock(found['duration_s']),
+                      width=found['width_px'], height=found['height_px'], fps=round(found['frame_rate_fps'], 3),
+                      frames=found['frame_count'], decodable=texts.text('yes' if found['is_decodable'] else 'no'),
+                      tracks=tracks or '—')
+
+
+@refusing
+async def video_frame(video, at, exact):
+    chunk = await video_input(video)
+    await _decodable(chunk)
+    return await _frame(chunk, seconds(at, 'at', 0.0), flag(exact, 'exact'))
+
+
+def _times(times, span, step, limit):
+    if (times or '').strip():
+        found = [seconds(item, 'times') for item in times.split(',') if item.strip()]
+    else:
+        fragment = _span(span)
+        pace = number(step, 'step', 0.1, default=1.0)
+        if fragment['to_s'] < 0:
+            raise ValueError('give times, or to (the end of the fragment) with step')
+        found, at = [], fragment['from_s']
+        while at < fragment['to_s'] and len(found) <= limit:
+            found.append(at)
+            at += pace
+    if len(found) > limit:
+        raise Refusal(texts.text('too_many_frames', count=len(found), limit=limit))
+    return found
+
+
+def _video_frames(limit):
+    @refusing
+    async def video_frames(video, times, step, **span):
+        chunk = await video_input(video)
+        await _decodable(chunk)
+        exact = True
+        return [await _frame(chunk, at, exact) for at in _times(times, span, step, limit)]
+    return video_frames
+
+
+@refusing
+async def video_storyboard(video, count, **span):
+    chunk = await video_input(video)
+    await _decodable(chunk)
+    raw = await effector('converter_video_keyframes').invoke_async(
+        chunk, _span(span) | {'count': int(number(count, 'count', 1, 64))})
+    storyboard = effector('processor_image_storyboard')
+    if storyboard is not None:
+        raw = await storyboard.invoke_async(raw)
+    return await png_or_raw(raw)
+
+
+@refusing
+async def video_subtitles(video, track, **span):
+    chunk = await video_input(video)
+    made = await effector('converter_video_subtitles').invoke_async(chunk, _span(span) | {'track': track or ''})
+    return made.text or texts.text('no_subtitles')
+
+
+async def _audio_track(chunk, track, span):
+    container = effector(f'converter_video_{_container(chunk)}_extract')
+    made = await container.invoke_async(chunk, _span(span) | {'track': track or ''})
+    sounds = [part for part in made if (part.type_hint or '').startswith('audio/')]
+    if not sounds:
+        raise Refusal(texts.text('no_audio_track', name=chunk.visible_name, track=track or '0', count=0))
+    return sounds[0]
+
+
+def _container(chunk):
+    name = {'video/mp4': 'mp4', 'video/quicktime': 'quicktime', 'video/x-matroska': 'x_matroska',
+            'video/webm': 'webm', 'video/mp2t': 'mp2t'}.get(chunk.type_hint)
+    if name is None:
+        raise Refusal(texts.text('no_audio_track', name=chunk.visible_name, track='0', count=0))
+    return name
+
+
+@refusing
+async def video_extract_audio(video, track, **span):
+    chunk = await video_input(video)
+    return await encode(await _audio_track(chunk, track, span), None, 'wav')
+
+
+@refusing
+async def video_audio_text(video, track, musical, **span):
+    chunk = await video_input(video)
+    sound = await _audio_track(chunk, track, span)
+    made = await effector('converter_audio_spectrogram_text').invoke_async(sound, {'musical': flag(musical, 'musical')})
+    return made.text
+
+
+def tools(settings):
+    span = (_optional('from', 'начало (секунды или чч:мм:сс.доли); пусто — с начала',
+                      'start (seconds or hh:mm:ss.ff); empty — from the beginning'),
+            _optional('to', 'конец; пусто — до конца', 'end; empty — to the end'))
+    track = _optional('track', 'дорожка: номер (с 0) или язык; пусто — первая',
+                      'track: a number (from 0) or a language; empty — the first')
+
+    def d(name, ru, en, arguments, timeout=TIMEOUT_VIDEO):
+        return descriptor(name, text(ru, en), arguments, group=GROUP_VIDEO, timeout=timeout)
+
+    return (
+        (d('video_info', 'Сведения о ролике: контейнер, длительность, размер кадра, частота кадров, дорожки с '
+                         'кодеками, читаются ли кадры. Резать и пережимать видео нельзя — кодировщика видео нет.',
+           'Facts about a clip: container, duration, frame size, frame rate, tracks with codecs, whether the frames '
+           'can be decoded. Video cannot be cut or re-encoded — there is no video encoder.', (VIDEO,), TIMEOUT_INFO),
+         video_info),
+        (d('video_frame', 'Кадр по времени картинкой (png). exact=false (умолчание) — ближайший ключевой кадр, '
+                          'быстро; true — точно.',
+           'A frame at a time as a picture (png). exact=false (default) takes the nearest key frame, fast; true is '
+           'exact.',
+           (VIDEO, ToolArgument('at', 'text', text('время кадра', 'the time of the frame')),
+            _optional('exact', 'true — точно, false — быстро', 'true: exact, false: fast', 'false'))), video_frame),
+        (d('video_frames', f'Набор кадров картинками: по списку времён (times через запятую) или шагом step во '
+                           f'фрагменте from–to. Не больше {settings.frames.max_per_call} кадров за вызов.',
+           f'A set of frames as pictures: by a list of times (times, comma-separated) or every step seconds in the '
+           f'fragment from–to. At most {settings.frames.max_per_call} frames per call.',
+           (VIDEO, _optional('times', 'времена через запятую', 'times separated by commas')) + span +
+           (_optional('step', 'шаг, секунды (не меньше 0.1)', 'step, seconds (0.1 or more)'),)),
+         _video_frames(settings.frames.max_per_call)),
+        (d('video_storyboard', 'Раскадровка фрагмента: count кадров равномерно — одной картинкой с подписями (время и '
+                               'реплика субтитров, если есть). Начинать знакомство с роликом отсюда.',
+           'A storyboard of a fragment: count frames evenly — one picture with captions (time and the subtitle line, '
+           'if any). Start getting to know a clip here.',
+           (VIDEO,) + span + (_optional('count', 'кадров (1–64)', 'frames (1–64)', str(settings.keyframes.count)),)),
+         video_storyboard),
+        (d('video_subtitles', 'Субтитры фрагмента с временами, текстом; дорожка — номер или язык.',
+           'Subtitles of a fragment with times, as text; the track is a number or a language.',
+           (VIDEO,) + span + (track,)), video_subtitles),
+        (d('video_extract_audio', 'Звуковую дорожку фрагмента — в ленту звуком WAV.',
+           'The audio track of a fragment — into the feed as WAV audio.', (VIDEO, track) + span),
+         video_extract_audio),
+        (d('video_audio_text', 'Звук фрагмента ролика текстом (спектрограмма: частоты, громкость, атаки) — для модели, '
+                               'которая не слышит.',
+           'The audio of a clip fragment as text (a spectrogram: frequencies, loudness, onsets) — for a model that '
+           'cannot hear.',
+           (VIDEO, track) + span + (_optional('musical', 'true — ноты и темп', 'true: notes and tempo', 'false'),)),
+         video_audio_text),
+    )

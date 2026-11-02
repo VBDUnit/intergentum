@@ -182,6 +182,26 @@ def storyboard_caption(template, index, total, start_ms):
     return template.format(index=index + 1, total=total, time=f'{start_ms / 1000:.2f}')
 
 
+#: Реплики по кадрам от чужого модуля (реестр 120: `frame_captions`, глобальный; пишет разбор ключевых кадров видео):
+#: `[[время_с, текст], …]` в порядке кадров — подпись кадра «время · реплика».
+FRAME_CAPTIONS_KEY = 'frame_captions'
+
+
+def frame_captions(chunk, count):
+    """Подписи кадров из `frame_captions` («12.50 s · реплика»; без реплики — только время) или `None`: ключа нет или
+    число записей не совпало с числом кадров."""
+    found, value = chunk.meta.find_visible(FRAME_CAPTIONS_KEY)
+    if not found or not isinstance(value, list) or len(value) != count:
+        return None
+    lines = []
+    for entry in value:
+        if not isinstance(entry, (list, tuple)) or len(entry) != 2 or not isinstance(entry[0], (int, float)):
+            return None
+        text = ' '.join(str(entry[1] or '').split())
+        lines.append(f'{float(entry[0]):.2f} s · {text}' if text else f'{float(entry[0]):.2f} s')
+    return lines
+
+
 #: Раскадровка: полотно не меньше `STORYBOARD_FLOOR` пикселей; ячейка кадра не уже `STORYBOARD_CELL` — подпись под
 #: кадром влезает в строку-две (кадр уже — увеличивается целым множителем ближайшим соседом, не больше
 #: `STORYBOARD_ZOOM`; меньше при сжатии по байтам — полотно дальше не уменьшается); вес сырья сетки не влез в
@@ -237,7 +257,12 @@ class StoryboardSession(ImageSession):
             clock += max(0, frame.meta.duration_ms)
         picks = storyboard_picks(len(frames), parameters['max_frames'])
         chosen = [frames[index] for index in picks]
-        captions = [storyboard_caption(parameters['caption'], index, len(frames), starts[index]) for index in picks]
+        lines = frame_captions(input, len(frames))
+        if lines is not None:
+            captions = [lines[index] for index in picks]
+        else:
+            captions = [storyboard_caption(parameters['caption'], index, len(frames), starts[index])
+                        for index in picks]
         width, height = chosen[0].meta.width, chosen[0].meta.height
         if width < STORYBOARD_CELL:
             zoom = min(STORYBOARD_ZOOM, math.ceil(STORYBOARD_CELL / width))

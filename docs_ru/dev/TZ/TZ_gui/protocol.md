@@ -91,7 +91,10 @@
 | `about` | Ф | `language` | рассказы модулей и строки субтитров из реестра вкладов; `title`, `summary` — на языке окна; строка субтитров — на всех языках с условием кадра (канон v26.103) | `{modules: [{module, title, summary, lines: [{ru, en, when?}]}]}` | — | Э4 |
 | `announcements` | Ф | `language` | анонсы из реестра вкладов | `{lines: [...]}` | — | Э4 |
 | `link_targets`, `link_add`, `link_remove` | — | — | модуль graphs отложен | — | `unavailable` | — |
-| `fs_list`, `fs_read`, `fs_read_text`, `fs_write_text` | — | — | тулов files нет; В1 | — | `unavailable` | — |
+| `fs_read_text` | Т | `id, limit` | путь — `get_tree_entry_path` модуля files; тул `read_file(path, max_len, format = yaml)` | `{text, encoding, newline, bom, mtime, size, expect, truncated}` (`expect` — штамп тула, `mtime` — мкс) | `not_found`, `not_file`, `not_text` (окно покажет файл двоичным), `refused` (отказ тула — текст в `text`), `denied` | — |
+| `fs_write_text` | Т | `id, text \| upload, expect` | тул `write_file(path, text \| content, expect, format = yaml)`; большой текст — чанком из мешка загрузок | `{mtime, size, expect}` | `changed` (штамп не совпал; в значении — свежие `{mtime, size, expect}`), `not_found`, `not_file`, `upload_missing`, `refused`, `denied` | — |
+| `fs_list` | Т | `id` | тулы `list_directories` и `list_files` (`format = yaml`) | `{entries, total}`; запись — кортеж как в кадре: `[id, родитель, вид, имя, размер, создан, изменён, флаги]` (время — мкс; флаги — скрытый, только чтение, запечатана — если листинг знает); строки без номера записи дерева не отдаются, но считаются в `total` | `not_found`, `not_dir`, `refused`, `denied` | — |
+| `fs_read` | Т | `id, offset, limit` | тул `read_binary_file(path)` → чанк файла; кусок — окном чтения чанка (не больше 1 МиБ); `offset > 0` — из того же чанка (последние 8 файлов), без нового вызова | `{size, hint, bytes}` | `not_found`, `not_file`, `refused`, `denied` | — |
 | `set_default_provider` | — | — | В9 | — | `unavailable` | — |
 | `timeline_*`, `world_pause`, `world_resume` | — | — | recorder отложен | — | `unavailable` | — |
 

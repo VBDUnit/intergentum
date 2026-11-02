@@ -93,6 +93,17 @@ class AttentionTest(ToolViewsCase):
         await self.wait_gone(self.kernel, tool)
         self.assertIsNone(self.attention(self.agent_id), 'оба выключены — меты нет')
 
+    def test_restore_from_snapshot_has_a_body_for_every_own_tool(self):
+        """Ревизия головной 02.11: у каждого тула модуля есть тело воскрешения (set_attention — повтор, он идемпотентен)."""
+        import collections
+        import importlib
+        restore = importlib.import_module('modules.gui.snapshot').tool_restore_body
+        fake = collections.namedtuple('Fake', 'tool_name arguments')
+        for name in ('set_attention', 'ask_user', 'launch_gui'):
+            self.assertTrue(callable(restore(None, fake(name, (('port', '1'),)), None, (), None)), name)
+        with self.assertRaises(LookupError):
+            restore(None, fake('nope', ()), None, (), None)
+
     async def test_bad_icon_is_refused(self):
         tool = self.launch(self.agent_id, 'set_attention', (('icon', 'star'),))
         await self.wait_gone(self.kernel, tool)
