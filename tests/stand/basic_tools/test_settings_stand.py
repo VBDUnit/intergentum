@@ -136,17 +136,27 @@ class WriteSettingsTest(_SettingsCase):
         unknown = await self.write('no_such_module', f'{INTERVAL}: 19')
         self.assertIn('refused', unknown)
 
-    async def test_the_module_switch_is_not_written_by_the_tool(self):
-        """Решение владельца 02.11: `[module].disabled` тул не пишет вовсе — выключенный модуль пропадает из системы, и
-        вернуть его тем же тулом (из окна интерфейса) уже нельзя; включать и выключать модули — правкой файла
-        настроек руками."""
-        for changes in ('module.disabled: true', 'module.disabled: false', '"module.disabled": true',
-                        f'{INTERVAL}: 19\nmodule.disabled: true', 'MODULE.Disabled: true'):
+    async def test_a_critical_module_is_not_switched_off_by_the_tool(self):
+        """Решение владельца 02.11 (вторая редакция): выключить критический модуль тулом нельзя — без него система
+        не живёт; модуль стенда `basic_tools` в табеле критический."""
+        for changes in ('module.disabled: true', '"module.disabled": true', f'{INTERVAL}: 19\nmodule.disabled: true',
+                        'MODULE.Disabled: true'):
             with self.subTest(changes=changes):
                 answer = await self.write(MODULE, changes)
                 self.assertFalse(answer.startswith('written'), answer)
                 self.assertIn('module.disabled', answer.casefold())
                 self.assertIsNone(self.current(), 'ни одно изменение не записано')
+
+    async def test_a_module_is_switched_on_and_a_plain_one_off_by_the_tool(self):
+        """Решение владельца 02.11 (вторая редакция): включать модуль тулом можно (окно интерфейса показывает и
+        выключенные модули); некритический — можно и выключить."""
+        answer = await self.write(SECRET_OWNER, 'module.disabled: true')
+        self.assertTrue(answer.startswith('written'), answer)
+        self.assertEqual(tomllib.loads(self.current(SECRET_OWNER))['module']['disabled'], True)
+        answer = await self.write(SECRET_OWNER, 'module.disabled: false')
+        self.assertTrue(answer.startswith('written'), answer)
+        self.assertEqual(tomllib.loads(self.current(SECRET_OWNER)).get('module', {}).get('disabled', False), False)
+        self.assertFalse((await self.write(MODULE, 'module.disabled: false')).startswith('refused'))
 
     async def test_one_bad_change_refuses_the_whole_write(self):
         answer = await self.write(MODULE, f'search.max_results: 16\n{INTERVAL}: abc\n')
