@@ -5,15 +5,15 @@
 утверждений с предупреждениями — `tools/lint/data/dangerous_assertions.txt` (строка: имя, табуляция, предупреждение).
 На этапе разработки системы употребление — отказ; потом правило станет предупреждением.
 
-- `dangerous_assertion` (по файлу): строковый литерал кода модуля с именем опасного утверждения — права, собранные
-  кодом (`assert: const.true` в тексте права).
 - `dangerous_assertion_in_rights` (по репозиторию): файлы прав модулей — роли (`.roles/*.md`), навыки
-  (`.skills/**/*.md`), права GUI-активности (`.gui/rights/*.yaml`). В markdown судятся шапка роли и блоки кода (права и
+  (`.skills/**/*.md`), права GUI-активности (`.gui/rights/*.yaml`).
+
+Права, которые модуль выдаёт кодом (самовыдача тулом), правило не судит (поправка владельца 02.11: запрет — для ролей
+и навыков; тул и так волен делать кодом что угодно). В markdown судятся шапка роли и блоки кода (права и
   их примеры), проза — нет: она вправе назвать опасное утверждение, объясняя запрет.
 
 Имя опознаётся целым словом: `const.true` — да, `const.trueish` и `xconst.true` — нет. Политики модулей (деревья отбора,
 а не права) правило не смотрит."""
-import ast
 import os
 import re
 
@@ -54,16 +54,6 @@ def find(text, names):
     out = []
     for number, line in enumerate(text.splitlines(), 1):
         out.extend((number, match.start(), match.group(1)) for match in pattern.finditer(line))
-    return out
-
-
-def _check_code(unit):
-    names = read_list()
-    out = []
-    for node in ast.walk(unit.tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            for _line, _col, name in find(node.value, names):
-                out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_CODE, f'{name}: {names[name]}'))
     return out
 
 
@@ -114,11 +104,8 @@ def rights_text(path, text):
     return '\n'.join(line if kept else '' for line, kept in zip(lines, keep))
 
 
-RULE_CODE = Rule('dangerous_assertion', SRC, MODULE_AREAS,
-                 'опасное утверждение в правах, собранных кодом модуля: ограничение аргумента не ограничивает ничего',
-                 _check_code)
 RULE_RIGHTS = Rule('dangerous_assertion_in_rights', SRC, MODULE_AREAS,
                    'опасное утверждение в файле прав модуля (роль, навык, права GUI-активности)', lambda unit: [])
 
-RULES = [RULE_CODE]
+RULES = []
 REPO_RULES = [(RULE_RIGHTS, check_rights)]

@@ -238,15 +238,14 @@ def _parse_changes(text):
 MODULE_SWITCH = ('module', 'disabled')
 
 
-def _switches_module(path, value):
-    """Изменение трогает выключатель модуля — прямо (`module.disabled`) или вложенным словарём (`module: {disabled}`).
-    Решение владельца 02.11: тул его не пишет — выключенный модуль пропадает, и вернуть его этим же тулом (из окна
-    интерфейса) уже нельзя; включают и выключают модули правкой файла настроек."""
-    folded = tuple(part.casefold() for part in path)
-    if folded == MODULE_SWITCH:
-        return True
-    return folded == MODULE_SWITCH[:1] and isinstance(value, dict) and \
-        any(str(name).casefold() == MODULE_SWITCH[1] for name in value)
+def _switches_critical_off(settings, target, paths):
+    """Изменения выключают критический модуль. Решение владельца 02.11 (вторая редакция): включать модуль тулом можно
+    (окно интерфейса показывает и выключенные модули), выключать — только некритический: без критического система не
+    живёт. Судится итог копии настроек по выключателю, тронутому изменениями."""
+    touched = any(tuple(str(part).casefold() for part in path) == MODULE_SWITCH for path in paths)
+    if target is None or not touched or settings.get(MODULE_SWITCH, False) is not True:
+        return False
+    return state.CTX.kernel_get_module_info_atomic(target).critical
 
 
 async def write_settings(target, changes):
@@ -259,8 +258,6 @@ async def write_settings(target, changes):
         return texts.text('refused', reason=str(error))
     for path, value in parsed.items():
         key = _dotted(path)
-        if _switches_module(path, value):
-            return texts.refusal('settings_module_switch', key='module.disabled')
         if value is not None and settings.is_secret(path):
             return texts.refusal('settings_secret_value', key=key)
         try:
@@ -270,6 +267,8 @@ async def write_settings(target, changes):
                 settings.set(path, value)
         except SettingsValueError as error:
             return texts.refusal('settings_bad_value', key=key, error=error)
+    if _switches_critical_off(settings, _target(target), parsed):
+        return texts.refusal('settings_module_critical', key='module.disabled', module=_target(target))
     try:
         outcome = await state.CTX.kernel_write_settings_async(settings)
     except SettingsChangedError:

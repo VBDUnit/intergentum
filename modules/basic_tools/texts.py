@@ -115,11 +115,10 @@ BANK = {
                                     'его тулом write_secret_setting',
                               'en': '{key} is a secret: it is not set as a settings value, it would lie in the feed in the '
                                     'open; set it with the tool write_secret_setting'},
-    'settings_module_switch': {'ru': '{key} тулом не пишется: выключенный модуль пропадёт из системы, и вернуть его '
-                                     'этим тулом будет нельзя; модуль включают и выключают правкой файла настроек',
-                               'en': '{key} is not written by the tool: a disabled module leaves the system, and this '
-                                     'tool could not bring it back; a module is enabled and disabled by editing the '
-                                     'settings file'},
+    'settings_module_critical': {'ru': '{key}: модуль {module} критический — без него система не живёт, тулом он не '
+                                       'выключается',
+                                 'en': '{key}: the module {module} is critical — the system does not live without it, '
+                                       'the tool does not switch it off'},
     'secret_set': {'ru': 'задан', 'en': 'set'},
     'secret_unset': {'ru': 'не задан', 'en': 'not set'},
     'secret_written': {'ru': 'записано: секрет «{field}» модуля «{target}» — действует сразу',
