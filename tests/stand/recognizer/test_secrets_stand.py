@@ -110,7 +110,8 @@ class CanonicalTest(SecretsCase):
         self.assertIn('user: bob', text)
         remark = self.feed(self.agent_id)[-1]
         self.assertEqual(self.meta_of(remark).get('inference.author_override'), 'user', 'замечание: текст заменён')
-        self.assertIn('tool: login', self.text_of(remark), 'образец — тот же эталон')
+        self.assertNotIn('tool: login', self.text_of(remark), 'замечание — без образца (решение владельца 02.11)')
+        self.assertIn('login', self.text_of(remark))
         self.assertNotIn(SECRET, self.text_of(remark))
         await self.body_got(SECRET)
 

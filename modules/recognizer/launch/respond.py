@@ -30,7 +30,7 @@ from modules.recognizer.detector.model import (FAIL_TRUNCATED, ZONE_FENCE, ZONE_
 from modules.recognizer.launch import answers, attachments, check, interrupt, secret_args
 from modules.recognizer.launch.common import (AUTO_EXPORT_MARK_KEY, EXPORT_KEY, EXTENDED_KEY, HIDDEN_KEY,
                                              MALFORMED_KEY, SCANNED_KEY, TYPE_KEY, TYPE_TOOL, mark_scanned)
-from modules.recognizer.remarks import notes, samples
+from modules.recognizer.remarks import notes
 from modules.recognizer.rights import machine
 from modules.recognizer.scoring import outcome as outcomes
 
@@ -122,8 +122,7 @@ def respond(ctx, activity_id, message, report):
         index += 1
     for record in secret_args.hide(ctx, activity_id, message, hidden):
         _note(remarks, ('replaced', record.tool, record.arguments),
-              notes.remark(ctx, None, record.tool, record.arguments, 0.0, record.call.defects, record.secrets,
-                           head=texts.text('remark.replaced', tool=record.call.name)))
+              notes.remark(ctx, record.call, 0.0, head=texts.text('remark.replaced', tool=record.call.name)))
     mark_scanned(message)
     if remarks:
         notes.put(ctx, activity_id, '\n\n'.join(remarks.values()))
@@ -174,18 +173,12 @@ def _resolve(turn, call, exact):
         return _Link(call, NOTE, tool, arguments, _question(ctx, call, decision.band), 'ask', hidden)
     if best is None:
         return _Link(call, REFUSE, None, (), texts.text('refused.unknown', tool=call.name), 'unknown')
-    return _Link(call, NOTE, tool, arguments, notes.remark(ctx, call, tool.name, arguments, decision.similarity, defects,
-                                                           notes.secrets_of(tool)), 'remark', hidden)
+    return _Link(call, NOTE, tool, arguments, notes.remark(ctx, call, decision.similarity), 'remark', hidden)
 
 
 def _question(ctx, call, band):
-    """Вопрос «ты хотел X?» со списком тулов полосы; у каждого — восстановленный вызов в правильном виде (ТЗ §2.6)."""
-    options = ' / '.join(match.tool for match in band) or call.name
-    lines = [texts.text('question', options=options)]
-    for match in band:
-        tool = ctx.kernel_find_tool_atomic(match.tool, False)[0]
-        lines.append(samples.sample(ctx, call, tool.name, match.arguments, notes.secrets_of(tool)))
-    return '\n'.join(lines)
+    """Вопрос «ты хотел X?» со списком тулов полосы — без восстановленного вызова (решение владельца 02.11)."""
+    return texts.text('question', options=' / '.join(match.tool for match in band) or call.name)
 
 
 def _attempt_text(attempt):
@@ -198,11 +191,9 @@ def _after_execution(turn, head):
     """Замечание после исполнения: вызов в незакрытом рассуждении — всегда (вердикт Р20); иначе — по накопителю."""
     call = head.call
     if call.zone == ZONE_THINKING_OPEN:
-        return notes.remark(turn.ctx, call, head.tool.name, head.arguments, head.similarity, head.defects,
-                            notes.secrets_of(head.tool), head=texts.text('remark.thinking', tool=call.name))
+        return notes.remark(turn.ctx, call, head.similarity, head=texts.text('remark.thinking', tool=call.name))
     if notes.owe(turn.ctx, turn.activity_id, head.similarity):
-        return notes.remark(turn.ctx, call, head.tool.name, head.arguments, head.similarity, head.defects,
-                            notes.secrets_of(head.tool))
+        return notes.remark(turn.ctx, call, head.similarity)
     return None
 
 

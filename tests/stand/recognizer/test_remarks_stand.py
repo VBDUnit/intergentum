@@ -59,6 +59,8 @@ class QuestionTest(RemarksCase):
         text = self.note()
         self.assertIn('read_file', text)
         self.assertIn('read_files', text)
+        self.assertNotIn('<tool_call>', text, 'вопрос — без восстановленного вызова (решение владельца 02.11)')
+        self.assertNotIn('a.txt', text)
         self.assertEqual(self.children(), ())
 
     def test_close_second_is_offered_alone(self):
@@ -90,15 +92,18 @@ class DebtTest(RemarksCase):
         self.assertEqual(self.debt(), 0)
         self.assertEqual(self.meta_of(self.last()).get('answer'), True, 'после слота — ничего')
 
-    def test_debt_reaching_one_gives_one_remark_in_the_model_format(self):
+    def test_debt_reaching_one_gives_one_soft_remark_without_a_sample(self):
+        """Решение владельца 02.11: замечание обтекаемое — имя тула и «внимательнее к формату», без образца вызова и
+        без перечня поломок (образец модель принимала за инструкцию и зацикливалась)."""
         self.right(self.agent_id, 'read_file')
         with as_module('recognizer'):
             self.acts.kernel_find_activity_atomic(self.agent_id).meta.set(AREA_SEMILOCAL, DEBT, 0.9)
         self.say(self.agent_id, call('raed_file'))
         self.assertEqual(len(self.children()), 1, 'вызов исполнен')
         text = self.note()
-        self.assertIn('<tool_call>{"name": "read_file", "arguments": {"path": "a.txt"}}</tool_call>', text,
-                      'образец — в колее и маркере модели')
+        self.assertIn('raed_file', text)
+        for piece in ('<tool_call>', 'a.txt', '"path"', '\n'):
+            self.assertNotIn(piece, text, 'ни образца, ни перечня поломок — одна фраза')
         self.assertLess(self.debt(), 1)
 
     def test_small_debt_stays_silent(self):
@@ -125,15 +130,11 @@ class TraceFirTest(RemarksCase):
         at = next(i for i, message in enumerate(feed) if message.id == message_id)
         return [message for message in feed[at + 1:] if self.meta_of(message).get('inference.author_override') == 'user']
 
-    def test_name_tag_call_runs_and_its_sample_keeps_the_arguments_in_the_qwen_form(self):
+    def test_name_tag_call_runs_with_its_arguments(self):
+        """Аргументы такого вызова разбираются (детектор — `test_detector_stand`), поэтому он исполняется."""
         self.right(self.agent_id, 'read_file')
-        with as_module('recognizer'):
-            self.acts.kernel_find_activity_atomic(self.agent_id).meta.set(AREA_SEMILOCAL, DEBT, 0.95)
         self.say(self.agent_id, self.NAME_TAG)
         self.assertEqual(len(self.children()), 1, 'вызов с испорченным открывающим тегом исполнен')
-        text = self.note()
-        self.assertIn('<tool_call><function=read_file>\n<parameter=path>\na.txt\n</parameter>\n</function></tool_call>',
-                      text, 'образец — в колее модели и с её аргументами')
 
     def test_several_broken_calls_in_one_message_give_one_remark(self):
         self.register_tool('render', arguments=(A('a'), A('b'), A('c')))
@@ -198,6 +199,30 @@ class GenderTest(RemarksCase):
                     wrong.append((key, text))
                 if lower.startswith('запись') and any(w in lower for w in self.MASCULINE):
                     wrong.append((key, text))
+        self.assertEqual(wrong, [])
+
+
+class SoftBankTest(GenderTest):
+    """Решение владельца 02.11: ни одно раскрытие замечаний и вопросов не учит «как писать» — ни образца, ни
+    «пиши так»."""
+
+    ADVICE = ('образц', 'правильно так', 'правильная запись', 'пиши вызов', 'пиши вызовы', 'по образцу',
+              'sample', 'correct form', 'correct call', 'like this', 'this way', 'write calls', 'write the call')
+
+    def test_no_expansion_teaches_how_to_write(self):
+        import os
+        import tomllib
+        from tests.stand.recognizer._support import SOURCE_DIR
+        wrong = []
+        for language in ('ru', 'en'):
+            with open(os.path.join(SOURCE_DIR, 'banks', f'{language}.toml'), 'rb') as handle:
+                bank = tomllib.load(handle)['texts']
+            for key, template in bank.items():
+                if not (key.startswith('remark') or key == 'question'):
+                    continue
+                for text in self.expansions(template):
+                    if any(word in text.lower() for word in self.ADVICE):
+                        wrong.append((language, key, text))
         self.assertEqual(wrong, [])
 
 
