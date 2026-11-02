@@ -7,26 +7,56 @@
   arguments:
     target:
       constraint: |
-        assert: const.true
+        assert: bool.all
+        inners:
+          - assert: str.length_in_range
+            min: 1
+            max: 64
+          - assert: str.chars_only_from
+            chars: "abcdefghijklmnopqrstuvwxyz0123456789_"
     full:
       constraint: |
-        assert: const.true
+        assert: str.value_in
+        values: ["true", "false"]
+        case_sensitive: false
 - tool: write_settings
   arguments:
     target:
       constraint: |
-        assert: const.true
+        assert: bool.all
+        inners:
+          - assert: str.length_in_range
+            min: 1
+            max: 64
+          - assert: str.chars_only_from
+            chars: "abcdefghijklmnopqrstuvwxyz0123456789_"
     changes:
       constraint: |
-        assert: const.true
+        assert: str.length_in_range
+        min: 1
+        max: 19920
 - tool: write_secret_setting
   arguments:
     target:
       constraint: |
-        assert: const.true
+        assert: bool.all
+        inners:
+          - assert: str.length_in_range
+            min: 1
+            max: 64
+          - assert: str.chars_only_from
+            chars: "abcdefghijklmnopqrstuvwxyz0123456789_"
     field:
       constraint: |
-        assert: const.true
+        assert: bool.all
+        inners:
+          - assert: str.length_in_range
+            min: 1
+            max: 128
+          - assert: str.chars_only_from
+            chars: "abcdefghijklmnopqrstuvwxyz0123456789_."
     value:
       constraint: |
-        assert: const.true
+        assert: str.length_in_range
+        min: 0
+        max: 4096

@@ -119,7 +119,7 @@ critical = false
 critical = true
 
 [basic_tools.files]
-".gui/rights/settings.yaml" = "a0c6b048ab37e8db21afe86f1db77813"
+".gui/rights/settings.yaml" = "8a107ff95fdeac1f40bd3c635ed708c3"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "common.py" = "39e86cfa4108a1b319968b24a94a5cca"
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
@@ -166,7 +166,7 @@ critical = true
 
 [compress.files]
 ".gui/activity_menu/compress.toml" = "103348d429b213ab52b02e16d98603ca"
-".gui/rights/compress.yaml" = "7ead48c97e98f23594cd70bd260b3d01"
+".gui/rights/compress.yaml" = "73880e2d1b07e89935af74157fb7be33"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "aggregators.py" = "11fc5441b52808ec3abb115366e5fa42"
 "catalog.py" = "d646030c102964366baef2131dfaf678"
@@ -341,7 +341,7 @@ critical = true
 [files.files]
 ".gui/about.toml" = "541dc8615b86b9a2cd71209e1a497f08"
 ".gui/files_menu/folder.toml" = "b7fc233edcdbe12e5457c802efd80415"
-".gui/rights/files.yaml" = "4ba3869691d3c48c4239e5c5f2a9ffca"
+".gui/rights/files.yaml" = "d62b9c0455fc498b2f3d27a73711c32e"
 ".gui/subtitles/files.toml" = "ac36bfe43ee5eb7cd24bed55eb000aa2"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "acts/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
@@ -1394,10 +1394,10 @@ critical = true
 ".gui/activity_menu/rights.toml" = "c9153eee49c6cbccac3d77473089c588"
 ".gui/activity_settings/rights.toml" = "ed858bcb4a08691d3147d405cff133a8"
 ".gui/palettes/roles.toml" = "bd1aea0b958572f7fd038a49c6692a3b"
-".gui/rights/roles.yaml" = "fd603c3f4fc3ba65998f039e2e607422"
+".gui/rights/roles.yaml" = "4bb8b6a20a01202b143ab4b73ac5f1ed"
 ".gui/subtitles/roles.toml" = "5eba4e3e0e168ac008978e3181137efd"
-".roles/concierge.md" = "ead6cd61fd1f1e9e82826807e6a3643f"
-".roles/skill_author.md" = "2b632707be7bdaa8c0ce683a409c916a"
+".roles/concierge.md" = "79f8ce10ef4aafe074625d641ccf57c8"
+".roles/skill_author.md" = "d9b0848aca0ce53d2d83092293b3fc72"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "assertions/names.py" = "484c46487d05a2fdd97b752654aeec33"
@@ -1550,7 +1550,7 @@ critical = true
 [skills.files]
 ".gui/activity_settings/skills.toml" = "747ce9c4307798b987b638cbd00599a0"
 ".gui/palettes/skills.toml" = "6b1186617951047f88bef28fdb60da50"
-".gui/rights/skills.yaml" = "9d90beb874b3690d270c671cc317dfd8"
+".gui/rights/skills.yaml" = "517d2a15fdc47d623b7f4f9ba775eb81"
 ".skills/color-and-light/references/lighting.md" = "357b08c11908606a20d7e5fecc678d52"
 ".skills/color-and-light/references/models.md" = "2bd217728676476912ce6eaafb6def17"
 ".skills/color-and-light/references/palettes.md" = "2bb8ee3887a20f854f6198b9dbd3e615"
@@ -1560,8 +1560,8 @@ critical = true
 ".skills/naming/SKILL.md" = "25119c4b689af4ce292fe7d6a15fde2a"
 ".skills/skill-sample/references/details.md" = "5d0a8c2b935e7a8cc2f124937af48d50"
 ".skills/skill-sample/SKILL.md" = "cd923e8b0a4db6bb633ff443c3f6ea8f"
-".skills/writing-skills/references/rights.md" = "dbb798e3d859f98802cbe99473d47d6b"
-".skills/writing-skills/SKILL.md" = "730fea2400794b2a17f82cd077c286c2"
+".skills/writing-skills/references/rights.md" = "1feeb34f77c94f3a645ed6bf591b60bf"
+".skills/writing-skills/SKILL.md" = "0340bfd89b9061d5fac8e4b26b8a25d4"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "grants.py" = "463d63d1af5e15a2030a3c11d4e69b17"
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"

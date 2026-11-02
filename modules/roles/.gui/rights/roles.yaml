@@ -6,22 +6,60 @@
   arguments:
     target_activity_id:
       constraint: |
-        assert: const.true
+        assert: bool.all
+        inners:
+          - assert: str.length_in_range
+            min: 8
+            max: 256
+          - assert: str.chars_only_from
+            chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+          - assert: str.prefix_until_in
+            marker: "_"
+            values: [agent]
     role:
       constraint: |
-        assert: const.true
+        assert: roles.depth_in_range
+        min: 0
+        max: 9
 - tool: revoke_role_interroom
   arguments:
     target_activity_id:
       constraint: |
-        assert: const.true
+        assert: bool.all
+        inners:
+          - assert: str.length_in_range
+            min: 8
+            max: 256
+          - assert: str.chars_only_from
+            chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+          - assert: str.prefix_until_in
+            marker: "_"
+            values: [agent]
 - tool: block_tools_interroom
   arguments:
     target_activity_id:
       constraint: |
-        assert: const.true
+        assert: bool.all
+        inners:
+          - assert: str.length_in_range
+            min: 8
+            max: 256
+          - assert: str.chars_only_from
+            chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+          - assert: str.prefix_until_in
+            marker: "_"
+            values: [agent]
 - tool: unblock_tools_interroom
   arguments:
     target_activity_id:
       constraint: |
-        assert: const.true
+        assert: bool.all
+        inners:
+          - assert: str.length_in_range
+            min: 8
+            max: 256
+          - assert: str.chars_only_from
+            chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+          - assert: str.prefix_until_in
+            marker: "_"
+            values: [agent]

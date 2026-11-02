@@ -472,6 +472,31 @@ def chunk_meta_asserts(argument, ctx, inner):
     return (yield from kit.transform(_visible_meta(argument.meta), inner, ctx, ('меты чанка', 'the chunk meta')))
 
 
+_ATTACHMENTS = ('вложений', 'attachments')
+
+
+@composite('chunk.each_asserts', (P('min', 'int'), P('max', 'int'), P('inner', 'assertion')),
+           'вложений от {min} до {max}, и для каждого верно: {inner}',
+           'from {min} to {max} attachments, each: {inner}')
+def chunk_each_asserts(argument, ctx, inner, **bounds):
+    """Аргумент-вложения тула: один чанк — одно вложение, кортеж или список — набор (так их отдаёт проверке
+    распознаватель); число — в диапазоне, каждое — чанк, для каждого верно `inner` (ТЗ 02.11, разбор прав)."""
+    if is_chunk(argument):
+        items = (argument,)
+    elif isinstance(argument, (list, tuple)):
+        items = tuple(argument)
+    else:
+        return kit.fail(ctx, 'ожидался чанк или набор чанков', 'a chunk or a set of chunks was expected')
+    for index, item in enumerate(items, 1):
+        if not is_chunk(item):
+            return kit.fail(ctx, f'элемент №{index} — не чанк', f'item #{index} is not a chunk')
+    if not in_range(len(items), bounds['min'], bounds['max']):
+        return kit.fail(ctx, f'вложений {len(items)}, нужно от {bounds["min"]} до {bounds["max"]}',
+                        f'{len(items)} attachments, from {bounds["min"]} to {bounds["max"]} are needed')
+    values = kit.over_values(items, inner, 'вложение', 'attachment', ctx)
+    return (yield from kit.quantify(values, inner, kit.EACH, 0, ctx, _ATTACHMENTS))
+
+
 SPECS = (msg_has_chunks, msg_has_text_chunks, msg_has_binary_chunks, msg_chunk_count_in_range, msg_author_is,
          msg_text_equals, msg_timestamp_after, msg_timestamp_before, msg_timestamp_equals, msg_younger_than,
          msg_older_than, msg_has_meta_key, msg_meta_value_matches, msg_meta_equals, msg_each_chunk,
@@ -482,4 +507,4 @@ SPECS = (msg_has_chunks, msg_has_text_chunks, msg_has_binary_chunks, msg_chunk_c
          msg_total_binary_bytes_in_range, msg_total_bytes_in_range, msg_chunk_hints_only_from,
          chunk_is_empty, chunk_is_text_with_length_in_range, chunk_is_binary_with_size_in_range, chunk_has_magic,
          chunk_equals_text, chunk_equals_bytes, chunk_size_in_range, chunk_token_count_in_range, chunk_text_asserts,
-         chunk_binary_asserts, chunk_content_asserts, chunk_hint_asserts, chunk_meta_asserts, chunk_has_magic_or_hint)
+         chunk_binary_asserts, chunk_content_asserts, chunk_hint_asserts, chunk_meta_asserts, chunk_has_magic_or_hint, chunk_each_asserts)

@@ -19,12 +19,15 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from tools.lint import (core, rules_clock, rules_context, rules_events, rules_external, rules_imports, rules_layers,
-                        rules_libs, rules_placement, rules_postfix, rules_remote, rules_reuse)
+                        rules_assertions, rules_libs, rules_pause_aware, rules_placement, rules_postfix, rules_remote, rules_reuse)
 
 #: Все правила всех линтеров; порядок применения — по `id` (core.check_units).
 ALL_RULES = (rules_postfix.RULES + rules_imports.RULES + rules_placement.RULES + rules_events.RULES + rules_reuse.RULES
              + rules_external.RULES + rules_context.RULES + rules_layers.RULES + rules_clock.RULES + rules_libs.RULES
-             + rules_remote.RULES)
+             + rules_remote.RULES + rules_pause_aware.RULES + rules_assertions.RULES)
+#: Правила по репозиторию целиком: `(правило, проверка(корень, разобранные файлы))` — зовутся один раз за прогон, когда
+#: в прогоне есть код модулей (сверка перечня документа двойного назначения с кодом, арх 000).
+REPO_RULES = tuple(rules_pause_aware.REPO_RULES + rules_assertions.REPO_RULES)
 
 USAGE = 'использование: python tools/lint/run.py [--scope kernel|modules|sync|tools|tests|all] [--allow-unsafe-modules]'
 
@@ -54,6 +57,9 @@ def main(argv=None):
 
     units = core.collect(ROOT, scope)
     found = core.check_units(units, ALL_RULES)
+    if scope in ('all', 'modules'):
+        for _rule, check in REPO_RULES:
+            found.extend(check(ROOT, units))
     violations = [v for v in found if v.rule.level != core.LEVEL_HINT]
     hints = [v for v in found if v.rule.level == core.LEVEL_HINT]
     for violation in violations:

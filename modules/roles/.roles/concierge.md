@@ -19,33 +19,86 @@ tools:
     arguments:
       role:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: roles.depth_in_range
+              min: 0
+              max: 0
+            - assert: bool.not
+              inner:
+                assert: str.value_in
+                values: [concierge]
+                case_sensitive: false
       task:
         constraint: |
-          assert: const.true
+          assert: str.length_in_range
+          min: 1
+          max: 19920
       attachments:
         constraint: |
-          assert: const.true
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       additional_roles:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: roles.depth_in_range
+              min: 0
+              max: 0
+            - assert: bool.not
+              inner:
+                assert: str.value_in
+                values: [concierge]
+                case_sensitive: false
   - tool: create_agent_room
     arguments:
       role:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: roles.depth_in_range
+              min: 0
+              max: 0
+            - assert: bool.not
+              inner:
+                assert: str.value_in
+                values: [concierge]
+                case_sensitive: false
       task:
         constraint: |
-          assert: const.true
+          assert: str.length_in_range
+          min: 1
+          max: 19920
       attachments:
         constraint: |
-          assert: const.true
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       additional_roles:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: roles.depth_in_range
+              min: 0
+              max: 0
+            - assert: bool.not
+              inner:
+                assert: str.value_in
+                values: [concierge]
+                case_sensitive: false
       isolation:
         constraint: |
-          assert: const.true
+          assert: str.value_in
+          values: [local, process]
   - tool: send_message
     arguments:
       target_activity_id:
@@ -57,13 +110,38 @@ tools:
             - assert: activity.is_descendant_of_caller
       text:
         constraint: |
-          assert: const.true
+          assert: str.length_in_range
+          min: 1
+          max: 19920
       chunks:
         constraint: |
-          assert: const.true
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       variants:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 1854
+            - assert: str.split_each
+              separators: ["\n"]
+              inner:
+                assert: str.length_in_range
+                min: 0
+                max: 205
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: ["\n"]
+                n: 10
+                inner:
+                  assert: any.is_provided
   - tool: send_message_interroom
     arguments:
       target_activity_id:
@@ -72,51 +150,129 @@ tools:
           across_rooms: true
       text:
         constraint: |
-          assert: const.true
+          assert: str.length_in_range
+          min: 1
+          max: 19920
       chunks:
         constraint: |
-          assert: const.true
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       variants:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 1854
+            - assert: str.split_each
+              separators: ["\n"]
+              inner:
+                assert: str.length_in_range
+                min: 0
+                max: 205
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: ["\n"]
+                n: 10
+                inner:
+                  assert: any.is_provided
       wait_ack_sec:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 300
   - tool: get_alive_parent_id
     arguments:
       agents:
         constraint: |
-          assert: const.true
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
       tools:
         constraint: |
-          assert: const.true
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
   - tool: list_descendants
     arguments:
       max_generations:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 2
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 9
       agents:
         constraint: |
-          assert: const.true
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
       tools:
         constraint: |
-          assert: const.true
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
       rooms:
         constraint: |
-          assert: const.true
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
   - tool: ask_user
     arguments:
       question:
         constraint: |
-          assert: const.true
+          assert: str.length_in_range
+          min: 1
+          max: 1992
       variants:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 1854
+            - assert: str.split_each
+              separators: ["\n"]
+              inner:
+                assert: str.length_in_range
+                min: 0
+                max: 205
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: ["\n"]
+                n: 10
+                inner:
+                  assert: any.is_provided
   - tool: finish_task
     arguments:
       answer:
         constraint: |
-          assert: const.true
+          assert: str.length_in_range
+          min: 1
+          max: 92050
 ---
 # Role
 

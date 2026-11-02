@@ -25,86 +25,237 @@ tools:
     arguments:
       query:
         constraint: |
-          assert: const.true
+          assert: str.length_in_range
+          min: 1
+          max: 205
   - tool: describe_any_tool
     arguments:
       name:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 64
+            - assert: str.chars_only_from
+              chars: "abcdefghijklmnopqrstuvwxyz0123456789_"
   - tool: list_assertions
     arguments:
       query:
         constraint: |
-          assert: const.true
+          assert: str.length_in_range
+          min: 1
+          max: 205
   - tool: describe_assertion
     arguments:
       name:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 92
+            - assert: str.chars_only_from
+              chars: "abcdefghijklmnopqrstuvwxyz0123456789_."
   - tool: build_tool_grant
     arguments:
       tool_name:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 64
+            - assert: str.chars_only_from
+              chars: "abcdefghijklmnopqrstuvwxyz0123456789_"
       constraints:
         constraint: |
-          assert: const.true
+          assert: str.length_in_range
+          min: 1
+          max: 19920
   - tool: check_skill
     arguments:
       path:
         constraint: |
-          assert: path.inside
-          dir: "{{global.working_dir}}"
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u200b\u200c\u200d\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u202f\u205f\u2060\u2066\u2067\u2068\u2069\u3000\ufeff"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: path.inside
+              dir: "{{global.working_dir}}"
   - tool: write_file
     arguments:
       path:
         constraint: |
-          assert: path.inside
-          dir: "{{global.working_dir}}"
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u200b\u200c\u200d\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u202f\u205f\u2060\u2066\u2067\u2068\u2069\u3000\ufeff"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: path.inside
+              dir: "{{global.working_dir}}"
       text:
         constraint: |
-          assert: const.true
+          assert: str.length_in_range
+          min: 0
+          max: 199205
       expect:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 64
+            - assert: str.chars_only_from
+              chars: "0123456789abcdef:"
+            - assert: str.split_at_least_n
+              separators: [":"]
+              n: 2
+              inner:
+                assert: any.is_provided
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: [":"]
+                n: 4
+                inner:
+                  assert: any.is_provided
+            - assert: str.split_nth_asserts
+              separators: [":"]
+              n: 1
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: str.length_in_range
+                    min: 1
+                    max: 20
+                  - assert: str.chars_only_from
+                    chars: "0123456789"
+            - assert: str.split_nth_asserts
+              separators: [":"]
+              n: 2
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: str.length_in_range
+                    min: 1
+                    max: 20
+                  - assert: str.chars_only_from
+                    chars: "0123456789"
       encoding:
         constraint: |
-          assert: const.true
+          assert: str.value_in
+          values: [utf-8, utf8, utf-8-sig, utf8_bom]
+          case_sensitive: false
   - tool: read_file
     arguments:
       path:
         constraint: |
-          assert: path.inside
-          dir: "{{global.working_dir}}"
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u200b\u200c\u200d\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u202f\u205f\u2060\u2066\u2067\u2068\u2069\u3000\ufeff"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: path.inside
+              dir: "{{global.working_dir}}"
       max_len:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 7
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 199205
       line_numbers:
         constraint: |
-          assert: const.true
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
       context:
         constraint: |
-          assert: const.true
+          assert: str.length_in_range
+          min: 1
+          max: 1992
       stamp:
         constraint: |
-          assert: const.true
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
       encoding:
         constraint: |
-          assert: const.true
+          assert: str.value_in
+          values: [utf-8, utf8, utf-8-sig, utf8_bom]
+          case_sensitive: false
   - tool: create_directory
     arguments:
       path:
         constraint: |
-          assert: path.inside
-          dir: "{{global.working_dir}}"
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u200b\u200c\u200d\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u202f\u205f\u2060\u2066\u2067\u2068\u2069\u3000\ufeff"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: path.inside
+              dir: "{{global.working_dir}}"
   - tool: get_alive_parent_id
     arguments:
       agents:
         constraint: |
-          assert: const.true
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
       tools:
         constraint: |
-          assert: const.true
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
   - tool: send_message
     arguments:
       target_activity_id:
@@ -112,18 +263,45 @@ tools:
           assert: activity.is_ancestor_of_caller
       text:
         constraint: |
-          assert: const.true
+          assert: str.length_in_range
+          min: 1
+          max: 19920
       chunks:
         constraint: |
-          assert: const.true
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       variants:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 1854
+            - assert: str.split_each
+              separators: ["\n"]
+              inner:
+                assert: str.length_in_range
+                min: 0
+                max: 205
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: ["\n"]
+                n: 10
+                inner:
+                  assert: any.is_provided
   - tool: finish_task
     arguments:
       answer:
         constraint: |
-          assert: const.true
+          assert: str.length_in_range
+          min: 1
+          max: 92050
 ---
 # Role
 

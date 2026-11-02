@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "7efc9ad297ae55841aaa8a4994fa7938"
+kernel_hash = "c04127476c7158c63ac03db2c41e1a6b"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -226,7 +226,7 @@ kernel_hash = "7efc9ad297ae55841aaa8a4994fa7938"
 "kernel/rules/builtin/activity.py" = "fc81d3317144824138740ee50d4b3a4f"
 "kernel/rules/builtin/any_bool_assertion.py" = "158b0b1d9834e5b9931b874548f306d2"
 "kernel/rules/builtin/dict_list.py" = "b6f8f2f31055cd92018e480a38812648"
-"kernel/rules/builtin/msg_chunk.py" = "cbf6cfc1ed3096aa41da6b6373443176"
+"kernel/rules/builtin/msg_chunk.py" = "784ce387d160b179d98f07c42d7db7a2"
 "kernel/rules/builtin/num_dt_bytes.py" = "65745cdedc760af0cb7e3bde3b9032f9"
 "kernel/rules/builtin/str_.py" = "fdab098e9856e91ba9334d156082e691"
 "kernel/rules/builtin/str_norm.py" = "b2da86b4ca49d2a089aabf20eae65a88"

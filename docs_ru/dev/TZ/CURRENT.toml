@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # права на тулы: настоящие ограничения аргументов
-tz = "real_tool_constraints"                      # решения владельца 02.11: const.true запрещён
+area = "modules"                                  # права: шаблон вложений — chunk.each_asserts
+tz = "kernel_attachments_each"                    # ТЗ 02.11: каждое вложение — X, всего min..max
