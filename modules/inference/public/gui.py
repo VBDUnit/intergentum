@@ -14,10 +14,12 @@ import os
 import tomllib
 
 from kernel.acts import names as act_names
+from kernel.entities.activity import AgentActivity
 from kernel.notifications import SEVERITY_INFO
 from modules.inference import state
 from modules.inference.agents import regulations
 from modules.inference.build import sampling
+from modules.inference.pipeline import stop
 from modules.inference.public import adjust, api
 from modules.inference.providers import selection
 
@@ -272,6 +274,29 @@ def _check(path, value, provider, quirks, activity_id, context):
     return _text('error.unknown_key', context, key=path), None
 
 
+# --- меню агента (решение владельца 02.11): «Остановить генерацию» — виден, только пока агент генерирует ---
+
+MENU_STOP = 'stop'
+
+
+async def gui_activity_menu_state(activity_id, items, context):
+    """Быстро, без внешнего мира: пункт виден и доступен, пока у агента этого мира идёт генерация."""
+    activity = state.CTX.kernel_find_activity_atomic(activity_id)
+    running = isinstance(activity, AgentActivity) and stop.generating(activity.id)
+    return {'items': {item: {'visible': running, 'enabled': running, 'note': None} for item in items
+                      if item == MENU_STOP}}
+
+
+async def gui_activity_menu_click(activity_id, item, context):
+    """Нажатие — остановить генерацию агента; ответ — `None` или текст отказа на языке окна."""
+    if item != MENU_STOP:
+        return _text('menu.unknown', context, item=item)
+    activity = state.CTX.kernel_find_activity_atomic(activity_id)
+    if not isinstance(activity, AgentActivity) or not await stop.abort(activity.id):
+        return _text('menu.not_generating', context)
+    return None
+
+
 #: (имя, делегат, описание) — регистрирует `main.py` классом «асинхронная».
 FUNCTIONS = (
     ('gui_activity_settings_get', gui_activity_settings_get,
@@ -282,4 +307,9 @@ FUNCTIONS = (
     ('gui_activity_settings_set', gui_activity_settings_set,
      'договор с GUI: записать пачку правок вкладки «Инференс» в мету агента и сбросить ключи; ответ — путь → None '
      '(принято) или текст ошибки на языке окна'),
+    ('gui_activity_menu_state', gui_activity_menu_state,
+     'договор с GUI: состояние пункта меню агента «Остановить генерацию» — виден, пока агент генерирует'),
+    ('gui_activity_menu_click', gui_activity_menu_click,
+     'договор с GUI: нажат пункт «Остановить генерацию» — генерация агента останавливается; ответ — None или текст '
+     'отказа на языке окна'),
 )

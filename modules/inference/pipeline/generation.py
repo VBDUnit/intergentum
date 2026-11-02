@@ -68,8 +68,12 @@ async def run(ctx, agent_id, token):
         state.TASKS.update_or_remove(agent_id, lambda found, value: (False, None) if found and value[0] is token
                                      else (found, value))
         if state.EPOCH.get() == epoch:                  # замки новой жизни мира — не наши
-            state.LOCKS.update_or_remove(agent_id, lambda found, value: (False, None) if found and value == state.BUSY
-                                         else (found, value))
+            # Замок — этой задачи, пока она жива: отмена (остановка, сторож) или сбой посреди круга оставляет его и в
+            # `RECHECK` (свои же сообщения ответа взвели перепроверку) — снимаем в обоих видах, иначе гейт навсегда
+            # считает, что генерация идёт, и агент больше не отвечает. Перепроверку не исполняем: остановка — воля
+            # звонящего; новое сообщение ленты позовёт гейт само.
+            state.LOCKS.update_or_remove(agent_id, lambda found, value: (False, None)
+                                         if found and value in (state.BUSY, state.RECHECK) else (found, value))
 
 
 def _release(agent_id):

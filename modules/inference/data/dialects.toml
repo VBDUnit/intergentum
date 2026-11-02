@@ -6,6 +6,8 @@
 # есть); куда объявлять тулы по умолчанию (модель может переопределить); ошибки шаблона и ошибки в теле потока;
 # источники списка моделей по порядку (`models_sources`, `providers/families/catalogs.py`; ТЗ 2.2д §2): объявлены —
 # поставщик даёт сведения о моделях (окно, модальности), и его спрашивают для карточки выбранной модели.
+# `continuation_style` — способ доделать оборванный ответ новым запросом (арх §17а), если запись оператора о модели не
+# назвала свой; `none` (умолчание) — движок не умеет или не проверено.
 
 [dummy]
 tools_placement = "field"
@@ -34,6 +36,24 @@ template_error_is_client = true
 stream_error_in_body = true
 keep_special_tokens = false
 models_sources = ["lmstudio_v1", "lmstudio_v0", "openai"]
+
+[llamacpp]
+# llama-server (llama.cpp) — OpenAI-совместимый `/v1/chat/completions`. Продолжение — флагом запроса
+# `continue_final_message` (+ `add_generation_prompt = false`): он включает дописывание последней реплики ассистента и при
+# сервере с `--no-prefill-assistant`; сервер без поддержки флага дописывает её сам (prefill по умолчанию включён).
+tools_placement = "system_text"
+mid_system = "to_user"
+merge_consecutive = true
+requires_reasoning_echo = false
+tool_result_error_flag = false
+call_id_prefix = "call_"
+call_id_length = 24
+max_tokens_field = "max_tokens"
+reasoning_style = "none"
+template_error_is_client = true
+stream_error_in_body = true
+models_sources = ["openai"]
+continuation_style = "continue_final_message"
 
 [openrouter]
 tools_placement = "field"
