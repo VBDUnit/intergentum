@@ -293,7 +293,10 @@ class TreeFramesStand(FilesStandCase):
         self.describe('bad', 'this is = = not toml')
         await self.scan_now()
         self.assertIsNotNone(self.node('bad', 'a.txt'))
-        warned = self.notifications(self.kernel, 'files.folder_descriptor_invalid')
+        # рабочая папка стенда общая: оповещения о папках других тестов (их описания тоже битые) — не наши
+        bad = os.path.join(self.folder, 'bad')
+        warned = [n for n in self.notifications(self.kernel, 'files.folder_descriptor_invalid')
+                  if str(n.payload.get('path', '')).rstrip('/') == bad.rstrip('/')]
         self.assertTrue(warned)
         self.assertIn('TOML', str(warned[0].payload))
 

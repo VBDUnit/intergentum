@@ -51,6 +51,33 @@ class AssertionsTest(ToolsCase):
         self.assertIs(await self.check({'assert': 'path.on_real'}, self.rel('x.txt')), True)
         self.assertIsNot(await self.check({'assert': 'path.on_real'}, '/mnt/feed/x.txt'), True)
 
+    async def test_a_relative_path_is_judged_from_the_working_folder_like_the_tool(self):
+        """Право судит фактический путь (арх §11): тул разрешает относительный путь от рабочей папки, значит и
+        `path.inside(dir)` канонизирует аргумент от рабочей папки, а не от `dir`. Иначе при `dir` = подпапке путь `x`
+        проходит право как `подпапка/x`, а тул пишет `рабочая/x` — мимо подпапки (разбор прав 02.11, дыра Д2)."""
+        sub = self.workspace + '/' + self.rel('reports')
+        inside = {'assert': 'path.inside', 'dir': sub}
+        self.assertIsNot(await self.check(inside, 'x.txt'), True, 'тул запишет x.txt в рабочую папку, не в reports')
+        self.assertIs(await self.check(inside, self.rel('reports/x.txt')), True)
+        self.assertIs(await self.check(inside, sub + '/x.txt'), True, 'абсолютный — как есть')
+        self.assertIsNot(await self.check(inside, self.rel('other/x.txt')), True)
+
+    async def test_a_ram_disk_path_is_virtual(self):
+        """Путь на виртуальном диске в ОЗУ — виртуальный: судим по фактическому исполнению (арх §11, таблица
+        утверждений: «путь на shading-диске — виртуальный»); не только лентовые точки (разбор прав 02.11, дыра Д1)."""
+        self.assertIn('/ramx', await self.call('create_virtual_disk', name='/ramx', size='2MB', children_visible='false'))
+
+        async def judge():          # от имени хозяина диска (приватный том виден только ему), как при проверке права
+            return (await self.check({'assert': 'path.on_virtual'}, '/ramx/notes.txt'),
+                    await self.check({'assert': 'path.on_real'}, '/ramx/notes.txt'))
+        value, error, _feed = await self.in_tool(judge)
+        self.assertIsNone(error)
+        virtual, real = value
+        self.assertIs(virtual, True)
+        self.assertIsNot(real, True)
+        self.assertIsNot(await self.check({'assert': 'path.on_virtual'}, '/ramx/notes.txt'), True,
+                         'не хозяину приватный том не виден — путь уходит на реальный носитель')
+
     async def test_case_twins(self):
         self.put('Twin/a.txt', 'a')
         self.put('twin/b.txt', 'b')
