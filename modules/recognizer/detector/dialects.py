@@ -8,7 +8,8 @@
 Аргументы — строки, как их написала модель; число и структура — текстом (вердикт Р25). Поиск — буквальный
 (`str.find`), регулярок нет."""
 from modules.recognizer.detector import loose_json
-from modules.recognizer.detector.model import FAIL_NO_NAME, FAIL_SYNTAX, FAIL_TRUNCATED, MISSING_CLOSE_TAG, Defect, ParseFailure
+from modules.recognizer.detector.model import (FAIL_NO_NAME, FAIL_SYNTAX, FAIL_TRUNCATED, MISSING_CLOSE_TAG, MISSING_OPEN,
+                                               Defect, ParseFailure)
 
 _NAME_CHARS = frozenset('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-:')
 
@@ -41,8 +42,26 @@ def decode_xml_function(text, budget, max_nesting):
     name = text[start + len('<function='):name_end].strip()
     if not name:
         raise ParseFailure(FAIL_NO_NAME)
+    return _function_body(text, name, name_end, budget, ())
+
+
+def decode_xml_function_name_tag(text, known, budget, max_nesting):
+    """Qwen3-Coder с испорченным открывающим тегом (трасса fir 2.3): имя тегом `<ИМЯ>` вместо `<function=ИМЯ>`,
+    параметры `<parameter=КЛЮЧ>` и `</function>` — по колее. Имя обязано быть известным; иначе `None` — участок
+    не этой колеи (разбирают дальше теги с именем тула)."""
+    stripped = text.strip()
+    name, i = _name_at(stripped, 1)
+    if not stripped.startswith('<') or not name or i >= len(stripped) or stripped[i] != '>' or known(name) is None:
+        return None
+    if not stripped[i + 1:].lstrip().startswith('<parameter='):
+        return None
+    return _function_body(stripped, name, i, budget, (Defect(MISSING_OPEN, '<function='),))
+
+
+def _function_body(text, name, name_end, budget, defects):
+    """Тело колеи Qwen3-Coder после открывающего тега: параметры до `</function>` (или до конца — дефект)."""
+    defects = list(defects)
     body_end = text.find('</function>', name_end)
-    defects = []
     if body_end < 0:
         body_end = len(text)
         defects.append(Defect(MISSING_CLOSE_TAG, '</function>'))

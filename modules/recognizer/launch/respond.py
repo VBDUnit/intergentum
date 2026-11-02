@@ -95,14 +95,14 @@ def respond(ctx, activity_id, message, report):
     items = [item[2] for item in items]
     links = {id(item): _resolve(turn, item, known(ctx, item.name)) for item in items if _is_call(item)}
     hidden = [link.hidden for link in links.values() if link.hidden is not None]
-    remarks = []                                         # замечания и вопросы — в конец ленты, после всех ответов
+    remarks = {}                                         # замечания и вопросы — в конец ленты, после всех ответов
     index = 0
     position = 0
     while position < len(items):
         item = items[position]
         position += 1
         if not _is_call(item):
-            remarks.append(_attempt_text(item))         # потуга с маркером: замечание всегда, мимо накопителя
+            _note(remarks, ('attempt', item.reason), _attempt_text(item))   # потуга с маркером: всегда, мимо накопителя
             message.meta.set(AREA_SEMILOCAL, MALFORMED_KEY, True)
             continue
         chain = [links[id(item)]]
@@ -113,19 +113,27 @@ def respond(ctx, activity_id, message, report):
             chain.append(links[id(items[position])])     # обёртка съедает следующий вызов той же зоны
             position += 1
         if chain[0].kind == NOTE:
-            remarks.append(chain[0].text)                # вопрос или замечание с образцом — не ответ на вызов
+            _note(remarks, (chain[0].reason, chain[0].tool.name, chain[0].arguments), chain[0].text)  # не ответ на вызов
             continue
         if _answer(turn, chain, index):
             remark = _after_execution(turn, chain[0])
             if remark is not None:
-                remarks.append(remark)
+                _note(remarks, ('executed', chain[0].tool.name, chain[0].arguments), remark)
         index += 1
     for record in secret_args.hide(ctx, activity_id, message, hidden):
-        remarks.append(notes.remark(ctx, None, record.tool, record.arguments, 0.0, record.call.defects,
-                                    record.secrets, head=texts.text('remark.replaced', tool=record.call.name)))
+        _note(remarks, ('replaced', record.tool, record.arguments),
+              notes.remark(ctx, None, record.tool, record.arguments, 0.0, record.call.defects, record.secrets,
+                           head=texts.text('remark.replaced', tool=record.call.name)))
     mark_scanned(message)
-    for text in remarks:
-        notes.put(ctx, activity_id, text)
+    if remarks:
+        notes.put(ctx, activity_id, '\n\n'.join(remarks.values()))
+
+
+def _note(remarks, key, text):
+    """Замечание или вопрос к сообщению (трасса fir 2.3): на сообщение — одно сообщение-замечание, одинаковый вызов,
+    повторённый моделью несколько раз, — один раз. Ключ — что сломано и у какого вызова, не текст: тексты
+    вариативные, у повторов они разные."""
+    remarks.setdefault(repr(key), text)
 
 
 def _is_call(item):
