@@ -191,11 +191,11 @@ export function createMockLinks(ctx) {
   // Вызов тула связей лентой GUI: короткая активность у GUI, первое сообщение — аргументы (его пишет ядро, YAML)
   function graphTool(name, x, y, direction, description = null) {
     const g = ctx.gui();
-    const tool = ctx.makeAct('tool', { emitter: g.id, room: g.room, toolName: name });
+    // тулы связей парами (письмо сессии графов 02.11): ноды разных комнат — `_interroom`, флага в аргументах нет
+    const tool = ctx.makeAct('tool', { emitter: g.id, room: g.room, toolName: x.room !== y.room ? name + '_interroom' : name });
     tool.lifeLeft = 4; tool.quiet = true;
     const args = [`from_activity_id: ${x.id}`, `to_activity_id: ${y.id}`, `direction: ${direction}`];
     if (description !== null) args.push(`description: ${JSON.stringify(description)}`);
-    if (x.room !== y.room) args.push('allow_cross_room_connection: true');
     ctx.addMessage(tool, [ctx.textChunk(args.join('\n'))], 'none');
     ctx.created(tool);
     return tool;

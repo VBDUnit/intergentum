@@ -68,6 +68,19 @@ export const worldPauseTexts = defineTexts('worldPause', {
   resumeHint: { en: 'Agents and tools continue from where they stopped', ru: 'Агенты и тулы продолжат с того места, где остановились' },
 });
 
+// звук работы системы (app/sound-control.js, views/graph/sound.js)
+export const soundTexts = defineTexts('sound', {
+  button: { en: 'System sounds', ru: 'Звуки работы системы' },
+  volume: { en: 'Volume', ru: 'Громкость' },
+  off: { en: 'off', ru: 'выкл' },
+  db: { en: 'dB', ru: 'дБ' },
+  // набор звуков (core/sound-level.js SoundSet)
+  setScifiRandom: { en: 'Sci-fi, random', ru: 'Скайфай-рандом' },
+  setScifiSame: { en: 'Sci-fi, even', ru: 'Скайфай-одинаково' },
+  setScifiTick: { en: 'Sci-fi, ticking', ru: 'Скайфай-тиканье' },
+  setBirds: { en: 'I have a cat', ru: 'У меня есть коты' },
+});
+
 // связи с бекендом нет (app/link-banner.js)
 export const linkTexts = defineTexts('link', {
   offline: { en: 'No connection to the backend — reconnecting…', ru: 'Нет связи с бекендом — переподключаюсь…' },

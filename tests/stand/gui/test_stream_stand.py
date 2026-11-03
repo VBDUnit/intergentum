@@ -168,9 +168,14 @@ class ResumeTest(StreamCase):
         exchange.disconnect()
         for index in range(self.state.SETTINGS.stream.ring_size + 5):
             await self.broadcaster.publish_notice('test', {'n': index})
+        published = self.broadcaster.position
         again = await self.open_stream(f'?session={session}&from=0')
         first = blocks(bytes(again.body))[0]
-        self.assertEqual((first.label, first.fields[1]), (RESYNC, self.broadcaster.position))
+        # Позиция `RESYNC` — та, что была в миг подключения; живой пульс окна идёт своим ходом и мог дописать в кольцо
+        # ещё записи до проверки, поэтому сверка — «не раньше опубликованного, не позже нынешней», а не равенство.
+        self.assertEqual(first.label, RESYNC)
+        self.assertGreaterEqual(first.fields[1], published)
+        self.assertLessEqual(first.fields[1], self.broadcaster.position)
 
     async def test_unknown_session_is_a_new_one(self):
         exchange = await self.open_stream('?session=nope&from=5')
