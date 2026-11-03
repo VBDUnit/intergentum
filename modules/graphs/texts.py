@@ -86,6 +86,23 @@ BANK = {
     'graph_created': {'ru': 'граф создан: узлов {count}', 'en': 'the graph is created: {count} nodes'},
     'graph_nobody_to_forward': {'ru': 'письмо графу некому передать: у графа нет исходящих связей',
                                 'en': 'nobody to pass the letter to: the graph has no outgoing links'},
+    # --- разовые записки агентам о новой и снятой связи (notes.py) ---
+    'note_can_write': {'ru': 'Теперь ты можешь писать {target} с помощью тула {tool}.',
+                       'en': 'Now you can write to {target} with the tool {tool}.'},
+    'note_can_be_written': {'ru': 'Теперь {source} может тебе писать.', 'en': 'Now {source} can write to you.'},
+    'note_dialog_start': {'ru': 'Теперь вы с {other} можете общаться (тул {tool}). Начни разговор ты — напиши {other} '
+                                'первым.',
+                          'en': 'Now you and {other} can talk (the tool {tool}). You start the conversation — write to '
+                                '{other} first.'},
+    'note_dialog_wait': {'ru': 'Теперь вы с {other} можете общаться (тул {tool}). Разговор начнёт {other} — первым ему '
+                               'не пиши, отвечай на его сообщения.',
+                         'en': 'Now you and {other} can talk (the tool {tool}). {other} will start the conversation — '
+                               'do not write first, answer their messages.'},
+    'note_no_more_write': {'ru': 'Ты больше не можешь писать {target}.', 'en': 'You can no longer write to {target}.'},
+    'note_no_more_written': {'ru': '{source} больше не может писать тебе.',
+                             'en': '{source} can no longer write to you.'},
+    'note_no_more_dialog': {'ru': 'Ты больше не можешь общаться с {other}.',
+                            'en': 'You can no longer talk to {other}.'},
     # --- проекция «Каналы связи» в ленте агента-отправителя ---
     'channels_header': {'ru': 'Каналы связи:', 'en': 'Communication channels:'},
     'channels_line': {'ru': '— {target}: {description}', 'en': '— {target}: {description}'},
