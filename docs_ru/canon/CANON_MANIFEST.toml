@@ -61,7 +61,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "5d69a2a691217ab65faae839e953c90c"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "1b1a840587e5dab529a65ea229304292"
-"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "7bde9be547b35c438741951398d39d71"
+"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "40fb6d202ac0a5ac2c8ad40e75fafa04"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "612ae2f7eebfe9c8c430a6ee6f214af7"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "a3b97bd32d9142fc370293d312bce89e"
 "docs_ru/canon/architecture/modules/architecture_module_local_db.md" = "6644c7b792c92e8690aac81991b79da2"
@@ -1083,4 +1083,9 @@ files = 155
 [[history]]
 date = "2026-11-03"
 verdict = "v26.168: решение владельца 03.11 — 040 §6.3 дверь kernel_is_absolute_path_atomic; распознаватель: JSON внутри <function=…>, тег без >, пустое тело, пустой блочный скаляр YAML; foreign_arguments"
+files = 155
+
+[[history]]
+date = "2026-11-03"
+verdict = "v26.169: решение владельца 03.11 — инференс: окно модели неизвестно → None (get_context_window, get_child_context_window); context_window_known; предзагрузка списков моделей с первого агента; inference.models_warm_failed"
 files = 155
