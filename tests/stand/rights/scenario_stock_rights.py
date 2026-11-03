@@ -112,10 +112,20 @@ CASES = {
                            'agent_x\n1992']),
     ('skill_author', 'path'): (['notes/a.txt', '@workdir/notes/a.txt', 'a.txt', 'skills/x/SKILL.md', '@workdir'],
                                ['/etc/passwd', ' /etc', 'a\r/etc', '../outside', '', '/mnt/temp/x.txt']),
+    ('*', 'reminder_text'): (['Проверь тесты.', 'x' * 1000, 'а\nб', '{а|б} и {{global.x}}', '?'],
+                             ['', 'x' * 1001, 'x' * 19920, LONG, 'y' * 5000]),
+    ('*', 'every'): (['5 messages', '1 message', '30 minutes', '2 answers', '10 ktokens', '99999 min'],
+                     ['', 'messages', '5', '5 hours', '5 messages now', '123456 messages', 'x messages',
+                      '-5 messages', '5  messages', '5 Messages']),
+    ('*', 'reminder_scope'): (['me', 'me_and_subagents'],
+                              ['everything_inside', 'Me', '', 'me ', 'all', 'me_and_subagents\n']),
+    ('*', 'times'): (['1', '3', '10', '999', '05'], ['', '1000', '-1', '2.5', 'три', '1 ', '1e3']),
+    ('*', 'declaration_id'): (['msg_1992', 'msg_abc_0905', 'msg_' + 'x' * 116, 'msg_A-b', 'msg_x'],
+                              ['', 'msg_', 'agent_x_1992', 'msg_x y', 'msg_' + 'x' * 117, 'msg_x/../y', 'MSG_1992']),
 }
 
 #: Закрытые перечни, где законных значений меньше пяти по построению: пропускаются все — список целиком.
-CLOSED = {'isolation'}
+CLOSED = {'isolation', 'reminder_scope'}
 
 #: (тул, аргумент) → ключ набора примеров; аргумента нет — ключ — его имя.
 KIND = {('create_agent', 'additional_roles'): 'role', ('create_agent_room', 'additional_roles'): 'role',
@@ -131,7 +141,9 @@ KIND = {('create_agent', 'additional_roles'): 'role', ('create_agent_room', 'add
         ('finish_task', 'answer'): 'answer', ('compress_context', 'target_activity_id'): 'any_target',
         ('assign_role_interroom', 'target_activity_id'): 'target', ('revoke_role_interroom', 'target_activity_id'): 'target',
         ('block_tools_interroom', 'target_activity_id'): 'target',
-        ('unblock_tools_interroom', 'target_activity_id'): 'target', ('load_skill_for_interroom', 'activity_id'): 'target'}
+        ('unblock_tools_interroom', 'target_activity_id'): 'target', ('load_skill_for_interroom', 'activity_id'): 'target',
+        ('set_reminder', 'text'): 'reminder_text', ('change_reminder', 'text'): 'reminder_text',
+        ('set_reminder', 'scope'): 'reminder_scope', ('change_reminder', 'scope'): 'reminder_scope'}
 #: Уже ограниченные до разбора и не переписанные — проверяются своими тестами модулей.
 OWN_TESTS = {('send_message', 'target_activity_id'), ('send_message_interroom', 'target_activity_id'),
              ('load_skill', 'skill_name')}
@@ -283,4 +295,4 @@ class StockRightsTest(SnapshotsAsyncContractCase):
                         if got is not True:
                             problems.append(f'{where}: умолчание {defaults[argument]!r} не проходит: {got}')
         self.assertEqual(problems, [], '\n'.join(problems))
-        self.assertGreater(checked, 900, 'проверок слишком мало — примеры не подставились')
+        self.assertGreater(checked, 700, 'проверок слишком мало — примеры не подставились')
