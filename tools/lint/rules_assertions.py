@@ -5,8 +5,9 @@
 утверждений с предупреждениями — `tools/lint/data/dangerous_assertions.txt` (строка: имя, табуляция, предупреждение).
 На этапе разработки системы употребление — отказ; потом правило станет предупреждением.
 
-- `dangerous_assertion_in_rights` (по репозиторию): файлы прав модулей — роли (`.roles/*.md`), навыки
-  (`.skills/**/*.md`), права GUI-активности (`.gui/rights/*.yaml`).
+- `dangerous_assertion_in_rights` (по репозиторию): файлы прав модулей — роли (`.roles/*.md`) и навыки
+  (`.skills/**/*.md`). Права окна интерфейса (`.gui/rights/*.yaml`) правило не судит: человеку в окне можно всё
+  (решение владельца 03.11).
 
 Права, которые модуль выдаёт кодом (самовыдача тулом), правило не судит (поправка владельца 02.11: запрет — для ролей
 и навыков; тул и так волен делать кодом что угодно). В markdown судятся шапка роли и блоки кода (права и
@@ -23,7 +24,7 @@ SRC = ('решение владельца 02.11 (разбор трассы fir):
        'tools/lint/data/dangerous_assertions.txt; навык tool-rights')
 LIST_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'dangerous_assertions.txt')
 #: Файлы прав модулей: путь от папки модуля → подходит ли.
-RIGHTS_DIRS = ('.roles', '.skills', os.path.join('.gui', 'rights'))
+RIGHTS_DIRS = ('.roles', '.skills')
 RIGHTS_SUFFIXES = ('.md', '.yaml', '.yml')
 
 
@@ -58,7 +59,7 @@ def find(text, names):
 
 
 def rights_files(root):
-    """Файлы прав модулей: `modules/<модуль>/{.roles,.skills,.gui/rights}/**` с суффиксами прав."""
+    """Файлы прав модулей: `modules/<модуль>/{.roles,.skills}/**` с суффиксами прав."""
     base = os.path.join(root, 'modules')
     if not os.path.isdir(base):
         return []
@@ -84,7 +85,7 @@ def check_rights(root, units):
 
 
 def rights_text(path, text):
-    """Где в файле живут права. YAML (`.gui/rights`) — весь файл. Markdown (роль, навык) — шапка роли между `---` и
+    """Где в файле живут права. YAML — весь файл. Markdown (роль, навык) — шапка роли между `---` и
     блоки кода (` ``` `), где лежат права и их примеры; прозу линтер не судит — она вправе назвать опасное утверждение,
     объясняя, почему его нельзя. Строки вне прав заменяются пустыми: номера строк нарушений — настоящие."""
     if not path.endswith('.md'):
