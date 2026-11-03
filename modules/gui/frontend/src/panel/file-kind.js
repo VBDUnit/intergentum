@@ -23,6 +23,7 @@ import { createFileDoc } from '../files/file-doc.js';
 import { EDIT_MAX } from '../files/editors.js';
 import { createUploads } from '../views/feed/uploads.js';
 import { describe, plan, choose, remember } from '../files/views/index.js';
+import { moduleViewers } from '../viewers/module-viewers.js';
 import { createSettingsDoc } from '../files/settings/settings-doc.js';
 
 const READ_PART = 256 * 1024;
@@ -100,7 +101,11 @@ export function defineFileKind(panel, { files, commands }) {
       }
       async function readBytes() {
         const r = await commands.send(INTENT.FS_READ, { id, offset: 0, limit: READ_PART });
-        if (r.status === 'done' && r.value) { bytesReply = r.value; desc.mime = r.value.hint || null; }
+        if (r.status === 'done' && r.value) {
+          bytesReply = r.value; desc.mime = r.value.hint || null;
+          const viewers = moduleViewers();
+          desc.viewer = !!(viewers && viewers.match(desc.mime));   // у типа есть просмотрщик модуля (вид «Просмотр»)
+        }
         return r;
       }
 
@@ -113,13 +118,21 @@ export function defineFileKind(panel, { files, commands }) {
           if (!alive) return;
           if (!settingsReply) { failed(r); return; }
         }
+        // Тип — до текста (владелец 03.11: щёлкнул файл — справа просмотр): однобайтовая кодировка читает текстом любые
+        // байты, и pdf открылся бы редактором. Первый кусок байт несёт тип, который распознало ядро; у типа есть
+        // просмотрщик модуля — он и показывает, текст не читаем.
+        if (first === 'text') {
+          await readBytes();                         // не вышло — не беда: дальше путь текста, как раньше
+          if (!alive) return;
+          if (desc.viewer) first = 'shown';
+        }
         if (first === 'text') {
           const r = await readText();
           if (!alive) return;
           if (desc.text === undefined) { failed(r); return; }
           if (desc.text === false) first = 'bytes';
         }
-        if (first === 'bytes') {
+        if (first === 'bytes' && !bytesReply) {
           const r = await readBytes();
           if (!alive) return;
           if (!bytesReply) { failed(r); return; }

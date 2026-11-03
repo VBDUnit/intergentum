@@ -97,3 +97,12 @@ class ResultsTest(ResultsStandCase):
         answer = await wrapped()
         self.assertEqual(answer[0].text, 'summary of 1 chunk(s)')
         self.assertIn('Keep what answers: q', samples.PARAMETERS[0]['system_prompt'])
+
+    async def test_creation_event_of_a_restored_activity_is_skipped(self):
+        """Вливание снимка (перемотка) выпускает «перед созданием тула» нагрузкой `ActivityPayload` с `restored=True`,
+        без тела: обработчик её пропускает, а не падает (03.11: падение критического сжатия роняло систему)."""
+        from kernel.activities import ActivityPayload
+        from kernel.entities.activity import ToolLaunchParams
+        self.tool('restored_big', 'Keep what answers: {{query}}')
+        payload = ActivityPayload(kind='tool', params=ToolLaunchParams('restored_big'), restored=True)
+        self.assertIsNone(code('handlers.results').on_tool_creating(payload))

@@ -291,3 +291,18 @@ class ReaderInArchiveTest(RecorderStandCase):
                                       ('BINARY_INLINE', 'LABEL_BINARY_CHUNK_INLINE'),
                                       ('BINARY_FILE', 'LABEL_BINARY_CHUNK_FILE'), ('BODY', 'LABEL_BODY')):
             self.assertEqual(getattr(labels, kit_name), getattr(kinds, kernel_name), kit_name)
+
+
+class RecordingStatusTest(RecorderStandCase):
+    """Надпись «Идёт запись трассы…» для верхней плашки окна (решение владельца 03.11): ключ `status` модели вкладки —
+    пока запись идёт; после стопа — `None`."""
+
+    async def test_status_follows_recording(self):
+        model = self.module('model')
+        self.assertIsNone(model.get(model.STATUS))
+        await self.call('recorder_start_recording')
+        status = model.get(model.STATUS)
+        self.assertEqual(status['text']['ru'], '● Идёт запись трассы…')
+        self.assertTrue(status['open_tab'])
+        await self.call('recorder_stop_recording')
+        self.assertIsNone(model.get(model.STATUS))
