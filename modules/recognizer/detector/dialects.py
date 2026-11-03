@@ -9,7 +9,8 @@
 (`str.find`), регулярок нет."""
 from modules.recognizer.detector import loose_json
 from modules.recognizer.detector.model import (FAIL_NO_NAME, FAIL_SYNTAX, FAIL_TRUNCATED, FOREIGN_ARGUMENTS,
-                                               MISSING_CLOSE_TAG, MISSING_OPEN, Defect, ParseFailure)
+                                               MISSING_CLOSE_TAG, MISSING_OPEN, TRAILING_TEXT, Defect,
+                                               ParseFailure)
 
 _NAME_CHARS = frozenset('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-:')
 
@@ -36,13 +37,20 @@ def decode_xml_function(text, budget, max_nesting):
     start = text.find('<function=')
     if start < 0:
         raise ParseFailure(FAIL_SYNTAX, 'нет <function=')
-    name_end = text.find('>', start)
-    if name_end < 0:
-        raise ParseFailure(FAIL_TRUNCATED, 'имя функции оборвано')
-    name = text[start + len('<function='):name_end].strip()
+    i = start + len('<function=')
+    while i < len(text) and text[i] in ' \t':
+        i += 1
+    name, i = _name_at(text, i)
     if not name:
         raise ParseFailure(FAIL_NO_NAME)
-    return _function_body(text, name, name_end, budget, ())
+    while i < len(text) and text[i] in ' \t':
+        i += 1
+    if i < len(text) and text[i] == '>':
+        return _function_body(text, name, i, budget, (), max_nesting)
+    if i >= len(text):
+        raise ParseFailure(FAIL_TRUNCATED, 'имя функции оборвано')
+    # Тег без `>` (трасса porridge): имя кончилось там, где кончились символы имени, — тело сразу за ним.
+    return _function_body(text, name, i - 1, budget, (Defect(MISSING_CLOSE_TAG, '>'),), max_nesting)
 
 
 def decode_xml_function_name_tag(text, known, budget, max_nesting):
@@ -55,10 +63,10 @@ def decode_xml_function_name_tag(text, known, budget, max_nesting):
         return None
     if not stripped[i + 1:].lstrip().startswith('<parameter='):
         return None
-    return _function_body(stripped, name, i, budget, (Defect(MISSING_OPEN, '<function='),))
+    return _function_body(stripped, name, i, budget, (Defect(MISSING_OPEN, '<function='),), max_nesting)
 
 
-def _function_body(text, name, name_end, budget, defects):
+def _function_body(text, name, name_end, budget, defects, max_nesting):
     """Тело колеи Qwen3-Coder после открывающего тега: параметры до `</function>` (или до конца — дефект)."""
     defects = list(defects)
     body_end = text.find('</function>', name_end)
@@ -66,7 +74,27 @@ def _function_body(text, name, name_end, budget, defects):
         body_end = len(text)
         defects.append(Defect(MISSING_CLOSE_TAG, '</function>'))
     arguments, found = _tag_arguments(text, name_end + 1, body_end, budget, NOTATION_QWEN)
+    if not arguments:
+        arguments, found = _json_body(text[name_end + 1:body_end], budget, max_nesting)
     return name, arguments, tuple(defects) + found
+
+
+def _json_body(body, budget, max_nesting):
+    """Тело `<function=ИМЯ>` без параметров-тегов: пусто — вызов без аргументов; объект JSON — аргументы в чужой записи
+    (трасса porridge: Qwen3.8 пишет колею Qwen3-Coder с JSON внутри), хвост после объекта (`</parameter>`) — дефект;
+    иное — не вызов этой колеи (молча пустой вызов из непустого тела не выходит)."""
+    stripped = body.strip()
+    if not stripped:
+        return (), ()
+    if not stripped.startswith('{'):
+        raise ParseFailure(FAIL_SYNTAX, 'тело функции — не параметры и не объект JSON')
+    value, end, defects = loose_json.parse(stripped, 0, budget, max_nesting)
+    if not isinstance(value, dict):
+        raise ParseFailure(FAIL_SYNTAX, 'тело функции — не объект JSON')
+    found = list(defects) + [Defect(FOREIGN_ARGUMENTS)]
+    if stripped[end:].strip():
+        found.append(Defect(TRAILING_TEXT))
+    return tuple((str(key), item) for key, item in value.items()), tuple(found)
 
 
 def decode_xml_invoke(text, budget, max_nesting):
