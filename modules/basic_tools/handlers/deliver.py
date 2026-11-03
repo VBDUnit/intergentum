@@ -47,6 +47,15 @@ def _content(payload, kind):
     return text, chunks
 
 
+def _hidden(payload, kind):
+    """Флаг `inference.hide_from` отправителя из нагрузки (ТЗ контракта вызова §3.2); нагрузка мира старой версии без
+    поля — не скрывать."""
+    hidden = payload.get('hidden', False)
+    if not isinstance(hidden, bool):
+        raise ValueError(f'поле «hidden» запроса {kind} — булево')
+    return hidden
+
+
 async def on_deliver_request(request):
     kind = 'basic_tools.deliver'
     payload = _payload(request, kind)
@@ -60,7 +69,8 @@ async def on_deliver_request(request):
     if target is None:
         return NOT_FOUND
     try:
-        message_id = state.CTX.kernel_add_message_atomic(target.id, build_message(author, text, chunks, tuple(variants)))
+        message_id = state.CTX.kernel_add_message_atomic(target.id, build_message(author, text, chunks, tuple(variants),
+                                                                                  hidden=_hidden(payload, kind)))
     except ActivityNotFoundError:
         return NOT_FOUND
     return {'found': True, 'message': message_id.value}
@@ -81,7 +91,8 @@ async def on_deliver_all_request(request):
     recipients = recipients_of_room(main_room, exclude=author, descend=True)
     delivered = ()
     if recipients:
-        pairs = tuple((recipient.id, build_message(author, text, chunks)) for recipient in recipients)
+        hidden = _hidden(payload, kind)
+        pairs = tuple((recipient.id, build_message(author, text, chunks, hidden=hidden)) for recipient in recipients)
         try:
             ids = state.CTX.kernel_add_multi_messages_atomic(pairs)
         except ActivityNotFoundError:

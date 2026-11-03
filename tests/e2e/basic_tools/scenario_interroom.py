@@ -141,7 +141,8 @@ class InterroomProcessTest(InterroomProcessCase):
         text = await self.call(kernel, sender, 'send_message_interroom',
                                (('target_activity_id', root_id.value), ('text', 'over the wall')))
         self.assertIn(f'delivered in world {child_world}: {root_id.value}:msg_', text)
-        message_id = text.rsplit(':', 1)[-1].strip()
+        self.assertIn('characters: 13, lines: 1; text «over the wall»', text, 'квитанция — и у доставки в дальний мир')
+        message_id = text.split(f'{root_id.value}:', 1)[1].split(';', 1)[0].strip()
         found = await self.in_child(kernel, room_id, 'basic_tools.edit',
                                     {'op': 'edit', 'activity': root_id.value, 'message': message_id,
                                      'text': 'over the wall', 'chunks': ()})
@@ -240,7 +241,7 @@ class InterroomProcessTest(InterroomProcessCase):
         root_id = kernel.activities.kernel_get_activity_atomic(room_id).root_id
         delivered = await self.call(kernel, sender, 'send_message_interroom',
                                     (('target_activity_id', root_id.value), ('text', 'draft')))
-        message_id = delivered.rsplit(':', 1)[-1].strip()
+        message_id = delivered.split(f'{root_id.value}:', 1)[1].split(';', 1)[0].strip()      # дальше — квитанция
         self.assertTrue(message_id.startswith('msg_'), delivered)
         edited = await self.call(kernel, sender, 'edit_message_interroom',
                                  (('activity_id', root_id.value), ('message_id', message_id), ('text', 'final')))

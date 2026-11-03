@@ -5,7 +5,7 @@
 from kernel.entities.meta import AREA_SEMILOCAL
 from modules.basic_tools import state
 from modules.basic_tools.common import MODULE
-from modules.basic_tools.tools.deliver import LETTER_KEY
+from modules.basic_tools.tools.deliver import LETTER_KEY, SENDER_LINE_FIELD
 
 LINK_MESSAGE = 'message'
 LINK_WAIT = 'wait'
@@ -35,8 +35,8 @@ def get_tool_link_semantics(tool_name):
 def basic_tools_read_letter(message):
     """Письмо почтового тула (`send_message`, `send_message_interroom`) → `{from, text, variants}` либо `None`: по мете
     `letter`, которую пишет только этот модуль (чужой полулокальный ключ с тем же именем — не письмо; текст, похожий на
-    письмо, — тоже). Годится и живое сообщение, и снимок ленты. `text` — без строки «от:» и списка вариантов; вложения —
-    в самом сообщении."""
+    письмо, — тоже). Годится и живое сообщение, и снимок ленты. `text` — без списка вариантов (и без строки «от:» у писем
+    до 03.11, где поля `sender_line` нет); вложения — в самом сообщении."""
     meta = message.meta
     pairs = meta.pairs() if hasattr(meta, 'pairs') else meta          # живое сообщение — `Meta`; снимок — пары
     letter = next((value for key, value in pairs
@@ -46,7 +46,9 @@ def basic_tools_read_letter(message):
     variants = list(letter.get('variants') or ())
     chunks = message.chunks if not callable(getattr(message, 'chunks', None)) else message.chunks_non_atomic()
     first = next((chunk for chunk in chunks if hasattr(chunk, 'text')), None)
-    lines = first.text.split('\n')[1:] if first is not None else []
+    lines = first.text.split('\n') if first is not None else []
+    if letter.get(SENDER_LINE_FIELD, True):            # письмо до 03.11: первая строка — «от:» (ТЗ контракта вызова §3.2)
+        lines = lines[1:]
     if variants:
-        lines = lines[:-(len(variants) + 2)]
+        lines = lines[:-(len(variants) + 2)]           # пустая строка, «варианты ответа:», список; без текста — короче
     return {'from': letter.get('from'), 'text': '\n'.join(lines), 'variants': variants}

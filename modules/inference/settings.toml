@@ -161,12 +161,14 @@ self_info = "You are the model {model}, provider {provider} (dialect {dialect}).
 
 [render]
 #@ title = { ru = "Префикс текстового результата тула", en = "Text tool result prefix" }
-#@ help = { ru = "{tool} — имя тула, {args} — « (аргументы)» либо пусто.", en = "{tool} — tool name, {args} — ' (arguments)' or empty." }
-#@ default = "[результат тула {tool}{args}]"
-tool_result_prefix = "[результат тула {tool}{args}]"
+#@ help = { ru = "{tool} — имя тула, {args} — « (аргументы)» либо пусто. По языку системы (kernel_language).", en = "{tool} — tool name, {args} — ' (arguments)' or empty. By the system language (kernel_language)." }
+tool_result_prefix = { ru = "[результат тула {tool}{args}]", en = "[result of tool {tool}{args}]" }
 #@ title = { ru = "Заметка «тул недоступен»", en = "“Tool unavailable” note" }
-#@ default = "[тул {tool} недоступен]"
-tool_unavailable = "[тул {tool} недоступен]"
+#@ help = { ru = "По языку системы.", en = "By the system language." }
+tool_unavailable = { ru = "[тул {tool} недоступен]", en = "[tool {tool} is unavailable]" }
+#@ title = { ru = "Подпись отправителя", en = "Sender line" }
+#@ help = { ru = "Первая строка реплики собеседника, если её автор — не сам агент и у сообщения или автора нет inference.hide_from (так помечено окно: пишет человек); inference.from на сообщении — подпись вместо автора. {sender} — id или подпись. По языку системы.", en = "The first line of a reply whose author is not the agent itself, unless the message or its author carries inference.hide_from (the window carries it: the human writes); inference.from on the message is the label instead of the author. {sender} — the id or the label. By the system language." }
+from_line = { ru = "От: {sender}", en = "From: {sender}" }
 #@ title = { ru = "Пачка имён тулов", en = "Tool names batch" }
 #@ default = "More tools are available: {names}. Full descriptions — the unpacking tool."
 tool_names_batch = "More tools are available: {names}. Full descriptions — the unpacking tool."

@@ -132,7 +132,7 @@ class PairsTest(_FeedBuilder):
         self.assertNotIn('tool_calls', messages[1])
         self.assertIn(self.call_text('read_file', {'path': '/b'}), messages[1]['content'])
         self.assertEqual(messages[2]['role'], 'user')
-        self.assertTrue(messages[2]['content'].startswith('[результат тула read_file (path=/a)]'))
+        self.assertTrue(messages[2]['content'].startswith('[result of tool read_file (path=/a)]'))
         self.assertTrue(messages[2]['content'].endswith('only one'))
 
     async def test_a_text_call_result_is_text(self):
@@ -143,7 +143,7 @@ class PairsTest(_FeedBuilder):
         self.put_slot(agent, author, tool='read_file', chunks=(TextChunk('body'),))
         request = await self.wake(agent)
         self.assertEqual(request['messages'][2]['role'], 'user')
-        self.assertEqual(request['messages'][2]['content'], '[результат тула read_file]\nbody')
+        self.assertEqual(request['messages'][2]['content'], '[result of tool read_file]\nbody')
 
     async def test_a_foreign_stamp_reformats_the_id_deterministically(self):
         author = await self._tool_author()
@@ -192,3 +192,81 @@ class HistoryTest(_FeedBuilder):
         self.assertEqual(first.get('tools'), second.get('tools'))
         self.assertEqual(first['system'], second['system'])
         self.assertEqual(second['messages'][:len(first['messages'])], first['messages'], 'префикс — байт в байт')
+
+
+class FromLineTest(_FeedBuilder):
+    """Подпись отправителя (ТЗ контракта вызова §3.1, схема владельца 03.11): реплика `user` с автором — не самим
+    агентом — начинается строкой «From: <id>» / «От: <id>» на языке системы; `inference.from` на сообщении — подпись
+    вместо автора (пересылка, распознаватель); `inference.hide_from` на сообщении или на авторе — без подписи (окно:
+    пишет человек). Ответы тулов — со своим префиксом, без подписи. Сообщения в лентах не меняются."""
+
+    def other(self):
+        return self.agent()
+
+    def contents(self, request):
+        return [(m['role'], m['content']) for m in request['messages']]
+
+    async def test_letter_from_another_agent_is_signed(self):
+        agent = self.quiet_agent()
+        sender = self.other()
+        self.add(agent, 'привет', author=sender)
+        request = await self.wake(agent, 'u2')
+        self.assertEqual(self.contents(request)[0], ('user', f'From: {sender.value}\nпривет'))
+        self.assertEqual(self.contents(request)[-1], ('user', 'u2'), 'без автора — без подписи')
+
+    async def test_own_message_and_hidden_sender_are_not_signed(self):
+        agent = self.quiet_agent()
+        human = self.other()
+        with as_module(TESTER):
+            self.acts.kernel_get_activity_atomic(human).meta.set(AREA_GLOBAL, 'inference.hide_from', True)
+        self.add(agent, 'from the human', author=human)
+        self.add(agent, 'flag on the message', author=self.other(),
+                 meta=((AREA_GLOBAL, 'inference.hide_from', True),))
+        self.add(agent, 'mine', author=agent)
+        request = await self.wake(agent, 'u2')
+        self.assertEqual(self.contents(request)[:3], [('user', 'from the human'), ('user', 'flag on the message'),
+                                                      ('assistant', 'mine')])
+
+    async def test_label_on_the_message_wins_over_the_author(self):
+        agent = self.quiet_agent()
+        self.add(agent, 'ответ субагента', author=self.other(),
+                 meta=((AREA_GLOBAL, 'inference.from', 'agent_lark_0320174728_l73_damp_spar'),))
+        self.add(agent, 'замечание', meta=((AREA_GLOBAL, 'inference.from', 'tool-call parser'),
+                                           (AREA_GLOBAL, 'inference.author_override', 'user')))
+        request = await self.wake(agent, 'u2')
+        self.assertEqual(self.contents(request)[:2], [
+            ('user', 'From: agent_lark_0320174728_l73_damp_spar\nответ субагента'),
+            ('user', 'From: tool-call parser\nзамечание')])
+
+    async def test_old_remark_by_the_agent_itself_is_not_signed(self):
+        """Реплики распознавателя до 03.11 — от имени самого агента с подменой роли: в старых лентах и снимках."""
+        agent = self.quiet_agent()
+        self.add(agent, 'старое замечание', author=agent, meta=((AREA_GLOBAL, 'inference.author_override', 'user'),))
+        request = await self.wake(agent, 'u2')
+        self.assertEqual(self.contents(request)[0], ('user', 'старое замечание'))
+
+    async def test_message_in_the_feed_is_not_changed(self):
+        agent = self.quiet_agent()
+        sender = self.other()
+        message_id = self.add(agent, 'привет', author=sender)
+        await self.wake(agent, 'u2')
+        kept = [m for m in self.acts.kernel_get_feed_snapshot_non_atomic(agent).messages if m.id == message_id]
+        self.assertEqual(''.join(chunk.text for chunk in kept[0].chunks), 'привет')
+
+
+class FromLineRussianTest(FromLineTest):
+    """Язык системы — русский: подпись «От:», префикс ответа тула — по-русски (ТЗ контракта вызова §3.1, §3.5)."""
+    KERNEL_LANGUAGE = 'ru'
+
+    async def test_letter_from_another_agent_is_signed(self):
+        agent = self.quiet_agent()
+        sender = self.other()
+        self.add(agent, 'привет', author=sender)
+        request = await self.wake(agent, 'u2')
+        self.assertEqual(self.contents(request)[0], ('user', f'От: {sender.value}\nпривет'))
+
+    async def test_label_on_the_message_wins_over_the_author(self):
+        agent = self.quiet_agent()
+        self.add(agent, 'ответ', author=self.other(), meta=((AREA_GLOBAL, 'inference.from', 'agent_x'),))
+        request = await self.wake(agent, 'u2')
+        self.assertEqual(self.contents(request)[0], ('user', 'От: agent_x\nответ'))

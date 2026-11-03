@@ -80,8 +80,13 @@ class SamplingSettings:
 
 @dataclasses.dataclass
 class RenderSettings:
-    tool_result_prefix: str = '[результат тула {tool}{args}]'
-    tool_unavailable: str = '[тул {tool} недоступен]'
+    #: По языку системы (`kernel_language`; ТЗ контракта вызова §3.5) — словарь «язык → шаблон».
+    tool_result_prefix: dict[str, str] = dataclasses.field(default_factory=lambda: {
+        'ru': '[результат тула {tool}{args}]', 'en': '[result of tool {tool}{args}]'})
+    tool_unavailable: dict[str, str] = dataclasses.field(default_factory=lambda: {
+        'ru': '[тул {tool} недоступен]', 'en': '[tool {tool} is unavailable]'})
+    #: Подпись отправителя реплики собеседника (ТЗ контракта вызова §3.1), по языку системы.
+    from_line: dict[str, str] = dataclasses.field(default_factory=lambda: {'ru': 'От: {sender}', 'en': 'From: {sender}'})
     tool_names_batch: str = 'More tools are available: {names}. Full descriptions — the unpacking tool.'
     continuation_instruction: str = ('Your previous answer was cut off. Continue it exactly from where it stopped, '
                                      'without repeating anything. The answer so far:\n\n{answer}')

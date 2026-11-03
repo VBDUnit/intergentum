@@ -14,7 +14,7 @@
 from kernel.entities.activity import AgentActivity, AgentActivityParams
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
-from kernel.entities.meta import AREA_SEMILOCAL
+from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.modules import FUNCTION_ATOMIC
 from kernel.tools import ToolArgument
 from modules.roles import rolefile, state, texts
@@ -24,6 +24,10 @@ from modules.roles.tools.common import ADDITIONAL_ARGUMENT, answer, argument, me
 
 TIMEOUT = 600
 TASK_KEY = 'roles.task'
+#: Подпись отправителя для инференса (ТЗ контракта вызова §3.1): задачу пишет тул `create_agent` (и умирает сразу),
+#: подпись — тот, кто его вызвал; вызвало окно (`inference.hide_from` на нём — пишет человек) — подписи нет.
+FROM_KEY = 'inference.from'
+HIDE_FROM_KEY = 'inference.hide_from'
 INFERENCE = 'inference'
 ADJUST = 'inference_adjust'
 #: Прицел из аргументов тула → имена регулировки инференса (арх инференса §3.1: провайдер — источник, модель — внутри).
@@ -100,9 +104,15 @@ def _existing_child(ctx, me_activity):
     return None
 
 
-def _task_message(task_text, attachments, author):
+def _task_message(ctx, task_text, attachments, author):
     message = Message(((TextChunk(task_text),) if task_text else ()) + tuple(attachments or ()), author=author)
     message.meta.set(AREA_SEMILOCAL, TASK_KEY, True)
+    tool = ctx.kernel_find_activity_atomic(author) if author is not None else None
+    caller = ctx.kernel_find_activity_atomic(tool.emitter_id) if tool is not None and tool.emitter_id else None
+    if caller is not None and caller.meta.find_visible(HIDE_FROM_KEY)[1] is True:
+        message.meta.set(AREA_GLOBAL, HIDE_FROM_KEY, True)
+    elif tool is not None and tool.emitter_id is not None:
+        message.meta.set(AREA_GLOBAL, FROM_KEY, tool.emitter_id.value)
     return message
 
 
@@ -112,7 +122,7 @@ async def finish_existing(ctx, agent_id, task_text, attachments, *, author=None)
         return False
     if ctx.kernel_find_messages_atomic(agent_id, TASK_KEY, None, False):
         return False
-    ctx.kernel_add_message_atomic(agent_id, _task_message(task_text, attachments, author))
+    ctx.kernel_add_message_atomic(agent_id, _task_message(ctx, task_text, attachments, author))
     return True
 
 
