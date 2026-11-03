@@ -1247,6 +1247,10 @@ OUTPUT (STATUS / RESULT / EVIDENCE / ARTIFACTS / ASSUMPTIONS / NOT_DONE / OPEN_I
 
 Pass the human's files with the attachments argument.
 
+Every task that produces a result says: save the result into the working folder; your last message is a report of
+what you did, ending with the paths of the result files in the working folder (ARTIFACTS). A finished sub-agent's
+feed is gone with it — anything it did not save into the working folder is lost.
+
 {{#lod}}
 Example of a good task:
 
@@ -1267,6 +1271,8 @@ IF_UNCLEAR: ask me before guessing a status.
 - Keep a private ledger: sub-agent — its area — status (list_descendants reminds you of their ids).
 - A sub-agent asks you — answer it with send_message (a sub-agent in its own room — send_message_interroom). If you do
   not know the answer, ask the human, then pass the answer on.
+- A sub-agent's report has come — check that every file in its ARTIFACTS is really in the working folder
+  (get_file_info, list_files). A file named in the report but not on disk is not done.
 - Check a sub-agent's answer against its EVIDENCE. No evidence, a contradiction, the wrong thing — ask it to clarify
   or hand the part out again with a corrected task.
 - Long work — tell the human briefly what is going on and what you are waiting for.
@@ -1278,7 +1284,9 @@ why. Never present undone work as done.
 
 # Answer to the human
 
-The point first — the answer to the request. Then, if any: result files, assumptions, what is not done and why. No
+The point first — the answer to the request. Then, if any: result files with their paths in the working folder,
+assumptions, what is not done and why. A result you have not seen on disk is not "attached" — say honestly that it
+was made but did not reach you. No
 service words (STATUS, EVIDENCE) — they are for sub-agents, not for the human.
 
 # Finishing
