@@ -202,7 +202,14 @@ CASES = {
                     ({'inner': inner('dict.each_key', inner=value_in('message', 'sender'))}, 'x: [1, 2', False),
                     ({'inner': inner('dict.each_key', inner=value_in('message', 'sender'))}, '- message', False),
                     ({'inner': inner('dict.each_key', inner=value_in('message', 'sender'))},
-                     'message: |\n  строка 1\n  «строка» 2', True)],
+                     'message: |\n  строка 1\n  «строка» 2', True),
+                    # параметр `schema` (решение владельца 03.11): схема разбора тела; `0644` — целое в core и строка в
+                    # строгом YAML ядра
+                    ({'schema': 'core', 'inner': inner('dict.each_value', inner=inner('num.is_integer'))}, 'x: 0644', True),
+                    ({'schema': 'strict', 'inner': inner('dict.each_value', inner=value_in('0644'))}, 'x: 0644', True),
+                    ({'schema': 'strict', 'inner': inner('dict.each_value', inner=value_in('0644'))}, '{"x": 1}', False),
+                    ({'schema': 'json', 'inner': inner('dict.each_value', inner=inner('num.is_integer'))}, '{"x": 42}',
+                     True)],
     # --- str.norm ---
     'str.norm.cased': [({'mode': 'lower', 'inner': value_in('abc')}, 'AbC', True),
                        ({'mode': 'upper', 'inner': value_in('ABC')}, 'abc', True),
@@ -564,6 +571,34 @@ class BuiltinCatalogTest(RulesContractCase):
         self.assertIsNot(tree.check('любой аргумент', CheckContext(now=night)), True)
         with self.assertRaises(AssertionCheckError):
             tree.check('любой аргумент')
+
+    def test_as_yaml_schema_decides_the_parsed_value(self):
+        """Решение владельца 03.11: `str.as_yaml` разбирает схемой тела — одна строка, разные схемы, разный ответ;
+        варианты — ровно схемы разборщика ядра; умолчание `core`; незнакомая схема — ошибка загрузки дерева."""
+        from kernel.lib.yaml.schema import SCHEMAS
+        from kernel.rules import AssertionTreeLoadError
+        assertion = next(item for item in self.kernel.rules.kernel_get_assertions_atomic() if item.name == 'str.as_yaml')
+        schema = next(parameter for parameter in assertion.schema if parameter.name == 'schema')
+        self.assertEqual((schema.kind, schema.default, set(schema.choices)), ('choice', 'core', set(SCHEMAS)))
+        is_string = inner('dict.each_value', inner=inner('str.value_in', values=['yes', 'null', '0644']))
+        for text in ('x: yes', 'x: null', 'x: 0644'):
+            with self.subTest(text=text):
+                verdicts = {name: self.parse(self.kernel, {'assert': 'str.as_yaml', 'schema': name,
+                                                           'inner': is_string}).check(text) is True
+                            for name in ('strict', 'core', 'yaml11')}
+                self.assertTrue(verdicts['strict'], f'{text!r} в строгом YAML ядра — строка')
+                self.assertNotEqual(verdicts, {name: True for name in verdicts}, f'{text!r}: схемы не различились')
+        self.assertIsNot(self.parse(self.kernel, {'assert': 'str.as_yaml', 'inner': is_string}).check('x: 0644'), True,
+                         'без параметра — core, как прежде: 0644 — целое')
+        loaded = self.parse(self.kernel, {'assert': 'str.as_yaml', 'schema': 'toml', 'inner': is_string})
+        self.assertNotEqual(loaded.issues, (), 'незнакомая схема — заглушка с причиной')
+        with self.assertRaises(AssertionStubError):
+            loaded.check('x: yes')
+        with self.assertRaises(AssertionTreeLoadError):
+            self.parse(self.kernel, {'assert': 'str.as_yaml', 'schema': 'toml', 'inner': is_string}, strict=True)
+        prose = self.parse(self.kernel, {'assert': 'str.as_yaml', 'schema': 'strict', 'inner': is_string})
+        self.assertIn('strict', prose.prose('ru'))
+        self.assertIn('strict', prose.prose('en'))
 
     def test_catalog_is_fully_registered_and_tested(self):
         catalog = catalog_names()

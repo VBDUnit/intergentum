@@ -782,6 +782,9 @@ assertion = [
     "path.on_real",
     "path.on_virtual",
     "path.starts_with",
+    "process_arguments.count_in_range",
+    "process_arguments.each",
+    "process_arguments.starts_with",
     "roles.activity_id_is",
     "str.alternation_as_list",
     "str.as_number",
@@ -974,7 +977,6 @@ tool = [
     "copy_file",
     "create_agent",
     "create_agent_extended",
-    "create_agent_graph",
     "create_agent_room",
     "create_binary_file",
     "create_directory",
@@ -1036,6 +1038,7 @@ tool = [
     "image_adjust_color",
     "image_animate",
     "image_caption",
+    "image_create_canvas",
     "image_crop",
     "image_crop_multi",
     "image_curves",
@@ -1149,10 +1152,11 @@ tool = [
     "reply_email",
     "revoke_role",
     "run_in_background",
+    "run_process",
     "run_python",
-    "run_python_unsandboxed",
+    "run_python_full",
     "run_shell_command",
-    "run_shell_command_unsandboxed",
+    "run_shell_command_full",
     "scan_document",
     "search_binary_file",
     "search_document",
@@ -1463,6 +1467,7 @@ meta_key = [
     "documents.hidden_found",
     "documents.source_page",
     "forwarding.chunk_not_found",
+    "graphs.program",
     "gui.color",
     "gui.detached",
     "gui.link_to_emitter",
@@ -1739,18 +1744,19 @@ setting = [
     "limits.init_tools_cap",
     "limits.input_bytes",
     "limits.listen_max_seconds",
-    "limits.max_agents_per_graph",
     "limits.max_attachments",
     "limits.max_binary_in_bytes",
     "limits.max_binary_out_bytes",
     "limits.max_bindings_per_account",
     "limits.max_body_mb",
     "limits.max_console_chars",
+    "limits.max_description_chars",
     "limits.max_duration_sec",
-    "limits.max_edges_per_graph",
     "limits.max_header_kb",
     "limits.max_hint_tokens",
+    "limits.max_links_per_graph",
     "limits.max_llm_requests",
+    "limits.max_nodes_per_graph",
     "limits.max_notification_len",
     "limits.max_notifications",
     "limits.max_output_chars",
@@ -1762,6 +1768,7 @@ setting = [
     "limits.max_result_bytes",
     "limits.max_results",
     "limits.max_rows",
+    "limits.max_script_output_chars",
     "limits.max_search_results",
     "limits.max_ws_message_mb",
     "limits.memory_cap_mb",
@@ -1771,6 +1778,7 @@ setting = [
     "limits.min_every_minutes",
     "limits.multiplier",
     "limits.nesting",
+    "limits.node_letters_per_minute",
     "limits.overflow.ignore_after",
     "limits.overflow.kill_after",
     "limits.parallel_downloads",
@@ -2018,6 +2026,7 @@ setting = [
     "tools.ascii_cols",
     "tools.ascii_synthetic_repeat",
     "tools.ascii_synthetic_top16",
+    "tools.canvas_color",
     "tools.default_maxsplit",
     "tools.default_sub_count",
     "tools.deny_read_during_recording",
@@ -2146,6 +2155,8 @@ notification = [
     "forwarding.meta_conflict",
     "graphs.compensation_failed",
     "graphs.created",
+    "graphs.node_rate_limited",
+    "graphs.script_output_missing",
     "gui.ask_answered",
     "gui.ask_timeout",
     "gui.browser_failed",
@@ -2380,14 +2391,14 @@ kernel_function = 376
 kernel_class = 32
 global_variable = 5
 act = 151
-assertion = 263
+assertion = 266
 effector = 83
-tool = 261
+tool = 262
 event_semantic = 44
 event_derived = 173
 event_module = 26
-meta_key = 94
-setting = 543
-notification = 237
+meta_key = 95
+setting = 547
+notification = 239
 module = 44
 conflicts = 46

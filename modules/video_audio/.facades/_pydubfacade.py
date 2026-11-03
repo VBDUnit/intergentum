@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # external-environment
-"""Фасад звука под pydub — поверх microaudio 1.2.0 и microimg (картинки PNG).
+"""Фасад звука под pydub — поверх microaudio 1.3.0 и microimg (картинки PNG).
 
 **Под что маскируется.** Замер по пяти моделям на двух промптах: pydub доминирует в обоих, у
 всех пяти. Рефлекс на монтаже — pydub, пять из пяти:
@@ -38,6 +38,13 @@
 декодирует только отрезок. Сверх pydub: `open_stream` (куски и перемотка) и `open_writer`
 (запись кусками, MP3 байт в байт как `export`). В `utils` — настоящие `mediainfo` (сведения
 словами ffprobe, без декода) и `make_chunks`.
+
+**Анализ коротких звуков (microaudio 1.3.0)** — группа `measure`, сверх pydub: `loudness`
+(LUFS, true peak), `stereo_stats`, `level_curve`, `envelope_shape`, `envelope_text`,
+`pitch_track`, `pitch_events`, `partials`, `compare`; в `utils` — `summarize` и `report_text`.
+Отчёт — словарь (единицы в именах ключей), текст для чтения — `utils.report_text(отчёт)`.
+`spectrogram_text` получил ручки 1.3.0: `profile`, `tones_level`, `onset_list`,
+`bands_per_octave`, `width`, `pitch_events`, `loudness_line`.
 
 **Стыки с другими фасадами — только байты.** Язык не даёт передать объект одного фасада
 другому. Картинка волны отдаётся PNG-байтами или кортежем (ширина, высота, байты).
@@ -388,12 +395,27 @@ def _флаг(значение, что):
     return значение
 
 
+def _да_нет_авто(значение, что):
+    """None — решает библиотека, иначе True/False."""
+    if значение is None:
+        return None
+    return _флаг(значение, что)
+
+
 def _текстовый_вид(milieu, mode, musical, notes, verbose, columns, min_freq, max_freq, group,
                    db_step, db_ceiling, peaks, peak_format, loudness, balance, onsets, tempo,
-                   fence, title, footer):
-    """Настроенный `TextSpectrogram` из параметров вызова (проверка — здесь, словами)."""
+                   fence, title, footer, profile="auto", tones_level=True, onset_list=None,
+                   bands_per_octave=None, width=None, pitch_events=False, loudness_line=None):
+    """Настроенный `TextSpectrogram` из параметров вызова (проверка — здесь, словами).
+
+    С microaudio 1.3.0: короткий профиль (`profile`), уровни тонов (`tones_level`), атаки в мс
+    (`onset_list`), полос на октаву (`bands_per_octave`), колонка стерео-корреляции (`width`),
+    события высоты (`pitch_events`), строка громкости и стерео-предупреждений
+    (`loudness_line`)."""
     if mode not in ("spectrum", "chroma"):
         _отказ("mode must be 'spectrum' or 'chroma'")
+    if profile not in ("auto", "music", "short"):
+        _отказ("profile must be 'auto', 'music' or 'short'")
     if peak_format not in (None, "note", "hz", "both"):
         _отказ("peak_format must be 'note', 'hz' or 'both'")
     вид = _ma.TextSpectrogram()
@@ -439,6 +461,17 @@ def _текстовый_вид(milieu, mode, musical, notes, verbose, columns, m
         вид.db_mode = "fixed"
         вид.db_ceiling = float(_число(db_ceiling, "db_ceiling"))
     вид.peak_format = peak_format
+    вид.profile = profile
+    вид.tones_level = _флаг(tones_level, "tones_level")
+    вид.pitch_events = _флаг(pitch_events, "pitch_events")
+    вид.onset_list = _да_нет_авто(onset_list, "onset_list")
+    вид.width = _да_нет_авто(width, "width")
+    вид.loudness_line = _да_нет_авто(loudness_line, "loudness_line")
+    if bands_per_octave is not None:
+        полос = _целое(bands_per_octave, "bands_per_octave")
+        if not 1 <= полос <= 48:
+            _отказ("bands_per_octave must be from 1 to 48")
+        вид.bands_per_octave = полос
     for имя, значение in (("title", title), ("footer", footer)):
         if значение is not None and not isinstance(значение, str):
             _не_тот_тип("%s must be text" % имя)
@@ -476,7 +509,89 @@ _ОПИСАНИЕ_ТЕКСТА = (
     "db_ceiling (fixed top in dBFS instead of the loudest cell), peaks (tones per row, 0 "
     "hides them), peak_format 'note', 'hz' or 'both', loudness, balance, onsets, tempo "
     "(False hides that part), fence (False drops the ```text block), title, footer ('' "
-    "removes them).")
+    "removes them). Short sounds (under 0.5 s) get a fine-time profile by itself: rows of 2 ms, "
+    "a small FFT window, the onsets listed in ms; profile='short' or 'music' forces one. Tones "
+    "carry their level ('1760:-3'; tones_level=False drops it); bands_per_octave (1-48) sets "
+    "the band density instead of columns; width=True adds the stereo correlation per row "
+    "(on by default for stereo); pitch_events=True lists pitch steps, glides and vibrato under "
+    "the grid; loudness_line puts the LUFS and stereo warnings in the header (on for up to "
+    "30 s); onset_list lists the onsets in ms.")
+
+
+# ═════════════════════════ анализ звука (microaudio 1.3.0) ═════════════════════════
+#
+# Девять функций анализа коротких звуков: стерео по полосам, уровень по времени, форма
+# огибающей (и она же текстом), высота и её события, громкость LUFS и true peak, разбор на
+# линии, сравнение двух звуков, сводка набора. Библиотека отдаёт `Report` — dict с данными
+# (единицы в именах ключей: `_ms`, `_hz`, `_db`, `_lufs`) и полем `kind`; текст для модели —
+# `Report.text()`. Через язык идёт словарь (чистые dict/list/числа/строки), текст — отдельной
+# функцией `utils.report_text(report)`, которая собирает `Report` обратно и зовёт его `text`.
+
+def _данные(x):
+    """Отчёт библиотеки → чистые данные языка: dict, list, числа, строки, None."""
+    if isinstance(x, dict):
+        return {str(к): _данные(в) for к, в in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_данные(в) for в in x]
+    if x is None or isinstance(x, (bool, int, float, str)):
+        return x
+    return str(x)
+
+
+def _отчёт(milieu, функция, *арг, **кв):
+    """Вызов функции анализа: отчёт данными; память вызова — отпущена (отчёт мал)."""
+    итог, заряд = _вызвать(milieu, функция, *арг, **кв)
+    _отпустить(milieu, заряд)
+    return _данные(итог)
+
+
+def _полоса(band, что="band"):
+    """(нижняя, верхняя) в Гц или None."""
+    if band is None:
+        return None
+    if not isinstance(band, (list, tuple)) or len(band) != 2:
+        _не_тот_тип("%s must be a pair of frequencies in Hz, such as (5000, 7000)" % что)
+    нижняя = float(_число(band[0], что))
+    верхняя = float(_число(band[1], что))
+    if not 0 <= нижняя < верхняя:
+        _отказ("%s must go from a lower to a higher frequency" % что)
+    return (нижняя, верхняя)
+
+
+def _отрезок_мс(start_ms, end_ms):
+    кв = {}
+    if start_ms is not None:
+        кв["start_ms"] = float(_число(start_ms, "start_ms"))
+    if end_ms is not None:
+        кв["end_ms"] = float(_число(end_ms, "end_ms"))
+    return кв
+
+
+def _звук_или_источник(milieu, что, открытые):
+    """Клип → его Sound; имя файла → источник окнами (закрыть после); байты — как есть."""
+    if isinstance(что, AudioSegment):
+        return что._живой()
+    if isinstance(что, (str, bytes, bytearray)):
+        источник, свой = _источник(milieu, что)
+        if свой:
+            открытые.append(источник)
+        return источник
+    _не_тот_тип("expected a clip (AudioSegment) or a file name")
+
+
+def _со_вторым(milieu, второй, работа):
+    открытые = []
+    try:
+        return работа(_звук_или_источник(milieu, второй, открытые))
+    finally:
+        for и in открытые:
+            и.close()
+
+
+_ОПИСАНИЕ_ОТЧЁТА = (
+    " Returns a dict (units are in the key names: _ms, _hz, _db, _lufs); utils.report_text("
+    "result) turns it into text you can read. Guesses come with 'basis' — the numbers they "
+    "rest on. start_ms and end_ms pick a part. NOT part of pydub.")
 
 
 # ═════════════════════════ клип ═════════════════════════
@@ -981,11 +1096,15 @@ class AudioSegment:
                          db_ceiling: float = None, peaks: int = 3, peak_format: str = None,
                          loudness: bool = True, balance: bool = True, onsets: bool = True,
                          tempo: bool = True, fence: bool = True, title: str = None,
-                         footer: str = None, out_f: str = None) -> str:
+                         footer: str = None, out_f: str = None, profile: str = "auto",
+                         tones_level: bool = True, onset_list: bool = None,
+                         bands_per_octave: int = None, width: bool = None,
+                         pitch_events: bool = False, loudness_line: bool = None) -> str:
         self.milieu.organism.stress(1)
         вид = _текстовый_вид(self.milieu, mode, musical, notes, verbose, columns, min_freq,
                              max_freq, group, db_step, db_ceiling, peaks, peak_format, loudness,
-                             balance, onsets, tempo, fence, title, footer)
+                             balance, onsets, tempo, fence, title, footer, profile, tones_level,
+                             onset_list, bands_per_octave, width, pitch_events, loudness_line)
         кв = _строки_текста(self.milieu, rows, row_ms)
         кан = _целое(channel, "channel")
         if start_ms is not None:
@@ -1000,6 +1119,201 @@ class AudioSegment:
         if out_f is not None:
             _записать_файл(self.milieu, out_f, текст.encode("utf-8"))
         return текст
+
+
+    # ── анализ звука (microaudio 1.3.0) ──
+
+    def _канал(self, channel):
+        кан = _целое(channel, "channel")
+        звук = self._живой()
+        if кан >= звук.track_count:
+            _отказ("channel %d does not exist: the clip has %d" % (кан, звук.track_count))
+        return кан
+
+    @typhon_visible(
+        "measure::Loudness as broadcasters measure it (ITU-R BS.1770 / EBU R128): "
+        "integrated_lufs (None under 0.4 s), whole_lufs (the whole sound without gating — "
+        "the number for short sounds), momentary and short-term maxima, true_peak_dbtp, "
+        "sample_peak_dbfs, per channel." + _ОПИСАНИЕ_ОТЧЁТА)
+    def loudness(self, start_ms: float = None, end_ms: float = None) -> dict:
+        self.milieu.organism.stress(1)
+        return _отчёт(self.milieu, _ma.loudness, self._живой(), **_отрезок_мс(start_ms, end_ms))
+
+    @typhon_visible(
+        "measure::The stereo picture by frequency band: per octave (or per bands, a list of "
+        "(low_hz, high_hz)) the correlation (-1 antiphase .. 1 mono), side/mid, how much is "
+        "lost when folded to mono, the balance; warnings for antiphase, mono loss, a silent "
+        "channel. pair picks two channels. Needs two channels." + _ОПИСАНИЕ_ОТЧЁТА)
+    def stereo_stats(self, bands: list = None, start_ms: float = None, end_ms: float = None,
+                     pair: tuple = None) -> dict:
+        self.milieu.organism.stress(1)
+        звук = self._живой()
+        if звук.track_count < 2:
+            _отказ("stereo_stats needs two channels; this clip has one")
+        кв = _отрезок_мс(start_ms, end_ms)
+        if bands is not None:
+            if not isinstance(bands, (list, tuple)):
+                _не_тот_тип("bands must be a list of (low_hz, high_hz) pairs")
+            self.milieu.organism.stress_magnitude(len(bands), БИТ_СЧЁТА)
+            кв["bands"] = [_полоса(б, "each band") for б in bands]
+        if pair is not None:
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                _не_тот_тип("pair must be two channel numbers, such as (0, 1)")
+            а, б = _целое(pair[0], "pair"), _целое(pair[1], "pair")
+            for к in (а, б):
+                if not 0 <= к < звук.track_count:
+                    _отказ("channel %d does not exist: the clip has %d" % (к, звук.track_count))
+            кв["pair"] = (а, б)
+        return _отчёт(self.milieu, _ma.stereo_stats, звук, **кв)
+
+    @typhon_visible(
+        "measure::The level over time, millisecond by millisecond: db[] every hop_ms "
+        "(window_ms wide, 2 x hop by default), peak_db and peak_ms; band=(low_hz, high_hz) "
+        "listens to one band only. channel -1 mixes the channels by power." + _ОПИСАНИЕ_ОТЧЁТА)
+    def level_curve(self, hop_ms: float = 1.0, window_ms: float = None, band: tuple = None,
+                    channel: int = -1, start_ms: float = None, end_ms: float = None) -> dict:
+        self.milieu.organism.stress(1)
+        кв = _отрезок_мс(start_ms, end_ms)
+        шаг = float(_число(hop_ms, "hop_ms"))
+        if шаг <= 0:
+            _отказ("hop_ms must be above 0")
+        if window_ms is not None:
+            кв["window_ms"] = float(_число(window_ms, "window_ms"))
+        return _отчёт(self.milieu, _ma.level_curve, self._живой(), hop_ms=шаг,
+                      band=_полоса(band), channel=self._канал(channel), **кв)
+
+    @typhon_visible(
+        "measure::The shape of the sound's envelope: attack_ms, hold_ms, decay and late decay "
+        "in dB per ms, a cut after the hold, the tail, a gating rate; guess is 'pulse-train', "
+        "'sustain', 'swell', 'gate-hold', 'hit-decay' or 'other'. band=(low_hz, high_hz) "
+        "looks at one band." + _ОПИСАНИЕ_ОТЧЁТА)
+    def envelope_shape(self, band: tuple = None, channel: int = -1, start_ms: float = None,
+                       end_ms: float = None) -> dict:
+        self.milieu.organism.stress(1)
+        return _отчёт(self.milieu, _ma.envelope_shape, self._живой(), band=_полоса(band),
+                      channel=self._канал(channel), **_отрезок_мс(start_ms, end_ms))
+
+    @typhon_visible(
+        "measure::The envelope as text you can read: one row per moment — time, dB below the "
+        "peak and a bar of '#' (step_db per '#') — with the attack, peak, hold, cut and tail "
+        "marked, and the envelope_shape summary in the header. hop_ms is the row step (grows "
+        "on long sounds to keep at most max_rows rows); floor_db is how far below the peak to "
+        "draw (-60). band=(low_hz, high_hz) looks at one band. title, footer ('' removes "
+        "them), fence (False drops the ```text block). Pass out_f, a file name such as "
+        "'envelope.txt', to also write it. NOT part of pydub.")
+    def envelope_text(self, hop_ms: float = 1.0, max_rows: int = 400, band: tuple = None,
+                      floor_db: float = -60.0, step_db: float = 3.0, start_ms: float = None,
+                      end_ms: float = None, channel: int = -1, title: str = None,
+                      footer: str = None, fence: bool = True, out_f: str = None) -> str:
+        self.milieu.organism.stress(1)
+        вид = _ma.TextEnvelope()
+        шаг = float(_число(hop_ms, "hop_ms"))
+        if шаг <= 0:
+            _отказ("hop_ms must be above 0")
+        вид.hop_ms = шаг
+        строк = _целое(max_rows, "max_rows")
+        self.milieu.organism.stress_magnitude(abs(строк), БИТ_СЧЁТА)
+        if строк < 10:
+            _отказ("max_rows must be at least 10")
+        вид.max_rows = строк
+        вид.band = _полоса(band)
+        пол = float(_число(floor_db, "floor_db"))
+        if пол >= 0:
+            _отказ("floor_db must be below 0")
+        вид.floor_db = пол
+        ступень = float(_число(step_db, "step_db"))
+        if ступень < 0.1:
+            _отказ("step_db must be at least 0.1")
+        вид.step_db = ступень
+        вид.fence = _флаг(fence, "fence")
+        for имя, значение in (("title", title), ("footer", footer)):
+            if значение is not None and not isinstance(значение, str):
+                _не_тот_тип("%s must be text" % имя)
+            setattr(вид, имя, значение)
+        (текст, _сведения), заряд = _вызвать(
+            self.milieu, вид.render, self._живой(), channel=self._канал(channel),
+            **_отрезок_мс(start_ms, end_ms))
+        _отпустить(self.milieu, заряд)
+        if out_f is not None:
+            _записать_файл(self.milieu, out_f, текст.encode("utf-8"))
+        return текст
+
+    def _высота(self, функция, hop_ms, min_hz, max_hz, partials, floor_db, channel, start_ms,
+                end_ms):
+        шаг = float(_число(hop_ms, "hop_ms"))
+        if шаг < 0.1:
+            _отказ("hop_ms must be at least 0.1")
+        низ = float(_число(min_hz, "min_hz"))
+        верх = float(_число(max_hz, "max_hz"))
+        if not 0 < низ < верх:
+            _отказ("min_hz must be above 0 and below max_hz")
+        линий = _целое(partials, "partials")
+        self.milieu.organism.stress_magnitude(abs(линий), БИТ_СЧЁТА)
+        if линий < 1:
+            _отказ("partials must be at least 1")
+        return _отчёт(self.milieu, функция, self._живой(), hop_ms=шаг, min_hz=низ, max_hz=верх,
+                      partials=линий, floor_db=float(_число(floor_db, "floor_db")),
+                      channel=self._канал(channel), **_отрезок_мс(start_ms, end_ms))
+
+    @typhon_visible(
+        "measure::The pitch over time: lines[] with hz[] and db[] every hop_ms (None where a "
+        "line is silent), the instantaneous frequency of the strongest partials (how many — "
+        "partials) between min_hz and max_hz, down to floor_db below the peak." +
+        _ОПИСАНИЕ_ОТЧЁТА)
+    def pitch_track(self, hop_ms: float = 1.0, min_hz: float = 50.0, max_hz: float = 20000.0,
+                    partials: int = 1, floor_db: float = -50.0, channel: int = -1,
+                    start_ms: float = None, end_ms: float = None) -> dict:
+        self.milieu.organism.stress(1)
+        return self._высота(_ma.pitch_track, hop_ms, min_hz, max_hz, partials, floor_db,
+                            channel, start_ms, end_ms)
+
+    @typhon_visible(
+        "measure::What the pitch does: events[] in time order — 'step' (a jump between two "
+        "steady pitches), 'glide' (a slide of a semitone or more, lin or exp), 'mod' (vibrato "
+        "or FM: rate_hz, depth_hz), 'on' and 'off' (a line starts or stops). Same arguments "
+        "as pitch_track." + _ОПИСАНИЕ_ОТЧЁТА)
+    def pitch_events(self, hop_ms: float = 1.0, min_hz: float = 50.0, max_hz: float = 20000.0,
+                     partials: int = 1, floor_db: float = -50.0, channel: int = -1,
+                     start_ms: float = None, end_ms: float = None) -> dict:
+        self.milieu.organism.stress(1)
+        return self._высота(_ma.pitch_events, hop_ms, min_hz, max_hz, partials, floor_db,
+                            channel, start_ms, end_ms)
+
+    @typhon_visible(
+        "measure::What the sound is made of: the spectral lines (hz, average and peak level, "
+        "when each starts and ends, how fast it decays, which harmonic it is), the "
+        "fundamental f0_hz, inharmonicity, the tonal part, a noise band, FM/AM sidebands and "
+        "ring-modulation pairs, and a verdict: 'pure tone', 'harmonic/buzzy', "
+        "'inharmonic/bell-like', 'FM tone', 'ring-modulated', 'tone with sub-octave', "
+        "'noise band', 'mixed' or 'silence'. max_lines caps the list; floor_db is the lowest "
+        "level kept." + _ОПИСАНИЕ_ОТЧЁТА)
+    def partials(self, start_ms: float = None, end_ms: float = None, max_lines: int = 24,
+                 floor_db: float = -50.0, channel: int = -1) -> dict:
+        self.milieu.organism.stress(1)
+        линий = _целое(max_lines, "max_lines")
+        self.milieu.organism.stress_magnitude(abs(линий), БИТ_СЧЁТА)
+        if линий < 1:
+            _отказ("max_lines must be at least 1")
+        return _отчёт(self.milieu, _ma.partials, self._живой(), max_lines=линий,
+                      floor_db=float(_число(floor_db, "floor_db")),
+                      channel=self._канал(channel), **_отрезок_мс(start_ms, end_ms))
+
+    @typhon_visible(
+        "measure::Compare this clip with another (a clip or a file name): aligned by the first "
+        "onset (align='onset'), by the start ('start') or by a shift of the other in ms; "
+        "measures{} side by side with the difference — loudness, true peak, envelope, stereo "
+        "correlation, pitch steps and glides, modulation, f0, the strongest line, verdict — "
+        "and a difference grid ('0' within 3 dB, 'a'/'b' louder by 3-9 dB, 'A'/'B' by more, "
+        "'.' both quiet)." + _ОПИСАНИЕ_ОТЧЁТА)
+    def compare(self, other: object, align: object = "onset", start_ms: float = None,
+                end_ms: float = None) -> dict:
+        self.milieu.organism.stress(1)
+        if isinstance(align, bool) or not (align in ("onset", "start") or
+                                           isinstance(align, (int, float))):
+            _отказ("align must be 'onset', 'start' or a shift in milliseconds")
+        return _со_вторым(self.milieu, other, lambda второй: _отчёт(
+            self.milieu, _ma.compare, self._живой(), второй, align=align,
+            **_отрезок_мс(start_ms, end_ms)))
 
     @typhon_visible(
         "Draw the spectrogram — which frequencies sound when — and return it as PNG bytes. "
@@ -1843,7 +2157,9 @@ class PydubUtilsLimitedSubset:
 
     TYPHON_DESCRIPTION = (
         "Helpers, as the pydub.utils module: decibel conversions, mediainfo (facts about a "
-        "file without decoding it) and make_chunks (cut a clip into equal pieces).")
+        "file without decoding it) and make_chunks (cut a clip into equal pieces); beyond "
+        "pydub, summarize (a table of a set of sounds) and report_text (an analysis report "
+        "as text).")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -1873,6 +2189,53 @@ class PydubUtilsLimitedSubset:
         функция = _ma.amplitude_to_db if using_amplitude else _ma.power_to_db
         итог, _ = _вызвать(self.milieu, функция, abs(доля))
         return float(итог)
+
+    @typhon_visible(
+        "measure::A table of a set of sounds: items is a list of clips or file names (names, a list of "
+        "labels, optional). Per sound: duration, sample rate, channels, peaks, whole_lufs, "
+        "spectral centroid, stereo correlation, envelope type, attack and hold, f0, verdict, "
+        "warnings (stereo problems, clipping); captions for a picture grid. Returns a dict; "
+        "report_text gives it as text. NOT part of pydub.")
+    def summarize(self, items: list, names: list = None) -> dict:
+        self.milieu.organism.stress(1)
+        if not isinstance(items, (list, tuple)) or not items:
+            _не_тот_тип("items must be a non-empty list of clips or file names")
+        self.milieu.organism.stress_magnitude(len(items), БИТ_СЧЁТА)
+        if names is not None:
+            if not isinstance(names, (list, tuple)) or len(names) != len(items) or \
+                    not all(isinstance(н, str) for н in names):
+                _не_тот_тип("names must be a list of texts, one per item")
+            names = list(names)
+        открытые = []
+        try:
+            звуки = [_звук_или_источник(self.milieu, и, открытые) for и in items]
+            return _отчёт(self.milieu, _ma.summarize, звуки, names=names)
+        finally:
+            for и in открытые:
+                и.close()
+
+    @typhon_visible(
+        "measure::The text form of a report from an analysis method (loudness, stereo_stats, "
+        "level_curve, envelope_shape, pitch_track, pitch_events, partials, compare, "
+        "summarize): an English title, a '# ...' header and the data in a ```text block, "
+        "written for reading. title and footer replace the first and last line ('' removes "
+        "them); fence=False drops the ```text block. NOT part of pydub.")
+    def report_text(self, report: dict, title: str = None, footer: str = None,
+                    fence: bool = True) -> str:
+        self.milieu.organism.stress(1)
+        if not isinstance(report, dict) or not isinstance(report.get("kind"), str):
+            _не_тот_тип("report must be a dict returned by an analysis method")
+        for имя, значение in (("title", title), ("footer", footer)):
+            if значение is not None and not isinstance(значение, str):
+                _не_тот_тип("%s must be text" % имя)
+        отчёт = _ma.Report(report)
+        try:
+            return _без_чужих_слов(отчёт.text, title=title, footer=footer,
+                                   fence=_флаг(fence, "fence"))
+        except FacadeRefusal:
+            raise
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+            _отказ("this dict is not a whole report from an analysis method (was it changed?)")
 
     @typhon_visible(
         "Facts about an audio file without decoding it, as pydub.utils.mediainfo: a dict "
@@ -2006,5 +2369,9 @@ def _как_ffprobe(проба, размер):
         Group("filters", "More filters: band_pass_filter, eq, graphic_eq, limit"),
         Group("analysis", "What is in the sound: dominant_frequency, detect_dtmf"),
         Group("images", "Raw pixels of the pictures: waveform_pixels, spectrogram_pixels"),
+        Group("measure", "Measuring short sounds: loudness (LUFS, true peak), stereo_stats, "
+                         "level_curve, envelope_shape, envelope_text, pitch_track, "
+                         "pitch_events, partials, compare; utils.summarize and "
+                         "utils.report_text"),
     ],
 )

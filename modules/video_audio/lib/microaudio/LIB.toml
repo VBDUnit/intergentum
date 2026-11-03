@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "microaudio"
-version = "1.2.0"
-source_repo = "поставка 02.11; пометка внешней среды у host_default — хозяин"
+version = "1.3.0"
+source_repo = "поставка 03.11; пометка внешней среды у host_default — хозяин"
 source_commit = ""
 status = "ready"
 mirrors = []

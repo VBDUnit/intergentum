@@ -175,12 +175,14 @@ MAX_DEPTH = or_empty(INT(1, DEPTH_MAX))
 MEMBERS = or_empty(all_of(length(1, MASKS_MAX * (MASK_MAX + 1)), none_of(NM), lines_at_least_one_not_empty(),
                           lines_at_most(MASKS_MAX), each_line(length(0, MASK_MAX))))
 
-#: Распаковка на диск: новая папка в рабочей папке или на виртуальном диске; при ней — предел числа членов архива
-#: (корень — словарь `{value, archive_path}`). Пусто — в ленту, там предел держит тело (50 файлов за вызов).
+#: Распаковка на диск: папка (новая или существующая — решение владельца 03.11) в рабочей папке или на виртуальном
+#: диске, но не существующий файл (тело создаёт папку `dest`, на месте файла это ошибка ОС, а не отказ текстом); при
+#: ней — предел числа членов архива (корень — словарь `{value, archive_path}`). Существующие файлы внутри тело не
+#: затирает без `overwrite=true` (пропускает и называет). Пусто — в ленту, там предел держит тело (50 файлов за вызов).
 EXTRACT_DEST = any_of(
     'assert: dict.value_asserts\nkey: value\ninner:\n' + inner(EMPTY, 2) + '\n',
     all_of('assert: dict.value_asserts\nkey: value\ninner:\n'
-           + inner(all_of(*PATH_FORM, PLACE, not_('assert: path.exists\n')), 2) + '\n',
+           + inner(all_of(*PATH_FORM, PLACE, not_('assert: path.is_file\n')), 2) + '\n',
            'assert: dict.value_asserts\nkey: archive_path\ninner:\n'
            + inner(any_of(f'assert: archive.member_count_in_range\nmin: 1\nmax: {DISK_MEMBERS_MAX}\ndepth: recursive\n',
                           not_('assert: archive.listable_without_extract\n')), 2) + '\n'))

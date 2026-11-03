@@ -224,16 +224,16 @@ class RoundTripTest(_LoadingMixin, SnapshotsAsyncContractCase):
         with self.assertRaises(MaterializedConsumedError):
             self.set_snapshot(kernel, materialized)
 
-    async def test_concatenate_text_option(self):
+    async def test_loading_never_concatenates_text(self):
+        """Решение владельца 03.11: склейки при загрузке нет — просьба о ней отказывает, соседние чанки едут как были."""
         kernel = self.make_snapshot_kernel()
         room_id, root_id = self.room(kernel)
         with as_module('tester'):
             message_id = kernel.activities.kernel_add_message_atomic(
                 root_id, Message((TextChunk('a'), TextChunk('b'), TextChunk('c'))))
         frame = self.snapshot_i(kernel)
-        await self.load_world(kernel, frame, params=LoadParams(concatenate_text=True))
-        message = kernel.activities.kernel_get_message_atomic(root_id, message_id)
-        self.assertEqual([chunk.text for chunk in message.chunks_non_atomic()], ['abc'])
+        with self.assertRaises(LoadParamsError):
+            LoadParams(concatenate_text=True)
         await self.load_world(kernel, frame)
         message = kernel.activities.kernel_get_message_atomic(root_id, message_id)
         self.assertEqual([chunk.text for chunk in message.chunks_non_atomic()], ['a', 'b', 'c'])

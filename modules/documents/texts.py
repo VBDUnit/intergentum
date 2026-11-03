@@ -96,6 +96,27 @@ TEXTS = {
     'no_qr': {'ru': 'QR-код не найден.', 'en': 'no QR code found.'},
     'qr_found': {'ru': 'найдено QR-кодов: {count}. Положение box — x,y,w,h в пикселях картинки.\n\n{text}',
                  'en': 'QR codes found: {count}. box is x,y,w,h in pixels of the picture.\n\n{text}'},
+    'formula_mode': {'ru': 'значение {value!r} начинается с «=»: правка записала бы его в ячейку формулой, а текст с «=» '
+                           'в начале она не пишет. Формула — formulas=true; текст — начните его с другого знака.',
+                     'en': 'value {value!r} starts with "=": the edit would write it into the cell as a formula and '
+                           'cannot write text starting with "=". For a formula pass formulas=true; for text start it '
+                           'with another character.'},
+    'formula_function': {'ru': 'формула {formula!r}: функция {name} в документах не разрешена — можно арифметику, '
+                               'статистику, логику, текст, даты и поиск внутри книги.',
+                         'en': 'formula {formula!r}: function {name} is not allowed in documents — arithmetic, '
+                               'statistics, logic, text, dates and lookups within the workbook are.'},
+    'formula_external': {'ru': 'формула {formula!r}: ссылки на другие книги и файлы, адреса сети и DDE ({what}) в '
+                               'документах не разрешены — только ячейки этой книги.',
+                         'en': 'formula {formula!r}: links to other workbooks and files, network addresses and DDE '
+                               '({what}) are not allowed in documents — only cells of this workbook.'},
+    'formula_broken': {'ru': 'формула {formula!r}: кавычка не закрыта.',
+                       'en': 'formula {formula!r}: a quote is not closed.'},
+    'formula_markup': {'ru': 'разметка книги xlsx не разбирается ({error}): проверьте теги и кавычки атрибутов.',
+                       'en': 'the xlsx workbook markup cannot be read ({error}): check the tags and attribute quotes.'},
+    'split_parts': {'ru': 'pdf разбился бы на {count} частей, за один вызов — не больше {limit}: задайте pages '
+                          'частями через «;», например «1-10; 11-20».',
+                    'en': 'the pdf would split into {count} parts, at most {limit} per call: give pages as parts '
+                          'separated by ";", for example "1-10; 11-20".'},
     'aborted': {'ru': 'Работа прервана загрузкой состояния: повтор создал или изменил бы файл второй раз. Проверьте '
                       'результат и повторите вызов, если нужно.',
                 'en': 'The work was interrupted by a state load: a repeat would create or change the file a second '

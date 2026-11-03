@@ -21,7 +21,7 @@
 | картинка в документ (`objects`) | 900 КиБ × 16 | весь вход генератора — 1 МиБ (потолок структуры ядра), тело само режет сумму 900 КиБ |
 | снимок для QR | 32 МиБ | фото смартфона — единицы МиБ; кадр декодируется целиком |
 | текст документа (`content`, текстовый источник) | 250 000 символов / 1 000 000 байт | вход генератора ≤ 1 МиБ UTF-8, до 4 байт на символ |
-| правка (`edit_document.content`) | 19 920 символов | ячейка, абзац, строка таблицы — не документ |
+| правка (`edit_document.content`) | 19 920 символов | ячейка, абзац, строка таблицы — не документ; формулу проверяет тело (режим `formulas`, белый список функций модуля) |
 | ряды Office (`series`) | 65 536 символов | диаграмма, которую правят руками, — сотни точек |
 | данные графика | 262 144 символа | десятки тысяч точек; вход генератора ≤ 1 МиБ |
 | формула TeX | 4 096 символов | большая матрица укладывается |
@@ -33,11 +33,17 @@
 | фрагмент поиска / совпадений | 0..1000 / 1..100 | абзац контекста; 100 × 2000 символов ≈ потолок ответа |
 | картинок из документа | 1..100 | ответ сворачивается после 10 картинок |
 | колонки / ширина превью | 0..10 / 32..320 | шире 10 — нечитаемо; 200 превью по 320 px ≈ 29 Мпикс листа |
-| частей разбивки pdf / элементов страниц | 20 / 40 | как кэп `render_pages`; повторами `1-z,1-z,…` документ не размножить больше 40 раз |
+| частей разбивки pdf / элементов страниц | 40 / 40 | частей — умолчание `[pdf].split_max_parts` (тело держит его и без `pages`); повторами `1-z,1-z,…` документ не размножить больше 40 раз |
 | QR: версия, пиксели снимка | 1..40, 10 000..16 000 000 | стандарт QR; 16 Мпикс — кадр смартфона |
 | QR: окно логотипа | 0.01..0.39 | больше библиотека не примет ни на одном уровне коррекции (замер) |
 | штрихкод | 80 символов ASCII | длиннее сканер с этикетки не прочтёт; code128 знает только ASCII |
 | доверительный интервал | 1..100 % | 0 — вырожденный; доля 0.95 вместо 95 — ошибка модели |
+
+Режимы, которые код модуля умеет, а стоковая роль не включает (решение владельца 03.11):
+- `read_document.hidden=extract` (вытащить скрытый текст документа) — в перечне права его нет; для него заводится
+  отдельная роль осознанно.
+- Формулы Excel (`formulas`) — обычный флаг: опасное режет тело белым списком функций (`modules/documents/formulas.py`),
+  не чёрный список в праве.
 """
 import argparse
 import os
@@ -63,7 +69,6 @@ NOTE_CHARS = 1992
 LINE_CHARS = 205
 COLUMN_CHARS = 128
 PAGE_MAX = 99999
-SPLIT_PARTS = 20
 PAGE_ITEMS = 40
 BARCODE_CHARS = 80
 #: Письмо родителю и итог — потолки конвенции ролей (те же, что у ролей модуля roles).
@@ -77,10 +82,9 @@ CONTROL = ''.join(chr(code) for code in range(32)) + '\x7f'
 #: Сигнатуры растровых картинок (`chunk.has_magic`: байты шестнадцатеричной строкой).
 MAGIC = {'png': '89 50 4e 47 0d 0a 1a 0a', 'jpeg': 'ff d8 ff', 'gif': '47 49 46 38', 'bmp': '42 4d',
          'tiff_le': '49 49 2a 00', 'tiff_be': '4d 4d 00 2a', 'riff': '52 49 46 46'}
-#: Опасное в формуле Excel: вынос данных (`WEBSERVICE`, `HYPERLINK`, `FILTERXML`, импорт), внешние вызовы и DDE
-#: (`|`), чтение среды (`INFO`, `CELL`), ссылки на внешние книги и сетевые пути (`[`, `\\`, `://`).
-FORMULA_DANGER = ('webservice', 'filterxml', 'hyperlink', 'import', 'rtd(', 'call(', 'register', 'exec(', 'dde',
-                  'evaluate(', 'image(', 'info(', 'cell(', '|', '[', '\\\\', '://')
+#: Режимы скрытого текста, которых в стоковой роли нет: `extract` вытаскивает текст, написанный не для человека
+#: (решение владельца 03.11 — режим остаётся в коде для отдельной роли).
+HIDDEN_DENIED = ('extract',)
 #: Свойства CSS, которые автофигура читает (оформление; размер и место фигуры тул задаёт сам — их нет).
 SHAPE_STYLE = ('background', 'background-color', 'border', 'border-radius', 'box-shadow', 'opacity', 'color',
                'font-size', 'font-weight', 'font-style', 'text-align')
@@ -94,9 +98,12 @@ def module_lists():
     read = importlib.import_module('modules.documents.tools.read')
     render = importlib.import_module('modules.documents.tools.render')
     engine = importlib.import_module('modules.documents.engine')
+    schema = importlib.import_module('modules.documents.schema')
     codes = importlib.import_module('modules.documents.lib.microbarcode')
     return {
-        'read_formats': read.READ_FORMATS, 'hidden': read.HIDDEN_MODES, 'table_formats': read.TABLE_FORMATS,
+        'read_formats': read.READ_FORMATS,
+        'hidden': tuple(mode for mode in read.HIDDEN_MODES if mode not in HIDDEN_DENIED),
+        'table_formats': read.TABLE_FORMATS, 'split_parts': schema.PdfSettings().split_max_parts,
         'targets': create.TARGETS, 'convert_targets': create.CONVERT_TARGETS, 'gost': create.GOST,
         'chart_types': create.CHART_TYPES, 'chart_formats': create.CHART_FORMATS, 'legends': create.LEGENDS,
         'shape_formats': create.SHAPE_FORMATS, 'text_hints': create.TEXT_HINTS, 'picture_bytes': create.IMAGES_LIMIT,
@@ -269,15 +276,6 @@ def edit_at():
                                                 xlsx))
 
 
-def edit_content():
-    """Новый текст или значение. Формула Excel (часть, начинающаяся с `=` после обрезки пробелов, — так её опознаёт тело;
-    строка `append` делится на части по `;`) исполнится у того, кто откроет файл: без опасных функций."""
-    plain = node('str.split_each', separators=[';'],
-                 inner=node('str.norm.trimmed', chars=SPACES, inner=not_(node('str.starts_with', prefix='='))))
-    safe = node('str.contains_none_of', fragments=list(FORMULA_DANGER), case_sensitive=False)
-    return all_of(length(0, EDIT_CHARS), any_of(plain, safe))
-
-
 def shape_style():
     declaration = node('str.norm.trimmed', inner=any_of(
         EMPTY, node('str.prefix_until_in', marker=':', values=list(SHAPE_STYLE), case_sensitive=False)))
@@ -361,12 +359,13 @@ def rights(lists):
                              'snippet': integer(0, 1000), 'limit': integer(1, 100)}),
         ('extract_images', {'file_path': doc, 'limit': integer(1, 100)}),
         ('create_document', {'content': nonblank(1, SOURCE_CHARS), 'format': values(lists['targets']),
-                             'objects': pictures(lists['picture_bytes'])}),
+                             'objects': pictures(lists['picture_bytes']), 'formulas': FLAG}),
         ('create_document_gost', {'content': nonblank(1, SOURCE_CHARS), 'standard': values(lists['gost'])}),
-        ('convert_document', {'file_path': convert_source(lists), 'to': values(lists['convert_targets'])}),
+        ('convert_document', {'file_path': convert_source(lists), 'to': values(lists['convert_targets']),
+                              'formulas': FLAG}),
         ('edit_document', {'file_path': attachments(1, 1, all_of(binary(DOC_BYTES), node('document.is_content'),
                                                                  not_(node('document.is_pdf')))),
-                           'at': edit_at(), 'content': edit_content()}),
+                           'at': edit_at(), 'content': text(0, EDIT_CHARS), 'formulas': FLAG}),
         ('add_office_chart', {'type': values(lists['chart_types']), 'series': yaml_data(SERIES_CHARS),
                               'format': values(lists['chart_formats']), 'title': title,
                               'legend': optional(values(lists['legends'])), 'stacked': FLAG}),
@@ -401,7 +400,7 @@ def rights(lists):
         ('read_qr', {'image': photo(), 'region': region(), 'max_pixels': integer(10000, 16000000),
                      'max_version': integer(1, 40), 'all': FLAG}),
         ('merge_pdf', {'inputs': pdf(MERGE_PDF_BYTES, MERGE_INPUTS), 'pages': pages_b(MERGE_INPUTS)}),
-        ('split_pdf', {'file_path': pdf(), 'pages': pages_b(SPLIT_PARTS)}),
+        ('split_pdf', {'file_path': pdf(), 'pages': pages_b(lists['split_parts'])}),
     ]
     return table + convention()
 

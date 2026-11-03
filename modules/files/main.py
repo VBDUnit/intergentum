@@ -158,6 +158,9 @@ def _public_functions(ctx):
     functions = (
         ('canonize_path', api.canonize_path, 'Канонизировать путь от базы: ссылки по одному компоненту, выход за '
          'базу и неоднозначности Windows — отказ; прав не проверяет.', FUNCTION_NON_ATOMIC),
+        ('is_virtual_path', api.is_virtual_path, 'Путь на виртуальном носителе (лентовые точки, тома в ОЗУ)? Та же '
+         'логика, что утверждение path.on_virtual: относительный — от рабочей папки, путь канонизуется; → bool.',
+         FUNCTION_NON_ATOMIC),
         ('get_known_dir', api.get_known_dir, 'Путь известной папки ОС по виду (documents, user_home, temp, videos, '
          'pictures, music, downloads, desktop); нет у ОС — папка в «Документах».', FUNCTION_NON_ATOMIC),
         ('set_working_directory_pf', api.set_working_directory_pf, 'Сменить рабочую папку {{global.working_dir}} '

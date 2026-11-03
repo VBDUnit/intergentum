@@ -43,6 +43,12 @@ thumb_width = 160
 #@ default = true
 system_fonts = true
 
+[pdf]
+#@ title = { ru = "Частей разбивки pdf за один вызов", en = "PDF split parts per call" }
+#@ help = { ru = "Сколько файлов split_pdf кладёт в ленту за раз; больше — отказ с подсказкой задать pages частями. Каждая часть — вложение-плашка в ленте вызвавшего (порядка 40 токенов): 40 частей — постраничная разбивка договора или пачки скана целиком, около 1 600 токенов плашек; книгу режут главами.", en = "How many files split_pdf puts into the feed at once; more is refused with a hint to give pages as parts. Each part is an attachment stub in the caller's feed (about 40 tokens): 40 parts split a contract or a scanned batch page by page, about 1,600 tokens of stubs; a book is split by chapters." }
+#@ default = 40
+split_max_parts = 40
+
 [plot]
 #@ title = { ru = "Вывод графиков и формул", en = "Charts and formulas output" }
 #@ help = { ru = "png агент видит глазами; svg — для вставки в документ.", en = "The agent can see png; svg is for putting into a document." }
