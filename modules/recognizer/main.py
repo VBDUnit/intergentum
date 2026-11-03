@@ -43,10 +43,14 @@ def _detector():
 
 def _scoring():
     from modules.recognizer.scoring.algorithm import FastCallScorer
-    from modules.recognizer.scoring.outcome import Plane
+    from modules.recognizer.scoring.outcome import SILENCE_LETTER, Plane, PlaneError
     state.SCORER = FastCallScorer(state.SETTINGS.detector.penalties)
     outcome = state.SETTINGS.outcome
-    state.PLANES = (Plane(outcome.marked, '[outcome].marked'), Plane(outcome.unmarked, '[outcome].unmarked'))
+    if any(SILENCE_LETTER in row for row in outcome.named):
+        raise PlaneError(f'[outcome].named: буква «{SILENCE_LETTER}» не допускается — вызов по строке «tool: имя» '
+                         f'не молчит (ТЗ контракта вызова §2.1)')
+    state.PLANES = (Plane(outcome.marked, '[outcome].marked'), Plane(outcome.unmarked, '[outcome].unmarked'),
+                    Plane(outcome.named, '[outcome].named'))
 
 
 def _assertions(ctx):

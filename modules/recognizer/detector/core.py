@@ -13,8 +13,8 @@ import re
 from modules.recognizer.detector import dialects, loose_json, loose_yaml, normalize, pycall
 from modules.recognizer.detector.model import (DOUBLE_SERIALIZED, FAIL_NO_NAME, FAIL_SYNTAX, FAIL_TRUNCATED, FENCE,
                                                FOREIGN_MARKER, MISSING_CLOSE_TAG, MISSING_OPEN, TRAILING_TEXT,
-                                               ZONE_FENCE, ZONE_FENCE_WRAPPER, Attempt, DecodedCall, Defect,
-                                               ParseFailure, Report, StepBudget)
+                                               ZONE_FENCE, ZONE_FENCE_WRAPPER, ZONE_PLAIN, ZONE_THINKING_CLOSED,
+                                               Attempt, DecodedCall, Defect, ParseFailure, Report, StepBudget)
 from modules.recognizer.detector.zones import FENCE_MARK, FIELD_THINKING, ZoneMapper, zone_of
 
 HINT_ANY = 'any'
@@ -53,6 +53,8 @@ class Detector:
         #: Колея формата пар → маркер открытия значения (склейку расклеивает оценщик по схеме тула).
         self._glue = {rule.format: rule.glue for rule in self._normalizations if rule.glue is not None}
         self._zones = ZoneMapper(thinking_pairs)
+        #: Маркеры размышления — не текст после вызова (утёкший `</think>` между вызовами, трасса jungle).
+        self._thinking_marks = tuple(mark for pair in thinking_pairs for mark in pair if mark)
         self._region_steps = max_steps_per_region
         self._message_steps = max_steps_per_message
         self._nesting = max_nesting
@@ -82,10 +84,15 @@ class Detector:
         zones = self._zones.map(text, thinking)
         taken = TakenSpans()
         found = []
+        mine = len(attempts)
         for localizer in self._localizers:
             self._localize(text, localizer, known, budget, taken, found, attempts, segment.index)
         self._react(text, known, budget, taken, found)
         self._self_localize(text, known, budget, taken, found)
+        # Потуга в закрытом размышлении — пересказ, не вызов (ТЗ контракта §2.3): ни отказа, ни пометки.
+        attempts[mine:] = [attempt for attempt in attempts[mine:]
+                           if zone_of(zones, attempt.span[0], attempt.span[1]).kind != ZONE_THINKING_CLOSED]
+        starts = sorted([span[0] for span, *_rest in found] + [attempt.span[0] for attempt in attempts[mine:]])
         for span, reliability, items, track, marker in found:
             # Маркер-фенс (```` ```tool_call ````) — сам маркер, а не блок кода вокруг вызова: его зона не в счёт.
             around = tuple(zone for zone in zones if not (zone.kind == ZONE_FENCE and zone.start == span[0]))
@@ -96,9 +103,25 @@ class Detector:
                     and len(items) == 1:
                 kind = ZONE_FENCE_WRAPPER
                 extra = (Defect(FENCE),)
+            unaccounted = ''
+            if track == 'yaml' and marker is None and kind in (ZONE_PLAIN, ZONE_FENCE_WRAPPER):
+                after = zone.end if kind == ZONE_FENCE_WRAPPER else span[1]
+                unaccounted = self._unaccounted(text, after, starts)
             for name, arguments, defects in items:
                 calls.append(DecodedCall(name, tuple(arguments), tuple(defects) + extra, segment.index, span, kind,
-                                         reliability, segment.call_id, track, marker, self._glue.get(track)))
+                                         reliability, segment.call_id, track, marker, self._glue.get(track),
+                                         unaccounted))
+
+    def _unaccounted(self, text, after, starts):
+        """Текст после вызова колеи без терминатора до следующей находки (вызов или потуга) или конца сегмента: без
+        маркеров размышления и пробелов (ТЗ контракта вызова §1). Колея `tool: <имя>` конца не имеет — по строкам
+        не отличить продолжение значения без отступа от прозы после вызова; не угадываем: текст есть — вызов не
+        исполняется, модель узнаёт, сколько и что осталось вне аргументов."""
+        end = next((start for start in starts if start >= after), len(text))
+        gap = text[after:end]
+        for mark in self._thinking_marks:
+            gap = gap.replace(mark, '')
+        return gap.strip()
 
     # --- маркерные локализаторы ---
 
