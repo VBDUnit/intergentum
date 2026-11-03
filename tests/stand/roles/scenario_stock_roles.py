@@ -28,10 +28,25 @@ EXPECTED = {
     # Статичные графы (письма модуля графов 02.11–03.11): навык и сам тул.
     'load_skill': {'skill_name'},
     'static_graph': {'graph', 'task'},
+    # Файлы — только рабочая папка и виртуальные носители (решение владельца 03.11).
+    'list_files': {'path', 'filter', 'format', 'context'},
+    'list_directories': {'path', 'filter', 'format', 'context'},
+    'directory_tree': {'path', 'max_depth', 'max_entries', 'format', 'context'},
+    'get_file_info': {'path', 'format', 'context'},
+    'read_file': {'path', 'max_len', 'line_numbers', 'context', 'stamp', 'encoding'},
+    'read_binary_file': {'path', 'context'},
+    'write_file': {'path', 'text', 'expect', 'encoding'},
+    'write_binary_file': {'path', 'content', 'expect'},
+    'apply_diff': {'path', 'diff', 'dry_run', 'expect', 'encoding'},
+    'create_directory': {'path'},
+    'copy_file': {'source', 'destination', 'overwrite'},
+    'move_file': {'source', 'destination'},
+    'delete_file': {'path', 'recursive'},
+    'list_virtual_disks': {'context'},
 }
-#: Утверждения модулей, которых этот стенд не грузит: такие деревья строго, со всеми модулями и на примерах, проверяет
+#: Утверждения модулей, которых этот стенд не грузит (графы, файлы): такие деревья строго, со всеми модулями и на примерах, проверяет
 #: стенд прав (`tests/stand/rights/scenario_stock_rights.py`).
-FOREIGN_ASSERTIONS = ('graphs.',)
+FOREIGN_ASSERTIONS = ('graphs.', 'path.')
 NOT_GIVEN = {'provider', 'model', 'generation_params'}
 
 

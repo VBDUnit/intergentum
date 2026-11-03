@@ -11,7 +11,8 @@
      переходит к показу записи и появляются ◁ ползунок ▷ ×, дата-время кадра и номер, «Вернуться сюда» и «Завершить
      воспроизведение». ◁ ▷: щелчок — кадр, удержание — перемотка с ускорением; ползунок — кадры грузятся на ходу,
      анимация графа окна на это время гаснет (настройка модуля; ручка gui api.graph.holdAnimation, если есть).
-   - «⚠ в этом моменте интерфейс ещё не существует» — у кадра, где ноды GUI этого окна ещё нет: «Вернуться сюда» туда
+   - «⚠ в этом кадре нет интерфейса этого окна» — у кадра, где ноды GUI этого окна нет (запись из другого запуска или
+     кадр раньше открытия окна): «Вернуться сюда» туда
      нельзя (решение архитектора 30.10: отсеивает фронтенд, модуль перемотку разрешает).
 
    Модель модуля (общая на все окна) складывается из кадров: I — { v, model }, P — { v, set }. Что смотрит именно это
@@ -45,7 +46,7 @@ const TX = {
   dateTime: { ru: 'Дата/время:', en: 'Date/time:' },
   returnHere: { ru: 'Вернуться сюда', en: 'Return here' },
   stop: { ru: 'Завершить воспроизведение', en: 'Stop playback' },
-  noInterface: { ru: 'в этом моменте интерфейс ещё не существует', en: 'the interface does not exist yet at this moment' },
+  noInterface: { ru: 'в этом кадре нет интерфейса этого окна (запись из другого запуска или кадр раньше открытия окна) — «Вернуться сюда» недоступно', en: 'this frame has no interface of this window (a recording from another run or a frame before the window opened) — «Return here» is unavailable' },
   frames: { ru: 'кадров', en: 'frames' },
   remove: { ru: 'Удалить', en: 'Delete' },
   packHelp: { ru: 'Скачать запись одним архивом .tar.xz: нет архива — сначала упакуется рядом с папкой записи (распаковка — tar -xf или 7-Zip)', en: 'Download the recording as one .tar.xz archive: without an archive it is packed next to the recording folder first (unpack with tar -xf or 7-Zip)' },

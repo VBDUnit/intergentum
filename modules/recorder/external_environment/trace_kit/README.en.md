@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 
-# How to read a recording (trace) of the system
+# How to read a recording (trace) of Intergentum
 
-This archive is a recording of the system's world: frames of the state of agents, tools, feeds and meta taken by the
-recorder. Next to the recording folder lies `reader/` — everything needed to read it without the system itself: only
-Python 3.11+.
+This archive is a recording of the world of Intergentum, a multimodal swarm agentic operating system: frames of the
+state of its agents, tools, feeds and meta taken by the recording and rewind module (the recorder). Next to the
+recording folder lies `reader/` — everything needed to read it without Intergentum itself: only Python 3.11+.
 
 ## What is inside
 
@@ -13,14 +13,14 @@ Python 3.11+.
 <recording>/                 the recording frames
   <YYYYMMDD_HHMMSS_mmm>_<number>_<I|P>.frame
   bodies/                    bodies of binary attachments (pictures, files), if any
-  .folder.toml, recording.svg  service files: how the folder looks in the system window
+  .folder.toml, recording.svg  service files: how the folder looks in the Intergentum window
 reader/
   README.md, README.en.md    this guide (Russian and English)
   stats.py                   summary of the recording
   world.py                   timeline of changes and the feeds of all activities
   feed.py                    one feed in detail
   frames.py, labels.py       frame reading (a library for the scripts above)
-  serialization078/          the reader of the recording format — a copy from the same system build that wrote it
+  serialization078/          the reader of the recording format — a copy from the same Intergentum build that wrote it
 ```
 
 Unpack: `tar -xf <recording>.tar.xz` (Linux, macOS, Windows 10+) or 7-Zip.
@@ -35,11 +35,11 @@ python3 reader/feed.py  <recording> <part of an activity id> [text length] [up t
 
 - `stats.py` — how many frames, from what time to what time, how many records of each kind. Run it first: it shows
   what happened at all (many `MESSAGE_ADDED` — a conversation, `ACTIVITY_CREATED` — agents and tools were born,
-  `NOTIFICATION` — the system raised notifications).
+  `NOTIFICATION` — Intergentum raised notifications).
 - `world.py` — rebuilds the world frame by frame and writes two files:
   - `timeline.txt` — one line per event: time, kind, what happened (`+ACT` — an activity was born, `-ACT` — it died, with
-    its last message, `MSG+` / `MSG~` / `MSG-` — a message added / changed / removed, `META` — meta changed, `NOTE` — a
-    system notification with its level and code);
+    its last message, `MSG+` / `MSG~` / `MSG-` — a message added / changed / removed, `META` — meta changed, `NOTE` — an
+    Intergentum notification with its level and code);
   - `feeds.txt` — the feeds of all activities (alive and dead) with the meta of messages and chunks.
   The optional last argument is a frame number: the world at that moment.
 - `feed.py` — one feed, compact: the activity by a piece of its id (`abalone`, `tool_moon`), text cut to the given
@@ -51,7 +51,7 @@ python3 reader/feed.py  <recording> <part of an activity id> [text length] [up t
   every so many frames (a recorder setting), P-frames in between. An empty P-frame (nothing changed) is not written to
   disk — its number is just skipped. A file of exactly 4 bytes `09 f8 2f 02` is an empty frame too.
 - **Time** in a frame name is the local time of the machine that recorded, with milliseconds.
-- **Format** — the system's binary serialization (078): a block of labelled records. The first record of a frame is
+- **Format** — Intergentum's binary serialization (078): a block of labelled records. The first record of a frame is
   its header. Labels — `reader/labels.py`.
 - **Activity** — an agent, a tool (tool activity) or a room. Each has an id (`agent_…`, `tool_…`, `room_…`; the tail
   after `__` is a name given by its creator, base64-encoded), an emitter (who spawned it), a room, for a tool — the tool
@@ -60,7 +60,7 @@ python3 reader/feed.py  <recording> <part of an activity id> [text length] [up t
   in `bodies/`).
 - **Meta** — "key → value" pairs; a key is an area (`global`, `semilocal` — owned by a module, `local`), a name and an
   owner. In the output: `owner.name[area]`.
-- **Notifications** (`NOTE`) — what the system reported to the operator: warnings, errors, info. Errors of tool bodies and
+- **Notifications** (`NOTE`) — what Intergentum reported to the operator: warnings, errors, info. Errors of tool bodies and
   handlers are `errors.reported` notifications with the exception text and the "who was doing what" chain.
 
 ## Finding the usual things
@@ -80,4 +80,4 @@ python3 reader/feed.py  <recording> <part of an activity id> [text length] [up t
 - `ValueError: … не заголовок кадра` (not a frame header) — the frame file is damaged or not from this recording.
 - An unknown label is printed as a number (`0x0207`) — the recording is from a newer build than `labels.py`; the format
   reader itself (`serialization078/`) still parses it: the record fields are available as `record.fields`.
-- The reader, the scripts and the recording are from one system build: use the `reader/` from this same archive.
+- The reader, the scripts and the recording are from one Intergentum build: use the `reader/` from this same archive.
