@@ -59,3 +59,8 @@ min_messages = 4
 #@ help = { ru = "Шаблон промпта сжатия ответа для тулов, у которых пометка compress.result_prompt пустая. Подстановки — аргументы вызова: {{context|…}} — аргумент context, если он есть у тула (иначе — текст после черты).", en = "The answer-compression prompt template for tools whose compress.result_prompt mark is empty. Substitutions are call arguments: {{context|…}} is the context argument if the tool has one (otherwise the text after the bar)." }
 #@ default = "Keep what is needed for: {{context|the purpose of the call}}"
 default_prompt = "Keep what is needed for: {{context|the purpose of the call}}"
+
+#@ title = { ru = "Метки, которые переживают сжатие", en = "Marks kept through compression" }
+#@ help = { ru = "Глобальные метки ответа-сообщения тула, которые переезжают на сжатый ответ: метки происхождения (откуда пришло, что ушло наружу, адреса). Ответ с меткой вне списка не жмётся — иначе метка потерялась бы.", en = "Global marks of a tool answer message that move to the compressed answer: provenance marks (what came in, what went out, addresses). An answer with a mark outside the list is not compressed — otherwise the mark would be lost." }
+#@ default = ["import", "export", "source"]
+carry_meta = ["import", "export", "source"]
