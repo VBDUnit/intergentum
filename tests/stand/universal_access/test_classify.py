@@ -28,6 +28,12 @@ class FormTable(AccessStandCase):
         for source, expected in domains:
             with self.subTest(domain=source):
                 self.assertEqual(classify.looks_like_domain(source), expected)
+        paths = (('/etc/x', True), ('./a', True), ('../a', True), ('~/notes.txt', True), ('C:\\data\\x.bin', True),
+                 ('D:/x', True), ('docs/a.txt', True), ('a\\b', True), ('example.com/page', False),
+                 ('docs.python.org/3/', False), ('how to cook', False), ('report.pdf', False))
+        for source, expected in paths:
+            with self.subTest(path=source):
+                self.assertEqual(classify.looks_like_path(source), expected)
         self.assertEqual(classify.split_sources(' a ; ;b;  '), ['a', 'b'])
         self.assertEqual(classify.basename('x/y\\z.txt'), 'z.txt')
 
@@ -54,3 +60,20 @@ class BatchClassification(AccessStandCase):
         self.assertEqual(answer.text.count('memo body'), 2, 'вложение по имени и вложение-фолбэк по последнему имени')
         self.assertEqual(len(self.codes(FAILED)), 1, 'провалилась только камера')
         self.assert_no_warnings(self.kernel, allowed=(FAILED,))
+
+
+class PathsNeverGoToSearch(AccessStandCase):
+    async def test_missing_path_is_not_a_search_query(self):
+        """Решение владельца 03.11: путь, которого нет, — «файла нет», а не запрос в поиск (локальное имя не утекает)."""
+        answer = await self.open(self.agent(), 'docs/secret_salaries.txt; ~/missing.txt')
+        self.assertIn('docs/secret_salaries.txt', answer.text)
+        self.assertNotIn('web_search', answer.meta.get('import') or '')
+        self.assertEqual(answer.text.count('it looks like a path'), 2)
+
+    def test_open_and_fetch_carry_an_export_mark(self):
+        """Решение владельца 03.11: метка вызова — все виды, что тул умеет (счёт с запасом)."""
+        for name in ('open', 'fetch'):
+            with self.subTest(tool=name):
+                tool = self.kernel.tools.kernel_find_tool_atomic(name, False)[0]
+                self.assertEqual(tuple(dict(tool.meta)['auto_export_mark']),
+                                 ('url', 'web_search', 'file', 'directory', 'inline'))
