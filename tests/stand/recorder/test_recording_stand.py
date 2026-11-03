@@ -293,16 +293,40 @@ class ReaderInArchiveTest(RecorderStandCase):
             self.assertEqual(getattr(labels, kit_name), getattr(kinds, kernel_name), kit_name)
 
 
-class RecordingStatusTest(RecorderStandCase):
-    """Надпись «Идёт запись трассы…» для верхней плашки окна (решение владельца 03.11): ключ `status` модели вкладки —
-    пока запись идёт; после стопа — `None`."""
+class RecordingBadgeTest(RecorderStandCase):
+    """Кнопка вкладки мигает, пока идёт запись (решение владельца 03.11; `badge.js`, навык `custom_tabs.md` §4в):
+    признак — ключ `recording` модели вкладки; `badge.js` по нему чередует «красный фон, белый значок» и обычный вид
+    каждые 500 мс, во время показа записи и без записи — кнопка как в tab.toml."""
 
-    async def test_status_follows_recording(self):
+    async def test_recording_key_follows_recording(self):
         model = self.module('model')
-        self.assertIsNone(model.get(model.STATUS))
+        self.assertIsNone(model.get(model.RECORDING))
         await self.call('recorder_start_recording')
-        status = model.get(model.STATUS)
-        self.assertEqual(status['text']['ru'], '● Идёт запись трассы…')
-        self.assertTrue(status['open_tab'])
+        self.assertIsNotNone(model.get(model.RECORDING))
         await self.call('recorder_stop_recording')
-        self.assertIsNone(model.get(model.STATUS))
+        self.assertIsNone(model.get(model.RECORDING))
+
+    def test_badge_blinks_by_recording_key(self):
+        import json
+        import os
+        from tests._support.world import ROOT, run_process, which
+        node = which('node')
+        if node is None:
+            self.skipTest('node не найден в PATH — badge.js не исполнялся')
+        path = os.path.join(ROOT, 'modules', 'recorder', '.gui', 'custom_tabs', 'timeline', 'badge.js')
+        script = (f"import {{ icon }} from {json.dumps('file://' + path)};\n"
+                  "const rec = { i: { v: 1, model: { recording: null } }, p: [{ v: 2, set: { recording: { name: 'x' } } }] };\n"
+                  "const idle = { i: { v: 1, model: { recording: { name: 'x' } } }, p: [{ v: 2, set: { recording: null } }] };\n"
+                  "console.log(JSON.stringify([icon(rec, null, 1000), icon(rec, null, 1700), icon(rec, null, 1499),\n"
+                  "  icon(rec, { module: 'recorder' }, 1000), icon(idle, null, 1000), icon(null, null, 1000)]));\n")
+        done = run_process([node, '--input-type=module', '-e', script], cwd=ROOT, capture_output=True, text=True,
+                           encoding='utf-8', timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        on, off, edge, viewing, idle, empty = json.loads(done.stdout)
+        self.assertEqual((on['background'], on['ink'], on['again_ms']), ('#ff3b30', '#ffffff', 500))
+        self.assertNotIn('background', off)
+        self.assertEqual(off['again_ms'], 300)
+        self.assertEqual(edge['again_ms'], 1)
+        self.assertIsNone(viewing)
+        self.assertIsNone(idle)
+        self.assertIsNone(empty)
