@@ -5,6 +5,8 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+import os
+
 from tests.stand.video_audio._support import VideoAudioStandCase
 
 TOOLS = ('audio_info', 'audio_keep_fragment', 'audio_delete_fragment', 'audio_convert', 'audio_concat', 'audio_merge',
@@ -90,3 +92,46 @@ class ToolsStand(VideoAudioStandCase):
         self.assertIn('spectrogram', text.text)
         (refusal,) = await self.answer('video_info', video=(self.wav(),))
         self.assertIn('is not a video', refusal.text)
+
+
+class FramesLimitSettingStand(VideoAudioStandCase):
+    """Предел кадров за вызов `video_frames` — настройка `[frames].max_per_call` (решение владельца 03.11), а не число в
+    коде: текущий файл настроек оператора (папка настроек пользователя) задаёт 4 — тело и описание тула берут 4; права
+    стоковой роли держат список времён на умолчании схемы."""
+
+    async def asyncSetUp(self):
+        from kernel.launch_config import LaunchConfiguration
+        from tests._support import world
+        from tests._support.settings import current_settings_path
+        folder = self.tmp_dir('va-frames-settings-')
+        path = current_settings_path(folder, 'video_audio')
+        world.makedirs(os.path.dirname(path))
+        world.write_text(path, '[frames]\nmax_per_call = 4\n')
+        self.OVERRIDES = {'launch': LaunchConfiguration(settings_dir=folder)}
+        await super().asyncSetUp()
+
+    async def test_the_body_and_the_description_take_the_setting(self):
+        self.assertEqual(self.state.SETTINGS.frames.max_per_call, 4)
+        found = self.kernel.tools.kernel_find_tool_atomic('video_frames', False)
+        self.assertIn('At most 4 frames per call', str(found[0].description))
+        mkv = self.golden('video.mkv', 'application/octet-stream')
+        frames = await self.answer('video_frames', video=(mkv,), times='0.5, 1, 1.5, 2')
+        self.assertEqual(len(frames), 4)
+        (refusal,) = await self.answer('video_frames', video=(mkv,), times='0.5, 1, 1.5, 2, 2.5')
+        self.assertIn('at most 4', refusal.text)
+
+    async def test_default_is_one_truth_for_settings_and_rights(self):
+        """`#@ default` и значение в `settings.toml` поставки, умолчание схемы и предел прав роли — одно число."""
+        import importlib
+        import tomllib
+        from tests._support import world
+        from tests.base import ROOT
+        schema = importlib.import_module('modules.video_audio.schema')
+        default = schema.FramesSettings().max_per_call
+        text = world.read_text(os.path.join(ROOT, 'modules', 'video_audio', 'settings.toml'))
+        self.assertEqual(tomllib.loads(text)['frames']['max_per_call'], default)
+        section = text.split('[frames]', 1)[1].split('\n[', 1)[0]
+        self.assertIn(f'#@ default = {default}\n', section)
+        self.assertIn('#@ help = { ru = ', section)
+        # Генератор берёт `modules.video_audio` — импорт после загрузки: пакет уже копия стенда.
+        self.assertEqual(importlib.import_module('tools.rights_trees.video_audio').FRAMES_PER_CALL, default)

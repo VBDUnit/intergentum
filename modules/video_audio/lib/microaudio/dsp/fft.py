@@ -65,7 +65,24 @@ def _transform(a, inverse, state=None):
         if i < j:
             a[i], a[j] = (a[j], a[i])
     tw = _twiddles(n, inverse)
-    length = 2
+    # первые две ступени без умножений: множители 1 и -+j
+    for i in range(0, n, 2):
+        u = a[i]
+        v = a[i + 1]
+        a[i] = u + v
+        a[i + 1] = u - v
+    if n >= 4:
+        rot = 1j if inverse else -1j
+        for i in range(0, n, 4):
+            u0 = a[i]
+            u1 = a[i + 1]
+            t0 = a[i + 2]
+            t1 = a[i + 3] * rot
+            a[i] = u0 + t0
+            a[i + 2] = u0 - t0
+            a[i + 1] = u1 + t1
+            a[i + 3] = u1 - t1
+    length = 8
     while length <= n:
         half = length >> 1
         step = n // length
@@ -112,8 +129,25 @@ def rfft(x, state=None):
     n = len(x)
     if not _is_pow2(n):
         raise ArgumentError('rfft: length %d is not a power of two (see zero_pad)' % n)
-    full = fft(x, state=state)
-    return full[:(n >> 1) + 1]
+    if n < 8:
+        full = fft(x, state=state)
+        return full[:(n >> 1) + 1]
+    m = n >> 1
+    # чётные отсчёты -- вещественная часть, нечётные -- мнимая: одно БПФ половинной длины
+    a = [complex(x[2 * i], x[2 * i + 1]) for i in range(m)]
+    _transform(a, inverse=False, state=state)
+    tw = _twiddles(n, False)
+    out = [0j] * (m + 1)
+    z0 = a[0]
+    out[0] = complex(z0.real + z0.imag, 0.0)
+    out[m] = complex(z0.real - z0.imag, 0.0)
+    for k in range(1, m):
+        zk = a[k]
+        zc = a[m - k].conjugate()
+        e = (zk + zc) * 0.5
+        o = (zk - zc) * -0.5j
+        out[k] = e + tw[k] * o
+    return out
 
 
 def irfft(X, n, state=None):

@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Генератор прав роли модуля видео и звука (`modules/video_audio/.roles/operator.md`, раздел `tools:`): настоящие
 ограничения каждого аргумента (решение владельца 02.11 «безобидных аргументов не бывает»; гайд сессии контент-модулей,
-шаблоны навыка `roles` §4а). Числа — из таблицы потолков модуля `modules/video_audio/limits.py`.
+шаблоны навыка `roles` §4а). Числа — из таблицы потолков модуля `modules/video_audio/limits.py`; предел кадров за вызов — умолчание настройки
+`[frames].max_per_call` (схема `modules/video_audio/schema.py`).
 
 Деревья строятся структурой (словари и списки) и печатаются блочным YAML движка утверждений: строки, которые прочитались
 бы не строкой или не тем текстом, — в двойных кавычках с экранированием (`\\x00`, `\\u2028`). Раздел `tools:` роли —
@@ -21,6 +22,13 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from modules.video_audio import limits as L  # noqa: E402  (корень репозитория — в пути выше)
+from modules.video_audio.schema import FramesSettings  # noqa: E402
+
+#: Времён в `times` у `video_frames` — не больше умолчания настройки `[frames].max_per_call` (одна правда: умолчание
+#: схемы, с ним сверяется `#@ default` в `settings.toml`). Роль — файл поставки: настройки оператора генератор не видит.
+#: Оператор поднял настройку — агент роли получает больше кадров только шагом `step` (право шага кадров не считает), а
+#: список времён право держит на умолчании; опустил — лишнее отказывает тело текстом.
+FRAMES_PER_CALL = FramesSettings().max_per_call
 
 ROLE = os.path.join(ROOT, 'modules', 'video_audio', '.roles', 'operator.md')
 
@@ -325,7 +333,7 @@ RIGHTS = (
     ('audio_dtmf', audio_input()),
     ('video_info', {'video': VIDEO, 'path': PATH}),
     ('video_frame', {'video': VIDEO, 'path': PATH, 'at': VIDEO_TIME, 'exact': FLAG, 'dest': dest(PNG_OUT)}),
-    ('video_frames', {'video': VIDEO, 'path': PATH, 'times': or_empty(times_list(L.VIDEO_SECONDS, L.FRAMES_PER_CALL)),
+    ('video_frames', {'video': VIDEO, 'path': PATH, 'times': or_empty(times_list(L.VIDEO_SECONDS, FRAMES_PER_CALL)),
                       **span(VIDEO_TIME), 'step': or_empty(decimal(*L.FRAME_STEP))}),
     ('video_storyboard', {'video': VIDEO, 'path': PATH, **span(VIDEO_TIME), 'count': integer(*L.STORYBOARD),
                           'dest': dest(PNG_OUT)}),

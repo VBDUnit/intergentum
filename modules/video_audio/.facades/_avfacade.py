@@ -583,12 +583,27 @@ def _флаг(значение, что):
     return значение
 
 
+def _да_нет_авто(значение, что):
+    """None — решает библиотека, иначе True/False."""
+    if значение is None:
+        return None
+    return _флаг(значение, что)
+
+
 def _текстовый_вид(milieu, mode, musical, notes, verbose, columns, min_freq, max_freq, group,
                    db_step, db_ceiling, peaks, peak_format, loudness, balance, onsets, tempo,
-                   fence, title, footer):
-    """Настроенный `TextSpectrogram` из параметров вызова (проверка — здесь, словами)."""
+                   fence, title, footer, profile="auto", tones_level=True, onset_list=None,
+                   bands_per_octave=None, width=None, pitch_events=False, loudness_line=None):
+    """Настроенный `TextSpectrogram` из параметров вызова (проверка — здесь, словами).
+
+    С microaudio 1.3.0: короткий профиль (`profile`), уровни тонов (`tones_level`), атаки в мс
+    (`onset_list`), полос на октаву (`bands_per_octave`), колонка стерео-корреляции (`width`),
+    события высоты (`pitch_events`), строка громкости и стерео-предупреждений
+    (`loudness_line`)."""
     if mode not in ("spectrum", "chroma"):
         _отказ("mode must be 'spectrum' or 'chroma'")
+    if profile not in ("auto", "music", "short"):
+        _отказ("profile must be 'auto', 'music' or 'short'")
     if peak_format not in (None, "note", "hz", "both"):
         _отказ("peak_format must be 'note', 'hz' or 'both'")
     вид = _ma.TextSpectrogram()
@@ -634,6 +649,17 @@ def _текстовый_вид(milieu, mode, musical, notes, verbose, columns, m
         вид.db_mode = "fixed"
         вид.db_ceiling = float(_число(db_ceiling, "db_ceiling"))
     вид.peak_format = peak_format
+    вид.profile = profile
+    вид.tones_level = _флаг(tones_level, "tones_level")
+    вид.pitch_events = _флаг(pitch_events, "pitch_events")
+    вид.onset_list = _да_нет_авто(onset_list, "onset_list")
+    вид.width = _да_нет_авто(width, "width")
+    вид.loudness_line = _да_нет_авто(loudness_line, "loudness_line")
+    if bands_per_octave is not None:
+        полос = _целое(bands_per_octave, "bands_per_octave")
+        if not 1 <= полос <= 48:
+            _отказ("bands_per_octave must be from 1 to 48")
+        вид.bands_per_octave = полос
     for имя, значение in (("title", title), ("footer", footer)):
         if значение is not None and not isinstance(значение, str):
             _не_тот_тип("%s must be text" % имя)
@@ -671,7 +697,13 @@ _ОПИСАНИЕ_ТЕКСТА = (
     "db_ceiling (fixed top in dBFS instead of the loudest cell), peaks (tones per row, 0 "
     "hides them), peak_format 'note', 'hz' or 'both', loudness, balance, onsets, tempo "
     "(False hides that part), fence (False drops the ```text block), title, footer ('' "
-    "removes them).")
+    "removes them). Short sounds (under 0.5 s) get a fine-time profile by itself: rows of 2 ms, "
+    "a small FFT window, the onsets listed in ms; profile='short' or 'music' forces one. Tones "
+    "carry their level ('1760:-3'; tones_level=False drops it); bands_per_octave (1-48) sets "
+    "the band density instead of columns; width=True adds the stereo correlation per row "
+    "(on by default for stereo); pitch_events=True lists pitch steps, glides and vibrato under "
+    "the grid; loudness_line puts the LUFS and stereo warnings in the header (on for up to "
+    "30 s); onset_list lists the onsets in ms.")
 
 
 # ═════════════════════════ кадры ═════════════════════════
@@ -1186,14 +1218,18 @@ class InputContainer:
                          db_ceiling: float = None, peaks: int = 3, peak_format: str = None,
                          loudness: bool = True, balance: bool = True, onsets: bool = True,
                          tempo: bool = True, fence: bool = True, title: str = None,
-                         footer: str = None, path: str = None) -> str:
+                         footer: str = None, path: str = None, profile: str = "auto",
+                         tones_level: bool = True, onset_list: bool = None,
+                         bands_per_octave: int = None, width: bool = None,
+                         pitch_events: bool = False, loudness_line: bool = None) -> str:
         self.milieu.organism.stress(1)
         с = self._живой()
         if _ma is None or not self._дорожки._звук or с.audio_status is not None:
             _отказ("this file has no sound that can be read here")
         вид = _текстовый_вид(self.milieu, mode, musical, notes, verbose, columns, min_freq,
                              max_freq, group, db_step, db_ceiling, peaks, peak_format, loudness,
-                             balance, onsets, tempo, fence, title, footer)
+                             balance, onsets, tempo, fence, title, footer, profile, tones_level,
+                             onset_list, bands_per_octave, width, pitch_events, loudness_line)
         кв = _строки_текста(self.milieu, rows, row_ms)
         кан = _целое(channel, "channel")
         начало = None if start is None else float(_число(start, "start"))
