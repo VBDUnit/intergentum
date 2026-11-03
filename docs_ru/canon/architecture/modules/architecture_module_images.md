@@ -51,7 +51,7 @@
 
 ## 6. Мультимодальный контент
 
-**Привносит тип «изображение».** Подсказки типов: сжатые — `image/png`, `image/jpeg`, `image/gif`, `image/bmp`, `image/dib` **[🔧 v26.112]**, `image/tga`, `image/qoi`, `image/pnm`, `image/pcx`, `image/x-icon`, `image/tiff`, `image/x-xbitmap`, `image/x-xpixmap`, `image/apng`; сырьё внутри конвейера — `image/bgra8`, `image/bgra16`, `image/gray8`, `image/gray16`; вектор на вход — `image/svg+xml`, `image/emf`, `image/wmf`. Порождает бинарные чанки с пикселями (сырьё) или сжатым потоком; многокадровые (gif, apng) несут в мете границы кадров по конвенции `043`. Обязательные анализаторы примерных токенов — `get_<подсказка>_tokens`, по одному на каждую подсказку выше (§9); читают размеры из заголовка. Подсказка типа ставится по расширению через модуль файлов, если он есть, иначе пустая; по содержимому подсказка **не** ставится — это дело распознавания (§11).
+**Привносит тип «изображение».** Подсказки типов: сжатые — `image/png`, `image/jpeg`, `image/gif`, `image/bmp`, `image/dib` **[🔧 v26.112]**, `image/tga`, `image/qoi`, `image/pnm`, `image/pcx`, `image/x-icon`, `image/tiff`, `image/x-xbitmap`, `image/x-xpixmap`, `image/apng`; сырьё внутри конвейера — `image/bgra8`, `image/bgra16`, `image/gray8`, `image/gray16`, **[🔧 v26.170: решение владельца 03.11]** а также float-сырьё **`image/gray32f`** и **`image/bgra32f`** (32 бита на канал, линейные значения любого диапазона — глубина, нормали, позиции, линейный свет; форматы либы `gray32f` / `bgra32f`; так отдаёт элементы рендера модуль трёхмерной графики); вектор на вход — `image/svg+xml`, `image/emf`, `image/wmf`. Порождает бинарные чанки с пикселями (сырьё) или сжатым потоком; многокадровые (gif, apng) несут в мете границы кадров по конвенции `043`. Обязательные анализаторы примерных токенов — `get_<подсказка>_tokens`, по одному на каждую подсказку выше (§9); читают размеры из заголовка. Подсказка типа ставится по расширению через модуль файлов, если он есть, иначе пустая; по содержимому подсказка **не** ставится — это дело распознавания (§11).
 
 ### `.inference_politics` — как готовить картинку под провайдера инференса
 
@@ -191,7 +191,7 @@ info    размеры, кадры, длительности
 
 svg (свой и из emf/wmf) показывается через `<img>` — очистка не нужна. Тело чанка кадр берёт общей операцией gui `gui.body` (крупное — окнами по `gui.info`; арх gui §8, v26.109), тип — по байтам в кадре.
 
-**Сырьё конвейера** (`image/bgra8` и родня) **показывается** (решение владельца 27.10): `api` бекенд-части отдаёт мету чанка (арх gui §8), бекенд показывает сырьё по размерам и формату из меты (`images.raw`, §15) — его подсказки входят в `types` манифеста.
+**Сырьё конвейера** (`image/bgra8` и родня; **[🔧 v26.170]** float-сырьё — после перевода в 8 бит `normalize`) **показывается** (решение владельца 27.10): `api` бекенд-части отдаёт мету чанка (арх gui §8), бекенд показывает сырьё по размерам и формату из меты (`images.raw`, §15) — его подсказки входят в `types` манифеста.
 
 **Ожидаемый отказ бекенда** (не картинка, вектор вместо растра, нет кадра, битый файл, сырьё без сведений о размере в мете `images.raw` или со сведениями, которые расходятся с телом **[🔧 v26.118]**) — ответ-структура `{error: код}`; кадр пишет человеку надпись по коду на языке интерфейса. Исключение — только поломка.
 
@@ -779,15 +779,15 @@ images.operator   «Оператор по картинкам»: 19 тулов о
 | `encoder_image_apng` | Encoder | кадры сырья → `image/apng` | `pool_only` | true | false | 40 / 100 | да |
 | `encoder_image_jpeg` | Encoder | сырьё → `image/jpeg` | `pool_only` | true | true | 40 / 100 | да |
 | `encoder_image_gif` **[🔧 v26.112]** | Encoder | сырьё (и кадры) → `image/gif`; сжатие без потерь и с потерями | `pool_only` | true | true | 40 / 100 | да |
-| `processor_image_apply` | Processor | сырьё → то же | `in_process_only` | — | true | 100 | нет |
-| `processor_image_fit` **[🔧 v26.150: решение владельца 30.10]** | Processor | **сырьё → сырьё** в пределах (стороны, площадь, вес сырья) | `pool_only` **[🔧 v26.112]** | — | true | 40 / 100 | да |
-| `converter_image_depth` | Converter | четыре пары «8 ↔ 16 бит»: `bgra8` ↔ `bgra16`, `gray8` ↔ `gray16` **[🔧 v26.112]** | `in_process_only` | true | true | 100 | нет |
-| `converter_image_colorspace` | Converter | четыре пары «цвет ↔ серое»: `bgra8` ↔ `gray8`, `bgra16` ↔ `gray16` **[🔧 v26.112]** | `in_process_only` | true | true | 100 | нет |
+| `processor_image_apply` | Processor | сырьё → то же (**[🔧 v26.170: решение владельца 03.11]** в том числе `gray32f` / `bgra32f`) | `in_process_only` | — | true | 100 | нет |
+| `processor_image_fit` **[🔧 v26.150: решение владельца 30.10]** | Processor | **сырьё → сырьё** в пределах (стороны, площадь, вес сырья; **[🔧 v26.170: решение владельца 03.11]** float-сырьё — тоже) | `pool_only` **[🔧 v26.112]** | — | true | 40 / 100 | да |
+| `converter_image_depth` | Converter | четыре пары «8 ↔ 16 бит»: `bgra8` ↔ `bgra16`, `gray8` ↔ `gray16` **[🔧 v26.112]**; **[🔧 v26.170: решение владельца 03.11]** float → целые: `gray32f` → `gray8`/`gray16`, `bgra32f` → `bgra8`/`bgra16` — параметр `mapping`: `normalize` (по умолчанию: диапазон значений кадра → 0…1) или `clamp` (0…1 как есть); обратно — целые → float (0…1) | `in_process_only` | true | true | 100 | нет |
+| `converter_image_colorspace` | Converter | четыре пары «цвет ↔ серое»: `bgra8` ↔ `gray8`, `bgra16` ↔ `gray16` **[🔧 v26.112]**; **[🔧 v26.170: решение владельца 03.11]** и `bgra32f` ↔ `gray32f` | `in_process_only` | true | true | 100 | нет |
 | `converter_image_to_ascii` **[🔧 v26.157: решения владельца 29–30.10]** | Converter | растровые форматы и сырьё → `text/plain` | `pool_only` | **true** | true | 40 / 100 | да |
 | `analyzer_image_is_content` **[🔧 v26.74: решение владельца 23.10]** | Analyzer | любой бинарный → `{'value', 'extensions'}` (семейство: подсказка формата или `image`) | `in_process_only` | false | — | — | нет (синхронный, только шапка) |
 | `analyzer_image_<формат>_is_content` для каждого сжатого формата из §6 **[🔧 v26.74: решение владельца 23.10]** | Analyzer | любой бинарный → `{'value', 'extensions'}` | `in_process_only` | false | — | — | нет (синхронный, только шапка) |
 | `analyzer_image_{width,height,area,frames,has_alpha}` | Analyzer | `image/*` → число | `in_process_only` | false | — | — | нет |
-| `get_<подсказка>_tokens` ×21 (имена ниже) | Analyzer | `image/*` → число токенов | `in_process_only` | false | — | — | нет |
+| `get_<подсказка>_tokens` ×23 (имена ниже; **[🔧 v26.170]** +2 float-сырья) | Analyzer | `image/*` → число токенов | `in_process_only` | false | — | — | нет |
 | `generator_image_{canvas,diagram,chart}` | Generator | структура (схема входа полностью) → `image/bgra8` | `in_process_only` | false | — | 10 / 100 / 100 | нет |
 | `processor_image_collage` **[🔧 v26.112]** **[🔧 v26.150: решение владельца 30.10]** | Processor | набор **сырья** → коллаж-сырьё, для анимаций — анимация | `pool_only` | — | true | 40 / 100 | да |
 | `processor_image_storyboard` **[🔧 v26.147: решение владельца 28.10]** | Processor | **[🔧 v26.150: решение владельца 30.10]** **сырьё → неподвижное сырьё**: кадры одной анимации по порядку строками в сетку, близкую к квадрату, под каждым подпись | `pool_only` | — | true | 40 / 100 | да |
@@ -805,6 +805,7 @@ images.operator   «Оператор по картинкам»: 19 тулов о
          get_image_x_xpixmap_tokens  get_image_apng_tokens
 сырьё    get_image_bgra8_tokens      get_image_bgra16_tokens
          get_image_gray8_tokens      get_image_gray16_tokens
+         get_image_gray32f_tokens    get_image_bgra32f_tokens      [v26.170]
 вектор   get_image_svg_xml_tokens    get_image_emf_tokens      get_image_wmf_tokens
 ```
 
@@ -853,7 +854,7 @@ images.operator   «Оператор по картинкам»: 19 тулов о
 | `image.is_content` | чанк хранит изображение любого поддержанного вида — по сигнатуре первых байтов (**[🔧 v26.74]** опирается на `analyzer_image_is_content`); сырьё — по подсказке и мете размеров | `value` | да | «{value} — изображение» | "{value} is an image" |
 | `image.is_{png,jpeg,gif,bmp,dib,tga,qoi,pnm,pcx,ico,tiff,xbm,xpm,apng,svg,emf,wmf}` | чанк хранит изображение указанного формата — по сигнатуре | `value` | да | «{value} — изображение {FMT}» | "{value} is a {FMT} image" |
 | `image.within_model_limits` **[🔧 v26.150: решение владельца 30.10]** | картинка в пределах модели: большая сторона, площадь и байты (у сырья — вес сырья, у закодированного — размер файла) не больше пределов `model.limits.image` (пусто — умолчания `[limits_image]`); формат не проверяет | значение — словарь политики инференса (`chunk`, `model`) | да | «картинка в пределах модели» | "the image is within the model limits" |
-| `image.is_raw` | чанк хранит несжатые пиксели (`image/bgra8`, `bgra16`, `gray8`, `gray16`), а не сжатый поток | `value` | да | «{value} — несжатые пиксели» | "{value} holds raw pixels" |
+| `image.is_raw` | чанк хранит несжатые пиксели (`image/bgra8`, `bgra16`, `gray8`, `gray16`; **[🔧 v26.170: решение владельца 03.11]** `gray32f`, `bgra32f`), а не сжатый поток | `value` | да | «{value} — несжатые пиксели» | "{value} holds raw pixels" |
 | `image.is_vector` | векторное изображение (svg, emf, wmf) | `value` | да | «{value} — векторное изображение» | "{value} is a vector image" |
 | `image.is_raster` | растровое изображение | `value` | да | «{value} — растровое изображение» | "{value} is a raster image" |
 

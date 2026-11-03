@@ -4,14 +4,15 @@
 
 Порядок канона: `camera[:id]` → камера; схема `…://` → адрес; голое видимое имя чанка беседы → вложение; существующий
 путь → файл или папка (это решает модуль файлов дочерними тулами — `fanout.py`); путь не существует, а его последнее
-имя — видимое имя вложения → вложение; строка «похожа на домен» без пробелов → адрес `https://`; иначе → поиск.
+имя — видимое имя вложения → вложение; явный путь (`/`, `./`, `../`, `~`, `C:` с обратной косой, обратная косая, косая при первом куске
+без признаков домена) → «файла нет», в поиск НЕ уходит (решение владельца 03.11); строка «похожа на домен» без
+пробелов → адрес `https://`; иначе (обычная фраза) → поиск.
 
-Вложение ищется по канону области родословной вызывающего (тот же канон, что у подмены аргументов-вложений
-распознавателем и у `open_attachment`): лента вызывающего, затем его эмиттер и выше, в пределах комнаты; ближайший —
-свежие сообщения раньше старых, нижняя лента раньше верхней; имя сравнивается целиком, побайтно."""
+Вложение ищется восходящим поиском ядра по видимому имени чанка — так же, как подмена аргументов-вложений
+распознавателем и `open_attachment`: лента вызывающего, затем предки в пределах комнаты; ближайший."""
 import re
 
-from kernel.entities.activity import RoomActivity
+from kernel.entities.predicates import MessagePredicate, SearchOptions
 
 KIND_URL = 'url'
 KIND_SEARCH = 'web_search'
@@ -60,6 +61,18 @@ def basename(source):
     return source[cut + 1:]
 
 
+#: Явный признак пути (решение владельца 03.11): корень `/`, `./`, `../`, домашняя `~`, буква диска `C:\` / `C:/`.
+_EXPLICIT_PATH = re.compile(r'(?:/|\./|\.\./|~|[A-Za-z]:[\\/])')
+
+
+def looks_like_path(source):
+    """Строка — путь, а не адрес и не запрос (решение владельца 03.11: локальный путь в поиск не уходит никогда):
+    явный признак пути, обратная косая, или косая черта при первом куске без признаков домена (`docs/a.txt`)."""
+    if _EXPLICIT_PATH.match(source) or '\\' in source:
+        return True
+    return '/' in source and not looks_like_domain(source)
+
+
 def looks_like_domain(source):
     """Строка без пробелов, похожая на адрес без схемы (`example.com`, `docs.python.org/3/`)."""
     return _DOMAIN.fullmatch(source) is not None
@@ -69,22 +82,12 @@ def as_url(source):
     return HTTPS + source
 
 
-# CANON-QUESTION: ТЗ §3.2 велит читать вложение через лентовую точку `/mnt/feed/<имя>` тулом `read_binary_file`, но
-# `/mnt/feed` ребёнка — лента его эмиттера (этого тула), не беседы агента; здесь — канон области родословной
-# (справблок §1), как у распознавателя и `open_attachment`. Отчёт захода, «Вопросы архитектору».
 def find_inline(ctx, activity, name):
     """Чанк беседы с видимым именем `name` в области родословной вызывающего — или `None`. `activity` — своя
-    инструментальная активность: вызывающий — её эмиттер."""
-    if not name or has_path_separator(name):
+    инструментальная активность: вызывающий — её эмиттер. Поиск — восходящий поиск ядра
+    (`kernel_find_message_ascending_atomic`: лента вызывающего, затем предки в пределах комнаты; ближайший)."""
+    if not name or has_path_separator(name) or activity.emitter_id is None:
         return None
-    room = activity.room_id
-    current = ctx.kernel_find_activity_atomic(activity.emitter_id) if activity.emitter_id is not None else None
-    while current is not None and not isinstance(current, RoomActivity) and current.room_id == room:
-        for message in reversed(ctx.kernel_get_feed_snapshot_non_atomic(current.id).messages):
-            for chunk in message.chunks:
-                if chunk.visible_name == name:
-                    return chunk
-        if current.is_root or current.emitter_id is None:
-            break
-        current = ctx.kernel_find_activity_atomic(current.emitter_id)
-    return None
+    predicate = MessagePredicate(chunk_name=name)
+    found = ctx.kernel_find_message_ascending_atomic(activity.emitter_id, predicate, SearchOptions())
+    return predicate.matching_chunk(found[1]) if found is not None else None

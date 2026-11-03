@@ -24,6 +24,10 @@ TEXTS = {
     'empty': {'ru': '(пусто)', 'en': '(empty)'},
 
     # --- почему источник не добыт ---
+    'no_such_path': {'ru': 'файла или папки «{path}» нет; это похоже на путь, поэтому в поиск строка не отправлена (адрес '
+                           'сайта пишите со схемой: https://…)',
+                     'en': 'there is no file or folder «{path}»; it looks like a path, so the string was not sent to the '
+                           'search (write a site address with its scheme: https://…)'},
     'too_long': {'ru': 'источник длиннее {limit} символов', 'en': 'the source is longer than {limit} characters'},
     'camera': {'ru': 'камера недоступна: модуля периферии нет', 'en': 'the camera is not available: there is no '
                                                                        'peripherals module'},

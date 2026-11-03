@@ -48,6 +48,12 @@ import { isServiceMessage } from './chunks.js';
 const GROUP_TEXT = { role: feedTexts.groupRole, skill: feedTexts.groupSkill };
 function feedGroup(lm) {
   const g = lm && lm.meta && lm.meta.group;
+  if (g && g[0] === 'call') {
+    // блок вызова (feed-model.js): [код, имена тулов, id сообщения-вызова, ждёт ли ответа]; ключ — по сообщению:
+    // соседние вызовы — разные блоки
+    const [, names, owner, pending] = g;
+    return { key: `call|${owner}`, title: () => (t(names.includes(', ') ? feedTexts.groupCalls : feedTexts.groupCall, { name: names }).trim() + (pending ? '…' : '')) };
+  }
   if (!g || !GROUP_TEXT[g[0]]) return null;
   const [code, name] = g;
   return { key: `${code}|${name}`, title: () => t(GROUP_TEXT[code], { name: code === 'role' ? roleTitle(name) : name }) };

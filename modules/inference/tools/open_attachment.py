@@ -11,6 +11,7 @@
 что вложение этой модели не открыть.
 
 Снапшот-контракт — рестарт (чтение и конвертация идемпотентны); таймаут — 3600 с (`APPENDIX_tool_timeouts`)."""
+from kernel.entities.predicates import MessagePredicate, SearchOptions
 from kernel.multimodal import EffectorRouteError
 from kernel.tools import ToolArgument
 from modules.inference import state
@@ -36,36 +37,28 @@ DESCRIPTOR = dict(
 )
 
 
-def _feeds(ctx, tool_activity, file_id):
-    """`(имя, ленты по порядку поиска)`: префикс задаёт ленту точно, без префикса — родословная агента вверх."""
+def _find(ctx, tool_activity, file_id):
+    """Чанк вложения восходящим поиском ядра (`kernel_find_message_ascending_atomic`): префикс ленточной точки задаёт
+    ленту точно (только она), без префикса — родословная агента вверх в пределах комнаты; ближайший — свежие сообщения
+    раньше старых, своя лента раньше предков."""
+    name, start, options = file_id, tool_activity.emitter_id, SearchOptions()
     if file_id.startswith(FEED_PREFIX):
-        return file_id[len(FEED_PREFIX):], (tool_activity.emitter_id,)
-    for prefix in OWN_PREFIXES:
-        if file_id.startswith(prefix):
-            return file_id[len(prefix):], (tool_activity.id,)
-    feeds = []
-    current = ctx.kernel_find_activity_atomic(tool_activity.emitter_id)
-    while current is not None:
-        feeds.append(current.id)
-        if current.is_root or current.emitter_id is None:
-            break
-        current = ctx.kernel_find_activity_atomic(current.emitter_id)
-    return file_id, tuple(feeds)
-
-
-def _find(ctx, feeds, name):
-    for feed in feeds:
-        for message in ctx.kernel_get_feed_snapshot_non_atomic(feed).messages:
-            for chunk in message.chunks:
-                if chunk.visible_name == name:
-                    return chunk
-    return None
+        name, options = file_id[len(FEED_PREFIX):], SearchOptions(stop_at_start=True)
+    else:
+        for prefix in OWN_PREFIXES:
+            if file_id.startswith(prefix):
+                name, start, options = file_id[len(prefix):], tool_activity.id, SearchOptions(stop_at_start=True)
+                break
+    if not name:
+        return None
+    predicate = MessagePredicate(chunk_name=name)
+    found = ctx.kernel_find_message_ascending_atomic(start, predicate, options)
+    return predicate.matching_chunk(found[1]) if found is not None else None
 
 
 async def body(file_id):
     ctx = state.CTX
-    name, feeds = _feeds(ctx, ctx.kernel_get_current_activity_atomic(), file_id)
-    chunk = _find(ctx, feeds, name)
+    chunk = _find(ctx, ctx.kernel_get_current_activity_atomic(), file_id)
     if chunk is None:
         return f'Attachment {file_id} not found in this conversation or above it.'
     text = getattr(chunk, 'text', None)

@@ -141,11 +141,13 @@ async def _probe(activity, job, probing):
                 return
         except calls.ChildRefusal:
             pass                       # проверить путь нельзя — дальше по канону: вложение, домен, поиск
-    # CANON-QUESTION: путь, которого нет, по канону (справблок §1 «иначе → web_search») уходит в поиск — локальный
-    # адрес вида «docs/report.txt» становится запросом в сеть; отчёт захода, «Вопросы архитектору».
     chunk = classify.find_inline(state.CTX, activity, classify.basename(job.text))
     if chunk is not None:
         job.kind, job.chunk = classify.KIND_INLINE, chunk
+    elif classify.looks_like_path(job.text):
+        # Путь, которого нет, — не запрос в сеть (решение владельца 03.11): локальное имя в поиск не утекает.
+        job.kind = classify.KIND_FILE
+        job.fail(texts.text('no_such_path', path=job.text))
     elif classify.looks_like_domain(job.text):
         job.kind, job.address = classify.KIND_URL, classify.as_url(job.text)
     else:
@@ -164,11 +166,8 @@ async def classify_all(activity, jobs):
 
     async def probe(job):
         await _probe(activity, job, refused is None)
-        if refused is not None and job.kind == classify.KIND_SEARCH and classify.has_path_separator(job.text):
-            # Путь, который нечем проверить (нет модуля файлов или права): в поиск его не отдаём — локальный адрес
-            # не запрос в сеть (арх §3: «нет files → локальные недоступны»).
-            job.kind = classify.KIND_FILE
-            job.fail(refused)
+        if refused is not None and job.kind == classify.KIND_FILE and job.failure is not None:
+            job.failure = refused  # путь нечем проверить (нет модуля файлов или права): причина — поставщик недоступен
     await each(pending, probe)
 
 

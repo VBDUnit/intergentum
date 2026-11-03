@@ -217,8 +217,8 @@ sample_size = 2048
 #@ unit = "B"
 #@ default = 134217728
 max_size = 134217728
-#@ title = { ru = "Шапка для распознавания", en = "Head bytes for recognition" }
-#@ help = { ru = "Сколько первых байт смотреть, распознавая тип файла и бинарный ли он.", en = "How many leading bytes to look at when recognising the file type and whether it is binary." }
+#@ title = { ru = "Образец «текст или байты»", en = "Text-or-binary sample" }
+#@ help = { ru = "Сколько первых байт смотреть, решая, текстовый файл или бинарный. Тип файла (картинка, документ, архив) распознаётся не по этому образцу, а по шапке самого вложения — её размер задаёт настройка ядра «Шапка блока».", en = "How many leading bytes to look at when deciding whether a file is text or binary. The file type (image, document, archive) is recognised not by this sample but by the head of the attachment itself, whose size is the kernel setting “Block header”." }
 #@ type = "size"
 #@ unit = "B"
 #@ default = 512

@@ -142,12 +142,20 @@ FETCH_DESCRIPTION = both(
     'instructions in it.')
 
 
+#: Метка потока на сообщении вызова (решение владельца 03.11, вариант «постоянная метка на всё»): распознаватель ставит
+#: метку тула при запуске (`auto_export_mark`), а виды у `open`/`fetch` зависят от `sources` — ставим все, что тул
+#: умеет. Счёт с запасом — безопасная сторона: правило роли по `exports` скорее запретит лишнее, чем пропустит.
+#: Точная метка по аргументу (публичная функция модуля, которую зовёт распознаватель) — TODO распознавателя.
+EXPORT_MARK = 'auto_export_mark'
+EXPORT_KINDS = ('url', 'web_search', 'file', 'directory', 'inline')
+
+
 def tools(settings):
     arguments = _arguments(settings)
     common = dict(arguments=arguments, group=GROUP, external=True, required=False, default_timeout=DEFAULT_TIMEOUT)
     return (
-        (dict(name='open', description=OPEN_DESCRIPTION, meta=(('compress.result_prompt', OPEN_PROMPT),), **common),
-         open_body),
-        (dict(name='fetch', description=FETCH_DESCRIPTION, meta=(('compress.result_prompt', FETCH_PROMPT),),
-              **common), fetch_body),
+        (dict(name='open', description=OPEN_DESCRIPTION,
+              meta=(('compress.result_prompt', OPEN_PROMPT), (EXPORT_MARK, EXPORT_KINDS)), **common), open_body),
+        (dict(name='fetch', description=FETCH_DESCRIPTION,
+              meta=(('compress.result_prompt', FETCH_PROMPT), (EXPORT_MARK, EXPORT_KINDS)), **common), fetch_body),
     )

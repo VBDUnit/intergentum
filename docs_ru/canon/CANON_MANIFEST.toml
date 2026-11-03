@@ -60,7 +60,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "6f9c332e5acb419236177b8bf1706de5"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "5d69a2a691217ab65faae839e953c90c"
-"docs_ru/canon/architecture/modules/architecture_module_images.md" = "1b1a840587e5dab529a65ea229304292"
+"docs_ru/canon/architecture/modules/architecture_module_images.md" = "64ab1b0b5fd465e5ca54e8368a9f441b"
 "docs_ru/canon/architecture/modules/architecture_module_inference.md" = "40fb6d202ac0a5ac2c8ad40e75fafa04"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "612ae2f7eebfe9c8c430a6ee6f214af7"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "a3b97bd32d9142fc370293d312bce89e"
@@ -80,7 +80,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "dc5250e93e86a05377e0031606c35968"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "2f0df760f528637c30acadae035e2aae"
-"docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "8eba643d774f24c6c3b8b2dc8176b728"
+"docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "9e5f37f0810943fccff9e1a50c5a194d"
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "b7c0c44cb9646a09cb995ba96a054ff6"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "cbe8adbc1b1d264f1fed594827b5947d"
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "f6b79da569b3fe6822597a6b3c619deb"
@@ -109,7 +109,7 @@
 "docs_ru/canon/concept/kernel/concept_085_generation_sync.md" = "5b6b3bf62517cf490ad60c456ffb64a8"
 "docs_ru/canon/concept/kernel/concept_090_snapshots.md" = "992986ccccf9ca40e1f855b7d1869798"
 "docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "b7b3825225e7cd96bf9152258284cd7b"
-"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "f021c57ed2c51b201d109ffa7f1601ff"
+"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "b99ee214c446d8503b83aac40463283a"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "ea928cdcb81892655c71685fdd8cf006"
 "docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "adaa6cb30d09c140a623ca1b44b725e1"
@@ -1088,4 +1088,14 @@ files = 155
 [[history]]
 date = "2026-11-03"
 verdict = "v26.169: решение владельца 03.11 — инференс: окно модели неизвестно → None (get_context_window, get_child_context_window); context_window_known; предзагрузка списков моделей с первого агента; inference.models_warm_failed"
+files = 155
+
+[[history]]
+date = "2026-11-03"
+verdict = "v26.170: решение владельца 03.11 — картинки: float-сырьё image/gray32f и image/bgra32f (обработчик, доводчик, конвертеры глубины и цвета, анализаторы токенов, is_raw, просмотрщик; 120 images.raw)"
+files = 155
+
+[[history]]
+date = "2026-11-03"
+verdict = "v26.171: решение владельца 03.11 — safe_shell: аргумент paths у run_shell_command и правила доступа к файлам (как у TyphonHeavy) — канон приведён к коду"
 files = 155
