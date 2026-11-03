@@ -75,8 +75,8 @@ export const dropTexts = defineTexts('drop', {
 
 // режиссёр камеры (views/graph/director.js): кнопка и субтитры — на языке интерфейса; {a}, {b} — подписи активностей
 export const directorTexts = defineTexts('director', {
-  button: { en: 'Director: the camera watches the work of agents and tools on its own\nTouch the camera — it turns off',
-            ru: 'Режиссёр: камера сама обозревает работу агентов и тулов\nТронете камеру — выключится' },
+  button: { en: 'Director: the camera watches the work of agents and tools on its own\nTurns off if you move the camera',
+            ru: 'Режиссёр: камера сама обозревает работу агентов и тулов\nВыключается, если сдвинуть камеру' },
   // в мире одна активность — GUI
   guiOnly:  { en: 'The system is waiting for the user', ru: 'Система ждёт пользователя' },
   // мир был из одной активности — родилась новая (первый новенький)

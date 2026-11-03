@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Тексты модуля для агента на двух языках (навык tools §9а: тул сам ничего не переводит — словарь и язык системы).
+Язык — глобальная переменная `kernel_language`; нет текста на языке — английский. Адреса в оповещения не попадают
+(арх §14а, Redaction) — в тексты для агента попадают: агент сам их и назвал."""
+from modules.universal_access import state
+
+LANGUAGE_VARIABLE = 'kernel_language'
+DEFAULT_LANGUAGE = 'en'
+
+TEXTS = {
+    # --- отказы по вине вызвавшего ---
+    'no_sources': {'ru': 'источников нет: sources — источники через «;» (адрес, путь, папка, имя вложения, запрос).',
+                   'en': 'there are no sources: sources are sources separated by «;» (an address, a path, a folder, '
+                         'an attachment name, a query).'},
+    'bad_number': {'ru': '{name} — целое число больше нуля, получено «{value}».',
+                   'en': '{name} must be a whole number above zero, got «{value}».'},
+    'bad_flag': {'ru': '{name} — true или false, получено «{value}».',
+                 'en': '{name} must be true or false, got «{value}».'},
+
+    # --- секции ответа ---
+    'header': {'ru': '[источник {number}: {kind} — {address}]', 'en': '[source {number}: {kind} — {address}]'},
+    'failed': {'ru': '[источник не добыт: {reason}]', 'en': '[the source was not obtained: {reason}]'},
+    'empty': {'ru': '(пусто)', 'en': '(empty)'},
+
+    # --- почему источник не добыт ---
+    'too_long': {'ru': 'источник длиннее {limit} символов', 'en': 'the source is longer than {limit} characters'},
+    'camera': {'ru': 'камера недоступна: модуля периферии нет', 'en': 'the camera is not available: there is no '
+                                                                       'peripherals module'},
+    'no_roles': {'ru': '{what} недоступны: нет модуля ролей, чтобы выдать право на вызов {tool}',
+                 'en': '{what} are not available: there is no roles module to grant the right on the call {tool}'},
+    'no_tool': {'ru': '{what} недоступны: нет тула {tool}', 'en': '{what} are not available: there is no tool {tool}'},
+    'what_url': {'ru': 'сетевые источники', 'en': 'network sources'},
+    'what_local': {'ru': 'локальные источники', 'en': 'local sources'},
+    'what_search': {'ru': 'поисковые запросы', 'en': 'search queries'},
+    'not_picked': {'ru': 'вызов {tool} никто не подхватил (нет модуля распознавания вызовов тулов)',
+                   'en': 'nobody picked up the call {tool} (there is no tool call recognition module)'},
+    'not_started': {'ru': '{tool} не запущен: {answer}', 'en': '{tool} did not start: {answer}'},
+    'tool_said': {'ru': '{tool}: {answer}', 'en': '{tool}: {answer}'},
+
+    # --- извлечение ---
+    'no_extractor': {'ru': '[формат {type}: извлекателя нет среди установленных модулей — содержимое как есть]',
+                     'en': '[format {type}: no extractor among the installed modules — the content as is]'},
+    'unknown_type': {'ru': '[тип содержимого {name} не распознан — содержимое как есть]',
+                     'en': '[the content type of {name} is not recognized — the content as is]'},
+    'extract_failed': {'ru': '[извлечь {type} не удалось: {error} — содержимое как есть]',
+                       'en': '[extracting {type} failed: {error} — the content as is]'},
+
+    # --- лимиты ---
+    'cut': {'ru': '[урезано: лимит {limit}]', 'en': '[cut: limit {limit}]'},
+    'dropped': {'ru': '[вложение {name} не вошло: лимит {limit}]', 'en': '[attachment {name} left out: limit {limit}]'},
+}
+
+
+def language():
+    found, value = state.CTX.kernel_global_try_get_atomic(LANGUAGE_VARIABLE)
+    return value if found and value in ('ru', 'en') else DEFAULT_LANGUAGE
+
+
+def text(key, **values):
+    entry = TEXTS[key]
+    return entry.get(language(), entry[DEFAULT_LANGUAGE]).format(**values)
+
+
+def both(ru, en):
+    """Описание для регистрации — словарь языков (`ru` и `en` обязательны)."""
+    return {'ru': ru, 'en': en}

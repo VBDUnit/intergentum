@@ -23,7 +23,7 @@ critical = false
 "assertions/archive.py" = "93eb29cb25cef36a5e2ceeee8ed4b476"
 "effectors/common.py" = "f5f286bb34447774242a304d96c5291c"
 "effectors/inspect.py" = "300111c3190587582ce58cbcab222612"
-"effectors/pack.py" = "710a6cf21adfb5c252a2db6bc310dad3"
+"effectors/pack.py" = "726dbb00f485543b1435a6214361d429"
 "effectors/recognize.py" = "d087deec9b37e289594895cf90f1af0b"
 "engine.py" = "9e95574974c860c2b303282ea79d858c"
 "formats.py" = "2b327c51cad9b7ce5cb0087cd9bcd2e0"
@@ -363,6 +363,32 @@ critical = false
 "tools/draw.py" = "b1f95cf83ca80086f474c215768b2cbe"
 "tools/read.py" = "5309bc9bdb9347eea2c72aa505ecabbd"
 "tools/render.py" = "1479e3230db4221254f90e2801fe6c5f"
+
+[download]
+critical = false
+
+[download.files]
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"common.py" = "bc7cc51f27a0014112ad045764ecdaab"
+"disk.py" = "3f7996b1d1d44222c44b85ef402f266d"
+"http_stream.py" = "82a8efdb8e3d42468c7a552758a6fa9d"
+"info.py" = "4ce8c5bc36e81e0af7a60a9c1e291003"
+"inline.py" = "6072875820750b100b7ba57f03aefef5"
+"launch.py" = "40ad6b1c07424a9088829b2db76dbb5a"
+"main.py" = "9bce409e6aa8471d3496a167f650da54"
+"progress.py" = "0d5a302ec902ce5d5e32126cd1967605"
+"schema.py" = "812abb5851bf81b8b1ffa965fbe98a70"
+"settings.toml" = "84d8b7f2d50f7f90883dadd056d5a4b3"
+"snapshot.py" = "22176d18a536ea64a6743fd631994416"
+"state.py" = "e96858e96e6e11d062652b9c0e4eb073"
+"texts.py" = "16ce9c325bf3551d00368c2174d51d4c"
+"to_file.py" = "06658398de5dabe965a0a37086f16c80"
+"tools/__init__.py" = "437b1a8e46edb9e798ad03078382411b"
+"tools/common.py" = "87150f6b9ba2f019533ddef94e17ee4f"
+"tools/download.py" = "461426a6c8c0aa372c9a79819c3a7155"
+"tools/info.py" = "8e1b10e05223600e12072f576b20f60c"
+"tools/inline.py" = "2ee9587244fa2d3025cd0ac5f0e6fba7"
+"urls.py" = "38b9afe24a0949739152019f2fd5bff3"
 
 [files]
 critical = true
@@ -732,13 +758,13 @@ critical = true
 "frontend/src/views/graph/hidden-sync.js" = "4487e9efc6e174a3af0ccc61f5a35340"
 "frontend/src/views/graph/in-view.js" = "df7e126b37ea8e0cda1cb699407d1be0"
 "frontend/src/views/graph/key-zoom.js" = "81a76838c6a84bbede132ccbec63d1af"
-"frontend/src/views/graph/link-draw.js" = "ef9c10bfcb0743d46b47a4b47ba41fc2"
+"frontend/src/views/graph/link-draw.js" = "03625ed68da205c69b0bc29ea349e6c6"
 "frontend/src/views/graph/links-layer.js" = "b4a8a1e4ef6f67114771ed40ccbc58cd"
 "frontend/src/views/graph/nav-hint.js" = "79d34eadd149e20101e6e7575c59d990"
 "frontend/src/views/graph/node-content.js" = "9db0ac5436eb504799c8f3da8c6f8075"
 "frontend/src/views/graph/node-highlight.js" = "8bec47b5d082a07d1c6f4defdfddec52"
 "frontend/src/views/graph/sound.js" = "31894f2267b1857439739090e86af68b"
-"frontend/src/views/graph/texts.js" = "95acf583499beb56b00de4ac62709275"
+"frontend/src/views/graph/texts.js" = "865f92868d0ea464d4c76ddb3b7e4d09"
 "frontend/src/views/graph/tool-view-data.js" = "673dc9adcedd21c78273f249ea5e369a"
 "frontend/src/views/graph/tool-views.js" = "830a13e523d1e1ea0014ed1e70e04c6b"
 "frontend/src/views/placeholder/clock-stats-view.js" = "f8e9bd25f4898adc353e9d0800ffd6b0"
@@ -1475,11 +1501,18 @@ critical = false
 "breakpoints/base.py" = "049153b20e659e9d42a93cfbeaf5a124"
 "breakpoints/kinds.py" = "63fef7689711be741394f3f0db2185a7"
 "breakpoints/manager.py" = "2ef4c68ec49e34f67327a67fa1980335"
+"external_environment/trace_kit/feed.py" = "dfbe87cfa0c90be509802e8f4ea19c69"
+"external_environment/trace_kit/frames.py" = "448f4ef3a2a58d3fbfbfdc9873b6731a"
+"external_environment/trace_kit/labels.py" = "0ab633bc9e66c76b0164656e6dc85f33"
+"external_environment/trace_kit/README.en.md" = "07b5c3355db67444aaac018ff22a830a"
+"external_environment/trace_kit/README.md" = "0b48d6c728b12bbe806591ef55223821"
+"external_environment/trace_kit/stats.py" = "6f5489d77e7c1187d76ed9dd028e8f5f"
+"external_environment/trace_kit/world.py" = "a625583aaa11f932b37e672c7ccf15cc"
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "handlers/lifecycle.py" = "87a58a5af1e9234330ee7bf0b672a63f"
 "main.py" = "a4ea3b4371de18cfe21c4a551435caaa"
 "model.py" = "bce7df28ccfeb38c4917f53f51b429aa"
-"pack.py" = "6829638037189675048f19049d3c1644"
+"pack.py" = "b529e94529697484abc3c002b8102d26"
 "playback.py" = "fe248d8e01c272c22444542420322965"
 "public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "public/api.py" = "7c453aaf8e0d999a34c77b177a9d12b5"
@@ -1628,6 +1661,30 @@ critical = true
 "texts/ru.toml" = "edf76a41214c76ae3cf1845159941037"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/run.py" = "aa174402db44c2504e5616dc705ae233"
+
+[search]
+critical = false
+
+[search.files]
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"handlers/lifecycle.py" = "a22352bc79b649692be5f50868958164"
+"main.py" = "14bcd1f94c3f1fcd5665ee6c6fe56907"
+"provider_ctx.py" = "1e5af153e4c3006c9a8ec87a780bc912"
+"providers/duckduckgo.py" = "cf534ae35efba59cf7a15c3edea3f005"
+"public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"public/api.py" = "b069e526d22a820937aecaff53df89e8"
+"registry.py" = "972be56f2075e050d2e7518e4dbdcd12"
+"runner.py" = "e760b31953f83059e586f747ac177247"
+"schema.py" = "ac8e381a37d6db9640b342227796270a"
+"settings.toml" = "5c2442231c534334e544cb9e54646931"
+"snapshot.py" = "07f84e7ac2ff7933d1cbe520f65b3702"
+"state.py" = "ecdcbb79ab1541e0c0caa6bda7c3757e"
+"texts.py" = "bc12e24be9beb6dd363058e3a89312c2"
+"TODO.md" = "16b253c0190f70dfcac0e366ce9d6bdb"
+"tools/__init__.py" = "8793011eaa3850a925a274704213435a"
+"tools/web_search.py" = "fb15c716e552b99506c5ba9db3cfb0c8"
+"types.py" = "69a1919f5a01bd2b4bc86d01e6d29e3b"
 
 [shell_commands]
 critical = true
@@ -1878,6 +1935,44 @@ critical = true
 "tools/calculate.py" = "029c2770e82e4787ec27d01f459a1277"
 "tools/common.py" = "b900a8321b76d0a18748bc4aeaaf3a53"
 "tools/regex.py" = "3d7b5de55f5f05a7b76510bf51d36c76"
+
+[universal_access]
+critical = false
+
+[universal_access.files]
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"assemble.py" = "ea15807cb6a8f5b303222ea6eb558abe"
+"calls.py" = "19cdcf417b0adaef61bfe9d4ab274aa0"
+"classify.py" = "46a8ad29fcde4f992ac8d65aacf86210"
+"effectors/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"effectors/html.py" = "9a77f21f4b190219a022ecf7d7fe1ef1"
+"extract.py" = "fe2627f92b598e9f81ac3848fc3b5ba1"
+"fanout.py" = "037a4c55fd611a8af2d2f1dba24eea0b"
+"lib/html_to_md/__init__.py" = "a00e1e15a0c635b4bdbae534b9c37f53"
+"lib/html_to_md/_contract.py" = "7613338fcd240a237e302a21ce759a5d"
+"lib/html_to_md/_dom.py" = "dbf5bd924e01e72763c8d61216029132"
+"lib/html_to_md/_encoding.py" = "ae7d41e4dc13086e71e552132bff6ba7"
+"lib/html_to_md/_extract.py" = "31305e66c682903d9a97342eb2773dc8"
+"lib/html_to_md/_fetch.py" = "5de2484bc691ad32bd44aa4c10c0857a"
+"lib/html_to_md/_images.py" = "98dfbf1ee719f621798db5105095bb6a"
+"lib/html_to_md/_meta.py" = "44ff7b38f208f9d8543eab4ff4f99fe5"
+"lib/html_to_md/_patterns.py" = "a91f17946dd98e63cc935e635479b186"
+"lib/html_to_md/_pipeline.py" = "c390de40cec7ded569a3368866386301"
+"lib/html_to_md/_render.py" = "9df49438f55bc4d9268e5d8707792f89"
+"lib/html_to_md/_safe.py" = "010f2a0b0dcf2798d34d95827aef8d06"
+"lib/html_to_md/_srcset.py" = "75171187ecb219b356f399ba7f3f612a"
+"lib/html_to_md/_util.py" = "c8fdaacb263a0f6fd21a780b31b766e4"
+"lib/html_to_md/host.py" = "b35b6ff195ac1ca4ec8806b2a97d6872"
+"lib/html_to_md/host_default.py" = "b8c247e6b581e5b7cc1b8850af4f7489"
+"lib/html_to_md/LIB.toml" = "81e550b3fa2d23716869e703c4044d8c"
+"main.py" = "d6881b98c13ce7d576a38aff00b96820"
+"schema.py" = "af1b2c4955e608181a96960d58119b07"
+"settings.toml" = "0c3f44d5c861db201165450278ac21be"
+"snapshot.py" = "6ade200b3544e8d05dd601ec450e5c76"
+"state.py" = "baf4754e9bc2cbe1a6870b9017948c70"
+"texts.py" = "837a4d7e3834de60a22b65bae0dace21"
+"tools/__init__.py" = "ce9da9ca3ecb3428fdc16644c7e4a926"
+"tools/access.py" = "0223dd6abdd0217e145550d7623dce43"
 
 [video_audio]
 critical = false

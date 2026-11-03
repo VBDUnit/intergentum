@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль поиска (архитектура модуля search §13; ТЗ `TZ_modules_web_access` §1.6).
+
+#@ title = { ru = "Поиск в сети", en = "Web search" }
+#@ help = { ru = "Вопрос → список найденного: запрос уходит провайдеру поиска (DuckDuckGo из коробки), обратно — пункты с адресами и аннотациями. Провайдеры — файлы в папке providers/ модуля и в папках .search/ других модулей.", en = "A question → a list of findings: the query goes to a search provider (DuckDuckGo out of the box) and comes back as items with addresses and annotations. Providers are files in the providers/ folder of the module and in the .search/ folders of other modules." }
+
+[module]
+name = "search"
+
+[search]
+#@ title = { ru = "Провайдер по умолчанию", en = "Default provider" }
+#@ help = { ru = "Кто ищет, когда провайдер не назван. Совпадают имена провайдеров из разных модулей — пишется «модуль: имя».", en = "Who searches when no provider is named. When provider names from different modules coincide, write «module: name»." }
+#@ default = "duckduckgo"
+default_provider = "duckduckgo"
+#@ title = { ru = "Срок одного вызова провайдера, секунд", en = "Time limit of one provider call, seconds" }
+#@ help = { ru = "Провайдер не ответил за это время — поиск отказывает с причиной «не ответил». Срок идёт по рабочим часам системы: пауза мира его останавливает.", en = "If the provider does not answer within this time, the search fails with the reason «did not answer». The time runs on the system work clock: a world pause stops it." }
+#@ default = 30
+provider_timeout_s = 30
+#@ title = { ru = "Пунктов в выдаче, не больше", en = "Items in the results, at most" }
+#@ help = { ru = "Жёсткий потолок числа найденных пунктов поверх того, что просит запрос.", en = "A hard cap on the number of items on top of what the query asks for." }
+#@ default = 50
+max_results_cap = 50
+
+[limits]
+#@ title = { ru = "Размер одной миниатюры, байт, не больше", en = "Size of one thumbnail, bytes, at most" }
+#@ help = { ru = "Миниатюра больше — выбрасывается, на её месте пометка «превью превысило потолок».", en = "A larger thumbnail is dropped, a note «the preview exceeded the limit» takes its place." }
+#@ default = 1048576
+preview_max_bytes = 1048576
+#@ title = { ru = "Длина текста запроса, символов, не больше", en = "Query text length, characters, at most" }
+#@ help = { ru = "Запрос длиннее — отказ с причиной, а не обрезка.", en = "A longer query is refused with a reason, not cut." }
+#@ default = 4096
+query_max_chars = 4096
+
+[http]
+#@ title = { ru = "Имя клиента (User-Agent)", en = "Client name (User-Agent)" }
+#@ help = { ru = "Как провайдеры поиска представляются сайтам. Нейтральное имя программы; адресов почты и личных данных сюда не пишут.", en = "How search providers introduce themselves to sites. A neutral program name; no mail addresses or personal data here." }
+#@ default = "Mozilla/5.0 (compatible; Intergentum-search/1.0)"
+user_agent = "Mozilla/5.0 (compatible; Intergentum-search/1.0)"
+#@ title = { ru = "Переадресаций за запрос, не больше", en = "Redirects per request, at most" }
+#@ help = { ru = "Сколько переадресаций (ответы 301, 302, 303, 307, 308) провайдер проходит сам, прежде чем отказать.", en = "How many redirects (responses 301, 302, 303, 307, 308) a provider follows by itself before giving up." }
+#@ default = 5
+max_redirects = 5
+
+#@ title = { ru = "Провайдеры", en = "Providers" }
+#@ help = { ru = "Свои настройки каждого провайдера поиска: адреса, регионы, ключи API. Секция [providers.<имя>] — по имени файла провайдера; читает её только сам провайдер.", en = "Own settings of each search provider: addresses, regions, API keys. The section [providers.<name>] is named after the provider file; only the provider itself reads it." }
+[providers]
+
+#@ title = { ru = "DuckDuckGo", en = "DuckDuckGo" }
+#@ help = { ru = "HTML-выдача DuckDuckGo: без ключей, работает сразу.", en = "The HTML results page of DuckDuckGo: no keys, works at once." }
+[providers.duckduckgo]
+#@ title = { ru = "Адрес страницы выдачи", en = "Results page address" }
+#@ help = { ru = "Запрос уходит GET-ом на этот адрес с параметром q.", en = "The query goes by GET to this address with the q parameter." }
+#@ default = "https://html.duckduckgo.com/html/"
+endpoint = "https://html.duckduckgo.com/html/"
+#@ title = { ru = "Регион по языку", en = "Region by language" }
+#@ help = { ru = "Язык запроса (lang) → регион DuckDuckGo (параметр kl). Язык уже вида «xx-yy» уходит как есть; языка нет в таблице — регион не задаётся.", en = "Query language (lang) → DuckDuckGo region (the kl parameter). A language already in the «xx-yy» form goes as is; a language missing from the table sets no region." }
+#@ default = { ru = "ru-ru", en = "us-en", uk = "ua-uk", de = "de-de", fr = "fr-fr", es = "es-es", it = "it-it", pt = "pt-pt", ja = "jp-jp", zh = "cn-zh" }
+regions = { ru = "ru-ru", en = "us-en", uk = "ua-uk", de = "de-de", fr = "fr-fr", es = "es-es", it = "it-it", pt = "pt-pt", ja = "jp-jp", zh = "cn-zh" }
