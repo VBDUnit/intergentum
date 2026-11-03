@@ -25,7 +25,13 @@ EXPECTED = {
     'set_reminder': {'text', 'every', 'scope', 'times'},
     'remove_reminder': {'declaration_id'},
     'change_reminder': {'declaration_id', 'text', 'every', 'scope', 'times'},
+    # Статичные графы (письма модуля графов 02.11–03.11): навык и сам тул.
+    'load_skill': {'skill_name'},
+    'static_graph': {'graph', 'task'},
 }
+#: Утверждения модулей, которых этот стенд не грузит: такие деревья строго, со всеми модулями и на примерах, проверяет
+#: стенд прав (`tests/stand/rights/scenario_stock_rights.py`).
+FOREIGN_ASSERTIONS = ('graphs.',)
 NOT_GIVEN = {'provider', 'model', 'generation_params'}
 
 
@@ -54,6 +60,8 @@ class ConciergeRoleTest(RolesStandCase):
         for right in self.role().tools:
             for name, argument in right.get('arguments', {}).items():
                 with self.subTest(tool=right['tool'], argument=name):
+                    if any(prefix in argument['constraint'] for prefix in FOREIGN_ASSERTIONS):
+                        continue
                     tree = rules.kernel_parse_assertion_tree_non_atomic(argument['constraint'], format='yaml',
                                                                         strict=True)
                     self.assertEqual(tree.issues, (), f'{right["tool"]}.{name}: {tree.issues}')

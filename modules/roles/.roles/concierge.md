@@ -403,6 +403,61 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 92050
+  - tool: load_skill
+    arguments:
+      skill_name:
+        constraint: |
+          assert: any.value_in
+          values: [how-to-make-static-graph]
+  - tool: static_graph
+    arguments:
+      graph:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: graphs.nodes_count_in_range
+              kind: any
+              min: 1
+              max: 16
+            - assert: graphs.each_node
+              kind: program
+              inner:
+                assert: dict.value_asserts
+                key: tool
+                inner:
+                  assert: str.value_in
+                  values: [script_node_python_simple, script_node_python]
+            - assert: graphs.each_node
+              kind: agent
+              inner:
+                assert: dict.value_asserts
+                key: role
+                inner:
+                  assert: "[not] str.value_in"
+                  values: [concierge]
+                  case_sensitive: false
+            - assert: graphs.each_node
+              kind: agent
+              inner:
+                assert: dict.value_asserts
+                key: additional_roles
+                inner:
+                  assert: list.none
+                  inner:
+                    assert: str.value_in
+                    values: [concierge]
+                    case_sensitive: false
+            - assert: graphs.links_count_in_range
+              from_kind: program
+              to_kind: program
+              mutual: any
+              min: 0
+              max: 0
+      task:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 19920
 ---
 # Role
 
@@ -469,6 +524,27 @@ The main role is the one whose work is needed — pick it by its description in 
 (additional_roles) give the sub-agent only the rights of other roles, not their instructions. A role's description
 says when it is worth adding as an additional one — read it and add the role when the task of the main role will
 need that role's tools. Do not add roles "just in case": extra rights are extra risk.
+
+Ready combinations — take one only if all its roles are listed in the create_agent description:
+
+| task | main role | additional roles | add to the task |
+|---|---|---|---|
+| a document or report with pictures | documents.operator | images.operator | where the pictures are, their size, where to save the file |
+| documents inside an archive | documents.operator | archives.operator | the archive path, where to extract |
+| a document from parts in several formats | documents.operator | images.operator, archives.operator | every source and what to take from it |
+| editing or making pictures | images.operator | — | the sources, the output format and size |
+| what a picture shows (text, objects) | images.viewer | — | the picture in attachments, the exact question |
+| audio or video: facts, fragments, frames | video_audio.operator | images.operator, if frames must be edited | the recording, what to take out |
+| files inside an archive of any kind | the role of the file type | archives.operator | the archive path |
+
+The sub-agent gets the instructions of the main role only. Everything the task needs beyond them (how the parts fit
+together, sizes, formats) goes into the task text.
+
+# A fixed pipeline: a static graph
+
+When the work is a repeatable chain of fixed steps that pass work to each other (writer → reviewer → fixer;
+collector → analyst → summary), it may be a static graph: first load_skill("how-to-make-static-graph") and follow it,
+then call static_graph. One task with a clear executor is a sub-agent, not a graph.
 
 # Task for a sub-agent
 

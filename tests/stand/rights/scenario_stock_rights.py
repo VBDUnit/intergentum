@@ -37,6 +37,48 @@ SKIP = {'video_audio'}
 LONG = 'x' * 4400
 
 
+
+def _graph(nodes, links):
+    """Описание статичного графа: узлы и связи — строки YAML."""
+    return 'nodes:\n' + ''.join(nodes) + 'links:\n' + ''.join(links)
+
+
+def _agent(name, role=None, extra=None):
+    text = f'  - name: {name}\n' + (f'    role: {role}\n' if role else '    prompt: "Do the step."\n')
+    return text + (f'    additional_roles: [{extra}]\n' if extra else '')
+
+
+def _program(name, tool='script_node_python_simple'):
+    return f'  - name: {name}\n    node: {tool}\n    script: "message.upper()"\n'
+
+
+def _link(first, second, direction='both'):
+    return f'  - between: ["{first}", "{second}"]\n    direction: {direction}\n    description: work\n'
+
+
+SELF = '{{self}}'
+GRAPHS_OK = [
+    _graph([_agent('writer', 'documents.operator')], [_link(SELF, 'writer')]),
+    _graph([_agent('writer'), _program('length')], [_link(SELF, 'writer'), _link('writer', 'length')]),
+    _graph([_agent('a', 'images.operator', 'archives.operator'), _program('p', 'script_node_python')],
+           [_link(SELF, 'a'), _link('a', 'p')]),
+    _graph([_agent(f'n{i}') for i in range(16)], [_link(SELF, 'n0')] + [_link(f'n{i}', f'n{i + 1}') for i in range(15)]),
+    _graph([_agent('w', 'skill_author'), _agent('r', 'images.viewer')],
+           [_link(SELF, 'w', 'forward'), _link('w', 'r'), _link('r', SELF, 'forward')]),
+]
+GRAPHS_BAD = [
+    _graph([_agent('w'), _program('p', 'script_node_python_full')], [_link(SELF, 'w'), _link('w', 'p')]),
+    _graph([_agent('w', 'concierge')], [_link(SELF, 'w')]),
+    _graph([_agent('w', 'Concierge')], [_link(SELF, 'w')]),
+    _graph([_agent('w', 'documents.operator', 'concierge')], [_link(SELF, 'w')]),
+    _graph([_agent('w'), _program('p'), _program('q')], [_link(SELF, 'w'), _link('w', 'p'), _link('p', 'q')]),
+    _graph([_agent(f'n{i}') for i in range(17)], [_link(SELF, 'n0')]),
+    'nodes: []\nlinks: []\n',
+    'это не граф',
+    '',
+]
+
+
 def _many(n, line='a'):
     return '\n'.join([line] * n)
 
@@ -113,6 +155,7 @@ CASES = {
                            'agent_x\n1992']),
     ('skill_author', 'path'): (['notes/a.txt', '@workdir/notes/a.txt', 'a.txt', 'skills/x/SKILL.md', '@workdir'],
                                ['/etc/passwd', ' /etc', 'a\r/etc', '../outside', '', '/mnt/temp/x.txt']),
+    ('*', 'graph'): (GRAPHS_OK, GRAPHS_BAD),
     ('*', 'reminder_text'): (['Проверь тесты.', 'x' * 1000, 'а\nб', '{а|б} и {{global.x}}', '?'],
                              ['', 'x' * 1001, 'x' * 19920, LONG, 'y' * 5000]),
     ('*', 'every'): (['5 messages', '1 message', '30 minutes', '2 answers', '10 ktokens', '99999 min'],

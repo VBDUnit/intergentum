@@ -6,4 +6,4 @@
 
 [session]
 area = "modules"                                  # graphs: узлы-команды
-tz = "concierge_role_depth"                       # консьерж: любая роль, кроме себя (ограничение глубины снято, 03.11)
+tz = "module_graphs"                              # решение владельца 03.11
