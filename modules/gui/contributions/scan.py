@@ -104,6 +104,11 @@ class CustomTab:
     icon_type: str | None
     order: int
     color: str | None
+    #: Запасные значки кнопки (`icons` в `tab.toml`, решение владельца 03.11): кортеж `(имя, байты, тип)`; какой
+    #: показать — решает `badge.js` вкладки в окне.
+    icons: tuple = ()
+    #: Есть `badge.js` — скрипт окна, который по кадрам состояния модуля выбирает вид кнопки.
+    badge: bool = False
 
     @property
     def id(self):
@@ -301,13 +306,18 @@ def parse_palette(module, palette, text):
 
 
 def parse_custom_tab(module, name, folder, text):
-    """`tab.toml` вкладки модуля: `title` (обязателен), `help`, `icon` (путь в папке вкладки), `order`, `color`."""
+    """`tab.toml` вкладки модуля: `title` (обязателен), `help`, `icon` (путь в папке вкладки), `order`, `color`,
+    `icons` (запасные значки: таблица «имя = путь в папке вкладки») → `(вкладка, icon, {имя: путь})`."""
     manifest = _toml(text)
     if 'title' not in manifest:
         raise InvalidContribution('нет title')
-    return CustomTab(module, name, folder, text_bank(manifest['title'], 'title'),
-                     text_bank(manifest['help'], 'help') if 'help' in manifest else {}, None, None,
-                     _order(manifest.get('order')), _color(manifest.get('color'))), manifest.get('icon')
+    icons = manifest.get('icons', {})
+    if not isinstance(icons, dict) or not all(isinstance(key, str) and key and isinstance(value, str) and value
+                                               for key, value in icons.items()):
+        raise InvalidContribution('icons — таблица «имя = путь к SVG/PNG»')
+    return (CustomTab(module, name, folder, text_bank(manifest['title'], 'title'),
+                      text_bank(manifest['help'], 'help') if 'help' in manifest else {}, None, None,
+                      _order(manifest.get('order')), _color(manifest.get('color'))), manifest.get('icon'), icons)
 
 
 def parse_files_tree(module, text):
@@ -553,16 +563,20 @@ class Scanner:
             raise InvalidContribution('wants_wheel — true или false')
         return ToolView(module, name, path, tools, title, wants_wheel)
 
-    async def _with_icon(self, parsed, icon, folder):
-        """Значок вклада (палитры, вкладки): путь в папке вклада → байты и тип; путь вне папки, не SVG/PNG — отказ."""
-        if icon is None:
-            return parsed
+    async def _icon_file(self, icon, folder, what):
+        """Путь значка в папке вклада → `(байты, тип)`; путь вне папки, не SVG/PNG — отказ."""
         icon_path = self._ctx.kernel_sanitize_path_atomic(str(icon), folder)
         kind = ICON_TYPES.get(os.path.splitext(icon_path)[1].lower())
         if kind is None:
-            raise InvalidContribution('icon — SVG или PNG')
-        data = await self._run(READ_ACT, icon_path)
-        return dataclasses.replace(parsed, icon=bytes(data), icon_type=kind)
+            raise InvalidContribution(f'{what} — SVG или PNG')
+        return bytes(await self._run(READ_ACT, icon_path)), kind
+
+    async def _with_icon(self, parsed, icon, folder):
+        """Значок вклада (палитры, вкладки): путь в папке вклада → байты и тип."""
+        if icon is None:
+            return parsed
+        data, kind = await self._icon_file(icon, folder, 'icon')
+        return dataclasses.replace(parsed, icon=data, icon_type=kind)
 
     async def _custom_tabs(self, module, folder):
         """Вкладки модуля: подпапка на вкладку с `tab.toml` и `view.js`. Негодная — WARNING `gui.gui_file_invalid`."""
@@ -575,9 +589,15 @@ class Scanner:
                 continue
             path = os.path.join(folder, name)
             try:
-                parsed, icon = parse_custom_tab(module, name, path, await self._read_text(os.path.join(path, 'tab.toml')))
+                parsed, icon, icons = parse_custom_tab(module, name, path,
+                                                       await self._read_text(os.path.join(path, 'tab.toml')))
                 if not await self._exists(os.path.join(path, 'view.js')):
                     raise InvalidContribution('нет view.js')
+                extra = []
+                for key, file in sorted(icons.items()):
+                    extra.append((key, *await self._icon_file(file, path, f'icons.{key}')))
+                parsed = dataclasses.replace(parsed, icons=tuple(extra),
+                                             badge=await self._exists(os.path.join(path, 'badge.js')))
                 out.append(await self._with_icon(parsed, icon, path))
             except (ValueError, OSError) as error:
                 self._invalid(module, os.path.join('custom_tabs', name), error)
