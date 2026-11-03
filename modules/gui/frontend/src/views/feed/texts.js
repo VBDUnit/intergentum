@@ -10,6 +10,9 @@ export const feedTexts = defineTexts('feed', {
   // заголовки спойлеров служебного (chunks.js); {name} — имя роли, навыка, тула
   groupRole: { en: 'Role: {name}', ru: 'Роль: {name}' },
   groupSkill: { en: 'Skill: {name}', ru: 'Навык: {name}' },
+  // блок вызова тула (строка вызова и ответы под ней, feed-model.js); «…» — ответа ещё нет; имени ещё нет — без имени
+  groupCall: { en: 'Tool call {name}', ru: 'Вызов тула {name}' },
+  groupCalls: { en: 'Tool calls {name}', ru: 'Вызов тулов {name}' },
   foldRight: { en: 'tool right', ru: 'право на инструмент' },
   foldDeny: { en: 'tool denial', ru: 'запрет на инструмент' },
   foldCall: { en: 'call: {name}', ru: 'вызов: {name}' },

@@ -24,9 +24,13 @@
    - право на тул (глобальная type = tool) — свой спойлер «право на инструмент», запрет — «запрет на инструмент».
      Запрет отличается только текстом права: это строгий YAML ядра (формат права, навык tool-rights) с ключом верхнего
      уровня deny: true — его и смотрим (одна строка формата, не текст модели; меты запрета у модуля ролей нет);
-   - вызов тула: чанк поля tool_calls (мета инференса inference.field) — только он; текстовый вызов — сообщение, под
-     которым стоят слоты ответов распознавателя (мета answer, recognizer.tool) — все его текстовые чанки. Имена тулов
-     для заголовка — из слотов: calls (их собирает модель ленты, feed-model.js).
+   - вызов тула (владелец 03.11: вызов и ответ — одним блоком снаружи сообщений) — не в сообщении: его чанки уходят в
+     meta.callChunks, модель ленты (feed-model.js) показывает их отдельной строкой «вызов» под сообщением и кладёт её
+     вместе с ответами в группу «Вызов тула …». Что такое вызов: чанк поля tool_calls (мета инференса inference.field)
+     — сразу, с первого токена; текстовый вызов — когда под сообщением уже стоят слоты ответов распознавателя (мета
+     answer, recognizer.tool): все его текстовые чанки, кроме размышления (где в тексте кончилась проза, окно не
+     знает — текст модели не разбирает; метку вызова в потоке просили у распознавателя). Имена тулов — из слотов:
+     calls (их собирает модель ленты).
    Спойлер — складка либы нашими маркерами FOLD_OPEN «код|имя» … FOLD_CLOSE (chunk-types.js); у сообщения-слота имя тула
    — lm.meta.answerTool, у вызова — lm.meta.calls.
 
@@ -117,14 +121,18 @@ export function toLibMessage(m, who, calls = null) {
   // весь текст — под спойлер: право или запрет; текстовый вызов (под сообщением слоты, своего поля вызова нет)
   const whole = answerTool === null ? messageFold(m) : null;
   const nativeCall = m.chunks.some((c) => c.kind === 'text' && c.field === 'tool_calls');
-  const callName = calls && calls.length ? calls.join(', ') : '';
-  const wholeFold = whole || (calls && calls.length && !nativeCall ? ['call', callName] : null);
+  const textCall = !whole && !nativeCall && !!(calls && calls.length);
+  const callChunks = [];
   for (let i = 0; i < m.chunks.length; i++) {
     const c = m.chunks[i];
     if (!(c.kind === 'text' && c.thinking)) {
       const lc = toLibChunk(c, m, i);
+      if (lc.type === 'text' && lc.text && !whole && (c.field === 'tool_calls' || textCall)) {
+        callChunks.push({ ...lc, raw: true });     // вызов — буквально: разметкой его не читаем
+        continue;
+      }
       if (lc.type === 'text' && lc.text) {
-        const fold = c.field === 'tool_calls' ? ['call', callName] : wholeFold;
+        const fold = whole;
         // складка закрыта всегда: служебное не «пишется» (вызов модели допишется — сообщение заменится целиком)
         if (fold) lc.text = foldOpen(fold[0], fold[1]) + lc.text + FOLD_CLOSE;
       }
@@ -148,7 +156,7 @@ export function toLibMessage(m, who, calls = null) {
   return {
     id: messageKey(m), author, nature, name, chunks, chars, editable: false,
     meta: { slot: m.slot, sgen: m.sgen, authorKind: m.authorKind, timeUs: m.timeUs, answerTool, calls,
-      group: answerTool === null ? messageGroup(m) : null },
+      group: answerTool === null ? messageGroup(m) : null, callChunks: callChunks.length ? callChunks : null },
   };
 }
 

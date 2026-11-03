@@ -17,6 +17,13 @@
    предыдущей печатается в том же потоке: отставание не копится и не превышает REVEAL_MS. Любое не-хвостовое
    изменение сообщения сначала допечатывает его целиком.
 
+   Строки мест показа — проекция ленты (владелец 03.11: вызов тула и ответ — одним блоком снаружи сообщений): каждое
+   сообщение ядра — строка; если в нём вызов тула (chunks.js: meta.callChunks), вызов — отдельной строкой «id#call»
+   сразу под ним, а само сообщение — без вызова (в нём ничего не осталось — строки сообщения нет). Строка вызова и
+   ответы под ней (слоты распознавателя) — одна группа ленты либы: блок «Вызов тула …» (feed-view.js). Проекция —
+   чистая функция ленты: перемотка, I-кадр, пересинхронизация пересчитывают её заново; места показа получают разницу
+   строк по ключам (вставки, удаления), перестановка — лента целиком.
+
    Модель не знает о DOM и часах: время — opts.now(), такт — tick(now) снаружи (feed-models.js). Так её можно
    проверить в Node (tests/frontend/feed.test.mjs). */
 
@@ -27,13 +34,19 @@ export const REVEAL_MS = 500;
 const keyOf = (m) => `${m.slot}:${m.sgen}`;
 
 export function createFeedModel({ open, who, now = () => performance.now(), onTyped = null }) {
-  let list = [];                       // сообщения либы в порядке ленты
+  let list = [];                       // сообщения либы в порядке ленты — по одному на сообщение ядра
+  let rows = [];                       // строки мест показа: проекция list (сообщения и строки вызовов)
+  const rowIds = new Set();            // id строк, которые сейчас у мест показа
   const byKey = new Map();             // «слот:поколение» → сообщение либы
+  const callRows = new Map();          // «слот:поколение» сообщения → его строка вызова (объект живёт, пока есть вызов)
+  const sigs = new Map();              // id строки вызова или слота → подпись (группа, вызов): изменилась — changed
   const sinks = new Set();
   const streams = new Map();           // «слот:поколение» → { lm, goal: чанки цели, deadline, last }
   let ready = false, closed = false;
 
   const emit = (op, ...args) => { for (const s of sinks) s[op](...args); };
+  // changed / tail — только строкам, которые места показа знают (сообщение из одного вызова своей строки не имеет)
+  const emitRow = (op, id, ...args) => { if (rowIds.has(id)) emit(op, id, ...args); };
 
   function make(m, calls = null) {
     const lm = toLibMessage(m, who, calls);
@@ -50,7 +63,9 @@ export function createFeedModel({ open, who, now = () => performance.now(), onTy
     return out.length ? out : null;
   }
   const sameCalls = (a, b) => (a || []).join('\n') === (b || []).join('\n') && !a === !b;
-  function syncCalls(state, emitChanged) {
+  // имена тулов слотов под сообщением → пересобрать сообщения, у которых они изменились; → id пересобранных
+  function syncCalls(state) {
+    const changed = [];
     for (let i = 0; i < list.length; i++) {
       const lm = list[i];
       if (isSlot(lm)) continue;
@@ -60,8 +75,101 @@ export function createFeedModel({ open, who, now = () => performance.now(), onTy
       if (!m || keyOf(m) !== keyOf(lm.meta)) continue;
       flush(keyOf(m), false);
       Object.assign(lm, toLibMessage(m, who, calls));
-      if (emitChanged) emit('changed', lm.id);
+      changed.push(lm.id);
     }
+    return changed;
+  }
+
+  // --- проекция: сообщения → строки ---
+  const charsOf = (chunks) => chunks.reduce((x, c) => x + (c.type === 'text' ? c.text.length : 0), 0);
+  function callRowOf(lm) {
+    const k = keyOf(lm.meta);
+    let row = callRows.get(k);
+    if (!row) { row = { meta: {} }; callRows.set(k, row); }
+    const chunks = lm.meta.callChunks;
+    Object.assign(row, { id: `${lm.id}#call`, author: lm.author, nature: lm.nature, name: lm.name, chunks,
+      chars: charsOf(chunks), editable: false });
+    row.meta = { slot: lm.meta.slot, sgen: lm.meta.sgen, authorKind: lm.meta.authorKind, timeUs: lm.meta.timeUs,
+      callOf: lm.id, group: row.meta.group || null };
+    return row;
+  }
+  function project() {
+    const out = [], used = new Set();
+    for (const lm of list) {
+      if (isSlot(lm)) { lm.meta.group = null; out.push(lm); continue; }
+      if (!lm.meta.callChunks) { out.push(lm); continue; }
+      if (lm.chunks.length) out.push(lm);
+      out.push(callRowOf(lm));
+      used.add(keyOf(lm.meta));
+    }
+    for (const k of [...callRows.keys()]) if (!used.has(k)) callRows.delete(k);
+    // блок вызова: строка вызова и слоты сразу под ней; ждёт — слотов ещё нет или какой-то пуст
+    for (let i = 0; i < out.length; i++) {
+      const row = out[i];
+      if (!row.meta.callOf) continue;
+      let j = i + 1;
+      while (j < out.length && isSlot(out[j])) j++;
+      const slots = out.slice(i + 1, j);
+      const names = slots.map((s) => s.meta.answerTool).filter(Boolean).join(', ');
+      const pending = slots.length === 0 || slots.some((s) => s.chunks.length === 0);
+      const group = ['call', names, row.meta.callOf, pending];
+      row.meta.group = group;
+      for (const s of slots) s.meta.group = group;
+      i = j - 1;
+    }
+    return out;
+  }
+  const sigOf = (r) => JSON.stringify(r.meta.group) + (r.meta.callOf ? '|' + r.chunks.map((c) => c.text || c.id).join('\u0000') : '');
+
+  // Новые строки → местам показа: удалённые — удалить, новые — вставить на место; порядок оставшихся сменился
+  // (в ленте ядра не бывает) — лента целиком. changed — id строк, чьё содержимое переписано на месте; строки вызова и
+  // слоты, у которых сменились группа или вызов, — сверх того.
+  function publish(changed = []) {
+    const next = project();
+    const keep = new Set(next.map((r) => r.id));
+    for (let i = rows.length - 1; i >= 0;) {
+      if (keep.has(rows[i].id)) { i--; continue; }
+      let j = i;
+      while (j - 1 >= 0 && !keep.has(rows[j - 1].id)) j--;
+      for (let x = j; x <= i; x++) { rowIds.delete(rows[x].id); sigs.delete(rows[x].id); }
+      rows.splice(j, i - j + 1);
+      emit('remove', j, i - j + 1);
+      i = j - 1;
+    }
+    const left = next.filter((r) => rowIds.has(r.id));
+    if (left.length !== rows.length || left.some((r, i) => r !== rows[i])) { resetRows(next); return; }
+    const fresh = new Set();
+    let tailFrom = -1;
+    for (let j = 0; j < next.length; j++) {
+      if (j < rows.length && rows[j] === next[j]) continue;
+      fresh.add(next[j].id); rowIds.add(next[j].id);
+      if (j === rows.length) { if (tailFrom < 0) tailFrom = j; rows.push(next[j]); }
+      else { rows.splice(j, 0, next[j]); emit('insert', j, next[j]); }
+    }
+    if (tailFrom >= 0) emit('append', rows.slice(tailFrom));
+    const out = new Set(changed.filter((id) => !fresh.has(id)));
+    const regroup = [];
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (!(r.meta.callOf || isSlot(r))) continue;
+      const sig = sigOf(r);
+      if (sigs.has(r.id) && sigs.get(r.id) !== sig && !fresh.has(r.id)) {
+        if (r.meta.callOf) regroup.push(i); else out.add(r.id);
+      }
+      sigs.set(r.id, sig);
+    }
+    for (const id of out) emitRow('changed', id);
+    // Блок вызова сменил заголовок или состав (ответ пришёл — «…» снимается): лента либы группы на changed не
+    // пересчитывает (changed сообщения внутри свёрнутой группы — мимо, заголовок взят при раскладке строк). ВРЕМЕННО,
+    // до правки либы (письмо автору контролов 03.11): строку вызова — убрать и вставить на то же место: либа
+    // раскладывает строки заново, заголовок и состав блока — свежие.
+    for (const i of regroup) { emit('remove', i, 1); emit('insert', i, rows[i]); }
+  }
+  function resetRows(next) {
+    rows = next;
+    rowIds.clear(); sigs.clear();
+    for (const r of rows) { rowIds.add(r.id); if (r.meta.callOf || isSlot(r)) sigs.set(r.id, sigOf(r)); }
+    emit('reset', rows);
   }
 
   function reset(state) {
@@ -69,40 +177,32 @@ export function createFeedModel({ open, who, now = () => performance.now(), onTy
     byKey.clear();
     list = [];
     for (const slot of state.order) { const m = state.msgs.get(slot); if (m) list.push(make(m)); }
-    syncCalls(state, false);
+    syncCalls(state);
     ready = true;
-    emit('reset', list);
+    resetRows(project());
   }
 
-  // Порядок: удалённые — удалить, новые — вставить на место. Перестановка без удаления (в ленте ядра не бывает) —
-  // лента целиком.
+  // Порядок: удалённые — удалить, новые — вставить на место (в list); места показа получают разницу строк
+  // (publish). Перестановка без удаления (в ленте ядра не бывает) — лента целиком.
   function reorder(state) {
     const newKeys = [];
     for (const slot of state.order) { const m = state.msgs.get(slot); if (m) newKeys.push(keyOf(m)); }
     const keep = new Set(newKeys);
-    for (let i = list.length - 1; i >= 0;) {
+    for (let i = list.length - 1; i >= 0; i--) {
       const k = keyOf(list[i].meta);
-      if (keep.has(k)) { i--; continue; }
-      let j = i;
-      while (j - 1 >= 0 && !keep.has(keyOf(list[j - 1].meta))) j--;
-      for (let x = j; x <= i; x++) { const kk = keyOf(list[x].meta); streams.delete(kk); byKey.delete(kk); }
-      list.splice(j, i - j + 1);
-      emit('remove', j, i - j + 1);
-      i = j - 1;
+      if (keep.has(k)) continue;
+      streams.delete(k); byKey.delete(k);
+      list.splice(i, 1);
     }
     const have = new Set(list.map((lm) => keyOf(lm.meta)));
-    let tailFrom = -1;
     for (let j = 0; j < newKeys.length; j++) {
       if (j < list.length && keyOf(list[j].meta) === newKeys[j]) continue;
       if (have.has(newKeys[j])) { reset(state); return true; }
       const [slot] = newKeys[j].split(':');
-      const lm = make(state.msgs.get(+slot));
-      if (j === list.length) { if (tailFrom < 0) tailFrom = j; list.push(lm); }
-      else { list.splice(j, 0, lm); emit('insert', j, lm); }
+      list.splice(j, 0, make(state.msgs.get(+slot)));
       have.add(newKeys[j]);
     }
-    if (tailFrom >= 0) emit('append', list.slice(tailFrom));
-    syncCalls(state, true);
+    publish(syncCalls(state));
     return false;
   }
 
@@ -114,8 +214,9 @@ export function createFeedModel({ open, who, now = () => performance.now(), onTy
     flush(k, false);
     const fresh = toLibMessage(m, who, lm.meta.calls);
     Object.assign(lm, fresh);
-    emit('changed', lm.id);
+    publish([lm.id]);
   }
+  const callText = (lm) => (lm.meta.callChunks || []).map((c) => c.text).join('\u0000');
 
   // Хвост стрима. Дописан только текст (хвост последнего текстового чанка и/или новые текстовые чанки — «склейка
   // ядра» и «новые чанки» у источника) — сглаживаем: цель — сообщение целиком, показанное догоняет её по такту.
@@ -124,7 +225,10 @@ export function createFeedModel({ open, who, now = () => performance.now(), onTy
     const m = state.msgs.get(t.slot);
     const k = `${t.slot}:${t.sgen}`, lm = byKey.get(k);
     if (!m || !lm || m.sgen !== t.sgen) return;
-    const goal = toLibMessage(m, who, lm.meta.calls).chunks;
+    const fresh = toLibMessage(m, who, lm.meta.calls);
+    const goal = fresh.chunks;
+    // вызов (поле tool_calls) печатается своей строкой: дописался — строка вызова переписывается целиком
+    if (callText(fresh) !== callText(lm)) { replace(m); return; }
     if (!t.chunks.every((c) => c.kind === 'text-tail' || c.kind === 'text') || !isPrefix(lm.chunks, goal)) { replace(m); return; }
     const t0 = now();
     const s = streams.get(k);
@@ -184,8 +288,8 @@ export function createFeedModel({ open, who, now = () => performance.now(), onTy
       lm.chunks.push(next.type === 'text' ? { ...next, text: '' } : next);
       grew = true;
     }
-    if (grew) emit('changed', lm.id);
-    else if (tailText) emit('tail', lm.id, tailText);
+    if (grew) emitRow('changed', lm.id);
+    else if (tailText) emitRow('tail', lm.id, tailText);
     // на экране допечатано (звук печати — views/graph/sound.js: в такт тому, что видно, а не приходу пачки)
     if (onTyped && (typedThink || typedAnswer)) onTyped(typedAnswer, typedThink, lm);
   }
@@ -219,13 +323,13 @@ export function createFeedModel({ open, who, now = () => performance.now(), onTy
   });
 
   return {
-    get list() { return list; },
+    get list() { return rows; },
     get ready() { return ready; },
     get closed() { return closed; },
     /* Подключить место показа. Лента уже есть — место сразу получает её целиком. → отключение. */
     attach(sink) {
       sinks.add(sink);
-      if (ready) sink.reset(list);
+      if (ready) sink.reset(rows);
       return () => sinks.delete(sink);
     },
     /* Есть ли что допечатывать. */
