@@ -15,7 +15,7 @@
 | События производные | 173 |
 | События модулей | 26 |
 | Ключи меты | 95 |
-| Настройки | 547 |
+| Настройки | 548 |
 | Оповещения | 239 |
 | Модули | 44 |
 | **Конфликты** | **46** |
@@ -124,7 +124,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_create_room_async` | docs_ru/canon/architecture/kernel/architecture_030_room.md | — |  |
 | `kernel_create_room_from_snapshot_long_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/context.py:391, kernel/modules/protocol.py:88, kernel/snapshots/manager.py:673 |  |
 | `kernel_create_stopwatch_atomic` | docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md, docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md | kernel/clock/manager.py:207, kernel/modules/context.py:1184, kernel/modules/protocol.py:418 |  |
-| `kernel_create_tool_activity_atomic` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md, docs_ru/dev/events_catalog_scopes.md | kernel/activities/manager.py:906, kernel/modules/context.py:837, kernel/modules/protocol.py:265 |  |
+| `kernel_create_tool_activity_atomic` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md, docs_ru/canon/architecture/modules/architecture_module_graphs.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md, docs_ru/dev/events_catalog_scopes.md | kernel/activities/manager.py:906, kernel/modules/context.py:837, kernel/modules/protocol.py:265 |  |
 | `kernel_create_tool_room_atomic` | docs_ru/canon/architecture/kernel/architecture_020_activity.md, docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md, docs_ru/canon/architecture/modules/architecture_module_graphs.md | kernel/activities/manager.py:1135, kernel/modules/context.py:841, kernel/modules/protocol.py:267 |  |
 | `kernel_decide_temperature_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:595 |  |
 | `kernel_decode_base_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/kernel.py:774, kernel/modules/context.py:497, kernel/modules/protocol.py:136 |  |
@@ -1829,6 +1829,7 @@ _из §13 арх-доков модулей_
 | `limits.max_console_chars` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md, docs_ru/canon/architecture/modules/architecture_module_typhon_light.md | — |  |
 | `limits.max_description_chars` | docs_ru/canon/architecture/modules/architecture_module_graphs.md | — |  |
 | `limits.max_duration_sec` | docs_ru/canon/architecture/modules/architecture_module_compress.md | — |  |
+| `limits.max_graph_chars` | docs_ru/canon/architecture/modules/architecture_module_graphs.md | — |  |
 | `limits.max_header_kb` | docs_ru/canon/architecture/modules/architecture_module_net.md | — |  |
 | `limits.max_hint_tokens` | docs_ru/canon/architecture/modules/architecture_module_hints.md | — |  |
 | `limits.max_links_per_graph` | docs_ru/canon/architecture/modules/architecture_module_graphs.md | — |  |
