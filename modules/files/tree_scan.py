@@ -21,6 +21,14 @@
 **Очередь работ.** События, обходы и сверка корней идут по одному (`state.TREE_JOBS`, асинхронный замок слоя): обход
 и событие по тому же месту не перемешиваются. Пауза мира наблюдение не останавливает — внешний мир не паузится.
 
+**Работа живёт не дольше своей модели.** Корень знает модель, в которой лежат его записи (`Root.tree`). Каждый акт
+работы идёт через `_run`: до ожидания и после него — проверка, что модель корня всё ещё живая модель модуля и дерево
+живёт (`_current`). Выгрузка модуля (`state.reset()` — модели нет) или новая модель (повторный `init` того же
+питонского модуля) за время ожидания акта — работа кончается `_Stopped` и ловится на своей верхушке (событие, обход
+после загрузки снимка, сверка корней): ни прежняя модель, ни контекст выгруженного модуля, ни чужая модель после
+ожидания не трогаются. Наблюдатель ядра, закрытый выгрузкой, новых событий не доставляет, но уже начатый вызов
+обработчика доходит до конца — поэтому проверка после каждого ожидания, а не только на входе.
+
 Пути событий для корня-тома — в виде тома (`Ъ:/папка`, `/vol1/папка`, разделитель `/`), для рабочей папки — пути ОС."""
 import os
 import tomllib
@@ -48,14 +56,20 @@ PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 
 
 class Root:
-    """Корень дерева: ключ, id в модели, путь для актов и наблюдателя, наблюдатель."""
-    __slots__ = ('key', 'node', 'path', 'watcher')
+    """Корень дерева: ключ, модель, в которой лежат его записи, id в ней, путь для актов и наблюдателя, наблюдатель."""
+    __slots__ = ('key', 'tree', 'node', 'path', 'watcher')
 
-    def __init__(self, key, node, path):
+    def __init__(self, key, tree, node, path):
         self.key = key
+        self.tree = tree
         self.node = node
         self.path = path
         self.watcher = None
+
+
+class _Stopped(Exception):
+    """Работа дерева пережила свою модель (модуль выгружен или модель новая): трогать ей больше нечего. Ловится только
+    на верхушке работы (`on_change`, `reconcile`, `rescan_all`)."""
 
 
 class _Handler:
@@ -71,6 +85,29 @@ class _Handler:
 
 def _act(name):
     return state.CTX.kernel_get_act_atomic(name)
+
+
+def _current(root):
+    """Модель корня — живая модель модуля, и дерево живёт: работе над корнем есть что трогать."""
+    return state.TREE is root.tree and running()
+
+
+def _check(root):
+    if not _current(root):
+        raise _Stopped(f'tree job for root {root.key!r} outlived its model (module unloaded or model replaced)')
+
+
+async def _run(root, name, *args):
+    """Акт работы дерева над корнем → значение. Модель проверяется до ожидания (контекст модуля жив — акт есть у
+    кого спросить) и после него — и при ответе мира `OSError` тоже: вызывающий его ловит и пошёл бы в модель."""
+    _check(root)
+    try:
+        outcome = await _act(name).run_async(*args)
+    except OSError:
+        _check(root)
+        raise
+    _check(root)
+    return outcome.value
 
 
 def entry_flags(name, mode=None):
@@ -224,32 +261,43 @@ async def rescan_all(payload=None):
         return None
     await reconcile()
     async with state.TREE_JOBS.held(state.alive):
-        for root in tuple(state.TREE_ROOTS.values_snapshot()):
-            await _scan(root, root.node, ())
+        try:
+            for root in tuple(state.TREE_ROOTS.values_snapshot()):
+                await _scan(root, root.node, ())
+        except _Stopped:
+            return None                      # выгрузка во время обхода: модели больше нет
     return None
 
 
 async def reconcile():
     async with state.TREE_JOBS.held(state.alive):
-        if not running():
-            return
-        wanted = wanted_roots()
-        for key, root in state.TREE_ROOTS.snapshot():
-            spec = wanted.get(key)
-            if spec is None or spec[2] != root.path:
-                _close(root)
-                state.TREE_ROOTS.try_remove(key)
-                state.TREE.remove_root(root.node)
-        for key, (kind, name, path, size) in wanted.items():
-            if state.TREE_ROOTS.contains(key):
-                continue
-            root = Root(key, state.TREE.add_root(kind, name, size), path)
-            state.TREE_ROOTS.set(key, root)
-            watcher = state.CTX.kernel_create_fs_watcher_atomic(path, True)
-            watcher.on_change += _Handler(key)
-            root.watcher = watcher
-            await _until_watching(watcher)
-            await _scan(root, root.node, ())
+        try:
+            await _reconcile()
+        except _Stopped:
+            return                           # выгрузка во время обхода нового корня
+
+
+async def _reconcile():
+    if not running():
+        return
+    wanted = wanted_roots()
+    for key, root in state.TREE_ROOTS.snapshot():
+        spec = wanted.get(key)
+        if spec is None or spec[2] != root.path:
+            _close(root)
+            state.TREE_ROOTS.try_remove(key)
+            state.TREE.remove_root(root.node)
+    for key, (kind, name, path, size) in wanted.items():
+        if state.TREE_ROOTS.contains(key):
+            continue
+        tree = state.TREE
+        root = Root(key, tree, tree.add_root(kind, name, size), path)
+        state.TREE_ROOTS.set(key, root)
+        watcher = state.CTX.kernel_create_fs_watcher_atomic(path, True)
+        watcher.on_change += _Handler(key)
+        root.watcher = watcher
+        await _until_watching(watcher)
+        await _scan(root, root.node, ())                # первым же актом проверит, что модель ещё жива
 
 
 async def _until_watching(watcher):
@@ -280,21 +328,18 @@ def stop():
 async def _scan(root, folder_id, parts):
     """Обход папки `parts` корня папка за папкой и сверка состава каждой с моделью. У каждой папки сначала —
     описание (`.folder.toml`): запечатанную не листаем вовсе, её содержимое не тратит ни обход, ни бюджет дерева;
-    описание и файл значка в дерево не попадают."""
+    описание и файл значка в дерево не попадают. Выгрузка посреди обхода — `_Stopped` из акта (`_run`): частичный
+    состав модель не затирает."""
     pending = [(parts, folder_id)]
     while pending:
         relative, node_id = pending.pop()
         path = _join(root, relative)
-        mark = await _descriptor(path)
-        if not running():
-            return                           # выгрузка прервала обход: частичный состав модель не затирает
+        mark = await _descriptor(root, path)
         state.TREE.mark(node_id, mark.sealed, mark.look, mark.icon)
         if mark.sealed:
             state.TREE.sync_children(node_id, {})
             continue
-        entries = await _list(path)
-        if not running():
-            return
+        entries = await _list(root, path)
         if entries is None:
             state.TREE.sync_children(node_id, {})
             continue
@@ -310,10 +355,10 @@ async def _scan(root, folder_id, parts):
         pending.extend((relative + (name,), child) for name, child in folders.items())
 
 
-async def _list(path):
+async def _list(root, path):
     """Перечень папки (`DirEntry` с временем изменения) либо `None` — папки нет или она недоступна."""
     try:
-        return (await _act(DIR_LIST).run_async(path, True)).value
+        return await _run(root, DIR_LIST, path, True)
     except OSError:
         return None
 
@@ -326,19 +371,19 @@ class FolderMark:
         self.sealed, self.look, self.icon = sealed, look, icon
 
 
-async def _descriptor(path):
+async def _descriptor(root, path):
     """Описание папки `.folder.toml` (письмо сессии gui 30.10): `[folder]`, `icon` — файл значка в этой же папке
     (SVG или PNG, не больше `ICON_MAX` байт), `sealed` — в дереве как файл, внутрь не заходить. Нет описания —
     обычная папка; описание битое или значок негодный — WARNING с причиной (раз на папку и причину), то, что годно,
     берётся (битый значок — без значка; битый файл описания — обычная папка)."""
-    found = await _info(child_path(path, DESCRIPTOR))
+    found = await _info(root, child_path(path, DESCRIPTOR))
     if found is None or not found.is_file:
         return FolderMark()
     if found.size > DESCRIPTOR_MAX:
         _warn(path, f'{DESCRIPTOR} is larger than {DESCRIPTOR_MAX} bytes')
         return FolderMark()
     try:
-        data = (await _act(FILE_READ).run_async(child_path(path, DESCRIPTOR))).value
+        data = await _run(root, FILE_READ, child_path(path, DESCRIPTOR))
         folder = tomllib.loads(data.decode('utf-8')).get('folder', {})
     except OSError:
         return FolderMark()
@@ -358,11 +403,11 @@ async def _descriptor(path):
     if not isinstance(icon, str) or not icon or '/' in icon or '\\' in icon or icon in ('.', '..'):
         _warn(path, f'{DESCRIPTOR}: icon must be a file name in the same folder')
         return FolderMark(sealed)
-    return FolderMark(sealed, await _icon(path, icon), icon)
+    return FolderMark(sealed, await _icon(root, path, icon), icon)
 
 
-async def _icon(path, name):
-    found = await _info(child_path(path, name))
+async def _icon(root, path, name):
+    found = await _info(root, child_path(path, name))
     if found is None or not found.is_file:
         _warn(path, f'icon {name!r} is not a file in the folder')
         return None
@@ -370,7 +415,7 @@ async def _icon(path, name):
         _warn(path, f'icon {name!r} is larger than {ICON_MAX} bytes')
         return None
     try:
-        data = bytes((await _act(FILE_READ).run_async(child_path(path, name))).value)
+        data = bytes(await _run(root, FILE_READ, child_path(path, name)))
     except OSError:
         return None
     if data.startswith(PNG_SIGNATURE):
@@ -404,9 +449,9 @@ def entry_kind(entry):
     return tree_model.LINK
 
 
-async def _info(path):
+async def _info(root, path):
     try:
-        return (await _act(FILE_INFO).run_async(path)).value
+        return await _run(root, FILE_INFO, path)
     except OSError:
         return None
 
@@ -414,33 +459,41 @@ async def _info(path):
 async def on_change(key, change):
     async with state.TREE_JOBS.held(state.alive):
         found, root = state.TREE_ROOTS.try_get(key)
-        if not found or not running():
+        if not found or not _current(root):
             return
-        parts = _relative(root, change.path)
-        old = None
-        if change.kind == RENAMED and change.old_path is not None:
-            old = _relative(root, change.old_path)
-        if parts is None:
-            if old:
-                await _look(root, old)                  # переименовали наружу: здесь его больше нет
+        try:
+            await _apply(root, change)
+        except _Stopped:
+            return                           # модуль выгружен, пока работа ждала акта: модели больше нет
+
+
+async def _apply(root, change):
+    """Событие наблюдателя → модель (под очередью работ)."""
+    parts = _relative(root, change.path)
+    old = None
+    if change.kind == RENAMED and change.old_path is not None:
+        old = _relative(root, change.old_path)
+    if parts is None:
+        if old:
+            await _look(root, old)                  # переименовали наружу: здесь его больше нет
+        return
+    if change.kind == RESCAN:
+        await _rescan_near(root, parts)
+        return
+    if parts and _is_mark_file(root, parts):
+        await _rescan_folder(root, parts[:-1])     # описание или значок папки — переоценить саму папку
+        return
+    if parts and state.TREE.inside_sealed(root.node, parts):
+        return                                       # внутри запечатанной папки дереву смотреть нечего
+    if old is not None:
+        moved = old and parts and state.TREE.resolve(root.node, old)
+        target = None if not parts else state.TREE.resolve(root.node, parts[:-1])
+        if moved and target is not None and state.TREE.move(moved, target, parts[-1]):
+            await _look(root, parts)
             return
-        if change.kind == RESCAN:
-            await _rescan_near(root, parts)
-            return
-        if parts and _is_mark_file(root, parts):
-            await _rescan_folder(root, parts[:-1])     # описание или значок папки — переоценить саму папку
-            return
-        if parts and state.TREE.inside_sealed(root.node, parts):
-            return                                       # внутри запечатанной папки дереву смотреть нечего
-        if old is not None:
-            moved = old and parts and state.TREE.resolve(root.node, old)
-            target = None if not parts else state.TREE.resolve(root.node, parts[:-1])
-            if moved and target is not None and state.TREE.move(moved, target, parts[-1]):
-                await _look(root, parts)
-                return
-            if old:
-                await _look(root, old)
-        await _look(root, parts)
+        if old:
+            await _look(root, old)
+    await _look(root, parts)
 
 
 async def _look(root, parts):
@@ -449,7 +502,7 @@ async def _look(root, parts):
         await _scan(root, root.node, ())                # сам корень: состав целиком
         return
     parent = state.TREE.resolve(root.node, parts[:-1])
-    info = await _info(_join(root, parts))
+    info = await _info(root, _join(root, parts))
     if parent is None:
         if info is not None:
             await _rescan_near(root, parts[:-1])

@@ -36,3 +36,8 @@ max_script_output_chars = 16000
 #@ type = "int"
 #@ default = 2000
 max_description_chars = 2000
+#@ title = { ru = "Длина описания графа, символов", en = "Graph description length, characters" }
+#@ help = { ru = "Описание графа длиннее не разбирается — ни тулом графа, ни утверждениями роли.", en = "A longer graph description is not parsed — neither by the graph tool nor by role assertions." }
+#@ type = "int"
+#@ default = 65536
+max_graph_chars = 65536

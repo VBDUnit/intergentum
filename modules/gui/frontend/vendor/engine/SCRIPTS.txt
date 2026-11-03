@@ -25,6 +25,7 @@ engine/overlay.js
 engine/overlay-dash.js
 engine/overlay-marker.js
 engine/node-fx.js
+engine/audio.js
 engine/draw-links.js
 engine/drag-targets.js
 engine/engine.js

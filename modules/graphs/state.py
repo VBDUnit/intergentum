@@ -9,15 +9,17 @@ from sync.collections_concurrent import ConcurrentDict
 CTX = None
 SETTINGS = None
 TOOLS = ()
+ASSERTIONS = ()
 SUBSCRIPTIONS = ()
 NODES = None
 
 
 def reset():
-    global CTX, SETTINGS, TOOLS, SUBSCRIPTIONS, NODES
+    global CTX, SETTINGS, TOOLS, ASSERTIONS, SUBSCRIPTIONS, NODES
     CTX = None
     SETTINGS = None
     TOOLS = ()
+    ASSERTIONS = ()
     SUBSCRIPTIONS = ()
     NODES = ConcurrentDict('graphs.nodes')
 

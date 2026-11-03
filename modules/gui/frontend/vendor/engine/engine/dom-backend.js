@@ -1198,7 +1198,8 @@
     const lx = u.get_fact_pos_x(i) / rsc - lw / 2, ly = u.get_fact_pos_y(i) / rsc - lh / 2;
     if (el._lw !== lw || el._lh !== lh) { el.style.width = lw.toFixed(1) + 'px'; el.style.height = lh.toFixed(1) + 'px'; el._lw = lw; el._lh = lh; }
     this._slotSize(el, i, u);
-    const tr = 'translate(' + lx.toFixed(1) + 'px,' + ly.toFixed(1) + 'px)';   // scale — в чанке
+    el._gx = lx; el._gy = ly;   // Д-41: геометрия для поворота вне кадра (_fxRot)
+    const tr = this._cardTr(el);   // scale — в чанке; поворот (Д-41) — только пока el._rot ≠ 0
     if (el._tr !== tr) { el.style.transform = tr; el._tr = tr; }
     if (el._guiBack || (el._guiStack && el._lod === 0)) this._guiParallax(el, cam, sx, sy, sw, sh, lw);
     if (CFG.nodeShadow !== false && !el._frameless) this._shadowFor(el, lod, lw, lh, lx, ly, sw);
@@ -1580,7 +1581,8 @@
     let a, b, c, d, e, f;
     if (!rot) { a = lw / best.cw; d = lh / best.ch; b = c = 0; e = lx - best.cx * a; f = ly - best.cy * d; }
     else { const sX = lw / best.ch, sY = lh / best.cw; a = 0; b = sY; c = sX; d = 0; e = lx - best.cy * sX; f = ly - best.cx * sY; }
-    const tr = 'matrix(' + a.toFixed(5) + ',' + b.toFixed(5) + ',' + c.toFixed(5) + ',' + d.toFixed(5) + ',' + e.toFixed(1) + ',' + f.toFixed(1) + ')';
+    sh._trB = 'matrix(' + a.toFixed(5) + ',' + b.toFixed(5) + ',' + c.toFixed(5) + ',' + d.toFixed(5) + ',' + e.toFixed(1) + ',' + f.toFixed(1) + ')';
+    const tr = this._shadowTr(el, sh);   // Д-41: тень поворачивается вместе с карточкой
     if (sh._tr !== tr) { sh.style.transform = tr; sh._tr = tr; }
     // спрайт в атласе: размер элемента — прямоугольник спрайта, картинка — весь атлас со сдвигом (без загрузки на смене)
     if (sh._sp !== best) {
@@ -1687,6 +1689,8 @@
     this._shadowRelease(el);
     if (el._fxG > 1) this._fxApply(el, 1, null);
     el._fxSh = 1;
+    if (el._rot) { el._rot = 0; el._tr = ''; }   // Д-41: из пула карточка выходит без поворота
+    el._rotOwner = null;
     el.style.display = 'none';
     this.cards.delete(i);
     if (this._dim) this._dim.viewChanged(i);   // обводка режима рисования — вид ушёл
@@ -2545,6 +2549,34 @@
     return 1;
   };
 
+  // Д-41 · ПОВОРОТ КАРТОЧКИ (покачивание). Строка transform карточки: перенос; при повороте — перенос в центр, поворот,
+  // перенос обратно (transform-origin карточки — 0 0). Тень (свой элемент в слое чанка) — тот же поворот вокруг центра карточки.
+  DomBackend.prototype._cardTr = function (el) {
+    const lx = el._gx, ly = el._gy, R = el._rot;
+    if (!R) return 'translate(' + lx.toFixed(1) + 'px,' + ly.toFixed(1) + 'px)';
+    const hw = el._lw / 2, hh = el._lh / 2;
+    return 'translate(' + (lx + hw).toFixed(1) + 'px,' + (ly + hh).toFixed(1) + 'px) rotate(' + R + 'deg) translate(' + (-hw).toFixed(1) + 'px,' + (-hh).toFixed(1) + 'px)';
+  };
+  DomBackend.prototype._shadowTr = function (el, sh) {
+    const R = el._rot;
+    if (!R) return sh._trB;
+    const cx = el._gx + el._lw / 2, cy = el._gy + el._lh / 2;
+    return 'translate(' + cx.toFixed(1) + 'px,' + cy.toFixed(1) + 'px) rotate(' + R + 'deg) translate(' + (-cx).toFixed(1) + 'px,' + (-cy).toFixed(1) + 'px) ' + sh._trB;
+  };
+  // аппликатор канала rotDeg: запись только при изменении (квант 0.05°); owner — запись эффекта-хозяина. → число записей
+  DomBackend.prototype._fxRot = function (el, deg, owner) {
+    deg = Math.round(deg * 20) / 20;
+    if (deg === 0) deg = 0;   // −0 → 0
+    el._rotOwner = deg ? owner : null;
+    if ((el._rot || 0) === deg || el._gx === undefined) return 0;
+    el._rot = deg;
+    let w = 0;
+    const tr = this._cardTr(el);
+    if (el._tr !== tr) { el.style.transform = tr; el._tr = tr; w++; }
+    const sh = el._shadow;
+    if (sh && sh._trB) { const st = this._shadowTr(el, sh); if (sh._tr !== st) { sh.style.transform = st; sh._tr = st; w++; } }
+    return w;
+  };
   // аппликатор канала shadowOp: множитель прозрачности тени карточки; только тёмная тема (светлая — без изменения)
   DomBackend.prototype._fxShadow = function (el, k) {
     k = k < 1 ? Math.round(k * 200) / 200 : 1;

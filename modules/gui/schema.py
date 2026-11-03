@@ -54,6 +54,12 @@ class UploadsSettings:
 
 
 @dataclasses.dataclass
+class DownloadsSettings:
+    """Файл из вкладки модуля (письмо рекордера 02.11): сколько живёт одноразовая ссылка на скачивание."""
+    keep_s: int = 60
+
+
+@dataclasses.dataclass
 class WorldViewSettings:
     """Подмена мира окна модулем (решение владельца 30.10): как часто окно, стоящее на месте, спрашивает модуль
     «источник жив?», и потолок ответа модуля с кадрами."""
@@ -155,6 +161,7 @@ class GuiSettings:
     stream: StreamSettings = dataclasses.field(default_factory=StreamSettings)
     limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
     uploads: UploadsSettings = dataclasses.field(default_factory=UploadsSettings)
+    downloads: DownloadsSettings = dataclasses.field(default_factory=DownloadsSettings)
     viewer: ViewerSettings = dataclasses.field(default_factory=ViewerSettings)
     world_view: WorldViewSettings = dataclasses.field(default_factory=WorldViewSettings)
     feed: FeedSettings = dataclasses.field(default_factory=FeedSettings)
@@ -185,6 +192,7 @@ RANGES = (
     ('limits.chunk_upload_max', 64 * 1024, None),
     ('uploads.keep_s', 1, None),
     ('uploads.wait_s', 1, None),
+    ('downloads.keep_s', 1, None),
     ('viewer.call_timeout_s', 1, None),
     ('viewer.cache_bytes', 0, None),
     ('feed.keep_last', 0, None),

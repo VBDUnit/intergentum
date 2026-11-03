@@ -29,7 +29,8 @@
   const TYPES = Object.create(null), TYPE_LIST = [];
   const CHANNELS = {
     bgGain: { neutral: 1, combine: (a, b) => (b > a ? b : a) },     // усиление светлоты фона — max
-    shadowOp: { neutral: 1, combine: (a, b) => (b < a ? b : a) }    // множитель прозрачности тени карточки — min (только тёмная тема)
+    shadowOp: { neutral: 1, combine: (a, b) => (b < a ? b : a) },   // множитель прозрачности тени карточки — min (только тёмная тема)
+    rotDeg: { neutral: 0, combine: (a, b) => a + b }                 // Д-41: поворот карточки, градусы — сумма
   };
   const num = (v, d) => (typeof v === 'number' && v === v ? v : d);
 
@@ -41,7 +42,7 @@
     this.nextH = 1;
     this._t = 0;
     this._r = new Float64Array(4);
-    this._ch = { bgGain: 1, shadowOp: 1 };
+    this._ch = { bgGain: 1, shadowOp: 1, rotDeg: 0 };
     this.stats = { эффектов: 0, тел: 0, видно: 0, записей: 0 };
     this.ok = typeof CSS !== 'undefined' && CSS.supports && CSS.supports('color', 'oklch(from red calc(l * 2) c h)');
     if (!this.ok) console.warn('[R26] эффекты тел: браузер не умеет относительный цвет (oklch from …) — вспышки выключены');
@@ -136,6 +137,7 @@
   P._restore = function (rec) {
     const el = rec.el; rec.el = null;
     if (el && el._fxOwner === rec) { this.e.dom._fxApply(el, 1, null); this.e.dom._fxShadow(el, 1); }
+    if (el && el._rotOwner === rec) this.e.dom._fxRot(el, 0, null);
   };
   P._drop = function (rec, n) {
     this._restore(rec);
@@ -169,7 +171,7 @@
         if (fx.kill || fx.type.step(fx, CTX) === false) { rec.list.splice(k, 1); this.byH.delete(fx.h); continue; }
         if (ok) for (const c in fx.ch) ch[c] = CHANNELS[c].combine(ch[c], fx.ch[c]);
       }
-      if (seen) { vis++; wr += dom._fxApply(el, ch.bgGain, rec); if (kind === 'card') wr += dom._fxShadow(el, ch.shadowOp); rec.el = el; }
+      if (seen) { vis++; wr += dom._fxApply(el, ch.bgGain, rec); if (kind === 'card') { wr += dom._fxShadow(el, ch.shadowOp); wr += dom._fxRot(el, ch.rotDeg, rec); } rec.el = el; }
       if (!rec.list.length) this._drop(rec, n);
     }
     this.stats.эффектов = this.byH.size; this.stats.тел = L.length; this.stats.видно = vis; this.stats.записей = wr;
@@ -225,6 +227,49 @@
       if (fx.lv <= 0 && fx.stop) return false;
       const t = fx.lv < 0 ? 0 : fx.lv, e = t * t * (3 - 2 * t);
       fx.ch.bgGain = 1 + (o.gain - 1) * e;
+      return true;
+    }
+  });
+
+  // ── ТИП 'sway' — ПОКАЧИВАНИЕ (Д-41, 02.11.2026): привлечь внимание движением. Только карточка (узелок/комната — не качаются;
+  // у узелка эффект ждёт, пока он станет карточкой). Один качок = период: от 0 вверх до +A, через 0 до −A и обратно в 0 —
+  // маятник: между крайними положениями кривая cubic in-out (у крайних скорость 0, у нуля наибольшая); на входе и выходе
+  // качка амплитуда нарастает/спадает за 15 % периода (без рывка с места). Между качками — pauseMs.
+  // count > 0 — столько качков; 0 — пока тело не станет приоритетным; −1 — пока не снимут. Снятие — текущий качок
+  // доигрывает до нуля (в паузе — конец сразу); now — сразу 0.
+  const cubicIO = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  const swayWave = (u, cubic) => {   // u ∈ [0, 1): 0 → +1 → 0 → −1 → 0
+    const p = (u + 0.25) % 1;        // фаза маятника: 0 — у −1, 0.5 — у +1
+    if (!cubic) return -Math.cos(2 * Math.PI * p);
+    return p < 0.5 ? -1 + 2 * cubicIO(p * 2) : 1 - 2 * cubicIO((p - 0.5) * 2);
+  };
+  NodeFx.defineType('sway', {
+    views: ['card'],
+    opts: (C, o) => ({
+      angle: num(o.angleDeg, num(C.nodeSwayAngleDeg, 10)),
+      period: Math.max(0.05, num(o.periodMs, num(C.nodeSwayPeriodMs, 900)) / 1000),
+      pause: Math.max(0, num(o.pauseMs, num(C.nodeSwayPauseMs, 400)) / 1000),
+      count: num(o.count, num(C.nodeSwayCount, 3)) | 0,
+      cubic: (o.ease == null ? (C.nodeSwayEase || 'cubic') : o.ease) !== 'sine',
+      visibleOnly: o.visibleOnly !== false
+    }),
+    start: (fx) => { fx.ph = 0; fx.tp = 0; fx.done = 0; fx.ch.rotDeg = 0; },
+    step: (fx, ctx) => {
+      const o = fx.o;
+      if (o.count === 0 && ctx.prio) fx.stop = true;
+      fx.tp += ctx.dt;
+      if (fx.ph === 0 && fx.tp >= o.period) {
+        fx.done++; fx.tp -= o.period; fx.ph = 1;
+        if (fx.stop || (o.count > 0 && fx.done >= o.count)) { fx.ch.rotDeg = 0; return false; }
+      }
+      if (fx.ph === 1) {
+        if (fx.stop) { fx.ch.rotDeg = 0; return false; }
+        if (fx.tp >= o.pause) { fx.tp = Math.min(fx.tp - o.pause, o.period * 0.25); fx.ph = 0; }
+      }
+      if (fx.ph === 1) { fx.ch.rotDeg = 0; return true; }
+      const u = fx.tp / o.period, E = 0.15;
+      const env = u < E ? cubicIO(u / E) : (u > 1 - E ? cubicIO((1 - u) / E) : 1);
+      fx.ch.rotDeg = o.angle * env * swayWave(u, o.cubic);
       return true;
     }
   });

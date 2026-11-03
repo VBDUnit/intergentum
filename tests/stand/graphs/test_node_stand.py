@@ -42,7 +42,24 @@ class NodeTest(GraphsStandCase):
         await self.letter(self.a, node, 'привет')
         ok = await self.wait_for(lambda: any(item['text'] == 'эхо: привет' for item in self.letters_to(self.a)), 10)
         self.assertTrue(ok, f'ответа узла нет: {self.texts(self.kernel, node)}')
-        self.assertEqual(self.runs[0], {'message': 'привет', 'sender': self.a.value})
+        self.assertEqual(self.runs[0], {'message': 'привет', 'sender': self.a.value,
+                                        'addresses': {self.a.value: self.a.value}})
+
+    async def test_state_message_is_feed_content_with_true_mark(self):
+        """Состояние узла — текст сообщения состояния в его ленте; `tool_state` — только `True` (канон 120)."""
+        node = await self.start_node('эхо: {message}')
+        await self.link(self.a, node)
+        await self.letter(self.a, node, 'раз')
+        ok = await self.wait_for(lambda: any(item['text'] == 'эхо: раз' for item in self.letters_to(self.a)), 10)
+        self.assertTrue(ok)
+        states = []
+        for message in self.acts.kernel_get_feed_snapshot_non_atomic(node).messages:
+            for key, value in message.meta:
+                if key.name == 'tool_state':
+                    self.assertIs(value, True)
+                    states.append(''.join(chunk.text for chunk in message.chunks if hasattr(chunk, 'text')))
+        self.assertEqual(len(states), 1)
+        self.assertTrue(states[0].startswith('graphs: handled msg_'), states)
 
     async def test_first_line_is_addressee(self):
         node = await self.start_node(f'  {self.b.value.upper()} \t\n{{sender}} говорит: {{message}}')

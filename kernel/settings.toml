@@ -50,6 +50,14 @@ kernel_integrity_check = true
 
 #@ group = { ru = "Блоки и своп", en = "Blocks and swap" }
 #@ title = { ru = "Шапка блока, байт", en = "Block header, bytes" }
+#@ help.ru = """Первые байты каждого вложения, которые всегда лежат в памяти: по ним модули работы с контентом
+#@ узнают тип вложения без чтения с диска. Уменьшение шапки с 4 КиБ может сломать работу многих модулей работы
+#@ с контентом — картинок, архивов, документов, звука и видео: законные файлы начнут отвергаться ошибкой.
+#@ Настоятельно не рекомендуется менять эту настройку без острой необходимости."""
+#@ help.en = """The first bytes of every attachment, always kept in memory: content modules recognise the type
+#@ of an attachment by them without reading the disk. Shrinking the header below 4 KiB may break many content
+#@ modules — images, archives, documents, audio and video: legitimate files start being rejected with an error.
+#@ Changing this setting without an urgent need is strongly discouraged."""
 block_header_size = 4096
 
 #@ title = { ru = "Порог вечно холодного блока, байт", en = "Always-cold block threshold, bytes" }

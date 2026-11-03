@@ -122,7 +122,8 @@ class LoadParams:
     """Параметры загрузки (ТЗ 1.15 §2.5; записка §8.5): режим (`replace` | `add`), правила слияния (обязательны при
     добавлении в непустой мир), множество имён глобальных «не трогать» поверх префикса `kernel_` (он не вливается
     всегда — вердикт В-7), режим состояния модулей, порог и коэффициент джиттера воскрешения (`None` — настройки
-    ядра), дедлайн операции вливания, склейка текстовых чанков всех сообщений снимка (обещание 1.15б), реакция на
+    ядра), дедлайн операции вливания, склейка текстовых чанков (только `False`: загрузка восстанавливает сообщения
+    ровно — решение владельца 03.11; поле — ради раскладки `ApplySnapshot`), реакция на
     тело, которого нет ни в кадре, ни в коллекции (`None` — настройка ядра `snapshot_missing_body`; родитель задаёт
     её контейнерному ребёнку, когда сам выбросил тело по подварианту «ошибочный чанк» — ТЗ 1.15 §1 п.36)."""
 
@@ -155,6 +156,14 @@ class LoadParams:
             raise LoadParamsError(f'дедлайн — положительные секунды, получено {self.deadline!r}')
         if not isinstance(self.concatenate_text, bool):
             raise LoadParamsError('склейка текстовых чанков — bool')
+        # CANON-QUESTION: склейка при загрузке (обещание 1.15б, записка §8.2 п.6) противоречит решению владельца 03.11
+        # «после загрузки сообщение ровно такое, каким было в момент снимка» (чанки, порядок, текст, мета, id): чанк с
+        # метой поглощал соседей без меты. Поле оставлено ради раскладки `ApplySnapshot` (словарь полей), включить —
+        # отказ, а не тихая пустышка; склеить после загрузки — явной операцией `kernel_concatenate_text_chunks_atomic`.
+        if self.concatenate_text:
+            raise LoadParamsError('concatenate_text=True is withdrawn: loading a snapshot restores every message '
+                                  'exactly as captured (same chunks, order, text, meta and ids); concatenate after '
+                                  'loading with kernel_concatenate_text_chunks_atomic if a caller needs it')
         if self.missing_body is not None and self.missing_body not in MISSING_BODY_POLICIES:
             raise LoadParamsError(f'реакция на недостающее тело — одно из {MISSING_BODY_POLICIES} или None, '
                                   f'получено {self.missing_body!r}')

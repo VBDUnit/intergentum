@@ -36,6 +36,9 @@ WRITE_TOOL = 'write_settings'
 SECRET_TOOL = 'write_secret_setting'
 IS_ALLOWED = 'recognizer_is_tool_allowed'
 QUOTE = '"'
+#: Поля, которые окно показывает только для чтения: выключатель модуля тул настроек не пишет (письмо головной 02.11 —
+#: выключенный модуль пропадает из системы, вернуть его из окна было бы нечем; включают и выключают правкой файла).
+READ_ONLY = frozenset({('module', 'disabled')})
 #: Признак «секрет задан» в ответе тула чтения — словом языка системы (банк текстов модуля базовых тулов).
 SECRET_SET_WORDS = frozenset(('set', 'задан'))
 SECRET_UNSET_WORDS = frozenset(('not set', 'не задан'))
@@ -95,6 +98,8 @@ def window_shape(answer):
         if not isinstance(entry, dict):
             raise ValueError(f'ключ «{key}»: не словарь')
         item = {'key': str(key), 'path': list(split_key(str(key))), 'markup': _plain(entry.get('markup') or {})}
+        if tuple(item['path']) in READ_ONLY and isinstance(item['markup'], dict):
+            item['markup']['readonly'] = True
         if 'secret' in entry:
             item['secret'] = True
             item['secret_set'] = secret_flag(entry['secret'])

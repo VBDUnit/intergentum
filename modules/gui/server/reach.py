@@ -10,8 +10,8 @@
 - **Возможности** (`caps`): `cancel_waits` / `create_agent` / `send_message` — право GUI-активности на `cancel_wait` /
   `create_agent` / тул отправки, которым она действует (`[actions]`), и тул есть (`recognizer_is_tool_allowed`);
   `send_message` выключает и поле ввода, и «написать всем»; `draw_links` / `erase_links` — то же по `graph_add_edge` /
-  `graph_remove_edge` (модуля графов нет — нет и кнопок); `empty_task` — живых агентов в зоне не больше
-  `[create_agent].empty_max`; `note_one` / `note_two` — после графов (ложь). Права спрашиваются не тактом (решение
+  `graph_remove_edge` или их `_interroom`-парам (модуля графов нет — нет и кнопок); `empty_task` — живых агентов в
+  зоне не больше `[create_agent].empty_max`; `note_one` / `note_two` — после графов (ложь). Права спрашиваются не тактом (решение
   архитектора 26.10): полный набор — в `hello` при подключении окна, дальше — по событиям «права изменились» (своей
   GUI), «агент родился / умер» (зона), смена `[actions]`; изменившиеся ключи — уведомлением `caps`.
 
@@ -28,7 +28,10 @@ RECOGNIZER = 'recognizer'
 IS_ALLOWED = 'recognizer_is_tool_allowed'
 TARGETS = 'recognizer_tool_targets'
 #: Возможность → тул, право на который её даёт.
-TOOL_CAPS = (('cancel_waits', 'cancel_wait'), ('draw_links', 'graph_add_edge'), ('erase_links', 'graph_remove_edge'))
+#: Связи — тулы парами (письмо сессии графов 02.11): обычный (своя комната) и `_interroom` (между комнатами); кнопка есть,
+#: если есть право хотя бы на один из пары. Кого с кем можно соединить — по ограничениям права (`link_targets`).
+TOOL_CAPS = (('cancel_waits', ('cancel_wait',)), ('draw_links', ('graph_add_edge', 'graph_add_edge_interroom')),
+             ('erase_links', ('graph_remove_edge', 'graph_remove_edge_interroom')))
 CREATE_AGENT = 'create_agent'
 
 
@@ -113,13 +116,16 @@ class Reach:
         """Возможности по правам GUI-активности: право на тул (`recognizer_is_tool_allowed`) и тул есть."""
         gui = self._server.activity_id
         tools = dict(TOOL_CAPS)
-        tools['create_agent'] = CREATE_AGENT
-        tools['send_message'] = actions.chosen_tool(self._ctx, self._server, 'send_message', 'send_message')
+        tools['create_agent'] = (CREATE_AGENT,)
+        tools['send_message'] = (actions.chosen_tool(self._ctx, self._server, 'send_message', 'send_message'),)
         out = {}
-        for key, tool in tools.items():
-            verdict = self.recognizer(IS_ALLOWED, gui, tool) if self._ctx.kernel_tool_exists_atomic(tool) else None
-            out[key] = bool(isinstance(verdict, dict) and verdict.get('allowed'))
+        for key, names in tools.items():
+            out[key] = any(self._allowed(gui, tool) for tool in names)
         return out
+
+    def _allowed(self, gui, tool):
+        verdict = self.recognizer(IS_ALLOWED, gui, tool) if self._ctx.kernel_tool_exists_atomic(tool) else None
+        return bool(isinstance(verdict, dict) and verdict.get('allowed'))
 
     def _empty_task(self):
         return {'empty_task': self._server.agents_in_zone() <= state.SETTINGS.create_agent.empty_max}

@@ -282,6 +282,13 @@ def new_identifier_with_custom_tail(kind, author_text):
     return kind(f'{kind._prefix()}_{_new_body()}__{encoded}')
 
 
+def check_custom_tail(text):
+    """Годится ли строка автора хвостом идентификатора (те же правила, что у `new_identifier_with_custom_tail`) →
+    та же строка; нет — `ValueError` с причиной. Для проверки на границе — до операции, которая родит идентификатор."""
+    _encode_tail(text)
+    return text
+
+
 def custom_tail(identifier):
     """Декодированная строка автора либо `None`, если хвоста нет."""
     head, sep, tail = identifier.value.partition('__')

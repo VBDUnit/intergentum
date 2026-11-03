@@ -164,7 +164,21 @@ async def gui_custom_tab_call(tab, op, args, context, *, action=None):
                                'banner': {'ru': 'пробник', 'en': 'probe'}, 'button': {'ru': 'назад', 'en': 'back'}}}
     if op == 'stop':
         return {'world_view': None}
+    if op == 'file':
+        return {'download': {'ref': (args.get('kind', 'blob'), args['size']), 'name': args.get('name', 'дамп.bin'), 'size': args['size'],
+                             'type': 'application/x-xz'}}
+    if op == 'not_a_file':
+        return {'nothing': True}
     return None
+
+
+async def gui_custom_tab_download(tab, ref, offset, size, context):
+    """Байты файла вкладки окнами: `('blob', n)` — n байт `offset % 251`; `('broken', n)` — ломается после первого окна."""
+    kind, total = ref
+    if kind == 'broken' and offset > 0:
+        raise RuntimeError('probe download broke')
+    end = min(total, offset + size)
+    return bytes(i % 251 for i in range(offset, end))
 
 
 async def gui_world_view_frames(source, cursor, target, context):
@@ -233,7 +247,7 @@ FUNCTIONS = (gui_activity_settings_get, gui_activity_setting_get, gui_activity_s
              gui_activity_menu_click, gui_palette_items, gui_palette_targets, gui_palette_drop, gui_probe_viewer_render,
              gui_probe_view_render, gui_custom_tab_call, gui_files_tree_click, gui_files_menu_state, gui_files_menu_click,
              gui_world_view_frames,
-             gui_world_view_body)
+             gui_world_view_body, gui_custom_tab_download)
 
 
 ATOMIC = (subscribe_palette_items_changed_event_atomic, unsubscribe_palette_items_changed_event_atomic)

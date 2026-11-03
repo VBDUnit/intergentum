@@ -156,15 +156,17 @@ def tools(settings):
                   '(«docs/*.pdf», папка «src/»); пусто — все файлы. Без dest файлы приходят вложениями к ответу — '
                   'каждый своего типа (docx — документом, png — картинкой, вложенный архив — архивом) и открываются '
                   'их собственными тулами. dest — папка на диске (от рабочей папки), когда файлы должны пережить '
-                  'беседу: распаковывайте в новую папку, не поверх текущей. Члены с опасными именами (выход из '
-                  'папки, абсолютные пути) и ссылки не распаковываются — ответ их назовёт. Сначала посмотрите '
-                  'archive_tree или archive_list и берите только нужное.',
+                  'беседу: новая или существующая папка; файлы, которые там уже есть, не перезаписываются (их '
+                  'назовёт ответ), перезапись — overwrite=true, только если её просили. Члены с опасными именами '
+                  '(выход из папки, абсолютные пути) и ссылки не распаковываются — ответ их назовёт. Сначала '
+                  'посмотрите archive_tree или archive_list и берите только нужное.',
             'en': 'Extract an archive whole or in part. members are member names or masks, one per line ("docs/*.pdf", '
                   'a folder "src/"); empty means all files. Without dest the files come back as attachments to the '
                   'answer, each of its own type (a docx as a document, a png as an image, a nested archive as an '
                   'archive), and are opened by their own tools. dest is a folder on disk (relative to the working '
-                  'folder) when the files must outlive the conversation: extract into a new folder, not over the '
-                  'current one. Members with dangerous names (leaving the folder, absolute paths) and links are not '
+                  'folder) when the files must outlive the conversation: a new or an existing folder; files already '
+                  'there are not overwritten (the answer names them), overwrite=true replaces them — only when that '
+                  'was asked. Members with dangerous names (leaving the folder, absolute paths) and links are not '
                   'extracted — the answer names them. Look with archive_tree or archive_list first and take only '
                   'what you need.'},
             (ARCHIVE,

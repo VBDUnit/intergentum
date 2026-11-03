@@ -180,6 +180,21 @@ class MenuTest(ContributionsCase):
         states = await self.menu_states(1)
         self.assertFalse(states[0]['items']['finish_now']['visible'])
 
+    async def test_own_room_is_in_zone_but_cannot_be_finished(self):
+        """Своя комната окна — в зоне (её рамку окно рисует; настройки и пункты модулей — бюджеты), но «Завершить
+        немедленно» у неё нет: снесла бы окно, из которого жмут (решение владельца 02.11)."""
+        room = self.server.room_id
+        await self.done('activity_menu_state', activity=room.value,
+                        modules=[{'module': MODULE, 'items': ['finish_now']}, {'module': PROBE, 'items': ['poke']}])
+        states = await self.menu_states(2)
+        own = next(item for item in states if item['module'] == MODULE)
+        self.assertFalse(own['items']['finish_now']['visible'])
+        self.assertEqual(await self.done('activity_menu_click', activity=room.value, module=PROBE, item='poke'),
+                         {'error': None}, 'пункты модулей своей комнате доступны')
+        value = await self.done('activity_menu_click', activity=room.value, module=MODULE, item='finish_now')
+        self.assertIsNotNone(value['error'])
+        self.assertTrue(self.kernel.activities.kernel_activity_exists_atomic(room))
+
     async def test_probe_clicks(self):
         self.assertEqual(await self.done('activity_menu_click', activity=self.agent_id.value, module=PROBE,
                                          item='poke'), {'error': None})

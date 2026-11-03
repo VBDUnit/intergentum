@@ -6,6 +6,7 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+import importlib
 import os
 import shutil
 import tempfile
@@ -98,3 +99,41 @@ class PlacesStand(ArchivesStandCase):
         await self.text('archive_create', files=(self.chunk(b'a', None, 'txt'),), dest='fresh.zip')
         self.assertTrue(os.path.getsize(os.path.join(self.workspace, 'fresh.zip')) > 0)
         self.assertFalse(os.path.exists(os.path.join(self.workspace, 'fresh.zip.partial')))
+
+    async def test_a_virtual_disk_path_is_a_legal_place(self):
+        """Место вне рабочей папки — виртуальный носитель: решает публичная функция модуля файлов `is_virtual_path`
+        (решение владельца 03.11), архивы зовут её по обязательной процедуре."""
+        common = importlib.import_module('modules.archives.tools.common')
+        self.assertEqual(await common.place('/mnt/temp/unpacked'), '/mnt/temp/unpacked')
+        self.assertIs(await common.allowed('/mnt/temp/unpacked'), True)
+        self.assertIs(await common.allowed(self.outside()), False, 'настоящая папка вне рабочей — не виртуальная')
+
+    async def test_create_into_the_temp_feed_point_is_an_attachment(self):
+        """`dest=/mnt/temp/a.zip`: архив пишется как всегда — исключительное создание имени, поток во временный
+        `a.zip.partial`, переименование на место; лентовая точка — своя лента тула, архив — её вложение `a.zip`, и он
+        открывается `archive_list`. До правки модуля файлов поток на точке отвечал «Operation not supported»."""
+        feed = await self.call('archive_create', files=(self.chunk(b'hello', None, 'txt'),), dest='/mnt/temp/a.zip')
+        answer = ''.join(chunk.text for chunk in feed[-1].chunks if hasattr(chunk, 'text'))
+        self.assertNotIn('not supported', answer)
+        made = [chunk for message in feed for chunk in message.chunks
+                if not hasattr(chunk, 'text') and chunk.visible_name == 'a.zip']
+        self.assertEqual(len(made), 1, [getattr(c, 'visible_name', None) for m in feed for c in m.chunks])
+        self.assertFalse([chunk for message in feed for chunk in message.chunks
+                          if getattr(chunk, 'visible_name', '').endswith('.partial')], 'временный файл не остался')
+        listed = await self.text('archive_list', archive_path=(made[0],))
+        self.assertIn('format zip', listed)
+
+    async def test_extract_into_an_existing_folder_keeps_files_already_there(self):
+        """Распаковка в существующую папку (решение владельца 03.11): свой файл не затирается без `overwrite`,
+        ответ называет его; остальное ложится рядом."""
+        folder = os.path.join(self.workspace, 'existing_dest', 'docs')
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, 'readme.txt'), 'wb') as handle:
+            handle.write(b'mine')
+        text = await self.text('archive_extract', archive_path=(self.zip(),), dest='existing_dest')
+        self.assertNotIn(OUTSIDE, text)
+        self.assertIn('not overwritten', text)
+        self.assertIn('docs/readme.txt', text)
+        with open(os.path.join(folder, 'readme.txt'), 'rb') as handle:
+            self.assertEqual(handle.read(), b'mine')
+        self.assertTrue(os.path.exists(os.path.join(self.workspace, 'existing_dest', 'data', 'n.csv')))

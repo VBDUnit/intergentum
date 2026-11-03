@@ -23,6 +23,7 @@ STANDARD_TEXTS = {
     errno.EINVAL: 'Invalid argument',
     errno.EFBIG: 'File too large',
     errno.ENOTEMPTY: 'Directory not empty',
+    errno.EBADF: 'Bad file descriptor',
 }
 
 
@@ -84,3 +85,7 @@ def invalid(path):
 
 def too_large(path):
     return error(errno.EFBIG, path)
+
+
+def bad_descriptor():
+    return error(errno.EBADF)

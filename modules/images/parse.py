@@ -24,10 +24,16 @@ NAMED_COLORS = {
 GRADIENTS = ('linear', 'radial', 'conic', 'corner')
 
 
-def color(text):
-    """Цвет → кортеж `(r, g, b, a)` 0..255."""
+def color(text, *, strict=False, alpha=True):
+    """Цвет → кортеж `(r, g, b, a)` 0..255.
+
+    `strict` — форма, которую принимают права ролей (утверждение `image.is_color`): то, что тело молча зажимает в
+    край, — отказ текстом: канал — простое десятичное (цифры, одна точка, `%` в конце; без знака, экспоненты, `_`) в
+    0..255 или 0..100 %, прозрачность — 0..1. `alpha=False` — аргумент, у которого тело прозрачность отбрасывает:
+    формы с прозрачностью (`transparent`, `none`, `#RGBA`, `#RRGGBBAA`, `rgba(…)`, четыре части в `rgb(…)`) — отказ."""
     value = text.strip().lower()
     if value in ('transparent', 'none'):
+        _alpha_form(text, alpha)
         return (0, 0, 0, 0)
     if value in NAMED_COLORS:
         return NAMED_COLORS[value] + (255,)
@@ -36,16 +42,52 @@ def color(text):
         if len(digits) in (3, 4):
             digits = ''.join(char * 2 for char in digits)
         if len(digits) in (6, 8) and all(char in '0123456789abcdef' for char in digits):
+            if len(digits) == 8:
+                _alpha_form(text, alpha)
             parts = tuple(int(digits[i:i + 2], 16) for i in range(0, len(digits), 2))
             return parts if len(parts) == 4 else parts + (255,)
     for prefix in ('rgba(', 'rgb('):
         if value.startswith(prefix) and value.endswith(')'):
             parts = [part.strip() for part in value[len(prefix):-1].split(',')]
             if len(parts) in (3, 4):
+                if prefix == 'rgba(' or len(parts) == 4:
+                    _alpha_form(text, alpha)
+                if strict:
+                    for part in parts[:3]:
+                        _strict_channel(part, text)
+                    if len(parts) == 4:
+                        _strict_alpha(parts[3], text)
                 rgb = tuple(_channel(part) for part in parts[:3])
-                alpha = 255 if len(parts) == 3 else round(min(1.0, max(0.0, _finite(parts[3], 'colour alpha'))) * 255)
-                return rgb + (alpha,)
+                alpha_value = 255 if len(parts) == 3 else round(
+                    min(1.0, max(0.0, _finite(parts[3], 'colour alpha'))) * 255)
+                return rgb + (alpha_value,)
     raise ValueError(f'unknown colour {text!r}: use a name (red), #RRGGBB, #RRGGBBAA or rgb(r, g, b)')
+
+
+def _alpha_form(text, alpha):
+    if not alpha:
+        raise ValueError(f'colour {text!r}: this argument takes no transparency — use a name, #RGB, #RRGGBB or '
+                         f'rgb(r, g, b)')
+
+
+def _plain_decimal(text):
+    """Простое десятичное без знака: цифры и не больше одной точки, хотя бы одна цифра (без `e`, `_`, `+`, `-`,
+    юникодных цифр, `inf`, `nan` — всего, что `float` принял бы молча)."""
+    return (text.count('.') <= 1 and any(char in '0123456789' for char in text)
+            and all(char in '0123456789.' for char in text))
+
+
+def _strict_channel(part, text):
+    percent = part.endswith('%')
+    number = part[:-1] if percent else part
+    top = 100 if percent else 255
+    if not _plain_decimal(number) or float(number) > top:
+        raise ValueError(f'colour {text!r}: a channel is a plain number 0..255 or a percentage 0..100%, got {part!r}')
+
+
+def _strict_alpha(part, text):
+    if not _plain_decimal(part) or float(part) > 1:
+        raise ValueError(f'colour {text!r}: transparency is a plain number 0..1, got {part!r}')
 
 
 def _finite(text, what):
@@ -174,13 +216,16 @@ def number(text, what, *, minimum=None, maximum=None):
     return value
 
 
-def paint(text):
+def paint(text, *, strict=False, alpha=True):
     """Заливка: цвет или градиент `linear:c1,c2,…`, `radial:…`, `conic:…`, `corner:tl,tr,br,bl` → описание
-    `('solid', цвет)` либо `(вид, [цвета])`."""
+    `('solid', цвет)` либо `(вид, [цвета])`. `strict` и `alpha` — как у `color`; в строгом виде пустой цвет между запятыми — отказ (тело его
+    молча пропускает)."""
     value = text.strip()
     kind, colon, rest = value.partition(':')
     if colon and kind.lower() in GRADIENTS:
-        colours = [color(part) for part in rest.split(',') if part.strip()]
+        if strict and any(not part.strip() for part in rest.split(',')):
+            raise ValueError(f'{kind} gradient: an empty colour between commas in {text!r}')
+        colours = [color(part, strict=strict, alpha=alpha) for part in rest.split(',') if part.strip()]
         if len(colours) > limits.GRADIENT_COLORS:
             raise ValueError(f'{kind} gradient: at most {limits.GRADIENT_COLORS} colours, got {len(colours)}')
         if kind.lower() == 'corner' and len(colours) != 4:
@@ -188,7 +233,7 @@ def paint(text):
         if len(colours) < 2:
             raise ValueError(f'{kind} gradient: give at least two colours')
         return kind.lower(), colours
-    return 'solid', color(value)
+    return 'solid', color(value, strict=strict, alpha=alpha)
 
 
 def curve(text, what):

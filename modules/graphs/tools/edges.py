@@ -14,23 +14,14 @@ from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL
 from modules.graphs import channels, common, state, texts
+from modules.graphs.description import BOTH, DIRECTIONS, FORWARD, _pairs
 from modules.graphs.common import argument
 
 SEND = 'send_message'
 SEND_INTERROOM = 'send_message_interroom'
-FORWARD, BACKWARD, BOTH = 'forward', 'backward', 'both'
-DIRECTIONS = (FORWARD, BACKWARD, BOTH)
 RETRACTED = 'retracted'
 STILL_ALLOWED = 'still_allowed'
 NO_GUARANTEE = 'retracted_no_guarantee'
-
-
-def _pairs(first, second, direction):
-    if direction == FORWARD:
-        return ((first, second),)
-    if direction == BACKWARD:
-        return ((second, first),)
-    return ((first, second), (second, first))
 
 
 def _ends(from_activity_id, to_activity_id, direction, default, interroom):

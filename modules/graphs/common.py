@@ -12,6 +12,7 @@ MODULE = 'graphs'
 ROLES = 'roles'
 RECOGNIZER = 'recognizer'
 CHECK_CALL = 'recognizer_check_tool_call'
+TARGETS = 'recognizer_tool_targets'
 EXTEND = 'roles_extend_tool_argument_limit'
 RETRACT = 'roles_retract_tool_argument_limit'
 ACTIVITY_KINDS = (AgentActivityId, ToolActivityId)
@@ -83,6 +84,20 @@ def recognizer_allows(activity_id, tool, arguments):
         return None
     verdict = ctx.kernel_call_module_function_non_atomic(RECOGNIZER, CHECK_CALL, activity_id, tool, arguments)
     return verdict['allowed'] if verdict['checked'] else None
+
+
+def recognizer_targets(activity_id, tool, argument_name, candidates):
+    """Кого из кандидатов активность вправе указать аргументом тула (по её правам) → кортеж значений id; распознавателя
+    нет — пусто (честно: «никого»)."""
+    ctx = state.CTX
+    if not ctx.kernel_module_exists_atomic(RECOGNIZER):
+        return ()
+    if not any(info.name == TARGETS and info.function_class == FUNCTION_NON_ATOMIC
+               for info in ctx.kernel_get_module_public_functions_atomic(RECOGNIZER)):
+        return ()
+    found = ctx.kernel_call_module_function_non_atomic(RECOGNIZER, TARGETS, activity_id, tool, argument_name,
+                                                      tuple(candidates))
+    return tuple(item.value if hasattr(item, 'value') else str(item) for item in found)
 
 
 def other_arguments(tool):

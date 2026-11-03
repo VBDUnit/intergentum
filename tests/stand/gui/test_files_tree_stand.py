@@ -99,6 +99,16 @@ class FilesMenuTest(FilesTreeCase):
                                       client=('192.168.1.5', 50000))
         self.assertEqual(reply_of(response)[1:3], ('refused', 'unavailable'), 'окно из сети — пункта нет')
 
+    def test_copied_path_is_native_on_windows(self):
+        """Путь модуля файлов — целиком с `/` (письмо модуля файлов 02.11); человеку на Windows — с `\\`."""
+        import importlib
+        import unittest.mock
+        menu = importlib.import_module('modules.gui.server.files_menu')
+        with unittest.mock.patch.object(menu.reveal, 'system', return_value='Windows'):
+            self.assertEqual(menu.native_path(None, 'C:/Users/u/W/rec'), 'C:\\Users\\u\\W\\rec')
+        with unittest.mock.patch.object(menu.reveal, 'system', return_value='Linux'):
+            self.assertEqual(menu.native_path(None, '/home/u/w'), '/home/u/w')
+
     def test_file_manager_commands_per_system(self):
         import importlib
         commands_for = importlib.import_module('modules.gui.server.reveal').commands_for

@@ -16,19 +16,26 @@
 Права: узел — доверенный код, право на тул исполнения пишет себе сам через Grant-API ролей; кому какой узел можно —
 решают права вызвавшего на сам тул узла. Потолок отправок — `[limits].node_letters_per_minute` секундомером ядра.
 
-Снапшот-контракт — РЕСТАРТ со сверкой ленты: каждое напечатанное узлом сообщение несёт отметку `tool_state` модуля с
-id письма; письмо, у которого отметка есть, второй раз не разбирается."""
+Программа получает переменные `message` (текст письма), `sender` (id отправителя) и `addresses` — кому узел вправе
+писать сейчас (жильцы комнаты через его права на `send_message`): «имя узла из описания графа → id» (корень графа —
+`self`), прочие — «id → id».
+
+Снапшот-контракт — РЕСТАРТ со сверкой ленты: перед разбором письма узел кладёт в свою ленту сообщение состояния
+`graphs: handled <id>` (`composition.py`); письмо с таким сообщением второй раз не разбирается."""
 import collections
 
 from kernel.entities.chunks import TextChunk
+from kernel.entities.identifiers import custom_tail
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
 from kernel.notifications import SEVERITY_WARNING
-from modules.graphs import common, state, texts
+from modules.graphs import common, composition, state, texts
 from modules.graphs.common import argument
 
-TOOL_STATE_KEY = 'tool_state'
+SELF_NAME = 'self'
+#: Тул корня графа: эмиттер узла с этим тулом — `self` в `addresses`.
+GRAPH_ROOT_TOOL = 'graph_io'
 OUTPUT_KEY = 'script_output'
 ANSWER_KEY = 'answer'
 SEND = 'send_message'
@@ -37,7 +44,6 @@ READ_LETTER = 'basic_tools_read_letter'
 ROLES_GRANT = 'roles_set_tool_grant'
 SCRIPT_COMMAND = '/script'
 EXIT_COMMAND = '/exit'
-STEP_RUN, STEP_SEND, STEP_NOTE = 'run', 'send', 'note'
 #: Полулокальный ключ сообщения «действующая программа узла» — для вида ноды (навык gui §2.11: состояние тула — в
 #: его ленте). Программа — только в мете: в тексте её увидел бы распознаватель как возможный вызов.
 PROGRAM_KEY = 'program'
@@ -57,14 +63,6 @@ def text_of(message):
 def _text(message):
     chunks = message.chunks if not callable(getattr(message, 'chunks', None)) else message.chunks_non_atomic()
     return ''.join(chunk.text for chunk in chunks if hasattr(chunk, 'text'))
-
-
-def _mark_of(snapshot):
-    """Отметка узла на сообщении-снимке своей ленты → словарь или `None`."""
-    for key, value in snapshot.meta:
-        if key.name == TOOL_STATE_KEY and key.area == AREA_SEMILOCAL and key.owner == common.MODULE:
-            return value if isinstance(value, dict) else None
-    return None
 
 
 def _read_letter(message):
@@ -91,6 +89,14 @@ async def grant_self(me_activity, tool):
                                                 {'tool': tool, 'arguments': arguments}, 'upsert')
 
 
+def canonical_target(target, known):
+    """Адресат из ответа программы — без учёта регистра против известных id (`addresses`, отправитель) → настоящий
+    id; не нашёлся — как написан (распознаватель честно откажет). В хвосте id есть заглавные буквы: опускать регистр
+    самого id нельзя."""
+    folded = target.casefold()
+    return next((value for value in known if value.casefold() == folded), target)
+
+
 def parse_output(text, sender):
     """Правило ответа программы → `(адресат, содержимое)`; пусто — `(None, None)`."""
     lines = text.replace('\r\n', '\n').replace('\r', '\n').split('\n')
@@ -100,7 +106,7 @@ def parse_output(text, sender):
         return None, None
     if len(lines) == 1:
         return sender, lines[0]
-    return lines[0].strip(' \t\v\r\n').casefold(), '\n'.join(lines[1:])
+    return lines[0].strip(' \t\v\r\n'), '\n'.join(lines[1:])
 
 
 class _Node:
@@ -118,16 +124,14 @@ class _Node:
     def snapshot(self):
         return state.CTX.kernel_get_feed_snapshot_non_atomic(self.me.id).messages
 
-    def handled(self, messages):
-        return {mark.get('letter') for mark in (_mark_of(message) for message in messages) if mark}
+    def handled(self):
+        return composition.handled(self.me.id)
 
-    def print(self, text, letter_id, step):
-        message = Message((TextChunk(text),), author=self.me.id)
-        message.meta.set(AREA_SEMILOCAL, TOOL_STATE_KEY, {'letter': letter_id.value, 'step': step})
-        return state.CTX.kernel_add_message_atomic(self.me.id, message)
+    def print(self, text):
+        return state.CTX.kernel_add_message_atomic(self.me.id, Message((TextChunk(text),), author=self.me.id))
 
-    def note(self, letter_id, key, **values):
-        self.print(texts.text(key, **values), letter_id, STEP_NOTE)
+    def note(self, key, **values):
+        self.print(texts.text(key, **values))
 
     def show_program(self):
         """Сообщение «программа узла» с программой в мете, если последнее такое — не о ней (рестарт не дублирует)."""
@@ -160,20 +164,19 @@ class _Node:
 
     # --- шаги ---
 
-    def replay(self, messages):
+    def replay(self):
         """Рестарт: команды `/script` из уже разобранных писем — по порядку ленты."""
-        done = self.handled(messages)
-        for message in messages:
+        done = self.handled()
+        for message in self.snapshot():
             if message.id.value in done:
                 letter = _read_letter(message)
                 if letter is not None and letter['text'].lstrip().startswith(SCRIPT_COMMAND):
                     self.program = letter['text'].lstrip()[len(SCRIPT_COMMAND):].lstrip('\r\n ')
 
     def next_letter(self):
-        messages = self.snapshot()
-        done = self.handled(messages)
-        for index, message in enumerate(messages):
-            if index == 0 or message.id.value in done or message.author == self.me.id:
+        done = self.handled()
+        for message in self.snapshot():
+            if message.id.value in done or message.author == self.me.id:
                 continue
             letter = _read_letter(message)
             if letter is not None:
@@ -192,8 +195,27 @@ class _Node:
                                            {'node': self.me.id.value, 'per_minute': len(self.sent)})
         return False
 
-    def inputs(self, letter):
-        return state.CTX.kernel_dump_yaml_non_atomic({'message': letter['text'], 'sender': letter['from']})
+    def addresses(self):
+        """Кому узел вправе писать сейчас: жильцы своей комнаты (`kernel_get_descendants_atomic` комнаты; вложенная
+        комната — лист), прогнанные распознавателем через права узла на `send_message`. Ключ — хвост id (имя узла из
+        описания графа: граф рождает узлы с `id_tail`), корень графа (`graph_io`) — `self`; без хвоста или при совпадении — сам id."""
+        ctx = state.CTX
+        candidates = [item for item in ctx.kernel_get_descendants_atomic(self.me.room_id) if item != self.me.id]
+        allowed = common.recognizer_targets(self.me.id, SEND, common.TARGET_ARGUMENT, candidates)
+        emitter = ctx.kernel_find_activity_atomic(self.me.emitter_id) if self.me.emitter_id is not None else None
+        root = emitter.id.value if getattr(emitter, 'tool_name', None) == GRAPH_ROOT_TOOL else None
+        out = {}
+        for value in sorted(allowed):
+            identifier, _refusal = common.parse_id(value)
+            name = custom_tail(identifier) if identifier is not None else None
+            if value == root:
+                name = SELF_NAME                         # корень графа — всегда `self`, кем бы он ни был создан
+            out[name if name and name not in out else value] = value
+        return out
+
+    def inputs(self, letter, addresses):
+        return state.CTX.kernel_dump_yaml_non_atomic({'message': letter['text'], 'sender': letter['from'],
+                                                      'addresses': addresses})
 
     def output_of(self, answer):
         for chunk in answer.chunks:
@@ -213,30 +235,24 @@ class Router(_Node):
         self.inner = inner
 
     def started(self):
-        return any(mark.get('letter') == self.TASK for mark in (_mark_of(message) for message in self.snapshot())
-                   if mark)
+        return self.TASK in self.handled()
 
     async def next_letter(self):
         return await _wait(self, lambda: (lambda pair: pair if pair[0] is not None else None)(_Node.next_letter(self)))
 
     def forward_outside(self, text, targets, letter_id=None):
-        letter = letter_id.value if letter_id is not None else self.TASK
+        composition.mark_handled(self.me.id, letter_id.value if letter_id is not None else self.TASK)
         if not targets:
-            self._print_value(texts.text('graph_nobody_to_forward'), letter, STEP_NOTE)
+            self.note('graph_nobody_to_forward')
             return
         for target in targets:
-            call = state.CTX.kernel_generate_tool_call_text_atomic(SEND, (('target_activity_id', target.value),
-                                                                          ('text', text)))
-            self._print_value(call, letter, STEP_SEND)
+            self.print(state.CTX.kernel_generate_tool_call_text_atomic(SEND, (('target_activity_id', target.value),
+                                                                              ('text', text))))
 
     def finish(self, message, text):
-        """Ответ графа — последним сообщением корня."""
-        self._print_value(text, message.id.value, STEP_NOTE)
-
-    def _print_value(self, text, letter_value, step):
-        out = Message((TextChunk(text),), author=self.me.id)
-        out.meta.set(AREA_SEMILOCAL, TOOL_STATE_KEY, {'letter': letter_value, 'step': step})
-        state.CTX.kernel_add_message_atomic(self.me.id, out)
+        """Ответ графа — последним сообщением корня (отметка «разобрано» — до него)."""
+        composition.mark_handled(self.me.id, message.id.value)
+        self.print(text)
 
 
 async def _wait(node, predicate):
@@ -255,42 +271,46 @@ async def _wait(node, predicate):
 
 
 async def _handle(node, message, letter):
+    composition.mark_handled(node.me.id, message.id.value)      # не больше одного раза: рестарт письмо не повторит
     text = letter['text']
     command = text.lstrip()
     if command.startswith(EXIT_COMMAND) and command[len(EXIT_COMMAND):].strip() == '':
-        node.note(message.id, 'node_stopped')
+        node.note('node_stopped')
         return False
     if command.startswith(SCRIPT_COMMAND):
         node.program = command[len(SCRIPT_COMMAND):].lstrip('\r\n ')
-        node.note(message.id, 'node_script_replaced')
+        node.note('node_script_replaced')
         node.show_program()
         return True
-    arguments = ((node.binding.program_argument, node.program), ('inputs', node.inputs(letter)))
+    addresses = node.addresses()
+    arguments = ((node.binding.program_argument, node.program), ('inputs', node.inputs(letter, addresses)))
     call = state.CTX.kernel_generate_tool_call_text_atomic(node.binding.tool, arguments)
-    call_id = node.print(call, message.id, STEP_RUN)
+    call_id = node.print(call)
     answer = await _wait(node, lambda: node.answer_to(call_id))
     output = node.output_of(answer)
     if output is None and any(key.name == REFUSED_KEY and key.owner == RECOGNIZER for key, _value in answer.meta):
-        node.note(message.id, 'node_refused', text=_text(answer))
+        node.note('node_refused', text=_text(answer))
         return True
     if output is None:
         state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'graphs.script_output_missing',
                                        {'node': node.me.id.value, 'tool': node.binding.tool})
-        node.note(message.id, 'node_no_output')
+        node.note('node_no_output')
         return True
     limit = state.SETTINGS.limits.max_script_output_chars
     if len(output) > limit:
-        node.note(message.id, 'node_too_long', limit=limit)
+        node.note('node_too_long', limit=limit)
         return True
     target, content = parse_output(output, letter['from'])
+    if target is not None:
+        target = canonical_target(target, list(addresses.values()) + [letter['from']])
     if target is None:
-        node.note(message.id, 'node_empty_output')
+        node.note('node_empty_output')
         return True
     await _wait(node, lambda: True if node.allowed_to_send() else None)
     node.sent.append(state.CTX.kernel_create_stopwatch_atomic(MINUTE))
     send = state.CTX.kernel_generate_tool_call_text_atomic(SEND, (('target_activity_id', target),
                                                                   ('text', content)))
-    node.print(send, message.id, STEP_SEND)
+    node.print(send)
     return True
 
 
@@ -307,7 +327,7 @@ async def _run_node(binding, program, description=None):
     except common.RolesMissing:
         return texts.refusal('no_roles')
     node = _Node(me_activity, binding, program)
-    node.replay(node.snapshot())
+    node.replay()
     node.show_program()
     state.wake_event(me_activity.id)
     try:
@@ -337,11 +357,13 @@ async def script_node_python_full(script, description=None):
     return await _run_node(PYTHON_FULL, script, description)
 
 
-SCRIPT = argument('script', 'текст программы на Python: письмо приходит переменными message (текст) и sender (id '
-                            'отправителя); результат — первой строкой адресат, дальше ответ, либо одна строка — ответ '
-                            'отправителю', 'the Python program: the letter arrives as variables message (text) and '
-                                           'sender (sender id); the result — the addressee on the first line, then '
-                                           'the answer, or one line — the answer to the sender')
+SCRIPT = argument('script', 'текст программы на Python: письмо приходит переменными message (текст), sender (id '
+                            'отправителя) и addresses (кому можно писать: имя узла графа или id → id, корень графа — '
+                            'self); результат — первой строкой id адресата, дальше ответ, либо одна строка — ответ '
+                            'отправителю', 'the Python program: the letter arrives as variables message (text), sender '
+                                           '(sender id) and addresses (who may be written to: graph node name or id → '
+                                           'id, the graph root is self); the result — the addressee id on the first '
+                                           'line, then the answer, or one line — the answer to the sender')
 DESCRIPTION_ARGUMENT = argument('description', 'что делает узел — для людей и графа', 'what the node does — for '
                                                                                       'people and the graph',
                                 optional=True)

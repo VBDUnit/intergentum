@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Утверждения об изображениях для движка правил (арх §11): распознавание по сигнатуре, свойства по шапке, число
-кадров (проход по файлу), комбинатор «для показателя верно вложенное».
+кадров (проход по файлу), комбинатор «для показателя верно вложенное»; над строкой аргумента тула — `image.is_color`
+(цвет в форме тел тулов: тот же разбор `parse.color` / `parse.paint`).
 
 Аргумент — чанк (или набор чанков: тогда верно для каждого). Проверяются байты, а не подсказка типа: подсказка бывает
 пустой, лживой и добросовестно неверной. Синхронные читают только шапку (первые килобайты всегда в памяти) —
@@ -13,7 +14,7 @@ from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.rules import AssertionParameter
 from kernel.rules.kit import NOT_READY, fail, fetch
 from kernel.multimodal import SyncAttemptRefusedError
-from modules.images import formats, measure
+from modules.images import formats, limits, measure, parse
 from modules.images.lib import microimg
 
 P = AssertionParameter
@@ -229,6 +230,51 @@ def within_model_limits(argument, ctx=None):
     return True
 
 
+# --- цвет аргумента тула (над строкой, не над чанком) ---
+
+def is_color(argument, allow_alpha=True, allow_gradient=False, ctx=None):
+    """Строка — цвет ровно в той форме, которую принимают тела тулов (решение владельца 03.11): разбор — тот же
+    `parse.color` / `parse.paint`, что у тел, в строгом виде (то, что тело молча зажимает, — отказ). Края, которых разбор
+    не видит: длина (`limits.COLOR_TEXT` / `PAINT_TEXT` — до разбора, чтобы проверка была дешёвой при любом входе),
+    только печатные ASCII (управляющие и юникодные двойники вроде знака Кельвина, который `lower()` превращает в `k`),
+    без пробелов по краям (тело их срезает, право — нет: одна форма записи)."""
+    if not isinstance(argument, str):
+        return fail(ctx, f'цвет — не строка, а {type(argument).__name__}',
+                    f'the colour is not a string but {type(argument).__name__}')
+    most = limits.PAINT_TEXT if allow_gradient else limits.COLOR_TEXT
+    if not 1 <= len(argument) <= most:
+        return fail(ctx, f'длина цвета — {len(argument)} знаков, допустимо от 1 до {most}',
+                    f'the colour is {len(argument)} characters long, expected 1..{most}')
+    if not all(' ' <= char <= '~' for char in argument):
+        return fail(ctx, f'в цвете {argument!r} есть управляющие или не-ASCII символы',
+                    f'the colour {argument!r} has control or non-ASCII characters')
+    if argument != argument.strip():
+        return fail(ctx, f'у цвета {argument!r} пробелы по краям', f'the colour {argument!r} has spaces around it')
+    try:
+        if allow_gradient:
+            parse.paint(argument, strict=True, alpha=allow_alpha)
+        else:
+            parse.color(argument, strict=True, alpha=allow_alpha)
+    except ValueError as error:
+        return fail(ctx, f'{argument!r} — не цвет: {error}', f'{argument!r} is not a colour: {error}')
+    return True
+
+
+def _color_prose(language):
+    def prose(params):
+        alpha, gradient = params.get('allow_alpha', True), params.get('allow_gradient', False)
+        if language == 'ru':
+            text = ('цвет: имя (red), #RGB, #RRGGBB, #RRGGBBAA, rgb(r, g, b), rgba(r, g, b, a) или transparent'
+                    if alpha else 'цвет без прозрачности: имя (red), #RGB, #RRGGBB или rgb(r, g, b)')
+            return text + (f', либо градиент linear|radial|conic|corner:цвет,цвет,… из 2–{limits.GRADIENT_COLORS} '
+                           f'имён или #hex' if gradient else '')
+        text = ('a colour: a name (red), #RGB, #RRGGBB, #RRGGBBAA, rgb(r, g, b), rgba(r, g, b, a) or transparent'
+                if alpha else 'a colour without transparency: a name (red), #RGB, #RRGGBB or rgb(r, g, b)')
+        return text + (f', or a gradient linear|radial|conic|corner:colour,colour,… of 2–{limits.GRADIENT_COLORS} '
+                       f'names or #hex' if gradient else '')
+    return prose
+
+
 # --- комбинатор ---
 
 def _measure_value(m, what):
@@ -323,6 +369,11 @@ def assertions():
               'the image is within the model limits',
               'над словарём политики инференса: сторона, площадь и байты (у сырья — вес сырья) не больше '
               'model.limits.image (пусто — умолчания [limits_image])'),
+        dict(name='image.is_color', body=is_color, sync_allowed=True,
+             schema=(P('allow_alpha', 'bool', True), P('allow_gradient', 'bool', False)),
+             description='над строкой аргумента тула: цвет в форме, которую принимают тела тулов (тот же разбор '
+                         'parse.color / parse.paint); allow_alpha — формы с прозрачностью, allow_gradient — градиент',
+             prose={'ru': _color_prose('ru'), 'en': _color_prose('en')}),
         dict(name='image.frame_count_in_range', body=_unreachable, schema=RANGE, sync_allowed=False,
              description='число кадров в диапазоне (проход по файлу)', can_run_sync=_never,
              body_async=frame_count_in_range_async,

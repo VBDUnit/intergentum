@@ -22,7 +22,8 @@ from modules.gui.server import channel
 from modules.gui.contributions.contracts import Contracts
 from modules.gui.handlers import links
 from modules.gui.public import viewers
-from modules.gui.server import custom_tabs, files_io, files_menu, files_tree, reveal, tool_views, world_pause
+from modules.gui.server import custom_tabs, files_io, files_menu, files_tree, reveal, role_titles, tab_downloads, tool_views
+from modules.gui.server import world_pause
 from modules.gui.server.actions import ToolIntents
 from modules.gui.server.calls import Calls
 from modules.gui.server.auth import TokenGate
@@ -91,21 +92,29 @@ class GuiServer:
                          custom_tabs.tab_by_id).register(self.routes)
         self.windows = Windows(ctx, self, contracts)
         self.windows.register(self.commands, self.routes)
+        self.downloads = tab_downloads.TabDownloads(ctx, self, contracts)
+        self.downloads.register(self.routes)
         custom_tabs.CustomTabIntents(ctx, self, contracts).register(self.commands)
         files_tree.FilesTreeIntents(ctx, self, contracts).register(self.commands)
         files_menu.FilesMenuIntents(ctx, self, contracts).register(self.commands)
         files_io.FilesIoIntents(ctx, self).register(self.commands)
         world_pause.WorldPauseIntents(ctx).register(self.commands)
+        role_titles.RoleTitlesIntents(ctx).register(self.commands)
 
     def _on_tick(self):
         """Такт трансляции: ловля итогов вызовов и выброс загрузок ушедших окон."""
         self.calls.check()
         self.uploads.sweep()
+        self.downloads.sweep()
         self.windows.tick()
 
     async def transport_send(self, session, status, headers, data, more):
         """Порция ответа запроса своим транспортом и сроком отдачи (маршруты вне `Routes`: тела записи)."""
         return await self._transport.send(session, status, headers, data, more, self._timeout)
+
+    async def transport_close(self, session):
+        """Оборвать ответ запроса (посреди передачи файла: браузер увидит неудачную загрузку, а не обрезанный файл)."""
+        return await self._transport.close(session)
 
     def is_alive(self):
         return self._alive
