@@ -17,12 +17,8 @@ LINK_NOTE_ONE = {'ru': 'Пиши {to:dat}, когда это нужно для �
 LINK_NOTE_TWO = {'ru': 'Общайтесь друг с другом, когда это нужно для дела.', 'en': 'Talk to each other when the work needs it.'}
 
 BANK = {
-    # письма агентам после стрелки человека (арх gui «Связи»: link_add / link_remove; server/links_io.py)
-    'link_can_write': {'ru': 'Теперь ты можешь писать {to} с помощью тула {tool}.',
-                       'en': 'You can now write to {to} using the {tool} tool.'},
-    'link_can_be_written': {'ru': 'Теперь {who} может тебе писать.', 'en': '{who} can now write to you.'},
-    'link_dialog': {'ru': 'Теперь вы с {other} можете общаться: пиши с помощью тула {tool}.',
-                    'en': 'You and {other} can now talk to each other: write using the {tool} tool.'},
+    # письма агентам после стирания связи человеком (арх gui «Связи»: link_remove; server/links_io.py); о новой связи
+    # агентам пишет модуль графов (решение владельца 03.11)
     'link_no_more_write': {'ru': 'Ты больше не можешь писать {to}.', 'en': 'You can no longer write to {to}.'},
     'link_no_more_written': {'ru': '{who} больше не может писать тебе.', 'en': '{who} can no longer write to you.'},
     'link_no_more_dialog': {'ru': 'Ты больше не можешь общаться с {other}.', 'en': 'You can no longer talk to {other}.'},
