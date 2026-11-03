@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # compress: перемотка роняла систему
-tz = "module_compress"                            # трасса bandung 03.11
+area = "modules"                                  # mcp_tools: отказ записи настроек — не падение
+tz = "module_mcp_tools"                           # решение владельца 03.11

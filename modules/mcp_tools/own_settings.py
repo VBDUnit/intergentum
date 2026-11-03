@@ -15,6 +15,8 @@
 Записи модуля — по одной (`state.SETTINGS_WRITES`); встречная запись (окно настроек, человек в файле) — флагом двери
 `rebase=True`: ядро перечитывает копию и кладёт на неё изменения, набор сущностей — только разницей с прочитанным
 (ТЗ §10 п.3)."""
+from kernel.modules import ModuleSettingsError
+from kernel.notifications import SEVERITY_WARNING
 from modules.mcp_tools import state
 
 MODULE = 'mcp_tools'
@@ -22,11 +24,23 @@ MODULE = 'mcp_tools'
 
 async def write_async(ctx, changes=None, *, create=None):
     """`changes` — `{путь: значение}`, путь — кортеж частей (`('servers', имя, 'status')`); `create` —
-    `{(набор, имя): {поле: значение}}`. → `SettingsWriteOutcome`."""
+    `{(набор, имя): {поле: значение}}`. → `SettingsWriteOutcome` или `None` — записать не вышло.
+
+    Отказ записи — папки настроек пользователя нет у ядра (встроенное ядро) или в неё нельзя писать (песочница,
+    права) — WARNING `mcp_tools.settings_write_failed`, модуль работает дальше: записывает он только своё состояние и
+    найденное (найденные клиенты, состояния серверов), без них серверы поднимаются как прежде. Модуль критический:
+    исключение отсюда уронило бы систему из-за подсказки в окне настроек (найдено 03.11 в песочнице с закрытой
+    `~/.config/Intergentum`)."""
     async with state.SETTINGS_WRITES.held(state.alive):
-        settings = await ctx.kernel_read_settings_async(MODULE)
-        _apply(settings, changes or {}, create or {})
-        return await ctx.kernel_write_settings_async(settings, rebase=True)
+        try:
+            settings = await ctx.kernel_read_settings_async(MODULE)
+            _apply(settings, changes or {}, create or {})
+            return await ctx.kernel_write_settings_async(settings, rebase=True)
+        except (OSError, ModuleSettingsError) as error:
+            ctx.kernel_notify_atomic(SEVERITY_WARNING, 'mcp_tools.settings_write_failed',
+                                     {'reason': f'{type(error).__name__}: {error}',
+                                      'settings_dir': ctx.kernel_get_settings_dir_atomic()})
+            return None
 
 
 def _apply(settings, changes, create):
