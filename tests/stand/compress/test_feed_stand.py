@@ -126,6 +126,54 @@ class FeedTest(FeedStandCase):
         self.assertTrue(report['success'])
 
 
+class SpeakersTest(FeedStandCase):
+    """ТЗ контракта вызова §4, решение владельца 03.11 (вариант «а», человек — «[user]»): компактор получает чанки, не
+    сообщения, — поэтому модуль сжатия перед текстом каждого сообщения слияния ставит метку говорящего; лента не
+    меняется, метки есть только во входе компактора."""
+
+    MERGE = ('meta: { name: merge }\ntargets:\n  - chunk_assertion: '
+             '{ assert: chunk.is_text_with_length_in_range, min: 0, max: 2147483647 }\n'
+             '    analyzer: analyzer_text_length\n    aggregator: { kind: SUM }\n    target_value: 30\n'
+             'phases:\n  - max_iterations: 1\n    actions:\n      - kind: MERGE_TO_ONE\n'
+             '        effector: converter_any_llm\n        chunk_assertion: '
+             '{ assert: chunk.is_text_with_length_in_range, min: 0, max: 2147483647 }\n'
+             '        batch_limits:\n          - analyzer: analyzer_any_constant\n            parameters: { value: 1 }\n'
+             '            aggregator: { kind: SUM }\n            overflow_assertion: { assert: num.greater_than, '
+             'value: 1000 }\n')
+
+    def put(self, text, author=None, meta=()):
+        message = Message((TextChunk(text),), author=author)
+        with as_module('tester'):
+            for key, value in meta:
+                message.meta.set(AREA_GLOBAL, key, value)
+            return self.acts.kernel_add_message_atomic(self.root, message)
+
+    async def test_every_message_of_a_merge_is_labelled_with_its_speaker(self):
+        from kernel.entities.activity import AgentActivityParams
+        samples.INPUTS.clear()
+        self.write('policies/merge.yaml', self.MERGE)
+        with as_module('tester'):
+            other = self.acts.kernel_create_agent_activity_atomic(self.room_id, AgentActivityParams())
+            window = self.acts.kernel_create_agent_activity_atomic(self.room_id, AgentActivityParams())
+            self.acts.kernel_find_activity_atomic(window).meta.set(AREA_GLOBAL, 'inference.hide_from', True)
+        self.put('my own reply', self.root)
+        self.put('a letter', other)
+        self.put('typed by the human', window)
+        self.put('flagged message', other, (('inference.hide_from', True),))
+        self.put('no author')
+        self.put('file text', other, (('inference.author_override', 'tool'), ('recognizer.tool', 'read_file')))
+        self.put('remark', None, (('inference.from', 'tool-call parser'),))
+        before = self.texts()
+        report = await code('feed').compress_feed(self.root, policy='merge')
+        self.assertTrue(report['success'], report)
+        self.assertEqual(samples.INPUTS, [[
+            '[you]\nmy own reply', f'[{other.value}]\na letter', '[user]\ntyped by the human',
+            '[user]\nflagged message', '[user]\nno author', '[result of tool read_file]\nfile text',
+            '[tool-call parser]\nremark']])
+        self.assertNotEqual(self.texts(), before, 'слито')
+        self.assertFalse(any(text.startswith('[you]') for text in self.texts()), 'меток в ленте нет')
+
+
 class LiveFeedTest(FeedStandCase):
     GATED = True
 
