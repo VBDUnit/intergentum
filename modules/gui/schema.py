@@ -72,6 +72,10 @@ class ViewerSettings:
     """Бекенд-части просмотрщиков (арх gui §13): срок одного вызова и общий кеш ответов."""
     call_timeout_s: int = 60
     cache_bytes: int = 256 * 1024 * 1024
+    #: Файлов, открытых одним окном для просмотрщиков (`view_file_open`); сверх — самый давний отпускается.
+    open_files_max: int = 16
+    #: Типы, которые просмотрщик показывает прямо в ленте, если манифест не сказал (`inline`): маски «вид/*» или тип.
+    inline_types: list[str] = dataclasses.field(default_factory=list)
 
 
 @dataclasses.dataclass
@@ -195,6 +199,7 @@ RANGES = (
     ('downloads.keep_s', 1, None),
     ('viewer.call_timeout_s', 1, None),
     ('viewer.cache_bytes', 0, None),
+    ('viewer.open_files_max', 1, None),
     ('feed.keep_last', 0, None),
     ('menu.state_timeout_s', 1, None),
     ('create_agent.empty_max', 0, None),

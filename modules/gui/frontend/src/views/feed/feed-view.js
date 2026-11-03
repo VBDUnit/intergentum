@@ -54,6 +54,7 @@ function feedGroup(lm) {
 }
 import { createComposerBox, discardDraft } from './composer-box.js';
 import { roleTitle } from './role-titles.js';
+import { moduleViewers } from '../../viewers/module-viewers.js';
 
 const TO_END_MIN = 50;            // сообщений, начиная с которых есть кнопка «к последним»
 const HIDE_INPUT_MS = 350;        // мышь ушла — поле уезжает не сразу
@@ -106,6 +107,11 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
     onDownload: (chunk, name) => {
       if (chunk && chunk.ref) models.bodies.download(chunk.ref, chunk.name || name, chunk.mime)
         .catch((e) => console.warn('[лента] тело не пришло:', e && e.message));
+    },
+    // Двойной щелчок по вложению (картинка и т. п.) — его просмотрщик модуля во вкладке справа (владелец 03.11)
+    onChunkOpen: (msgId, chunkId, chunk) => {
+      const v = moduleViewers(), cid = chunk && chunk.ref && chunk.ref.cid;
+      if (v && cid && v.match(chunk.mime)) v.open(cid);
     },
     // Колесо уже разрешил граф (canScroll ниже) — дошло до ленты, значит её.
     input: {

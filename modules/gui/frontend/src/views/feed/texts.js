@@ -17,6 +17,9 @@ export const feedTexts = defineTexts('feed', {
   send: { en: 'Send (Enter)', ru: 'Отправить (Enter)' },
   attachFile: { en: 'Attach…', ru: 'Вложить…' },   // пункт контекстного меню поля ввода
   toEnd: { en: 'To the latest', ru: 'К последним' },   // круглая кнопка «домотать до низа»
+  // карточка вложения с просмотрщиком модуля (chunk-types.js): открыть во вкладке справа / скачать
+  viewerOpen: { en: 'Open', ru: 'Открыть' },
+  viewerDownload: { en: 'Download', ru: 'Скачать' },
   // не отправлено: {reason} — одна из причин ниже
   notSent: { en: 'Not sent: {reason}.', ru: 'Не отправлено: {reason}.' },
   // цикл отправки (строка над полем ввода, composer-box.js)

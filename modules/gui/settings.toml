@@ -151,6 +151,18 @@ call_timeout_s = 60
 #@ unit = "B"
 #@ default = 268435456
 cache_bytes = 268435456
+#@ title = { ru = "Открытых файлов на окно", en = "Open files per window" }
+#@ help = { ru = "Сколько файлов одно окно держит открытыми для просмотрщиков (вкладки справа); сверх — самый давний отпускается, его вкладка откроет файл заново. Не меньше 1.", en = "How many files one window keeps open for viewers (tabs on the right); beyond that the oldest is released and its tab opens the file again. At least 1." }
+#@ type = "int"
+#@ default = 16
+#@ apply = "hot"
+open_files_max = 16
+#@ title = { ru = "Показ прямо в ленте", en = "Shown right in the feed" }
+#@ help.ru = "Типы вложений, которые просмотрщик показывает прямо в ленте, если модуль-поставщик сам не сказал (поле inline манифеста просмотрщика). Остальные — карточкой «Открыть»: просмотр во вкладке справа. Картинки лента рисует сама в любом случае. Маска — тип целиком или «вид/*»."
+#@ help.en = "Attachment types a viewer shows right in the feed when the providing module did not say (the inline field of the viewer manifest). The rest — an «Open» card: the view in a tab on the right. The feed draws pictures itself anyway. A mask is a whole type or «kind/*»."
+#@ default = []
+#@ apply = "hot"
+inline_types = []
 
 #@ title = { ru = "Мир модуля в окне", en = "Module world in a window" }
 #@ advanced = true

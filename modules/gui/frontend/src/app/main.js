@@ -11,6 +11,8 @@
    Движок графа к этому моменту уже загружен классическими скриптами в index.html (window.R26). */
 
 import { createToolViews } from '../views/graph/tool-views.js';
+import { createModuleViewers, setModuleViewers } from '../viewers/module-viewers.js';
+import { defineViewerKind } from '../viewers/viewer-kind.js';
 import { Clock } from '../core/clock.js';
 import { Bus } from '../core/bus.js';
 import { Theme } from '../core/theme.js';
@@ -119,6 +121,8 @@ const worldPause = createWorldPause(mirror, commands, worldView);
 contributeWorldPauseBanner('main', worldPause);
 // виды нод тулов от модулей (.gui/tool_views): реестр из hello — слушать с самого начала
 mirror.toolViews = createToolViews(mirror);
+// просмотрщики модулей (.gui/viewers): реестр из hello — окно файлов открывает ими документы, картинки, архивы
+setModuleViewers(createModuleViewers(mirror));
 const links = createLinksState(mirror, commands);    // связи: кто кому может писать, ожидания, импульсы
 const reach = createMessageReach(mirror, commands);  // кому может писать GUI — «Написать всем»
 const colors = createActivityColors(mirror);          // цвета активностей: мета gui.color или подобранный (activity-color.js)
@@ -150,6 +154,7 @@ defineFileKind(panel, { files, commands });
 const customTabs = createCustomTabs(mirror, commands);
 // шестерёнка вкладки модуля — его настройки (вкладка файла «settings:<модуль>»)
 defineCustomTabKind(panel, customTabs, mirror, { openSettings: (module) => panel.open('file', 'settings:' + module) });
+defineViewerKind(panel);   // вложение из ленты — просмотрщиком модуля во вкладке справа
 contributeCustomTabButtons('main', panel, customTabs);
 // Язык: по умолчанию — язык ядра (kernel_language); выбор пользователя — переключатель, просьба ядру — команда.
 const langKernel = createLangKernel(mirror, commands);
