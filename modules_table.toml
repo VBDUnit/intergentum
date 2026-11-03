@@ -527,13 +527,14 @@ critical = false
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "handlers/feeds.py" = "c8bff00cde9e3f32fd254161844a95a2"
 "main.py" = "37e0ce2dd8fba70b1a8822d7280b6531"
+"notes.py" = "bee3b9b1c2c1e48813a9b025e51d8dec"
 "schema.py" = "dadb402eafeb9892cf6fb13e520284e8"
 "settings.toml" = "a27feb0690698787a43d69ad62355fdb"
 "snapshot.py" = "22294580fb5df8e40576e80bead02f13"
 "state.py" = "20975267e02cb3ce120e99b3797bb096"
-"texts.py" = "0c36f030408e69ea66e1fb93307d6140"
+"texts.py" = "8c62b7e6403fed6a54c9bc2e2ada4a42"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
-"tools/edges.py" = "a5096cb9b65663ad1516de267658836e"
+"tools/edges.py" = "4945225862204f79ae305573d4c451fa"
 "tools/graph.py" = "a18d800dccf928d188e82aca30a4aac1"
 "tools/node.py" = "33d772aa0557d97efa370f3991333cf2"
 
@@ -541,13 +542,13 @@ critical = false
 critical = true
 
 [gui.files]
+"[rule]" = "a9033ccc3649b4b16657fbef6f2bcb33"
 ".gui/about.toml" = "d4df98a3a26681d6f7c698b2dee22da0"
 ".gui/activity_menu/finish.toml" = "33ba24230dc7e8a0395c06ac1322d075"
 ".gui/activity_settings/info.toml" = "e6884d1216708709c4bb8aa2e21904c8"
 ".gui/activity_settings/look.toml" = "45284a1240dd6ebe6f76c26c19fa4fcd"
 ".gui/subtitles/system.toml" = "e8573de7dc32f096a57e6c2d969295d9"
 ".gui/tool_views/ask_user/view.toml" = "7f81ff6875e84d06272e5bd0f72a723a"
-"[rule]" = "a9033ccc3649b4b16657fbef6f2bcb33"
 "acts/__init__.py" = "d398323cdcce7a89749370b0e8a1d4c3"
 "acts/browser.py" = "36c20f31d89118603c4d11c7d46acb6a"
 "contributions/__init__.py" = "0b293c09778a5c7aa496e294318d370f"
@@ -1013,7 +1014,7 @@ critical = true
 "server/files_io.py" = "32deb8536bca3ea286179b280149e3b9"
 "server/files_menu.py" = "69a07750b87e0b32818e264ee7842d19"
 "server/files_tree.py" = "547a980a40230df5bed409db6c708496"
-"server/links_io.py" = "e59829a0d67e8b8a063eb493699bea09"
+"server/links_io.py" = "60decc966a786834c99066502bae164a"
 "server/live.py" = "e6cbb0b3f268b297b4698d1fe09900fa"
 "server/reach.py" = "fd040f108c64afed4a3c3f1680671410"
 "server/request.py" = "d311fe0ebcb8ae2209eb7421b335b728"
@@ -1036,12 +1037,11 @@ critical = true
 "settings.toml" = "c1a9fe465c192f5044c329d138577416"
 "snapshot.py" = "d44b2c353bffa321a0e19c39b45477fd"
 "state.py" = "d66d2deb2cab62decf2def0c0ffd213c"
-"texts.py" = "3098c23e336e6e3a79612ed8d90c9dd6"
+"texts.py" = "2f330a25e180b4d5c3b4ad566948a330"
 "tools/__init__.py" = "584c9ad1be703d1de32f8200ab871a58"
 "tools/ask_user.py" = "68d9c3c53575cec40a71435b938dbe47"
 "tools/launch_gui.py" = "2139163353f6a158dbd32997293375fc"
 "tools/set_attention.py" = "82c319edc47b1ed77674127752a858a2"
-
 [hints]
 critical = false
 

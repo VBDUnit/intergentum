@@ -6,14 +6,15 @@
 строка в проекции «Каналы связи:» у агента-отправителя. Без `_interroom` — обе активности в комнате вызвавшего, тул
 отправки `send_message`; с `_interroom` — любые комнаты, `send_message_interroom`. Четыре тула — одно тело (`_link`,
 `_unlink`) с параметром «межкомнатный ли». Концы — любые живые агенты и тулы: кого с кем можно соединять, решают права
-вызвавшего на эти тулы, а не тело.
+вызвавшего на эти тулы, а не тело. Агентам-концам — разовые записки о новой и снятой связи (`notes.py`; решение
+владельца 03.11, прежде их писал gui): у двусторонней разговор начинает `from_activity_id`.
 
 Снапшот-контракт — РЕСТАРТ: расширение ролей идемпотентно (значение уже проходит — правок нет), строка проекции
 заменяется той же; отзыв повторно — честное «снимать нечего»."""
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL
-from modules.graphs import channels, common, state, texts
+from modules.graphs import channels, common, notes, state, texts
 from modules.graphs.description import BOTH, DIRECTIONS, FORWARD, _pairs
 from modules.graphs.common import argument
 
@@ -25,31 +26,33 @@ NO_GUARANTEE = 'retracted_no_guarantee'
 
 
 def _ends(from_activity_id, to_activity_id, direction, default, interroom):
-    """Разбор концов и направления → `(пары (отправитель, получатель), тул отправки, None)` либо `(…, отказ)`."""
+    """Разбор концов и направления → `((первый, второй), пары (отправитель, получатель), тул отправки, None)` либо
+    `(…, отказ)`."""
     direction = (direction or default).strip().casefold()
     if direction not in DIRECTIONS:
-        return None, None, texts.refusal('bad_direction', value=direction)
+        return None, None, None, texts.refusal('bad_direction', value=direction)
     found = []
     for text in (from_activity_id, to_activity_id):
         activity_id, refusal = common.parse_id(text)
         if refusal is not None:
-            return None, None, refusal
+            return None, None, None, refusal
         activity, refusal = common.alive(activity_id)
         if refusal is not None:
-            return None, None, refusal
+            return None, None, None, refusal
         found.append(activity)
     first, second = found
     if first.id == second.id:
-        return None, None, texts.refusal('same')
+        return None, None, None, texts.refusal('same')
     tool = SEND_INTERROOM if interroom else SEND
     if not interroom:
         room = common.me().room_id
         for activity in found:
             if activity.room_id != room:
-                return None, None, texts.refusal('other_room', id=activity.id.value, tool='graph_add_edge_interroom')
+                return None, None, None, texts.refusal('other_room', id=activity.id.value,
+                                                       tool='graph_add_edge_interroom')
     if not state.CTX.kernel_tool_exists_atomic(tool):
-        return None, None, texts.refusal('no_send_tool', tool=tool)
-    return _pairs(first, second, direction), tool, None
+        return None, None, None, texts.refusal('no_send_tool', tool=tool)
+    return (first, second), _pairs(first, second, direction), tool, None
 
 
 def _projection_line(target, description, tool, interroom):
@@ -79,9 +82,10 @@ async def _link(from_activity_id, to_activity_id, description, direction, interr
     limit = state.SETTINGS.limits.max_description_chars
     if len(description) > limit:
         return texts.refusal('long_description', limit=limit)
-    pairs, tool, refusal = _ends(from_activity_id, to_activity_id, direction, FORWARD, interroom)
+    ends, pairs, tool, refusal = _ends(from_activity_id, to_activity_id, direction, FORWARD, interroom)
     if refusal is not None:
         return refusal
+    before = notes.ways(*ends, tool)
     lines, changed = [], False
     for sender, target in pairs:
         try:
@@ -92,13 +96,15 @@ async def _link(from_activity_id, to_activity_id, description, direction, interr
             return texts.refusal('grant_refused', source=sender.id.value, target=target.id.value, reason=error)
         changed = changed or done
         lines.append(line)
+    notes.linked(*ends, tool, before, notes.ways(*ends, tool))
     return _answer(lines, noop=not changed)
 
 
 def _unlink(from_activity_id, to_activity_id, direction, interroom):
-    pairs, tool, refusal = _ends(from_activity_id, to_activity_id, direction, BOTH, interroom)
+    ends, pairs, tool, refusal = _ends(from_activity_id, to_activity_id, direction, BOTH, interroom)
     if refusal is not None:
         return refusal
+    before = notes.ways(*ends, tool)
     lines, changed = [], False
     for sender, target in pairs:
         try:
@@ -119,6 +125,7 @@ def _unlink(from_activity_id, to_activity_id, direction, interroom):
             lines.append(texts.text('no_guarantee', **names))
         else:
             lines.append(texts.text('nothing_to_remove', reason=outcome.reason, **names))
+    notes.unlinked(*ends, before, notes.ways(*ends, tool))
     return _answer(lines, noop=not changed)
 
 
@@ -165,10 +172,12 @@ COMMON = dict(group='graphs', external=False, meta=META, required=False, default
 ADD = dict(
     name='graph_add_edge',
     description={'ru': 'Связать две живые активности своей комнаты: дать одной право писать другой (send_message). '
-                       'Агенту-отправителю в ленту ляжет строка «Каналы связи» с описанием — когда и что писать.',
+                       'Агенту-отправителю в ленту ляжет строка «Каналы связи» с описанием — когда и что писать; '
+                       'агентам-концам — записка о связи (у двусторонней разговор начинает первый конец).',
                  'en': 'Link two live activities of your room: give one the right to write to the other '
                        '(send_message). The sending agent gets a «Communication channels» line with the description — '
-                       'when and what to write.'},
+                       'when and what to write; the agents at the ends get a note about the link (in a two-way link the first end starts '
+                       'the conversation).'},
     arguments=(FROM, TO, DESCRIPTION_ARGUMENT, ADD_DIRECTION), **COMMON)
 ADD_INTERROOM = dict(
     name='graph_add_edge_interroom',

@@ -290,6 +290,9 @@ class LinkIntentsTest(ReachCase):
         self.assertEqual(removed['status'], 'done', removed)
         self.assertEqual(len(removed['value']['removed']), 2, removed)
         self.assertFalse(self.can_write(self.a, self.c) or self.can_write(self.c, self.a))
+        for agent in (self.a, self.c):                   # о снятой связи gui не пишет (решение владельца 04.11)
+            self.assertFalse(any('больше не можешь' in t for t in self.texts(self.kernel, agent)),
+                             self.texts(self.kernel, agent))
         nothing = await self.finished('link_remove', **{'from': self.a.value, 'to': self.c.value})
         self.assertEqual(nothing['value'], {'removed': []})
 
