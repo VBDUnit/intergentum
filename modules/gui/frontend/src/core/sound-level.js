@@ -6,6 +6,8 @@
    Шкала ручки (решение владельца 03.11): −60 … 0 «дБ» на экране, −60 — выключено (по умолчанию). На деле это
    общая громкость движка от −80 до −15 дБ: «0» на ручке — ещё не по ушам. */
 
+import { SOUND_THEMES, DEFAULT_THEME } from './sound-themes.js';
+
 const STORE = 'gui.sound.level';
 export const LEVEL_MIN = -60, LEVEL_MAX = 0;
 const REAL_MIN = -80, REAL_MAX = -15;
@@ -35,19 +37,16 @@ export const SoundLevel = {
   watch(fn) { subs.add(fn); return () => subs.delete(fn); },
 };
 
-// НАБОР ЗВУКОВ (решение владельца 03.11; выбор — в плашке громкости, app/sound-control.js):
-//   scifi_random — «Скайфай-рандом»: пик, разброс высоты по замеру Prey, сколько угодно голосов;
-//   scifi_same   — «Скайфай-одинаково»: пик, один голос на всю систему, без разброса;
-//   scifi_tick   — «Скайфай-тиканье»: короткий тик (4 тембра по кругу), один голос, без разброса;
-//   birds        — «Птицы»: синтетический лес (4 варианта каждого звука по кругу; ночью, в тёмной теме, смерть агента — сова).
+// ЗВУКОВАЯ ТЕМА (решение владельца 03.11; выбор — в плашке громкости, app/sound-control.js). Какие темы есть и как
+// каждая звучит — core/sound-themes.js; здесь — только выбор человека.
 const SET_STORE = 'gui.sound.set';
-export const SOUND_SETS = ['scifi_random', 'scifi_same', 'scifi_tick', 'birds'];
+export const SOUND_SETS = Object.keys(SOUND_THEMES);
 const OLD = { spread: 'scifi_random', one: 'scifi_same', tick: 'scifi_tick' };   // прежние ключи пробы
 let set = (() => {
   try {
     const v = localStorage.getItem(SET_STORE) || OLD[localStorage.getItem('gui.sound.tokens')];
-    return SOUND_SETS.includes(v) ? v : 'scifi_same';
-  } catch (_) { return 'scifi_same'; }
+    return SOUND_SETS.includes(v) ? v : DEFAULT_THEME;
+  } catch (_) { return DEFAULT_THEME; }
 })();
 const setSubs = new Set();
 export const SoundSet = {

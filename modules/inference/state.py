@@ -58,6 +58,8 @@ CARDS = ()
 DROPPED = ConcurrentDict('inference-sampling-dropped')
 DISCOVERED = ConcurrentDict('inference-discovered-models')
 DISCOVERY_FAILED = ConcurrentDict('inference-discovery-failed')
+#: Идущие опросы списков: имя провайдера → событие «опрос кончился» (один опрос поставщика за раз; решение 03.11).
+DISCOVERING = ConcurrentDict('inference-discovering')
 #: Записи оператора `[models.<имя>]`, о промахе которых уже сказано (раз на запись за жизнь модуля).
 OVERRIDES_WARNED = ConcurrentDict('inference-overrides-warned')
 STREAMS = ConcurrentDict('inference-open-streams')
@@ -84,7 +86,7 @@ POLITICS_ORDER = ConcurrentQueue('inference-politics-order')
 
 def reset():
     global CTX, SETTINGS, PROVIDERS, DIALECTS, LOCKS, TASKS, SUBSCRIPTIONS, ACTS, TOOLS, FUNCTIONS, EVENTS, BANKS
-    global PROVIDER_STATS, SAMPLING, CARDS, DROPPED, DISCOVERED, DISCOVERY_FAILED, OVERRIDES_WARNED, STREAMS, GUI_TEMPLATE, GUI_TEXTS, EPOCH, WATCHDOG_HITS
+    global PROVIDER_STATS, SAMPLING, CARDS, DROPPED, DISCOVERED, DISCOVERY_FAILED, DISCOVERING, OVERRIDES_WARNED, STREAMS, GUI_TEMPLATE, GUI_TEXTS, EPOCH, WATCHDOG_HITS
     global ORPHANS, PAUSED, RESUME_WAITER, RESTORED, WATCHDOG, CLOSING, RIGHTS_BLIND
     global POLICY_GLOBAL, POLICY_PROVIDERS, POLITICS_ADDITIONS, POLITICS_WARNED, POLITICS_FORMS, POLITICS_ORDER
     CTX = None
@@ -105,6 +107,7 @@ def reset():
     DROPPED = ConcurrentDict('inference-sampling-dropped')
     DISCOVERED = ConcurrentDict('inference-discovered-models')
     DISCOVERY_FAILED = ConcurrentDict('inference-discovery-failed')
+    DISCOVERING = ConcurrentDict('inference-discovering')
     OVERRIDES_WARNED = ConcurrentDict('inference-overrides-warned')
     STREAMS = ConcurrentDict('inference-open-streams')
     GUI_TEMPLATE = {}

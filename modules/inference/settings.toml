@@ -180,6 +180,10 @@ inline_data_instruction = "Names like report.png are inline data of this convers
 #@ title = { ru = "Блок тулов в system", en = "Tools block in system" }
 #@ default = "Available tools:"
 tools_heading = "Available tools:"
+#@ title = { ru = "Как вызывать тулы (тулы в system)", en = "How to call tools (tools in system)" }
+#@ help = { ru = "Идёт после списка тулов, когда они объявлены текстом в system (tools_placement = system_text): без неё модель выдумывает формат вызова. {example} — пример эталонной печатью ядра по первому тулу.", en = "Follows the tools list when tools are declared as text in system (tools_placement = system_text): without it the model invents the call format. {example} — an example in the kernel reference printing for the first tool." }
+#@ default = "To call a tool, write the call by itself in your answer, exactly in this form: the line `tool: <name>`, then one line `<argument>: <value>` per argument; a value of several lines goes after `|-`, its lines indented by two spaces. Example:\n\n{example}\n\nNo tags and no JSON around the call."
+tools_call_format = "To call a tool, write the call by itself in your answer, exactly in this form: the line `tool: <name>`, then one line `<argument>: <value>` per argument; a value of several lines goes after `|-`, its lines indented by two spaces. Example:\n\n{example}\n\nNo tags and no JSON around the call."
 #@ title = { ru = "Подпись о конвертации вложения", en = "Attachment conversion note" }
 #@ help = { ru = "Ставится перед вложением, которое подготовка сконвертировала в другой формат; {source} — исходный тип, {target} — поддерживаемый.", en = "Put before an attachment the preparation converted to another format; {source} — the original type, {target} — the supported one." }
 #@ default = "[Attention: this content was converted from its original format ({source}) to a supported one ({target}).]"

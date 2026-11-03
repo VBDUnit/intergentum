@@ -10,6 +10,7 @@ import importlib
 import unittest
 
 from kernel.rules import CheckContext
+from tests._support.frames import as_module
 from tests._support.module_packages import load_modules
 from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
 from tests.stand.shell_commands._support import MODULE, TOOL, ShellStandCase, module_set
@@ -78,6 +79,20 @@ class RunTest(ShellStandCase):
     async def test_working_directory_is_honoured(self):
         _, answer = await self.call('pwd', working_directory=self.work)
         self.assertIn(self.work, self.text_of(answer))
+
+
+class WindowsPathTest(ShellStandCase):
+    """Рабочая папка и `working_directory` с диском Windows — абсолютные (дверь ядра `kernel_is_absolute_path_atomic`;
+    было «начинается с /» и `os.path.isabs` по ОС машины: на Windows рабочая папка молча не подхватывалась)."""
+
+    async def test_windows_working_dir_is_taken_and_absolute_working_directory_is_kept(self):
+        run = importlib.import_module(f'modules.{MODULE}.tools.run')
+        with as_module('tester'):
+            self.kernel.globals.kernel_global_set_atomic('working_dir', 'C:\\Users\\user\\Documents')
+        self.assertEqual(run._resolve_cwd(None), 'C:\\Users\\user\\Documents')
+        self.assertEqual(run._resolve_cwd('D:\\data'), 'D:\\data')
+        self.assertTrue(run._resolve_cwd('notes').startswith('C:\\Users\\user\\Documents'))
+        self.assertTrue(run._resolve_cwd('notes').endswith('notes'))
 
 
 class HashTest(ShellStandCase):

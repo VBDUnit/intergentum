@@ -138,3 +138,21 @@ class AbsolutePathTest(RenderContractCase):
         with self.assertRaises(PathSanitizeError) as caught:
             kernel.kernel_sanitize_path_atomic('C:папка')
         self.assertIn('C:/папка', str(caught.exception))
+
+
+class IsAbsolutePathDoorTest(RenderContractCase):
+    """Дверь «путь абсолютный?» для модулей (решение владельца 03.11): то же определение, что у ядра
+    (`kernel.lib.paths.is_absolute_path`), — шесть мест модулей писали своё «начинается с /» и на Windows считали
+    `C:\\…` относительным (трасса durban, `check_skill`)."""
+
+    def test_the_door_answers_with_the_kernel_definition(self):
+        kernel = self.make_render_kernel()
+        cases = {'/home/u/x': True, 'C:\\Users\\u\\x': True, 'c:/x': True, 'C:': True, '\\\\srv\\share\\x': True,
+                 '3d_graphics': False, 'a/b': False, 'C:папка': False, '1:/x': False, '': False}
+        for path, absolute in cases.items():
+            with self.subTest(path=path):
+                self.assertIs(kernel.kernel_is_absolute_path_atomic(path), absolute)
+
+    def test_not_a_string_is_a_type_error(self):
+        with self.assertRaises(TypeError):
+            self.make_render_kernel().kernel_is_absolute_path_atomic(1992)

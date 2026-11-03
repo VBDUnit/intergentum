@@ -351,6 +351,15 @@ class RealPathStand(FilesStandCase):
         self.assertIsInstance(error, PermissionError)
         self.assertFalse(os.path.exists(path))
 
+    async def test_dot_folder_write_is_refused_for_a_windows_path(self):
+        """Путь с диском Windows — абсолютный (дверь ядра `kernel_is_absolute_path_atomic`): гейт `deny_dot_write`
+        стоит и на нём (было: «начинается с /» — `C:\\…` считался неразобранным и шёл мимо гейтов, трасса durban)."""
+        async def scenario():
+            self.act(WRITE).run('C:\\fmaos_dot_1992\\.hidden\\x.txt', b'x')
+
+        _value, error, _feed = await self.in_tool(scenario)
+        self.assertIsInstance(error, PermissionError)
+
 
 
 if __name__ == '__main__':
