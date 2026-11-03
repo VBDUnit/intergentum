@@ -15,6 +15,10 @@ ANSWER_KEY = 'answer'
 TYPE_KEY = 'type'
 HIDDEN_KEY = 'inference.hidden'
 OVERRIDE_KEY = 'inference.author_override'
+#: Подпись отправителя (ТЗ контракта вызова §3.1): `inference.from` — подпись вместо автора (пересылка — кто умер,
+#: распознаватель — «разбор вызовов»); `inference.hide_from` на сообщении или на авторе — без подписи (окно: человек).
+FROM_KEY = 'inference.from'
+HIDE_FROM_KEY = 'inference.hide_from'
 FIELD_KEY = 'inference.field'
 CALL_ID_KEY = 'inference.call_id'
 SIGNATURE_KEY = 'inference.signature'

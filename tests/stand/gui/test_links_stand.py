@@ -196,8 +196,8 @@ class MessageAllTest(ReachCase):
         value = results()[request]['value']
         self.assertEqual(sorted(value['sent']), sorted([self.a.value, self.b.value]), results()[request])
         self.assertEqual(value['refused'], {'act_nope': 'activity_gone'})
-        for agent in (self.a, self.b):                    # письмо почтового тула: первой строкой — «от:» (27.10)
-            self.assertTrue(any(text.endswith('\nвсем привет') for text in self.texts(self.kernel, agent)),
+        for agent in (self.a, self.b):                    # письмо почтового тула без строки «от:» (ТЗ контракта вызова §3.2)
+            self.assertTrue(any(text == 'всем привет' for text in self.texts(self.kernel, agent)),
                             self.texts(self.kernel, agent))
 
 

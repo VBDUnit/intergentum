@@ -8,7 +8,7 @@
 ближайший (свежие сообщения раньше старых, своя лента раньше предков); имя сравнивается целиком. Любая строка не
 разрешилась — вызов не стартует (набор атомарен). Синхронно, под замком: ядро принимает такой аргумент только чанками,
 поэтому подстановка — до создания активности."""
-from kernel.entities.activity import RoomActivity
+from kernel.entities.predicates import MessagePredicate, SearchOptions
 from modules.recognizer import state
 from modules.recognizer.detector import loose_json
 from modules.recognizer.detector.model import ParseFailure, StepBudget
@@ -59,10 +59,9 @@ def names_of(value):
 def resolve(ctx, activity_id, value):
     """Значение аргумента (строка или список строк) → кортеж чанков по ссылке; не разрешилось хоть одно —
     `AttachmentRefused`."""
-    feeds = _feeds(ctx, activity_id)
     chunks = []
     for name in names_of(value):
-        chunk = _find(feeds, name)
+        chunk = find_by_name(ctx, activity_id, name)
         if chunk is None:
             raise AttachmentNotFound(name)
         chunks.append(chunk)
@@ -98,23 +97,9 @@ def _text(value):
     return value if isinstance(value, str) else loose_json.dump(value)
 
 
-def _feeds(ctx, activity_id):
-    start = ctx.kernel_find_activity_atomic(activity_id)
-    out = []
-    current = start
-    while current is not None and not isinstance(current, RoomActivity) and current.room_id == start.room_id:
-        out.append(current)
-        if current.is_root or current.emitter_id is None:
-            break
-        current = ctx.kernel_find_activity_atomic(current.emitter_id)
-    return out
-
-
-def _find(feeds, name):
-    for activity in feeds:
-        for index in range(activity.feed.length_atomic() - 1, -1, -1):
-            message = activity.feed.get_message_at_atomic(index)
-            for chunk in message.chunks_non_atomic():
-                if chunk.visible_name == name:
-                    return chunk
-    return None
+def find_by_name(ctx, activity_id, name):
+    """Ближайший чанк с видимым именем `name` вверх по родословной в пределах комнаты — восходящим поиском ядра
+    (`kernel_find_message_ascending_atomic`: своя лента, затем предки; свежие сообщения раньше старых) или `None`."""
+    predicate = MessagePredicate(chunk_name=name)
+    found = ctx.kernel_find_message_ascending_atomic(activity_id, predicate, SearchOptions())
+    return predicate.matching_chunk(found[1]) if found is not None else None

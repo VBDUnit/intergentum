@@ -205,6 +205,24 @@ class EscalationTest(ForwardingStandCase):
         last = self.last(self.root)
         self.assertEqual((self.text_of(last), last.author), ('note from the root', self.root))
 
+    async def test_the_forwarded_message_is_signed_by_the_dying_activity(self):
+        """ТЗ контракта вызова §3.4: автор пересланного не меняется (концепт 020), чьё это последнее слово — в мете
+        `inference.from` = id умирающей; инференс подпишет реплику по ней."""
+        async def quiet():
+            me = self.tools.kernel_get_current_activity_atomic()
+            me.feed.add_message_atomic(Message((TextChunk('last word'),), author=self.root))
+            return None
+
+        self.register(self.kernel, 'quiet', quiet)
+        tool_id = self.launch(self.kernel, self.root, 'quiet')
+        await self.wait_gone(self.kernel, tool_id)
+        last = self.last(self.root)
+        self.assertEqual((self.text_of(last), last.author), ('last word', self.root), 'автор не тронут')
+        self.assertEqual(self.meta_of(last).get('inference.from'), tool_id.value)
+        slotted, slot_id = await self.run_slotted(self.root, arguments=(('answer', 'ANSWER'),))
+        self.assertEqual(self.meta_of(self.message(self.root, slot_id)).get('inference.from'), slotted.value,
+                         'и в слот — тоже: подпись для всех видов пересылки')
+
     async def test_no_forward_messages_are_skipped(self):
         # Арх пересылки §3 п.1 (v26.57): последнее — непустое и без `no_forward`; служебное под ответом не уходит.
         async def answered_then_service():

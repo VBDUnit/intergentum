@@ -22,6 +22,9 @@ ESCALATION_KEY = 'escalated_from_chain'
 FORWARD_GROUP_KEY = 'forward_group'
 IMPORT_KEY = 'import'
 AUTO_IMPORT_MARK_KEY = 'auto_import_mark'
+#: Чьё это последнее слово (ТЗ контракта вызова §3.4; концепт 020: автор пересланного не меняется, родословная — в
+#: мете): id умирающей на каждом пересланном; читатель — инференс (подпись отправителя).
+FROM_KEY = 'inference.from'
 GROUP_SEPARATOR = '\n'
 
 #: Последнее непустое — только своя лента, с конца.
@@ -69,6 +72,7 @@ def deliver(ctx, dying_id, settings, stub_text):
     chunks.extend(_group_chunks(ctx, dying_id, taken, settings.forward_group.heading_format))
     source = Message(tuple(chunks), author=author)
     carried = _carry_whitelist(last, source, settings.meta_whitelist)
+    source.meta.set(AREA_GLOBAL, FROM_KEY, dying_id.value)
     _auto_import(ctx, dying, source)
     slot = ctx.kernel_find_message_ascending_atomic(dying_id, slot_predicate(dying_id), EMITTER_FEED_BACKWARDS)
     if slot is not None:

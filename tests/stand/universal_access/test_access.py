@@ -57,6 +57,23 @@ class Extraction(AccessStandCase):
         self.assertFalse(self.codes(NO_EXTRACTOR))
         self.assert_no_warnings(self.kernel)
 
+    async def test_docx_file_is_a_document_not_a_zip(self):
+        """Письмо GUI 03.11: модуль файлов распознавал тип по пробе в 512 байт, имена частей `word/` в неё не попадали,
+        и подсказка docx была `application/zip`. Теперь тип — по шапке самого чанка файла (`block_header_size`)."""
+        from tests._support.frames import as_module
+        from modules.documents import engine
+        data = engine.create('# Заголовок\n\nТекст документа про ёлку.', to='docx')
+        self.write(data, 'report.docx')
+        with as_module('tester'):
+            chunk = await self.kernel.modules.kernel_call_module_function_async(
+                'files', 'read_binary_file_pf_async', self.path('report.docx'))
+            found = await self.kernel.modules.kernel_call_module_function_async(
+                'files', 'detect_binary_content_type_pf_async', self.path('report.docx'))
+        docx = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        self.assertEqual(chunk.type_hint, docx)
+        self.assertEqual(found[0], docx)
+        self.assert_no_warnings(self.kernel)
+
     async def test_big_pdf_by_url_arrives_whole_and_is_taken_apart(self):
         body = '\n\n'.join(f'Абзац {n}: длинный текст отчёта про срок поставки и ёлку номер {n}.' for n in range(60))
         data = self.pdf('# Отчёт\n\n' + body + '\n\nПоследняя строка отчёта.')
