@@ -211,6 +211,10 @@ export const INTENT = Object.freeze({
   //   custom_tab_call { module, tab, op, args, language } → value: { value } — ответ модуля как есть
   //   отказы: no_tab · no_function · failed (функция упала; text — причина) · bad_command (op — не строка)
   CUSTOM_TAB_CALL: 'custom_tab_call',
+  // Файл из вкладки (письмо рекордера 02.11): как custom_tab_call, но ответ модуля — {download: {ref, name, size, type}}
+  //   custom_tab_download { module, tab, op, args, language } → value: { url, name, size } — одноразовая ссылка
+  //   (GET url?token=… — поток байтов с Content-Disposition: attachment); отказы — как у custom_tab_call
+  CUSTOM_TAB_DOWNLOAD: 'custom_tab_download',
   // События вкладки модуля → модулю служебным op gui.<событие> (решение владельца 30.10)
   //   custom_tab_event { module, tab, event: opened | closed | shown | hidden } → value: {}
   CUSTOM_TAB_EVENT: 'custom_tab_event',
@@ -224,6 +228,9 @@ export const INTENT = Object.freeze({
   WORLD_VIEW_LEAVE: 'world_view_leave',
   // Пауза мира (арх gui §8б: прямые ядерные, работают и на паузе); флаг паузы окно видит в кадрах — kernel_pause
   //   world_pause {} → value: { paused: true }   world_resume {} → value: { paused: false }
+  // Названия ролей на языках — подпись пачки роли в ленте (views/feed/role-titles.js)
+  //   role_titles {} → value: { titles: { имя роли: { язык: название } } }
+  ROLE_TITLES: 'role_titles',
   WORLD_PAUSE: 'world_pause',
   WORLD_RESUME: 'world_resume',
   // Щелчок по записи дерева файлов (модуль файлов) → модулям, подписанным на щелчки (.gui/files_tree.toml), их функция

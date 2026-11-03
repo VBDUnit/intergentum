@@ -30,6 +30,12 @@ MENU_CLICK = 'gui_files_menu_click'
 NOTICE = 'files_menu_state'
 
 
+def native_path(ctx, path):
+    """Путь модуля файлов (целиком с `/`) — в родном для человека виде: на Windows — с `\\` (письмо модуля файлов 02.11:
+    путь одной правды для машины — с `/`, вид для человека — забота окна)."""
+    return path.replace('/', '\\') if reveal.system(ctx) == 'Windows' else path
+
+
 class FilesMenuIntents:
     def __init__(self, ctx, server, contracts):
         self._ctx = ctx
@@ -110,7 +116,7 @@ class FilesMenuIntents:
                        entry=entry.get('id'), path=entry.get('path'))
 
     async def path(self, args, command):
-        """Путь записи дерева, как его принимают тулы модуля файлов → `{path}` («Копировать как путь»)."""
+        """Путь записи дерева для человека → `{path}` («Копировать как путь»): путь модуля файлов, на Windows — с `\\`."""
         entry_id = args.get('id')
         if not isinstance(entry_id, int) or isinstance(entry_id, bool):
             raise Refused('bad_command', 'id — номер записи дерева')
@@ -119,7 +125,7 @@ class FilesMenuIntents:
                       None if found else 'not_found')
         if found is None:
             raise Refused('not_found')
-        return {'path': found['path']}
+        return {'path': native_path(self._ctx, found['path'])}
 
     async def reveal(self, args, command):
         """Показать запись в проводнике машины бекенда (только окну на этой же машине)."""

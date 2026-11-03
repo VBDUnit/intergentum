@@ -95,6 +95,7 @@
 | `fs_write_text` | Т | `id, text \| upload, expect` | тул `write_file(path, text \| content, expect, format = yaml)`; большой текст — чанком из мешка загрузок | `{mtime, size, expect}` | `changed` (штамп не совпал; в значении — свежие `{mtime, size, expect}`), `not_found`, `not_file`, `upload_missing`, `refused`, `denied` | — |
 | `fs_list` | Т | `id` | тулы `list_directories` и `list_files` (`format = yaml`) | `{entries, total}`; запись — кортеж как в кадре: `[id, родитель, вид, имя, размер, создан, изменён, флаги]` (время — мкс; флаги — скрытый, только чтение, запечатана — если листинг знает); строки без номера записи дерева не отдаются, но считаются в `total` | `not_found`, `not_dir`, `refused`, `denied` | — |
 | `fs_read` | Т | `id, offset, limit` | тул `read_binary_file(path)` → чанк файла; кусок — окном чтения чанка (не больше 1 МиБ); `offset > 0` — из того же чанка (последние 8 файлов), без нового вызова | `{size, hint, bytes}` | `not_found`, `not_file`, `refused`, `denied` | — |
+| `role_titles` | Ф | — | модуль ролей `roles_list` обязательной процедурой (нет модуля — пусто) | `{titles: {имя роли: {язык: название}}}` — подпись пачки роли в ленте «Роль: …» на языке окна | — | — |
 | `set_default_provider` | — | — | В9 | — | `unavailable` | — |
 | `world_pause`, `world_resume` | Ф | — | прямые ядерные `kernel_pause_world_atomic` / `kernel_resume_world_atomic` (арх gui §8б: работают и на паузе); идемпотентны. Флаг паузы окно видит в кадрах — глобальная `kernel_pause`; пока окно показывает живой мир, оно само выводит «Мир приостановлен» и кнопку «Возобновить работу» (`world_resume`) | `{paused}` | — | — |
 | `timeline_*` | — | — | recorder отложен | — | `unavailable` | — |
@@ -102,6 +103,12 @@
 `activity_menu_click` для собственных пунктов gui: «Попросить закончить» — функция gui печатает `send_message` с текстом
 просьбы лентой GUI (итог — `command_result`); «Завершить немедленно» — `kernel_delete_activity_async(id, cancel=True)`
 после зоны и рубильника.
+
+**Зона и своя комната** (решение владельца 02.11): зона намерений с `activity` — жители своей комнаты окна и вложенных
+комнат **и сама своя комната** (её рамку окно рисует; ей нужны настройки и пункты модулей, например бюджеты). «Завершить
+немедленно» у своей комнаты нет и отказ при нажатии: снесло бы окно, из которого жмут (у корневой — весь мир). Меню
+комнаты в окне — правый щелчок по пустому месту внутри рамки; щелчок по подписи рамки — когда движок даст ручку (Д-42).
+Поле вкладки настроек активности типа `activity` (значение — id активности) показывает «Показать» и «Настройки…».
 
 ## 5б. Виды нод тулов (решение владельца 28.10)
 
@@ -128,6 +135,15 @@
   `gui_custom_tab_call(tab, op, args, context, *, action)` → `{value}` — ответ модуля. Отказы: `no_tab`,
   `no_function`, `failed` (функция упала; текст — причина; WARNING `gui.custom_tab_call_failed`), `bad_command`
   (`op` — не непустая строка или начинается с `gui.`).
+- **Файл на скачивание** (02.11, письмо рекордера) — намерение `custom_tab_download` (Ф): те же аргументы, ответ модуля
+  на `op` — `{download: {ref, name, size, type}}` (`ref` — значение 078 модуля, бекенд его не разбирает) → `{url, name,
+  size}`: одноразовая ссылка, только тому же пользователю, живёт `[downloads].keep_s`. Окно идёт по `url?token=…`
+  обычной загрузкой браузера: `GET /api/tab_download/<знак>` — поток с `Content-Disposition: attachment`, байты бекенд
+  тянет у модуля окнами `gui_custom_tab_download(tab, ref, offset, size, context) -> bytes` (пусто — конец). Ответ
+  модуля без `download` — `failed`; функции байтов нет — `no_function`; знак истёк, взят или чужой — 404; функция
+  упала до первой порции — 404 с причиной, посреди передачи — соединение рвётся (WARNING
+  `gui.custom_tab_download_failed`). В `view.js`: `api.download(op, args)`; там же `api.activity.show(id)` и
+  `api.activity.openSettings(id)` — показать активность в графе, открыть окно её настроек.
 - **События вкладки** (30.10) — намерение `custom_tab_event` (Ф): `module, tab, event` (`opened` / `closed` /
   `shown` / `hidden`), `seq` (номер события окна, растёт) → `{}`; модулю — `gui_custom_tab_call` со служебным `op`
   `gui.<событие>`. Событие с `seq` не новее последнего принятого по этой вкладке окна — выброшено (команды идут
@@ -146,7 +162,8 @@
   `files_menu_state {…запись, modules}` (Ф) → `{}`, ответы модулей — личным `files_menu_state {entry, module, items |
   tree | error}`; `files_menu_click {…запись, module, item}` (Ф) → `{error}`. Модулю — `gui_files_menu_state(entry,
   items, context)` и `gui_files_menu_click(entry, item, context, *, action)`, `entry` с `path` от модуля файлов.
-  Свои пункты окна: `fs_path {id}` (Ф) → `{path}` (отказ `not_found`) — «Копировать как путь»; `fs_reveal {id}` (Ф) →
+  Свои пункты окна: `fs_path {id}` (Ф) → `{path}` (отказ `not_found`) — «Копировать как путь»: путь модуля файлов в
+  родном для человека виде (на машине бекенда с Windows — с `\`); `fs_reveal {id}` (Ф) →
   `{}` — «Показать в проводнике» машины бекенда (отказы `unavailable`, `not_found`, `not_local_file`, `failed`); виден,
   только если `hello.files_reveal` (окно на машине бекенда — адрес клиента потока и самого запроса `fs_reveal` —
   петля, — и рабочий стол есть; сервер может слушать и сеть).
