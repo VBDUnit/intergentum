@@ -5,6 +5,8 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+import dataclasses
+
 from tests.stand.files.test_tools_reading import ToolsCase
 
 
@@ -15,6 +17,13 @@ class SearchTest(ToolsCase):
         self.put('docs/readme.md', 'Hello world\n')
         self.put('docs/image.png', b'\x89PNG\r\n\x1a\n\x00\x00TODO')
 
+    def limited(self, **changes):
+        """Потолки поиска — настройки модуля, не аргументы тула: тест меняет их на время."""
+        state = self.module_state
+        before = state.SETTINGS
+        state.SETTINGS = dataclasses.replace(before, tools=dataclasses.replace(before.tools, **changes))
+        self.addCleanup(setattr, state, 'SETTINGS', before)
+
     async def test_name_search_default_is_first_hit(self):
         self.tree()
         answer = await self.call('search_files', query='helpers', path=self.rel())
@@ -24,8 +33,10 @@ class SearchTest(ToolsCase):
         many = await self.call('search_files', query='.py', path=self.rel(), max_results='10')
         self.assertIn('main.py', many)
         self.assertIn('helpers.py', many)
-        dirs = await self.call('search_files', query='util', path=self.rel(), check_files='false', max_results='5')
+        dirs = await self.call('search_files', query='util', path=self.rel(), scope='folders', max_results='5')
         self.assertIn('util/', dirs)
+        files = await self.call('search_files', query='util', path=self.rel(), scope='files', max_results='5')
+        self.assertNotIn('util/', files)
 
     async def test_glob_names(self):
         self.tree()
@@ -35,41 +46,50 @@ class SearchTest(ToolsCase):
 
     async def test_content_lines_case_and_word(self):
         self.tree()
-        answer = await self.call('search_files', query='todo', path=self.rel(), check_content='true')
+        answer = await self.call('search_files', query='todo', path=self.rel(), scope='content')
         self.assertIn('main.py:3: # TODO: fix', answer)
         self.assertIn('helpers.py:2:', answer)
         self.assertNotIn('image.png', answer)
-        strict = await self.call('search_files', query='TODO', path=self.rel(), check_content='true',
-                                 case_sensitive='true')
+        strict = await self.call('search_files', query='TODO', path=self.rel(), scope='content')
+        self.assertIn('main.py:3:', strict)               # заглавная в запросе — регистр учитывается
         self.assertNotIn('helpers.py', strict)
-        only_md = await self.call('search_files', query='hello', path=self.rel(), check_content='true',
-                                  content_ext='*.md')
+        only_md = await self.call('search_files', query='hello', path=self.rel(), scope='content', include='*.md')
         self.assertIn('readme.md:1:', only_md)
         self.assertNotIn('main.py', only_md)
-        word = await self.call('search_files', query='help', path=self.rel(), check_content='true',
-                               whole_word='true')
+        word = await self.call('search_files', query='help', path=self.rel(), scope='content', mode='word')
         self.assertIn('nothing', word)
+        named = await self.call('search_files', query='todo', path=self.rel(), scope='content_files')
+        self.assertIn('main.py', named)
+        self.assertNotIn(':3:', named)
 
-    async def test_context_and_fragment(self):
+    async def test_context_and_long_line(self):
         self.tree()
-        around = await self.call('search_files', query='print', path=self.rel(), check_content='true',
-                                 context_lines='1')
+        around = await self.call('search_files', query='print', path=self.rel(), scope='content', context_lines='1')
         self.assertIn('main.py:1- import os', around)
         self.assertIn('main.py:3- # TODO: fix', around)
-        piece = await self.call('search_files', query='hello', path=self.rel('src'), check_content='true',
-                                out_format='fragment:2')
-        self.assertIn('main.py:2: ("hello")', piece)
+        self.put('min/app.js', 'x' * 1992 + 'needle' + 'y' * 905 + '\n')
+        piece = await self.call('search_files', query='needle', path=self.rel('min'), scope='content')
+        self.assertIn('needle', piece)
+        self.assertLess(len(piece), 1992, piece)          # строка шире экрана — кусок вокруг совпадения
 
     async def test_similar_names_and_limits(self):
         self.tree()
         answer = await self.call('search_files', query='helper.py', path=self.rel(), max_results='3')
         self.assertIn('helpers.py', answer)
-        shallow = await self.call('search_files', query='helpers', path=self.rel(), max_depth='1')
+        self.limited(search_max_depth=1)
+        shallow = await self.call('search_files', query='helpers', path=self.rel())
         self.assertNotIn('util/helpers.py', shallow)
-        cut = await self.call('search_files', query='zzz', path=self.rel(), max_scan='2')
-        self.assertIn('max_scan', cut)
+        self.limited(search_max_depth=16, search_max_scan_names=2)
+        cut = await self.call('search_files', query='zzz', path=self.rel())
+        self.assertIn('2', cut)
+        self.assertNotIn('max_scan', cut)                  # аргумента больше нет — ответ на него не ссылается
+
+    async def test_tool_has_few_arguments(self):
+        info, _by_alias = self.kernel.tools.kernel_find_tool_atomic('search_files')
+        self.assertEqual([argument.name for argument in info.arguments],
+                         ['query', 'path', 'scope', 'mode', 'include', 'max_results', 'context_lines', 'context'])
 
     async def test_regex_without_typhon_is_refused(self):
         self.tree()
-        answer = await self.call('search_files', query='TO+DO', mode='regex', path=self.rel(), check_content='true')
+        answer = await self.call('search_files', query='TO+DO', mode='regex', path=self.rel(), scope='content')
         self.assertIn('regex', answer)

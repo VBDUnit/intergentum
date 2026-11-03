@@ -16,5 +16,5 @@ def any_matches(name, patterns, case_sensitive=True):
 
 
 def split_patterns(text):
-    """Список масок через `;` (арх §7: `content_ext`, `filter`)."""
+    """Список масок через `;` (арх §7: `include` у `search_files`, `filter`)."""
     return tuple(piece.strip() for piece in text.split(';') if piece.strip())

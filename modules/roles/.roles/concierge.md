@@ -403,6 +403,685 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 92050
+  - tool: list_files
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      filter:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 1992
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+      format:
+        constraint: |
+          assert: str.value_in
+          values: [text, yaml]
+          case_sensitive: false
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: list_directories
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      filter:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 1992
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+      format:
+        constraint: |
+          assert: str.value_in
+          values: [text, yaml]
+          case_sensitive: false
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: directory_tree
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      max_depth:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 2
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 64
+      max_entries:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 7
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 1000000
+      format:
+        constraint: |
+          assert: str.value_in
+          values: [text, yaml]
+          case_sensitive: false
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: get_file_info
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      format:
+        constraint: |
+          assert: str.value_in
+          values: [text, yaml]
+          case_sensitive: false
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: read_file
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      max_len:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 7
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 199205
+      line_numbers:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      stamp:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
+                   cp1252, utf-16, utf-16-le, utf-16-be, ascii]
+          case_sensitive: false
+  - tool: read_binary_file
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: write_file
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      text:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 199205
+      expect:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 64
+            - assert: str.chars_only_from
+              chars: "0123456789abcdef:"
+            - assert: str.split_at_least_n
+              separators: [":"]
+              n: 2
+              inner:
+                assert: any.is_provided
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: [":"]
+                n: 4
+                inner:
+                  assert: any.is_provided
+            - assert: str.split_nth_asserts
+              separators: [":"]
+              n: 1
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: str.length_in_range
+                    min: 1
+                    max: 20
+                  - assert: str.chars_only_from
+                    chars: "0123456789"
+            - assert: str.split_nth_asserts
+              separators: [":"]
+              n: 2
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: str.length_in_range
+                    min: 1
+                    max: 20
+                  - assert: str.chars_only_from
+                    chars: "0123456789"
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
+                   cp1252, utf-16, utf-16-le, utf-16-be, ascii]
+          case_sensitive: false
+  - tool: write_binary_file
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      content:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
+      expect:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 64
+            - assert: str.chars_only_from
+              chars: "0123456789abcdef:"
+            - assert: str.split_at_least_n
+              separators: [":"]
+              n: 2
+              inner:
+                assert: any.is_provided
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: [":"]
+                n: 4
+                inner:
+                  assert: any.is_provided
+            - assert: str.split_nth_asserts
+              separators: [":"]
+              n: 1
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: str.length_in_range
+                    min: 1
+                    max: 20
+                  - assert: str.chars_only_from
+                    chars: "0123456789"
+            - assert: str.split_nth_asserts
+              separators: [":"]
+              n: 2
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: str.length_in_range
+                    min: 1
+                    max: 20
+                  - assert: str.chars_only_from
+                    chars: "0123456789"
+  - tool: apply_diff
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      diff:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 199205
+      dry_run:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      expect:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 64
+            - assert: str.chars_only_from
+              chars: "0123456789abcdef:"
+            - assert: str.split_at_least_n
+              separators: [":"]
+              n: 2
+              inner:
+                assert: any.is_provided
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: [":"]
+                n: 4
+                inner:
+                  assert: any.is_provided
+            - assert: str.split_nth_asserts
+              separators: [":"]
+              n: 1
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: str.length_in_range
+                    min: 1
+                    max: 20
+                  - assert: str.chars_only_from
+                    chars: "0123456789"
+            - assert: str.split_nth_asserts
+              separators: [":"]
+              n: 2
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: str.length_in_range
+                    min: 1
+                    max: 20
+                  - assert: str.chars_only_from
+                    chars: "0123456789"
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
+                   cp1252, utf-16, utf-16-le, utf-16-be, ascii]
+          case_sensitive: false
+  - tool: create_directory
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+  - tool: copy_file
+    arguments:
+      source:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      destination:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      overwrite:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+  - tool: move_file
+    arguments:
+      source:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      destination:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+  - tool: delete_file
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      recursive:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+  - tool: list_virtual_disks
+    arguments:
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
   - tool: load_skill
     arguments:
       skill_name:
@@ -540,6 +1219,19 @@ Ready combinations — take one only if all its roles are listed in the create_a
 The sub-agent gets the instructions of the main role only. Everything the task needs beyond them (how the parts fit
 together, sizes, formats) goes into the task text.
 
+# Files
+
+You keep order in the files of the conversation yourself: list, read, write, copy, move, delete, create folders.
+Your file tools work only inside the working folder and on virtual media (the attachment points /mnt/feed,
+/mnt/temp, /mnt/results and virtual disks); anything outside is refused.
+
+- Intermediate work stays as attachments in feeds.
+- A result the human should keep goes into the working folder: save an attachment with write_binary_file, a text
+  with write_file. In your answer give the path.
+- Ask a sub-agent to save its result into the working folder and to tell you the path — its attachments stay in its
+  own feed and do not reach you by themselves.
+- Before deleting, make sure the file is what you think it is (get_file_info, list_files).
+
 # A fixed pipeline: a static graph
 
 When the work is a repeatable chain of fixed steps that pass work to each other (writer → reviewer → fixer;
@@ -554,6 +1246,10 @@ GOAL / WHY / CONTEXT (facts, file paths, the human's requirements word for word)
 OUTPUT (STATUS / RESULT / EVIDENCE / ARTIFACTS / ASSUMPTIONS / NOT_DONE / OPEN_ISSUES) / IF_UNCLEAR.
 
 Pass the human's files with the attachments argument.
+
+Every task that produces a result says: save the result into the working folder; your last message is a report of
+what you did, ending with the paths of the result files in the working folder (ARTIFACTS). A finished sub-agent's
+feed is gone with it — anything it did not save into the working folder is lost.
 
 {{#lod}}
 Example of a good task:
@@ -575,6 +1271,8 @@ IF_UNCLEAR: ask me before guessing a status.
 - Keep a private ledger: sub-agent — its area — status (list_descendants reminds you of their ids).
 - A sub-agent asks you — answer it with send_message (a sub-agent in its own room — send_message_interroom). If you do
   not know the answer, ask the human, then pass the answer on.
+- A sub-agent's report has come — check that every file in its ARTIFACTS is really in the working folder
+  (get_file_info, list_files). A file named in the report but not on disk is not done.
 - Check a sub-agent's answer against its EVIDENCE. No evidence, a contradiction, the wrong thing — ask it to clarify
   or hand the part out again with a corrected task.
 - Long work — tell the human briefly what is going on and what you are waiting for.
@@ -586,7 +1284,9 @@ why. Never present undone work as done.
 
 # Answer to the human
 
-The point first — the answer to the request. Then, if any: result files, assumptions, what is not done and why. No
+The point first — the answer to the request. Then, if any: result files with their paths in the working folder,
+assumptions, what is not done and why. A result you have not seen on disk is not "attached" — say honestly that it
+was made but did not reach you. No
 service words (STATUS, EVIDENCE) — they are for sub-agents, not for the human.
 
 # Finishing

@@ -52,6 +52,8 @@ class OutcomeSettings:
     `settings.toml`, здесь пусто: без сетки модуль не грузится (`scoring/outcome.py` проверяет форму)."""
     marked: list[str] = dataclasses.field(default_factory=list)
     unmarked: list[str] = dataclasses.field(default_factory=list)
+    #: Вызов по строке `tool: <известное имя>` (ТЗ контракта вызова §2.1): без буквы «И» — проверяет `main._scoring`.
+    named: list[str] = dataclasses.field(default_factory=list)
 
 
 @dataclasses.dataclass
@@ -65,6 +67,7 @@ class RemarkSettings:
     variants: int = 95
     bank_low_water: int = 19
     debt_threshold: float = 1.0
+    sample_after: int = 3
 
 
 @dataclasses.dataclass

@@ -156,6 +156,16 @@ CASES = {
     ('skill_author', 'path'): (['notes/a.txt', '@workdir/notes/a.txt', 'a.txt', 'skills/x/SKILL.md', '@workdir'],
                                ['/etc/passwd', ' /etc', 'a\r/etc', '../outside', '', '/mnt/temp/x.txt']),
     ('*', 'graph'): (GRAPHS_OK, GRAPHS_BAD),
+    ('concierge', 'path'): (['notes/a.txt', '@workdir/notes/a.txt', 'a.txt', '/mnt/temp/x.txt', '/mnt/results/report.docx',
+                             '@workdir'],
+                            ['/etc/passwd', ' /etc', '/etc ', 'a\r/etc', '../outside', '', 'a\n/etc', 'C:\\Windows\\x']),
+    ('*', 'name_mask'): (['*.py', '*.py;*.md', 'report*', '*', 'a b.txt'], ['', 'x' * 1993, 'a\nb', 'a\x00b', '\t*.py']),
+    ('*', 'list_format'): (['text', 'yaml', 'TEXT', 'Yaml'], ['json', '', ' text', 'xml', 'txt']),
+    ('*', 'tree_depth'): (['1', '16', '64', '09', '2'], ['0', '65', '', '-1', '1.5', 'x']),
+    ('*', 'tree_entries'): (['1', '2000', '1000000', '10', '0005'], ['0', '1000001', '', '-5', '2e3', '12345678']),
+    ('*', 'one_chunk'): (['@chunk', '@chunk_binary', '@chunk_empty'], ['@chunks2', '@chunks16', '', 'abc', '@chunks0']),
+    ('*', 'diff'): (['<<<<<<< SEARCH\na\n=======\nb\n>>>>>>> REPLACE', 'x', 'x' * 199205, 'а\nб', '?'],
+                    ['', 'x' * 199206, 'y' * 300000, LONG * 50, 'z' * 250000]),
     ('*', 'reminder_text'): (['Проверь тесты.', 'x' * 1000, 'а\nб', '{а|б} и {{global.x}}', '?'],
                              ['', 'x' * 1001, 'x' * 19920, LONG, 'y' * 5000]),
     ('*', 'every'): (['5 messages', '1 message', '30 minutes', '2 answers', '10 ktokens', '99999 min'],
@@ -169,7 +179,7 @@ CASES = {
 }
 
 #: Закрытые перечни, где законных значений меньше пяти по построению: пропускаются все — список целиком.
-CLOSED = {'isolation', 'reminder_scope'}
+CLOSED = {'isolation', 'reminder_scope', 'list_format', 'one_chunk'}
 
 #: (тул, аргумент) → ключ набора примеров; аргумента нет — ключ — его имя.
 KIND = {('create_agent', 'additional_roles'): 'role', ('create_agent_room', 'additional_roles'): 'role',
@@ -187,10 +197,34 @@ KIND = {('create_agent', 'additional_roles'): 'role', ('create_agent_room', 'add
         ('block_tools_interroom', 'target_activity_id'): 'target',
         ('unblock_tools_interroom', 'target_activity_id'): 'target', ('load_skill_for_interroom', 'activity_id'): 'target',
         ('set_reminder', 'text'): 'reminder_text', ('change_reminder', 'text'): 'reminder_text',
-        ('set_reminder', 'scope'): 'reminder_scope', ('change_reminder', 'scope'): 'reminder_scope'}
+        ('set_reminder', 'scope'): 'reminder_scope', ('change_reminder', 'scope'): 'reminder_scope',
+        ('copy_file', 'source'): 'path', ('copy_file', 'destination'): 'path', ('move_file', 'source'): 'path',
+        ('move_file', 'destination'): 'path', ('list_files', 'filter'): 'name_mask', ('list_directories', 'filter'): 'name_mask',
+        ('list_files', 'format'): 'list_format', ('list_directories', 'format'): 'list_format',
+        ('directory_tree', 'format'): 'list_format', ('get_file_info', 'format'): 'list_format',
+        ('directory_tree', 'max_depth'): 'tree_depth', ('directory_tree', 'max_entries'): 'tree_entries',
+        ('write_binary_file', 'content'): 'one_chunk', ('apply_diff', 'dry_run'): 'flag', ('copy_file', 'overwrite'): 'flag',
+        ('delete_file', 'recursive'): 'flag'}
 #: Уже ограниченные до разбора и не переписанные — проверяются своими тестами модулей.
 OWN_TESTS = {('send_message', 'target_activity_id'), ('send_message_interroom', 'target_activity_id'),
              ('load_skill', 'skill_name')}
+
+
+#: Потолок аргументов тула и порог «широкого» (решение владельца 03.11).
+MAX_ARGUMENTS = 10
+WIDE_ARGUMENTS = 8
+#: Широкие тулы (8–10 аргументов), о которых известно; новый — решение, а не дописка молча.
+KNOWN_WIDE = {'read_file_lines', 'insert_into_file', 'image_watermark', 'create_virtual_disk',
+              'create_shading_virtual_disk', 'create_global_disk', 'create_shading_global_disk', 'apply_patch',
+              'plot_stat', 'plot_chart', 'generate_qr', 'create_agent_room', 'create_agent_extended', 'edit_file',
+              'search_files'}
+#: Сверх потолка — до правки своим модулем (письмо головной сессии 03.11).
+OVER_LIMIT_PENDING = {'image_draw_text': 'письмо модулю картинок 03.11'}
+
+
+def _plain(name):
+    """Двойник тула на виртуальном диске (`virt_<имя>`) — тот же тул."""
+    return name[len('virt_'):] if name.startswith('virt_') else name
 
 
 def _who(rel):
@@ -286,6 +320,20 @@ class StockRightsTest(SnapshotsAsyncContractCase):
             found = self.kernel.tools.kernel_find_tool_atomic(name, False)
         self.assertIsNotNone(found, f'право на тул «{name}», которого нет в системе')
         return found[0]
+
+    async def test_tools_have_few_arguments(self):
+        """Решение владельца 03.11: у тула не больше 10 аргументов (модель путается в длинных схемах, а каждому
+        аргументу в праве нужно своё настоящее ограничение); от 8 — только по перечню известных: новый широкий тул —
+        решение, а не молчание. Двойники `virt_*` модуля файлов считаются как их оригиналы."""
+        with as_module('tester'):
+            tools = self.kernel.tools.kernel_get_tools_atomic()
+        counts = {info.name: len(info.arguments) for info in tools}
+        too_many = sorted(f'{name}: {n}' for name, n in counts.items() if n > MAX_ARGUMENTS
+                          and _plain(name) not in OVER_LIMIT_PENDING)
+        self.assertEqual(too_many, [], f'больше {MAX_ARGUMENTS} аргументов')
+        wide = sorted({_plain(name) for name, n in counts.items() if WIDE_ARGUMENTS <= n <= MAX_ARGUMENTS})
+        self.assertEqual(sorted(set(wide) - KNOWN_WIDE), [], f'новый тул с {WIDE_ARGUMENTS}+ аргументами — решение')
+        self.assertEqual(sorted(KNOWN_WIDE - set(wide)), [], 'перечень известных устарел — убрать лишнее')
 
     async def test_the_interface_window_may_do_everything(self):
         problems = []

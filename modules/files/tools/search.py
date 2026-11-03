@@ -22,9 +22,13 @@ from modules.files.tools import textfile
 from modules.files.tools.common import (GROUP_SEARCH, RESTART, TIMEOUT_HEAVY, argument, as_bool, as_choice, as_int,
                                         context_argument, joined, refuse, tool)
 
-MODES = ('text', 'glob', 'regex')
-FORMATS = ('name', 'line', 'fragment')
-#: Длина фрагмента формата `fragment` по умолчанию (знаков вокруг совпадения с каждой стороны): `fragment:N` — своя.
+MODES = ('text', 'word', 'glob', 'regex')
+#: Где искать: имена файлов и папок, только файлов, только папок; строки содержимого; файлы с совпадением в содержимом.
+SCOPES = ('names', 'files', 'folders', 'content', 'content_files')
+#: Строка шире экрана (знаков) показывается куском вокруг совпадения: минифицированный файл — одна строка на
+#: мегабайт, целиком в ответе она бесполезна.
+LINE_SHOWN = 192
+#: Знаков вокруг совпадения с каждой стороны в куске длинной строки.
 FRAGMENT_SIZE = 40
 TYPHON = 'typhon_light'
 TYPHON_FINDITER = 'typhon_regex_finditer'
@@ -151,66 +155,80 @@ def _content_ok(entry, patterns, max_size):
     return patterns is None or globbing.any_matches(entry.name, patterns, state.PLATFORM not in ('win32', 'darwin'))
 
 
-async def _content_hits(path, matcher, out_format, context_lines, fragment):
+def _shown(line, start, end):
+    """Строка ответа: целиком, а шире `LINE_SHOWN` — кусок вокруг совпадения с многоточиями."""
+    if len(line) <= LINE_SHOWN:
+        return line
+    left = max(0, start - FRAGMENT_SIZE)
+    right = min(len(line), end + FRAGMENT_SIZE)
+    return ('…' if left else '') + line[left:right] + ('…' if right < len(line) else '')
+
+
+async def _content_hits(path, matcher, out_format, context_lines):
     """Строки файла с совпадениями → тексты строк ответа; бинарный (по образцу) — `None`."""
     data = await textfile.read_window(path, 0, state.SETTINGS.tools.search_content_max_size)
     if textio.looks_binary(data[:state.SETTINGS.binary.probe_size]):
         return None
     lines = textio.decode(data).text.splitlines()
     hits = await matcher.spans(lines)
+    if out_format == 'name':
+        return [path] if hits else []
     out = []
     shown = set()
     for number, start, end in hits:
-        if out_format == 'name':
-            return [path] if hits else []
         if number in shown:
             continue
         shown.add(number)
-        if out_format == 'fragment':
-            line = lines[number]
-            piece = line[max(0, start - fragment):end + fragment]
-            out.append(f'{path}:{number + 1}: {piece}')
-            continue
         for around in range(max(0, number - context_lines), min(len(lines), number + context_lines + 1)):
             marker = ':' if around == number else '-'
-            out.append(f'{path}:{around + 1}{marker} {lines[around]}')
+            text = _shown(lines[around], start, end) if around == number else _shown(lines[around], 0, 0)
+            out.append(f'{path}:{around + 1}{marker} {text}')
     return out
 
 
-async def search_files(query, mode=None, path=None, check_dirs=None, check_files=None, check_content=None,
-                       content_ext=None, content_max_size=None, case_sensitive=None, whole_word=None,
-                       recursive=None, max_depth=None, max_scan=None, max_seconds=None, max_results=None,
-                       out_format=None, context_lines=None, context=None, file_pattern=None, include=None):
+def _case_sensitive(query, mode):
+    """Регистр по запросу, как smart case у ripgrep и vim: есть заглавная буква — учитывается, нет — не учитывается.
+    В регулярке буква после `\\` — класс или экранирование (`\\S`, `\\D`), а не буква запроса."""
+    escaped = False
+    for char in query:
+        if mode == 'regex' and escaped:
+            escaped = False
+            continue
+        if mode == 'regex' and char == '\\':
+            escaped = True
+            continue
+        if char.isupper():
+            return True
+    return False
+
+
+async def search_files(query, path=None, scope=None, mode=None, include=None, max_results=None, context_lines=None,
+                       context=None):
     settings = state.SETTINGS.tools
+    chosen_scope = as_choice('scope', scope if scope is not None else 'names', SCOPES)
     chosen_mode = as_choice('mode', mode if mode is not None else 'text', MODES)
-    names_dirs = as_bool('check_dirs', check_dirs) if check_dirs is not None else True
-    names_files = as_bool('check_files', check_files) if check_files is not None else True
-    by_content = as_bool('check_content', check_content) if check_content is not None else False
-    sensitive = as_bool('case_sensitive', case_sensitive) if case_sensitive is not None else False
-    word = as_bool('whole_word', whole_word) if whole_word is not None else False
-    deep = as_bool('recursive', recursive) if recursive is not None else True
-    depth = as_int('max_depth', max_depth if max_depth is not None else settings.search_max_depth, low=1, high=64)
-    size_limit = as_int('content_max_size', content_max_size if content_max_size is not None
-                        else settings.search_content_max_size, low=1)
-    scan_default = settings.search_max_scan_content if by_content else settings.search_max_scan_names
-    scan = as_int('max_scan', max_scan if max_scan is not None else scan_default, low=1)
-    seconds = as_int('max_seconds', max_seconds if max_seconds is not None else settings.search_max_seconds, low=1)
+    by_content = chosen_scope in ('content', 'content_files')
+    names_dirs = chosen_scope in ('names', 'folders')
+    names_files = chosen_scope in ('names', 'files')
+    word = chosen_mode == 'word'
+    match_mode = 'text' if word else chosen_mode
+    sensitive = _case_sensitive(str(query), chosen_mode)
+    depth = settings.search_max_depth
+    size_limit = settings.search_content_max_size
+    scan = settings.search_max_scan_content if by_content else settings.search_max_scan_names
+    seconds = settings.search_max_seconds
     results_default = settings.search_content_max_results if by_content else settings.search_max_results
     results = as_int('max_results', max_results if max_results is not None else results_default, low=1)
-    format_text = str(out_format if out_format is not None else ('line' if by_content else 'name')).strip()
-    format_name, _colon, size_text = format_text.partition(':')
-    chosen_format = as_choice('out_format', format_name, FORMATS)
-    fragment = as_int('out_format', size_text, low=1) if size_text else FRAGMENT_SIZE
+    chosen_format = 'name' if chosen_scope == 'content_files' else 'line'
     around = as_int('context_lines', context_lines if context_lines is not None else 0, low=0)
-    extensions = next((value for value in (content_ext, file_pattern, include) if value is not None),
-                      settings.search_content_ext)
+    extensions = include if include is not None else settings.search_content_ext
     patterns = None if str(extensions).strip() == ALL_TEXT else globbing.split_patterns(str(extensions)) or None
     if not str(query):
         raise refuse('query_empty')
-    matcher = _Matcher(str(query), chosen_mode, sensitive, word)
+    matcher = _Matcher(str(query), match_mode, sensitive, word)
     located = await pathing.locate_async(path if path is not None else '.', pathing.READ, 'path')
     root = located.path.rstrip('/') or '/'
-    limits = _Limits(depth if deep else 1, scan if not by_content else settings.search_max_scan_names, scan, seconds,
+    limits = _Limits(depth, scan if not by_content else settings.search_max_scan_names, scan, seconds,
                      results)
     found = []
     seen = []
@@ -253,7 +271,7 @@ async def search_files(query, mode=None, path=None, check_dirs=None, check_files
                     limits.stop('search_cut_scan')
                     break
                 try:
-                    hits = await _content_hits(full, matcher, chosen_format, around, fragment)
+                    hits = await _content_hits(full, matcher, chosen_format, around)
                 except (PermissionError, FileNotFoundError, IsADirectoryError):
                     continue
                 if hits:
@@ -271,7 +289,7 @@ async def search_files(query, mode=None, path=None, check_dirs=None, check_files
         tail = texts.text(limits.hit, results=limits.results, scan=scan, seconds=limits.seconds)
     if not found:
         similar = ()
-        if not by_content and chosen_mode == 'text':
+        if not by_content and match_mode == 'text':
             fuzzy_settings = state.SETTINGS.fuzzy
             similar = fuzzy.pick(str(query), sorted(set(seen)), fuzzy_settings.threshold, fuzzy_settings.margin,
                                  fuzzy_settings.suggest_count).similar
@@ -282,48 +300,30 @@ async def search_files(query, mode=None, path=None, check_dirs=None, check_files
 
 
 def descriptors():
-    settings = state.SETTINGS.tools
-    flag = 'true или false'
-    flag_en = 'true or false'
     return (
-        tool(search_files, GROUP_SEARCH, 'Найти файлы и папки по имени и/или строки по содержимому: подстрока '
-             '(text), маска * ? [..] (glob) или регулярное выражение (regex). Ответ: пути или «путь:строка: текст».',
-             'Find files and folders by name and/or lines by content: a substring (text), a * ? [..] mask (glob) or '
-             'a regular expression (regex). The answer: paths or «path:line: text».',
+        tool(search_files, GROUP_SEARCH, 'Найти файлы и папки по имени или строки по содержимому: подстрока (text), '
+             'слово целиком (word), маска * ? [..] (glob) или регулярное выражение (regex). Регистр учитывается, '
+             'только если в запросе есть заглавная буква. Ответ: пути или «путь:строка: текст».',
+             'Find files and folders by name or lines by content: a substring (text), a whole word (word), a * ? [..] '
+             'mask (glob) or a regular expression (regex). Case matters only when the query has a capital letter. '
+             'The answer: paths or «path:line: text».',
              (argument('query', 'что ищем', 'what to find'),
-              argument('mode', 'text, glob или regex', 'text, glob or regex', optional=True, default='text'),
               argument('path', 'где искать (по умолчанию — рабочая папка)', 'where to search (the working folder '
                        'by default)', optional=True),
-              argument('check_dirs', 'искать среди папок: ' + flag, 'match folders: ' + flag_en, optional=True,
-                       default=True),
-              argument('check_files', 'искать среди файлов: ' + flag, 'match files: ' + flag_en, optional=True,
-                       default=True),
-              argument('check_content', 'искать по содержимому: ' + flag, 'search the content: ' + flag_en,
-                       optional=True, default=False),
-              argument('content_ext', 'маски файлов для содержимого через «;» (*text — все текстовые)',
-                       'file masks for the content, «;»-separated (*text — all text files)', optional=True,
-                       default=settings.search_content_ext),
-              argument('content_max_size', 'файлы больше (байт) не читаются', 'files above this (bytes) are not read',
-                       optional=True, default=settings.search_content_max_size),
-              argument('case_sensitive', 'учитывать регистр: ' + flag, 'case sensitive: ' + flag_en, optional=True,
-                       default=False),
-              argument('whole_word', 'слово целиком: ' + flag, 'whole word: ' + flag_en, optional=True,
-                       default=False),
-              argument('recursive', 'во вложенных папках: ' + flag, 'in nested folders: ' + flag_en, optional=True,
-                       default=True),
-              argument('max_depth', 'глубина 1–64', 'depth 1–64', optional=True, default=settings.search_max_depth),
-              argument('max_scan', 'сколько просмотреть (имён; при check_content — файлов)',
-                       'how many to look at (names; with check_content — files)', optional=True),
-              argument('max_seconds', 'сколько секунд искать', 'how many seconds to search', optional=True,
-                       default=settings.search_max_seconds),
+              argument('scope', 'names — имена файлов и папок, files — только файлов, folders — только папок, '
+                       'content — строки содержимого, content_files — файлы, где есть совпадение',
+                       'names — file and folder names, files — file names only, folders — folder names only, '
+                       'content — lines of the content, content_files — the files that have a match',
+                       optional=True, default='names'),
+              argument('mode', 'text, word, glob или regex', 'text, word, glob or regex', optional=True,
+                       default='text'),
+              argument('include', 'для содержимого — маски файлов через «;» (*text — все текстовые)',
+                       'for the content — file masks, «;»-separated (*text — all text files)', optional=True,
+                       default=state.SETTINGS.tools.search_content_ext),
               argument('max_results', 'сколько найти', 'how many to find', optional=True),
-              argument('out_format', 'name, line или fragment[:знаков]', 'name, line or fragment[:characters]',
-                       optional=True),
-              argument('context_lines', 'строк вокруг совпадения (как grep -C)',
-                       'lines around a match (like grep -C)', optional=True, default=0),
-              context_argument(),
-              argument('file_pattern', 'то же, что content_ext', 'same as content_ext', optional=True),
-              argument('include', 'то же, что content_ext', 'same as content_ext', optional=True)),
+              argument('context_lines', 'для содержимого — строк вокруг совпадения (как grep -C)',
+                       'for the content — lines around a match (like grep -C)', optional=True, default=0),
+              context_argument()),
              reading=True, contract=RESTART, timeout=TIMEOUT_HEAVY,
              compress='Из результатов поиска {{query}} оставь только то, что нужно для: {{context}}'),
     )

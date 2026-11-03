@@ -11,9 +11,9 @@ from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.notifications import SEVERITY_INFO
 from modules.recognizer import state
 from modules.recognizer.detector.model import Segment
-from modules.recognizer.launch.common import (ANSWER_KEY, CALL_ID_KEY, FIELD_KEY, IMPORT_KEY, SCANNED_KEY,
-                                             TOKEN_RECEIVING_KEY, WHO_CAN_LAUNCH_KEY, mark_scanned,
-                                             snapshot_meta)
+from modules.recognizer.launch.common import (ANSWER_KEY, CALL_ID_KEY, DECLARATION_TYPES, FIELD_KEY, IMPORT_KEY,
+                                             SCANNED_KEY, TOKEN_RECEIVING_KEY, TYPE_KEY, WHO_CAN_LAUNCH_KEY,
+                                             mark_scanned, snapshot_meta)
 from modules.recognizer.scoring import names
 
 
@@ -29,6 +29,8 @@ def handle(ctx, activity_id, message):
         return
     if meta.find_visible(IMPORT_KEY)[0] or meta.find_visible(ANSWER_KEY)[0]:
         return
+    if meta.find_visible(TYPE_KEY)[1] in DECLARATION_TYPES:
+        return                                           # право или проза роли — документ, не вызов
     if meta.find_visible(TOKEN_RECEIVING_KEY)[1] is True:
         return                                           # недописанный ответ: разбор — по перещёлкиванию флага
     found = segments(message)

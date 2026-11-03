@@ -24,9 +24,13 @@
    - право на тул (глобальная type = tool) — свой спойлер «право на инструмент», запрет — «запрет на инструмент».
      Запрет отличается только текстом права: это строгий YAML ядра (формат права, навык tool-rights) с ключом верхнего
      уровня deny: true — его и смотрим (одна строка формата, не текст модели; меты запрета у модуля ролей нет);
-   - вызов тула: чанк поля tool_calls (мета инференса inference.field) — только он; текстовый вызов — сообщение, под
-     которым стоят слоты ответов распознавателя (мета answer, recognizer.tool) — все его текстовые чанки. Имена тулов
-     для заголовка — из слотов: calls (их собирает модель ленты, feed-model.js).
+   - вызов тула (владелец 03.11: вызов и ответ — одним блоком снаружи сообщений) — не в сообщении: его чанки уходят в
+     meta.callChunks, модель ленты (feed-model.js) показывает их отдельной строкой «вызов» под сообщением и кладёт её
+     вместе с ответами в группу «Вызов тула …». Что такое вызов: чанк поля tool_calls (мета инференса inference.field)
+     — сразу, с первого токена; текстовый вызов — когда под сообщением уже стоят слоты ответов распознавателя (мета
+     answer, recognizer.tool): все его текстовые чанки, кроме размышления (где в тексте кончилась проза, окно не
+     знает — текст модели не разбирает; метку вызова в потоке просили у распознавателя). Имена тулов — из слотов:
+     calls (их собирает модель ленты).
    Спойлер — складка либы нашими маркерами FOLD_OPEN «код|имя» … FOLD_CLOSE (chunk-types.js); у сообщения-слота имя тула
    — lm.meta.answerTool, у вызова — lm.meta.calls.
 
@@ -34,6 +38,7 @@
    inference.field = thinking (решение владельца 30.10: фронтенд текст модели не разбирает). */
 
 import { AUTHOR } from '../../world/world.js';
+import { moduleViewers } from '../../viewers/module-viewers.js';
 
 export const THINK_OPEN = '\uE000fmaos-think\uE001';
 export const THINK_CLOSE = '\uE000/fmaos-think\uE001';
@@ -73,6 +78,8 @@ function messageFold(m) {
 // Тип чанка либы по подсказке типа: картинки — свой тип с ленивым телом (chunk-types.js — imageComplex, тело — bodies.js), остальное — плашка «Скачать»
 // (незарегистрированный тип у либы).
 export const IMAGE_TYPE = 'body-image';
+// вложение с просмотрщиком модуля, которое модуль не показывает прямо в ленте: карточка «Открыть» / «Скачать»
+export const VIEWER_CARD = 'fmaos-viewer-card';
 const isImage = (hint) => typeof hint === 'string' && /^image\/(png|jpe?g|gif|webp|avif|bmp)$/i.test(hint);
 
 export function messageKey(m) { return m.id || `${m.slot}:${m.sgen}`; }
@@ -93,7 +100,15 @@ export function toLibChunk(c, msg, index) {
   // где взять тело (mirror.fetchBody); cid — id чанка ядра, если он есть: ключ кэша тел, который переживает I-кадр
   // (слоты сообщений в нём выдаются заново — ключ «слот:поколение» сменился бы, и тело грузилось бы второй раз)
   const ref = { slot: msg.slot, sgen: msg.sgen, index, cid: c.id || null };
+  // Просмотрщик модуля (решение владельца 03.11; viewers/module-viewers.js): источник — id чанка ядра. Модуль сказал
+  // «прямо в ленте» (inline) — песочница просмотрщика в строке; иначе — карточка «Открыть» (вкладка справа). Картинки
+  // лента рисует сама (дёшево и сразу, без «щёлкни — загрузить»): их просмотрщик — по двойному щелчку, во вкладке.
+  const viewers = moduleViewers();
+  const entry = viewers && c.id ? viewers.match(c.hint) : null;
+  if (entry) viewers.remember(c.id, { hint: c.hint, name, size: c.size });
+  if (entry && entry.inline) return { ...viewers.libChunk({ key: c.id, entry, source: c.id, name, size: c.size }), mime: c.hint, ref };
   if (isImage(c.hint)) return { type: IMAGE_TYPE, id, mime: c.hint, size: c.size, name, ref };
+  if (entry) return { type: VIEWER_CARD, id, mime: c.hint, size: c.size, name, ref, cid: c.id };
   return { type: 'blob', id, mime: c.hint || null, size: c.size, name, ref };
 }
 
@@ -106,14 +121,18 @@ export function toLibMessage(m, who, calls = null) {
   // весь текст — под спойлер: право или запрет; текстовый вызов (под сообщением слоты, своего поля вызова нет)
   const whole = answerTool === null ? messageFold(m) : null;
   const nativeCall = m.chunks.some((c) => c.kind === 'text' && c.field === 'tool_calls');
-  const callName = calls && calls.length ? calls.join(', ') : '';
-  const wholeFold = whole || (calls && calls.length && !nativeCall ? ['call', callName] : null);
+  const textCall = !whole && !nativeCall && !!(calls && calls.length);
+  const callChunks = [];
   for (let i = 0; i < m.chunks.length; i++) {
     const c = m.chunks[i];
     if (!(c.kind === 'text' && c.thinking)) {
       const lc = toLibChunk(c, m, i);
+      if (lc.type === 'text' && lc.text && !whole && (c.field === 'tool_calls' || textCall)) {
+        callChunks.push({ ...lc, raw: true });     // вызов — буквально: разметкой его не читаем
+        continue;
+      }
       if (lc.type === 'text' && lc.text) {
-        const fold = c.field === 'tool_calls' ? ['call', callName] : wholeFold;
+        const fold = whole;
         // складка закрыта всегда: служебное не «пишется» (вызов модели допишется — сообщение заменится целиком)
         if (fold) lc.text = foldOpen(fold[0], fold[1]) + lc.text + FOLD_CLOSE;
       }
@@ -137,7 +156,7 @@ export function toLibMessage(m, who, calls = null) {
   return {
     id: messageKey(m), author, nature, name, chunks, chars, editable: false,
     meta: { slot: m.slot, sgen: m.sgen, authorKind: m.authorKind, timeUs: m.timeUs, answerTool, calls,
-      group: answerTool === null ? messageGroup(m) : null },
+      group: answerTool === null ? messageGroup(m) : null, callChunks: callChunks.length ? callChunks : null },
   };
 }
 

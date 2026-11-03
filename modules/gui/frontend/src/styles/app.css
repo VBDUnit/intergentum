@@ -414,6 +414,17 @@ body { background: var(--app-bg); }
 /* несохранённый файл — точка вместо значка вида на вкладке */
 .side-panel__tab[data-dirty]::before { border-radius: 50%; background: var(--ink); }
 .panel-file__img { display: block; max-width: 100%; image-rendering: pixelated; min-width: 128px; }
+/* карточка вложения с просмотрщиком модуля (views/feed/chunk-types.js) */
+.fv-card { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); border-radius: var(--chunk-radius, var(--radius-sm)); background: var(--own-tone-mut, var(--bg-elev)); }
+.fv-card__name { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.fv-card__meta { font-size: var(--sz-xs); color: var(--ink-dim); }
+.fv-card__row { display: flex; gap: var(--sp-2); margin-top: var(--sp-1); }
+/* просмотрщик модуля (files/views/module-view.js): кадр во всё тело вкладки, прокрутка — его */
+.panel-file__body:has(> .panel-file__viewer) { position: relative; overflow: hidden; padding: 0; }
+.panel-file__viewer { position: absolute; inset: 0; }
+/* песочница либы во вкладке — на всю высоту (в ленте её высоту ведёт сам просмотрщик в пределах --iframe-max-h) */
+.panel-file__viewer > .ctrl-iframe-host { height: 100% !important; border-radius: 0; }
+.panel-file__viewer > .panel-file__note { padding: var(--sp-3); }
 .panel-file__note { font-size: var(--sz-sm); color: var(--ink-mut); margin-bottom: var(--sp-2); }
 .panel-file__download { margin-top: var(--sp-2); }
 

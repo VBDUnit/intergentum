@@ -10,6 +10,9 @@ export const feedTexts = defineTexts('feed', {
   // заголовки спойлеров служебного (chunks.js); {name} — имя роли, навыка, тула
   groupRole: { en: 'Role: {name}', ru: 'Роль: {name}' },
   groupSkill: { en: 'Skill: {name}', ru: 'Навык: {name}' },
+  // блок вызова тула (строка вызова и ответы под ней, feed-model.js); «…» — ответа ещё нет; имени ещё нет — без имени
+  groupCall: { en: 'Tool call {name}', ru: 'Вызов тула {name}' },
+  groupCalls: { en: 'Tool calls {name}', ru: 'Вызов тулов {name}' },
   foldRight: { en: 'tool right', ru: 'право на инструмент' },
   foldDeny: { en: 'tool denial', ru: 'запрет на инструмент' },
   foldCall: { en: 'call: {name}', ru: 'вызов: {name}' },
@@ -17,6 +20,9 @@ export const feedTexts = defineTexts('feed', {
   send: { en: 'Send (Enter)', ru: 'Отправить (Enter)' },
   attachFile: { en: 'Attach…', ru: 'Вложить…' },   // пункт контекстного меню поля ввода
   toEnd: { en: 'To the latest', ru: 'К последним' },   // круглая кнопка «домотать до низа»
+  // карточка вложения с просмотрщиком модуля (chunk-types.js): открыть во вкладке справа / скачать
+  viewerOpen: { en: 'Open', ru: 'Открыть' },
+  viewerDownload: { en: 'Download', ru: 'Скачать' },
   // не отправлено: {reason} — одна из причин ниже
   notSent: { en: 'Not sent: {reason}.', ru: 'Не отправлено: {reason}.' },
   // цикл отправки (строка над полем ввода, composer-box.js)

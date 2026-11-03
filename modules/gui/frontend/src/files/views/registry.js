@@ -5,7 +5,8 @@
    Описание файла — по осям:
      kind — вид записи дерева ('f' файл, 'l' ссылка); name, ext; root — вид корня ('w' рабочая папка, 'v' виртуальный
      диск, 's' настройки), path — путь от корня; role — что это за файл для системы (ставит бекенд: { kind:
-     'settings', … }); text — текст или нет (после fs_read_text); mime — тип содержимого (hint из fs_read).
+     'settings', … }); text — текст или нет (после fs_read_text); mime — тип содержимого (hint из fs_read);
+     viewer — есть ли у этого типа просмотрщик модуля (реестр просмотрщиков, viewers/module-viewers.js; после fs_read).
 
    Вид объявляет условие по осям (или список условий — подходит любое) — декларативно, без функций-угадаек:
      registerView({ id, title, match: { role, kind, root, path, ext, mime, text } | [ … ], needs: 'text' | 'bytes' |
@@ -23,7 +24,8 @@
 import { loadValue, saveValue } from '../../core/local-store.js';
 
 const VIEWS = [];
-const WEIGHT = { kind: 32, role: 16, path: 8, mime: 4, ext: 4, root: 2, text: 1 };
+// viewer тяжелее mime: просмотрщик модуля своего типа главнее встроенного вида по маске (картинки — у модуля картинок)
+const WEIGHT = { kind: 32, role: 16, path: 8, viewer: 6, mime: 4, ext: 4, root: 2, text: 1 };
 const MEMO_KEY = 'fmaos.files.view_as';
 
 export function registerView(view) {
@@ -55,6 +57,7 @@ function test(key, want, d) {
     case 'ext': return (Array.isArray(want) ? want : [want]).includes(d.ext);
     case 'mime': return d.mime == null ? false : glob(want).test(d.mime);
     case 'text': return d.text == null ? null : d.text === want;
+    case 'viewer': return d.viewer == null ? false : d.viewer === want;
     default: return false;
   }
 }

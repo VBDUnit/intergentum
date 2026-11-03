@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Замечания, вопросы, потуги (ТЗ 2.3 §2.14; концепт «Замечания и вопросы»; арх модуля §4 шаг 8, §8): ответ под
-вызовом — только у попытки «исполнить»; вопрос и замечание — обычные сообщения в конец ленты (автор — агент, для
-модели — реплика собеседника, отсканированы); частота замечаний — накопитель `recognizer.remark_debt`; образец — в
-колее модели; потуга с маркером — замечание всегда и пометка `recognizer.malformed_suspect`; тексты вариативные."""
+вызовом — только у попытки «исполнить»; вопрос и замечание — обычные сообщения в конец ленты (без автора, подпись
+парсера в `inference.from` — решение владельца 03.11; для модели — реплика собеседника, отсканированы); частота
+замечаний — накопитель `recognizer.remark_debt`; потуга с маркером — замечание всегда и пометка
+`recognizer.malformed_suspect`; тексты вариативные."""
 from kernel.entities.meta import AREA_SEMILOCAL
 from tests._support.waiting import wait_until_async
 from tests.stand.recognizer._support import RecognizerStandCase, A, as_module
@@ -32,10 +33,12 @@ class RemarksCase(RecognizerStandCase):
         return self.feed(self.agent_id)[-1]
 
     def note(self):
-        """Последнее сообщение ленты — замечание или вопрос: автор — агент, реплика собеседника, отсканировано."""
+        """Последнее сообщение ленты — замечание или вопрос: без автора, подпись парсера, реплика собеседника,
+        отсканировано (решение владельца 03.11, ТЗ контракта вызова §2.5)."""
         message = self.last()
         meta = self.meta_of(message)
-        self.assertEqual(message.author, self.agent_id)
+        self.assertIsNone(message.author)
+        self.assertTrue(meta.get('inference.from'))
         self.assertEqual(meta.get('inference.author_override'), 'user')
         self.assertTrue(meta.get('recognizer.scanned'))
         self.assertNotIn('type', meta)
@@ -69,10 +72,12 @@ class QuestionTest(RemarksCase):
         self.say(self.agent_id, call('delete_file', '{"paths": "a"}'))
         self.assertIn('delete_files', self.note())
 
-    def test_closed_thinking_asks(self):
+    def test_closed_thinking_is_not_a_call(self):
+        """Решение владельца 03.11 (ТЗ контракта вызова §2.3): черновик в закрытом размышлении — не вызов и не повод
+        для вопроса."""
         self.right(self.agent_id, 'read_file')
-        self.say(self.agent_id, '<think>' + call('read_file') + '</think>Готово.')
-        self.assertIn('read_file', self.note())
+        message_id = self.say(self.agent_id, '<think>' + call('read_file') + '</think>Готово.')
+        self.assertEqual(self.last().id, message_id, 'ни ответа, ни вопроса')
         self.assertEqual(self.children(), ())
 
 
@@ -204,7 +209,10 @@ class GenderTest(RemarksCase):
 
 class SoftBankTest(GenderTest):
     """Решение владельца 02.11: ни одно раскрытие замечаний и вопросов не учит «как писать» — ни образца, ни
-    «пиши так»."""
+    «пиши так». Решение 03.11 (ТЗ контракта вызова §2.2): образец — только шаблон `remark.sample`, и он прикладывается
+    лишь после серии ошибок; остальные замечания называют факт."""
+
+    SAMPLE_KEY = 'remark.sample'
 
     ADVICE = ('образц', 'правильно так', 'правильная запись', 'пиши вызов', 'пиши вызовы', 'по образцу',
               'sample', 'correct form', 'correct call', 'like this', 'this way', 'write calls', 'write the call')
@@ -218,7 +226,7 @@ class SoftBankTest(GenderTest):
             with open(os.path.join(SOURCE_DIR, 'banks', f'{language}.toml'), 'rb') as handle:
                 bank = tomllib.load(handle)['texts']
             for key, template in bank.items():
-                if not (key.startswith('remark') or key == 'question'):
+                if not (key.startswith('remark') or key == 'question') or key == self.SAMPLE_KEY:
                     continue
                 for text in self.expansions(template):
                     if any(word in text.lower() for word in self.ADVICE):

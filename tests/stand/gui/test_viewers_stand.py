@@ -46,7 +46,7 @@ class RegistryTest(ViewersCase):
         self.assertEqual(registry['text_x_probe'], {'viewer': f'{PROBE}.probe_view', 'interactive': True,
                                                     'wants_wheel': False, 'backend': True,
                                                     'view': {'zoom_step': 1.15, 'smooth': False, 'names': ['a', 'b']},
-                                                    'native': False})
+                                                    'native': False, 'inline': False})
         self.assertEqual(registry['text_x_probe_fn']['viewer'], f'{PROBE}.fn_view')
         self.assertNotIn('text_x_probe_none', registry, 'тип — нормализованной подсказкой (арх gui §4)')
         broken = {(n.payload['module'], n.payload['folder']) for n in
@@ -91,6 +91,20 @@ class RegistryTest(ViewersCase):
         self.assertIsNone(viewers.viewer_for_type('text/x-probe'))
         main.restore_state(None, value, (), None)
         self.assertEqual(viewers.viewer_for_type('text/x-probe').id, f'{PROBE}.probe_view')
+
+
+class InlineTest(ViewersCase):
+    async def test_inline_by_manifest_or_setting_masks(self):
+        """Показ прямо в ленте (владелец 03.11): поле `inline` манифеста; нет — маски `[viewer].inline_types`."""
+        viewers = importlib.import_module('modules.gui.public.viewers')
+        self.assertFalse(viewers.registry_value()['text_x_probe']['inline'], 'по умолчанию — ничего')
+        self.state.SETTINGS.viewer.inline_types = ['text/*']
+        self.assertTrue(viewers.registry_value()['text_x_probe']['inline'])
+        self.state.SETTINGS.viewer.inline_types = ['text/x-probe-fn']
+        value = viewers.registry_value()
+        self.assertEqual((value['text_x_probe']['inline'], value['text_x_probe_fn']['inline']), (False, True))
+        self.assertEqual(dict(viewers.options_of({'inline': True}))['inline'], True)
+        self.assertIsNone(dict(viewers.options_of({}))['inline'], 'не сказано — решает настройка gui')
 
 
 class DocumentTest(ViewersCase):

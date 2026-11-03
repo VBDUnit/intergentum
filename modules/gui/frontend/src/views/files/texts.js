@@ -48,6 +48,9 @@ export const filesTexts = defineTexts('files', {
   viewMd: { en: 'Markdown', ru: 'Markdown' },
   viewImage: { en: 'Image', ru: 'Картинка' },
   viewLink: { en: 'Link', ru: 'Ссылка' },
+  // просмотрщик модуля (документы, картинки, архивы, звук и видео — .gui/viewers модулей)
+  viewModule: { en: 'Viewer', ru: 'Просмотр' },
+  viewerFailed: { en: 'The viewer did not open: {reason}', ru: 'Просмотрщик не открылся: {reason}' },
   switchHint: { en: 'Show as: {name} (Ctrl+/)', ru: 'Показать как: {name} (Ctrl+/)' },
   goToLine: { en: 'Go to line', ru: 'К строке' },
   goToError: { en: 'Show', ru: 'Показать' },

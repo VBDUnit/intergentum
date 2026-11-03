@@ -9,6 +9,10 @@ AUTO_EXPORT_MARK_KEY = 'auto_export_mark'
 ANSWER_KEY = 'answer'
 TYPE_KEY = 'type'
 TYPE_TOOL = 'tool'
+TYPE_SYSTEM = 'system'
+#: Документы, а не волеизъявление (решение 03.11, ТЗ контракта вызова §2.1): право на тул и проза роли не
+#: сканируются, даже если автор — сама активность (до «вызова по имени без молчания» их глушила клетка «И»).
+DECLARATION_TYPES = frozenset((TYPE_TOOL, TYPE_SYSTEM))
 EXTENDED_KEY = 'extended_tool'
 ONLY_DIRECT_KEY = 'only_direct_resolution'
 TOKEN_RECEIVING_KEY = 'inference.token_receiving'
@@ -26,6 +30,12 @@ ANSWER_CALL_ID_KEY = 'recognizer.call_id'
 ARGS_KEY = 'recognizer.args'
 REFUSED_KEY = 'recognizer.refused'
 REMARK_DEBT_KEY = 'recognizer.remark_debt'
+#: Ошибок записи вызова подряд у агента (полулокальный ключ активности; ТЗ контракта вызова §2.2): дошёл до
+#: `[remarks].sample_after` — к отказу и замечанию прикладывается образец печати ядра; исполненный вызов — ноль.
+ERROR_STREAK_KEY = 'recognizer.error_streak'
+#: Подпись отправителя для инференса (глобальный ключ сообщения; ТЗ контракта вызова §2.5, §3.1): реплики
+#: распознавателя — без автора, подпись — «разбор вызовов».
+FROM_KEY = 'inference.from'
 MALFORMED_KEY = 'recognizer.malformed_suspect'
 #: Прерывание тула чужим сообщением под слотом (канон v26.100): мета тула и метка сообщения-сигнала в его ленте.
 INTERRUPT_ON_NEWER_KEY = 'interrupt_on_newer_message'

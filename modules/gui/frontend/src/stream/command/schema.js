@@ -142,6 +142,12 @@ export const INTENT = Object.freeze({
   FS_READ: 'fs_read',
   FS_READ_TEXT: 'fs_read_text',
   FS_WRITE_TEXT: 'fs_write_text',
+  // Файл — просмотрщику модуля (решение владельца 03.11; сервер — view_sources.py): знак источника на сессию окна.
+  //   view_file_open  { id }      → value: { source, viewer: запись реестра | null, type, size }   (команда-тул)
+  //   view_file_close { source }  → {} — просмотр закрыт, файл отпущен
+  //   отказы открытия: not_found · not_file · refused (текст тула) · denied
+  VIEW_FILE_OPEN: 'view_file_open',
+  VIEW_FILE_CLOSE: 'view_file_close',
   // Файлы настроек ядра и модулей — корень «Настройки» дерева
   // файлов. Файловым тулам они закрыты (канон; на fs_* — отказ settings_file): читаются и пишутся тулами настроек
   // текстом целиком, теми же аргументами и ответами, что fs_read_text / fs_write_text (владелец 16.10.2026, К-Н1):

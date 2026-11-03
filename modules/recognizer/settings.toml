@@ -309,10 +309,24 @@ unmarked = [
     "ИИИИИППППП",
     "ИИИИИППППП",
 ]
+#@ title = { ru = "Исходы для вызова по строке «tool: имя»", en = "Outcomes for a call by a «tool: name» line" }
+#@ help = { ru = "Вызов эталонной записью с известным именем тула: так не упоминают в прозе, поэтому молчания нет — мусор получает замечание с фактами, ничья тулов — вопрос. Буква И здесь не допускается.", en = "A call in the reference form with a known tool name: prose does not mention tools this way, so there is no silence — garbage gets a remark with facts, a tie of tools gets a question. The letter И is not allowed here." }
+named = [
+    "ЗЗПППППВВВ",
+    "ЗЗПППППВВВ",
+    "ЗЗПППППВВВ",
+    "ЗЗПППППВВВ",
+    "ЗЗПППППВВВ",
+    "ЗЗПППППВВВ",
+    "ЗЗПППППВВВ",
+    "ЗЗЗЗЗППППВ",
+    "ЗЗЗЗЗППППП",
+    "ЗЗЗЗЗППППП",
+]
 
 [zones]
 #@ title = { ru = "Маркеры рассуждений", en = "Reasoning markers" }
-#@ help = { ru = "Пары «открывающий — закрывающий»: вызов в незакрытом рассуждении исполняется с замечанием, в закрытом — вопрос.", en = "Open/close pairs: a call in an unclosed reasoning block runs with a remark, in a closed one it is asked about." }
+#@ help = { ru = "Пары «открывающий — закрывающий»: вызов в незакрытом рассуждении исполняется с замечанием, в закрытом — черновик, не вызов.", en = "Open/close pairs: a call in an unclosed reasoning block runs with a remark, in a closed one it is a draft, not a call." }
 thinking = [["<think>", "</think>"], ["[THINK]", "[/THINK]"], ["<|channel|>analysis<|message|>", "<|end|>"], ["<|channel>thought", "<channel|>"], ["<|START_THINKING|>", "<|END_THINKING|>"]]
 
 [remarks]
@@ -332,6 +346,11 @@ bank_low_water = 19
 #@ help = { ru = "Каждый исполненный вызов с косяками прибавляет к долгу агента «1 − похожесть»; долг дошёл до порога — замечание с образцом, долг уменьшается на порог. Меньше — замечаний чаще.", en = "Every executed call with defects adds “1 − similarity” to the agent's debt; when the debt reaches the threshold, a remark with a sample is given and the debt drops by the threshold. Lower means more frequent remarks." }
 #@ default = 1.0
 debt_threshold = 1.0
+#@ title = { ru = "Образец после ошибок подряд", en = "Sample after errors in a row" }
+#@ help = { ru = "Отказ и замечание о неисполненном вызове называют факт; образец правильной записи прикладывается, только когда у агента столько ошибок записи подряд. Исполненный вызов обнуляет счёт.", en = "A refusal and a remark about a call that did not run state the fact; a sample of the right form is attached only after this many writing errors in a row. A call that runs resets the count." }
+#@ min = 1
+#@ default = 3
+sample_after = 3
 
 [answer]
 #@ title = { ru = "Маркер ответа тула для инференса", en = "Tool answer marker for inference" }

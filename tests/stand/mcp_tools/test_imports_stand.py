@@ -102,3 +102,23 @@ class RerunTest(McpStandCase):
         self.assertTrue(rerun.request(), 'после выхода — новый исполнитель')
         rerun.abandon()
         self.assertTrue(rerun.request(), 'брошенный исполнитель не держит запросы')
+
+
+class SettingsWriteFailureTest(ImportsTest):
+    """Записать свои настройки нельзя (песочница с закрытой папкой настроек, 03.11): поиск клиентов не роняет модуль —
+    WARNING `mcp_tools.settings_write_failed`, исключения нет, модуль жив."""
+    OVERRIDES = {}
+
+    async def test_found_client_with_unwritable_settings_is_a_warning(self):
+        path = self.current_path()
+        if os.path.exists(path):
+            os.remove(path)
+        os.makedirs(path)                              # на месте файла — папка: чтение и запись — OSError
+        manager = importlib.import_module('modules.mcp_tools.state').MANAGER
+        await manager.discover_async()
+        warned = self.notifications(self.kernel, code='mcp_tools.settings_write_failed')
+        self.assertTrue(warned)
+        self.assertTrue(self.kernel.modules.kernel_module_exists_atomic('mcp_tools'))
+        os.rmdir(path)
+
+    test_found_clients_are_disabled_until_enabled = None

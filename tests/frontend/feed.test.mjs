@@ -62,7 +62,7 @@ function sink() {
     append(items) { s.msgs.push(...items); s.ops.push(`append${items.length}`); },
     insert(i, m) { s.msgs.splice(i, 0, m); s.ops.push(`insert@${i}`); },
     remove(i, n) { s.msgs.splice(i, n); s.ops.push(`remove@${i}x${n}`); },
-    changed() { s.ops.push('changed'); },
+    changed(id) { s.ops.push('changed'); (s.ids || (s.ids = [])).push(id); },
     tail(id, text) { s.ops.push('tail'); s.tails = (s.tails || '') + text; },
   });
   return s;
@@ -221,12 +221,39 @@ check(a.ops.includes('changed') && obj8.chars === 'начало второй т�
   check(model2.list[0].chunks[0].text === 'tool: read_file', 'вызов без слота — ещё не вызов');
   const slot = { ...fm2.msg(2, ''), author: 'tool_x', chunks: [], meta: meta(['semilocal', 'answer', 'recognizer', true], ['semilocal', 'recognizer.tool', 'recognizer', 'read_file']) };
   fm2.delta({ add: [slot] });
-  check(model2.list[0].chunks[0].text === fold('call|read_file', 'tool: read_file'), 'под сообщением слот — спойлер «вызов: read_file»', model2.list[0].chunks[0].text);
-  check(model2.list[1].chunks.length === 0 && model2.list[1].meta.answerTool === 'read_file', 'слот сам не сворачивается');
-  // вызов полем модели: сворачивается только чанк tool_calls, проза — нет
-  const native = toLibMessage({ ...base, authorKind: AUTHOR.ACTIVITY, author: 'agent_a',
-    chunks: [{ kind: 'text', id: null, text: 'сейчас прочитаю' }, { kind: 'text', id: null, text: '{"name":"read_file"}', field: 'tool_calls' }] }, who, ['read_file']);
-  check(native.chunks[0].text === 'сейчас прочитаю' && native.chunks[1].text === fold('call|read_file', '{"name":"read_file"}'), 'поле tool_calls — свёрнут только вызов');
+  // блок вызова (владелец 03.11): вызов — своей строкой «id#call», он и ответ — одна группа ленты; в сообщении
+  // кроме вызова ничего нет — строки сообщения нет вовсе
+  const L2 = model2.list;
+  check(L2.length === 2 && L2[0].id.endsWith('#call') && L2[0].chunks[0].text === 'tool: read_file' && L2[0].chunks[0].raw,
+    'вызов — своей строкой, буквально', L2.map((r) => r.id).join(' '));
+  check(L2[1].meta.answerTool === 'read_file' && JSON.stringify(L2[0].meta.group) === JSON.stringify(L2[1].meta.group)
+    && L2[0].meta.group[0] === 'call' && L2[0].meta.group[1] === 'read_file', 'вызов и ответ — одна группа «Вызов тула read_file»');
+  check(L2[0].meta.group[3] === true, 'ответа нет — блок ждёт');
+  s2.ops = []; s2.ids = [];
+  fm2.delta({ change: [{ ...slot, chunks: [{ kind: 'text', id: null, text: 'содержимое' }] }] });
+  check(model2.list[1].meta.group[3] === false, 'ответ пришёл — блок не ждёт');
+  check(s2.ops.includes('remove@0x1') && s2.ops.includes('insert@0') && s2.msgs[0] === L2[0], 'блок пересобран (строка вызова убрана и вставлена на место — либа раскладывает группы заново)', JSON.stringify(s2.ops));
+  // вызов полем модели: проза — в сообщении, вызов — своей строкой под ним, с первого токена
+  const fm3 = fakeMirror();
+  const model3 = createFeedModel({ open: fm3.open, who });
+  const s3 = sink(); model3.attach(s3);
+  const said = { ...fm3.msg(1, ''), chunks: [{ kind: 'text', id: null, text: 'сейчас прочитаю' }, { kind: 'text', id: null, text: '{"name":"read_file"}', field: 'tool_calls' }] };
+  fm3.full([said]);
+  const L3 = model3.list;
+  check(L3.length === 2 && L3[0].chunks.length === 1 && L3[0].chunks[0].text === 'сейчас прочитаю' && L3[1].id === `${L3[0].id}#call`,
+    'поле tool_calls — вызов своей строкой сразу', L3.map((r) => r.id).join(' '));
+  check(L3[1].meta.group[3] === true && L3[1].meta.group[1] === '', 'слотов ещё нет — блок ждёт, имени нет');
+  // ответ вставлен; потом ещё сообщение посредине; потом удаление вызова (сжатие) — строки и операции сходятся
+  const slot3 = { ...fm3.msg(2, ''), author: 'tool_x', chunks: [{ kind: 'text', id: null, text: 'ответ' }], meta: meta(['semilocal', 'answer', 'recognizer', true], ['semilocal', 'recognizer.tool', 'recognizer', 'read_file']) };
+  fm3.delta({ add: [slot3] });
+  check(model3.list.map((r) => r.id).join(' ') === [L3[0].id, L3[1].id, model3.list[2].id].join(' ') && model3.list[2].meta.group[1] === 'read_file', 'ответ встал в блок');
+  const view = () => s3.msgs.map((r) => r.id).join(' ');
+  check(view() === model3.list.map((r) => r.id).join(' '), 'место показа видит те же строки', view());
+  fm3.delta({ remove: [1] });
+  check(model3.list.length === 1 && model3.list[0].meta.answerTool === 'read_file' && model3.list[0].meta.group === null, 'сообщение ушло — с ним строка вызова, ответ без блока', model3.list.map((r) => r.id).join(' '));
+  check(view() === model3.list.map((r) => r.id).join(' '), 'место показа после удаления — то же', view());
+  fm3.full([said, slot3]);
+  check(model3.list.length === 3 && view() === model3.list.map((r) => r.id).join(' '), 'перемотка (лента целиком) — проекция заново', view());
 }
 
 // 10. Пустая дельта — без операций
@@ -261,6 +288,15 @@ function renderSink() {
   };
 }
 const plainTexts = (m, calls = null) => toLibMessage(m, who, calls).chunks.map((x) => (x.type === 'text' ? x.text : `[${x.type}:${x.id}]`));
+// строки сообщения в проекции ленты (feed-model.js): само сообщение (если в нём что-то осталось) и строка вызова
+const textsOf = (chunks) => chunks.map((x) => (x.type === 'text' ? x.text : `[${x.type}:${x.id}]`));
+function rowsOfMessage(m, calls) {
+  const lm = toLibMessage(m, who, calls);
+  const out = [];
+  if (!lm.meta.callChunks || lm.chunks.length) out.push(textsOf(lm.chunks));
+  if (lm.meta.callChunks) out.push(textsOf(lm.meta.callChunks));
+  return out;
+}
 
 async function endToEnd(scenario, streaming) {
   const states = new Map(), models = new Map(), sinks = new Map(), listeners = new Map();
@@ -304,14 +340,18 @@ async function endToEnd(scenario, streaming) {
     const sk = sinks.get(id);
     for (const k in total) total[k] += sk.ops[k];
     if (st.closed) continue;
-    if (sk.shown.length !== st.order.length) { problems.push(`${id}: на экране ${sk.shown.length}, в ленте ${st.order.length}`); continue; }
+    // ожидаемые строки — проекция ленты: сообщение и (если в нём вызов) строка вызова под ним
+    const want = [];
     for (let i = 0; i < st.order.length; i++) {
-      // имена тулов слотов ответов сразу под сообщением — спойлер вызова (как в модели ленты)
       const calls = [];
       for (let j = i + 1; j < st.order.length; j++) { const tool = answerToolOf(st.msgs.get(st.order[j])); if (tool === null) break; calls.push(tool); }
       const self = answerToolOf(st.msgs.get(st.order[i])) !== null;
-      const want = plainTexts(st.msgs.get(st.order[i]), !self && calls.length ? calls : null).join('¦'), got = sk.shown[i].texts.join('¦');
-      if (want !== got) { problems.push(`${id}#${i}: «${got.slice(-40)}» ≠ «${want.slice(-40)}»`); break; }
+      want.push(...rowsOfMessage(st.msgs.get(st.order[i]), !self && calls.length ? calls : null));
+    }
+    if (sk.shown.length !== want.length) { problems.push(`${id}: на экране ${sk.shown.length} строк, в проекции ленты ${want.length}`); continue; }
+    for (let i = 0; i < want.length; i++) {
+      const w = want[i].join('¦'), got = sk.shown[i].texts.join('¦');
+      if (w !== got) { problems.push(`${id}#${i}: «${got.slice(-40)}» ≠ «${w.slice(-40)}»`); break; }
       msgs++;
     }
   }

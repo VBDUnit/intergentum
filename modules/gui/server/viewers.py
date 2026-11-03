@@ -8,8 +8,10 @@
   `nosniff`, песочница CSP). Сборка — лениво, при первом запросе; кеш — по размеру и времени изменения файлов.
 - `GET /api/viewer/<id>/static/<файл>` — прочее из `assets/` просмотрщика (путь — дверью ядра с якорем).
 - `POST /api/viewer/<id>/call` — труба фронт-части к **своей** бекенд-части: тело — запись `VIEWER_CALL`
-  (`request_id`, `chunk_id`, `op`, `args`), сессия окна (`X-Session`) обязана быть жива. Бекенда нет — 404; чанка нет в
-  кадрах этого интерфейса — 404; иначе вызов бекенда со сроком `[viewer].call_timeout_s` (вышел — 504). Ответ:
+  (`request_id`, источник, `op`, `args`), сессия окна (`X-Session`) обязана быть жива. Источник — id чанка из кадров
+  этого интерфейса или знак файла, открытого окном (`view_sources.py`; решение владельца 03.11: просмотрщик открывает и
+  вложение, и файл). Бекенда нет — 404; источник неизвестен или чужой сессии — 404; файл поменялся, пока открыт
+  (чтение чанка-ссылки — ошибка блока) — 409 `changed`; иначе вызов бекенда со сроком `[viewer].call_timeout_s` (вышел — 504). Ответ:
   байты — как есть с их типом; структура — записью `VIEWER_RESULT` типом `application/x-fmaos-record`. Поломка бекенда
   — 502 с текстом без стека и WARNING `gui.viewer_backend_failed` (просмотрщик, `op`; без содержимого запроса).
   Операции на `gui.` (`gui.info`, `gui.body`, `gui.asset`) отвечает сам gui любому просмотрщику, с бекенд-частью и без
@@ -27,6 +29,7 @@ import asyncio
 import collections
 import os
 
+from kernel.blocks.errors import BlockError
 from kernel.notifications import SEVERITY_WARNING
 from kernel.serialization import SerializationError, kernel_deserialize_non_atomic, kernel_serialize_non_atomic
 from kernel.serialization.record import Record
@@ -242,7 +245,7 @@ class ViewerRoutes:
             return await self._standard(request, viewer, request_id, chunk_id, op, args)
         if not viewer.has_backend:
             return await self._text(request, 404, 'viewer has no backend')
-        chunk = self._server.broadcaster.chunk_by_id(chunk_id)
+        chunk = self._chunk(request, chunk_id)
         if chunk is None:
             return await self._text(request, 404, 'chunk not available')
         key = (viewer.id, chunk_id, op, _frozen(args))
@@ -256,6 +259,8 @@ class ViewerRoutes:
                 self._failed(viewer, op, 'timeout')
                 return await self._text(request, 504, 'viewer backend timed out')
             except Exception as error:
+                if _changed(error):                     # файл под чанком-ссылкой поменялся: окно откроет заново
+                    return await self._text(request, 409, 'changed')
                 # Поломка бекенд-части чужого модуля — «просмотрщик не смог», не поломка gui: 502 и оповещение.
                 self._failed(viewer, op, type(error).__name__)
                 return await self._text(request, 502, f'{type(error).__name__}: {error}')
@@ -288,7 +293,7 @@ class ViewerRoutes:
                 return await self._text(request, 404, 'no such asset')
             return await self._answer(request, 200, bytes(data),
                                       dict(ANSWER_HEADERS, **{'content-type': mime_of(path)}))
-        chunk = self._server.broadcaster.chunk_by_id(chunk_id)
+        chunk = self._chunk(request, chunk_id)
         if chunk is None:
             return await self._text(request, 404, 'chunk not available')
         if op == STANDARD_INFO:
@@ -301,10 +306,17 @@ class ViewerRoutes:
             length = max(0, chunk.size - offset) if size is None else min(size, max(0, chunk.size - offset))
             if length > STANDARD_BODY_MAX:
                 return await self._text(request, 413, f'gui.body: больше {STANDARD_BODY_MAX} байт за раз — окнами')
-            data = bytes(await chunk.read_async(offset, length)) if length else b''
+            try:
+                data = bytes(await chunk.read_async(offset, length)) if length else b''
+            except BlockError:                           # файл под чанком-ссылкой поменялся или пропал
+                return await self._text(request, 409, 'changed')
             return await self._answer(request, 200, data,
                                       dict(ANSWER_HEADERS, **{'content-type': body_content_type(chunk.type_hint)}))
         return await self._text(request, 404, f'unknown standard op {op}')
+
+    def _chunk(self, request, source):
+        """Источник запроса → чанк (`view_sources.py`): чанк из кадров окна или файл, открытый этой сессией."""
+        return self._server.view_sources.chunk(source, request.headers.get(HEADER_SESSION, ''))
 
     @staticmethod
     def _shape(request_id, result):
@@ -330,6 +342,16 @@ class ViewerRoutes:
             raise LookupError(f'у модуля «{viewer.module}» нет функции «{viewer.backend}»')
         kwargs = {'api': ViewerApi(chunk)} if 'api' in info.signature else {}
         return await ctx.kernel_call_module_function_async(viewer.module, viewer.backend, chunk_id, op, args, **kwargs)
+
+
+def _changed(error):
+    """Падение бекенд-части из-за файла под чанком-ссылкой (ошибка блока где-то в цепочке причин)."""
+    seen = 0
+    while error is not None and seen < 16:
+        if isinstance(error, BlockError):
+            return True
+        error, seen = error.__cause__ or error.__context__, seen + 1
+    return False
 
 
 def assemble(index, styles, scripts):

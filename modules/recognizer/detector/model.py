@@ -9,7 +9,7 @@ import dataclasses
 # --- зоны текста (ТЗ §2.5, концепт «Форматы») ---
 ZONE_PLAIN = 'plain'
 ZONE_THINKING_OPEN = 'thinking_open'            # рассуждение не закрыто: вызов — настоящий, исполнить с замечанием
-ZONE_THINKING_CLOSED = 'thinking_closed'        # закрытое рассуждение: пересказ — спросить
+ZONE_THINKING_CLOSED = 'thinking_closed'        # закрытое рассуждение: пересказ — не кандидат (ТЗ контракта §2.3)
 ZONE_QUOTE = 'quote'                            # цитата markdown `>` — спросить
 ZONE_FENCE = 'fence'                            # блок кода с чем-то ещё, кроме вызова — фрагмент программы: спросить
 ZONE_FENCE_WRAPPER = 'fence_wrapper'            # блок кода, внутри которого ровно один вызов, — обёртка (вердикт Р24)
@@ -119,6 +119,9 @@ class DecodedCall:
     track: str | None = None                    # колея разбора (`json`, `python`, `xml`, `xml_function`, `yaml`, …)
     marker: tuple | None = None                 # маркер локализатора: (открывающий, закрывающий или '')
     glue: str | None = None                     # маркер открытия значения у формата пар: склейка — по схеме тула
+    #: Текст того же сегмента после вызова колеи без терминатора (`tool: <имя>`), не вошедший ни в один аргумент и не
+    #: являющийся следующим вызовом или маркером размышления (ТЗ контракта вызова §1): непустой — вызов не исполняется.
+    unaccounted: str = ''
 
 
 @dataclasses.dataclass(frozen=True)

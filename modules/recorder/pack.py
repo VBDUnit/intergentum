@@ -5,7 +5,8 @@
 Кадры соседних моментов почти одинаковы, а zip жмёт каждый файл отдельно: запись 22 МБ — 13 МБ в zip и 0,4 МБ в
 tar.xz, где сначала все файлы склеиваются в поток, потом жмётся поток. Архив ложится рядом с папкой записи
 (`recordings/<запись>.tar.xz`); внутри — папка записи целиком (кадры, `bodies/`, описание папки и значок): распаковал в
-`recordings` — рекордер видит запись. Распаковка без системы — `tar -xf` (Windows 10+, Linux, macOS) или 7-Zip.
+`recordings` — рекордер видит запись; рядом — `reader/`: читалка записи без системы (решение владельца 03.11).
+Распаковка без системы — `tar -xf` (Windows 10+, Linux, macOS) или 7-Zip.
 
 Модуль архивов не нужен: заголовки tar (`tarfile.TarInfo`) и сжатие xz (`lzma.LZMACompressor`) — чистые вычисления
 stdlib, файлы читаются и пишутся актами ядра. Сжатие идёт порциями — кадр за кадром с ожиданием акта между ними: цикл
@@ -29,6 +30,35 @@ WRITE_NEXT = 'fs.binary.stream_write.next'
 WRITE_FINISH = 'fs.binary.stream_write.finish'
 #: Порция чтения файла записи (тело бинарного чанка бывает большим).
 READ_PORTION = 4 * 1024 * 1024
+
+
+#: Читалка записи в архиве (решение владельца 03.11): папка `reader/` рядом с папкой записи — скрипты и инструкции
+#: набора `external_environment/trace_kit/` и копия базового слоя сериализации 078 той же сборки (`serialization078/`,
+#: импорты переименованы) — запись читается без системы, версия читалки совпадает с версией формата.
+READER = 'reader'
+KIT_FOLDER = os.path.join(os.path.dirname(__file__), 'external_environment', 'trace_kit')
+KIT_FILES = ('README.md', 'README.en.md', 'frames.py', 'labels.py', 'world.py', 'feed.py', 'stats.py')
+SERIALIZATION_PACKAGE = 'serialization078'
+SERIALIZATION_FILES = ('__init__.py', 'format.py', 'errors.py', 'record.py', 'reader.py', 'writer.py')
+KERNEL_IMPORT = b'kernel.serialization'
+
+
+def _serialization_folder():
+    from kernel import serialization
+    return os.path.dirname(serialization.__file__)
+
+
+async def _reader_members():
+    """Файлы читалки → `[(имя в архиве, байты)]`: набор модуля и копия читалки 078 ядра этой сборки."""
+    out = []
+    for name in KIT_FILES:
+        out.append((f'{READER}/{name}', await storage.run_act(storage.READ_ACT, os.path.join(KIT_FOLDER, name))))
+    folder = _serialization_folder()
+    for name in SERIALIZATION_FILES:
+        data = await storage.run_act(storage.READ_ACT, os.path.join(folder, name))
+        out.append((f'{READER}/{SERIALIZATION_PACKAGE}/{name}',
+                    bytes(data).replace(KERNEL_IMPORT, SERIALIZATION_PACKAGE.encode('ascii'))))
+    return out
 
 
 class PackError(ValueError):
@@ -103,6 +133,16 @@ def publish(name, value):
     model.set_values(**{model.PACKING: current})
 
 
+async def _put_reader(writer, mtime):
+    await writer.put(_header(READER, 0, mtime, tarfile.DIRTYPE))
+    await writer.put(_header(f'{READER}/{SERIALIZATION_PACKAGE}', 0, mtime, tarfile.DIRTYPE))
+    for name, data in await _reader_members():
+        await writer.put(_header(name, len(data), mtime))
+        await writer.put(bytes(data))
+        if len(data) % BLOCK:
+            await writer.put(b'\0' * (BLOCK - len(data) % BLOCK))
+
+
 async def pack(index):
     """Упаковать запись → `{path, size, files}`; `OSError` — отказ диска (временный файл удалён)."""
     members = await _members(index)
@@ -125,6 +165,7 @@ async def pack(index):
             if percent >= shown + PROGRESS_STEP:
                 shown = percent
                 publish(index.name, percent)
+        await _put_reader(writer, newest)
         await writer.put(b'\0' * (2 * BLOCK))
         await writer.close()
     except BaseException:
