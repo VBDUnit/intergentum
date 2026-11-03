@@ -8,11 +8,15 @@
 диаграмма и автофигура Office кладутся в новый документ, `insert_svg` и вложения правки не регистрируются. Склейка,
 разбивка pdf и перевод office → pdf — с семейства microdoc 1.2.0 (решение владельца 28.10). Адрес правки `at` (арх §18 TODO — форма выбрана здесь, в отчёт архитектору):
 `text:<что заменить>` — во всех форматах; xlsx — `<лист>!<ячейка>`, `<ячейка>`, `<лист>!append`, `<лист>!row:<N>`;
-docx — `paragraph:<N>`; pptx — `slide:<N>`."""
+docx — `paragraph:<N>`; pptx — `slide:<N>`.
+
+Формулы Excel (решение владельца 03.11) — только явным режимом `formulas=true` и по белому списку функций
+(`modules/documents/formulas.py`): без режима ячейка xlsx с «=» в начале при создании книги пишется текстом, правка
+такой ячейки — отказ."""
 from kernel.tools import ToolArgument
-from modules.documents import engine, formats, state, texts
+from modules.documents import engine, formats, formulas as formula_rules, state, texts
 from modules.documents.tools.common import (Refusal, argument_text, choice, descriptor, document, effector, extractor,
-                                            flag, parse_yaml, refusing, single, typed)
+                                            flag, page_count, parse_yaml, refusing, single, typed)
 
 TARGETS = ('docx', 'pptx', 'xlsx', 'pdf')
 CONVERT_TARGETS = ('markdown', 'html', 'docx', 'pptx', 'xlsx', 'pdf')
@@ -42,7 +46,9 @@ async def _images(objects):
     return found
 
 
-async def _office(to, content, markup, images=None, profile=None):
+async def _office(to, content, markup, images=None, profile=None, formulas=False):
+    if to == 'xlsx':
+        content = formula_rules.workbook(content, formulas)
     if to == 'pdf':
         return await effector('generator_document_pdf').invoke_async(
             {'content': content, 'markup': markup, 'profile': profile, 'images': images or {}})
@@ -53,9 +59,10 @@ async def _office(to, content, markup, images=None, profile=None):
 
 
 @refusing
-async def create_document(content, format, objects=()):
+async def create_document(content, format, objects=(), formulas='false'):
     to = choice(format, 'format', TARGETS)
-    return await _office(to, content, _markup(content), await _images(objects))
+    allow = flag(formulas, 'formulas')
+    return await _office(to, content, _markup(content), await _images(objects), formulas=allow)
 
 
 @refusing
@@ -78,8 +85,9 @@ async def _source_text(chunk):
 
 
 @refusing
-async def convert_document(file_path, to):
+async def convert_document(file_path, to, formulas='false'):
     target = choice(to, 'to', CONVERT_TARGETS)
+    allow = flag(formulas, 'formulas')
     chunk = single(file_path)
     fmt = await formats.recognize_chunk(chunk) if hasattr(chunk, 'try_read') else None
     if fmt is None:
@@ -88,7 +96,7 @@ async def convert_document(file_path, to):
         text = await _source_text(chunk)
         if target in ('markdown', 'html'):
             raise Refusal(texts.text('same_format', name=chunk.visible_name, format='text'))
-        return await _office(target, text, _markup(text))
+        return await _office(target, text, _markup(text), formulas=allow)
     if fmt.name == target:
         raise Refusal(texts.text('same_format', name=chunk.visible_name, format=fmt.name))
     chunk = typed(chunk, fmt)
@@ -98,7 +106,7 @@ async def convert_document(file_path, to):
     made = await extractor(fmt).invoke_async(chunk, {'part': 'content', 'format': markup, 'hidden': 'ignore'})
     if target in ('markdown', 'html'):
         return _text_file(made[0].text, target)
-    return await _office(target, made[0].text, markup)
+    return await _office(target, made[0].text, markup, formulas=allow)
 
 
 async def _pdf(chunk):
@@ -126,7 +134,12 @@ async def merge_pdf(inputs, pages=''):
 @refusing
 async def split_pdf(file_path, pages=''):
     chunk = await _pdf(single(file_path))
-    return list(await effector('processor_document_pdf_split').invoke_async(chunk, {'ranges': _ranges(pages)}))
+    ranges = _ranges(pages)
+    limit = state.SETTINGS.pdf.split_max_parts
+    count = len(ranges) if ranges else await page_count(chunk)
+    if count > limit:
+        raise Refusal(texts.text('split_parts', count=count, limit=limit))
+    return list(await effector('processor_document_pdf_split').invoke_async(chunk, {'ranges': ranges}))
 
 
 def _number(value):
@@ -141,8 +154,8 @@ def _number(value):
     return value
 
 
-def _steps(at, content, fmt):
-    """Адрес правки → шаги обработчика `processor_document_apply`."""
+def _steps(at, content, fmt, formulas=False):
+    """Адрес правки → шаги обработчика `processor_document_apply`; значения ячеек xlsx — через правила формул."""
     spot = at.strip()
     if spot.casefold().startswith('text:'):
         old = spot[5:]
@@ -163,20 +176,23 @@ def _steps(at, content, fmt):
     if fmt is formats.XLSX:
         sheet, _, cell = spot.rpartition('!')
         if cell.casefold() == 'append':
-            return [{'op': 'append_row', 'sheet': sheet, 'values': [_number(v) for v in content.split(';')]}]
+            return [{'op': 'append_row', 'sheet': sheet,
+                     'values': [formula_rules.cell_value(_number(v), formulas) for v in content.split(';')]}]
         if cell.casefold().startswith('row:'):
             return [{'op': 'delete_row', 'sheet': sheet, 'row': int(cell[4:])}]
         if cell and cell[0].isalpha() and cell[-1].isdigit():
-            return [{'op': 'set_cell', 'sheet': sheet, 'cell': cell.upper(), 'value': _number(content)}]
+            return [{'op': 'set_cell', 'sheet': sheet, 'cell': cell.upper(),
+                     'value': formula_rules.cell_value(_number(content), formulas)}]
     raise Refusal(texts.text('edit_at', value=at))
 
 
 @refusing
-async def edit_document(file_path, at, content=''):
+async def edit_document(file_path, at, content='', formulas='false'):
+    allow = flag(formulas, 'formulas')
     chunk, fmt = await document(file_path)
     if fmt is formats.PDF:
         raise Refusal(texts.text('edit_format', format='pdf'))
-    steps = _steps(at, content, fmt)
+    steps = _steps(at, content, fmt, allow)
     made = await effector('processor_document_apply').invoke_async(chunk, {'steps': steps})
     return (texts.text('edited', what=at), made)
 
@@ -211,6 +227,19 @@ async def add_office_shape(shape, format='pptx', text='', style=''):
 
 
 FORMAT = ToolArgument('format', 'text', argument_text('docx, pptx, xlsx или pdf', 'docx, pptx, xlsx or pdf'))
+#: Режим формул Excel: умолчание — выключен, всегда (решение владельца 03.11: формула — только явным режимом), поэтому
+#: оно не настройка оператора, а свойство тула.
+FORMULAS_OFF = 'false'
+FORMULAS = ToolArgument('formulas', 'text', argument_text(
+    'true — ячейки xlsx с «=» в начале записать формулами (только распространённые функции, без ссылок наружу); '
+    'false — текстом',
+    'true writes xlsx cells starting with "=" as formulas (common functions only, no outside links); false writes '
+    'them as text'), optional=True, default=FORMULAS_OFF)
+EDIT_FORMULAS = ToolArgument('formulas', 'text', argument_text(
+    'true — значение ячейки xlsx с «=» в начале записать формулой (только распространённые функции, без ссылок '
+    'наружу); false — такое значение не записывается',
+    'true writes an xlsx cell value starting with "=" as a formula (common functions only, no outside links); with '
+    'false such a value is not written'), optional=True, default=FORMULAS_OFF)
 
 
 def tools(settings):
@@ -219,15 +248,17 @@ def tools(settings):
             'ru': 'Создать документ docx, pptx, xlsx или pdf из markdown или псевдо-html. markdown — для текста '
                   '(docx, pdf); псевдо-html — когда нужна вёрстка, и обязательно для pptx (<presentation><slide>…) '
                   'и xlsx (<workbook><sheet name="…">…). Картинки — вложениями в objects, в тексте — по имени '
-                  'файла: ![](схема.png) или <img src="схема.png"/>. Родная диаграмма Office — <chart>.',
+                  'файла: ![](схема.png) или <img src="схема.png"/>. Родная диаграмма Office — <chart>. В xlsx ячейка '
+                  'таблицы с «=» в начале пишется текстом; формулой Excel она станет только с formulas=true.',
             'en': 'Create a docx, pptx, xlsx or pdf document from markdown or pseudo-html. Markdown is for text (docx, '
                   'pdf); pseudo-html is for layout and required for pptx (<presentation><slide>…) and xlsx '
                   '(<workbook><sheet name="…">…). Images go as attachments in objects and are referenced by file name: '
-                  '![](diagram.png) or <img src="diagram.png"/>. A native Office chart is <chart>.'},
+                  '![](diagram.png) or <img src="diagram.png"/>. A native Office chart is <chart>. In xlsx a table '
+                  'cell starting with "=" is written as text; it becomes an Excel formula only with formulas=true.'},
             (ToolArgument('content', 'text', argument_text('markdown или псевдо-html', 'markdown or pseudo-html')),
              FORMAT,
              ToolArgument('objects', 'chunks', argument_text('картинки для вставки', 'images to insert'),
-                          optional=True))), create_document),
+                          optional=True), FORMULAS)), create_document),
         (descriptor('create_document_gost', {
             'ru': 'PDF по ГОСТ из markdown, шрифты встроены. standard: gost-7.32 — отчёт о НИР (по умолчанию), '
                   'gost-2.105-eskd — текстовый документ ЕСКД с рамкой, gost-r-7.0.97 — организационно-распорядительный '
@@ -248,7 +279,8 @@ def tools(settings):
                   'pdf: pages stay as in the document and text stays text (searchable and copyable).'},
             (ToolArgument('file_path', 'chunks', argument_text('документ или текстовый файл', 'a document or a text file')),
              ToolArgument('to', 'text', argument_text('markdown, html, docx, pptx, xlsx или pdf',
-                                                      'markdown, html, docx, pptx, xlsx or pdf')))), convert_document),
+                                                      'markdown, html, docx, pptx, xlsx or pdf')), FORMULAS)),
+         convert_document),
         (descriptor('merge_pdf', {
             'ru': 'Склеить несколько pdf в один по порядку файлов. pages — какие страницы брать из каждого, через «;» '
                   'по порядку файлов: «; 2-4» — первый целиком, из второго 2–4; «z» — последняя, «r2» — вторая с '
@@ -272,13 +304,13 @@ def tools(settings):
         (descriptor('edit_document', {
             'ru': 'Поправить готовый docx или xlsx на месте — всё прочее оформление остаётся как было. at — что '
                   'править: «text:<старый текст>» — заменить его на content (и в pptx); xlsx: «Лист1!B2» или «B2» — '
-                  'вписать content в ячейку (число, текст или =формула), «Лист1!append» — дописать строку (значения '
+                  'вписать content в ячейку (число, текст или =формула — только с formulas=true), «Лист1!append» — дописать строку (значения '
                   'через ;), «Лист1!row:5» — удалить строку; docx: «paragraph:3» — вставить абзац content перед '
                   'третьим (пустой content — удалить его); pptx: «slide:2» — удалить слайд, content «to:5» — '
                   'переставить. pdf и вёрстку pptx не правят: соберите документ заново create_document.',
             'en': 'Edit a docx or xlsx in place — all other formatting stays as it was. at says what to edit: '
                   '"text:<old text>" — replace it with content (also in pptx); xlsx: "Sheet1!B2" or "B2" — put content '
-                  'into the cell (number, text or =formula), "Sheet1!append" — add a row (values separated by ;), '
+                  'into the cell (number, text or =formula — only with formulas=true), "Sheet1!append" — add a row (values separated by ;), '
                   '"Sheet1!row:5" — delete a row; docx: "paragraph:3" — insert the content paragraph before the third '
                   '(empty content deletes it); pptx: "slide:2" — delete the slide, content "to:5" moves it. pdf and '
                   'pptx layout are not edited: rebuild the document with create_document.'},
@@ -286,7 +318,7 @@ def tools(settings):
                                                                'a docx, xlsx or pptx document')),
              ToolArgument('at', 'text', argument_text('что править (см. описание)', 'what to edit (see the description)')),
              ToolArgument('content', 'text', argument_text('новый текст или значение', 'the new text or value'),
-                          optional=True, default=''))), edit_document),
+                          optional=True, default=''), EDIT_FORMULAS)), edit_document),
         (descriptor('add_office_chart', {
             'ru': 'Новый документ с родной диаграммой Office (bar, line, pie): в Word, Excel и PowerPoint у неё '
                   'работает «Изменить данные». Это не картинка, в отличие от plot_chart. series — YAML: ряд на '
