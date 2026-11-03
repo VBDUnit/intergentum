@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # графы: записки агентам о связи (решение владельца 03.11)
-tz = "module_graphs"                              # ТЗ docs_ru/dev/TZ/TZ_module_graphs.md
+area = "modules"                                  # gui: рекордер в доверенных модулях окна (просьба владельца 04.11)
+tz = "module_recorder"                            # ТЗ docs_ru/dev/TZ/TZ_module_recorder.md (кнопка вкладки)

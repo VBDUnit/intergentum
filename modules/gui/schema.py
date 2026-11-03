@@ -145,7 +145,7 @@ class CanvasSettings:
 class ViewsSettings:
     #: Модули, чьи виды (вид ноды тула, просмотрщик контента) окно поднимает прямо в своей странице, без песочницы
     #: (решение владельца 28.10): своё — быстрее и с нашими контролами; остальные — в песочнице.
-    trusted: list[str] = dataclasses.field(default_factory=lambda: ['gui'])
+    trusted: list[str] = dataclasses.field(default_factory=lambda: ['gui', 'recorder'])
 
 
 @dataclasses.dataclass

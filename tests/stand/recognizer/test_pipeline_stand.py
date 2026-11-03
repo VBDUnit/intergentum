@@ -72,6 +72,30 @@ class ExecuteTest(PipelineCase):
         self.assertEqual(self.meta_of(self.answers()[0])['recognizer.args'], 'path=["a", 1]')
 
 
+class EmptyBlockTest(PipelineCase):
+    """Письмо сессии графов 03.11: печать ядра с пустым строковым аргументом (`ключ: |-` и пустая строка) перед другим
+    аргументом — тело тула получает все аргументы, следующий за пустым не теряется."""
+
+    async def test_an_empty_argument_does_not_eat_the_next_one(self):
+        got = []
+
+        async def body(**kwargs):
+            got.append(kwargs)
+            return 'done'
+        self.register_tool('run_process', body, arguments=(A('path'), A('arguments', optional=True),
+                                                           A('stdin', optional=True)))
+        self.right(self.agent_id, 'run_process')
+        with as_module(TESTER):
+            text = self.kernel.kernel_generate_tool_call_text_atomic('run_process', (('path', 'wc'), ('arguments', ''),
+                                                                                     ('stdin', 'y')))
+        self.assertIn('arguments: |-\n\nstdin: y', text, 'печать ядра — та, о которой письмо')
+        self.say(self.agent_id, text)
+        self.assertEqual(len(self.children()), 1, 'вызов исполнен, не отказ')
+        self.assertTrue(await self.wait_for(lambda: bool(got), 5))
+        self.assertEqual(got[0].get('stdin'), 'y')
+        self.assertEqual(got[0].get('arguments'), '')
+
+
 class RefuseTest(PipelineCase):
     def refusal(self):
         answers = self.answers()

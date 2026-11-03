@@ -70,8 +70,7 @@ async def start():
         raise
     state.RECORDING.set(session)
     session.task = ctx.kernel_spawn_task_non_atomic(run_async, session, name=f'recorder: запись {index.name}')
-    model.set_values(**{model.RECORDING: session.value(), model.RECORDINGS: recordings_value(),
-                        model.STATUS: model.RECORDING_STATUS})
+    model.set_values(**{model.RECORDING: session.value(), model.RECORDINGS: recordings_value()})
     ctx.kernel_notify_atomic(SEVERITY_INFO, 'recorder.recording_started', {'recording': index.name})
     return session
 
@@ -101,7 +100,7 @@ async def _finish(session):
         _write_failed(session, error)
     finally:
         ctx.kernel_release_capture_context_atomic(session.context)
-    model.set_values(**{model.RECORDING: None, model.RECORDINGS: recordings_value(), model.STATUS: None})
+    model.set_values(**{model.RECORDING: None, model.RECORDINGS: recordings_value()})
     ctx.kernel_notify_atomic(SEVERITY_INFO, 'recorder.recording_stopped',
                              {'recording': session.index.name, 'frames': session.frames})
 

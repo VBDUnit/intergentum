@@ -23,11 +23,6 @@ WATCHING = 'watching'
 PACKING = 'packing'
 #: Настройки вида для вкладки: `{'freeze_graph': гасить ли анимацию графа, пока тянут ползунок}`.
 UI = 'ui'
-#: Надпись модуля в верхней плашке окна, пока идёт запись (письмо gui 03.11, договор `status` модели вкладки; пока gui
-#: ключ не читает — ничего не делает): `{text: {ru, en}, blink, open_tab}` или `None`.
-STATUS = 'status'
-RECORDING_STATUS = {'text': {'ru': '● Идёт запись трассы…', 'en': '● Recording the trace…'}, 'blink': True,
-                    'open_tab': True}
 
 
 def set_values(**values):

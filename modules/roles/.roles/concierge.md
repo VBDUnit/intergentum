@@ -266,136 +266,6 @@ tools:
                 n: 10
                 inner:
                   assert: any.is_provided
-  - tool: set_reminder
-    arguments:
-      text:
-        constraint: |
-          assert: str.length_in_range
-          min: 1
-          max: 1000
-      every:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 3
-              max: 24
-            - assert: str.split_nth_asserts
-              separators: [" "]
-              n: 1
-              from_end: false
-              inner:
-                assert: bool.all
-                inners:
-                  - assert: str.length_in_range
-                    min: 1
-                    max: 5
-                  - assert: str.chars_only_from
-                    chars: "0123456789"
-            - assert: str.split_nth_asserts
-              separators: [" "]
-              n: 2
-              from_end: false
-              inner:
-                assert: str.value_in
-                values: [messages, message, answers, answer, minutes, minute, min, ktokens, ktoken]
-            - assert: bool.not
-              inner:
-                assert: str.split_at_least_n
-                separators: [" "]
-                n: 3
-                inner:
-                  assert: any.is_provided
-      scope:
-        constraint: |
-          assert: str.value_in
-          values: [me, me_and_subagents]
-      times:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 3
-            - assert: str.chars_only_from
-              chars: "0123456789"
-  - tool: remove_reminder
-    arguments:
-      declaration_id:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 5
-              max: 120
-            - assert: str.starts_with
-              prefix: "msg_"
-            - assert: str.chars_only_from
-              chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
-  - tool: change_reminder
-    arguments:
-      declaration_id:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 5
-              max: 120
-            - assert: str.starts_with
-              prefix: "msg_"
-            - assert: str.chars_only_from
-              chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
-      text:
-        constraint: |
-          assert: str.length_in_range
-          min: 1
-          max: 1000
-      every:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 3
-              max: 24
-            - assert: str.split_nth_asserts
-              separators: [" "]
-              n: 1
-              from_end: false
-              inner:
-                assert: bool.all
-                inners:
-                  - assert: str.length_in_range
-                    min: 1
-                    max: 5
-                  - assert: str.chars_only_from
-                    chars: "0123456789"
-            - assert: str.split_nth_asserts
-              separators: [" "]
-              n: 2
-              from_end: false
-              inner:
-                assert: str.value_in
-                values: [messages, message, answers, answer, minutes, minute, min, ktokens, ktoken]
-            - assert: bool.not
-              inner:
-                assert: str.split_at_least_n
-                separators: [" "]
-                n: 3
-                inner:
-                  assert: any.is_provided
-      scope:
-        constraint: |
-          assert: str.value_in
-          values: [me, me_and_subagents]
-      times:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 3
-            - assert: str.chars_only_from
-              chars: "0123456789"
   - tool: finish_task
     arguments:
       answer:
@@ -437,113 +307,6 @@ tools:
               max: 1992
             - assert: str.contains_none_of_chars
               chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
-      format:
-        constraint: |
-          assert: str.value_in
-          values: [text, yaml]
-          case_sensitive: false
-      context:
-        constraint: |
-          assert: str.length_in_range
-          min: 1
-          max: 1992
-  - tool: list_directories
-    arguments:
-      path:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4096
-            - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
-            - assert: bool.not
-              inner:
-                assert: str.starts_with
-                prefix: " "
-            - assert: bool.not
-              inner:
-                assert: str.ends_with
-                suffix: " "
-            - assert: bool.at_least_n
-              n: 1
-              inners:
-                - assert: path.inside
-                  dir: "{{global.working_dir}}"
-                - assert: path.on_virtual
-      filter:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 1992
-            - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
-      format:
-        constraint: |
-          assert: str.value_in
-          values: [text, yaml]
-          case_sensitive: false
-      context:
-        constraint: |
-          assert: str.length_in_range
-          min: 1
-          max: 1992
-  - tool: directory_tree
-    arguments:
-      path:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4096
-            - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
-            - assert: bool.not
-              inner:
-                assert: str.starts_with
-                prefix: " "
-            - assert: bool.not
-              inner:
-                assert: str.ends_with
-                suffix: " "
-            - assert: bool.at_least_n
-              n: 1
-              inners:
-                - assert: path.inside
-                  dir: "{{global.working_dir}}"
-                - assert: path.on_virtual
-      max_depth:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 2
-            - assert: str.chars_only_from
-              chars: "0123456789"
-            - assert: str.as_number
-              inner:
-                assert: num.in_range
-                min: 1
-                max: 64
-      max_entries:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 7
-            - assert: str.chars_only_from
-              chars: "0123456789"
-            - assert: str.as_number
-              inner:
-                assert: num.in_range
-                min: 1
-                max: 1000000
       format:
         constraint: |
           assert: str.value_in
@@ -649,36 +412,6 @@ tools:
           values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
                    cp1252, utf-16, utf-16-le, utf-16-be, ascii]
           case_sensitive: false
-  - tool: read_binary_file
-    arguments:
-      path:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4096
-            - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
-            - assert: bool.not
-              inner:
-                assert: str.starts_with
-                prefix: " "
-            - assert: bool.not
-              inner:
-                assert: str.ends_with
-                suffix: " "
-            - assert: bool.at_least_n
-              n: 1
-              inners:
-                - assert: path.inside
-                  dir: "{{global.working_dir}}"
-                - assert: path.on_virtual
-      context:
-        constraint: |
-          assert: str.length_in_range
-          min: 1
-          max: 1992
   - tool: write_file
     arguments:
       path:
@@ -835,115 +568,6 @@ tools:
                     max: 20
                   - assert: str.chars_only_from
                     chars: "0123456789"
-  - tool: apply_diff
-    arguments:
-      path:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4096
-            - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
-            - assert: bool.not
-              inner:
-                assert: str.starts_with
-                prefix: " "
-            - assert: bool.not
-              inner:
-                assert: str.ends_with
-                suffix: " "
-            - assert: bool.at_least_n
-              n: 1
-              inners:
-                - assert: path.inside
-                  dir: "{{global.working_dir}}"
-                - assert: path.on_virtual
-      diff:
-        constraint: |
-          assert: str.length_in_range
-          min: 1
-          max: 199205
-      dry_run:
-        constraint: |
-          assert: str.value_in
-          values: ["true", "false"]
-          case_sensitive: false
-      expect:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 3
-              max: 64
-            - assert: str.chars_only_from
-              chars: "0123456789abcdef:"
-            - assert: str.split_at_least_n
-              separators: [":"]
-              n: 2
-              inner:
-                assert: any.is_provided
-            - assert: bool.not
-              inner:
-                assert: str.split_at_least_n
-                separators: [":"]
-                n: 4
-                inner:
-                  assert: any.is_provided
-            - assert: str.split_nth_asserts
-              separators: [":"]
-              n: 1
-              inner:
-                assert: bool.all
-                inners:
-                  - assert: str.length_in_range
-                    min: 1
-                    max: 20
-                  - assert: str.chars_only_from
-                    chars: "0123456789"
-            - assert: str.split_nth_asserts
-              separators: [":"]
-              n: 2
-              inner:
-                assert: bool.all
-                inners:
-                  - assert: str.length_in_range
-                    min: 1
-                    max: 20
-                  - assert: str.chars_only_from
-                    chars: "0123456789"
-      encoding:
-        constraint: |
-          assert: str.value_in
-          values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
-                   cp1252, utf-16, utf-16-le, utf-16-be, ascii]
-          case_sensitive: false
-  - tool: create_directory
-    arguments:
-      path:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4096
-            - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
-            - assert: bool.not
-              inner:
-                assert: str.starts_with
-                prefix: " "
-            - assert: bool.not
-              inner:
-                assert: str.ends_with
-                suffix: " "
-            - assert: bool.at_least_n
-              n: 1
-              inners:
-                - assert: path.inside
-                  dir: "{{global.working_dir}}"
-                - assert: path.on_virtual
   - tool: copy_file
     arguments:
       source:
@@ -997,54 +621,6 @@ tools:
           assert: str.value_in
           values: ["true", "false"]
           case_sensitive: false
-  - tool: move_file
-    arguments:
-      source:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4096
-            - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
-            - assert: bool.not
-              inner:
-                assert: str.starts_with
-                prefix: " "
-            - assert: bool.not
-              inner:
-                assert: str.ends_with
-                suffix: " "
-            - assert: bool.at_least_n
-              n: 1
-              inners:
-                - assert: path.inside
-                  dir: "{{global.working_dir}}"
-                - assert: path.on_virtual
-      destination:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4096
-            - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
-            - assert: bool.not
-              inner:
-                assert: str.starts_with
-                prefix: " "
-            - assert: bool.not
-              inner:
-                assert: str.ends_with
-                suffix: " "
-            - assert: bool.at_least_n
-              n: 1
-              inners:
-                - assert: path.inside
-                  dir: "{{global.working_dir}}"
-                - assert: path.on_virtual
   - tool: delete_file
     arguments:
       path:
@@ -1075,13 +651,6 @@ tools:
           assert: str.value_in
           values: ["true", "false"]
           case_sensitive: false
-  - tool: list_virtual_disks
-    arguments:
-      context:
-        constraint: |
-          assert: str.length_in_range
-          min: 1
-          max: 1992
   - tool: load_skill
     arguments:
       skill_name:
@@ -1225,7 +794,7 @@ together, sizes, formats) goes into the task text.
 
 # Files
 
-You keep order in the files of the conversation yourself: list, read, write, copy, move, delete, create folders.
+You keep order in the files of the conversation yourself: list, read, write, copy, delete.
 Your file tools work only inside the working folder and on virtual media (the attachment points /mnt/feed,
 /mnt/temp, /mnt/results and virtual disks); anything outside is refused. /mnt/feed — attachments of the feed that
 called you, read only; /mnt/results — what you put there comes back to you as an attachment; /mnt/temp — vanishes

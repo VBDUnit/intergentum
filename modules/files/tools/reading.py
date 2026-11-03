@@ -145,7 +145,7 @@ async def read_file_lines(path, from_line=None, to_line=None, offset=None, limit
     shown_last = first + len(chosen) - 1
     tail = None
     if shown_last < last:
-        tail = texts.text('truncated', shown=used, total=sum(len(line) for line in lines[first - 1:last]),
+        tail = texts.text('truncated_lines', shown=used, total=sum(len(line) for line in lines[first - 1:last]),
                           next_line=shown_last + 1)
     return joined(_header(located, decoded, found, False), texts.text('lines_range', first=first, last=shown_last,
                                                                      total=total),
