@@ -237,3 +237,57 @@ class PackTest(RecorderStandCase):
         self.assertEqual(b''.join(parts), data)
         self.assertEqual(await self.call('gui_custom_tab_download', 'timeline', recording, len(data) + 5, 10,
                                          self.window), b'')
+
+
+class ReaderInArchiveTest(RecorderStandCase):
+    """Читалка в архиве (решение владельца 03.11): `reader/` рядом с записью — скрипты, README на двух языках и копия
+    читалки 078; распакованный архив читается без системы (`python3 -I`); метки набора совпадают с ядром."""
+
+    async def test_unpacked_archive_reads_without_the_system(self):
+        import subprocess
+        import sys
+        import tarfile
+        recording = await self.record_some()
+        await self.call('recorder_pack_recording', recording)
+        archive = os.path.join(self.root_dir, recording + '.tar.xz')
+        model = self.module('model')
+        self.assertTrue(await self.wait_for(lambda: not (model.get(model.PACKING) or {}) and os.path.exists(archive), 10))
+        target = self.tmp_dir()
+        with tarfile.open(archive, 'r:xz') as packed:
+            names = packed.getnames()
+            packed.extractall(target, filter='data')
+        for name in ('reader/README.md', 'reader/README.en.md', 'reader/stats.py', 'reader/world.py',
+                     'reader/feed.py', 'reader/serialization078/reader.py'):
+            self.assertIn(name, names)
+        with open(os.path.join(target, 'reader', 'serialization078', '__init__.py'), encoding='utf-8') as stream:
+            self.assertNotIn('kernel.serialization', stream.read())
+        result = subprocess.run([sys.executable, '-I', os.path.join(target, 'reader', 'stats.py'),
+                                 os.path.join(target, recording)], capture_output=True, text=True, timeout=120,
+                                cwd=target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('frames:', result.stdout)
+        timeline, feeds = os.path.join(target, 't.txt'), os.path.join(target, 'f.txt')
+        result = subprocess.run([sys.executable, '-I', os.path.join(target, 'reader', 'world.py'),
+                                 os.path.join(target, recording), timeline, feeds], capture_output=True, text=True,
+                                timeout=120, cwd=target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with open(feeds, encoding='utf-8') as stream:
+            self.assertIn('два', stream.read(), 'текст сообщений записи читается')
+
+    def test_kit_labels_match_the_kernel(self):
+        import importlib.util
+        from kernel.serialization.structural import kinds
+        from kernel.snapshots import records
+        path = os.path.join(os.path.dirname(self.module('pack').__file__), 'external_environment', 'trace_kit',
+                            'labels.py')
+        spec = importlib.util.spec_from_file_location('trace_kit_labels', path)
+        labels = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(labels)
+        for name in dir(records):
+            if name.startswith('LABEL_') and not hasattr(kinds, name):     # свои метки кадра; сущности — ниже
+                self.assertEqual(getattr(labels, name[6:]), getattr(records, name), name)
+        for kit_name, kernel_name in (('META', 'LABEL_META'), ('TEXT_CHUNK', 'LABEL_TEXT_CHUNK'),
+                                      ('MESSAGE', 'LABEL_MESSAGE'), ('BINARY_REF', 'LABEL_BINARY_CHUNK_BODY_REF'),
+                                      ('BINARY_INLINE', 'LABEL_BINARY_CHUNK_INLINE'),
+                                      ('BINARY_FILE', 'LABEL_BINARY_CHUNK_FILE'), ('BODY', 'LABEL_BODY')):
+            self.assertEqual(getattr(labels, kit_name), getattr(kinds, kernel_name), kit_name)

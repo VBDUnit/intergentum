@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # recorder: скачивание записи
-tz = "module_recorder"                            # ручка gui custom_tab_download
+area = "modules"                                  # recorder: читалка записи в архиве
+tz = "module_recorder"                            # решение владельца 03.11
