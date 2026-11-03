@@ -397,6 +397,7 @@ kernel_class = [
     "KernelExternalActsManager",
     "KernelFileSystemWatcher",
     "KernelFileWatch",
+    "KernelGapError",
     "KernelGateError",
     "KernelGlobalVariablesManager",
     "KernelIntegrityError",
@@ -787,6 +788,10 @@ assertion = [
     "process_arguments.each",
     "process_arguments.starts_with",
     "roles.activity_id_is",
+    "scene.check_clean",
+    "scene.is_content",
+    "scene.measure",
+    "scene.render_cost",
     "str.alternation_as_list",
     "str.as_number",
     "str.as_yaml",
@@ -859,6 +864,8 @@ effector = [
     "analyzer_audio_tracks",
     "analyzer_document_is_content",
     "analyzer_image_is_content",
+    "analyzer_model_check",
+    "analyzer_model_measure",
     "analyzer_text_regex_count",
     "analyzer_video_info",
     "analyzer_video_is_content",
@@ -882,6 +889,13 @@ effector = [
     "converter_image_depth",
     "converter_image_metafile_to_svg",
     "converter_image_to_ascii",
+    "converter_model_ascii",
+    "converter_model_ascii_views",
+    "converter_model_elements",
+    "converter_model_render",
+    "converter_model_svg",
+    "converter_model_text",
+    "converter_model_views",
     "converter_pack_bzip2",
     "converter_pack_gzip",
     "converter_pack_tar",
@@ -928,6 +942,7 @@ effector = [
     "processor_image_collage",
     "processor_image_fit",
     "processor_image_storyboard",
+    "processor_model_apply",
     "processor_text_regex_filter_lines",
     "processor_text_regex_split",
     "processor_text_regex_sub",
@@ -1159,6 +1174,7 @@ tool = [
     "run_shell_command",
     "run_shell_command_full",
     "scan_document",
+    "scene_render",
     "search_binary_file",
     "search_document",
     "search_feed",
@@ -1468,6 +1484,9 @@ meta_key = [
     "documents.hidden_found",
     "documents.source_page",
     "forwarding.chunk_not_found",
+    "graphics3d.manifest",
+    "graphics3d.report",
+    "graphics3d.views_of",
     "graphs.program",
     "gui.color",
     "gui.detached",
@@ -1567,6 +1586,8 @@ setting = [
     "answer.answer_meta_args_limit",
     "answer.author_override",
     "answer.refusal_banks",
+    "ascii_views.cols",
+    "ascii_views.views",
     "ask.timeout_s",
     "assertions.auto_decode",
     "auth.<сервер>",
@@ -1920,7 +1941,11 @@ setting = [
     "render.default_detail",
     "render.default_dpi",
     "render.max_pages_per_call",
+    "render.max_processes",
+    "render.renderer",
+    "render.samples",
     "render.thumb_width",
+    "render.width",
     "request.timeout_min_sec",
     "reset.default_through",
     "reset.tick_period",
@@ -2037,6 +2062,7 @@ setting = [
     "tools.get_markdown_toc_level",
     "tools.line_width",
     "tools.list_filter",
+    "tools.markup",
     "tools.max_patterns",
     "tools.optional_over",
     "tools.patch_fuzz",
@@ -2084,6 +2110,7 @@ setting = [
     "viewer.cache_bytes",
     "viewer.call_timeout_s",
     "views.<имя>.*",
+    "views.size",
     "wait.max_timeout_sec",
     "wait.progress_interval_sec",
     "wait.restore_grace_sec",
@@ -2355,6 +2382,7 @@ module = [
     "external_db",
     "files",
     "forwarding",
+    "graphics3d",
     "graphs",
     "gui",
     "hints",
@@ -2391,17 +2419,17 @@ module = [
 
 [counts]
 kernel_function = 377
-kernel_class = 32
+kernel_class = 33
 global_variable = 5
 act = 151
-assertion = 266
-effector = 83
-tool = 262
+assertion = 270
+effector = 93
+tool = 263
 event_semantic = 44
 event_derived = 173
 event_module = 26
-meta_key = 95
-setting = 548
+meta_key = 98
+setting = 556
 notification = 240
-module = 44
+module = 45
 conflicts = 46
