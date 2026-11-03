@@ -139,6 +139,29 @@ async def pack(index):
     return {'path': target, 'size': writer.written, 'files': len(members)}
 
 
+ARCHIVE_TYPE = 'application/x-xz'
+
+
+async def archive_size(index):
+    """Размер готового архива записи (байт) или `None` — архива нет."""
+    path = archive_path(index)
+    folder, name = os.path.split(path)
+    for entry in await storage.run_act(LIST_ACT, folder, True):
+        if entry.is_file and entry.name == name:
+            return entry.size or 0
+    return None
+
+
+async def read_archive(index, offset, size):
+    """Окно байт архива записи: с `offset` не больше `size`; за концом — пусто."""
+    total = await archive_size(index)
+    if total is None:
+        raise FileNotFoundError(f'архива записи {index.name} нет — сначала упакуйте её')
+    if offset >= total or size <= 0:
+        return b''
+    return await storage.run_act(storage.READ_ACT, archive_path(index), offset, min(size, total - offset))
+
+
 async def packed(index):
     """Есть ли архив записи рядом с её папкой."""
     return await storage.run_act(storage.EXISTS_ACT, archive_path(index))

@@ -4,6 +4,8 @@
 из аргументов (и родителю — `send_message`: тулы «написать родителю» сняты, решение архитектора 27.10), ожидание началось и кончилось, `waits` при подключении,
 чужая зона молчит, память заново после обхода живых; адресаты по правам, возможности окна, «права изменились»,
 «написать всем»."""
+import importlib
+
 from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
 from tests._support.frames import as_activity
 from tests.stand.gui._support import as_module
@@ -148,9 +150,10 @@ class TargetsTest(ReachCase):
 class CapsTest(ReachCase):
     async def test_hello_has_caps_and_changes_come_as_notices(self):
         caps = self.hello_of(self.stream)['caps']
+        texts = importlib.import_module('modules.gui.texts')
         self.assertEqual(caps, {'cancel_waits': True, 'draw_links': False, 'erase_links': False, 'empty_task': True,
                                 'create_agent': True, 'send_message': True,
-                                'note_one': False, 'note_two': False})
+                                'note_one': texts.LINK_NOTE_ONE, 'note_two': texts.LINK_NOTE_TWO})
         for _ in range(self.state.SETTINGS.create_agent.empty_max):
             self.agent()
         self.assertTrue(await self.until(lambda: {'empty_task': False} in self.notices('caps')), self.notices('caps'))
@@ -213,3 +216,79 @@ class SettingsListTest(ReachCase):
         self.assertEqual(icons['gui_probe'][0], 'image/svg+xml', 'иконка настроек модуля из его .gui')
         self.assertTrue(icons['gui_probe'][1].startswith(b'<svg'))
         self.assertEqual(icons['basic_tools'], (None, None), 'нет иконки — окно рисует обычную шестерёнку')
+
+
+class LinkIntentsTest(ReachCase):
+    """Стрелки окна на настоящем модуле графов (арх gui «Связи»): с кем можно, нарисовать, стереть, письма агентам.
+    Права окна на тулы связей — из `.gui/rights` модуля графов."""
+    WITH_GRAPHS = True
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.c = self.agent()
+
+    def can_write(self, sender, target):
+        verdict = self.server.reach.recognizer('recognizer_check_tool_call', sender, 'send_message',
+                                               {'target_activity_id': target.value})
+        return bool(verdict and verdict['checked'] and verdict['allowed'])
+
+    async def finished(self, name, /, **args):
+        status, reason, text, value = await self.intent(name, **args)
+        self.assertEqual((status, reason), ('accepted', None), text)
+        request = self.counter
+        results = lambda: {r['request']: r for r in self.notices('command_result')}
+        self.assertTrue(await self.until(lambda: request in results()), self.notices('command_result'))
+        return results()[request]
+
+    async def test_rights_come_from_graphs_gui_folder(self):
+        """Права окна на тулы связей — из `.gui/rights` модуля графов (без своих выдач стенда)."""
+        caps = self.hello_of(self.stream)['caps']
+        self.assertEqual((caps['draw_links'], caps['erase_links']), (True, True), caps)
+        _, _, _, value = await self.intent('link_targets', mode='one', **{'from': self.a.value})
+        self.assertEqual(set(value['links']['activities']), {self.b.value, self.c.value})
+
+    async def test_targets_of_one_two_and_erase(self):
+        status, reason, _, value = await self.intent('link_targets', mode='one', **{'from': self.a.value})
+        self.assertEqual((status, reason), ('done', None))
+        self.assertIn(self.b.value, value['links']['activities'])
+        self.assertNotIn(self.a.value, value['links']['activities'], 'стрелку к себе не рисуют')
+        _, _, _, value = await self.intent('link_targets', mode='two')
+        self.assertTrue({self.a.value, self.b.value} <= set(value['links']['activities']), value)
+        _, _, _, value = await self.intent('link_targets', mode='erase')
+        self.assertIn('waits', value)
+        self.assertEqual((await self.intent('link_targets', mode='nope'))[:2], ('refused', 'bad_command'))
+
+    async def test_forward_arrow_gives_right_and_letters(self):
+        self.assertFalse(self.can_write(self.a, self.b))
+        result = await self.finished('link_add', **{'from': self.a.value, 'to': self.b.value})
+        self.assertEqual(result['status'], 'done', result)
+        self.assertEqual(result['value'], {'added': [f'{self.a.value}>{self.b.value}']})
+        self.assertTrue(self.can_write(self.a, self.b))
+        self.assertFalse(self.can_write(self.b, self.a))
+        self.assertTrue(await self.until(lambda: any('send_message' in t for t in self.texts(self.kernel, self.a))),
+                        self.texts(self.kernel, self.a))
+        again = await self.finished('link_add', **{'from': self.a.value, 'to': self.b.value})
+        self.assertEqual(again['value'], {'added': []}, 'уже можно — тул не зовётся')
+
+    async def test_dialog_with_note_and_removal(self):
+        note = 'сверяйте цифры'
+        result = await self.finished('link_add', direction='both', note=note,
+                                     **{'from': self.a.value, 'to': self.c.value})
+        self.assertEqual(result['status'], 'done', result)
+        self.assertEqual(sorted(result['value']['added']),
+                         sorted([f'{self.a.value}>{self.c.value}', f'{self.c.value}>{self.a.value}']))
+        self.assertTrue(self.can_write(self.a, self.c) and self.can_write(self.c, self.a))
+        for agent in (self.a, self.c):
+            self.assertTrue(await self.until(lambda: any(t.endswith(note) or (note + '\n\n') in t
+                                                         for t in self.texts(self.kernel, agent))),
+                            self.texts(self.kernel, agent))
+        removed = await self.finished('link_remove', **{'from': self.a.value, 'to': self.c.value})
+        self.assertEqual(removed['status'], 'done', removed)
+        self.assertEqual(len(removed['value']['removed']), 2, removed)
+        self.assertFalse(self.can_write(self.a, self.c) or self.can_write(self.c, self.a))
+        nothing = await self.finished('link_remove', **{'from': self.a.value, 'to': self.c.value})
+        self.assertEqual(nothing['value'], {'removed': []})
+
+    async def test_same_end_is_refused(self):
+        self.assertEqual((await self.intent('link_add', **{'from': self.a.value, 'to': self.a.value}))[:2],
+                         ('refused', 'bad_pair'))

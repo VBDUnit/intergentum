@@ -583,6 +583,10 @@ class ModuleContext:
     def kernel_sanitize_path_atomic(self, path, anchor=None):
         return self._invoke(self._kernel.kernel_sanitize_path_atomic, path, anchor)
 
+    @atomic_door
+    def kernel_is_absolute_path_atomic(self, path):
+        return self._invoke(self._kernel.kernel_is_absolute_path_atomic, path)
+
     @non_atomic_door
     def kernel_try_render_text_non_atomic(self, template, data=None, options=None):
         return self._invoke(self._kernel.kernel_try_render_text_non_atomic, template, data, options)

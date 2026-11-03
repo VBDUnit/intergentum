@@ -40,8 +40,9 @@ BANK = {
     # --- узлы-программы ---
     'node_no_tool': {'ru': 'тула {tool} в системе нет — узел не запущен', 'en': 'there is no tool {tool} in the system '
                                                                             '— the node is not started'},
-    'node_no_inputs': {'ru': 'у тула {tool} нет входа inputs — письмо программе не передать',
-                       'en': 'the tool {tool} has no inputs argument — the letter cannot reach the program'},
+    'node_no_inputs': {'ru': 'у тула {tool} нет входа {argument} — письмо программе не передать',
+                       'en': 'the tool {tool} has no {argument} argument — the letter cannot reach the program'},
+    'node_bad_choice': {'ru': '{name} «{value}» — одно из: {known}', 'en': '{name} «{value}» is one of: {known}'},
     'node_program': {'ru': 'программа узла', 'en': 'the node program'},
     'node_stopped': {'ru': 'узел остановлен', 'en': 'the node is stopped'},
     'node_script_replaced': {'ru': 'программа узла заменена', 'en': 'the node program is replaced'},

@@ -108,6 +108,7 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
         request['tools'] = declarations
     elif declarations:
         system.append(tools_decl.as_text(declarations, render.tools_heading))
+        system.append(render.tools_call_format.format(example=tools_decl.call_example(ctx, declarations[0])))
     request['system'] = '\n\n'.join(part for part in system if part)
     request['messages'] = out
     if style is not None:

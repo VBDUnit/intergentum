@@ -55,6 +55,21 @@ async def recorder_pack_recording(name):
     return {'archive': pack.archive_path(index)}
 
 
+async def recorder_download_recording(name):
+    """Описание готового архива записи для скачивания окном gui → `{'download': {ref, name, size, type}}`; архива нет
+    или запись пакуется — отказ."""
+    index = playback.index_of(name)
+    if index is None:
+        raise ValueError(f'записи {name!r} нет')
+    if index.name in (model.get(model.PACKING) or {}):
+        raise RuntimeError(f'запись {index.name} ещё упаковывается')
+    size = await pack.archive_size(index)
+    if size is None:
+        raise RuntimeError(f'записи {index.name} нет архива — сначала упакуйте её (⤓)')
+    return {'download': {'ref': index.name, 'name': index.name + pack.SUFFIX, 'size': size,
+                         'type': pack.ARCHIVE_TYPE}}
+
+
 async def _pack_task(index):
     ctx = state.CTX
     try:
@@ -133,6 +148,8 @@ def registrations():
         ('recorder_list_recordings', recorder_list_recordings, 'страница списка записей', FUNCTION_ASYNC),
         ('recorder_delete_recording', recorder_delete_recording, 'удалить запись (не идущую)', FUNCTION_ASYNC),
         ('recorder_pack_recording', recorder_pack_recording, 'упаковать запись в .tar.xz рядом с ней', FUNCTION_ASYNC),
+        ('recorder_download_recording', recorder_download_recording,
+         'описание готового архива записи для скачивания окном gui', FUNCTION_ASYNC),
         ('recorder_seek', recorder_seek, 'перемотать мир на кадр записи; мир остаётся на паузе', FUNCTION_ASYNC),
         ('recorder_set_breakpoint', recorder_set_breakpoint, 'поставить точку останова → id', FUNCTION_NON_ATOMIC),
         ('recorder_remove_breakpoint', recorder_remove_breakpoint, 'снять точку останова', FUNCTION_NON_ATOMIC),

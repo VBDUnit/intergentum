@@ -21,7 +21,7 @@
 когда списка нет или истёк срок `[knowledge].models_ttl_sec`; селектор-словарь не нашёл модели — список его
 провайдеров перезапрашивается раз за срок (промах не дёргает акт на каждой генерации). Поставщик не ответил —
 неудача помнится `[knowledge].models_failure_ttl_sec`: в этот срок его не опрашивают и не предупреждают снова."""
-from kernel.notifications import SEVERITY_WARNING
+from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from modules.inference import state
 from modules.inference.agents import regulations
 from modules.inference.metrics import bank
@@ -29,6 +29,7 @@ from modules.inference.providers import knowledge
 from modules.inference.providers import manager
 from modules.inference.providers.families import base as families
 from modules.inference.providers.families import catalogs
+from sync.async_floor import AsyncManualResetEvent
 
 #: Ключи селектора-словаря (вердикт 4 к отчёту 2.2).
 SELECTOR_PROVIDER = 'provider'
@@ -203,6 +204,20 @@ def lists_to_refresh(ctx, regs, now):
     return out
 
 
+def lists_to_warm(now):
+    """Провайдеры, чьи списки моделей спрашиваются при старте (решение владельца 03.11, трасса porridge): роль
+    подбирает детализацию при рождении агента — до первой генерации, и без опроса окно ей было бы неизвестно."""
+    term = state.SETTINGS.knowledge.models_ttl_sec
+    out = []
+    for provider in (state.PROVIDERS.get(name) for name in state.PROVIDERS.names()):
+        if provider is None or not provider.usable or not _discoverable(provider) or _silent(provider, now):
+            continue
+        found, listed = state.DISCOVERED.try_get(provider.name)
+        if not found or now - listed.at >= term:        # генерация успела спросить раньше — второй раз не спрашивать
+            out.append(provider)
+    return out
+
+
 def _silent(provider, now):
     """Поставщик недавно не ответил на опрос — в срок памяти неудачи его не спрашивают."""
     found, failed_at = state.DISCOVERY_FAILED.try_get(provider.name)
@@ -263,37 +278,71 @@ def forget(provider):
     state.DISCOVERED.try_remove(provider.name)
 
 
-async def discover(ctx, providers, now, *, on_miss=False):
+async def discover(ctx, providers, now, *, on_miss=False, warm=False):
     """Опросить поставщиков актом `inference.models.list`; неответ — WARNING, прежний список. Возврат — имена
-    опрошенных."""
-    act = ctx.kernel_get_act_atomic('inference.models.list')
-    generation = state.SETTINGS.generation
+    опрошенных. Один опрос поставщика за раз (решение 03.11): опрос уже идёт (предзагрузка при старте и первая
+    генерация совпали) — дождаться его, а не спрашивать второй раз. `warm` — предзагрузка при старте: неответ — INFO
+    `inference.models_warm_failed` без памяти неудачи (генерация, которой список нужен, спросит и скажет сама)."""
     asked = set()
     for provider in providers:
-        quirks = state.DIALECTS.get(provider.dialect)
-        family = families.family_of(provider.family)
-        options = {'extra': provider.extra, 'connect_timeout': generation.connect_timeout_sec,
-                   'wire': family.wire_options(quirks) if family is not None and quirks is not None else {},
-                   'read_timeout': generation.read_timeout_sec, 'transport': state.SETTINGS.transport.options(),
-                   'sources': list(quirks.models_sources) if quirks is not None else []}
-        try:
-            listed = (await act.run_async(provider.family, provider.dialect, provider.base_url, options,
-                                         await manager.token_async(ctx, provider))).value
-        except OSError as error:
-            state.DISCOVERY_FAILED.set(provider.name, now)
-            ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.models_discovery_failed',
-                                     f'провайдер «{provider.name}» не ответил на опрос моделей: {type(error).__name__} '
-                                     f'(следующий опрос — не раньше чем через '
-                                     f'{state.SETTINGS.knowledge.models_failure_ttl_sec:g} с)')
-            continue
-        state.DISCOVERY_FAILED.try_remove(provider.name)
-        facts = tuple(catalogs.ModelFacts.of_value(item) for item in listed)
-        state.DISCOVERED.set(provider.name, state.ModelList(tuple(item.name for item in facts), now, on_miss,
-                                                            {item.name: item for item in facts}))
-        asked.add(provider.name)
+        while True:
+            done = AsyncManualResetEvent(f'inference.discovering.{provider.name}')
+            if state.DISCOVERING.try_add(provider.name, done):
+                try:
+                    found, listed = state.DISCOVERED.try_get(provider.name)
+                    if found and listed.at >= now:
+                        asked.add(provider.name)     # спросили после нашего решения спросить — второй раз не нужно
+                    elif await _ask(ctx, provider, now, on_miss, warm):
+                        asked.add(provider.name)
+                finally:
+                    state.DISCOVERING.try_remove(provider.name)
+                    done.set()
+                break
+            found, running = state.DISCOVERING.try_get(provider.name)
+            if found:
+                await running.wait(lambda: ctx.is_alive)
+            if state.DISCOVERED.try_get(provider.name)[0]:
+                asked.add(provider.name)
+                break
+            # Чужой опрос не удался (неудача предзагрузки памяти не ставит): нужен список — спросить самому, и неответ
+            # скажется громко; предзагрузка за чужой неудачей не повторяет, память неудачи — тоже конец.
+            if warm or _silent(provider, now):
+                break
     if asked:
         _unmatched_overrides(ctx)
     return asked
+
+
+async def _ask(ctx, provider, now, on_miss, warm):
+    """Один опрос поставщика → удался ли."""
+    act = ctx.kernel_get_act_atomic('inference.models.list')
+    generation = state.SETTINGS.generation
+    quirks = state.DIALECTS.get(provider.dialect)
+    family = families.family_of(provider.family)
+    options = {'extra': provider.extra, 'connect_timeout': generation.connect_timeout_sec,
+               'wire': family.wire_options(quirks) if family is not None and quirks is not None else {},
+               'read_timeout': generation.read_timeout_sec, 'transport': state.SETTINGS.transport.options(),
+               'sources': list(quirks.models_sources) if quirks is not None else []}
+    try:
+        listed = (await act.run_async(provider.family, provider.dialect, provider.base_url, options,
+                                      await manager.token_async(ctx, provider))).value
+    except OSError as error:
+        if warm:
+            ctx.kernel_notify_atomic(SEVERITY_INFO, 'inference.models_warm_failed',
+                                     f'провайдер «{provider.name}» не ответил на опрос моделей при старте: '
+                                     f'{type(error).__name__} (спросит генерация, которой список нужен)')
+            return False
+        state.DISCOVERY_FAILED.set(provider.name, now)
+        ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.models_discovery_failed',
+                                 f'провайдер «{provider.name}» не ответил на опрос моделей: {type(error).__name__} '
+                                 f'(следующий опрос — не раньше чем через '
+                                 f'{state.SETTINGS.knowledge.models_failure_ttl_sec:g} с)')
+        return False
+    state.DISCOVERY_FAILED.try_remove(provider.name)
+    facts = tuple(catalogs.ModelFacts.of_value(item) for item in listed)
+    state.DISCOVERED.set(provider.name, state.ModelList(tuple(item.name for item in facts), now, on_miss,
+                                                        {item.name: item for item in facts}))
+    return True
 
 
 def _unmatched_overrides(ctx):

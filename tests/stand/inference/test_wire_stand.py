@@ -89,6 +89,7 @@ class WireTest(OpenAIStandCase):
 
     async def test_the_catalog_asks_with_the_family_headers(self):
         self.stub.on('/v1/models', Reply(200, ['{"data":[{"id":"m-905"}]}'], content_type='application/json'))
+        await self.quiet()                              # предзагрузка списков при старте — до своего запроса
         options = dict(OPTIONS, wire={'version': '2023-06-01'}, sources=['openai'])
         with as_module(MODULE):
             act = self.kernel.acts.kernel_get_act_atomic('inference.models.list')

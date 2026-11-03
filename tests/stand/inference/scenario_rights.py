@@ -34,6 +34,8 @@ arguments:
       assert: const.true
 '''
 _COPIED = []
+#: Начало инструкции формата вызова (`[render].tools_call_format` по умолчанию).
+FORMAT_MARK = 'To call a tool'
 
 
 def _module_set():
@@ -62,6 +64,7 @@ class RightsDeclarationTest(_FeedBuilder):
             'parameters': {'type': 'object', 'properties': {
                 'path': {'type': 'string', 'description': 'Where to read: a path inside /data.'},
                 'files': {'type': 'string', 'description': 'argument files'}}, 'required': ['path']}}])
+        self.assertNotIn(FORMAT_MARK, request['system'], 'тулы полем провайдера — формат вызова задаёт шаблон модели')
 
     async def test_without_texts_in_the_right_the_registry_speaks(self):
         self.register_tool('read_file', arguments=(A('path'),))
@@ -100,3 +103,31 @@ class RightsDeclarationTest(_FeedBuilder):
         self.add(agent, 'two')
         await self.settle(agent, 2)
         self.assertEqual(first['tools'], self.request()['tools'], 'кеш разбора и сборка — байт в байт')
+
+
+class SystemTextDeclarationTest(_FeedBuilder):
+    """Тулы текстом в `system` (`tools_placement = system_text`; трассы porridge, ibis, baku 03.11): кроме списка тулов
+    модель получает, КАК вызывать, — инструкцию и пример эталонной печатью ядра (тот же формат, что распознаватель
+    читает с полной надёжностью); без неё модель выдумывала формат на каждом прогоне (решение владельца 03.11)."""
+    SETTINGS_TAIL = '\n[models."dummy-model"]\ntools_placement = "system_text"\n'
+
+    def load_modules(self):
+        load_modules(self.kernel, _module_set(), TABLE)
+
+    async def test_the_call_format_follows_the_tools_list(self):
+        self.register_tool('read_file', arguments=(A('path'), A('files', 'chunks', optional=True)))
+        agent = self.quiet_agent()
+        self.add(agent, RIGHT, author=self.root, meta=((AREA_GLOBAL, TYPE, 'tool'),))
+        request = await self.wake(agent)
+        self.assertNotIn('tools', request)
+        system = request['system']
+        self.assertIn('Available tools:', system)
+        self.assertIn(FORMAT_MARK, system)
+        example = self.call_text('read_file', (('path', '<value>'), ('files', '<line 1>\n<line 2>')))
+        self.assertIn(example, system, 'пример — эталонной печатью ядра по первому тулу')
+        self.assertLess(system.index('Available tools:'), system.index(FORMAT_MARK), 'сначала тулы, потом как звать')
+
+    async def test_no_tools_no_format(self):
+        agent = self.quiet_agent()
+        request = await self.wake(agent)
+        self.assertNotIn(FORMAT_MARK, request['system'])

@@ -30,6 +30,8 @@ def _public_functions(ctx):
         ctx.kernel_register_public_function_atomic(name, function, description, FUNCTION_ASYNC)
     ctx.kernel_register_public_function_atomic('gui_custom_tab_call', tabs.gui_custom_tab_call,
                                                'действие на вкладке «Перемотка» в интерфейсе', FUNCTION_ASYNC)
+    ctx.kernel_register_public_function_atomic('gui_custom_tab_download', tabs.gui_custom_tab_download,
+                                               'байты архива записи окну gui на скачивание', FUNCTION_ASYNC)
     ctx.kernel_register_public_function_atomic('gui_world_view_frames', playback.gui_world_view_frames,
                                                'кадры записи окну gui до цели', FUNCTION_ASYNC)
     ctx.kernel_register_public_function_atomic('gui_world_view_body', playback.gui_world_view_body,
@@ -41,7 +43,7 @@ def _public_functions(ctx):
 def _public_names():
     from modules.recorder.public import api, menu
     return tuple(name for name, *_ in api.registrations()) + tuple(name for name, *_ in menu.FUNCTIONS) + (
-        'gui_custom_tab_call', 'gui_world_view_frames', 'gui_world_view_body', 'gui_files_tree_click')
+        'gui_custom_tab_call', 'gui_custom_tab_download', 'gui_world_view_frames', 'gui_world_view_body', 'gui_files_tree_click')
 
 
 def _subscriptions(ctx):

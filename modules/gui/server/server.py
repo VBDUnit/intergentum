@@ -23,7 +23,7 @@ from modules.gui.contributions.contracts import Contracts
 from modules.gui.handlers import links
 from modules.gui.public import viewers
 from modules.gui.server import custom_tabs, files_io, files_menu, files_tree, reveal, role_titles, tab_downloads, tool_views
-from modules.gui.server import world_pause
+from modules.gui.server import links_io, world_pause
 from modules.gui.server.actions import ToolIntents
 from modules.gui.server.calls import Calls
 from modules.gui.server.auth import TokenGate
@@ -80,7 +80,9 @@ class GuiServer:
         self.commands.register(self.routes)
         contracts = Contracts(ctx, self)
         contracts.register(self.commands)
-        ToolIntents(ctx, self, contracts).register(self.commands)
+        tool_intents = ToolIntents(ctx, self, contracts)
+        tool_intents.register(self.commands)
+        links_io.LinkIntents(ctx, self, contracts, tool_intents).register(self.commands)
         self.uploads.register(self.commands)
         self.reach = Reach(ctx, self, contracts)
         self.reach.register(self.commands)

@@ -118,9 +118,10 @@ def _resolve_cwd(working_directory):
     """Рабочий каталог: аргумент (абсолютный — как есть; относительный — от глобальной `working_dir`), иначе глобальная
     `working_dir`, иначе `None` — процесс наследует каталог системы (В9, мягкая зависимость от модуля файлов)."""
     found, base = state.CTX.kernel_global_try_get_atomic(WORKING_DIR_VARIABLE)
-    base = base if (found and isinstance(base, str) and base.startswith('/')) else None
+    is_absolute = state.CTX.kernel_is_absolute_path_atomic       # одно определение с ядром: `C:\\…` — абсолютный
+    base = base if (found and isinstance(base, str) and is_absolute(base)) else None
     if working_directory:
-        if os.path.isabs(working_directory):
+        if is_absolute(working_directory):
             return working_directory
         return os.path.join(base, working_directory) if base else working_directory
     return base

@@ -43,7 +43,7 @@ from kernel.entities.random import process_random, process_random_bytes
 from kernel.lib import base_codecs
 from kernel.lib.encoding import detect_text_encoding
 from kernel.lib import yaml
-from kernel.lib.paths import sanitize_path
+from kernel.lib.paths import is_absolute_path, sanitize_path
 from kernel.lib.repetition import find_repetition
 from kernel.lib import similarity, wildcards
 from kernel.render.renderer import TextRenderer
@@ -627,6 +627,14 @@ class Kernel:
         якорного каталога. Опасный путь — `PathSanitizeError`, не исправление. Внутри ядра зовётся либа
         `kernel.lib.paths` напрямую, эта операция — дверь для модулей."""
         return sanitize_path(path, anchor)
+
+    @atomic_operation('kernel.is_absolute_path')
+    def kernel_is_absolute_path_atomic(self, path):
+        """Утилита ядра (арх 040 §6.3; решение владельца 03.11): абсолютный ли путь — одно определение на ядро и модули
+        (`kernel.lib.paths.is_absolute_path`: корень POSIX, UNC, корень диска Windows `C:/`, `c:\\`, голое `C:`;
+        `C:папка` — нет). Чисто текстовая, к диску не ходит; не строка — `TypeError`. Внутри ядра зовётся либа
+        напрямую, эта операция — дверь для модулей."""
+        return is_absolute_path(path)
 
     def kernel_try_render_text_non_atomic(self, template, data=None, options=None):
         """Шаблонный рендер текста (арх 040 §6.4; ТЗ 1.12 §1 п.3): попытка синхронно — текст или `None`, если

@@ -11,7 +11,31 @@ DEFAULT_LANGUAGE = 'en'
 #: до неё `hello` отдаёт этот перечень банка.
 LANGUAGES = ('ru', 'en')
 
+#: Описание связи по умолчанию для поля ввода окна (caps `note_one` / `note_two`, server/reach.py): шаблоны с местами
+#: {to:dat} и т. п. — их заполняет фронтенд именами на языке шаблона (`links/names.js`); на всех языках сразу.
+LINK_NOTE_ONE = {'ru': 'Пиши {to:dat}, когда это нужно для дела.', 'en': 'Write to {to} when the work needs it.'}
+LINK_NOTE_TWO = {'ru': 'Общайтесь друг с другом, когда это нужно для дела.', 'en': 'Talk to each other when the work needs it.'}
+
 BANK = {
+    # письма агентам после стрелки человека (арх gui «Связи»: link_add / link_remove; server/links_io.py)
+    'link_can_write': {'ru': 'Теперь ты можешь писать {to} с помощью тула {tool}.',
+                       'en': 'You can now write to {to} using the {tool} tool.'},
+    'link_can_be_written': {'ru': 'Теперь {who} может тебе писать.', 'en': '{who} can now write to you.'},
+    'link_dialog': {'ru': 'Теперь вы с {other} можете общаться: пиши с помощью тула {tool}.',
+                    'en': 'You and {other} can now talk to each other: write using the {tool} tool.'},
+    'link_no_more_write': {'ru': 'Ты больше не можешь писать {to}.', 'en': 'You can no longer write to {to}.'},
+    'link_no_more_written': {'ru': '{who} больше не может писать тебе.', 'en': '{who} can no longer write to you.'},
+    'link_no_more_dialog': {'ru': 'Ты больше не можешь общаться с {other}.', 'en': 'You can no longer talk to {other}.'},
+    'link_default_one': {'ru': 'Пиши {to}, когда это нужно для дела.', 'en': 'Write to {to} when the work needs it.'},
+    'link_default_two': {'ru': 'Общайтесь друг с другом, когда это нужно для дела.',
+                         'en': 'Talk to each other when the work needs it.'},
+    # вид активности в нужном падеже (имя — id): «агенту agent_…», «с тулом tool_…»
+    'kind_agent_nom': {'ru': 'агент {id}', 'en': 'agent {id}'},
+    'kind_agent_dat': {'ru': 'агенту {id}', 'en': 'agent {id}'},
+    'kind_agent_ins': {'ru': 'агентом {id}', 'en': 'agent {id}'},
+    'kind_tool_nom': {'ru': 'тул {id}', 'en': 'tool {id}'},
+    'kind_tool_dat': {'ru': 'тулу {id}', 'en': 'tool {id}'},
+    'kind_tool_ins': {'ru': 'тулом {id}', 'en': 'tool {id}'},
     'refused': {'ru': 'отказ: {reason}', 'en': 'refused: {reason}'},
     'bad_port': {'ru': 'порт — целое 1–65535, получено «{value}»', 'en': 'port is an integer 1–65535, got «{value}»'},
     'bad_flag': {'ru': 'аргумент {name} — true или false, получено «{value}»',

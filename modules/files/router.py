@@ -149,7 +149,7 @@ def normalize(path):
         if rendered is not None:
             path = rendered
     text = path.replace('\\', '/')
-    if not text.startswith('/'):
+    if not state.CTX.kernel_is_absolute_path_atomic(text):    # одно определение с ядром: `C:/…` — тоже абсолютный
         return path, None
     try:
         clean = state.CTX.kernel_sanitize_path_atomic(text)

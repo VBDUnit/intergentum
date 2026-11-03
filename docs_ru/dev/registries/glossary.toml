@@ -248,6 +248,7 @@ kernel_function = [
     "kernel_insert_chunk_at_atomic",
     "kernel_insert_message_after_atomic",
     "kernel_insert_message_at_atomic",
+    "kernel_is_absolute_path_atomic",
     "kernel_is_file_used_by_block_atomic",
     "kernel_is_snapshot_loading_atomic",
     "kernel_is_world_paused_atomic",
@@ -1752,6 +1753,7 @@ setting = [
     "limits.max_console_chars",
     "limits.max_description_chars",
     "limits.max_duration_sec",
+    "limits.max_graph_chars",
     "limits.max_header_kb",
     "limits.max_hint_tokens",
     "limits.max_links_per_graph",
@@ -2191,6 +2193,7 @@ notification = [
     "inference.engine_died",
     "inference.engine_start_failed",
     "inference.models_discovery_failed",
+    "inference.models_warm_failed",
     "inference.native_call_unparsed",
     "inference.pair_rendered_as_text",
     "inference.pause_queue_overflow",
@@ -2387,7 +2390,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 376
+kernel_function = 377
 kernel_class = 32
 global_variable = 5
 act = 151
@@ -2398,7 +2401,7 @@ event_semantic = 44
 event_derived = 173
 event_module = 26
 meta_key = 95
-setting = 547
-notification = 239
+setting = 548
+notification = 240
 module = 44
 conflicts = 46

@@ -535,6 +535,25 @@ class AuthoringTest(SkillsStandCase):
         folder = self.draft('wash-cats', skill_text('wash-cats'))
         self.assertIn('No problems found', await self.check(os.path.join(folder, 'SKILL.md')))
 
+    def workdir_value(self):
+        found, value = self.kernel.globals.kernel_global_try_get_atomic('working_dir')
+        self.assertTrue(found, 'стенд ставит рабочую папку')
+        return value
+
+    async def test_a_windows_path_is_absolute(self):
+        """Путь с диском Windows — абсолютный, рабочая папка с диском — тоже (трасса durban: на любой форме пути
+        `C:\\…` ответ был «путь относительный, а рабочей папки нет»). Папки на этой машине нет — ответ «не нашёл»,
+        но не «относительный»."""
+        relative = 'is relative'
+        for path in ('C:\\skills_1992\\3d_graphics', 'C:/skills_1992/3d_graphics', 'c:\\skills_1992\\3d\\SKILL.md'):
+            with self.subTest(path=path):
+                answer = await self.check(path)
+                self.assertNotIn(relative, answer)
+                self.assertNotIn(self.workdir_value(), answer, 'путь с диском к рабочей папке не приклеивается')
+        with as_module('tester'):
+            self.kernel.globals.kernel_global_set_atomic('working_dir', 'C:\\Users\\user\\Documents/Intergentum')
+        self.assertNotIn(relative, await self.check('3d_graphics'))
+
     async def test_name_must_match_the_folder(self):
         folder = self.draft('skill_how_to_wash_cats', skill_text('wash-cats'))
         answer = await self.check(folder)
