@@ -28,6 +28,7 @@ from kernel.render import TextRenderOptions
 from modules.compress import aggregators
 from modules.compress import policy as model
 from modules.compress import report as reports
+from modules.compress import state
 from modules.compress.window import context_window
 
 DISABLE_KEY = 'compress.disable'
@@ -41,6 +42,13 @@ TEMPLATE_MARK = '{{'
 #: Имя двери ядра «токены чанка» в отчёте и оповещениях — когда цель или триплет мерит `tokens: true`.
 TOKENS_DOOR = 'kernel_get_chunk_tokens_non_atomic'
 _EFFECTOR_ERRORS = (EffectorExecutionError, StructureError)
+#: Кто говорит в сообщении (ТЗ контракта вызова §4, решение владельца 03.11): глобальные ключи меты, по которым и
+#: инференс подписывает отправителя (реестр 120). Модуль сжатия их только читает.
+HIDE_FROM_KEY = 'inference.hide_from'
+FROM_KEY = 'inference.from'
+OVERRIDE_KEY = 'inference.author_override'
+TOOL_MARKER = 'tool'
+TOOL_KEY = 'recognizer.tool'
 
 
 class _Skip(Exception):
@@ -85,6 +93,13 @@ def _origin_chunks(message):
             raise TypeError(f'сообщение {message.id.value}: чанк {type(chunk).__name__} — снимок облегчённый? '
                             f'сжатию нужны настоящие чанки')
     return list(chunks)
+
+
+def _global_meta(message):
+    """Глобальная мета сообщения именами: живое сообщение — `Meta`, снимок ленты — пары."""
+    meta = message.meta
+    pairs = meta.pairs() if hasattr(meta, 'pairs') else meta
+    return {key.name: value for key, value in pairs if key.area == AREA_GLOBAL}
 
 
 def _has_meta(message):
@@ -282,12 +297,14 @@ class CompressionRun:
             entry.chunks = out
 
     async def _merge_async(self, batch, action, tree, where):
-        taken = []
+        taken, shown = [], []
         for entry in batch:
-            taken.extend(await self._matching(entry, tree))
+            matching = await self._matching(entry, tree)
+            taken.extend(matching)
+            shown.extend(self._labelled(entry, matching))
         if not taken:
             return
-        result = await self._process_async(action, taken, where)
+        result = await self._process_async(action, shown, where)
         if result is None:
             return
         absorbed = {id(chunk) for chunk in taken}
@@ -334,6 +351,47 @@ class CompressionRun:
                 if behavior.processor == model.REPLACE_WITH_STUB:
                     out.append(TextChunk(await self._render_async(behavior.stub_template, chunk)))
             entry.chunks = out
+
+    def _labelled(self, entry, chunks):
+        """Чанки сообщения для компактора слияния с меткой говорящего перед ними (ТЗ контракта вызова §4: компактору
+        уходят чанки, кто говорил — теряется): метка — в начале первого текстового чанка, без текстового — отдельным
+        чанком впереди. Лента не меняется: в раскладку результата идут исходные чанки (`taken`). Новое сообщение
+        прошлого слияния и пустая метка — без метки."""
+        label = self._speaker(entry)
+        if not chunks or not label:
+            return list(chunks)
+        out = list(chunks)
+        if isinstance(out[0], TextChunk):
+            out[0] = TextChunk(f'{label}\n{out[0].text}')
+        else:
+            out.insert(0, TextChunk(label))
+        return out
+
+    def _speaker(self, entry):
+        """Метка говорящего по настройкам `[speakers]`, правило — как у подписи отправителя инференса: `hide_from` на
+        сообщении — человек; `inference.from` — она; результат тула (маркер распознавателя) — тул; автор — сама цель
+        сжатия — «ты»; автора нет или на нём `hide_from` — человек; иначе id автора. Без цели (сжатие набора
+        сообщений «в вакууме»: ответ тула, публичная функция) говорящих не размечаем — разговора нет."""
+        if entry.origin is None or self._target_activity_id is None:
+            return ''
+        speakers = state.SETTINGS.speakers
+        values = _global_meta(entry.origin)
+        if values.get(HIDE_FROM_KEY) is True:
+            return speakers.user
+        label = values.get(FROM_KEY)
+        if isinstance(label, str) and label:
+            return speakers.other.format(sender=label)
+        if values.get(OVERRIDE_KEY) == TOOL_MARKER and isinstance(values.get(TOOL_KEY), str):
+            return speakers.tool.format(tool=values[TOOL_KEY])
+        author = entry.author
+        if author is not None and author == self._target_activity_id:
+            return speakers.you
+        if author is None:
+            return speakers.user
+        found = self._ctx.kernel_find_activity_atomic(author)
+        if found is not None and found.meta.find_visible(HIDE_FROM_KEY)[1] is True:
+            return speakers.user
+        return speakers.other.format(sender=author.value)
 
     def _drop_emptied(self, batch):
         """Опустевшие сообщения пачки удаляются сразу (концепт, действие п.4); новые — нет: они результат."""
