@@ -10,6 +10,7 @@ import { Slider } from '../../vendor/controls/l4/slider.js';
 import { Registry } from '../core/registry.js';
 import { t, Lang } from '../core/lang/index.js';
 import { SoundLevel, LEVEL_MIN, LEVEL_MAX, SoundSet } from '../core/sound-level.js';
+import { SOUND_THEMES } from '../core/sound-themes.js';
 import { iconButton } from './icon-button.js';
 import { soundTexts as T } from './texts.js';
 
@@ -34,12 +35,10 @@ export function contributeSoundControl(barKey) {
       const value = document.createElement('span'); value.className = 'sound-pop__value'; value.textContent = label(SoundLevel.get());
       head.append(name, value);
       const box = document.createElement('div');
-      // набор звуков — списком, со значками
+      // звуковые темы — списком, со значками (core/sound-themes.js: название, значок, порядок)
       const modes = document.createElement('div'); modes.className = 'sound-pop__sets';
-      const SETS = [['scifi_random', T.setScifiRandom, 'sound-random'], ['scifi_same', T.setScifiSame, 'sound-same'],
-        ['scifi_tick', T.setScifiTick, 'sound-tick'], ['birds', T.setBirds, 'sound-birds']];
       const paintModes = () => { for (const b of modes.children) b.toggleAttribute('data-on', b.dataset.set === SoundSet.get()); };
-      for (const [id, text, icon] of SETS) {
+      for (const [id, { title: text, icon }] of Object.entries(SOUND_THEMES)) {
         const b = document.createElement('button'); b.type = 'button'; b.dataset.set = id;
         const i = document.createElement('span'); i.className = 'sound-pop__icon';
         i.style.setProperty('--icon', `url("${new URL(`src/icons/${icon}.svg`, document.baseURI).href}")`);
