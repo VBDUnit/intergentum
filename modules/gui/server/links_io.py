@@ -31,7 +31,7 @@ SEND, SEND_INTERROOM = 'send_message', 'send_message_interroom'
 TARGET_ARGUMENT = 'target_activity_id'
 FROM_ARGUMENT, TO_ARGUMENT = 'from_activity_id', 'to_activity_id'
 CANCEL_WAIT = 'cancel_wait'
-FORWARD, BOTH = 'forward', 'both'
+FORWARD, BACKWARD, BOTH = 'forward', 'backward', 'both'
 
 class LinkIntents:
     def __init__(self, ctx, server, contracts, tool_intents):
@@ -143,12 +143,13 @@ class LinkIntents:
                 return 'refused', 'activity_gone', '', None
             if not need_xy and not need_yx:
                 return DONE, None, '', {'added': []}           # уже можно — ничего не зовём
-            ends = (x, y) if need_xy else (y, x)
-            way = BOTH if need_xy and need_yx else FORWARD
+            # концы — всегда как у стрелки (X — начало): модуль графов считает `from` инициатором разговора (письмо
+            # графов 04.11); недостающее направление — `direction`
+            way = BOTH if need_xy and need_yx else FORWARD if need_xy else BACKWARD
             description = note or (texts.text('link_default_two') if way == BOTH else
-                                   texts.text('link_default_one', to=self._who(ends[1], 'dat')))
+                                   texts.text('link_default_one', to=self._who(y if way == FORWARD else x, 'dat')))
             tool = self._pair_tool(ADD, x, y)
-            outcome = await self._server.calls.run(tool, ((FROM_ARGUMENT, ends[0].value), (TO_ARGUMENT, ends[1].value),
+            outcome = await self._server.calls.run(tool, ((FROM_ARGUMENT, x.value), (TO_ARGUMENT, y.value),
                                                           ('description', description), ('direction', way)))
             if outcome.status != DONE:
                 return outcome.status, outcome.reason, outcome.text, None
