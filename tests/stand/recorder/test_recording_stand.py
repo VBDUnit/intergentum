@@ -211,3 +211,29 @@ class PackTest(RecorderStandCase):
         await self.call('recorder_stop_recording')
         with self.assertRaises(ValueError):
             await self.tab('recording_pack', {'recording': 'nope_20200101_000000'})
+
+    async def test_download_describes_the_archive_and_streams_its_bytes(self):
+        """Скачивание (решение владельца 03.11; договор gui `tab_downloads.py`): `recording_download` описывает архив,
+        `gui_custom_tab_download` отдаёт его окнами — склеенные куски равны файлу; без архива — отказ."""
+        recording = await self.record_some()
+        with self.assertRaises(RuntimeError):
+            await self.tab('recording_download', {'recording': recording})
+        await self.call('recorder_pack_recording', recording)
+        archive = os.path.join(self.root_dir, recording + '.tar.xz')
+        model = self.module('model')
+        self.assertTrue(await self.wait_for(lambda: not (model.get(model.PACKING) or {}) and os.path.exists(archive), 10))
+        described = await self.tab('recording_download', {'recording': recording})
+        with open(archive, 'rb') as stream:
+            data = stream.read()
+        self.assertEqual(described, {'download': {'ref': recording, 'name': recording + '.tar.xz', 'size': len(data),
+                                                  'type': 'application/x-xz'}})
+        parts, offset = [], 0
+        while True:
+            chunk = await self.call('gui_custom_tab_download', 'timeline', recording, offset, 1000, self.window)
+            if not chunk:
+                break
+            parts.append(bytes(chunk))
+            offset += len(chunk)
+        self.assertEqual(b''.join(parts), data)
+        self.assertEqual(await self.call('gui_custom_tab_download', 'timeline', recording, len(data) + 5, 10,
+                                         self.window), b'')

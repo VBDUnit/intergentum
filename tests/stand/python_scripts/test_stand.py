@@ -12,6 +12,8 @@ import importlib
 import sys
 import unittest
 
+from tests._support.frames import as_module
+
 from tests.stand.python_scripts._support import MODULE, TOOL, PythonStandCase
 
 LINUX = sys.platform.startswith('linux')
@@ -297,6 +299,21 @@ class SnapshotTest(PythonStandCase):
         snapshot = importlib.import_module(f'modules.{MODULE}.snapshot')
         text = await snapshot.restore_body(object())()
         self.assertIn('restart', text)
+
+
+
+class WindowsPathTest(PythonStandCase):
+    """Рабочая папка и пути перечня с диском Windows — абсолютные (дверь ядра `kernel_is_absolute_path_atomic`;
+    было «начинается с /»: на Windows рабочая папка молча не подхватывалась, трасса durban)."""
+
+    async def test_windows_working_dir_is_taken_and_a_relative_path_is_joined_to_it(self):
+        access = importlib.import_module(f'modules.{MODULE}.access')
+        with as_module('tester'):
+            self.kernel.globals.kernel_global_set_atomic('working_dir', 'C:\\Users\\user\\Documents')
+        base = access.working_dir()
+        self.assertEqual(base, 'C:\\Users\\user\\Documents')
+        self.assertEqual(access._declared('notes rw', base), [('C:/Users/user/Documents/notes', access.MODES['rw'])])
+        self.assertEqual(access._declared('D:\\data r', None), [('D:/data', access.MODES['r'])])
 
 
 if __name__ == '__main__':

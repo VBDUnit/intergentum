@@ -159,11 +159,15 @@ def block_end(lines, start, known):
     end = i
     blank = False
     keep = False                                     # текущее значение — `|+`: хвостовые пустые строки — его
+    empty_literal = False                            # открыт блочный скаляр, а содержимого у него ещё нет
     while i < len(lines):
         line = lines[i].rstrip('\r')
         stripped = line.strip()
         if blank and stripped and line.rstrip() != '---' and not line.startswith((' ', '\t')):
-            break                                    # после пустой строки «Итог: …» — уже проза, не аргумент
+            # После пустой строки «Итог: …» — уже проза, не аргумент. Кроме пустого блочного скаляра: генератор вызова
+            # ядра печатает пустую строку как `ключ: |-` и пустую строку, следующая пара — ещё аргумент (письмо графов).
+            if not (empty_literal and _key_of(line) is not None):
+                break
         if line.rstrip() == '---':                   # разделитель документов — с нулевой колонки
             nxt = lines[i + 1].rstrip('\r') if i + 1 < len(lines) else ''
             pair = _key_of(nxt)
@@ -183,6 +187,9 @@ def block_end(lines, start, known):
         if pair is not None:
             header = _literal_header(pair[1])
             keep = header is not None and header[0] == '+'
+            empty_literal = header is not None
+        else:
+            empty_literal = False
         if line.startswith((' ', '\t')) or pair is not None:
             i += 1
             end = i

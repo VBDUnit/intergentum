@@ -378,5 +378,38 @@ class DeterminismTest(DetectorCase):
         self.assertEqual(self.detect(text), self.detect(text))
 
 
+
+class LostArgumentsTest(DetectorCase):
+    """Аргументы не теряются молча (трасса porridge 03.11, письмо модуля графов 03.11): JSON внутри `<function=ИМЯ>`
+    (Qwen3.8 смешал колею Qwen3-Coder с записью JSON), открывающий тег без `>`, пустой блочный скаляр перед следующим
+    аргументом (так печатает пустую строку генератор вызова ядра)."""
+
+    def test_json_inside_xml_function_is_read_as_arguments_with_a_defect(self):
+        call = self.one('<tool_call>\n<function=write_file>\n{"path": "a.txt", "text": "x"}\n</parameter>\n'
+                        '</function>\n</tool_call>')
+        self.assertEqual(call.name, 'write_file')
+        self.assertEqual(call.arguments, (('path', 'a.txt'), ('text', 'x')))
+        self.assertIn(self.model.FOREIGN_ARGUMENTS, self.kinds(call))
+        self.assertIn(self.model.TRAILING_TEXT, self.kinds(call), 'хвост </parameter> после JSON — дефект')
+
+    def test_function_tag_without_closing_bracket_keeps_the_name(self):
+        call = self.one('<tool_call>\n<function=write_file\n{"path": "a.txt", "text": "x"}\n</function>\n</tool_call>')
+        self.assertEqual(call.name, 'write_file')
+        self.assertEqual(call.arguments, (('path', 'a.txt'), ('text', 'x')))
+        self.assertIn(self.model.MISSING_CLOSE_TAG, self.kinds(call))
+
+    def test_body_that_is_neither_parameters_nor_json_is_not_a_silent_empty_call(self):
+        report = self.detect('<tool_call>\n<function=write_file>\npath is a.txt\n</function>\n</tool_call>')
+        self.assertFalse([call for call in report.calls if call.arguments == ()], report)
+
+    def test_empty_block_scalar_does_not_swallow_the_next_argument(self):
+        call = self.one('tool: write_file\npath: a.txt\ntext: |-\n\nmode: append\n')
+        self.assertEqual(call.arguments, (('path', 'a.txt'), ('text', ''), ('mode', 'append')))
+
+    def test_prose_after_a_filled_block_scalar_is_still_prose(self):
+        call = self.one('tool: write_file\npath: a.txt\ntext: |-\n  hello\n\nИтог: записал файл.\n')
+        self.assertEqual(call.arguments, (('path', 'a.txt'), ('text', 'hello')))
+
+
 if __name__ == '__main__':
     unittest.main()

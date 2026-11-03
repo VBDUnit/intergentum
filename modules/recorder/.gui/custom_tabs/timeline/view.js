@@ -48,7 +48,7 @@ const TX = {
   noInterface: { ru: 'в этом моменте интерфейс ещё не существует', en: 'the interface does not exist yet at this moment' },
   frames: { ru: 'кадров', en: 'frames' },
   remove: { ru: 'Удалить', en: 'Delete' },
-  packHelp: { ru: 'Упаковать запись в один архив .tar.xz рядом с её папкой (распаковка — tar -xf или 7-Zip)', en: 'Pack the recording into one .tar.xz archive next to its folder (unpack with tar -xf or 7-Zip)' },
+  packHelp: { ru: 'Скачать запись одним архивом .tar.xz: нет архива — сначала упакуется рядом с папкой записи (распаковка — tar -xf или 7-Zip)', en: 'Download the recording as one .tar.xz archive: without an archive it is packed next to the recording folder first (unpack with tar -xf or 7-Zip)' },
   failed: { ru: 'Не вышло: ', en: 'Failed: ' },
   storage: { ru: 'Папка записей недоступна: ', en: 'Recordings folder unavailable: ' },
   who: { ru: 'Кто', en: 'Who' },
@@ -278,6 +278,13 @@ export function mount(host, api) {
     }
   }
   const act = (op, args) => call(op, args).then((v) => { paint(); return v; });
+  // Скачивание записи (решение владельца 03.11; ручка gui `api.download`): архив готов — сразу; нет — упаковать, а
+  // когда упаковка, начатая из этого окна, кончится, — скачать само.
+  const wantDownload = new Set();
+  async function download(id) {
+    const r = await api.download('recording_download', { recording: id });
+    note.textContent = r && r.status === 'done' ? '' : tx('failed') + ((r && (r.text || r.reason)) || '');
+  }
 
   // ответ просмотра: { world_view, frame, interface } | { world_view: null }
   function take(value) {
@@ -439,6 +446,7 @@ export function mount(host, api) {
       desc.textContent = `${r.recording ? '● ' : ''}${recordingLabel(r.id, r.started, api.lang, new Date())} · ${r.frames} ${tx('frames')}`;
       const progress = (model.packing || {})[r.id];
       const packing = typeof progress === 'number';
+      if (!packing && r.packed && wantDownload.has(r.id)) { wantDownload.delete(r.id); download(r.id); }
       const pk = el('span', 'rt__mut rt__pack', item);
       pk.textContent = r.recording ? '' : packing ? `⤓ ${progress}%` : r.packed ? '⤓ ✓' : '⤓';
       pk.title = tx('packHelp');
@@ -447,7 +455,13 @@ export function mount(host, api) {
       del.title = tx('remove');
       item.addEventListener('click', (e) => {
         if (e.target === del) { act('recording_delete', { recording: r.id }); return; }
-        if (e.target === pk) { if (!packing && !r.recording) act('recording_pack', { recording: r.id }); return; }
+        if (e.target === pk) {
+          if (packing || r.recording) return;
+          if (r.packed) { download(r.id); return; }
+          wantDownload.add(r.id);
+          act('recording_pack', { recording: r.id });
+          return;
+        }
         openRecording(r.id);
       });
     }

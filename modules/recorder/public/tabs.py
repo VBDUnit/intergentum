@@ -6,7 +6,7 @@
 Одна функция на все действия; `args` пришли из браузера — проверяются как вход тула. Пульт `action` не нужен: всё
 здесь — пульт оператора (пауза, запись, перемотка, точки), а не действие в мире от имени человека. Служебные `op`
 с префиксом `gui.` шлёт сам gui — ответ на них не читается."""
-from modules.recorder import playback, seek, state
+from modules.recorder import pack, playback, seek, state
 from modules.recorder.breakpoints import kinds
 from modules.recorder.public import api
 
@@ -32,6 +32,15 @@ def _gui_event(op, args, context):
         except playback.PlaybackError:
             pass                                        # окно без пары gui/session — забывать нечего
     return None
+
+
+async def gui_custom_tab_download(tab, ref, offset, size, context):
+    """Байты файла, описанного ответом `recording_download` (договор gui, `server/tab_downloads.py`): окно архива записи
+    `ref` с `offset` не больше `size`; пусто — конец."""
+    index = playback.index_of(ref) if isinstance(ref, str) else None
+    if index is None:
+        raise ValueError(f'записи {ref!r} нет')
+    return await pack.read_archive(index, int(offset), int(size))
 
 
 async def gui_custom_tab_call(tab, op, args, context, *, action=None):
@@ -60,6 +69,8 @@ async def gui_custom_tab_call(tab, op, args, context, *, action=None):
         return await api.recorder_list_recordings(found.get('from', 0), found.get('count', 50))
     if op == 'recording_pack':
         return await api.recorder_pack_recording(_args(args, 'recording').get('recording'))
+    if op == 'recording_download':
+        return await api.recorder_download_recording(_args(args, 'recording').get('recording'))
     if op == 'recording_delete':
         await api.recorder_delete_recording(_args(args, 'recording').get('recording'))
         return None
