@@ -6,7 +6,8 @@
 Вход — байты I-кадра и хвоста P (объекты с полем `bytes` либо сами байты), коллекция тел «знак → байты | путь» и
 параметры загрузки. Шаги: разворот каждого кадра (078; заголовок, версия), проверка цепочки, записи тел — контексту
 восстановления, остальные записи — структурным слоем в живые сущности (сообщения, чанки, мета), карта переименования
-при добавлении (коллизии по вердикту В-1), проверка внутренних ссылок, склейка текстовых чанков по просьбе. Результат
+при добавлении (коллизии по вердикту В-1), проверка внутренних ссылок; сообщения не склеиваются — чанки как в кадре
+(решение владельца 03.11; `LoadParams.concatenate_text`). Результат
 — `MaterializedWorld`: подготовленные записи активностей с живыми объектами, глобальные, состояния модулей и тулов,
 счётчики таймаутов, хвост; вливается ровно один раз (`kernel_set_snapshot_long_atomic`).
 
@@ -31,7 +32,7 @@ from kernel.blocks.model import COLD
 from kernel.channels.errors import ReplyError, RequestDeadlineError
 from kernel.channels.scopes import SCOPE_WORLD
 from kernel.entities.activity import AGENT, ISOLATION_LOCAL, ROOM, ROOM_CLASSES, TOOL, AgentCard, ToolCard
-from kernel.entities.chunks import TextChunk, concatenate_text_chunks
+from kernel.entities.chunks import TextChunk
 from kernel.entities.identifiers import KINDS, Identifier, IdentifierError
 from kernel.entities.meta import CARRIER_ACTIVITY, Meta
 from kernel.notifications import SEVERITY_WARNING
@@ -502,14 +503,6 @@ def _check_references(activities, tail):
     return tuple(prepared)
 
 
-def _concatenate(messages):
-    for message in messages or ():
-        chunks = message.chunks_non_atomic()
-        merged = concatenate_text_chunks(chunks)
-        if len(merged) != len(chunks):
-            message._replace_chunks(merged)
-
-
 def _tail_entry(record):
     """Распакованная P-запись → `TailEntry`: `ACTIVITY_CREATED` несёт `PreparedActivity`, идентификаторы в адресах
     — объектами."""
@@ -625,17 +618,8 @@ async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, p
         raise SnapshotBodiesMissingError(f'тел нет ни в кадре, ни в коллекции: {", ".join(sorted(set(missing)))} '
                                          f'(настройка snapshot_missing_body = {MISSING_BODY_REFUSE})')
     activities = _check_references(activities, tail)
-    if params.concatenate_text:
-        for activity in activities:
-            _concatenate(activity.messages)
-        for frame in tail:
-            for entry in frame:
-                if entry.label == fr.LABEL_ACTIVITY_CREATED:
-                    _concatenate(entry.fields[0].messages)
-                elif entry.label in (fr.LABEL_MESSAGE_ADDED, fr.LABEL_MESSAGE_CHANGED):
-                    _concatenate((entry.fields[1],))
-                elif entry.label == fr.LABEL_MESSAGE_INSERTED:
-                    _concatenate((entry.fields[2],))
+    # Склейки текстовых чанков при загрузке нет (решение владельца 03.11): сообщение после загрузки ровно такое, каким
+    # было в кадре; `LoadParams(concatenate_text=True)` отказывает при рождении параметров.
     main_room = None
     for header, _values in parsed:
         if header is not None:                       # вырожденный P главную не меняет
