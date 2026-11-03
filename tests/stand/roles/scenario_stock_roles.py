@@ -100,3 +100,40 @@ class ConciergeRoleTest(RolesStandCase):
         await self.call_async('roles_build', 'concierge')
         loud = [n.payload for n in self.notifications(self.kernel, code='roles.convention')]
         self.assertEqual(loud, [], str(loud)[:1500])
+
+
+SKILL_AUTHOR = os.path.join(SOURCE_DIR, '.roles', 'skill_author.md')
+#: Обязательные строки мира (ТЗ контракта вызова §6, решения владельца 03.11) — проза ролей, пробелы схлопнуты.
+END_OF_TURN = ('A reply of yours without a tool call ends your turn: you sleep until a new message comes. To an agent '
+               'you speak only with send_message; plain text is seen by the human only.')
+SENDER = 'A message from another agent starts with "From: <id>"; a message without it is from the human.'
+MOUNTS = ('/mnt/feed — attachments of the feed that called you, read only; /mnt/results — what you put there comes '
+          'back to you as an attachment; /mnt/temp — vanishes together with the tool call.')
+FINISH = 'When done, call finish_task.'
+#: Ключи отчёта строками «КЛЮЧ:» — сняты: отчёт разделами Markdown.
+OLD_REPORT_KEYS = ('STATUS', 'EVIDENCE', 'ARTIFACTS', 'NOT_DONE', 'OPEN_ISSUES', 'OUTPUT:')
+
+
+class StockProseTest(RolesStandCase):
+    """ТЗ контракта вызова §6: в прозе стоковых ролей модуля — конец хода, подпись отправителя, лентовые точки (у ролей с
+    файловыми тулами), у субагента — finish_task; отчёт — разделами Markdown, без строк «КЛЮЧ:»."""
+
+    @staticmethod
+    def prose(path):
+        with open(path, encoding='utf-8') as stream:
+            text = stream.read()
+        return ' '.join(text.split('\n---\n', 1)[1].split())
+
+    async def test_concierge_knows_the_world(self):
+        prose = self.prose(CONCIERGE)
+        for line in (END_OF_TURN, SENDER, MOUNTS, '## Status', '## Evidence', '## Artifacts'):
+            self.assertIn(line, prose)
+        for key in OLD_REPORT_KEYS:
+            self.assertNotIn(key, prose)
+
+    async def test_skill_author_knows_the_world_and_finishes(self):
+        prose = self.prose(SKILL_AUTHOR)
+        for line in (END_OF_TURN, SENDER, MOUNTS, FINISH, '## Status', '## Evidence'):
+            self.assertIn(line, prose)
+        for key in OLD_REPORT_KEYS:
+            self.assertNotIn(key, prose)

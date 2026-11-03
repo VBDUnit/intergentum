@@ -216,18 +216,22 @@ CONTEXT: <facts, decisions, file paths; user requirements verbatim>
 SCOPE: <exactly what to do>
 OUT_OF_SCOPE: <what not to do; what other agents cover>
 DONE_WHEN: <checkable criteria>
-OUTPUT: STATUS / RESULT / EVIDENCE / ARTIFACTS / ASSUMPTIONS / NOT_DONE / OPEN_ISSUES; RESULT max <N> words
+REPORT: Markdown sections ## Status / ## Result / ## Evidence / ## Artifacts / ## Assumptions / ## Not done; Result max <N> words
 BUDGET: depth_remaining=<n>; max_children=<k>; max_tool_calls≈<m>
-IF_UNCLEAR: assume and record it; if impossible — ask your creator (get_alive_parent_id, then send_message) or STATUS: blocked
+IF_UNCLEAR: assume and record it; if impossible — ask your creator (get_alive_parent_id, then send_message) or the status blocked
 ```
 
-**Ответы детей приходят сами** (пересылка и эскалация, 110 §5, §7): не опрашивай детей в цикле, не создавай дубли; веди ведомость «ребёнок — зона — статус» и не завершайся с открытыми пунктами, кроме исчерпания бюджета. Проверяй ответ ребёнка по EVIDENCE, прежде чем поднимать его выше.
+**Ответы детей приходят сами** (пересылка и эскалация, 110 §5, §7): не опрашивай детей в цикле, не создавай дубли; веди ведомость «ребёнок — зона — статус» и не завершайся с открытыми пунктами, кроме исчерпания бюджета. Проверяй ответ ребёнка по разделу Evidence, прежде чем поднимать его выше.
 
 ## 8. Пустая и неясная задача, финальный ответ
 
-- **Пустая задача** у субагента — сразу `finish_task` со `STATUS: blocked`. У консьержа — приветствие в одно предложение, 2–4 примера по реальным ролям, один вопрос; без тулов и субагентов.
-- **Неясная задача** — разумное допущение в `ASSUMPTIONS`, либо вопрос создателю (`get_alive_parent_id` → `send_message`), либо `blocked` с одним точным вопросом.
-- **Финальный ответ** — аргумент `answer` у `finish_task`, единым форматом: `STATUS: done | partial | blocked | failed`, `RESULT` (до ~300 слов), `EVIDENCE`, `ARTIFACTS`, `ASSUMPTIONS`, `NOT_DONE`, `OPEN_ISSUES`. «Done» без доказательств не бывает. Крупное — файлами в `/mnt/results`, наверх — ссылки.
+- **Пустая задача** у субагента — сразу `finish_task` со статусом `blocked`. У консьержа — приветствие в одно предложение, 2–4 примера по реальным ролям, один вопрос; без тулов и субагентов.
+- **Неясная задача** — разумное допущение в разделе `## Assumptions`, либо вопрос создателю (`get_alive_parent_id` → `send_message`), либо `blocked` с одним точным вопросом.
+- **Финальный ответ** — аргумент `answer` у `finish_task`, разделами Markdown (решение владельца 03.11: заголовки, а не строки `КЛЮЧ:` — строка вида `STATUS:` в прозе похожа на начало вызова тула и сбивает распознаватель и модель): `## Status` (done, partial, blocked или failed), `## Result` (до ~300 слов), `## Evidence`, `## Artifacts`, `## Assumptions`, `## Not done`. «Done» без доказательств не бывает. Результат-файлы — в рабочую папку, в `## Artifacts` — их пути (лента субагента умирает вместе с ним).
+- **Обязательные строки мира** (решение владельца 03.11; модель сама их не выведет):
+  - во всех ролях — конец хода: «A reply of yours without a tool call ends your turn: you sleep until a new message comes. To an agent you speak only with send_message; plain text is seen by the human only.»; у субагентов ещё «When done, call finish_task.»;
+  - во всех ролях — подпись: «A message from another agent starts with "From: <id>"; a message without it is from the human.» (подпись ставит инференс, а не почтовые тулы);
+  - в ролях с файловыми тулами — лентовые точки: «/mnt/feed — attachments of the feed that called you, read only; /mnt/results — what you put there comes back to you as an attachment; /mnt/temp — vanishes together with the tool call.»
 
 ## 9. Малые локальные и облачные модели
 
