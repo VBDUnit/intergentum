@@ -13,8 +13,6 @@
   посреди передачи — соединение рвётся (браузер покажет «загрузка не удалась»), WARNING `gui.custom_tab_download_failed`.
 
 Сроки — внешней среды (браузер паузе мира не подчинён): настоящие часы актом, как у загрузок вложений."""
-from urllib.parse import quote
-
 from kernel.notifications import SEVERITY_WARNING
 from sync.collections_concurrent import ConcurrentDict
 
@@ -39,10 +37,19 @@ def safe_name(name):
     return text or DEFAULT_NAME
 
 
+#: Символы, которые RFC 5987 (attr-char) пускает в `filename*` как есть; прочее — %XX байтов UTF-8.
+ATTR_CHARS = frozenset('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$&+-.^_`|~')
+
+
+def percent(text):
+    """Значение `filename*` по RFC 5987: байты UTF-8 вне attr-char — %XX (заглавные)."""
+    return ''.join(chr(b) if chr(b) in ATTR_CHARS else f'%{b:02X}' for b in text.encode('utf-8'))
+
+
 def disposition(name):
     """`Content-Disposition` с запасным ASCII-именем и точным UTF-8 (RFC 6266 / 5987)."""
     fallback = ''.join(ch if ch.isascii() and ch.isprintable() else '_' for ch in name)
-    return f'attachment; filename="{fallback}"; filename*=UTF-8\'\'{quote(name, safe="")}'
+    return f'attachment; filename="{fallback}"; filename*=UTF-8\'\'{percent(name)}'
 
 
 class Download:
