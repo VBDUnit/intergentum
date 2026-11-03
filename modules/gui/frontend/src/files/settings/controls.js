@@ -21,6 +21,7 @@ import { Chip } from '../../../vendor/controls/l4/chip.js';
 import { Button } from '../../../vendor/controls/l4/button.js';
 import { ColorPicker } from '../../../vendor/controls/l4/color_picker.js';
 import { t } from '../../core/lang/index.js';
+import { Bus } from '../../core/bus.js';
 import { settingsTexts as ST } from './texts.js';
 import { parseSize, parseDuration, formatSize, formatDuration } from './units.js';
 import { parse } from './toml-cst.js';
@@ -233,6 +234,29 @@ registerType('list', (host, field, api) => {
   all.push(tf);
   paint();
   return { update(f) { cur = f; paint(); tf.c.update({ disabled: api.disabled }); }, destroy() { free(chips); free(all); } };
+});
+
+// --- ссылка на активность (вкладки настроек активности; письмо budget_control 02.11): значение — id активности;
+// «Показать» — перелёт и выделение (шина 'open'), «Настройки…» — окно её вкладок (шина 'activitySettings').
+// Править тут нечего: модуль сам решает, на кого ссылаться. ---
+registerType('activity', (host, field, api) => {
+  const all = [];
+  const wrap = box(host, 'sform-activity');
+  const label = document.createElement('span');
+  label.className = 'sform-activity__id';
+  wrap.append(label);
+  let cur = field;
+  const id = () => (typeof cur.value === 'string' && cur.value ? cur.value : null);
+  all.push(leased('button', Button, wrap, { label: t(ST.activityShow), variant: 'ghost',
+    onClick: () => { if (id()) Bus.emit('open', { kind: 'activity', id: id() }, 'settings'); } }));
+  all.push(leased('button', Button, wrap, { label: t(ST.activitySettings), variant: 'ghost',
+    onClick: () => { if (id()) Bus.emit('activitySettings', { id: id() }, 'settings'); } }));
+  function paint() {
+    label.textContent = id() || t(ST.activityNone);
+    for (const b of all) b.c.update({ disabled: !id() });
+  }
+  paint();
+  return { update(f) { cur = f; paint(); }, destroy() { free(all); } };
 });
 
 // --- секрет: значение не показывается никогда ---

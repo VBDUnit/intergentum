@@ -26,6 +26,9 @@
     opened                           данные последнего «открой вкладку» от модуля (пульт action.open_custom_tab) | null;
                                      новое — событием 'open' с этими данными
      call(op, args) → Promise<{ status, reason, text, value }>
+     download(op, args) → Promise<{ status, reason, text, value: { name, size } | null }> — модуль отвечает на op
+                                     {download: {ref, name, size, type}}, окно начинает загрузку браузера
+     activity.show(id) · activity.openSettings(id) — показать активность в графе / открыть её настройки
      graph.holdAnimation()            погасить анимацию графа этого окна на 1 с от последнего вызова (вернёт таймер)
      state / setState(v)              pick({ ru, en } | строка)        el(tag, cls, parent)
      controls { Button, TextField, TextArea, Toggle, Chip, Select, Slider, Splitter, Scrollbar, ColorField, Progress,
@@ -147,6 +150,19 @@ export function createCustomTabs(mirror, commands) {
       return commands.send(INTENT.CUSTOM_TAB_CALL, { module: tab.module, tab: tab.tab, op: String(op), args: args === undefined ? null : args, language: Lang.current() })
         .then((r) => ({ ...r, value: r.value && typeof r.value === 'object' && 'value' in r.value ? r.value.value : null }));
     },
+    // Файл из вкладки: модуль описал файл → одноразовая ссылка → обычная загрузка браузера (в память окна файл не
+    // поднимается). Без бекенда (стенд) — отказ no_backend.
+    async download(tab, op, args) {
+      const r = await commands.send(INTENT.CUSTOM_TAB_DOWNLOAD, { module: tab.module, tab: tab.tab, op: String(op), args: args === undefined ? null : args, language: Lang.current() });
+      const b = mirror.backendSource, v = r.value;
+      if (r.status !== 'done' || !v || typeof v.url !== 'string') return { ...r, value: null };
+      if (!b) return { status: 'refused', reason: 'no_backend', text: null, value: null };
+      const a = document.createElement('a');
+      a.href = `${b.origin}${v.url}?token=${encodeURIComponent(b.token)}`;
+      a.download = v.name || 'file';
+      document.body.appendChild(a); a.click(); a.remove();
+      return { ...r, value: { name: v.name, size: v.size } };
+    },
     savedState: (id) => saved.get(id),
     openedData: (id) => (opened.has(id) ? opened.get(id) : null),
     onOpen(fn) { openers.add(fn); return () => openers.delete(fn); },
@@ -186,6 +202,12 @@ function createTabContent(id, tabs, mirror, { openSettings = null } = {}) {
     lod: 2,
     on(ev, fn) { const s = listeners[ev]; if (!s) return () => {}; s.add(fn); return () => s.delete(fn); },
     call(op, args) { return tab ? tabs.call(tab, op, args) : Promise.resolve({ status: 'refused', reason: 'no_tab', text: null }); },
+    download(op, args) { return tab ? tabs.download(tab, op, args) : Promise.resolve({ status: 'refused', reason: 'no_tab', text: null }); },
+    // Активность мира (письмо budget_control 02.11): показать (перелёт и выделение) или открыть окно её настроек.
+    activity: {
+      show(id) { if (typeof id === 'string' && id) Bus.emit('open', { kind: 'activity', id }, 'custom-tab'); },
+      openSettings(id) { if (typeof id === 'string' && id) Bus.emit('activitySettings', { id }, 'custom-tab'); },
+    },
     // Граф окна. holdAnimation() — погасить анимацию графа этого окна на 1 с от последнего вызова (мотают запись:
     // кадр показывается сразу, как при загрузке мира). Включает обратно таймер графа — парной «включи» нет.
     graph: { holdAnimation() { Bus.emit(GRAPH_HOLD_ANIMATION, null, 'custom-tab'); } },
@@ -251,7 +273,7 @@ function createTabContent(id, tabs, mirror, { openSettings = null } = {}) {
       if (my !== generation || !alive) return;
       sandbox = createSandboxView({ host, src, title: id, controls: SANDBOX_CONTROLS, styles: SANDBOX_STYLES,
         fields: { tab: api.tab, module: frames ? { i: frames.i, p: frames.p.slice() } : null, lang: Lang.current(), theme: theme(), lod: 2, state: api.state, opened: api.opened },
-        events: ['state', 'lang', 'theme', 'open'], rpc: { call: (op, args) => api.call(op, args), 'graph.holdAnimation': () => { api.graph.holdAnimation(); return Promise.resolve(null); } },
+        events: ['state', 'lang', 'theme', 'open'], rpc: { call: (op, args) => api.call(op, args), download: (op, args) => api.download(op, args), 'activity.show': (id) => { api.activity.show(id); return Promise.resolve(null); }, 'activity.openSettings': (id) => { api.activity.openSettings(id); return Promise.resolve(null); }, 'graph.holdAnimation': () => { api.graph.holdAnimation(); return Promise.resolve(null); } },
         onState: (v) => api.setState(v), onError: (e) => failed(e) });
     } catch (err) { if (my === generation) failed(err); }
   }

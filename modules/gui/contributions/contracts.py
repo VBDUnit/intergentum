@@ -67,7 +67,9 @@ class Contracts:
             room = self._ctx.kernel_get_activity_info_atomic(activity_id).room_id
         except ActivityNotFoundError:
             raise Refused('activity_gone') from None
-        if self._server.in_zone(room):
+        # Своя комната окна — тоже в зоне (решение владельца 02.11: её рамку окно рисует, ей нужны настройки и пункты
+        # модулей — бюджеты); «Завершить немедленно» ей не даёт модуль gui сам (`public/own.py`).
+        if activity_id == self._server.room_id or self._server.in_zone(room):
             return activity_id
         raise Refused('out_of_zone')
 

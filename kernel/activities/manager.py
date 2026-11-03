@@ -147,6 +147,12 @@ MESSAGE_CHANGED_EVENTS = (INSERT_AFTER[1], INSERT_AT[1], REPLACE_CONTENT[1], REP
                           CAS_REMOVE_UNCHANGED[1], CAS_REPLACE_RANGE[1], CAS_REPLACE_BY_META[1],
                           CAS_REPLACE_BY_INDEXES[1], CAS_REPLACE_CONTENT[1], CAS_APPEND_CHUNK[1], CAS_INSERT_CHUNK[1],
                           CAS_REMOVE_CHUNK[1], CAS_ATTACH_CHUNK[1], CAS_CONCATENATE[1], CAS_CHANGE_META[1])
+def _new_activity_id(kind, params):
+    """Идентификатор рождающейся активности: с хвостом автора из параметров (`id_tail`) или обычный."""
+    tail = getattr(params, 'id_tail', None)
+    return new_identifier_with_custom_tail(kind, tail) if tail is not None else kind.generate()
+
+
 def feed_changes(payload):
     """Пары `(activity_id, FeedChange)` события из `MESSAGE_CHANGED_EVENTS`, в порядке операции. Один разбор на всех
     подписчиков: правка сообщения (нагрузка изменения) — конечный вид; удаление и вставка (нагрузка сообщения) — по
@@ -884,7 +890,7 @@ class KernelActivityManager(KernelSubsystem):
         emitter = self._activity(emitter_id) if emitter_id is not None and self._registry.contains(emitter_id) else None
         self._emit_before(CREATE_AGENT, lambda: ActivityPayload(kind=AGENT, emitter_id=emitter_id, room_id=room_id,
                                                                 params=params))
-        identifier = AgentActivityId.generate()
+        identifier = _new_activity_id(AgentActivityId, params)
         activity = AgentActivity(self, identifier, emitter.id if emitter is not None else None, room_id,
                                  system_acts.local_datetime(), Feed(identifier.value), self._lineage_for(emitter, room_id))
         activity._feed.subscribe(activity, container=True)
@@ -916,7 +922,7 @@ class KernelActivityManager(KernelSubsystem):
             return self._create_room(emitter, payload, isolation, params.meta, spawner=tool, arguments=arguments)
         body = self._tool_body(self._emit_before(CREATE_TOOL, lambda: ToolCreatePayload(
             kind=TOOL, emitter_id=emitter.id, room_id=room_id, params=params, body=tool.body)), tool)
-        identifier = ToolActivityId.generate()
+        identifier = _new_activity_id(ToolActivityId, params)
         activity = self._new_tool_activity(identifier, emitter.id, room_id, system_acts.local_datetime(),
                                            Feed(identifier.value), self._lineage_for(emitter, room_id), params, tool)
         activity._feed.subscribe(activity, container=True)
@@ -970,7 +976,7 @@ class KernelActivityManager(KernelSubsystem):
             self._check_free_ids(room_id, root_id, tool_rooted)
         else:
             room_id = RoomId.generate()
-            root_id = ToolActivityId.generate() if tool_rooted else AgentActivityId.generate()
+            root_id = _new_activity_id(ToolActivityId if tool_rooted else AgentActivityId, root_params)
         created = system_acts.local_datetime()
         stored_arguments = tools.masked_arguments(spawner, tuple(arguments.items())) if spawner is not None else ()
         checked = launch_check is not None or (tool_rooted and root_params.launch_check is not None)
@@ -1061,7 +1067,7 @@ class KernelActivityManager(KernelSubsystem):
         emitter_id = emitter.id if emitter is not None else None
         parent_room = None if emitter is None else (emitter.id if isinstance(emitter, RoomActivity) else emitter.room_id)
         room_id = RoomId.generate()
-        root_id = ToolActivityId.generate() if tool_rooted else AgentActivityId.generate()
+        root_id = _new_activity_id(ToolActivityId if tool_rooted else AgentActivityId, root_params)
         if tool_rooted:
             launch_check = root_params.launch_check
             request = dataclasses.replace(root_params, launch_check=None)

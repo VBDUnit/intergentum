@@ -19,6 +19,9 @@
 - **Доверие** — как у видов нод тулов (`[views].trusted`): вкладка доверенного модуля — в странице окна, прочие — в
   песочнице. Решает бекенд (поле `native`).
 
+- **Файл на скачивание** (письмо рекордера 02.11) — намерение `custom_tab_download` (как `custom_tab_call`): ответ
+  модуля описывает файл, байты окно тянет одноразовой ссылкой, gui — у модуля окнами (`server/tab_downloads.py`).
+
 Реестр для фронтенда — в `hello` (`custom_tabs`) и уведомлением `custom_tabs` после скана и при правке доверия;
 `GET /api/custom_tab/<id>/source` — `view.js`, `GET /api/custom_tab/<id>/static/<файл>` — прочее из `assets/`."""
 from kernel.notifications import SEVERITY_WARNING
@@ -31,6 +34,7 @@ from modules.gui.server.windows import RESERVED
 PREFIX = '/api/custom_tab/'
 CALL = 'gui_custom_tab_call'
 INTENT_CALL = 'custom_tab_call'
+INTENT_DOWNLOAD = 'custom_tab_download'
 OPEN_NOTICE = 'custom_tab_open'
 
 
@@ -78,8 +82,23 @@ class CustomTabIntents:
 
     def register(self, commands):
         commands.add(INTENT_CALL, FUNCTION, self.call)
+        commands.add(INTENT_DOWNLOAD, FUNCTION, self.download)
 
     async def call(self, args, command):
+        tab, value = await self._call_module(args, command)
+        return {'value': value}
+
+    async def download(self, args, command):
+        """Вкладка просит файл (`api.download`): тот же вызов `gui_custom_tab_call`, но ответ модуля — описание файла
+        `{'download': {ref, name, size, type}}`; окну — одноразовая ссылка на поток байтов (`tab_downloads.py`)."""
+        tab, value = await self._call_module(args, command)
+        described = value.get('download') if isinstance(value, dict) else None
+        if not isinstance(described, dict):
+            raise Refused('failed', f'{CALL}: на op загрузки ждали {{download: {{ref, name, size, type}}}}')
+        return self._server.downloads.issue(tab, described, command, self._contracts.context(command))
+
+    async def _call_module(self, args, command):
+        """Вызов `gui_custom_tab_call` модуля вкладки по намерению окна → (вкладка, ответ модуля)."""
         found = state.CONTRIBUTIONS
         tab = found.custom_tab(args.get('module'), args.get('tab')) if found is not None else None
         if tab is None:
@@ -104,4 +123,4 @@ class CustomTabIntents:
             action.close()
         self._server.windows.touch(command.session.id, tab.module, tab.name)
         self._server.windows.apply_answer(tab.module, tab.name, value, command, ticket)   # ключ `world_view` — окну вызова
-        return {'value': value}
+        return tab, value

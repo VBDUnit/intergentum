@@ -30,6 +30,7 @@ import { Theme } from '../../core/theme.js';
 import { createGraphBinding, HOLD_ANIMATION_MS } from './graph-binding.js';
 import { createNodeHighlight } from './node-highlight.js';
 import { createAttention } from './attention.js';
+import { createSound } from './sound.js';
 import { createCaptions } from './caption.js';
 import { flySecTo } from './fly.js';
 import { createLinksLayer } from './links-layer.js';
@@ -57,7 +58,7 @@ export function createGraphView(params, ctx) {
   const mirror = ctx && ctx.mirror;
 
   let highlight = null;
-  let attention = null, captions = null;
+  let attention = null, captions = null, sound = null;
   let holdTimer = 0;   // погашенная анимация (setScrubbing) — до него
   let engine = null, binding = null, content = null, linksLayer = null, linkDraw = null, offClock = null, offBus = [], visible = false;
   let keyZoom = null, theses = null;
@@ -121,6 +122,7 @@ export function createGraphView(params, ctx) {
         highlight = createNodeHighlight(engine, binding, mirror, FROM);   // подсветка извне и маркер открытых настроек
         captions = createCaptions(engine, binding, mirror);               // заголовок и заливка шапки по мете (gui.caption_*)
         attention = createAttention(engine, binding, mirror);             // внимание к ноде (тул set_attention): мигание и значок у края
+        sound = createSound({ engine, mirror, host, feeds: ctx.feeds });   // звук работы системы (Д-40; проба на стенде)
         content = installNodeContent(engine, mirror, { feeds: ctx.feeds, commands: ctx.commands, reach: ctx.reach, links: ctx.links, panel: ctx.panel, clipIcon: ASSETS + 'gui/clip.svg' });
         inView = createInView(engine);   // кто в кадре — один хозяин события движка: линии связей и цель перетаскивания
         if (ctx.links && engine.overlay) linksLayer = createLinksLayer(engine, binding, mirror, ctx.links, host, userFly, inView);   // связи
@@ -163,6 +165,20 @@ export function createGraphView(params, ctx) {
         const a = act(info);
         if (a && ctx.activityMenu) ctx.activityMenu(a, info.clientX, info.clientY);
       };
+      // Меню комнаты (письмо budget_control 02.11): у комнаты нет карточки — меню её активности открывает правый щелчок
+      // по пустому месту внутри рамки (ручка движка onBackgroundContextMenu даёт активность комнаты под курсором) и
+      // щелчок по подписи рамки (ручка движка onRoomCaptionClick — просьба Д-42; пока движок её не зовёт, работает
+      // только правый щелчок).
+      if (ctx.activityMenu) {
+        engine.onBackgroundContextMenu = (info) => {
+          const a = info && info.roomActivityId;
+          if (a) ctx.activityMenu(a, info.clientX, info.clientY);
+        };
+        engine.onRoomCaptionClick = (id, info) => {
+          const a = act(info), ev = info && info.event;
+          if (a && ev) setTimeout(() => ctx.activityMenu(a, ev.clientX, ev.clientY), 0);   // после щелчка движка
+        };
+      }
       engine.onNodeDblClick =(id, info) => { const a = act(info); if (a) Bus.emit('open', { kind: 'activity', id: a }, FROM); return true; };
       // Приоритетная нода сменилась — значит, с ней взаимодействовали (тронули, перенесли, изменили размер, перелёт,
       // колесо): она становится выделенной во всём интерфейсе (дерево выделит строку). Причину не фильтруем. Приоритет
@@ -287,6 +303,7 @@ export function createGraphView(params, ctx) {
       if (cam) cam.destroy();
       if (highlight) highlight.destroy();
       if (attention) { attention.destroy(); attention = null; }
+      if (sound) { sound.destroy(); sound = null; }
       if (captions) { captions.destroy(); captions = null; }
       if (binding) binding.destroy();
       if (content) content.destroy();

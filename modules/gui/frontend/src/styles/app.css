@@ -183,9 +183,11 @@ body { background: var(--app-bg); }
 .graph-host { position: relative; flex: 1 1 auto; min-height: 0; }
 /* знак автора (app/vbd-mark.js): правый верхний угол графа, наискосок; мышь не ловит */
 /* подсказка навигации (views/graph/nav-hint.js): одна строка вдоль низа графа, мелко и полупрозрачно; мышь не ловит */
-.nav-hint { position: absolute; left: 12px; right: 12px; bottom: 8px; z-index: 5; pointer-events: none; user-select: none;
+.nav-hint { position: absolute; left: 12px; right: 200px; bottom: 8px; z-index: 5; pointer-events: none; user-select: none;
   font: 11px/1.45 var(--font-body, sans-serif); color: var(--ink); opacity: 0.3;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* справа от подсказки всегда 200 px — там знак авторства */
+.nav-hint--author { left: auto; right: 12px; max-width: 176px; }
 .vbd-mark { position: absolute; top: 18px; right: 14px; width: 54px; height: auto; transform: rotate(32deg);
   color: var(--vbd-mark); opacity: 0.15; pointer-events: none; user-select: none; z-index: 5; }
 
@@ -635,3 +637,16 @@ html[data-carrying], html[data-carrying] * { cursor: grabbing !important; }
   color: var(--ink-mut); font: inherit; font-size: 11px; cursor: pointer; opacity: 0.7; }
 .tview__toggle:hover { opacity: 1; }
 .tview__host[data-lod="0"] ~ .tview__toggle, .tview__host[data-lod="1"] ~ .tview__toggle { display: none; }
+
+/* ручка звука (app/sound-control.js): плашка под кнопкой с ползунком громкости */
+.sound-pop { box-sizing: border-box; padding: 10px 12px 10px; border-radius: 10px; background: var(--app-bg);
+  color: var(--ink); border: 1px solid var(--line); box-shadow: 0 6px 24px #0005; font-size: 12px; }
+.sound-pop__head { display: flex; justify-content: space-between; margin-bottom: 6px; }
+.sound-pop__value { opacity: .8; font-variant-numeric: tabular-nums; }
+.sound-pop__sets { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
+.sound-pop__sets button { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; border: 1px solid transparent;
+  background: transparent; color: var(--ink-dim); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.sound-pop__sets button:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.sound-pop__sets button[data-on] { color: var(--ink); border-color: var(--line); background: color-mix(in srgb, var(--ink) 10%, transparent); }
+.sound-pop__icon { width: 16px; height: 16px; flex: 0 0 16px; background: currentColor;
+  -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }

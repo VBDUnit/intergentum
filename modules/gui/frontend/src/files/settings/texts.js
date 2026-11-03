@@ -54,6 +54,9 @@ export const settingsTexts = defineTexts('settingsForm', {
   secretEmpty: { en: 'not set', ru: 'не задан' },
   secretReplace: { en: 'Replace', ru: 'Заменить' },
   secretClear: { en: 'Clear', ru: 'Очистить' },
+  activityShow: { en: 'Show', ru: 'Показать' },
+  activitySettings: { en: 'Settings…', ru: 'Настройки…' },
+  activityNone: { en: 'none', ru: 'нет' },
   secretNote: { en: 'The value is never shown.', ru: 'Значение не показывается никогда.' },
   // сводка
   changes: { en: 'Changes ({n})', ru: 'Изменения ({n})' },
