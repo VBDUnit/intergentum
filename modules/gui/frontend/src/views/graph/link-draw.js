@@ -57,6 +57,13 @@ const ERASE_CURSOR_HOT = () => `url("${new URL('src/icons/eraser-cursor-hot.svg'
 const SHOW_REASON_MS = 2500;
 const CONFIRM_MS = 5000;
 const DBL_MS = 400;                          // второй щелчок (нажатие) быстрее — постоянный режим
+// «С кем можно» двусторонней и стёрки — снимок мира на момент ответа: движок сверяет тела с поколением, и агент,
+// родившийся после ответа, бледнеет как запрещённый (баг 03.11: новый субагент «прозрачный» в постоянном режиме).
+// Пока режим включён — переспрашиваем при рождении и смерти агентов и при смене прав (не чаще REFRESH_MS); тело
+// новорождённого заводит привязка графа в своём такте — его ждём до BODY_WAIT_TRIES × BODY_WAIT_MS.
+const REFRESH_MS = 300;
+const BODY_WAIT_MS = 200;
+const BODY_WAIT_TRIES = 10;
 
 // Кнопки — до сборки раскладки (раскладка рисует слоты при сборке).
 export function contributeDrawButtons(barKey, links) {
@@ -140,6 +147,11 @@ export function installLinkDraw({ engine, host, binding, mirror, links, layer, c
     if (my !== token || mode !== m) return;                   // за время вопроса режим сменили или выключили
     if (r.status !== 'done' || !r.value) { stop(); console.warn('[связи] link_targets:', r.reason || r.status); return; }
     targets = { links: setOf(r.value.links), waits: setOf(r.value.waits) };
+    applyTargets(m, 0);
+  }
+  // Режим движка по ответу «с кем можно» (двусторонняя / стёрка). Повторный вызов — с новым списком, режим тот же.
+  function applyTargets(m, tries) {
+    clearTimeout(bodyTimer);
     if (m === 'erase') {
       // стёрка (С-20…С-24): режим движка «без рисования» — ни источников, ни целей; щелчок по линии — onOverlayClick
       // над стираемой линией — ластик крупнее (ручка движка cursorOverLink, Д-21)
@@ -155,9 +167,31 @@ export function installLinkDraw({ engine, host, binding, mirror, links, layer, c
         idleTooltip: tip(LT.idleTwo),
         tooltip: null,
       });
+      // агент из ответа ещё без тела (родился только что) — режим перезапустить, когда тело появится
+      if (L && tries < BODY_WAIT_TRIES && [...L].some((id) => isAgentId(id) && binding.nodeOfActivity(id) < 0)) {
+        bodyTimer = setTimeout(() => { if (mode === m && !source) applyTargets(m, tries + 1); }, BODY_WAIT_MS);
+      }
     }
     engine.wakeUpDude(); Clock.wake();
   }
+  let bodyTimer = 0, refreshTimer = 0, refreshAfterDrag = false;
+  function scheduleRefresh() {
+    if (mode !== 'two' && mode !== 'erase') return;
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(refresh, REFRESH_MS);
+  }
+  async function refresh() {
+    if (mode !== 'two' && mode !== 'erase' || !targets) return;
+    if (source) { refreshAfterDrag = true; return; }            // посреди протяжки режим не перезапускаем
+    const m = mode, my = token;
+    const r = await commands.send(INTENT.LINK_TARGETS, { mode: m });
+    if (my !== token || mode !== m) return;
+    if (r.status !== 'done' || !r.value) { console.warn('[связи] link_targets:', r.reason || r.status); return; }   // прежний список — в силе
+    targets = { links: setOf(r.value.links), waits: setOf(r.value.waits) };
+    if (source) { refreshAfterDrag = true; return; }
+    applyTargets(m, 0);
+  }
+  function afterDrag() { if (refreshAfterDrag) { refreshAfterDrag = false; scheduleRefresh(); } }
   // что можно стереть по ответу бекенда: связь — оба конца в списке, ожидание — тул ожидания в списке
   function eraseAllowed(line) {
     if (!targets) return false;
@@ -181,6 +215,7 @@ export function installLinkDraw({ engine, host, binding, mirror, links, layer, c
     if (field) closeField(true);
     if (!mode) return;
     mode = null; source = null; keep = false; targets = null; token++;
+    clearTimeout(refreshTimer); clearTimeout(bodyTimer); refreshAfterDrag = false;
     engine.setEmitterLinkPick(false);
     layer.setClickMode('nav');
     engine.stopDrawLinks();
@@ -245,6 +280,7 @@ export function installLinkDraw({ engine, host, binding, mirror, links, layer, c
   engine.onLinkDrawCancelled = (info) => {
     const x = source;
     source = null;
+    afterDrag();
     if (!info || !x) return;
     // односторонняя (Д-24): отпустили на агенте, которому от этого источника нельзя, или бекенд не ответил вовремя
     if (info.reason === 'not_allowed' && info.over != null) { const y = act(bodyOfNodeId(info.over)); if (y && y !== x) showReason(tip(LT.cannotOne, names(x, y))); }
@@ -264,6 +300,7 @@ export function installLinkDraw({ engine, host, binding, mirror, links, layer, c
   engine.onLinkDrawn = (fromId, toId, info) => {
     const x = act(info.from), y = act(info.to);
     source = null;
+    afterDrag();
     if (!x || !y || x === y) return { keepMode: true, keepLink: false };
     const needXY = !can(x, y), needYX = mode === 'two' && !can(y, x);
     if (!needXY && !needYX) {                          // С-14: уже есть всё нужное — идемпотентно
@@ -429,9 +466,15 @@ export function installLinkDraw({ engine, host, binding, mirror, links, layer, c
       else stop();
     }),
     links.watch((what) => {
+      if (what === 'rights') { scheduleRefresh(); return; }
       if (what !== 'caps') return;
       if (mode === 'erase' ? !links.caps.eraseLinks : mode && !links.caps.drawLinks) stop();
       else if (mode === 'erase' && targets) layer.setClickMode('erase', links.caps.cancelWaits, eraseAllowed);
+    }),
+    mirror.watch((ch) => {
+      if (mode !== 'two' && mode !== 'erase') return;
+      if (ch.world || ch.gone.length) { scheduleRefresh(); return; }
+      for (const set of [ch.created, ch.died]) for (const a of set) if (A.kind[a] === KIND.AGENT) { scheduleRefresh(); return; }
     }),
     Lang.watch(() => { if (mode) engine.setDrawIdleTooltip(tip(mode === 'erase' ? LT.idleErase : mode === 'two' ? LT.idleTwo : LT.idleOne)); }),
   ];
