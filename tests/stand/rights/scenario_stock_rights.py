@@ -27,10 +27,11 @@ from tests._support.module_packages import load_modules
 from tests.base import ROOT
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase
 
-#: Файлы прав своих модулей (от `modules/`).
-FILES = ('roles/.roles/concierge.md', 'roles/.roles/skill_author.md', 'roles/.gui/rights/roles.yaml',
-         'skills/.gui/rights/skills.yaml', 'compress/.gui/rights/compress.yaml',
-         'basic_tools/.gui/rights/settings.yaml', 'files/.gui/rights/files.yaml')
+#: Файлы прав ролей своих модулей (от `modules/`): каждое ограничение — настоящее.
+FILES = ('roles/.roles/concierge.md', 'roles/.roles/skill_author.md')
+#: Права окна интерфейса своих модулей: человеку в окне можно всё (решение владельца 03.11) — `const.true` везде.
+WINDOW_FILES = ('roles/.gui/rights/roles.yaml', 'skills/.gui/rights/skills.yaml', 'compress/.gui/rights/compress.yaml',
+                'basic_tools/.gui/rights/settings.yaml', 'files/.gui/rights/files.yaml')
 SKIP = {'video_audio'}
 
 LONG = 'x' * 4400
@@ -60,8 +61,6 @@ CASES = {
     ('concierge', 'role'): (['skill_author', 'report_writer', 'illustrator', 'Skill_Author', 'coder'],
                             ['concierge', 'CONCIERGE', 'images.operator', '/home/x/modules/roles/.roles/concierge.md',
                              '../x', '', 'a b']),
-    ('gui', 'role'): (['concierge', 'skill_author', 'images.operator', 'a.b.c', 'coding.python'],
-                      ['/home/x/modules/roles/.roles/concierge.md', '../x', '', 'a b', 'a..b', '.a']),
     ('*', 'task'): (['Нарисуй график.', '1. собери\n2. проверь', 'x' * 19920, 'see /mnt/feed/a.png', 'Fix it.'],
                     ['', 'x' * 19921, 'x' * 92050, LONG * 10, 'y' * 30000]),
     ('*', 'isolation'): (['local', 'process'], ['container', 'Local', 'PROCESS', ' local', '', 'remote']),
@@ -111,8 +110,6 @@ CASES = {
                            'agent_ranger_0214453157_q5n_lasting_shrine'],
                           ['', 'agent x 1992', 'file_x_1992_0905', '../agent_x', 'agent_' + 'x' * 260,
                            'agent_x\n1992']),
-    ('gui', 'path'): (['notes/a.txt', '@workdir/notes/a.txt', 'a.txt', '/mnt/temp/x.txt', '@workdir'],
-                      ['/etc/passwd', ' /etc', '/etc ', 'a\r/etc', '../outside', '', 'a\n/etc', 'a b']),
     ('skill_author', 'path'): (['notes/a.txt', '@workdir/notes/a.txt', 'a.txt', 'skills/x/SKILL.md', '@workdir'],
                                ['/etc/passwd', ' /etc', 'a\r/etc', '../outside', '', '/mnt/temp/x.txt']),
 }
@@ -141,11 +138,7 @@ OWN_TESTS = {('send_message', 'target_activity_id'), ('send_message_interroom', 
 
 
 def _who(rel):
-    if rel.endswith('concierge.md'):
-        return 'concierge'
-    if rel.endswith('skill_author.md'):
-        return 'skill_author'
-    return 'gui'
+    return 'concierge' if rel.endswith('concierge.md') else 'skill_author'
 
 
 def _rights(path):
@@ -237,6 +230,27 @@ class StockRightsTest(SnapshotsAsyncContractCase):
             found = self.kernel.tools.kernel_find_tool_atomic(name, False)
         self.assertIsNotNone(found, f'право на тул «{name}», которого нет в системе')
         return found[0]
+
+    async def test_the_interface_window_may_do_everything(self):
+        problems = []
+        for rel in WINDOW_FILES:
+            for right in _rights(os.path.join(ROOT, 'modules', rel)):
+                info = self.tool(right['tool'])
+                arguments = right.get('arguments') or {}
+                missing = [argument.name for argument in info.arguments if argument.name not in arguments]
+                if missing:
+                    problems.append(f'{rel}: {right["tool"]} — без права на {", ".join(missing)}')
+                for argument, spec in arguments.items():
+                    where = f'{rel}: {right["tool"]}.{argument}'
+                    if spec['constraint'].split() != ['assert:', 'const.true']:
+                        problems.append(f'{where} — ограничено: {spec["constraint"]!r}')
+                        continue
+                    with as_module('tester'):
+                        tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(spec['constraint'], 'yaml',
+                                                                                         name=where, strict=True)
+                    if await self.check(tree, 'x' * 1992) is not True:
+                        problems.append(f'{where} — не пропускает')
+        self.assertEqual(problems, [], '\n'.join(problems))
 
     async def test_every_right_is_a_real_constraint(self):
         problems = []
