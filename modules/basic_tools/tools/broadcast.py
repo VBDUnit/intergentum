@@ -15,7 +15,7 @@ from kernel.notifications import SEVERITY_INFO
 from modules.basic_tools import state
 from modules.basic_tools import texts
 from modules.basic_tools.common import argument, find, is_agent, mark, me, own_marks, parse_flag, parse_positive
-from modules.basic_tools.tools.deliver import CHUNKS_ARGUMENT, TEXT_ARGUMENT, build_message
+from modules.basic_tools.tools.deliver import CHUNKS_ARGUMENT, TEXT_ARGUMENT, build_message, sender_hidden
 
 DELIVER_ALL_KIND = 'basic_tools.deliver_all'
 
@@ -33,8 +33,10 @@ def remote_rooms_of(room_id):
 
 def deliver_all_payload(author_id, text, chunks, *, nested):
     """Нагрузка запроса рассылки: автор текстом, содержимое, `nested` — мир-адресат так же спрашивает миры своих
-    вложенных удалённых комнат (адресная рассылка вглубь); при рассылке всему дереву — `False`."""
-    return {'author': author_id.value, 'text': text or '', 'chunks': tuple(chunks or ()), 'nested': bool(nested)}
+    вложенных удалённых комнат (адресная рассылка вглубь); при рассылке всему дереву — `False`; `hidden` — флаг
+    `inference.hide_from` автора (в дальнем мире его активности нет)."""
+    return {'author': author_id.value, 'text': text or '', 'chunks': tuple(chunks or ()), 'nested': bool(nested),
+            'hidden': sender_hidden(author_id)}
 
 
 async def request_nested_worlds(payload, seconds, rooms):

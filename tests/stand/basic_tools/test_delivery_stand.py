@@ -22,7 +22,8 @@ class DeliveryTest(BasicToolsStandCase):
         self.assertEqual(len(delivered), 1)
         self.assertEqual(delivered[0].author, self.root, 'автор — вызвавший, не активность тула')
         self.assertEqual(self.meta_of(delivered[0]), {'import': 'activity', 'letter': {'from': self.root.value,
-                                                                                       'variants': []}})
+                                                                                       'variants': [],
+                                                                                       'sender_line': False}})
         self.assertIn(delivered[0].id.value, text)
         self.assertEqual([len(batch.items) for batch in batches], [2], 'сообщение адресату и отметка — одной операцией')
 
@@ -61,17 +62,70 @@ class DeliveryTest(BasicToolsStandCase):
 
 
 class LetterTest(BasicToolsStandCase):
-    async def test_the_tool_writes_the_sender_line_and_the_variants(self):
+    async def test_the_tool_writes_the_variants_and_no_sender_line(self):
         target = self.agent()
         await self.ok(self.root, 'send_message', (('target_activity_id', target.value), ('text', 'Which one?'),
                                                   ('variants', 'red\n  blue \n\ngreen')))
         message = self.feed(target)[-1]
         lines = self.text_of(message).splitlines()
-        self.assertEqual(lines[0], f'from: {self.root.value}', 'первая строка — от кого; пишет тул')
-        self.assertEqual(lines[1], 'Which one?')
+        self.assertEqual(lines[0], 'Which one?', 'строки «от:» нет: отправителя подписывает инференс по автору (ТЗ '
+                                                 'контракта вызова §3.2)')
         self.assertEqual(lines[-4:], ['answer options:', '1. red', '2. blue', '3. green'])
         self.assertEqual(self.letter(message), {'from': self.root.value, 'text': 'Which one?',
                                                 'variants': ['red', 'blue', 'green']})
+
+    async def test_a_letter_without_variants_is_exactly_the_text(self):
+        target = self.agent()
+        await self.ok(self.root, 'send_message', (('target_activity_id', target.value), ('text', 'line one\nline two')))
+        message = self.feed(target)[-1]
+        self.assertEqual(self.text_of(message), 'line one\nline two')
+        self.assertEqual(self.letter(message)['text'], 'line one\nline two', 'разбор не съедает первую строку текста')
+
+    async def test_an_old_letter_with_the_sender_line_is_still_read(self):
+        """Письма до 03.11 (в снимках, в лентах) несли первой строкой «от:» — разбор её снимает по мете письма."""
+        target = self.agent()
+        with as_module(MODULE):
+            from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
+            from kernel.entities.message import Message
+            old = Message((TextChunk(f'from: {self.root.value}\nhi\n\nanswer options:\n1. a'),), author=self.root)
+            old.meta.set(AREA_GLOBAL, 'import', 'activity')
+            old.meta.set(AREA_SEMILOCAL, 'letter', {'from': self.root.value, 'variants': ['a']})
+            self.acts.kernel_add_message_atomic(target, old)
+        self.assertEqual(self.letter(self.feed(target)[-1]), {'from': self.root.value, 'text': 'hi', 'variants': ['a']})
+
+    async def test_the_hide_from_flag_of_the_sender_travels_onto_the_letter(self):
+        """Отправитель с `inference.hide_from` (окно: пишет человек) — тот же ключ на письме (ТЗ контракта вызова §3.2)."""
+        window = self.agent()
+        target = self.agent()
+        with as_module(TESTER):
+            from kernel.entities.meta import AREA_GLOBAL
+            self.acts.kernel_find_activity_atomic(window).meta.set(AREA_GLOBAL, 'inference.hide_from', True)
+        await self.ok(window, 'send_message', (('target_activity_id', target.value), ('text', 'from the human')))
+        await self.ok(self.root, 'send_message', (('target_activity_id', target.value), ('text', 'from the agent')))
+        hidden, plain = self.delivered(target, 'from the human')[0], self.delivered(target, 'from the agent')[0]
+        self.assertIs(self.meta_of(hidden).get('inference.hide_from'), True)
+        self.assertNotIn('inference.hide_from', self.meta_of(plain))
+
+    async def test_the_hide_from_flag_rides_the_interroom_payload(self):
+        """Межкомнатная доставка в другом мире не видит активность отправителя — флаг едет в нагрузке запроса."""
+        from modules.basic_tools.handlers.deliver import on_deliver_request
+        from modules.basic_tools.tools.deliver import deliver_payload
+        target = self.agent()
+        payload = deliver_payload(target, self.root, 'remote hello', (), (), hidden=True)
+        with as_module(MODULE):
+            answer = await on_deliver_request(_Request(payload))
+        self.assertIs(answer['found'], True)
+        self.assertIs(self.meta_of(self.delivered(target, 'remote hello')[0]).get('inference.hide_from'), True)
+
+    async def test_a_broadcast_of_a_hidden_sender_is_hidden_too(self):
+        window = self.agent()
+        target = self.agent()
+        with as_module(TESTER):
+            from kernel.entities.meta import AREA_GLOBAL
+            self.acts.kernel_find_activity_atomic(window).meta.set(AREA_GLOBAL, 'inference.hide_from', True)
+        await self.ok(window, 'send_to_all', (('text', 'to everyone from the human'),))
+        delivered = self.delivered(target, 'to everyone from the human')
+        self.assertIs(self.meta_of(delivered[0]).get('inference.hide_from'), True)
 
     async def test_a_text_that_imitates_a_letter_is_not_a_letter(self):
         target = self.agent()
@@ -85,6 +139,36 @@ class LetterTest(BasicToolsStandCase):
         target = self.agent()
         await self.ok(self.root, 'send_to_all', (('text', 'to everyone'),))
         self.assertIsNone(self.letter(self.feed(target)[-1]))
+
+
+class ReceiptTest(BasicToolsStandCase):
+    """Квитанция доставки (ТЗ контракта вызова §5): отправитель видит, сколько дошло и чем начинается и кончается."""
+
+    async def test_a_long_letter_shows_its_length_lines_start_and_end(self):
+        target = self.agent()
+        body = 'Begin of the report. ' + 'x' * 1992 + '\nsecond line\nThe very end of it.'
+        text = await self.ok(self.root, 'send_message', (('target_activity_id', target.value), ('text', body)))
+        letter = self.text_of(self.feed(target)[-1])
+        self.assertEqual(letter, body)
+        self.assertIn(f'characters: {len(body)}, lines: 3', text)
+        self.assertIn('starts «Begin of the report. xxxxxxxxxxxxxxxxxxx»', text)
+        self.assertIn('ends «xxxxxxxx⏎second line⏎The very end of it.»', text)
+
+    async def test_a_short_letter_is_shown_whole_with_its_variants(self):
+        target = self.agent()
+        text = await self.ok(self.root, 'send_message', (('target_activity_id', target.value), ('text', 'Pick'),
+                                                         ('variants', 'a\nb')))
+        letter = self.text_of(self.feed(target)[-1])
+        self.assertIn(f'characters: {len(letter)}, lines: 5', text)
+        self.assertIn('text «Pick⏎⏎answer options:⏎1. a⏎2. b»', text)
+
+    async def test_attachments_are_counted_and_the_interroom_local_answer_has_the_receipt(self):
+        _, other_root = self.room(self.kernel)
+        chunk = TextChunk('attachment')
+        text = await self.ok(self.root, 'send_message_interroom', (('target_activity_id', other_root.value),
+                                                                   ('text', 'far'), ('chunks', (chunk,))))
+        self.assertIn('delivered locally', text)
+        self.assertIn('characters: 3, lines: 1; text «far»; attachments: 1', text)
 
 
 class AliveParentTest(BasicToolsStandCase):

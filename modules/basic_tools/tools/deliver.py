@@ -2,10 +2,16 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Общая доставка (арх §7, ТЗ 2.6 §2.3) и тулы на ней: `send_message`, `send_message_interroom`, `cancel_wait`.
 
-Письмо (решения архитектора 24.10 и 27.10): у `send_message` и межкомнатного близнеца текст адресату собирает тул —
-первой строкой «от: <id отправителя>», дальше текст, дальше варианты ответа, если даны; мета `letter` модуля
-(полулокальная: пишет только модуль) — `{from, variants}`, по ней письмо узнаёт `basic_tools_read_letter`. Писать
-родителю и потомкам — тем же `send_message`: куда можно, решают права (ограничения «мой предок» / «мой потомок»).
+Письмо (решения архитектора 24.10 и 27.10; решение владельца 03.11, ТЗ контракта вызова §3.2): у `send_message` и
+межкомнатного близнеца текст адресату собирает тул — текст, дальше варианты ответа, если даны; строки «от:» нет —
+отправителя подписывает инференс по автору сообщения. Мета `letter` модуля (полулокальная: пишет только модуль) —
+`{from, variants, sender_line}`, по ней письмо узнаёт `basic_tools_read_letter` (`sender_line=False` — письмо без
+строки «от:»; у писем до 03.11 ключа нет). Писать родителю и потомкам — тем же `send_message`: куда можно, решают
+права (ограничения «мой предок» / «мой потомок»).
+
+`inference.hide_from` (Г): у отправителя он стоит (окно — пишет человек) → тот же ключ на каждом сообщении доставки,
+и в этом мире, и в дальнем (флаг едет в нагрузке запроса: там отправителя не найти). Квитанция ответа (ТЗ §5) —
+сколько знаков и строк дошло, начало и конец текста.
 
 Доставка — одна функция: сообщение от имени вызвавшего (автор — эмиттер тула) с ровно `import=activity`, отметка
 `tool_state` в собственную ленту, обе одной атомарной операцией (`kernel_add_multi_messages_atomic`) — либо обе, либо
@@ -29,8 +35,17 @@ DELIVER_KIND = 'basic_tools.deliver'
 CANCEL_WORD = '/cancel'
 IMPORT_KEY = 'import'
 IMPORT_VALUE = 'activity'
-#: Полулокальный ключ меты письма почтовых тулов: `{from: id, variants: [...]}`; писатель — только этот модуль.
+#: Полулокальный ключ меты письма почтовых тулов: `{from: id, variants: [...], sender_line: False}`; писатель — только
+#: этот модуль.
 LETTER_KEY = 'letter'
+#: Поле письма «первая строка текста — «от:»»: новые письма — `False`, у писем до 03.11 поля нет (строка есть).
+SENDER_LINE_FIELD = 'sender_line'
+#: Не подписывать отправителя (ТЗ контракта вызова §3): глобальный ключ на активности-отправителе и на сообщении.
+HIDE_FROM_KEY = 'inference.hide_from'
+#: Сколько знаков начала и конца текста показывает квитанция; текст не длиннее двух таких — целиком.
+RECEIPT_EDGE = 40
+#: Чем квитанция показывает перевод строки внутри цитаты.
+RECEIPT_NEWLINE = '⏎'
 
 TEXT_ARGUMENT = argument('text', 'текст сообщения', 'message text', optional=True)
 CHUNKS_ARGUMENT = argument('chunks', 'вложения — чанки из ленты и родословной внутри комнаты',
@@ -39,29 +54,59 @@ VARIANTS_ARGUMENT = argument('variants', 'варианты ответа, по о
                              'answer options, one per line — the recipient sees them as a list', optional=True)
 
 
-def build_message(author_id, text, chunks, variants=None):
+def sender_hidden(author_id):
+    """Стоит ли на активности-отправителе этого мира `inference.hide_from = true`; не найден здесь — `False` (дальний
+    мир узнаёт флаг из нагрузки запроса)."""
+    author = find(author_id)
+    return author is not None and author.meta.find_visible(HIDE_FROM_KEY)[1] is True
+
+
+def build_message(author_id, text, chunks, variants=None, *, hidden=None):
     """Сообщение доставки: текст и/или чанки по ссылке, автор — явно, мета — `import=activity`. `variants` — не `None`:
-    письмо — строка «от:», текст, варианты; мета `letter`."""
+    письмо — текст, варианты; мета `letter`. `hidden` — флаг `inference.hide_from` отправителя; `None` — спросить
+    активность-отправителя в этом мире."""
     if variants is not None:
-        text = letter_text(author_id, text, variants)
+        text = letter_text(text, variants)
     parts = ((TextChunk(text),) if text else ()) + tuple(chunks or ())
     message = Message(parts, author=author_id)
     message.meta.set(AREA_GLOBAL, IMPORT_KEY, IMPORT_VALUE)
+    if sender_hidden(author_id) if hidden is None else hidden:
+        message.meta.set(AREA_GLOBAL, HIDE_FROM_KEY, True)
     if variants is not None:
-        message.meta.set(AREA_SEMILOCAL, LETTER_KEY, {'from': author_id.value, 'variants': list(variants)})
+        message.meta.set(AREA_SEMILOCAL, LETTER_KEY, {'from': author_id.value, 'variants': list(variants),
+                                                      SENDER_LINE_FIELD: False})
     return message
 
 
-def letter_text(author_id, text, variants):
-    """Текст письма: «от:», текст (если есть), «варианты ответа:» и нумерованный список (если есть)."""
-    lines = [texts.text('letter_from', sender=author_id.value)]
+def letter_text(text, variants):
+    """Текст письма: текст (если есть), «варианты ответа:» и нумерованный список (если есть)."""
+    lines = []
     if text:
         lines.append(text)
     if variants:
-        lines.append('')
+        if lines:
+            lines.append('')
         lines.append(texts.text('letter_variants'))
         lines += [f'{number}. {variant}' for number, variant in enumerate(variants, 1)]
     return '\n'.join(lines)
+
+
+def _quoted(part):
+    return part.replace('\n', RECEIPT_NEWLINE)
+
+
+def receipt(text, chunks):
+    """Хвост ответа о доставке: знаки и строки текста, сам текст (короткий) либо его начало и конец, число вложений."""
+    out = ''
+    if text:
+        if len(text) <= 2 * RECEIPT_EDGE:
+            shown = texts.text('receipt_whole', text=_quoted(text))
+        else:
+            shown = texts.text('receipt_edges', head=_quoted(text[:RECEIPT_EDGE]), tail=_quoted(text[-RECEIPT_EDGE:]))
+        out += texts.text('receipt_size', chars=len(text), lines=text.count('\n') + 1) + shown
+    if chunks:
+        out += texts.text('receipt_chunks', count=len(tuple(chunks)))
+    return out
 
 
 def parse_variants(value):
@@ -112,10 +157,12 @@ async def send_message(target_activity_id, text=None, chunks=(), variants=None):
     target, refusal = resolve_target(me_activity, target_activity_id)
     if refusal is not None:
         return refusal
-    message_id, refusal = deliver(me_activity, target, text, chunks, variants=parse_variants(variants))
+    options = parse_variants(variants)
+    message_id, refusal = deliver(me_activity, target, text, chunks, variants=options)
     if refusal is not None:
         return refusal
-    return texts.text('delivered', target=target.id.value, message=message_id.value)
+    return texts.text('delivered', target=target.id.value, message=message_id.value) + receipt(letter_text(text, options),
+                                                                                                chunks)
 
 
 SEND_MESSAGE = dict(
@@ -134,11 +181,16 @@ SEND_MESSAGE = dict(
 
 # --- send_message_interroom ---
 
-def deliver_payload(target_id, author_id, text, chunks, variants):
+def deliver_payload(target_id, author_id, text, chunks, variants, *, hidden):
     """Нагрузка запроса `basic_tools.deliver`: адресат и автор текстом, содержимое (чанки едут телами в 078), варианты
-    письма."""
+    письма, флаг `inference.hide_from` отправителя (в дальнем мире его активности нет)."""
     return {'target': target_id.value, 'author': author_id.value, 'text': text or '', 'chunks': tuple(chunks or ()),
-            'variants': list(variants)}
+            'variants': list(variants), 'hidden': bool(hidden)}
+
+
+def delivered_somewhere(outcome):
+    """Доставил ли хоть один мир по переписи ответов."""
+    return any(isinstance(reply, dict) and reply.get('found') for reply in outcome.replies.values())
 
 
 def delivery_answer(outcome, target_id, seconds):
@@ -176,14 +228,16 @@ async def send_message_interroom(target_activity_id, text=None, chunks=(), varia
         message_id, refusal = deliver(me_activity, target, text, chunks, variants=options)
         if refusal is not None:
             return refusal
-        return texts.text('delivered_local', target=target.id.value, message=message_id.value)
+        return texts.text('delivered_local', target=target.id.value, message=message_id.value) + receipt(
+            letter_text(text, options), chunks)
+    payload = deliver_payload(target_id, me_activity.emitter_id, text, chunks, options,
+                              hidden=sender_hidden(me_activity.emitter_id))
     try:
-        outcome = await state.CTX.kernel_request_module_async(DELIVER_KIND, deliver_payload(target_id, me_activity.emitter_id,
-                                                                                            text, chunks, options),
-                                                              scope='tree', deadline=seconds)
+        outcome = await state.CTX.kernel_request_module_async(DELIVER_KIND, payload, scope='tree', deadline=seconds)
     except RequestError as error:
         return texts.refusal('request_refused', error=error)
-    return delivery_answer(outcome, target_id, seconds)
+    answer = delivery_answer(outcome, target_id, seconds)
+    return answer + receipt(letter_text(text, options), chunks) if delivered_somewhere(outcome) else answer
 
 
 SEND_MESSAGE_INTERROOM = dict(

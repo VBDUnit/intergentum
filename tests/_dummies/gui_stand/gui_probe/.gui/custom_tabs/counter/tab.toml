@@ -5,3 +5,4 @@ help = "Probe tab"
 icon = "icon.svg"
 order = 3
 color = "#4a90d9"
+icons = { hot = "icon.svg" }

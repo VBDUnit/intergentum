@@ -43,6 +43,18 @@ class CustomTabsTest(ActionsCase):
         self.assertEqual((entry['module'], entry['tab'], entry['title'], entry['order'], entry['color'], entry['icon_type']),
                          (PROBE, 'counter', {'ru': 'Счётчик', 'en': 'Counter'}, 3, '#4a90d9', 'image/svg+xml'))
         self.assertFalse(entry['native'], 'пробника нет в [views].trusted — песочница')
+        self.assertEqual([(item['name'], item['icon_type']) for item in entry['icons']], [('hot', 'image/svg+xml')])
+        self.assertFalse(entry['badge'], 'badge.js есть, но модуль не доверенный — вид кнопки не меняется')
+        self.assertTrue(tabs[f'{PROBE}.counter'].badge)
+
+    async def test_badge_is_served_under_the_token_only_where_it_is(self):
+        response = await self.request('GET', f'/api/custom_tab/{PROBE}.counter/badge', {'X-Token': self.token})
+        self.assertEqual(response.status, 200)
+        self.assertIn(b'export function icon', response.body)
+        anonymous = await self.request('GET', f'/api/custom_tab/{PROBE}.counter/badge', {})
+        self.assertEqual(anonymous.status, 401)
+        view = await self.request('GET', f'/api/tool_view/{PROBE}.x/badge', {'X-Token': self.token})
+        self.assertEqual(view.status, 404)
 
     async def test_source_is_served_under_the_token(self):
         response = await self.request('GET', f'/api/custom_tab/{PROBE}.counter/source', {'X-Token': self.token})

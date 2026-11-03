@@ -138,6 +138,8 @@ def settings_text(script=(), *, dialect='dummy', model='dummy-model', extra=None
 class InferenceStandCase(SnapshotsAsyncContractCase):
     #: Сценарий дамми по умолчанию: ответ «ok» на любой ход.
     SCRIPT = ([{'content': 'ok'}],)
+    #: Язык системы ядра стенда (`kernel_language`); по умолчанию — как у каркаса тулов (en).
+    KERNEL_LANGUAGE = 'en'
     EXTRA = None
     SETTINGS_TAIL = ''
     #: Замены значений стоковых секций `{('секция', 'ключ'): значение}`; строки секции `[providers.dummy]`.
@@ -168,7 +170,8 @@ class InferenceStandCase(SnapshotsAsyncContractCase):
             with open(current, 'w', encoding='utf-8') as stream:
                 stream.write(self.CURRENT)
         self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS,
-                                                launch=LaunchConfiguration(settings_dir=self.settings_dir))
+                                                launch=LaunchConfiguration(settings_dir=self.settings_dir),
+                                                kernel_language=self.KERNEL_LANGUAGE)
         self.acts = self.kernel.activities
         self.requests = []
         self.listings = []                               # опросы моделей поставщика (аргументы акта)

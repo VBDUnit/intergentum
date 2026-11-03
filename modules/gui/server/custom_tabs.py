@@ -23,7 +23,9 @@
   модуля описывает файл, байты окно тянет одноразовой ссылкой, gui — у модуля окнами (`server/tab_downloads.py`).
 
 Реестр для фронтенда — в `hello` (`custom_tabs`) и уведомлением `custom_tabs` после скана и при правке доверия;
-`GET /api/custom_tab/<id>/source` — `view.js`, `GET /api/custom_tab/<id>/static/<файл>` — прочее из `assets/`."""
+`GET /api/custom_tab/<id>/source` — `view.js`, `GET /api/custom_tab/<id>/badge` — `badge.js` (вид кнопки вкладки по
+состоянию модуля, решение владельца 03.11; исполняет окно, только у доверенных), `GET /api/custom_tab/<id>/static/<файл>`
+— прочее из `assets/`."""
 from kernel.notifications import SEVERITY_WARNING
 
 from modules.gui import state
@@ -50,15 +52,18 @@ def opener(server, session, module):
 
 
 def registry_value():
-    """Реестр вкладок для фронтенда: `[{id, module, tab, title, help, icon, icon_type, order, color, native}]`;
-    тексты — банками языков (окно берёт свой язык само и не переспрашивает при смене)."""
+    """Реестр вкладок для фронтенда: `[{id, module, tab, title, help, icon, icon_type, order, color, native, icons,
+    badge}]`; тексты — банками языков (окно берёт свой язык само и не переспрашивает при смене). `icons` — запасные
+    значки `[{name, icon, icon_type}]`, `badge` — есть ли `badge.js` (вид кнопки выбирает он; только у доверенных)."""
     found = state.CONTRIBUTIONS
     if found is None:
         return []
     trusted = set(state.SETTINGS.views.trusted) if state.SETTINGS is not None else set()
     return [{'id': tab.id, 'module': tab.module, 'tab': tab.name, 'title': dict(tab.title), 'help': dict(tab.help),
              'icon': tab.icon, 'icon_type': tab.icon_type, 'order': tab.order, 'color': tab.color,
-             'native': tab.module in trusted} for tab in found.custom_tabs]
+             'native': tab.module in trusted,
+             'icons': [{'name': key, 'icon': data, 'icon_type': kind} for key, data, kind in tab.icons],
+             'badge': tab.badge and tab.module in trusted} for tab in found.custom_tabs]
 
 
 def announce():

@@ -104,7 +104,8 @@ export function createCustomTabs(mirror, commands) {
   const openers = new Set();          // fn(id, data) — модуль просит открыть вкладку
   const set = (tabs) => {
     list = (Array.isArray(tabs) ? tabs.filter((x) => x && x.id && x.module && x.tab) : [])
-      .map((x) => Object.assign({}, x, { icon: moduleIconOf(x) }))
+      .map((x) => Object.assign({}, x, { icon: moduleIconOf(x),
+        icons: (Array.isArray(x.icons) ? x.icons : []).filter((e) => e && typeof e.name === 'string').map((e) => ({ name: e.name, icon: moduleIconOf(e) })) }))
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || (a.id < b.id ? -1 : 1));
     sources.clear();
     for (const fn of watchers) fn();
@@ -118,20 +119,24 @@ export function createCustomTabs(mirror, commands) {
       for (const fn of openers) fn(value.id, data);
     }
   });
-  function source(tab) {
-    let p = sources.get(tab.id);
+  // исходник скрипта вкладки: view.js (section 'source') или badge.js ('badge'); один запрос на вкладку
+  function script(tab, section, url) {
+    const key = section + ':' + tab.id;
+    let p = sources.get(key);
     if (!p) {
       const b = mirror.backendSource;
+      const text = (r) => { if (!r.ok) throw new Error(`${section}: ${r.status}`); return r.text(); };
       // макет потока (стенд): исходник — копией по своему адресу рядом со страницей
-      p = tab.source_url && !b ? fetch(new URL(tab.source_url, document.baseURI)).then((r) => { if (!r.ok) throw new Error(`view.js: ${r.status}`); return r.text(); })
+      p = url && !b ? fetch(new URL(url, document.baseURI)).then(text)
         : !b ? Promise.reject(new Error('no backend'))
-        : fetch(`${b.origin}/api/custom_tab/${encodeURIComponent(tab.id)}/source`, { headers: { 'X-Token': b.token }, cache: 'no-store' })
-          .then((r) => { if (!r.ok) throw new Error(`view.js: ${r.status}`); return r.text(); });
-      sources.set(tab.id, p);
-      p.catch(() => sources.delete(tab.id));
+        : fetch(`${b.origin}/api/custom_tab/${encodeURIComponent(tab.id)}/${section}`, { headers: { 'X-Token': b.token }, cache: 'no-store' }).then(text);
+      sources.set(key, p);
+      p.catch(() => sources.delete(key));
     }
     return p;
   }
+  const source = (tab) => script(tab, 'source', tab.source_url);
+  const badgeSource = (tab) => script(tab, 'badge', tab.badge_url);
   const byId = (id) => list.find((x) => x.id === id) || null;
   let eventSeq = 0;
   return {
@@ -141,6 +146,7 @@ export function createCustomTabs(mirror, commands) {
     help: (id) => { const x = byId(id); return x ? pickText(x.help) : ''; },
     color: (id) => { const x = byId(id); return x && typeof x.color === 'string' ? x.color : null; },
     source,
+    badgeSource,
     // событие вкладки → модулю служебным op gui.<событие> (opened | closed | shown | hidden). Команды идут отдельными
     // запросами и могут обогнать друг друга в сети: seq — номер события окна, бекенд отбрасывает событие старее
     // последнего полученного по этой вкладке (быстрое «открыли и закрыли» не превратится у модуля в «открыта навсегда»).
@@ -322,18 +328,93 @@ export function defineCustomTabKind(panel, tabs, mirror, opts = {}) {
   tabs.onOpen((id) => { if (tabs.byId(id)) panel.open(CUSTOM_TAB, id, { width: TAB_W }); });
 }
 
-/* Кнопки вкладок в полосе barKey — сразу за кнопками палитр. Регистрировать до сборки раскладки. */
-export function contributeCustomTabButtons(barKey, panel, tabs) {
+/* Кнопки вкладок в полосе barKey — сразу за кнопками палитр. Регистрировать до сборки раскладки.
+
+   Вид кнопки от модуля (решение владельца 03.11): у доверенного модуля рядом с view.js может лежать badge.js —
+   `export function icon(state, view) → вид | null`. Окно зовёт его на каждый новый кадр состояния модуля (кадры —
+   живого мира, и во время показа записи тоже: world/core.js держит их из живого мира) и при входе в показ мира модуля
+   и выходе из него. state — { i, p } как у вкладки (формат знает только модуль) или null; view — что на экране:
+   null — живой мир, { module, source } — мир модуля (запись). Вид:
+     null                            кнопка как в tab.toml
+     'имя'                           значок из icons в tab.toml
+     { icon, ink, background, blink, tip }
+                                     icon — имя из icons (нет — свой из tab.toml); ink — цвет значка '#rrggbb' (нет —
+                                     цвет вкладки); background — цвет фона кнопки '#rrggbb' (нет — обычный); blink —
+                                     кнопка целиком мигает; tip — подсказка (строка или { ru, en }; нет — из tab.toml)
+   badge.js сломался — кнопка остаётся обычной, ошибка — в консоль. */
+const HEX = /^#[0-9a-fA-F]{6}$/;
+const hex = (v) => (typeof v === 'string' && HEX.test(v) ? v : null);
+
+function lookOf(raw) {
+  if (raw == null) return null;
+  if (typeof raw === 'string') return { icon: raw };
+  if (typeof raw !== 'object') return null;
+  return { icon: typeof raw.icon === 'string' ? raw.icon : null, ink: hex(raw.ink), background: hex(raw.background),
+    blink: !!raw.blink, tip: raw.tip == null ? null : raw.tip };
+}
+
+export function contributeCustomTabButtons(barKey, panel, tabs, mirror = null, worldView = null) {
   const slot = 'bar:' + barKey + ':end';
   Registry.contribute(slot, { id: 'custom_tabs', order: 2, render(host) {
     const group = document.createElement('span');
     group.className = 'shell-group';
     host.appendChild(group);
     const buttons = new Map();   // id → кнопка
-    const icons = new Map();     // id → { icon, src }
+    const icons = new Map();     // id → { key, src } — показанный значок
+    const looks = new Map();     // id → вид от badge.js | null
+    const badges = new Map();    // id → { tab, off } — подписка badge.js
     function toggle(id, e) {
       if (panel.shown && panel.has(CUSTOM_TAB, id)) { panel.close(CUSTOM_TAB + ':' + id); return; }
       panel.open(CUSTOM_TAB, id, { pin: !!(e && e.shiftKey), width: TAB_W });
+    }
+    function paint(x) {
+      const b = buttons.get(x.id);
+      if (!b) return;
+      const look = looks.get(x.id) || null;
+      const alt = look && look.icon ? x.icons.find((e) => e.name === look.icon) : null;
+      const icon = alt ? alt.icon : x.icon;
+      const was = icons.get(x.id);
+      if (!was || was.icon !== icon) {
+        if (was) releaseIconSrc(was.src);
+        const src = iconSrc(icon, DEFAULT_ICON);
+        icons.set(x.id, { icon, src });
+        b.setIcon(src.url, { raw: src.raw });
+      }
+      b.setColor(tabs.color(x.id));
+      if (look && look.ink) b.style.setProperty('--badge-ink', look.ink); else b.style.removeProperty('--badge-ink');
+      b.toggleAttribute('data-badge-ink', !!(look && look.ink));
+      if (look && look.background) b.style.setProperty('--badge-bg', look.background); else b.style.removeProperty('--badge-bg');
+      b.toggleAttribute('data-badge-bg', !!(look && look.background));
+      b.toggleAttribute('data-badge-blink', !!(look && look.blink));
+      b.setTip((look && pickText(look.tip)) || tabs.help(x.id) || tabs.title(x.id));
+    }
+    // badge.js вкладки: подписка на кадры модуля и на смену мира на экране; вкладка ушла или сменилась — отписка
+    function bindBadge(x) {
+      const had = badges.get(x.id);
+      if (had && had.tab === x) return;
+      if (had) had.off();
+      looks.delete(x.id);
+      if (!x.badge || !x.native || !mirror) { badges.delete(x.id); return; }
+      let alive = true, mod = null;
+      const offs = [];
+      const run = () => {
+        if (!alive || !mod) return;
+        const st = mirror.moduleFramesOf(x.module);
+        let look = null;
+        try { look = lookOf(mod.icon(st ? { i: st.i, p: st.p.slice() } : null, worldView ? worldView.active : null)); }
+        catch (e) { console.error('[badge.js ' + x.id + ']', e); }
+        looks.set(x.id, look);
+        paint(x);
+      };
+      badges.set(x.id, { tab: x, off: () => { alive = false; for (const f of offs) f(); } });
+      nativeModule('custom_tab_badge:' + x.id, () => tabs.badgeSource(x)).then((m) => {
+        if (!alive) return;
+        if (typeof m.icon !== 'function') throw new Error('badge.js: icon(state, view)?');
+        mod = m;
+        offs.push(mirror.watchModuleFrames(x.module, run));
+        if (worldView) offs.push(worldView.watch(run));
+        run();
+      }).catch((e) => console.error('[badge.js ' + x.id + ']', e));
     }
     function sync() {
       const ids = new Set();
@@ -346,18 +427,16 @@ export function contributeCustomTabButtons(barKey, panel, tabs) {
           b.dataset.customTab = x.id;
           buttons.set(x.id, b);
         }
-        const was = icons.get(x.id);
-        if (!was || was.icon !== x.icon) {
-          if (was) releaseIconSrc(was.src);
-          const src = iconSrc(x.icon, DEFAULT_ICON);
-          icons.set(x.id, { icon: x.icon, src });
-          b.setIcon(src.url, { raw: src.raw });
-        }
-        b.setColor(tabs.color(x.id));
-        b.setTip(tabs.help(x.id) || tabs.title(x.id));
+        bindBadge(x);
+        paint(x);
         group.appendChild(b);   // порядок — порядок реестра (order)
       }
-      for (const [id, b] of buttons) if (!ids.has(id)) { b.remove(); buttons.delete(id); releaseIconSrc((icons.get(id) || {}).src); icons.delete(id); }
+      for (const [id, b] of buttons) {
+        if (ids.has(id)) continue;
+        b.remove(); buttons.delete(id); releaseIconSrc((icons.get(id) || {}).src); icons.delete(id); looks.delete(id);
+        const had = badges.get(id);
+        if (had) { had.off(); badges.delete(id); }
+      }
       group.hidden = buttons.size === 0;
       pressed();
     }

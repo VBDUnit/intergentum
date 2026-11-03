@@ -96,6 +96,36 @@ class ToolTest(ToolStandCase):
         self.assertEqual(self.feed_texts(), ['summary of 4 chunk(s)'])
 
 
+class SecondRunTest(ToolStandCase):
+    """ТЗ контракта вызова §4 (трасса yukon: четыре запуска с шагом 5 с — четыре служебные комнаты): пока ленту жмут,
+    тул отвечает «сжатие уже идёт» и второго не запускает; решение неделимо со счётчиком идущих."""
+
+    async def test_the_tool_refuses_while_the_same_feed_is_compressed(self):
+        self.fill()
+        samples.GATE['open'].clear()
+        first = asyncio.ensure_future(self.call(self.root, policy='tiny'))
+        self.assertTrue(await self.wait_for(lambda: len(samples.CALLS) == 1, 5), 'первое сжатие дошло до модели')
+        second = await self.call(self.root, policy='tiny')
+        self.assertIn('is already running — a second one is not started', second)
+        self.assertEqual(len(samples.CALLS), 1, 'второе не дошло до модели')
+        samples.GATE['open'].set()
+        self.assertIn('→', await first)
+        self.assertFalse(code('state').RUNNING.try_get(self.root)[0], 'после первого — снова можно')
+
+    async def test_the_claim_is_taken_before_any_wait(self):
+        """Два вызова подряд, без единого шага цикла между ними: второй уже видит первый."""
+        self.fill()
+        samples.GATE['open'].clear()
+        feed = code('feed')
+        first = asyncio.ensure_future(feed.compress_feed(self.root, policy='tiny', exclusive=True))
+        await asyncio.sleep(0)
+        with self.assertRaises(feed.CompressionRunningError):
+            await feed.compress_feed(self.root, policy='tiny', exclusive=True)
+        samples.GATE['open'].set()
+        await first
+        self.assertFalse(code('state').RUNNING.try_get(self.root)[0], 'счётчик вернулся к нулю')
+
+
 class MenuTest(ToolStandCase):
     async def test_state_only_for_agents_and_disabled_while_short_or_running(self):
         gui = code('public.gui')

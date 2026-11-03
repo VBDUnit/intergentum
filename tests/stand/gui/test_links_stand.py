@@ -196,8 +196,8 @@ class MessageAllTest(ReachCase):
         value = results()[request]['value']
         self.assertEqual(sorted(value['sent']), sorted([self.a.value, self.b.value]), results()[request])
         self.assertEqual(value['refused'], {'act_nope': 'activity_gone'})
-        for agent in (self.a, self.b):                    # письмо почтового тула: первой строкой — «от:» (27.10)
-            self.assertTrue(any(text.endswith('\nвсем привет') for text in self.texts(self.kernel, agent)),
+        for agent in (self.a, self.b):                    # письмо почтового тула без строки «от:» (ТЗ контракта вызова §3.2)
+            self.assertTrue(any(text == 'всем привет' for text in self.texts(self.kernel, agent)),
                             self.texts(self.kernel, agent))
 
 
@@ -267,6 +267,10 @@ class LinkIntentsTest(ReachCase):
         self.assertFalse(self.can_write(self.b, self.a))
         self.assertTrue(await self.until(lambda: any('send_message' in t for t in self.texts(self.kernel, self.a))),
                         self.texts(self.kernel, self.a))
+        self.assertEqual(sum('send_message' in t for t in self.texts(self.kernel, self.a)), 1,
+                         'отправителю — одна строка проекции, без письма gui')
+        self.assertFalse(any(self.a.value in t for t in self.texts(self.kernel, self.b)),
+                         'gui о новой связи не пишет')
         again = await self.finished('link_add', **{'from': self.a.value, 'to': self.b.value})
         self.assertEqual(again['value'], {'added': []}, 'уже можно — тул не зовётся')
 
@@ -278,10 +282,10 @@ class LinkIntentsTest(ReachCase):
         self.assertEqual(sorted(result['value']['added']),
                          sorted([f'{self.a.value}>{self.c.value}', f'{self.c.value}>{self.a.value}']))
         self.assertTrue(self.can_write(self.a, self.c) and self.can_write(self.c, self.a))
-        for agent in (self.a, self.c):
-            self.assertTrue(await self.until(lambda: any(t.endswith(note) or (note + '\n\n') in t
-                                                         for t in self.texts(self.kernel, agent))),
-                            self.texts(self.kernel, agent))
+        for agent in (self.a, self.c):                   # одно сообщение — проекция графов с текстом человека
+            texts = lambda: self.texts(self.kernel, agent)
+            self.assertTrue(await self.until(lambda: any(note in t for t in texts())), texts())
+            self.assertEqual(sum(note in t for t in texts()), 1, texts())
         removed = await self.finished('link_remove', **{'from': self.a.value, 'to': self.c.value})
         self.assertEqual(removed['status'], 'done', removed)
         self.assertEqual(len(removed['value']['removed']), 2, removed)

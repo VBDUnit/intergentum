@@ -313,6 +313,13 @@ body { background: var(--app-bg); }
 .shell-btn--toggle[data-tone][aria-pressed='true']:hover { color: var(--app-bg); background: oklch(var(--tone-l-hi) var(--tone-c) var(--tone-h)); }
 .shell-btn--toggle[data-tone='own'][aria-pressed='true'] { background: oklch(from var(--tone-src) var(--tone-l) var(--tone-c) h); }
 .shell-btn--toggle[data-tone='own'][aria-pressed='true']:hover { background: oklch(from var(--tone-src) var(--tone-l-hi) var(--tone-c) h); }
+/* вид кнопки вкладки модуля от её badge.js (custom-tabs.js): свой цвет значка, свой фон, мигание всей кнопкой —
+   поверх цвета группы и нажатого состояния */
+.shell-btn[data-badge-ink], .shell-btn[data-badge-ink]:hover, .shell-btn--toggle[data-badge-ink][aria-pressed='true'], .shell-btn--toggle[data-badge-ink][aria-pressed='true']:hover { color: var(--badge-ink); }
+.shell-btn[data-badge-bg], .shell-btn[data-badge-bg]:hover, .shell-btn--toggle[data-badge-bg][aria-pressed='true'], .shell-btn--toggle[data-badge-bg][aria-pressed='true']:hover { background: var(--badge-bg); }
+.shell-btn[data-badge-blink] { animation: badge-blink 1.2s ease-in-out infinite; }
+@keyframes badge-blink { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .shell-btn[data-badge-blink] { animation: none; } }
 /* постоянный режим (двойной щелчок / двойное нажатие клавиши): точка в углу нажатой кнопки */
 .shell-btn--toggle { position: relative; }
 .shell-btn--toggle[data-keep]::after { content: ''; position: absolute; right: 3px; top: 3px; width: 6px; height: 6px;

@@ -64,6 +64,26 @@ class CreateTest(CreateAgentCase):
         info = self.acts.kernel_get_activity_info_atomic(agent)
         self.assertEqual(info.emitter_id, outcome.activity_id, 'эмиттер агента — активность create_agent (110 §5)')
 
+    async def test_task_is_signed_by_the_caller_not_by_the_tool(self):
+        """ТЗ контракта вызова §3.1: автор задачи — тул `create_agent` (умирает сразу), подпись отправителя для модели —
+        тот, кто его вызвал (`inference.from`); вызвало окно (`inference.hide_from` на нём) — подписи нет."""
+        await self.create(('role', 'coding'), ('task', 'fix the bug'))
+        [agent] = self.agents_created()
+        task = self.feed(agent)[-1]
+        self.assertEqual(meta(task, 'inference.from'), self.root.value)
+        self.assertIsNone(meta(task, 'inference.hide_from'))
+
+    async def test_task_from_the_window_is_not_signed(self):
+        from kernel.entities.meta import AREA_GLOBAL
+        from tests.stand.roles._support import as_module
+        with as_module('tester'):
+            self.acts.kernel_get_activity_atomic(self.root).meta.set(AREA_GLOBAL, 'inference.hide_from', True)
+        await self.create(('role', 'coding'), ('task', 'fix the bug'))
+        [agent] = self.agents_created()
+        task = self.feed(agent)[-1]
+        self.assertTrue(meta(task, 'inference.hide_from'))
+        self.assertIsNone(meta(task, 'inference.from'))
+
     async def test_without_task_the_agent_is_silent(self):
         await self.create(('role', 'coding'))
         [agent] = self.agents_created()

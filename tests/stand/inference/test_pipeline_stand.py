@@ -83,7 +83,7 @@ class GateTest(InferenceStandCase):
         gate.append(True)
         await self.settle(agent, 2)
         last = self.request()['messages']
-        self.assertEqual([m['content'] for m in last[-2:]], ['[результат тула waiting]\ntool result', 'queued'],
+        self.assertEqual([m['content'] for m in last[-2:]], ['[result of tool waiting]\ntool result', 'queued'],
                          'результат тула и очередь — одним махом, в порядке ленты')
 
     async def test_a_feed_ending_with_the_assistant_is_not_sent(self):
@@ -99,7 +99,8 @@ class GateTest(InferenceStandCase):
         # Автор стартового сообщения без явного — сама активность (ядро, приложение к ТЗ 1.10 §4): задача — от создателя.
         agent = self.agent(start_messages=(Message((TextChunk('task'),), author=self.root),))
         await self.settle(agent)
-        self.assertEqual(self.request()['messages'][-1]['content'], 'task')
+        self.assertEqual(self.request()['messages'][-1]['content'], f'From: {self.root.value}\ntask',
+                         'задача от создателя — с подписью отправителя (ТЗ контракта вызова §3.1)')
 
 
 class StreamTest(InferenceStandCase):
@@ -231,7 +232,7 @@ class LockTest(InferenceStandCase):
         await self.quiet()
         self.assertEqual(len(self.requests), 2)
         self.assertEqual([m['content'] for m in self.request()['messages'][-2:]],
-                         ['[результат тула first]\nfirst result', '[результат тула second]\nsecond result'],
+                         ['[result of tool first]\nfirst result', '[result of tool second]\nsecond result'],
                          'вызовов в нативном поле не было — результаты текстом с префиксом')
 
     EXTRA = {'portion_delay_sec': 0.05}
