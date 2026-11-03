@@ -44,7 +44,9 @@ async def body(target_activity_id='', policy=''):
     if refusal is not None:
         return refusal
     try:
-        report = await feed.compress_feed(target, policy=(policy or '').strip() or None)
+        report = await feed.compress_feed(target, policy=(policy or '').strip() or None, exclusive=True)
+    except feed.CompressionRunningError:
+        return texts.refusal('running', target=target.value)
     except ActivityNotFoundError:
         return texts.refusal('gone', target=target.value)
     except (catalog.PolicyNotFoundError, model.PolicyError, FeedRangeError) as error:
