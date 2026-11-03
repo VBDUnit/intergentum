@@ -148,6 +148,19 @@ ToolLaunchParams('graph_io', {graph}))` — корень комнаты `graph_i
 `static_graph` — его тело возвращает как свой ответ. **Первый шаг кода** — стенд: правило ядра об эмиттере комнаты
 (`_door_emitter`) пускает комнату из тела тула с эмиттером «сам этот тул».
 
+## 4а. Утверждения над описанием графа *(письма головной сессии 03.11; решение владельца 03.11)*
+
+Граница безопасности графа — право на `static_graph` в роли; ограничивают его аргумент `graph` утверждения модуля по
+разобранному графу. Разбор — тот же `description.parse`, что у тула. Разобранный вид — `nodes` (`name`, `kind` agent /
+program, у агента `role`, `additional_roles`, `prompt`, `task`, у программы `tool`, `script`, `description`, у всех
+`out`, `in`, `isolated`, `reaches_graph`), `links` (направленные: `from`, `to`, `from_kind`, `to_kind` agent / program
+/ graph, `mutual`, `description`), `program_cycle`. Утверждения (все синхронные):
+`graphs.is_graph`, `graphs.as_graph(inner)`, `graphs.nodes_count_in_range(kind, min, max)`, `graphs.each_node(kind,
+inner)`, `graphs.at_least_n_nodes(kind, n, inner)`, `graphs.at_most_n_nodes(kind, n, inner)`,
+`graphs.links_count_in_range(from_kind, to_kind, mutual, min, max)`, `graphs.each_link(…, inner)`,
+`graphs.at_least_n_links(…, n, inner)`, `graphs.at_most_n_links(…, n, inner)`. Необязательного `where` нет (узловой
+параметр у утверждений не бывает необязательным) — «для не более чем N … выполняется условие» — `at_most_n_*`.
+
 ## 5. Навык `how_to_make_static_graph`
 
 `modules/graphs/.skills/how_to_make_static_graph/SKILL.md` — только инструкция, `tool-grants` пуст:
