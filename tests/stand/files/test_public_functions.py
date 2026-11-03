@@ -158,8 +158,8 @@ class LargeRealFileTest(FilesStandCase):
 
 class BinaryPublicFunctionsTest(FilesStandCase):
     async def test_a_real_file_is_not_read_whole_by_an_act(self):
-        """Настоящий файл — дверью ядра «чанк из файла»: актом читается только шапка для распознавания, тело поднимает
-        менеджер блоков (без второй копии байтов в ОЗУ)."""
+        """Настоящий файл — дверью ядра «чанк из файла»: тип распознаётся по шапке самого чанка (письмо GUI 03.11),
+        тело поднимает менеджер блоков — актом файл целиком не читается (без второй копии байтов в ОЗУ)."""
         path = os.path.join(self.workspace, 'pf_big.bin')
         data = bytes(range(256)) * 400
         with open(path, 'wb') as handle:
@@ -177,8 +177,7 @@ class BinaryPublicFunctionsTest(FilesStandCase):
                                                                                path)
         self.assertEqual(bytes(await chunk.read_all_async()), data)
         self.assertEqual(chunk.visible_name, 'pf_big.bin')
-        self.assertTrue(sizes, 'шапка читается актом')
-        self.assertLess(max(sizes), len(data), f'тело актом не читается целиком: {sizes}')
+        self.assertLess(max(sizes, default=0), len(data), f'тело актом не читается целиком: {sizes}')
 
     async def test_round_trip_both_forms(self):
         path = os.path.join(self.workspace, 'pf_round.bin')

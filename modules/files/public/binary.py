@@ -47,11 +47,6 @@ def _named(path):
     return feed.chunk_identifier(parts[-1], path)
 
 
-def _probe(head):
-    """Шапка файла → бинарный чанк для ручки распознавания (анализаторы смотрят только на шапку: 043 §7а)."""
-    return state.CTX.kernel_create_binary_chunk_from_bytes_atomic(bytes(head[:state.SETTINGS.binary.probe_size]))
-
-
 def _answer(detection):
     """`ContentTypeDetection` → `(подсказка | None, ((подсказка, расширения, анализатор), …), неоднозначно)`."""
     candidates = tuple((c.content_type, c.extensions, c.analyzer) for c in detection.candidates)
@@ -93,12 +88,30 @@ def read_binary_file_pf(path):
             detection = state.CTX.kernel_detect_content_type_or_ambiguity_non_atomic(chunk, extension)
             return state.CTX.kernel_copy_chunk_atomic(chunk, type_hint=detection.content_type, extension=extension,
                                                       identifier=identifier)
-    elif where.volume is None and found.size > state.SETTINGS.binary.max_size:
+    return _typed_non_atomic(_untyped_chunk_non_atomic(target, found, where))
+
+
+def _untyped_chunk_non_atomic(target, found, where):
+    """Синхронно: файл → бинарный чанк без подсказки типа (байтами в пределах `[binary].max_size`)."""
+    if where.volume is None and found.size > state.SETTINGS.binary.max_size:
         raise OSError(errno.EFBIG, f'the file is {found.size} bytes, above the {state.SETTINGS.binary.max_size}-byte '
-                                   f'ceiling of the synchronous form: read it with read_binary_file_pf_async', target)
+                                   f'ceiling of the synchronous form: use read_binary_file_pf_async / '
+                                   f'detect_binary_content_type_pf_async', target)
     data = _sync(act_names.FS_BINARY_READ_ACT_NAME, target, 0, found.size)
-    detection = state.CTX.kernel_detect_content_type_or_ambiguity_non_atomic(_probe(data), _named(target)[1])
-    return _chunk_of(target, data, detection.content_type)
+    return _chunk_of(target, data, None)
+
+
+def _typed_non_atomic(chunk):
+    """Тип — по самому чанку (анализаторы видят его шапку — сколько её держит ядро, `block_header_size`; 043 §7а),
+    подсказка — копией на том же блоке (байты не копируются)."""
+    detection = state.CTX.kernel_detect_content_type_or_ambiguity_non_atomic(chunk, chunk.extension)
+    return _retyped(chunk, detection.content_type)
+
+
+def _retyped(chunk, content_type):
+    if content_type is None:
+        return chunk
+    return state.CTX.kernel_copy_chunk_atomic(chunk, type_hint=content_type)     # видимое имя — то же (ядро)
 
 
 async def read_binary_file_pf_async(path):
@@ -133,25 +146,38 @@ async def read_chunk(target, found):
             detection = await state.CTX.kernel_detect_content_type_or_ambiguity_async(chunk, extension)
             return state.CTX.kernel_copy_chunk_atomic(chunk, type_hint=detection.content_type, extension=extension,
                                                       identifier=identifier)
+    chunk = await _untyped_chunk(target, found, where)
+    detection = await state.CTX.kernel_detect_content_type_or_ambiguity_async(chunk, chunk.extension)
+    return _retyped(chunk, detection.content_type)
+
+
+async def _untyped_chunk(target, found, where):
+    """Файл → бинарный чанк без подсказки: виртуальный том — байтами (том и так в ОЗУ); настоящий файл — дверью ядра
+    «чанк из файла» (большой — ссылкой без копии). Тип распознаётся уже по нему — анализаторы видят шапку чанка,
+    сколько её держит ядро (`block_header_size`), а не свою пробу модуля (письмо GUI 03.11: docx → zip)."""
     if where.virtual:
         data = await _async(act_names.FS_BINARY_READ_ACT_NAME, target, 0, found.size)
-        detection = await state.CTX.kernel_detect_content_type_or_ambiguity_async(_probe(data), _named(target)[1])
-        return _chunk_of(target, data, detection.content_type)
+        return _chunk_of(target, data, None)
     router.gate_real(where, False)
-    head = await _async(act_names.FS_BINARY_READ_ACT_NAME, target, 0, state.SETTINGS.binary.probe_size)
     identifier, extension = _named(target)
-    detection = await state.CTX.kernel_detect_content_type_or_ambiguity_async(_probe(head), extension)
-    return await state.CTX.kernel_create_binary_chunk_from_file_async(where.path, type_hint=detection.content_type,
-                                                                     extension=extension, identifier=identifier)
+    return await state.CTX.kernel_create_binary_chunk_from_file_async(where.path, extension=extension,
+                                                                     identifier=identifier)
 
 
 # --- тип контента ---
 
 def detect_binary_content_type_pf(path):
+    """Синхронно: тип по шапке чанка файла (файл — байтами в пределах `[binary].max_size`, больше — форма `_async`)."""
     target = canonical(path)
-    _not_dir(target, _sync(act_names.FS_FILE_INFO_ACT_NAME, target))
-    head = _sync(act_names.FS_BINARY_READ_ACT_NAME, target, 0, state.SETTINGS.binary.probe_size)
-    return _answer(state.CTX.kernel_detect_content_type_or_ambiguity_non_atomic(_probe(head), _named(target)[1]))
+    found = _sync(act_names.FS_FILE_INFO_ACT_NAME, target)
+    _not_dir(target, found)
+    where = router.target_of(target)
+    if where.place is not None:
+        hit = _feed_chunk(where, target)
+        if hit is not None:
+            return _answer(state.CTX.kernel_detect_content_type_or_ambiguity_non_atomic(hit[0], hit[1]))
+    chunk = _untyped_chunk_non_atomic(target, found, where)
+    return _answer(state.CTX.kernel_detect_content_type_or_ambiguity_non_atomic(chunk, chunk.extension))
 
 
 async def detect_binary_content_type_pf_async(path):
@@ -160,10 +186,15 @@ async def detect_binary_content_type_pf_async(path):
 
 
 async def content_type(target, found):
-    """Ядро: шапка файла → `ContentTypeDetection` ручкой менеджера (публичная функция и утверждение)."""
+    """Ядро: файл → `ContentTypeDetection` ручкой менеджера по шапке чанка файла (публичная функция и утверждение)."""
     _not_dir(target, found)
-    head = await _async(act_names.FS_BINARY_READ_ACT_NAME, target, 0, state.SETTINGS.binary.probe_size)
-    return await state.CTX.kernel_detect_content_type_or_ambiguity_async(_probe(head), _named(target)[1])
+    where = router.target_of(target)
+    if where.place is not None:
+        hit = _feed_chunk(where, target)
+        if hit is not None:
+            return await state.CTX.kernel_detect_content_type_or_ambiguity_async(hit[0], hit[1])
+    chunk = await _untyped_chunk(target, found, where)
+    return await state.CTX.kernel_detect_content_type_or_ambiguity_async(chunk, chunk.extension)
 
 
 # --- запись чанка ---
