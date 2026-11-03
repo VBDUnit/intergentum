@@ -216,7 +216,7 @@ class Detector:
             named = dialects.decode_xml_function_name_tag(stripped, known, budget, self._nesting)
             if named is not None:
                 return 'xml_function', [named]
-            return 'xml', [dialects.decode_xml_generic(stripped, known, budget)]
+            return 'xml', [dialects.decode_xml_generic(stripped, known, budget, self._nesting)]
         if _PYTHON_CALL.match(stripped):
             return 'python', pycall.decode_many(stripped, budget, self._nesting)
         raise ParseFailure(FAIL_SYNTAX, 'формат не узнан')
@@ -426,7 +426,8 @@ class Detector:
                 continue
             stop = close + len(name) + 3
             try:
-                items = [dialects.decode_xml_generic(text[at:stop], known, StepBudget(self._region_steps))]
+                items = [dialects.decode_xml_generic(text[at:stop], known, StepBudget(self._region_steps),
+                                                       self._nesting)]
             except ParseFailure:
                 continue
             span = (at, stop)
