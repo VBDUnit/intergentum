@@ -486,10 +486,11 @@ critical = false
 [graphs.files]
 ".gui/rights/graphs.yaml" = "6fa7a1babd01b375666891c1a399b7e2"
 ".gui/tool_views/node/view.toml" = "f4b265dc39459e3a520eea89a54c0c5f"
-".skills/how-to-make-static-graph/SKILL.md" = "fda3e44b545d8eab9d4633ddbc746a0d"
+".skills/how-to-make-static-graph/SKILL.md" = "de698ee7363749276808d101356abd27"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "channels.py" = "3b3b828f9a5082836a203ef35a5f48ed"
-"common.py" = "4d35a9411c8c598c8087acc0727ce413"
+"common.py" = "458d0eef90183575ca92f3d4f3dffa99"
+"composition.py" = "41ca9cf73aef18e933e3973e22ecafe9"
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "handlers/feeds.py" = "c8bff00cde9e3f32fd254161844a95a2"
 "main.py" = "63df88037b374588c54d4c084e873c6f"
@@ -500,8 +501,8 @@ critical = false
 "texts.py" = "4d8071deb90eec0c513be2d1a6329f5c"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/edges.py" = "ae53570aceb7cdd46df5e51767d227f3"
-"tools/graph.py" = "8ed1ed71c9fb7fd8619543cffe540b1f"
-"tools/node.py" = "05ff7728aaa3e08cba6e29ad038d1c1b"
+"tools/graph.py" = "53bb2feabf91104858323c6b89070010"
+"tools/node.py" = "c997e145036bc849d7019d7fe66b764f"
 
 [gui]
 critical = true

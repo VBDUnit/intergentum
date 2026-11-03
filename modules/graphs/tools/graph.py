@@ -14,16 +14,16 @@
 `static_graph`: комната дверью ядра `kernel_create_tool_room_atomic` с корнем `graph_io`; ответ комнаты пересылка кладёт
 в ленту `static_graph` — он и становится ответом тула.
 
-Снапшот-контракт — РЕСТАРТ со сверкой: состав графа (имя → id) — отметкой `tool_state` в своей ленте; есть — узлы не
-создаются заново, корень продолжает маршрутизацию."""
+Снапшот-контракт — РЕСТАРТ со сверкой: состав графа (имя → id) — сообщением состояния `graphs: graph` в своей ленте
+(`composition.py`); есть — узлы не создаются заново, корень продолжает маршрутизацию."""
 from kernel.activities.errors import ActivityNotFoundError
 from kernel.entities.activity import AgentActivityParams, RoomActivity, ToolLaunchParams
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
-from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
+from kernel.entities.meta import AREA_GLOBAL
 from kernel.modules import FUNCTION_ASYNC
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
-from modules.graphs import common, state, texts
+from modules.graphs import common, composition, state, texts
 from modules.graphs.common import argument
 from modules.graphs.tools import edges, node
 
@@ -31,7 +31,6 @@ SELF = '{{self}}'
 IDLE_KEY = 'idle_guard.inactivity_expected'
 CREATE_AGENT = 'create_agent'
 ROLES_BUILD = 'roles_build'
-COMPOSITION_KEY = 'tool_state'
 GRAPH_IO = 'graph_io'
 STATIC_GRAPH = 'static_graph'
 NODE_TOOLS = tuple(descriptor['name'] for descriptor, _body in node.TOOLS)
@@ -150,9 +149,7 @@ async def _node(me_activity, item):
     await node.grant_self(me_activity, item['node'])
     arguments = tuple((key, str(value)) for key, value in _node_arguments(item).items())
     text = ctx.kernel_generate_tool_call_text_atomic(item['node'], arguments)
-    message = Message((TextChunk(text),), author=me_activity.id)
-    message.meta.set(AREA_SEMILOCAL, COMPOSITION_KEY, {'node': item['name']})
-    call_id = ctx.kernel_add_message_atomic(me_activity.id, message)
+    call_id = ctx.kernel_add_message_atomic(me_activity.id, Message((TextChunk(text),), author=me_activity.id))
     messages = ctx.kernel_get_feed_snapshot_non_atomic(me_activity.id).messages
     ids = [item.id for item in messages]
     after = messages[ids.index(call_id) + 1] if call_id in ids and ids.index(call_id) + 1 < len(ids) else None
@@ -160,21 +157,6 @@ async def _node(me_activity, item):
         raise GraphError(texts.text('graph_node_not_started', name=item['name'],
                                     reason=node.text_of(after) if after is not None else '—'))
     return after.author
-
-
-def _composition(me_activity):
-    for message in state.CTX.kernel_get_feed_snapshot_non_atomic(me_activity.id).messages:
-        for key, value in message.meta:
-            if key.name == COMPOSITION_KEY and key.owner == common.MODULE and isinstance(value, dict) \
-                    and 'graph' in value:
-                return {name: common.parse_id(raw)[0] for name, raw in value['graph'].items()}
-    return None
-
-
-def _remember(me_activity, created):
-    message = Message((TextChunk(texts.text('graph_created', count=len(created))),), author=me_activity.id)
-    message.meta.set(AREA_SEMILOCAL, COMPOSITION_KEY, {'graph': {name: value.value for name, value in created.items()}})
-    state.CTX.kernel_add_message_atomic(me_activity.id, message)
 
 
 async def _compensate(created):
@@ -211,6 +193,7 @@ async def _build(me_activity, graph):
             if sender is None or target is None:
                 raise GraphError(texts.text('graph_node_gone', name=first if sender is None else second))
             await edges.connect(sender, target, description, edges.SEND)
+        composition.write_graph(me_activity.id, created)       # до задач: узлы читают имена соседей отсюда
         for name, item in names.items():
             if not item.get('node') and item.get('task'):
                 state.CTX.kernel_add_message_atomic(created[name], Message((TextChunk(str(item['task'])),),
@@ -218,7 +201,6 @@ async def _build(me_activity, graph):
     except (GraphError, ValueError, common.RolesMissing):
         await _compensate(created)
         raise
-    _remember(me_activity, created)
     state.CTX.kernel_notify_atomic(SEVERITY_INFO, 'graphs.created', {
         'root': me_activity.id.value, 'nodes': {name: value.value for name, value in created.items()},
         'links': len(pairs)})
@@ -235,7 +217,7 @@ def _targets_of_root(me_activity, created):
 
 async def graph_io(graph, task=None):
     me_activity = common.me()
-    created = _composition(me_activity)
+    created = composition.read_graph(me_activity.id)
     if created is None:
         try:
             created = await _build(me_activity, graph)
@@ -287,13 +269,14 @@ META = (('only_direct_resolution', True),)
 NODES_RU = ('Узлы: агент (role — роль, prompt — свой промпт, task — задача); script_node_python_simple — Python для '
             'расчётов и разбора текста; script_node_python — Python с пакетами из каталога, без доступа к машине; '
             'script_node_python_full — настоящий Python, полный доступ к машине. Узел-программа получает письмо '
-            'переменными message и sender, ответ — первой строкой адресат, дальше текст, либо одна строка — ответ '
-            'отправителю.')
+            'переменными message, sender и addresses (имя узла → id, корень — self), ответ — первой строкой id '
+            'адресата (addresses["имя"]), дальше текст, либо одна строка — ответ отправителю.')
 NODES_EN = ('Nodes: an agent (role — a role, prompt — an own prompt, task — a task); script_node_python_simple — Python '
             'for calculations and text parsing; script_node_python — Python with packages from the catalogue, without '
             'access to the machine; script_node_python_full — real Python, full access to the machine. A program node '
-            'gets the letter as variables message and sender; the answer — the addressee on the first line, then the '
-            'text, or one line — the answer to the sender.')
+            'gets the letter as variables message, sender and addresses (node name → id, the root is self); the '
+            'answer — the addressee id on the first line (addresses["name"]), then the text, or one line — the '
+            'answer to the sender.')
 FORMAT_RU = ('Пример:\nnodes:\n  - name: analyst\n    role: analyst\n  - name: upper\n    node: '
              'script_node_python_simple\n    script: message.upper()\nlinks:\n  - between: ["{{{self}}}", analyst]\n    '
              'direction: both\n    description: задача и ответ')

@@ -32,9 +32,10 @@ it once in YAML, `static_graph` builds it in its own room, sends your task in, a
 ## Nodes
 
 - Agent: `role` (a role name) and/or `prompt` (its own instructions), optional `task`.
-- `script_node_python_simple`: Python for calculations and text parsing. The letter arrives as `message` (text) and
-  `sender` (id). The result: one line — the answer to the sender; several lines — the first line is the addressee id,
-  the rest is the text.
+- `script_node_python_simple`: Python for calculations and text parsing. The letter arrives as `message` (text),
+  `sender` (id) and `addresses` — whom the node may write to: node name from your description → id, the graph itself
+  is `self`. The result: one line — the answer to the sender; several lines — the first line is the addressee id
+  (`addresses["review"]`, `addresses["self"]`), the rest is the text.
 - `script_node_python`: the same with packages from the catalogue, no access to the machine.
 - `script_node_python_full`: real Python with full access to the machine.
 
@@ -64,6 +65,6 @@ links:
 ## Traps
 
 - Two program nodes writing to each other loop forever — nobody stops them. Put an agent or a stop rule between.
-- A program node answers its sender unless the first line names another addressee; it can write only where a link
-  allows.
+- A program node answers its sender unless the first line names another addressee; `addresses` lists only the nodes
+  a link lets it write to — a name missing there is a link you did not draw.
 - A link the node needs but you did not draw is simply refused — check the arrows before launching.

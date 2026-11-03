@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # инференс: семейства протоколов, диалекты, заявки бюджетов
-tz = "inference_families"                        # ТЗ_inference_families, этапы Э0–Э8
+area = "modules"                                  # graphs: tool_state по канону, addresses
+tz = "module_graphs"                              # письмо сессии канона 03.11

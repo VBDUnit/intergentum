@@ -34,6 +34,23 @@ class GraphTest(GraphsStandCase):
                          if self.acts.kernel_activity_exists_atomic(outcome.activity_id) else outcome)
         self.assertTrue(self.notifications(self.kernel, code='graphs.created'))
 
+    async def test_program_addresses_the_graph_by_name(self):
+        """Программа выбирает адресата по имени из `addresses`: корню — `self`, соседу — его имя из описания."""
+        await self.grant_root('script_node_python_simple')
+        graph = (
+            'nodes:\n'
+            '  - name: first\n    node: script_node_python_simple\n    script: "{addresses[second]}\\n{message}+1"\n'
+            '  - name: second\n    node: script_node_python_simple\n    script: "{addresses[self]}\\n{message}+2"\n'
+            'links:\n'
+            '  - between: ["{{self}}", first]\n    direction: forward\n    description: задача\n'
+            '  - between: [first, second]\n    direction: forward\n    description: дальше\n'
+            '  - between: [second, "{{self}}"]\n    direction: forward\n    description: ответ\n')
+        outcome = await self.tool(self.root, 'graph_io', (('graph', graph), ('task', 'x')))
+        self.assertEqual(outcome.text, 'x+1+2', outcome)
+        names = set(self.runs[0]['addresses'])
+        self.assertEqual(names, {'second'})
+        self.assertEqual(set(self.runs[1]['addresses']), {'self'})
+
     async def test_static_graph_in_own_room(self):
         await self.grant_root('script_node_python_simple')
         outcome = await self.tool(self.root, 'static_graph', (('graph', GRAPH), ('task', 'мир')))
