@@ -5,7 +5,7 @@
 
 [files]
 "docs_ru/canon/architecture/kernel/APPENDIX_pause_aware_tools.md" = "262b444f5dff9aa9b265fec77204068c"
-"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "0340cb6bbad507e686cd9be297027cf4"
+"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "717a63cbc556d9c404b3c92f068004f7"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "1d6c5949dd22f8d7cb86f76cc0ebe6bf"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "3c2255e266bb7a9f0b39a8892e5f317a"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "fa40b24158bf7c9c0e8ffb1976951340"
@@ -56,8 +56,9 @@
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "a097cc0b7dfe855a3486dc39d5e0fc29"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "2e16814db4edc1ba336d02863e3c2a2c"
-"docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "8fc487e5b9cc6f039895c9e4c5e7ae82"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "6f9c332e5acb419236177b8bf1706de5"
+"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "223c12cd7726f10f063343778192e3ce"
+"docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "e5ed3bce8bbeabded18767dff80b875e"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "8c8bb7b5488e7b8d7d5e615f862383f9"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "5d69a2a691217ab65faae839e953c90c"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "64ab1b0b5fd465e5ca54e8368a9f441b"
@@ -109,7 +110,7 @@
 "docs_ru/canon/concept/kernel/concept_085_generation_sync.md" = "5b6b3bf62517cf490ad60c456ffb64a8"
 "docs_ru/canon/concept/kernel/concept_090_snapshots.md" = "992986ccccf9ca40e1f855b7d1869798"
 "docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "b7b3825225e7cd96bf9152258284cd7b"
-"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "b99ee214c446d8503b83aac40463283a"
+"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "a9cb1d1aed38875dbb694665d1c25599"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "ea928cdcb81892655c71685fdd8cf006"
 "docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "adaa6cb30d09c140a623ca1b44b725e1"
@@ -123,6 +124,7 @@
 "docs_ru/canon/concept/modules/concept_module_external_db.md" = "5e82949d14833d17888af3cec54113f2"
 "docs_ru/canon/concept/modules/concept_module_files.md" = "cb38890a0ec41c59fc05796a45ca2f4f"
 "docs_ru/canon/concept/modules/concept_module_forwarding.md" = "7d9eb52b21c7e3a355ffbf0f306bddf4"
+"docs_ru/canon/concept/modules/concept_module_graphics3d.md" = "735b785fc11b429762793853fd77015f"
 "docs_ru/canon/concept/modules/concept_module_graphs.md" = "2ef6b1286dea50da9b2c90a6fa55f902"
 "docs_ru/canon/concept/modules/concept_module_gui.md" = "b046df33a164cd776be011895a84802d"
 "docs_ru/canon/concept/modules/concept_module_hints.md" = "f57d91028b842d6312ee04edeefda7b7"
@@ -1099,3 +1101,8 @@ files = 155
 date = "2026-11-03"
 verdict = "v26.171: решение владельца 03.11 — safe_shell: аргумент paths у run_shell_command и правила доступа к файлам (как у TyphonHeavy) — канон приведён к коду"
 files = 155
+
+[[history]]
+date = "2026-11-03"
+verdict = "v26.172: решения владельца 03.11 — модуль трёхмерной графики graphics3d (концепция и архитектура, таймауты, 120 graphics3d.*); графы: записки агентам о связи (no_forward, inference.disable), gui «Связи» — писем gui не шлёт, backward у двусторонней"
+files = 157
