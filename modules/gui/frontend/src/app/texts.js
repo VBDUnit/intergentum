@@ -74,7 +74,7 @@ export const soundTexts = defineTexts('sound', {
   volume: { en: 'Volume', ru: 'Громкость' },
   off: { en: 'off', ru: 'выкл' },
   db: { en: 'dB', ru: 'дБ' },
-  // набор звуков (core/sound-level.js SoundSet)
+  // названия звуковых тем (core/sound-themes.js: `title` темы — ключ отсюда)
   setScifiRandom: { en: 'Sci-fi, random', ru: 'Скайфай-рандом' },
   setScifiSame: { en: 'Sci-fi, even', ru: 'Скайфай-одинаково' },
   setScifiTick: { en: 'Sci-fi, ticking', ru: 'Скайфай-тиканье' },

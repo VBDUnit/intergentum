@@ -13,7 +13,7 @@
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "06cb6435dcee903fc2f1e0fd1f395447"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "d2352c4229f698b42973dff680c515f8"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "cab3c8cc0608ac9430ab9366479781b1"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "5d97f2c05e07f7cc675c7d00dbc6209e"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "cfb3f0cd6af2cc7b7f2879e1408846a0"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "7bb8984ee4c8115be7e8b2080598a580"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "00f8fdda194d6f4e9b78a2556b27f802"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "636f049dc73f1996f3bb2ec0a1ad00ff"
@@ -76,7 +76,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "3f65b11a118bf907b04b0cb7c6d5d54f"
-"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "b2fce5617819ee3ca1845da7e5174e79"
+"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "f2d9a73075eeb8428c7bf27a03331cb9"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "dc5250e93e86a05377e0031606c35968"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "2f0df760f528637c30acadae035e2aae"
@@ -1078,4 +1078,9 @@ files = 155
 [[history]]
 date = "2026-11-03"
 verdict = "v26.167: решения владельца 03.11 — графы: узлы-команды command_node_shell_full и command_node_process (stdin/args, reply_with, вложения не видны); таймауты"
+files = 155
+
+[[history]]
+date = "2026-11-03"
+verdict = "v26.168: решение владельца 03.11 — 040 §6.3 дверь kernel_is_absolute_path_atomic; распознаватель: JSON внутри <function=…>, тег без >, пустое тело, пустой блочный скаляр YAML; foreign_arguments"
 files = 155
