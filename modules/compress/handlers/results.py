@@ -12,13 +12,16 @@
 `compress_chunks` политикой по умолчанию, отрендеренный промпт — контекст вызова (`{{chunk.meta.result_prompt}}` в
 шаблонах и параметрах политики). Сжатие идёт задачей модуля сжатия (акты — его, не тула). Пустой шаблон пометки — `[result].default_prompt` настроек. Ключ шаблона, которого нет
 среди аргументов тула, — WARNING `compress.result_prompt_bad_template` (раз на тул и шаблон) и ответ как есть.
-Политика не достигла целей или обёртка упала — ответ как есть (падение — доклад ядру). Ответ-сообщение (`Message`,
-с метой) и пустой ответ не жмутся: мету сообщения сжатие не переносит."""
+Политика не достигла целей или обёртка упала — ответ как есть (падение — доклад ядру). Ответ-сообщение (`Message`)
+жмётся, если вся его мета — глобальные ключи из `[result].carry_meta` (`import`, `export`, `source`: метки
+происхождения переезжают на сжатый ответ — решение владельца 03.11); иная мета — ответ как есть; пустой — как есть."""
 import asyncio
 import dataclasses
 
 from kernel.activities import ToolCreatePayload
 from kernel.entities.chunks import Chunk, TextChunk
+from kernel.entities.message import Message
+from kernel.entities.meta import AREA_GLOBAL
 from kernel.events import HandlerResult
 from kernel.notifications import SEVERITY_WARNING
 from kernel.render import RenderMissingKeyError, TextRenderError, TextRenderOptions
@@ -155,8 +158,29 @@ async def _compress_task(marked, chunks, arguments):
     return tuple(compressed) if report['success'] else None
 
 
+def _carried(message):
+    """Ответ-сообщение → `(чанки, переносимые метки)` или `None`. Сжатие переносит на сжатый ответ только глобальные
+    метки из `[result].carry_meta` (решение владельца 03.11: происхождение — `import` / `export` / `source` — не
+    теряется); у сообщения есть иная мета — не жмём, как прежде (мету вне списка сжатие не переносит)."""
+    wanted = {name.casefold() for name in state.SETTINGS.result.carry_meta}
+    carried = []
+    for key in message.meta.keys():
+        if key.area != AREA_GLOBAL or key.name not in wanted:
+            return None
+        carried.append((key.name, message.meta.get(AREA_GLOBAL, key.name)))
+    chunks = tuple(message.chunks_non_atomic())
+    return (chunks, tuple(carried)) if chunks else None
+
+
 async def _compress_answer(marked, answer, arguments):
-    chunks = _chunks(answer)
+    carried = ()
+    if isinstance(answer, Message):
+        found = _carried(answer)
+        if found is None:
+            return answer
+        chunks, carried = found
+    else:
+        chunks = _chunks(answer)
     if not chunks:
         return answer
     ctx = state.CTX
@@ -170,4 +194,11 @@ async def _compress_answer(marked, answer, arguments):
     except Exception as error:      # канон арх §8: падение обёртки — доклад и ответ как есть (тул не ломается)
         ctx.kernel_report_error_non_atomic(error, 'tool_body_error')
         return answer
-    return compressed if compressed is not None else answer
+    if compressed is None:
+        return answer
+    if isinstance(answer, Message):
+        result = Message(compressed, author=answer.author)
+        for name, value in carried:
+            result.meta.set(AREA_GLOBAL, name, value)
+        return result
+    return compressed
