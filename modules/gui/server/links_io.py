@@ -11,7 +11,8 @@
   (`roles_check_extend_tool_argument_limit` на тул отправки, который выбрал бы граф). Кандидаты — жители зоны окна.
 - **`link_add`** (Т) — «X пишет Y» (`forward`) или «X и Y общаются» (`both`): уже можно — ничего не зовёт; иначе один
   вызов тула пары лентой GUI-активности с недостающим направлением и описанием (текст человека или умолчание на языке
-  системы); после успеха — письма обоим агентам: сверху текст человека, ниже — кто кому и каким тулом.
+  системы). Агентам о связи пишет модуль графов (проекция «Каналы связи:» с этим описанием); gui писем не шлёт
+  (решение владельца 03.11: одно сообщение, не два).
 - **`link_remove`** (Т) — связь целиком: тул пары с `direction = both` и письма обоим, если было что снимать.
 
 Результат на экране приходит штатно: права изменились → фронтенд переспрашивает `message_targets` → линия."""
@@ -150,16 +151,8 @@ class LinkIntents:
                                                           ('description', description), ('direction', way)))
             if outcome.status != DONE:
                 return outcome.status, outcome.reason, outcome.text, None
-            if way == BOTH:
-                letters = [(x, texts.text('link_dialog', other=self._who(y, 'ins'), tool=self._send_tool(x, y, self._info))),
-                           (y, texts.text('link_dialog', other=self._who(x, 'ins'), tool=self._send_tool(y, x, self._info)))]
-            else:
-                s, t = ends
-                letters = [(s, texts.text('link_can_write', to=self._who(t, 'dat'), tool=self._send_tool(s, t, self._info))),
-                           (t, texts.text('link_can_be_written', who=self._who(s, 'nom')))]
-            # текст человека — сверху; получателю односторонней — только факт
-            await self._letters([(who, (note + '\n\n' + line) if note and (way == BOTH or who == ends[0]) else line)
-                                 for who, line in letters])
+            # писем нет (решение владельца 03.11): о новой связи агентам пишет модуль графов — тул пары; текст
+            # человека — в описании связи
             added = ([f'{x.value}>{y.value}'] if need_xy else []) + ([f'{y.value}>{x.value}'] if need_yx else [])
             return DONE, None, '', {'added': added}
         return self._tools._accept(command, job)

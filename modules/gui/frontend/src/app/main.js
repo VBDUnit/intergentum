@@ -155,7 +155,7 @@ const customTabs = createCustomTabs(mirror, commands);
 // шестерёнка вкладки модуля — его настройки (вкладка файла «settings:<модуль>»)
 defineCustomTabKind(panel, customTabs, mirror, { openSettings: (module) => panel.open('file', 'settings:' + module) });
 defineViewerKind(panel);   // вложение из ленты — просмотрщиком модуля во вкладке справа
-contributeCustomTabButtons('main', panel, customTabs);
+contributeCustomTabButtons('main', panel, customTabs, mirror, worldView);
 // Язык: по умолчанию — язык ядра (kernel_language); выбор пользователя — переключатель, просьба ядру — команда.
 const langKernel = createLangKernel(mirror, commands);
 contributeLangMenu('main', langKernel);

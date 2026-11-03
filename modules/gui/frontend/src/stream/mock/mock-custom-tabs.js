@@ -25,6 +25,9 @@ export const DEMO_MODULE = 'timeline_demo';
 const TAB = 'timeline';
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h18"/><path d="M7 8v8M12 6v12M17 9v6"/></svg>';
 
+const REC = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" fill="currentColor"/></svg>';
+const PLAY = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor"/></svg>';
+
 export function createMockCustomTabs() {
   const model = { paused: false, position: 0, length: 120, breakpoints: [] };
   const versions = {};
@@ -82,7 +85,10 @@ export function createMockCustomTabs() {
       return [{ id: `${DEMO_MODULE}.${TAB}`, module: DEMO_MODULE, tab: TAB, title: { ru: 'Перемотка', en: 'Timeline' },
         help: { ru: 'Пауза, перемотка, точки останова (образец вкладки модуля)', en: 'Pause, seek, breakpoints (module tab sample)' },
         icon: { mime: 'image/svg+xml', data: ICON }, order: 1, color: '#c08a2d', native: true,
-        source_url: 'src/stream/mock/mock-tab-timeline.js' }];
+        source_url: 'src/stream/mock/mock-tab-timeline.js',
+        // вид кнопки (badge.js): идёт — красная точка мигает; показ записи — зелёный «▶»
+        icons: [{ name: 'rec', icon: { mime: 'image/svg+xml', data: REC } }, { name: 'play', icon: { mime: 'image/svg+xml', data: PLAY } }],
+        badge: true, badge_url: 'src/stream/mock/mock-tab-timeline-badge.js' }];
     },
     // запись I-кадра: модель целиком
     recordI() {

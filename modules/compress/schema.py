@@ -30,6 +30,8 @@ class GuiSettings:
 @dataclasses.dataclass
 class ResultSettings:
     default_prompt: str = 'Keep what is needed for: {{context|the purpose of the call}}'
+    # Глобальные метки ответа-сообщения, которые сжатие переносит на сжатый ответ (решение владельца 03.11).
+    carry_meta: list[str] = dataclasses.field(default_factory=lambda: ['import', 'export', 'source'])
 
 
 @dataclasses.dataclass
