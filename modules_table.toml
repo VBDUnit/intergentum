@@ -542,13 +542,13 @@ critical = false
 critical = true
 
 [gui.files]
-"[rule]" = "a9033ccc3649b4b16657fbef6f2bcb33"
 ".gui/about.toml" = "d4df98a3a26681d6f7c698b2dee22da0"
 ".gui/activity_menu/finish.toml" = "33ba24230dc7e8a0395c06ac1322d075"
 ".gui/activity_settings/info.toml" = "e6884d1216708709c4bb8aa2e21904c8"
 ".gui/activity_settings/look.toml" = "45284a1240dd6ebe6f76c26c19fa4fcd"
 ".gui/subtitles/system.toml" = "e8573de7dc32f096a57e6c2d969295d9"
 ".gui/tool_views/ask_user/view.toml" = "7f81ff6875e84d06272e5bd0f72a723a"
+"[rule]" = "a9033ccc3649b4b16657fbef6f2bcb33"
 "acts/__init__.py" = "d398323cdcce7a89749370b0e8a1d4c3"
 "acts/browser.py" = "36c20f31d89118603c4d11c7d46acb6a"
 "contributions/__init__.py" = "0b293c09778a5c7aa496e294318d370f"
@@ -1042,6 +1042,7 @@ critical = true
 "tools/ask_user.py" = "68d9c3c53575cec40a71435b938dbe47"
 "tools/launch_gui.py" = "2139163353f6a158dbd32997293375fc"
 "tools/set_attention.py" = "82c319edc47b1ed77674127752a858a2"
+
 [hints]
 critical = false
 
@@ -1542,8 +1543,8 @@ critical = true
 ".gui/palettes/roles.toml" = "bd1aea0b958572f7fd038a49c6692a3b"
 ".gui/rights/roles.yaml" = "fd7ad10d4c3460dcec38dfb1ce651df2"
 ".gui/subtitles/roles.toml" = "5eba4e3e0e168ac008978e3181137efd"
-".roles/concierge.md" = "95cf08d4602d800d00f9716c951e68b6"
-".roles/skill_author.md" = "adade73c6f34fc5d487912adf0eedb48"
+".roles/concierge.md" = "c2c7642df2570199b78a94080d8e3e04"
+".roles/skill_author.md" = "9e7287befaa28d0f52d2623e5aff3595"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "assertions/names.py" = "484c46487d05a2fdd97b752654aeec33"
