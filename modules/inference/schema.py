@@ -89,6 +89,10 @@ class RenderSettings:
                                     'folder; pass them as tool arguments. Which tools can open them is said in the tool '
                                     'descriptions.')
     tools_heading: str = 'Available tools:'
+    tools_call_format: str = ('To call a tool, write the call by itself in your answer, exactly in this form: the line '
+                              '`tool: <name>`, then one line `<argument>: <value>` per argument; a value of several '
+                              'lines goes after `|-`, its lines indented by two spaces. Example:\n\n{example}\n\nNo '
+                              'tags and no JSON around the call.')
     converted_note: str = ('[Attention: this content was converted from its original format ({source}) to a supported '
                            'one ({target}).]')
 

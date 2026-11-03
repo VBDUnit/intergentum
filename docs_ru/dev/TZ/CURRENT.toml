@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # пути с диском Windows; починки распознавателя (решения владельца 03.11)
-tz = "windows_paths_recognizer"                  # дверь ядра в модулях; JSON в <function=>, пустой блочный скаляр
+area = "modules"                                  # модули доступа к сети и содержимому (03.11)
+tz = "modules_web_access"                         # ТЗ docs_ru/dev/TZ/TZ_modules_web_access.md

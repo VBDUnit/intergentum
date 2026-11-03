@@ -73,28 +73,8 @@ def _function_body(text, name, name_end, budget, defects, max_nesting):
     if body_end < 0:
         body_end = len(text)
         defects.append(Defect(MISSING_CLOSE_TAG, '</function>'))
-    arguments, found = _tag_arguments(text, name_end + 1, body_end, budget, NOTATION_QWEN)
-    if not arguments:
-        arguments, found = _json_body(text[name_end + 1:body_end], budget, max_nesting)
+    arguments, found = _body_arguments(text, name_end + 1, body_end, budget, NOTATION_QWEN, max_nesting)
     return name, arguments, tuple(defects) + found
-
-
-def _json_body(body, budget, max_nesting):
-    """Тело `<function=ИМЯ>` без параметров-тегов: пусто — вызов без аргументов; объект JSON — аргументы в чужой записи
-    (трасса porridge: Qwen3.8 пишет колею Qwen3-Coder с JSON внутри), хвост после объекта (`</parameter>`) — дефект;
-    иное — не вызов этой колеи (молча пустой вызов из непустого тела не выходит)."""
-    stripped = body.strip()
-    if not stripped:
-        return (), ()
-    if not stripped.startswith('{'):
-        raise ParseFailure(FAIL_SYNTAX, 'тело функции — не параметры и не объект JSON')
-    value, end, defects = loose_json.parse(stripped, 0, budget, max_nesting)
-    if not isinstance(value, dict):
-        raise ParseFailure(FAIL_SYNTAX, 'тело функции — не объект JSON')
-    found = list(defects) + [Defect(FOREIGN_ARGUMENTS)]
-    if stripped[end:].strip():
-        found.append(Defect(TRAILING_TEXT))
-    return tuple((str(key), item) for key, item in value.items()), tuple(found)
 
 
 def decode_xml_invoke(text, budget, max_nesting):
@@ -111,7 +91,7 @@ def decode_xml_invoke(text, budget, max_nesting):
     if body_end < 0:
         body_end = len(text)
         defects.append(Defect(MISSING_CLOSE_TAG, '</invoke>'))
-    arguments, found = _tag_arguments(text, tag_end + 1, body_end, budget, NOTATION_MINIMAX)
+    arguments, found = _body_arguments(text, tag_end + 1, body_end, budget, NOTATION_MINIMAX, max_nesting)
     defects.extend(found)
     if not name:
         raise ParseFailure(FAIL_NO_NAME)
@@ -163,7 +143,7 @@ def decode_mistral(text, budget, max_nesting):
     return calls
 
 
-def decode_xml_generic(text, known, budget):
+def decode_xml_generic(text, known, budget, max_nesting):
     """Теги с именем тула (Cline / Roo): `<ИМЯ><ключ>значение</ключ>…</ИМЯ>`; имя обязано быть известным."""
     stripped = text.strip()
     if not stripped.startswith('<'):
@@ -176,7 +156,7 @@ def decode_xml_generic(text, known, budget):
     if close < 0:
         close = len(stripped)
         defects.append(Defect(MISSING_CLOSE_TAG, f'</{name}>'))
-    arguments, found = _tag_arguments(stripped, i + 1, close, budget, NOTATION_TAG)
+    arguments, found = _body_arguments(stripped, i + 1, close, budget, NOTATION_TAG, max_nesting)
     return name, arguments, tuple(defects) + found
 
 
@@ -187,6 +167,75 @@ NOTATION_TAG = 'tag'
 _QWEN_OPEN = '<parameter='
 _MINIMAX_OPEN = '<parameter name='
 _PARAMETER_CLOSE = '</parameter>'
+
+
+def _body_arguments(text, i, end, budget, own, max_nesting):
+    """Тело XML-вызова любой из трёх обёрток → `(аргументы, дефекты)`: одна читалка на все (решения владельца 02.11 и
+    03.11). По порядку: параметры-теги в любой из трёх записей; строки `ключ="значение"` (трассы ibis и baku); объект
+    JSON (трасса porridge) — обе последние записи чужие всем трём обёрткам, дефект `foreign_arguments`; пустое тело —
+    вызов без аргументов; иное — не вызов (молча пустого вызова из непустого тела нет)."""
+    arguments, found = _tag_arguments(text, i, end, budget, own)
+    if arguments:
+        return arguments, found
+    body = text[i:end]
+    stripped = body.strip()
+    if not stripped:
+        return (), found
+    lines = _attribute_lines(body, budget)
+    if lines is not None:
+        return lines, found + (Defect(FOREIGN_ARGUMENTS),)
+    if not stripped.startswith('{'):
+        raise ParseFailure(FAIL_SYNTAX, 'тело вызова — не параметры, не строки ключ="значение" и не объект JSON')
+    value, stop, defects = loose_json.parse(stripped, 0, budget, max_nesting)
+    if not isinstance(value, dict):
+        raise ParseFailure(FAIL_SYNTAX, 'тело вызова — не объект JSON')
+    found = found + tuple(defects) + (Defect(FOREIGN_ARGUMENTS),)
+    if stripped[stop:].strip():
+        found += (Defect(TRAILING_TEXT),)          # хвост после объекта (`</parameter>`)
+    return tuple((str(key), item) for key, item in value.items()), found
+
+
+_KEY_HEAD = frozenset('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_')
+_KEY_TAIL = _KEY_HEAD | frozenset('0123456789')
+
+
+def _key_line(line):
+    """Строка открывает аргумент `ключ="…`: ключ (латиница, цифры, `_`, не с цифры), `=`, кавычка → `(ключ, начало
+    значения в строке)`; иначе `None`."""
+    head = len(line) - len(line.lstrip(' \t'))
+    j = head
+    if j >= len(line) or line[j] not in _KEY_HEAD:
+        return None
+    while j < len(line) and line[j] in _KEY_TAIL:
+        j += 1
+    if not line.startswith('="', j):
+        return None
+    return line[head:j], j + 2
+
+
+def _attribute_lines(body, budget):
+    """Аргументы строками `ключ="значение"`, по строке на начало аргумента; значение — до последней кавычки перед
+    следующей строкой-ключом или концом тела: переносы и кавычки внутри — его (как написала модель). Перед первой
+    строкой-ключом — только пробелы, иначе не эта запись (`None`); значение без закрывающей кавычки — обрыв."""
+    lines = body.split('\n')
+    starts = []
+    for index, line in enumerate(lines):
+        budget.charge()
+        found = _key_line(line)
+        if found is not None:
+            starts.append((index, found[0], found[1]))
+        elif not starts and line.strip():
+            return None
+    if not starts:
+        return None
+    arguments = []
+    for number, (index, key, offset) in enumerate(starts):
+        stop = starts[number + 1][0] if number + 1 < len(starts) else len(lines)
+        value = '\n'.join([lines[index][offset:]] + lines[index + 1:stop]).rstrip()
+        if not value.endswith('"'):
+            raise ParseFailure(FAIL_TRUNCATED, f'значение «{key}» без закрывающей кавычки')
+        arguments.append((key, value[:-1]))
+    return tuple(arguments)
 
 
 def _tag_arguments(text, i, end, budget, own):

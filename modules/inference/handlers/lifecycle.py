@@ -16,7 +16,9 @@
   открытые потоки — и те, к которым на паузе не пришло ни одной порции (арх §8б)."""
 from modules.inference import state
 from modules.inference.build import view
+from modules.inference.metrics import bank
 from modules.inference.pipeline import gate, phase, watchdog
+from modules.inference.providers import selection
 from modules.inference.pipeline.answer import TOKEN_RECEIVING_KEY
 from modules.inference.tools import finish_task
 
@@ -36,10 +38,18 @@ def on_all_modules_loaded(payload):
     ctx = state.CTX
     if state.WATCHDOG is None:
         state.WATCHDOG = ctx.kernel_spawn_task_non_atomic(watchdog.run, ctx, name='inference.watchdog')
+    ctx.kernel_spawn_task_non_atomic(warm_model_lists, ctx, name='inference.models_warm')
     found, _value = ctx.kernel_global_try_get_atomic(DEFAULT_PROVIDER_GLOBAL)
     if not found and state.PROVIDERS.default:
         ctx.kernel_global_set_atomic(DEFAULT_PROVIDER_GLOBAL, state.PROVIDERS.default)
     return None
+
+
+async def warm_model_lists(ctx):
+    """Списки моделей поставщиков — сразу после загрузки (решение владельца 03.11): окно модели нужно роли уже при
+    рождении первого агента. Неответ — WARNING опроса и память неудачи, как у опроса генерации."""
+    now = bank.now(ctx)
+    await selection.discover(ctx, selection.lists_to_warm(now), now, warm=True)
 
 
 def on_snapshot_loading(payload):

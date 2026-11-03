@@ -77,8 +77,13 @@ class CreateSession(ArchiveSession):
 
 def effectors(settings, normalize):
     """Конвертеры извлечения (по формату) → конвертеры сборки (по формату записи)."""
+    # Конвенция параметров извлекателей `converter_<тип>_extract` (решение владельца 03.11, ТЗ web_access §3.6):
+    # каждый понимает `with_images` и `max_images`. В архиве вложенных картинок нет — есть члены-файлы, каждый своим
+    # чанком (единицы не трогаются): параметры принимаются по конвенции и членов не отбирают.
+    # CANON-QUESTION: смысл with_images/max_images для архива (отбирать ли картинки-члены) — вопрос в отчёте захода.
     extract = (PASSWORD, Field('members', 'list', default=[]), Field('identifiers', 'list', default=[]),
-               Field('source', 'str', default=''))
+               Field('source', 'str', default=''), Field('with_images', 'bool', default=True),
+               Field('max_images', 'int', default=0))
     made = [Converter(name=f'converter_{normalize(fmt.hint)}_extract', session=ExtractSession,
                       output_types=(formats.MEMBER_HINT,), universality=UNIVERSAL_BINARY, routable=False,
                       lossy=False, execution=EXECUTION_POOL_ONLY, cost=100, max_duration=UNPACK_DURATION,

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Подставной модуль `net` для стенда модуля search: акт `net.http_client.request` по канону net §10 поверх «сети» в
+# памяти (web.py) — записанные страницы выдачи; живая сеть к поисковикам из среды разработки закрыта.
+
+[module]
+name = "net"
+priority = 1000

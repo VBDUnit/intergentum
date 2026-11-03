@@ -411,5 +411,37 @@ class LostArgumentsTest(DetectorCase):
         self.assertEqual(call.arguments, (('path', 'a.txt'), ('text', 'hello')))
 
 
+
+class AttributeLinesTest(DetectorCase):
+    """Запись аргументов строками `ключ="значение"` внутри XML-обёртки (трассы ibis и baku 03.11; решение владельца
+    03.11 — понимать её): одна общая читалка тела для всех трёх обёрток — теги-параметры, затем строки `ключ="…"`,
+    затем объект JSON; иное — не вызов, молча пустым не выходит."""
+
+    def check(self, text, arguments):
+        call = self.one(text)
+        self.assertEqual(call.name, 'write_file')
+        self.assertEqual(call.arguments, arguments)
+        self.assertIn(self.model.FOREIGN_ARGUMENTS, self.kinds(call))
+        return call
+
+    def test_name_tag_inside_tool_call_marker(self):
+        self.check('Пробую:\n\n<tool_call>\n<write_file>\npath="a.txt"\ntext="x"\n</write_file>',
+                   (('path', 'a.txt'), ('text', 'x')))
+
+    def test_name_tag_without_marker(self):
+        self.check('<write_file>\npath="a.txt"\ntext="x"\n</write_file>', (('path', 'a.txt'), ('text', 'x')))
+
+    def test_function_wrapper(self):
+        self.check('<tool_call>\n<function=write_file>\npath="a.txt"\n</function>\n</tool_call>', (('path', 'a.txt'),))
+
+    def test_value_spans_lines_and_keeps_inner_quotes(self):
+        self.check('<write_file>\npath="a.txt"\ntext="Задача: «x» и "y"\nвторая строка"\n</write_file>',
+                   (('path', 'a.txt'), ('text', 'Задача: «x» и "y"\nвторая строка')))
+
+    def test_body_of_prose_is_not_a_silent_empty_call(self):
+        report = self.detect('<write_file>\nnothing to see here\n</write_file>')
+        self.assertFalse([call for call in report.calls if call.arguments == ()], report)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -2193,6 +2193,7 @@ notification = [
     "inference.engine_died",
     "inference.engine_start_failed",
     "inference.models_discovery_failed",
+    "inference.models_warm_failed",
     "inference.native_call_unparsed",
     "inference.pair_rendered_as_text",
     "inference.pause_queue_overflow",
@@ -2401,6 +2402,6 @@ event_derived = 173
 event_module = 26
 meta_key = 95
 setting = 548
-notification = 239
+notification = 240
 module = 44
-conflicts = 47
+conflicts = 46

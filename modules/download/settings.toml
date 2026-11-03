@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль скачивания (архитектура модуля download §13; ТЗ `TZ_modules_web_access` §2).
+
+#@ title = { ru = "Скачивание", en = "Download" }
+#@ help = { ru = "Скачивание по ссылке: в файл с докачкой, прямо в ответ агенту, сведения об объекте по ссылке. Безопасность — забота ролей и модуля безопасности: здесь только общая рамка размеров.", en = "Downloading by link: to a file with resume, straight into the agent's answer, information about an object by link. Security is the business of roles and of the security module: here is only the general frame of sizes." }
+
+[module]
+name = "download"
+# Жёсткие зависимости: транспорт — акты `net.http_client.*` модуля сетевых протоколов (арх download §3: нет net —
+# качать нечем); путь сохранения — `canonize_path` модуля files (решение владельца 03.11).
+requires_modules = ["net", "files"]
+
+#@ title = { ru = "Сроки сети", en = "Network deadlines" }
+[timeouts]
+#@ title = { ru = "Подключение, с", en = "Connection, s" }
+#@ help = { ru = "Срок подключения к серверу (вместе с TLS и прокси).", en = "Deadline of connecting to the server (with TLS and proxy)." }
+#@ default = 30
+connect_s = 30
+#@ title = { ru = "Молчание сети, с", en = "Network silence, s" }
+#@ help = { ru = "Сколько ждать очередного пакета: мёртвый канал ловится за секунды, а не за таймаут тула.", en = "How long to wait for the next packet: a dead channel is caught in seconds, not by the tool timeout." }
+#@ default = 15
+packet_timeout_s = 15
+
+#@ title = { ru = "Прогресс в ленте", en = "Progress in the feed" }
+[progress]
+#@ title = { ru = "Шаг, %", en = "Step, %" }
+#@ help = { ru = "Новая запись прогресса — не раньше, чем прогресс сдвинется хотя бы на столько процентов (и пройдёт срок ниже).", en = "A new progress record appears only after progress moves at least this many percent (and the time below passes)." }
+#@ min = 1
+#@ max = 100
+#@ default = 1
+min_percent = 1
+#@ title = { ru = "Не чаще, с", en = "Not more often than, s" }
+#@ help = { ru = "Минимум секунд между записями прогресса. Длина неизвестна — прогресс в байтах, только по этому сроку.", en = "Minimum seconds between progress records. Unknown length — progress in bytes, by this deadline only." }
+#@ default = 5
+min_seconds = 5
+
+#@ title = { ru = "Скачивание в ответ", en = "Download into the answer" }
+[inline]
+#@ title = { ru = "Буфер дописывания, байт", en = "Append buffer, bytes" }
+#@ help = { ru = "Куски дописываются в ответ редко и крупно: по накоплению стольких байт или по сроку ниже — что раньше.", en = "Pieces are appended to the answer rarely and in large portions: once this many bytes pile up or by the deadline below — whichever comes first." }
+#@ default = 262144
+flush_bytes = 262144
+#@ title = { ru = "Срок буфера, с", en = "Buffer deadline, s" }
+#@ default = 2
+flush_seconds = 2
+#@ title = { ru = "Потолок без сжатия, байт", en = "Ceiling without compression, bytes" }
+#@ help = { ru = "Больше — обрезка с плашкой, если сжатия нет или оно выключено.", en = "Beyond it the content is cut with a notice when there is no compression or it is off." }
+#@ default = 16384
+max_bytes_no_compress = 16384
+#@ title = { ru = "Жёсткий потолок, байт", en = "Hard ceiling, bytes" }
+#@ help = { ru = "Больше в ответ не качается ни при каком сжатии; аргумент max_bytes может только сузить.", en = "Nothing larger is downloaded into the answer with any compression; the max_bytes argument can only narrow it." }
+#@ default = 31457280
+max_bytes = 31457280
+#@ title = { ru = "Сжатие по умолчанию", en = "Compression by default" }
+#@ help = { ru = "Умолчание аргумента compress: false — не жать (обрезка с плашкой), only_local — жать только локальной моделью, true — жать всегда.", en = "Default of the compress argument: false — do not compress (cut with a notice), only_local — compress with a local model only, true — always compress." }
+#@ type = "choice"
+#@ options = ["false", "only_local", "true"]
+#@ default = "true"
+compress = "true"
+#@ title = { ru = "Что считать текстом", en = "What counts as text" }
+#@ help = { ru = "Маски типа содержимого (Content-Type без параметров), которые качаются текстом; остальное — байтами.", en = "Masks of the content type (Content-Type without parameters) downloaded as text; everything else is bytes." }
+#@ type = "list"
+#@ default = ["text/*", "*json*", "*xml*", "*javascript*"]
+text_types = ["text/*", "*json*", "*xml*", "*javascript*"]
+
+#@ title = { ru = "Рамка размеров", en = "Size frame" }
+[limits]
+#@ title = { ru = "Длина ссылки, символов", en = "Link length, characters" }
+#@ default = 4096
+url_max_chars = 4096
+#@ title = { ru = "Длина пути, символов", en = "Path length, characters" }
+#@ default = 4096
+path_max_chars = 4096
+
+#@ title = { ru = "Поведение", en = "Behavior" }
+[behavior]
+#@ title = { ru = "Политика замены по умолчанию", en = "Default replace policy" }
+#@ help = { ru = "Что делать, если файл уже есть: skip — оставить, overwrite — перекачать, if_newer — если на сервере новее, if_differs — если отличается размером, хешем или датой.", en = "What to do when the file already exists: skip — keep it, overwrite — download again, if_newer — when the server has a newer one, if_differs — when it differs by size, hash or date." }
+#@ type = "choice"
+#@ options = ["skip", "overwrite", "if_newer", "if_differs"]
+#@ default = "if_differs"
+replace_policy = "if_differs"
+#@ title = { ru = "Пустой файл — успех", en = "Empty file is a success" }
+#@ default = false
+zero_size_ok = false
+#@ title = { ru = "Имя файла, если сервер не назвал", en = "File name when the server gives none" }
+#@ default = "download"
+default_file_name = "download"
+
+#@ title = { ru = "HTTP", en = "HTTP" }
+[http]
+#@ title = { ru = "Переадресаций, не больше", en = "Redirects, at most" }
+#@ default = 5
+max_redirects = 5
+#@ title = { ru = "Имя клиента", en = "Client name" }
+#@ help = { ru = "Заголовок User-Agent запросов: нейтральное имя клиента.", en = "The User-Agent header of requests: a neutral client name." }
+#@ default = "Mozilla/5.0 (compatible; download/1.0)"
+user_agent = "Mozilla/5.0 (compatible; download/1.0)"
+
+#@ title = { ru = "Запись файла", en = "File writing" }
+[file]
+#@ title = { ru = "Буфер записи, байт", en = "Write buffer, bytes" }
+#@ help = { ru = "Скачанное пишется на диск порциями такого размера: реже обращения к диску. Что не записано при обрыве — докачается.", en = "Downloaded data goes to disk in portions of this size: fewer disk calls. What is not written at a break is downloaded again." }
+#@ default = 1048576
+write_buffer_bytes = 1048576

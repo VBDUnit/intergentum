@@ -70,3 +70,15 @@ def as_text(declarations, heading):
             mark = '' if argument in item['parameters']['required'] else ' (optional)'
             lines.append(f'  - {argument}{mark}: {spec["description"]}')
     return '\n'.join(lines)
+
+
+#: Значения-заглушки примера вызова: однострочное и многострочное — чтобы пример показал обе формы записи значения.
+EXAMPLE_VALUES = ('<value>', '<line 1>\n<line 2>')
+
+
+def call_example(ctx, declaration):
+    """Пример вызова для инструкции формата (`tools_placement = system_text`, решение владельца 03.11): первый тул
+    модели, до двух его аргументов с заглушками — ЭТАЛОННОЙ ПЕЧАТЬЮ ЯДРА (`kernel_generate_tool_call_text_atomic`):
+    тот же формат, что пишут в ленту тулы и читает распознаватель с полной надёжностью; своего формата здесь нет."""
+    names = list(declaration['parameters']['properties'])[:len(EXAMPLE_VALUES)]
+    return ctx.kernel_generate_tool_call_text_atomic(declaration['name'], tuple(zip(names, EXAMPLE_VALUES)))

@@ -16,9 +16,9 @@
 | События модулей | 26 |
 | Ключи меты | 95 |
 | Настройки | 548 |
-| Оповещения | 239 |
+| Оповещения | 240 |
 | Модули | 44 |
-| **Конфликты** | **47** |
+| **Конфликты** | **46** |
 
 ### Пропущено по правилам
 
@@ -281,7 +281,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_insert_chunk_at_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/dev/events_catalog_scopes.md | kernel/activities/manager.py:2125, kernel/modules/context.py:1029, kernel/modules/protocol.py:356 |  |
 | `kernel_insert_message_after_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_hints.md, docs_ru/canon/architecture/modules/architecture_module_inference.md | kernel/activities/manager.py:1934, kernel/modules/context.py:1033, kernel/modules/protocol.py:358 |  |
 | `kernel_insert_message_at_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/activities/manager.py:1938, kernel/modules/context.py:1037, kernel/modules/protocol.py:360 |  |
-| `kernel_is_absolute_path_atomic` | — | kernel/kernel.py:632, kernel/modules/context.py:587, kernel/modules/protocol.py:180 |  |
+| `kernel_is_absolute_path_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/kernel.py:632, kernel/modules/context.py:587, kernel/modules/protocol.py:180 |  |
 | `kernel_is_file_used_by_block_atomic` | docs_ru/canon/architecture/kernel/architecture_010_message.md | kernel/blocks/manager.py:1061, kernel/modules/context.py:746, kernel/modules/protocol.py:236 |  |
 | `kernel_is_snapshot_loading_atomic` | docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_idle_guard.md, docs_ru/canon/architecture/modules/architecture_module_inference.md, docs_ru/canon/architecture/modules/architecture_module_recognizer.md | kernel/modules/context.py:402, kernel/modules/protocol.py:93, kernel/snapshots/manager.py:744 |  |
 | `kernel_is_world_paused_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/modules/architecture_module_archives.md, docs_ru/dev/events_catalog_scopes.md | kernel/globals/manager.py:545, kernel/modules/context.py:1168, kernel/modules/protocol.py:414 |  |
@@ -2274,6 +2274,7 @@ _коды из §14а арх-доков модулей_
 | `inference.engine_died` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `inference.engine_start_failed` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `inference.models_discovery_failed` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
+| `inference.models_warm_failed` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `inference.native_call_unparsed` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `inference.pair_rendered_as_text` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
 | `inference.pause_queue_overflow` | docs_ru/canon/architecture/modules/architecture_module_inference.md | — |  |
@@ -2510,7 +2511,6 @@ _канонические имена по именам арх-доков_
 - `kernel_global_try_get_atomic` — есть в коде (kernel/globals/manager.py:473, kernel/modules/context.py:1156, kernel/modules/protocol.py:408), нет в доках
 - `kernel_handle_loop_exception_non_atomic` — есть в коде (kernel/errors/manager.py:171), нет в доках
 - `kernel_handle_uncaught_exception_non_atomic` — есть в коде (kernel/errors/manager.py:164), нет в доках
-- `kernel_is_absolute_path_atomic` — есть в коде (kernel/kernel.py:632, kernel/modules/context.py:587, kernel/modules/protocol.py:180), нет в доках
 - `kernel_list_protected_settings_async` — есть в коде (kernel/modules/context.py:318, kernel/modules/manager.py:1071, kernel/modules/protocol.py:51), нет в доках
 - `kernel_open_world_channel_non_atomic` — есть в коде (kernel/channels/manager.py:249), нет в доках
 - `kernel_retire_tools_of_async` — есть в коде (kernel/tools/manager.py:601), нет в доках

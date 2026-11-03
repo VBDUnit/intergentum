@@ -64,6 +64,8 @@ class ModelInfo:
     modalities: tuple = DEFAULT_MODALITIES
     limits: dict = dataclasses.field(default_factory=dict)
     prices: dict = dataclasses.field(default_factory=dict)      # с ключом `source`: адрес карточки или `model`
+    #: Окно сказали оператор или поставщик; `False` — `context_window` лишь консервативное умолчание (решение 03.11).
+    context_window_known: bool = False
 
 
 def load_dialects(ctx, folder):
@@ -225,6 +227,7 @@ def model_info(settings, quirks, model, cards=(), live=None):
     if override:
         sampling.update(override.sampling)
         sources.update(dict.fromkeys(override.sampling, SOURCE_MODEL))
+    known = bool(override and override.context_window) or bool(live is not None and live.context_window)
     window = (override.context_window if override and override.context_window
               else live.context_window if live is not None and live.context_window else DEFAULT_CONTEXT_WINDOW)
     modalities = (tuple(override.modalities) if override and override.modalities
@@ -238,7 +241,7 @@ def model_info(settings, quirks, model, cards=(), live=None):
                      sampling=sampling, sampling_sources=sources, card_source=card.source if card else '',
                      modalities=modalities,
                      limits=dict(override.limits) if override else {},
-                     prices=_prices(override, card))
+                     prices=_prices(override, card), context_window_known=known)
 
 
 def _prices(override, card):

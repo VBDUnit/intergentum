@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+name = "html_to_md"
+version = "0.4.0"
+source_repo = "поставка html_to_md 0.4.0, 03.11"
+source_commit = ""
+status = "ready"
+mirrors = []
+binary_paths = []
