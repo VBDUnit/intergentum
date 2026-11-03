@@ -41,16 +41,23 @@ def _picked(regs):
     return {'provider': provider.name, 'model': model, 'family': provider.family, 'dialect': provider.dialect,
             'placement': provider.placement, 'streaming': provider.streaming, 'advertise': provider.advertise,
             'context_window': info.context_window if info else knowledge.DEFAULT_CONTEXT_WINDOW,
+            'context_window_known': info.context_window_known if info else False,
             'max_output': info.max_output if info else 0,
             'tools_placement': info.tools_placement if info else None, 'reason': None}
 
 
-def inference_get_context_window(activity_id):
-    """Окно контекста модели агента по слитой карточке; провайдер не выбирается — ошибка с причиной."""
-    found = inference_get_provider_for(activity_id)
+def _window(found):
+    """Окно выбранной модели; не сказали ни оператор, ни поставщик — `None` («неизвестно»), а не консервативное
+    умолчание: под выдуманное окно роль урезала бы детализацию (решение владельца 03.11, трасса porridge)."""
     if found['provider'] is None:
         raise ValueError(f'окно контекста не определить: {found["reason"]}')
-    return found['context_window']
+    return found['context_window'] if found['context_window_known'] else None
+
+
+def inference_get_context_window(activity_id):
+    """Окно контекста модели агента по слитой карточке либо `None` — неизвестно; провайдер не выбирается — ошибка
+    с причиной."""
+    return _window(inference_get_provider_for(activity_id))
 
 
 def inference_get_child_context_window(parent_activity_id, adjustments):
@@ -58,10 +65,7 @@ def inference_get_child_context_window(parent_activity_id, adjustments):
     селекция без активности и без побочек — подбор детализации роли до рождения агента."""
     if state.CTX.kernel_find_activity_atomic(parent_activity_id) is None:
         raise ValueError(f'{parent_activity_id!r}: активности нет')
-    found = _picked(regulations.of_child(state.CTX, parent_activity_id, adjustments))
-    if found['provider'] is None:
-        raise ValueError(f'окно контекста не определить: {found["reason"]}')
-    return found['context_window']
+    return _window(_picked(regulations.of_child(state.CTX, parent_activity_id, adjustments)))
 
 
 def inference_can_serve(activity_id):

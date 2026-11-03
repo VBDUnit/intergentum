@@ -472,10 +472,13 @@ class DiscoveryFailureTest(ProviderStandCase):
 
     async def test_a_silent_provider_is_asked_once_per_term(self):
         selector = {'provider': 'lab', 'model': {'name': 'lab-big'}}
+        await self.wait_for(lambda: self.notifications(self.kernel, 'inference.models_warm_failed'), 5.0)
+        warm = len(self.lab_listings())                 # предзагрузка при старте: неудача без памяти (решение 03.11)
         agent = self.agent(adjust={'provider': [selector, 'dummy']})
         for turn in range(3):
             await self.generate(agent, f'turn {turn}', turn + 1)
-        self.assertEqual(len(self.lab_listings()), 1, 'неудача помнится свой срок: опрос не повторяется')
+        self.assertEqual(warm, 1, 'предзагрузка спросила один раз')
+        self.assertEqual(len(self.lab_listings()) - warm, 1, 'неудача генерации помнится свой срок: опрос не повторяется')
         self.assertEqual(len(self.notifications(self.kernel, 'inference.models_discovery_failed')), 1)
 
 

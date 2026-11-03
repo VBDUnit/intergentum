@@ -6,4 +6,4 @@
 
 [session]
 area = "modules"                                  # пути с диском Windows; починки распознавателя (решения владельца 03.11)
-tz = "windows_paths_recognizer"                  # дверь ядра в модулях; JSON в <function=>, пустой блочный скаляр
+tz = "inference_window_known"                    # окно модели с первого агента; «неизвестно» — None (решение 03.11)

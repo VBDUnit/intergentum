@@ -184,6 +184,38 @@ class LiveFactsTest(OpenAIStandCase):
         await self.settle(agent)
         self.assertEqual(len(self.catalog_requests()), 2, 'отказ — сведения устарели, список переспрошен до срока')
 
+    def child_window(self, parent, adjustments):
+        with as_module(TESTER):
+            return self.kernel.modules.kernel_call_module_function_non_atomic(
+                MODULE, 'inference_get_child_context_window', parent, adjustments)
+
+    async def test_the_list_is_asked_at_start_before_any_generation(self):
+        """Трасса porridge: первый агент после запуска получал умолчание 8192 — список спрашивался только генерацией,
+        а роль подбирает детализацию при рождении, до неё. Опрос — при загрузке всех модулей (решение владельца 03.11)."""
+        self.assertTrue(await self.wait_for(lambda: self.catalog_requests(), 5.0), 'список не спрошен при старте')
+        await self.quiet()
+        self.assertEqual([r for r in self.stub.requests if r[0] == 'POST'], [], 'генерации не было')
+        self.assertEqual(self.child_window(self.root, {'provider': 'lab'}), 19920)
+
+class UnknownWindowTest(OpenAIStandCase):
+    """Окно неизвестно (поставщик о модели не сказал, записи оператора нет) — `None`, а не умолчание 8192: роль
+    ставится полной детализацией, а не урезается под выдуманное окно (решение владельца 03.11)."""
+    LAB = {'model': 'not-listed-1992'}
+
+    async def test_the_window_of_an_unlisted_model_is_unknown(self):
+        self.stub.on('/v1/chat/completions', Reply(200, sse_parts(fixture('content.sse'))))
+        agent = self.lab_agent()
+        self.assertTrue(await self.wait_for(
+            lambda: [r for r in self.stub.requests if r[0] == 'GET' and r[1] == '/api/v1/models'], 5.0))
+        await self.settle(agent)
+        with as_module(TESTER):
+            window = self.kernel.modules.kernel_call_module_function_non_atomic(
+                MODULE, 'inference_get_context_window', agent)
+            child = self.kernel.modules.kernel_call_module_function_non_atomic(
+                MODULE, 'inference_get_child_context_window', agent, {'provider': 'lab'})
+        self.assertIsNone(window)
+        self.assertIsNone(child)
+
 
 class OverrideTest(OpenAIStandCase):
     MORE = '\n[models."qwen-905"]\ncontext_window = 9205\n'
@@ -357,7 +389,7 @@ class ProxyTest(OpenAIStandCase):
         await self.settle(agent)
         self.assertEqual(self.text_of(self.answers(agent)[0]), 'Hello, мир')
         method, path, headers, _body = self.stub.requests[-1]
-        self.assertEqual((method, path), ('POST', self.TARGET + '/chat/completions'))
+        self.assertEqual((method, path), ('POST', self.TARGET + '/chat/completions'), [r[:2] for r in self.stub.requests])
         self.assertEqual(headers.get('Host'), 'lmstudio.invalid:1234')
 
 
@@ -443,13 +475,15 @@ class PoolTest(OpenAIStandCase):
     async def test_a_finished_answer_returns_its_connection_to_the_pool(self):
         options = {'connect_timeout': 5, 'read_timeout': 5,
                    'transport': {'step_margin': 9, 'max_body': 1 << 20, 'error_body': 1024}}
+        await self.wait_for(lambda: any(r[1] == '/api/v1/models' for r in self.stub.requests), 5.0)
+        await self.quiet()                              # предзагрузка списков при старте — своё соединение, до счёта
         with as_module(MODULE):
             act = self.kernel.acts.kernel_get_act_atomic('inference.models.list')
             before = self.stub.connections
             for _ in range(3):
                 listed = (await act.run_async('OPENAI_CHAT', 'generic', self.stub.base_url, options, '')).value
                 self.assertEqual(listed[0]['name'], 'qwen-905')
-        self.assertEqual(self.stub.connections - before, 1, 'три опроса — по одному соединению')
+        self.assertLessEqual(self.stub.connections - before, 1, 'три опроса — не больше одного нового соединения')
         with as_module(MODULE):
             closed = (await self.kernel.acts.kernel_get_act_atomic('inference.transport.release').run_async()).value
         self.assertGreaterEqual(closed, 1, 'пул закрывается приватным актом выгрузки')
