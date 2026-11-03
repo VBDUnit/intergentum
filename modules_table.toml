@@ -197,7 +197,7 @@ critical = true
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "aggregators.py" = "11fc5441b52808ec3abb115366e5fa42"
 "catalog.py" = "d646030c102964366baef2131dfaf678"
-"feed.py" = "0fbdaa555a49ec44c59c913fe8d488dc"
+"feed.py" = "ce12ce5b07afceb738bf8b714012c17b"
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "handlers/results.py" = "9c3d077258eee8b36890f1fd933f4542"
 "jobs.py" = "4d3cc315f1877b02a43bd633f23f6633"
@@ -212,9 +212,9 @@ critical = true
 "schema.py" = "aa35ad101d288f3b40813d12d10b7c3f"
 "settings.toml" = "995d64046fcf94d8c89b2426a01b1655"
 "state.py" = "fe680b08ea6cdf2e342669f5fedfe7f9"
-"texts.py" = "d2ea775295ab476bf5e43185b33314ca"
+"texts.py" = "422183773d0bee038d90262dd5793d40"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
-"tools/compress_context.py" = "27ddbdf61cc73fd2ac105359c55459dc"
+"tools/compress_context.py" = "8508a5c02913308f3b549c5bf77bc0ec"
 "window.py" = "10e9982e409e886dbd879f733f4348b7"
 
 [documents]
