@@ -9,6 +9,7 @@ SEARCH/REPLACE, unified diff на несколько файлов, вставк�
 import importlib
 import os
 
+from kernel.tools.errors import ToolArgumentsError
 from tests.stand.files.test_tools_reading import ToolsCase
 
 CODE = '''def greet(name):
@@ -81,24 +82,34 @@ class EditFileTest(EditCase):
         await self.call('edit_file', path=self.rel('d.txt'), old_text='x = 1', new_text='x = 3', replace_all='true')
         self.assertEqual(self.read('d.txt'), 'x = 3\ny = 2\nx = 3\n')
 
-    async def test_forms_and_empty_old(self):
+    async def test_pair_and_empty_old(self):
         self.put('d.txt', 'a\n')
-        mixed = await self.call('edit_file', path=self.rel('d.txt'), old_text='a', new_text='b', from_line='1')
-        self.assertIn('from_line', mixed)
+        with self.assertRaisesRegex(ToolArgumentsError, 'new_text'):   # пара обязательна — отказ ядра до тела
+            await self.call('edit_file', path=self.rel('d.txt'), old_text='a')
         empty = await self.call('edit_file', path=self.rel('d.txt'), old_text='', new_text='b')
         self.assertIn('insert_into_file', empty)
-        alias = await self.call('edit_file', path=self.rel('d.txt'), old_str='a', new_str='b')
-        self.assertTrue(alias)
-        self.assertEqual(self.read('d.txt'), 'b\n')
+        self.assertEqual(self.read('d.txt'), 'a\n')
+
+    async def test_tools_have_few_arguments(self):
+        names = {}
+        for tool in ('edit_file', 'replace_lines'):
+            info, _by_alias = self.kernel.tools.kernel_find_tool_atomic(tool)
+            names[tool] = [argument.name for argument in info.arguments]
+        self.assertEqual(names['edit_file'], ['path', 'old_text', 'new_text', 'replace_all', 'expected_count',
+                                              'dry_run', 'expect', 'encoding'])
+        self.assertEqual(names['replace_lines'], ['path', 'from_line', 'to_line', 'text', 'dry_run', 'expect',
+                                                  'encoding'])
 
     async def test_line_form_and_dry_run(self):
         self.put('l.txt', 'one\ntwo\nthree\n')
-        diff = await self.call('edit_file', path=self.rel('l.txt'), from_line='2', to_line='2', text='TWO\n2b',
+        diff = await self.call('replace_lines', path=self.rel('l.txt'), from_line='2', to_line='2', text='TWO\n2b',
                                dry_run='true')
         self.assertIn('+TWO', diff)
         self.assertEqual(self.read('l.txt'), 'one\ntwo\nthree\n')
-        await self.call('edit_file', path=self.rel('l.txt'), from_line='2', to_line='2', text='TWO\n2b')
+        await self.call('replace_lines', path=self.rel('l.txt'), from_line='2', to_line='2', text='TWO\n2b')
         self.assertEqual(self.read('l.txt'), 'one\nTWO\n2b\nthree\n')
+        beyond = await self.call('replace_lines', path=self.rel('l.txt'), from_line='9', to_line='9', text='x')
+        self.assertIn('4', beyond)
 
     async def test_keeps_cp1251_and_crlf(self):
         self.put('w.txt', 'первая строка текста\r\nвторая строка текста\r\n'.encode('cp1251'))

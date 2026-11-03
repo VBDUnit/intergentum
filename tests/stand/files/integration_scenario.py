@@ -133,7 +133,7 @@ class ExecutorsSeeFeedPoints(ToolsAsyncContractCase):
         with open(os.path.join(workspace, 'sub', 'b_test.py'), 'w', encoding='utf-8') as handle:
             handle.write('nothing here\n')
         content = self.text_of(await self.call('search_files', query='TO+DO', mode='regex', path=workspace,
-                                               check_content='true'))
+                                               scope='content'))
         self.assertIn('a.py:2: # TODO: one', content)
         self.assertIn('a.py:3: # TOOODO: two', content)
         names = self.text_of(await self.call('search_files', query=r'_test\.py$', mode='regex', path=workspace,

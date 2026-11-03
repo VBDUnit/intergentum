@@ -210,6 +210,23 @@ OWN_TESTS = {('send_message', 'target_activity_id'), ('send_message_interroom', 
              ('load_skill', 'skill_name')}
 
 
+#: Потолок аргументов тула и порог «широкого» (решение владельца 03.11).
+MAX_ARGUMENTS = 10
+WIDE_ARGUMENTS = 8
+#: Широкие тулы (8–10 аргументов), о которых известно; новый — решение, а не дописка молча.
+KNOWN_WIDE = {'read_file_lines', 'insert_into_file', 'image_watermark', 'create_virtual_disk',
+              'create_shading_virtual_disk', 'create_global_disk', 'create_shading_global_disk', 'apply_patch',
+              'plot_stat', 'plot_chart', 'generate_qr', 'create_agent_room', 'create_agent_extended', 'edit_file',
+              'search_files'}
+#: Сверх потолка — до правки своим модулем (письмо головной сессии 03.11).
+OVER_LIMIT_PENDING = {'image_draw_text': 'письмо модулю картинок 03.11'}
+
+
+def _plain(name):
+    """Двойник тула на виртуальном диске (`virt_<имя>`) — тот же тул."""
+    return name[len('virt_'):] if name.startswith('virt_') else name
+
+
 def _who(rel):
     return 'concierge' if rel.endswith('concierge.md') else 'skill_author'
 
@@ -303,6 +320,20 @@ class StockRightsTest(SnapshotsAsyncContractCase):
             found = self.kernel.tools.kernel_find_tool_atomic(name, False)
         self.assertIsNotNone(found, f'право на тул «{name}», которого нет в системе')
         return found[0]
+
+    async def test_tools_have_few_arguments(self):
+        """Решение владельца 03.11: у тула не больше 10 аргументов (модель путается в длинных схемах, а каждому
+        аргументу в праве нужно своё настоящее ограничение); от 8 — только по перечню известных: новый широкий тул —
+        решение, а не молчание. Двойники `virt_*` модуля файлов считаются как их оригиналы."""
+        with as_module('tester'):
+            tools = self.kernel.tools.kernel_get_tools_atomic()
+        counts = {info.name: len(info.arguments) for info in tools}
+        too_many = sorted(f'{name}: {n}' for name, n in counts.items() if n > MAX_ARGUMENTS
+                          and _plain(name) not in OVER_LIMIT_PENDING)
+        self.assertEqual(too_many, [], f'больше {MAX_ARGUMENTS} аргументов')
+        wide = sorted({_plain(name) for name, n in counts.items() if WIDE_ARGUMENTS <= n <= MAX_ARGUMENTS})
+        self.assertEqual(sorted(set(wide) - KNOWN_WIDE), [], f'новый тул с {WIDE_ARGUMENTS}+ аргументами — решение')
+        self.assertEqual(sorted(KNOWN_WIDE - set(wide)), [], 'перечень известных устарел — убрать лишнее')
 
     async def test_the_interface_window_may_do_everything(self):
         problems = []

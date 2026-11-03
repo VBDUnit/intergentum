@@ -6,4 +6,4 @@
 
 [session]
 area = "modules"                                  # пути с диском Windows; починки распознавателя (решения владельца 03.11)
-tz = "results_discipline"                        # результат — в рабочую папку, отчёт с путями (решение 03.11)
+tz = "tool_args_and_calls_contract"                # тулы ≤10 аргументов; контракт вызова тулов (ТЗ TZ_tool_calls_contract, решения 03.11)

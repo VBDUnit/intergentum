@@ -60,7 +60,7 @@ class ToolsLoadTest(ToolsCase):
         for index in range(FILES):
             self.put(f'tree/d{index % 40}/f{index}.txt', f'line one\nneedle {index}\nline three\n')
         answer, seconds = await self.timed('search_files', query='needle 1999', path=self.rel('tree'),
-                                           check_content='true')
+                                           scope='content')
         self.assertIn('f1999.txt:2:', answer)
         self.assertLess(seconds, SEARCH_CEILING)
         answer, seconds = await self.timed('copy_file', source=self.rel('tree'), destination=self.rel('copy'))

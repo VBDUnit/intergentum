@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Тулы правки по тексту (арх §7, группа `file_writing`): `edit_file` (кусок → кусок или строки → текст),
-`apply_diff` (блоки SEARCH/REPLACE), `apply_patch` (unified / git / Codex, несколько файлов), `insert_into_file`.
+"""Тулы правки по тексту (арх §7, группа `file_writing`): `edit_file` (кусок → кусок), `replace_lines`
+(строки → текст), `apply_diff` (блоки SEARCH/REPLACE), `apply_patch` (unified / git / Codex, несколько файлов), `insert_into_file`.
 
 Движок — либа `patchlib` 0.2 (копия в `lib/`): разбор форматов, вся лестница нечёткого попадания (подписи номеров
 строк, точно, хвостовые пробелы, отступ, внутренние пробелы, юникод, `unescape`, `fuzzy` с порогом и запасом из
@@ -10,9 +10,9 @@
 cp1251.
 
 Цели читаются и пишутся под замками файлов модуля одной операцией: сверка `expect`, разбор, запись — без окна. Тяжёлое
-(поиск по лестнице) — в пуле потоков слоя. Восстановление после снимка (арх §16): `apply_diff`, `apply_patch`,
-`insert_into_file` — ОБРЫВ; у `edit_file` судьба зависит от формы вызова — контракт РЕСТАРТ, и текстовая форма при
-повторе (`RESTARTED`) отвечает обрывом сама, строчная повторяется."""
+(поиск по лестнице) — в пуле потоков слоя. Восстановление после снимка (арх §16): `edit_file`, `apply_diff`,
+`apply_patch`, `insert_into_file` — ОБРЫВ (повтор лёг бы второй раз); `replace_lines` — РЕСТАРТ (замена тех же строк
+тем же текстом)."""
 import dataclasses
 import difflib
 import functools
@@ -22,7 +22,7 @@ from modules.files import state, texts, textio
 from modules.files.lib import patchlib
 from modules.files.tools import paths as pathing
 from modules.files.tools import textfile
-from modules.files.tools.common import (ABORT, GROUP_WRITING, RESTART, RESTARTED, argument, as_bool, as_int, joined,
+from modules.files.tools.common import (ABORT, GROUP_WRITING, RESTART, argument, as_bool, as_int, joined,
                                         locked, refuse, tool)
 from sync.threads import run_blocking
 
@@ -128,40 +128,27 @@ def _first(*values):
     return next((value for value in values if value is not None), None)
 
 
-async def edit_file(path, old_text=None, new_text=None, replace_all=None, expected_count=None, from_line=None,
-                    to_line=None, text=None, dry_run=None, expect=None, encoding=None, old_str=None, old_string=None,
-                    search=None, new_str=None, new_string=None, replace=None, expected_replacements=None):
-    old = _first(old_text, old_str, old_string, search)
-    new = _first(new_text, new_str, new_string, replace)
-    textual = old is not None or new is not None
-    by_lines = from_line is not None or to_line is not None or text is not None
-    if textual == by_lines:
-        raise refuse('edit_forms')
+async def edit_file(path, old_text, new_text, replace_all=None, expected_count=None, dry_run=None,
+                    expect=None, encoding=None):
     dry = as_bool('dry_run', dry_run) if dry_run is not None else False
-    if by_lines:
-        return await _edit_lines(path, from_line, to_line, text, dry, expect, encoding)
-    if RESTARTED.get():
-        return texts.text('aborted')            # текстовая форма — ОБРЫВ (арх §16): повтор лёг бы второй раз
-    if old is None or new is None:
-        raise refuse('edit_pair')
-    if old == '':
+    if old_text == '':
         raise refuse('edit_old_empty')
     every = as_bool('replace_all', replace_all) if replace_all is not None else False
-    count_text = _first(expected_count, expected_replacements)
-    count = as_int('expected_count', count_text, low=1) if count_text is not None else None
+    count = as_int('expected_count', expected_count, low=1) if expected_count is not None else None
     target_path = (await pathing.locate_async(path, pathing.EXISTING, 'path')).path
     async with locked(target_path):
         target = await _read_target(target_path, encoding, expect)
         result = await run_blocking(functools.partial(patchlib.str_replace, replace_all=every, expected=count,
                                                       options=_options((target,))),
-                                    target_path, target.data, old, new, sanity=state.alive)
+                                    target_path, target.data, old_text, new_text, sanity=state.alive)
         return await _finish(result, {target_path: target}, dry)
 
 
-async def _edit_lines(path, from_line, to_line, text, dry, expect, encoding):
-    """Строчная форма: строки `from_line`..`to_line` (с единицы) → `text`."""
-    if from_line is None or to_line is None or text is None:
-        raise refuse('edit_forms')
+# --- replace_lines ---
+
+async def replace_lines(path, from_line, to_line, text, dry_run=None, expect=None, encoding=None):
+    """Строки `from_line`..`to_line` (с единицы) → `text`."""
+    dry = as_bool('dry_run', dry_run) if dry_run is not None else False
     first = as_int('from_line', from_line, low=1)
     last = as_int('to_line', to_line, low=first)
     target_path = (await pathing.locate_async(path, pathing.EXISTING, 'path')).path
@@ -310,27 +297,28 @@ def _alias(name, of):
 def descriptors():
     path = argument('path', PATH_RU, PATH_EN)
     return (
-        tool(edit_file, GROUP_WRITING, 'Изменить текстовый файл: заменить кусок old_text на new_text (кусок ищется '
-             'и при неточной копии — отступы, кавычки, опечатки; куда попал — в ответе) или строки from_line..to_line '
-             'на text (номера ниже правки сдвигаются). Ровно одна форма. Подписи номеров «12→» из чтения не копируй.',
-             'Change a text file: replace the old_text piece with new_text (found even from an inexact copy — '
-             'indents, quotes, typos; where it landed is in the answer) or lines from_line..to_line with text (lines '
-             'below shift). Exactly one form. Do not copy the «12→» number labels from reading.',
-             (path, argument('old_text', 'что заменить (кусок файла)', 'what to replace (a piece of the file)',
-                             optional=True),
-              argument('new_text', 'на что', 'with what', optional=True),
+        tool(edit_file, GROUP_WRITING, 'Изменить текстовый файл: заменить кусок old_text на new_text. Кусок '
+             'ищется и при неточной копии — отступы, кавычки, опечатки; куда попал — в ответе. Подписи номеров «12→» '
+             'из чтения не копируй. Правка по номерам строк — replace_lines.',
+             'Change a text file: replace the old_text piece with new_text. The piece is found even from an inexact '
+             'copy — indents, quotes, typos; where it landed is in the answer. Do not copy the «12→» number labels '
+             'from reading. To change lines by their numbers — replace_lines.',
+             (path, argument('old_text', 'что заменить (кусок файла)', 'what to replace (a piece of the file)'),
+              argument('new_text', 'на что', 'with what'),
               argument('replace_all', 'заменить все вхождения: true или false',
                        'replace every occurrence: true or false', optional=True, default=False),
               argument('expected_count', 'сколько вхождений ожидается', 'how many occurrences are expected',
                        optional=True),
-              argument('from_line', 'первая строка (строчная форма)', 'first line (the line form)', optional=True),
-              argument('to_line', 'последняя строка (строчная форма)', 'last line (the line form)', optional=True),
-              argument('text', 'замена строк (строчная форма)', 'replacement of the lines (the line form)',
-                       optional=True),
-              _dry(), _expect(), _encoding(),
-              _alias('old_str', 'old_text'), _alias('old_string', 'old_text'), _alias('search', 'old_text'),
-              _alias('new_str', 'new_text'), _alias('new_string', 'new_text'), _alias('replace', 'new_text'),
-              _alias('expected_replacements', 'expected_count')),
+              _dry(), _expect(), _encoding()),
+             reading=False, contract=ABORT),
+        tool(replace_lines, GROUP_WRITING, 'Заменить строки from_line..to_line текстового файла на text (номера — '
+             'из чтения, с единицы; номера ниже правки сдвигаются).',
+             'Replace lines from_line..to_line of a text file with text (numbers from reading, from one; lines below '
+             'the change shift).',
+             (path, argument('from_line', 'первая строка', 'first line'),
+              argument('to_line', 'последняя строка', 'last line'),
+              argument('text', 'чем заменить строки', 'what replaces the lines'),
+              _dry(), _expect(), _encoding()),
              reading=False, contract=RESTART),
         tool(apply_diff, GROUP_WRITING, 'Применить к файлу блоки SEARCH/REPLACE (<<<<<<< SEARCH … ======= … '
              '>>>>>>> REPLACE, строка :start_line:N — подсказка) по порядку, всё или ничего.',
