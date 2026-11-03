@@ -69,8 +69,14 @@ BANK = {
     'graph_link_without_description': {'ru': 'связь {link}: нет description — когда и что писать',
                                        'en': 'link {link}: no description — when and what to write'},
     'graph_unknown_end': {'ru': 'в связях — неизвестное имя «{name}»', 'en': 'the links name an unknown «{name}»'},
-    'graph_not_allowed': {'ru': 'тебе нельзя создать эти узлы: {nodes}', 'en': 'you may not create these nodes: '
-                                                                              '{nodes}'},
+    'graph_not_text': {'ru': 'описание графа — текст YAML', 'en': 'the graph description is YAML text'},
+    'graph_too_long': {'ru': 'описание графа длиннее {limit} символов', 'en': 'the graph description is longer than '
+                                                                            '{limit} characters'},
+    'graph_bad_additional_roles': {'ru': 'агент «{name}»: additional_roles — список имён ролей',
+                                   'en': 'agent «{name}»: additional_roles is a list of role names'},
+    'graph_bad_direction': {'ru': 'связь {link}: direction «{value}» — одно из forward, backward, both',
+                            'en': 'link {link}: direction «{value}» is one of forward, backward, both'},
+    'graph_self_link': {'ru': 'связь узла «{name}» с самим собой', 'en': 'a link of the node «{name}» to itself'},
     'graph_node_not_started': {'ru': 'узел «{name}» не запустился: {reason}', 'en': 'the node «{name}» did not start: '
                                                                                   '{reason}'},
     'graph_node_gone': {'ru': 'узел «{name}» исчез во время создания', 'en': 'the node «{name}» vanished during '
