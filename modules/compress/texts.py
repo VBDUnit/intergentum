@@ -19,6 +19,9 @@ BANK = {
     'nothing': {'ru': 'сжимать нечего: цели политики уже достигнуты', 'en': 'nothing to compress: the policy targets '
                                                                          'are already met'},
     'failed': {'ru': 'не сжато, лента не тронута: {reason}', 'en': 'not compressed, the feed is untouched: {reason}'},
+    'running': {'ru': 'сжатие ленты {target} уже идёт — второе не запускается; ответ первого придёт его вызвавшему',
+                'en': 'compression of the feed {target} is already running — a second one is not started; the first one '
+                      'answers its own caller'},
     'menu_running': {'ru': 'сжатие уже идёт', 'en': 'compression is already running'},
     'menu_short': {'ru': 'лента ещё короткая', 'en': 'the feed is still short'},
     'menu_unknown': {'ru': 'неизвестный пункт меню', 'en': 'unknown menu item'},

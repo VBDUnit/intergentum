@@ -159,33 +159,46 @@ async def _machine(ctx, policy, frozen, excluded, model_selector, target_activit
                                        target_activity_id=target_activity_id).run_async()
 
 
-async def compress_feed(activity_id, from_message_id=None, to_message_id=None, policy=None, model_selector=None):
+class CompressionRunningError(RuntimeError):
+    """Лента уже сжимается, а вызывающий просил сжатие только в одиночку (`exclusive=True`)."""
+
+
+async def compress_feed(activity_id, from_message_id=None, to_message_id=None, policy=None, model_selector=None, *,
+                        exclusive=False):
     """Сжать кусок ленты активности (по умолчанию — всю ленту) и атомарно влить результат → отчёт (словарь).
     `from_message_id` / `to_message_id` — якоря куска включительно. Провал политики, отмена смертью цели или изменение
-    куска при `on_lost_anchor = cancel` — лента не тронута, отчёт с причиной."""
+    куска при `on_lost_anchor = cancel` — лента не тронута, отчёт с причиной. `exclusive` — только если эту ленту сейчас
+    никто не сжимает, иначе `CompressionRunningError` (ТЗ контракта вызова §4: тул `compress_context`); решение —
+    тем же шагом счётчика, что и учёт идущих, до первого ожидания."""
     ctx = state.CTX
-    if ctx.kernel_is_world_paused_atomic():
-        await ctx.kernel_wait_world_resumed_async()
-    resolved = await catalog.resolve_async(ctx, policy)
-    _running(ctx, activity_id, +1)
+    _running(ctx, activity_id, +1, exclusive=exclusive)
     try:
+        if ctx.kernel_is_world_paused_atomic():
+            await ctx.kernel_wait_world_resumed_async()
+        resolved = await catalog.resolve_async(ctx, policy)
         return await _compress_async(ctx, activity_id, from_message_id, to_message_id, resolved, model_selector)
     finally:
         _running(ctx, activity_id, -1)
 
 
-def _running(ctx, activity_id, delta):
+def _running(ctx, activity_id, delta, *, exclusive=False):
     """Счётчик идущих сжатий ленты и метка `compress.running` на её активности (свойство «сейчас сжимается»; по нему
     автосжатие пишет «Сжатие контекста…» в заголовок ноды — решение владельца 02.11): ставится на 0 → 1, снимается на
     1 → 0. Счётчик и мета — подряд, без ожиданий между ними: две операции одной ленты в цикле событий не перемешаются.
-    Цели уже нет — снимать нечего."""
+    `exclusive` у прибавки: уже идёт хоть одно — ничего не меняется, `CompressionRunningError` (проверка и прибавка —
+    одна операция словаря слоя, окна «проверил — запустил» нет). Цели уже нет — снимать нечего."""
     counts = []
 
     def step(found, count):
+        if exclusive and delta > 0 and count:
+            counts.append(None)
+            return True, count
         count = (count or 0) + delta
         counts.append(count)
         return count > 0, count
     state.RUNNING.update_or_remove(activity_id, step)
+    if counts[0] is None:
+        raise CompressionRunningError(f'лента {activity_id.value} уже сжимается')
     first, last = delta > 0 and counts[0] == 1, delta < 0 and counts[0] == 0
     activity = ctx.kernel_find_activity_atomic(activity_id) if first or last else None
     if activity is None:
