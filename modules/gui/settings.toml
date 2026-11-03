@@ -124,6 +124,17 @@ keep_s = 300
 #@ apply = "hot"
 wait_s = 60
 
+#@ title = { ru = "Файлы из вкладок модулей", en = "Files from module tabs" }
+#@ advanced = true
+[downloads]
+#@ title = { ru = "Срок ссылки", en = "Link lifetime" }
+#@ help = { ru = "Сколько действует одноразовая ссылка на файл, который вкладка модуля отдала на скачивание; потом файл надо просить заново. Не меньше 1 с.", en = "How long the one-time link to a file a module tab offered for download stays valid; after that the file has to be asked for again. At least 1 s." }
+#@ type = "duration"
+#@ unit = "s"
+#@ default = 60
+#@ apply = "hot"
+keep_s = 60
+
 #@ title = { ru = "Просмотрщики вложений", en = "Attachment viewers" }
 #@ advanced = true
 [viewer]

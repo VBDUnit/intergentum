@@ -70,7 +70,8 @@ export function createMockAgents(ctx) {
     const final = L.turn >= L.turns;
     L.final = final;
     const think = final ? int(15, 50) : phase(L) === 'plan' ? int(80, 200) : int(10, 60);
-    let say = final ? int(40, 140) : ctx.rnd() < 0.35 ? int(4, 18) : 0;
+    // реплика между вызовами — в половине ходов, 10–40 слов (владелец 03.11: печатание ответа должно быть слышно)
+    let say = final ? int(40, 140) : ctx.rnd() < 0.5 ? int(10, 40) : 0;
     let lead = '';
     if (!final && L.note === 'human') { lead = 'Учёл сообщение: '; say = Math.max(say, 8); }
     else if (!final && L.note === 'error') { lead = 'Не вышло — пробую иначе: '; say = Math.max(say, 6); }
@@ -216,6 +217,12 @@ export function createMockAgents(ctx) {
     returned(L.parent, a.id);
   }
 
+  // висит ли у агента неотвеченный вопрос человеку
+  function asking(id) {
+    for (const t of ctx.acts.values()) if (t.ask && !t.ask.answered && t.emitter === id) return true;
+    return false;
+  }
+
   // --- такт ---
   function step() {
     const dt = ctx.dtSec();
@@ -244,7 +251,8 @@ export function createMockAgents(ctx) {
     for (const [id, L] of life) {
       const a = ctx.acts.get(id);
       if (!a) { life.delete(id); continue; }
-      if (L.state === 'pause') { if ((L.t -= dt) <= 0) speak(a, L); }
+      // спросил человека (ask_user — его подкидывает симулятор, mock-source.js) — ждёт ответа, новый ход не начинает
+      if (L.state === 'pause') { if (asking(id)) continue; if ((L.t -= dt) <= 0) speak(a, L); }
       else if (L.state === 'speak') {
         if (a.reply) continue;                           // ещё стримит (поток ответов — mock-source.js)
         if (L.final) finish(a, L); else act(a, L);

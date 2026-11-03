@@ -151,6 +151,10 @@ export function skillTexts(skill) {
   const s = SKILLS.find((x) => x[0] === skill);
   return s ? { title: s[1].ru, text: s[2].ru } : { title: skill, text: '' };
 }
+// названия ролей по языкам — как отдал бы бекенд командой role_titles (модуль ролей, roles_list)
+export function roleTitles() {
+  return Object.fromEntries(ROLES.map((r) => [r[0], r[1]]));
+}
 export function roleTexts(role) {
   const r = ROLES.find((x) => x[0] === role);
   return r ? { title: r[1].ru, text: r[2].ru } : { title: role, text: '' };

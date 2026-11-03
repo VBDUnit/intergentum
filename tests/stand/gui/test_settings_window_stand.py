@@ -43,6 +43,16 @@ class ReadTest(SettingsWindowCase):
         self.assertEqual(self.calls()[-1].chunks[0].text.split('\n')[0], 'tool: read_settings',
                          'чтение — вызов тула лентой GUI-активности')
 
+    def test_module_switch_is_read_only(self):
+        """Выключатель модуля тул настроек не пишет (письмо головной 02.11) — окну поле только для чтения."""
+        import importlib
+        window_shape = importlib.import_module('modules.gui.server.settings_window').window_shape
+        shape = window_shape({'target': 'x', 'settings': {
+            'module.disabled': {'value': False, 'default': False, 'markup': {'title': {'en': 'Off'}}},
+            'stream.fps': {'value': 10, 'default': 10, 'markup': {}}}})
+        self.assertTrue(self.entry(shape, 'module.disabled')['markup']['readonly'])
+        self.assertNotIn('readonly', self.entry(shape, 'stream.fps')['markup'], 'прочие поля — как были')
+
     async def test_unknown_target_is_refused(self):
         result = await self.result_of('read_settings', target='no_such_module')
         self.assertEqual(result['status'], 'refused')

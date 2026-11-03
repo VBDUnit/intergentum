@@ -24,6 +24,7 @@ const LINGER_CAP = 48;
 
 export function createFeedModels(mirror, commands = null, colors = null) {
   const entries = new Map();     // id активности → { model, refs, idleSince }
+  const typing = new Set();      // fn(id, символов ответа, символов размышления) — допечатано на экране (звук печати)
   const bodies = createBodies(mirror);
   const uploads = commands ? createUploads(commands) : null;   // мешок загрузок (вложения из поля ввода)
   installChunkTypes(bodies);
@@ -82,12 +83,15 @@ export function createFeedModels(mirror, commands = null, colors = null) {
 
   return {
     bodies, uploads, who, phaseOf, watchActivity,
+    /* Печать на экране: fn(id активности, символов ответа, символов размышления) — каждый такт допечатки. → снять. */
+    onTyping(fn) { typing.add(fn); return () => typing.delete(fn); },
     colors,                      // цвета активностей (activity-color.js): тон ленты — цвет её активности
     /* Модель ленты активности (подписка на зеркало — при первом взятии). */
     acquire(id) {
       let e = entries.get(id);
       if (!e) {
-        e = { model: createFeedModel({ open: (fn) => mirror.openFeed(id, fn), who }), refs: 0, idleSince: 0 };
+        e = { model: createFeedModel({ open: (fn) => mirror.openFeed(id, fn), who,
+          onTyped: (answer, think) => { for (const fn of typing) fn(id, answer, think); } }), refs: 0, idleSince: 0 };
         entries.set(id, e);
       }
       e.refs++;

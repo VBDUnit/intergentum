@@ -81,6 +81,8 @@
     this.overlay = R26.Overlay ? new R26.Overlay(this) : null;
     // ЭФФЕКТЫ ТЕЛ (node-fx.js, 10.10.2026): вспышки фона и др.; ручки — addNodeEffect / removeNodeEffect / flashNode / stopFlash
     this.nodeFx = R26.NodeFx ? new R26.NodeFx(this) : null;
+    // ЗВУК (audio.js, Д-40): выключен и ленив — до engine.audio.enable(true) контекста звука нет, работы ноль
+    this.audio = R26.Audio ? new R26.Audio(this) : null;
     // РЕЖИМ РИСОВАНИЯ СТРЕЛОК (draw-links.js, 12.10.2026): ручки — startDrawLinks / stopDrawLinks; события — onLinkDrawn,
     // onLinkDrawCancelled. Нет файла на странице — ручки молча false.
     this.draw = R26.DrawLinks ? new R26.DrawLinks(this) : null;
@@ -187,6 +189,7 @@
     if (this.nodeFx) this.nodeFx.tick(now);
     if (this.draw) this.draw.tick(now);   // протяжка стрелки: конец под курсором, прилипание, автопан; вход/выход вида
     if (this.dragT) this.dragT.tick(now);   // цели перетаскивания: вид «не целей», автопан сессии
+    if (this.audio && this.audio.on) this.audio.onFrame();   // Д-40: камера прыгнула — голоса досрочно
     if ((now - this._prevTick) / 1000 < this._minInterval) {
       // ЛЁГКИЙ ПРОХОД ПАРЕНИЯ: мир спит, а бусины в кадре парят — свой скоуп факта (скоуп целей закрыт) только для них
       // и обычный вывод (кэш рендера держит осевшую сцену без мутаций). Нет парящих в кадре — ноль работы.
@@ -954,6 +957,7 @@
   // После detach экземпляр не держит ни одной ссылки из страницы на себя; хост можно отдать другому движку.
   Engine.prototype.detach = function () {
     this._running = false;
+    if (this.audio) this.audio.destroy();   // Д-40: контекст звука закрыть
     if (this._camG && this._camG.tm) clearTimeout(this._camG.tm);
     this._camG = null;
     if (this.draw) this.draw.stop();
@@ -986,6 +990,24 @@
     return { i, activityId: this._actOf(i), bead: u.get_target_morph(i) < 0.5, dissolving: this.demiurge._isDissolving(i), rect: this.screenRectOf(i), sx: p ? p.sx : 0, sy: p ? p.sy : 0 };
   };
   Engine.prototype._actOf = function (i) { const m = i >= 0 ? this.demiurge.meta[i] : null; return m && m.activityId != null ? m.activityId : null; };
+  // Д-40 · ТЕЛА В ЭКРАННОМ ПРЯМОУГОЛЬНИКЕ → [id] (ноды и комнаты), по нарисованному (факт). Отсечка по рамкам комнат:
+  // комната не задевает прямоугольник — её члены не проверяются. Синхронно, O(комнат + тел в задетых комнатах).
+  // Аллоцирует результат — звать по событию, не в каждом кадре.
+  Engine.prototype.bodiesInScreenRect = function (x, y, w, h) {
+    const u = this.universe, cam = this.camera, dom = this.dom, k = cam.scale, CLSR = R26.Universe.CLS.ROOM, out = [];
+    if (!dom || !(w > 0 && h > 0)) return out;
+    const x0 = cam.x + x / k, y0 = cam.y + y / k, x1 = cam.x + (x + w) / k, y1 = cam.y + (y + h) / k, r = this._bisR || (this._bisR = [0, 0, 0, 0]);
+    const N = u.count, hit = this._bisH && this._bisH.length >= N ? this._bisH : (this._bisH = new Uint8Array(Math.max(N, 1024)));
+    const ov = () => r[2] > x0 && r[0] < x1 && r[3] > y0 && r[1] < y1;
+    for (let i = 0; i < N; i++) { hit[i] = 0; if ((u.flags[i] & 1) && u.cls[i] === CLSR && dom.bodyWorldRect(u, i, r) && ov()) hit[i] = 1; }
+    for (let i = 0; i < N; i++) {
+      if (!(u.flags[i] & 1)) continue;
+      if (u.cls[i] === CLSR) { if (hit[i]) out.push(this.nodeIdOf(i)); continue; }
+      const rm = u.roomIdx[i]; if (rm >= 0 && !hit[rm]) continue;
+      if (dom.bodyWorldRect(u, i, r) && ov()) out.push(this.nodeIdOf(i));
+    }
+    return out;
+  };
   // ссылка на тело: индекс | «i.gen» → индекс живого тела или −1 (устаревшее — −1, ручки тогда тихий no-op)
   Engine.prototype._resolve = function (ref) {
     const u = this.universe;
@@ -1146,6 +1168,12 @@
         if (typeof f === 'function') { try { f(ev.id, { i: ev.i, activityId: ev.act, bead: ev.bead, reason: ev.reason }); } catch (e) { console.error('[R26] onNodeFreed:', e); } }
         continue;
       }
+      if (ev.t === 'unfold') {   // Д-40: разворот новорождённого узелка в ноду (тело живо и того же поколения)
+        if (!(u.flags[ev.i] & 1) || (u.gen[ev.i] | 0) !== ev.g) continue;
+        const f = this.onNodeUnfold;
+        if (typeof f === 'function') { try { f(this.nodeIdOf(ev.i), { i: ev.i, activityId: this._actOf(ev.i) }); } catch (e) { console.error('[R26] onNodeUnfold:', e); } }
+        continue;
+      }
       if (ev.t !== 'rsz') continue;
       const i = ev.i;
       if (!(u.flags[i] & 1) || (u.gen[i] | 0) !== ev.g) continue;
@@ -1187,6 +1215,9 @@
   // вспышки фона: opts = { gain: 3, decayMs: 1000, pauseMs: 300, count: 3 (0 — до приоритета, −1 — до снятия), pow: 2.5, visibleOnly: true }
   Engine.prototype.flashNode = function (ref, opts) { return this.addNodeEffect(ref, 'flash', opts); };
   Engine.prototype.stopFlash = function (ref, now) { return this.nodeFx ? this.nodeFx.removeAll(ref, 'flash', now) : 0; };
+  // Д-41 · покачивание: opts = { angleDeg: 10, periodMs: 900, count: 3 (0 — до приоритета, −1 — до снятия), pauseMs: 400, ease: 'cubic' | 'sine', visibleOnly: true }
+  Engine.prototype.swayNode = function (ref, opts) { return this.addNodeEffect(ref, 'sway', opts); };
+  Engine.prototype.stopSway = function (ref, now) { return this.nodeFx ? this.nodeFx.removeAll(ref, 'sway', now) : 0; };
   // РЕЖИМ РИСОВАНИЯ СТРЕЛОК: включить (повторный вызов — параметры последнего) / выключить
   // (посреди протяжки — отмена без событий). Отмена по Esc и т.п. — дело хозяина: он зовёт stopDrawLinks сам.
   Engine.prototype.startDrawLinks = function (opts) { return this.draw ? this.draw.start(opts) : false; };

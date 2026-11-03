@@ -20,7 +20,7 @@ import { createMockAgents } from './mock-agents.js';
 import { createMockSettings } from './mock-settings.js';
 import { createMockActivitySettings } from './mock-activity-settings.js';
 import { createMockActivityMenu } from './mock-activity-menu.js';
-import { createMockPalettes, skillTexts, roleTexts } from './mock-palettes.js';
+import { createMockPalettes, skillTexts, roleTexts, roleTitles } from './mock-palettes.js';
 import { createMockAbout } from './mock-about.js';
 import { createMockCustomTabs } from './mock-custom-tabs.js';
 import { mockRender } from './mock-render.js';
@@ -700,6 +700,7 @@ export function createMockSource(opts = {}) {
     },
     [INTENT.CUSTOM_TAB_EVENT]: (args) => customTabs.event(args),
     [INTENT.WORLD_VIEW_FRAMES]: (args) => customTabs.frames(args),
+    [INTENT.ROLE_TITLES]() { return { status: STATUS.DONE, value: { titles: roleTitles() } }; },
     [INTENT.WORLD_PAUSE]() { worldPaused = true; pending.push(B.globalVar('kernel_pause', true)); return { status: STATUS.DONE, value: { paused: true } }; },
     [INTENT.WORLD_RESUME]() { worldPaused = false; pending.push(B.globalVar('kernel_pause', false)); return { status: STATUS.DONE, value: { paused: false } }; },
     [INTENT.WORLD_VIEW_LEAVE]() { customTabs.leave(); notices.push({ kind: NOTICE.WORLD_VIEW, value: null }); return { status: STATUS.DONE, value: {} }; },

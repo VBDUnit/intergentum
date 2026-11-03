@@ -26,7 +26,7 @@ export const REVEAL_MS = 500;
 
 const keyOf = (m) => `${m.slot}:${m.sgen}`;
 
-export function createFeedModel({ open, who, now = () => performance.now() }) {
+export function createFeedModel({ open, who, now = () => performance.now(), onTyped = null }) {
   let list = [];                       // сообщения либы в порядке ленты
   const byKey = new Map();             // «слот:поколение» → сообщение либы
   const sinks = new Set();
@@ -160,7 +160,7 @@ export function createFeedModel({ open, who, now = () => performance.now() }) {
   // новый слот; дальше tail пишет уже в него).
   function reveal(s, n) {
     const lm = s.lm;
-    let tailText = '', grew = false;
+    let tailText = '', grew = false, typedThink = 0, typedAnswer = 0;
     while (n > 0) {
       const ci = lm.chunks.length - 1;
       const cur = lm.chunks[ci], g = s.goal[ci];
@@ -175,6 +175,7 @@ export function createFeedModel({ open, who, now = () => performance.now() }) {
         if (code >= 0xd800 && code <= 0xdbff && end < g.text.length) end++;   // не резать суррогатную пару
         const piece = g.text.slice(cur.text.length, end);
         cur.text += piece; lm.chars += piece.length; n -= piece.length;
+        if (cur.thinking) typedThink += piece.length; else typedAnswer += piece.length;
         if (!grew) tailText += piece;
         continue;
       }
@@ -185,6 +186,8 @@ export function createFeedModel({ open, who, now = () => performance.now() }) {
     }
     if (grew) emit('changed', lm.id);
     else if (tailText) emit('tail', lm.id, tailText);
+    // на экране допечатано (звук печати — views/graph/sound.js: в такт тому, что видно, а не приходу пачки)
+    if (onTyped && (typedThink || typedAnswer)) onTyped(typedAnswer, typedThink, lm);
   }
 
   // Допечатать сразу (emitTail: сообщить ленте; false — сообщение сейчас перезапишется целиком).

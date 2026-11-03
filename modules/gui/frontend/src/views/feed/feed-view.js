@@ -50,9 +50,10 @@ function feedGroup(lm) {
   const g = lm && lm.meta && lm.meta.group;
   if (!g || !GROUP_TEXT[g[0]]) return null;
   const [code, name] = g;
-  return { key: `${code}|${name}`, title: () => t(GROUP_TEXT[code], { name }) };
+  return { key: `${code}|${name}`, title: () => t(GROUP_TEXT[code], { name: code === 'role' ? roleTitle(name) : name }) };
 }
 import { createComposerBox, discardDraft } from './composer-box.js';
+import { roleTitle } from './role-titles.js';
 
 const TO_END_MIN = 50;            // сообщений, начиная с которых есть кнопка «к последним»
 const HIDE_INPUT_MS = 350;        // мышь ушла — поле уезжает не сразу

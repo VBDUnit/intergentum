@@ -436,6 +436,16 @@
     beadPinRefPx: 190,
     // отладочный тултип ноды (title: #, цель, укладка, напряжение, пин) — для разработки движка; фронт делает подсказки сам
     debugNodeTooltip: false,
+    // Д-41 · покачивание ноды (engine.swayNode): угол, период одного качка (туда-обратно), качков, пауза между ними, кривая
+    nodeSwayAngleDeg: 10, nodeSwayPeriodMs: 900, nodeSwayCount: 3, nodeSwayPauseMs: 400, nodeSwayEase: 'cubic',
+    // Д-40 · ЗВУК (audio.js; выкл до engine.audio.enable(true)). Звуковой фрустум — столько экранов (больше экрана);
+    // близость — закон обратного расстояния по экранному размеру (опорный — 0 дБ, ближе не громче); за краем — добавочное
+    // удаление; ниже audioMinDb — неслышим; голоса пересчитываются audioUpdateHz раз в секунду и досрочно при прыжке камеры.
+    audioFrustumScreens: 5, audioUpdateHz: 10,   // 5 — по два экрана за каждым краем (решение автора 02.11.2026) audioCamJumpFrac: 0.25,
+    audioVoicesMax: 256, audioMaxPerSound: 8, audioRetriggerMs: 40,
+    audioRefPx: 160, audioRefWorld: 160, audioMinDb: -60,
+    audioEdgeK: 2, audioEdgeFade: 0.25, audioPanWidth: 0.85,
+    audioSmoothMs: 25, audioMuteHidden: true, audioLimiter: true,
     beadPinGraceSec: 1.5,     // фора узелку от рождения тела: успеть отъехать от родителя, не замерев на его краю
     beadPinEdgeInPx: 2,       // пин ставится, если узелок заходит в родителя не глубже этого (экранные px)
     beadPinEdgeOutPx: 6,      // пин снимается, если заходит глубже этого (гистерезис)

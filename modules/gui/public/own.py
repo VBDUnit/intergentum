@@ -10,7 +10,8 @@
 сноса делать запрещено). Корневая активность комнаты и сама комната — одно целое (концепт 030): обычная дверь удаления
 на корневой отказывает намеренно (`RootActivityError`), чтобы комнату не снесли случайно; «завершить» корневую — снос её
 комнаты своей операцией ядра `kernel_delete_room_long_atomic` (владелец, 30.10). Комнату самого интерфейса так не
-снести — это закрыло бы окно, из которого жмут. «Попросить закончить» — просьба сообщением: печать `send_message` (или межкомнатного близнеца
+снести — это закрыло бы окно, из которого жмут: ни через её корневую активность, ни через саму комнату (она в зоне
+окна с 02.11 — ради настроек и пунктов модулей). «Попросить закончить» — просьба сообщением: печать `send_message` (или межкомнатного близнеца
 по `[actions].send_message`) лентой GUI-активности через контекст действия пользователя `action`."""
 import re
 
@@ -136,13 +137,20 @@ def _is_agent(activity_id):
     return _info(activity_id).kind == 'agent'
 
 
+def _is_own_room(activity_id, context):
+    """Активность — комната самого интерфейса (своя комната окна в его зоне, решение владельца 02.11)."""
+    return str(activity_id.value) == _gui_room(context)
+
+
 async def gui_activity_menu_state(activity_id, items, context):
     gui = _is_gui(activity_id)
     agent = _is_agent(activity_id)
+    own_room = _is_own_room(activity_id, context)
     out = {}
     for item in items:
-        # Самой GUI-активности пунктов нет (арх gui §8); «попросить закончить» — только агенту.
-        visible = not gui and (item == FINISH_NOW or (item == ASK_FINISH and agent))
+        # Самой GUI-активности пунктов нет (арх gui §8); «попросить закончить» — только агенту; своя комната окна
+        # «Завершить немедленно» не получает — снесла бы окно, из которого жмут (у корневой — весь мир).
+        visible = not gui and ((item == FINISH_NOW and not own_room) or (item == ASK_FINISH and agent))
         out[item] = {'visible': visible, 'enabled': visible, 'note': None}
     return {'items': out}
 
@@ -175,6 +183,8 @@ async def gui_activity_menu_click(activity_id, item, context, *, action=None):
     if item == FINISH_NOW:
         if not ((context or {}).get('operator') or {}).get('allow_meta_edit'):
             return _text('floor', context)                   # рубильник [operator] — до ручки ядра (арх gui §8)
+        if _is_own_room(activity_id, context):
+            return _text('own_room', context)
         info = _info(activity_id)
         if info.is_root:
             if info.room_id is not None and str(info.room_id.value) == _gui_room(context):
