@@ -17,6 +17,7 @@
 import asyncio
 import dataclasses
 
+from kernel.activities import ToolCreatePayload
 from kernel.entities.chunks import Chunk, TextChunk
 from kernel.events import HandlerResult
 from kernel.notifications import SEVERITY_WARNING
@@ -56,7 +57,13 @@ def _marked(tool_name):
 
 
 def on_tool_creating(payload):
-    """«Перед созданием инструментальной активности»: тул с пометкой — тело в обёртку (аргументы — у вызова)."""
+    """«Перед созданием инструментальной активности»: тул с пометкой — тело в обёртку (аргументы — у вызова).
+
+    Вливание снимка выпускает то же событие для восстанавливаемых активностей нагрузкой `ActivityPayload`
+    (`restored=True`) — без тела: тело воскрешения оборачивает `on_tool_restoring`. Здесь такую нагрузку пропускаем
+    (найдено перемоткой 03.11: `payload.body` у `ActivityPayload` нет — падение критического модуля роняло систему)."""
+    if payload.restored or not isinstance(payload, ToolCreatePayload):
+        return None
     marked = _marked(getattr(payload.params, 'tool_name', None))
     if marked is None or payload.body is None:
         return None
