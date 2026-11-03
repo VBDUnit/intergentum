@@ -119,7 +119,7 @@
 |---|---|---|
 | `graph_add_edge` / `graph_add_edge_interroom` | **60** | быстрый локальный (словарь/лента/монтаж) |
 | `graph_remove_edge` / `graph_remove_edge_interroom` | **60** | быстрый локальный (словарь/лента/монтаж) |
-| `script_node_python_simple` / `script_node_python` / `script_node_python_full` | **0** | ДОЛГОЖИТЕЛЬ: узел живёт, пока его не остановят (`/exit`, снос графа) — вечный осознанно |
+| `script_node_python_simple` / `script_node_python` / `script_node_python_full`; **[🔧 v26.167]** `command_node_shell_full` / `command_node_process` | **0** | ДОЛГОЖИТЕЛЬ: узел живёт, пока его не остановят (`/exit`, снос графа) — вечный осознанно |
 | `graph_io` / `static_graph` | **0** | граф живёт, пока не придёт его ответ; `static_graph` — комнатный, таймаут действует на комнату |
 
 ## gui

@@ -12,13 +12,15 @@
 
 Для вызывающего всё это — один неделимый акт. Путь, который не разобрать (относительный, не строка, «опасный» для
 очистки), идёт оригиналу как есть — ядро ответит само. Акты без путей (по талону сессии или потока, перечень носителей)
-идут оригиналу без разбора; сессии и потоки на лентовой точке — «Operation not supported» (заход 1)."""
+идут оригиналу без разбора, кроме шагов по меченым талонам модуля (потоки записи лентовых точек — `feed_stream`, обход
+и наблюдение томов — `vdisk_watch`). Потоковая запись на лентовой точке — `feed_stream`; сессии и потоковое чтение на
+точке и потоки на томе — пока «Operation not supported» (заход 1)."""
 import dataclasses
 
 from kernel.acts import names as act_names
 from kernel.acts.errors import ActRefusedTypeError
 from kernel.render import RULES_PARAMETERS
-from modules.files import feed, os_errors, state, vdisk_address, vdisk_watch, vdisks
+from modules.files import feed, feed_stream, os_errors, state, vdisk_address, vdisk_watch, vdisks
 
 READ = 'read'
 WRITE = 'write'
@@ -29,6 +31,7 @@ EXISTS = 'exists'
 DELETE = 'delete'
 RENAME = 'rename'
 UNSUPPORTED = 'unsupported'
+STREAM_WRITE = 'stream_write'
 DIR_LIST = 'dir_list'
 DIR_CREATE = 'dir_create'
 DIR_DELETE = 'dir_delete'
@@ -65,7 +68,7 @@ SPECS = {
     act_names.FS_BINARY_SCAN_SIGNATURE_ACT_NAME: (BINARY_SCAN, (0,), False),
     act_names.FS_BINARY_CHECK_FILLED_ACT_NAME: (BINARY_FILLED, (0,), False),
     act_names.FS_BINARY_STREAM_READ_BEGIN_ACT_NAME: (UNSUPPORTED, (0,), False),
-    act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME: (UNSUPPORTED, (0,), True),
+    act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME: (STREAM_WRITE, (0,), True),
     act_names.FS_TREE_BEGIN_ACT_NAME: (TREE_BEGIN, (0,), False),
     act_names.FS_WATCH_BEGIN_ACT_NAME: (WATCH_BEGIN, (0,), False),
 }
@@ -85,6 +88,9 @@ PASS_THROUGH = frozenset((
     act_names.FS_BINARY_STREAM_READ_NEXT_ACT_NAME, act_names.FS_BINARY_STREAM_READ_FINISH_ACT_NAME,
     act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME, act_names.FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME,
 ))
+#: Шаги потока записи по талону: меченый талон лентовой точки (`feed_stream`) — в обёртке, прочий — оригиналу ядра.
+FEED_STREAM_STEPS = frozenset((act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME,
+                               act_names.FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME))
 #: Только асинхронные тройки потоков — двойников `_async` у них нет (041_builtin «Классы синхронности»).
 ASYNC_ONLY = frozenset((
     act_names.FS_BINARY_STREAM_READ_BEGIN_ACT_NAME, act_names.FS_BINARY_STREAM_READ_NEXT_ACT_NAME,
@@ -225,6 +231,8 @@ def _feed_common(operation, targets, args, raise_external_touched):
         return True, feed.delete(place)
     if operation in (UNSUPPORTED, TREE_BEGIN, WATCH_BEGIN):
         raise os_errors.not_supported(place.path)
+    if operation == STREAM_WRITE:
+        return True, feed_stream.begin(place, bool(_arg(args, 1, True)))
     if operation == DIR_LIST:
         return True, feed.entries(place, raise_external_touched)
     if operation == DIR_CREATE:
@@ -488,8 +496,8 @@ def _step_args(base, args):
 def _volume_args(spec, args, targets):
     """Аргументы тела для ветки тома: пути → адреса тома (`vdisk_address`) с операцией акта; гейты тома."""
     operation = spec[0]
-    if operation == UNSUPPORTED:
-        raise os_errors.not_supported(args[0])
+    if operation in (UNSUPPORTED, STREAM_WRITE):
+        raise os_errors.not_supported(args[0])        # потоков на томе пока нет (заход 1)
     gate_volume(targets[0], _mutating(spec, args))
     new_args = list(args)
     for position, target in zip(spec[1], targets):
@@ -523,6 +531,13 @@ def _merge_parent(operation, parent, real_value, missing):
     if operation == EXISTS:
         return True
     return LinkInfo(LINK_KIND_DIR, 1)
+
+
+def _feed_stream_step(base, args):
+    """Шаг потока записи лентовой точки по меченому талону — целиком здесь, тело не зовётся (арх §12)."""
+    if base == act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME:
+        return feed_stream.next_piece(args[0], check_data(_arg(args, 1, b'')))
+    return feed_stream.finish(args[0])
 
 
 def _gate_pass(base):
@@ -561,6 +576,8 @@ def make_wrapper(name):
     if base in PASS_THROUGH:
         if asynchronous:
             async def passing_async(*args, call_body, raise_external_touched):
+                if base in FEED_STREAM_STEPS and args and feed_stream.is_marked(args[0]):
+                    return _feed_stream_step(base, args)
                 _gate_pass(base)
                 return await call_body(*args)
             return passing_async

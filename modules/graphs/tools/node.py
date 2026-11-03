@@ -25,6 +25,7 @@
 import collections
 
 from kernel.entities.chunks import TextChunk
+from kernel.entities.identifiers import custom_tail
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
@@ -33,6 +34,8 @@ from modules.graphs import common, composition, state, texts
 from modules.graphs.common import argument
 
 SELF_NAME = 'self'
+#: Тул корня графа: эмиттер узла с этим тулом — `self` в `addresses`.
+GRAPH_ROOT_TOOL = 'graph_io'
 OUTPUT_KEY = 'script_output'
 ANSWER_KEY = 'answer'
 SEND = 'send_message'
@@ -50,7 +53,14 @@ RECHECK = 5.0
 REFUSED_KEY = 'recognizer.refused'
 RECOGNIZER = 'recognizer'
 
-Binding = collections.namedtuple('Binding', 'tool program_argument output')
+#: Привязка вида узла к тулу исполнения: `kind` — `script` (письмо входом `inputs`, ответ — значение), `command`
+#: (строка оболочки, письмо — на stdin), `process` (программа без оболочки, письмо — на stdin или аргументами);
+#: `program_argument` — аргумент тула, куда идёт программа узла; `input_argument` — вход письма, без которого узел не
+#: запускается.
+Binding = collections.namedtuple('Binding', 'tool kind program_argument input_argument')
+SCRIPT_KIND, COMMAND_KIND, PROCESS_KIND = 'script', 'command', 'process'
+REPLY_WITH = ('stdout', 'stderr')
+INPUTS = ('stdin', 'args')
 
 
 def text_of(message):
@@ -86,6 +96,18 @@ async def grant_self(me_activity, tool):
                                                 {'tool': tool, 'arguments': arguments}, 'upsert')
 
 
+def canonical_target(target, known):
+    """Адресат из ответа программы — без учёта регистра против известных id (`addresses`, отправитель) → настоящий
+    id; не нашёлся — как написан (распознаватель честно откажет). В хвосте id есть заглавные буквы: опускать регистр
+    самого id нельзя."""
+    folded = target.casefold()
+    return next((value for value in known if value.casefold() == folded), target)
+
+
+def _lines(text):
+    return str(text or '').replace('\r\n', '\n').replace('\r', '\n').split('\n')
+
+
 def parse_output(text, sender):
     """Правило ответа программы → `(адресат, содержимое)`; пусто — `(None, None)`."""
     lines = text.replace('\r\n', '\n').replace('\r', '\n').split('\n')
@@ -95,16 +117,17 @@ def parse_output(text, sender):
         return None, None
     if len(lines) == 1:
         return sender, lines[0]
-    return lines[0].strip(' \t\v\r\n').casefold(), '\n'.join(lines[1:])
+    return lines[0].strip(' \t\v\r\n'), '\n'.join(lines[1:])
 
 
 class _Node:
     """Одно исполнение узла: лента, программа, окно отправок."""
 
-    def __init__(self, me_activity, binding, program):
+    def __init__(self, me_activity, binding, program, options=None):
         self.me = me_activity
         self.binding = binding
         self.program = program
+        self.options = dict(options or {})
         self.sent = collections.deque()
         self.limited = False
 
@@ -186,26 +209,48 @@ class _Node:
 
     def addresses(self):
         """Кому узел вправе писать сейчас: жильцы своей комнаты (`kernel_get_descendants_atomic` комнаты; вложенная
-        комната — лист), прогнанные распознавателем через права узла на `send_message`. Ключ — имя узла из описания
-        графа (корень — `self`), у остальных — сам id."""
+        комната — лист), прогнанные распознавателем через права узла на `send_message`. Ключ — хвост id (имя узла из
+        описания графа: граф рождает узлы с `id_tail`), корень графа (`graph_io`) — `self`; без хвоста или при совпадении — сам id."""
         ctx = state.CTX
         candidates = [item for item in ctx.kernel_get_descendants_atomic(self.me.room_id) if item != self.me.id]
         allowed = common.recognizer_targets(self.me.id, SEND, common.TARGET_ARGUMENT, candidates)
-        names = {}
-        if self.me.emitter_id is not None:
-            graph = composition.read_graph(self.me.emitter_id)
-            if graph is not None:
-                names = {value.value: name for name, value in graph.items()}
-                names[self.me.emitter_id.value] = SELF_NAME
-        return {names.get(value, value): value for value in sorted(allowed)}
+        emitter = ctx.kernel_find_activity_atomic(self.me.emitter_id) if self.me.emitter_id is not None else None
+        root = emitter.id.value if getattr(emitter, 'tool_name', None) == GRAPH_ROOT_TOOL else None
+        out = {}
+        for value in sorted(allowed):
+            identifier, _refusal = common.parse_id(value)
+            name = custom_tail(identifier) if identifier is not None else None
+            if value == root:
+                name = SELF_NAME                         # корень графа — всегда `self`, кем бы он ни был создан
+            out[name if name and name not in out else value] = value
+        return out
 
-    def inputs(self, letter):
+    def inputs(self, letter, addresses):
         return state.CTX.kernel_dump_yaml_non_atomic({'message': letter['text'], 'sender': letter['from'],
-                                                      'addresses': self.addresses()})
+                                                      'addresses': addresses})
+
+    def output_kind(self):
+        """Какой чанк ответа брать: значение программы у скриптов, stdout или stderr (`reply_with`) у команд."""
+        return 'value' if self.binding.kind == SCRIPT_KIND else self.options.get('reply_with') or 'stdout'
+
+    def call_arguments(self, letter, addresses):
+        """Аргументы вызова тула исполнения на это письмо."""
+        binding = self.binding
+        if binding.kind == SCRIPT_KIND:
+            return ((binding.program_argument, self.program), ('inputs', self.inputs(letter, addresses)))
+        if binding.kind == COMMAND_KIND:
+            return ((binding.program_argument, self.program), ('stdin', letter['text']))
+        path = ('path', self.options['path'])
+        if self.options.get('input') == 'args':
+            lines = [line for line in _lines(self.program) + _lines(letter['text']) if line.strip()]
+            return (path, (binding.program_argument, '\n'.join(lines)))
+        constant = ((binding.program_argument, self.program),) if self.program.strip() else ()
+        return (path,) + constant + (('stdin', letter['text']),)
 
     def output_of(self, answer):
+        kind = self.output_kind()
         for chunk in answer.chunks:
-            if hasattr(chunk, 'text') and chunk.meta.try_get(AREA_GLOBAL, OUTPUT_KEY) == (True, self.binding.output):
+            if hasattr(chunk, 'text') and chunk.meta.try_get(AREA_GLOBAL, OUTPUT_KEY) == (True, kind):
                 return chunk.text
         return None
 
@@ -268,7 +313,8 @@ async def _handle(node, message, letter):
         node.note('node_script_replaced')
         node.show_program()
         return True
-    arguments = ((node.binding.program_argument, node.program), ('inputs', node.inputs(letter)))
+    addresses = node.addresses()
+    arguments = node.call_arguments(letter, addresses)
     call = state.CTX.kernel_generate_tool_call_text_atomic(node.binding.tool, arguments)
     call_id = node.print(call)
     answer = await _wait(node, lambda: node.answer_to(call_id))
@@ -286,6 +332,8 @@ async def _handle(node, message, letter):
         node.note('node_too_long', limit=limit)
         return True
     target, content = parse_output(output, letter['from'])
+    if target is not None:
+        target = canonical_target(target, list(addresses.values()) + [letter['from']])
     if target is None:
         node.note('node_empty_output')
         return True
@@ -297,19 +345,25 @@ async def _handle(node, message, letter):
     return True
 
 
-async def _run_node(binding, program, description=None):
+async def _run_node(binding, program, options=None):
     ctx = state.CTX
     me_activity = common.me()
+    options = dict(options or {})
+    if options.get('reply_with') and options['reply_with'] not in REPLY_WITH:
+        return texts.refusal('node_bad_choice', name='reply_with', value=options['reply_with'],
+                             known=', '.join(REPLY_WITH))
+    if options.get('input') and options['input'] not in INPUTS:
+        return texts.refusal('node_bad_choice', name='input', value=options['input'], known=', '.join(INPUTS))
     if not ctx.kernel_tool_exists_atomic(binding.tool):
         return texts.refusal('node_no_tool', tool=binding.tool)
     found = ctx.kernel_find_tool_atomic(binding.tool, False)
-    if not any(item.name == 'inputs' for item in found[0].arguments):
-        return texts.refusal('node_no_inputs', tool=binding.tool)
+    if not any(item.name == binding.input_argument for item in found[0].arguments):
+        return texts.refusal('node_no_inputs', tool=binding.tool, argument=binding.input_argument)
     try:
         await grant_self(me_activity, binding.tool)
     except common.RolesMissing:
         return texts.refusal('no_roles')
-    node = _Node(me_activity, binding, program)
+    node = _Node(me_activity, binding, program, options)
     node.replay()
     node.show_program()
     state.wake_event(me_activity.id)
@@ -323,21 +377,32 @@ async def _run_node(binding, program, description=None):
         state.forget_node(me_activity.id)
 
 
-SIMPLE = Binding('calculate', 'expression', 'value')
-PYTHON = Binding('run_python', 'script', 'value')
-PYTHON_FULL = Binding('run_python_full', 'script', 'value')
+SIMPLE = Binding('calculate', SCRIPT_KIND, 'expression', 'inputs')
+PYTHON = Binding('run_python', SCRIPT_KIND, 'script', 'inputs')
+PYTHON_FULL = Binding('run_python_full', SCRIPT_KIND, 'script', 'inputs')
+SHELL_FULL = Binding('run_shell_command_full', COMMAND_KIND, 'command', 'stdin')
+PROCESS = Binding('run_process', PROCESS_KIND, 'arguments', 'stdin')
 
 
 async def script_node_python_simple(script, description=None):
-    return await _run_node(SIMPLE, script, description)
+    return await _run_node(SIMPLE, script)
 
 
 async def script_node_python(script, description=None):
-    return await _run_node(PYTHON, script, description)
+    return await _run_node(PYTHON, script)
 
 
 async def script_node_python_full(script, description=None):
-    return await _run_node(PYTHON_FULL, script, description)
+    return await _run_node(PYTHON_FULL, script)
+
+
+async def command_node_shell_full(command, reply_with=None, description=None):
+    return await _run_node(SHELL_FULL, command, {'reply_with': reply_with})
+
+
+async def command_node_process(path, arguments=None, input=None, reply_with=None, description=None):
+    return await _run_node(PROCESS, arguments or '', {'path': path, 'input': input or 'stdin',
+                                                      'reply_with': reply_with})
 
 
 SCRIPT = argument('script', 'текст программы на Python: письмо приходит переменными message (текст), sender (id '
@@ -383,5 +448,41 @@ NODE_PYTHON_FULL = dict(
                              'A graph node with a program in real Python: full access to the machine.'),
     arguments=(SCRIPT, DESCRIPTION_ARGUMENT), **COMMON)
 
+REPLY_ARGUMENT = argument('reply_with', 'что пересылать: stdout (по умолчанию) или stderr',
+                          'what to forward: stdout (default) or stderr', optional=True, default='stdout')
+COMMAND = argument('command', 'строка команды настоящей системной оболочки: письмо приходит ей на вход (stdin); вывод '
+                              '— первой строкой id адресата, дальше ответ, либо одна строка — ответ отправителю',
+                   'a command line of the real system shell: the letter comes to its input (stdin); the output — the '
+                   'addressee id on the first line, then the answer, or one line — the answer to the sender')
+PATH = argument('path', 'путь к программе (сама программа, без оболочки)', 'path to the program (the program itself, '
+                                                                          'no shell)')
+ARGUMENTS = argument('arguments', 'постоянные аргументы программы, по одному на строку; строка целиком — один аргумент',
+                     'constant program arguments, one per line; a whole line is one argument', optional=True)
+INPUT = argument('input', 'stdin (по умолчанию) — письмо на вход программе; args — строки письма дописываются '
+                          'аргументами после постоянных, по одному на строку',
+                 'stdin (default) — the letter goes to the program input; args — the letter lines are appended as '
+                 'arguments after the constant ones, one per line', optional=True, default='stdin')
+NOT_FEED_RU = ' Вложения ленты (/mnt/feed, /mnt/temp, /mnt/results) этому процессу не видны.'
+NOT_FEED_EN = ' Message attachments (/mnt/feed, /mnt/temp, /mnt/results) are not visible to this process.'
+NODE_SHELL_FULL = dict(
+    name='command_node_shell_full',
+    description=_description('Узел графа с командой настоящей системной оболочки: полный доступ к машине; письмо — на '
+                             'вход команде, ответ — её вывод.' + NOT_FEED_RU,
+                             'A graph node with a command of the real system shell: full access to the machine; the '
+                             'letter goes to the command input, the answer is its output.' + NOT_FEED_EN),
+    arguments=(COMMAND, REPLY_ARGUMENT, DESCRIPTION_ARGUMENT), **COMMON)
+NODE_PROCESS = dict(
+    name='command_node_process',
+    description=_description('Узел графа — программа на машине без оболочки: путь и постоянные аргументы задаются при '
+                             'создании, письмо — на вход или дополнительными аргументами; ответ — вывод программы. '
+                             'Аргументы из письма — чужой текст: опасные ключи программы ограничивай правом на письмо '
+                             'этому узлу или узлом-фильтром перед ним.' + NOT_FEED_RU,
+                             'A graph node — a program on the machine without a shell: the path and constant arguments '
+                             'are set at creation, the letter goes to the input or as extra arguments; the answer is '
+                             'the program output. Arguments from a letter are foreign text: limit dangerous program '
+                             'options by the right to write to this node or by a filter node before it.' + NOT_FEED_EN),
+    arguments=(PATH, ARGUMENTS, INPUT, REPLY_ARGUMENT, DESCRIPTION_ARGUMENT), **COMMON)
+
 TOOLS = ((NODE_SIMPLE, script_node_python_simple), (NODE_PYTHON, script_node_python),
-         (NODE_PYTHON_FULL, script_node_python_full))
+         (NODE_PYTHON_FULL, script_node_python_full), (NODE_SHELL_FULL, command_node_shell_full),
+         (NODE_PROCESS, command_node_process))

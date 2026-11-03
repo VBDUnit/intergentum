@@ -95,12 +95,14 @@ def _subscriptions(ctx):
     from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
     from kernel.snapshots.model import SNAPSHOT_LOADED
     from modules.files import tree_scan, vdisk_shared, vdisk_snapshots
+    from modules.files.handlers import feed_streams
     from modules.files.handlers import vdisk_lifecycle as life
     pairs = [(name, life.on_activity_created, FORM_SYNC) for name in life.CREATED]
     pairs += [(life.DELETED, life.on_activity_deleted, FORM_SYNC),
               (life.ROOM_DELETING, life.on_room_deleting, FORM_SYNC),
               (life.ROOM_DELETED, life.on_room_deleted, FORM_SYNC),
               (life.DELETED, life.reap, FORM_ASYNC_TASK), (life.ROOM_DELETED, life.reap, FORM_ASYNC_TASK),
+              (life.DELETED, feed_streams.on_activity_deleted, FORM_ASYNC_TASK),
               (SNAPSHOT_LOADED, vdisk_snapshots.apply_pending, FORM_ASYNC_TASK),
               (SNAPSHOT_LOADED, tree_scan.rescan_all, FORM_ASYNC_TASK),
               (vdisk_shared.BROADCAST_ARRIVED, vdisk_shared.on_wave, FORM_ASYNC_TASK),

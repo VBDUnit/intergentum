@@ -38,6 +38,13 @@ it once in YAML, `static_graph` builds it in its own room, sends your task in, a
   (`addresses["review"]`, `addresses["self"]`), the rest is the text.
 - `script_node_python`: the same with packages from the catalogue, no access to the machine.
 - `script_node_python_full`: real Python with full access to the machine.
+- `command_node_shell_full`: a command of the real system shell (`command`); the letter goes to its input (stdin), its
+  output (`reply_with`: stdout or stderr) is the answer by the same first-line rule. It does not see message
+  attachments.
+- `command_node_process`: a program without a shell (`path`, constant `arguments` one per line); with `input: args`
+  the letter lines are appended as arguments — handy for "build with these options". Letter text is foreign: if the
+  program has dangerous options, put a `script_node_python_simple` filter before it that lets only allowed options
+  through.
 
 ## Example
 

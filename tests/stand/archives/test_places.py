@@ -108,6 +108,21 @@ class PlacesStand(ArchivesStandCase):
         self.assertIs(await common.allowed('/mnt/temp/unpacked'), True)
         self.assertIs(await common.allowed(self.outside()), False, 'настоящая папка вне рабочей — не виртуальная')
 
+    async def test_create_into_the_temp_feed_point_is_an_attachment(self):
+        """`dest=/mnt/temp/a.zip`: архив пишется как всегда — исключительное создание имени, поток во временный
+        `a.zip.partial`, переименование на место; лентовая точка — своя лента тула, архив — её вложение `a.zip`, и он
+        открывается `archive_list`. До правки модуля файлов поток на точке отвечал «Operation not supported»."""
+        feed = await self.call('archive_create', files=(self.chunk(b'hello', None, 'txt'),), dest='/mnt/temp/a.zip')
+        answer = ''.join(chunk.text for chunk in feed[-1].chunks if hasattr(chunk, 'text'))
+        self.assertNotIn('not supported', answer)
+        made = [chunk for message in feed for chunk in message.chunks
+                if not hasattr(chunk, 'text') and chunk.visible_name == 'a.zip']
+        self.assertEqual(len(made), 1, [getattr(c, 'visible_name', None) for m in feed for c in m.chunks])
+        self.assertFalse([chunk for message in feed for chunk in message.chunks
+                          if getattr(chunk, 'visible_name', '').endswith('.partial')], 'временный файл не остался')
+        listed = await self.text('archive_list', archive_path=(made[0],))
+        self.assertIn('format zip', listed)
+
     async def test_extract_into_an_existing_folder_keeps_files_already_there(self):
         """Распаковка в существующую папку (решение владельца 03.11): свой файл не затирается без `overwrite`,
         ответ называет его; остальное ложится рядом."""
