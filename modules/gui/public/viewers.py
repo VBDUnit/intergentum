@@ -23,7 +23,7 @@ from sync.collections_concurrent import ConcurrentDict
 from modules.gui import state
 
 MODULE = 'gui'
-OPTION_KEYS = ('interactive', 'wants_wheel', 'event_tool', 'view')
+OPTION_KEYS = ('interactive', 'wants_wheel', 'event_tool', 'view', 'inline')
 #: Свободный раздел `view` (решение архитектора 27.10): числа и слова просмотрщика, gui его не разбирает, а целиком отдаёт
 #: кадру (`viewer.options`). Только простые значения — раздел не канал для кода; пределы — чтобы не стал хранилищем.
 VIEW_MAX_KEYS = 64
@@ -82,7 +82,9 @@ def options_of(options):
         raise ValueError(f'неизвестные опции просмотрщика: {", ".join(unknown)}')
     out = {'interactive': bool(options.get('interactive', False)), 'wants_wheel': bool(options.get('wants_wheel', False)),
            'event_tool': options.get('event_tool') if isinstance(options.get('event_tool'), str) else None,
-           'view': view_of(options.get('view'))}
+           'view': view_of(options.get('view')),
+           # показ прямо в ленте (решение владельца 03.11): модуль сказал — так; не сказал (None) — настройка gui
+           'inline': options['inline'] if isinstance(options.get('inline'), bool) else None}
     return tuple(sorted(out.items()))
 
 
@@ -130,7 +132,7 @@ def _announce():
 
 
 def registry_value():
-    """Реестр для фронтенда: тип → `{viewer, interactive, wants_wheel, backend, view, native}` (`view` — свободный
+    """Реестр для фронтенда: тип → `{viewer, interactive, wants_wheel, backend, view, native, inline}` (`view` — свободный
     раздел манифеста, кадру как есть; `event_tool` — до обратного канала не отдаётся; `native` — модуль в
     `[views].trusted`: окно может поднять просмотрщик в своей странице, без песочницы — решение владельца 28.10)."""
     trusted = set(state.SETTINGS.views.trusted) if state.SETTINGS is not None else set()
@@ -143,8 +145,26 @@ def registry_value():
                                  'wants_wheel': options['wants_wheel'], 'backend': viewer.has_backend,
                                  'view': {key: list(value) if isinstance(value, tuple) else value
                                           for key, value in options.get('view', ())},
-                                 'native': viewer.module in trusted}
+                                 'native': viewer.module in trusted,
+                                 'inline': _inline(options.get('inline'), content_type)}
     return out
+
+
+def _inline(declared, content_type):
+    """Показ прямо в ленте: поле `inline` манифеста; нет — маски `[viewer].inline_types` (тип целиком или «вид/*»,
+    сравнение — в нормализованной форме ядра)."""
+    if declared is not None:
+        return declared
+    masks = state.SETTINGS.viewer.inline_types if state.SETTINGS is not None else ()
+    for mask in masks:
+        if not isinstance(mask, str) or not mask or not mask.isascii():
+            continue
+        if mask.endswith('/*'):
+            if content_type.startswith(state.CTX.kernel_normalize_type_hint_atomic(mask[:-2]) + '_'):
+                return True
+        elif content_type == state.CTX.kernel_normalize_type_hint_atomic(mask):
+            return True
+    return False
 
 
 def register(ctx, owner, content_types, viewer):

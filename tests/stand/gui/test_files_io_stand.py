@@ -64,6 +64,55 @@ class FilesIoTest(ActionsCase):
                          (len(BLOB), BLOB))
         self.assertEqual(len(self.calls_of('read_binary_file')), 1, 'дочитывание — из того же чанка, без нового вызова')
 
+    async def open_view(self, entry):
+        opened = await self.result_of('view_file_open', id=entry)
+        self.assertEqual(opened['status'], 'done', opened)
+        return opened['value']
+
+    async def viewer_call(self, source, op, args=None, session=None):
+        from kernel.serialization import kernel_serialize_non_atomic
+        from kernel.serialization.record import Record
+        from tests.stand.gui._support import PROBE
+        from tests.stand.gui.test_viewers_stand import VIEWER_CALL
+        body = kernel_serialize_non_atomic((Record(VIEWER_CALL, (1, 7, source, op, args or {})),))
+        return await self.request('POST', f'/api/viewer/{PROBE}.probe_view/call',
+                                  {'X-Token': self.token, 'X-Session': session or self.hello_of(self.stream)['session']},
+                                  body)
+
+    async def test_file_source_for_viewers(self):
+        """Просмотрщик открывает и файл (владелец 03.11): `view_file_open` даёт знак источника, труба отдаёт по нему
+        сведения и байты; чужой сессии — нет; закрыли — нет."""
+        from kernel.serialization import kernel_deserialize_non_atomic
+        entry = await self.entry('blob.bin', BLOB)
+        value = await self.open_view(entry)
+        source = value['source']
+        self.assertTrue(source.startswith('file_'), value)
+        self.assertEqual((value['size'], value['viewer']), (len(BLOB), None), 'у двоичного без типа просмотрщика нет')
+        info = await self.viewer_call(source, 'gui.info')
+        self.assertEqual(info.status, 200, info.body)
+        self.assertEqual(kernel_deserialize_non_atomic(info.body)[0][0].fields[2]['size'], len(BLOB))
+        window = await self.viewer_call(source, 'gui.body', {'offset': 10, 'size': 5})
+        self.assertEqual((window.status, window.body), (200, BLOB[10:15]))
+        other = await self.open_stream()
+        stranger = await self.viewer_call(source, 'gui.body', session=self.hello_of(other)['session'])
+        self.assertEqual(stranger.status, 404, 'знак — только своей сессии')
+        status, _, _, _ = await self.intent('view_file_close', source=source)
+        self.assertEqual(status, 'done')
+        self.assertEqual((await self.viewer_call(source, 'gui.info')).status, 404, 'закрыли — источника нет')
+        self.assertEqual((await self.intent('view_file_open', id=self.root_id()))[:2], ('refused', 'not_file'))
+
+    async def test_open_files_are_limited_and_swept(self):
+        self.state.SETTINGS.viewer.open_files_max = 2
+        entries = [await self.entry(f'f{i}.bin', BLOB) for i in range(3)]
+        sources = [(await self.open_view(e))['source'] for e in entries]
+        self.assertEqual((await self.viewer_call(sources[0], 'gui.info')).status, 404, 'сверх потолка — давний отпущен')
+        self.assertEqual((await self.viewer_call(sources[2], 'gui.info')).status, 200)
+        sessions = self.broadcaster.sessions
+        for key, _ in sessions.snapshot():
+            sessions.try_remove(key)                           # окно ушло
+        self.server.view_sources.sweep()
+        self.assertEqual(self.server.view_sources._files.size(), 0, 'знаки ушедших сессий подметены')
+
     async def test_folder_listing_has_every_entry(self):
         file_id = await self.entry('a.txt', b'a')
         os.makedirs(os.path.join(self.workspace, 'sub'), exist_ok=True)

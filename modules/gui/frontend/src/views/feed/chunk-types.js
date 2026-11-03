@@ -8,6 +8,12 @@
      подставляется с адресом тела, когда тело пришло. Тело запрашивается при монтировании — то есть только для
      чанков в окне ленты; на силуэте (LOD 0) — не запрашивается вовсе.
 
+   - VIEWER_CHUNK — вложение, которое модуль-поставщик показывает просмотрщиком прямо в ленте (поле inline манифеста):
+     песочница либы (IframeHost) с документом просмотрщика; вызовы просмотрщика — окну (viewers/module-viewers.js);
+     «открыть крупно» (двойной щелчок по постеру, viewer.open()) — вкладка справа.
+   - VIEWER_CARD — вложение с просмотрщиком, но не в ленте: карточка «имя · тип · размер» и кнопки «Открыть» (вкладка
+     справа с просмотрщиком) и «Скачать».
+
    Складка размышлений (TextChunk.setFolds): по нашим маркерам, которыми chunks.js обёртывает чанки-размышления
    (Р-10). Теги моделей (<think>) фронтенд не разбирает — это делает модуль инференса (решение владельца 30.10).
    Спойлеры служебного (право, запрет, вызов тула; владелец, 29.10 и 30.10) — складка нашими маркерами с захватом «код|имя»
@@ -16,8 +22,10 @@
 import { ChunkRegistry } from '../../../vendor/controls/l4/chunk_host.js';
 import { TextChunk } from '../../../vendor/controls/l4/chunk_text.js';
 import { ImageChunk } from '../../../vendor/controls/l4/chunk_image.js';
-import { IMAGE_TYPE, THINK_OPEN, THINK_CLOSE, FOLD_OPEN, FOLD_CLOSE } from './chunks.js';
-import { t } from '../../core/lang/index.js';
+import { IframeHost } from '../../../vendor/controls/l4/iframe_host.js';
+import { IMAGE_TYPE, VIEWER_CARD, THINK_OPEN, THINK_CLOSE, FOLD_OPEN, FOLD_CLOSE } from './chunks.js';
+import { t, format } from '../../core/lang/index.js';
+import { VIEWER_CHUNK, moduleViewers } from '../../viewers/module-viewers.js';
 import { feedTexts } from './texts.js';
 
 let installed = false;
@@ -27,6 +35,8 @@ export function installChunkTypes(bodies) {
   installed = true;
   ChunkRegistry.register(TextChunk.type, TextChunk);
   ChunkRegistry.register(IMAGE_TYPE, imageComplex(bodies));
+  ChunkRegistry.register(VIEWER_CHUNK, viewerComplex());
+  ChunkRegistry.register(VIEWER_CARD, cardComplex(bodies));
   const title = () => t(feedTexts.thinking);
   TextChunk.setFolds([{ open: THINK_OPEN, close: THINK_CLOSE, title },
     { open: FOLD_OPEN, close: FOLD_CLOSE, title: foldTitle }]);
@@ -88,4 +98,68 @@ function imageComplex(bodies) {
     lease: () => free.pop() || make(),
     release: (c) => { c.unmount(); free.push(c); },
   };
+}
+
+// Просмотрщик модуля прямо в ленте: песочница либы. Документ просмотрщика окно взяло заранее (с реестром); не успело —
+// поднимаем, когда придёт.
+function viewerComplex() {
+  function make() {
+    let inner = null, opts = null, unwatch = null;
+    const full = (o) => {
+      const v = moduleViewers(), ch = o && o.chunk;
+      const entry = v && ch ? v.match(ch.mime) : null;
+      return { ...o, srcdoc: (v && ch && v.documentNow(ch.viewer)) || '', options: (entry && entry.view) || {},
+        stateKey: ch && ch.id, title: ch && ch.name, onOpen: () => { if (v && ch) v.open(ch.source); } };
+    };
+    const ready = (o) => { const v = moduleViewers(), ch = o && o.chunk; return !!(v && ch && v.documentNow(ch.viewer) != null); };
+    return {
+      mount(host, o) {
+        opts = o;
+        inner = IframeHost.lease();
+        inner.mount(host, full(o));
+        if (!ready(o) && moduleViewers()) {
+          unwatch = moduleViewers().watch(() => { if (inner && opts && ready(opts)) { unwatch(); unwatch = null; inner.update(full(opts)); } });
+        }
+      },
+      update(o) { opts = o; if (inner) inner.update(full(o)); },
+      unmount() { if (unwatch) { unwatch(); unwatch = null; } if (inner) { IframeHost.release(inner); inner = null; } opts = null; },
+      reset() { this.unmount(); },
+    };
+  }
+  const free = [];
+  return { type: VIEWER_CHUNK, interactive: true, trust: 'iframe', lease: () => free.pop() || make(), release: (c) => { c.unmount(); free.push(c); } };
+}
+
+// Карточка вложения с просмотрщиком модуля: «Открыть» — вкладка справа, «Скачать» — тело из зеркала файлом.
+function cardComplex(bodies) {
+  function make() {
+    const node = document.createElement('div');
+    node.className = 'fv-card';
+    const name = document.createElement('div'); name.className = 'fv-card__name';
+    const meta = document.createElement('div'); meta.className = 'fv-card__meta';
+    const row = document.createElement('div'); row.className = 'fv-card__row';
+    const open = document.createElement('button'); open.type = 'button'; open.className = 'ctrl-btn fv-card__open';
+    const down = document.createElement('button'); down.type = 'button'; down.className = 'ctrl-btn fv-card__down';
+    row.append(open, down); node.append(name, meta, row);
+    let ch = null;
+    open.addEventListener('click', (e) => { e.stopPropagation(); const v = moduleViewers(); if (v && ch) v.open(ch.cid); });
+    down.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (ch && ch.ref) bodies.download(ch.ref, ch.name, ch.mime).catch((err) => console.warn('[лента] тело не пришло:', err && err.message));
+    });
+    const paint = () => {
+      name.textContent = ch ? ch.name : '';
+      meta.textContent = ch ? [ch.mime, ch.size != null ? format.bytes(ch.size) : null].filter(Boolean).join(' · ') : '';
+      open.textContent = t(feedTexts.viewerOpen); down.textContent = t(feedTexts.viewerDownload);
+    };
+    return {
+      node,
+      mount(host, o) { ch = o && o.chunk; paint(); host.appendChild(node); },
+      update(o) { ch = o && o.chunk; paint(); },
+      unmount() { node.remove(); ch = null; },
+      reset() { this.unmount(); },
+    };
+  }
+  const free = [];
+  return { type: VIEWER_CARD, interactive: true, lease: () => free.pop() || make(), release: (c) => { c.unmount(); free.push(c); } };
 }
