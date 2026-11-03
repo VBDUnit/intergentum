@@ -361,6 +361,44 @@ class TreeFramesStand(FilesStandCase):
         added = [op[1] for op in p_state['tree']['ops'] if op[0] == '+']
         self.assertEqual([(entry[1], entry[3], entry[4]) for entry in added], [(volumes[0][0], 'x.txt', 5)])
 
+    async def test_change_in_flight_across_unload_ends_quietly(self):
+        """Работа дерева, начатая до выгрузки модуля, доходит до конца ожидания акта уже после неё: состояние модуля
+        сброшено (`state.TREE is None`). Работа обязана закончиться тихо, а не упасть `AttributeError` на модели.
+        Ворота держат ответ `fs.file.info` по пути события, пока ядро выгружает модуль, — ровно окно гонки."""
+        import asyncio
+        from kernel.acts import names as act_names
+        from kernel.file_watch.watcher import FileChange
+        from sync.async_floor import AsyncManualResetEvent
+        await self.settled()
+        target = os.path.join(self.folder, 'src', 'a.txt')
+        inside, gate = AsyncManualResetEvent('test.tree.inside'), AsyncManualResetEvent('test.tree.gate')
+        original = self.scan._act
+        info_name = act_names.async_twin(act_names.FS_FILE_INFO_ACT_NAME)
+
+        class Gated:
+            def __init__(self, act):
+                self.act = act
+
+            async def run_async(self, *args, **kwargs):
+                outcome = await self.act.run_async(*args, **kwargs)
+                if args and args[0] == target:
+                    inside.set()
+                    await gate.wait(lambda: not job.cancelled())
+                return outcome
+
+        def gated_act(name):
+            act = original(name)
+            return Gated(act) if name == info_name else act
+
+        self.scan._act = gated_act
+        self.addCleanup(setattr, self.scan, '_act', original)
+        job = asyncio.ensure_future(self.scan.on_change(self.scan.WORKDIR_KEY, FileChange(target, 'modified', False)))
+        await inside.wait(lambda: not job.done())
+        await self.kernel.kernel_shutdown_async()
+        self.assertIsNone(self.module_state.TREE, 'модуль выгружен — модели нет')
+        gate.set()
+        await job                                          # до правки: AttributeError: 'NoneType' … 'child'
+
     async def test_snapshot_load_rescans_and_next_frame_is_i(self):
         await self.settled()
         context = self.context()

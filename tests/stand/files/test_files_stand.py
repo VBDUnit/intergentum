@@ -14,6 +14,7 @@ import unittest
 from kernel.acts import names as act_names
 from sync.threads import run_blocking
 from tests._support.frames import as_module
+from tests._support.waiting import wait_until_async
 from tests.contract.sync._support import deadline_sanity
 from tests.stand.files._support import MODULE, FilesStandCase
 
@@ -257,6 +258,59 @@ class FeedStand(FilesStandCase):
         _value, error, _feed = await self.in_tool(scenario)
         self.assertIsInstance(error, OSError)
         self.assertEqual(error.errno, errno.EOPNOTSUPP)
+
+    async def test_stream_write_on_a_point_is_an_ordinary_file(self):
+        """Потоковая тройка `fs.binary.stream_write.*` на `/mnt/temp` (концепт 110 «лента как файловая система»: любой
+        тул, пишущий потоком): исключительное создание, куски, закрытие → вложение ленты; переименование на место;
+        погашенный талон — `EBADF`, а не талон ядра. До правки `begin` отвечал `EOPNOTSUPP`."""
+        begin = self.act(act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME)
+        step = self.act(act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME)
+        finish = self.act(act_names.FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME)
+
+        async def scenario():
+            talon = (await begin.run_async('/mnt/temp/a.zip.partial', False)).value
+            opened = self.act(READ).run('/mnt/temp/a.zip.partial').value
+            for piece in (b'PK', b'\x03\x04', b'tail'):
+                await step.run_async(talon, piece)
+            await finish.run_async(talon)
+            self.act(RENAME).run('/mnt/temp/a.zip.partial', '/mnt/temp/a.zip')
+            try:
+                await begin.run_async('/mnt/temp/a.zip', False)
+                exclusive = None
+            except FileExistsError as error:
+                exclusive = error
+            try:
+                await step.run_async(talon, b'late')
+                late = None
+            except OSError as error:
+                late = error
+            listed = sorted(e.name for e in self.act(LIST).run('/mnt/temp').value)
+            return opened, self.act(READ).run('/mnt/temp/a.zip').value, exclusive, late, listed
+
+        value, error, _feed = await self.in_tool(scenario)
+        self.assertIsNone(error, repr(error))
+        opened, body, exclusive, late, listed = value
+        self.assertEqual(opened, b'', 'файл появился при открытии, как у ОС')
+        self.assertEqual(body, b'PK\x03\x04tail')
+        self.assertIsInstance(exclusive, FileExistsError)
+        self.assertEqual(getattr(late, 'errno', None), errno.EBADF)
+        self.assertEqual(listed, ['a.zip'])
+        self.assertEqual(self.module_state.FEED_STREAMS.snapshot(), (), 'поток закрыт — записи нет')
+
+    async def test_abandoned_point_stream_goes_with_its_feed(self):
+        """Поток, брошенный без `finish`: лента удалена — запись потока снята (память модуля не течёт)."""
+        begin = self.act(act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME)
+        step = self.act(act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME)
+
+        async def scenario():
+            talon = (await begin.run_async('/mnt/temp/left.bin', True)).value
+            await step.run_async(talon, b'x' * 10)
+            return len(self.module_state.FEED_STREAMS.snapshot())
+
+        value, error, _feed = await self.in_tool(scenario)
+        self.assertIsNone(error, repr(error))
+        self.assertEqual(value, 1)
+        self.assertTrue(await wait_until_async(lambda: not self.module_state.FEED_STREAMS.snapshot(), seconds=10))
 
     async def test_no_activity_is_not_found(self):
         with as_module('tester'):

@@ -102,9 +102,9 @@ class TreeEntryPathTest(FilesStandCase):
         # Письмо сессии gui 02.11: на Windows корень рабочей папки хранится с `/`, а части клеились `os.sep` —
         # выходил смешанный путь. Путь записи — целиком с `/`, и у рабочей папки, и у тома.
         scan = part('tree_scan')
-        workdir = scan.Root(scan.WORKDIR_KEY, 1, 'C:\\Users\\user/Documents\\Intergentum')
+        workdir = scan.Root(scan.WORKDIR_KEY, None, 1, 'C:\\Users\\user/Documents\\Intergentum')
         self.assertEqual(scan._join(workdir, ('recordings', 'flask')),
                          'C:/Users/user/Documents/Intergentum/recordings/flask')
         self.assertEqual(scan._join(workdir, ()), 'C:/Users/user/Documents/Intergentum')
-        volume = scan.Root('/mnt/data', 2, '/mnt/data/')
+        volume = scan.Root('/mnt/data', None, 2, '/mnt/data/')
         self.assertEqual(scan._join(volume, ('a', 'b.txt')), '/mnt/data/a/b.txt')
