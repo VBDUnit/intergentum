@@ -465,7 +465,7 @@ class RestoreTest(ToolsCase):
         contracts = dict(self.module_state.TOOL_CONTRACTS)
         aborted = {name for name, contract in contracts.items() if contract == common.ABORT}
         self.assertEqual(aborted, {'append_to_file', 'append_markdown_section', 'move_file', 'append_binary_file',
-                                   'apply_diff', 'apply_patch', 'insert_into_file'})
+                                   'apply_diff', 'apply_patch', 'insert_into_file', 'edit_file'})
         abort = snapshot.restore_body(Activity('virt_move_file', (('source', 'a'), ('destination', 'b'))))
         value, error, _feed = await self.in_tool(abort)
         self.assertIsNone(error)

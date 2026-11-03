@@ -34,8 +34,13 @@ from modules.recognizer.remarks import notes
 from modules.recognizer.rights import machine
 from modules.recognizer.scoring import outcome as outcomes
 
-#: Зоны, где вызов — пересказ или фрагмент программы: исполнить без спроса нельзя (ТЗ §2.5, вердикты Р20, Р24).
-ASK_ZONES = frozenset((ZONE_THINKING_CLOSED, ZONE_QUOTE, ZONE_FENCE))
+#: Зоны, где вызов — цитата или фрагмент программы: исполнить без спроса нельзя (ТЗ §2.5, вердикт Р24). Закрытое
+#: размышление — не кандидат вовсе (ТЗ контракта вызова §2.3, решение владельца 03.11): черновик там не исполняется и
+#: о нём не спрашивают.
+ASK_ZONES = frozenset((ZONE_QUOTE, ZONE_FENCE))
+#: Колея без терминатора, найденная по строке `tool: <известное имя>`: картинка исходов `named` — без молчания
+#: (ТЗ контракта вызова §2.1). Упоминание `имя(…)` или JSON в прозе остаётся на картинке `unmarked`.
+NAMED_TRACK = 'yaml'
 CHUNKS_KIND = 'chunks'
 ARGS_SEPARATOR = ', '
 #: Отказ звена — исход «не исполнять» с готовым текстом на месте ответа (права, неизвестный тул).
@@ -106,7 +111,7 @@ def respond(ctx, activity_id, message, report):
             message.meta.set(AREA_SEMILOCAL, MALFORMED_KEY, True)
             continue
         chain = [links[id(item)]]
-        if chain[0].kind == outcomes.SILENCE:
+        if chain[0].kind == outcomes.SILENCE or item.zone == ZONE_THINKING_CLOSED:
             continue                                     # не вызов — ответа нет, сообщение просто отсканировано
         while chain[-1].wraps and position < len(items) and _is_call(items[position]) \
                 and items[position].zone == item.zone and links[id(items[position])].kind != outcomes.SILENCE:
@@ -116,6 +121,7 @@ def respond(ctx, activity_id, message, report):
             _note(remarks, (chain[0].reason, chain[0].tool.name, chain[0].arguments), chain[0].text)  # не ответ на вызов
             continue
         if _answer(turn, chain, index):
+            notes.streak(ctx, activity_id, False)
             remark = _after_execution(turn, chain[0])
             if remark is not None:
                 _note(remarks, ('executed', chain[0].tool.name, chain[0].arguments), remark)
@@ -140,7 +146,15 @@ def _is_call(item):
 
 
 def _resolve(turn, call, exact):
-    """Исход одного вызова и его тул; запись о секретах — у каждого вызова, чей тул известен."""
+    """Исход одного вызова и его тул; запись о секретах — у каждого вызова, чей тул известен. Решение — в трассу
+    (INFO `recognizer.call_decided`, ТЗ контракта вызова §2.6)."""
+    link = _decide(turn, call, exact)
+    if call.zone != ZONE_THINKING_CLOSED:
+        _trace(turn, call, link)
+    return link
+
+
+def _decide(turn, call, exact):
     ctx = turn.ctx
     if exact is not None:
         tool = ctx.kernel_find_tool_atomic(exact, False)[0]
@@ -155,8 +169,7 @@ def _resolve(turn, call, exact):
     else:
         pool = turn.accessible
     matches = state.SCORER.score(call, pool)
-    plane = state.PLANES[0] if call.reliability is not None else state.PLANES[1]
-    decision = outcomes.decide(matches, plane, state.SETTINGS.detector.ask_band)
+    decision = outcomes.decide(matches, _plane(call), state.SETTINGS.detector.ask_band)
     kind = decision.kind
     if kind == outcomes.SILENCE:
         return _Link(call, kind)
@@ -166,14 +179,65 @@ def _resolve(turn, call, exact):
     hidden = secret_args.collect(call, tool, arguments)
     if kind == outcomes.EXECUTE and call.zone in ASK_ZONES:
         kind = outcomes.ASK
+    if kind == outcomes.ASK and len(decision.band) <= 1 and call.zone not in ASK_ZONES:
+        kind = outcomes.REMARK                           # вопрос — только ничья тулов; иначе — факт (ТЗ контракта §2.2)
     defects = tuple(call.defects) + tuple(best.defects) if best is not None else tuple(call.defects)
+    if best is None:
+        return _Link(call, REFUSE, None, (), texts.text('refused.unknown', tool=call.name), 'unknown')
+    if call.unaccounted and call.zone not in ASK_ZONES:
+        text = _unaccounted_text(call, arguments)
+        if _failed(turn, call):
+            text = text + '\n\n' + notes.sample(ctx, tool, arguments)
+        return _Link(call, REFUSE, tool, arguments, text, 'unaccounted', hidden, decision.similarity, defects)
     if kind == outcomes.EXECUTE:
         return _Link(call, kind, tool, arguments, hidden=hidden, similarity=decision.similarity, defects=defects)
     if kind == outcomes.ASK:
-        return _Link(call, NOTE, tool, arguments, _question(ctx, call, decision.band), 'ask', hidden)
-    if best is None:
-        return _Link(call, REFUSE, None, (), texts.text('refused.unknown', tool=call.name), 'unknown')
-    return _Link(call, NOTE, tool, arguments, notes.remark(ctx, call, decision.similarity), 'remark', hidden)
+        return _Link(call, NOTE, tool, arguments, _question(ctx, call, decision.band), 'ask', hidden,
+                     decision.similarity, defects)
+    text = notes.not_run(ctx, call, decision.similarity, tool, best.defects)
+    if _failed(turn, call):
+        text = text + '\n\n' + notes.sample(ctx, tool, arguments)
+    return _Link(call, NOTE, tool, arguments, text, 'remark', hidden, decision.similarity, defects)
+
+
+def _failed(turn, call):
+    """Ошибка записи вызова — в серию агента (образец после `[remarks].sample_after` подряд); черновик в закрытом
+    размышлении не вызов — серию не трогает."""
+    return call.zone != ZONE_THINKING_CLOSED and notes.streak(turn.ctx, turn.activity_id, True)
+
+
+def _plane(call):
+    """Картинка исходов: с маркером — `marked`; найден по строке `tool: <имя>` — `named`; иначе — `unmarked`."""
+    if call.reliability is not None:
+        return state.PLANES[0]
+    return state.PLANES[2] if call.track == NAMED_TRACK else state.PLANES[1]
+
+
+#: Сколько знаков неучтённого текста показать модели: начало — чтобы узнала своё; длина — полностью числом.
+UNACCOUNTED_HEAD = 60
+
+
+def _unaccounted_text(call, arguments):
+    """Отказ за текст после вызова колеи без терминатора: сколько знаков вне аргументов, с чего начинаются, что
+    вошло в аргументы (имена и длины) — факт, а правило формата — одной фразой."""
+    head = ' '.join(call.unaccounted[:UNACCOUNTED_HEAD].split())
+    if len(call.unaccounted) > UNACCOUNTED_HEAD:
+        head += '…'
+    parsed = ', '.join(f'{name} — {len(value) if isinstance(value, str) else len(_as_text(value))}'
+                       for name, value in arguments) or '—'
+    return texts.text('refused.unaccounted', tool=call.name, chars=len(call.unaccounted), head=head, parsed=parsed)
+
+
+def _trace(turn, call, link):
+    """INFO `recognizer.call_decided`: тул, исход, похожесть, виды дефектов, длины аргументов и неучтённого текста —
+    без значений (секреты; содержимое лент в оповещения не попадает)."""
+    outcome = link.reason or link.kind
+    lengths = {name: len(value) if isinstance(value, str) else len(_as_text(value)) for name, value in link.arguments}
+    turn.ctx.kernel_notify_atomic(SEVERITY_INFO, 'recognizer.call_decided', {
+        'tool': link.tool.name if link.tool is not None else call.name, 'written': call.name, 'outcome': outcome,
+        'similarity': round(link.similarity, 3), 'defects': sorted({defect.kind for defect in link.defects}),
+        'track': call.track, 'zone': call.zone, 'arguments': lengths, 'unaccounted': len(call.unaccounted),
+        'activity': turn.activity_id.value})
 
 
 def _question(ctx, call, band):
