@@ -127,6 +127,12 @@ class Target:
     volume: object = None
     inner: str | None = None
 
+    @property
+    def virtual(self):
+        """Путь ведёт на виртуальный носитель — лентовую точку или том в ОЗУ (арх §11: судим по фактическому
+        исполнению). Одна правда для утверждения `path.on_virtual` и публичной функции `is_virtual_path`."""
+        return self.place is not None or self.volume is not None
+
 
 def normalize(path):
     """→ (путь после рендера `{{global.*}}`, очищенный POSIX-вид или `None` — разбирать нечего)."""

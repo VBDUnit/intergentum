@@ -25,7 +25,6 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from modules.images import limits as L  # noqa: E402
-from modules.images.parse import NAMED_COLORS  # noqa: E402
 
 ROLES_DIR = os.path.join(ROOT, 'modules', 'images', '.roles')
 ROLES = ('viewer', 'operator')
@@ -158,141 +157,16 @@ inners:
       chars: " \\t\\n\\r"'''
 
 
-NAMES = ', '.join(NAMED_COLORS)
-
-
-def C_NAME(alpha=True):
-    extra = '"transparent", "none", ' if alpha else ''
-    return f'''assert: str.value_in
-values: [{extra}{NAMES}]
-case_sensitive: false'''
-
-
-def C_HEX(alpha=True):
-    lens = ((4, 5), (7, 7), (9, 9)) if alpha else ((4, 4), (7, 7))
-    lens_tree = '\n'.join(f'''      - assert: str.length_in_range
-        min: {a}
-        max: {b}''' for a, b in lens)
-    return f'''assert: bool.all
-inners:
-  - assert: str.starts_with
-    prefix: "#"
-  - {item(parts_at_most('["#"]', 2), 4)}
-  - assert: str.chars_only_from
-    chars: "#0123456789abcdef"
-    case_sensitive: false
-  - assert: bool.at_least_n
-    n: 1
-    inners:
-{lens_tree}'''
-
-
-def C_RGB(alpha=True):
-    """`rgb(r,g,b)` / `rgba(r,g,b,a)` из цифр: ровно по одной скобке, частей через запятую — по числу каналов."""
-    if alpha:
-        prefix = '''assert: bool.at_least_n
-n: 1
-inners:
-  - assert: str.starts_with
-    prefix: "rgb("
-    case_sensitive: false
-  - assert: str.starts_with
-    prefix: "rgba("
-    case_sensitive: false'''
-        chars, k, n = 'rgba()0123456789.,% ', 3, 4
-    else:
-        prefix = '''assert: str.starts_with
-prefix: "rgb("
-case_sensitive: false'''
-        chars, k, n = 'rgb()0123456789.,% ', 3, 3
-    channels = f'''assert: bool.all
-inners:
-  - {item(parts_at_least('[","]', k), 4)}
-  - {item(parts_at_most('[","]', n), 4)}
-  - assert: str.split_each
-    separators: [","]
-    inner:
-      assert: str.norm.trimmed
-      inner:
-        assert: bool.all
-        inners:
-          - assert: str.length_in_range
-            min: 1
-            max: 6
-          - assert: str.chars_only_from
-            chars: "0123456789.%"
-  - {item(nums(k, n, 0, 255), 4)}'''
-    return f'''assert: bool.all
-inners:
-  - {item(prefix, 4)}
-  - assert: str.ends_with
-    suffix: ")"
-  - assert: str.chars_only_from
-    chars: "{chars}"
-    case_sensitive: false
-  - {item(parts_at_most('["("]', 2), 4)}
-  - {item(parts_at_most('[")"]', 2), 4)}
-  - assert: str.slice_between
-    start_marker: "("
-    end_marker: ")"
-    inner:
-      {item(channels, 6)}'''
-
-
 def COLOR(alpha=True):
-    """ЦВ — цвет (`parse.color`): имя, `#hex`, `rgb()`/`rgba()`; без прозрачности (ЦВ3) — там, где тело её отбрасывает."""
-    return f'''assert: bool.all
-inners:
-  - assert: str.length_in_range
-    min: 3
-    max: 32
-  - assert: bool.at_least_n
-    n: 1
-    inners:
-      - {item(C_NAME(alpha), 8)}
-      - {item(C_HEX(alpha), 8)}
-      - {item(C_RGB(alpha), 8)}'''
+    """ЦВ — цвет (`parse.color`): одно утверждение модуля `image.is_color` — тот же разбор, что у тел, плюс края (длина,
+    печатные ASCII, пробелы по краям); без прозрачности (ЦВ3, `allow_alpha: false`) — там, где тело её отбрасывает."""
+    return 'assert: image.is_color' + ('' if alpha else '\nallow_alpha: false')
 
 
 def PAINT():
-    """ЗЛ — заливка (`parse.paint`): цвет или градиент `вид:c1,c2,…` из 2..16 имён или `#hex` (тело режет цвета по
-    запятой — `rgb(…)` внутри градиента не работает никогда)."""
-    count = L.GRADIENT_COLORS
-    grad = f'''assert: bool.all
-inners:
-  - assert: str.prefix_until_in
-    marker: ":"
-    values: [linear, radial, conic, corner]
-    case_sensitive: false
-  - {item(parts_at_most('[":"]', 2), 4)}
-  - assert: str.split_nth_asserts
-    separators: [":"]
-    n: 2
-    inner:
-      assert: bool.all
-      inners:
-        - {item(parts_at_least('[","]', 2), 10)}
-        - {item(parts_at_most('[","]', count), 10)}
-        - assert: str.split_each
-          separators: [","]
-          inner:
-            assert: str.norm.trimmed
-            inner:
-              assert: bool.at_least_n
-              n: 1
-              inners:
-                - {item(C_NAME(True), 18)}
-                - {item(C_HEX(True), 18)}'''
-    return f'''assert: bool.at_least_n
-n: 1
-inners:
-  - {item(COLOR(True), 4)}
-  - assert: bool.all
-    inners:
-      - assert: str.length_in_range
-        min: 10
-        max: {10 + count * 13}
-      - {item(grad, 8)}'''
+    """ЗЛ — заливка (`parse.paint`): цвет или градиент `вид:c1,c2,…` из 2..`L.GRADIENT_COLORS` имён или `#hex`."""
+    return '''assert: image.is_color
+allow_gradient: true'''
 
 
 def RECT_PARTS(side):

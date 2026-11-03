@@ -3,60 +3,32 @@
 # Права GUI-активности на тулы настроек (канон v26.95; решение архитектора 27.10): окно настроек читает и пишет
 # настройки (копию — YAML-ом, изменения — словарём), секрет задаёт одним полем. Тулы — only_direct_resolution: работают, только если право сильное
 # (GUI — корень своей комнаты); у вложенного GUI окно настроек недоступно — так задумано.
+# Решение владельца 03.11: человеку в окне можно всё — у каждого аргумента «можно всё» (const.true); файлы прав
+# окон линтер опасных утверждений не судит (судит роли и навыки).
 - tool: read_settings
   arguments:
     target:
       constraint: |
-        assert: bool.all
-        inners:
-          - assert: str.length_in_range
-            min: 1
-            max: 64
-          - assert: str.chars_only_from
-            chars: "abcdefghijklmnopqrstuvwxyz0123456789_"
+        assert: const.true
     full:
       constraint: |
-        assert: str.value_in
-        values: ["true", "false"]
-        case_sensitive: false
+        assert: const.true
 - tool: write_settings
   arguments:
     target:
       constraint: |
-        assert: bool.all
-        inners:
-          - assert: str.length_in_range
-            min: 1
-            max: 64
-          - assert: str.chars_only_from
-            chars: "abcdefghijklmnopqrstuvwxyz0123456789_"
+        assert: const.true
     changes:
       constraint: |
-        assert: str.length_in_range
-        min: 1
-        max: 19920
+        assert: const.true
 - tool: write_secret_setting
   arguments:
     target:
       constraint: |
-        assert: bool.all
-        inners:
-          - assert: str.length_in_range
-            min: 1
-            max: 64
-          - assert: str.chars_only_from
-            chars: "abcdefghijklmnopqrstuvwxyz0123456789_"
+        assert: const.true
     field:
       constraint: |
-        assert: bool.all
-        inners:
-          - assert: str.length_in_range
-            min: 1
-            max: 128
-          - assert: str.chars_only_from
-            chars: "abcdefghijklmnopqrstuvwxyz0123456789_."
+        assert: const.true
     value:
       constraint: |
-        assert: str.length_in_range
-        min: 0
-        max: 4096
+        assert: const.true

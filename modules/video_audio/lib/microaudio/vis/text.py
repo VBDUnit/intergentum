@@ -68,8 +68,10 @@ def _txt_db(e):
     return 10.0 * math.log10(e + _TXT_EPS)
 
 
-def _txt_time(sec):
+def _txt_time(sec, nd=2):
     mm = int(sec // 60)
+    if nd == 3:
+        return '%d:%06.3f' % (mm, sec - mm * 60)
     return '%d:%05.2f' % (mm, sec - mm * 60)
 
 
@@ -148,6 +150,13 @@ class TextSpectrogram:
         self.verbose = False
         self.fence = True
         self.notes_summary = False
+        self.profile = 'auto'
+        self.tones_level = True
+        self.onset_list = None
+        self.bands_per_octave = None
+        self.width = None
+        self.pitch_events = False
+        self.loudness_line = None
 
     # ------------------------------------------------------------------ проверки
     def _check_props(self):
@@ -181,7 +190,17 @@ class TextSpectrogram:
             v = getattr(self, nm)
             if v is not None and not isinstance(v, str):
                 raise ArgumentError('%s must be None or str' % nm)
-        for nm in ('loudness', 'balance', 'onsets', 'tempo', 'verbose', 'fence', 'notes_summary', 'musical'):
+        if self.profile not in ('auto', 'music', 'short'):
+            raise ArgumentError("profile must be 'auto', 'music' or 'short'")
+        bpo = self.bands_per_octave
+        if bpo is not None and (not isinstance(bpo, int) or isinstance(bpo, bool) or not 1 <= bpo <= 48):
+            raise ArgumentError('bands_per_octave must be None or int 1..48')
+        for nm in ('onset_list', 'width', 'loudness_line'):
+            v = getattr(self, nm)
+            if v is not None and not isinstance(v, bool):
+                raise ArgumentError('%s must be None or bool' % nm)
+        for nm in ('loudness', 'balance', 'onsets', 'tempo', 'verbose', 'fence', 'notes_summary', 'musical',
+                   'tones_level', 'pitch_events'):
             if not isinstance(getattr(self, nm), bool):
                 raise ArgumentError('%s must be bool' % nm)
 
@@ -231,9 +250,19 @@ class TextSpectrogram:
     # ------------------------------------------------------------------ основной проход
     def render(self, audio, rows=None, row_ms=None, start_ms=None, end_ms=None, channel=-1,
                state=None, limits=DEFAULT):
+        """См. описание класса. Профиль 'short' (звук < 500 мс без rows/row_ms при profile='auto'):
+        окно FFT ~11 мс, строки по 2 мс (до 150 мс длины, дальше 75..150 строк), ступень 7 дБ, без темпа."""
+        self._check_props()
+        saved = {k: getattr(self, k) for k in ('columns', 'db_step', 'tempo', 'fft_size', 'onset_list')}
+        try:
+            return self._render(audio, rows, row_ms, start_ms, end_ms, channel, state, limits)
+        finally:
+            for k, v in saved.items():
+                setattr(self, k, v)
+
+    def _render(self, audio, rows, row_ms, start_ms, end_ms, channel, state, limits):
         h = beast(state, limits)
         h.touch('vis.text')
-        self._check_props()
         h.fear_value(self.columns, 512, 4, 'vis.text.columns')
         h.fear_value(self.peaks, 64, 1, 'vis.text.peaks')
         tracks = AudioVisualizer._tracks_of(None, audio)
@@ -260,8 +289,31 @@ class TextSpectrogram:
         n = i1 - i0
         if n <= 0:
             raise ArgumentError('empty time range')
+        prof = self.profile
+        if prof == 'auto':
+            prof = 'short' if (rows is None and row_ms is None and n < 0.5 * sr) else 'music'
+        self._prof = prof
+        if prof == 'short':
+            if rows is None and row_ms is None:
+                dur_ms = n * 1000.0 / sr
+                if dur_ms <= 150.0:
+                    row_ms = 2.0
+                else:
+                    rows = int(min(150, max(75, math.ceil(dur_ms / 2.0))))
+            if not self.fft_size:
+                self.fft_size = 1 << max(6, int(round(math.log2(sr * 0.0107))))
+            if self.db_step == 6.0:
+                self.db_step = 7.0
+            self.tempo = False
+            if self.onset_list is None:
+                self.onset_list = True
+        if self.bands_per_octave:
+            octs = math.log2(self.max_freq / self.min_freq)
+            self.columns = max(1, int(round(octs * self.bands_per_octave)))
+            h.fear_value(self.columns, 512, 4, 'vis.text.columns')
         nrows = self._rows(rows, row_ms, n, sr, h)
         nyq = sr / 2.0
+        self._view = (sel, i0 * 1000.0 / sr, i1 * 1000.0 / sr)
 
         # разрешения: короткое / среднее / длинное
         mid = self.fft_size or (1 << max(6, int(round(math.log2(sr * 0.093)))))
@@ -405,9 +457,10 @@ class TextSpectrogram:
         onset_ms = [o[0] for o in onsets]
         onset_rows = self._onset_kinds(onsets, row_pitches, nrows)
 
+        self._onsets_full = onsets
         text, meta = self._format(cells, row_pitches, row_chroma, row_e, ch_e, onset_rows, onset_ms, bpm,
                                   edges, semis, aligned, group, ceil_, floor_, step, sr, i0, i1, total,
-                                  nrows, row_len, len(tracks), channel, tiers, h)
+                                  nrows, row_len, len(tracks), channel, tiers, h, limits)
         return text, meta
 
     @staticmethod
@@ -448,19 +501,27 @@ class TextSpectrogram:
         h.stress(ln * len(sel) * 4, 'vis.text.mix')
         mono = array.array('f', bytes(ln * 4))
         srcs = [_VisSource(t) for t in sel]
+        power = len(srcs) > 1 and (i1 - i0) <= 30 * sel[0].sample_rate
+        self._power_mix = power
+        per = None
+        if power:
+            h.charge(ln * 4 * len(srcs), 'vis.text.mono')
+            per = [array.array('f', bytes(ln * 4)) for _ in srcs]
         k = 1.0 / len(sel)
         CH = 65536
         for a in range(m_lo, m_hi, CH):
             b = min(m_hi, a + CH)
             acc = None
-            for s in srcs:
+            for q, s in enumerate(srcs):
                 v = s.values(a, b)
+                if per is not None:
+                    per[q][a - m_lo:b - m_lo] = array.array('f', v)
                 acc = v if acc is None else list(map(operator.add, acc, v))
             if len(srcs) > 1:
                 acc = [x * k for x in acc]
             mono[a - m_lo:b - m_lo] = array.array('f', acc)
         row_e = [0.0] * nrows
-        ch_e = [[0.0] * nrows for _ in srcs] if len(srcs) == 2 else None
+        ch_e = [[0.0] * nrows for _ in srcs] + [[0.0] * nrows] if len(srcs) == 2 else None
         for r in range(nrows):
             a = i0 + r * n // nrows
             b = i0 + (r + 1) * n // nrows
@@ -469,15 +530,19 @@ class TextSpectrogram:
                 seg = mono[c - m_lo:d - m_lo]
                 row_e[r] += sum(map(operator.mul, seg, seg))
                 if ch_e is not None:
-                    for q, s in enumerate(srcs):
-                        v = s.values(c, d)
+                    vs = [s.values(c, d) for s in srcs]
+                    for q, v in enumerate(vs):
                         ch_e[q][r] += sum(map(operator.mul, v, v))
+                    ch_e[2][r] += sum(map(operator.mul, vs[0], vs[1]))
             cnt = max(1, b - a)
             row_e[r] /= cnt
+            if power and ch_e is not None:
+                row_e[r] = (ch_e[0][r] + ch_e[1][r]) / 2.0 / cnt
             if ch_e is not None:
                 ch_e[0][r] /= cnt
                 ch_e[1][r] /= cnt
-        return mono, row_e, ch_e
+                ch_e[2][r] /= cnt
+        return (per if per is not None else mono), row_e, ch_e
 
     @staticmethod
     def _frame(t, j, mono, m_lo, h):
@@ -490,21 +555,31 @@ class TextSpectrogram:
     @staticmethod
     def _spec(t, center, mono, m_lo, h):
         h.stress(t.n * t.n.bit_length(), 'vis.text.fft')
+        chans = mono if isinstance(mono, list) else [mono]
         a = center - t.n // 2 - m_lo
         b = a + t.n
-        lo = max(0, a)
-        hi = min(len(mono), b)
-        if hi > lo:
-            seg = mono[lo:hi].tolist()
-            if lo > a or hi < b:
-                seg = [0.0] * (lo - a) + seg + [0.0] * (b - hi)
-        else:
-            seg = [0.0] * t.n
-        xw = list(map(operator.mul, seg, t.win))
-        X = rfft(xw)
-        nm = t.norm
-        P = [(z.real * z.real + z.imag * z.imag) * nm for z in X]
-        ce = [0.0] + list(itertools.accumulate(map(operator.mul, xw, xw))) if t.gated else None
+        P = None
+        e2 = None
+        nm = t.norm / len(chans)
+        for one in chans:
+            lo = max(0, a)
+            hi = min(len(one), b)
+            if hi > lo:
+                seg = one[lo:hi].tolist()
+                if lo > a or hi < b:
+                    seg = [0.0] * (lo - a) + seg + [0.0] * (b - hi)
+            else:
+                seg = [0.0] * t.n
+            xw = list(map(operator.mul, seg, t.win))
+            X = rfft(xw)
+            Pc = [(z.real * z.real + z.imag * z.imag) * nm for z in X]
+            P = Pc if P is None else list(map(operator.add, P, Pc))
+            if t.gated:
+                sq = list(map(operator.mul, xw, xw))
+                e2 = sq if e2 is None else list(map(operator.add, e2, sq))
+        if len(chans) > 1:
+            h.stress((len(chans) - 1) * t.n * t.n.bit_length(), 'vis.text.fft')
+        ce = [0.0] + list(itertools.accumulate(e2)) if t.gated else None
         return P, ce
 
     @staticmethod
@@ -556,7 +631,7 @@ class TextSpectrogram:
 
     @staticmethod
     def _pitches(peaks, floor_):
-        """Пики выше пола без обертонов: пик, кратный (2..10) более низкому, не громче его больше чем
+        """Пики выше пола (и не тише самого громкого больше чем на 40 дБ) без обертонов: пик, кратный (2..10) более низкому, не громче его больше чем
         на 3 дБ и для k >= 5 продолжающий его ряд (есть обертон k-1 или k-2), -- обертон этой ноты. Одна нота -- одна запись (самая громкая). Громкие первыми."""
         allp = sorted((p for p in peaks if p[1] >= floor_), key=lambda p: p[0])
 
@@ -580,7 +655,9 @@ class TextSpectrogram:
             nm = _txt_note_name(_txt_midi(p[0]))
             if nm not in best or p[1] > best[nm][1]:
                 best[nm] = p
-        return sorted(best.values(), key=lambda p: -p[1])
+        out = sorted(best.values(), key=lambda p: -p[1])
+        # тон на 40 дБ тише самого громкого в срезе -- след боковых лепестков окна, не нота
+        return [p for p in out if p[1] >= out[0][1] - 40.0] if out else out
 
     @staticmethod
     def _onset_kinds(onsets, row_pitches, nrows):
@@ -719,7 +796,8 @@ class TextSpectrogram:
         return str(9 if k > 9 else k)
 
     def _format(self, cells, row_pitches, row_chroma, row_e, ch_e, onset_rows, onset_ms, bpm, edges, semis,
-                aligned, group, ceil_, floor_, step, sr, i0, i1, total, nrows, row_len, nch, channel, tiers, h):
+                aligned, group, ceil_, floor_, step, sr, i0, i1, total, nrows, row_len, nch, channel, tiers, h,
+                limits=DEFAULT):
         spec = self.mode == 'spectrum'
         ncols = len(edges) - 1 if spec else 12
         h.charge(nrows * (ncols * 2 + 96 + 12 * self.peaks), 'vis.text.out')
@@ -734,10 +812,15 @@ class TextSpectrogram:
         if channel >= 0:
             chs = 'channel %d of %d' % (channel, nch)
         elif nch > 1:
-            chs = '%d channels mixed to mono' % nch
+            chs = ('%d channels, power averaged' % nch) if getattr(self, '_power_mix', False) \
+                else '%d channels mixed to mono' % nch
         else:
             chs = 'mono'
         show_bal = self.balance and ch_e is not None and channel < 0
+        show_w = ch_e is not None and channel < 0 and (self.width is None or self.width)
+        sel_v, v0, v1 = self._view
+        if self._prof == 'short':
+            L.append('# profile: short sound (fine time rows, small FFT window)')
         if self.verbose:
             L.append('# microaudio text %s: each line below the header is one slice of time'
                      % ('spectrogram' if spec else 'chromagram'))
@@ -778,17 +861,31 @@ class TextSpectrogram:
             extra.append('rms = loudness in dBFS' + (' (a full-scale sine = -3)' if self.verbose else ''))
         if show_bal:
             extra.append("bal = left/right balance (L3 = left louder by 3 dB, '=' = balanced)")
+        if show_w:
+            extra.append('corr = left/right correlation of the slice (1 = mono, 0 = wide, -1 = opposite polarity)')
         if self.peaks:
             fmt = {'note': 'note names, A4 = 440 Hz', 'hz': 'Hz', 'both': 'note:Hz, A4 = 440 Hz'}[self._pfmt()]
+            lv = ', ":-6" = level in dB (full-scale sine = 0)' if self.tones_level else ''
             if self._mus():
-                extra.append('tones = notes heard (%s), loudest first, overtones removed' % fmt)
+                extra.append('tones = notes heard (%s%s), loudest first, overtones removed' % (fmt, lv))
             else:
-                extra.append('tones = strongest pitched components (%s), loudest first, overtones removed' % fmt)
+                extra.append('tones = strongest pitched components (%s%s), loudest first, overtones removed' % (fmt, lv))
         if self.onsets:
             extra.append("on: * = a new note starts, x = a drum hit or noise burst" if self._mus()
                          else "on: * = a new tone starts, x = a hit, click or noise burst")
         if extra:
             L.append('# right side: ' + '; '.join(extra))
+        dur_v = (v1 - v0) / 1000.0
+        if self.loudness_line or (self.loudness_line is None and dur_v <= 30.0):
+            from ..analysis.loudness import loudness
+            lu = loudness(sel_v, start_ms=v0, end_ms=v1, limits=limits, state=h)
+            if lu['whole_lufs'] is not None:
+                L.append('# loudness: %.1f LUFS (whole view), true peak %.1f dBTP' % (lu['whole_lufs'], lu['true_peak_dbtp']))
+        if show_w and dur_v <= 30.0:
+            from ..analysis.stereo import stereo_stats
+            ws = stereo_stats(sel_v, start_ms=v0, end_ms=v1, limits=limits, state=h)['warnings']
+            if ws:
+                L.append('# STEREO WARNINGS: ' + '; '.join(ws))
         if self.tempo:
             if self._mus():
                 if bpm:
@@ -807,7 +904,8 @@ class TextSpectrogram:
                 L.append('# steady pulse of onsets: ' + tx)
             else:
                 L.append('# steady pulse of onsets: none')
-        tw = len(_txt_time((i1) / sr))
+        tnd = 3 if row_len / sr < 0.01 else 2
+        tw = len(_txt_time((i1) / sr, tnd))
         # линейка
         if spec:
             gs = group if group and group < ncols else 0
@@ -830,8 +928,10 @@ class TextSpectrogram:
             tail_names.append(('rms', 4))
         if show_bal:
             tail_names.append(('bal', 3))
+        if show_w:
+            tail_names.append(('corr', 4))
         if self.peaks:
-            pw = max(5, self.peaks * (5 if self._pfmt() != 'both' else 10))
+            pw = max(5, self.peaks * ((5 if self._pfmt() != 'both' else 10) + (4 if self.tones_level else 0)))
             tail_names.append(('tones', pw))
         if self.onsets:
             tail_names.append(('on', 2))
@@ -859,7 +959,8 @@ class TextSpectrogram:
                 grid = ' | '.join(' '.join(digs[c:c + gs]) for c in range(0, len(digs), gs))
             else:
                 grid = ' '.join(digs)
-            names = [(self._peak_label(f), f, d) for (f, d, _e) in pl[:self.peaks]]
+            names = [((self._peak_label(f) + (':%d' % round(d) if self.tones_level else '')), f, d)
+                     for (f, d, _e) in pl[:self.peaks]]
             rms = _txt_db(row_e[r]) if row_e[r] > 0 else -400.0
             bal = None
             if show_bal:
@@ -877,12 +978,15 @@ class TextSpectrogram:
                     v = '%d' % int(round(rms)) if rms > -120 else '-inf'
                 elif nm == 'bal':
                     v = bal
+                elif nm == 'corr':
+                    el, er, ex = ch_e[0][r], ch_e[1][r], ch_e[2][r]
+                    v = ('%+.1f' % max(-1.0, min(1.0, ex / math.sqrt(el * er)))) if el > 1e-14 and er > 1e-14 else '.'
                 elif nm == 'tones':
                     v = ' '.join(x[0] for x in names) or '-'
                 else:
                     v = on
                 tails.append(v.ljust(w))
-            line = _txt_time(ts).rjust(tw) + ' | ' + grid
+            line = _txt_time(ts, tnd).rjust(tw) + ' | ' + grid
             if tails:
                 line += ' || ' + ' | '.join(tails)
             L.append(line.rstrip())
@@ -891,6 +995,16 @@ class TextSpectrogram:
                               'onset': on})
         if self.fence:
             L.append('```')
+        if self.onset_list and self.onsets:
+            kinds = []
+            for (ms, r, _w) in self._onsets_full:
+                kinds.append('%.1f%s' % (t0 * 1000.0 + ms, onset_rows.get(r, '') or '*'))
+            L.append('Onsets (ms): ' + (', '.join(kinds) if kinds else 'none'))
+        if self.pitch_events:
+            from ..analysis.pitch import pitch_events, _pe_line
+            pe = pitch_events(sel_v, start_ms=v0, end_ms=v1, limits=limits, state=h)
+            evs = [e for e in pe['events'] if e['kind'] in ('step', 'glide', 'mod')]
+            L.append('Pitch events (ms): ' + ('; '.join('%.1f %s' % (e['t_ms'], _pe_line(e)) for e in evs) if evs else 'none'))
         notes = self._note_events(row_pitches, onset_rows, nrows, row_len, sr, i0)
         if self.notes_summary:
             if notes:
@@ -915,7 +1029,8 @@ class TextSpectrogram:
                 'db_ceiling': ceil_, 'db_floor': floor_, 'db_step': step,
                 'fft_sizes': [t.n for t in tiers], 'tempo_bpm': bpm[0] if bpm else None,
                 'tempo_alt_bpm': bpm[1] if bpm else None, 'onsets_ms': onset_ms,
-                'notes': [{'start_s': st, 'note': nm, 'length_s': ln} for (st, nm, ln) in notes], 'lines': meta_rows}
+                'notes': [{'start_s': st, 'note': nm, 'length_s': ln} for (st, nm, ln) in notes], 'lines': meta_rows,
+                'cells_db': [list(rw) for rw in cells], 'profile': self._prof}
         return text, meta
 
     def _note_events(self, row_pitches, onset_rows, nrows, row_len, sr, i0):

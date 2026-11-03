@@ -8,6 +8,7 @@
 принимается как «ноль» (идиома концепта).
 """
 from kernel.lib import wildcards, yaml
+from kernel.lib.yaml.schema import SCHEMAS as YAML_SCHEMAS
 from kernel.lib.paths import is_absolute_path
 from kernel.rules import kit, reasons
 from kernel.rules.builtin._base import (CS, P, Why, composite, expect, fold, in_range,
@@ -487,17 +488,23 @@ def str_as_number(argument, ctx, inner):
     return (yield from kit.transform(value, inner, ctx, ('числа из строки', 'the number')))
 
 
-#: Схема разбора `str.as_yaml` — та же, что у тулов, разбирающих YAML-аргумент дверью ядра
+#: Схема разбора `str.as_yaml` по умолчанию — та же, что у тулов, разбирающих YAML-аргумент дверью ядра
 #: (`kernel_load_yaml_non_atomic(…, schema='core')`, образец — `calculate` TyphonLight): утверждение и тело обязаны
-#: видеть одно и то же значение, иначе расхождение двух разборщиков — дыра в праве.
+#: видеть одно и то же значение, иначе расхождение двух разборщиков — дыра в праве. Тело, разбирающее другой схемой
+#: (строгий YAML ядра — `strict`), получает своё право параметром `schema` (решение владельца 03.11).
 AS_YAML_SCHEMA = 'core'
+#: Варианты параметра `schema` — ровно имена схем разборщика ядра (`yaml.load(…, schema=…)` /
+#: `kernel_load_yaml_non_atomic`); автоопределение по директиве `%YAML` (`schema=None`) праву не дано: утверждение
+#: обязано разбирать так же, как тело, а тело называет схему явно.
+AS_YAML_SCHEMAS = tuple(sorted(YAML_SCHEMAS))
 
 
-@_str_composite('str.as_yaml', (P('inner', 'assertion'),), 'строка — YAML, и для разобранного значения верно: {inner}',
-                'the string is YAML and for the parsed value: {inner}')
-def str_as_yaml(argument, ctx, inner):
+@_str_composite('str.as_yaml', (P('schema', 'choice', AS_YAML_SCHEMA, AS_YAML_SCHEMAS), P('inner', 'assertion')),
+                'строка — YAML (схема разбора {schema}), и для разобранного значения верно: {inner}',
+                'the string is YAML (parsing schema {schema}) and for the parsed value: {inner}')
+def str_as_yaml(argument, ctx, schema, inner):
     try:
-        value = yaml.load(argument, schema=AS_YAML_SCHEMA)
+        value = yaml.load(argument, schema=schema)
     except yaml.YamlError as error:                   # битый текст и потолки разбора — провал, не исключение
         return kit.fail(ctx, f'строка — не YAML: {error}', f'the string is not YAML: {error}')
     return (yield from kit.transform(value, inner, ctx, ('разобранного YAML', 'the parsed YAML')))

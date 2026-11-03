@@ -27,6 +27,13 @@ class RenderSettings:
 
 
 @dataclasses.dataclass
+class PdfSettings:
+    # Частей `split_pdf` за вызов: каждая — вложение-плашка в ленте вызвавшего (≈ `[tokens].stub_tokens`); 40 —
+    # постраничная разбивка договора или пачки скана, 2× кэпа `render_pages` (там картинки, здесь плашки).
+    split_max_parts: int = 40
+
+
+@dataclasses.dataclass
 class PlotSettings:
     default_format: str = 'png'
     default_theme: str = 'clean'
@@ -57,6 +64,7 @@ class DocumentsSettings:
     read: ReadSettings = dataclasses.field(default_factory=ReadSettings)
     gost: GostSettings = dataclasses.field(default_factory=GostSettings)
     render: RenderSettings = dataclasses.field(default_factory=RenderSettings)
+    pdf: PdfSettings = dataclasses.field(default_factory=PdfSettings)
     plot: PlotSettings = dataclasses.field(default_factory=PlotSettings)
     search: SearchSettings = dataclasses.field(default_factory=SearchSettings)
     compress: CompressSettings = dataclasses.field(default_factory=CompressSettings)

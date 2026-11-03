@@ -68,6 +68,50 @@ class AssertionsStand(ImagesStandCase):
         self.assertEqual(tree.prose('ru'), 'ширина изображения — от 1 до 2000 пикселей')
         self.assertEqual(tree.prose('en'), 'image width is 1–2000 px')
 
+    async def test_is_color_gives_the_old_rights_tree_verdicts(self):
+        """`image.is_color` заменил в правах ролей дерево цвета генератора (решение владельца 03.11): образцы «да/нет»,
+        на которых стоял стенд прав (`scenario_rights.py`: `color`, `color3`, заливка `fill`), дают прежний ответ."""
+        color = (['red', 'RED', 'transparent', 'darkgrey', '#fff', '#FFFA', '#ff0000', '#ff000080', 'rgb(255,0,0)',
+                  'rgba(255, 0, 0, 0.5)', 'rgb(100%,0%,0%)', 'none'],
+                 ['redd', 'rgb(inf,0,0)', 'rgb(nan,0,0)', 'rgb(1e3,0,0)', 'rgb(-5,0,0)', 'rgb(1,2)', 'rgb(256,0,0)',
+                  '#ff', '#fffff', '##fff', '#ff#f', '#fff#fff', '#ggg', 'hsl(0,0%,0%)', ' red', '', 'rgb(rgb(1,2,3))',
+                  'rgb(,1,2,3)', 'rgb(1,2,3,4,5)', 'linear:red,blue'])
+        color3 = (['red', 'white', 'Navy', '#000', '#00ff00', 'rgb(0,0,0)'],
+                  ['transparent', 'none', '#0008', '#00000080', 'rgba(0,0,0,0.5)', 'rgb(0,0,0,1)', 'rgb(inf,0,0)', ''])
+        paint = (['linear:red,blue', 'corner:red,green,blue,white', 'rgb(1,2,3)', 'radial:#fff, #000', '#00ff0080',
+                  'conic:' + ','.join(['red'] * 16)],
+                 ['redd', 'rgb(inf,0,0)', 'linear:rgb(1,2,3),red', 'linear:' + ','.join(['red'] * 17), 'linear:red'])
+        for spec, (accept, reject) in (({'assert': 'image.is_color'}, color),
+                                       ({'assert': 'image.is_color', 'allow_alpha': False}, color3),
+                                       ({'assert': 'image.is_color', 'allow_gradient': True}, paint)):
+            self.assertTrue(self.tree(spec).is_sync_allowed)
+            for sample in accept:
+                self.assertIs(self.check(spec, sample), True, f'{spec}: {sample!r}')
+            for sample in reject:
+                self.assertIsNot(self.check(spec, sample), True, f'{spec}: {sample!r}')
+
+    async def test_is_color_edges(self):
+        """Края, которых не видит разбор: длина до разбора, только печатные ASCII, пробелы по краям; то, что тело
+        молча зажимает (канал больше 255, прозрачность больше 1, пустой цвет градиента), — отказ с причиной."""
+        spec = {'assert': 'image.is_color'}
+        self.assertIn('35 characters', str(self.check(spec, 'rgb(' + '0' * 26 + ',0,0)')))
+        self.assertIs(self.check(spec, 'rgba(100%, 100%, 100%, 0.5)'), True)
+        for sample, reason in (('red\n', 'control'), ('re\td', 'control'), ('Khaki', 'non-ASCII'),
+                               ('red ', 'spaces'), (12, 'not a string'), ('rgba(0,0,0,2)', 'transparency'),
+                               ('rgb(101%,0,0)', 'channel'), ('rgb(1_0,0,0)', 'channel'), ('rgb(+1,0,0)', 'channel')):
+            self.assertIn(reason, str(self.check(spec, sample)), repr(sample))
+        gradient = {'assert': 'image.is_color', 'allow_gradient': True}
+        self.assertIn('empty colour', str(self.check(gradient, 'linear:red,,blue')))
+        self.assertIn('four colours', str(self.check(gradient, 'corner:red,blue')))
+        self.assertIs(self.check(gradient, 'linear:' + ', '.join(['lightgrey'] * 16)), True)
+        self.assertIn('no transparency', str(self.check({'assert': 'image.is_color', 'allow_alpha': False}, '#fff0')))
+
+    async def test_is_color_prose(self):
+        tree = self.tree({'assert': 'image.is_color', 'allow_alpha': False})
+        self.assertEqual(tree.prose('en'), 'a colour without transparency: a name (red), #RGB, #RRGGBB or rgb(r, g, b)')
+        self.assertTrue(tree.prose('ru').startswith('цвет без прозрачности'))
+        self.assertIn('градиент', self.tree({'assert': 'image.is_color', 'allow_gradient': True}).prose('ru'))
+
     async def test_measure_reads_on_when_the_header_is_long(self):
         """jpeg с EXIF 10 КиБ перед размерами: синхронные свойства по шапке — ошибка проверки, комбинатор
         `image.measure` дочитывает тело асинхронно (на нём стоят права ролей)."""
