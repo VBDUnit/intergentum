@@ -5,7 +5,7 @@
 
 [files]
 "docs_ru/canon/architecture/kernel/APPENDIX_pause_aware_tools.md" = "262b444f5dff9aa9b265fec77204068c"
-"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "0c596d5ff20312d1dbb6eae9fc525cca"
+"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "0340cb6bbad507e686cd9be297027cf4"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "1d6c5949dd22f8d7cb86f76cc0ebe6bf"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "3c2255e266bb7a9f0b39a8892e5f317a"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "fa40b24158bf7c9c0e8ffb1976951340"
@@ -56,7 +56,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "a097cc0b7dfe855a3486dc39d5e0fc29"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "2e16814db4edc1ba336d02863e3c2a2c"
-"docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "fc044093616ef32aca53faabfdf04851"
+"docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "8fc487e5b9cc6f039895c9e4c5e7ae82"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "6f9c332e5acb419236177b8bf1706de5"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "5d69a2a691217ab65faae839e953c90c"
@@ -1073,4 +1073,9 @@ files = 155
 [[history]]
 date = "2026-11-03"
 verdict = "v26.166: решения владельца 03.11 — хвост id создаваемой активности (id_tail: 020 §1, 030, 010, 005, 078); графы: без проверки прав вызвавшего на узлы, узлы дверью ядра с хвостом-именем, addresses, утверждения graphs.* (10), max_graph_chars, образец ограничения static_graph, состояние тула — сообщениями в ленте"
+files = 155
+
+[[history]]
+date = "2026-11-03"
+verdict = "v26.167: решения владельца 03.11 — графы: узлы-команды command_node_shell_full и command_node_process (stdin/args, reply_with, вложения не видны); таймауты"
 files = 155

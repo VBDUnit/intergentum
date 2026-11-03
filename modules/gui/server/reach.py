@@ -11,15 +11,15 @@
   `create_agent` / тул отправки, которым она действует (`[actions]`), и тул есть (`recognizer_is_tool_allowed`);
   `send_message` выключает и поле ввода, и «написать всем»; `draw_links` / `erase_links` — то же по `graph_add_edge` /
   `graph_remove_edge` или их `_interroom`-парам (модуля графов нет — нет и кнопок); `empty_task` — живых агентов в
-  зоне не больше `[create_agent].empty_max`; `note_one` / `note_two` — после графов (ложь). Права спрашиваются не тактом (решение
-  архитектора 26.10): полный набор — в `hello` при подключении окна, дальше — по событиям «права изменились» (своей
+  зоне не больше `[create_agent].empty_max`; `note_one` / `note_two` — описание связи по умолчанию (`texts.py`).
+  Права спрашиваются не тактом (решение архитектора 26.10): полный набор — в `hello` при подключении окна, дальше — по событиям «права изменились» (своей
   GUI), «агент родился / умер» (зона), смена `[actions]`; изменившиеся ключи — уведомлением `caps`.
 
 Распознавателя или функции нет — никому и ничего (кнопки выключены), без заплаток."""
 from kernel.activities.errors import ActivityNotFoundError
 from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 
-from modules.gui import state
+from modules.gui import state, texts
 from modules.gui.handlers import links
 from modules.gui.server import actions
 from modules.gui.server.commands import FUNCTION, Refused
@@ -33,6 +33,20 @@ TARGETS = 'recognizer_tool_targets'
 TOOL_CAPS = (('cancel_waits', ('cancel_wait',)), ('draw_links', ('graph_add_edge', 'graph_add_edge_interroom')),
              ('erase_links', ('graph_remove_edge', 'graph_remove_edge_interroom')))
 CREATE_AGENT = 'create_agent'
+
+
+def call_sync(ctx, module, name, *args):
+    """Синхронная публичная функция модуля по обязательной процедуре (загружен? есть? класс?) → ответ; нет модуля или
+    функции (или она асинхронная) — `None`."""
+    if not ctx.kernel_module_exists_atomic(module):
+        return None
+    function_class = next((info.function_class for info in ctx.kernel_get_module_public_functions_atomic(module)
+                           if info.name == name), None)
+    if function_class == FUNCTION_ATOMIC:
+        return ctx.kernel_call_module_function_atomic(module, name, *args)
+    if function_class == FUNCTION_NON_ATOMIC:
+        return ctx.kernel_call_module_function_non_atomic(module, name, *args)
+    return None
 
 
 class Reach:
@@ -50,16 +64,7 @@ class Reach:
 
     def recognizer(self, name, *args):
         """Функция распознавателя по процедуре → ответ; нет модуля или функции — `None`."""
-        ctx = self._ctx
-        if not ctx.kernel_module_exists_atomic(RECOGNIZER):
-            return None
-        function_class = next((info.function_class for info in ctx.kernel_get_module_public_functions_atomic(RECOGNIZER)
-                               if info.name == name), None)
-        if function_class == FUNCTION_ATOMIC:
-            return ctx.kernel_call_module_function_atomic(RECOGNIZER, name, *args)
-        if function_class == FUNCTION_NON_ATOMIC:
-            return ctx.kernel_call_module_function_non_atomic(RECOGNIZER, name, *args)
-        return None
+        return call_sync(self._ctx, RECOGNIZER, name, *args)
 
     # --- адресаты ---
 
@@ -151,7 +156,8 @@ class Reach:
         """Полный набор для `hello`: права спрашиваются один раз — при подключении окна; дальше — только по событиям
         («права изменились», рождение и смерть агентов, смена `[actions]`). Свежий набор отличается от того, что знают
         прежние окна, — им изменившиеся ключи тем же уведомлением `caps`."""
-        current = {**self._rights(), **self._empty_task(), 'note_one': False, 'note_two': False}
+        current = {**self._rights(), **self._empty_task(), 'note_one': texts.LINK_NOTE_ONE,
+                   'note_two': texts.LINK_NOTE_TWO}
         if self._caps is None:
             self._caps = dict(current)
         else:
