@@ -331,26 +331,35 @@ export function defineCustomTabKind(panel, tabs, mirror, opts = {}) {
 /* Кнопки вкладок в полосе barKey — сразу за кнопками палитр. Регистрировать до сборки раскладки.
 
    Вид кнопки от модуля (решение владельца 03.11): у доверенного модуля рядом с view.js может лежать badge.js —
-   `export function icon(state, view) → вид | null`. Окно зовёт его на каждый новый кадр состояния модуля (кадры —
-   живого мира, и во время показа записи тоже: world/core.js держит их из живого мира) и при входе в показ мира модуля
-   и выходе из него. state — { i, p } как у вкладки (формат знает только модуль) или null; view — что на экране:
-   null — живой мир, { module, source } — мир модуля (запись). Вид:
+   `export function icon(state, view, now) → вид | null`. Окно зовёт его на каждый новый кадр состояния модуля (кадры —
+   живого мира, и во время показа записи тоже: world/core.js держит их из живого мира), при входе в показ мира модуля
+   и выходе из него и в срок, о котором badge.js попросил сам (again_ms). state — { i, p } как у вкладки (формат знает
+   только модуль) или null; view — что на экране: null — живой мир, { module, source } — мир модуля (запись); now —
+   время окна, мс эпохи (Date.now(): одинаковые фазы у всех кнопок). Вид:
      null                            кнопка как в tab.toml
      'имя'                           значок из icons в tab.toml
-     { icon, ink, background, blink, tip }
+     { icon, ink, background, tip, again_ms }
                                      icon — имя из icons (нет — свой из tab.toml); ink — цвет значка '#rrggbb' (нет —
-                                     цвет вкладки); background — цвет фона кнопки '#rrggbb' (нет — обычный); blink —
-                                     кнопка целиком мигает; tip — подсказка (строка или { ru, en }; нет — из tab.toml)
-   badge.js сломался — кнопка остаётся обычной, ошибка — в консоль. */
+                                     цвет вкладки); background — цвет фона кнопки '#rrggbb' (нет — обычный); tip —
+                                     подсказка (строка или { ru, en }; нет — из tab.toml); again_ms — позвать снова
+                                     через столько мс (AGAIN_MIN…AGAIN_MAX), даже если ничего не пришло: мигание,
+                                     смена значков, любая анимация — решает модуль по now (решение владельца 04.11:
+                                     gui даёт ручки, как ими пользоваться — дело модуля). Нет — до следующего кадра.
+   Все просьбы again_ms всех кнопок — одним таймером окна. badge.js сломался — кнопка остаётся обычной, ошибка — в
+   консоль. */
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const hex = (v) => (typeof v === 'string' && HEX.test(v) ? v : null);
+const AGAIN_MIN = 100;      // мс — чаще кнопке незачем
+const AGAIN_MAX = 60000;
+const againOf = (raw) => (raw && typeof raw === 'object' && Number.isFinite(raw.again_ms)
+  ? Math.min(AGAIN_MAX, Math.max(AGAIN_MIN, raw.again_ms)) : null);
 
 function lookOf(raw) {
   if (raw == null) return null;
   if (typeof raw === 'string') return { icon: raw };
   if (typeof raw !== 'object') return null;
   return { icon: typeof raw.icon === 'string' ? raw.icon : null, ink: hex(raw.ink), background: hex(raw.background),
-    blink: !!raw.blink, tip: raw.tip == null ? null : raw.tip };
+    tip: raw.tip == null ? null : raw.tip };
 }
 
 export function contributeCustomTabButtons(barKey, panel, tabs, mirror = null, worldView = null) {
@@ -363,6 +372,24 @@ export function contributeCustomTabButtons(barKey, panel, tabs, mirror = null, w
     const icons = new Map();     // id → { key, src } — показанный значок
     const looks = new Map();     // id → вид от badge.js | null
     const badges = new Map();    // id → { tab, off } — подписка badge.js
+    // повторные вызовы badge.js по again_ms: id → { at, run }; один таймер на ближайший срок
+    const due = new Map();
+    let timer = 0, timerAt = Infinity;
+    function arm() {
+      let next = Infinity;
+      for (const d of due.values()) next = Math.min(next, d.at);
+      if (next === timerAt) return;
+      clearTimeout(timer);
+      timerAt = next;
+      if (next === Infinity) return;
+      timer = setTimeout(fire, Math.max(0, next - Date.now()));
+    }
+    function fire() {
+      timerAt = Infinity;
+      const now = Date.now();
+      for (const [id, d] of [...due]) if (d.at <= now) { due.delete(id); d.run(); }
+      arm();
+    }
     function toggle(id, e) {
       if (panel.shown && panel.has(CUSTOM_TAB, id)) { panel.close(CUSTOM_TAB + ':' + id); return; }
       panel.open(CUSTOM_TAB, id, { pin: !!(e && e.shiftKey), width: TAB_W });
@@ -385,7 +412,6 @@ export function contributeCustomTabButtons(barKey, panel, tabs, mirror = null, w
       b.toggleAttribute('data-badge-ink', !!(look && look.ink));
       if (look && look.background) b.style.setProperty('--badge-bg', look.background); else b.style.removeProperty('--badge-bg');
       b.toggleAttribute('data-badge-bg', !!(look && look.background));
-      b.toggleAttribute('data-badge-blink', !!(look && look.blink));
       b.setTip((look && pickText(look.tip)) || tabs.help(x.id) || tabs.title(x.id));
     }
     // badge.js вкладки: подписка на кадры модуля и на смену мира на экране; вкладка ушла или сменилась — отписка
@@ -394,22 +420,26 @@ export function contributeCustomTabButtons(barKey, panel, tabs, mirror = null, w
       if (had && had.tab === x) return;
       if (had) had.off();
       looks.delete(x.id);
+      due.delete(x.id);
       if (!x.badge || !x.native || !mirror) { badges.delete(x.id); return; }
       let alive = true, mod = null;
       const offs = [];
       const run = () => {
         if (!alive || !mod) return;
         const st = mirror.moduleFramesOf(x.module);
-        let look = null;
-        try { look = lookOf(mod.icon(st ? { i: st.i, p: st.p.slice() } : null, worldView ? worldView.active : null)); }
+        let raw = null;
+        try { raw = mod.icon(st ? { i: st.i, p: st.p.slice() } : null, worldView ? worldView.active : null, Date.now()); }
         catch (e) { console.error('[badge.js ' + x.id + ']', e); }
-        looks.set(x.id, look);
+        looks.set(x.id, lookOf(raw));
+        const again = againOf(raw);
+        if (again === null) due.delete(x.id); else due.set(x.id, { at: Date.now() + again, run });
+        arm();
         paint(x);
       };
-      badges.set(x.id, { tab: x, off: () => { alive = false; for (const f of offs) f(); } });
+      badges.set(x.id, { tab: x, off: () => { alive = false; due.delete(x.id); arm(); for (const f of offs) f(); } });
       nativeModule('custom_tab_badge:' + x.id, () => tabs.badgeSource(x)).then((m) => {
         if (!alive) return;
-        if (typeof m.icon !== 'function') throw new Error('badge.js: icon(state, view)?');
+        if (typeof m.icon !== 'function') throw new Error('badge.js: icon(state, view, now)?');
         mod = m;
         offs.push(mirror.watchModuleFrames(x.module, run));
         if (worldView) offs.push(worldView.watch(run));
