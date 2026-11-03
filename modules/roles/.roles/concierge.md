@@ -23,7 +23,7 @@ tools:
           inners:
             - assert: roles.depth_in_range
               min: 0
-              max: 0
+              max: 9
             - assert: bool.not
               inner:
                 assert: str.value_in
@@ -49,7 +49,7 @@ tools:
           inners:
             - assert: roles.depth_in_range
               min: 0
-              max: 0
+              max: 9
             - assert: bool.not
               inner:
                 assert: str.value_in
@@ -63,7 +63,7 @@ tools:
           inners:
             - assert: roles.depth_in_range
               min: 0
-              max: 0
+              max: 9
             - assert: bool.not
               inner:
                 assert: str.value_in
@@ -89,7 +89,7 @@ tools:
           inners:
             - assert: roles.depth_in_range
               min: 0
-              max: 0
+              max: 9
             - assert: bool.not
               inner:
                 assert: str.value_in

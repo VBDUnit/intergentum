@@ -25,6 +25,7 @@
 import collections
 
 from kernel.entities.chunks import TextChunk
+from kernel.entities.identifiers import custom_tail
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
@@ -33,6 +34,8 @@ from modules.graphs import common, composition, state, texts
 from modules.graphs.common import argument
 
 SELF_NAME = 'self'
+#: Тул корня графа: эмиттер узла с этим тулом — `self` в `addresses`.
+GRAPH_ROOT_TOOL = 'graph_io'
 OUTPUT_KEY = 'script_output'
 ANSWER_KEY = 'answer'
 SEND = 'send_message'
@@ -86,6 +89,14 @@ async def grant_self(me_activity, tool):
                                                 {'tool': tool, 'arguments': arguments}, 'upsert')
 
 
+def canonical_target(target, known):
+    """Адресат из ответа программы — без учёта регистра против известных id (`addresses`, отправитель) → настоящий
+    id; не нашёлся — как написан (распознаватель честно откажет). В хвосте id есть заглавные буквы: опускать регистр
+    самого id нельзя."""
+    folded = target.casefold()
+    return next((value for value in known if value.casefold() == folded), target)
+
+
 def parse_output(text, sender):
     """Правило ответа программы → `(адресат, содержимое)`; пусто — `(None, None)`."""
     lines = text.replace('\r\n', '\n').replace('\r', '\n').split('\n')
@@ -95,7 +106,7 @@ def parse_output(text, sender):
         return None, None
     if len(lines) == 1:
         return sender, lines[0]
-    return lines[0].strip(' \t\v\r\n').casefold(), '\n'.join(lines[1:])
+    return lines[0].strip(' \t\v\r\n'), '\n'.join(lines[1:])
 
 
 class _Node:
@@ -186,22 +197,25 @@ class _Node:
 
     def addresses(self):
         """Кому узел вправе писать сейчас: жильцы своей комнаты (`kernel_get_descendants_atomic` комнаты; вложенная
-        комната — лист), прогнанные распознавателем через права узла на `send_message`. Ключ — имя узла из описания
-        графа (корень — `self`), у остальных — сам id."""
+        комната — лист), прогнанные распознавателем через права узла на `send_message`. Ключ — хвост id (имя узла из
+        описания графа: граф рождает узлы с `id_tail`), корень графа (`graph_io`) — `self`; без хвоста или при совпадении — сам id."""
         ctx = state.CTX
         candidates = [item for item in ctx.kernel_get_descendants_atomic(self.me.room_id) if item != self.me.id]
         allowed = common.recognizer_targets(self.me.id, SEND, common.TARGET_ARGUMENT, candidates)
-        names = {}
-        if self.me.emitter_id is not None:
-            graph = composition.read_graph(self.me.emitter_id)
-            if graph is not None:
-                names = {value.value: name for name, value in graph.items()}
-                names[self.me.emitter_id.value] = SELF_NAME
-        return {names.get(value, value): value for value in sorted(allowed)}
+        emitter = ctx.kernel_find_activity_atomic(self.me.emitter_id) if self.me.emitter_id is not None else None
+        root = emitter.id.value if getattr(emitter, 'tool_name', None) == GRAPH_ROOT_TOOL else None
+        out = {}
+        for value in sorted(allowed):
+            identifier, _refusal = common.parse_id(value)
+            name = custom_tail(identifier) if identifier is not None else None
+            if value == root:
+                name = SELF_NAME                         # корень графа — всегда `self`, кем бы он ни был создан
+            out[name if name and name not in out else value] = value
+        return out
 
-    def inputs(self, letter):
+    def inputs(self, letter, addresses):
         return state.CTX.kernel_dump_yaml_non_atomic({'message': letter['text'], 'sender': letter['from'],
-                                                      'addresses': self.addresses()})
+                                                      'addresses': addresses})
 
     def output_of(self, answer):
         for chunk in answer.chunks:
@@ -268,7 +282,8 @@ async def _handle(node, message, letter):
         node.note('node_script_replaced')
         node.show_program()
         return True
-    arguments = ((node.binding.program_argument, node.program), ('inputs', node.inputs(letter)))
+    addresses = node.addresses()
+    arguments = ((node.binding.program_argument, node.program), ('inputs', node.inputs(letter, addresses)))
     call = state.CTX.kernel_generate_tool_call_text_atomic(node.binding.tool, arguments)
     call_id = node.print(call)
     answer = await _wait(node, lambda: node.answer_to(call_id))
@@ -286,6 +301,8 @@ async def _handle(node, message, letter):
         node.note('node_too_long', limit=limit)
         return True
     target, content = parse_output(output, letter['from'])
+    if target is not None:
+        target = canonical_target(target, list(addresses.values()) + [letter['from']])
     if target is None:
         node.note('node_empty_output')
         return True

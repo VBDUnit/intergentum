@@ -56,15 +56,20 @@ class GraphTest(GraphsStandCase):
         outcome = await self.tool(self.root, 'static_graph', (('graph', GRAPH), ('task', 'мир')))
         self.assertIn('мир!', outcome.text, outcome)
 
-    async def test_caller_without_right_on_node_is_refused(self):
+    async def test_graph_needs_no_rights_of_the_caller_on_its_nodes(self):
+        """Решение владельца 03.11: от вызвавшего — только право на сам тул графа; узлы корень создаёт сам, id узлов
+        несут хвост-имя из описания."""
+        from kernel.entities.identifiers import custom_tail
         outcome = await self.tool(self.root, 'graph_io', (('graph', GRAPH), ('task', 'x')))
-        self.assertIn('script_node_python_simple', outcome.text)
-        self.assertFalse(self.notifications(self.kernel, code='graphs.created'))
+        self.assertEqual(outcome.text, 'x!', outcome)
+        created = self.notifications(self.kernel, code='graphs.created')[0].payload['nodes']
+        node_id = self.code('tools.graph').common.parse_id(created['up'])[0]
+        self.assertEqual(custom_tail(node_id), 'up')
 
     async def test_bad_description_is_refused(self):
         await self.grant_root('script_node_python_simple')
         outcome = await self.tool(self.root, 'graph_io', (('graph', 'nodes: [{name: a}, {name: a, role: x}]'),))
-        self.assertIn('a', outcome.text)
+        self.assertIn('«a»', outcome.text)
         self.assertFalse(self.notifications(self.kernel, code='graphs.created'))
 
     async def test_agent_node_gets_projection_task_and_idle_mark_and_dies_with_graph(self):

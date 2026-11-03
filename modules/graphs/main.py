@@ -3,7 +3,7 @@
 """Модуль статичных графов — `graphs` (арх `architecture_module_graphs.md`; ТЗ graphs).
 
 Графа как сущности нет: тулы модуля раздают и отзывают права на тул отправки (Grant-API модуля ролей) и кладут
-агентам проекцию «Каналы связи»; узлы-программы — долгоживущие тулы. `init`: состояние → настройки → тулы →
+агентам проекцию «Каналы связи»; узлы-программы — долгоживущие тулы. `init`: состояние → настройки → утверждения (`graphs.*` над описанием графа) → тулы →
 подписки (изменения лент будят узлы). Публичных функций и актов нет.
 Состояния модуля в кадре снимка нет; пер-туловая тройка — `snapshot.py` (РЕСТАРТ)."""
 from modules.graphs import schema, snapshot, state
@@ -11,6 +11,15 @@ from modules.graphs import schema, snapshot, state
 
 def _settings(ctx):
     state.SETTINGS = schema.check(ctx.kernel_get_module_settings_atomic(schema.GraphsSettings))
+
+
+def _assertions(ctx):
+    from modules.graphs.assertions import graph
+    names = []
+    for descriptor in graph.ASSERTIONS:
+        ctx.kernel_register_assertion_atomic(**descriptor)
+        names.append(descriptor['name'])
+    state.ASSERTIONS = tuple(names)
 
 
 def _tools(ctx):
@@ -40,6 +49,7 @@ def init(ctx):
     state.reset()
     state.CTX = ctx
     _settings(ctx)
+    _assertions(ctx)
     _tools(ctx)
     _subscriptions(ctx)
     return None
@@ -56,6 +66,8 @@ def unload(ctx):
             ctx.kernel_delete_tool_atomic(name)
         except ToolInUseError:
             pass
+    for name in reversed(state.ASSERTIONS):
+        ctx.kernel_delete_assertion_atomic(name)
     state.reset()
     return None
 
