@@ -15,6 +15,7 @@ from tests.stand.files._support import MODULE, FilesStandCase
 
 DECLARED = {
     'canonize_path': FUNCTION_NON_ATOMIC,
+    'is_virtual_path': FUNCTION_NON_ATOMIC,
     'get_known_dir': FUNCTION_NON_ATOMIC,
     'set_working_directory_pf': FUNCTION_NON_ATOMIC,
     'get_tree_entry_path': FUNCTION_ATOMIC,
@@ -59,6 +60,22 @@ class PublicFunctionsStand(FilesStandCase):
         base = os.path.realpath(self.tmp_dir())
         self.assertEqual(self.call('canonize_path', base, 'a/./b/../c.txt'), base + '/a/c.txt')
         self.assertEqual(self.call('canonize_path', base, '/etc//hosts'), '/etc/hosts')
+
+    async def test_is_virtual_path_answers_like_the_assertion(self):
+        """«Путь на виртуальном носителе?» (решение владельца 03.11) — та же логика, что утверждение
+        `path.on_virtual`: лентовые точки — да, настоящий путь и относительный от рабочей папки — нет."""
+        rules = self.kernel.rules
+        with as_module('tester'):
+            tree = rules.kernel_parse_assertion_tree_non_atomic('assert: path.on_virtual\n', 'yaml', strict=True)
+        for path, virtual in (('/mnt/temp/x.txt', True), ('/mnt/feed', True), ('/etc/hosts', False),
+                              ('notes.txt', False), (os.path.realpath(self.tmp_dir()) + '/a.txt', False)):
+            with self.subTest(path=path):
+                self.assertIs(self.call('is_virtual_path', path), virtual)
+                with as_module('tester'):
+                    judged = await rules.kernel_check_assertion_tree_async(tree, path)
+                self.assertIs(judged is True, virtual, 'функция и утверждение разошлись')
+        with self.assertRaises(self.api().PathInvalid):
+            self.call('is_virtual_path', '')
 
     async def test_canonize_refuses_escape(self):
         base = os.path.realpath(self.tmp_dir())

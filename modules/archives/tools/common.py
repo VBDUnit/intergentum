@@ -18,7 +18,6 @@ from kernel.acts.results import LINK_KIND_SYMLINK
 from kernel.modules.model import FUNCTION_ASYNC, FUNCTION_NON_ATOMIC
 from kernel.multimodal import EffectorExecutionError
 from kernel.render import RULES_PARAMETERS
-from kernel.rules import AssertionCheckError
 from modules.archives import engine, formats, state, texts
 
 GROUP = 'archives'
@@ -38,8 +37,9 @@ FILES = 'files'
 CANONIZE = 'canonize_path'
 READ_BINARY = 'read_binary_file_pf_async'
 WORKING_DIR = 'working_dir'
-#: Утверждение модуля файлов «путь на виртуальном носителе» (лентовые точки, тома в ОЗУ) — то же, что в правах ролей.
-ON_VIRTUAL = 'path.on_virtual'
+#: Публичная функция модуля файлов «путь на виртуальном носителе?» (лентовые точки, тома в ОЗУ) — логика его
+#: утверждения `path.on_virtual`, того же, что в правах ролей.
+IS_VIRTUAL = 'is_virtual_path'
 WRITE_WINDOW = 1 << 20
 
 
@@ -207,22 +207,24 @@ async def allowed(target):
         raise Refusal(texts.text('no_dest', dest=base, error=error)) from error
     if _within(target, root):
         return True
-    return await _on_virtual(target)
+    return _on_virtual(target)
 
 
-async def _on_virtual(target):
-    """Виртуальный ли носитель — решает модуль файлов (лентовые точки и тома в ОЗУ живут в нём): его утверждение
-    `path.on_virtual` через движок правил ядра, то же, что стоит в правах ролей. Нет утверждения — не виртуальный."""
-    # CANON-QUESTION: у модуля файлов нет публичной функции «путь на виртуальном носителе»; тело спрашивает его
-    # утверждение через движок правил (имя — из реестра утверждений, наличие проверяется) — см. отчёт захода.
+def _on_virtual(target):
+    """Виртуальный ли носитель — решает модуль файлов (лентовые точки и тома в ОЗУ живут в нём): публичная функция
+    `is_virtual_path` по обязательной процедуре (060) — та же логика, что его утверждение `path.on_virtual` в правах
+    ролей. Нет модуля или функции — отказ: место пути вне рабочей папки без модуля файлов не установить."""
     ctx = state.CTX
-    if not ctx.kernel_assertion_exists_atomic(ON_VIRTUAL):
-        return False
-    tree = ctx.kernel_parse_assertion_tree_non_atomic(f'assert: {ON_VIRTUAL}\n', 'yaml', strict=True)
+    if not ctx.kernel_module_exists_atomic(FILES):
+        raise Refusal(texts.text('no_dest', dest=target, error='the files module is not loaded'))
+    functions = {item.name: item for item in ctx.kernel_get_module_public_functions_atomic(FILES)}
+    found = functions.get(IS_VIRTUAL)
+    if found is None or found.function_class != FUNCTION_NON_ATOMIC:
+        raise Refusal(texts.text('no_dest', dest=target, error='the files module has no is_virtual_path'))
     try:
-        return await ctx.kernel_check_assertion_tree_async(tree, target) is True
-    except AssertionCheckError:
-        return False
+        return ctx.kernel_call_module_function_non_atomic(FILES, IS_VIRTUAL, target) is True
+    except (ValueError, OSError) as error:
+        raise Refusal(texts.text('no_dest', dest=target, error=error)) from error
 
 
 async def place(path):

@@ -10,7 +10,7 @@ import unicodedata
 
 from kernel.acts import names as act_names
 from kernel.notifications import SEVERITY_WARNING
-from modules.files import state, texts, vdisks, workspace_seed
+from modules.files import router, state, texts, vdisks, workspace_seed
 from modules.files.acts import known_dir as known_dir_act
 from modules.files.acts import links as links_act
 
@@ -157,6 +157,17 @@ def canonize_path(base, path):
     else:
         root, stack = _resolve(base_root, list(base_parts) + parts, path, base_root, list(base_parts))
     return join_path(root, stack)
+
+
+def is_virtual_path(path):
+    """Путь ведёт на виртуальный носитель — лентовую точку (`/mnt/feed`, `/mnt/temp`, …) или видимый вызывающему том
+    в ОЗУ — по той же логике, что утверждение `path.on_virtual`: `{{global.*}}` раскрыт, относительный — от рабочей
+    папки, путь канонизуется (`canonize_path`), решает `Target.virtual` маршрутизатора. Исключения канонизации
+    пролетают. Прав не проверяет."""
+    if not isinstance(path, str) or not path:
+        raise PathInvalid('path must be a non-empty string')
+    rendered, _clean = router.normalize(path)
+    return router.target_of(canonize_path(working_dir(), rendered)).virtual
 
 
 # --- известные папки и рабочая папка ---
