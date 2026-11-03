@@ -1243,7 +1243,7 @@ critical = true
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/diagnostics.py" = "eebfc1e47da31f12fb9b10466f5bea17"
 "tools/finish_task.py" = "7242883896b886e29e9c298515ea5d4b"
-"tools/open_attachment.py" = "2e2130b42980cc48955e460f8553a332"
+"tools/open_attachment.py" = "88cbc48b1527ddf14cdb06234ed14f4b"
 
 [inference_effectors]
 critical = true
@@ -1465,7 +1465,7 @@ critical = true
 "handlers/restore.py" = "b618327803aa628f934440f65a9acb4f"
 "launch/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "launch/answers.py" = "d511669d17e06b1933e89bea93ee8e5f"
-"launch/attachments.py" = "3837d5b2a5ef1429464d15ce2fa7ef9a"
+"launch/attachments.py" = "49dafbee72d32ffe7e60ca8d28060078"
 "launch/check.py" = "74a89a1755e2dd31acbb1a823bdcff9a"
 "launch/common.py" = "2c409a11cec7a1172bc6a7a999886bd2"
 "launch/interrupt.py" = "41337196423634e736d40d249ccf3510"
@@ -1947,7 +1947,7 @@ critical = false
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assemble.py" = "ea15807cb6a8f5b303222ea6eb558abe"
 "calls.py" = "19cdcf417b0adaef61bfe9d4ab274aa0"
-"classify.py" = "b255c6a927d96bb9dd01032892a09ac0"
+"classify.py" = "d12c6b6826636af9a74803d7ee265bfa"
 "effectors/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "effectors/html.py" = "9a77f21f4b190219a022ecf7d7fe1ef1"
 "extract.py" = "fe2627f92b598e9f81ac3848fc3b5ba1"
