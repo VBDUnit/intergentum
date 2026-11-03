@@ -33,7 +33,7 @@ from kernel.entities.base import MutableObjectWithSubscribers
 from kernel.entities.chunks import Chunk
 from kernel.entities.feed import FeedView
 from kernel.entities.message import Message
-from kernel.entities.identifiers import AgentActivityId, Identifier, RoomId, ToolActivityId
+from kernel.entities.identifiers import AgentActivityId, Identifier, RoomId, ToolActivityId, check_custom_tail
 from kernel.entities.meta import AREAS, DOOR_ACTIVITY, Meta, validate_key_name, validate_value
 
 #: Метки видов — для нагрузок событий и инфо-снимков (не дискриминатор в коде: код различает записи типом).
@@ -49,6 +49,13 @@ ISOLATION_LOCAL = 'local'
 ISOLATION_PROCESS = 'process'
 ISOLATION_CONTAINER = 'container'
 ISOLATIONS = (ISOLATION_LOCAL, ISOLATION_PROCESS, ISOLATION_CONTAINER)
+
+
+def check_id_tail(tail):
+    """Хвост идентификатора создаваемой активности: `None` или строка по правилам хвоста (`check_custom_tail`)."""
+    if tail is None:
+        return None
+    return check_custom_tail(tail)
 
 
 def check_meta_pairs(pairs):
@@ -119,13 +126,15 @@ def check_launch_check(function):
 @dataclasses.dataclass(frozen=True, slots=True)
 class ToolLaunchParams:
     """Параметры запуска тула: имя, аргументы, пары меты создаваемой активности; необязательные функция-проверка
-    перед телом (содержимое ядру безразлично) и стартовые сообщения ленты (после первого сообщения ядра)."""
+    перед телом (содержимое ядру безразлично), стартовые сообщения ленты (после первого сообщения ядра) и хвост
+    идентификатора автора `id_tail` (`tool_…__<хвост>`; у корня комнаты — хвост корня)."""
 
     tool_name: str
     arguments: tuple = ()
     meta: tuple = ()
     launch_check: object = dataclasses.field(default=None, kw_only=True, compare=False)
     start_messages: tuple = dataclasses.field(default=(), kw_only=True)
+    id_tail: str | None = dataclasses.field(default=None, kw_only=True)
 
     def __post_init__(self):
         if not isinstance(self.tool_name, str) or not self.tool_name:
@@ -134,19 +143,23 @@ class ToolLaunchParams:
         object.__setattr__(self, 'meta', check_meta_pairs(self.meta))
         object.__setattr__(self, 'launch_check', check_launch_check(self.launch_check))
         object.__setattr__(self, 'start_messages', check_start_messages(self.start_messages))
+        object.__setattr__(self, 'id_tail', check_id_tail(self.id_tail))
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class AgentActivityParams:
     """Параметры агентной активности: пары меты и стартовые сообщения — наполнение (роль, задача) делают модули
-    после создания (по ключам меты и стартовым сообщениям, канон ролей)."""
+    после создания (по ключам меты и стартовым сообщениям, канон ролей); `id_tail` — хвост идентификатора автора
+    (`agent_…__<хвост>`, как у чанков; `None` — обычный идентификатор)."""
 
     meta: tuple = ()
     start_messages: tuple = dataclasses.field(default=(), kw_only=True)
+    id_tail: str | None = dataclasses.field(default=None, kw_only=True)
 
     def __post_init__(self):
         object.__setattr__(self, 'meta', check_meta_pairs(self.meta))
         object.__setattr__(self, 'start_messages', check_start_messages(self.start_messages))
+        object.__setattr__(self, 'id_tail', check_id_tail(self.id_tail))
 
 
 # --- карточки родословной (арх 020 §6.1) ---

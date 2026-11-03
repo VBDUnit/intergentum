@@ -524,6 +524,22 @@ async def unpack_message_async(record, context):
 
 # --- параметры запуска (0x0107 / 0x0108): аргументы комнаты с корнем-тулом в кадре снимка, заказ комнаты по каналу --
 
+def _with_tail(fields, params):
+    """Хвост идентификатора — последним полем, только если задан: запись без хвоста — та же, что до него (кадры и
+    эталоны прежних версий читаются, байты прежние)."""
+    return fields + (params.id_tail,) if params.id_tail is not None else fields
+
+
+def _tail_fields(record, count, what):
+    """Поля записи параметров: `count` прежних либо они же и хвост идентификатора → `(поля, хвост)`."""
+    fields = record.fields
+    if len(fields) == count:
+        return fields, None
+    if len(fields) == count + 1:
+        return fields[:count], _check_str(fields[count], f'хвост идентификатора в записи {what}')
+    raise StructureError(f'запись {what}: ожидается {count} или {count + 1} полей, получено {len(fields)}')
+
+
 def _launch_params_parts(params):
     if params.launch_check is not None:
         raise StructureError(f'параметры запуска тула «{params.tool_name}» с функцией-проверкой в байты не укладываются: '
@@ -533,45 +549,49 @@ def _launch_params_parts(params):
 
 def pack_tool_launch_params(params, context):
     name, arguments, meta, start_messages = _launch_params_parts(params)
-    return Record(LABEL_TOOL_LAUNCH_PARAMS, (VERSION, name, context.pack_value_non_atomic(arguments), meta,
-                                             context.pack_value_non_atomic(start_messages)))
+    return Record(LABEL_TOOL_LAUNCH_PARAMS, _with_tail((VERSION, name, context.pack_value_non_atomic(arguments), meta,
+                                                        context.pack_value_non_atomic(start_messages)), params))
 
 
 async def pack_tool_launch_params_async(params, context):
     name, arguments, meta, start_messages = _launch_params_parts(params)
-    return Record(LABEL_TOOL_LAUNCH_PARAMS, (VERSION, name, await context.pack_value_async(arguments), meta,
-                                             await context.pack_value_async(start_messages)))
+    return Record(LABEL_TOOL_LAUNCH_PARAMS, _with_tail((VERSION, name, await context.pack_value_async(arguments), meta,
+                                                        await context.pack_value_async(start_messages)), params))
 
 
 def unpack_tool_launch_params(record, context):
-    _version, name, arguments, meta, start_messages = _fields(record, 5, 'параметров запуска тула')
+    (_version, name, arguments, meta, start_messages), tail = _tail_fields(record, 5, 'параметров запуска тула')
     return ToolLaunchParams(name, tuple(context.unpack_value_non_atomic(arguments)), tuple(meta),
-                            start_messages=tuple(context.unpack_value_non_atomic(start_messages)))
+                            start_messages=tuple(context.unpack_value_non_atomic(start_messages)), id_tail=tail)
 
 
 async def unpack_tool_launch_params_async(record, context):
-    _version, name, arguments, meta, start_messages = _fields(record, 5, 'параметров запуска тула')
+    (_version, name, arguments, meta, start_messages), tail = _tail_fields(record, 5, 'параметров запуска тула')
     return ToolLaunchParams(name, tuple(await context.unpack_value_async(arguments)), tuple(meta),
-                            start_messages=tuple(await context.unpack_value_async(start_messages)))
+                            start_messages=tuple(await context.unpack_value_async(start_messages)), id_tail=tail)
 
 
 def pack_agent_params(params, context):
-    return Record(LABEL_AGENT_ACTIVITY_PARAMS, (VERSION, params.meta, context.pack_value_non_atomic(params.start_messages)))
+    return Record(LABEL_AGENT_ACTIVITY_PARAMS, _with_tail((VERSION, params.meta,
+                                                           context.pack_value_non_atomic(params.start_messages)), params))
 
 
 async def pack_agent_params_async(params, context):
-    return Record(LABEL_AGENT_ACTIVITY_PARAMS, (VERSION, params.meta,
-                                                await context.pack_value_async(params.start_messages)))
+    return Record(LABEL_AGENT_ACTIVITY_PARAMS, _with_tail((VERSION, params.meta,
+                                                           await context.pack_value_async(params.start_messages)),
+                                                          params))
 
 
 def unpack_agent_params(record, context):
-    _version, meta, start_messages = _fields(record, 3, 'параметров агентной активности')
-    return AgentActivityParams(tuple(meta), start_messages=tuple(context.unpack_value_non_atomic(start_messages)))
+    (_version, meta, start_messages), tail = _tail_fields(record, 3, 'параметров агентной активности')
+    return AgentActivityParams(tuple(meta), start_messages=tuple(context.unpack_value_non_atomic(start_messages)),
+                               id_tail=tail)
 
 
 async def unpack_agent_params_async(record, context):
-    _version, meta, start_messages = _fields(record, 3, 'параметров агентной активности')
-    return AgentActivityParams(tuple(meta), start_messages=tuple(await context.unpack_value_async(start_messages)))
+    (_version, meta, start_messages), tail = _tail_fields(record, 3, 'параметров агентной активности')
+    return AgentActivityParams(tuple(meta), start_messages=tuple(await context.unpack_value_async(start_messages)),
+                               id_tail=tail)
 
 
 def _launch_children(params):
