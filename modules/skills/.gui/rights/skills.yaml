@@ -3,26 +3,13 @@
 # Права GUI-активности на тулы, которые печатают `calls` палитры «Скиллы» (канон v26.95; ТЗ 2.7 §6.2): бросок навыка на
 # агента учит его тулом load_skill_for_interroom от имени GUI-активности. Тул — only_direct_resolution: работает, когда
 # право сильное (GUI — корень своей комнаты). Право на create_agent (бросок на ноду GUI) у GUI-активности своё.
+# Решение владельца 03.11: человеку в окне можно всё — у каждого аргумента «можно всё» (const.true); файлы прав
+# окон линтер опасных утверждений не судит (судит роли и навыки).
 - tool: load_skill_for_interroom
   arguments:
     activity_id:
       constraint: |
-        assert: bool.all
-        inners:
-          - assert: str.length_in_range
-            min: 8
-            max: 256
-          - assert: str.chars_only_from
-            chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
-          - assert: str.prefix_until_in
-            marker: "_"
-            values: [agent]
+        assert: const.true
     skill:
       constraint: |
-        assert: bool.all
-        inners:
-          - assert: str.length_in_range
-            min: 1
-            max: 64
-          - assert: str.chars_only_from
-            chars: "abcdefghijklmnopqrstuvwxyz0123456789-"
+        assert: const.true
