@@ -37,7 +37,7 @@ class PathsError(ValueError):
 
 def working_dir():
     found, value = state.CTX.kernel_global_try_get_atomic(WORKING_DIR_VARIABLE)
-    return value if found and isinstance(value, str) and value.startswith('/') else None
+    return value if found and isinstance(value, str) and state.CTX.kernel_is_absolute_path_atomic(value) else None
 
 
 def mounts_available():
@@ -54,7 +54,7 @@ def _declared(paths_text, base_dir):
         path = path.strip()
         if not path or mode not in MODES or DOT_SEGMENTS & set(path.replace('\\', '/').split('/')):
             raise PathsError(line=line)
-        if not path.startswith('/'):
+        if not state.CTX.kernel_is_absolute_path_atomic(path):      # `C:\\…` — тоже абсолютный (дверь ядра)
             if base_dir is None:
                 raise PathsError(line=line)
             path = base_dir.rstrip('/') + '/' + path

@@ -42,9 +42,9 @@ def _folder(ctx, path):
     path = path.strip()
     if DOT_SEGMENTS & set(path.replace('\\', '/').split('/')):
         raise _Refused(texts.text('author_dots', path=path))
-    if not path.startswith('/'):
+    if not ctx.kernel_is_absolute_path_atomic(path):                     # `C:\\…` — тоже абсолютный (дверь ядра)
         found, base = ctx.kernel_global_try_get_atomic(WORKING_DIR_VARIABLE)
-        if not found or not isinstance(base, str) or not base.startswith('/'):
+        if not found or not isinstance(base, str) or not ctx.kernel_is_absolute_path_atomic(base):
             raise _Refused(texts.text('author_relative', path=path))
         path = base.rstrip('/') + '/' + path
     try:
