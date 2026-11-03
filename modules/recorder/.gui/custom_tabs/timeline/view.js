@@ -122,6 +122,20 @@ function niceTime(text) {
   return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]}${m[7] ? '.' + m[7] : ''}` : (text || '');
 }
 
+// Строка записи в списке (решение владельца 03.11): префикс имени записи («flask») и время; дата — только если запись
+// не сегодняшняя. Дата по языку окна: ru — дд.мм.гггг, иначе — гггг-мм-дд (как в остальной вкладке).
+function recordingLabel(id, started, lang, now) {
+  const prefix = String(id || '').split('_')[0];
+  const m = /^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(?:_(\d{3}))?$/.exec(started || '');
+  if (!m) return `${prefix} ${started || ''}`.trim();
+  const [, y, mo, d, h, mi, se] = m;
+  const time = `${h}:${mi}:${se}`;
+  const today = now.getFullYear() === Number(y) && now.getMonth() + 1 === Number(mo) && now.getDate() === Number(d);
+  if (today) return `${prefix} ${time}`;
+  const date = lang === 'ru' ? `${d}.${mo}.${y}` : `${y}-${mo}-${d}`;
+  return `${prefix} ${date} ${time}`;
+}
+
 function splitList(text) {
   return String(text || '').split(',').map((x) => x.trim()).filter(Boolean);
 }
@@ -422,7 +436,7 @@ export function mount(host, api) {
       if ((on || sel) && reveal) { reveal = false; item.scrollIntoView({ block: 'nearest' }); }
       item.title = r.id;                           // имя записи — подсказкой: в строке оно не помещается
       const desc = el('div', 'rt__desc', item);
-      desc.textContent = `${r.recording ? '● ' : ''}${niceTime(r.started)} · ${r.frames} ${tx('frames')}`;
+      desc.textContent = `${r.recording ? '● ' : ''}${recordingLabel(r.id, r.started, api.lang, new Date())} · ${r.frames} ${tx('frames')}`;
       const progress = (model.packing || {})[r.id];
       const packing = typeof progress === 'number';
       const pk = el('span', 'rt__mut rt__pack', item);
