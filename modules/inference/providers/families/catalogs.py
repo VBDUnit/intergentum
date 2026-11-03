@@ -147,7 +147,72 @@ class LMStudioV0(_LMStudio):
         return loaded_first(out)
 
 
-SOURCES = {source.name: source for source in (OpenAIModels(), LMStudioV1(), LMStudioV0())}
+class GeminiModels(ModelSource):
+    """Gemini `GET /models`: имя — `name` без `models/`; в список — только генерирующие (`generateContent` в
+    `supportedGenerationMethods`); окно — `inputTokenLimit` (облачная модель всегда «загружена» с ним)."""
+    name = 'gemini'
+    PREFIX = 'models/'
+
+    def url(self, base_url):
+        return base_url.rstrip('/') + '/models'
+
+    def parse(self, text):
+        out = []
+        for item in _items(text, 'models'):
+            name = item.get('name')
+            if not isinstance(name, str) or 'generateContent' not in (item.get('supportedGenerationMethods') or ()):
+                continue
+            out.append(ModelFacts(name=name[len(self.PREFIX):] if name.startswith(self.PREFIX) else name,
+                                  context_window=_positive(item.get('inputTokenLimit'))))
+        return out
+
+
+class OllamaTags(ModelSource):
+    """Ollama `GET /api/tags`: скачанные модели (`models[].name`). Окна и модальностей список не даёт (их даёт
+    `POST /api/show` на каждую модель — не этот опрос)."""
+    name = 'ollama_tags'
+
+    def url(self, base_url):
+        return base_url.rstrip('/') + '/api/tags'
+
+    def parse(self, text):
+        return [ModelFacts(name=item['name']) for item in _items(text, 'models') if isinstance(item.get('name'), str)]
+
+
+class CohereModels(ModelSource):
+    """Cohere `GET /v1/models`: в список — только модели чата (`chat` в `endpoints`); окно — `context_length`."""
+    name = 'cohere'
+
+    def url(self, base_url):
+        return base_url.rstrip('/') + '/v1/models'
+
+    def parse(self, text):
+        return [ModelFacts(name=item['name'], context_window=_positive(item.get('context_length')))
+                for item in _items(text, 'models')
+                if isinstance(item.get('name'), str) and 'chat' in (item.get('endpoints') or ())]
+
+
+class BedrockModels(ModelSource):
+    """Bedrock `ListFoundationModels` (`GET /foundation-models` на управляющем хосте `bedrock.<регион>`, не
+    `bedrock-runtime`): в список — модели с текстом на выходе; модальности входа — `inputModalities` строчными."""
+    name = 'bedrock'
+
+    def url(self, base_url):
+        root = base_url.rstrip('/').replace('://bedrock-runtime.', '://bedrock.', 1)
+        return root + '/foundation-models'
+
+    def parse(self, text):
+        out = []
+        for item in _items(text, 'modelSummaries'):
+            if not isinstance(item.get('modelId'), str) or 'TEXT' not in (item.get('outputModalities') or ()):
+                continue
+            out.append(ModelFacts(name=item['modelId'], modalities=tuple(
+                str(kind).lower() for kind in item.get('inputModalities') or ())))
+        return out
+
+
+SOURCES = {source.name: source for source in (OpenAIModels(), LMStudioV1(), LMStudioV0(), GeminiModels(),
+                                              OllamaTags(), CohereModels(), BedrockModels())}
 DEFAULT_SOURCES = (OpenAIModels.name,)
 
 

@@ -1,0 +1,1 @@
+{"models":[{"name":"command-a-03-2025","endpoints":["generate","chat","summarize"],"context_length":256000},{"name":"embed-v4.0","endpoints":["embed"],"context_length":128000}]}

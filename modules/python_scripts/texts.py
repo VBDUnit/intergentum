@@ -41,6 +41,21 @@ FIXED = {
     'sfs_limit': {'ru': 'Исчерпан потолок sfs на этот запуск — объём или число записей.',
                   'en': 'A per-run sfs ceiling was reached — volume or number of writes.'},
     'refused': {'ru': 'Скрипт не запущен: {reason}.', 'en': 'The script was not run: {reason}.'},
+    'inputs_bad_yaml': {'ru': 'аргумент inputs — не YAML ({error}); передай словарь, например «x: 21»',
+                        'en': 'the inputs argument is not YAML ({error}); pass a mapping, e.g. "x: 21"'},
+    'inputs_not_mapping': {'ru': 'аргумент inputs — YAML-словарь «имя: значение», а пришло: {kind}',
+                           'en': 'the inputs argument must be a YAML mapping "name: value", got: {kind}'},
+    'inputs_bad_name': {'ru': 'ключ inputs {name!r} — не имя переменной: нужны буквы, цифры и «_», не с цифры',
+                        'en': 'the inputs key {name!r} is not a variable name: use letters, digits and "_", not '
+                              'starting with a digit'},
+    'inputs_bad_value': {'ru': 'значение inputs {name!r} нельзя передать скрипту: годятся строки, числа, true/false, '
+                               'null, списки и словари, без тегов YAML',
+                         'en': 'the inputs value {name!r} cannot be passed to the script: use strings, numbers, '
+                               'true/false, null, lists and mappings, without YAML tags'},
+    'inputs_name_taken': {'ru': 'ключ inputs {name!r} совпадает с готовым именем скрипта (sfs или точка входа '
+                                'объявленного пакета) — назови переменную иначе',
+                          'en': 'the inputs key {name!r} clashes with a ready name of the script (sfs or an entry point '
+                                'of a declared package) — rename the variable'},
     'unknown_package': {'ru': 'нет пакета «{name}»; доступны: {known}', 'en': 'there is no package «{name}»; available: {known}'},
     'no_packages_known': {'ru': 'пакетов нет', 'en': 'no packages'},
     'catalog_not_ready': {'ru': 'каталог пакетов ещё собирается — повтори позже',

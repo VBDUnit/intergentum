@@ -2,14 +2,15 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Модуль запуска команд оболочки — `shell_commands` (арх `architecture_module_shell_commands.md`; пачка A).
 
-Один тул — `run_shell_command_full`: выполнить команду настоящей системной оболочки в отдельном процессе. Самый
-опасный тул системы. Три синхронных утверждения над строкой команды (свой распознающий разбор) — чтобы роли сужали
-право, а не раздавали его целиком. Актов не регистрирует и не затеняет — потребляет чужие (`proc.*`, `stdio.*`,
-`fs.*`, `sys.*`). Аварийную блокировку запусков не заводит: это штатная блокировка актов ядра, модуль лишь получает
+Два тула: `run_shell_command_full` — выполнить команду настоящей системной оболочки в отдельном процессе, самый
+опасный тул системы; `run_process` — запустить программу напрямую, без оболочки, аргументами по одному на строку
+(письмо сессии графов 02.11; исполнение и ответ — общие). Синхронные утверждения над строкой команды (свой
+распознающий разбор) и над аргументами программы — чтобы роли сужали права, а не раздавали их целиком. Актов не
+регистрирует и не затеняет — потребляет чужие (`proc.*`, `stdio.*`, `fs.*`, `sys.*`). Аварийную блокировку запусков не заводит: это штатная блокировка актов ядра, модуль лишь получает
 отказ акта. Паузу не отслеживает — забота ядра (вердикт 19.10).
 
 `init`: состояние → настройки → банки текстов → среда (платформа и оболочки) → семафор числа команд → утверждения →
-тул (только если оболочка нашлась) → подписка на «снимок загружен». Состояния модуля в кадре снимка нет; тул
+тулы (только если оболочка нашлась) → подписка на «снимок загружен». Состояния модуля в кадре снимка нет; тул
 восстанавливается обрывом."""
 import os
 
@@ -19,16 +20,17 @@ from sync.async_floor import AsyncSemaphore
 
 
 def _assertions(ctx):
-    from modules.shell_commands.assertions import command_shape
-    for descriptor in command_shape.ASSERTIONS:
+    from modules.shell_commands.assertions import command_shape, process_shape
+    descriptors = command_shape.ASSERTIONS + process_shape.ASSERTIONS
+    for descriptor in descriptors:
         ctx.kernel_register_assertion_atomic(**descriptor)
-    state.ASSERTIONS = tuple(descriptor['name'] for descriptor in command_shape.ASSERTIONS)
+    state.ASSERTIONS = tuple(descriptor['name'] for descriptor in descriptors)
 
 
 def _tools(ctx):
-    from modules.shell_commands.tools import run
+    from modules.shell_commands.tools import process, run
     names = []
-    for build, body in run.TOOLS:
+    for build, body in run.TOOLS + process.TOOLS:
         descriptor = build()
         ctx.kernel_register_tool_atomic(body=body, **descriptor)
         names.append(descriptor['name'])

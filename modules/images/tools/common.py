@@ -10,9 +10,11 @@
 текстом ответа, не исключением (навык tools §15): исключение остаётся для поломки самого тула."""
 import functools
 
+from kernel.entities.chunks import BinaryChunk
+from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import EffectorExecutionError
-from modules.images import formats, measure, raw, state, texts, work
+from modules.images import formats, limits, measure, raw, state, texts, work
 from modules.images.lib import microimg
 
 GROUP = 'image'
@@ -34,16 +36,92 @@ META = (('auto_export_mark', ('filesystem',)), ('auto_import_mark', ('filesystem
 _HEAVY = ('Burnout', 'CortisolOverflow', 'LimitExceededError')
 
 
+#: Слово операции в видимом имени результата (письмо головной сессии 02.11, п.4: длинный id результата модель
+#: переписывает плохо и зовёт тулы с придуманными именами). Тул → слово; `''` — только имя источника (растр вектора
+#: `logo.svg` → `logo.png`: расширение уже другое; источника без имени — `vector.png`). Тулы без картинки в ответе
+#: (сведения, пипетка, ascii) — не здесь.
+RESULT_WORDS = {
+    'image_rotate': 'rotate', 'image_resize': 'resize', 'image_crop': 'crop', 'image_crop_multi': 'crop',
+    'image_adjust_color': 'color', 'image_curves': 'curves', 'image_draw_rectangle': 'rectangle',
+    'image_draw_ellipse': 'ellipse', 'image_draw_line': 'line', 'image_draw_polygon': 'polygon',
+    'image_draw_arc': 'arc', 'image_draw_shape': 'shape', 'image_draw_text': 'text', 'image_watermark': 'watermark',
+    'image_caption': 'caption', 'image_paste': 'paste', 'image_animate': 'animation', 'image_frames': 'frame',
+    'image_render_vector': '', 'image_render_chart': 'chart', 'image_render_diagram': 'diagram',
+    'image_create_canvas': 'canvas',
+}
+#: Источник имени — первое из этих вложений вызова; у вектора текстом источника нет — имя `svg`.
+SOURCE_ARGUMENTS = ('image', 'base', 'frames')
+SVG_TEXT_NAME = 'svg'
+_OPERATIONS = frozenset(word for word in RESULT_WORDS.values() if word)
+
+
 class Refusal(Exception):
     """Отказ по вине вызвавшего: текст для агента."""
 
 
+def _source_stem(arguments):
+    """Хвост имени источника без следов прошлой операции: приписки ядра ` (2)` и одного `_<операция>` или
+    `_<операция>_<номер>` в конце (`ball_rotate` → `ball`, `ball_frame_3` → `ball`) — иначе цепочка правок растила бы
+    имя без конца. Источник без своего хвоста (видимое имя — длинный id) имени не даёт."""
+    for name in SOURCE_ARGUMENTS:
+        chunks = arguments.get(name)
+        if chunks:
+            chunk = chunks[0]
+            tail = chunk.custom_tail if chunk.identifier_generated else None
+            if tail is None:
+                return None
+            head, mark, number = tail.rpartition(' (')
+            if mark and number.endswith(')') and number[:-1].isdigit():
+                tail = head
+            parts = tail.split('_')
+            if len(parts) > 2 and parts[-1].isdigit() and parts[-2] in _OPERATIONS:
+                parts = parts[:-2]
+            elif len(parts) > 1 and parts[-1] in _OPERATIONS:
+                parts = parts[:-1]
+            return '_'.join(parts)
+    return SVG_TEXT_NAME if arguments.get('svg') else None
+
+
+def _tail(stem, word, index):
+    parts = [part for part in (stem, word) if part]
+    if index is not None:
+        parts.append(str(index))
+    return '_'.join(parts)
+
+
+def _named(chunk, tail):
+    """Результат с коротким хвостом имени — копия на том же блоке байт (`kernel_copy_chunk_atomic`); хвост, который
+    ядро не принимает (длина, запретные знаки), — результат остаётся с обычным id."""
+    if not tail or not isinstance(chunk, BinaryChunk):
+        return chunk
+    try:
+        identifier = new_identifier_with_custom_tail(ChunkId, tail)
+    except ValueError:                          # IdentifierError — её наследник
+        return chunk
+    return state.CTX.kernel_copy_chunk_atomic(chunk, identifier=identifier)
+
+
+def name_result(tool, arguments, result):
+    """Короткое видимое имя картинок-результатов тула: `<источник>_<операция>[_<номер>]` либо `<операция>`
+    (`chart.png`, `ball_rotate.png`, `ball_frame_3.png`, `canvas.png`); номер — у нескольких картинок одного вызова.
+    Уникальность имени в ленте держит ядро (` (2)`, арх 005)."""
+    word = RESULT_WORDS.get(tool)
+    if word is None:
+        return result
+    stem = _source_stem(arguments)
+    if not stem and not word:
+        word = 'vector'                         # растр вектора без имени источника
+    if isinstance(result, tuple):
+        return tuple(_named(chunk, _tail(stem, word, index)) for index, chunk in enumerate(result, 1))
+    return _named(result, _tail(stem, word, None))
+
+
 def refusing(body):
-    """Обёртка тела тула: отказы и ошибки входа — текстом ответа."""
+    """Обёртка тела тула: отказы и ошибки входа — текстом ответа; картинки-результаты — с коротким видимым именем."""
     @functools.wraps(body)
     async def wrapped(**arguments):
         try:
-            return await body(**arguments)
+            result = await body(**arguments)
         except Refusal as refusal:
             return str(refusal)
         except microimg.LimitExceededError:
@@ -57,6 +135,7 @@ def refusing(body):
             return texts.text('failed', error=message)
         except ValueError as error:
             return texts.text('bad_argument', error=error)
+        return name_result(body.__name__, arguments, result)
     return wrapped
 
 
@@ -89,17 +168,70 @@ def typed(chunk, fmt):
     return state.CTX.kernel_copy_chunk_atomic(chunk, type_hint=fmt.hint)
 
 
-async def load(chunk, *, allow_vector=False):
-    """Чанк-картинка → `(анимация либы, формат)`; вектор — отказ «растеризуйте сначала»."""
-    fmt = kind_of(chunk)
+def over_limit(chunk, what, value, limit):
+    """Отказ «больше потолка» (`limits`) текстом для агента."""
+    return Refusal(texts.text('over_limit', name=chunk.visible_name, what=what, value=value, limit=limit))
+
+
+def bytes_within(chunk, limit=limits.BYTES_IN):
+    if chunk.size > limit:
+        raise over_limit(chunk, 'bytes', chunk.size, f'at most {limit}')
+
+
+async def _measures(chunk, fmt):
+    """Показатели по шапке (у jpeg с длинным EXIF — по большему окну тела) до декодирования."""
     if fmt == 'raw':
-        return await raw.read(chunk), fmt
-    if fmt.vector and not allow_vector:
+        return measure.from_raw(chunk)
+    try:
+        return await measure.of_chunk_async(chunk)
+    except ValueError as error:
+        raise Refusal(texts.text('broken', name=chunk.visible_name, error=error)) from error
+
+
+async def load(chunk, *, allow_vector=False, side=limits.SIDE_IN, frames=limits.FRAMES_IN, min_side=1):
+    """Чанк-картинка → `(анимация либы, формат)`; вектор — отказ «растеризуйте сначала». Потолки (`limits`): байты и
+    стороны — по шапке до декодирования, кадры — по декодированной картинке до операции над ними."""
+    fmt = kind_of(chunk)
+    if fmt != 'raw' and fmt.vector and not allow_vector:
         raise Refusal(texts.text('vector_first', name=chunk.visible_name, format=fmt.title))
-    # Тулы берут файл как есть (арх §9): поворот по EXIF у декодера выключен — он есть только у jpeg.
-    parameters = {'auto_orient': False} if fmt.name in formats.EXIF_FORMATS else None
-    decoded = await effector(f'decoder_image_{fmt.name}').invoke_async(typed(chunk, fmt), parameters)
-    return await raw.read(decoded), fmt
+    bytes_within(chunk)
+    if fmt == 'raw' or not fmt.vector:
+        m = await _measures(chunk, fmt)
+        if max(m.width_px, m.height_px) > side:
+            raise over_limit(chunk, 'long side, px', max(m.width_px, m.height_px), f'at most {side}')
+        if min(m.width_px, m.height_px) < min_side:
+            raise over_limit(chunk, 'short side, px', min(m.width_px, m.height_px), f'at least {min_side}')
+    if fmt == 'raw':
+        image = await raw.read(chunk)
+    else:
+        # Тулы берут файл как есть (арх §9): поворот по EXIF у декодера выключен — он есть только у jpeg.
+        parameters = {'auto_orient': False} if fmt.name in formats.EXIF_FORMATS else None
+        decoded = await effector(f'decoder_image_{fmt.name}').invoke_async(typed(chunk, fmt), parameters)
+        image = await raw.read(decoded)
+    count = len(image.frames)
+    if count > frames:
+        raise over_limit(chunk, 'frames', count, f'at most {frames}')
+    return image, fmt
+
+
+def text_within(text, limit, what):
+    """Длина текстового аргумента — не больше потолка (`limits`)."""
+    if len(text) > limit:
+        raise ValueError(f'{what}: at most {limit} characters, got {len(text)}')
+    return text
+
+
+def coordinates(values, what):
+    """Координаты рисования и вставки — в пределах `±limits.COORD`."""
+    if any(abs(value) > limits.COORD for value in values):
+        raise ValueError(f'{what}: coordinates must be within -{limits.COORD}..{limits.COORD}')
+    return values
+
+
+def result_side_within(chunk, width, height, source_long, limit=limits.SIDE_OUT):
+    """Сторона результата, который задаёт агент, — не больше `limit`; уменьшение большой картинки законно всегда."""
+    if max(width, height) > max(limit, source_long):
+        raise over_limit(chunk, 'result long side, px', max(width, height), f'at most {limit}')
 
 
 def raw_chunk(image):

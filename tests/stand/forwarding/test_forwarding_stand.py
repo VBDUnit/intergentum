@@ -205,6 +205,31 @@ class EscalationTest(ForwardingStandCase):
         last = self.last(self.root)
         self.assertEqual((self.text_of(last), last.author), ('note from the root', self.root))
 
+    async def test_no_forward_messages_are_skipped(self):
+        # Арх пересылки §3 п.1 (v26.57): последнее — непустое и без `no_forward`; служебное под ответом не уходит.
+        async def answered_then_service():
+            me = self.tools.kernel_get_current_activity_atomic()
+            me.feed.add_message_atomic(Message((TextChunk('the answer'),)))
+            service = Message((TextChunk('service note'),))
+            service.meta.set(AREA_GLOBAL, 'no_forward', True)
+            me.feed.add_message_atomic(service)
+            return None
+
+        self.register(self.kernel, 'answered_then_service', answered_then_service)
+        tool_id = self.launch(self.kernel, self.root, 'answered_then_service')
+        await self.wait_gone(self.kernel, tool_id)
+        self.assertEqual(self.text_of(self.last(self.root)), 'the answer')
+
+    async def test_only_no_forward_messages_give_the_stub(self):
+        from modules.forwarding import state
+        agent = self.agent(self.kernel, self.room_id)
+        service = Message((TextChunk('service note'),))
+        service.meta.set(AREA_GLOBAL, 'no_forward', True)
+        with as_module('tester'):
+            self.acts.kernel_add_message_atomic(agent, service)
+            self.acts.kernel_delete_activity_atomic(agent)
+        self.assertIn(self.text_of(self.last(self.root)), state.STUBS['en'])
+
     async def test_root_and_top_level_room_are_silent(self):
         other_room, other_root = self.room(self.kernel)
         before = len(self.acts.kernel_get_feed_snapshot_non_atomic(self.root).messages)

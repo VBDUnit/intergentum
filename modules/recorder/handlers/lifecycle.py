@@ -2,10 +2,10 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Жизненный цикл и пауза мира (ТЗ `TZ_module_recorder` §6.4, §7.1, §8).
 
-«Все модули загружены» — скан записей корня (рабочую папку ведёт модуль файлов: в `init` её ещё может не быть) и опрос
-точек по времени. Пауза и её снятие — ключ модели `paused` (паузу мог поставить кто угодно); снятие гасит подсветку
-сработавших точек."""
-from modules.recorder import model, recording, state, storage
+«Все модули загружены» — дамп утверждений (если включён, `assertions_dump`), скан записей корня (рабочую папку ведёт
+модуль файлов: в `init` её ещё может не быть) и опрос точек по времени.
+Пауза и её снятие — ключ модели `paused` (паузу мог поставить кто угодно); снятие гасит подсветку сработавших точек."""
+from modules.recorder import assertions_dump, model, recording, state, storage
 from modules.recorder.breakpoints import manager
 
 EMITS = ()
@@ -28,6 +28,7 @@ async def on_all_modules_loaded(payload):
         except OSError as error:
             model.set_values(**{model.STORAGE: recording.storage_value(False, root, str(error))})
     ctx.kernel_spawn_task_non_atomic(manager.time_poll_async, name='recorder: точки по времени')
+    await assertions_dump.dump()
     return None
 
 

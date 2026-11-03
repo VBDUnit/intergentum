@@ -5,8 +5,8 @@
 чанку на прямоугольник: чанк — единица, которую агент назовёт («возьми второй кроп»)."""
 
 from kernel.tools import ToolArgument
-from modules.images import ops, parse, state, work
-from modules.images.tools.common import descriptor, load, refusing, save, single
+from modules.images import limits, ops, parse, state, work
+from modules.images.tools.common import descriptor, load, over_limit, refusing, result_side_within, save, single
 
 IMAGE = ToolArgument('image', 'chunks', {'ru': 'одно изображение', 'en': 'one image'})
 
@@ -14,7 +14,7 @@ IMAGE = ToolArgument('image', 'chunks', {'ru': 'одно изображение'
 async def image_rotate(image, degrees, background=None):
     chunk = single(image)
     decoded, fmt = await load(chunk)
-    angle = parse.number(degrees, 'degrees')
+    angle = parse.number(degrees, 'degrees', minimum=-limits.DEGREES, maximum=limits.DEGREES)
     fill = parse.color(background) if background else None
     if fill is None and not decoded.frames[0].meta.pixel_format.startswith('bgra'):
         fill = parse.color(state.SETTINGS.rotate.fill)
@@ -27,6 +27,7 @@ async def image_resize(image, size, filter):
     decoded, fmt = await load(chunk)
     first = decoded.frames[0].meta
     width, height = parse.size(size, first.width, first.height)
+    result_side_within(chunk, width, height, max(first.width, first.height))
     made = await work.in_thread(ops.resize, decoded, width, height, filter)
     return await save(made, fmt)
 
@@ -38,16 +39,29 @@ async def image_crop(image, rect):
     x, y, w, h = parse.rect(rect, first.width, first.height)
     return await save(await work.in_thread(ops.crop, decoded, x, y, w, h), fmt)
 
-def _crops(decoded, specs):
+def _plan(chunk, decoded, specs):
+    """Фрагменты `(x, y, w, h, итоговые w, h или None)` — все аргументы разобраны и проверены до работы."""
     first = decoded.frames[0].meta
-    made = []
+    plan = []
     for spec in specs:
         geometry, _, scale = spec.partition('@')
         x, y, w, h = parse.rect(geometry, first.width, first.height)
-        piece = ops.crop(decoded, x, y, w, h)
+        target = None
         if scale.strip():
-            factor = parse.number(scale.strip().rstrip('x'), 'scale', minimum=0.01)
-            piece = ops.resize(piece, max(1, round(w * factor)), max(1, round(h * factor)))
+            factor = parse.number(scale.strip().rstrip('x'), 'scale', minimum=limits.CROP_SCALE[0],
+                                  maximum=limits.CROP_SCALE[1])
+            target = max(1, round(w * factor)), max(1, round(h * factor))
+            result_side_within(chunk, *target, max(w, h))
+        plan.append((x, y, w, h, target))
+    return plan
+
+
+def _crops(decoded, plan):
+    made = []
+    for x, y, w, h, target in plan:
+        piece = ops.crop(decoded, x, y, w, h)
+        if target is not None:
+            piece = ops.resize(piece, *target)
         made.append(piece)
     return made
 
@@ -58,7 +72,9 @@ async def image_crop_multi(image, rects):
     specs = [part.strip() for part in rects.replace('\n', ';').split(';') if part.strip()]
     if not specs:
         raise ValueError('rects: give at least one WxH+X+Y')
-    pieces = await work.in_thread(_crops, decoded, specs)
+    if len(specs) > limits.RECTS:
+        raise over_limit(chunk, 'rectangles', len(specs), f'at most {limits.RECTS}')
+    pieces = await work.in_thread(_crops, decoded, _plan(chunk, decoded, specs))
     return tuple([await save(piece, fmt) for piece in pieces])
 
 def tools(settings):

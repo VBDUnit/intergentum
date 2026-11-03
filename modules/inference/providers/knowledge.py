@@ -31,6 +31,7 @@ class DialectQuirks:
     call_id_prefix: str = 'call_'
     call_id_length: int = 0
     max_tokens_field: str = 'max_tokens'
+    default_max_tokens: int = 0         # предел ответа, когда протокол его требует, а регулировка и модель молчат
     reasoning_style: str = 'none'
     tool_choice_mode: str = ''
     template_error_is_client: bool = False
@@ -38,6 +39,9 @@ class DialectQuirks:
     keep_special_tokens: bool = False
     stream_usage_optin: bool = False
     sse_comment_skip: bool = False
+    temp_zero_workaround: float = 0.0   # Groq: температура 0 → это значение (0 сервер отвергает); 0.0 — как есть
+    auth_header: str = ''               # заголовок ключа вместо `Authorization: Bearer` (Azure — `api-key`)
+    usage_container: str = ''           # объект чанка, где лежит usage вместо верхнего уровня (Groq — `x_groq`)
     field_whitelist: tuple = ()           # пусто — диалект берёт любые поля сэмплинга (Groq: неизвестное поле → 400)
     models_sources: tuple = ()            # источники списка моделей по порядку (`families/catalogs.py`); пусто — openai
     #: Способ доделать оборванный ответ, если запись оператора о модели не назвала свой (арх §17а); `none` — не умеет.
@@ -59,6 +63,7 @@ class ModelInfo:
     #: Модальности входа и разделы пределов контента по модальностям (§4.1; разделы инференс не интерпретирует).
     modalities: tuple = DEFAULT_MODALITIES
     limits: dict = dataclasses.field(default_factory=dict)
+    prices: dict = dataclasses.field(default_factory=dict)      # с ключом `source`: адрес карточки или `model`
 
 
 def load_dialects(ctx, folder):
@@ -97,7 +102,11 @@ def load_sampling(ctx, folder):
 
 
 CARDS_FILE = os.path.join('data', 'models.toml')
-CARD_FIELDS = frozenset({'match', 'source', 'note', 'sampling'})
+CARD_FIELDS = frozenset({'match', 'source', 'note', 'sampling', 'prices'})
+#: Цены модели за 1 млн токенов (заявка бюджетов 02.11 — «автоденьги»): вход, выход, чтение и запись кеша; у цены —
+#: валюта и дата (цены устаревают — дата обязательна, чтобы видеть, насколько).
+PRICE_RATES = ('input', 'output', 'cached_read', 'cache_write')
+PRICE_REQUIRED = ('input', 'output', 'currency', 'date')
 SOURCE_MODEL = 'model'
 SOURCE_CARD = 'card'
 
@@ -111,6 +120,7 @@ class Card:
     note: str
     sampling: dict
     trees: tuple
+    prices: dict = dataclasses.field(default_factory=dict)
 
     def fits(self, name):
         return any(tree.check(name) is True for tree in self.trees)
@@ -130,6 +140,37 @@ def check_sampling(where, values, ranges):
     return dict(values)
 
 
+def check_prices(where, values):
+    """Цены карточки или записи оператора: ставки — неотрицательные числа, валюта — код из трёх латинских букв, дата —
+    `ГГГГ-ММ-ДД`; без валюты, даты, входа или выхода — ошибка (цена без валюты и даты не цена)."""
+    if not isinstance(values, dict):
+        raise ValueError(f'{where}: prices — таблица, получено {type(values).__name__}')
+    if not values:
+        return {}
+    unknown = set(values) - set(PRICE_RATES) - {'currency', 'date'}
+    if unknown:
+        raise ValueError(f'{where}: prices — неизвестные поля {sorted(unknown)} (есть: {", ".join(PRICE_RATES)}, '
+                         f'currency, date)')
+    missing = [name for name in PRICE_REQUIRED if name not in values]
+    if missing:
+        raise ValueError(f'{where}: prices — нет {", ".join(missing)}')
+    for name in PRICE_RATES:
+        value = values.get(name)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0
+                                  or value != value):
+            raise ValueError(f'{where}: prices.{name} = {value!r} — нужно неотрицательное число за 1 млн токенов')
+    currency = values['currency']
+    if not (isinstance(currency, str) and len(currency) == 3 and currency.isascii() and currency.isalpha()
+            and currency.isupper()):
+        raise ValueError(f'{where}: prices.currency = {currency!r} — код валюты из трёх заглавных латинских букв')
+    date = values['date']
+    parts = date.split('-') if isinstance(date, str) else ()
+    if not (len(parts) == 3 and [len(part) for part in parts] == [4, 2, 2] and all(part.isdigit() for part in parts)
+            and 1 <= int(parts[1]) <= 12 and 1 <= int(parts[2]) <= 31):
+        raise ValueError(f'{where}: prices.date = {date!r} — дата цены ГГГГ-ММ-ДД')
+    return {name: (float(value) if name in PRICE_RATES else value) for name, value in values.items()}
+
+
 def _cards_of(ctx, path, where, ranges):
     raw = ctx.kernel_get_act_atomic(act_names.FS_FILE_READ_ACT_NAME).run(path).value
     out = []
@@ -147,7 +188,8 @@ def _cards_of(ctx, path, where, ranges):
         trees = tuple(ctx.kernel_parse_assertion_tree_non_atomic(
             {'assert': 'str.matches_wildcard', 'pattern': pattern.lower()}, 'structure') for pattern in match)
         out.append(Card(match=tuple(match), source=source, note=str(card.get('note', '')),
-                        sampling=check_sampling(label, card.get('sampling', {}), ranges), trees=trees))
+                        sampling=check_sampling(label, card.get('sampling', {}), ranges), trees=trees,
+                        prices=check_prices(label, card.get('prices', {}))))
     return out
 
 
@@ -156,6 +198,7 @@ def load_cards(ctx, folder, settings, ranges):
     оператора `[models.<имя>].sampling` проверяются здесь же. Битая карточка — ошибка загрузки с её номером."""
     for name, override in settings.models.items():
         check_sampling(f'[models.{name}]', override.sampling, ranges)
+        check_prices(f'[models.{name}]', override.prices)
     out = []
     for path in settings.knowledge.card_files:
         out += _cards_of(ctx, path, path, ranges)
@@ -194,4 +237,14 @@ def model_info(settings, quirks, model, cards=(), live=None):
                                          else quirks.continuation_style),
                      sampling=sampling, sampling_sources=sources, card_source=card.source if card else '',
                      modalities=modalities,
-                     limits=dict(override.limits) if override else {})
+                     limits=dict(override.limits) if override else {},
+                     prices=_prices(override, card))
+
+
+def _prices(override, card):
+    """Цены: запись оператора выше карточки (цены устаревают); у цены — её источник."""
+    if override is not None and override.prices:
+        return {**check_prices('[models]', override.prices), 'source': SOURCE_MODEL}
+    if card is not None and card.prices:
+        return {**card.prices, 'source': card.source}
+    return {}

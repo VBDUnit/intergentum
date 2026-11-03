@@ -108,5 +108,6 @@ def on_agent_created(payload):
     if isinstance(state.CTX.kernel_find_activity_atomic(payload.activity_id), AgentActivity):
         if state.SETTINGS.agents.imprint_on_birth:
             regulations.imprint(state.CTX, payload.activity_id)
+        regulations.newborn_economy(state.CTX, payload.activity_id)
         gate.consider(state.CTX, payload.activity_id)
     return None

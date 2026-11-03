@@ -205,6 +205,14 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
     if effective:
         request['sampling'] = effective
     limit = sampling.max_tokens(regs)
+    if limit is None and family.requires_max_tokens:
+        limit = info.max_output or quirks.default_max_tokens   # протокол требует предел: модель, затем диалект
+        if not limit:
+            ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.max_tokens_required',
+                                     f'провайдер «{provider.name}»: протокол {provider.family} требует предел ответа, '
+                                     f'а его нет ни в регулировке, ни у модели «{model}» ([models].max_output), ни у '
+                                     f'диалекта {provider.dialect} (default_max_tokens); запрос не отправлен')
+            return None
     if limit is not None:
         request['max_tokens'] = limit
     stamp = provider.stamp(model)
@@ -217,7 +225,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
     request['stream'] = provider.streaming
     options = {'chunk_tokens': generation.chunk_tokens, 'streaming': provider.streaming, 'extra': provider.extra,
                'attempt': attempt, 'connect_timeout': generation.connect_timeout_sec,
-               'read_timeout': generation.read_timeout_sec, 'parser': family.parser_flags(quirks),
+               'read_timeout': generation.read_timeout_sec, 'wire': family.wire_options(quirks),
                'headers': dict(provider.extra.get('headers') or {}), 'transport': state.SETTINGS.transport.options()}
     begin = ctx.kernel_get_act_atomic(BEGIN)
     phase.set_phase(ctx, agent_id, phase.SENDING)

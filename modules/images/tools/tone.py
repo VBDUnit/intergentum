@@ -3,23 +3,31 @@
 """Тулы тона и цвета (арх §7.10): `image_adjust_color` — скаляры одним тулом (яркость, контраст, насыщенность —
 множители, температура — сдвиг), `image_curves` — поканальные кривые (у них другая схема аргументов). Снапшот-контракт
 «рестарт»."""
+import functools
+
 from kernel.tools import ToolArgument
-from modules.images import ops, parse
-from modules.images.tools.common import descriptor, refusing, transform
+from modules.images import limits, ops, parse, work
+from modules.images.tools.common import descriptor, load, refusing, save, single, transform
 
 IMAGE = ToolArgument('image', 'chunks', {'ru': 'одно изображение', 'en': 'one image'})
 
 
-def _optional_number(value, what):
-    return None if value is None or not value.strip() else parse.number(value, what)
+def _optional_number(value, what, bounds):
+    return None if value is None or not value.strip() else parse.number(value, what, minimum=bounds[0],
+                                                                          maximum=bounds[1])
 
 
 @refusing
 async def image_adjust_color(image, brightness=None, contrast=None, saturation=None, temperature=None):
-    return await transform(image, ops.adjust_color, brightness=_optional_number(brightness, 'brightness'),
-                           contrast=_optional_number(contrast, 'contrast'),
-                           saturation=_optional_number(saturation, 'saturation'),
-                           temperature=_optional_number(temperature, 'temperature'))
+    values = dict(brightness=_optional_number(brightness, 'brightness', limits.BRIGHTNESS),
+                  contrast=_optional_number(contrast, 'contrast', limits.CONTRAST),
+                  saturation=_optional_number(saturation, 'saturation', limits.SATURATION),
+                  temperature=_optional_number(temperature, 'temperature', limits.TEMPERATURE))
+    # Насыщенность — цикл Python по каждому пикселю в процессе системы: свой потолок стороны и кадров (`limits`).
+    heavy = values['saturation'] is not None and values['saturation'] != 1
+    decoded, fmt = await load(single(image), side=limits.SIDE_SATURATE if heavy else limits.SIDE_IN,
+                              frames=limits.FRAMES_SATURATE if heavy else limits.FRAMES_IN)
+    return await save(await work.in_thread(functools.partial(ops.adjust_color, decoded, **values)), fmt)
 
 
 def _curve(value, what):

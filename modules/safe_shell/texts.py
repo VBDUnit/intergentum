@@ -22,7 +22,8 @@ VARIANT_KEYS = ('aborted', 'worker_died')
 
 FIXED = {
     'exit_code': {'ru': '[код завершения: {code}]', 'en': '[exit code: {code}]'},
-    'diagnostic': {'ru': '[диагностика]\n{text}', 'en': '[stderr]\n{text}'},
+    # Заголовок диагностики — отдельным чанком, сама диагностика — чанком `script_output = stderr` следом.
+    'diagnostic_header': {'ru': '[диагностика]', 'en': '[stderr]'},
     'binary_output': {'ru': '[вывод двоичный — приложен файлом]', 'en': '[binary output — attached as a file]'},
     'refused': {'ru': 'строка не выполнена: {text}', 'en': 'the line was not run: {text}'},
     'bad_paths': {'ru': 'аргумент paths — строки «путь режим»: путь без «.» и «..», режим r, w или rw; ошибка в «{line}»',

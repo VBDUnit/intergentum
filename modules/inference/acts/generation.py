@@ -20,7 +20,7 @@ from modules.inference.acts import transport
 from modules.inference.providers.errors import ProviderHTTPError, StreamBodyError
 from modules.inference.providers.families import base as families
 from modules.inference.providers.families import catalogs
-from modules.inference.providers.families.family import DRIVER_HTTP, DRIVER_LOCAL
+from modules.inference.providers.families.family import DRIVER_HTTP, DRIVER_LOCAL, READ_BYTES
 from sync.base import deadline_sanity
 from sync.threads import run_blocking, run_blocking_acquire
 
@@ -71,7 +71,7 @@ def _family(name, where):
 async def begin(family, dialect, base_url, model, request, options, token, *, quarantine):
     family = _family(family, 'inference.generation.begin')
     if family.driver == DRIVER_HTTP:
-        return await _http_begin(family, base_url, request, options, token, quarantine)
+        return await _http_begin(family, base_url, model, request, options, token, quarantine)
     rng = random.Random()
     portions = family.plan(request, dict(options.get('extra') or {}), rng,
                            int(_positive(options, 'chunk_tokens', 'inference.generation.begin')))
@@ -80,15 +80,17 @@ async def begin(family, dialect, base_url, model, request, options, token, *, qu
     return quarantine.issue_talon(stream)
 
 
-async def _http_begin(family, base_url, request, options, token, quarantine):
+async def _http_begin(family, base_url, model, request, options, token, quarantine):
     """Открыть запрос семейства по сети: код ошибки — `ProviderHTTPError` с началом тела, поток — в карантин."""
     numbers = _numbers(options, 'inference.generation.begin')
     chunk = int(_positive(options, 'chunk_tokens', 'inference.generation.begin'))
     connect, read = numbers['connect'], numbers['read']
     streaming = bool(options.get('streaming', True))
-    headers = family.request_headers(streaming, token)
+    wire = dict(options.get('wire') or {})
+    url = family.chat_url(base_url, model, streaming)
+    headers = family.request_headers(streaming, token, wire, url=url, body=request, now=time.time())
     headers.update({str(name): str(value) for name, value in (options.get('headers') or {}).items()})
-    opened = await run_blocking_acquire(transport.open_response, 'POST', base_url.rstrip('/') + family.chat_path,
+    opened = await run_blocking_acquire(transport.open_response, 'POST', url,
                                         headers, request.encode('utf-8'), connect, read, _proxy(options),
                                         transport.pool_of(quarantine), release=transport.close_quietly,
                                         sanity=_step_sanity(connect + read, numbers),
@@ -98,7 +100,7 @@ async def _http_begin(family, base_url, request, options, token, quarantine):
                                   sanity=_step_sanity(read, numbers))
         opened.close()
         raise ProviderHTTPError(opened.status, body)
-    parser = family.parser(options.get('parser')) if streaming else None
+    parser = family.parser(wire) if streaming else None
     stream = {'driver': DRIVER_HTTP, 'family': family, 'opened': opened, 'parser': parser, 'numbers': numbers,
               'chunk': chunk}
     return quarantine.issue_talon(stream)
@@ -113,11 +115,15 @@ def _http_portion(stream):
         return {'events': stream['family'].parse_whole(body.decode('utf-8', errors='replace')), 'done': True}
     events = []
     counted = 0
+    by_bytes = stream['family'].reading == READ_BYTES
     while counted < stream['chunk']:
-        line = opened.read_line(stream['numbers']['max_body'])
-        if line is None:
+        if by_bytes:
+            piece = opened.read_piece() or None             # пустые байты — тело кончилось
+        else:
+            piece = opened.read_line(stream['numbers']['max_body'])   # пустая строка — граница события SSE
+        if piece is None:
             return {'events': events + parser.close(), 'done': True}
-        fresh = parser.feed(line)
+        fresh = parser.feed(piece)
         events.extend(fresh)
         counted += sum(1 for event in fresh if event['kind'] != 'finish')
         if parser.done:
@@ -186,16 +192,16 @@ async def models_list(family, dialect, base_url, options, token, *, quarantine):
         if extra.get('models_refused'):
             raise ConnectionRefusedError('dummy: опрос моделей — соединение отказано')
         return [facts.as_value() for facts in family.models(extra)]
-    headers = {'Accept': 'application/json'}
-    if token:
-        headers['Authorization'] = f'Bearer {token}'
+    wire = dict(options.get('wire') or {})
     try:
         sources = catalogs.sources_of(options.get('sources'))
     except ValueError as error:
         raise ActRefusedValueError(f'inference.models.list: {error}') from None
     for index, source in enumerate(sources):
         try:
-            facts = source.parse(await _get_text(source.url(base_url), headers, options, quarantine))
+            url = source.url(base_url)
+            headers = family.catalog_headers(token, wire, url=url, now=time.time())   # подпись — на адрес источника
+            facts = source.parse(await _get_text(url, headers, options, quarantine))
         except (ProviderHTTPError, ValueError):
             if index + 1 == len(sources):
                 raise

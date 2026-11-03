@@ -79,6 +79,7 @@ class ToolsSettings:
     text_bg_opacity: float = 0.75
     frame_duration_ms: int = 100
     watermark_opacity: float = 0.3
+    canvas_color: str = 'white'
 
 
 @dataclasses.dataclass

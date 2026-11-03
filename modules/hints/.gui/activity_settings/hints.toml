@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#@ title = { ru = "Напоминания", en = "Reminders" }
+#@ for = ["agent"]
+#@ order = 45
+
+#@ type = "entities"
+#@ title = { ru = "Напоминания агента", en = "Agent reminders" }
+#@ help = { ru = "Что подмешивается агенту под поступающие сообщения и как часто. Свои декларации агента правятся здесь (оператору мягкого кэпа нет); унаследованные от предков — только чтение. every: «N messages» (N ответов агента), «N minutes», «N ktokens». В тексте можно варианты {а|б} и {{global.имя}}.", en = "What is mixed in under incoming messages and how often. The agent's own declarations are edited here (no soft cap for the operator); inherited ones are read only. every: \"N messages\" (N agent answers), \"N minutes\", \"N ktokens\". The text may hold variants {a|b} and {{global.name}}." }
+#@ item = { ru = "напоминание", en = "reminder" }
+#@ label = "text"
+#@ template.id = { readonly = true, default = "", title = { ru = "Декларация", en = "Declaration" } }
+#@ template.text = { type = "text", default = "", title = { ru = "Текст", en = "Text" } }
+#@ template.every = { default = "5 messages", title = { ru = "Как часто", en = "How often" } }
+#@ template.scope = { type = "enum", values = ["me", "me_and_subagents", "everything_inside"], default = "me", title = { ru = "Кому", en = "To whom" } }
+#@ template.times = { type = "number", default = 0, title = { ru = "Сколько раз (0 — без конца)", en = "Times (0 — endless)" } }
+#@ template.origin = { readonly = true, default = "", title = { ru = "Откуда", en = "Origin" } }
+declarations = []

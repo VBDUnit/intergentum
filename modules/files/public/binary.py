@@ -133,7 +133,7 @@ async def read_chunk(target, found):
             detection = await state.CTX.kernel_detect_content_type_or_ambiguity_async(chunk, extension)
             return state.CTX.kernel_copy_chunk_atomic(chunk, type_hint=detection.content_type, extension=extension,
                                                       identifier=identifier)
-    if where.place is not None or where.volume is not None:
+    if where.virtual:
         data = await _async(act_names.FS_BINARY_READ_ACT_NAME, target, 0, found.size)
         detection = await state.CTX.kernel_detect_content_type_or_ambiguity_async(_probe(data), _named(target)[1])
         return _chunk_of(target, data, detection.content_type)

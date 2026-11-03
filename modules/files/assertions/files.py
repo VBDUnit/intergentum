@@ -271,9 +271,7 @@ async def _virtual(argument, ctx):
     path, reason = await _canonical(argument, None, ctx)
     if path is None:
         return None, None, reason
-    target = router.target_of(path)
-    # виртуальный — лентовая точка или том в ОЗУ: судим по фактическому исполнению (арх §11)
-    return path, target.place is not None or target.volume is not None, None
+    return path, router.target_of(path).virtual, None
 
 
 async def on_virtual_async(argument, ctx=None):

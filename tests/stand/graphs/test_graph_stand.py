@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Граф целиком (ТЗ graphs §4, §10 п.4–5): `graph_io` в текущей комнате и `static_graph` в своей — узлы-программы на
+поддельном `calculate`, задача идёт от корня по связям, ответ узла корню — ответ графа; без права вызвавшего на узел —
+отказ, ничего не создано; битое описание — отказ."""
+from tests.stand.graphs._support import GraphsStandCase
+
+GRAPH = '''
+nodes:
+  - name: up
+    node: script_node_python_simple
+    script: "{message}!"
+links:
+  - between: ["{{self}}", up]
+    direction: both
+    description: задача и ответ
+'''
+
+
+class GraphTest(GraphsStandCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.fake_calculate()
+
+    async def grant_root(self, tool):
+        await self.call_module_async('roles', 'roles_set_tool_grant', self.root, tool,
+                                     {'tool': tool, 'arguments': {name: {'constraint': 'assert: const.true'}
+                                                                  for name in ('script', 'description')}}, 'add')
+
+    async def test_graph_io_runs_task_and_answers(self):
+        await self.grant_root('script_node_python_simple')
+        outcome = await self.tool(self.root, 'graph_io', (('graph', GRAPH), ('task', 'привет')))
+        self.assertEqual(outcome.text, 'привет!', self.texts(self.kernel, outcome.activity_id)
+                         if self.acts.kernel_activity_exists_atomic(outcome.activity_id) else outcome)
+        self.assertTrue(self.notifications(self.kernel, code='graphs.created'))
+
+    async def test_program_addresses_the_graph_by_name(self):
+        """Программа выбирает адресата по имени из `addresses`: корню — `self`, соседу — его имя из описания."""
+        await self.grant_root('script_node_python_simple')
+        graph = (
+            'nodes:\n'
+            '  - name: first\n    node: script_node_python_simple\n    script: "{addresses[second]}\\n{message}+1"\n'
+            '  - name: second\n    node: script_node_python_simple\n    script: "{addresses[self]}\\n{message}+2"\n'
+            'links:\n'
+            '  - between: ["{{self}}", first]\n    direction: forward\n    description: задача\n'
+            '  - between: [first, second]\n    direction: forward\n    description: дальше\n'
+            '  - between: [second, "{{self}}"]\n    direction: forward\n    description: ответ\n')
+        outcome = await self.tool(self.root, 'graph_io', (('graph', graph), ('task', 'x')))
+        self.assertEqual(outcome.text, 'x+1+2', outcome)
+        names = set(self.runs[0]['addresses'])
+        self.assertEqual(names, {'second'})
+        self.assertEqual(set(self.runs[1]['addresses']), {'self'})
+
+    async def test_static_graph_in_own_room(self):
+        await self.grant_root('script_node_python_simple')
+        outcome = await self.tool(self.root, 'static_graph', (('graph', GRAPH), ('task', 'мир')))
+        self.assertIn('мир!', outcome.text, outcome)
+
+    async def test_caller_without_right_on_node_is_refused(self):
+        outcome = await self.tool(self.root, 'graph_io', (('graph', GRAPH), ('task', 'x')))
+        self.assertIn('script_node_python_simple', outcome.text)
+        self.assertFalse(self.notifications(self.kernel, code='graphs.created'))
+
+    async def test_bad_description_is_refused(self):
+        await self.grant_root('script_node_python_simple')
+        outcome = await self.tool(self.root, 'graph_io', (('graph', 'nodes: [{name: a}, {name: a, role: x}]'),))
+        self.assertIn('a', outcome.text)
+        self.assertFalse(self.notifications(self.kernel, code='graphs.created'))
+
+    async def test_agent_node_gets_projection_task_and_idle_mark_and_dies_with_graph(self):
+        from kernel.entities.meta import AREA_GLOBAL
+        await self.call_module_async('roles', 'roles_set_tool_grant', self.root, 'create_agent',
+                                     {'tool': 'create_agent', 'arguments': {'role': {'constraint': 'assert: const.true'}}},
+                                     'add')
+        graph = ('nodes:\n  - name: helper\n    prompt: "Ты помощник."\n    task: "Собери факты."\n'
+                 'links:\n  - between: ["{{self}}", helper]\n    direction: both\n    description: задача и ответ\n')
+        root = self.launch(self.kernel, self.root, 'graph_io', (('graph', graph),))
+        ok = await self.wait_for(lambda: bool(self.notifications(self.kernel, code='graphs.created')), 10)
+        self.assertTrue(ok, self.texts(self.kernel, root))
+        helper = self.code('tools.graph').common.parse_id(
+            self.notifications(self.kernel, code='graphs.created')[0].payload['nodes']['helper'])[0]
+        agent = self.acts.kernel_find_activity_atomic(helper)
+        self.assertIs(agent.meta.get(AREA_GLOBAL, 'idle_guard.inactivity_expected'), True)
+        self.assertIn(root.value, self.channels(helper))
+        self.assertTrue(any('Собери факты.' in text for text in self.texts(self.kernel, helper)))
+        self.assertTrue(self.can_write(helper, root))
+        with self.as_tester():
+            await self.acts.kernel_delete_activity_async(root)
+        ok = await self.wait_for(lambda: not self.acts.kernel_activity_exists_atomic(helper), 10)
+        self.assertTrue(ok, 'узел-агент пережил граф')
+
+    def as_tester(self):
+        from tests.stand.graphs._support import TESTER, as_module
+        return as_module(TESTER)

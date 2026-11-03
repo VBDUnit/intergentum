@@ -8,10 +8,13 @@
 пришли извне, а путь `dest` и запись уходят наружу; метки потоков — по меткам файловой системы.
 
 Диск — только готовыми актами ядра `fs.*` (модуль файлов их затеняет: виртуальные диски, алиасы, лентовые точки
-работают сами); путь — публичной функцией модуля файлов `canonize_path` по обязательной процедуре (060)."""
+работают сами); путь — публичной функцией модуля файлов `canonize_path` по обязательной процедуре (060). Место пути —
+только рабочая папка или виртуальный диск (арх §7: «путь в working_dir»): иное — отказ текстом, как бы путь ни был
+написан (абсолютный, через ссылку)."""
 import functools
 
 from kernel.acts import names as act_names
+from kernel.acts.results import LINK_KIND_SYMLINK
 from kernel.modules.model import FUNCTION_ASYNC, FUNCTION_NON_ATOMIC
 from kernel.multimodal import EffectorExecutionError
 from kernel.render import RULES_PARAMETERS
@@ -34,6 +37,9 @@ FILES = 'files'
 CANONIZE = 'canonize_path'
 READ_BINARY = 'read_binary_file_pf_async'
 WORKING_DIR = 'working_dir'
+#: Публичная функция модуля файлов «путь на виртуальном носителе?» (лентовые точки, тома в ОЗУ) — логика его
+#: утверждения `path.on_virtual`, того же, что в правах ролей.
+IS_VIRTUAL = 'is_virtual_path'
 WRITE_WINDOW = 1 << 20
 
 
@@ -175,7 +181,8 @@ def working_dir():
 
 
 def destination(path):
-    """Путь агента (`{{global.*}}` раскрыт; относительный — от рабочей папки) → абсолютный."""
+    """Путь агента (`{{global.*}}` раскрыт; относительный — от рабочей папки) → абсолютный канонический (ссылки
+    развёрнуты). Место не проверяет — это `place`."""
     if '{{' in path:
         rendered = state.CTX.kernel_try_render_text_non_atomic(path, options=RULES_PARAMETERS)
         path = rendered if rendered is not None else path
@@ -183,6 +190,49 @@ def destination(path):
         return canonize(working_dir(), path)
     except ValueError as error:
         raise Refusal(texts.text('no_dest', dest=path, error=error)) from error
+
+
+def _within(path, folder):
+    folder = folder.rstrip('/')
+    return path == folder or path.startswith(folder + '/')
+
+
+async def allowed(target):
+    """Канонический путь — в рабочей папке (её канонический вид: сама папка может быть ссылкой) или на виртуальном
+    диске модуля файлов."""
+    base = working_dir()
+    try:
+        root = canonize(base, base)
+    except ValueError as error:
+        raise Refusal(texts.text('no_dest', dest=base, error=error)) from error
+    if _within(target, root):
+        return True
+    return _on_virtual(target)
+
+
+def _on_virtual(target):
+    """Виртуальный ли носитель — решает модуль файлов (лентовые точки и тома в ОЗУ живут в нём): публичная функция
+    `is_virtual_path` по обязательной процедуре (060) — та же логика, что его утверждение `path.on_virtual` в правах
+    ролей. Нет модуля или функции — отказ: место пути вне рабочей папки без модуля файлов не установить."""
+    ctx = state.CTX
+    if not ctx.kernel_module_exists_atomic(FILES):
+        raise Refusal(texts.text('no_dest', dest=target, error='the files module is not loaded'))
+    functions = {item.name: item for item in ctx.kernel_get_module_public_functions_atomic(FILES)}
+    found = functions.get(IS_VIRTUAL)
+    if found is None or found.function_class != FUNCTION_NON_ATOMIC:
+        raise Refusal(texts.text('no_dest', dest=target, error='the files module has no is_virtual_path'))
+    try:
+        return ctx.kernel_call_module_function_non_atomic(FILES, IS_VIRTUAL, target) is True
+    except (ValueError, OSError) as error:
+        raise Refusal(texts.text('no_dest', dest=target, error=error)) from error
+
+
+async def place(path):
+    """Путь агента → канонический путь в рабочей папке или на виртуальном диске; иное — отказ текстом (арх §7)."""
+    target = destination(path)
+    if not await allowed(target):
+        raise Refusal(texts.text('outside', path=path))
+    return target
 
 
 async def act(name, *args):
@@ -209,6 +259,12 @@ async def list_dir(path):
     return await act(act_names.FS_DIR_LIST_ACT_NAME, path, True)
 
 
+async def is_link(path):
+    """Имя — символьная ссылка (без разыменования, `fs.file.link_info`)."""
+    found = await act(act_names.FS_FILE_LINK_INFO_ACT_NAME, path)
+    return found is not None and found.kind == LINK_KIND_SYMLINK
+
+
 async def file_chunk(path, extension):
     """Файл с диска → чанк, привязанный к файлу (`kernel_create_binary_chunk_from_file_async`, вечно холодный: в
     память не поднимается). Путь вне настоящего диска (виртуальный диск, лентовая точка, алиас — их затеняет модуль
@@ -229,9 +285,22 @@ async def file_chunk(path, extension):
 
 async def write_chunk(chunk, path, overwrite):
     """Чанк на диск потоком во временный файл рядом и переименованием на место (как пишет сама либа): прерванная
-    запись не оставит половину файла под настоящим именем. `overwrite=false` и файл есть — `FileExistsError`."""
-    if not overwrite and await exists(path):
-        raise FileExistsError(path)
+    запись не оставит половину файла под настоящим именем. `overwrite=false` — имя сначала занимается атомарно
+    (пустой файл исключительным созданием, `fs.file.write` с `overwrite=False`): файл есть — `FileExistsError`, и
+    между проверкой и записью чужой файл не появится; не дописали — занятое имя убирается."""
+    reserved = False
+    if not overwrite:
+        await act(act_names.FS_FILE_WRITE_ACT_NAME, path, b'', False)
+        reserved = True
+    try:
+        await _write_partial(chunk, path)
+    except BaseException:
+        if reserved:
+            await _discard(path)
+        raise
+
+
+async def _write_partial(chunk, path):
     partial = path + '.partial'
     talon = await stream_act(act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME, partial, True)
     try:
@@ -245,8 +314,16 @@ async def write_chunk(chunk, path, overwrite):
     try:
         await act(act_names.FS_FILE_RENAME_ACT_NAME, partial, path)
     except OSError:
-        await act(act_names.FS_FILE_DELETE_ACT_NAME, partial)
+        await _discard(partial)
         raise
+
+
+async def _discard(path):
+    """Убрать свой недописанный файл; его уже нет — нечего убирать."""
+    try:
+        await act(act_names.FS_FILE_DELETE_ACT_NAME, path)
+    except FileNotFoundError:
+        pass
 
 
 def unsafe_members(members):

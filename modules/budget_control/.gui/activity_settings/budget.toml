@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#@ title = { ru = "Бюджеты", en = "Budgets" }
+#@ for = ["tool"]
+#@ tools = ["*room*"]
+#@ order = 40
+
+#@ type = "entities"
+#@ title = { ru = "Бюджеты комнаты", en = "Room budgets" }
+#@ help = { ru = "Статья — провайдер × величина (пустой провайдер — суммарный предел по всем, только для складываемых: деньги, время). Давят на всё содержимое комнаты; вложенная комната со своим бюджетом статьи — главнее. Сброс — дерево условия (YAML) либо пусто: счёт вечный.", en = "An article is provider × quantity (an empty provider is a total limit over all, additive quantities only: money, time). It presses on everything inside the room; a nested room with its own budget of the article wins. Reset is a condition tree (YAML) or empty: the count never resets." }
+#@ item = { ru = "статья", en = "article" }
+#@ label = "article"
+#@ template.provider = { type = "ref", ref = "inference.provider", allow_empty = true, default = "", title = { ru = "Провайдер", en = "Provider" } }
+#@ template.unit = { type = "enum", values = ["tokens", "tokens_full", "tokens_out", "time_wall", "generations", "usd", "euro", "watt_hour"], default = "tokens", title = { ru = "Величина", en = "Quantity" } }
+#@ template.limit = { type = "number", default = 0, title = { ru = "Предел", en = "Limit" } }
+#@ template.reset = { type = "text", default = "", title = { ru = "Условие сброса", en = "Reset condition" } }
+#@ template.through = { type = "bool", default = false, title = { ru = "Сброс насквозь", en = "Reset through" } }
+#@ template.spent = { readonly = true, default = 0, title = { ru = "Потрачено", en = "Spent" } }
+#@ template.since = { readonly = true, default = "", title = { ru = "Счёт с", en = "Counted since" } }
+budgets = []

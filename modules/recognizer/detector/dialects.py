@@ -8,8 +8,8 @@
 Аргументы — строки, как их написала модель; число и структура — текстом (вердикт Р25). Поиск — буквальный
 (`str.find`), регулярок нет."""
 from modules.recognizer.detector import loose_json
-from modules.recognizer.detector.model import (FAIL_NO_NAME, FAIL_SYNTAX, FAIL_TRUNCATED, MISSING_CLOSE_TAG, MISSING_OPEN,
-                                               Defect, ParseFailure)
+from modules.recognizer.detector.model import (FAIL_NO_NAME, FAIL_SYNTAX, FAIL_TRUNCATED, FOREIGN_ARGUMENTS,
+                                               MISSING_CLOSE_TAG, MISSING_OPEN, Defect, ParseFailure)
 
 _NAME_CHARS = frozenset('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-:')
 
@@ -65,27 +65,8 @@ def _function_body(text, name, name_end, budget, defects):
     if body_end < 0:
         body_end = len(text)
         defects.append(Defect(MISSING_CLOSE_TAG, '</function>'))
-    arguments = []
-    i = name_end + 1
-    while True:
-        budget.charge()
-        at = text.find('<parameter=', i, body_end)
-        if at < 0:
-            break
-        key_end = text.find('>', at)
-        if key_end < 0 or key_end > body_end:
-            raise ParseFailure(FAIL_TRUNCATED, 'имя параметра оборвано')
-        key = text[at + len('<parameter='):key_end].strip()
-        close = text.find('</parameter>', key_end, body_end)
-        following = text.find('<parameter=', key_end, body_end)
-        if close >= 0 and (following < 0 or close < following):
-            value, i = text[key_end + 1:close], close + len('</parameter>')
-        else:
-            stop = following if following >= 0 else body_end
-            value, i = text[key_end + 1:stop], stop
-            defects.append(Defect(MISSING_CLOSE_TAG, '</parameter>'))
-        arguments.append((key, _strip_value(value)))
-    return name, tuple(arguments), tuple(defects)
+    arguments, found = _tag_arguments(text, name_end + 1, body_end, budget, NOTATION_QWEN)
+    return name, arguments, tuple(defects) + found
 
 
 def decode_xml_invoke(text, budget, max_nesting):
@@ -102,27 +83,8 @@ def decode_xml_invoke(text, budget, max_nesting):
     if body_end < 0:
         body_end = len(text)
         defects.append(Defect(MISSING_CLOSE_TAG, '</invoke>'))
-    arguments = []
-    i = tag_end + 1
-    while True:
-        budget.charge()
-        at = text.find('<parameter name=', i, body_end)
-        if at < 0:
-            break
-        key, after = _quoted_attribute(text, at + len('<parameter name='))
-        open_end = text.find('>', after)
-        if open_end < 0:
-            raise ParseFailure(FAIL_TRUNCATED, 'тег параметра оборван')
-        close = text.find('</parameter>', open_end, body_end)
-        if close < 0:
-            following = text.find('<parameter name=', open_end, body_end)
-            stop = following if following >= 0 else body_end
-            arguments.append((key, _strip_value(text[open_end + 1:stop])))
-            defects.append(Defect(MISSING_CLOSE_TAG, '</parameter>'))
-            i = stop
-            continue
-        arguments.append((key, _strip_value(text[open_end + 1:close])))
-        i = close + len('</parameter>')
+    arguments, found = _tag_arguments(text, tag_end + 1, body_end, budget, NOTATION_MINIMAX)
+    defects.extend(found)
     if not name:
         raise ParseFailure(FAIL_NO_NAME)
     return name, tuple(arguments), tuple(defects)
@@ -186,20 +148,69 @@ def decode_xml_generic(text, known, budget):
     if close < 0:
         close = len(stripped)
         defects.append(Defect(MISSING_CLOSE_TAG, f'</{name}>'))
-    body = stripped[i + 1:close]
+    arguments, found = _tag_arguments(stripped, i + 1, close, budget, NOTATION_TAG)
+    return name, arguments, tuple(defects) + found
+
+
+#: Три записи аргументов XML-форматов (решение владельца 02.11): Qwen3-Coder, MiniMax, теги с именем тула (Cline).
+NOTATION_QWEN = 'qwen'
+NOTATION_MINIMAX = 'minimax'
+NOTATION_TAG = 'tag'
+_QWEN_OPEN = '<parameter='
+_MINIMAX_OPEN = '<parameter name='
+_PARAMETER_CLOSE = '</parameter>'
+
+
+def _tag_arguments(text, i, end, budget, own):
+    """Аргументы XML-вызова в `text[i:end]` в любой из трёх записей → `(аргументы, дефекты)`. Модель смешивает обёртку
+    одного формата с записью аргументов другого (трасса fir); общая читалка не теряет их, запись не своего формата
+    (`own`) — дефект `foreign_arguments`. Незакрытый параметр (`<parameter…>`) закрывается следующим параметром или
+    концом тела (дефект); незакрытый тег `<КЛЮЧ>` в своём формате — обрыв, в чужом — не аргумент."""
     arguments = []
-    j = 0
+    defects = []
+    foreign = False
     while True:
         budget.charge()
-        at = body.find('<', j)
+        at = text.find('<', i, end)
         if at < 0:
             break
-        key, k = _name_at(body, at + 1)
-        if not key or k >= len(body) or body[k] != '>':
-            break
-        end = body.find(f'</{key}>', k)
-        if end < 0:
-            raise ParseFailure(FAIL_TRUNCATED, f'тег {key} не закрыт')
-        arguments.append((key, _strip_value(body[k + 1:end])))
-        j = end + len(key) + 3
-    return name, tuple(arguments), tuple(defects)
+        if text.startswith(_MINIMAX_OPEN, at) or text.startswith(_QWEN_OPEN, at):
+            notation = NOTATION_MINIMAX if text.startswith(_MINIMAX_OPEN, at) else NOTATION_QWEN
+            if notation == NOTATION_MINIMAX:
+                key, after = _quoted_attribute(text, at + len(_MINIMAX_OPEN))
+                open_end = text.find('>', after, end)
+            else:
+                open_end = text.find('>', at, end)
+                key = text[at + len(_QWEN_OPEN):open_end].strip() if open_end >= 0 else ''
+            if open_end < 0:
+                raise ParseFailure(FAIL_TRUNCATED, 'тег параметра оборван')
+            close = text.find(_PARAMETER_CLOSE, open_end, end)
+            following = _next_parameter(text, open_end, end)
+            if close >= 0 and (following < 0 or close < following):
+                value, i = text[open_end + 1:close], close + len(_PARAMETER_CLOSE)
+            else:
+                stop = following if following >= 0 else end
+                value, i = text[open_end + 1:stop], stop
+                defects.append(Defect(MISSING_CLOSE_TAG, _PARAMETER_CLOSE))
+        else:
+            key, k = _name_at(text, at + 1)
+            if not key or k >= end or text[k] != '>':
+                i = at + 1
+                continue
+            close = text.find(f'</{key}>', k, end)
+            if close < 0:
+                if own == NOTATION_TAG:
+                    raise ParseFailure(FAIL_TRUNCATED, f'тег {key} не закрыт')
+                i = k
+                continue
+            notation, value, i = NOTATION_TAG, text[k + 1:close], close + len(key) + 3
+        foreign = foreign or notation != own
+        arguments.append((key, _strip_value(value)))
+    if foreign:
+        defects.append(Defect(FOREIGN_ARGUMENTS))
+    return tuple(arguments), tuple(defects)
+
+
+def _next_parameter(text, i, end):
+    found = [at for at in (text.find(_QWEN_OPEN, i, end), text.find(_MINIMAX_OPEN, i, end)) if at >= 0]
+    return min(found) if found else -1

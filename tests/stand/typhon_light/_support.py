@@ -84,6 +84,11 @@ class TyphonStandCase(ToolsAsyncContractCase):
         return ''.join(chunk.text for chunk in message.chunks if hasattr(chunk, 'text'))
 
     @staticmethod
+    def script_output(message, kind):
+        """Чанки сообщения с глобальной меткой `script_output` = `kind` (письмо сессии графов 02.11)."""
+        return [chunk for chunk in message.chunks if chunk.meta.try_get(AREA_GLOBAL, 'script_output') == (True, kind)]
+
+    @staticmethod
     def imported(message):
         """Есть ли у снимка сообщения ключ `import` (глобальная область, реестр 120)."""
         return any(key.name == 'import' and key.area == AREA_GLOBAL for key, _ in message.meta)

@@ -2,64 +2,34 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # Права GUI-активности на тулы, которые печатают `calls` палитры «Роли» и вкладки «Права» (канон v26.95; письмо сессии
 # ролей 27.10). Тулы — only_direct_resolution: работают, когда право сильное (GUI — корень своей комнаты).
+# Решение владельца 03.11: человеку в окне можно всё — у каждого аргумента «можно всё» (const.true); файлы прав
+# окон линтер опасных утверждений не судит (судит роли и навыки).
 - tool: assign_role_interroom
   arguments:
     target_activity_id:
       constraint: |
-        assert: bool.all
-        inners:
-          - assert: str.length_in_range
-            min: 8
-            max: 256
-          - assert: str.chars_only_from
-            chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
-          - assert: str.prefix_until_in
-            marker: "_"
-            values: [agent]
+        assert: const.true
     role:
       constraint: |
-        assert: roles.depth_in_range
-        min: 0
-        max: 9
+        assert: const.true
+    params:
+      constraint: |
+        assert: const.true
+    additional_roles:
+      constraint: |
+        assert: const.true
 - tool: revoke_role_interroom
   arguments:
     target_activity_id:
       constraint: |
-        assert: bool.all
-        inners:
-          - assert: str.length_in_range
-            min: 8
-            max: 256
-          - assert: str.chars_only_from
-            chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
-          - assert: str.prefix_until_in
-            marker: "_"
-            values: [agent]
+        assert: const.true
 - tool: block_tools_interroom
   arguments:
     target_activity_id:
       constraint: |
-        assert: bool.all
-        inners:
-          - assert: str.length_in_range
-            min: 8
-            max: 256
-          - assert: str.chars_only_from
-            chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
-          - assert: str.prefix_until_in
-            marker: "_"
-            values: [agent]
+        assert: const.true
 - tool: unblock_tools_interroom
   arguments:
     target_activity_id:
       constraint: |
-        assert: bool.all
-        inners:
-          - assert: str.length_in_range
-            min: 8
-            max: 256
-          - assert: str.chars_only_from
-            chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
-          - assert: str.prefix_until_in
-            marker: "_"
-            values: [agent]
+        assert: const.true

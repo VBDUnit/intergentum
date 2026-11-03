@@ -9,13 +9,14 @@ xlsx (`microviz` 1.0.1 рисует все четыре; решение влад
 модуль посредник между либами: мелкие страницы рисует библиотека документов, сшивает с подписями номеров своя копия
 microimg (решение владельца 27.10)."""
 from kernel.tools import ToolArgument
-from modules.documents import texts
+from modules.documents import engine, texts
 from modules.documents.tools.common import (GROUP, Refusal, argument_text, check_pages, choice, descriptor, document,
                                             effector, integer, page_count, refusing)
 
 FILE = ToolArgument('file_path', 'chunks', argument_text('документ: pdf, docx, pptx или xlsx',
                                                          'a document: pdf, docx, pptx or xlsx'))
 OUTPUTS = ('png', 'bmp', 'svg')
+GLYPHS = ('text', 'curves')
 
 
 def _arguments(settings, page_argument):
@@ -35,8 +36,11 @@ def _arguments(settings, page_argument):
 
 async def _render(chunk, pages, dpi, format, glyphs, background):
     out = choice(format, 'format', OUTPUTS)
-    glyph_mode = choice(glyphs, 'glyphs', ('text', 'curves'))
+    glyph_mode = choice(glyphs, 'glyphs', GLYPHS)
     resolution = integer(dpi, 'dpi', 10, 1200)
+    if background.strip():
+        # Цвет разбирается здесь, а не только в воркере: отказ пула приходит исключением, а не текстом агенту.
+        engine.color(background)
     return await effector(f'converter_document_render_{out}').invoke_async(
         chunk, {'pages': pages, 'dpi': resolution, 'glyphs': glyph_mode, 'background': background.strip()})
 

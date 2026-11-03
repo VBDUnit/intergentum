@@ -6,11 +6,20 @@
 и зовёт его методы. Новое семейство — наследник и строка реестра (`families/base.py::family_of`), не ветка `if`.
 
 `driver` — каким телом акта семейство исполняется: `http` — общий сетевой путь (адрес запроса, заголовки, разборщик
-семейства), `local` — без сети (дамми)."""
+семейства), `local` — без сети (дамми).
+
+Провод запроса — у семейства, не у тела акта (ТЗ семейств, этап Э0): адрес (`chat_url` — Gemini и Bedrock кладут
+модель в путь), заголовки (`request_headers` видит адрес, тело и время — Bedrock подписывает запрос), вид чтения потока
+(`reading`: строки SSE/NDJSON или байты — двоичные кадры Bedrock), заголовки опроса моделей (`catalog_headers` —
+ключ у Anthropic и Gemini не `Bearer`). Что семейству нужно знать о диалекте на проводе — `wire_options(quirks)`:
+значения едут опциями акта, тело акта конфигурации не видит."""
 from modules.inference.providers.families import catalogs
 
 DRIVER_HTTP = 'http'
 DRIVER_LOCAL = 'local'
+#: Вид чтения потока: строки (SSE, NDJSON) или куски байтов (двоичные кадры).
+READ_LINES = 'lines'
+READ_BYTES = 'bytes'
 #: Способ `continuation` (арх §17а), который собирает сборщик запроса, — есть у любого семейства.
 STYLE_USER_INSTRUCTION = 'user_instruction'
 
@@ -25,8 +34,12 @@ class Family:
     tool_result_attachments = True
     #: Способы доделать ответ, которые умеет сериализатор семейства (кроме `user_instruction` — он есть всегда).
     continuation_styles = frozenset()
-    #: Путь запроса генерации относительно адреса провайдера.
+    #: Требует ли протокол предел ответа в каждом запросе (Anthropic): нет предела в регулировке — сборка берёт предел
+    #: ответа карточки модели.
+    requires_max_tokens = False
+    #: Путь запроса генерации относительно адреса провайдера (адрес по умолчанию — `chat_url`).
     chat_path = ''
+    reading = READ_LINES
 
     def serialize(self, request, quirks):
         """Нейтральный запрос сборщика → тело запроса семейства."""
@@ -46,16 +59,27 @@ class Family:
         """Умеет ли семейство доделать ответ этим способом (`none` и незнакомый — нет)."""
         return style == STYLE_USER_INSTRUCTION or style in self.continuation_styles
 
-    def parser_flags(self, quirks):
-        """Что разборщику потока нужно знать о диалекте — опции `begin` (тело акта конфигурации не видит)."""
+    def wire_options(self, quirks):
+        """Что проводу нужно знать о диалекте — опции актов (`begin`, опрос моделей): тело акта конфигурации не видит."""
         return {}
 
-    def request_headers(self, streaming, token):
-        """Заголовки запроса генерации."""
+    def chat_url(self, base_url, model, streaming):
+        """Адрес запроса генерации."""
+        return base_url.rstrip('/') + self.chat_path
+
+    def request_headers(self, streaming, token, wire, *, url, body, now):
+        """Заголовки запроса генерации: `url` и `body` — то, что уйдёт на провод, `now` — секунды эпохи (подпись)."""
         return {}
 
-    def parser(self, flags):
-        """Разборщик потока: `feed(строка)` → события, `done`, `close()` → хвост событий."""
+    def catalog_headers(self, token, wire, *, url=None, now=None):
+        """Заголовки опроса моделей: `url` — адрес источника, `now` — секунды эпохи (подпись запроса)."""
+        headers = {'Accept': 'application/json'}
+        if token:
+            headers['Authorization'] = f'Bearer {token}'
+        return headers
+
+    def parser(self, wire):
+        """Разборщик потока: `feed(строка | байты)` по `reading` → события, `done`, `close()` → хвост событий."""
         raise NotImplementedError(f'семейство {self.name}: нет разборщика потока')
 
     def parse_whole(self, text):

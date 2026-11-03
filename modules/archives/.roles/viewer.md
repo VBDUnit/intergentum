@@ -20,46 +20,118 @@ tools:
     arguments:
       archive_path:
         constraint: |
-          assert: const.true
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 8
+                max: 4294967296
+              - assert: archive.is_supported
       password:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 256
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f"
       recursive:
         constraint: |
-          assert: const.true
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
   - tool: archive_tree
     arguments:
       archive_path:
         constraint: |
-          assert: const.true
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 8
+                max: 4294967296
+              - assert: archive.is_supported
       password:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 256
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f"
       max_depth:
         constraint: |
-          assert: const.true
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: str.length_in_range
+              min: 0
+              max: 0
+            - assert: bool.all
+              inners:
+                - assert: str.length_in_range
+                  min: 1
+                  max: 2
+                - assert: str.chars_only_from
+                  chars: "0123456789"
+                - assert: str.as_number
+                  inner:
+                    assert: num.in_range
+                    min: 1
+                    max: 64
       dirs_only:
         constraint: |
-          assert: const.true
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
       recursive:
         constraint: |
-          assert: const.true
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
   - tool: archive_test
     arguments:
       archive_path:
         constraint: |
-          assert: const.true
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 8
+                max: 4294967296
+              - assert: archive.is_supported
       password:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 256
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f"
   - tool: get_alive_parent_id
     arguments:
       agents:
         constraint: |
-          assert: const.true
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
       tools:
         constraint: |
-          assert: const.true
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
   - tool: send_message
     arguments:
       target_activity_id:
@@ -67,18 +139,45 @@ tools:
           assert: activity.is_ancestor_of_caller
       text:
         constraint: |
-          assert: const.true
+          assert: str.length_in_range
+          min: 1
+          max: 19920
       chunks:
         constraint: |
-          assert: const.true
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       variants:
         constraint: |
-          assert: const.true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 1854
+            - assert: str.split_each
+              separators: ["\n"]
+              inner:
+                assert: str.length_in_range
+                min: 0
+                max: 205
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: ["\n"]
+                n: 10
+                inner:
+                  assert: any.is_provided
   - tool: finish_task
     arguments:
       answer:
         constraint: |
-          assert: const.true
+          assert: str.length_in_range
+          min: 1
+          max: 92050
 ---
 # Role
 You are the archive viewer in a multi-agent system: you look into archives and report what is inside. You work alone

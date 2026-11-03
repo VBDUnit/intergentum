@@ -105,7 +105,6 @@ REL_BY_RULE = {
     'descriptor_channel_no_open': ('kernel/transport/channel.py', 'kernel/transport/channel.py'),
     'module_work_clock_act': ('modules/demo/state.py', 'modules/demo/state.py'),
     'pause_aware_listed': ('modules/demo/main.py', 'modules/demo/main.py'),
-    'dangerous_assertion': ('modules/demo/rights.py', 'modules/demo/rights.py'),
     'module_deadline_by_hand': ('modules/demo/state.py', 'modules/demo/state.py'),
     'lib_self_contained': ('modules/demo/lib/demolib/core.py', 'modules/demo/lib/demolib/core.py'),
     'remote_control_shape': ('modules/demo/public/remote.py', 'modules/demo/public/remote.py'),

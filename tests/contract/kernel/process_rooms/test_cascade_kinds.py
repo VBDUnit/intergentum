@@ -30,7 +30,7 @@ def _settings():
 def _apply():
     return ApplySnapshot(b'\x19\x92' * 8, (b'\x09', b'\x05'), {'0905': b'\x00' * 3, '1992': '/tmp/x.body'},
                          LoadParams(mode=LOAD_ADD, merge=MergeRules(added='skip'), untouched_globals=frozenset({'Hot'}),
-                                    concatenate_text=True))
+                                    missing_body='corrupted'))
 
 
 class CascadeKindsTest(ChannelsContractCase):

@@ -14,8 +14,9 @@ class ModuleStand(ImagesStandCase):
     async def test_registrations_and_clean_unload(self):
         state = importlib.import_module(f'modules.{MODULE}.state')
         tools, effectors, assertions = state.TOOLS, state.EFFECTORS, state.ASSERTIONS
-        self.assertEqual(len(tools), 24)
+        self.assertEqual(len(tools), 25)
         self.assertIn('image_render_vector', tools)
+        self.assertIn('image_create_canvas', tools)
         self.assertNotIn('image_ocr', tools)
         for name in tools:
             self.assertTrue(self.kernel.tools.kernel_tool_exists_atomic(name), name)

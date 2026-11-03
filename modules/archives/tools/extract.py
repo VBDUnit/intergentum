@@ -5,18 +5,18 @@
 
 Шаги: оглавление — анализатором в пуле; маски `members` — утилитой ядра `kernel_match_wildcard_atomic`; вынуть —
 конвертером извлечения в пуле. В ленту: видимое имя вынутого — имя члена (идентификатор с хвостом рождается здесь, в
-процессе системы, и уходит конвертеру параметром). На диск: имя — `scan_name` либы, путь — `canonize_path` модуля
-файлов от `dest` (выход за папку — отказ), запись — потоковыми актами ядра во временный файл и переименованием на
-место. Опасные члены (побег, абсолютный путь, ссылки, спецфайлы) не пишутся никогда и называются в ответе (арх §7а:
+процессе системы, и уходит конвертеру параметром). На диск: сама `dest` — только в рабочей папке или на виртуальном
+диске (арх §7), иначе отказ; имя — `scan_name` либы, путь — `canonize_path` модуля файлов от `dest` (выход за папку —
+отказ), запись — потоковыми актами ядра во временный файл и переименованием на место. Опасные члены (побег, абсолютный путь, ссылки, спецфайлы) не пишутся никогда и называются в ответе (арх §7а:
 защита не выключается). Между членами — дверь паузы мира. Снапшот: в ленту — рестарт, на диск — обрыв."""
 from kernel.entities.chunks import TextChunk
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.tools import ToolArgument
 from modules.archives import engine, state, texts
-from modules.archives.tools.common import (Refusal, archive, argument_text, canonize, descriptor, destination,
-                                           extractor, flag, lines, make_dirs, notify, refusing, run_effector,
-                                           structure, write_chunk)
+from modules.archives.tools.common import (Refusal, archive, argument_text, canonize, descriptor, extractor, flag,
+                                           lines, make_dirs, notify, place, refusing, run_effector, structure,
+                                           write_chunk)
 from modules.archives.tools.inspect import ARCHIVE, PASSWORD
 
 UNSAFE_FOUND = 'archives.unsafe_found'
@@ -81,7 +81,7 @@ async def _to_feed(chunk, fmt, files, password, unsafe):
 
 async def _to_disk(chunk, fmt, members, files, dest, password, overwrite, unsafe):
     ctx = state.CTX
-    root = destination(dest)
+    root = await place(dest)
     await make_dirs(root)
     targets = []
     for member in files:
@@ -156,15 +156,17 @@ def tools(settings):
                   '(«docs/*.pdf», папка «src/»); пусто — все файлы. Без dest файлы приходят вложениями к ответу — '
                   'каждый своего типа (docx — документом, png — картинкой, вложенный архив — архивом) и открываются '
                   'их собственными тулами. dest — папка на диске (от рабочей папки), когда файлы должны пережить '
-                  'беседу: распаковывайте в новую папку, не поверх текущей. Члены с опасными именами (выход из '
-                  'папки, абсолютные пути) и ссылки не распаковываются — ответ их назовёт. Сначала посмотрите '
-                  'archive_tree или archive_list и берите только нужное.',
+                  'беседу: новая или существующая папка; файлы, которые там уже есть, не перезаписываются (их '
+                  'назовёт ответ), перезапись — overwrite=true, только если её просили. Члены с опасными именами '
+                  '(выход из папки, абсолютные пути) и ссылки не распаковываются — ответ их назовёт. Сначала '
+                  'посмотрите archive_tree или archive_list и берите только нужное.',
             'en': 'Extract an archive whole or in part. members are member names or masks, one per line ("docs/*.pdf", '
                   'a folder "src/"); empty means all files. Without dest the files come back as attachments to the '
                   'answer, each of its own type (a docx as a document, a png as an image, a nested archive as an '
                   'archive), and are opened by their own tools. dest is a folder on disk (relative to the working '
-                  'folder) when the files must outlive the conversation: extract into a new folder, not over the '
-                  'current one. Members with dangerous names (leaving the folder, absolute paths) and links are not '
+                  'folder) when the files must outlive the conversation: a new or an existing folder; files already '
+                  'there are not overwritten (the answer names them), overwrite=true replaces them — only when that '
+                  'was asked. Members with dangerous names (leaving the folder, absolute paths) and links are not '
                   'extracted — the answer names them. Look with archive_tree or archive_list first and take only '
                   'what you need.'},
             (ARCHIVE,

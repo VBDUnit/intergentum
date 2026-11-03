@@ -50,10 +50,21 @@ class DangerousAssertionsTest(FmaosTestCase):
     def test_rights_files_of_every_kind_are_refused(self):
         self.write('modules/demo/.roles/demo.md', ROLE)
         self.write('modules/demo/.skills/demo-skill/SKILL.md', ROLE)
-        self.write('modules/demo/.gui/rights/viewer.yaml', ROLE)
-        self.assertEqual(self.found(), [('modules/demo/.gui/rights/viewer.yaml', 7),
-                                        ('modules/demo/.roles/demo.md', 7),
+        self.assertEqual(self.found(), [('modules/demo/.roles/demo.md', 7),
                                         ('modules/demo/.skills/demo-skill/SKILL.md', 7)])
+
+    def test_rights_of_the_interface_window_are_not_judged(self):
+        """Решение владельца 03.11: человеку в окне можно всё — права GUI-активности (`.gui/rights`) линтер не судит."""
+        self.write('modules/demo/.gui/rights/viewer.yaml', ROLE)
+        self.assertEqual(self.found(), [])
+
+    def test_rights_built_by_code_are_not_judged(self):
+        """Решение владельца 02.11 (поправка): запрет — для ролей и навыков; право, которое модуль выдаёт себе кодом,
+        не судится: тул и так волен делать кодом что угодно."""
+        from tools.lint import run
+        self.assertNotIn('dangerous_assertion', {rule.id for rule in run.ALL_RULES})
+        bad = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dangerous_assertion')
+        self.assertFalse(os.path.exists(bad), 'пары нарушитель/соблюдатель у снятого правила нет')
 
     def test_real_constraints_and_other_folders_are_silent(self):
         self.write('modules/demo/.roles/demo.md', CLEAN)

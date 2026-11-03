@@ -74,6 +74,12 @@ foreign_marker = 0.85
 #@ max = 1.0
 #@ default = 0.6
 closed_brackets = 0.6
+#@ title = { ru = "Аргументы по другому XML-формату", en = "Arguments in another XML format" }
+#@ help = { ru = "Обёртка одного XML-формата (Qwen, MiniMax, Cline), аргументы — по записи другого.", en = "The wrapper of one XML format (Qwen, MiniMax, Cline), the arguments written like another." }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.9
+foreign_arguments = 0.9
 #@ title = { ru = "Нет открывающего тега при внутреннем", en = "Missing opening tag with an inner one present" }
 #@ min = 0.0
 #@ max = 1.0

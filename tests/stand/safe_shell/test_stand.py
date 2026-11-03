@@ -90,6 +90,25 @@ class RunTest(ShellStandCase):
         self.assertEqual(self.meta_of(answer, 'safe_shell.commands_used'), ['echo', 'wc'])
         self.assert_no_warnings(self.kernel)
 
+    async def test_script_output_stdout_and_stderr_chunks(self):
+        # Письмо сессии графов 02.11: вывод — чанком `script_output = stdout`, диагностика — `stderr`, ровно содержимое;
+        # заголовок диагностики и код завершения — в чанках без метки; текст агенту (через перевод строки) — прежний.
+        work = self.work
+        answer = await self.call(f"echo 'a b' «ёлочки» \"q\" && wc -l < {work}/nope.txt", 'echo, wc',
+                                 paths=f'{work} rw')
+        self.assertEqual(self.script_output(answer, 'stdout'), ['a b «ёлочки» q\n'])
+        stderr = self.script_output(answer, 'stderr')
+        self.assertEqual(len(stderr), 1)
+        self.assertIn('No such file or directory', stderr[0])
+        self.assertEqual(self.text_of(answer),
+                         f'a b «ёлочки» q\n\n[stderr]\n{stderr[0]}\n[exit code: 1]')
+        for chunk in answer.chunks:
+            if chunk.text not in ('a b «ёлочки» q\n', stderr[0]):
+                self.assertFalse(chunk.meta.pairs(), f'у оформления метки нет: {chunk.text!r}')
+        answer = await self.call('echo hidden > /dev/null', 'echo')
+        self.assertEqual(self.script_output(answer, 'stdout'), [], 'нет вывода — нет чанка')
+        self.assertEqual(self.script_output(answer, 'stderr'), [])
+
     async def test_chain_gives_the_output_of_every_link(self):
         """SafeShell 0.3.1: вывод каждого выполненного конвейера цепочки — по порядку, как в bash; код — последнего."""
         text = self.text_of(await self.call('echo a && echo b; echo c', 'echo'))

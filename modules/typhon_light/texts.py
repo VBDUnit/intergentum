@@ -23,9 +23,11 @@ VARIANT_KEYS = ('reminder', 'stopped', 'internal', 'regex_syntax_hint')
 
 FIXED = {
     # --- calculate ---
-    'output_block': {'ru': 'Вывод скрипта:\n{output}', 'en': 'Script output:\n{output}'},
-    'output_cut': {'ru': '\n… (вывод обрезан: показаны первые {limit} символов)',
-                   'en': '\n… (output cut: first {limit} characters shown)'},
+    # Заголовок, вывод `print` и пометка обрезки — три чанка подряд (вывод — с меткой `script_output`); сборка
+    # склеивает чанки переводом строки, поэтому у пометки его нет в начале.
+    'output_header': {'ru': 'Вывод скрипта:', 'en': 'Script output:'},
+    'output_cut': {'ru': '… (вывод обрезан: показаны первые {limit} символов)',
+                   'en': '… (output cut: first {limit} characters shown)'},
     'no_value': {'ru': 'Скрипт выполнен, значения нет.', 'en': 'The script finished without a value.'},
     'inputs_bad_yaml': {'ru': 'Аргумент inputs — не YAML: {error}. Передай словарь, например «x: 21».',
                         'en': 'The inputs argument is not YAML: {error}. Pass a mapping, e.g. "x: 21".'},
@@ -34,6 +36,10 @@ FIXED = {
     'inputs_bad_name': {'ru': 'Ключ inputs {name!r} — не имя переменной: нужны буквы, цифры и «_», не с цифры.',
                         'en': 'The inputs key {name!r} is not a variable name: use letters, digits and "_", not '
                               'starting with a digit.'},
+    'inputs_bad_value': {'ru': 'Значение inputs {name!r} нельзя передать коду: годятся строки, числа, true/false, null, '
+                               'списки и словари, без тегов YAML.',
+                         'en': 'The inputs value {name!r} cannot be passed to the code: use strings, numbers, '
+                               'true/false, null, lists and mappings, without YAML tags.'},
     # --- регулярки ---
     'matches_whole': {'ru': 'текст полностью соответствует шаблону', 'en': 'the text matches the pattern entirely'},
     'not_matches_whole': {'ru': 'текст не соответствует шаблону целиком', 'en': 'the text does not match the pattern as a whole'},

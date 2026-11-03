@@ -1,0 +1,6 @@
+data: {"candidates": [{"content": {"parts": [{"text": "Нужно прочитать файл.", "thought": true}],"role": "model"},"index": 0}],"usageMetadata": {"promptTokenCount": 40,"totalTokenCount": 40,"thoughtsTokenCount": 7},"responseId": "resp905"}
+
+data: {"candidates": [{"content": {"parts": [{"text": "Читаю."}],"role": "model"},"index": 0}],"usageMetadata": {"promptTokenCount": 40,"candidatesTokenCount": 2,"totalTokenCount": 49,"thoughtsTokenCount": 7},"responseId": "resp905"}
+
+data: {"candidates": [{"content": {"parts": [{"functionCall": {"name": "read_file","args": {"path": "a.txt"}},"thoughtSignature": "CiQB1992"},{"functionCall": {"name": "read_file","args": {"path": "b.txt"}}}],"role": "model"},"finishReason": "STOP","index": 0}],"usageMetadata": {"promptTokenCount": 40,"candidatesTokenCount": 30,"totalTokenCount": 77,"thoughtsTokenCount": 7},"responseId": "resp905"}
+

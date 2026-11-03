@@ -111,6 +111,36 @@ def inference_get_provider_budget_info(provider):
             'cooling': bank.is_cooling(state.CTX, known.name), 'quotas': {}, 'billing': {}}
 
 
+def inference_get_model_prices(provider, model=None):
+    """Цены модели провайдера за 1 млн токенов (заявка бюджетов 02.11 — «автоденьги»): `input`, `output`,
+    `cached_read`, `cache_write` (что известно), `currency`, `date`, `source` (адрес карточки или `model` — запись
+    оператора); модель не задана — модель провайдера по умолчанию; цен не знаем — `None`."""
+    known = state.PROVIDERS.get(provider)
+    if known is None:
+        raise ValueError(f'провайдера «{provider}» нет (известны: {", ".join(state.PROVIDERS.names()) or "—"})')
+    name = model or known.default_model
+    if not name:
+        return None
+    info = selection.info_of(known, name)
+    return dict(info.prices) if info is not None and info.prices else None
+
+
+def inference_set_newborn_economy(provider, level):
+    """Уровень экономии для новорождённых агентов провайдера (заявка бюджетов 02.11, решение владельца (б)):
+    надстройка в памяти, без записи файла; `None` — снять. Живых агентов не задевает: уровень пишется агенту в
+    регулировку только при рождении и только если он выше действующего."""
+    known = state.PROVIDERS.get(provider)
+    if known is None:
+        raise ValueError(f'провайдера «{provider}» нет (известны: {", ".join(state.PROVIDERS.names()) or "—"})')
+    if level is None:
+        state.NEWBORN_ECONOMY.try_remove(known.name)
+        return None
+    if not isinstance(level, int) or isinstance(level, bool) or level < 0:
+        raise ValueError(f'уровень экономии — целое ≥ 0, получено {level!r}')
+    state.NEWBORN_ECONOMY.set(known.name, level)
+    return level
+
+
 def _announced():
     """Провайдеры, которые можно назвать агенту: пригодные (включён, у облачного — токен) и рекламируемые."""
     return tuple(provider for provider in map(state.PROVIDERS.get, state.PROVIDERS.names())
@@ -143,6 +173,13 @@ FUNCTIONS = (
     ('inference_abort_generation', inference_abort_generation,
      'вежливо прервать идущую генерацию агента: полученное остаётся с пометкой interrupted, повторов нет; true — '
      'генерация была и прервана, false — генерации не было', 'async'),
+    ('inference_get_model_prices', inference_get_model_prices,
+     'цены модели провайдера за 1 млн токенов: input, output, cached_read, cache_write, currency, date, source '
+     '(карточка или запись оператора); модель не задана — модель провайдера по умолчанию; цен нет — None',
+     'non_atomic'),
+    ('inference_set_newborn_economy', inference_set_newborn_economy,
+     'уровень экономии для новорождённых агентов провайдера (надстройка в памяти, None — снять): пишется агенту в '
+     'регулировку при рождении, если выше действующего; живых агентов не задевает', 'atomic'),
     ('inference_get_provider_budget_info', inference_get_provider_budget_info,
      'бюджет и квоты провайдера по имени: остатки лимитов, остывание, известные квоты и расписание', 'atomic'),
     ('inference_get_metrics', inference_get_metrics,

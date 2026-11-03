@@ -21,6 +21,7 @@ PYTHON_LITERALS = 'python_literals'             # True/False/None, одинар�
 COMMENTS = 'comments'
 DOUBLE_SERIALIZED = 'double_serialized'
 FOREIGN_MARKER = 'foreign_marker'
+FOREIGN_ARGUMENTS = 'foreign_arguments'         # аргументы XML-вызова записаны по другому XML-формату (решение 02.11)
 CLOSED_BRACKETS = 'closed_brackets'             # закрыты скобки после законченных значений
 MISSING_OPEN = 'missing_open'                   # `<function=` без `<tool_call>`
 MISSING_CLOSE_TAG = 'missing_close_tag'         # незакрытый `</parameter>` / закрывающий маркер
@@ -48,7 +49,8 @@ ARG_UNKNOWN = 'arg_unknown'                     # аргумента, котор
 #: Все виды дефектов — ключи таблицы штрафов `[detector.penalties]` настроек модуля; таблица обязана назвать каждый
 #: (множители — настройка, не код: арх модуля §13, стартовые — справочный блок §3.5).
 DEFECT_KINDS = (
-    FENCE, TRAILING_COMMA, PYTHON_LITERALS, COMMENTS, DOUBLE_SERIALIZED, FOREIGN_MARKER, CLOSED_BRACKETS, MISSING_OPEN,
+    FENCE, TRAILING_COMMA, PYTHON_LITERALS, COMMENTS, DOUBLE_SERIALIZED, FOREIGN_MARKER, FOREIGN_ARGUMENTS,
+    CLOSED_BRACKETS, MISSING_OPEN,
     MISSING_CLOSE_TAG, TRAILING_TEXT, IN_THINKING, CONTROL_IN_STRING, BAD_ESCAPE, LOST_BRACKETS, GLUED_ARGUMENTS,
     YAML_INDENT, PYTHON_IN_MARKER, EXPRESSION_VALUE,
     NAME_NORMALIZED, NAME_TYPO, NAME_TOKENS, NAME_FAR, ARG_RENAMED_TOKENS, ARG_RENAMED_EDIT, ARG_POSITIONAL, ARG_MISSING,

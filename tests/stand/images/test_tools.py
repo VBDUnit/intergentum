@@ -6,6 +6,7 @@
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 from kernel.entities.chunks import BinaryChunk, TextChunk
+from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from tests.stand.images._support import ImagesStandCase
 
 SVG = b'<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="blue"/></svg>'
@@ -100,3 +101,135 @@ class ToolsStand(ImagesStandCase):
         (answer,) = await self.answer('image_resize', image=(self.chunk(b'\x89PNG\r\n\x1a\nbroken', None),),
                                       size='50%')
         self.assertIsInstance(answer, TextChunk)
+
+    async def test_limits_and_non_finite_numbers_are_text_refusals(self):
+        """Потолки `limits` и особые числа (`nan` проходит сравнения диапазона, `inf` роняет перевод в целое) — отказ
+        текстом агенту, а не поломка тела."""
+        header_only = self.chunk(b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x13\x88\x00\x00\x00\n\x08\x06\x00\x00'
+                                 b'\x00\x00\x00\x00\x00', 'image/png', 'png')         # шапка png 5000x10
+        cases = (
+            ('image_rotate', dict(degrees='nan'), 'finite'),
+            ('image_rotate', dict(degrees='inf'), 'finite'),
+            ('image_rotate', dict(degrees='361'), '-360..360'),
+            ('image_rotate', dict(degrees='30', background='rgb(inf,0,0)'), 'finite'),
+            ('image_crop', dict(rect='infx2+0+0'), 'rectangle'),
+            ('image_resize', dict(size='inf%'), 'finite'),
+            ('image_resize', dict(size='0x6'), 'positive'),
+            ('image_resize', dict(size='100000x100000!'), 'result long side'),
+            ('image_resize', dict(size='1601%'), '1600'),
+            ('image_crop_multi', dict(rects=';'.join(['2x2+0+0'] * 65)), 'rectangles'),
+            ('image_crop_multi', dict(rects='2x2+0+0@9'), '0.01..8'),
+            ('image_sample_colors', dict(points=';'.join(['0.5,0.5'] * 257)), 'at most 256'),
+            ('image_curves', dict(r=';'.join(['0.5,0.5'] * 17)), 'at most 16'),
+            ('image_draw_text', dict(xy='2,2', text='x' * 1993), 'at most 1992'),
+            ('image_draw_text', dict(xy='nan,2', text='a'), 'finite'),
+            ('image_draw_text', dict(xy='2,2', text='a', bg_opacity='nan'), 'finite'),
+            ('image_draw_text', dict(xy='2,2', text='a', size='3000'), '4..2048'),
+            ('image_draw_line', dict(xy='0,0,5,5,7', width='1'), 'odd'),
+            ('image_draw_rectangle', dict(xy='0,0,20000,5', width='1'), 'coordinates'),
+            ('image_draw_rectangle', dict(xy='0,0,5,5', width='0'), '0.1..256'),
+            ('image_caption', dict(text='x' * 921), 'at most 920'),
+            ('image_watermark', dict(text='x' * 206), 'at most 205'),
+            ('image_watermark', dict(text='A', wobble='5'), '0..1'),
+            ('image_adjust_color', dict(brightness='inf'), 'finite'),
+            ('image_adjust_color', dict(saturation='9'), '-1..4'),
+        )
+        for name, arguments, fragment in cases:
+            with self.subTest(tool=name, arguments=str(arguments)[:60]):
+                (answer,) = await self.answer(name, image=(self.png(20, 20),), **arguments)
+                self.assertIsInstance(answer, TextChunk)
+                self.assertIn(fragment, answer.text)
+        (answer,) = await self.answer('image_frames', image=(header_only,))
+        self.assertIn('long side', answer.text)
+        (answer,) = await self.answer('image_animate', frames=(self.png(),), duration='5')
+        self.assertIn('10..60000', answer.text)
+        (answer,) = await self.answer('image_watermark', image=(self.png(),), mark=(self.png(8, 6),))
+        self.assertIn('short side', answer.text)
+        (answer,) = await self.answer('image_render_chart', spec='series:\n  - values: [1e400]\n')
+        self.assertIn('finite', answer.text)
+        (answer,) = await self.answer('image_render_chart', spec='series: [1, 2]\n')
+        self.assertIn('mapping', answer.text)
+        (answer,) = await self.answer('image_render_diagram', spec='nodes: [a]\nfont_size: 100000\n')
+        self.assertIn('font_size', answer.text)
+        (answer,) = await self.answer('image_render_diagram', spec='x' * 19921)
+        self.assertIn('at most 19920', answer.text)
+
+    # --- письмо головной сессии 02.11: пустой холст, svg текстом, короткое видимое имя результата ---
+
+    def named(self, tail, data=None, hint='image/png', extension='png'):
+        """Вложение с собственным хвостом имени (видимое имя `<tail>.<extension>`), как файл с именем; по умолчанию —
+        png 8x6."""
+        return self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
+            data or self.lib.encode_png(self.frame()), type_hint=hint, extension=extension,
+            identifier=new_identifier_with_custom_tail(ChunkId, tail))
+
+    async def pixel(self, chunk, x=0, y=0):
+        frame = (await self.image_of(chunk)).frames[0]
+        b, g, r, a = frame.data[(y * frame.meta.width + x) * 4:(y * frame.meta.width + x) * 4 + 4]
+        return r, g, b, a
+
+    async def test_blank_canvas_of_the_given_size_and_colour(self):
+        (canvas,) = await self.answer('image_create_canvas', width='30', height='20', color='red')
+        self.assertEqual(canvas.type_hint, 'image/png')
+        self.assertEqual(await self.size_of(canvas), (30, 20))
+        self.assertEqual(await self.pixel(canvas, 29, 19), (255, 0, 0, 255))
+        (clear,) = await self.answer('image_create_canvas', width='4', height='4', color='transparent')
+        self.assertEqual((await self.pixel(clear))[3], 0)
+        (white,) = await self.answer('image_create_canvas', width='5', height='3')        # умолчание из настроек
+        self.assertEqual(await self.pixel(white), (255, 255, 255, 255))
+        (drawn,) = await self.answer('image_draw_rectangle', image=(canvas,), xy='2,2,10,10', width='1', fill='blue')
+        self.assertEqual(await self.pixel(drawn, 5, 5), (0, 0, 255, 255))
+
+    async def test_blank_canvas_refusals_are_text(self):
+        for arguments, fragment in ((dict(width='0', height='5'), '1..8192'),
+                                    (dict(width='8193', height='5'), '1..8192'),
+                                    (dict(width='1.5', height='5'), 'whole number'),
+                                    (dict(width='nan', height='5'), 'finite'),
+                                    (dict(width='5', height='5', color='redd'), 'unknown colour')):
+            with self.subTest(arguments=arguments):
+                (answer,) = await self.answer('image_create_canvas', **arguments)
+                self.assertIsInstance(answer, TextChunk)
+                self.assertIn(fragment, answer.text)
+
+    async def test_svg_as_text_renders_like_an_attachment(self):
+        (result,) = await self.answer('image_render_vector', svg=SVG.decode(), size='40x')
+        self.assertEqual(result.type_hint, 'image/png')
+        self.assertEqual(await self.size_of(result), (40, 20))
+        self.assertEqual(await self.pixel(result, 20, 10), (0, 0, 255, 255))
+        (alias,) = await self.answer('image_render_svg', svg='<?xml version="1.0"?>\n' + SVG.decode())
+        self.assertEqual(await self.size_of(alias), (20, 10))
+
+    async def test_svg_source_is_exactly_one(self):
+        svg = self.chunk(SVG, 'image/svg+xml', 'svg')
+        for arguments, fragment in ((dict(image=(svg,), svg=SVG.decode()), 'exactly one source'),
+                                    (dict(), 'exactly one source'), (dict(svg='  \n'), 'exactly one source'),
+                                    (dict(svg='<html><body/></html>'), 'not svg'),
+                                    (dict(svg='<svg>' + 'x' * (256 * 1024)), 'at most 262144')):
+            with self.subTest(arguments=str(arguments)[:60]):
+                (answer,) = await self.answer('image_render_vector', **arguments)
+                self.assertIsInstance(answer, TextChunk)
+                self.assertIn(fragment, answer.text)
+
+    async def test_results_get_short_visible_names(self):
+        (canvas,) = await self.answer('image_create_canvas', width='4', height='4')
+        self.assertEqual(canvas.visible_name, 'canvas.png')
+        (chart,) = await self.answer('image_render_chart', spec='series:\n  - values: [1, 2]\n')
+        self.assertEqual(chart.visible_name, 'chart.png')
+        (svg,) = await self.answer('image_render_vector', svg=SVG.decode())
+        self.assertEqual(svg.visible_name, 'svg.png')
+        (logo,) = await self.answer('image_render_vector', image=(self.named('logo', SVG, 'image/svg+xml', 'svg'),))
+        self.assertEqual(logo.visible_name, 'logo.png')
+        (resized,) = await self.answer('image_resize', image=(self.named('ball'),), size='50%')
+        self.assertEqual(resized.visible_name, 'ball_resize.png')
+        # прошлая операция и приписка ядра ` (2)` в имя следующей не тянутся: цепочка правок имя не растит
+        (rotated,) = await self.answer('image_rotate', image=(self.named('ball_resize (2)'),), degrees='90')
+        self.assertEqual(rotated.visible_name, 'ball_rotate.png')
+        (animation,) = await self.answer('image_animate',
+                                         frames=(self.named('ball_frame_1'), self.named('ball_frame_2')))
+        self.assertEqual(animation.visible_name, 'ball_animation.png')
+        frames = await self.answer('image_frames', image=(animation,))
+        self.assertEqual([chunk.visible_name for chunk in frames], ['ball_frame_1.png', 'ball_frame_2.png'])
+        (plain,) = await self.answer('image_resize', image=(self.png(),), size='50%')
+        self.assertEqual(plain.visible_name, 'resize.png')          # у источника нет имени — только операция
+        (answer,) = await self.answer('image_info', image=(self.named('ball'),))
+        self.assertIsInstance(answer, TextChunk)                     # текстовые ответы не трогаются
