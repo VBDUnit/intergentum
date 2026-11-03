@@ -542,13 +542,13 @@ critical = false
 critical = true
 
 [gui.files]
+"[rule]" = "a9033ccc3649b4b16657fbef6f2bcb33"
 ".gui/about.toml" = "d4df98a3a26681d6f7c698b2dee22da0"
 ".gui/activity_menu/finish.toml" = "33ba24230dc7e8a0395c06ac1322d075"
 ".gui/activity_settings/info.toml" = "e6884d1216708709c4bb8aa2e21904c8"
 ".gui/activity_settings/look.toml" = "45284a1240dd6ebe6f76c26c19fa4fcd"
 ".gui/subtitles/system.toml" = "e8573de7dc32f096a57e6c2d969295d9"
 ".gui/tool_views/ask_user/view.toml" = "7f81ff6875e84d06272e5bd0f72a723a"
-"[rule]" = "a9033ccc3649b4b16657fbef6f2bcb33"
 "acts/__init__.py" = "d398323cdcce7a89749370b0e8a1d4c3"
 "acts/browser.py" = "36c20f31d89118603c4d11c7d46acb6a"
 "contributions/__init__.py" = "0b293c09778a5c7aa496e294318d370f"
@@ -991,6 +991,7 @@ critical = true
 "handlers/caption.py" = "95a2832099ee82442405567971eacf26"
 "handlers/contributions.py" = "fac4d46c9c458f924c2f23a39071c7b2"
 "handlers/links.py" = "6d8bfd63424661152dca36ae1eaed954"
+"handlers/reseat.py" = "1277082eee79ba5865044a8e5abc4bad"
 "handlers/settings.py" = "9e6191e152fe67e1a0f893c6eda35cd8"
 "journal.py" = "8ca6443a0f8186ea87b9852ba07fc086"
 "lib/markup/__init__.py" = "078d96d83a648551491227bda4b80ccf"
@@ -998,7 +999,7 @@ critical = true
 "lib/markup/LIB.toml" = "d61f3f01f7f7dacc1bf45c9ad1d0ca0e"
 "lib/markup/scan.py" = "1c16971d875c22c05b0aaea77a736a9c"
 "lib/markup/secrets.py" = "7501c183ea60c35ba371171c5ffb7c5f"
-"main.py" = "ba5b46e4b64604daa798bf62420dac57"
+"main.py" = "5d86a916b63d4b9122036ae279340bf0"
 "public/__init__.py" = "30b6afd86eeb2de41015d1d7bac2c3fc"
 "public/own.py" = "1c88e6c8f51fbc6e1c934be70ec8d4b6"
 "public/viewers.py" = "048cc46c82c641d10535b9da7046139d"
@@ -1035,14 +1036,13 @@ critical = true
 "server/windows.py" = "42833047f34973454a61127444d5c491"
 "server/world_pause.py" = "782742e05c60c3a10dae4f4f103211de"
 "settings.toml" = "c1a9fe465c192f5044c329d138577416"
-"snapshot.py" = "d44b2c353bffa321a0e19c39b45477fd"
-"state.py" = "d66d2deb2cab62decf2def0c0ffd213c"
+"snapshot.py" = "3d5aa5aee5336beb7c36e8eb7c8f7792"
+"state.py" = "3df0c7b90c5e2c8f5b072003bd68f162"
 "texts.py" = "2f330a25e180b4d5c3b4ad566948a330"
 "tools/__init__.py" = "584c9ad1be703d1de32f8200ab871a58"
 "tools/ask_user.py" = "68d9c3c53575cec40a71435b938dbe47"
 "tools/launch_gui.py" = "2139163353f6a158dbd32997293375fc"
 "tools/set_attention.py" = "82c319edc47b1ed77674127752a858a2"
-
 [hints]
 critical = false
 
