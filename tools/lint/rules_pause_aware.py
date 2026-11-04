@@ -19,7 +19,11 @@
 import ast
 import os
 
-from tools.lint.core import MODULE_AREAS, Rule, Violation
+from tools.lint.core import AREA_MODULES, Rule, Violation
+
+#: Флаг — свойство регистрации тула, а тулы регистрирует модуль; либы модулей тулов не регистрируют (таблица
+#: `rules_libs.MODULE_ONLY`).
+MODULE_AREAS = (AREA_MODULES,)
 
 SRC = ('арх 044 §7г и APPENDIX_pause_aware_tools.md (документ двойного назначения, арх 000): флаг — только по перечню '
        'архитектора, регистрация — статическая (навык tools)')
