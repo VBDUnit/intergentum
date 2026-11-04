@@ -14,6 +14,9 @@ DEFAULT_ACTS = ('fs.file.read', 'fs.file.read_async', 'fs.file.write', 'fs.file.
 class Record:
     fps: float = 10.0
     i_every_frames: int = 300
+    # Запись с порога (арх «стартует функцией или настройкой»): начинается сама на «все модули загружены», как только
+    # известно хранилище, — для прогонов без человека и окна.
+    autostart: bool = False
 
 
 @dataclasses.dataclass

@@ -128,6 +128,23 @@ class RecordingTest(RecorderStandCase):
         self.assertEqual(listed['items'][0]['frames'], len(self.files(recording)))
 
 
+class AutostartTest(RecorderStandCase):
+    SETTINGS_TEXT = '[record]\nautostart = true\n'
+
+    async def test_recording_starts_by_itself_once_storage_is_known(self):
+        model = self.module('model')
+        self.assertTrue(await self.wait_for(lambda: self.state.RECORDING.get() is not None, 5), 'запись не стартовала')
+        self.assertTrue(await self.wait_for(lambda: model.get(model.RECORDING) is not None, 5))
+        listed = await self.call('recorder_list_recordings')
+        self.assertEqual(len(listed['items']), 1)
+        self.assertTrue(listed['items'][0]['recording'])
+
+
+class AutostartOffTest(RecorderStandCase):
+    async def test_default_does_not_record(self):
+        self.assertIsNone(self.state.RECORDING.get())
+
+
 class FolderLookTest(RecorderStandCase):
     """Папка записи в дереве файлов — запись: описание `.folder.toml` и значок (арх files §4 «Описание папки»)."""
 
