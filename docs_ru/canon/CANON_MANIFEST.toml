@@ -50,7 +50,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "020b9c5281ef7b87f614610036c36895"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "13d6e7a729bdc2577b81aa12b0caddb3"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "33b2375cd013255d7cc269182a30d1a2"
-"docs_ru/canon/architecture/modules/architecture_module_compress.md" = "732e81d2a874cc10e11bb8927a1a40c2"
+"docs_ru/canon/architecture/modules/architecture_module_compress.md" = "702414d5f7fde340f70a38fca3e782a5"
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "9d4aa5713c5cd5ae452ddf66aa50d041"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "c28da43971974c2c8bf715270ca47360"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
@@ -62,8 +62,8 @@
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "5d69a2a691217ab65faae839e953c90c"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "64ab1b0b5fd465e5ca54e8368a9f441b"
-"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "40fb6d202ac0a5ac2c8ad40e75fafa04"
-"docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "612ae2f7eebfe9c8c430a6ee6f214af7"
+"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "e979a765a9fe50e49be7ac0674d332c0"
+"docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "182b16eae925eca10207bafb5e7647b6"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "a3b97bd32d9142fc370293d312bce89e"
 "docs_ru/canon/architecture/modules/architecture_module_local_db.md" = "6644c7b792c92e8690aac81991b79da2"
 "docs_ru/canon/architecture/modules/architecture_module_local_engines.md" = "5924e87caf41f285c73b2b612b3f0413"
@@ -1120,4 +1120,9 @@ files = 157
 [[history]]
 date = "2026-11-04"
 verdict = "Переделано описание цикла агента в модуле 3д графики"
+files = 157
+
+[[history]]
+date = "2026-11-04"
+verdict = "v26.175: решение владельца 04.11 — подпись говорящего у инференса: публичная inference_flat_chunks; сжатие — метки говорящего у слияния через неё, INFO compress.no_speaker_labels; эффекторы инференса — inference.hide_from на сообщениях комнаты (пп.2, 4–7 письма; пп.1, 3 — ждут файла 03.11)"
 files = 157
