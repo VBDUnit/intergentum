@@ -6,36 +6,36 @@
 | settings_markup | kernel | — | — | — | НЕТ |  |
 | yaml | kernel | — | — | — | НЕТ |  |
 | archivelib | archives | 2.1.1 |  | ready | да |  |
-| fontgate | documents | 0.2.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
+| fontgate | documents | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | microbarcode | documents | 1.0.0 | поставка microbarcode 1.0.0 (чистка), 27.10 | ready | да |  |
-| microdocx | documents | 1.2.2 | поставка семейства microdoc 1.2.2, 30.10 | ready | да |  |
-| microimg | documents | 1.4.0 |  | ready | да |  |
-| microooxml | documents | 1.2.2 | поставка семейства microdoc 1.2.2, 30.10 | ready | да |  |
-| micropdf | documents | 1.2.2 | поставка семейства microdoc 1.2.2, 30.10 | ready | да |  |
+| microdocx | documents | 1.2.3 | поставка семейства microdoc 1.2.3, 04.11 | ready | да |  |
+| microimg | documents | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |
+| microooxml | documents | 1.2.3 | поставка семейства microdoc 1.2.3, 04.11 | ready | да |  |
+| micropdf | documents | 1.2.3 | поставка семейства microdoc 1.2.3, 04.11 | ready | да |  |
 | microplotlib | documents | 1.0.0 | поставка microplotlib 1.0.0, 27.10 | ready | да |  |
 | microqrdetect | documents | 1.1.0 | поставка microqrdetect 1.1.0, 28.10 | ready | да |  |
-| microread | documents | 1.2.2 | поставка семейства microdoc 1.2.2, 30.10 | ready | да |  |
-| microviz | documents | 1.2.2 | поставка семейства microdoc 1.2.2, 30.10 | ready | да |  |
+| microread | documents | 1.2.3 | поставка семейства microdoc 1.2.3, 04.11 | ready | да |  |
+| microviz | documents | 1.2.3 | поставка семейства microdoc 1.2.3, 04.11 | ready | да |  |
 | patchlib | files | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
 | vbdisk | files | 0.14.0 | поставка vbdisk 0.14.0 (23.10.2026) | ready | да |  |
 | markup | gui | 0.1.0 | оригинал — modules/gui/lib/markup | in_progress | да |  |
-| fontgate | images | 0.2.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
-| microimg | images | 1.4.0 |  | ready | да |  |
+| fontgate | images | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
+| microimg | images | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |
 | httpwire | inference | 0.4.0 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
 | mcpwire | mcp_tools | 0.1.0 | оригинал — modules/mcp_tools/lib/mcpwire | in_progress | да |  |
 | httpwire | net | 0.4.0 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
 | facade_kit | python_scripts | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026), файл typhon_heavy/facade_kit.py | ready | да |  |
 | milieu_fs | python_scripts | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026), папка facades/ | ready | да |  |
-| fontgate | safe_shell | 0.2.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
+| fontgate | safe_shell | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | patchlib | safe_shell | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
 | safeshell | safe_shell | 0.4.2 | поставка SafeShell 0.4.2 (27.10.2026) | ready | да |  |
-| fontgate | typhon_heavy | 0.2.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
+| fontgate | typhon_heavy | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | milieu_fs | typhon_heavy | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026), папка facades/ | ready | да |  |
 | typhon_heavy | typhon_heavy | 0.8.0 | поставка TyphonHeavy 0.8.0 (27.10.2026) | ready | да |  |
 | typhon_light | typhon_light | 0.6.6 | поставка TyphonLight 0.6.6 (21.10.2026) | ready | да |  |
-| html_to_md | universal_access | 0.4.0 | поставка html_to_md 0.4.0, 03.11 | ready | да |  |
+| html_to_md | universal_access | 0.4.1 | поставка html_to_md 0.4.1, 04.11 |  | да |  |
 | microaudio | video_audio | 1.3.0 | поставка 03.11; пометка внешней среды у host_default — хозяин | ready | да |  |
-| microimg | video_audio | 1.4.0 |  | ready | да |  |
+| microimg | video_audio | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |
 | microvideo | video_audio | 1.2.0 | поставка 02.11; пометка внешней среды у host_default и mv_async — хозяин | checking | да |  |
 
 ## Ожидаемые либы (план; переезжают в таблицу по мере появления папок)

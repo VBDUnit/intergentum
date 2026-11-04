@@ -5,7 +5,7 @@
 
 [files]
 "docs_ru/canon/architecture/kernel/APPENDIX_pause_aware_tools.md" = "262b444f5dff9aa9b265fec77204068c"
-"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "717a63cbc556d9c404b3c92f068004f7"
+"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "e85a8e9791543190fe22149895fc2f25"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "1d6c5949dd22f8d7cb86f76cc0ebe6bf"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "3c2255e266bb7a9f0b39a8892e5f317a"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "fa40b24158bf7c9c0e8ffb1976951340"
@@ -54,7 +54,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "9d4aa5713c5cd5ae452ddf66aa50d041"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "c28da43971974c2c8bf715270ca47360"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "a097cc0b7dfe855a3486dc39d5e0fc29"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "2e52df363d116a9bd99acd4eb50e2887"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "2e16814db4edc1ba336d02863e3c2a2c"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "223c12cd7726f10f063343778192e3ce"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "e5ed3bce8bbeabded18767dff80b875e"
@@ -1105,4 +1105,9 @@ files = 155
 [[history]]
 date = "2026-11-03"
 verdict = "v26.172: решения владельца 03.11 — модуль трёхмерной графики graphics3d (концепция и архитектура, таймауты, 120 graphics3d.*); графы: записки агентам о связи (no_forward, inference.disable), gui «Связи» — писем gui не шлёт, backward у двусторонней"
+files = 157
+
+[[history]]
+date = "2026-11-04"
+verdict = "v26.173: решение владельца 04.11 — files: один тул list_dir вместо list_files, list_directories, directory_tree (сняты без алиасов); настройка [tools].list_depth; таймауты"
 files = 157

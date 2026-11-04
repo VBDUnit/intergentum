@@ -23,7 +23,7 @@ from collections import namedtuple as _namedtuple
 from ._core import (
     Frame, Animation, need_organism, validate_buffer,
     format_channels, format_bits, format_kind, has_alpha, bytes_per_pixel,
-    pixel_formats,
+    pixel_formats, le_load, le_dump,
 )
 from ._resize import _channel_stats_raw, _count_hidden_raw
 
@@ -225,9 +225,7 @@ def _pixel_at(img, x, y):
     o = (y * w + x) * bpp
     px = data[o:o + bpp]
     if format_kind(fmt) == "float":
-        a = _array.array("f")
-        a.frombytes(px)
-        return tuple(a)
+        return tuple(le_load("f", px))
     if format_bits(fmt) == 16:
         return tuple(px[2 * c] | (px[2 * c + 1] << 8) for c in range(ch))
     return tuple(px)
@@ -410,13 +408,12 @@ def _rows_uint16(w, h, ch, data, bg, t, chans):
 
 def _rows_float(w, h, ch, data, bg, t, chans):
     stride = w * ch * 4
-    whole = _array.array("f", bg).tobytes() * w if (t == 0 and len(chans) == ch) else None
+    whole = le_dump(_array.array("f", bg)) * w if (t == 0 and len(chans) == ch) else None
     for y in range(h):
         row = data[y * stride:(y + 1) * stride]
         if row == whole:
             continue
-        a = _array.array("f")
-        a.frombytes(row)
+        a = le_load("f", row)
         first = last = None
         for x in range(w):
             o = x * ch

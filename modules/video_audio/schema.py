@@ -35,6 +35,16 @@ class SpectrogramSettings:
 
 
 @dataclasses.dataclass
+class MeasureSettings:
+    # Что мерит `audio_measure` без аргумента `what`: короткая сводка всего.
+    what: str = 'summary'
+    # Строк огибающей текстом (`TextEnvelope.max_rows`): шаг строки растёт, чтобы их было не больше.
+    envelope_rows: int = 120
+    # Линий спектра в отчёте `partials` (`max_lines`).
+    partials_lines: int = 24
+
+
+@dataclasses.dataclass
 class SilenceSettings:
     threshold_db: float = -45.0
     min_seconds: float = 0.5
@@ -90,6 +100,7 @@ class VideoAudioSettings:
     keyframes: KeyframesSettings = dataclasses.field(default_factory=KeyframesSettings)
     frames: FramesSettings = dataclasses.field(default_factory=FramesSettings)
     spectrogram: SpectrogramSettings = dataclasses.field(default_factory=SpectrogramSettings)
+    measure: MeasureSettings = dataclasses.field(default_factory=MeasureSettings)
     silence: SilenceSettings = dataclasses.field(default_factory=SilenceSettings)
     convert: ConvertSettings = dataclasses.field(default_factory=ConvertSettings)
     limits_audio: LimitsAudioSettings = dataclasses.field(default_factory=LimitsAudioSettings)

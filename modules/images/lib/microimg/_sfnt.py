@@ -423,15 +423,17 @@ class SfntFace:
     `face_id` is a hashable identity for the glyph caches (built-in name, or the
     file + member + size + mtime of a system font)."""
 
-    def __init__(self, reader, face_id):
+    def __init__(self, reader, face_id, lock=None):
         self.sfnt = reader
         self.face_id = face_id
         # A face is shared by every thread (it lives in the font caches) and its
         # parsers keep memoryviews of the font data. One memoryview object sliced
         # from several threads at once breaks on a Python without the GIL ("released
         # memoryview"), so everything that reads through those views -- outlines,
-        # kerning -- runs under this face's own lock.
-        self.lock = _host.host_new_lock()
+        # kerning -- runs under this face's own lock. A caller that builds the face
+        # while holding a library lock hands the face's lock in, made beforehand:
+        # the door is never asked under a library lock.
+        self.lock = lock if lock is not None else _host.host_new_lock()
         self.units_per_em = reader.units_per_em
         self.ascender = reader.ascender              # font units
         self.descender = reader.descender            # font units (negative)

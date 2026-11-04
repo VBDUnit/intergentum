@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Тулы подсказок (арх §7, §7а, §7б): три «себе» и четыре «для другой активности» под прямым разрешением.
+"""Тулы подсказок (арх §7, §7а, §7б): один «себе» (`reminder` с операцией — решение владельца 04.11) и четыре «для
+другой активности» под прямым разрешением.
 
 Тела зовут публичные функции модуля (`public/api.py`) напрямую — одна реализация. «Себе» — цель: агент, позвавший тул
 (эмиттер). Постановщик пишется в `hint.by` и у само-напоминаний — по нему мягкий кэп считает «поставленные этим агентом
-себе» (оператор и модули постановщика не пишут: кэп их не касается). Снапшот-контракт — рестарт; `set_reminder*`
+себе» (оператор и модули постановщика не пишут: кэп их не касается). Снапшот-контракт — рестарт; постановка (`reminder` с `set`, `set_reminder_for`)
 сверяет: такая же декларация от того же постановщика уже есть — не дублирует."""
+import dataclasses
+
 from modules.hints import declarations as decl
 from modules.hints import prose, state, texts
 from modules.hints.public import api
@@ -89,38 +92,45 @@ def _change(agent, item, text, every, scope, times):
     return texts.text('changed', id=item.message.id.value, prose=decl.text_of(message))
 
 
-# --- себе ---
+# --- себе: один тул с операцией (решение владельца 04.11) ---
+
+OPERATION_SET = 'set'
+OPERATION_REMOVE = 'remove'
+#: Аргументы, которые операция принимает (кроме самой `operation`).
+OPERATION_ARGUMENTS = {OPERATION_SET: ('declaration_id', 'text', 'every', 'scope', 'times'),
+                       OPERATION_REMOVE: ('declaration_id',)}
 
 
-async def set_reminder(text, every, scope=None, times=None):
+def _given(value):
+    return value is not None and (not isinstance(value, str) or value.strip() != '')
+
+
+async def reminder(operation, declaration_id=None, text=None, every=None, scope=None, times=None):
     agent = caller_agent()
     if agent is None:
         return texts.refusal('no_agent')
-    return _set(agent, agent.id, text, every, scope, times)
-
-
-async def remove_reminder(declaration_id):
-    agent = caller_agent()
-    if agent is None:
-        return texts.refusal('no_agent')
+    chosen = (operation or '').strip().casefold()
+    if chosen not in OPERATION_ARGUMENTS:
+        return texts.refusal('bad_operation', value=operation)
+    passed = {'declaration_id': declaration_id, 'text': text, 'every': every, 'scope': scope, 'times': times}
+    extra = [name for name, value in passed.items() if _given(value) and name not in OPERATION_ARGUMENTS[chosen]]
+    if extra:
+        return texts.refusal('extra_arguments', operation=chosen, names=', '.join(extra),
+                             allowed=', '.join(OPERATION_ARGUMENTS[chosen]))
+    if not _given(declaration_id):
+        if chosen == OPERATION_REMOVE:
+            return texts.refusal('need_declaration')
+        if not _given(every):
+            return texts.refusal('need_every')
+        return _set(agent, agent.id, text, every, scope, times)
     item, refusal = _own(agent, declaration_id)
     if refusal is not None:
         return refusal
     if item is None:
         return texts.refusal('not_found', id=declaration_id)
-    api.hints_remove_declaration(agent.id, item.message.id)
-    return texts.text('removed', id=item.message.id.value)
-
-
-async def change_reminder(declaration_id, text=None, every=None, scope=None, times=None):
-    agent = caller_agent()
-    if agent is None:
-        return texts.refusal('no_agent')
-    item, refusal = _own(agent, declaration_id)
-    if refusal is not None:
-        return refusal
-    if item is None:
-        return texts.refusal('not_found', id=declaration_id)
+    if chosen == OPERATION_REMOVE:
+        api.hints_remove_declaration(agent.id, item.message.id)
+        return texts.text('removed', id=item.message.id.value)
     return _change(agent, item, text, every, scope, times)
 
 
@@ -193,48 +203,41 @@ _SCOPE = argument('scope', 'кому: me (по умолчанию), me_and_subag
                   'to whom: me (default), me_and_subagents, everything_inside (only with a role right)', optional=True)
 _TIMES = argument('times', 'сколько раз напомнить (по умолчанию — из настроек модуля)',
                   'how many times to remind (default — from the module settings)', optional=True)
-_DECLARATION = argument('declaration_id', 'id сообщения-декларации (он есть в самой декларации и в ответе set_reminder)',
-                        'id of the declaration message (it is in the declaration and in the set_reminder answer)')
+_DECLARATION = argument('declaration_id', 'id сообщения-декларации (он есть в самой декларации и в ответе reminder)',
+                        'id of the declaration message (it is in the declaration and in the reminder answer)')
 _TARGET = argument('target_activity_id', 'id агента в твоей комнате', 'id of an agent in your room')
 
-SET_REMINDER = dict(
-    name='set_reminder',
+REMINDER = dict(
+    name='reminder',
     description={
-        'ru': 'Поставь себе периодическое напоминание: текст будет приходить тебе свежим сообщением — после каждых N '
-              'твоих ответов, или раз в N минут, или каждые N тысяч токенов, — столько раз, сколько укажешь.\n'
+        'ru': 'Напоминание себе: текст будет приходить тебе свежим сообщением — после каждых N твоих ответов, или раз '
+              'в N минут, или каждые N тысяч токенов, — столько раз, сколько укажешь. operation=set — поставить (с '
+              'declaration_id — изменить: что не указано, остаётся как было); operation=remove — снять по '
+              'declaration_id.\n'
               'Когда нужно: есть что-то, что легко забыть по ходу длинной работы (формат вывода, обязательная проверка '
               'перед действием, запись таймкодов); и особенно — если пользователь ткнул тебя в то, что ты уже забыл, '
               'или ты сам замечаешь, что сбиваешься: это дрейф, напоминание — лекарство.\n'
-              'Что будет: декларация ляжет в твою ленту обычным сообщением «I will remind you every N …: «…»» — ты её '
-              'видишь всегда, тула «показать список» нет и не нужно; снять — remove_reminder, поправить — '
-              'change_reminder.\n'
+              'Что будет: декларация ляжет в твою ленту обычным сообщением «I will remind you every N …: «…»» с её id — '
+              'ты её видишь всегда, отдельного списка нет и не нужно.\n'
               'Чем больше у тебя напоминаний, тем чаще я отвечу «ты уверен?» и не поставлю новое — это не ошибка и не '
               'запрет, а повод перечитать свои декларации и снять устаревшие; повторный вызов — просто новая попытка.',
-        'en': 'Set yourself a periodic reminder: its text will come to you as a fresh message — after every N of your '
-              'answers, or once per N minutes, or every N thousand tokens — as many times as you say.\n'
+        'en': 'A reminder for yourself: its text will come to you as a fresh message — after every N of your answers, '
+              'or once per N minutes, or every N thousand tokens — as many times as you say. operation=set — set it '
+              '(with declaration_id — change it: what you do not give stays as it was); operation=remove — remove it '
+              'by declaration_id.\n'
               'When: there is something easy to forget during long work (output format, a check before an action, '
               'writing timecodes); and especially if the user pointed out that you forgot something, or you notice '
               'yourself drifting: that is drift, and a reminder is the cure.\n'
               'What happens: the declaration lands in your feed as a plain message "I will remind you every N …: «…»" '
-              '— you always see it, there is no "list" tool and none is needed; remove it with remove_reminder, fix it '
-              'with change_reminder.\n'
+              'with its id — you always see it, there is no separate list and none is needed.\n'
               'The more reminders you have, the more often I answer "are you sure?" and do not add a new one — this is '
               'not an error and not a ban, but a reason to reread your declarations and drop stale ones; calling again '
               'is just a new try.'},
-    arguments=(_TEXT, _EVERY, _SCOPE, _TIMES), group=GROUP, required=False, default_timeout=DEFAULT_TIMEOUT)
-REMOVE_REMINDER = dict(
-    name='remove_reminder',
-    description={'ru': 'Снять своё напоминание по id декларации (id есть в самой декларации в твоей ленте).',
-                 'en': 'Remove your reminder by the declaration id (the id is in the declaration in your feed).'},
-    arguments=(_DECLARATION,), group=GROUP, required=False, default_timeout=DEFAULT_TIMEOUT)
-CHANGE_REMINDER = dict(
-    name='change_reminder',
-    description={'ru': 'Изменить своё напоминание по id декларации: текст, частоту, область или число раз; не '
-                       'указанное остаётся как было.',
-                 'en': 'Change your reminder by the declaration id: text, frequency, scope or times; what you do not '
-                       'give stays as it was.'},
-    arguments=(_DECLARATION, argument('text', 'новый текст', 'new text', optional=True),
-               argument('every', 'новая частота', 'new frequency', optional=True), _SCOPE, _TIMES),
+    arguments=(argument('operation', 'set — поставить или изменить; remove — снять',
+                        'set — set or change; remove — remove'),
+               argument('declaration_id', 'id декларации — для изменения и снятия (он есть в самой декларации)',
+                        'declaration id — to change or remove (it is in the declaration itself)', optional=True),
+               dataclasses.replace(_TEXT, optional=True), dataclasses.replace(_EVERY, optional=True), _SCOPE, _TIMES),
     group=GROUP, required=False, default_timeout=DEFAULT_TIMEOUT)
 _DIRECT = {'ru': ' Требует прямого разрешения в роли; работает только внутри твоей комнаты.',
            'en': ' Needs a direct right in the role; works only inside your room.'}
@@ -269,6 +272,5 @@ LIST_REMINDERS_FOR = dict(
                        + _DIRECT['en']},
     arguments=(_TARGET,), group=GROUP_ADMIN, required=False, meta=ONLY_DIRECT, default_timeout=DEFAULT_TIMEOUT)
 
-TOOLS = ((SET_REMINDER, set_reminder), (REMOVE_REMINDER, remove_reminder), (CHANGE_REMINDER, change_reminder),
-         (SET_REMINDER_FOR, set_reminder_for), (REMOVE_REMINDER_FOR, remove_reminder_for),
+TOOLS = ((REMINDER, reminder), (SET_REMINDER_FOR, set_reminder_for), (REMOVE_REMINDER_FOR, remove_reminder_for),
          (CHANGE_REMINDER_FOR, change_reminder_for), (LIST_REMINDERS_FOR, list_reminders_for))

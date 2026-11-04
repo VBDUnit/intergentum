@@ -62,6 +62,10 @@ DISCOVERY_FAILED = ConcurrentDict('inference-discovery-failed')
 DISCOVERING = ConcurrentDict('inference-discovering')
 #: Записи оператора `[models.<имя>]`, о промахе которых уже сказано (раз на запись за жизнь модуля).
 OVERRIDES_WARNED = ConcurrentDict('inference-overrides-warned')
+#: Пары «провайдер, модель», о молчании которых про входные токены уже сказано (раз за жизнь модуля).
+USAGE_WARNED = ConcurrentDict('inference-usage-warned')
+#: Пары «провайдер, модель», чей сервер поле `tools` отверг: тулы им — текстом до конца жизни модуля.
+NATIVE_TOOLS_REFUSED = ConcurrentDict('inference-native-tools-refused')
 STREAMS = ConcurrentDict('inference-open-streams')
 GUI_TEMPLATE = {}
 GUI_TEXTS = {}
@@ -86,7 +90,7 @@ POLITICS_ORDER = ConcurrentQueue('inference-politics-order')
 
 def reset():
     global CTX, SETTINGS, PROVIDERS, DIALECTS, LOCKS, TASKS, SUBSCRIPTIONS, ACTS, TOOLS, FUNCTIONS, EVENTS, BANKS
-    global PROVIDER_STATS, SAMPLING, CARDS, DROPPED, DISCOVERED, DISCOVERY_FAILED, DISCOVERING, OVERRIDES_WARNED, STREAMS, GUI_TEMPLATE, GUI_TEXTS, EPOCH, WATCHDOG_HITS
+    global PROVIDER_STATS, SAMPLING, CARDS, DROPPED, DISCOVERED, DISCOVERY_FAILED, DISCOVERING, OVERRIDES_WARNED, USAGE_WARNED, NATIVE_TOOLS_REFUSED, STREAMS, GUI_TEMPLATE, GUI_TEXTS, EPOCH, WATCHDOG_HITS
     global ORPHANS, PAUSED, RESUME_WAITER, RESTORED, WATCHDOG, CLOSING, RIGHTS_BLIND
     global POLICY_GLOBAL, POLICY_PROVIDERS, POLITICS_ADDITIONS, POLITICS_WARNED, POLITICS_FORMS, POLITICS_ORDER
     CTX = None
@@ -109,6 +113,8 @@ def reset():
     DISCOVERY_FAILED = ConcurrentDict('inference-discovery-failed')
     DISCOVERING = ConcurrentDict('inference-discovering')
     OVERRIDES_WARNED = ConcurrentDict('inference-overrides-warned')
+    USAGE_WARNED = ConcurrentDict('inference-usage-warned')
+    NATIVE_TOOLS_REFUSED = ConcurrentDict('inference-native-tools-refused')
     STREAMS = ConcurrentDict('inference-open-streams')
     GUI_TEMPLATE = {}
     GUI_TEXTS = {}

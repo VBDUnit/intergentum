@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Тулы модуля видео и звука на стенде (арх §7): 21 тул, вход с чужой подсказкой, отказы текстом, результат — новый
+"""Тулы модуля видео и звука на стенде (арх §7): 24 тула, вход с чужой подсказкой, отказы текстом, результат — новый
 чанк в формате входа (или wav), кадры — png маршрутом ядра (без модуля картинок на стенде — сырьё).
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
@@ -11,7 +11,7 @@ from tests.stand.video_audio._support import VideoAudioStandCase
 
 TOOLS = ('audio_info', 'audio_keep_fragment', 'audio_delete_fragment', 'audio_convert', 'audio_concat', 'audio_merge',
          'audio_gain', 'audio_filter', 'audio_strip_silence', 'audio_silence', 'audio_spectrum', 'audio_spectrogram',
-         'audio_generate', 'audio_dtmf', 'video_info', 'video_frame', 'video_frames', 'video_storyboard',
+         'audio_generate', 'audio_dtmf', 'audio_measure', 'audio_compare', 'audio_summarize', 'video_info', 'video_frame', 'video_frames', 'video_storyboard',
          'video_subtitles', 'video_extract_audio', 'video_audio_text')
 
 

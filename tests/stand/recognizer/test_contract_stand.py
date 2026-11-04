@@ -122,7 +122,7 @@ class UnaccountedTextTest(ContractCase):
                 '\n'
                 '2) list_descendants (без аргументов) → «живых потомков нет».\n'
                 '\n'
-                'Штатно: send_message, set/change/remove_reminder.')
+                'Штатно: send_message, reminder.')
         message_id = self.say(self.agent_id, text)
         self.assertEqual(self.launched(), [], 'огрызок письма не доставляется')
         self.assertIn('1) get_alive_parent_id', self.reply_text(message_id))

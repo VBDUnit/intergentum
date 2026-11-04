@@ -18,6 +18,7 @@ from ._core import (
     armed, need_organism,
     Homeostasis, Limits, MalformedError, UnsupportedError, _ensure_format,
     bytes_per_pixel, format_channels, format_bits, format_kind, has_alpha, output_bytes,
+    le_load, le_dump,
 )
 from ._resize import _downscale_raw
 from ._paint import Canvas, Graphics
@@ -114,11 +115,11 @@ def _conv3_fmt(buf, w, h, fmt, k, div, offset, org):
 
     # 16-bit unsigned and 32-bit float share the structure via array views.
     if kind == "float":
-        src = _array.array("f"); src.frombytes(bytes(buf))
+        src = le_load("f", buf)
         out = _array.array("f", src)
         lo, hi, is_float = 0.0, 1.0, True
     else:
-        src = _array.array("H"); src.frombytes(bytes(buf))
+        src = le_load("H", buf)
         out = _array.array("H", src)
         lo, hi, is_float = 0, 65535, False
     for c in range(ch):
@@ -139,7 +140,7 @@ def _conv3_fmt(buf, w, h, fmt, k, div, offset, org):
                 if not is_float:
                     v = int(v)
                 out[r1 + xc] = lo if v < lo else (hi if v > hi else v)
-    return out.tobytes()
+    return le_dump(out)
 
 
 def _box_blur(buf, w, h, fmt, radius, org):
@@ -172,18 +173,18 @@ def _box_blur(buf, w, h, fmt, radius, org):
         pack = bytes
         tmp = bytearray(buf)
     elif kind == "float":
-        a = _array.array("f"); a.frombytes(bytes(buf))
+        a = le_load("f", buf)
         src = a
         def rnd(acc, cnt):
             return acc / cnt
-        pack = lambda o: _array.array("f", o).tobytes()
+        pack = lambda o: le_dump(_array.array("f", o))
         tmp = _array.array("f", a)
     else:
-        a = _array.array("H"); a.frombytes(bytes(buf))
+        a = le_load("H", buf)
         src = a
         def rnd(acc, cnt):
             return (acc + cnt // 2) // cnt
-        pack = lambda o: _array.array("H", o).tobytes()
+        pack = lambda o: le_dump(_array.array("H", o))
         tmp = _array.array("H", a)
 
     row = w * ch

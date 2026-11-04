@@ -5,9 +5,11 @@
 снапшот-контракт у всех — «рестарт» (читают вход, кладут новый чанк, мира сверх результата не меняют)."""
 from kernel.tools import ToolArgument
 from modules.video_audio import pcm, texts
+from modules.video_audio.limits import BANDS_PER_OCTAVE, PROFILES
 from modules.video_audio.tools.common import (GROUP_AUDIO, TIMEOUT_AUDIO, TIMEOUT_INFO, Refusal, apply, audio_kind,
-                                              clock, deliver, descriptor, effector, encode, flag, number, png_or_raw,
-                                              raw_of, refusing, seconds, source, sources, text, typed)
+                                              clock, deliver, descriptor, effector, encode, flag, fragment,
+                                              milliseconds, number, png_or_raw, raw_of, refusing, source, sources,
+                                              text, typed)
 
 AUDIO = ToolArgument('audio', 'chunks', text('одно вложение звука; либо path', 'one audio attachment; or path'),
                      optional=True)
@@ -32,9 +34,8 @@ def _optional(name, ru, en, default=''):
     return ToolArgument(name, 'text', text(ru, en), optional=True, default=default)
 
 
-def _ms(value, name, default=None):
-    found = seconds(value, name, default)
-    return None if found is None else found * 1000.0
+_ms = milliseconds
+_fragment = fragment
 
 
 async def _input(chunks, path):
@@ -72,14 +73,6 @@ async def audio_silence(threshold_db, min_seconds, audio=None, path=''):
                      for s in found['segments'])
 
 
-def _fragment(from_, to):
-    start = _ms(from_, 'from', 0.0)
-    end = _ms(to, 'to')
-    if end is not None and end <= start:
-        raise ValueError(f'to must be after from: {from_!r} .. {to!r}')
-    return {'from_ms': start, 'to_ms': -1.0 if end is None else end}
-
-
 @refusing
 async def audio_spectrum(audio=None, path='', **span):
     raw, _ = await raw_of(await _input(audio, path))
@@ -98,16 +91,29 @@ async def audio_dtmf(audio=None, path=''):
     return '\n'.join(f'{clock(tone["start_s"])} – {clock(tone["end_s"])}: {tone["symbol"]}' for tone in found['tones'])
 
 
+def _text_view(musical, profile, bands_per_octave, pitch_events):
+    """Ручки текстовой спектрограммы (microaudio 1.3.0) → параметры `converter_audio_spectrogram_text`."""
+    profile = (profile or 'auto').strip()
+    if profile not in PROFILES:
+        raise ValueError(f'profile: {", ".join(PROFILES)}, got {profile!r}')
+    low, high = BANDS_PER_OCTAVE
+    bands = number(bands_per_octave, 'bands_per_octave', low, high, default=0)
+    if bands != int(bands):
+        raise ValueError(f'bands_per_octave: a whole number {low}..{high}, got {bands_per_octave!r}')
+    return {'musical': flag(musical, 'musical'), 'profile': profile, 'bands_per_octave': int(bands),
+            'pitch_events': flag(pitch_events, 'pitch_events')}
+
+
 @refusing
-async def audio_spectrogram(musical, audio=None, path='', dest='', **span):
+async def audio_spectrogram(musical, profile, bands_per_octave, pitch_events, audio=None, path='', dest='', **span):
     kind = span.get('as') or 'png'
     if kind not in ('png', 'text'):
         raise ValueError(f'as: png or text, got {kind!r}')
+    view = _text_view(musical, profile, bands_per_octave, pitch_events)
     raw, _ = await raw_of(await _input(audio, path))
     fragment = _fragment(span.get('from'), span.get('to'))
     if kind == 'text':
-        made = await effector('converter_audio_spectrogram_text').invoke_async(
-            raw, fragment | {'musical': flag(musical, 'musical')})
+        made = await effector('converter_audio_spectrogram_text').invoke_async(raw, fragment | view)
         return made.text
     return await deliver(await png_or_raw(await effector('converter_audio_spectrogram').invoke_async(raw, fragment)), dest)
 
@@ -299,11 +305,27 @@ def tools(settings):
            'The spectrum of a fragment (about 1000 "frequency — dB" pairs) and the dominant frequency, as text.',
            (AUDIO,) + span), audio_spectrum),
         (d('audio_spectrogram', 'Спектрограмма фрагмента картинкой (png) или текстом (частоты, громкость, баланс, '
-                                'атаки; musical=true — ноты и темп). Текст — для модели, которая не слышит.',
+                                'атаки; musical=true — ноты и темп). Текст — для модели, которая не слышит. Звук '
+                                'короче 0,5 с текстом идёт коротким профилем сам: строки по 2 мс, атаки в мс. Числа '
+                                'короткого звука (громкость, огибающая, высота, стерео) — audio_measure.',
            'A spectrogram of a fragment as a picture (png) or text (frequencies, loudness, balance, onsets; '
-           'musical=true adds notes and tempo). The text is for a model that cannot hear.',
+           'musical=true adds notes and tempo). The text is for a model that cannot hear. As text, a sound shorter '
+           'than 0.5 s gets the short profile by itself: 2 ms rows, onsets in ms. For the numbers of a short sound '
+           '(loudness, envelope, pitch, stereo) use audio_measure.',
            (AUDIO, _optional('as', 'png или text', 'png or text', 'png')) + span +
-           (_optional('musical', 'true — ноты и темп', 'true: notes and tempo', 'false'),)), audio_spectrogram),
+           (_optional('musical', 'true — ноты и темп', 'true: notes and tempo', 'false'),
+            _optional('profile', 'только текст: auto (умолчание: короткий профиль сам на звуке короче 0,5 с), music '
+                                 'или short (строки по 2 мс, малое окно, атаки в мс)',
+                      'text only: auto (default: the short profile by itself on a sound shorter than 0.5 s), music, '
+                      'or short (2 ms rows, a small window, onsets in ms)', 'auto'),
+            _optional('bands_per_octave', 'только текст: полос на октаву 1–48 (пусто — 4); больше — видны близкие '
+                                          'линии и боковые FM, текст шире',
+                      'text only: bands per octave 1–48 (empty: 4); more shows close lines and FM sidebands, the '
+                      'text gets wider'),
+            _optional('pitch_events', 'только текст: true — под сеткой события высоты (ступеньки, глиссандо, '
+                                      'вибрато/FM) с временами в мс',
+                      'text only: true adds pitch events under the grid (steps, glides, vibrato/FM) with times in '
+                      'ms', 'false'))), audio_spectrogram),
         (d('audio_generate', 'Сгенерировать тон: sine, square, triangle, sawtooth; частота, длительность, громкость '
                              '(дБ полной шкалы). Результат — WAV.',
            'Generate a tone: sine, square, triangle, sawtooth; frequency, duration, loudness (dB of full scale). The '

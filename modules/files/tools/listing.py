@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Тулы листинга (арх §7, группа `file_listing`): `list_files`, `list_directories`, `get_file_info`,
-`get_directory_info`, `directory_tree`. Листающие попадают в путь нечётко (вид `READ`), проверяющие существование —
+"""Тулы листинга (арх §7, группа `file_listing`): `list_dir` (ТЗ «Порядок 04.11» §1 — вместо `list_files`,
+`list_directories`, `directory_tree`), `get_file_info`, `get_directory_info`. Листающие попадают в путь нечётко (вид `READ`), проверяющие существование —
 нет (вид `EXISTING`: «не найден; похожие»). Все — РЕСТАРТ после загрузки снимка (чтение факта). У всех — `format`:
 `yaml` — ответ данными (решение архитектора 27.10), ключи — `path`, `note` (если путь угадан), дальше по тулу."""
 import stat
 
 from modules.files import globbing, state, texts
 from modules.files.tools import paths
-from modules.files.tools.common import (FORMAT_YAML, GROUP_LISTING, RESTART, argument, as_format, as_int,
+from modules.files.tools.common import (FORMAT_YAML, GROUP_LISTING, RESTART, argument, as_bool, as_format, as_int,
                                         context_argument, data_answer, format_argument, joined, refuse, tool)
 from modules.files.tools.textfile import entries as folder_entries
 from modules.files.tools.textfile import info as file_info
@@ -30,14 +30,7 @@ async def _folder(path_text):
     return located
 
 
-def _filtered(entries, filter_text, *, dirs):
-    patterns = globbing.split_patterns(filter_text) or ('*',)
-    chosen = [entry for entry in entries if entry.is_dir == dirs
-              and globbing.any_matches(entry.name, patterns, _case_sensitive())]
-    return sorted(chosen, key=lambda entry: entry.name.casefold())
-
-
-async def _rows(located, entries):
+async def _rows(folder, entries):
     """Записи папки для ответа данными (письмо сессии gui 30.10): имя целиком, вид как в кадре дерева (`d` / `f` /
     `l`), размер, даты, флаги, путь, который примут тулы, и номер записи дерева файлов (`None` — записи в дереве нет:
     вне рабочей папки и публичных дисков или папка не взята в модель потолком). Даты и права — сведениями о каждой
@@ -45,7 +38,7 @@ async def _rows(located, entries):
     from modules.files import tree_model, tree_scan
     rows = []
     for entry in entries:
-        child = located.path.rstrip('/') + '/' + entry.name
+        child = folder.rstrip('/') + '/' + entry.name
         try:
             found = await file_info(child)
         except OSError:
@@ -58,32 +51,6 @@ async def _rows(located, entries):
                      'hidden': bool(flags & tree_model.FLAG_HIDDEN), 'readonly': bool(flags & tree_model.FLAG_READONLY),
                      'id': tree_scan.entry_id_of(child), 'path': child})
     return rows
-
-
-async def list_files(path, filter=None, format=None, context=None):
-    form = as_format(format)
-    located = await _folder(path)
-    entries = _filtered(await folder_entries(located.path), filter or state.SETTINGS.tools.list_filter, dirs=False)
-    if form == FORMAT_YAML:
-        return data_answer(located, files=await _rows(located, entries))
-    if not entries:
-        return joined(located.note, texts.text('listing_empty', path=located.path))
-    lines = [texts.text('listing_header', path=located.path, count=len(entries))]
-    lines += [f'{entry.name}  ({entry.size} B)' if entry.size is not None else entry.name for entry in entries]
-    return joined(located.note, '\n'.join(lines))
-
-
-async def list_directories(path, filter=None, format=None, context=None):
-    form = as_format(format)
-    located = await _folder(path)
-    entries = _filtered(await folder_entries(located.path), filter or state.SETTINGS.tools.list_filter, dirs=True)
-    if form == FORMAT_YAML:
-        return data_answer(located, directories=await _rows(located, entries))
-    if not entries:
-        return joined(located.note, texts.text('listing_empty', path=located.path))
-    lines = [texts.text('listing_header', path=located.path, count=len(entries))]
-    lines += [entry.name + '/' for entry in entries]
-    return joined(located.note, '\n'.join(lines))
 
 
 def _mode(value):
@@ -125,20 +92,35 @@ async def _sorted_entries(folder):
     return sorted(listed, key=lambda entry: (not entry.is_dir, entry.name.casefold()))
 
 
-async def directory_tree(path, max_depth=None, max_entries=None, format=None, context=None):
-    """Дерево отступами (папки — с `/`): обход в глубину стеком итераторов, каждая папка — сразу под своей строкой;
-    потолки глубины и числа узлов оглашаются в конце. `format=yaml` — тот же обход вложенными списками `entries`
-    (папка ниже потолка глубины — без `entries`), потолки — `cut_at` / `depth_limit`."""
+def _shown(entries, *, files, folders, patterns):
+    """Что из записей папки показать: папки — все, если просили папки (маска по ним не бьёт: иначе по дереву не
+    пройти); файлы — по маске, если просили файлы. Порядок `_sorted_entries` — папки первыми — сохраняется."""
+    return [entry for entry in entries
+            if (folders if entry.is_dir else files and globbing.any_matches(entry.name, patterns, _case_sensitive()))]
+
+
+async def list_dir(path, files=None, folders=None, max_depth=None, filter=None, max_entries=None, format=None,
+                   context=None):
+    """Содержимое папки (ТЗ «Порядок 04.11» §1): один тул вместо прежних трёх. Обход в глубину стеком итераторов,
+    каждая папка — сразу под своей строкой, отступ — по уровню; файлы — с размером. По умолчанию один уровень
+    (`[tools].list_depth`); потолки глубины и числа записей оглашаются в конце. `format=yaml` — записи `_rows`
+    вложенными списками `entries` (папка на потолке глубины — без `entries`), потолки — `cut_at` / `depth_limit`."""
     form = as_format(format)
     settings = state.SETTINGS.tools
-    depth_limit = as_int('max_depth', max_depth if max_depth is not None else settings.search_max_depth, low=1, high=64)
+    want_files = as_bool('files', files) if files is not None else True
+    want_folders = as_bool('folders', folders) if folders is not None else True
+    depth_limit = as_int('max_depth', max_depth if max_depth is not None else settings.list_depth, low=1, high=64)
     entry_limit = as_int('max_entries', max_entries if max_entries is not None else settings.tree_max_entries, low=1)
+    if not want_files and not want_folders:
+        raise refuse('list_nothing_asked')
+    patterns = globbing.split_patterns(filter or settings.list_filter) or ('*',)
     located = await _folder(path)
-    lines = [located.path.rstrip('/') + '/']
+    lines = []
     root = []
     count = 0
     cut = deep = False
-    stack = [(iter(await _sorted_entries(located.path)), located.path.rstrip('/'), 1, root)]
+    stack = [(iter(_shown(await _sorted_entries(located.path), files=want_files, folders=want_folders,
+                          patterns=patterns)), located.path.rstrip('/'), 1, root)]
     while stack:
         iterator, folder, depth, children = stack[-1]
         entry = next(iterator, None)
@@ -149,19 +131,28 @@ async def directory_tree(path, max_depth=None, max_entries=None, format=None, co
             cut = True
             break
         count += 1
-        lines.append('  ' * depth + entry.name + ('/' if entry.is_dir else ''))
-        node = {'name': entry.name, 'kind': 'dir' if entry.is_dir else 'file'}
-        children.append(node)
+        size = '' if entry.is_dir or entry.size is None else f'  ({entry.size} B)'
+        lines.append('  ' * (depth - 1) + entry.name + ('/' if entry.is_dir else '') + size)
+        if form == FORMAT_YAML:
+            node = (await _rows(folder, (entry,)))[0]
+            children.append(node)
         if entry.is_dir:
             if depth < depth_limit:
                 child = folder + '/' + entry.name
-                node['entries'] = []
-                stack.append((iter(await _sorted_entries(child)), child, depth + 1, node['entries']))
+                nested = []
+                if form == FORMAT_YAML:
+                    node['entries'] = nested
+                listed = await _sorted_entries(child)
+                stack.append((iter(_shown(listed, files=want_files, folders=want_folders, patterns=patterns)), child,
+                              depth + 1, nested))
             else:
                 deep = True
     if form == FORMAT_YAML:
         limits = {'cut_at': entry_limit} if cut else {'depth_limit': depth_limit} if deep else {}
         return data_answer(located, entries=root, **limits)
+    if not lines:
+        return joined(located.note, texts.text('listing_empty', path=located.path))
+    lines.insert(0, texts.text('listing_header', path=located.path, count=count))
     if cut:
         lines.append(texts.text('tree_cut', limit=entry_limit))
     elif deep:
@@ -171,32 +162,29 @@ async def directory_tree(path, max_depth=None, max_entries=None, format=None, co
 
 PATH_RU = 'путь (относительный — от рабочей папки)'
 PATH_EN = 'path (a relative one is taken from the working folder)'
-FILTER = argument('filter', 'маска имён через «;» (например «*.py;*.md»)', 'name mask, «;»-separated (e.g. «*.py;*.md»)',
-                  optional=True)
 
 
 def descriptors():
     settings = state.SETTINGS.tools
     path = argument('path', PATH_RU, PATH_EN)
     return (
-        tool(list_files, GROUP_LISTING, 'Список файлов в папке с размерами.',
-             'List the files in a folder with their sizes.', (path, FILTER, format_argument(), context_argument()),
-             reading=True, contract=RESTART, compress=COMPRESS),
-        tool(list_directories, GROUP_LISTING, 'Список папок в папке.', 'List the folders in a folder.',
-             (path, FILTER, format_argument(), context_argument()), reading=True, contract=RESTART,
-             compress=COMPRESS),
+        tool(list_dir, GROUP_LISTING, 'Содержимое папки: папки первыми, файлы с размерами; по умолчанию один уровень, '
+             'глубже — деревом отступами.', 'What a folder holds: folders first, files with their sizes; one level by '
+             'default, deeper as a tree by indentation.',
+             (path,
+              argument('files', 'показывать файлы', 'show files', optional=True, default=True),
+              argument('folders', 'показывать папки', 'show folders', optional=True, default=True),
+              argument('max_depth', 'сколько уровней показать, 1–64', 'how many levels to show, 1–64', optional=True,
+                       default=settings.list_depth),
+              argument('filter', 'маска имён файлов через «;» (например «*.py;*.md»); папки видны всегда',
+                       'file name mask, «;»-separated (e.g. «*.py;*.md»); folders are always shown', optional=True),
+              argument('max_entries', 'потолок числа записей', 'entry ceiling', optional=True,
+                       default=settings.tree_max_entries),
+              format_argument(), context_argument()), reading=True, contract=RESTART, compress=COMPRESS),
         tool(get_file_info, GROUP_LISTING, 'Сведения о файле: размер, даты, права и штамп для аргумента expect '
              'пишущих тулов.', 'File details: size, dates, mode and the stamp for the expect argument of the writing '
              'tools.', (path, format_argument(), context_argument()), reading=True, contract=RESTART),
         tool(get_directory_info, GROUP_LISTING, 'Сведения о папке: число элементов, даты, права.',
              'Folder details: number of entries, dates, mode.', (path, format_argument(), context_argument()), reading=True,
              contract=RESTART),
-        tool(directory_tree, GROUP_LISTING, 'Дерево папки рекурсивно: папки и файлы отступами, с потолками глубины '
-             'и числа узлов.', 'A folder tree, recursively: folders and files by indentation, with depth and node '
-             'ceilings.', (path,
-                           argument('max_depth', 'глубина, 1–64', 'depth, 1–64', optional=True,
-                                    default=settings.search_max_depth),
-                           argument('max_entries', 'потолок узлов', 'node ceiling', optional=True,
-                                    default=settings.tree_max_entries),
-                           format_argument(), context_argument()), reading=True, contract=RESTART, compress=COMPRESS),
     )

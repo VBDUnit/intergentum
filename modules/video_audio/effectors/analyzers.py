@@ -1,15 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Анализаторы распознавания и цены в токенах (арх §6, §9): в процессе системы, синхронные, по шапке.
+"""Анализаторы распознавания и цены в токенах (арх §6, §9): в процессе системы, по шапке; распознавание —
+синхронно по шапке в памяти и асинхронным близнецом, когда ядро держит её меньше, чем нужно (`block_header_size`).
 
 Распознавание отвечает парой «подсказка, расширения» (арх 043 §7а) или отказом `{'value': None}`. Цена — «длительность
 × коэффициент» (`[tokens]`): длительность по шапке (`formats.audio_duration_s`, `formats.video_duration_s`), у сырья —
 из меты `video_audio.pcm`; по шапке не узнать — по весу файла и битрейту оценки (`[tokens].*_fallback_kbps`)."""
 import math
 
-from kernel.multimodal import UNIVERSAL_BINARY, Analyzer, Field, Schema, SingleShotSession, SyncAttemptRefusedError
+from kernel.multimodal import (UNIVERSAL_BINARY, Analyzer, AsyncSingleShotSession, Field, Schema, SingleShotSession,
+                               SyncAttemptRefusedError)
 from modules.video_audio import formats, pcm
-from modules.video_audio.effectors.common import HEAD_DURATION, head_of
+from modules.video_audio.effectors.common import HEAD_DURATION, head_of, head_of_async
 
 _RECOGNIZED = Schema((Field('value', 'any'), Field('extensions', 'list', default=[])))
 _INT = Schema((Field('value', 'int'),))
@@ -35,8 +37,28 @@ class IsFormatSession(SingleShotSession):
     """Звук или видео формата `format` (параметр задан паспортом конкретного анализатора)."""
 
     def process(self, input, parameters):
-        fmt = formats.recognize(head_of(input))
-        return _answer(fmt if fmt is not None and fmt.name == parameters['format'] else None)
+        return _only(formats.recognize(head_of(input)), parameters['format'])
+
+
+def _only(fmt, name):
+    return _answer(fmt if fmt is not None and fmt.name == name else None)
+
+
+# Асинхронные близнецы: шапка, которой ядро не держит в памяти целиком, читается из тела.
+
+class IsAudioAsyncSession(AsyncSingleShotSession):
+    async def process(self, input, parameters):
+        return _answer(formats.audio_format(await head_of_async(input)))
+
+
+class IsVideoAsyncSession(AsyncSingleShotSession):
+    async def process(self, input, parameters):
+        return _answer(formats.video_format(await head_of_async(input)))
+
+
+class IsFormatAsyncSession(AsyncSingleShotSession):
+    async def process(self, input, parameters):
+        return _only(formats.recognize(await head_of_async(input)), parameters['format'])
 
 
 def _fallback_seconds(size, kbps):
@@ -70,11 +92,13 @@ def effectors(settings, normalize):
     """Паспорта (порядок канона: распознавание → токены). `normalize` — нормализация подсказки ядром
     (`kernel_normalize_type_hint_atomic`): имя анализатора токенов строится только ей."""
     common = dict(universality=UNIVERSAL_BINARY, output_schema=_RECOGNIZED, cost=1, max_duration=HEAD_DURATION)
-    made = [Analyzer(name='analyzer_audio_is_content', session=IsAudioSession, **common),
-            Analyzer(name='analyzer_video_is_content', session=IsVideoSession, **common)]
+    made = [Analyzer(name='analyzer_audio_is_content', session=IsAudioSession, async_session=IsAudioAsyncSession,
+                     **common),
+            Analyzer(name='analyzer_video_is_content', session=IsVideoSession, async_session=IsVideoAsyncSession,
+                     **common)]
     for fmt in formats.ENCODED:
         made.append(Analyzer(name=f'analyzer_{normalize(fmt.hint)}_is_content', session=IsFormatSession,
-                             parameters=(Field('format', 'str', default=fmt.name),), **common))
+                             async_session=IsFormatAsyncSession, parameters=(Field('format', 'str', default=fmt.name),), **common))
     tokens = settings.tokens
     token_parameters = (Field('audio_per_second', 'float', default=tokens.audio_per_second),
                         Field('video_per_second', 'float', default=tokens.video_per_second),

@@ -63,6 +63,24 @@ TEXTS = {
     'silence_line': {'ru': '{start} – {end}: {kind}', 'en': '{start} – {end}: {kind}'},
     'silence': {'ru': 'тишина', 'en': 'silence'},
     'sound': {'ru': 'звук', 'en': 'sound'},
+    'measure_too_long': {'ru': 'мерить можно не больше {limit} с подряд, а отрезок — {length} с: задайте from и to '
+                                '(или возьмите фрагмент audio_keep_fragment) и повторите.',
+                         'en': 'at most {limit} s can be measured at once, the fragment is {length} s: give from and '
+                               'to (or take a fragment with audio_keep_fragment) and try again.'},
+    'sound_too_long': {'ru': '{name}: {length} с — сравнивать и сводить можно звуки не длиннее {limit} с; возьмите '
+                              'фрагмент audio_keep_fragment.',
+                       'en': '{name}: {length} s — only sounds up to {limit} s can be compared or summarized; take a '
+                             'fragment with audio_keep_fragment.'},
+    'empty_fragment': {'ru': 'отрезок from…to пуст: звук длится {length} с.',
+                       'en': 'the from…to fragment is empty: the sound is {length} s long.'},
+    'mono_no_stereo': {'ru': 'stereo: звук моно (один канал) — стерео-картины нет.',
+                       'en': 'stereo: the sound is mono (one channel) — there is no stereo picture.'},
+    'no_channel': {'ru': 'канала {channel} нет: у звука каналов {count} (номера с 0).',
+                   'en': 'there is no channel {channel}: the sound has {count} channels (numbered from 0).'},
+    'exactly_two': {'ru': 'сравниваются ровно два звука, получено {count}.',
+                    'en': 'exactly two sounds are compared, got {count}.'},
+    'too_many_sounds': {'ru': 'звуков {count}, в одной сводке — не больше {limit}.',
+                        'en': '{count} sounds, at most {limit} in one summary.'},
     'spectrum_head': {'ru': 'доминирующая частота: {dominant} Гц; спектр (Гц: дБ):',
                       'en': 'dominant frequency: {dominant} Hz; spectrum (Hz: dB):'},
 }

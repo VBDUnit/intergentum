@@ -47,6 +47,20 @@ canvas_pixels = 1000000
 #@ default = 60
 text_rows = 60
 
+[measure]
+#@ title = { ru = "Что мерит audio_measure по умолчанию", en = "What audio_measure measures by default" }
+#@ help = { ru = "Умолчание аргумента what: summary — короткая сводка всего одной строкой; или через запятую loudness, envelope, stereo, pitch, partials.", en = "The default of the what argument: summary is a short one-line summary of everything; or comma-separated loudness, envelope, stereo, pitch, partials." }
+#@ default = "summary"
+what = "summary"
+#@ title = { ru = "Строк огибающей текстом, не больше", en = "Envelope text rows, at most" }
+#@ help = { ru = "Огибающая текстом — строка на момент времени. На длинном отрезке шаг строки растёт, чтобы строк было не больше этого: больше строк — точнее по времени и длиннее ответ.", en = "The envelope as text is a row per moment. On a long fragment the row step grows so that there are no more rows than this: more rows are finer in time and make a longer answer." }
+#@ default = 120
+envelope_rows = 120
+#@ title = { ru = "Линий спектра в разборе, не больше", en = "Spectral lines in the breakdown, at most" }
+#@ help = { ru = "Сколько сильнейших линий спектра показывает разбор «из чего сделан звук» (what = partials).", en = "How many of the strongest spectral lines the «what is the sound made of» breakdown shows (what = partials)." }
+#@ default = 24
+partials_lines = 24
+
 [silence]
 #@ title = { ru = "Порог тишины, дБ", en = "Silence threshold, dB" }
 #@ help = { ru = "Что тише — тишина. Умолчание тулов вырезания и поиска тишины.", en = "Anything quieter is silence. Default of the tools that strip and find silence." }

@@ -169,10 +169,15 @@ class FontGateStand(ImagesStandCase):
             self.lib.set_host(previous)
 
     async def test_library_in_the_system_process_reads_an_explicit_font_only_through_the_door(self):
-        """Процесс системы: индекс шрифтов ОС у либы пока выключен (вопрос архитектору — замок либы и замок ядра);
-        явный файл шрифта либа читает дверью шрифтов над актами — файл вне папки шрифтов ОС не открывается."""
-        self.assertFalse(self.lib.system_fonts_enabled())
-        self.assertEqual(self.lib.system_fonts(), ())
+        """Процесс системы (microimg 1.5.0): индекс шрифтов ОС включён — либа строит его вне своих замков, дверью
+        шрифтов над актами, без нарушения иерархии замков; в индексе только файлы папки шрифтов ОС; явный файл вне
+        папки не открывается."""
+        self.assertTrue(self.lib.system_fonts_enabled())
+        root = self.state.HOST._gate.root if self.state.HOST.font_dirs() else None
+        for font in self.lib.system_fonts():
+            path = font if isinstance(font, str) else getattr(font, 'path', None)
+            if path is not None and root is not None:
+                self.assertTrue(os.path.realpath(path).startswith(os.path.realpath(root)), path)
         with self.assertRaises(self.lib.ImageError):
             self.lib.Font.from_file(os.path.join(self.base, 'outside.ttf'))
         door = self.state.HOST

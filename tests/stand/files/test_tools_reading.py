@@ -63,7 +63,9 @@ class RegistrationTest(ToolsCase):
         names = self.module_state.TOOLS
         originals = [name for name in names if not name.startswith('virt_')]
         self.assertIn('read_file', originals)
-        self.assertIn('directory_tree', originals)
+        self.assertIn('list_dir', originals)
+        for gone in ('list_files', 'list_directories', 'directory_tree'):
+            self.assertNotIn(gone, originals, 'один тул списка (ТЗ «Порядок 04.11» §1)')
         for name in originals:
             self.assertIn('virt_' + name, names)
             info, _by_alias = self.kernel.tools.kernel_find_tool_atomic(name)
@@ -85,23 +87,41 @@ class RegistrationTest(ToolsCase):
 
 
 class ListingTest(ToolsCase):
-    async def test_list_files_and_directories_with_filter(self):
+    """`list_dir` (ТЗ «Порядок 04.11» §1): один тул вместо `list_files`, `list_directories`, `directory_tree`; по
+    умолчанию — один уровень, и файлы, и папки; глубже — дерево отступами; маска — по именам файлов."""
+
+    async def test_one_level_shows_files_and_folders(self):
         self.put('a.py', 'x')
         self.put('b.md', 'yy')
         self.put('sub/c.py', 'z')
-        files = await self.call('list_files', path=self.rel(), filter='*.py;*.md')
-        self.assertIn('a.py  (1 B)', files)
-        self.assertIn('b.md  (2 B)', files)
-        self.assertNotIn('sub', files)
-        only_py = await self.call('list_files', path=self.rel(), filter='*.py')
+        answer = await self.call('list_dir', path=self.rel())
+        self.assertIn('sub/', answer)
+        self.assertIn('a.py  (1 B)', answer)
+        self.assertIn('b.md  (2 B)', answer)
+        self.assertNotIn('c.py', answer, 'глубина по умолчанию — 1')
+        lines = answer.splitlines()
+        self.assertLess(lines.index('sub/'), lines.index('a.py  (1 B)'), 'папки первыми')
+
+    async def test_files_folders_and_the_mask(self):
+        self.put('a.py', 'x')
+        self.put('b.md', 'yy')
+        self.put('sub/c.py', 'z')
+        files = await self.call('list_dir', path=self.rel(), folders='false')
+        self.assertIn('a.py', files)
+        self.assertNotIn('sub/', files)
+        folders = await self.call('list_dir', path=self.rel(), files='false')
+        self.assertIn('sub/', folders)
+        self.assertNotIn('a.py', folders)
+        only_py = await self.call('list_dir', path=self.rel(), filter='*.py')
         self.assertNotIn('b.md', only_py)
-        dirs = await self.call('list_directories', path=self.rel())
-        self.assertIn('sub/', dirs)
-        self.assertNotIn('a.py', dirs)
+        self.assertIn('sub/', only_py, 'маска — по файлам: папки видны, иначе по дереву не пройти')
+        nothing = await self.call('list_dir', path=self.rel(), files='false', folders='false')
+        self.assertIn('files', nothing)
+        self.assertIn('folders', nothing)
 
     async def test_listing_takes_a_similar_folder_and_says_so(self):
         self.put('documents/x.txt', 'x')
-        answer = await self.call('list_files', path=self.rel('documets'))
+        answer = await self.call('list_dir', path=self.rel('documets'))
         self.assertIn('«documets»', answer)
         self.assertIn('«documents»', answer)
         self.assertIn('x.txt', answer)
@@ -122,30 +142,34 @@ class ListingTest(ToolsCase):
         folder = await self.call('get_directory_info', path=self.rel('dir'))
         self.assertIn('1', folder)
 
-    async def test_tree_is_depth_first_with_ceilings(self):
+    async def test_deeper_is_a_tree_depth_first_with_ceilings(self):
         self.put('t/a/deep/x.txt', 'x')
         self.put('t/b.txt', 'b')
-        tree = await self.call('directory_tree', path=self.rel('t'))
+        tree = await self.call('list_dir', path=self.rel('t'), max_depth='3')
         lines = tree.splitlines()
-        self.assertEqual(lines[1].strip(), 'a/')
-        self.assertEqual(lines[2].strip(), 'deep/')
-        self.assertEqual(lines[3].strip(), 'x.txt')
-        self.assertEqual(lines[4].strip(), 'b.txt')
-        shallow = await self.call('directory_tree', path=self.rel('t'), max_depth='1')
+        self.assertEqual([line.strip() for line in lines[1:5]], ['a/', 'deep/', 'x.txt  (1 B)', 'b.txt  (1 B)'])
+        self.assertTrue(lines[2].startswith('  ') and lines[3].startswith('    '), 'отступ — по глубине')
+        shallow = await self.call('list_dir', path=self.rel('t'))
         self.assertNotIn('deep/', shallow)
-        cut = await self.call('directory_tree', path=self.rel('t'), max_entries='2')
+        self.assertIn('max_depth', shallow, 'глубже потолка есть — сказано, как посмотреть')
+        cut = await self.call('list_dir', path=self.rel('t'), max_depth='3', max_entries='2')
         self.assertNotIn('b.txt', cut)
 
     async def test_bad_number_is_a_text_refusal(self):
         self.put('t/x', 'x')
-        answer = await self.call('directory_tree', path=self.rel('t'), max_depth='много')
+        answer = await self.call('list_dir', path=self.rel('t'), max_depth='много')
         self.assertIn('max_depth', answer)
         self.assertIn('много', answer)
 
+    async def test_the_default_depth_is_one_and_comes_from_the_settings(self):
+        info = self.kernel.tools.kernel_get_tool_info_atomic('list_dir')
+        defaults = {argument.name: argument.default for argument in info.arguments}
+        self.assertEqual(defaults['max_depth'], '1')
+        self.assertLessEqual(len(info.arguments), 10)
 
 
 #: Тулы листинга с необязательным аргументом `format` (решение архитектора 27.10: ответ данными — по просьбе, YAML).
-LISTING = ('list_files', 'list_directories', 'get_file_info', 'get_directory_info', 'directory_tree')
+LISTING = ('list_dir', 'get_file_info', 'get_directory_info')
 
 
 class ListingYamlTest(ToolsCase):
@@ -165,33 +189,34 @@ class ListingYamlTest(ToolsCase):
                 self.assertTrue(arguments['format'].optional)
                 self.assertEqual(arguments['format'].default, 'text')
 
-    async def test_files_and_directories(self):
+    async def test_entries_of_one_level(self):
         self.put('a.py', 'x')
         self.put('b.md', 'yy')
         self.put('sub/c.py', 'z')
-        files = await self.yaml('list_files', path=self.rel(), filter='*.py;*.md')
-        self.assertTrue(files['path'].endswith(self.rel()), files)
-        self.assertEqual([(entry['name'], entry['kind'], entry['size']) for entry in files['files']],
-                         [('a.py', 'f', 1), ('b.md', 'f', 2)])
-        first = files['files'][0]
+        listed = await self.yaml('list_dir', path=self.rel(), filter='*.py;*.md')
+        self.assertTrue(listed['path'].endswith(self.rel()), listed)
+        self.assertEqual([(entry['name'], entry['kind']) for entry in listed['entries']],
+                         [('sub', 'd'), ('a.py', 'f'), ('b.md', 'f')])
+        first = listed['entries'][1]
+        self.assertEqual(first['size'], 1)
         for key in ('modified', 'created', 'hidden', 'readonly', 'id'):
             self.assertIn(key, first)
-        self.assertEqual(first['path'], files['path'].rstrip('/') + '/a.py')
+        self.assertEqual(first['path'], listed['path'].rstrip('/') + '/a.py')
         self.assertFalse(first['hidden'])
-        self.assertNotIn('note', files)
-        dirs = await self.yaml('list_directories', path=self.rel())
-        self.assertEqual([(entry['name'], entry['kind']) for entry in dirs['directories']], [('sub', 'd')])
+        self.assertNotIn('note', listed)
+        self.assertNotIn('entries', listed['entries'][0], 'глубже потолка — без entries')
+        self.assertEqual(listed['depth_limit'], 1)
         self.put('.hidden', 'h')
-        hidden = await self.yaml('list_files', path=self.rel(), filter='.hidden')
-        self.assertTrue(hidden['files'][0]['hidden'])
-        empty = await self.yaml('list_files', path=self.rel('sub'), filter='*.txt')
-        self.assertEqual(empty['files'], [])
+        hidden = await self.yaml('list_dir', path=self.rel(), filter='.hidden', folders='false')
+        self.assertTrue(hidden['entries'][0]['hidden'])
+        empty = await self.yaml('list_dir', path=self.rel('sub'), filter='*.txt')
+        self.assertEqual(empty['entries'], [])
 
     async def test_similar_folder_is_said_in_a_note(self):
         self.put('documents/x.txt', 'x')
-        found = await self.yaml('list_files', path=self.rel('documets'))
+        found = await self.yaml('list_dir', path=self.rel('documets'))
         self.assertIn('documents', found['note'])
-        self.assertEqual([entry['name'] for entry in found['files']], ['x.txt'])
+        self.assertEqual([entry['name'] for entry in found['entries']], ['x.txt'])
 
     async def test_info(self):
         self.put('dir/f.txt', 'f')
@@ -206,16 +231,14 @@ class ListingYamlTest(ToolsCase):
     async def test_tree_is_nested(self):
         self.put('t/a/deep/x.txt', 'x')
         self.put('t/b.txt', 'b')
-        tree = await self.yaml('directory_tree', path=self.rel('t'))
-        self.assertEqual(tree['entries'], [
-            {'name': 'a', 'kind': 'dir', 'entries': [
-                {'name': 'deep', 'kind': 'dir', 'entries': [{'name': 'x.txt', 'kind': 'file'}]}]},
-            {'name': 'b.txt', 'kind': 'file'}])
+        tree = await self.yaml('list_dir', path=self.rel('t'), max_depth='3')
+        names = lambda entries: [(entry['name'], entry['kind'], names(entry['entries']) if 'entries' in entry else None)
+                                 for entry in entries]
+        self.assertEqual(names(tree['entries']),
+                         [('a', 'd', [('deep', 'd', [('x.txt', 'f', None)])]), ('b.txt', 'f', None)])
         self.assertNotIn('cut_at', tree)
-        shallow = await self.yaml('directory_tree', path=self.rel('t'), max_depth='1')
-        self.assertEqual(shallow['entries'][0], {'name': 'a', 'kind': 'dir'}, 'глубже потолка — без entries')
-        self.assertEqual(shallow['depth_limit'], 1)
-        cut = await self.yaml('directory_tree', path=self.rel('t'), max_entries='2')
+        self.assertNotIn('depth_limit', tree, 'всё видно — потолка глубины не было')
+        cut = await self.yaml('list_dir', path=self.rel('t'), max_depth='3', max_entries='2')
         self.assertEqual(cut['cut_at'], 2)
 
     async def test_refusal_is_yaml_too_and_a_bad_format_is_text(self):
@@ -223,10 +246,10 @@ class ListingYamlTest(ToolsCase):
         refused = await self.yaml('get_file_info', path=self.rel('dir'))
         self.assertEqual(set(refused), {'refused'})
         self.assertIn('dir', refused['refused'])
-        bad = await self.call('list_files', path=self.rel(), format='json')
+        bad = await self.call('list_dir', path=self.rel(), format='json')
         self.assertIn('format', bad)
         self.assertIn('json', bad)
-        text = await self.call('list_files', path=self.rel('dir'))
+        text = await self.call('list_dir', path=self.rel('dir'))
         self.assertIn('f.txt  (1 B)', text, 'по умолчанию — текст, как был')
 
 class EditorYamlTest(ToolsCase):

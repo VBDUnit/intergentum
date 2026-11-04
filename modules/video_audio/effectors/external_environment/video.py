@@ -132,8 +132,9 @@ def _is_track(wanted, number, track):
 
 
 class ExtractSession(SingleShotSession):
-    """Разбор контейнера: звуковые дорожки сырьём, субтитры текстом; `track` (номер или язык) — только эта звуковая
-    дорожка, без субтитров."""
+    """Разбор контейнера: звуковые дорожки сырьём, субтитры текстом; `with_images` — ещё и кадры картинкой (не больше
+    `max_images` равномерно по отрезку, как у ключевых кадров; конвенция извлекателей ТЗ §3.6); `track` (номер или
+    язык) — только эта звуковая дорожка, без субтитров и кадров."""
 
     def process(self, input, parameters):
         start, end = _span(parameters)
@@ -141,6 +142,13 @@ class ExtractSession(SingleShotSession):
             info = probe.info
         made = []
         wanted = str(parameters.get('track') or '').strip()
+        if parameters.get('with_images') and parameters.get('max_images', 0) > 0 and not wanted and info.video_tracks:
+            try:
+                made.extend(_frames(input, parameters, parameters['max_images'], with_subtitles=False))
+            except VideoInputError as error:
+                # Кадры этого ролика не декодируются (не H.264 8 бит 4:2:0) — звук и субтитры всё равно отдаются, а
+                # причина — строкой, чтобы получатель не принял отсутствие кадров за пустое видео.
+                made.append(TextChunk(f'[no frames: {error}]', type_hint='text/plain'))
         for number, track in enumerate(info.audio_tracks):
             if not track.supported or wanted and not _is_track(wanted, number, track):
                 continue
@@ -198,41 +206,49 @@ class KeyframesSession(SingleShotSession):
     """N кадров равномерно по отрезку ролика, перемоткой к ближайшему ключевому кадру."""
 
     def process(self, input, parameters):
-        with _open(input, parameters, subtitles=0) as session:
-            if session.video_status is not None:
-                raise VideoInputError(f'the frames cannot be decoded: {session.video_status}')
-            duration = _seconds(session.info.duration)
-            start, end = _span(parameters)
-            start = start or 0.0
-            end = min(end, duration) if end is not None else duration
-            count = max(1, int(parameters['count']))
-            picked, seen = [], set()
-            for index in range(count):
-                at = start + (end - start) * (index + 0.5) / count
-                session.seek(at, exact=parameters.get('exact', False))
-                frame = session.read()
-                if frame is None or frame.video is None:
-                    continue
-                pts = _seconds(frame.video.pts)
-                if pts in seen:
-                    continue
-                seen.add(pts)
-                picked.append((pts, frame.video.width, frame.video.height, _bgra(frame.video),
-                               _caption(session, at)))
-        if not picked:
-            raise VideoInputError('no frame could be read from the video')
-        width, height = picked[0][1], picked[0][2]
-        frames = [entry[3] for entry in picked if entry[1] == width and entry[2] == height]
-        times = [entry[0] for entry in picked if entry[1] == width and entry[2] == height]
-        durations = [max(1, int(round(((times[i + 1] if i + 1 < len(times) else end) - times[i]) * 1000)))
-                     for i in range(len(times))]
-        captions = [[entry[0], entry[4]] for entry in picked if entry[1] == width and entry[2] == height]
-        made = rawimage.to_chunk(width, height, frames, durations if len(frames) > 1 else None,
-                                 source_format='video', captions=captions)
-        if not parameters.get('subtitles', False):
-            return made
-        # Кадры + субтитры всего ролика отдельным текстом (сжатие ленты: видео → картинка и текст, дальше — чужие
-        # юрисдикции, решение владельца 02.11).
-        with _open(input, parameters, video=None, subtitles=0) as subtitles:
-            text = cues_text(subtitles.subtitles.cues(None, None)) if subtitles.subtitles is not None else ''
-        return [made, TextChunk(text, type_hint='text/plain')] if text else [made]
+        with_subtitles = bool(parameters.get('subtitles', False))
+        made = _frames(input, parameters, parameters['count'], with_subtitles)
+        return made if with_subtitles else made[0]
+
+
+def _frames(input, parameters, count, with_subtitles):
+    """`[картинка кадров]` (+ текст субтитров всего ролика при `with_subtitles`): `count` кадров равномерно по отрезку
+    `from_s`…`to_s`, перемоткой к ближайшему ключевому (`exact` — к точному); кадры другого размера отбрасываются."""
+    with _open(input, parameters, subtitles=0) as session:
+        if session.video_status is not None:
+            raise VideoInputError(f'the frames cannot be decoded: {session.video_status}')
+        duration = _seconds(session.info.duration)
+        start, end = _span(parameters)
+        start = start or 0.0
+        end = min(end, duration) if end is not None else duration
+        count = max(1, int(count))
+        picked, seen = [], set()
+        for index in range(count):
+            at = start + (end - start) * (index + 0.5) / count
+            session.seek(at, exact=parameters.get('exact', False))
+            frame = session.read()
+            if frame is None or frame.video is None:
+                continue
+            pts = _seconds(frame.video.pts)
+            if pts in seen:
+                continue
+            seen.add(pts)
+            picked.append((pts, frame.video.width, frame.video.height, _bgra(frame.video),
+                           _caption(session, at)))
+    if not picked:
+        raise VideoInputError('no frame could be read from the video')
+    width, height = picked[0][1], picked[0][2]
+    frames = [entry[3] for entry in picked if entry[1] == width and entry[2] == height]
+    times = [entry[0] for entry in picked if entry[1] == width and entry[2] == height]
+    durations = [max(1, int(round(((times[i + 1] if i + 1 < len(times) else end) - times[i]) * 1000)))
+                 for i in range(len(times))]
+    captions = [[entry[0], entry[4]] for entry in picked if entry[1] == width and entry[2] == height]
+    made = rawimage.to_chunk(width, height, frames, durations if len(frames) > 1 else None,
+                             source_format='video', captions=captions)
+    if not with_subtitles:
+        return [made]
+    # Кадры + субтитры всего ролика отдельным текстом (сжатие ленты: видео → картинка и текст, дальше — чужие
+    # юрисдикции, решение владельца 02.11).
+    with _open(input, parameters, video=None, subtitles=0) as subtitles:
+        text = cues_text(subtitles.subtitles.cues(None, None)) if subtitles.subtitles is not None else ''
+    return [made, TextChunk(text, type_hint='text/plain')] if text else [made]

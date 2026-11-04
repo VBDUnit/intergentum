@@ -46,7 +46,7 @@ microviz / micropdf, ``font_sources(host=...)``).
 """
 import errno
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 EXTENSIONS = (".ttf", ".otf", ".ttc", ".otc")
 LINUX, WINDOWS, DARWIN = "linux", "windows", "darwin"
@@ -447,6 +447,14 @@ class MicrodocFontHost:
 
     def dirs(self):
         return () if self._gate is None else (self._gate.root,)
+
+    def font_dirs(self):
+        """microdoc 1.2.3: the only folders the library looks in -- the gate's one folder."""
+        return list(self.dirs())
+
+    def font_exts(self):
+        """microdoc 1.2.3: the only font files the library tries -- the gate's white list."""
+        return EXTENSIONS
 
     def platform(self):
         return LINUX if self._gate is None else self._gate.system

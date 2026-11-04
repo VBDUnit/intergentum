@@ -13,12 +13,16 @@
 и навыков; тул и так волен делать кодом что угодно). В markdown судятся шапка роли и блоки кода (права и
   их примеры), проза — нет: она вправе назвать опасное утверждение, объясняя запрет.
 
+- `interroom_twin_in_rights` (по репозиторию, подсказка): в одном файле прав есть права и на `X`, и на `X_interroom`
+  (решение владельца 04.11, навык `roles` §4: межкомнатный близнец покрывает обычный — право на `X` лишнее, а
+  лишний тул топит модель). Подсказка, а не отказ: владелец просил предупреждать; строка — у права на обычный тул.
+
 Имя опознаётся целым словом: `const.true` — да, `const.trueish` и `xconst.true` — нет. Политики модулей (деревья отбора,
 а не права) правило не смотрит."""
 import os
 import re
 
-from tools.lint.core import MODULE_AREAS, Rule, Violation
+from tools.lint.core import LEVEL_HINT, MODULE_AREAS, Rule, Violation
 
 SRC = ('решение владельца 02.11 (разбор трассы fir): ограничение аргумента права обязано ограничивать; перечень — '
        'tools/lint/data/dangerous_assertions.txt; навык tool-rights')
@@ -105,8 +109,36 @@ def rights_text(path, text):
     return '\n'.join(line if kept else '' for line, kept in zip(lines, keep))
 
 
+SRC_TWINS = 'решение владельца 04.11: право на X_interroom покрывает X — права на X в той же роли нет; навык roles §4'
+INTERROOM_SUFFIX = '_interroom'
+#: Право в шапке роли или в блоке `tool-grants`: элемент списка `- tool: <имя>`.
+_GRANT = re.compile(r'^\s*-\s*tool:\s*([A-Za-z0-9_]+)\s*$')
+
+
+def check_twins(root, units):
+    out = []
+    for path in rights_files(root):
+        with open(path, encoding='utf-8') as stream:
+            text = stream.read()
+        rel = os.path.relpath(path, root).replace(os.sep, '/')
+        granted = {}
+        for number, line in enumerate(rights_text(path, text).splitlines(), 1):
+            match = _GRANT.match(line)
+            if match:
+                granted.setdefault(match.group(1), number)
+        for name, number in sorted(granted.items(), key=lambda item: item[1]):
+            twin = name + INTERROOM_SUFFIX
+            if twin in granted:
+                out.append(Violation(rel, number, 0, RULE_TWINS, f'{twin} покрывает {name}'))
+    return out
+
+
 RULE_RIGHTS = Rule('dangerous_assertion_in_rights', SRC, MODULE_AREAS,
                    'опасное утверждение в файле прав модуля (роль, навык, права GUI-активности)', lambda unit: [])
 
+RULE_TWINS = Rule('interroom_twin_in_rights', SRC_TWINS, MODULE_AREAS,
+                  'право и на тул, и на его межкомнатного близнеца: близнец покрывает обычный — право на обычный лишнее',
+                  lambda unit: [], level=LEVEL_HINT)
+
 RULES = []
-REPO_RULES = [(RULE_RIGHTS, check_rights)]
+REPO_RULES = [(RULE_RIGHTS, check_rights), (RULE_TWINS, check_twins)]

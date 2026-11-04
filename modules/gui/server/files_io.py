@@ -14,7 +14,7 @@
 - **`fs_write_text { id, text | upload, expect }`** → `write_file(path, text | content, expect, format=yaml)` →
   `{mtime, size, expect}`; штамп не совпал — `changed` со свежими `{mtime, size, expect}` в значении. Большой текст —
   чанком из мешка загрузок (аргумент `content`).
-- **`fs_list { id }`** → `list_directories` и `list_files` (`format=yaml`) → `{entries, total}`; запись — кортеж той же
+- **`fs_list { id }`** → `list_dir(path, max_entries)` (`format=yaml`, один уровень) → `{entries, total}`; запись — кортеж той же
   формы, что запись дерева в кадре: `[id, родитель, вид, имя, размер, создан (мкс), изменён (мкс), флаги]`. Строки без
   номера записи дерева (модель их не держит) окну не открыть — не отдаются, но считаются в `total`.
 - **`fs_read { id, offset, limit }`** → `read_binary_file(path)` → чанк файла в ответе тула; окну — кусок `{size, hint,
@@ -37,8 +37,9 @@ from modules.gui.server.commands import TOOL, Refused
 
 READ_TEXT_TOOL = 'read_file'
 WRITE_TEXT_TOOL = 'write_file'
-LIST_FILES_TOOL = 'list_files'
-LIST_DIRS_TOOL = 'list_directories'
+LIST_TOOL = 'list_dir'
+#: Окну — полное содержимое папки: потолок записей — верх диапазона `[tools].tree_max_entries` модуля файлов.
+LIST_ALL = '1000000'
 READ_BINARY_TOOL = 'read_binary_file'
 YAML = 'yaml'
 DIR_KINDS = ('d', 'w', 'v')
@@ -199,14 +200,12 @@ class FilesIoIntents:
         entry_id, path = self._path(args, DIR_KINDS)
 
         async def job():
-            rows = []
-            for tool, key in ((LIST_DIRS_TOOL, 'directories'), (LIST_FILES_TOOL, 'files')):
-                data, failed = await self._data(tool, (('path', path),))
-                if failed:
-                    return failed
-                if 'refused' in data:
-                    return self._refused(data)
-                rows.extend(row for row in data.get(key) or () if isinstance(row, dict))
+            data, failed = await self._data(LIST_TOOL, (('path', path), ('max_entries', LIST_ALL)))
+            if failed:
+                return failed
+            if 'refused' in data:
+                return self._refused(data)
+            rows = [row for row in data.get('entries') or () if isinstance(row, dict)]
             entries = [entry for entry in (row_tuple(row, entry_id) for row in rows) if entry is not None]
             return DONE, None, None, {'entries': entries, 'total': len(rows)}
         return self._accept(command, job)

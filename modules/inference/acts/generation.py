@@ -72,6 +72,8 @@ async def begin(family, dialect, base_url, model, request, options, token, *, qu
     family = _family(family, 'inference.generation.begin')
     if family.driver == DRIVER_HTTP:
         return await _http_begin(family, base_url, model, request, options, token, quarantine)
+    if (options.get('extra') or {}).get('reject_tools') and request.get('tools'):
+        raise ProviderHTTPError(400, 'dummy: this server does not accept the tools field')   # как сервер без шаблона тулов
     rng = random.Random()
     portions = family.plan(request, dict(options.get('extra') or {}), rng,
                            int(_positive(options, 'chunk_tokens', 'inference.generation.begin')))

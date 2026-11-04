@@ -174,12 +174,13 @@ CASES = {
     ('*', 'reminder_scope'): (['me', 'me_and_subagents'],
                               ['everything_inside', 'Me', '', 'me ', 'all', 'me_and_subagents\n']),
     ('*', 'times'): (['1', '3', '10', '999', '05'], ['', '1000', '-1', '2.5', 'три', '1 ', '1e3']),
+    ('*', 'reminder_operation'): (['set', 'remove'], ['add', 'Set', '', 'set ', 'change', 'remove\n']),
     ('*', 'declaration_id'): (['msg_1992', 'msg_abc_0905', 'msg_' + 'x' * 116, 'msg_A-b', 'msg_x'],
                               ['', 'msg_', 'agent_x_1992', 'msg_x y', 'msg_' + 'x' * 117, 'msg_x/../y', 'MSG_1992']),
 }
 
 #: Закрытые перечни, где законных значений меньше пяти по построению: пропускаются все — список целиком.
-CLOSED = {'isolation', 'reminder_scope', 'list_format', 'one_chunk'}
+CLOSED = {'isolation', 'reminder_scope', 'reminder_operation', 'list_format', 'one_chunk'}
 
 #: (тул, аргумент) → ключ набора примеров; аргумента нет — ключ — его имя.
 KIND = {('create_agent', 'additional_roles'): 'role', ('create_agent_room', 'additional_roles'): 'role',
@@ -196,13 +197,12 @@ KIND = {('create_agent', 'additional_roles'): 'role', ('create_agent_room', 'add
         ('assign_role_interroom', 'target_activity_id'): 'target', ('revoke_role_interroom', 'target_activity_id'): 'target',
         ('block_tools_interroom', 'target_activity_id'): 'target',
         ('unblock_tools_interroom', 'target_activity_id'): 'target', ('load_skill_for_interroom', 'activity_id'): 'target',
-        ('set_reminder', 'text'): 'reminder_text', ('change_reminder', 'text'): 'reminder_text',
-        ('set_reminder', 'scope'): 'reminder_scope', ('change_reminder', 'scope'): 'reminder_scope',
+        ('reminder', 'text'): 'reminder_text', ('reminder', 'scope'): 'reminder_scope',
+        ('reminder', 'operation'): 'reminder_operation',
         ('copy_file', 'source'): 'path', ('copy_file', 'destination'): 'path', ('move_file', 'source'): 'path',
-        ('move_file', 'destination'): 'path', ('list_files', 'filter'): 'name_mask', ('list_directories', 'filter'): 'name_mask',
-        ('list_files', 'format'): 'list_format', ('list_directories', 'format'): 'list_format',
-        ('directory_tree', 'format'): 'list_format', ('get_file_info', 'format'): 'list_format',
-        ('directory_tree', 'max_depth'): 'tree_depth', ('directory_tree', 'max_entries'): 'tree_entries',
+        ('move_file', 'destination'): 'path', ('list_dir', 'filter'): 'name_mask', ('list_dir', 'format'): 'list_format',
+        ('list_dir', 'files'): 'flag', ('list_dir', 'folders'): 'flag', ('get_file_info', 'format'): 'list_format',
+        ('list_dir', 'max_depth'): 'tree_depth', ('list_dir', 'max_entries'): 'tree_entries',
         ('write_binary_file', 'content'): 'one_chunk', ('apply_diff', 'dry_run'): 'flag', ('copy_file', 'overwrite'): 'flag',
         ('delete_file', 'recursive'): 'flag'}
 #: Уже ограниченные до разбора и не переписанные — проверяются своими тестами модулей.
@@ -217,7 +217,9 @@ WIDE_ARGUMENTS = 8
 KNOWN_WIDE = {'read_file_lines', 'insert_into_file', 'image_watermark', 'create_virtual_disk',
               'create_shading_virtual_disk', 'create_global_disk', 'create_shading_global_disk', 'apply_patch',
               'plot_stat', 'plot_chart', 'generate_qr', 'create_agent_room', 'create_agent_extended', 'edit_file',
-              'search_files'}
+              'search_files',
+              # Сигнатура — решение владельца 04.11 (ТЗ «Порядок 04.11» §1): один тул вместо трёх.
+              'list_dir'}
 #: Сверх потолка — до правки своим модулем (письмо головной сессии 03.11).
 OVER_LIMIT_PENDING = {'image_draw_text': 'письмо модулю картинок 03.11'}
 

@@ -132,6 +132,8 @@ class ToolsSettings:
     # Потолок файла для операций над текстом целиком (строки, разделы markdown, правки), байты; больше — read_file_part.
     text_max_size: int = 33554432
     tree_max_entries: int = 2000
+    # Глубина list_dir по умолчанию: один уровень (ТЗ «Порядок 04.11» §1).
+    list_depth: int = 1
     get_markdown_toc_level: int = 5
     list_filter: str = '*'
     search_content_ext: str = '*text'
@@ -146,7 +148,7 @@ class ToolsSettings:
     patch_fuzz: int = 2
 
     def __post_init__(self):
-        for name, low, high in (('read_max_len', 100, 10 ** 7), ('tree_max_entries', 10, 10 ** 6),
+        for name, low, high in (('read_max_len', 100, 10 ** 7), ('tree_max_entries', 10, 10 ** 6), ('list_depth', 1, 64),
                                 ('get_markdown_toc_level', 1, 6), ('search_max_depth', 1, 64),
                                 ('search_max_seconds', 1, 3600), ('edit_snippet_lines', 0, 20), ('patch_fuzz', 0, 3)):
             _range('tools', name, getattr(self, name), low, high)

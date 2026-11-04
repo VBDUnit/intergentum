@@ -68,12 +68,13 @@ def _native_resolve(mode):
 def _native_cur():
     st = _NATIVE_STATE["cur"]
     if st is None:
+        # the door is asked OUTSIDE the lock; the first state published wins
+        mode = (_host.host_call("setting", "MICROIMG_BACKEND") or "auto").strip().lower()
+        new = _native_resolve(mode if mode in _NATIVE_MODES else "auto")
         with _host.host_lock("native"):
             st = _NATIVE_STATE["cur"]
             if st is None:
-                mode = (_host.host_call("setting", "MICROIMG_BACKEND") or "auto").strip().lower()
-                st = _native_resolve(mode if mode in _NATIVE_MODES else "auto")
-                _NATIVE_STATE["cur"] = st
+                _NATIVE_STATE["cur"] = st = new
     return st
 
 
@@ -88,9 +89,10 @@ def set_backend(mode):
     core is now in use."""
     if mode not in _NATIVE_MODES:
         raise ValueError("mode must be one of %r, got %r" % (_NATIVE_MODES, mode))
+    st = _native_resolve(mode)                   # asks the door: outside the lock
     with _host.host_lock("native"):
-        _NATIVE_STATE["cur"] = _native_resolve(mode)
-        return _NATIVE_STATE["cur"][1] is not None
+        _NATIVE_STATE["cur"] = st
+    return st[1] is not None
 
 
 def backend_info():

@@ -25,7 +25,7 @@ from ._core import (
     armed, need_organism,
     MalformedError, UnsupportedError, LimitExceededError, DecodeError,
     make_frame, build_animation, FrameMeta, AnimMeta,
-    PlayDirection,
+    PlayDirection, le_load,
 )
 
 _GIF87a = b"GIF87a"
@@ -813,11 +813,8 @@ def _frame_keys(w, h, bgra, matte, h_org):
                             & int.from_bytes(bytes(mask), "little")).to_bytes(4 * n, "little"))
         masked[3::4] = am                   # alpha is now 0 or 0xFF, never partial
         data = bytes(masked)
-    keys = array("I")
-    if keys.itemsize != 4:                  # a platform where 'I' is not 32-bit
-        keys = array("L")
-    keys.frombytes(data)
-    return keys
+    code = "I" if array("I").itemsize == 4 else "L"   # a platform where 'I' is not 32-bit
+    return le_load(code, data)          # a key reads B | G<<8 | R<<16 | A<<24 everywhere
 
 
 def _median_cut(counts, slots, h_org):

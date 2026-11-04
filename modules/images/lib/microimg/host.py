@@ -13,7 +13,9 @@ for them and works without them (no system fonts, no worker processes, no
 native core -- the results are the same, only slower or without system fonts).
 
 One door per process. Its methods must be thread-safe, including on a Python
-build without the GIL. Call ``set_host`` once, before the library is used from
+build without the GIL. The library never calls the door while it holds one of
+its own locks (not even new_lock), so a door may be slow and may take any locks
+of its own, also ones that rank above the library's. Call ``set_host`` once, before the library is used from
 several threads: the library builds its locks from the door at that moment.
 """
 

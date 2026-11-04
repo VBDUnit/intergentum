@@ -257,8 +257,18 @@ class SerializerTest(OpenAIChatCase):
     async def test_lmstudio_dialect_fields(self):
         body = self.body(self.quirks('lmstudio'))
         self.assertEqual(body['max_tokens'], 192)
-        self.assertNotIn('stream_options', body, 'usage — без заказа')
-        self.assertEqual(body['tool_choice'], 'none', 'tool_choice_mode постоянен')
+        self.assertEqual(body['stream_options'], {'include_usage': True},
+                         'учёт просим (ТЗ «Порядок 04.11» §4): LM Studio поле принимает')
+        self.assertEqual(body['tool_choice'], 'auto', 'тулы полем — модель вправе их звать (ТЗ «Порядок 04.11» §5)')
+        bare = self.body(self.quirks('lmstudio'), {**self.REQUEST, 'tools': []})
+        self.assertNotIn('tool_choice', bare, 'без тулов выбор тула не шлётся (стандарт OpenAI)')
+
+    async def test_local_servers_take_the_tools_natively(self):
+        for dialect in ('lmstudio', 'llamacpp'):
+            self.assertEqual(self.quirks(dialect).tools_placement, 'field', dialect)
+
+    async def test_llamacpp_asks_for_the_usage_too(self):
+        self.assertEqual(self.body(self.quirks('llamacpp'))['stream_options'], {'include_usage': True})
 
     async def test_reasoning_echo_when_the_dialect_wants_it(self):
         body = self.body(self.quirks('openai', requires_reasoning_echo=True))
