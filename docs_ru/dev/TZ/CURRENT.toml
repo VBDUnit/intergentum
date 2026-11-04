@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # microvideo 1.2.1 (04.11)
+area = "kernel"
 tz = "order_04_11"

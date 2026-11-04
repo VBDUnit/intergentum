@@ -50,3 +50,29 @@ class SlowSyncCheckTest(RulesContractCase):
             self.assertIs(tree.check('xyz'), True)
         warned = [n for n in kernel.notifications.ring_snapshot() if n.code == 'rules.slow_sync_check']
         self.assertEqual(len(warned), 1)
+
+
+class SilentProseTest(RulesContractCase):
+    """Утверждение без прозы (ТЗ «Порядок 04.11» §7): пустая проза законна — у `const.true` («всегда верно») она пуста,
+    чтобы не шуметь хвостом «Ограничение: …» в описании аргумента; пустые узлы выпадают из склейки составных; кто может
+    молчать — белый список документа двойного назначения `docs_ru/dev/silent_assertions.md` (судит линтер)."""
+
+    def test_const_true_says_nothing_in_every_language(self):
+        kernel = self.make_rules_kernel(kernel_language='ru')
+        tree = self.parse(kernel, {'assert': 'const.true'})
+        self.assertEqual((tree.prose('ru'), tree.prose('en')), ('', ''))
+
+    def test_a_silent_node_drops_out_of_a_composite(self):
+        kernel = self.make_rules_kernel(kernel_language='en')
+        tree = self.parse(kernel, {'assert': 'bool.all', 'inners': [{'assert': 'const.true'}, SPEC]})
+        self.assertEqual(tree.prose('en'), self.parse(kernel, {'assert': 'bool.all', 'inners': [SPEC]}).prose('en'))
+        self.assertNotIn('()', tree.prose('en'))
+
+    def test_const_false_still_speaks(self):
+        kernel = self.make_rules_kernel(kernel_language='en')
+        self.assertEqual(self.parse(kernel, {'assert': 'const.false'}).prose('en'), 'always false')
+
+    def test_an_assertion_may_register_with_empty_prose(self):
+        kernel = self.make_rules_kernel(kernel_language='en')
+        self.register(kernel, 'test.silent', lambda argument: True, (), prose={'ru': phrase(''), 'en': phrase('')})
+        self.assertEqual(self.parse(kernel, {'assert': 'test.silent'}).prose('en'), '')

@@ -106,8 +106,10 @@ class KernelRulesEngine(KernelSubsystem):
         empty = AssertionSchema(())
         self._not = NotAssertion('bool.not', KERNEL_IDENTITY, inner,
                                  'отрицание: цель нормализации всех [не] (арх 042 §4)')
+        # Проза пуста (ТЗ «Порядок 04.11» §7; белый список — `docs_ru/dev/silent_assertions.md`): «всегда верно»
+        # ничего не ограничивает, хвост «Ограничение: всегда верно» в описании аргумента — шум.
         self._true = ConstantAssertion('const.true', KERNEL_IDENTITY, empty, 'всегда верное утверждение', True,
-                                       proses('всегда верно', 'always true'))
+                                       proses('', ''))
         self._false = ConstantAssertion('const.false', KERNEL_IDENTITY, empty, 'всегда ложное утверждение', False,
                                         proses('всегда ложно', 'always false'))
         details = AssertionSchema((AssertionParameter('details', 'str', default=''),))
