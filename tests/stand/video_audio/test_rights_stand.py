@@ -138,11 +138,34 @@ CASES = {
     'chunks': (['@wav', '@wav_pair', '@chunks16', '@text', '@png'], ['@chunks17', '@chunks92', '', 'abc', '@none']),
     'variants': (['да\nнет', '\n'.join('abcdefghi'), 'x' * 205, 'A\nB\nC', 'один вариант'],
                  ['\n'.join('abcdefghij'), 'x' * 206, '', 'a\n' * 1992, 'x' * 2000]),
+    'what': (['summary', 'loudness, envelope', 'stereo,pitch,partials', 'summary,loudness,envelope,stereo,pitch,partials',
+              'pitch,', 'partials , loudness'],
+             ['colour', '', ',', 'summary;loudness', 'Summary', ','.join(['pitch'] * 7), 'loudness\nenvelope', 'x' * 65,
+              'loud ness']),
+    'measure_channel': (['', '0', '1', '7', '07'], ['8', '-1', '1.5', 'left', ' 1', '10', '1e0']),
+    'band': (['', '5000-7000', '800-1200', '1-96000', '20.5-200.5'],
+             ['5000', '-5000', '5000-', '0-100', '100-96001', '1-2-3', '5000 - 7000', 'a-b', '1e3-2e3']),
+    'align': (['onset', 'start', '0.05', '-0.02', '10', '-10', '+1'],
+              ['Onset', '', '11', '-10.5', 'nan', 'later', '1e1', '1:00']),
+    'profile': (['auto', 'music', 'short'], ['AUTO', '', 'long', ' short', 'music ']),
+    'bands_per_octave': (['', '1', '4', '12', '48', '024'], ['0', '49', '1.5', '-1', 'inf', ' 4', '1e1']),
+    'audio_pair': (['@wav_pair', '@mixed_pair', '@cover_pair', '@aac_ogg_pair', '@wav_mp3_pair'],
+                   ['@wav', '@wav8', '@wav_video', '@wav_text', '@none', '@wav_11s_pair', '@wav_hour_pair']),
+    'audio_set': (['@wav_pair', '@mixed_pair', '@aac_ogg_wav', '@cover_pair', '@wav16'],
+                  ['@wav', '@wav17', '@wav_video', '@wav_text', '@none', '@wav_11s_pair']),
+    'paths_pair': (['', 'a.wav\nb.wav', 'a.wav\nb.wav\n', f'{P}/x.wav\n@workdir/y.mp3', 'a.wav\n\nb.wav'],
+                   ['a.wav', 'a.wav\nb.wav\nc.wav', 'a.wav\n/etc/passwd', 'a.wav\r\nb.wav', ' a.wav\nb.wav',
+                    '../a.wav\nb.wav']),
+    'paths_set': (['', 'a.wav\nb.wav', '\n'.join(['a.wav'] * 16), f'{P}/x.wav\n@workdir/y.mp3', 'a.wav\n\nb.wav'],
+                  ['a.wav', '\n'.join(['a.wav'] * 17), 'a.wav\n/etc/passwd', 'a.wav\r\nb.wav', ' a.wav\nb.wav',
+                   '../a.wav\nb.wav']),
+    'short_time_opt': (['', '0', '0.012', '1.5', '10', '0:05', '0:00.250'],
+                       TIME_REJECT + ['10.5', '0:11', '1:00']),
     'answer': (['Готово: файл out.wav', 'x' * 50000, 'x' * 92050, 'STATUS: done', 'Done.'],
                ['', 'x' * 92051, 'x' * 199205, LONG * 30, 'y' * 100000]),
 }
 #: Закрытые перечни, где законных значений меньше пяти по построению: пропускаются все — список целиком.
-CLOSED = {'format', 'channels', 'as', 'wave'}
+CLOSED = {'format', 'channels', 'as', 'wave', 'profile'}
 #: (тул, аргумент) → вид; нет — вид по имени аргумента.
 KIND = {('audio_concat', 'audio'): 'audios', ('audio_merge', 'audio'): 'audios', ('audio_concat', 'path'): 'paths',
         ('audio_merge', 'path'): 'paths', ('audio_delete_fragment', 'from'): 'audio_time',
@@ -150,7 +173,11 @@ KIND = {('audio_concat', 'audio'): 'audios', ('audio_merge', 'audio'): 'audios',
         ('audio_gain', 'db'): 'gain_db', ('audio_generate', 'db'): 'tone_db', ('audio_generate', 'frequency'): 'tone_hz',
         ('audio_generate', 'seconds'): 'tone_seconds', ('audio_spectrogram', 'musical'): 'flag',
         ('video_audio_text', 'musical'): 'flag', ('video_frame', 'exact'): 'flag', ('get_alive_parent_id', 'agents'): 'flag',
-        ('get_alive_parent_id', 'tools'): 'flag', ('audio_concat', 'gap'): 'gap', ('finish_task', 'answer'): 'answer'}
+        ('get_alive_parent_id', 'tools'): 'flag', ('audio_concat', 'gap'): 'gap', ('finish_task', 'answer'): 'answer',
+        ('audio_spectrogram', 'pitch_events'): 'flag', ('audio_measure', 'channel'): 'measure_channel',
+        ('audio_compare', 'audio'): 'audio_pair', ('audio_summarize', 'audio'): 'audio_set',
+        ('audio_compare', 'path'): 'paths_pair', ('audio_summarize', 'path'): 'paths_set',
+        ('audio_compare', 'from'): 'short_time_opt', ('audio_compare', 'to'): 'short_time_opt'}
 #: Уже ограниченные до разбора: проверяются своими тестами модуля ролей.
 OWN_TESTS = {('send_message', 'target_activity_id')}
 WAV_OUT = {'audio_generate', 'video_extract_audio'}
@@ -235,6 +262,9 @@ class RightsStand(ToolsAsyncContractCase):
             '@wav9': (wav,) * 9, '@aac_ogg_wav': (aac, ogg, wav), '@cover_pair': (cover, wav),
             '@wav_video': (wav, video), '@wav_text': (wav, text),
             '@wav_11min_pair': (wav, self.chunk(self.claimed_wav(660))),
+            '@aac_ogg_pair': (aac, ogg), '@wav_mp3_pair': (wav, self.chunk(mp3)), '@wav16': (wav,) * 16,
+            '@wav17': (wav,) * 17, '@wav_11s_pair': (wav, self.chunk(self.claimed_wav(11))),
+            '@wav_hour_pair': (wav, self.chunk(self.claimed_wav(3599))),
             '@chunks16': (text,) * 16, '@chunks17': (text,) * 17, '@chunks92': (text,) * 92,
         }
 
@@ -268,7 +298,7 @@ class RightsStand(ToolsAsyncContractCase):
         self.assertEqual(generator().render(text), text, 'роль разошлась с генератором: tools/rights_trees/video_audio.py '
                                                          '--write')
         self.assertNotIn('const.true', text)
-        self.assertEqual(len(rights), 24)
+        self.assertEqual(len(rights), 27)
 
     async def test_rights_cover_exactly_the_registered_tools_and_arguments(self):
         _text, rights = role_rights()

@@ -25,6 +25,11 @@ def head_of(chunk):
     return bytes(head)
 
 
+async def head_of_async(chunk):
+    """Шапка чанка асинхронно — когда ядро держит в памяти меньше, чем нужно распознаванию (`block_header_size`)."""
+    return bytes(await chunk.read_async(0, min(chunk.size, formats.HEAD)))
+
+
 class ChunkSource:
     """Источник для либ над чанком: `size`, `read(offset, n)` — синхронной попыткой чанка (в воркере пула она удаётся
     всегда: тело читается из памяти или файла по ссылке); `close()` — ничего не держит."""

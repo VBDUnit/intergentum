@@ -24,6 +24,8 @@ GROUP_VIDEO = 'video'
 TIMEOUT_INFO = 300
 TIMEOUT_AUDIO = 600
 TIMEOUT_VIDEO = 3600
+#: Сводка набора звуков (`audio_summarize`): до 16 звуков по 10 с, анализ каждого — до минуты на чистом Python.
+TIMEOUT_SET = 3600
 ADDITIONAL_MESSAGES = (
     'Attachments of the feed messages are available as files at /mnt/feed, /mnt/temp and /mnt/results — they are not '
     'real files but attachments. Audio tools read wav, flac, mp3, aac (ADTS) and opus (ogg) and write wav and mp3: a '
@@ -36,6 +38,9 @@ META = (('auto_export_mark', ('filesystem',)), ('auto_import_mark', ('filesystem
         ('additionalmessages', ADDITIONAL_MESSAGES))
 _HEAVY = ('LimitExceededError', 'SerotoninExhaustedError', 'CortisolExhaustedError')
 _BROKEN = ('MalformedError', 'ContainerError', 'UnsupportedError', 'DecodeError', 'PcmError', 'VideoInputError')
+#: Кривые аргументы, которые проверила сама либа (анализ microaudio 1.3.0: «нет перекрытия после выравнивания»,
+#: «полоса выше Найквиста»): текст либы — по-английски, его и отдать.
+_ARGUMENT = ('ArgumentError',)
 _CLOCK = re.compile(r'^(?:(\d+):)?(\d{1,2}):(\d{1,2}(?:\.\d+)?)$')
 
 
@@ -57,6 +62,8 @@ def refusing(body):
                 return texts.text('too_heavy')
             if any(marker in message for marker in _BROKEN):
                 return texts.text('broken', error=message.rsplit(': ', 1)[-1])
+            if any(marker in message for marker in _ARGUMENT):
+                return texts.text('bad_argument', error=message.rsplit(': ', 1)[-1])
             return texts.text('failed', error=message)
         except ValueError as error:
             return texts.text('bad_argument', error=error)
@@ -172,6 +179,21 @@ def seconds(value, name, default=None):
     if result < 0:
         raise ValueError(f'{name}: time cannot be negative, got {value!r}')
     return result
+
+
+def milliseconds(value, name, default=None):
+    """Время аргумента (секунды или `чч:мм:сс.доли`) в миллисекундах; пусто — `default`."""
+    found = seconds(value, name, default)
+    return None if found is None else found * 1000.0
+
+
+def fragment(from_, to):
+    """Фрагмент `from`…`to` → параметры эффекторов `{from_ms, to_ms}` (`to_ms = -1` — до конца)."""
+    start = milliseconds(from_, 'from', 0.0)
+    end = milliseconds(to, 'to')
+    if end is not None and end <= start:
+        raise ValueError(f'to must be after from: {from_!r} .. {to!r}')
+    return {'from_ms': start, 'to_ms': -1.0 if end is None else end}
 
 
 def number(value, name, minimum=None, maximum=None, default=None):

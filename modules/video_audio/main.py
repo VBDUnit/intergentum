@@ -48,11 +48,13 @@ def _assertions(ctx):
 
 
 def _effectors(ctx):
-    from modules.video_audio.effectors import analyzers, audio_analysis, audio_codecs, audio_processing, video
+    from modules.video_audio.effectors import (analyzers, audio_analysis, audio_codecs, audio_measure,
+                                               audio_processing, video)
     settings = state.SETTINGS
     names = []
     for effector in (analyzers.effectors(settings, ctx.kernel_normalize_type_hint_atomic)
-                     + audio_analysis.effectors(settings) + video.effectors(settings, state.DECODE_PROCESSES)
+                     + audio_analysis.effectors(settings) + audio_measure.effectors(settings)
+                     + video.effectors(settings, state.DECODE_PROCESSES)
                      + audio_codecs.effectors(settings) + audio_processing.effectors(settings)):
         ctx.kernel_register_effector_atomic(effector)
         names.append(effector.name)

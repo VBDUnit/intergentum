@@ -5,5 +5,5 @@
 
 
 def all_tools(settings):
-    from modules.video_audio.tools import audio, video
-    return list(audio.tools(settings)) + list(video.tools(settings))
+    from modules.video_audio.tools import audio, measure, video
+    return list(audio.tools(settings)) + list(measure.tools(settings)) + list(video.tools(settings))

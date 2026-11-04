@@ -8,8 +8,9 @@
 «частота — дБ»), DTMF, доминирующая частота.
 
 Спектрограммы — звук для модели, которая его не слышит (арх §9.1): картинкой — сырьё `image/bgra8` площадью
-`[spectrogram].canvas_pixels`, текстом — ASCII-спектрограмма либы в `[spectrogram].text_rows` строк; размер выхода от
-длины записи не зависит — потому маршрутизируемы. Вход спектрограмм — сырьё (маршрутизатор ставит декодер перед)."""
+`[spectrogram].canvas_pixels`, текстом — ASCII-спектрограмма либы в `[spectrogram].text_rows` строк (звук короче 0,5 с
+— короткий профиль microaudio 1.3.0: строки по 2 мс, не больше 150); размер выхода от длины записи не зависит — потому
+маршрутизируемы. Вход спектрограмм — сырьё (маршрутизатор ставит декодер перед)."""
 import math
 
 from kernel.entities.chunks import TextChunk
@@ -159,14 +160,33 @@ class SpectrogramImageSession(SingleShotSession):
         return rawimage.to_chunk(w, h, [bytes(data)], source_format='spectrogram')
 
 
+#: Короче — короткий профиль текстовой спектрограммы при `profile = 'auto'` (microaudio 1.3.0: строки по 2 мс, малое
+#: окно, атаки в мс — для звуков интерфейса и сигналов).
+SHORT_VIEW_MS = 500.0
+
+
+def text_rows(profile, view_ms, rows):
+    """Строк текстовой спектрограммы: короткий профиль (заказан или сам на виде короче 0,5 с) — `None`, либа берёт
+    строки по 2 мс сама; иначе — `[spectrogram].text_rows` (длина текста не зависит от длины записи)."""
+    if profile == 'short' or profile == 'auto' and view_ms < SHORT_VIEW_MS:
+        return None
+    return rows
+
+
 class SpectrogramTextSession(SingleShotSession):
     def process(self, input, parameters):
         sound = load_raw(input)
         renderer = microaudio.TextSpectrogram()
         renderer.musical = bool(parameters['musical'])
+        renderer.profile = parameters['profile']
+        renderer.pitch_events = bool(parameters['pitch_events'])
+        if parameters['bands_per_octave'] > 0:
+            renderer.bands_per_octave = parameters['bands_per_octave']
         start = parameters['from_ms'] if parameters['from_ms'] > 0 else None
         end = parameters['to_ms'] if parameters['to_ms'] >= 0 else None
-        text, _ = renderer.render(sound, rows=parameters['rows'], start_ms=start, end_ms=end)
+        view = (duration_ms(sound) if end is None else min(end, duration_ms(sound))) - (start or 0.0)
+        text, _ = renderer.render(sound, rows=text_rows(parameters['profile'], view, parameters['rows']),
+                                  start_ms=start, end_ms=end)
         return TextChunk(text, type_hint='text/plain')
 
 
@@ -221,6 +241,8 @@ def effectors(settings):
                   **pool),
         Converter(name='converter_audio_spectrogram_text', session=SpectrogramTextSession, pairs=text_pairs,
                   parameters=(Field('rows', 'int', default=spectrogram.text_rows),
-                              Field('musical', 'bool', default=False)) + _fragment(), **pool),
+                              Field('musical', 'bool', default=False), Field('profile', 'str', default='auto'),
+                              Field('bands_per_octave', 'int', default=0),
+                              Field('pitch_events', 'bool', default=False)) + _fragment(), **pool),
     ]
     return made
