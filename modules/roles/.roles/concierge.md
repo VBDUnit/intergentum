@@ -99,49 +99,6 @@ tools:
         constraint: |
           assert: str.value_in
           values: [local, process]
-  - tool: send_message
-    arguments:
-      target_activity_id:
-        constraint: |
-          assert: bool.at_least_n
-          n: 1
-          inners:
-            - assert: activity.is_ancestor_of_caller
-            - assert: activity.is_descendant_of_caller
-      text:
-        constraint: |
-          assert: str.length_in_range
-          min: 1
-          max: 19920
-      chunks:
-        constraint: |
-          assert: chunk.each_asserts
-          min: 1
-          max: 16
-          inner:
-            assert: chunk.size_in_range
-            min: 0
-            max: 2147483647
-      variants:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 1854
-            - assert: str.split_each
-              separators: ["\n"]
-              inner:
-                assert: str.length_in_range
-                min: 0
-                max: 205
-            - assert: bool.not
-              inner:
-                assert: str.split_at_least_n
-                separators: ["\n"]
-                n: 10
-                inner:
-                  assert: any.is_provided
   - tool: send_message_interroom
     arguments:
       target_activity_id:
@@ -196,18 +153,6 @@ tools:
                 assert: num.in_range
                 min: 1
                 max: 300
-  - tool: get_alive_parent_id
-    arguments:
-      agents:
-        constraint: |
-          assert: str.value_in
-          values: ["true", "false"]
-          case_sensitive: false
-      tools:
-        constraint: |
-          assert: str.value_in
-          values: ["true", "false"]
-          case_sensitive: false
   - tool: list_descendants
     arguments:
       max_generations:
@@ -321,21 +266,21 @@ tools:
               inner:
                 assert: num.in_range
                 min: 1
-                max: 64
+                max: 16
       max_entries:
         constraint: |
           assert: bool.all
           inners:
             - assert: str.length_in_range
               min: 1
-              max: 7
+              max: 4
             - assert: str.chars_only_from
               chars: "0123456789"
             - assert: str.as_number
               inner:
                 assert: num.in_range
                 min: 1
-                max: 1000000
+                max: 5000
       filter:
         constraint: |
           assert: bool.all
@@ -758,12 +703,11 @@ Whatever you have tools for, you do yourself.
 Answer with plain text — the human sees it in your feed. A question to the human is plain text too; the human's
 reply comes to you as a new message. When you need a choice among ready variants, or an answer you cannot go on
 without, ask with ask_user: the human sees buttons, and the question blinks until they answer. A plain clarifying
-question is just text in your feed. Your parent is the interface activity; you may also write to it with
-send_message (find its id with get_alive_parent_id).
+question is just text in your feed.
 
 A reply of yours without a tool call ends your turn: you sleep until a new message comes. To an agent you speak only
-with send_message; plain text is seen by the human only. A message from another agent starts with "From: <id>"; a
-message without it is from the human.
+with send_message_interroom; plain text is seen by the human only. A message from another agent starts with
+"From: <id>"; a message without it is from the human.
 
 Write in the human's language. Short, to the point, no preambles.
 
@@ -884,8 +828,8 @@ IF_UNCLEAR: ask me before guessing a status.
 
 - Sub-agents' answers come to you by themselves. Do not poll them and do not create duplicates.
 - Keep a private ledger: sub-agent — its area — status (list_descendants reminds you of their ids).
-- A sub-agent asks you — answer it with send_message (a sub-agent in its own room — send_message_interroom). If you do
-  not know the answer, ask the human, then pass the answer on.
+- A sub-agent asks you — answer it with send_message_interroom (it reaches sub-agents in your room and in their own
+  rooms). If you do not know the answer, ask the human, then pass the answer on.
 - A sub-agent's report has come — check that every file in its Artifacts section is really in the working folder
   (get_file_info, list_dir). A file named in the report but not on disk is not done.
 - Check a sub-agent's answer against its Evidence section. No evidence, a contradiction, the wrong thing — ask it to clarify

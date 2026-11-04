@@ -30,15 +30,6 @@ class GroupingSettings:
 
 
 @dataclasses.dataclass
-class ConventionSettings:
-    parent_tools: list[str] = dataclasses.field(default_factory=lambda: [
-        'get_alive_parent_id', 'get_alive_parent_id_interroom'])
-    child_tools: list[str] = dataclasses.field(default_factory=lambda: ['send_message', 'send_message_interroom'])
-    spawn_tools: list[str] = dataclasses.field(default_factory=lambda: [
-        'create_agent', 'create_agent_extended', 'create_agent_room'])
-
-
-@dataclasses.dataclass
 class LodSettings:
     budget_fraction: float = 0.75
 
@@ -78,7 +69,6 @@ class RolesSettings:
     interroom: InterroomSettings = dataclasses.field(default_factory=InterroomSettings)
     grouping: GroupingSettings = dataclasses.field(default_factory=GroupingSettings)
     lod: LodSettings = dataclasses.field(default_factory=LodSettings)
-    convention: ConventionSettings = dataclasses.field(default_factory=ConventionSettings)
     taboo: TabooSettings = dataclasses.field(default_factory=TabooSettings)
     descriptions: DescriptionsSettings = dataclasses.field(default_factory=DescriptionsSettings)
     render: RenderSettings = dataclasses.field(default_factory=RenderSettings)
