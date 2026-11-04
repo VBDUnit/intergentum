@@ -242,9 +242,9 @@ class ReadProtectedTest(ActsContractCase):
             self._read(path, 99)
         with self.assertRaises(OSError):
             self._read(self.dir, 1000)
-        if hasattr(os, 'mkfifo'):
+        if world.can_make_fifo():
             fifo = os.path.join(self.dir, 'pipe.ttf')
-            os.mkfifo(fifo)
+            world.make_fifo(fifo)
             with self.assertRaises(OSError):
                 self._read(fifo, 1000)        # открытие не виснет: неблокирующее, затем отказ «не обычный файл»
 
