@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "7b62df555a555825d57c18a4f14c6edb"
+kernel_hash = "cb3a7d83b0e97dbc10166d48b7338880"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -231,12 +231,12 @@ kernel_hash = "7b62df555a555825d57c18a4f14c6edb"
 "kernel/rules/builtin/str_.py" = "c04323eb98cd1a935bffb1ffa5934b37"
 "kernel/rules/builtin/str_norm.py" = "b2da86b4ca49d2a089aabf20eae65a88"
 "kernel/rules/builtin/tokens.py" = "fda1cafa205a26fd6dd245823ce484a0"
-"kernel/rules/engine.py" = "f9f41b09024f737793cc9769818790e0"
+"kernel/rules/engine.py" = "a8642272470366b2502811cbc8567836"
 "kernel/rules/errors.py" = "db1d1ce140da9e082972e4fd5e1b2fed"
 "kernel/rules/evaluation.py" = "584a814d14b6f82cbf593764861d6e1a"
 "kernel/rules/gates.py" = "3882457a073849c703f85f7b7cf6d4c7"
 "kernel/rules/kit.py" = "3453fbc5adeecee5e62bbc329a662d75"
-"kernel/rules/model.py" = "77bf9de81081092dc2a4e375e6ffe7a1"
+"kernel/rules/model.py" = "f6913fa3663496fbb6c512cd615fbd4d"
 "kernel/rules/parser.py" = "30614e0952ec14e8a648a45229413e97"
 "kernel/rules/reasons.py" = "d87e2add7c10d527bfe3bc1e50fb9bab"
 "kernel/rules/schema.py" = "33533f8e812aa057fd0804ccd1e773c7"

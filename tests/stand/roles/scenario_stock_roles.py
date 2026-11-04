@@ -2,8 +2,9 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд модуля ролей, часть «стоковые роли» (навык `roles` §11–§12): стоковая роль `concierge` — файл роли по
 формату; права — ровно на тулы консьержа, у каждого права ограничены все аргументы тула (имена — по регистрациям
-тулов); каждое ограничение — дерево движка ядра; писать консьерж может только вниз — межкомнатным близнецом (решения
-владельца 04.11: он верхняя роль, родитель — окно интерфейса; близнец покрывает обычный тул). Конвенцию ролей судит
+тулов); каждое ограничение — дерево движка ядра; писать консьерж может только вниз — обычным `send_message` «мой
+потомок» (решения владельца 04.11: он верхняя роль, родитель — окно интерфейса; комната-ребёнок — жилец его комнаты,
+письмо доходит до её корня, межкомнатный близнец не нужен). Конвенцию ролей судит
 линтер ролей и навыков (`tests/lint/test_role_convention.py`). Консьерж модель субагентам не выбирает: `provider`, `model`, `generation_params` у него не разрешены."""
 import os
 
@@ -16,7 +17,7 @@ CONCIERGE = os.path.join(SOURCE_DIR, '.roles', 'concierge.md')
 EXPECTED = {
     'create_agent': {'role', 'task', 'attachments', 'additional_roles'},
     'create_agent_room': {'role', 'task', 'attachments', 'additional_roles', 'isolation'},
-    'send_message_interroom': {'target_activity_id', 'text', 'chunks', 'variants', 'wait_ack_sec'},
+    'send_message': {'target_activity_id', 'text', 'chunks', 'variants'},
     'list_descendants': {'max_generations', 'agents', 'tools', 'rooms'},
     'ask_user': {'question', 'variants'},
     'finish_task': {'answer'},
@@ -71,13 +72,13 @@ class ConciergeRoleTest(RolesStandCase):
                                                                         strict=True)
                     self.assertEqual(tree.issues, (), f'{right["tool"]}.{name}: {tree.issues}')
 
-    async def test_writes_only_down_with_the_twin(self):
+    async def test_writes_only_down(self):
         rights = {right['tool']: right for right in self.role().tools}
-        into_rooms = rights['send_message_interroom']['arguments']['target_activity_id']['constraint']
-        self.assertIn('activity.is_descendant_of_caller', into_rooms)
-        self.assertNotIn('activity.is_ancestor_of_caller', into_rooms, 'предок консьержа — окно: писать ему незачем')
-        self.assertIn('across_rooms: true', into_rooms, 'субагент в своей комнате — сквозь комнаты, только вниз')
-        self.assertNotIn('send_message', rights, 'близнец покрывает обычный тул')
+        down = rights['send_message']['arguments']['target_activity_id']['constraint']
+        self.assertIn('activity.is_descendant_of_caller', down)
+        self.assertNotIn('activity.is_ancestor_of_caller', down, 'предок консьержа — окно: писать ему незачем')
+        self.assertNotIn('across_rooms', down, 'комната-ребёнок — жилец его комнаты: сквозь комнаты не нужно')
+        self.assertNotIn('send_message_interroom', rights, 'межкомнатный близнец консьержу не нужен')
         self.assertNotIn('get_alive_parent_id', rights, 'верхняя роль: родитель — окно интерфейса, не агент')
 
     async def test_builds(self):
@@ -93,8 +94,6 @@ SKILL_AUTHOR = os.path.join(SOURCE_DIR, '.roles', 'skill_author.md')
 #: Обязательные строки мира (ТЗ контракта вызова §6, решения владельца 03.11) — проза ролей, пробелы схлопнуты.
 END_OF_TURN = ('A reply of yours without a tool call ends your turn: you sleep until a new message comes. To an agent '
                'you speak only with send_message; plain text is seen by the human only.')
-#: У роли, у которой есть только межкомнатный близнец (навык `roles` §4), — его имя.
-END_OF_TURN_TWIN = END_OF_TURN.replace('send_message;', 'send_message_interroom;')
 SENDER = 'A message from another agent starts with "From: <id>"; a message without it is from the human.'
 MOUNTS = ('/mnt/feed — attachments of the feed that called you, read only; /mnt/results — what you put there comes '
           'back to you as an attachment; /mnt/temp — vanishes together with the tool call.')
@@ -115,7 +114,7 @@ class StockProseTest(RolesStandCase):
 
     async def test_concierge_knows_the_world(self):
         prose = self.prose(CONCIERGE)
-        for line in (END_OF_TURN_TWIN, SENDER, MOUNTS, '## Status', '## Evidence', '## Artifacts'):
+        for line in (END_OF_TURN, SENDER, MOUNTS, '## Status', '## Evidence', '## Artifacts'):
             self.assertIn(line, prose)
         for key in OLD_REPORT_KEYS:
             self.assertNotIn(key, prose)

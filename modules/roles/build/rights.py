@@ -113,8 +113,9 @@ async def right_async(ctx, right, info, language, kept, missing_owners, *, lod=1
         if name in known:
             text = await descriptions.render_async(ctx, info, info.describe_argument(name, language), name, trees,
                                                    missing_owners, **detail)
-            if name in trees:
-                text = f'{text}\n{label}{trees[name].prose(language)}'
+            prose = trees[name].prose(language) if name in trees else ''
+            if prose:                           # пустая проза законна (ТЗ «Порядок 04.11» §7): без хвоста
+                text = f'{text}\n{label}{prose}'
             entry['description'] = text
         if 'constraint' in spec:
             entry['constraint'] = (_constraint_text(ctx, trees[name], spec['constraint']) if name in trees
