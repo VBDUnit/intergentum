@@ -42,6 +42,7 @@ MODULE_ONLY = (
     'meta_raw_door_in_modules', 'globals_segment_outside_acts', 'identity_outside_action_context',
     'json_outside_protocol', 'base64_outside_protocol',
     'remote_control_shape', 'public_call_argument', 'remote_control_kept',
+    'pause_aware_listed', 'pause_aware_list_current',
 )
 
 

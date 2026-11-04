@@ -8,7 +8,7 @@ import shutil
 import tempfile
 
 from tests.base import FmaosTestCase
-from tools.lint import core, rules_assertions
+from tools.lint import core, rules_roles_skills
 
 ROLE = """---
 # SPDX-License-Identifier: CC-BY-4.0
@@ -46,7 +46,7 @@ class InterroomTwinsTest(FmaosTestCase):
             stream.write(text)
 
     def found(self):
-        return sorted((v.rel, v.line, v.rule.level) for v in rules_assertions.check_twins(self.root, ()))
+        return sorted((v.rel, v.line, v.rule.level) for v in rules_roles_skills.check_twins(self.root, ()))
 
     def test_the_pair_is_a_hint_on_the_plain_tool_line(self):
         self.write('modules/demo/.roles/demo.md', ROLE)

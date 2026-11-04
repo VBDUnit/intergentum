@@ -7056,6 +7056,11 @@ tools:
                                           assert: num.is_finite_in_range
                                           min: 0
                                           max: 0
+      format:
+        constraint: |
+          assert: str.value_in
+          values: [wav, copy]
+          case_sensitive: true
       dest:
         constraint: |
           assert: bool.at_least_n
@@ -7080,7 +7085,7 @@ tools:
                     assert: str.ends_with
                     suffix: " "
                 - assert: path.ext_in
-                  list: "wav;wave"
+                  list: "wav;wave;aac;mp3;opus;ogg;flac"
                 - assert: bool.at_least_n
                   n: 1
                   inners:

@@ -2,8 +2,10 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд модуля ролей, часть «стоковые роли» (навык `roles` §11–§12): стоковая роль `concierge` — файл роли по
 формату; права — ровно на тулы консьержа, у каждого права ограничены все аргументы тула (имена — по регистрациям
-тулов); каждое ограничение — дерево движка ядра; конвенция ролей соблюдена (узнать родителя, писать предку и
-потомку). Консьерж модель субагентам не выбирает: `provider`, `model`, `generation_params` у него не разрешены."""
+тулов); каждое ограничение — дерево движка ядра; писать консьерж может только вниз — обычным `send_message` «мой
+потомок» (решения владельца 04.11: он верхняя роль, родитель — окно интерфейса; комната-ребёнок — жилец его комнаты,
+письмо доходит до её корня, межкомнатный близнец не нужен). Конвенцию ролей судит
+линтер ролей и навыков (`tests/lint/test_role_convention.py`). Консьерж модель субагентам не выбирает: `provider`, `model`, `generation_params` у него не разрешены."""
 import os
 
 from tests.stand.roles._support import SOURCE_DIR, RolesStandCase
@@ -16,8 +18,6 @@ EXPECTED = {
     'create_agent': {'role', 'task', 'attachments', 'additional_roles'},
     'create_agent_room': {'role', 'task', 'attachments', 'additional_roles', 'isolation'},
     'send_message': {'target_activity_id', 'text', 'chunks', 'variants'},
-    'send_message_interroom': {'target_activity_id', 'text', 'chunks', 'variants', 'wait_ack_sec'},
-    'get_alive_parent_id': {'agents', 'tools'},
     'list_descendants': {'max_generations', 'agents', 'tools', 'rooms'},
     'ask_user': {'question', 'variants'},
     'finish_task': {'answer'},
@@ -72,25 +72,22 @@ class ConciergeRoleTest(RolesStandCase):
                                                                         strict=True)
                     self.assertEqual(tree.issues, (), f'{right["tool"]}.{name}: {tree.issues}')
 
-    async def test_convention_up_and_down(self):
+    async def test_writes_only_down(self):
         rights = {right['tool']: right for right in self.role().tools}
-        up_and_down = rights['send_message']['arguments']['target_activity_id']['constraint']
-        self.assertIn('activity.is_ancestor_of_caller', up_and_down)
-        self.assertIn('activity.is_descendant_of_caller', up_and_down)
-        into_rooms = rights['send_message_interroom']['arguments']['target_activity_id']['constraint']
-        self.assertIn('activity.is_descendant_of_caller', into_rooms)
-        self.assertIn('across_rooms: true', into_rooms, 'субагент в своей комнате — сквозь комнаты, только вниз')
-        self.assertIn('get_alive_parent_id', rights)
+        down = rights['send_message']['arguments']['target_activity_id']['constraint']
+        self.assertIn('activity.is_descendant_of_caller', down)
+        self.assertNotIn('activity.is_ancestor_of_caller', down, 'предок консьержа — окно: писать ему незачем')
+        self.assertNotIn('across_rooms', down, 'комната-ребёнок — жилец его комнаты: сквозь комнаты не нужно')
+        self.assertNotIn('send_message_interroom', rights, 'межкомнатный близнец консьержу не нужен')
+        self.assertNotIn('get_alive_parent_id', rights, 'верхняя роль: родитель — окно интерфейса, не агент')
 
-    async def test_builds_without_a_convention_warning(self):
+    async def test_builds(self):
         # Стенд перед каждым тестом очищает `.roles` модуля ролей — стоковая роль кладётся туда, как в поставке. Базовых
         # тулов и инференса на стенде нет: о праве на незарегистрированный тул модуль ролей честно предупреждает.
         self.allow_loud('roles.unknown_tool_in_role')
         with open(CONCIERGE, encoding='utf-8') as stream:
             self.put_role('concierge.md', stream.read(), folder=self.own_shelf)
-        await self.call_async('roles_build', 'concierge')
-        loud = [n.payload for n in self.notifications(self.kernel, code='roles.convention')]
-        self.assertEqual(loud, [], str(loud)[:1500])
+        self.assertTrue(await self.call_async('roles_build', 'concierge'))
 
 
 SKILL_AUTHOR = os.path.join(SOURCE_DIR, '.roles', 'skill_author.md')

@@ -551,6 +551,20 @@ def percent_decode(text):
     return out.decode("utf-8", "replace")
 
 
+def wml_page_field(cached="1"):
+    """Поле номера страницы WordprocessingML (§17.16.18) — прогоны абзаца:
+    begin, инструкция PAGE, separate, ЗАПАСЁННОЕ значение, end. Без
+    separate и значения Word показывает код поля «{ PAGE }», пока его не
+    обновят; запасённое значение — то, что Word видит до пересчёта (свой
+    номер он ставит сам на каждой странице, отрисовка — тоже). Одно
+    представление на семейство: microooxml и microdocx."""
+    return ('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+            '<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>'
+            '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+            '<w:r><w:t>%s</w:t></w:r>'
+            '<w:r><w:fldChar w:fldCharType="end"/></w:r>' % xml_escape(cached))
+
+
 def short_int(raw, maxlen=20):
     """`int(str(raw).strip())` с проверкой ШИРИНЫ ПОЛЯ по схеме (канон §25).
 
@@ -9516,6 +9530,22 @@ def _prop_value(prop):
     return prop
 
 
+def _first_line_indent(levels):
+    """Отступ первой строки: firstLine и hanging разрешаются каждый своей
+    цепочкой (firstLine="0" стиля абзаца не снимает висячий отступ уровня
+    списка — так рисует Word), но действует один: при заданном hanging
+    firstLine не действует (§17.3.1.12: атрибуты взаимоисключающи, при
+    обоих firstLine игнорируется). Иначе firstLine=709 умолчаний документа
+    складывался с висячим отступом списка, и пункт начинался красной
+    строкой."""
+    first = first_set(*[lvl.ind_first for lvl in levels])
+    hang = first_set(*[lvl.ind_hanging for lvl in levels])
+    hanging = hang.value if hang.is_set else 0
+    if hanging:
+        return 0, hanging
+    return (first.value if first.is_set else 0), hanging
+
+
 def resolve_para_props(direct, ctx, numbering_props=None):
     """Свойства абзаца -> разрешённые значения.
 
@@ -9561,8 +9591,7 @@ def resolve_para_props(direct, ctx, numbering_props=None):
     out.align = pick("align", AppDefaults.ALIGN)
     out.ind_left = pick("ind_left", 0)
     out.ind_right = pick("ind_right", 0)
-    out.ind_first = pick("ind_first", 0)
-    out.ind_hanging = pick("ind_hanging", 0)
+    out.ind_first, out.ind_hanging = _first_line_indent(levels)
     out.space_before = pick("space_before", app.space_before)
     out.space_after = pick("space_after", app.space_after)
     out.space_before_auto = bool(pick("space_before_auto", False))

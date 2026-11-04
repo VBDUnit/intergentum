@@ -455,7 +455,8 @@ class AssertionNode:
             if isinstance(value, AssertionNode):
                 params[name] = value.prose(language)
             elif isinstance(value, tuple) and value and all(isinstance(item, AssertionNode) for item in value):
-                params[name] = tuple(item.prose(language) for item in value)
+                # Пустая проза узла законна (ТЗ «Порядок 04.11» §7): такой узел выпадает из склейки составного.
+                params[name] = tuple(text for text in (item.prose(language) for item in value) if text)
             elif isinstance(value, ArgumentRef):
                 params[name] = f'значение аргумента «{value.name}»' if language == RUSSIAN else f'argument «{value.name}»'
             elif isinstance(value, (LiveTemplate, bytes)):

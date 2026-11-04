@@ -39,8 +39,15 @@ function writeOpen(v) { saveValue(KEY, v); }
 // запись кадра (объект из воркера) или ответа fs_list (кортеж) → одна форма
 // запечатанная папка (флаг 8, описание папки) — не раскрывается; свой значок приходит только в слепке кадров
 const SEALED = 8;
-const fromTuple = (e) => ({ id: e[0], parent: e[1], kind: e[2], name: e[3], size: e[4], ctime: e[5], mtime: e[6], flags: e[7], more: 0,
-  dir: DIR_KINDS.has(e[2]) && !((e[7] | 0) & SEALED), sealed: ((e[7] | 0) & SEALED) !== 0 });
+// Строка листинга без номера записи (письмо сессии модуля файлов 04.11): файл на диске есть, а модель дерева о нём ещё не
+// знает (номер дают события наблюдателя). Не выбрасываем — показываем «призраком»: подписан, не открывается и не
+// раскрывается (access: false), id — строка, а не номер модуля файлов.
+const fromTuple = (e) => {
+  const ghost = typeof e[0] !== 'number';
+  return { id: ghost ? `ghost:${e[1]}:${e[3]}` : e[0], parent: e[1], kind: e[2], name: e[3], size: e[4], ctime: e[5], mtime: e[6],
+    flags: e[7], more: 0, dir: !ghost && DIR_KINDS.has(e[2]) && !((e[7] | 0) & SEALED), sealed: ((e[7] | 0) & SEALED) !== 0,
+    ...(ghost ? { ghost: true, access: false } : {}) };
+};
 
 export function createFilesState(mirror, commands) {
   const M = mirror.files;
@@ -96,13 +103,23 @@ export function createFilesState(mirror, commands) {
       return out;
     });
   }
+  // Живой ответ и слепок вместе (письмо сессии модуля файлов 04.11): запись, которая есть в кадре папки и которой нет в
+  // ответе, видна, пока следующее уточнение не скажет иначе (ответ мог быть снят до её появления); «призрак» ответа,
+  // который кадр уже знает по имени, — уступает записи кадра.
+  function merged(liveEntries, snap) {
+    if (!snap) return liveEntries;
+    const ids = new Set(liveEntries.map((e) => e.id)), names = new Set(snap.entries.map((e) => e.name));
+    const out = liveEntries.filter((e) => !(e.ghost && names.has(e.name)));
+    for (const e of snap.entries) if (!ids.has(e.id)) out.push(e);
+    return out;
+  }
   function entriesOf(id) {
     const ex = extra.entriesOf(id);
     if (ex) return ex;
     const snap = M.dirs.get(id) || null;
     const L = live ? liveLists.get(id) : null;
     if (!snap && !L) return { entries: [], more: 0, loading: live && pending.has(id), error: errors.get(id) || null, unknown: true };
-    const entries = L ? withLooks(L.entries, snap) : snap.entries;
+    const entries = L ? withLooks(merged(L.entries, snap), snap) : snap.entries;
     return { entries, more: L ? 0 : snap.more, loading: live && pending.has(id) && !L, error: errors.get(id) || null, unknown: false };
   }
 
@@ -117,7 +134,7 @@ export function createFilesState(mirror, commands) {
     if (!live) return;
     if (r.status === 'done' && r.value) {
       const entries = (r.value.entries || []).map(fromTuple);
-      remember(entries);
+      remember(entries.filter((e) => !e.ghost));
       liveLists.set(id, { entries, at: performance.now() });
       errors.delete(id);
     } else if (r.reason === 'unavailable') {
@@ -203,7 +220,8 @@ export function createFilesState(mirror, commands) {
     for (const id of f.dirs) {
       const d = M.dirs.get(id);
       if (d) remember(d.entries);
-      if (live && liveLists.has(id)) { stale.add(id); schedule(); }
+      // уточнённая или уточняемая: кадр, пришедший, пока ответ в пути, ответ уже не учтёт — переспросить после него
+      if (live && (liveLists.has(id) || pending.has(id))) { stale.add(id); schedule(); }
     }
     for (const id of f.gone) { if (!liveLists.has(id)) errors.delete(id); }
     syncWatch();

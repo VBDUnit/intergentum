@@ -92,7 +92,7 @@ class SkillsStandCase(ToolsAsyncContractCase):
         self.addAsyncCleanup(self.kernel.kernel_shutdown_async)
         self.room_id, self.root = self.room(self.kernel)
         self._last, self._finished = {}, {}
-        self._loud_allowed = {'roles.convention'}
+        self._loud_allowed = set()
         self.subscribe(self.kernel, BEFORE_DELETE, self._keep_last, module='stand-last')
         self.subscribe(self.kernel, TOOL_FINISHED, self._keep_finished, module='stand-finished')
         await self.settle()

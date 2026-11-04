@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Тулы подсказок (арх §7, §7а, §7б): один «себе» (`reminder` с операцией — решение владельца 04.11) и четыре «для
-другой активности» под прямым разрешением.
+"""Тулы подсказок (арх §7, §7а, §7б): «себе» — `reminder` с операцией (решение владельца 04.11), «другому агенту» —
+`reminder_for` с операцией под прямым разрешением (ТЗ «Порядок 04.11» §2б).
 
 Тела зовут публичные функции модуля (`public/api.py`) напрямую — одна реализация. «Себе» — цель: агент, позвавший тул
 (эмиттер). Постановщик пишется в `hint.by` и у само-напоминаний — по нему мягкий кэп считает «поставленные этим агентом
-себе» (оператор и модули постановщика не пишут: кэп их не касается). Снапшот-контракт — рестарт; постановка (`reminder` с `set`, `set_reminder_for`)
+себе» (оператор и модули постановщика не пишут: кэп их не касается). Снапшот-контракт — рестарт; постановка (`set` у `reminder` и `reminder_for`)
 сверяет: такая же декларация от того же постановщика уже есть — не дублирует."""
 import dataclasses
 
@@ -105,81 +105,50 @@ def _given(value):
     return value is not None and (not isinstance(value, str) or value.strip() != '')
 
 
-async def reminder(operation, declaration_id=None, text=None, every=None, scope=None, times=None):
-    agent = caller_agent()
-    if agent is None:
-        return texts.refusal('no_agent')
+def _operate(agent, by, operation, passed, *, target):
+    """Общее тело `reminder` и `reminder_for`: разбор операции и её аргументов → поставить, изменить, снять, список.
+    `target` — чужой агент (отказы и `scope` — для чужого: только me)."""
+    choices = OPERATION_ARGUMENTS_FOR if target else OPERATION_ARGUMENTS
     chosen = (operation or '').strip().casefold()
-    if chosen not in OPERATION_ARGUMENTS:
-        return texts.refusal('bad_operation', value=operation)
-    passed = {'declaration_id': declaration_id, 'text': text, 'every': every, 'scope': scope, 'times': times}
-    extra = [name for name, value in passed.items() if _given(value) and name not in OPERATION_ARGUMENTS[chosen]]
+    if chosen not in choices:
+        return texts.refusal('bad_operation_for' if target else 'bad_operation', value=operation)
+    extra = [name for name, value in passed.items() if _given(value) and name not in choices[chosen]]
     if extra:
+        if not choices[chosen]:
+            return texts.refusal('extra_arguments_none', operation=chosen, names=', '.join(extra))
         return texts.refusal('extra_arguments', operation=chosen, names=', '.join(extra),
-                             allowed=', '.join(OPERATION_ARGUMENTS[chosen]))
-    if not _given(declaration_id):
+                             allowed=', '.join(choices[chosen]))
+    if chosen == OPERATION_LIST:
+        return _listing(agent)
+    scope = passed['scope']
+    if target and _given(scope) and scope.strip() != prose.SCOPE_ME:
+        return texts.refusal('scope_me_only')
+    if not _given(passed['declaration_id']):
         if chosen == OPERATION_REMOVE:
-            return texts.refusal('need_declaration')
-        if not _given(every):
+            return texts.refusal('need_declaration_for' if target else 'need_declaration')
+        if not _given(passed['every']):
             return texts.refusal('need_every')
-        return _set(agent, agent.id, text, every, scope, times)
-    item, refusal = _own(agent, declaration_id)
+        return _set(agent, by, passed['text'], passed['every'], prose.SCOPE_ME if target else scope, passed['times'],
+                    target_phrase=target or None)
+    item, refusal = _own(agent, passed['declaration_id'])
     if refusal is not None:
         return refusal
     if item is None:
-        return texts.refusal('not_found', id=declaration_id)
+        if target:
+            return texts.refusal('not_found_target', id=passed['declaration_id'], target=agent.id.value)
+        return texts.refusal('not_found', id=passed['declaration_id'])
     if chosen == OPERATION_REMOVE:
         api.hints_remove_declaration(agent.id, item.message.id)
         return texts.text('removed', id=item.message.id.value)
-    return _change(agent, item, text, every, scope, times)
+    return _change(agent, item, passed['text'], passed['every'], None if target else scope, passed['times'])
 
 
-# --- другой активности (арх §7б) ---
-
-
-async def set_reminder_for(target_activity_id, text, every, scope=None, times=None):
-    target, caller, refusal = target_in_room(target_activity_id)
-    if refusal is not None:
-        return refusal
-    if scope is not None and scope.strip() and scope.strip() != prose.SCOPE_ME:
-        return texts.refusal('scope_me_only')
-    return _set(target, caller.id, text, every, prose.SCOPE_ME, times, target_phrase=True)
-
-
-async def remove_reminder_for(target_activity_id, declaration_id):
-    target, _caller, refusal = target_in_room(target_activity_id)
-    if refusal is not None:
-        return refusal
-    item, refusal = _own(target, declaration_id)
-    if refusal is not None:
-        return refusal
-    if item is None:
-        return texts.refusal('not_found_target', id=declaration_id, target=target.id.value)
-    api.hints_remove_declaration(target.id, item.message.id)
-    return texts.text('removed', id=item.message.id.value)
-
-
-async def change_reminder_for(target_activity_id, declaration_id, text=None, every=None, times=None):
-    target, _caller, refusal = target_in_room(target_activity_id)
-    if refusal is not None:
-        return refusal
-    item, refusal = _own(target, declaration_id)
-    if refusal is not None:
-        return refusal
-    if item is None:
-        return texts.refusal('not_found_target', id=declaration_id, target=target.id.value)
-    return _change(target, item, text, every, None, times)
-
-
-async def list_reminders_for(target_activity_id):
-    target, _caller, refusal = target_in_room(target_activity_id)
-    if refusal is not None:
-        return refusal
+def _listing(agent):
     lines = []
-    for entry in api.hints_list_declarations(target.id):
+    for entry in api.hints_list_declarations(agent.id):
         if not entry['own']:
             origin = texts.text('origin_inherited', feed=entry['feed'])
-        elif entry['by'] and entry['by'] != target.id.value:
+        elif entry['by'] and entry['by'] != agent.id.value:
             origin = texts.text('origin_by', by=entry['by'])
         else:
             origin = texts.text('origin_own')
@@ -187,6 +156,30 @@ async def list_reminders_for(target_activity_id):
                                                   int(entry['every'].split()[0]), entry['times'], entry['text']))
         lines.append(texts.text('list_item', id=entry['id'], origin=origin, prose=rendered))
     return '\n'.join(lines) or texts.text('none')
+
+
+async def reminder(operation, declaration_id=None, text=None, every=None, scope=None, times=None):
+    agent = caller_agent()
+    if agent is None:
+        return texts.refusal('no_agent')
+    passed = {'declaration_id': declaration_id, 'text': text, 'every': every, 'scope': scope, 'times': times}
+    return _operate(agent, agent.id, operation, passed, target=False)
+
+
+# --- другой активности (арх §7б; ТЗ «Порядок 04.11» §2б: один тул с операцией) ---
+
+OPERATION_LIST = 'list'
+#: У чужого агента — ещё список (себе он не нужен: декларации видны в своей ленте).
+OPERATION_ARGUMENTS_FOR = dict(OPERATION_ARGUMENTS, **{OPERATION_LIST: ()})
+
+
+async def reminder_for(target_activity_id, operation, declaration_id=None, text=None, every=None, scope=None,
+                       times=None):
+    target, caller, refusal = target_in_room(target_activity_id)
+    if refusal is not None:
+        return refusal
+    passed = {'declaration_id': declaration_id, 'text': text, 'every': every, 'scope': scope, 'times': times}
+    return _operate(target, caller.id, operation, passed, target=True)
 
 
 # --- дескрипторы ---
@@ -241,36 +234,25 @@ REMINDER = dict(
     group=GROUP, required=False, default_timeout=DEFAULT_TIMEOUT)
 _DIRECT = {'ru': ' Требует прямого разрешения в роли; работает только внутри твоей комнаты.',
            'en': ' Needs a direct right in the role; works only inside your room.'}
-SET_REMINDER_FOR = dict(
-    name='set_reminder_for',
-    description={'ru': 'Поставить напоминание другому агенту твоей комнаты — если он раз за разом забывает что-то '
-                       'важное; он увидит декларацию и кто её поставил. Чем больше у него напоминаний, тем чаще отказ '
-                       '«не запаривай его».' + _DIRECT['ru'],
-                 'en': 'Set a reminder for another agent of your room — when it keeps forgetting something important; '
-                       'it sees the declaration and who set it. The more reminders it has, the more often the answer '
-                       'is "do not overload it".' + _DIRECT['en']},
-    arguments=(_TARGET, _TEXT, _EVERY, argument('scope', 'только me', 'only me', optional=True), _TIMES),
-    group=GROUP_ADMIN, required=False, meta=ONLY_DIRECT, default_timeout=DEFAULT_TIMEOUT)
-REMOVE_REMINDER_FOR = dict(
-    name='remove_reminder_for',
-    description={'ru': 'Снять напоминание другого агента твоей комнаты по id декларации.' + _DIRECT['ru'],
-                 'en': 'Remove a reminder of another agent of your room by the declaration id.' + _DIRECT['en']},
-    arguments=(_TARGET, _DECLARATION), group=GROUP_ADMIN, required=False, meta=ONLY_DIRECT,
-    default_timeout=DEFAULT_TIMEOUT)
-CHANGE_REMINDER_FOR = dict(
-    name='change_reminder_for',
-    description={'ru': 'Изменить напоминание другого агента твоей комнаты по id декларации.' + _DIRECT['ru'],
-                 'en': 'Change a reminder of another agent of your room by the declaration id.' + _DIRECT['en']},
-    arguments=(_TARGET, _DECLARATION, argument('text', 'новый текст', 'new text', optional=True),
-               argument('every', 'новая частота', 'new frequency', optional=True), _TIMES),
-    group=GROUP_ADMIN, required=False, meta=ONLY_DIRECT, default_timeout=DEFAULT_TIMEOUT)
-LIST_REMINDERS_FOR = dict(
-    name='list_reminders_for',
-    description={'ru': 'Список напоминаний, действующих на другого агента твоей комнаты: свои, поставленные кем-то, '
-                       'унаследованные.' + _DIRECT['ru'],
-                 'en': 'The reminders acting on another agent of your room: its own, set by someone, inherited.'
+REMINDER_FOR = dict(
+    name='reminder_for',
+    description={'ru': 'Напоминания другому агенту твоей комнаты — если он раз за разом забывает что-то важное. '
+                       'operation=set — поставить (с declaration_id — изменить), remove — снять по declaration_id, list '
+                       '— какие напоминания на него действуют (свои, поставленные кем-то, унаследованные). Он видит '
+                       'декларацию и кто её поставил. Чем больше у него напоминаний, тем чаще отказ «не запаривай его».'
+                       + _DIRECT['ru'],
+                 'en': 'Reminders for another agent of your room — when it keeps forgetting something important. '
+                       'operation=set — set one (with declaration_id — change it), remove — remove by declaration_id, '
+                       'list — which reminders act on it (its own, set by someone, inherited). It sees the declaration '
+                       'and who set it. The more reminders it has, the more often the answer is "do not overload it".'
                        + _DIRECT['en']},
-    arguments=(_TARGET,), group=GROUP_ADMIN, required=False, meta=ONLY_DIRECT, default_timeout=DEFAULT_TIMEOUT)
+    arguments=(_TARGET,
+               argument('operation', 'set — поставить или изменить; remove — снять; list — список',
+                        'set — set or change; remove — remove; list — list'),
+               argument('declaration_id', 'id декларации — для изменения и снятия', 'declaration id — to change or '
+                        'remove', optional=True),
+               dataclasses.replace(_TEXT, optional=True), dataclasses.replace(_EVERY, optional=True),
+               argument('scope', 'только me', 'only me', optional=True), _TIMES),
+    group=GROUP_ADMIN, required=False, meta=ONLY_DIRECT, default_timeout=DEFAULT_TIMEOUT)
 
-TOOLS = ((REMINDER, reminder), (SET_REMINDER_FOR, set_reminder_for), (REMOVE_REMINDER_FOR, remove_reminder_for),
-         (CHANGE_REMINDER_FOR, change_reminder_for), (LIST_REMINDERS_FOR, list_reminders_for))
+TOOLS = ((REMINDER, reminder), (REMINDER_FOR, reminder_for))

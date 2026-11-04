@@ -99,6 +99,30 @@ s = mv.open(source, video=0, audio=0, subtitles=0, options=None, being=None)
 Звук: `s.audio.read(a, b)`, `s.audio.chunks(a, b, seconds=0.1)`,
 `sample_rate`, `channels`, `sample_format`. Звук кадра — ровно его интервал.
 
+Звук «как есть» — `s.audio_file(start=None, end=None)`: дорожка самостоятельным
+файлом в своём кодеке, без декодирования и перекодирования. Работает в обоих
+режимах звука и без microaudio.
+
+```python
+f = s.audio_file()                     # или audio_file(10, 20): отрезок по границам пакетов
+open("track." + f.extension, "wb").writelines(f.chunks())   # части по ~1 МБ
+```
+
+| кодек | файл | `mime` | `extension` |
+|---|---|---|---|
+| AAC | ADTS (заголовок на кадр из AudioSpecificConfig) | `audio/aac` | `aac` |
+| MP3 | кадры подряд | `audio/mpeg` | `mp3` |
+| Opus | Ogg Opus (OpusHead, OpusTags, гранулы; обрезка конца — по контейнеру) | `audio/ogg` | `opus` |
+| FLAC | `fLaC` + метаданные + кадры | `audio/flac` | `flac` |
+| PCM | WAV | `audio/wav` | `wav` |
+| прочее (Vorbis, AC-3, ...), звук из TS | `UnsupportedError` «audio codec X is not exported as a file» | | |
+
+Поля `AudioFile`: `codec`, `mime`, `extension`, `sample_rate`, `channels`,
+`start`, `end` (фактические границы по пакетам), `packets`; `chunks(size=1 МБ)`
+перебирается сколько угодно раз, пока сессия открыта. AAC и MP3 файлом длиннее
+дорожки на задержку кодера (ADTS и голый MP3 обрезку не хранят) — до двух кадров
+кодека. Асинхронно: `f = await s.audio_file()`, `async for c in f.chunks(): ...`.
+
 Субтитры: `s.subtitles.cues(a, b)`, `s.subtitles.at(t)`.
 
 Асинхронно — те же методы с `await`:
@@ -114,7 +138,7 @@ async with mv.open_async("film.mp4") as s:
 
 ```python
 mv.Options(backend="auto", parallel="auto", workers=None, exact_seek=True,
-           window=None, multiplier=1.0, matrix="auto")
+           window=None, multiplier=1.0, matrix="auto", audio="decode")
 ```
 
 | | |
@@ -126,6 +150,8 @@ mv.Options(backend="auto", parallel="auto", workers=None, exact_seek=True,
 | `window` | сколько последних кадров держать для шага назад; `None` — по бюджету памяти, 4–16 |
 | `multiplier` | рычаг защиты для честной ненормально тяжёлой работы (0–1000) |
 | `matrix` | цветовая матрица кадров, когда поток её не задал: `"auto"` — по высоте (выше 576 строк — BT.709, как у плееров), `"bt601"` / `"bt709"` — как задано (OpenCV и swscale берут BT.601). Откуда матрица — `VideoFormat.matrix_source`: `"stream"` или `"guessed"` |
+
+| `audio` | `"decode"` — звук отсчётами через microaudio (если её даёт дверь); `"as_is"` — звук не декодируется вовсе: `s.audio` нет, дорожка доступна только файлом через `s.audio_file()` (библиотека звука не нужна) |
 
 Результат не зависит ни от `backend`, ни от `parallel`: кадры одинаковы байт в байт.
 
@@ -162,7 +188,8 @@ DecodeError                     общий предок
 | интерлейс (PAFF, MBAFF) | видео — «не поддержано» |
 | потоки без IDR | «не поддержано» |
 | VP8, VP9, AV1, HEVC | «не поддержано»; звук из таких файлов читается |
-| Vorbis, AC-3, E-AC-3, DTS | «не поддержано» (зависит от microaudio) |
+| Vorbis, AC-3, E-AC-3, DTS | «не поддержано» (зависит от microaudio); файлом «как есть» — тоже нет |
+| звук в TS / M2TS | дорожка видна в `info`, пакеты звука не читаются |
 | картиночные субтитры (PGS, VobSub, DVB) | «не поддержано» |
 | 10 бит, 4:2:2, 4:4:4, SP/SI-слайсы, FMO | «не поддержано» |
 | `pic_order_cnt_type = 1` | порядок показа выводится приближённо |

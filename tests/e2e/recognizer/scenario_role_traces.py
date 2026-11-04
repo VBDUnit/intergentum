@@ -44,9 +44,8 @@ def _module_set():
 
 class RoleTracesTest(TracesCase):
     TRACES_FILE = TRACES
-    #: Роли эталонов — данные канона, писаны до конвенции ролей 23.10 (вопросы вверх по лестнице): её мягкое
-    #: предупреждение здесь законно; саму конвенцию проверяет стенд ролей (`scenario_convention.py`).
-    ALLOWED_LOUD = ('roles.convention',)
+    #: Конвенцию ролей судит линтер ролей и навыков по файлам репозитория (решение владельца 04.11), не сборка.
+    ALLOWED_LOUD = ()
 
     async def asyncSetUp(self):
         trace = scenario_traces._traces(TRACES)[self._testMethodName[len('test_'):]]

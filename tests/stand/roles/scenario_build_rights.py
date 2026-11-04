@@ -33,6 +33,18 @@ class BuildRightsTest(RolesStandCase):
         self.assertEqual(document['tool'], 'shelf_read')
         self.assertIn('Known files: 7', document['description'], 'описание с подстановкой владельца')
 
+    async def test_a_silent_constraint_has_no_tail(self):
+        """ТЗ «Порядок 04.11» §7: у «всегда верно» проза пуста — хвоста «Constraint:» в описании аргумента нет; у
+        настоящего ограничения он есть."""
+        [silent] = await self.build([READ])
+        arguments = self.kernel.kernel_parse_strict_yaml_non_atomic(text(silent))[0]['arguments']
+        self.assertNotIn('Constraint:', arguments['path']['description'])
+        bounded = {'tool': 'shelf_read', 'arguments': {'path': {
+            'constraint': 'assert: str.length_in_range\nmin: 1\nmax: 1992\n'}}}
+        [spoken] = await self.build([bounded])
+        arguments = self.kernel.kernel_parse_strict_yaml_non_atomic(text(spoken))[0]['arguments']
+        self.assertIn('Constraint:', arguments['path']['description'])
+
     async def test_weak_rights(self):
         [message] = await self.build([READ], False)
         self.assertIs(meta(message, 'extended_tool'), True)

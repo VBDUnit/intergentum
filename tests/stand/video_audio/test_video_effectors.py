@@ -22,9 +22,13 @@ class VideoEffectorsStand(VideoAudioStandCase):
         out = await self.effector('converter_video_x_matroska_extract').invoke_async(
             self.golden('video.mkv', 'video/x-matroska'))
         kinds = [chunk.type_hint for chunk in out]
-        self.assertTrue(kinds[0].startswith('audio/pcm_'), kinds)
+        self.assertIn(kinds[0], ('audio/aac', 'audio/mpeg', 'audio/ogg', 'audio/flac', 'audio/wav'),
+                      'звук из видео — как есть, чанком своего кодека (решение владельца 03.11)')
         self.assertEqual(kinds[-1], 'text/plain')
-        self.assertAlmostEqual(self.pcm.info(out[0])['duration_ms'], 4000.0, delta=100.0)
+        fmt = {'audio/aac': 'aac', 'audio/mpeg': 'mpeg', 'audio/ogg': 'ogg', 'audio/flac': 'flac',
+               'audio/wav': 'wav'}[kinds[0]]
+        raw = await self.effector(f'decoder_audio_{fmt}').invoke_async(out[0])
+        self.assertAlmostEqual(self.pcm.info(raw)['duration_ms'], 4000.0, delta=100.0)
         self.assertIn('Hello', out[-1].text)
 
     async def test_extract_with_images(self):
@@ -33,7 +37,7 @@ class VideoEffectorsStand(VideoAudioStandCase):
             self.golden('video.mkv', 'video/x-matroska'), {'with_images': True, 'max_images': 3})
         kinds = [chunk.type_hint for chunk in out]
         self.assertEqual(kinds[0], 'image/bgra8', kinds)
-        self.assertTrue(kinds[1].startswith('audio/pcm_'), kinds)
+        self.assertTrue(kinds[1].startswith('audio/'), kinds)
         self.assertEqual(kinds[-1], 'text/plain')
         found, bounds = out[0].meta.find_visible('images.frame_bounds')
         self.assertTrue(1 <= len(bounds) <= 3, bounds)

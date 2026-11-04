@@ -8,7 +8,7 @@ import shutil
 import tempfile
 
 from tests.base import FmaosTestCase
-from tools.lint import rules_assertions
+from tools.lint import rules_roles_skills
 
 HEADER = '<!-- SPDX-License-Identifier: CC-BY-4.0 -->\n'
 ROLE = """---
@@ -45,7 +45,7 @@ class DangerousAssertionsTest(FmaosTestCase):
         return path
 
     def found(self):
-        return sorted((v.rel, v.line) for v in rules_assertions.check_rights(self.root, ()))
+        return sorted((v.rel, v.line) for v in rules_roles_skills.check_rights(self.root, ()))
 
     def test_rights_files_of_every_kind_are_refused(self):
         self.write('modules/demo/.roles/demo.md', ROLE)
@@ -82,17 +82,17 @@ class DangerousAssertionsTest(FmaosTestCase):
 
     def test_the_name_is_matched_as_a_whole_word(self):
         names = {'const.true': 'w'}
-        self.assertEqual(rules_assertions.find('a: const.true\nb: const.trueish xconst.true const.true.x', names),
+        self.assertEqual(rules_roles_skills.find('a: const.true\nb: const.trueish xconst.true const.true.x', names),
                          [(1, 3, 'const.true')])
 
     def test_the_warning_travels_with_the_violation(self):
         self.write('modules/demo/.roles/demo.md', ROLE)
-        detail = rules_assertions.check_rights(self.root, ())[0].detail
+        detail = rules_roles_skills.check_rights(self.root, ())[0].detail
         self.assertIn('const.true', detail)
-        self.assertIn(rules_assertions.read_list()['const.true'], detail)
+        self.assertIn(rules_roles_skills.read_list()['const.true'], detail)
 
     def test_the_repository_list_parses_and_names_const_true(self):
-        self.assertIn('const.true', rules_assertions.read_list())
+        self.assertIn('const.true', rules_roles_skills.read_list())
 
     def test_a_malformed_list_line_is_a_refusal_with_its_number(self):
         broken = {
@@ -104,5 +104,5 @@ class DangerousAssertionsTest(FmaosTestCase):
             with self.subTest(case=case):
                 path = self.write('list.txt', '# комментарий\n\n' + text)
                 with self.assertRaises(ValueError) as caught:
-                    rules_assertions.read_list(path)
+                    rules_roles_skills.read_list(path)
                 self.assertIn(':3:', str(caught.exception))

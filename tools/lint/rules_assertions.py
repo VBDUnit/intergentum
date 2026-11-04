@@ -1,144 +1,156 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Опасные утверждения в правах на тулы (решение владельца 02.11): ограничение аргумента, которое не ограничивает
-ничего (`const.true`), выкидывает всю механику прав — проверку аргументов деревьями утверждений. Перечень опасных
-утверждений с предупреждениями — `tools/lint/data/dangerous_assertions.txt` (строка: имя, табуляция, предупреждение).
-На этапе разработки системы употребление — отказ; потом правило станет предупреждением.
+"""Утверждение без прозы — только по перечню (ТЗ «Порядок 04.11» §7; решение владельца 04.11).
 
-- `dangerous_assertion_in_rights` (по репозиторию): файлы прав модулей — роли (`.roles/*.md`) и навыки
-  (`.skills/**/*.md`). Права окна интерфейса (`.gui/rights/*.yaml`) правило не судит: человеку в окне можно всё
-  (решение владельца 03.11).
+Пустая проза утверждения законна (концепт 042: языки обязательны, текст может быть пустым): пустой узел выпадает из
+склейки составного, у дерева с пустой прозой модуль ролей не печатает хвост «Ограничение:». Но молчать может только
+то, что ничего не ограничивает: у настоящего ограничения проза нужна в причине отказа. Поэтому кому можно молчать —
+перечень документа двойного назначения `docs_ru/dev/silent_assertions.md` (арх 000): линтер читает его машинный раздел.
 
-Права, которые модуль выдаёт кодом (самовыдача тулом), правило не судит (поправка владельца 02.11: запрет — для ролей
-и навыков; тул и так волен делать кодом что угодно). В markdown судятся шапка роли и блоки кода (права и
-  их примеры), проза — нет: она вправе назвать опасное утверждение, объясняя запрет.
-
-- `interroom_twin_in_rights` (по репозиторию, подсказка): в одном файле прав есть права и на `X`, и на `X_interroom`
-  (решение владельца 04.11, навык `roles` §4: межкомнатный близнец покрывает обычный — право на `X` лишнее, а
-  лишний тул топит модель). Подсказка, а не отказ: владелец просил предупреждать; строка — у права на обычный тул.
-
-Имя опознаётся целым словом: `const.true` — да, `const.trueish` и `xconst.true` — нет. Политики модулей (деревья отбора,
-а не права) правило не смотрит."""
+- `silent_assertion_listed` (по репозиторию): в коде ядра и модулей пустая проза, заданная строковыми литералами при
+  регистрации утверждения, — у утверждения не из перечня — отказ. Формы: вызов `proses(…)` / `prose(…)`, все
+  позиционные аргументы которого — пустые строки (имя утверждения — литерал `name=` или первый строковый литерал
+  объемлющего вызова); декоратор `leaf(имя, схема, ru, en)` / `composite(…)` с пустыми `ru` и `en`. Пустая проза,
+  вычисленная не литералом, линтеру не видна — её сторожит ревью. Битый перечень — отказ с адресом строки.
+"""
+import ast
 import os
-import re
 
-from tools.lint.core import LEVEL_HINT, MODULE_AREAS, Rule, Violation
+from tools.lint.core import AREA_KERNEL, AREA_MODULES, Rule, Violation
 
-SRC = ('решение владельца 02.11 (разбор трассы fir): ограничение аргумента права обязано ограничивать; перечень — '
-       'tools/lint/data/dangerous_assertions.txt; навык tool-rights')
-LIST_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'dangerous_assertions.txt')
-#: Файлы прав модулей: путь от папки модуля → подходит ли.
-RIGHTS_DIRS = ('.roles', '.skills')
-RIGHTS_SUFFIXES = ('.md', '.yaml', '.yml')
+SRC = ('ТЗ «Порядок 04.11» §7, решение владельца 04.11: утверждение без прозы — только по перечню '
+       'docs_ru/dev/silent_assertions.md (документ двойного назначения, арх 000)')
+#: Документ перечня от корня репозитория.
+LIST = 'docs_ru/dev/silent_assertions.md'
+HEADING = '## Перечень'
+#: Фабрики прозы из шаблонов (`kernel/rules/builtin/_base.py` и копии у модулей) и декораторы встроенных.
+PROSE_FACTORIES = ('proses', 'prose')
+DECORATORS = ('leaf', 'composite')
+AREAS = (AREA_KERNEL, AREA_MODULES)
 
 
-def read_list(path=LIST_FILE):
-    """Перечень → `{имя: предупреждение}`; строка не по форме — `ValueError` с номером (порча не пропускает молча)."""
-    found = {}
-    with open(path, encoding='utf-8') as stream:
-        for number, line in enumerate(stream, 1):
-            line = line.rstrip('\n')
-            if not line.strip() or line.startswith('#'):
-                continue
-            name, tab, warning = line.partition('\t')
-            if not tab or not name.strip() or not warning.strip() or name != name.strip():
-                raise ValueError(f'{path}:{number}: строка — «имя<TAB>предупреждение», получено {line!r}')
-            found[name] = warning.strip()
+class ListError(Exception):
+    """Перечень не найден или не разбирается: `(строка, причина)`."""
+
+    def __init__(self, line, reason):
+        super().__init__(reason)
+        self.line = line
+        self.reason = reason
+
+
+def read_list(root):
+    """Машинный раздел перечня → множество имён; сбой — `ListError`."""
+    path = os.path.join(root, LIST)
+    try:
+        with open(path, encoding='utf-8') as stream:
+            lines = stream.read().splitlines()
+    except FileNotFoundError:
+        raise ListError(1, f'перечень {LIST} не найден') from None
+    return parse_list(lines)
+
+
+def parse_list(lines):
+    headings = [index for index, line in enumerate(lines) if line.strip() == HEADING]
+    if len(headings) != 1:
+        raise ListError(1, f'заголовок «{HEADING}» должен быть ровно один, найдено {len(headings)}')
+    names = set()
+    for index in range(headings[0] + 1, len(lines)):
+        line = lines[index]
+        if line.startswith('#'):
+            break
+        if not line.strip():
+            continue
+        name, reason = _item(line)
+        if name is None:
+            raise ListError(index + 1, f'строка перечня — «- `имя` — почему (чьё решение, дата)», получено «{line}»')
+        if name in names:
+            raise ListError(index + 1, f'утверждение «{name}» в перечне дважды')
+        names.add(name)
+    return names
+
+
+def _item(line):
+    if not line.startswith('- `'):
+        return None, None
+    end = line.find('`', 3)
+    name = line[3:end] if end > 3 else ''
+    rest = line[end + 1:] if end > 3 else ''
+    if not name or ' ' in name or not rest.startswith(' — ') or not rest[3:].strip():
+        return None, None
+    return name, rest[3:].strip()
+
+
+def _call_name(node):
+    function = node.func
+    if isinstance(function, ast.Name):
+        return function.id
+    if isinstance(function, ast.Attribute):
+        return function.attr
+    return None
+
+
+def _empty_literal(node):
+    return isinstance(node, ast.Constant) and node.value == ''
+
+
+def _string(node):
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
+def _silent_factory(node):
+    return (isinstance(node, ast.Call) and _call_name(node) in PROSE_FACTORIES and node.args
+            and all(_empty_literal(argument) for argument in node.args) and not node.keywords)
+
+
+def _owner_name(call):
+    """Имя утверждения в объемлющем вызове: литерал `name=` либо первый строковый литерал среди позиционных."""
+    for keyword in call.keywords:
+        if keyword.arg == 'name' and _string(keyword.value):
+            return _string(keyword.value)
+    for argument in call.args:
+        if _string(argument):
+            return _string(argument)
+    return None
+
+
+def silent_in(tree):
+    """Пустая проза литералами в дереве файла → `[(строка, имя или None)]`."""
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = _call_name(node)
+        if name in DECORATORS and len(node.args) >= 4 and _empty_literal(node.args[2]) \
+                and _empty_literal(node.args[3]):
+            found.append((node.lineno, _string(node.args[0])))
+            continue
+        inner = [value for value in list(node.args) + [keyword.value for keyword in node.keywords]
+                 if _silent_factory(value)]
+        found.extend((value.lineno, _owner_name(node)) for value in inner)
     return found
 
 
-def _pattern(names):
-    return re.compile(r'(?<![\w.])(' + '|'.join(re.escape(name) for name in sorted(names)) + r')(?![\w.])')
-
-
-def find(text, names):
-    """Употребления опасных утверждений в тексте → `[(строка, колонка, имя)]`."""
-    if not names:
-        return []
-    pattern = _pattern(names)
+def check_silent(root, units):
+    try:
+        listed = read_list(root)
+    except ListError as error:
+        return [Violation(LIST, error.line, 0, RULE_SILENT, error.reason)]
     out = []
-    for number, line in enumerate(text.splitlines(), 1):
-        out.extend((number, match.start(), match.group(1)) for match in pattern.finditer(line))
+    for unit in units:
+        if unit.area not in AREAS:
+            continue
+        for line, name in silent_in(unit.tree):
+            if name is None:
+                out.append(Violation(unit.rel, line, 0, RULE_SILENT,
+                                     'пустая проза, а имени утверждения рядом нет (литерал name= или первый аргумент)'))
+            elif name not in listed:
+                out.append(Violation(unit.rel, line, 0, RULE_SILENT,
+                                     f'утверждение «{name}» без прозы, а в перечне {LIST} его нет'))
     return out
 
 
-def rights_files(root):
-    """Файлы прав модулей: `modules/<модуль>/{.roles,.skills}/**` с суффиксами прав."""
-    base = os.path.join(root, 'modules')
-    if not os.path.isdir(base):
-        return []
-    out = []
-    for module in sorted(os.listdir(base)):
-        for folder in RIGHTS_DIRS:
-            top = os.path.join(base, module, folder)
-            for dirpath, _dirnames, filenames in os.walk(top):
-                out.extend(os.path.join(dirpath, name) for name in sorted(filenames) if name.endswith(RIGHTS_SUFFIXES))
-    return out
-
-
-def check_rights(root, units):
-    names = read_list()
-    out = []
-    for path in rights_files(root):
-        with open(path, encoding='utf-8') as stream:
-            text = stream.read()
-        rel = os.path.relpath(path, root).replace(os.sep, '/')
-        out.extend(Violation(rel, line, col, RULE_RIGHTS, f'{name}: {names[name]}')
-                   for line, col, name in find(rights_text(path, text), names))
-    return out
-
-
-def rights_text(path, text):
-    """Где в файле живут права. YAML — весь файл. Markdown (роль, навык) — шапка роли между `---` и
-    блоки кода (` ``` `), где лежат права и их примеры; прозу линтер не судит — она вправе назвать опасное утверждение,
-    объясняя, почему его нельзя. Строки вне прав заменяются пустыми: номера строк нарушений — настоящие."""
-    if not path.endswith('.md'):
-        return text
-    lines = text.split('\n')
-    keep = [False] * len(lines)
-    if lines and lines[0].strip() == '---':
-        end = next((i for i in range(1, len(lines)) if lines[i].strip() == '---'), len(lines))
-        keep[:end + 1] = [True] * (end + 1)
-    inside = False
-    for index, line in enumerate(lines):
-        if line.lstrip().startswith('```'):
-            inside = not inside
-            keep[index] = True
-        elif inside:
-            keep[index] = True
-    return '\n'.join(line if kept else '' for line, kept in zip(lines, keep))
-
-
-SRC_TWINS = 'решение владельца 04.11: право на X_interroom покрывает X — права на X в той же роли нет; навык roles §4'
-INTERROOM_SUFFIX = '_interroom'
-#: Право в шапке роли или в блоке `tool-grants`: элемент списка `- tool: <имя>`.
-_GRANT = re.compile(r'^\s*-\s*tool:\s*([A-Za-z0-9_]+)\s*$')
-
-
-def check_twins(root, units):
-    out = []
-    for path in rights_files(root):
-        with open(path, encoding='utf-8') as stream:
-            text = stream.read()
-        rel = os.path.relpath(path, root).replace(os.sep, '/')
-        granted = {}
-        for number, line in enumerate(rights_text(path, text).splitlines(), 1):
-            match = _GRANT.match(line)
-            if match:
-                granted.setdefault(match.group(1), number)
-        for name, number in sorted(granted.items(), key=lambda item: item[1]):
-            twin = name + INTERROOM_SUFFIX
-            if twin in granted:
-                out.append(Violation(rel, number, 0, RULE_TWINS, f'{twin} покрывает {name}'))
-    return out
-
-
-RULE_RIGHTS = Rule('dangerous_assertion_in_rights', SRC, MODULE_AREAS,
-                   'опасное утверждение в файле прав модуля (роль, навык, права GUI-активности)', lambda unit: [])
-
-RULE_TWINS = Rule('interroom_twin_in_rights', SRC_TWINS, MODULE_AREAS,
-                  'право и на тул, и на его межкомнатного близнеца: близнец покрывает обычный — право на обычный лишнее',
-                  lambda unit: [], level=LEVEL_HINT)
+RULE_SILENT = Rule('silent_assertion_listed', SRC, AREAS,
+                   'утверждение без прозы — только из перечня документа двойного назначения', lambda unit: [])
 
 RULES = []
-REPO_RULES = [(RULE_RIGHTS, check_rights), (RULE_TWINS, check_twins)]
+REPO_RULES = [(RULE_SILENT, check_silent)]

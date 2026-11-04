@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# external-environment
 """Команды SafeShell модуля кодов: qrencode и zbarimg — над microbarcode 1.0.0,
 microqrdetect 1.1.0 и microimg 1.3.2.
 

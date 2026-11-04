@@ -169,6 +169,18 @@ tool_unavailable = { ru = "[тул {tool} недоступен]", en = "[tool {t
 #@ title = { ru = "Подпись отправителя", en = "Sender line" }
 #@ help = { ru = "Первая строка реплики собеседника, если её автор — не сам агент и у сообщения или автора нет inference.hide_from (так помечено окно: пишет человек); inference.from на сообщении — подпись вместо автора. {sender} — id или подпись. По языку системы.", en = "The first line of a reply whose author is not the agent itself, unless the message or its author carries inference.hide_from (the window carries it: the human writes); inference.from on the message is the label instead of the author. {sender} — the id or the label. By the system language." }
 from_line = { ru = "От: {sender}", en = "From: {sender}" }
+#@ title = { ru = "Метка «ты» (плоско)", en = "“You” label (flat)" }
+#@ help = { ru = "Кусок-метка перед кусками сообщения, которое написал сам агент, — в плоском списке кусков (inference_flat_chunks: сжатие); ролей протокола там нет. По языку системы.", en = "The label chunk before the chunks of a message the agent itself wrote — in a flat list of chunks (inference_flat_chunks: compression), where there are no protocol roles. By the system language." }
+flat_you = { ru = "[ты]", en = "[you]" }
+#@ title = { ru = "Метка человека (плоско)", en = "Human label (flat)" }
+#@ help = { ru = "Сообщение без автора или с inference.hide_from на сообщении или авторе. По языку системы.", en = "A message without an author, or with inference.hide_from on the message or its author. By the system language." }
+flat_user = { ru = "[пользователь]", en = "[user]" }
+#@ title = { ru = "Метка результата тула (плоско)", en = "Tool result label (flat)" }
+#@ help = { ru = "{tool} — имя тула. По языку системы.", en = "{tool} — the tool name. By the system language." }
+flat_tool = { ru = "[результат тула {tool}]", en = "[result of tool {tool}]" }
+#@ title = { ru = "Метка другого агента (плоско)", en = "Other agent label (flat)" }
+#@ help = { ru = "{sender} — id автора или подпись inference.from. По языку системы.", en = "{sender} — the author id or the inference.from label. By the system language." }
+flat_other = { ru = "[{sender}]", en = "[{sender}]" }
 #@ title = { ru = "Пачка имён тулов", en = "Tool names batch" }
 #@ default = "More tools are available: {names}. Full descriptions — the unpacking tool."
 tool_names_batch = "More tools are available: {names}. Full descriptions — the unpacking tool."

@@ -7,7 +7,7 @@
 Детерминизм: один диапазон — байт в байт один запрос; волатильного в голове нет. Диапазон — до первого незаполненного
 слота. Запрос, кончающийся не репликой собеседника, не собирается: `None` и причина (хвост-ассистент — отвечать не на
 что)."""
-from modules.inference.build import pairs, tools_decl, view
+from modules.inference.build import pairs, speaker, tools_decl, view
 from modules.inference.providers.families import base as families
 
 ROLE_USER = 'user'
@@ -17,17 +17,12 @@ ROLE_TOOL = 'tool'
 TYPE_TOOL = 'tool'
 TYPE_SYSTEM = 'system'
 TYPE_NAMES_BATCH = 'tool_names_batch'
-#: Маркер результата тула в `inference.author_override` (ставит распознаватель; канон 120).
-TOOL_MARKER = 'tool'
 REASON_EMPTY = 'empty'
 REASON_TRAILING = 'trailing_assistant'
 REASON_CONTINUATION_UNAVAILABLE = 'continuation_unavailable'
 #: Обрывы, которые `continuation` доделывает: ответ мира, сторож, выгрузка, переполнение очереди паузы. Прерванное по
 #: просьбе (`cancelled`: «стоп», удаление агента) остаётся как есть — его оборвали нарочно.
 CONTINUABLE = frozenset(('network', 'watchdog', 'unload', 'pause_overflow'))
-#: Язык системы — глобальная переменная ядра (`kernel/language.py`); шаблоны `[render]` с языками — по нему.
-LANGUAGE_VARIABLE = 'kernel_language'
-DEFAULT_LANGUAGE = 'en'
 
 
 def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, continuation=False, forms=None):
@@ -41,7 +36,7 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
     (`request['continuation']` — способ карточки модели; якорь — сам полуответ, ответ пишется в него); способа нет —
     `(None, REASON_CONTINUATION_UNAVAILABLE, id полуответа)`."""
     render = settings.render
-    words = _Words(ctx, render)
+    words = speaker.Words(ctx, render)
     own_stamp = provider.stamp(model)
     system_parts = []
     declarations = []
@@ -76,16 +71,16 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
             continue
         override = values.get(view.OVERRIDE_KEY)
         own = view.is_own(message, agent_id, values)
-        if isinstance(override, str) and override and override != TOOL_MARKER and not own:
+        if isinstance(override, str) and override and override != speaker.TOOL_MARKER and not own:
             reply = _override(message, override, quirks, forms)
             if reply['role'] == ROLE_USER:
-                reply['content'] = words.signed(_sender(ctx, agent_id, message, values), reply['content'])
+                reply['content'] = words.signed(speaker.sender(ctx, agent_id, message, values), reply['content'])
             out.append(reply)
             continue
         if own:
             out.extend(_assistant(ctx, messages, index, own_stamp, quirks, render, consumed, forms))
             continue
-        out.append({'role': ROLE_USER, 'content': words.signed(_sender(ctx, agent_id, message, values),
+        out.append({'role': ROLE_USER, 'content': words.signed(speaker.sender(ctx, agent_id, message, values),
                                                                view.content(message, forms))})
     if not families.family_of(provider.family).tool_result_attachments:
         out = _carry_tool_attachments(out)
@@ -122,51 +117,6 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
     if style is not None:
         request['continuation'] = style
     return request, None, anchor
-
-
-class _Words:
-    """Шаблоны `[render]` с языками — на языке системы, выбранном один раз на сборку (детерминизм запроса)."""
-
-    def __init__(self, ctx, render):
-        found, language = ctx.kernel_global_try_get_atomic(LANGUAGE_VARIABLE)
-        self.language = language if found and isinstance(language, str) else DEFAULT_LANGUAGE
-        self._render = render
-
-    def text(self, name):
-        bank = getattr(self._render, name)
-        return bank.get(self.language) or bank.get(DEFAULT_LANGUAGE) or next(iter(bank.values()))
-
-    def signed(self, sender, content):
-        """Подпись отправителя первой строкой реплики: строка — перед текстом; части — в первой текстовой части."""
-        if sender is None:
-            return content
-        line = self.text('from_line').format(sender=sender)
-        if isinstance(content, str):
-            return f'{line}\n{content}' if content else line
-        parts = list(content)
-        if parts and parts[0].get('type') == 'text':
-            parts[0] = {**parts[0], 'text': f'{line}\n{parts[0]["text"]}'}
-        else:
-            parts.insert(0, {'type': 'text', 'text': line})
-        return parts
-
-
-def _sender(ctx, agent_id, message, values):
-    """Кого подписать отправителем реплики собеседника (ТЗ контракта вызова §3.1) или `None`: `inference.hide_from` на
-    сообщении — никого; `inference.from` — подпись; автор — не сам агент и без `inference.hide_from` на себе — его id.
-    Сравнение с агентом — по полю автора, не по затенённому: реплики распознавателя до 03.11 — от имени самого агента."""
-    if values.get(view.HIDE_FROM_KEY) is True:
-        return None
-    label = values.get(view.FROM_KEY)
-    if isinstance(label, str) and label:
-        return label
-    author = message.author
-    if author is None or author == agent_id:
-        return None
-    found = ctx.kernel_find_activity_atomic(author)
-    if found is not None and found.meta.find_visible(view.HIDE_FROM_KEY)[1] is True:
-        return None
-    return author.value
 
 
 def in_range(messages):

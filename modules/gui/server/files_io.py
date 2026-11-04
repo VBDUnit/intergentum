@@ -14,9 +14,10 @@
 - **`fs_write_text { id, text | upload, expect }`** → `write_file(path, text | content, expect, format=yaml)` →
   `{mtime, size, expect}`; штамп не совпал — `changed` со свежими `{mtime, size, expect}` в значении. Большой текст —
   чанком из мешка загрузок (аргумент `content`).
-- **`fs_list { id }`** → `list_dir(path, max_entries)` (`format=yaml`, один уровень) → `{entries, total}`; запись — кортеж той же
-  формы, что запись дерева в кадре: `[id, родитель, вид, имя, размер, создан (мкс), изменён (мкс), флаги]`. Строки без
-  номера записи дерева (модель их не держит) окну не открыть — не отдаются, но считаются в `total`.
+- **`fs_list { id }`** → `list_dir(path, max_entries)` (`format=yaml`, один уровень) → `{entries, total}`; запись —
+  кортеж той же формы, что запись дерева в кадре: `[id, родитель, вид, имя, размер, создан (мкс), изменён (мкс),
+  флаги]`. Строка без номера записи дерева (модель её ещё не держит) отдаётся с `id = None`: окно её показывает, но не
+  открывает.
 - **`fs_read { id, offset, limit }`** → `read_binary_file(path)` → чанк файла в ответе тула; окну — кусок `{size, hint,
   bytes}`. Первый кусок (`offset = 0`) — всегда свежим вызовом тула; следующие — из того же чанка (держится, пока
   окно дочитывает: несколько последних файлов), без нового вызова на каждый кусок. Просмотрщику модуля файл даёт не
@@ -62,10 +63,11 @@ def micros(moment):
 
 
 def row_tuple(row, parent_id):
-    """Строка ответа листинга данными → кортеж записи дерева или `None` (номера записи нет)."""
+    """Строка ответа листинга данными → кортеж записи дерева. Номера записи нет (модель дерева модуля файлов о файле
+    ещё не знает) — первым полем `None`: окно показывает строку, но не открывает её (письмо сессии модуля файлов 04.11)."""
     entry_id = row.get('id')
     if not isinstance(entry_id, int) or isinstance(entry_id, bool):
-        return None
+        entry_id = None
     flags = (FLAG_HIDDEN if row.get('hidden') else 0) | (FLAG_READONLY if row.get('readonly') else 0) \
         | (FLAG_SEALED if row.get('sealed') else 0)
     size = row.get('size') if isinstance(row.get('size'), int) else 0
@@ -206,7 +208,7 @@ class FilesIoIntents:
             if 'refused' in data:
                 return self._refused(data)
             rows = [row for row in data.get('entries') or () if isinstance(row, dict)]
-            entries = [entry for entry in (row_tuple(row, entry_id) for row in rows) if entry is not None]
+            entries = [row_tuple(row, entry_id) for row in rows]
             return DONE, None, None, {'entries': entries, 'total': len(rows)}
         return self._accept(command, job)
 

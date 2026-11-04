@@ -1,0 +1,248 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Линтер ролей и навыков (решение владельца 04.11): правила о файлах прав модулей — ролях (`.roles/*.md`) и навыках
+(`.skills/**/*.md`) — по файлам репозитория, без запуска системы. Отдельный набор правил в общем каркасе линтера.
+
+Опасные утверждения в правах на тулы (решение владельца 02.11): ограничение аргумента, которое не ограничивает
+ничего (`const.true`), выкидывает всю механику прав — проверку аргументов деревьями утверждений. Перечень опасных
+утверждений с предупреждениями — `tools/lint/data/dangerous_assertions.txt` (строка: имя, табуляция, предупреждение).
+На этапе разработки системы употребление — отказ; потом правило станет предупреждением.
+
+- `dangerous_assertion_in_rights` (по репозиторию): файлы прав модулей — роли (`.roles/*.md`) и навыки
+  (`.skills/**/*.md`). Права окна интерфейса (`.gui/rights/*.yaml`) правило не судит: человеку в окне можно всё
+  (решение владельца 03.11).
+
+Права, которые модуль выдаёт кодом (самовыдача тулом), правило не судит (поправка владельца 02.11: запрет — для ролей
+и навыков; тул и так волен делать кодом что угодно). В markdown судятся шапка роли и блоки кода (права и
+  их примеры), проза — нет: она вправе назвать опасное утверждение, объясняя запрет.
+
+- `interroom_twin_in_rights` (по репозиторию, подсказка): в одном файле прав есть права и на `X`, и на `X_interroom`
+  (решение владельца 04.11, навык `roles` §4: межкомнатный близнец покрывает обычный — право на `X` лишнее, а
+  лишний тул топит модель). Подсказка, а не отказ: владелец просил предупреждать; строка — у права на обычный тул.
+
+- `role_convention` (по репозиторию): конвенция ролей «вопросы вверх по лестнице» (решения архитектора 23.10 и 27.10;
+  решение владельца 04.11 — проверка переехала сюда из сборки роли модулем ролей). У роли есть право узнать родителя —
+  кроме верхних ролей из данных; роль, создающая агентов, может им писать; у роли есть `finish_task`. Данные —
+  `tools/lint/data/role_convention.toml`. Каждый файл роли судится сам по себе: права доп-ролей выбирает создатель
+  агента во время работы, линтер их не видит. Отказ: у правила есть точная форма без ложных срабатываний.
+
+Имя опознаётся целым словом: `const.true` — да, `const.trueish` и `xconst.true` — нет. Политики модулей (деревья отбора,
+а не права) правило не смотрит."""
+import os
+import re
+import tomllib
+
+from tools.lint.core import LEVEL_HINT, MODULE_AREAS, Rule, Violation
+
+SRC = ('решение владельца 02.11 (разбор трассы fir): ограничение аргумента права обязано ограничивать; перечень — '
+       'tools/lint/data/dangerous_assertions.txt; навык tool-rights')
+LIST_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'dangerous_assertions.txt')
+#: Файлы прав модулей: путь от папки модуля → подходит ли.
+RIGHTS_DIRS = ('.roles', '.skills')
+RIGHTS_SUFFIXES = ('.md', '.yaml', '.yml')
+
+
+def read_list(path=LIST_FILE):
+    """Перечень → `{имя: предупреждение}`; строка не по форме — `ValueError` с номером (порча не пропускает молча)."""
+    found = {}
+    with open(path, encoding='utf-8') as stream:
+        for number, line in enumerate(stream, 1):
+            line = line.rstrip('\n')
+            if not line.strip() or line.startswith('#'):
+                continue
+            name, tab, warning = line.partition('\t')
+            if not tab or not name.strip() or not warning.strip() or name != name.strip():
+                raise ValueError(f'{path}:{number}: строка — «имя<TAB>предупреждение», получено {line!r}')
+            found[name] = warning.strip()
+    return found
+
+
+def _pattern(names):
+    return re.compile(r'(?<![\w.])(' + '|'.join(re.escape(name) for name in sorted(names)) + r')(?![\w.])')
+
+
+def find(text, names):
+    """Употребления опасных утверждений в тексте → `[(строка, колонка, имя)]`."""
+    if not names:
+        return []
+    pattern = _pattern(names)
+    out = []
+    for number, line in enumerate(text.splitlines(), 1):
+        out.extend((number, match.start(), match.group(1)) for match in pattern.finditer(line))
+    return out
+
+
+def rights_files(root):
+    """Файлы прав модулей: `modules/<модуль>/{.roles,.skills}/**` с суффиксами прав."""
+    base = os.path.join(root, 'modules')
+    if not os.path.isdir(base):
+        return []
+    out = []
+    for module in sorted(os.listdir(base)):
+        for folder in RIGHTS_DIRS:
+            top = os.path.join(base, module, folder)
+            for dirpath, _dirnames, filenames in os.walk(top):
+                out.extend(os.path.join(dirpath, name) for name in sorted(filenames) if name.endswith(RIGHTS_SUFFIXES))
+    return out
+
+
+def check_rights(root, units):
+    names = read_list()
+    out = []
+    for path in rights_files(root):
+        with open(path, encoding='utf-8') as stream:
+            text = stream.read()
+        rel = os.path.relpath(path, root).replace(os.sep, '/')
+        out.extend(Violation(rel, line, col, RULE_RIGHTS, f'{name}: {names[name]}')
+                   for line, col, name in find(rights_text(path, text), names))
+    return out
+
+
+def rights_text(path, text):
+    """Где в файле живут права. YAML — весь файл. Markdown (роль, навык) — шапка роли между `---` и
+    блоки кода (` ``` `), где лежат права и их примеры; прозу линтер не судит — она вправе назвать опасное утверждение,
+    объясняя, почему его нельзя. Строки вне прав заменяются пустыми: номера строк нарушений — настоящие."""
+    if not path.endswith('.md'):
+        return text
+    lines = text.split('\n')
+    keep = [False] * len(lines)
+    if lines and lines[0].strip() == '---':
+        end = next((i for i in range(1, len(lines)) if lines[i].strip() == '---'), len(lines))
+        keep[:end + 1] = [True] * (end + 1)
+    inside = False
+    for index, line in enumerate(lines):
+        if line.lstrip().startswith('```'):
+            inside = not inside
+            keep[index] = True
+        elif inside:
+            keep[index] = True
+    return '\n'.join(line if kept else '' for line, kept in zip(lines, keep))
+
+
+SRC_TWINS = 'решение владельца 04.11: право на X_interroom покрывает X — права на X в той же роли нет; навык roles §4'
+INTERROOM_SUFFIX = '_interroom'
+#: Право в шапке роли или в блоке `tool-grants`: элемент списка `- tool: <имя>`.
+_GRANT = re.compile(r'^\s*-\s*tool:\s*([A-Za-z0-9_]+)\s*$')
+
+
+def check_twins(root, units):
+    out = []
+    for path in rights_files(root):
+        with open(path, encoding='utf-8') as stream:
+            text = stream.read()
+        rel = os.path.relpath(path, root).replace(os.sep, '/')
+        granted = {}
+        for number, line in enumerate(rights_text(path, text).splitlines(), 1):
+            match = _GRANT.match(line)
+            if match:
+                granted.setdefault(match.group(1), number)
+        for name, number in sorted(granted.items(), key=lambda item: item[1]):
+            twin = name + INTERROOM_SUFFIX
+            if twin in granted:
+                out.append(Violation(rel, number, 0, RULE_TWINS, f'{twin} покрывает {name}'))
+    return out
+
+
+RULE_RIGHTS = Rule('dangerous_assertion_in_rights', SRC, MODULE_AREAS,
+                   'опасное утверждение в файле прав модуля (роль, навык, права GUI-активности)', lambda unit: [])
+
+RULE_TWINS = Rule('interroom_twin_in_rights', SRC_TWINS, MODULE_AREAS,
+                  'право и на тул, и на его межкомнатного близнеца: близнец покрывает обычный — право на обычный лишнее',
+                  lambda unit: [], level=LEVEL_HINT)
+
+SRC_CONVENTION = ('конвенция ролей «вопросы вверх по лестнице» (решения архитектора 23.10 и 27.10; решение владельца '
+                  '04.11: верхние роли — списком снаружи роли, проверка — линтером); данные — '
+                  'tools/lint/data/role_convention.toml; навык roles §4–§5')
+CONVENTION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'role_convention.toml')
+CONVENTION_KEYS = ('top_roles', 'parent_tools', 'child_tools', 'spawn_tools', 'finish_tools')
+#: Ключ верхнего уровня шапки роли (`name:`, `tools:`, `deny:` …) и элемент списка запретов `- <тул>`.
+_KEY = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*):(.*)$')
+_DENIED = re.compile(r'^\s*-\s*([A-Za-z0-9_]+)\s*$')
+
+
+def read_convention(path=CONVENTION_FILE):
+    """Данные конвенции → `{ключ: кортеж имён}`; нет ключа или не список строк — `ValueError` с путём."""
+    with open(path, 'rb') as stream:
+        raw = tomllib.load(stream)
+    out = {}
+    for key in CONVENTION_KEYS:
+        value = raw.get(key)
+        if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
+            raise ValueError(f'{path}: {key} — список непустых строк, получено {value!r}')
+        out[key] = tuple(value)
+    return out
+
+
+def role_header(text):
+    """Шапка файла роли → `(имя, строка имени, права, запреты)` или `None`, если шапки нет. Права — элементы
+    `- tool: <имя>` секции `tools:`, запреты — `- <имя>` (или `- tool: <имя>`) секции `deny:`."""
+    lines = text.split('\n')
+    if not lines or lines[0].strip() != '---':
+        return None
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == '---'), None)
+    if end is None:
+        return None
+    name, name_line, section = None, 1, None
+    granted, denied = set(), set()
+    for number in range(1, end):
+        line = lines[number]
+        key = _KEY.match(line)
+        if key:
+            section = key.group(1)
+            if section == 'name':
+                name, name_line = key.group(2).strip().strip('"\''), number + 1
+            continue
+        grant = _GRANT.match(line)
+        if section == 'tools' and grant:
+            granted.add(grant.group(1))
+        elif section == 'deny':
+            plain = grant or _DENIED.match(line)
+            if plain:
+                denied.add(plain.group(1))
+    return name, name_line, granted, denied
+
+
+def role_files(root):
+    """Файлы ролей модулей: `modules/<модуль>/.roles/*.md` (подпапки — не роли)."""
+    base = os.path.join(root, 'modules')
+    if not os.path.isdir(base):
+        return []
+    out = []
+    for module in sorted(os.listdir(base)):
+        top = os.path.join(base, module, '.roles')
+        if os.path.isdir(top):
+            out.extend(os.path.join(top, name) for name in sorted(os.listdir(top))
+                       if name.endswith('.md') and os.path.isfile(os.path.join(top, name)))
+    return out
+
+
+def check_convention(root, units):
+    rule = read_convention()
+    out = []
+    for path in role_files(root):
+        with open(path, encoding='utf-8') as stream:
+            header = role_header(stream.read())
+        if header is None:
+            continue
+        name, line, granted, denied = header
+        granted -= denied
+        gaps = []
+        if name not in rule['top_roles'] and not granted & set(rule['parent_tools']):
+            gaps.append(f'нет права узнать родителя ({", ".join(rule["parent_tools"])})')
+        spawns = sorted(granted & set(rule['spawn_tools']))
+        if spawns and not granted & set(rule['child_tools']):
+            gaps.append(f'создаёт агентов ({", ".join(spawns)}), но не может им писать ({", ".join(rule["child_tools"])})')
+        if not granted & set(rule['finish_tools']):
+            gaps.append(f'нет права завершить задачу ({", ".join(rule["finish_tools"])})')
+        if gaps:
+            rel = os.path.relpath(path, root).replace(os.sep, '/')
+            out.append(Violation(rel, line, 0, RULE_CONVENTION, f'роль {name}: {"; ".join(gaps)}'))
+    return out
+
+
+RULE_CONVENTION = Rule('role_convention', SRC_CONVENTION, MODULE_AREAS,
+                       'роль вне конвенции ролей: вопросы идут вверх по лестнице, создавший агентов пишет им, '
+                       'задача завершается finish_task', lambda unit: [])
+
+RULES = []
+REPO_RULES = [(RULE_RIGHTS, check_rights), (RULE_TWINS, check_twins), (RULE_CONVENTION, check_convention)]
