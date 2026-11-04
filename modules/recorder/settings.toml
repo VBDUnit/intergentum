@@ -20,6 +20,11 @@ fps = 10.0
 #@ type = "int"
 #@ default = 300
 i_every_frames = 300
+#@ title = { ru = "Начинать запись сама", en = "Start recording by itself" }
+#@ help = { ru = "Запись начинается при старте системы, как только известна папка записей, — без кнопки. Для прогонов без человека и окна.", en = "Recording starts when the system starts, as soon as the recordings folder is known — no button needed. For runs with no person and no window." }
+#@ type = "bool"
+#@ default = false
+autostart = false
 
 #@ title = { ru = "Хранилище", en = "Storage" }
 [storage]
