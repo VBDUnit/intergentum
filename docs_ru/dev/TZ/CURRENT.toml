@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # шрифты: потолок модулей (04.11)
-tz = "modules_web_access"
+area = "modules"                                  # рекордер: «Вернуться сюда» в запись другого запуска (решение владельца 04.11)
+tz = "module_recorder"                            # ТЗ docs_ru/dev/TZ/TZ_module_recorder.md

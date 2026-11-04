@@ -85,18 +85,18 @@ def banner(name, time, position, count):
 # --- ответы вкладки -----------------------------------------------------------------------------------------------
 
 async def answer(index, position, window):
-    """Ответ вкладке. `interface` — справка для фронтенда (решение архитектора 30.10): была ли в этом кадре нода GUI
-    именно этого окна (`gui` контекста — id её активности). «Вернуться сюда» в момент, где её нет, бекенд не
-    запрещает — без gui это законная перемотка; отсеивает фронтенд вкладки."""
+    """Ответ вкладке. `interface` — справка для фронтенда: есть ли в мире этого кадра хоть одна GUI-активность — окну
+    есть куда сесть после «Вернуться сюда» (gui пересаживает окно и на запись другого запуска; решение владельца
+    04.11). Без неё «Вернуться сюда» бекенд не запрещает — система без gui законна; кнопку отсеивает фронтенд вкладки,
+    чтобы окно не потеряло управление."""
     entries = index.snapshot()
     entry = entries[position]
     frame = entry.value(position)
     frame['count'] = len(entries)
-    gui = window[0]
     return {'world_view': {'source': index.name, 'position': {'at': position, 'epoch': index.epoch},
                            'banner': banner(index.name, entry.time, position, len(entries)), 'button': BUTTON},
             'frame': frame,
-            'interface': {'activity': gui, 'exists': await storage.activity_exists(index, position, gui)}}
+            'interface': {'exists': await storage.interface_exists(index, position)}}
 
 
 async def _show(window, index, position):
