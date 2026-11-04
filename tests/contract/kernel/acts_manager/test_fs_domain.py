@@ -263,3 +263,18 @@ class ReadProtectedCeilingTest(ActsContractCase):
                 act.run(path, 10 ** 9)
             world.write_bytes(path, b'x' * 100)
             self.assertEqual(act.run(path, 10 ** 9).value['size'], 100)
+
+
+class ReadProtectedHashTest(ActsContractCase):
+    """Перечитывание и сверка хеша (решение владельца 04.11): содержимое, сменившееся между первым и вторым чтением
+    при тех же размере и времени, — отказ."""
+
+    def test_content_changed_between_reads_is_refused(self):
+        from unittest import mock
+        from kernel.acts.builtin import fs as fs_acts
+        path = os.path.join(self.tmp_dir(), 'font.ttf')
+        world.write_bytes(path, b'AAAA')
+        answers = iter((b'AAAA', b'', b'BBBB', b''))
+        with mock.patch.object(fs_acts.os, 'read', side_effect=lambda fd, n: next(answers)):
+            with self.assertRaises(OSError):
+                fs_acts.binary_read_protected(path, 64)

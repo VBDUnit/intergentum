@@ -217,7 +217,8 @@ def binary_read(path, offset=0, length=None):
 def binary_read_protected(path, max_size):
     """Маленький файл целиком без окна между проверкой и чтением (решение владельца 04.11): открыть (на POSIX —
     неблокирующе, чтобы и FIFO не повесил открытие), по ТОМУ ЖЕ дескриптору проверить «обычный файл, не больше
-    `max_size`», прочитать, сверить размер и время изменения до и после чтения (файл менялся во время чтения — отказ)
+    `max_size`», прочитать, перечитать тем же дескриптором и сверить хеш, размер и время изменения (файл менялся во
+    время чтения — отказ)
     → `{data, size, mtime_ns, names, sha256}`; `names` — число имён (жёстких ссылок), `sha256` — хеш прочитанного."""
     if not isinstance(max_size, int) or isinstance(max_size, bool) or max_size < 0:
         raise ActRefusedValueError(f'max_size — целое ≥ 0, получено {max_size!r}')
@@ -242,11 +243,22 @@ def binary_read_protected(path, max_size):
             parts.append(piece)
             left -= len(piece)
         data = b''.join(parts)
+        digest = hashlib.sha256(data).hexdigest()
+        # Повторное чтение тем же дескриптором и сверка хеша (решение владельца 04.11): время изменения можно
+        # подделать или не заметить из-за его шага — содержимое не подделаешь.
+        os.lseek(fd, 0, os.SEEK_SET)
+        again = hashlib.sha256()
+        while True:
+            piece = os.read(fd, CHUNK_SIZE)
+            if not piece:
+                break
+            again.update(piece)
         after = os.fstat(fd)
-        if len(data) != before.st_size or (after.st_size, after.st_mtime_ns) != (before.st_size, before.st_mtime_ns):
+        if (len(data) != before.st_size or again.hexdigest() != digest
+                or (after.st_size, after.st_mtime_ns) != (before.st_size, before.st_mtime_ns)):
             raise diag(OSError(errno.EAGAIN, 'the file changed while it was read', path), path)
         return {'data': data, 'size': len(data), 'mtime_ns': before.st_mtime_ns, 'names': before.st_nlink,
-                'sha256': hashlib.sha256(data).hexdigest()}
+                'sha256': digest}
     except OSError as error:
         raise diag(error, path) from None
     finally:

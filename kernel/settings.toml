@@ -227,7 +227,7 @@ fs_watch_limit = 64
 #@ «обычный файл» и чтение по одному дескриптору, без окна для подмены файла. Больше — отказ."""
 #@ help.en = """The largest file the protected read act (fs.binary.read_protected) reads whole: the "regular file"
 #@ check and the read on one descriptor, with no window to swap the file. Larger — refused."""
-fs_read_protected_max_bytes = 8388608
+fs_read_protected_max_bytes = 16777216
 
 #@ group = { ru = "Транспорт и каналы", en = "Transport and channels" }
 #@ title = { ru = "Тело ссылкой на файл с, байт", en = "Body as file reference from, bytes" }
