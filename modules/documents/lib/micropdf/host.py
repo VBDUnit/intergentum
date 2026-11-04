@@ -59,6 +59,18 @@ class HostMethods(object):
         """(опц.) Windows: шрифты из реестра -> [(имя, путь)]; иначе []."""
         raise NotImplementedError
 
+    def font_dirs(self):
+        """(опц.) Папки шрифтов ОС -> [путь, …] по порядку поиска. Есть —
+        либа ищет только в них (и в папках вызывающего font_sources(dirs=)),
+        нет — в папках ОС по документации (Linux: XDG и ~/.fonts; Windows:
+        %WINDIR%\\Fonts и папка пользователя; macOS: Library/Fonts)."""
+        raise NotImplementedError
+
+    def font_exts(self):
+        """(опц.) Расширения файлов-шрифтов -> (".ttf", …). Нет — .ttf,
+        .otf, .ttc, .otc, .woff."""
+        raise NotImplementedError
+
     def library(self, name):
         """(опц.) Соседняя библиотека семейства по имени -> модуль | None.
         Нужны (все необязательны — без них либа работает, теряя умение):

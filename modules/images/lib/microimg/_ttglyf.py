@@ -74,9 +74,9 @@ def _f2dot14(d, o):
 class TrueTypeFace(SfntFace):
     """A face with TrueType (quadratic) outlines."""
 
-    def __init__(self, reader, face_id, org):
+    def __init__(self, reader, face_id, org, lock=None):
         need_organism(org, "TrueTypeFace.__init__")   # internal layer
-        SfntFace.__init__(self, reader, face_id)
+        SfntFace.__init__(self, reader, face_id, lock)
         self._lo, self._ll = reader._need("loca")
         self._go, self._gl = reader._need("glyf")
         fmt = reader.index_to_loc_format

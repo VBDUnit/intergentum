@@ -943,6 +943,10 @@ def validate_buffer(width, height, fmt, data):
 #   * int<->float for bgra32f (uint normalize 0..1 and back with clamp)
 # Internal order is always BGR(A); no cross-order permutation needed here.
 
+def _has_format(channels, bits, kind):
+    return find_format(channels, bits, kind) is not None
+
+
 def _convert_raw(img, target_format, org=None):
     need_organism(org, "_convert_raw")   # internal layer, organism must be threaded
     if not (isinstance(img, tuple) and len(img) == 4):
@@ -965,11 +969,18 @@ def _convert_raw(img, target_format, org=None):
     # pairwise steps rather than a universal intermediate, because float vs uint
     # and 8 vs 16 each need specific handling.
 
-    # Step 1: bring channel count to match target (add/drop alpha) at SOURCE depth.
-    data, src_fmt, src = _match_channels(w, h, src_fmt, src, data, dst)
-
-    # Step 2: bring sample type / bit depth to target.
-    data, src_fmt, src = _match_sampletype(w, h, src_fmt, src, data, dst, target_format)
+    # Step 1: bring channel count to match target (add/drop alpha) at SOURCE depth;
+    # Step 2: bring sample type / bit depth to target. When the format in between
+    # does not exist (gray32f -> bgr8 would pass through a 3-channel float, which
+    # the registry has not), the two steps run the other way round.
+    if _has_format(dst["channels"], src["bits"], src["kind"]):
+        data, src_fmt, src = _match_channels(w, h, src_fmt, src, data, dst)
+        data, src_fmt, src = _match_sampletype(w, h, src_fmt, src, data, dst, target_format)
+    else:
+        mid = find_format(src["channels"], dst["bits"], dst["kind"])
+        data, src_fmt, src = _match_sampletype(w, h, src_fmt, src, data,
+                                               _require_format(mid), mid)
+        data, src_fmt, src = _match_channels(w, h, src_fmt, src, data, dst)
 
     if src_fmt != target_format:
         # Should not happen if registry is consistent; guard anyway.
@@ -1040,8 +1051,7 @@ def _convert_channels(data, src, dst):
 
 def _convert_channels_f32(data, sc, dc):
     import array as _array
-    src = _array.array("f")
-    src.frombytes(bytes(data))
+    src = le_load("f", data)
     px = len(src) // sc
     out = _array.array("f", [0.0]) * (px * dc)
     if dc > sc:  # add alpha = 1.0
@@ -1057,7 +1067,7 @@ def _convert_channels_f32(data, sc, dc):
             di = i * dc
             for c in range(dc):
                 out[di + c] = src[si + c]
-    return bytearray(out.tobytes())
+    return bytearray(le_dump(out))
 
 
 def _gray_to_color(data, src, dst):
@@ -1157,14 +1167,13 @@ def _u8_to_u16(data):
     out = _array.array("H", bytes(n * 2))
     for i in range(n):
         out[i] = data[i] * 257
-    return bytearray(out.tobytes())
+    return bytearray(le_dump(out))
 
 
 def _u16_to_u8(data):
     """16->8 via >>8 (high byte). Exact inverse of *257 for round-trip."""
     import array as _array
-    src = _array.array("H")
-    src.frombytes(bytes(data))
+    src = le_load("H", data)
     out = bytearray(len(src))
     for i in range(len(src)):
         out[i] = src[i] >> 8
@@ -1178,39 +1187,30 @@ def _uint_to_f32(data, bits):
     if bits == 8:
         out.extend(b / maxv for b in data)
     elif bits == 16:
-        src = _array.array("H")
-        src.frombytes(bytes(data))
-        out.extend(v / maxv for v in src)
+        out.extend(v / maxv for v in le_load("H", data))
     else:
         raise UnsupportedError(f"uint{bits}->float not supported")
-    return bytearray(out.tobytes())
+    return bytearray(le_dump(out))
 
 
 def _f32_to_uint(data, bits):
+    """Float samples (nominally 0..1) -> uint of `bits`, rounded. Out of range is
+    clamped; NaN (a legal "no data" value in float rasters) becomes 0, +inf the
+    maximum, -inf 0 -- never an error."""
     import array as _array
-    src = _array.array("f")
-    src.frombytes(bytes(data))
+    src = le_load("f", data)
     maxv = (1 << bits) - 1
+
+    def q(x):
+        if x > 1.0:                 # also +inf
+            return maxv
+        if x > 0.0:
+            return int(x * maxv + 0.5)
+        return 0                    # x <= 0, -inf, and NaN (every comparison is false)
     if bits == 8:
-        out = bytearray(len(src))
-        for i, v in enumerate(src):
-            x = v
-            if x < 0.0:
-                x = 0.0
-            elif x > 1.0:
-                x = 1.0
-            out[i] = int(x * maxv + 0.5)
-        return out
+        return bytearray(map(q, src))
     elif bits == 16:
-        out = _array.array("H", bytes(len(src) * 2))
-        for i, v in enumerate(src):
-            x = v
-            if x < 0.0:
-                x = 0.0
-            elif x > 1.0:
-                x = 1.0
-            out[i] = int(x * maxv + 0.5)
-        return bytearray(out.tobytes())
+        return bytearray(le_dump(_array.array("H", map(q, src))))
     raise UnsupportedError(f"float->uint{bits} not supported")
 
 
@@ -1641,26 +1641,46 @@ def _require_same_geometry(a, b):
     return aw, ah, af, ad, bd
 
 
+# Every multi-byte sample (16-bit uint, 32-bit float) is stored LITTLE-endian, on
+# every machine. Python's array and memoryview.cast use the machine's order, so
+# samples cross between bytes and numbers only through these three.
+def le_load(code, data):
+    """Little-endian samples -> a new array of typecode `code` (machine order)."""
+    a = array.array(code)
+    a.frombytes(data)
+    if _NATIVE_BIG_ENDIAN:
+        a.byteswap()
+    return a
+
+
+def le_dump(arr):
+    """An array of samples -> their little-endian bytes."""
+    if _NATIVE_BIG_ENDIAN:
+        arr = array.array(arr.typecode, arr)
+        arr.byteswap()
+    return arr.tobytes()
+
+
+def le_view(data, code):
+    """Read-only indexable samples of `data`: a zero-copy cast where the machine
+    is little-endian, a converted copy where it is not."""
+    if _NATIVE_BIG_ENDIAN:
+        return le_load(code, data)
+    return memoryview(data).cast(code)
+
+
 def _array_view(data, fkind, bits):
     """Decode little-endian 16-bit/float samples into an array, host-endian
     corrected. Returns None for 8-bit (handled byte-wise)."""
     if fkind == "float":
-        arr = array.array('f')
-    elif bits == 16:
-        arr = array.array('H')
-    else:
-        return None
-    arr.frombytes(data)
-    if _NATIVE_BIG_ENDIAN:
-        arr.byteswap()
-    return arr
+        return le_load("f", data)
+    if bits == 16:
+        return le_load("H", data)
+    return None
 
 
 def _array_to_bytes(arr):
-    if _NATIVE_BIG_ENDIAN:
-        arr = arr[:]
-        arr.byteswap()
-    return arr.tobytes()
+    return le_dump(arr)
 
 
 def _binary_op(a, b, kind, org=None):

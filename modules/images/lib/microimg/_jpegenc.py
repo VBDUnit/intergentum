@@ -24,7 +24,7 @@ from . import _core
 from ._core import (
     Homeostasis, Limits, DEFAULT,
     MalformedError, UnsupportedError, LimitExceededError,
-    format_channels, format_bits, format_kind, _convert_raw,
+    format_channels, format_bits, format_kind, _convert_raw, le_view,
 )
 from . import _native
 from . import host as _host
@@ -465,14 +465,14 @@ def _rgb_to_ycc_lut(img, org):
         org.charge(4 * n)                       # interleaved output buffer
         out = _array.array('I', bytes(4 * n))
         if ch == 4:
-            px = memoryview(data).cast('I')     # bgra8: pixel = one int32 directly
+            px = le_view(data, 'I')             # bgra8: pixel = one int32 (B | G<<8 | R<<16)
         else:
             # bgr8: one-shot pack to bgra (benchmarked ~= direct cast, beats shear)
             packed = bytearray(n * 4)
             packed[0::4] = data[0::3]
             packed[1::4] = data[1::3]
             packed[2::4] = data[2::3]
-            px = memoryview(packed).cast('I')
+            px = le_view(packed, 'I')
         for i in range(n):
             color = px[i] & 0x00FFFFFF          # drop alpha (top byte, little-endian)
             v = lut[color]

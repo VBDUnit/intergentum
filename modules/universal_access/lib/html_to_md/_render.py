@@ -17,7 +17,8 @@ import re
 from typing import Callable, Optional
 from urllib.parse import urlparse
 
-from ._contract import ExtractOptions, ImageRef, Metadata, Warning, __version__
+from ._contract import ExtractOptions, ImageRef, Metadata, Warning
+from ._version import LIB_VERSION
 from ._dom import Node, VOID
 from ._safe import (clean_text, code_span, escape_label, escape_line_start, escape_text,
                     escape_title, max_backtick_run, safe_url)
@@ -163,7 +164,7 @@ def build_front_matter(meta: Metadata, base_url: str, confidence: float) -> str:
     if meta.description:
         lines.append(f"description: {_yaml_escape(meta.description)}")
     lines.append(f"confidence: {confidence:.2f}")
-    lines.append(f"extractor: html_to_md/{__version__}")
+    lines.append(f"extractor: html_to_md/{LIB_VERSION}")
     lines.append("---")
     return "\n".join(lines)
 

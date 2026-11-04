@@ -35,13 +35,12 @@ _RU_FUNCTION_WORDS = (
     "чем", "всего", "также", "чтобы", "тебя", "меня", "него", "нам", "вас", "них",
     "неё", "нас", "этом", "этой", "или", "а", "же", "ну", "да",
 )
-RU_FUNCTION_RE = re.compile(
-    r"(?iu)\b(?:" + "|".join(sorted(_RU_FUNCTION_WORDS, key=len, reverse=True)) + r")\b")
+RU_FUNCTION_RE = re.compile(r"(?iu)\b(?:много|может|тогда|когда|всего|также|чтобы|того|если|тебя|меня|него|этом|этой|что|как|все|всё|его|при|это|был|для|еще|ещё|уже|где|чем|нам|вас|них|неё|нас|или|во|не|он|на|со|но|бы|её|мы|вы|из|их|же|ну|да|и|в|я|с|а)\b")
 
 # Мусорные символы классического mojibake (EN-gate doc 03 A2 и общий подозрительный шум).
 # ВАЖНО: обычных пробелов/букв тут быть не должно — только «подозрительные» кодовые точки.
 JUNK_MOJIBAKE_CHARS = "\ufffdÂÃÄÅÐÑâãðñ½¾€¬¦‡‹›‚„˜™"
-JUNK_COUNTER_RE = re.compile("[" + re.escape(JUNK_MOJIBAKE_CHARS) + "]")
+JUNK_COUNTER_RE = re.compile(r"[�ÂÃÄÅÐÑâãðñ½¾€¬¦‡‹›‚„˜™]")
 
 # ---------------------------------------------------------------- repair double-encoded (docs/03 §A3)
 
@@ -58,37 +57,92 @@ SIGNAL_TOKEN_SPLIT_RE = re.compile(r"[\s\-_/\\:.]+")
 
 # Класс/ID сигналы (doc 04 §4) — regex-литералы дословно из спеки. Строка сигнала S
 # предварительно lowercased, поэтому флаги не нужны; RU-\w* работает по unicode.
-POSITIVE_CLASS_PATTERNS = [re.compile(p) for p in (
-    r"^art(icle|ikel|ikl)?$", r"^body$", r"^content$", r"^entry(-?text)?$", r"^main$",
-    r"^post(s|-body)?$", r"^story$", r"^(page-)?text$", r"^inner$", r"^copy$",
-    r"^(article|post|entry)-(content|body|text)$", r"^материал(ы?)?$", r"^стать(я|и|е)$",
-    r"^текст$|^контент$", r"^публикац\w*$", r"^запис(ь|и)\w*$",
-)]
+POSITIVE_CLASS_PATTERNS = [
+    re.compile(r"^art(icle|ikel|ikl)?$"),
+    re.compile(r"^body$"),
+    re.compile(r"^content$"),
+    re.compile(r"^entry(-?text)?$"),
+    re.compile(r"^main$"),
+    re.compile(r"^post(s|-body)?$"),
+    re.compile(r"^story$"),
+    re.compile(r"^(page-)?text$"),
+    re.compile(r"^inner$"),
+    re.compile(r"^copy$"),
+    re.compile(r"^(article|post|entry)-(content|body|text)$"),
+    re.compile(r"^материал(ы?)?$"),
+    re.compile(r"^стать(я|и|е)$"),
+    re.compile(r"^текст$|^контент$"),
+    re.compile(r"^публикац\w*$"),
+    re.compile(r"^запис(ь|и)\w*$"),
+]
 
 # NEG-сигналы сравниваются с ТОКЕНАМИ id/class (разделители - _ / \\ : . и пробел), целиком:
 # подстрочный поиск давал ложные срабатывания — «ad» в lead/thread/download, «search» в
 # research, «share» в shared, «header» в entry-header (заголовок статьи в WordPress).
 # Длинные характерные корни допускают хвост (\w*): commentlist, sidebarwidget, adverts.
-NEG_STRONG_PATTERNS = [re.compile(p) for p in (
-    r"comment\w*", r"disqus\w*", r"ads?", r"adv", r"adsbygoogle", r"advert\w*", r"adfox\w*",
-    r"banners?", r"popups?", r"modal", r"related\w*", r"outbrain\w*", r"taboola\w*",
-    r"share|shares|sharing|sharebar|sharethis|shareaholic", r"social\w*",
-    r"subscri(be|ption)\w*", r"newsletter\w*", r"sidebar\w*", r"menu|menus|megamenu",
-    r"nav|navbar|navigation|navi", r"footer", r"header", r"breadcrumbs?", r"pagination|pager",
-    r"search|searchbar|searchform|searchbox", r"cookies?|cookiebar|consent", r"promo\w*",
-    r"partners?", r"партн[её]р\w*", r"реклам\w*", r"бан+ер\w*", r"коммент\w*", r"подписк\w*",
-    r"рассылк\w*", r"похож\w*", r"читай\w*", r"голосов\w*", r"опрос\w*", r"соцсет\w*",
-    r"меню", r"навиг\w*", r"подвал", r"шапка",
-)]
+NEG_STRONG_PATTERNS = [
+    re.compile(r"comment\w*"),
+    re.compile(r"disqus\w*"),
+    re.compile(r"ads?"),
+    re.compile(r"adv"),
+    re.compile(r"adsbygoogle"),
+    re.compile(r"advert\w*"),
+    re.compile(r"adfox\w*"),
+    re.compile(r"banners?"),
+    re.compile(r"popups?"),
+    re.compile(r"modal"),
+    re.compile(r"related\w*"),
+    re.compile(r"outbrain\w*"),
+    re.compile(r"taboola\w*"),
+    re.compile(r"share|shares|sharing|sharebar|sharethis|shareaholic"),
+    re.compile(r"social\w*"),
+    re.compile(r"subscri(be|ption)\w*"),
+    re.compile(r"newsletter\w*"),
+    re.compile(r"sidebar\w*"),
+    re.compile(r"menu|menus|megamenu"),
+    re.compile(r"nav|navbar|navigation|navi"),
+    re.compile(r"footer"),
+    re.compile(r"header"),
+    re.compile(r"breadcrumbs?"),
+    re.compile(r"pagination|pager"),
+    re.compile(r"search|searchbar|searchform|searchbox"),
+    re.compile(r"cookies?|cookiebar|consent"),
+    re.compile(r"promo\w*"),
+    re.compile(r"partners?"),
+    re.compile(r"партн[её]р\w*"),
+    re.compile(r"реклам\w*"),
+    re.compile(r"бан+ер\w*"),
+    re.compile(r"коммент\w*"),
+    re.compile(r"подписк\w*"),
+    re.compile(r"рассылк\w*"),
+    re.compile(r"похож\w*"),
+    re.compile(r"читай\w*"),
+    re.compile(r"голосов\w*"),
+    re.compile(r"опрос\w*"),
+    re.compile(r"соцсет\w*"),
+    re.compile(r"меню"),
+    re.compile(r"навиг\w*"),
+    re.compile(r"подвал"),
+    re.compile(r"шапка"),
+]
 # Исключения по контексту токенов (сейчас нет). Шапка статьи с заголовком внутри
 # (entry-header WordPress, presenter__header Хабра) выбрасывается БЕЗ своего h1/h2 —
 # см. _extract._drop_keeping_heading.
 NEG_CONTEXT_EXEMPT: dict[str, set] = {}
 
-NEG_MILD_PATTERNS = [re.compile(p) for p in (
-    r"labels?", r"toggle\w*", r"collapse\w*", r"preview", r"readmore", r"tags?|tagcloud",
-    r"meta", r"col", r"widgets?", r"мелк\w*", r"сноск\w*",
-)]
+NEG_MILD_PATTERNS = [
+    re.compile(r"labels?"),
+    re.compile(r"toggle\w*"),
+    re.compile(r"collapse\w*"),
+    re.compile(r"preview"),
+    re.compile(r"readmore"),
+    re.compile(r"tags?|tagcloud"),
+    re.compile(r"meta"),
+    re.compile(r"col"),
+    re.compile(r"widgets?"),
+    re.compile(r"мелк\w*"),
+    re.compile(r"сноск\w*"),
+]
 
 # Ширина картинки для ALWAYS_KEEP_IF_CONTENT (doc 04 §6.3 / doc 06 §2): srcset "…Nw".
 SRCSET_WIDTH_RE = re.compile(r"(\d+)\s*w")
@@ -117,8 +171,7 @@ RU_MONTHS: dict[str, int] = {
 }
 
 # «18 апреля 2025» (RU-месяц с падежом + год).
-DATE_RU_MONTH_RE = re.compile(
-    r"(\d{1,2})\s+(" + "|".join(RU_MONTHS) + r")\s+(\d{4})", re.IGNORECASE)
+DATE_RU_MONTH_RE = re.compile(r"(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+(\d{4})", re.IGNORECASE)
 
 # URL-паттерн даты (doc 07 §4 п.3): /2025/07/24/ или ?2025-07 — низкий приоритет (§1 п.5).
 DATE_URL_RE = re.compile(r"(?:^|/)(20\d{2})[/-](\d{1,2})(?:[/-](\d{1,2}))?(?:$|[/.])")
