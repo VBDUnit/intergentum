@@ -52,6 +52,10 @@ WORLD_MODULES = frozenset((
     'tempfile', 'glob', 'mmap', 'fcntl', 'msvcrt', 'select', 'signal', 'http', 'urllib', 'ssl', 'sqlite3', 'ctypes',
     'asyncio.subprocess',
 ))
+#: Чистые подмодули модулей внешнего мира — разбор строк без обращения к миру (решение владельца 03.11):
+#: `urllib.parse` (разбор и сборка адресов, `quote`/`unquote`); `urllib` целиком и `urllib.request` — по-прежнему
+#: внешний мир.
+PURE_WORLD_SUBMODULES = ('urllib.parse',)
 #: Из `os` — только чистые строковые функции путей (без обращения к диску и к процессу); `normcase` тоже знание о
 #: платформе — его даёт акт `sys.platform` (вердикт по A-06).
 OS_PURE = frozenset((
@@ -216,7 +220,13 @@ def _check_no_asyncio_wait_for(unit):
     return out
 
 
+def _is_pure_submodule(name):
+    return any(name == pure or name.startswith(pure + '.') for pure in PURE_WORLD_SUBMODULES)
+
+
 def _is_world_module(name):
+    if _is_pure_submodule(name):
+        return False
     root = name.split('.')[0]
     return root in WORLD_MODULES or name in WORLD_MODULES
 
@@ -236,7 +246,7 @@ def _check_outside_world(unit):
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, f'from {name} import …'))
     for node in _calls(unit.tree):
         full = dotted(node.func)
-        if full and full.startswith(WORLD_PREFIXES):
+        if full and full.startswith(WORLD_PREFIXES) and not _is_pure_submodule(full):
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, full))
         elif isinstance(node.func, ast.Name) and node.func.id in WORLD_BUILTINS:
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_WORLD, node.func.id + '()'))
