@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Диагностические тулы инференса (арх §7): `get_inference_info` — слитая карточка провайдера и модели агента и его
-уровень экономии; `get_context_length` — окно и сколько из него съела беседа; `get_generation_stats` — факты его
-генераций из банка метрик. Опциональные, группа `diagnostics`, возвращают текст; агент — эмиттер активности тула.
+уровень экономии; `get_context_length` — окно и сколько из него съела беседа; `count_tokens` — сколько токенов в тексте
+и вложениях (той же дверью ядра, что `get_context_length`: числа одной природы с окном; ТЗ ролей исследования §5);
+`get_generation_stats` — факты его генераций из банка метрик. Опциональные, группа `diagnostics`, возвращают текст; агент — эмиттер активности тула.
 Тексты — по-английски: модели дешевле токенами (канон §7.1 п.2 (I)).
 
 Снапшот-контракт — рестарт (чтения состояния, идемпотентны); таймаут — 3600 с (`APPENDIX_tool_timeouts`)."""
+from kernel.entities.chunks import TextChunk
 from kernel.tools import ToolArgument
 from modules.inference import state
 from modules.inference.agents import regulations
@@ -34,6 +36,19 @@ GET_CONTEXT_LENGTH = _descriptor(
     'get_context_length',
     'Узнать окно контекста твоей модели и сколько из него уже занимает беседа (токены и проценты).',
     'Learn the context window of your model and how much of it the conversation already takes (tokens and percent).')
+COUNT_TOKENS = dict(
+    name='count_tokens',
+    description={'ru': 'Посчитать, сколько токенов в тексте и во вложениях — той же линейкой, что окно контекста '
+                       '(get_context_length). Брать, чтобы проверить, укладывается ли ответ в заданный бюджет, прежде '
+                       'чем отдавать его. Вложение, которое посчитать нечем, — «not counted».',
+                 'en': 'Count the tokens of a text and of attachments — by the same measure as the context window '
+                       '(get_context_length). Use it to check that an answer fits the given budget before you hand it '
+                       'over. An attachment that cannot be counted is reported as «not counted».'},
+    arguments=(ToolArgument('text', 'text', {'ru': 'текст, который посчитать', 'en': 'the text to count'}),
+               ToolArgument('attachments', 'chunks', {'ru': 'вложения, которые посчитать (необязательно)',
+                                                      'en': 'attachments to count (optional)'}, optional=True))
+    + CONTEXT_ARGUMENT,
+    group=GROUP, required=False, default_timeout=TIMEOUT, external=True)
 GET_GENERATION_STATS = _descriptor(
     'get_generation_stats',
     'Узнать факты своих генераций: скорость, время до первого токена, расход последней генерации.',
@@ -75,6 +90,30 @@ async def get_context_length(context=None):
     return f'context window: {window} tokens\nused by the conversation: {used} tokens ({share:.1f}%)'
 
 
+def _attachments(attachments):
+    if attachments is None:
+        return ()
+    return tuple(attachments) if isinstance(attachments, (list, tuple)) else (attachments,)
+
+
+async def count_tokens(text, attachments=None, context=None):
+    """Итог, строка на текст и на каждое вложение; посчитать нечем — «not counted» (не ноль и не оценка по весу)."""
+    ctx = state.CTX
+    counted, _uncounted = ctx.kernel_get_chunks_tokens_non_atomic((TextChunk(text),))
+    lines = [f'text: {counted} tokens']
+    total, missing = counted, 0
+    for chunk in _attachments(attachments):
+        tokens, uncounted = ctx.kernel_get_chunks_tokens_non_atomic((chunk,))
+        if uncounted:
+            missing += 1
+            lines.append(f'{chunk.visible_name}: not counted')
+        else:
+            total += tokens
+            lines.append(f'{chunk.visible_name}: {tokens} tokens')
+    head = f'total: {total} tokens' + (f' (not counted: {missing} attachment(s))' if missing else '')
+    return '\n'.join([head] + lines)
+
+
 async def get_generation_stats(context=None):
     metrics = api.inference_get_metrics(_agent())
     active = metrics.get('active') if metrics else None
@@ -98,4 +137,4 @@ async def get_generation_stats(context=None):
 
 
 TOOLS = ((GET_INFERENCE_INFO, get_inference_info), (GET_CONTEXT_LENGTH, get_context_length),
-         (GET_GENERATION_STATS, get_generation_stats))
+         (COUNT_TOKENS, count_tokens), (GET_GENERATION_STATS, get_generation_stats))

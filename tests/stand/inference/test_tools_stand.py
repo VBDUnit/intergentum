@@ -9,8 +9,9 @@ from kernel.entities.message import Message
 from kernel.entities.activity import AgentActivityParams
 from tests.stand.inference._support import InferenceStandCase, MODULE, TESTER, as_activity, as_module
 
-TOOLS = ('finish_task', 'open_attachment', 'get_inference_info', 'get_context_length', 'get_generation_stats')
-DIAGNOSTICS = ('get_inference_info', 'get_context_length', 'get_generation_stats')
+TOOLS = ('finish_task', 'open_attachment', 'get_inference_info', 'get_context_length', 'count_tokens',
+         'get_generation_stats')
+DIAGNOSTICS = ('get_inference_info', 'get_context_length', 'count_tokens', 'get_generation_stats')
 
 
 class ToolsStandCase(InferenceStandCase):
@@ -40,7 +41,7 @@ class ToolsStandCase(InferenceStandCase):
 
 
 class RegistryTest(ToolsStandCase):
-    async def test_five_tools_with_groups_and_an_hour_ceiling(self):
+    async def test_tools_with_groups_and_an_hour_ceiling(self):
         with as_module(TESTER):
             infos = {name: self.kernel.tools.kernel_find_tool_atomic(name)[0] for name in TOOLS}
         for name in DIAGNOSTICS:
@@ -79,6 +80,24 @@ class DiagnosticToolsTest(ToolsStandCase):
         text = await self.run_tool(agent, 'get_context_length')
         self.assertIn('1995', text)
         self.assertIn('%', text)
+
+    async def test_count_tokens_counts_text_and_attachments(self):
+        """ТЗ ролей исследования §5: итог, строка на текст и на вложение; вложение без анализатора токенов — «not
+        counted», не ноль; текст считается той же дверью ядра, что `get_context_length`."""
+        agent = self.agent()
+        note = TextChunk('an attached note of several words')
+        with as_module(TESTER):
+            blob = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'\x00\x01\x02 opaque', extension='bin',
+                                                                           type_hint='application/x-nothing-knows')
+            expected, _ = self.kernel.multimodal.kernel_get_chunks_tokens_non_atomic((TextChunk('hello world'),))
+        text = await self.run_tool(agent, 'count_tokens', (('text', 'hello world'), ('attachments', (note, blob))))
+        lines = text.splitlines()
+        self.assertTrue(lines[0].startswith('total: '), text)
+        self.assertIn('(not counted: 1 attachment(s))', lines[0])
+        self.assertIn(f'text: {expected} tokens', lines)
+        self.assertTrue(any(line.startswith(note.visible_name + ': ') and line.endswith(' tokens') for line in lines),
+                        text)
+        self.assertIn(f'{blob.visible_name}: not counted', lines)
 
     async def test_get_generation_stats_after_a_generation(self):
         agent = self.agent()
