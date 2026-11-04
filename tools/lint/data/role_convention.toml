@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Данные конвенции ролей (решение владельца 04.11): правило `role_convention` линтера ролей и навыков
+# (`tools/lint/rules_roles_skills.py`). Было — настройки `[convention]` модуля ролей и WARNING при сборке роли.
+
+# Верхние роли: их родитель — активность окна интерфейса (тул, не агент), права узнать родителя у них нет. Список —
+# снаружи роли: роль сама про себя не заявляет, что она верхняя. Имя — поле `name` шапки роли.
+top_roles = ["concierge"]
+# Тулы «узнать родителя»: право на один из них — у каждой роли, кроме верхних.
+parent_tools = ["get_alive_parent_id", "get_alive_parent_id_interroom"]
+# Тулы «написать детям»: межкомнатный близнец покрывает обычный — это одно право.
+child_tools = ["send_message", "send_message_interroom"]
+# Тулы создания агентов: у кого они есть, у того есть и тул «написать детям».
+spawn_tools = ["create_agent", "create_agent_extended", "create_agent_room"]
+# Тулы завершения задачи: право — у каждой роли (навык roles §4).
+finish_tools = ["finish_task"]
