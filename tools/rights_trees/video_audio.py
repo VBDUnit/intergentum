@@ -270,6 +270,11 @@ AUDIOS = node('chunk.each_asserts', min=2, max=L.AUDIO_MANY,
 VIDEO = node('chunk.each_asserts', min=1, max=1,
              inner=all_(node('chunk.is_binary_with_size_in_range', min=1, max=L.VIDEO_BYTES), node('video.is_content')))
 
+#: Короткий звук сравнения и сводки (анализ microaudio 1.3.0): длительность по шапке — до `ANALYSIS_SECONDS`.
+SHORT = _audio_one(L.ANALYSIS_SECONDS, L.ANALYSIS_BYTES, L.ANALYSIS_FLAC_BYTES, L.ANALYSIS_LOSSY_BYTES)
+AUDIO_PAIR = node('chunk.each_asserts', min=2, max=2, inner=SHORT)
+AUDIO_SET = node('chunk.each_asserts', min=2, max=L.SUMMARY_SOUNDS, inner=SHORT)
+
 AUDIO_TIME = time(L.AUDIO_TIME)
 VIDEO_TIME = time(L.VIDEO_SECONDS)
 LANGUAGE = all_(length(2, L.LANGUAGE_LENGTH), chars('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-'),
@@ -284,6 +289,18 @@ FREQUENCY = or_empty(all_(length(1, L.EQ_BANDS * 24), chars(DIGITS + '.:,+- '),
                           not_(node('str.split_at_least_n', separators=[','], n=L.EQ_BANDS + 1,
                                     inner=trimmed(length(1, 24)))),
                           node('str.split_each', separators=[','], inner=trimmed(EQ_ITEM))))
+#: Что мерить (`audio_measure`, тело: `split(',')`, края режет, пустые пропускает, повторы схлопывает): слова закрытого
+#: перечня через запятую, хотя бы одно, не больше шести частей.
+_SEP = [',']
+WHAT = all_(length(1, 64), chars('abcdefghijklmnopqrstuvwxyz, '),
+            node('str.split_at_least_n', separators=_SEP, n=1, inner=trimmed(length(1, 16))),
+            not_(node('str.split_at_least_n', separators=_SEP, n=len(L.MEASURES) + 1, inner=node('any.is_provided'))),
+            node('str.split_each', separators=_SEP, inner=trimmed(any_(EMPTY, values(L.MEASURES)))))
+#: Полоса «нижняя-верхняя» в Гц (тело: `partition('-')`, числа без знака; «верхняя выше нижней» — тело).
+BAND = or_empty(all_(length(3, 25), chars(DIGITS + '.-'), parts_at_least('-', 2), parts_at_most('-', 2),
+                     nth('-', 1, decimal(*L.BAND_HZ)), nth('-', 2, decimal(*L.BAND_HZ))))
+#: Выравнивание сравнения: по атаке, по началу или сдвиг второго звука в секундах (со знаком).
+ALIGN = any_(values(('onset', 'start')), decimal(-L.ALIGN_SECONDS, L.ALIGN_SECONDS, signed=True))
 AUDIO_OUT = ('wav', 'wave', 'mp3')
 WAV_OUT = ('wav', 'wave')
 PNG_OUT = ('png',)
@@ -326,11 +343,16 @@ RIGHTS = (
                        'min_seconds': decimal(*L.SILENCE_SECONDS)}),
     ('audio_spectrum', {**audio_input(), **span(AUDIO_TIME)}),
     ('audio_spectrogram', {**audio_input(), 'as': values(('png', 'text')), **span(AUDIO_TIME), 'musical': FLAG,
-                           'dest': dest(PNG_OUT)}),
+                           'profile': values(L.PROFILES), 'bands_per_octave': or_empty(integer(*L.BANDS_PER_OCTAVE)),
+                           'pitch_events': FLAG, 'dest': dest(PNG_OUT)}),
     ('audio_generate', {'wave': values(('sine', 'square', 'triangle', 'sawtooth')), 'frequency': decimal(*L.TONE_HZ),
                         'seconds': decimal(*L.TONE_SECONDS), 'db': decimal(*L.TONE_DB, signed=True),
                         'dest': dest(WAV_OUT)}),
     ('audio_dtmf', audio_input()),
+    ('audio_measure', {**audio_input(), 'what': WHAT, **span(AUDIO_TIME),
+                       'channel': or_empty(integer(0, L.MEASURE_CHANNEL)), 'band': BAND}),
+    ('audio_compare', {'audio': AUDIO_PAIR, 'path': paths(2), 'align': ALIGN, **span(time(L.ANALYSIS_SECONDS))}),
+    ('audio_summarize', {'audio': AUDIO_SET, 'path': paths(L.SUMMARY_SOUNDS)}),
     ('video_info', {'video': VIDEO, 'path': PATH}),
     ('video_frame', {'video': VIDEO, 'path': PATH, 'at': VIDEO_TIME, 'exact': FLAG, 'dest': dest(PNG_OUT)}),
     ('video_frames', {'video': VIDEO, 'path': PATH, 'times': or_empty(times_list(L.VIDEO_SECONDS, FRAMES_PER_CALL)),
