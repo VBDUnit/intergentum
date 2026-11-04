@@ -48,6 +48,9 @@ class OsWorld:
         st = os.stat(path)
         return st.st_size, st.st_mtime_ns
 
+    def names(self, path):
+        return os.stat(path).st_nlink
+
     def dir_mtime(self, path):
         return os.stat(path).st_mtime_ns
 

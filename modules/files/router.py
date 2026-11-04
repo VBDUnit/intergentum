@@ -60,6 +60,9 @@ SPECS = {
     act_names.FS_DIR_CREATE_ACT_NAME: (DIR_CREATE, (0,), True),
     act_names.FS_DIR_DELETE_ACT_NAME: (DIR_DELETE, (0,), True),
     act_names.FS_BINARY_READ_ACT_NAME: (BINARY_READ, (0,), False),
+    # Защищённое чтение маленького файла (акт ядра, 04.11): на настоящем пути — оригиналу ядра; на лентовой точке и
+    # виртуальном томе пока не поддержано (там нет дескриптора, который проверять).
+    act_names.FS_BINARY_READ_PROTECTED_ACT_NAME: (UNSUPPORTED, (0,), False),
     act_names.FS_BINARY_WRITE_ACT_NAME: (WRITE, (0,), True),
     act_names.FS_BINARY_APPEND_ACT_NAME: (APPEND, (0,), True),
     act_names.FS_BINARY_PATCH_ACT_NAME: (BINARY_PATCH, (0,), True),
