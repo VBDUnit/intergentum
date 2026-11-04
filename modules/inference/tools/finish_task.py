@@ -7,13 +7,21 @@
 правки, задачей: агент удаляется (пересылка доставит его последнее сообщение эмиттеру); корневой агент комнаты —
 сносом комнаты (корневую обычным удалением ядро не удаляет; вердикт И3). Генерация после `finish_task` не ставится.
 
+Агент завершается, только если тело отработало (решение владельца 04.11): последний шаг тела — метка `FINISHED_KEY` в
+локальной мете своей активности; слот без метки (отказ проверки перед запуском, ошибка тела) — обычный ответ тула,
+агент жив и видит причину. Метка читается, пока активность тула жива: пересылка кладёт её финал в слот из обработчика
+«перед удалением активности».
+
 Снапшот-контракт — рестарт (эхо идемпотентно); таймаут — 3600 с (`APPENDIX_tool_timeouts`)."""
+from kernel.entities.meta import AREA_LOCAL
 from kernel.entities.predicates import KIND_NON_EMPTY, MessagePredicate, SearchOptions
 from kernel.tools import ToolArgument
 from modules.inference import state
 
 NAME = 'finish_task'
 TIMEOUT = 3600
+#: Метка «тело отработало» в локальной мете активности тула (видит только модуль инференса).
+FINISHED_KEY = 'inference.finished'
 NO_ANSWER_PREFIX = 'The agent finished its work; its answer:'
 AGENT_BACKWARDS = SearchOptions(stop_at_start=True, backwards=True)
 
@@ -45,9 +53,26 @@ async def body(answer=None, attachments=None):
     """Текст ответа (данный либо копия последнего содержательного сообщения с пометкой), затем вложения результата —
     кортежем строк и чанков (арх 044): пересылка доставит последнее сообщение агента вместе с ними (канон v26.176)."""
     text = answer if answer is not None else _last_answer()
-    if attachments:
-        return (text,) + tuple(attachments)
-    return text
+    result = (text,) + tuple(attachments) if attachments else text
+    state.CTX.kernel_get_current_activity_atomic().meta.set(AREA_LOCAL, FINISHED_KEY, True)    # последний шаг тела
+    return result
+
+
+def body_finished(activity):
+    """Отработало ли тело `finish_task` в этой активности тула (её метка)."""
+    return activity.meta.find_visible(FINISHED_KEY)[1] is True
+
+
+def slot_finished(message):
+    """Решено ли по этому слоту «агент завершён» (метка слота, её ставит `mark_slot`)."""
+    return message.meta.find_visible(FINISHED_KEY)[1] is True
+
+
+def mark_slot(message):
+    """Метка на заполненный слот в той же операции, что решение: активность тула после снимка уже снята, и путь
+    загрузки снимка (`handlers/lifecycle.py`) опознаёт завершение по слоту. Запись меты — снова правка сообщения:
+    повторный проход обработчика видит метку и мимо."""
+    message.meta.set(AREA_LOCAL, FINISHED_KEY, True)
 
 
 def _last_answer():

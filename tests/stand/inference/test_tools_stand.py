@@ -3,11 +3,13 @@
 """Тулы и публичные функции инференса на стенде (арх инференса §7, §8, §7.4, §7.5): пять тулов в реестре с группами и
 таймаутами, ответы диагностических тулов, `open_attachment` по видимой форме чанка (своя лента, родословная, префикс
 `/mnt/feed`), прерывание генерации снаружи без ретрая, сведения о бюджете провайдера, запечатление уровня экономии."""
+import asyncio
+
 from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.entities.message import Message
 from kernel.entities.activity import AgentActivityParams
-from tests.stand.inference._support import InferenceStandCase, MODULE, TESTER, as_activity, as_module
+from tests.stand.inference._support import InferenceStandCase, MODULE, RECOGNIZER, TESTER, as_activity, as_module
 
 TOOLS = ('finish_task', 'open_attachment', 'get_inference_info', 'get_context_length', 'get_generation_stats')
 DIAGNOSTICS = ('get_inference_info', 'get_context_length', 'get_generation_stats')
@@ -258,3 +260,41 @@ class FinishTaskAttachmentsTest(ToolsStandCase):
         agent = self.child()
         chunks = await self.finish(agent, (('answer', 'just words'),))
         self.assertEqual([item.text for item in chunks], ['just words'])
+
+
+class FinishTaskRefusedTest(ToolsStandCase):
+    """Агент завершается, только если тело `finish_task` отработало (решение владельца 04.11, вариант (а)): тело ставит
+    метку в мете своей активности; слот без метки — отказ проверки перед запуском или ошибка тела — обычный ответ, агент
+    жив и видит причину."""
+
+    child = FinishTaskAttachmentsTest.child
+
+    async def fill(self, agent, launch_check):
+        from kernel.entities.activity import ToolLaunchParams
+        self.put_slot(self.root, agent, tool='create_agent')
+        with as_module(RECOGNIZER):
+            tool = self.acts.kernel_create_tool_activity_atomic(
+                agent, ToolLaunchParams('finish_task', (('answer', 'done'),), launch_check=launch_check))
+        self.put_slot(agent, tool, tool='finish_task')
+
+        def filled():
+            if not self.acts.kernel_activity_exists_atomic(agent):
+                return True                              # агент уже удалён — слот заполнен и прочитан инференсом
+            return [m for m in self.feed(agent) if m.author == tool and m.chunks]
+        self.assertTrue(await self.wait_for(filled, 5.0))
+        await asyncio.sleep(0.05)
+
+    async def test_a_refused_launch_keeps_the_agent(self):
+        async def refuse():
+            return False
+        agent = self.child()
+        await self.fill(agent, refuse)
+        self.assertTrue(self.acts.kernel_activity_exists_atomic(agent), 'отказ проверки — не завершение агента')
+
+    async def test_a_passed_launch_finishes_the_agent(self):
+        async def allow():
+            return True
+        agent = self.child()
+        await self.fill(agent, allow)
+        exists = self.acts.kernel_activity_exists_atomic
+        self.assertTrue(await self.wait_for(lambda: not exists(agent), 5.0), 'тело отработало — агент завершён')
