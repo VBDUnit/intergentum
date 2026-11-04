@@ -199,3 +199,62 @@ class EconomyDefaultTest(ToolsStandCase):
             level, _source = self.kernel.modules.kernel_call_module_function_non_atomic(
                 MODULE, 'inference_get_effective', agent)['economy_level']
         self.assertEqual(level, 0, 'локальный провайдер без своего уровня — economy_default_local')
+
+
+class FinishTaskAttachmentsTest(ToolsStandCase):
+    """`finish_task` с вложениями (канон v26.176, ТЗ `TZ_finish_task_attachments`): аргумент `attachments` вида `chunks`;
+    тело возвращает текст и следом чанки — пересылка доставит последнее сообщение агента эмиттеру вместе с вложениями.
+    Только `attachments` — текст «как без ответа» (копия с пометкой), затем чанки; пустого набора чанков ядро не
+    пропускает."""
+
+    def child(self):
+        with as_activity(TESTER, self.root, self.room_id):
+            return self.acts.kernel_create_agent_activity_atomic(self.room_id, AgentActivityParams())
+
+    def picture(self, agent):
+        with as_module(TESTER):
+            chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'\x89PNG\r\n\x1a\n' + bytes(64),
+                                                                           type_hint='image/png', extension='png')
+            self.acts.kernel_add_message_atomic(agent, Message((TextChunk('made it'), chunk), author=agent))
+        return chunk
+
+    async def finish(self, agent, arguments):
+        """Позвать `finish_task` агента и дождаться, пока пересылка (заглушка стенда) положит его последнее сообщение
+        в слот эмиттера → чанки этого сообщения."""
+        self.put_slot(self.root, agent, tool='create_agent')
+        tool = self.launch(agent, 'finish_task', arguments)
+        self.put_slot(agent, tool, tool='finish_task')
+
+        def delivered():
+            found = [m for m in self.feed(self.root) if m.author == agent and self.meta_of(m).get('answer') is True
+                     and m.chunks]
+            return found[0].chunks if found else None
+        self.assertTrue(await self.wait_for(lambda: delivered() is not None, 5.0), self.dump(self.root))
+        return delivered()
+
+    async def test_attachments_is_an_optional_chunks_argument(self):
+        info = self.kernel.tools.kernel_get_tool_info_atomic('finish_task')
+        arguments = {argument.name: argument for argument in info.arguments}
+        self.assertEqual(set(arguments), {'answer', 'attachments'})
+        self.assertEqual(arguments['attachments'].kind, 'chunks')
+        self.assertTrue(arguments['attachments'].optional)
+        self.assertIn('attachments', info.description['en'])
+
+    async def test_answer_and_attachments_reach_the_emitter(self):
+        agent = self.child()
+        chunk = self.picture(agent)
+        chunks = await self.finish(agent, (('answer', 'done'), ('attachments', (chunk,))))
+        self.assertEqual([getattr(item, 'text', None) for item in chunks], ['done', None])
+        self.assertEqual(chunks[1].body_token, chunk.body_token, 'тот же блок, по ссылке')
+
+    async def test_only_attachments_is_the_copy_and_then_the_chunks(self):
+        agent = self.child()
+        chunk = self.picture(agent)
+        chunks = await self.finish(agent, (('attachments', (chunk,)),))
+        self.assertTrue(chunks[0].text.startswith('The agent finished its work'), chunks[0].text)
+        self.assertEqual(chunks[-1].body_token, chunk.body_token)
+
+    async def test_only_answer_is_the_echo(self):
+        agent = self.child()
+        chunks = await self.finish(agent, (('answer', 'just words'),))
+        self.assertEqual([item.text for item in chunks], ['just words'])

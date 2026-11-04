@@ -345,9 +345,16 @@ def root_of(ctx, activity_id, link, rule, name, value, given, variables):
             root[used] = variables[used]
         elif used in given:
             root[used] = _value(given[used])
-        else:
+        elif used not in _argument_names(ctx, link.tool):
             raise _Refusal(texts.text('check.variable', tool=link.tool, argument=name, variable=used))
+        # аргумент тула не передан и умолчания нет: тело его не получит — в корне ключа нет (ТЗ finish_task §1а)
     return root
+
+
+def _argument_names(ctx, tool_name):
+    """Имена аргументов тула по регистрации (в нижнем регистре); тула нет — пусто."""
+    found = ctx.kernel_find_tool_atomic(tool_name, False)
+    return {argument.name.casefold() for argument in found[0].arguments} if found is not None else set()
 
 
 def _value(value):
