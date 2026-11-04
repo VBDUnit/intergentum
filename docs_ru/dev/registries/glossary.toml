@@ -1553,7 +1553,9 @@ meta_key = [
     "inference.disable",
     "inference.economy_level",
     "inference.field",
+    "inference.from",
     "inference.hidden",
+    "inference.hide_from",
     "inference.interrupted",
     "inference.logit_bias",
     "inference.logit_bias_mode",
@@ -1991,11 +1993,15 @@ setting = [
     "render.default_detail",
     "render.default_dpi",
     "render.engine",
+    "render.flat_you",
+    "render.from_line",
     "render.max_pages_per_call",
     "render.max_processes",
     "render.resolution_x",
     "render.samples",
     "render.thumb_width",
+    "render.tool_result_prefix",
+    "render.tool_unavailable",
     "request.timeout_min_sec",
     "reset.default_through",
     "reset.tick_period",
@@ -2482,8 +2488,8 @@ tool = 306
 event_semantic = 44
 event_derived = 173
 event_module = 26
-meta_key = 98
-setting = 563
+meta_key = 100
+setting = 567
 notification = 241
 module = 45
 conflicts = 46
