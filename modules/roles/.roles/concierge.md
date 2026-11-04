@@ -266,21 +266,21 @@ tools:
               inner:
                 assert: num.in_range
                 min: 1
-                max: 64
+                max: 16
       max_entries:
         constraint: |
           assert: bool.all
           inners:
             - assert: str.length_in_range
               min: 1
-              max: 7
+              max: 4
             - assert: str.chars_only_from
               chars: "0123456789"
             - assert: str.as_number
               inner:
                 assert: num.in_range
                 min: 1
-                max: 1000000
+                max: 5000
       filter:
         constraint: |
           assert: bool.all
