@@ -1065,10 +1065,10 @@ critical = false
 "schema.py" = "0448c1d7a0835fab4bfb60289a7b049b"
 "settings.toml" = "026e041410372e3b3cb0bb1344be2b0a"
 "state.py" = "eecbaadf7825f8b6b3b80190c526ff03"
-"texts.py" = "57bce54bf1727cabc743f6d80908d661"
+"texts.py" = "dd57c73d5c36da30ee087ed0d62c9d2c"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/common.py" = "bf289e9e05029b53fc9e90285ac7b2fc"
-"tools/reminders.py" = "c9d3c0263c0ba83ad2e1bce371aa48fd"
+"tools/reminders.py" = "a1668d72da61a13e6b7aa68c329a1cd2"
 
 [images]
 critical = false
