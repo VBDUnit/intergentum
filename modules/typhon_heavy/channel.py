@@ -13,6 +13,11 @@
 затенённый акт знает, чья это лента. Ответ ОС (`OSError` и наследники) уезжает в воркер номером и текстом, и ядро
 поднимает тот же класс; прочее — поломка, пусть летит (библиотека превратит её в отказ канала, ядро — в доклад).
 
+**Папка шрифтов ОС** (решение владельца 03.11, `fonts`): всё, что текстом лежит в ней, идёт только через дверь шрифтов
+— сначала её проверка (файл шрифта, без подкаталогов на Windows и macOS, ссылки — после разыменования), потом мир;
+запись — отказ «доступ запрещён». Слою правил дверь показывает разыменованный вид: допущенный файл — обычный файл
+(ссылки внутри папки слой иначе отверг бы), недопущенное — «нет такого файла».
+
 **Ссылки.** Слою правил библиотеки нужен `lstat` — сведения без разыменования ссылки (арх II.6.5 «Ссылки проверяет
 слой»): базовый акт ядра `fs.file.link_info` (письмо №7, вердикт архитектора 20.10; модуль файлов его затеняет). Имя
 не видно ему, но видно `fs.file.info` — виртуальная точка, ссылок там нет по построению."""
@@ -21,7 +26,7 @@ import errno
 from kernel.acts import names as act_names
 from kernel.acts.errors import ActRefusedError
 from kernel.serialization import kernel_deserialize_value_non_atomic, kernel_serialize_value_non_atomic
-from modules.typhon_heavy import state
+from modules.typhon_heavy import fonts, state
 
 #: Вид имени без разыменования, при котором слою правил нужна только пометка «ссылка» (акт ядра `fs.file.link_info`).
 LINK_KIND = 'link'
@@ -125,11 +130,56 @@ OPERATIONS = {'config': _config, 'stat': _stat, 'lstat': _lstat, 'list': _list, 
               'append': _append, 'mkdir': _mkdir, 'rmdir': _rmdir, 'unlink': _unlink, 'rename': _rename}
 
 
+# --- папка шрифтов ОС: только дверью шрифтов ---
+
+def _font_info(path):
+    """Сведения имени в папке шрифтов, как их видит дверь: допущенный файл шрифта или папка — запись `stat`; иначе
+    `None` (для скрипта такого имени нет)."""
+    gate = state.FONTS
+    try:
+        size, mtime_ns = gate.stat(path)
+        return {'size': size, 'kind': 'file', 'mtime': mtime_ns / fonts.NANOSECONDS, 'atime': None, 'btime': None,
+                'metatime': None, 'nlink': gate.names(path)}   # настоящее число имён: файл с несколькими — отказ слоя
+    except OSError:
+        pass
+    try:
+        mtime_ns = gate.dir_mtime(path)
+    except OSError:
+        return None
+    return {'size': 0, 'kind': 'dir', 'mtime': mtime_ns / fonts.NANOSECONDS, 'atime': None, 'btime': None,
+            'metatime': None, 'nlink': None}
+
+
+def _font_list(path):
+    return [name for name, _kind, _real in state.FONTS.list_dir(path)]
+
+
+def _font_read(path, offset, size):
+    return state.FONTS.read(path, offset, size)
+
+
+#: Операции чтения над папкой шрифтов — дверью (синхронные шаги, в потоке слоя `sync`); `lstat` — как `stat`:
+#: дверь отдаёт разыменованный вид.
+FONT_READS = {'stat': _font_info, 'lstat': _font_info, 'list': _font_list, 'read': _font_read}
+#: Операции записи и их пути (номера аргументов): путь в папке шрифтов — отказ.
+WRITES = {'write': (0,), 'append': (0,), 'mkdir': (0,), 'rmdir': (0,), 'unlink': (0,), 'rename': (0, 1)}
+
+
+async def _perform(operation, args):
+    """Операция канала: в папке шрифтов — только дверью шрифтов; остальное — файловыми актами как прежде."""
+    if operation in FONT_READS and args and fonts.covers(args[0]):
+        return await fonts.in_thread(FONT_READS[operation], *args)
+    for index in WRITES.get(operation, ()):
+        if index < len(args) and fonts.covers(args[index]):
+            state.FONTS.refuse_write(args[index])
+    return await OPERATIONS[operation](*args)
+
+
 async def serve(request):
     """Обработчик запроса ядра (`on_core_request` библиотеки): байты запроса → байты ответа."""
     operation, *args = kernel_deserialize_value_non_atomic(request)
     try:
-        value = await OPERATIONS[operation](*args)
+        value = await _perform(operation, args)
     except OSError as error:
         number = error.errno or EACCES
         answer = ('error', number, _standard_text(number))

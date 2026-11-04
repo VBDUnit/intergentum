@@ -38,12 +38,12 @@ def binary(data, hint, extension=None):
 
 
 class DocumentSession(AsyncSingleShotSession):
-    """Предок пуловых сеансов модуля: шрифты процесса по параметру, затем `run(вход, параметры)`."""
+    """Предок пуловых сеансов модуля: шрифты процесса по параметру (у сеанса без параметра — только встроенные: шрифтов
+    ОС он не рисует), затем `run(вход, параметры)`. Шрифты ОС — только дверью шрифтов (`engine.setup`)."""
 
     async def process(self, input, parameters):
         from modules.documents import engine
-        if 'system_fonts' in parameters:
-            engine.setup(parameters['system_fonts'])
+        engine.setup(parameters.get('system_fonts', False))
         return await self.run(input, parameters)
 
     async def run(self, input, parameters):

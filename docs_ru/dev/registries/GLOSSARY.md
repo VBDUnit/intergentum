@@ -445,7 +445,7 @@ _префикс `Kernel` — привилегия ядра_
 | `KernelNotifications` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/notifications.py:65 |  |
 | `KernelRoomManager` | — | kernel/rooms/manager.py:43 |  |
 | `KernelRulesEngine` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md | kernel/rules/engine.py:55 |  |
-| `KernelSettings` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/settings.py:570 |  |
+| `KernelSettings` | docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/settings.py:575 |  |
 | `KernelSnapshotManager` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/snapshots/manager.py:86 |  |
 | `KernelStopwatch` | — | kernel/clock/manager.py:57 |  |
 | `KernelSubsystem` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md | kernel/subsystem.py:17 |  |

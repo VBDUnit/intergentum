@@ -14,7 +14,8 @@
 
 Сырьё конвейера (`image/bgra8` и родня; решение владельца 27.10) показывается: размеры и формат — в мете чанка
 `images.raw` и `images.frame_bounds`, которую бекенду отдаёт `api.meta()` gui (арх gui §8, v26.114); `png`, `frame` и
-`info` работают с ним как с любым растром.
+`info` работают с ним как с любым растром. Float-сырьё (`image/gray32f`, `image/bgra32f`; канон v26.170) — после
+перевода в 8 бит `normalize` (диапазон значений кадра → 0…255); `info` называет исходный формат.
 
 Ожидаемый отказ (не картинка, вектор там, где нужен растр, нет такого кадра, битый файл, сырьё без меты) —
 ответ-структура `{'error': код}`: кадр показывает человеку свою надпись по коду. Исключение — только поломка (неизвестная `op` —
@@ -25,7 +26,7 @@
 from kernel.entities.meta import AREA_SEMILOCAL, MetaKey
 from kernel.multimodal import EffectorExecutionError
 from modules.images import formats, measure, raw, state
-from modules.images.tools.common import effector, save, typed
+from modules.images.tools.common import effector, eight_bit, save, typed
 from modules.images.lib import microimg
 
 OPS = ('png', 'svg', 'frame', 'info')
@@ -79,9 +80,12 @@ async def _bytes(chunk):
 
 
 async def _render(chunk_id, op, args, api):
-    if api.type_hint in formats.RAW_HINTS:
+    if api.type_hint in formats.PIPELINE_HINTS:
         image = _raw_image(api, bytes(await api.read_all_async()), chunk_id)
-        return await _show(op, args, image, image.frames[0].meta.pixel_format)
+        fmt = image.frames[0].meta.pixel_format
+        if op != 'info':
+            image = await eight_bit(image)
+        return await _show(op, args, image, fmt)
     chunk = api.chunk
     fmt = _format(await _head(chunk))
     if op == 'info':

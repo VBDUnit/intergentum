@@ -3,13 +3,14 @@
 # Просмотрщик изображений (арх images §6 `.gui/viewers`; решение владельца 26.10): масштаб к курсору, панорама,
 # «вписать — 1:1», сетка пикселей, подпись. Бекенд — публичная функция модуля `render_image_view`: png для форматов,
 # которых браузер не покажет, svg для emf/wmf, кадр анимации, сведения. Сырьё конвейера (bgra8 и родня) — по размерам
-# и формату из меты `images.raw`, которую бекенду отдаёт `api.meta()` gui (арх gui §8, v26.114).
+# и формату из меты `images.raw`, которую бекенду отдаёт `api.meta()` gui (арх gui §8, v26.114); float-сырьё
+# (gray32f, bgra32f; канон v26.170) — после перевода в 8 бит normalize.
 name = "image_viewer"
 types = [
     "image/png", "image/apng", "image/jpeg", "image/gif", "image/bmp", "image/dib", "image/tga", "image/qoi",
     "image/pnm", "image/pcx", "image/x-icon", "image/tiff", "image/x-xbitmap", "image/x-xpixmap",
     "image/svg+xml", "image/emf", "image/wmf",
-    "image/bgra8", "image/bgra16", "image/gray8", "image/gray16",
+    "image/bgra8", "image/bgra16", "image/gray8", "image/gray16", "image/gray32f", "image/bgra32f",
 ]
 backend = "render_image_view"
 scripts = ["bridge.js", "view.js"]

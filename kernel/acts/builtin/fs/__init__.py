@@ -8,6 +8,7 @@
 `fs.binary.*` по арх 041 §11), потоковые тройки — асинхронные (блокирующий шаг — в пуле слоя 006).
 """
 from kernel.acts.errors import ActRefusedValueError
+import errno
 import functools
 import hashlib
 import inspect
@@ -211,6 +212,57 @@ def drive_list():
 
 def binary_read(path, offset=0, length=None):
     return read_window(path, offset, length)
+
+
+def binary_read_protected(path, max_size):
+    """Маленький файл целиком без окна между проверкой и чтением (решение владельца 04.11): открыть (на POSIX —
+    неблокирующе, чтобы и FIFO не повесил открытие), по ТОМУ ЖЕ дескриптору проверить «обычный файл, не больше
+    `max_size`», прочитать, перечитать тем же дескриптором и сверить хеш, размер и время изменения (файл менялся во
+    время чтения — отказ)
+    → `{data, size, mtime_ns, names, sha256}`; `names` — число имён (жёстких ссылок), `sha256` — хеш прочитанного."""
+    if not isinstance(max_size, int) or isinstance(max_size, bool) or max_size < 0:
+        raise ActRefusedValueError(f'max_size — целое ≥ 0, получено {max_size!r}')
+    nonblock = getattr(os, 'O_NONBLOCK', 0)
+    try:
+        fd = os.open(check_path(path), os.O_RDONLY | getattr(os, 'O_BINARY', 0) | nonblock)
+    except OSError as error:
+        raise diag(error, path) from None
+    try:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode):
+            raise diag(OSError(errno.EINVAL, 'not a regular file', path), path)
+        if before.st_size > max_size:
+            raise diag(OSError(errno.EFBIG, f'the file is {before.st_size} bytes, above {max_size}', path), path)
+        if nonblock:
+            os.set_blocking(fd, True)
+        parts, left = [], before.st_size + 1
+        while left > 0:
+            piece = os.read(fd, min(left, CHUNK_SIZE))
+            if not piece:
+                break
+            parts.append(piece)
+            left -= len(piece)
+        data = b''.join(parts)
+        digest = hashlib.sha256(data).hexdigest()
+        # Повторное чтение тем же дескриптором и сверка хеша (решение владельца 04.11): время изменения можно
+        # подделать или не заметить из-за его шага — содержимое не подделаешь.
+        os.lseek(fd, 0, os.SEEK_SET)
+        again = hashlib.sha256()
+        while True:
+            piece = os.read(fd, CHUNK_SIZE)
+            if not piece:
+                break
+            again.update(piece)
+        after = os.fstat(fd)
+        if (len(data) != before.st_size or again.hexdigest() != digest
+                or (after.st_size, after.st_mtime_ns) != (before.st_size, before.st_mtime_ns)):
+            raise diag(OSError(errno.EAGAIN, 'the file changed while it was read', path), path)
+        return {'data': data, 'size': len(data), 'mtime_ns': before.st_mtime_ns, 'names': before.st_nlink,
+                'sha256': digest}
+    except OSError as error:
+        raise diag(error, path) from None
+    finally:
+        os.close(fd)
 
 
 def binary_write(path, data, overwrite=True):
@@ -451,6 +503,9 @@ async def drive_list_async():
 async def binary_read_async(path, offset=0, length=None):
     return await run_blocking(binary_read, path, offset, length, sanity=step_sanity(STEP_DEADLINE))
 
+async def binary_read_protected_async(path, max_size):
+    return await run_blocking(binary_read_protected, path, max_size, sanity=step_sanity(STEP_DEADLINE))
+
 async def binary_write_async(path, data, overwrite=True):
     return await run_blocking(binary_write, path, data, overwrite, sanity=step_sanity(STEP_DEADLINE))
 
@@ -500,7 +555,8 @@ async def watch_finish_async(talon, *, quarantine):
 GUARDED = {
     act_names.FS_FILE_READ_ACT_NAME: ((0,), False), act_names.FS_FILE_WRITE_ACT_NAME: ((0,), True), act_names.FS_FILE_APPEND_ACT_NAME: ((0,), True),
     act_names.FS_FILE_RENAME_ACT_NAME: ((0, 1), True), act_names.FS_FILE_DELETE_ACT_NAME: ((0,), True), act_names.FS_FILE_SESSION_OPEN_ACT_NAME: ((0,), 'mode'),
-    act_names.FS_BINARY_READ_ACT_NAME: ((0,), False), act_names.FS_BINARY_WRITE_ACT_NAME: ((0,), True), act_names.FS_BINARY_APPEND_ACT_NAME: ((0,), True),
+    act_names.FS_BINARY_READ_ACT_NAME: ((0,), False), act_names.FS_BINARY_READ_PROTECTED_ACT_NAME: ((0,), False),
+    act_names.FS_BINARY_WRITE_ACT_NAME: ((0,), True), act_names.FS_BINARY_APPEND_ACT_NAME: ((0,), True),
     act_names.FS_BINARY_PATCH_ACT_NAME: ((0,), True), act_names.FS_BINARY_PROBE_ACT_NAME: ((0,), False), act_names.FS_BINARY_HASH_ACT_NAME: ((0,), False),
     act_names.FS_BINARY_SCAN_SIGNATURE_ACT_NAME: ((0,), False), act_names.FS_BINARY_CHECK_FILLED_ACT_NAME: ((0,), False),
     act_names.FS_BINARY_STREAM_READ_BEGIN_ACT_NAME: ((0,), False), act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME: ((0,), True),
@@ -528,6 +584,9 @@ def _guard(kernel, act_name, *args, call_body, raise_external_touched):
     модуля → отказ, файл под блоком-ссылкой
     при изменении → предупреждение или отказ по настройке; учёт записи для наблюдателя ФС; затем тело с теми же
     аргументами (0 или 1 раз)."""
+    if act_name == act_names.FS_BINARY_READ_PROTECTED_ACT_NAME and len(args) > 1 and isinstance(args[1], int):
+        # Потолок ядра (`fs_read_protected_max_bytes`): аргумент его не поднимает — только опускает.
+        args = (args[0], min(args[1], kernel.settings.fs_read_protected_max_bytes)) + tuple(args[2:])
     guarded = GUARDED.get(act_name)
     if guarded is not None and kernel.is_started('blocks'):
         positions, mutating = guarded
@@ -672,6 +731,9 @@ def _acts(kernel=None):
         spec(act_names.FS_DRIVE_LIST_ACT_NAME, drive_list, READ, 'перечень носителей'),
         spec(act_names.FS_BINARY_READ_ACT_NAME, binary_read, READ, 'кусок файла offset+length',
              (P, ActArgument('offset', kind='int'), ActArgument('length', kind='int'))),
+        spec(act_names.FS_BINARY_READ_PROTECTED_ACT_NAME, binary_read_protected, READ,
+             'маленький файл целиком по одному дескриптору: обычный файл, не больше max_size, не менялся при чтении → '
+             '{data, size, mtime_ns, names, sha256}', (P, ActArgument('max_size', kind='int'))),
         spec(act_names.FS_BINARY_WRITE_ACT_NAME, binary_write, WRITE, 'записать байты', (P, D, ActArgument('overwrite', kind='bool'))),
         spec(act_names.FS_BINARY_APPEND_ACT_NAME, binary_append, WRITE, 'дописать байты', (P, D)),
         spec(act_names.FS_BINARY_PATCH_ACT_NAME, binary_patch, WRITE, 'заменить диапазон байт', (P, ActArgument('offset', kind='int'), D)),

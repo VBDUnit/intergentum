@@ -68,13 +68,15 @@ def _subscriptions(ctx):
     from kernel.activities import MESSAGE_ADDED_EVENTS
     from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
     from kernel.modules import ALL_MODULES_LOADED, MODULE_SETTINGS_CHANGED
-    from kernel.snapshots import SNAPSHOT_LOADED
-    from modules.gui.handlers import ask, caption, contributions, links, settings
+    from kernel.snapshots import SNAPSHOT_LOADED, SNAPSHOT_LOADING
+    from modules.gui.handlers import ask, caption, contributions, links, reseat, settings
     state.SUBSCRIPTIONS = (
         ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, contributions.on_all_modules_loaded, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(MODULE_SETTINGS_CHANGED, settings.on_settings_changed, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, links.on_all_modules_loaded, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(SNAPSHOT_LOADED, links.on_rebuild, FORM_ASYNC_TASK),
+        ctx.kernel_subscribe_atomic(SNAPSHOT_LOADING, reseat.on_snapshot_loading, FORM_SYNC),
+        ctx.kernel_subscribe_atomic(SNAPSHOT_LOADED, reseat.on_snapshot_loaded, FORM_SYNC),
         ctx.kernel_subscribe_atomic(TOOL_ACTIVITY_CREATED, links.on_tool_activity_created, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(ACTIVITY_DELETED, links.on_activity_deleted, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(ROOM_DELETED, links.on_room_deleted, FORM_ASYNC_TASK),

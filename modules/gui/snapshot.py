@@ -8,11 +8,14 @@
 поднимает сервер заново тем же конфигом (браузеры переподключаются тем же токеном), браузер не открывает, ссылку не
 печатает. Конфига в кадре нет (снят до старта сервера) — первый старт заново по аргументам из записи активности, без
 `users`: секретный аргумент в записи — заглушка, пользователи берутся из настроек. В обоих случаях тело сначала ждёт,
-пока прежний сервер этого процесса отпустит порт: ядро стартует воскрешённое тело, пока старое ещё гаснет.
+пока прежний сервер этого процесса отпустит порт: ядро стартует воскрешённое тело, пока старое ещё гаснет. Запись
+другого запуска: окно садится на одну из её GUI-активностей, и та поднимается живым конфигом окна вместо конфига кадра
+(`handlers/reseat.py`).
 
 `ask_user`: вопрос уже в ленте — тело ждёт ответ дальше. `set_attention`: мгновенный и идемпотентный — та же мета
 ещё раз."""
 from modules.gui import state
+from modules.gui.handlers import reseat
 from modules.gui.server.config import ServerConfig
 from modules.gui.tools import ask_user, launch_gui, set_attention
 
@@ -43,15 +46,19 @@ def tool_restore_body(ctx, tool_activity, i_state, p_states, load_params):
         return mark_again
     if tool_activity.tool_name != launch_gui.NAME:
         raise LookupError(f'модуль gui: тула «{tool_activity.tool_name}» у модуля нет — восстанавливать нечего')
+    activity_id = tool_activity.id
     if i_state is not None:
         config = ServerConfig.from_state(i_state)
 
-        async def restart():
-            return await launch_gui.run(config, fresh=False, wait_port=True)
+        async def restart():                       # место после вливания (`handlers/reseat.py`) — живой конфиг окна
+            return await launch_gui.run(reseat.take_seat(activity_id) or config, fresh=False, wait_port=True)
         return restart
     arguments = {name: value for name, value in tool_activity.arguments if name not in SECRET_ARGUMENTS}
 
     async def again():                             # порт ждёт и он: прежний сервер ещё может гаснуть
+        seat = reseat.take_seat(activity_id)
+        if seat is not None:
+            return await launch_gui.run(seat, fresh=False, wait_port=True)
         return await launch_gui.resume(**arguments)
     return again
 

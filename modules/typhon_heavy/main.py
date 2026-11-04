@@ -9,12 +9,13 @@
 библиотеке запуск процессов.
 
 `init` (арх §4): состояние → настройки → дверь хоста библиотеке (до любого запуска) → пределы библиотеки (до
-первого запуска: `configure` сбрасывает пулы) → каталог ядра ФС → банки текстов → публичная функция-резолвер → тулы
+первого запуска: `configure` сбрасывает пулы) → каталог ядра ФС → дверь шрифтов ОС (`fonts`, решение владельца
+03.11) → банки текстов → публичная функция-резолвер → тулы
 → подписка на «все модули загружены» (там собирается каталог пакетов). Пул закрывается в подготовке к выгрузке.
 Состояния модуля в кадре снимка нет («кухни нет»); `run_python` восстанавливается обрывом, тулы каталога — рестартом."""
 import os
 
-from modules.typhon_heavy import host, schema, state, texts
+from modules.typhon_heavy import fonts, host, schema, state, texts
 from modules.typhon_heavy.lib import typhon_heavy as lib
 
 #: Папка кода внешней среды модуля — каталог ядра ФС песочницы (белый список библиотеки).
@@ -34,6 +35,7 @@ def _library(ctx):
     folder = os.path.join(os.path.dirname(__file__), CORE_FOLDER)
     lib.allow_core_directory(folder)
     state.CORE_PATH = os.path.join(folder, CORE_FILE)
+    state.FONTS = fonts.build(ctx)
 
 
 def _public_functions(ctx):

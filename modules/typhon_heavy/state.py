@@ -20,6 +20,8 @@ HOST = None
 CATALOG = None
 #: Путь к ядру файловой системы песочницы (`external_environment/chunk_core.py`).
 CORE_PATH = None
+#: Дверь шрифтов ОС (`fonts.build`: `fontgate.Gate` над актами) либо `None` — папка шрифтов этой ОС неизвестна.
+FONTS = None
 #: Настройки модулей-поставщиков `{модуль: {секция: …}}`, объявленные библиотеке (`providers.py`, арх II.4.7, v26.113),
 #: и замок сборов (по одному: встречные сборы не кладут прежние значения поверх новых).
 PROVIDER_SETTINGS = {}
@@ -31,7 +33,7 @@ SUBSCRIPTIONS = ()
 
 
 def reset():
-    global CTX, SETTINGS, TEXTS, TEXT_INDEX, HOST, CATALOG, CORE_PATH, PUBLIC_FUNCTIONS, TOOLS, SUBSCRIPTIONS
+    global CTX, SETTINGS, TEXTS, TEXT_INDEX, HOST, CATALOG, CORE_PATH, FONTS, PUBLIC_FUNCTIONS, TOOLS, SUBSCRIPTIONS
     global PROVIDER_SETTINGS, PROVIDER_JOBS
     CTX = None
     SETTINGS = None
@@ -40,6 +42,7 @@ def reset():
     HOST = None
     CATALOG = None
     CORE_PATH = None
+    FONTS = None
     PROVIDER_SETTINGS = {}
     PROVIDER_JOBS = AsyncLock('typhon_heavy.provider_jobs')
     PUBLIC_FUNCTIONS = ()

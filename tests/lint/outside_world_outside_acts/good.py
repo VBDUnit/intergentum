@@ -3,6 +3,8 @@
 """Файл, время и окружение — актами менеджера актов; чистые строковые функции путей и типы времени — свои."""
 import datetime
 import os
+import urllib.parse
+from urllib.parse import quote
 
 
 async def read_settings_async(ctx, path):
@@ -14,3 +16,8 @@ async def read_settings_async(ctx, path):
 
 def normalized(path):
     return os.path.normpath(path) if os.path.isabs(path) else None, os.sep, datetime.timedelta(seconds=1)
+
+
+def address(url):
+    """Разбор адреса — чистая строковая работа (`urllib.parse` разрешён, решение владельца 03.11)."""
+    return urllib.parse.urlsplit(url).netloc, quote('a b')

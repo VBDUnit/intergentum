@@ -208,3 +208,73 @@ class LinkInfoTest(ActsAsyncContractCase):
         with as_module('user'):
             result = await self.kernel.acts.kernel_get_act_atomic('fs.file.link_info_async').run_async(self.file)
         self.assertEqual(result.value, self._info(self.file))
+
+
+class ReadProtectedTest(ActsContractCase):
+    """`fs.binary.read_protected` (решение владельца 04.11): маленький файл целиком по одному дескриптору — проверка
+    «обычный файл, не больше max_size» и чтение без окна между ними; хеш и число имён в ответе."""
+
+    def setUp(self):
+        super().setUp()
+        self.dir = self.tmp_dir()
+        self.kernel = self.make_acts_kernel()
+
+    def _read(self, path, max_size):
+        with as_module('user'):
+            return self.kernel.acts.kernel_get_act_atomic('fs.binary.read_protected').run(path, max_size).value
+
+    def test_small_regular_file_is_read_with_hash_and_names(self):
+        import hashlib
+        path = os.path.join(self.dir, 'font.ttf')
+        world.write_bytes(path, b'font-bytes')
+        found = self._read(path, 64)
+        self.assertEqual(found['data'], b'font-bytes')
+        self.assertEqual(found['size'], 10)
+        self.assertEqual(found['names'], 1)
+        self.assertEqual(found['sha256'], hashlib.sha256(b'font-bytes').hexdigest())
+        os.link(path, os.path.join(self.dir, 'twin.ttf'))
+        self.assertEqual(self._read(path, 64)['names'], 2)
+
+    def test_too_big_directory_and_fifo_are_refused(self):
+        path = os.path.join(self.dir, 'big.ttf')
+        world.write_bytes(path, b'x' * 100)
+        with self.assertRaises(OSError):
+            self._read(path, 99)
+        with self.assertRaises(OSError):
+            self._read(self.dir, 1000)
+        if hasattr(os, 'mkfifo'):
+            fifo = os.path.join(self.dir, 'pipe.ttf')
+            os.mkfifo(fifo)
+            with self.assertRaises(OSError):
+                self._read(fifo, 1000)        # открытие не виснет: неблокирующее, затем отказ «не обычный файл»
+
+
+class ReadProtectedCeilingTest(ActsContractCase):
+    """Потолок ядра `fs_read_protected_max_bytes` (решение владельца 04.11): аргумент max_size его не поднимает."""
+
+    def test_kernel_ceiling_wins_over_the_argument(self):
+        directory = self.tmp_dir()
+        path = os.path.join(directory, 'big.ttf')
+        world.write_bytes(path, b'x' * 300)
+        kernel = self.make_acts_kernel(fs_read_protected_max_bytes=200)
+        with as_module('user'):
+            act = kernel.acts.kernel_get_act_atomic('fs.binary.read_protected')
+            with self.assertRaises(OSError):
+                act.run(path, 10 ** 9)
+            world.write_bytes(path, b'x' * 100)
+            self.assertEqual(act.run(path, 10 ** 9).value['size'], 100)
+
+
+class ReadProtectedHashTest(ActsContractCase):
+    """Перечитывание и сверка хеша (решение владельца 04.11): содержимое, сменившееся между первым и вторым чтением
+    при тех же размере и времени, — отказ."""
+
+    def test_content_changed_between_reads_is_refused(self):
+        from unittest import mock
+        from kernel.acts.builtin import fs as fs_acts
+        path = os.path.join(self.tmp_dir(), 'font.ttf')
+        world.write_bytes(path, b'AAAA')
+        answers = iter((b'AAAA', b'', b'BBBB', b''))
+        with mock.patch.object(fs_acts.os, 'read', side_effect=lambda fd, n: next(answers)):
+            with self.assertRaises(OSError):
+                fs_acts.binary_read_protected(path, 64)

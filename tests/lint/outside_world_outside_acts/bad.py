@@ -7,6 +7,7 @@ import time  # НАРУШЕНИЕ
 from time import monotonic  # НАРУШЕНИЕ
 import pathlib  # НАРУШЕНИЕ
 from os import getcwd  # НАРУШЕНИЕ
+import urllib.request  # НАРУШЕНИЕ
 
 
 def read_settings_non_atomic(path):

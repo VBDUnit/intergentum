@@ -57,7 +57,7 @@ def _per_chunk(argument, ctx, test):
 def _recognized(chunk):
     if isinstance(chunk, TextChunk):
         return None
-    if chunk.type_hint in formats.RAW_HINTS:
+    if chunk.type_hint in formats.PIPELINE_HINTS:
         return 'raw'
     return formats.recognize(measure.head_of(chunk))
 
@@ -219,7 +219,8 @@ def within_model_limits(argument, ctx=None):
                                                                       f'{type(chunk).__name__}')
     limits = model_limits(argument)
     m = _measures(chunk)
-    weight = (m.width_px * m.height_px * microimg.bytes_per_pixel(m.format) if chunk.type_hint in formats.RAW_HINTS
+    weight = (m.width_px * m.height_px * microimg.bytes_per_pixel(m.format)
+              if chunk.type_hint in formats.PIPELINE_HINTS
               else chunk.size)
     for key, value, ru, en in (('max_side', max_(m.width_px, m.height_px), 'большая сторона', 'the long side'),
                                ('max_pixels', m.area_px, 'площадь', 'the area'),

@@ -138,3 +138,42 @@ class SnapshotTest(GuiStandCase):
         self.assertEqual(self.texts(self.kernel, activity_id), feed_before, 'ссылка повторно не напечатана')
         response = await self.request('GET', f'/api/none?token={token}')
         self.assertEqual(response.status, 404, 'старый токен работает')
+
+
+class ReseatTest(GuiStandCase):
+    """Запись другого запуска (письмо рекордера 03.11, решения владельца 03.11–04.11): в кадре — GUI-активность того
+    запуска с её токеном; после загрузки окно садится на неё, а сервер поднимается живым конфигом окна (`reseat.py`)."""
+
+    async def other_run(self):
+        """Запуск A с окном → кадр; A гаснет, запуск B с окном (другой id GUI, другой токен) — как после перезапуска."""
+        old_id, _ = await self.gui_up(('open_browser', 'false'))
+        old_token = self.token_of(old_id)
+        frame = self.snapshot_i(self.kernel)
+        with as_module('tester'):
+            await self.kernel.activities.kernel_delete_activity_async(old_id, cancel=True)
+        await self.wait_gone(self.kernel, old_id)
+        self.assertTrue(await self.wait_for(lambda: 8080 not in self.wire.LISTENERS))
+        new_id, _ = await self.gui_up(('open_browser', 'false'))
+        new_token = self.token_of(new_id)
+        self.assertNotEqual(old_token, new_token)
+        return old_id, old_token, new_id, new_token, frame
+
+    async def test_window_keeps_its_token_and_sits_on_the_recorded_gui(self):
+        old_id, old_token, new_id, new_token, frame = await self.other_run()
+        outcome = await self.load_world(self.kernel, frame)
+        self.assertEqual(outcome.bodies, 1, 'тело интерфейса записи воскрешено')
+        ok = await self.wait_for(lambda: self.state.SERVERS.try_get(old_id)[0] and 8080 in self.wire.LISTENERS)
+        self.assertTrue(ok, 'GUI-активность записи подняла сервер')
+        self.assertEqual(self.token_of(old_id), new_token, 'живой токен окна, а не токен кадра')
+        self.assertEqual((await self.request('GET', f'/api/none?token={new_token}')).status, 404, 'окно пускают')
+        self.assertEqual((await self.request('GET', f'/api/none?token={old_token}')).status, 401, 'токен кадра — нет')
+        self.assertFalse(self.state.SERVERS.try_get(new_id)[0], 'прежняя GUI-активность ушла вместе с миром')
+        self.assertEqual(self.state.SEATS.size(), 0, 'место взято')
+
+    async def test_same_run_reload_is_unchanged(self):
+        activity_id, _ = await self.gui_up(('open_browser', 'false'))
+        token = self.token_of(activity_id)
+        await self.load_world(self.kernel, self.snapshot_i(self.kernel))
+        ok = await self.wait_for(lambda: len(self.notifications(self.kernel, code='gui.started')) == 2)
+        self.assertTrue(ok)
+        self.assertEqual(self.token_of(activity_id), token)

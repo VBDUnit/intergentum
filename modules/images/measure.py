@@ -154,7 +154,7 @@ def head_of(chunk):
 
 def of_chunk(chunk):
     """Показатели чанка синхронно, по шапке; шапки мало — `SyncAttemptRefusedError` (асинхронный вид дочитает)."""
-    if chunk.type_hint in formats.RAW_HINTS:
+    if chunk.type_hint in formats.PIPELINE_HINTS:
         return from_raw(chunk)
     try:
         return from_data(head_of(chunk))
@@ -166,7 +166,7 @@ def of_chunk(chunk):
 
 async def of_chunk_async(chunk, *, full=False):
     """Показатели чанка, читая столько тела, сколько нужно (`full` — целиком: число кадров gif — проход по файлу)."""
-    if chunk.type_hint in formats.RAW_HINTS:
+    if chunk.type_hint in formats.PIPELINE_HINTS:
         return from_raw(chunk)
     if not full:
         try:

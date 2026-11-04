@@ -150,6 +150,35 @@ class ViewerTest(ImagesGuiStandCase):
         self.assertEqual(await public.render_image_view(str(chunk.id), 'png', {}, viewer_api(chunk)),
                          ('application/x-fmaos-record', {'error': 'raw_needs_meta'}), 'мета расходится с телом')
 
+    async def test_float_raw_is_shown_after_normalize_to_8_bit(self):
+        """Канон v26.170: float-сырьё (`image/gray32f`, `image/bgra32f`) — в манифесте просмотрщика и показывается после
+        перевода в 8 бит `normalize` (диапазон значений кадра → 0…255); `info` называет исходный формат."""
+        import array
+        from kernel.entities.meta import AREA_SEMILOCAL
+        from tests._support.frames import as_module
+        public = importlib.import_module('modules.images.public.viewer')
+        viewer_api = importlib.import_module('modules.gui.server.viewers').ViewerApi
+        registry = importlib.import_module('modules.gui.public.viewers').registry_value()
+        normalize = importlib.import_module('modules.images.state').CTX.kernel_normalize_type_hint_atomic
+        for content_type in ('image/gray32f', 'image/bgra32f'):
+            self.assertEqual(registry[normalize(content_type)]['viewer'], VIEWER, content_type)
+        values = array.array('f', [-5.0, 0.0, 5.0, 15.0, 25.0, 35.0])
+        if values.itemsize != 4:
+            self.skipTest('float у этого интерпретатора не 32 бита')
+        chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
+            values.tobytes(), type_hint='image/gray32f', extension='raw')
+        with as_module(IMAGES):
+            chunk.meta.set(AREA_SEMILOCAL, 'images.raw', {'width_px': 3, 'height_px': 2, 'pixel_format': 'gray32f',
+                                                          'loop_count': 0, 'direction': 'forward'})
+        api = viewer_api(chunk)
+        kind, info = await public.render_image_view(str(chunk.id), 'info', {}, api)
+        self.assertEqual((info['width_px'], info['height_px'], info['format']), (3, 2, 'gray32f'))
+        content_type, data = await public.render_image_view(str(chunk.id), 'png', {}, api)
+        self.assertEqual(content_type, 'image/png')
+        frame = self.lib.decode(data).frames[0]
+        gray = self.lib.convert(frame, 'gray8').data
+        self.assertEqual((gray[0], gray[-1]), (0, 255), 'normalize: минимум кадра — чёрный, максимум — белый')
+
 
 if __name__ == '__main__':
     unittest.main()

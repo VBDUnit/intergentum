@@ -4,7 +4,9 @@
 §9): геометрия, тон, свёртки, рисование, наложение, анимация. Каждая — функция «картинка → новая картинка»: вход не
 меняется, кадры анимации обрабатываются все, длительности сохраняются. Сторона без ядра; тела тулов зовут эти функции в
 потоке слоя `sync` (тяжёлая работа не душит цикл событий)."""
+import array
 import math
+import sys
 
 from modules.images import limits, parse
 from modules.images.lib import microimg
@@ -33,12 +35,19 @@ def _with_timing(frame, like):
                                dpi_y=meta.dpi_y)
 
 
+def color_format(fmt):
+    """Цветной формат с прозрачностью той же глубины: float остаётся float (канон v26.170), 16 бит — 16, прочее — 8."""
+    if microimg.format_kind(fmt) == 'float':
+        return 'bgra32f'
+    return 'bgra16' if fmt in ('gray16', 'bgr16') else 'bgra8'
+
+
 def _drawable(frame):
     """Кадр в формате с цветом и прозрачностью — рисовать по серому нечем."""
     fmt = frame.meta.pixel_format
-    if fmt in ('bgra8', 'bgra16'):
+    if fmt in ('bgra8', 'bgra16', 'bgra32f'):
         return frame
-    return microimg.convert(frame, 'bgra16' if fmt in ('gray16', 'bgr16') else 'bgra8')
+    return microimg.convert(frame, color_format(fmt))
 
 
 def each_frame(image, paint):
@@ -163,7 +172,7 @@ def adjust_color(image, brightness=None, contrast=None, saturation=None, tempera
     """Множители яркости, контраста, насыщенности (1 — без изменений) и сдвиг температуры (−1 холодно … +1 тепло)."""
     image = as_animation(image)
     if any(frame.meta.pixel_format.startswith('gray') for frame in image.frames) and (saturation or temperature):
-        image = microimg.convert(image, 'bgra8')
+        image = microimg.convert(image, color_format(image.frames[0].meta.pixel_format))
     if brightness is not None and brightness != 1:
         if brightness < 0:
             raise ValueError('brightness: the multiplier must not be negative')
@@ -199,7 +208,7 @@ def _saturate(image, factor):
 def curves(image, r=None, g=None, b=None):
     image = as_animation(image)
     if image.frames[0].meta.pixel_format.startswith('gray'):
-        image = microimg.convert(image, 'bgra8')
+        image = microimg.convert(image, color_format(image.frames[0].meta.pixel_format))
     for channel, points in (('r', r), ('g', g), ('b', b)):
         if points:
             image = _channel_curve(image, channel, points)
@@ -430,6 +439,72 @@ def animate(frames, direction='forward', loop=0, duration=100):
 def split_frames(image):
     image = as_animation(image)
     return [microimg.still_animation(_with_timing(frame, frame)) for frame in image.frames]
+
+
+# --- float-сырьё и битность (канон v26.170, решение владельца 03.11) ---
+
+#: Перевод float в целые: `normalize` — диапазон значений кадра → 0…1 (по умолчанию), `clamp` — 0…1 как есть.
+MAPPINGS = ('normalize', 'clamp')
+#: Отсчёты float-сырья либы — little-endian (`microimg`, реестр форматов: `byte_order = "le"`).
+_SWAP = sys.byteorder != 'little'
+#: Каналы цвета: у `bgra32f` прозрачность — четвёртый канал, её не растягивают (только 0…1 как есть).
+_COLOR = {'gray32f': 1, 'bgra32f': 3}
+
+
+def _clamp(value):
+    """0…1 как есть; NaN — 0 (у либы перевод float → целые на NaN падает), ±∞ — края."""
+    if value != value:
+        return 0.0
+    return 0.0 if value < 0.0 else (1.0 if value > 1.0 else value)
+
+
+def _unit_frame(frame, mapping):
+    fmt = frame.meta.pixel_format
+    values = array.array('f')
+    values.frombytes(bytes(frame.data))
+    if _SWAP:
+        values.byteswap()
+    channels = microimg.format_channels(fmt)
+    color = _COLOR[fmt]
+    lanes = [values[index::channels] for index in range(channels)]
+    low = high = None
+    if mapping == 'normalize':
+        finite = [value for lane in lanes[:color] for value in lane if math.isfinite(value)]
+        if finite:
+            low, high = min(finite), max(finite)
+    out = array.array('f', values)
+    for index, lane in enumerate(lanes):
+        if index < color and low is not None and high > low:
+            scale = 1.0 / (high - low)
+            mapped = array.array('f', (_clamp((value - low) * scale) if math.isfinite(value)
+                                       else (1.0 if value > 0 else 0.0) for value in lane))
+        else:
+            # `clamp`, прозрачность и кадр без диапазона (все значения равны или не конечны): растягивать нечего —
+            # значения как есть в 0…1.
+            mapped = array.array('f', (_clamp(value) for value in lane))
+        out[index::channels] = mapped
+    if _SWAP:
+        out.byteswap()
+    return _with_timing(microimg.make_frame(frame.meta.width, frame.meta.height, fmt, out.tobytes()), frame)
+
+
+def to_unit(image, mapping='normalize'):
+    """Float-картинка → float-картинка со значениями цвета в 0…1 по `mapping` (каждый кадр — по своему диапазону)."""
+    if mapping not in MAPPINGS:
+        raise ValueError(f'mapping is one of {", ".join(MAPPINGS)}, got {mapping!r}')
+    image = as_animation(image)
+    return _rebuild(image, [_unit_frame(frame, mapping) for frame in image.frames])
+
+
+def depth(image, target, mapping='normalize'):
+    """Битность сырья: 8 ↔ 16 бит; float → 8 / 16 бит через `mapping` (`to_unit`, затем 0…1 → целые); целые → float
+    (0…1)."""
+    if mapping not in MAPPINGS:
+        raise ValueError(f'mapping is one of {", ".join(MAPPINGS)}, got {mapping!r}')
+    image = as_animation(image)
+    if microimg.format_kind(image.frames[0].meta.pixel_format) == 'float' and microimg.format_kind(target) != 'float':
+        image = to_unit(image, mapping)
+    return microimg.convert(image, target)
 
 
 # --- инструкция `steps` обработчика ---

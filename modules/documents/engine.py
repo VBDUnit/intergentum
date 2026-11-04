@@ -8,7 +8,9 @@
 `microooxml` — создание и правка office, `microdocx` — docx по ГОСТ, `micropdf` — pdf по ГОСТ, `microviz` — рисование
 всех четырёх форматов), `microplotlib` (графики и формулы), `microbarcode` (коды), `microqrdetect` (чтение QR),
 `microimg` (растр svg, коллаж, декод фото). Дверь хоста — дверь библиотек по умолчанию: соседок они находят в той же
-папке `lib/`, мир воркера — их среда.
+папке `lib/`, мир воркера — их среда. **Кроме шрифтов ОС** (решение владельца 03.11): к ним — только дверь шрифтов
+(`lib/fontgate`: чтение, файл шрифта, одна папка системных шрифтов ОС; в воркере — прямо в ОС тем же фильтром);
+`[render].system_fonts` — выключатель «шрифты ОС этой дверью или только встроенные» (`setup`).
 
 Между библиотеками — только байты (README семейства §3). Одна сборка поставщиков (`REGISTRY` microviz, слитый с
 microread) даёт документу сразу содержимое, вид и правку."""
@@ -35,6 +37,9 @@ class Refusal(Exception):
 
 _REGISTRY = []
 _FONTS = []
+#: Дверь шрифтов процесса для microviz / micropdf (`fontgate.MicrodocFontHost`; одна на процесс — смена хоста у
+#: библиотек сбрасывает их индекс шрифтов).
+_FONT_HOST = []
 
 
 def libs():
@@ -52,13 +57,26 @@ def registry():
 
 
 def setup(system_fonts):
-    """Источники шрифтов процесса для рисования: системные (и их метрические двойники) или только встроенные."""
+    """Источники шрифтов процесса для рисования: шрифты ОС дверью шрифтов (и их метрические двойники) или только
+    встроенные. Включённый выключатель открывает ровно дверь шрифтов: у microviz и micropdf системные папки ОС,
+    окружение и реестр Windows выключены (`system=False`), папка — одна, папка шрифтов ОС, хост шрифтов — дверь
+    (`fontgate.MicrodocFontHost`); у своей копии microimg файловые методы двери либы заменяет дверь шрифтов."""
+    from modules.documents.lib import fontgate, microimg
     wanted = bool(system_fonts)
     if _FONTS and _FONTS[0] == wanted:
         return
     _read, _ooxml, _docx, micropdf, microviz = libs()
-    microviz.font_sources(system=wanted)
-    micropdf.font_sources(system=wanted)
+    if not _FONT_HOST:
+        gate = fontgate.os_gate()
+        _FONT_HOST.append(fontgate.MicrodocFontHost(gate))
+        door = microimg.get_host()
+        if not getattr(door, 'font_gate', False):
+            microimg.set_host(fontgate.MicroimgDoor(gate, door))
+    host = _FONT_HOST[0]
+    dirs = host.dirs() if wanted else ()
+    microviz.font_sources(system=False, dirs=dirs, host=host)
+    micropdf.font_sources(system=False, dirs=dirs, host=host)
+    microimg.set_system_fonts(wanted)
     _FONTS[:] = [wanted]
 
 

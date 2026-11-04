@@ -54,7 +54,7 @@ def init(ctx):
     state.reset()
     state.CTX = ctx
     state.SETTINGS = ctx.kernel_get_module_settings_atomic(schema.ImagesSettings)
-    state.HOST = host.SystemHost()
+    state.HOST = host.door(ctx)
     microimg.set_host(state.HOST)
     _assertions(ctx)
     _effectors(ctx)
