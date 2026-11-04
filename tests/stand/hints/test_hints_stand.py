@@ -184,18 +184,46 @@ class ToolsTest(HintsStandCase):
         self.assertIn('declaration_id', missing)
         self.assertEqual([m for m in self.feed() if meta(m).get('hint.declaration') is True], [])
 
-    async def test_for_tools_stay_inside_the_room(self):
+    async def test_for_tool_stays_inside_the_room(self):
         other_room, _other_root = self.room(self.kernel)
         stranger = self.agent(self.kernel, other_room)
-        text = await self.answer('set_reminder_for', ('target_activity_id', stranger.value), ('text', 'x'),
-                                 ('every', '3 messages'))
+        text = await self.answer('reminder_for', ('target_activity_id', stranger.value), ('operation', 'set'),
+                                 ('text', 'x'), ('every', '3 messages'))
         self.assertIn('outside', text)
         neighbour = self.agent(self.kernel, self.room_id)
-        await self.answer('set_reminder_for', ('target_activity_id', neighbour.value), ('text', 'mind the format'),
-                          ('every', '3 messages'))
-        listed = await self.answer('list_reminders_for', ('target_activity_id', neighbour.value))
+        await self.answer('reminder_for', ('target_activity_id', neighbour.value), ('operation', 'set'),
+                          ('text', 'mind the format'), ('every', '3 messages'))
+        listed = await self.answer('reminder_for', ('target_activity_id', neighbour.value), ('operation', 'list'))
         self.assertIn('mind the format', listed)
         self.assertIn(self.agent_id.value, listed, 'видно, кто поставил')
+
+    async def test_one_for_tool_with_an_operation(self):
+        """ТЗ «Порядок 04.11» §2б: четыре тула «другому агенту» — один `reminder_for` с `operation` set / remove /
+        list; отказы — как у `reminder`; `scope` чужому — только me; прямое разрешение — как у прежних."""
+        for name in ('set_reminder_for', 'remove_reminder_for', 'change_reminder_for', 'list_reminders_for'):
+            self.assertFalse(self.kernel.tools.kernel_tool_exists_atomic(name), name)
+        info = self.kernel.tools.kernel_get_tool_info_atomic('reminder_for')
+        self.assertTrue(dict(info.meta).get('only_direct_resolution'), 'прямое разрешение — как у прежних')
+        neighbour = self.agent(self.kernel, self.room_id)
+        target = ('target_activity_id', neighbour.value)
+        unknown = await self.answer('reminder_for', target, ('operation', 'add'))
+        for word in ('set', 'remove', 'list'):
+            self.assertIn(word, unknown)
+        self.assertIn('me', await self.answer('reminder_for', target, ('operation', 'set'), ('text', 'x'),
+                                              ('every', '3 messages'), ('scope', 'everything_inside')))
+        self.assertIn('every', await self.answer('reminder_for', target, ('operation', 'set'), ('text', 'x')))
+        self.assertIn('declaration_id', await self.answer('reminder_for', target, ('operation', 'remove')))
+        self.assertIn('text', await self.answer('reminder_for', target, ('operation', 'list'), ('text', 'x')))
+        await self.answer('reminder_for', target, ('operation', 'set'), ('text', 'first'), ('every', '3 messages'))
+        declaration = [m for m in self.feed(neighbour) if meta(m).get('hint.declaration') is True][0]
+        changed = await self.answer('reminder_for', target, ('operation', 'set'),
+                                    ('declaration_id', declaration.id.value), ('every', '4 messages'))
+        self.assertIn('every 4 messages', changed, 'set с id декларации — правка')
+        self.assertEqual(len([m for m in self.feed(neighbour) if meta(m).get('hint.declaration') is True]), 1)
+        removed = await self.answer('reminder_for', target, ('operation', 'remove'),
+                                    ('declaration_id', declaration.id.value))
+        self.assertIn(declaration.id.value, removed)
+        self.assertEqual([m for m in self.feed(neighbour) if meta(m).get('hint.declaration') is True], [])
 
 
 class RoomsAndUnloadTest(HintsStandCase):
@@ -210,7 +238,7 @@ class RoomsAndUnloadTest(HintsStandCase):
         module = importlib.import_module(f'modules.{MODULE}.main')
         ctx = self.state.CTX
         module.unload(ctx)
-        for name in ('reminder', 'list_reminders_for'):
+        for name in ('reminder', 'reminder_for'):
             self.assertFalse(self.kernel.tools.kernel_tool_exists_atomic(name))
         self.assertEqual(self.notifications(self.kernel, severity='WARNING'), ())
 

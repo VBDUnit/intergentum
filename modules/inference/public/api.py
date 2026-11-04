@@ -164,6 +164,21 @@ def inference_get_provider_list():
                   'default': provider.name == state.PROVIDERS.default} for provider in _announced())
 
 
+def inference_flat_chunks(message, self_agent_id):
+    """Куски сообщения для плоского списка (ТЗ «Порядок 04.11» §6; клиент — сжатие): метка говорящего отдельным
+    текстовым куском впереди всех кусков, потом куски сообщения как есть. `self_agent_id` — «кто есть я» (чьи реплики
+    метятся «ты»); `None` — метки «ты» не бывает. Правило — одно с подписью отправителя в запросе (`build/speaker.py`).
+    Сообщение — живое или снимок ленты; не сообщение — `ValueError`."""
+    from kernel.entities.chunks import TextChunk
+    from modules.inference.build import speaker
+    if not hasattr(message, 'meta') or not hasattr(message, 'author'):
+        raise ValueError(f'нужно сообщение (живое или снимок), получено {type(message).__name__}')
+    chunks = message.chunks_non_atomic() if hasattr(message, 'chunks_non_atomic') else message.chunks
+    words = speaker.Words(state.CTX, state.SETTINGS.render)
+    label = speaker.flat_label(state.CTX, self_agent_id, message, speaker.values_of(message), words)
+    return (TextChunk(label),) + tuple(chunks)
+
+
 #: (имя, делегат, описание, класс) — регистрирует `main.py`.
 FUNCTIONS = (
     ('inference_get_provider_for', inference_get_provider_for,
@@ -197,6 +212,10 @@ FUNCTIONS = (
     ('inference_get_provider_count', inference_get_provider_count,
      'сколько провайдеров можно назвать агенту: пригодные (включён, у облачного есть токен) и рекламируемые '
      '(advertise) — для анонса в описаниях тулов', 'atomic'),
+    ('inference_flat_chunks', inference_flat_chunks,
+     'куски сообщения для плоского списка: метка говорящего («ты», user, результат тула, подпись inference.from, id '
+     'агента) отдельным текстовым куском впереди, потом куски сообщения; self_agent_id — чьи реплики «ты» (None — без '
+     '«ты»); правило — одно с подписью отправителя в запросе', 'non_atomic'),
     ('inference_get_provider_list', inference_get_provider_list,
      'провайдеры, которые можно назвать агенту, кортежем словарей: name, family, placement, default_model, models, '
      'default (умолчание системы) — для анонса в описаниях тулов', 'atomic'),

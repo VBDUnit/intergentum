@@ -23,6 +23,7 @@ import { createFileDoc } from '../files/file-doc.js';
 import { EDIT_MAX } from '../files/editors.js';
 import { createUploads } from '../views/feed/uploads.js';
 import { describe, plan, choose, remember } from '../files/views/index.js';
+import { downloadFile } from '../files/download.js';
 import { moduleViewers } from '../viewers/module-viewers.js';
 import { createSettingsDoc } from '../files/settings/settings-doc.js';
 
@@ -53,11 +54,13 @@ export function defineFileKind(panel, { files, commands }) {
       tools.className = 'panel-file__tools';
       const viewTools = document.createElement('div');
       viewTools.className = 'panel-file__tools';
+      const dlSlot = document.createElement('div');           // «⤓ Скачать» — у любого вида файла (владелец 04.11)
+      dlSlot.className = 'panel-file__tools';
       const asSlot = document.createElement('div');
       asSlot.className = 'panel-file__tools';
       const docTools = document.createElement('div');
       docTools.className = 'panel-file__tools';
-      tools.append(viewTools, asSlot, docTools);
+      tools.append(viewTools, dlSlot, asSlot, docTools);
       row.append(status, tools);
       row.hidden = true;
       head.append(name, meta, row);
@@ -70,7 +73,7 @@ export function defineFileKind(panel, { files, commands }) {
 
       let loaded = false, alive = true, shown = false;
       let desc = null, choice = null, cur = null, fdoc = null, sdoc = null, textReply = null, bytesReply = null, settingsReply = null, gen = 0;
-      let asBtn = null;
+      let asBtn = null, dlBtn = null, dlBusy = false, dlError = '';
 
       function syncHead() {
         const e = files.entry(id);
@@ -211,7 +214,28 @@ export function defineFileKind(panel, { files, commands }) {
           asBtn.update(o ? { label: viewName(o), title: t(FT.switchHint, { name: viewName(o) }) }
             : { label: t(FT.openAs) + ' ▾', title: t(FT.openAsHint) });
         }
-        row.hidden = !fdoc && !sdoc && !many;
+        syncDownload();
+        row.hidden = !fdoc && !sdoc && !many && !(dlBtn && !dlBtn.node.hidden);
+      }
+      // «⤓ Скачать»: файл модуля файлов целиком (кусками fs_read → файл у человека); у файла настроек (копия настроек,
+      // не файл дерева) и в слепке (мир модуля в окне) — нет
+      function syncDownload() {
+        const e = files.entry(id);
+        const can = !!desc && typeof id === 'number' && !(e && e.role) && files.live;
+        if (can && !dlBtn) {
+          dlBtn = Button.lease();
+          dlBtn.mount(dlSlot, { variant: 'ghost', onClick: download });
+        }
+        if (!dlBtn) return;
+        dlBtn.node.hidden = !can;
+        dlBtn.update({ label: t(dlBusy ? FT.downloading : FT.downloadBtn), title: dlError || t(FT.downloadHint), disabled: dlBusy });
+      }
+      function download() {
+        if (dlBusy) return;
+        dlBusy = true; dlError = ''; syncDownload();
+        downloadFile(commands, id, desc.name)
+          .catch((err) => { dlError = t(FT.downloadFailed, { reason: reasonText((err && err.reason) || 'other') }); })
+          .finally(() => { dlBusy = false; if (alive) syncDownload(); });
       }
       // Ctrl+/ — переключить (у md свой Ctrl+/ внутри вида: у md один вид, переключателя нет)
       el.addEventListener('keydown', (e) => {
@@ -260,6 +284,7 @@ export function defineFileKind(panel, { files, commands }) {
           if (fdoc) fdoc.destroy();
           if (sdoc) sdoc.destroy();
           if (asBtn) { asBtn.unmount(); asBtn.node.remove(); Button.release(asBtn); }
+          if (dlBtn) { dlBtn.unmount(); dlBtn.node.remove(); Button.release(dlBtn); }
           titles.delete(id);
         },
         // отладка: что выбрано и почему

@@ -28,6 +28,14 @@ BANK = {
                             'получено «{value}»',
                       'en': 'operation is set (create; with declaration_id — change) or remove (by declaration_id), got '
                             '«{value}»'},
+    'bad_operation_for': {'ru': 'operation — set (создать; с declaration_id — изменить), remove (снять по declaration_id) '
+                                'или list (список напоминаний агента), получено «{value}»',
+                          'en': 'operation is set (create; with declaration_id — change), remove (by declaration_id) or '
+                                'list (the reminders of the agent), got «{value}»'},
+    'extra_arguments_none': {'ru': 'для operation={operation} лишнее: {names} — у неё нет других аргументов',
+                             'en': 'for operation={operation} these are extra: {names} — it takes no other arguments'},
+    'need_declaration_for': {'ru': 'для operation=remove нужен declaration_id (его дают ответ на set и operation=list)',
+                             'en': 'operation=remove needs declaration_id (the answer to set and operation=list give it)'},
     'extra_arguments': {'ru': 'для operation={operation} лишнее: {names} — у неё есть только {allowed}',
                         'en': 'for operation={operation} these are extra: {names} — it takes only {allowed}'},
     'need_declaration': {'ru': 'для operation=remove нужен declaration_id (он есть в самой декларации в твоей ленте)',

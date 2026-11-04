@@ -34,6 +34,8 @@ TYPE_SYSTEM = 'system'
 ACTIVITY_KINDS = (AgentActivityId,)
 #: Чанки ответа модели: поле инференса (арх инференса, `inference.field`) — текст ответа только `content`.
 FIELD_KEY = 'inference.field'
+#: Подпись отправителя инференса: на сообщении — без подписи (ключ реестра 120, пишут все, кто кладёт не-реплику).
+HIDE_FROM_KEY = 'inference.hide_from'
 FIELD_CONTENT = 'content'
 COMPLETED = 'completed'
 INTERRUPTED = 'interrupted'
@@ -115,13 +117,16 @@ def _chunks_of(input):
 def _messages(ctx, room_id, system_prompt, chunks):
     """Промпт (`type=system`) и сообщения с копиями чанков входа по `[messages].chunks_per_message` — автор комната:
     на собственные реплики агент не отвечает. Копия чанка — дверью ядра: тот же блок, байты не копируются; исходный
-    чанк остаётся в своей ленте."""
+    чанк остаётся в своей ленте. Сообщения входа — с `inference.hide_from`: это задание, а не реплика собеседника."""
     prompt = Message((TextChunk(system_prompt),), author=room_id)
     prompt.meta.set(AREA_GLOBAL, TYPE_KEY, TYPE_SYSTEM)
     size = state.SETTINGS.messages.chunks_per_message
     copies = [ctx.kernel_copy_chunk_atomic(chunk) for chunk in chunks]
-    return [prompt] + [Message(tuple(copies[start:start + size]), author=room_id)
-                       for start in range(0, len(copies), size)]
+    inputs = [Message(tuple(copies[start:start + size]), author=room_id) for start in range(0, len(copies), size)]
+    for message in inputs:
+        # Вход — задание, а не реплика собеседника: без подписи «From: room_…» (ТЗ «Порядок 04.11» §6 п.5).
+        message.meta.set(AREA_GLOBAL, HIDE_FROM_KEY, True)
+    return [prompt] + inputs
 
 
 def _message(ctx, agent_id, message_id):
@@ -201,8 +206,10 @@ class Call:
         return await self._wait_async()
 
     async def reask_async(self, text):
-        """Переспрос в ту же ленту того же агента (автор — комната) → текст ответа (`None` — ответ пуст)."""
+        """Переспрос в ту же ленту того же агента (автор — комната, без подписи отправителя) → текст ответа (`None` —
+        ответ пуст)."""
         message = Message((TextChunk(text),), author=self.room_id)
+        message.meta.set(AREA_GLOBAL, HIDE_FROM_KEY, True)
         self.waiter.event.clear()
         self.waiter.after = message.id
         self.ctx.kernel_add_message_atomic(self.agent_id, message)

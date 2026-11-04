@@ -24,10 +24,17 @@ export const filesTexts = defineTexts('files', {
   pending: { en: 'after restart', ru: 'после перезапуска' },
   pendingLong: { en: 'changed since the system started — takes effect after a restart', ru: 'изменён после старта системы — вступит после перезапуска' },
   noAccess: { en: 'no access', ru: 'нет доступа' },
+  // строка листинга, которую модель дерева модуля файлов ещё не знает (files-state.js, «призрак»): видна, не открывается
+  notInTree: { en: 'not in the tree yet', ru: 'ещё не в дереве' },
   // вкладка файла
   size: { en: '{size} · modified {time}', ru: '{size} · изменён {time}' },
   binary: { en: 'Binary file — no preview.', ru: 'Двоичный файл — просмотра нет.' },
   download: { en: 'Download', ru: 'Скачать' },
+  // кнопка «⤓ Скачать» в шапке вкладки файла — у любого вида (владелец 04.11)
+  downloadBtn: { en: '⤓ Download', ru: '⤓ Скачать' },
+  downloadHint: { en: 'Download the file you are viewing', ru: 'Скачать файл, который смотрите' },
+  downloading: { en: '⤓ Downloading…', ru: '⤓ Скачиваю…' },
+  downloadFailed: { en: 'Could not download: {reason}', ru: 'Не удалось скачать: {reason}' },
   truncated: { en: 'Showing the first {shown} of {size}.', ru: 'Показаны первые {shown} из {size}.' },
   readError: { en: 'Could not read the file: {reason}', ru: 'Не удалось прочитать файл: {reason}' },
   gone: { en: 'The file is no longer in the tree.', ru: 'Файла больше нет в дереве.' },

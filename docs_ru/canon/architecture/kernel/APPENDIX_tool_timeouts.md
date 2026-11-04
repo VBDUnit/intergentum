@@ -120,13 +120,13 @@
 | `script_node_python_simple` / `script_node_python` / `script_node_python_full`; **[🔧 v26.167]** `command_node_shell_full` / `command_node_process` | **0** | ДОЛГОЖИТЕЛЬ: узел живёт, пока его не остановят (`/exit`, снос графа) — вечный осознанно |
 | `graph_io` / `static_graph` | **0** | граф живёт, пока не придёт его ответ; `static_graph` — комнатный, таймаут действует на комнату |
 
-## graphics3d **[🔧 v26.172: решения владельца 03.11 — новый модуль]**
+## graphics3d **[🔧 v26.172: решения владельца 03.11 — новый модуль; v26.174: имена третьей редакции, решения владельца 04.11]**
 | тул | дефолт, с | обоснование |
 |---|---|---|
-| `scene_render` / `scene_render_elements` | **1800** | трассировка путей на чистом Python — минуты на кадр; многопроцессный рендер ускоряет, но не до секунд |
-| `scene_boolean` | **600** | точный булеан на дробях квадратичен — минуты на сложных операндах |
-| `scene_cad_body` / `scene_cad_datum` / `scene_cad_sketch` / `scene_cad_feature` / `scene_cad_history` | **600** | каждая загрузка версии пересобирает CAD-историю тела целиком, со всеми булевыми |
-| прочие тулы `scene_*` (сцена, примитивы, сплайны, полигоны, модификаторы, материалы, свет, камеры, виды, проверка, SVG/ASCII, импорт/экспорт) | **120** | загрузка версии + одна операция + запись версии |
+| `render_scene` / `render_passes` / `render_turntable` | **1800** | трассировка путей на чистом Python — минуты–десятки минут на кадр; облёт — несколько кадров; многопроцессный рендер ускоряет, но не до секунд |
+| `boolean_operation` | **600** | точный булеан на дробях квадратичен — минуты на сложных операндах |
+| `cad_create_part` / `cad_workplane` / `cad_sketch` / `cad_extrude` / `cad_revolve` / `cad_hole` / `cad_chamfer` / `cad_boolean` / `cad_history` | **600** | каждая загрузка версии пересобирает CAD-историю тела целиком, со всеми булевыми |
+| прочие тулы модуля (`scene_new`, `get_scene_info`, `get_object_info`, `create_object`, `modify_object`, `delete_object`, `duplicate_object`, `group_objects`, `join_objects`, `separate_object`, `create_curve`, `curve_to_mesh`, полигоны, модификаторы, `mesh_cleanup`, материалы, текстуры, `set_world`, камеры, `get_viewport_screenshot`, `render_preview`, `analyze_model`, `scene_check_settings`, `render_pass`, `render_svg`, `render_ascii`, `import_model`, `export_model`) | **120** | загрузка версии + одна операция (или кадр проекцией) + запись версии |
 
 ## gui
 | тул | дефолт, с | обоснование |

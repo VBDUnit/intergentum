@@ -79,6 +79,7 @@ export function createFilesView(params, ctx) {
     if (e.kind === 'w') return baseName(e.name);
     if (e.kind === 'v') return `${e.name} (${format.bytes(e.size)})`;
     if (e.kind === 's') return t(FT.settingsRoot);
+    if (e.ghost) return `${e.name} · ${t(FT.notInTree)}`;
     if (e.title) {
       const name = settingsTitle(e.title, e.name);
       return e.access === false ? `${name} — ${t(FT.noAccess)}` : e.pending ? `${name} · ${t(FT.pending)}` : name;
