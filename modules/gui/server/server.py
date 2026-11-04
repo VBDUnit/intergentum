@@ -40,6 +40,7 @@ from modules.gui.server.uploads import Uploads
 from modules.gui.server.tool_views import ViewSourceRoutes
 from modules.gui.server.viewers import ViewerRoutes
 from modules.gui.server.windows import Windows
+from modules.gui.server.zone import ZoneResidents
 
 #: Класс доклада о поломке обработки запроса (ответ архитектора на В14): это код тела тула `launch_gui`.
 REQUEST_ERROR_KIND = 'tool_body_error'
@@ -86,6 +87,7 @@ class GuiServer:
         self.view_sources = view_sources.ViewSources(ctx, self, tool_intents)
         self.view_sources.register(self.commands)
         self.uploads.register(self.commands)
+        self.zone = ZoneResidents(ctx, self)
         self.reach = Reach(ctx, self, contracts)
         self.reach.register(self.commands)
         SettingsWindow(ctx, self).register(self.commands)
@@ -172,12 +174,8 @@ class GuiServer:
                 'files_reveal': reveal.available(self._ctx, session.address)}
 
     def agents_in_zone(self):
-        """Сколько живых агентов в зоне интерфейса."""
-        count = 0
-        for activity_id in self._ctx.kernel_get_descendants_atomic(self.room_id):
-            if self._ctx.kernel_get_activity_info_atomic(activity_id).kind == 'agent':
-                count += 1
-        return count
+        """Сколько живых агентов в зоне интерфейса (и во вложенных комнатах; кеш `zone.py`)."""
+        return self.zone.agents()
 
     def connected(self, session, resumed=False):
         """Поток окна подключился: личное `waits` — текущие ожидания зоны (`protocol.md` §6). Переподключилось после
