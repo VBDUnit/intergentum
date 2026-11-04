@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-# external-environment
 """microvideo: асинхронный вариант сессии.
 
     async with microvideo.open_async(path, ...) as s:
@@ -89,6 +88,7 @@ def _host_main(source, kwargs):
                                 s.subtitles_status, aprops),
                       _being_state(being), s.position)))
     gens = {}
+    files = {}                                       # звук «как есть»: номер -> AudioFile
     gid = itertools.count(1)
     try:
         while True:
@@ -103,6 +103,18 @@ def _host_main(source, kwargs):
                 elif op == "frames":
                     g = next(gid)
                     gens[g] = s.frames(*args)
+                    res = g
+                elif op == "audio_file":
+                    af = s.audio_file(*args)
+                    g = next(gid)
+                    files[g] = af
+                    res = (g, {k: getattr(af, k) for k in _AUDIO_FILE_FIELDS})
+                elif op == "audio_file.chunks":
+                    f = files.get(args[0])
+                    if f is None:
+                        raise SessionClosedError("audio file handle is gone")
+                    g = next(gid)
+                    gens[g] = f.chunks(args[1])
                     res = g
                 elif op in ("audio.chunks",):
                     g = next(gid)
@@ -182,6 +194,32 @@ class _AsyncAudioView:
         g = await self._s._rpc("audio.chunks", start, end, seconds)
         async for x in self._s._drain(g):
             yield x
+
+
+_AUDIO_FILE_FIELDS = ("codec", "mime", "extension", "sample_rate", "channels",
+                      "start", "end", "packets")
+
+
+class AsyncAudioFile:
+    """s.audio_file() асинхронной сессии: те же поля; chunks() — с async for."""
+
+    def __init__(self, s, handle, fields):
+        self._s = s
+        self._h = handle
+        for k in _AUDIO_FILE_FIELDS:
+            setattr(self, k, fields[k])
+
+    def __repr__(self):
+        return "AsyncAudioFile(%s %s, %.3f..%.3f s, %d packets)" % (
+            self.codec, self.mime, float(self.start), float(self.end), self.packets)
+
+    async def chunks(self, size=1 << 20):
+        g = await self._s._rpc("audio_file.chunks", self._h, size)
+        async for x in self._s._drain(g):
+            yield x
+
+    def __aiter__(self):
+        return self.chunks()
 
 
 class _AsyncSubtitleView:
@@ -333,6 +371,11 @@ class AsyncSession:
         g = await self._rpc("frames", start, end)
         async for f in self._drain(g):
             yield f
+
+    async def audio_file(self, start=None, end=None):
+        """Звуковая дорожка «как есть» файлом (см. Session.audio_file)."""
+        h, fields = await self._rpc("audio_file", start, end)
+        return AsyncAudioFile(self, h, fields)
 
     @property
     def audio(self):

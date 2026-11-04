@@ -8,7 +8,7 @@
 from kernel.tools import ToolArgument
 from modules.video_audio import texts
 from modules.video_audio.tools.common import (GROUP_VIDEO, TIMEOUT_INFO, TIMEOUT_VIDEO, Refusal, clock, deliver,
-                                              descriptor, effector, encode, flag, number, png_or_raw, refusing,
+                                              descriptor, effector, encode, flag, number, png_or_raw, raw_of, refusing,
                                               seconds, text, video_input)
 
 VIDEO = ToolArgument('video', 'chunks', text('одно вложение видео; либо path', 'one video attachment; or path'),
@@ -120,7 +120,9 @@ async def _audio_track(chunk, track, span):
     sounds = [part for part in made if (part.type_hint or '').startswith('audio/')]
     if not sounds:
         raise Refusal(texts.text('no_audio_track', name=chunk.visible_name, track=track or '0', count=0))
-    return sounds[0]
+    # Извлекатель отдаёт дорожку в её кодеке (AAC, MP3, Opus, FLAC, WAV), где может, — сырьё для тулов: декодер модуля.
+    raw, _ = await raw_of(sounds[0])
+    return raw
 
 
 def _container(chunk):

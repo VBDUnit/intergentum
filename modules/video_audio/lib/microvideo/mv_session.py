@@ -20,6 +20,7 @@ from . import mv_mkv  # noqa: F401 — MKV / WebM
 from . import mv_ts  # noqa: F401 — MPEG-TS / M2TS
 from . import mv_subs  # noqa: F401 — текстовые субтитры
 from . import mv_audio  # noqa: F401 — звук через microaudio
+from . import mv_audiofile  # noqa: F401 — звук «как есть» файлом
 from .mv_audio import AudioCursor
 from . import mv_video  # noqa: F401 — регистрирует декодеры
 from .host import get_host
@@ -283,6 +284,9 @@ class Session(Part):
         t = self._atrack
         if t is None:
             return
+        if self.options.audio == "as_is":
+            self.audio_status = "not decoded: Options(audio='as_is'); the track as a file: s.audio_file()"
+            return
         cls, why = decoder_for(t)
         if cls is None or not t.supported:
             self.audio_status = why or t.reason
@@ -302,6 +306,19 @@ class Session(Part):
             self._count = self._acur._n
             self._times = list(self._acur._times)
             self._fdur = None
+
+    @at_boundary
+    def audio_file(self, start=None, end=None):
+        """Звуковая дорожка «как есть»: самостоятельный файл в её кодеке без
+        декодирования (AAC -> ADTS, MP3, Opus -> Ogg, FLAC, PCM -> WAV) на отрезке
+        [start, end) по границам пакетов. Работает в любом режиме звука и без
+        библиотеки звука. Кодек не заворачивается — UnsupportedError."""
+        self._call("audio-file")
+        if self._atrack is None:
+            raise UnsupportedError("no audio track: %s" % self._audio_status())
+        a = self._gate_time(start, "audio-start") if start is not None else None
+        b = self._gate_time(end, "audio-end") if end is not None else None
+        return mv_audiofile.AudioFile(self, self._atrack, a, b)
 
     def _audio_for(self, pts, dur):
         """Звук ровно интервала [pts, pts+dur): границы — от АБСОЛЮТНОГО времени
