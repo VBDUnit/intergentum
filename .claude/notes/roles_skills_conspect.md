@@ -330,6 +330,20 @@ n вызовов в одном сообщении → n сообщений-от�
   gui hints images inference inference_effectors mcp_tools net process_manager python_scripts recognizer recorder roles
   safe_shell search shell_commands skills typhon_heavy typhon_light universal_access video_audio.
 
+## 8а. Решения владельца (журнал)
+
+- 04.11: код мне трогать нельзя — только роли и навыки; код — головной сессии (письмом с ТЗ).
+- 04.11: «верхняя роль» (без права узнать родителя) — **список в настройках модуля ролей**, не поле шапки: роль не может
+  сама заявить, что она верхняя.
+- 04.11: `X_interroom` покрывает `X` — в одной роли/навыке не держать оба. Консьерж: только `send_message_interroom`
+  с адресатом «мой потомок» (`across_rooms`); предку (окну) не пишет — человек отвечает в его ленту.
+- 04.11: файловые права исполнителям — **роль-пакет `files.worker` + `base_roles` в шапке** (вариант (б)); консьерж
+  тоже на пакете (одинаковые ограничения предка и детей — пересечение не пустое). Права на файлы: рабочая папка +
+  виртуальные носители (`path.inside(working_dir)` ИЛИ `path.on_virtual`).
+- 04.11: `list_files`/`list_directories`/`directory_tree` → `list_dir`; `set/remove/change_reminder` → `reminder`
+  (влитие — головная сессия, потом переименовать права).
+- 03.11: финальный ответ — разделами Markdown, строки мира — обязательны.
+
 ## 9. Открытые заметки
 
 - Концепты ролей и навыков частично до реформы `load_skill` (секция «навыки:», `skill_name`-заготовки, `read_file
