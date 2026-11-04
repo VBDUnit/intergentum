@@ -21,24 +21,26 @@ __all__ = ('CompressStandCase', 'MODULE', 'as_module', 'module_dir', 'code')
 
 MODULE = 'compress'
 COMPANIONS = ('images',)
-_SET = []
+#: Набор — папка с копиями модулей; ядро грузит всё, что в папке, поэтому у каждого состава — своя папка.
+_SETS = {}
 
 
-def module_set():
-    """Папка набора с копиями модулей — одна на процесс тестов."""
-    if not _SET:
+def module_set(extra=()):
+    """Папка набора с копиями модулей (`extra` — модули сверх сжатия и спутников) — одна на состав и процесс тестов."""
+    names = (MODULE,) + COMPANIONS + tuple(extra)
+    if names not in _SETS:
         import atexit
         folder = tempfile.mkdtemp(prefix='fmaos-compress-')
         atexit.register(shutil.rmtree, folder, True)
-        for name in (MODULE,) + COMPANIONS:
+        for name in names:
             shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name),
                             ignore=shutil.ignore_patterns('__pycache__', 'tests'))
-        _SET.append(folder)
-    return _SET[0]
+        _SETS[names] = folder
+    return _SETS[names]
 
 
-def module_dir(name=MODULE):
-    return os.path.join(module_set(), name)
+def module_dir(name=MODULE, extra=()):
+    return os.path.join(module_set(extra), name)
 
 
 def code(name):
@@ -47,15 +49,18 @@ def code(name):
 
 
 class CompressStandCase(ToolsAsyncContractCase):
-    #: Модули набора этого класса тестов (по умолчанию — сжатие и изображения).
+    #: Критические модули набора этого класса тестов (по умолчанию — сжатие и изображения).
     MODULES = (MODULE,) + COMPANIONS
+    #: Модули сверх сжатия и спутников (по умолчанию — никаких): свой набор-папка, тоже критические.
+    EXTRA = ()
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
         # Шапка блока — 4096 байт, как в поставке (решение архитектора 28.10: «шапка всегда 4096»): синхронные
         # утверждения модуля изображений читают из неё сигнатуру.
         self.kernel = self.make_tools_kernel(block_header_size=4096)
-        load_modules(self.kernel, module_set(), {name: {'critical': True} for name in self.MODULES})
+        load_modules(self.kernel, module_set(self.EXTRA),
+                     {name: {'critical': True} for name in self.MODULES + tuple(self.EXTRA)})
         self.addAsyncCleanup(self.kernel.kernel_shutdown_async, 0)
         self.ctx = code('state').CTX                    # контекст модуля — его двери ядра для кода модуля в тестах
 
@@ -64,7 +69,7 @@ class CompressStandCase(ToolsAsyncContractCase):
 
     def write(self, relative, text, module=MODULE):
         """Файл в копии модуля (папка создаётся); снимается после теста."""
-        path = os.path.join(module_dir(module), relative)
+        path = os.path.join(module_dir(module, self.EXTRA), relative)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, 'w', encoding='utf-8') as stream:
             stream.write(text)

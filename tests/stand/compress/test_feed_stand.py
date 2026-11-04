@@ -127,10 +127,12 @@ class FeedTest(FeedStandCase):
 
 
 class SpeakersTest(FeedStandCase):
-    """ТЗ контракта вызова §4, решение владельца 03.11 (вариант «а», человек — «[user]»): компактор получает чанки, не
-    сообщения, — поэтому модуль сжатия перед текстом каждого сообщения слияния ставит метку говорящего; лента не
-    меняется, метки есть только во входе компактора."""
+    """ТЗ «Порядок 04.11» §6 (взамен меток `[speakers]` модуля сжатия): компактор получает куски, не сообщения, —
+    поэтому куски каждого сообщения слияния берутся публичной функцией инференса `inference_flat_chunks`: метка
+    говорящего — отдельным куском впереди; правило подписи — одно, у инференса. Лента не меняется, метки — только во
+    входе компактора; в учёт «съеденного» идут исходные куски."""
 
+    EXTRA = ('inference',)
     MERGE = ('meta: { name: merge }\ntargets:\n  - chunk_assertion: '
              '{ assert: chunk.is_text_with_length_in_range, min: 0, max: 2147483647 }\n'
              '    analyzer: analyzer_text_length\n    aggregator: { kind: SUM }\n    target_value: 30\n'
@@ -148,7 +150,11 @@ class SpeakersTest(FeedStandCase):
                 message.meta.set(AREA_GLOBAL, key, value)
             return self.acts.kernel_add_message_atomic(self.root, message)
 
-    async def test_every_message_of_a_merge_is_labelled_with_its_speaker(self):
+    def quiet(self, activity_id):
+        with as_module('tester'):
+            self.acts.kernel_find_activity_atomic(activity_id).meta.set(AREA_GLOBAL, 'inference.disable', 1)
+
+    async def test_every_message_of_a_merge_is_labelled_by_the_inference(self):
         from kernel.entities.activity import AgentActivityParams
         samples.INPUTS.clear()
         self.write('policies/merge.yaml', self.MERGE)
@@ -156,6 +162,8 @@ class SpeakersTest(FeedStandCase):
             other = self.acts.kernel_create_agent_activity_atomic(self.room_id, AgentActivityParams())
             window = self.acts.kernel_create_agent_activity_atomic(self.room_id, AgentActivityParams())
             self.acts.kernel_find_activity_atomic(window).meta.set(AREA_GLOBAL, 'inference.hide_from', True)
+        for activity_id in (self.root, other, window):
+            self.quiet(activity_id)
         self.put('my own reply', self.root)
         self.put('a letter', other)
         self.put('typed by the human', window)
@@ -167,11 +175,29 @@ class SpeakersTest(FeedStandCase):
         report = await code('feed').compress_feed(self.root, policy='merge')
         self.assertTrue(report['success'], report)
         self.assertEqual(samples.INPUTS, [[
-            '[you]\nmy own reply', f'[{other.value}]\na letter', '[user]\ntyped by the human',
-            '[user]\nflagged message', '[user]\nno author', '[result of tool read_file]\nfile text',
-            '[tool-call parser]\nremark']])
+            '[you]', 'my own reply', f'[{other.value}]', 'a letter', '[user]', 'typed by the human',
+            '[user]', 'flagged message', '[user]', 'no author', '[result of tool read_file]', 'file text',
+            '[tool-call parser]', 'remark']])
         self.assertNotEqual(self.texts(), before, 'слито')
-        self.assertFalse(any(text.startswith('[you]') for text in self.texts()), 'меток в ленте нет')
+        self.assertFalse(any('[you]' in text for text in self.texts()), 'меток в ленте нет')
+        self.assertFalse(any('my own reply' in text for text in self.texts()), 'исходные куски съедены')
+
+
+class SpeakersWithoutInferenceTest(FeedStandCase):
+    """Мягкая зависимость (ТЗ «Порядок 04.11» §6 п.8): инференса нет — куски без меток и INFO, раз на прогон."""
+
+    MERGE = SpeakersTest.MERGE
+
+    async def test_bare_chunks_and_one_info(self):
+        samples.INPUTS.clear()
+        self.write('policies/merge.yaml', self.MERGE)
+        for text in ('the first message', 'the second message'):
+            with as_module('tester'):
+                self.acts.kernel_add_message_atomic(self.root, Message((TextChunk(text),), author=self.root))
+        report = await code('feed').compress_feed(self.root, policy='merge')
+        self.assertTrue(report['success'], report)
+        self.assertEqual(samples.INPUTS, [['the first message', 'the second message']])
+        self.assertEqual(len(self.notices('compress.no_speaker_labels')), 1)
 
 
 class LiveFeedTest(FeedStandCase):

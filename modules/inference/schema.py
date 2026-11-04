@@ -87,6 +87,12 @@ class RenderSettings:
         'ru': '[тул {tool} недоступен]', 'en': '[tool {tool} is unavailable]'})
     #: Подпись отправителя реплики собеседника (ТЗ контракта вызова §3.1), по языку системы.
     from_line: dict[str, str] = dataclasses.field(default_factory=lambda: {'ru': 'От: {sender}', 'en': 'From: {sender}'})
+    #: Метки говорящего «плоско» (ТЗ «Порядок 04.11» §6): кусок впереди кусков сообщения у `inference_flat_chunks`.
+    flat_you: dict[str, str] = dataclasses.field(default_factory=lambda: {'ru': '[ты]', 'en': '[you]'})
+    flat_user: dict[str, str] = dataclasses.field(default_factory=lambda: {'ru': '[пользователь]', 'en': '[user]'})
+    flat_tool: dict[str, str] = dataclasses.field(default_factory=lambda: {
+        'ru': '[результат тула {tool}]', 'en': '[result of tool {tool}]'})
+    flat_other: dict[str, str] = dataclasses.field(default_factory=lambda: {'ru': '[{sender}]', 'en': '[{sender}]'})
     tool_names_batch: str = 'More tools are available: {names}. Full descriptions — the unpacking tool.'
     continuation_instruction: str = ('Your previous answer was cut off. Continue it exactly from where it stopped, '
                                      'without repeating anything. The answer so far:\n\n{answer}')
