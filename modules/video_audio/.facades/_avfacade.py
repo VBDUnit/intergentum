@@ -1026,6 +1026,14 @@ class Stream:
         self.milieu.organism.stress(1)
         return int(self._частота)
 
+    @typhon_visible("streams::Number of sound channels, for audio streams (0 for others).")
+    @property
+    def channels(self) -> int:
+        self.milieu.organism.stress(1)
+        if self._вид != "audio":
+            return 0
+        return int(getattr(getattr(self._св, "format", None), "channels", 0) or 0)
+
     @typhon_visible("streams::Codec name, such as 'h264' or 'aac'.")
     @property
     def name(self) -> str:
@@ -1143,7 +1151,10 @@ class InputContainer:
         if len(выбрано) != 1:
             _отказ("pass exactly one of video=0, audio=0 or subtitles=0")
         if video is not None:
-            осталось = int(с.info.frame_count) - int(с.position[1])
+            if not self._дорожки._видео:
+                _отказ("this file has no video track; its sound: container.audio_wav() or "
+                       "container.audio_file('sound')")
+            осталось = int(с.info.frame_count or 0) - int(с.position[1] or 0)
             if осталось > ПОРОГ_СПИСКА:
                 _отказ("decode(video=0) is limited to %d frames here and %d remain; read them "
                        "one at a time with container.decode_next(video=0) in a loop"
@@ -1265,6 +1276,73 @@ class InputContainer:
         кусок = _видео(с.audio.read, начало, конец)
         звук = _в_звук(кусок, с.audio.sample_rate, с.audio.sample_format)
         return _и_в_файл(self.milieu, path, bytes(_звук(self.milieu, _ma.encode, звук, "wav")))
+
+    @typhon_visible(
+        "The sound track saved as a file of its own WITHOUT re-encoding — fast, no quality "
+        "loss (ffmpeg -vn -c:a copy): AAC becomes .aac, MP3 .mp3, Opus .opus, FLAC .flac, "
+        "PCM .wav. path is the file name; without an extension the right one is added. "
+        "start and end in seconds cut at the nearest packets. Returns the name written. "
+        "NOT part of PyAV.")
+    def audio_file(self, path: str, start: float = None, end: float = None) -> str:
+        self.milieu.organism.stress(1)
+        с = self._живой()
+        if not isinstance(path, str) or not path:
+            _не_тот_тип("path is a file name, such as 'sound.aac'")
+        if not self._дорожки._звук:
+            _отказ("this file has no sound track")
+        начало = None if start is None else float(_число(start, "start"))
+        конец = None if end is None else float(_число(end, "end"))
+        try:
+            f = с.audio_file(начало, конец)
+        except _mv.UnsupportedError:
+            св = self._дорожки._звук[0]._св
+            кодек = str(getattr(св, "codec", "") or "").lower()
+            if кодек in ("aac", "mp3", "opus", "flac") or кодек.startswith("pcm"):
+                _отказ("the sound of a .ts file cannot be copied as is here; decode it "
+                       "with container.audio_wav(path='sound.wav')")
+            if с.audio_status is None and _ma is not None:
+                _отказ("this sound track %scannot be copied as is here; decode it with "
+                       "container.audio_wav(path='sound.wav')" % (
+                           ("(%s) " % кодек) if кодек else ""))
+            _отказ("this sound track %sis not available here: neither copied nor decoded" % (
+                ("(%s) " % кодек) if кодек else ""))
+        except _mv.SessionClosedError:
+            _отказ("the video has been released")
+        except (_mv.LimitExceededError, _mv.SerotoninExhaustedError,
+                _mv.CortisolExhaustedError):
+            _отказ("this call needs more data than the run allows")
+        except _mv.ArgumentError:
+            _отказ("start and end must be inside the video, start before end")
+        except _mv.DecodeError:
+            _отказ("the video data is damaged or cannot be read")
+        расш = "." + f.extension
+        имя = path.replace("\\", "/").rsplit("/", 1)[-1]
+        if "." not in имя:
+            path = path + расш
+        elif not path.lower().endswith(расш) and not (расш == ".opus" and
+                                                      path.lower().endswith(".ogg")):
+            _отказ("the sound track is %s, so it is copied to a %s file (such as %r); to get "
+                   "another format decode it: container.audio_wav(path='sound.wav')" % (
+                       f.codec.upper(), расш, path.rsplit(".", 1)[0] + расш))
+        try:
+            ф = self.milieu.sfs.open(path, "wb")
+        except IsADirectoryError:
+            _отказ("%r is a folder, not a file" % path)
+        except PermissionError:
+            _отказ("writing to %r is restricted here" % path)
+        except FileNotFoundError:
+            _отказ("the folder for %r does not exist" % path)
+        except OSError:
+            _отказ("the file %r could not be written" % path)
+        try:
+            for кусок in _видео(f.chunks):
+                self.milieu.organism.stress(len(кусок))
+                ф.write(bytes(кусок))
+        except OSError:
+            _отказ("the file %r could not be written" % path)
+        finally:
+            ф.close()
+        return path
 
     # ── раскадровка ──
 
@@ -1477,7 +1555,8 @@ class AvLimitedSubset:
              options: dict = None) -> "InputContainer":
         self.milieu.organism.stress(1)
         if mode != "r":
-            _отказ("only reading is allowed here: mode must be 'r'")
+            _отказ("only reading is allowed here: mode must be 'r'; to save the sound of a "
+                   "video as a file of its own use av.open(video).audio_file('sound')")
         # Файл либа читает сама, кусками, через дверь фасада над шлюзом: целиком в память он
         # не ложится. Байты из памяти (скрипт их уже держит) — заряд на объект, пока открыто.
         if isinstance(file, str):
@@ -1499,7 +1578,7 @@ class AvLimitedSubset:
                 видео_д, звук_д, суб_д = (list(сведения.video_tracks),
                                           list(сведения.audio_tracks),
                                           list(сведения.subtitle_tracks))
-                кадров = int(сведения.frame_count)
+                кадров = int(сведения.frame_count or 0)    # у файла без видео — None
             finally:
                 проба.close()
         finally:
@@ -1519,7 +1598,8 @@ class AvLimitedSubset:
         звуковые = []
         for н, д in enumerate(звук_д):
             звуковые.append(Stream(self.milieu, "audio", н, д, 0, 1000,
-                                   сессия.audio.sample_rate if н == 0 and сессия.audio_status is None else 0))
+                                   сессия.audio.sample_rate if н == 0 and сессия.audio_status is None
+                                   else int(getattr(д.format, "sample_rate", 0) or 0)))
         дорожки = StreamContainer(
             self.milieu,
             [Stream(self.milieu, "video", н, д, кадров if н == 0 else 0,

@@ -5,7 +5,7 @@
 исполнение — только в пуле воркеров.
 
 - `converter_video_<контейнер>_extract` — разбор контейнера (немаршрутизируемый, несколько выходов): звуковые дорожки
-  сырьём, субтитры текстом; `with_images` — ещё и кадры картинкой, не больше `max_images` (конвенция извлекателей);
+  чанками их собственного кодека, как есть (не отдаётся файлом — сырьём), субтитры текстом; `with_images` — ещё и кадры картинкой, не больше `max_images` (конвенция извлекателей);
 - `converter_video_keyframes` — маршрутизируемый (арх §9.1: выход — N кадров независимо от длины ролика, перемотка
   к ключевым — дёшево);
 - `converter_video_subtitles` — реплики текстом (немаршрутизируемый);
@@ -56,7 +56,7 @@ def effectors(settings, processes):
         _info_analyzer('analyzer_video_has_subtitles', 'has_subtitles', _BOOL, base),
         _info_analyzer('analyzer_video_info', 'all', _INFO, base),
     ]
-    outputs = formats.PCM_HINTS + ('text/plain', 'image/bgra8')
+    outputs = formats.AUDIO_HINTS + ('text/plain', 'image/bgra8')
     extract = ExternalClass('modules.video_audio.effectors.external_environment.video', 'ExtractSession')
     for name in CONTAINERS:
         hint = formats.BY_NAME[name].hint

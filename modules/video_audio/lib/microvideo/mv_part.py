@@ -119,16 +119,19 @@ class Options:
     ON_ERROR = ("raise", "skip", "conceal")
 
     MATRIX = ("auto", "bt601", "bt709")
+    AUDIO = ("decode", "as_is")
 
     __slots__ = ("backend", "parallel", "workers", "exact_seek", "on_error",
-                 "window", "multiplier", "matrix")
+                 "window", "multiplier", "matrix", "audio")
 
     def __init__(self, backend="auto", parallel="auto", workers=None, exact_seek=True,
-                 on_error="raise", window=None, multiplier=1.0, matrix="auto"):
+                 on_error="raise", window=None, multiplier=1.0, matrix="auto", audio="decode"):
         if backend not in self.BACKENDS:
             raise ArgumentError("backend: one of %s" % (self.BACKENDS,))
         if matrix not in self.MATRIX:
             raise ArgumentError("matrix: one of %s" % (self.MATRIX,))
+        if audio not in self.AUDIO:
+            raise ArgumentError("audio: one of %s" % (self.AUDIO,))
         if parallel not in self.PARALLEL:
             raise ArgumentError("parallel: one of %s" % (self.PARALLEL,))
         if on_error not in self.ON_ERROR:
@@ -150,6 +153,10 @@ class Options:
         self.multiplier = float(multiplier)
         # Матрица кадров, если поток её не задал: "auto" — по высоте кадра.
         self.matrix = matrix
+        # Звук: "decode" — отсчёты через библиотеку звука (если хост её дал);
+        # "as_is" — не декодировать: дорожка только файлом в своём кодеке
+        # (s.audio_file()), библиотека звука не нужна и не трогается.
+        self.audio = audio
 
     def __repr__(self):
         return "Options(%s)" % ", ".join("%s=%r" % (k, getattr(self, k)) for k in self.__slots__)

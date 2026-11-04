@@ -64,22 +64,3 @@ default_prompt = "Keep what is needed for: {{context|the purpose of the call}}"
 #@ help = { ru = "Глобальные метки ответа-сообщения тула, которые переезжают на сжатый ответ: метки происхождения (откуда пришло, что ушло наружу, адреса). Ответ с меткой вне списка не жмётся — иначе метка потерялась бы.", en = "Global marks of a tool answer message that move to the compressed answer: provenance marks (what came in, what went out, addresses). An answer with a mark outside the list is not compressed — otherwise the mark would be lost." }
 #@ default = ["import", "export", "source"]
 carry_meta = ["import", "export", "source"]
-
-#@ title = { ru = "Кто говорит — для компактора", en = "Who speaks — for the compactor" }
-[speakers]
-#@ title = { ru = "Сам агент", en = "The agent itself" }
-#@ help = { ru = "Метка перед текстом сообщения, которое написал сам агент, чью ленту сжимают. Компактору уходят только тексты, без авторов, — метка говорит, кто это сказал; в ленте меток нет. Только при сжатии ленты (не ответа тула).", en = "The label before the text of a message written by the agent whose feed is compressed. The compactor receives only texts without authors; the label says who said it. The feed itself carries no labels." }
-#@ default = "[you]"
-you = "[you]"
-#@ title = { ru = "Человек", en = "The human" }
-#@ help = { ru = "Метка сообщения человека: без автора или с отметкой inference.hide_from (окно).", en = "The label of a human's message: no author, or the inference.hide_from mark (the window)." }
-#@ default = "[user]"
-user = "[user]"
-#@ title = { ru = "Результат тула", en = "Tool result" }
-#@ help = { ru = "Метка ответа тула; {tool} — имя тула.", en = "The label of a tool answer; {tool} is the tool name." }
-#@ default = "[result of tool {tool}]"
-tool = "[result of tool {tool}]"
-#@ title = { ru = "Другой говорящий", en = "Another speaker" }
-#@ help = { ru = "Метка остальных: {sender} — id автора или подпись inference.from.", en = "The label of everyone else: {sender} is the author id or the inference.from signature." }
-#@ default = "[{sender}]"
-other = "[{sender}]"

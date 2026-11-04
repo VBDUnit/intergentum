@@ -118,6 +118,7 @@ class ConverterTest(EffectorsCase):
         self.assertIn('Compress the text.', request['system'], 'промпт — в системной части запроса')
         self.assertIn('a very long text', self.text_of_request())
         self.assertEqual(request.get('tools') or [], [], 'агенту служебной комнаты — ни одного тула')
+        self.assertNotIn('From:', self.text_of_request(), 'вход — задание, а не реплика собеседника (ТЗ 04.11 §6)')
         self.assertEqual(len(self.requests), 1)
         self.assertTrue(await self.wait_for(lambda: not any(
             self.acts.kernel_activity_exists_atomic(p.activity_id) for p in self.rooms
@@ -183,6 +184,7 @@ class JudgeReaskTest(EffectorsCase):
         last = self.text_of_request()
         self.assertIn('maybe 80, or 100', last, 'переспрос — в той же ленте: прошлые ответы видны')
         self.assertIn('80, 100', last, 'переспрос «какое из них» перечисляет найденные числа')
+        self.assertNotIn('From:', last, 'переспрос — тоже задание, не реплика собеседника (ТЗ 04.11 §6)')
         self.assert_rooms_gone()
         self.assertEqual(self.codes(), [])
 

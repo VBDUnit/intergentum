@@ -22,8 +22,9 @@ import decimal
 
 from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.entities.meta import AREA_GLOBAL
+from kernel.modules import FUNCTION_NON_ATOMIC
 from kernel.multimodal.errors import EffectorExecutionError, EffectorNotRegisteredError, StructureError
-from kernel.notifications import SEVERITY_WARNING
+from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from kernel.render import TextRenderOptions
 from modules.compress import aggregators
 from modules.compress import policy as model
@@ -42,13 +43,11 @@ TEMPLATE_MARK = '{{'
 #: Имя двери ядра «токены чанка» в отчёте и оповещениях — когда цель или триплет мерит `tokens: true`.
 TOKENS_DOOR = 'kernel_get_chunk_tokens_non_atomic'
 _EFFECTOR_ERRORS = (EffectorExecutionError, StructureError)
-#: Кто говорит в сообщении (ТЗ контракта вызова §4, решение владельца 03.11): глобальные ключи меты, по которым и
-#: инференс подписывает отправителя (реестр 120). Модуль сжатия их только читает.
-HIDE_FROM_KEY = 'inference.hide_from'
-FROM_KEY = 'inference.from'
-OVERRIDE_KEY = 'inference.author_override'
-TOOL_MARKER = 'tool'
-TOOL_KEY = 'recognizer.tool'
+#: Кто говорит в сообщении слияния (ТЗ «Порядок 04.11» §6): метку даёт инференс — публичной функцией по процедуре 060;
+#: правило подписи — одно, у инференса. Нет инференса или функции — куски без меток и INFO, раз на прогон.
+INFERENCE = 'inference'
+FLAT_CHUNKS = 'inference_flat_chunks'
+NO_LABELS = 'compress.no_speaker_labels'
 
 
 class _Skip(Exception):
@@ -95,13 +94,6 @@ def _origin_chunks(message):
     return list(chunks)
 
 
-def _global_meta(message):
-    """Глобальная мета сообщения именами: живое сообщение — `Meta`, снимок ленты — пары."""
-    meta = message.meta
-    pairs = meta.pairs() if hasattr(meta, 'pairs') else meta
-    return {key.name: value for key, value in pairs if key.area == AREA_GLOBAL}
-
-
 def _has_meta(message):
     """Есть ли у сообщения видимая мета: у живого — двери меты, у снимка — его пары."""
     return bool(message.meta.keys() if hasattr(message.meta, 'keys') else message.meta)
@@ -136,6 +128,7 @@ class CompressionRun:
         self._context_meta = dict(context_meta or {})
         self._model_selector = model_selector
         self._target_activity_id = target_activity_id
+        self._flat = None                   # публичная функция инференса «куски с меткой»: есть ли — раз на прогон
         self._limits = None                 # числа целей прогона: доля окна раскрывается в начале run_async
         self._entries = []
         for message in messages:
@@ -297,11 +290,14 @@ class CompressionRun:
             entry.chunks = out
 
     async def _merge_async(self, batch, action, tree, where):
-        taken, shown = [], []
+        # Пары «исходные куски сообщения → куски для эффектора» (слова владельца 04.11): эффектору — расширенные (с
+        # меткой говорящего от инференса), в учёт съеденного — исходные: куска-метки в ленте нет.
+        pairs = []
         for entry in batch:
             matching = await self._matching(entry, tree)
-            taken.extend(matching)
-            shown.extend(self._labelled(entry, matching))
+            pairs.append((matching, self._expanded(entry, matching)))
+        taken = [chunk for matching, _shown in pairs for chunk in matching]
+        shown = [chunk for _matching, expanded in pairs for chunk in expanded]
         if not taken:
             return
         result = await self._process_async(action, shown, where)
@@ -352,46 +348,31 @@ class CompressionRun:
                     out.append(TextChunk(await self._render_async(behavior.stub_template, chunk)))
             entry.chunks = out
 
-    def _labelled(self, entry, chunks):
-        """Чанки сообщения для компактора слияния с меткой говорящего перед ними (ТЗ контракта вызова §4: компактору
-        уходят чанки, кто говорил — теряется): метка — в начале первого текстового чанка, без текстового — отдельным
-        чанком впереди. Лента не меняется: в раскладку результата идут исходные чанки (`taken`). Новое сообщение
-        прошлого слияния и пустая метка — без метки."""
-        label = self._speaker(entry)
-        if not chunks or not label:
-            return list(chunks)
-        out = list(chunks)
-        if isinstance(out[0], TextChunk):
-            out[0] = TextChunk(f'{label}\n{out[0].text}')
-        else:
-            out.insert(0, TextChunk(label))
-        return out
+    def _expanded(self, entry, matching):
+        """Куски сообщения слияния для эффектора: метка говорящего (кусок от инференса — `inference_flat_chunks`,
+        впереди) и подходящие куски. Новое сообщение прошлого слияния, сжатие без цели («в вакууме»: ответ тула,
+        публичная функция) и нет подходящих — без метки."""
+        if not matching or entry.origin is None or self._target_activity_id is None:
+            return list(matching)
+        if not self._flat_available():
+            return list(matching)
+        flat = self._ctx.kernel_call_module_function_non_atomic(INFERENCE, FLAT_CHUNKS, entry.origin,
+                                                                self._target_activity_id)
+        labels = list(flat[:len(flat) - len(_origin_chunks(entry.origin))])
+        return labels + list(matching)
 
-    def _speaker(self, entry):
-        """Метка говорящего по настройкам `[speakers]`, правило — как у подписи отправителя инференса: `hide_from` на
-        сообщении — человек; `inference.from` — она; результат тула (маркер распознавателя) — тул; автор — сама цель
-        сжатия — «ты»; автора нет или на нём `hide_from` — человек; иначе id автора. Без цели (сжатие набора
-        сообщений «в вакууме»: ответ тула, публичная функция) говорящих не размечаем — разговора нет."""
-        if entry.origin is None or self._target_activity_id is None:
-            return ''
-        speakers = state.SETTINGS.speakers
-        values = _global_meta(entry.origin)
-        if values.get(HIDE_FROM_KEY) is True:
-            return speakers.user
-        label = values.get(FROM_KEY)
-        if isinstance(label, str) and label:
-            return speakers.other.format(sender=label)
-        if values.get(OVERRIDE_KEY) == TOOL_MARKER and isinstance(values.get(TOOL_KEY), str):
-            return speakers.tool.format(tool=values[TOOL_KEY])
-        author = entry.author
-        if author is not None and author == self._target_activity_id:
-            return speakers.you
-        if author is None:
-            return speakers.user
-        found = self._ctx.kernel_find_activity_atomic(author)
-        if found is not None and found.meta.find_visible(HIDE_FROM_KEY)[1] is True:
-            return speakers.user
-        return speakers.other.format(sender=author.value)
+    def _flat_available(self):
+        """Есть ли у инференса функция «куски с меткой» (процедура 060: модуль есть, функция есть, класс тот); нет —
+        INFO один раз на прогон."""
+        if self._flat is None:
+            self._flat = self._ctx.kernel_module_exists_atomic(INFERENCE) and any(
+                info.name == FLAT_CHUNKS and info.function_class == FUNCTION_NON_ATOMIC
+                for info in self._ctx.kernel_get_module_public_functions_atomic(INFERENCE))
+            if not self._flat:
+                self._ctx.kernel_notify_atomic(SEVERITY_INFO, NO_LABELS, {
+                    'text': f'нет функции {INFERENCE}.{FLAT_CHUNKS}: компактору слияния — куски без меток говорящего',
+                    'policy': self._policy.name})
+        return self._flat
 
     def _drop_emptied(self, batch):
         """Опустевшие сообщения пачки удаляются сразу (концепт, действие п.4); новые — нет: они результат."""

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # external-environment
-"""Фасад видео под OpenCV (`cv2`) — поверх microvideo 1.2.0 (кадры) и microimg 1.4.0 (картинки).
+"""Фасад видео под OpenCV (`cv2`) — поверх microvideo 1.2.1 (кадры) и microimg 1.5.0 (картинки).
 
 **Под что маскируется.** Замер по пяти моделям: на простых задачах рефлекс — OpenCV, пять
 из пяти. `VideoCapture`, `ret, frame = cap.read()`, `cv2.imwrite` — у всех; `cap.get(
@@ -908,6 +908,13 @@ class Cv2LimitedSubset:
             if заряд:
                 self.milieu.organism.release(заряд)
             raise
+        if not list(сессия.info.video_tracks):
+            # Файл без видео (только звук): у OpenCV такой захват не открывается.
+            сессия.close()
+            мост.свести()
+            if заряд:
+                self.milieu.organism.release(заряд)
+            return VideoCapture(self.milieu)
         return VideoCapture(self.milieu, сессия, заряд, мост)
 
     # ── файлы ──

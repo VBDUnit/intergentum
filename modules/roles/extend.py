@@ -183,12 +183,15 @@ def _text(message):
 
 
 def _prose(description, prose):
-    """Проза ограничения в описании аргумента — заменить хвост после подписи (или дописать подпись языка описаний)."""
+    """Проза ограничения в описании аргумента — заменить хвост после подписи (или дописать подпись языка описаний);
+    пустая проза (ТЗ «Порядок 04.11» §7) — хвоста нет вовсе."""
     text = description or ''
     for label in CONSTRAINT_LABEL.values():
         at = text.rfind(label)
         if at >= 0:
-            return text[:at] + label + prose
+            return text[:at] + label + prose if prose else text[:at].rstrip('\n')
+    if not prose:
+        return text
     language = state.SETTINGS.descriptions.inference_language
     label = CONSTRAINT_LABEL.get(language, CONSTRAINT_LABEL['en'])
     return f'{text}\n{label}{prose}' if text else f'{label}{prose}'

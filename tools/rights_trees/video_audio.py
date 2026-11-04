@@ -303,6 +303,8 @@ BAND = or_empty(all_(length(3, 25), chars(DIGITS + '.-'), parts_at_least('-', 2)
 ALIGN = any_(values(('onset', 'start')), decimal(-L.ALIGN_SECONDS, L.ALIGN_SECONDS, signed=True))
 AUDIO_OUT = ('wav', 'wave', 'mp3')
 WAV_OUT = ('wav', 'wave')
+#: `video_extract_audio format=copy`: дорожка как есть — расширение её кодека (тело сверяет с кодеком).
+TRACK_OUT = ('wav', 'wave', 'aac', 'mp3', 'opus', 'ogg', 'flac')
 PNG_OUT = ('png',)
 
 # --- конвенция ролей: «вопросы вверх по лестнице» (те же деревья, что у стоковых ролей модуля ролей) ---
@@ -360,7 +362,8 @@ RIGHTS = (
     ('video_storyboard', {'video': VIDEO, 'path': PATH, **span(VIDEO_TIME), 'count': integer(*L.STORYBOARD),
                           'dest': dest(PNG_OUT)}),
     ('video_subtitles', {'video': VIDEO, 'path': PATH, **span(VIDEO_TIME), 'track': TRACK}),
-    ('video_extract_audio', {'video': VIDEO, 'path': PATH, 'track': TRACK, **span(VIDEO_TIME), 'dest': dest(WAV_OUT)}),
+    ('video_extract_audio', {'video': VIDEO, 'path': PATH, 'track': TRACK, **span(VIDEO_TIME),
+                             'format': values(('wav', 'copy')), 'dest': dest(TRACK_OUT)}),
     ('video_audio_text', {'video': VIDEO, 'path': PATH, 'track': TRACK, **span(VIDEO_TIME), 'musical': FLAG}),
     ('get_alive_parent_id', {'agents': FLAG, 'tools': FLAG}),
     ('send_message', {'target_activity_id': node('activity.is_ancestor_of_caller'), 'text': TEXT_MESSAGE,

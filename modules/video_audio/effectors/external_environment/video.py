@@ -20,6 +20,7 @@ from fractions import Fraction
 
 from kernel.entities.chunks import TextChunk
 from kernel.multimodal import SingleShotSession
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from modules.video_audio import pcm, rawimage
 from modules.video_audio.effectors.external_environment.video_host import ChunkPath, install
 from modules.video_audio.lib import microaudio, microimg, microvideo
@@ -29,11 +30,13 @@ class VideoInputError(ValueError):
     """Ролик нельзя разобрать так, как просят: нет дорожки, кадры не декодируются."""
 
 
-def _open(chunk, parameters, video=0, audio=None, subtitles=None):
+def _open(chunk, parameters, video=0, audio=None, subtitles=None, audio_mode='decode'):
     install(parameters.get('native', True), parameters.get('processes', 1))
     # 'shards' — процессы только кусками между ключевыми кадрами (`parallel_map` двери — под замком одного декода на
-    # машину); перемотка и одиночный кадр идут в одном процессе.
-    options = microvideo.Options(backend='auto' if parameters.get('native', True) else 'python', parallel='shards')
+    # машину); перемотка и одиночный кадр идут в одном процессе. `audio_mode='as_is'` — звук не декодируется (дорожка
+    # файлом, microvideo 1.2.1).
+    options = microvideo.Options(backend='auto' if parameters.get('native', True) else 'python', parallel='shards',
+                                 audio=audio_mode)
     return microvideo.open(ChunkPath(chunk), video=video, audio=audio, subtitles=subtitles, options=options)
 
 
@@ -131,8 +134,22 @@ def _is_track(wanted, number, track):
     return (track.language or '').casefold() == wanted.casefold()
 
 
+def _track_as_is(input, parameters, number, start, end):
+    """Звуковая дорожка «как есть» — чанком её кодека без декодирования (решение владельца 03.11: «звук пусть остаётся
+    каким был»; AAC → ADTS, MP3, Opus → Ogg, FLAC, PCM → WAV); кодек файлом не отдаётся (Vorbis, AC-3, звук TS) —
+    `None`, дорожка идёт сырьём."""
+    with _open(input, parameters, video=None, audio=number, audio_mode='as_is') as session:
+        try:
+            track = session.audio_file(start, end)
+            data = b''.join(track.chunks())
+        except microvideo.UnsupportedError:
+            return None
+    return DetachedBinaryChunk(data, type_hint=track.mime, extension=track.extension)
+
+
 class ExtractSession(SingleShotSession):
-    """Разбор контейнера: звуковые дорожки сырьём, субтитры текстом; `with_images` — ещё и кадры картинкой (не больше
+    """Разбор контейнера: звуковые дорожки — чанками их собственного кодека, как есть (не отдаётся файлом — сырьём),
+    субтитры текстом; `with_images` — ещё и кадры картинкой (не больше
     `max_images` равномерно по отрезку, как у ключевых кадров; конвенция извлекателей ТЗ §3.6); `track` (номер или
     язык) — только эта звуковая дорожка, без субтитров и кадров."""
 
@@ -150,7 +167,13 @@ class ExtractSession(SingleShotSession):
                 # причина — строкой, чтобы получатель не принял отсутствие кадров за пустое видео.
                 made.append(TextChunk(f'[no frames: {error}]', type_hint='text/plain'))
         for number, track in enumerate(info.audio_tracks):
-            if not track.supported or wanted and not _is_track(wanted, number, track):
+            if wanted and not _is_track(wanted, number, track):
+                continue
+            kept = _track_as_is(input, parameters, number, start, end)
+            if kept is not None:
+                made.append(kept)
+                continue
+            if not track.supported:
                 continue
             with _open(input, parameters, video=None, audio=number) as session:
                 if session.audio is None:

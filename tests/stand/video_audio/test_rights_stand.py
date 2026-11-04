@@ -99,6 +99,9 @@ CASES = {
                    ['out.txt', '/etc/x.wav', ' out.wav', 'out', '../x.wav', 'a\nb.wav', 'out.png', 'out.wav ']),
     'dest_wav': (['', 'out.wav', '@workdir/tone.wav', f'{P}/x.wav', 'sub/out.WAVE'],
                  ['out.mp3', '/etc/x.wav', ' out.wav', 'out', '../x.wav', 'a\nb.wav', 'x.sh']),
+    'dest_track': (['', 'out.wav', 'sound.aac', '@workdir/a.mp3', f'{P}/x.opus', 'sub/A.FLAC', 'a.ogg'],
+                   ['out.txt', '/etc/x.aac', ' a.aac', 'out', '../x.flac', 'a\nb.mp3', 'x.png', 'a.m4a']),
+    'extract_format': (['wav', 'copy'], ['WAV', '', 'mp3', ' copy', 'copy ']),
     'dest_png': (['', 'frame.png', '@workdir/f.png', f'{P}/x.png', 'sub/F.PNG'],
                  ['frame.jpg', '/etc/x.png', ' f.png', 'frame', '../x.png', 'a\rb.png', 'x.py']),
     'audio_time': ([t for t in TIME_ACCEPT if t], TIME_REJECT + ['', '3600.5', '1:00:01', '2:00:00', '1:02:03.5']),
@@ -165,7 +168,7 @@ CASES = {
                ['', 'x' * 92051, 'x' * 199205, LONG * 30, 'y' * 100000]),
 }
 #: Закрытые перечни, где законных значений меньше пяти по построению: пропускаются все — список целиком.
-CLOSED = {'format', 'channels', 'as', 'wave', 'profile'}
+CLOSED = {'format', 'channels', 'as', 'wave', 'profile', 'extract_format'}
 #: (тул, аргумент) → вид; нет — вид по имени аргумента.
 KIND = {('audio_concat', 'audio'): 'audios', ('audio_merge', 'audio'): 'audios', ('audio_concat', 'path'): 'paths',
         ('audio_merge', 'path'): 'paths', ('audio_delete_fragment', 'from'): 'audio_time',
@@ -177,10 +180,11 @@ KIND = {('audio_concat', 'audio'): 'audios', ('audio_merge', 'audio'): 'audios',
         ('audio_spectrogram', 'pitch_events'): 'flag', ('audio_measure', 'channel'): 'measure_channel',
         ('audio_compare', 'audio'): 'audio_pair', ('audio_summarize', 'audio'): 'audio_set',
         ('audio_compare', 'path'): 'paths_pair', ('audio_summarize', 'path'): 'paths_set',
-        ('audio_compare', 'from'): 'short_time_opt', ('audio_compare', 'to'): 'short_time_opt'}
+        ('audio_compare', 'from'): 'short_time_opt', ('audio_compare', 'to'): 'short_time_opt',
+        ('video_extract_audio', 'format'): 'extract_format', ('video_extract_audio', 'dest'): 'dest_track'}
 #: Уже ограниченные до разбора: проверяются своими тестами модуля ролей.
 OWN_TESTS = {('send_message', 'target_activity_id')}
-WAV_OUT = {'audio_generate', 'video_extract_audio'}
+WAV_OUT = {'audio_generate'}
 PNG_OUT = {'audio_spectrogram', 'video_frame', 'video_storyboard'}
 
 
