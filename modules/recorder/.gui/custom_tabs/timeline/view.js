@@ -46,7 +46,7 @@ const TX = {
   dateTime: { ru: 'Дата/время:', en: 'Date/time:' },
   returnHere: { ru: 'Вернуться сюда', en: 'Return here' },
   stop: { ru: 'Завершить воспроизведение', en: 'Stop playback' },
-  noInterface: { ru: 'в этом кадре нет интерфейса этого окна (запись из другого запуска или кадр раньше открытия окна) — «Вернуться сюда» недоступно', en: 'this frame has no interface of this window (a recording from another run or a frame before the window opened) — «Return here» is unavailable' },
+  noInterface: { ru: 'в этом кадре нет интерфейса (кадр раньше открытия окна) — «Вернуться сюда» недоступно', en: 'this frame has no interface (a frame before the window opened) — «Return here» is unavailable' },
   frames: { ru: 'кадров', en: 'frames' },
   remove: { ru: 'Удалить', en: 'Delete' },
   packHelp: { ru: 'Скачать запись одним архивом .tar.xz: нет архива — сначала упакуется рядом с папкой записи (распаковка — tar -xf или 7-Zip)', en: 'Download the recording as one .tar.xz archive: without an archive it is packed next to the recording folder first (unpack with tar -xf or 7-Zip)' },

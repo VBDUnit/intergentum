@@ -72,8 +72,8 @@ def serialize(request, quirks):
         body['tools'] = [{'type': 'function', 'function': {'name': tool['name'], 'description': tool['description'],
                                                            'parameters': tool['parameters']}}
                          for tool in request['tools']]
-    if quirks.tool_choice_mode:
-        body['tool_choice'] = quirks.tool_choice_mode
+    if quirks.tool_choice_mode and body.get('tools'):
+        body['tool_choice'] = quirks.tool_choice_mode   # без тулов выбор тула не шлётся (стандарт OpenAI)
     if request.get('max_tokens') is not None:
         body[quirks.max_tokens_field] = request['max_tokens']
     for name, value in (request.get('sampling') or {}).items():

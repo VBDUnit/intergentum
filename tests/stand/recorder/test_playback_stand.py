@@ -158,13 +158,19 @@ class DeleteAndSeekTest(RecorderStandCase):
 
 
 class InterfaceTest(RecorderStandCase):
-    """Справка фронтенду: была ли в кадре нода GUI именно этого окна (решение архитектора 30.10)."""
+    """Справка фронтенду: есть ли в мире кадра хоть одна GUI-активность (тул `launch_gui`) — окну есть куда сесть
+    после «Вернуться сюда», в том числе в запись другого запуска (решение владельца 04.11). Бекенд не запрещает."""
 
     async def record_birth(self):
+        import asyncio
+
+        async def launch_gui():                                 # подставной сервер окна: живёт, пока его не снесут
+            await asyncio.sleep(60)
+        self.register(self.kernel, 'launch_gui', launch_gui)
         recording = await self.call('recorder_start_recording')
         session = self.state.RECORDING.get()
         await self.wait_for(lambda: False, 0.3)
-        node = self.agent(self.kernel, self.room_id)            # «нода GUI» этого окна рождается посреди записи
+        node = self.launch(self.kernel, self.root, 'launch_gui')  # GUI-активность рождается посреди записи
         await self.wait_for(lambda: session.frames >= 3, 5)
         self.say('после рождения ноды')
         before = session.frames
@@ -172,24 +178,28 @@ class InterfaceTest(RecorderStandCase):
         await self.call('recorder_stop_recording')
         return recording, node
 
-    async def test_flag_is_about_this_window_node(self):
+    async def test_flag_is_about_any_gui_activity(self):
         recording, node = await self.record_birth()
-        window = {'gui': node.value, 'session': 'w', 'language': 'ru'}
-        first = await self.tab('play_open', {'recording': recording, 'position': 0}, window)
-        self.assertEqual(first['interface'], {'activity': node.value, 'exists': False})
-        last = await self.tab('play_open', {'recording': recording}, window)
-        self.assertEqual(last['interface'], {'activity': node.value, 'exists': True})
-        other = await self.tab('play_open', {'recording': recording}, self.window)
-        self.assertFalse(other['interface']['exists'], 'чужая нода — свой ответ')
+        first = await self.tab('play_open', {'recording': recording, 'position': 0}, self.window)
+        self.assertEqual(first['interface'], {'exists': False})
+        last = await self.tab('play_open', {'recording': recording}, self.window)
+        self.assertEqual(last['interface'], {'exists': True}, 'чужая GUI-активность — тоже место окну')
 
     async def test_flag_from_frames_on_disk(self):
         recording, node = await self.record_birth()
         _, index = self.state.INDEXES.try_get(recording)
         for entry in index.snapshot():
             entry.delta = None                                  # как у записи, поднятой сканом с диска
-        window = {'gui': node.value, 'session': 'w', 'language': 'ru'}
-        self.assertTrue((await self.tab('play_open', {'recording': recording}, window))['interface']['exists'])
-        self.assertFalse((await self.tab('play_step', {'delta': -100}, window))['interface']['exists'])
+        self.assertTrue((await self.tab('play_open', {'recording': recording}, self.window))['interface']['exists'])
+        self.assertFalse((await self.tab('play_step', {'delta': -100}, self.window))['interface']['exists'])
+
+    async def test_agent_is_not_an_interface(self):
+        recording = await self.call('recorder_start_recording')
+        session = self.state.RECORDING.get()
+        self.agent(self.kernel, self.room_id)
+        await self.wait_for(lambda: session.frames >= 2, 5)
+        await self.call('recorder_stop_recording')
+        self.assertFalse((await self.tab('play_open', {'recording': recording}, self.window))['interface']['exists'])
 
     async def test_backend_still_rewinds_before_the_node_existed(self):
         recording, node = await self.record_birth()

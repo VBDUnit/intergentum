@@ -174,6 +174,7 @@ class Meter:
         self.output = 0                 # порционные инкременты: обрыв не теряет счёт
         self.reported = {}              # что сказал провайдер в финале
         self.finish = None
+        self.sent_input = None          # вход по сборке при отправке (токены ядра) — оценка, если провайдер промолчит
 
     def portion(self, events, at):
         if self.first is None:
@@ -198,6 +199,8 @@ class Meter:
                 else {'value': None, 'accuracy': ABSENT}
         if rows['output']['accuracy'] == ABSENT and (self.output or self.first is not None):
             rows['output'] = {'value': self.output, 'accuracy': ESTIMATED}
+        if rows['input']['accuracy'] == ABSENT and self.sent_input is not None:
+            rows['input'] = {'value': self.sent_input, 'accuracy': ESTIMATED}    # ТЗ «Порядок 04.11» §4
         for row in ENGINE_TIMINGS:
             value = self.reported.get(row)
             rows[row] = {'value': value, 'accuracy': EXACT} if isinstance(value, (int, float)) \

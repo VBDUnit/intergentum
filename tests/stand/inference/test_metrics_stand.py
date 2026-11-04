@@ -159,8 +159,46 @@ class InterruptedStreamTest(MetricsStandCase):
         self.assertEqual(payload['reason'], 'network')
         self.assertEqual(payload['usage']['output']['accuracy'], 'estimated', 'фолбэк — порционные инкременты')
         self.assertGreater(payload['usage']['output']['value'], 0)
+        self.assertEqual(payload['usage']['input']['accuracy'], 'estimated', 'вход — по сборке')
+        self.assertEqual(self.notifications(self.kernel, code='inference.usage_not_reported'), (),
+                         'оборванный поток финала не дождался: о «не прислал учёт» говорить нельзя')
         meta = self.meta_of(self.answers(agent)[0])
         self.assertIs(meta.get('inference.interrupted'), True)
+
+
+class UnreportedUsageTest(MetricsStandCase):
+    """ТЗ «Порядок 04.11» §4: провайдер не прислал учёт входа — вход = сумма сборки при отправке, точность «оценка»,
+    и WARNING `inference.usage_not_reported` раз на пару «провайдер, модель»."""
+    SCRIPT = ([{'content': 'one'}, {'no_usage': True}], [{'content': 'two'}, {'no_usage': True}])
+
+    async def test_the_input_is_estimated_from_the_build_with_one_warning(self):
+        seen = self.record(events=('before_send', 'after_receive_completed'))
+        agent = self.agent()
+        self.add(agent, 'hi')
+        await self.settle(agent)
+        self.add(agent, 'again')
+        await self.settle(agent)
+        await self.wait_for(lambda: sum(name == 'after_receive_completed' for name, _ in seen) == 2)
+        sends = [payload for name, payload in seen if name == 'before_send']
+        usages = [payload['usage'] for name, payload in seen if name == 'after_receive_completed']
+        for send, usage in zip(sends, usages):
+            built = sum(send['tokens'][part] for part in ('tools', 'system', 'messages'))
+            self.assertEqual(usage['input'], {'value': built, 'accuracy': 'estimated'})
+        warnings = self.notifications(self.kernel, code='inference.usage_not_reported')
+        self.assertEqual(len(warnings), 1, 'раз на пару «провайдер, модель»')
+
+
+class ReportedUsageTest(MetricsStandCase):
+    SCRIPT = ([{'content': 'one'}, {'usage': {'input': 1992, 'output': 9}}],)
+
+    async def test_a_reported_input_is_exact_and_silent(self):
+        seen = self.record(events=('after_receive_completed',))
+        agent = self.agent()
+        self.add(agent, 'hi')
+        await self.settle(agent)
+        await self.wait_for(lambda: seen)
+        self.assertEqual(seen[0][1]['usage']['input'], {'value': 1992, 'accuracy': 'exact'})
+        self.assertEqual(self.notifications(self.kernel, code='inference.usage_not_reported'), ())
 
 
 class MetricsBankTest(MetricsStandCase):

@@ -7,7 +7,7 @@
 (последний шаг повторяется; запрос `continuation` — следующий шаг после доделываемого, каким бы способом полуответ ни
 вошёл в запрос), шаг — список событий: `content` / `thinking` (текст поля), `signature` (подпись
 рассуждений), `tool_call` (`{id, name, arguments}`), `tool_call_raw` (`{name, arguments_text}` — нативный вызов с
-неразбираемыми аргументами), `usage`, `finish`, `fail` (на этой порции поток рвётся ответом мира — сеть: `reset`
+неразбираемыми аргументами), `usage`, `no_usage` (учёта нет вовсе), `finish`, `fail` (на этой порции поток рвётся ответом мира — сеть: `reset`
 — соединение сброшено, `refused` — отказано, `http_<код>` — ответ сервера с этим кодом, `http_500_template` — ошибка
 рендера шаблона, `stream_error` — событие ошибки в теле потока; `attempts` — только первые N попыток генерации),
 `stall` (поток молчит столько секунд — для сторожа; `attempts` — так же); `chatbot` — шаблонная реплика и, с вероятностью
@@ -51,11 +51,13 @@ def plan(request, options, rng, chunk_words):
             portions.append([{'kind': 'fail', 'reason': event['fail'], 'attempts': event.get('attempts')}])
         elif 'usage' in event:
             usage = dict(event['usage'])
+        elif 'no_usage' in event:
+            usage = {}                                   # провайдер, который учёта не присылает
         elif 'finish' in event:
             finish = event['finish']
     if not portions:
         portions.append([])
-    portions[-1].append({'kind': 'finish', 'reason': finish, 'usage': usage or _estimate(request, portions)})
+    portions[-1].append({'kind': 'finish', 'reason': finish, 'usage': usage if usage is not None else _estimate(request, portions)})
     return portions
 
 
