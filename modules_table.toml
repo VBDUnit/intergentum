@@ -545,13 +545,13 @@ critical = false
 critical = true
 
 [gui.files]
-"[rule]" = "a9033ccc3649b4b16657fbef6f2bcb33"
 ".gui/about.toml" = "d4df98a3a26681d6f7c698b2dee22da0"
 ".gui/activity_menu/finish.toml" = "33ba24230dc7e8a0395c06ac1322d075"
 ".gui/activity_settings/info.toml" = "e6884d1216708709c4bb8aa2e21904c8"
 ".gui/activity_settings/look.toml" = "45284a1240dd6ebe6f76c26c19fa4fcd"
 ".gui/subtitles/system.toml" = "e8573de7dc32f096a57e6c2d969295d9"
 ".gui/tool_views/ask_user/view.toml" = "7f81ff6875e84d06272e5bd0f72a723a"
+"[rule]" = "a9033ccc3649b4b16657fbef6f2bcb33"
 "acts/__init__.py" = "d398323cdcce7a89749370b0e8a1d4c3"
 "acts/browser.py" = "36c20f31d89118603c4d11c7d46acb6a"
 "contributions/__init__.py" = "0b293c09778a5c7aa496e294318d370f"
@@ -1046,6 +1046,7 @@ critical = true
 "tools/ask_user.py" = "68d9c3c53575cec40a71435b938dbe47"
 "tools/launch_gui.py" = "2139163353f6a158dbd32997293375fc"
 "tools/set_attention.py" = "82c319edc47b1ed77674127752a858a2"
+
 [hints]
 critical = false
 
@@ -1064,10 +1065,10 @@ critical = false
 "schema.py" = "0448c1d7a0835fab4bfb60289a7b049b"
 "settings.toml" = "026e041410372e3b3cb0bb1344be2b0a"
 "state.py" = "eecbaadf7825f8b6b3b80190c526ff03"
-"texts.py" = "57bce54bf1727cabc743f6d80908d661"
+"texts.py" = "dd57c73d5c36da30ee087ed0d62c9d2c"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/common.py" = "bf289e9e05029b53fc9e90285ac7b2fc"
-"tools/reminders.py" = "c9d3c0263c0ba83ad2e1bce371aa48fd"
+"tools/reminders.py" = "a1668d72da61a13e6b7aa68c329a1cd2"
 
 [images]
 critical = false
