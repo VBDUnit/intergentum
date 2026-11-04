@@ -99,12 +99,11 @@ tools:
         constraint: |
           assert: str.value_in
           values: [local, process]
-  - tool: send_message_interroom
+  - tool: send_message
     arguments:
       target_activity_id:
         constraint: |
           assert: activity.is_descendant_of_caller
-          across_rooms: true
       text:
         constraint: |
           assert: str.length_in_range
@@ -139,20 +138,6 @@ tools:
                 n: 10
                 inner:
                   assert: any.is_provided
-      wait_ack_sec:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4
-            - assert: str.chars_only_from
-              chars: "0123456789"
-            - assert: str.as_number
-              inner:
-                assert: num.in_range
-                min: 1
-                max: 300
   - tool: list_descendants
     arguments:
       max_generations:
@@ -706,8 +691,8 @@ without, ask with ask_user: the human sees buttons, and the question blinks unti
 question is just text in your feed.
 
 A reply of yours without a tool call ends your turn: you sleep until a new message comes. To an agent you speak only
-with send_message_interroom; plain text is seen by the human only. A message from another agent starts with
-"From: <id>"; a message without it is from the human.
+with send_message; plain text is seen by the human only. A message from another agent starts with "From: <id>"; a
+message without it is from the human.
 
 Write in the human's language. Short, to the point, no preambles.
 
@@ -828,8 +813,9 @@ IF_UNCLEAR: ask me before guessing a status.
 
 - Sub-agents' answers come to you by themselves. Do not poll them and do not create duplicates.
 - Keep a private ledger: sub-agent — its area — status (list_descendants reminds you of their ids).
-- A sub-agent asks you — answer it with send_message_interroom (it reaches sub-agents in your room and in their own
-  rooms). If you do not know the answer, ask the human, then pass the answer on.
+- A sub-agent asks you — answer it with send_message. A sub-agent in its own room (create_agent_room) is reached
+  through its room: send to the room's id from list_descendants, not to the id in "From:". If you do not know the
+  answer, ask the human, then pass the answer on.
 - A sub-agent's report has come — check that every file in its Artifacts section is really in the working folder
   (get_file_info, list_dir). A file named in the report but not on disk is not done.
 - Check a sub-agent's answer against its Evidence section. No evidence, a contradiction, the wrong thing — ask it to clarify
