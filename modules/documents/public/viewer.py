@@ -5,7 +5,9 @@
 
 Операции кадра:
 - `info` — число страниц и формат (словарь);
-- `page` (`args.page` — с нуля, `args.dpi`) — png одной страницы;
+- `page` (`args.page` — с нуля; `args.format` — `svg` по умолчанию или `png` с `args.dpi`) — одна страница: вектором
+  (буквы — кривыми, контур каждого глифа в svg один раз, вхождения — ссылками; масштаб без потери резкости — арх §9
+  `processor_document_render_page`: «растр или вектор») либо растром;
 - `thumbs` (`args.from`, `args.count`, `args.width`) — превью подряд для полосы, списком байт png.
 
 Ожидаемый отказ (не документ, нет такой страницы, зашифрован, битый файл) — ответ-структура `{'error': код}`: кадр
@@ -17,6 +19,7 @@ from modules.documents import formats, state
 from modules.documents.tools.common import typed
 
 OPS = ('info', 'page', 'thumbs')
+SVG, PNG = 'svg', 'png'
 STRUCT = 'application/x-fmaos-record'
 NOT_DOCUMENT, NO_PAGE, ENCRYPTED, BROKEN = 'not_document', 'no_page', 'encrypted', 'broken'
 PIXELS_PER_INCH = 72
@@ -53,6 +56,13 @@ async def _render(op, args, api):
         index = int(args.get('page', 0))
         if not 0 <= index < count:
             raise _Refused(NO_PAGE)
+        kind = str(args.get('format', SVG))
+        if kind not in (SVG, PNG):
+            raise ValueError(f'format is svg or png, got {kind!r}')
+        if kind == SVG:
+            made = await _effector('converter_document_render_svg').invoke_async(
+                chunk, {'pages': str(index + 1), 'glyphs': 'curves', 'background': 'white'})
+            return 'image/svg+xml', await _bytes(made[0])
         dpi = int(args.get('dpi', state.SETTINGS.render.default_dpi))
         made = await render.invoke_async(chunk, {'pages': str(index + 1), 'dpi': max(10, min(dpi, 600)),
                                                  'background': 'white'})
@@ -69,7 +79,7 @@ async def _render(op, args, api):
 
 
 async def render_document_view(chunk_id, op, args, api):
-    """Публичная функция (асинхронная): `(content_type, payload)` — байты png либо словарь."""
+    """Публичная функция (асинхронная): `(content_type, payload)` — байты svg или png либо словарь."""
     if op not in OPS:
         raise ValueError(f'op is one of {", ".join(OPS)}, got {op!r}')
     try:
@@ -81,4 +91,4 @@ async def render_document_view(chunk_id, op, args, api):
 
 
 FUNCTIONS = (('render_document_view', render_document_view,
-              'Бекенд просмотрщика документов: число страниц, png страницы, полоса превью.'),)
+              'Бекенд просмотрщика документов: число страниц, страница вектором (svg) или растром, полоса превью.'),)

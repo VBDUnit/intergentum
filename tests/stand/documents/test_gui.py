@@ -94,8 +94,13 @@ class ViewerTest(DocumentsGuiStandCase):
         doc = self.chunk(self.engine.create('# Один\n\nтекст', to='docx'), DOCX, 'docx')
         kind, info = await public.render_document_view(str(doc.id), 'info', {}, api_class(doc))
         self.assertEqual(info['page_count'], 1)
-        content_type, png = await public.render_document_view(str(doc.id), 'page', {'page': 0, 'dpi': 40},
-                                                              api_class(doc))
+        content_type, svg = await public.render_document_view(str(doc.id), 'page', {'page': 0}, api_class(doc))
+        self.assertEqual(content_type, 'image/svg+xml', 'страница по умолчанию — вектором')
+        self.assertIn(b'<svg', svg)
+        self.assertIn(b'<use', svg, 'буквы — кривыми, глиф один раз в <defs>, вхождения — ссылками')
+        self.assertNotIn(b'<text', svg)
+        content_type, png = await public.render_document_view(str(doc.id), 'page',
+                                                              {'page': 0, 'format': 'png', 'dpi': 40}, api_class(doc))
         self.assertEqual((content_type, png[:4]), ('image/png', b'\x89PNG'))
         kind, strip = await public.render_document_view(str(doc.id), 'thumbs', {'from': 0, 'count': 3}, api_class(doc))
         self.assertEqual(len(strip['pages']), 1)
