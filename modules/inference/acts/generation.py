@@ -20,7 +20,7 @@ from modules.inference.acts import transport
 from modules.inference.providers.errors import ProviderHTTPError, StreamBodyError
 from modules.inference.providers.families import base as families
 from modules.inference.providers.families import catalogs
-from modules.inference.providers.families.family import DRIVER_HTTP, DRIVER_LOCAL, READ_BYTES
+from modules.inference.providers.families.family import DRIVER_HTTP, DRIVER_INTERNAL, DRIVER_LOCAL, READ_BYTES
 from sync.base import deadline_sanity
 from sync.threads import run_blocking, run_blocking_acquire
 
@@ -70,6 +70,9 @@ def _family(name, where):
 
 async def begin(family, dialect, base_url, model, request, options, token, *, quarantine):
     family = _family(family, 'inference.generation.begin')
+    if family.driver == DRIVER_INTERNAL:
+        raise ActRefusedValueError(f'inference.generation.begin: семейство «{family.name}» наружу не ходит — порции '
+                                   f'отдаёт модуль, актом генерации оно не исполняется (арх §8.3)')
     if family.driver == DRIVER_HTTP:
         return await _http_begin(family, base_url, model, request, options, token, quarantine)
     if (options.get('extra') or {}).get('reject_tools') and request.get('tools'):
@@ -189,7 +192,7 @@ async def models_list(family, dialect, base_url, options, token, *, quarantine):
     источники `options['sources']` по порядку (поле диалекта `models_sources`): первый ответивший даёт список, не
     ответил или ответ не того вида — следующий; последний не ответил — его ошибка. Дамми — `extra.models`."""
     family = _family(family, 'inference.models.list')
-    if family.driver == DRIVER_LOCAL:
+    if family.driver in (DRIVER_LOCAL, DRIVER_INTERNAL):
         extra = options.get('extra') or {}
         if extra.get('models_refused'):
             raise ConnectionRefusedError('dummy: опрос моделей — соединение отказано')
