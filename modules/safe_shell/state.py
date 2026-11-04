@@ -14,6 +14,8 @@ TEXT_INDEX = Atomic(0)
 #: Дверь хоста библиотеки (`host.ActsHost`) и доступ к файлам (`access.FsAccess`).
 DOOR = None
 ACCESS = None
+#: Дверь шрифтов ОС (`fonts.build`: `fontgate.Gate` над актами) либо `None` — папка шрифтов этой ОС неизвестна.
+FONTS = None
 #: Хост библиотеки — один на модуль (`shell.open_host`): пул процессов оболочки, правила доступа приходят с прогоном.
 HOST = None
 #: Состав команд: кортеж путей файлов (встроенные первыми) и сведения о командах «имя → описание, отличия, флаги» —
@@ -36,8 +38,8 @@ SUBSCRIPTIONS = ()
 
 
 def reset():
-    global CTX, SETTINGS, TEXTS, TEXT_INDEX, DOOR, ACCESS, HOST, COMMAND_PATHS, COMMANDS, COMMAND_LIBS, ASSERTIONS
-    global PUBLIC_FUNCTIONS, TOOLS, SUBSCRIPTIONS, COMMAND_PROVIDERS, PROVIDER_SETTINGS
+    global CTX, SETTINGS, TEXTS, TEXT_INDEX, DOOR, ACCESS, FONTS, HOST, COMMAND_PATHS, COMMANDS, COMMAND_LIBS
+    global ASSERTIONS, PUBLIC_FUNCTIONS, TOOLS, SUBSCRIPTIONS, COMMAND_PROVIDERS, PROVIDER_SETTINGS
     global PROVIDER_JOBS
     CTX = None
     SETTINGS = None
@@ -45,6 +47,7 @@ def reset():
     TEXT_INDEX = Atomic(0)
     DOOR = None
     ACCESS = None
+    FONTS = None
     HOST = None
     COMMAND_PATHS = ()
     COMMANDS = {}

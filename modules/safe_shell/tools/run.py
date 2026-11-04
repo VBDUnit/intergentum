@@ -41,14 +41,16 @@ DESCRIPTION = {
           'Доступные команды ({{command_count}}):\n{{commands}}\n'
           '{{#lod}} Правила синтаксиса: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
           'Файлы: /mnt/feed — вложения ленты вызвавшего, только чтение; /mnt/temp — своя рабочая папка, пропадёт '
-          'вместе с прогоном; /mnt/results — что положишь, вернётся вызвавшему.',
+          'вместе с прогоном; /mnt/results — что положишь, вернётся вызвавшему; папка шрифтов операционной системы — '
+          'файлы шрифтов (.ttf, .otf, .ttc, .otc), только чтение.',
     'en': 'Run a line in a command shell. Everything is forbidden except the commands listed below, and in each command '
           'everything is forbidden except what its description says. Returns the output, the diagnostics and the exit '
           'code. List the commands you will need in the commands argument.\n'
           'Available commands ({{command_count}}):\n{{commands}}\n'
           '{{#lod}} Syntax rules: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
           'Files: /mnt/feed — attachments of the caller\'s feed, read only; /mnt/temp — your own working folder, gone '
-          'with the run; /mnt/results — what you put there returns to the caller.',
+          'with the run; /mnt/results — what you put there returns to the caller; the font folder of the operating '
+          'system — font files (.ttf, .otf, .ttc, .otc), read only.',
 }
 
 

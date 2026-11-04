@@ -54,7 +54,7 @@ def _value(measures, what):
 class MeasureSession(SingleShotSession):
     def process(self, input, parameters):
         what = parameters['measure']
-        if what == 'frames' and input.type_hint not in formats.RAW_HINTS:
+        if what == 'frames' and input.type_hint not in formats.PIPELINE_HINTS:
             raise SyncAttemptRefusedError('frame count needs a pass over the whole file')
         return {'value': _value(measure.of_chunk(input), what)}
 

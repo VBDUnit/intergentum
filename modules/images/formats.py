@@ -46,10 +46,18 @@ ENCODED = RASTER + VECTOR
 #: Сырьё конвейера (сигнатуры нет: подсказка и мета размеров, которые ставит сам модуль, арх §11).
 RAW_FORMATS = ('bgra8', 'bgra16', 'gray8', 'gray16')
 RAW_HINTS = tuple(f'image/{name}' for name in RAW_FORMATS)
+#: Float-сырьё (канон v26.170, решение владельца 03.11): 32 бита на канал, линейные значения любого диапазона (глубина,
+#: нормали, позиции, линейный свет). Кодировщики его не едят: к ним — через `converter_image_depth` (8 бит
+#: `normalize`); обработчики `apply` / `fit`, конвертеры, анализаторы и просмотрщик — да.
+FLOAT_FORMATS = ('gray32f', 'bgra32f')
+FLOAT_HINTS = tuple(f'image/{name}' for name in FLOAT_FORMATS)
+#: Всё сырьё конвейера — целое и float.
+PIPELINE_FORMATS = RAW_FORMATS + FLOAT_FORMATS
+PIPELINE_HINTS = RAW_HINTS + FLOAT_HINTS
 #: Форматы с пометкой EXIF о повороте снимка, которую читает либа (`format_details['exif_orientation']`): их декодеры
 #: принимают `auto_orient` (арх §9).
 EXIF_FORMATS = frozenset(('jpeg',))
-ALL_HINTS = tuple(fmt.hint for fmt in ENCODED) + RAW_HINTS
+ALL_HINTS = tuple(fmt.hint for fmt in ENCODED) + PIPELINE_HINTS
 BY_NAME = {fmt.name: fmt for fmt in ENCODED}
 BY_HINT = {fmt.hint: fmt for fmt in ENCODED}
 WRITABLE = tuple(fmt for fmt in ENCODED if fmt.writable)

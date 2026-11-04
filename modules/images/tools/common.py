@@ -14,7 +14,7 @@ from kernel.entities.chunks import BinaryChunk
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import EffectorExecutionError
-from modules.images import formats, limits, measure, raw, state, texts, work
+from modules.images import formats, limits, measure, ops, raw, state, texts, work
 from modules.images.lib import microimg
 
 GROUP = 'image'
@@ -147,7 +147,7 @@ def single(chunks, argument='image'):
 
 def kind_of(chunk):
     """Формат чанка по байтам: `formats.Format`, `'raw'` или отказ «не картинка»."""
-    if chunk.type_hint in formats.RAW_HINTS:
+    if chunk.type_hint in formats.PIPELINE_HINTS:
         return 'raw'
     fmt = formats.recognize(measure.head_of(chunk))
     if fmt is None:
@@ -254,9 +254,18 @@ def output_format(image, source):
 
 
 async def save(image, source, target=None):
-    """Картинка либы → закодированный чанк: формат входа, если мы его пишем, иначе png (анимация — apng или gif)."""
+    """Картинка либы → закодированный чанк: формат входа, если мы его пишем, иначе png (анимация — apng или gif).
+    Float-сырьё кодировщики не едят: сначала 8 бит `normalize` (как у просмотрщика, канон v26.170)."""
     target = target or output_format(image, source)
-    return await effector(f'encoder_image_{target}').invoke_async(raw_chunk(image))
+    return await effector(f'encoder_image_{target}').invoke_async(raw_chunk(await eight_bit(image)))
+
+
+async def eight_bit(image):
+    """Float-картинка → 8 бит `normalize` (`ops.depth`, в потоке слоя `sync`); целая — как есть."""
+    fmt = ops.as_animation(image).frames[0].meta.pixel_format
+    if fmt not in formats.FLOAT_FORMATS:
+        return image
+    return await work.in_thread(ops.depth, image, 'gray8' if fmt == 'gray32f' else 'bgra8', ops.MAPPINGS[0])
 
 
 async def transform(chunks, operation, *args, **kwargs):

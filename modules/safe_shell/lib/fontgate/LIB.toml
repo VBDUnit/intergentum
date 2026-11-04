@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+name = "fontgate"
+version = "0.1.0"
+source_repo = "оригинал — modules/images/lib/fontgate"
+source_commit = ""
+status = "in_progress"
+mirrors = []
+binary_paths = []

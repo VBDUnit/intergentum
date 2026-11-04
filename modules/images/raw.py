@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Сырые пиксели конвейера (арх §6, §15): чанк `image/<формат>` (`bgra8`, `bgra16`, `gray8`, `gray16`) — в теле только
-пиксели кадров подряд, сведения — в мете чанка (навык effectors §5):
+"""Сырые пиксели конвейера (арх §6, §15): чанк `image/<формат>` (`bgra8`, `bgra16`, `gray8`, `gray16`; float-сырьё
+`gray32f`, `bgra32f` — канон v26.170) — в теле только пиксели кадров подряд, сведения — в мете чанка (навык effectors
+§5):
 
 - `images.raw` — размеры и сведения анимации: `width_px`, `height_px`, `pixel_format`, `loop_count`, `direction`,
   `source_format`, `dpi_x`, `dpi_y`, `pixel_aspect` (`[числитель, знаменатель]`);
@@ -21,25 +22,30 @@ BOUNDS_KEY = 'images.frame_bounds'
 #: Сырьё, которое знает конвейер: остальные форматы либы приводятся к ближайшему по битности и наличию цвета.
 _TO_RAW = {'bgr8': 'bgra8', 'bgra8': 'bgra8', 'bgr16': 'bgra16', 'bgra16': 'bgra16', 'bgra32f': 'bgra16',
            'gray8': 'gray8', 'gray16': 'gray16', 'gray32f': 'gray16'}
+#: Float-сырьё (канон v26.170) — там, где выход эффектора его объявляет (обработчики, конвертеры), остаётся float.
+_KEEP_FLOAT = {'gray32f': 'gray32f', 'bgra32f': 'bgra32f'}
 
 
 class RawError(ValueError):
     """Чанк назван сырьём, но сведений о нём нет или они расходятся с телом."""
 
 
-def normalize(image):
-    """Анимация в форматах конвейера: каждый кадр — в `bgra8`/`bgra16`/`gray8`/`gray16`, формат у всех один."""
-    target = _TO_RAW[image.frames[0].meta.pixel_format]
+def normalize(image, keep_float=False):
+    """Анимация в форматах конвейера: каждый кадр — в `bgra8`/`bgra16`/`gray8`/`gray16`, формат у всех один;
+    `keep_float` — float-сырьё остаётся float (`gray32f`/`bgra32f`), иначе — 16 бит (выход декодеров объявляет только
+    целое сырьё)."""
+    fmt = image.frames[0].meta.pixel_format
+    target = _KEEP_FLOAT[fmt] if keep_float and fmt in _KEEP_FLOAT else _TO_RAW[fmt]
     if all(frame.meta.pixel_format == target for frame in image.frames):
         return image
     return microimg.convert(image, target)
 
 
-def to_chunk(image):
-    """Анимация (или кадр) либы → сырой чанк стороны без ядра с метой."""
+def to_chunk(image, keep_float=False):
+    """Анимация (или кадр) либы → сырой чанк стороны без ядра с метой (`keep_float` — см. `normalize`)."""
     if isinstance(image, microimg.Frame):
         image = microimg.still_animation(image)
-    image = normalize(image)
+    image = normalize(image, keep_float)
     first = image.frames[0].meta
     bounds, offset, parts = [], 0, []
     for frame in image.frames:
@@ -86,7 +92,7 @@ def from_values(meta, bounds, data, name):
     width, height, pixel_format = meta.get('width_px'), meta.get('height_px'), meta.get('pixel_format')
     if not (isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0):
         raise RawError(f'raw image chunk {name}: {RAW_KEY} has no positive width_px and height_px')
-    if pixel_format not in formats.RAW_FORMATS:
+    if pixel_format not in formats.PIPELINE_FORMATS:
         raise RawError(f'raw image chunk {name}: pixel format {pixel_format!r} is not a raw format')
     size = width * height * microimg.bytes_per_pixel(pixel_format)
     if size * len(bounds) != len(data):

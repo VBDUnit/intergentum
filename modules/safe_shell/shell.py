@@ -8,7 +8,9 @@
 «путь режим» (`r` / `w` / `rw` → режимы библиотеки `ro` / `wo` / `rw`), роль ограничивает этот аргумент обычным
 утверждением. Всё, о чём перечень молчит, для команд не существует. Относительный путь достраивается от рабочей папки
 (глобальная `working_dir` модуля файлов). Стартовое место прогона — рабочая папка, если перечень её открывает, иначе
-`/mnt/temp`.
+`/mnt/temp`. Папку системных шрифтов ОС «только чтение» модуль ставит сам (решение владельца 03.11, `fonts`): команды,
+рисующие текст, видят шрифты ОС; фильтр двери шрифтов — в доступе к файлам (`access.FsAccess`). Объявил агент ровно
+этот путь сам — правило модуля не ставится, фильтр двери действует всё равно.
 
 **Хост — один на модуль** (решение архитектора 20.10: допустимые пути — часть задачи; библиотека 0.2.0). Хост
 создаётся в `init` без правил и держит пул процессов (`[pool].size`; процессы поднимаются по первому вызову, а не в
@@ -24,6 +26,8 @@ from modules.safe_shell.lib.safeshell.lexer import Limits
 
 FEED, TEMP, RESULTS = '/mnt/feed', '/mnt/temp', '/mnt/results'
 VIRTUAL_RULES = ((FEED, 'ro'), (TEMP, 'rw'), (RESULTS, 'rw'))
+#: Режим папки системных шрифтов ОС — только чтение (решение владельца 03.11).
+FONTS_MODE = 'ro'
 #: Режимы аргумента `paths` (как у TyphonHeavy) → режимы библиотеки.
 MODES = {'r': 'ro', 'w': 'wo', 'rw': 'rw'}
 CLOSED = ('deny', 'hide_and_deny')
@@ -48,6 +52,17 @@ def working_dir():
     return value if found and isinstance(value, str) and value.startswith('/') else None
 
 
+def font_rule(declared):
+    """Правило папки шрифтов ОС «только чтение» (`[]` — папка этой ОС неизвестна или агент объявил тот же путь сам)."""
+    gate = state.FONTS
+    if gate is None:
+        return []
+    root = normalize(gate.root, '/')
+    if root is None or any(path == root for path, _mode in declared):
+        return []
+    return [(root, FONTS_MODE)]
+
+
 def rules_for(paths_text):
     """Перечень правил и стартовое место прогона по аргументу `paths` → `(правила, место)`; иначе `PathsError`."""
     base_dir = working_dir()
@@ -70,7 +85,7 @@ def rules_for(paths_text):
         if normalized is None:
             raise PathsError(line=line)     # не сводится к пути: «/» на его месте открыл бы всю файловую систему
         declared.append((normalized, MODES[mode]))
-    rules = list(VIRTUAL_RULES) + declared
+    rules = list(VIRTUAL_RULES) + font_rule(declared) + declared
     try:
         built = build_rules(rules)
     except GuardSetupError as error:

@@ -21,10 +21,16 @@ from modules.images.effectors.common import (CODEC_DURATION, PROCESS_DURATION, I
                                              native_field)
 from modules.images.lib import microimg
 
+# CANON-QUESTION: канон v26.170 (арх images §9) даёт `converter_image_depth` маршрутизируемым и с парами float → 8 и
+# float → 16 у одного входа (`gray32f` → `gray8`/`gray16`, `bgra32f` → `bgra8`/`bgra16`), а «обратно — целые → float»
+# добавляет второй выход целым (`gray8` → `gray16` и → `gray32f`). Гейт ядра (043, решение владельца 28.10): у
+# маршрутизируемого конвертера у входа один выход. Пока объявлены только пары, которые гейт принимает: прежние «8 ↔ 16»
+# и float → 8 бит (по ней маршрутизатор ведёт float-сырьё к кодировщикам); float → 16 и целые → float умеет
+# `ops.depth`, паспорта для них ждут решения архитектора (отчёт захода, вопрос 1).
 DEPTH = {'image/bgra8': 'image/bgra16', 'image/bgra16': 'image/bgra8', 'image/gray8': 'image/gray16',
-         'image/gray16': 'image/gray8'}
+         'image/gray16': 'image/gray8', 'image/gray32f': 'image/gray8', 'image/bgra32f': 'image/bgra8'}
 COLORSPACE = {'image/bgra8': 'image/gray8', 'image/gray8': 'image/bgra8', 'image/bgra16': 'image/gray16',
-              'image/gray16': 'image/bgra16'}
+              'image/gray16': 'image/bgra16', 'image/bgra32f': 'image/gray32f', 'image/gray32f': 'image/bgra32f'}
 #: Входы ascii-конвертера: растровые форматы и сырьё (вектор идёт к модели текстом или плашкой).
 RASTER_INPUTS = tuple(fmt.hint for fmt in formats.RASTER) + formats.RAW_HINTS
 
@@ -39,16 +45,25 @@ class _ConvertSession(AsyncSingleShotSession):
     async def process(self, input, parameters):
         target = self.PAIRS[input.type_hint].split('/')[1]
         image = await _read(input)
-        return raw.to_chunk(await work.in_thread(microimg.convert, image, target))
+        return raw.to_chunk(await work.in_thread(self.convert, image, target, parameters), keep_float=True)
+
+    @staticmethod
+    def convert(image, target, parameters):
+        return microimg.convert(image, target)
 
 
 class DepthSession(_ConvertSession):
-    """Битность: 8 ↔ 16 бит на канал (16 → 8 — с потерями)."""
+    """Битность: 8 ↔ 16 бит на канал (16 → 8 — с потерями); float → целые по `mapping` (`normalize` — диапазон значений
+    кадра → 0…1, `clamp` — 0…1 как есть; канон v26.170)."""
     PAIRS = DEPTH
+
+    @staticmethod
+    def convert(image, target, parameters):
+        return ops.depth(image, target, parameters['mapping'])
 
 
 class ColorspaceSession(_ConvertSession):
-    """Цветное ↔ серое (в серое — с потерями)."""
+    """Цветное ↔ серое (в серое — с потерями); float-сырьё остаётся float (`bgra32f` ↔ `gray32f`)."""
     PAIRS = COLORSPACE
 
 
@@ -94,7 +109,8 @@ def _ascii_scale(data, cols, mode, auto_orient):
 class ApplySession(AsyncSingleShotSession):
     async def process(self, input, parameters):
         image = await _read(input)
-        return raw.to_chunk(await work.in_thread(ops.apply, image, parameters['steps']))
+        return raw.to_chunk(await work.in_thread(ops.apply, image, parameters['steps']),
+                            keep_float=input.type_hint in formats.FLOAT_HINTS)
 
 
 #: Запас предела байт (арх §9 `processor_image_fit`): вес сырья ×1.02 — у png шумной картинки бывает чуть больше
@@ -133,15 +149,16 @@ class FitSession(ImageSession):
     цепочки). Анимация уменьшается, оставаясь анимацией."""
 
     async def run(self, input, parameters):
-        if input.type_hint not in formats.RAW_HINTS:
-            raise ValueError(f'fit: raw pixels only (image/bgra8, bgra16, gray8, gray16), got {input.type_hint!r}')
+        if input.type_hint not in formats.PIPELINE_HINTS:
+            raise ValueError(f'fit: raw pixels only (image/bgra8, bgra16, gray8, gray16, gray32f, bgra32f), got '
+                             f'{input.type_hint!r}')
         measures = measure.from_raw(input)
         width, height = fit_plan(measures.width_px, measures.height_px, microimg.bytes_per_pixel(measures.format),
                                  parameters)
         if (width, height) == (measures.width_px, measures.height_px):
             return input
         image = raw.from_bytes(input, await body(input))
-        return raw.to_chunk(ops.resize(image, width, height))
+        return raw.to_chunk(ops.resize(image, width, height), keep_float=input.type_hint in formats.FLOAT_HINTS)
 
 
 class CollageSession(ImageSession):
@@ -305,7 +322,8 @@ def effectors(settings):
     local = dict(execution=EXECUTION_IN_PROCESS_ONLY, max_duration=PROCESS_DURATION)
     pooled = dict(execution=EXECUTION_POOL_ONLY, max_duration=CODEC_DURATION + PROCESS_DURATION, cost=cost(native))
     made = [
-        Converter(name='converter_image_depth', session=DepthSession, pairs=DEPTH, routable=True, lossy=True, cost=100,
+        Converter(name='converter_image_depth', session=DepthSession, pairs=DEPTH,
+                  parameters=(Field('mapping', 'str', default=ops.MAPPINGS[0]),), routable=True, lossy=True, cost=100,
                   **local),
         Converter(name='converter_image_colorspace', session=ColorspaceSession, pairs=COLORSPACE, routable=True,
                   lossy=True, cost=100, **local),
@@ -322,9 +340,9 @@ def effectors(settings):
                                       Field('synthetic_repeat', 'float', default=tools.ascii_synthetic_repeat)),
                           routable=True, lossy=True, **pooled))
     made += [
-        Processor(name='processor_image_apply', session=ApplySession, types=formats.RAW_HINTS,
+        Processor(name='processor_image_apply', session=ApplySession, types=formats.PIPELINE_HINTS,
                   parameters=(Field('steps', 'list'),), lossy=True, cost=100, **local),
-        Processor(name='processor_image_fit', session=FitSession, types=formats.RAW_HINTS,
+        Processor(name='processor_image_fit', session=FitSession, types=formats.PIPELINE_HINTS,
                   parameters=(native_field(native), Field('max_side', 'int', default=limits.max_side),
                               Field('max_pixels', 'int', default=limits.max_pixels),
                               Field('max_bytes', 'int', default=limits.max_bytes),

@@ -12,7 +12,7 @@
 выгрузке. Пауза — забота ядра (вердикт 19.10). Состояния модуля в кадре снимка нет; тул восстанавливается обрывом."""
 import os
 
-from modules.safe_shell import access, catalog, host, schema, shell, state, texts
+from modules.safe_shell import access, catalog, fonts, host, schema, shell, state, texts
 
 
 
@@ -57,7 +57,8 @@ def init(ctx):
     state.SETTINGS = ctx.kernel_get_module_settings_atomic(schema.SafeShellSettings)
     state.TEXTS = texts.load(ctx, os.path.dirname(__file__), state.SETTINGS.texts)
     state.DOOR = host.ActsHost(ctx)
-    state.ACCESS = access.FsAccess(ctx, state.SETTINGS.limits.copy_window_bytes)
+    state.FONTS = fonts.build(ctx)
+    state.ACCESS = access.FsAccess(ctx, state.SETTINGS.limits.copy_window_bytes, state.FONTS)
     state.COMMAND_PATHS, state.COMMANDS, state.COMMAND_LIBS = catalog.compose()
     state.HOST = shell.open_host()
     _assertions(ctx)

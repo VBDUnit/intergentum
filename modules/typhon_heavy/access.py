@@ -12,6 +12,11 @@
 сам — и только при загруженном модуле работы с файлами: лентовые точки живут в его затенённых файловых актах, без него
 работы с чанками нет (арх §3, честная деградация), и правило на `/mnt/feed` открыло бы одноимённую папку диска.
 
+Правило папки системных шрифтов ОС (только чтение) модуль ставит сам, рядом с лентовыми точками (решение владельца
+03.11, `fonts`): скрипты, рисующие текст, видят шрифты ОС; фильтр двери шрифтов (файл шрифта, без подкаталогов на
+Windows и macOS, ссылки — после разыменования) стоит в обработчике канала. Объявил агент ровно этот путь сам — правило
+модуля не ставится (двух правил на путь не будет), фильтр двери действует всё равно.
+
 Два правила на один путь отвергаются здесь — отказ приходит агенту сразу; прочую согласованность (недостижимые
 правила) проверяет слой правил библиотеки в воркере. Пустой набор законен: файловой системы у скрипта нет вовсе."""
 from modules.typhon_heavy import state
@@ -19,6 +24,8 @@ from modules.typhon_heavy import state
 FILES_MODULE = 'files'
 FEED, TEMP, RESULTS = '/mnt/feed', '/mnt/temp', '/mnt/results'
 MOUNT_RULES = ((FEED, 'ro'), (TEMP, 'rw'), (RESULTS, 'rw'))
+#: Режим папки системных шрифтов ОС — только чтение (решение владельца 03.11).
+FONTS_MODE = 'ro'
 #: Режимы аргумента `paths` → режимы слоя правил.
 MODES = {'r': 'ro', 'w': 'wo', 'rw': 'rw'}
 DOT_SEGMENTS = frozenset(('.', '..'))
@@ -66,11 +73,23 @@ def _declared(paths_text, base_dir):
     return declared
 
 
+def font_rule(declared):
+    """Правило папки шрифтов ОС «только чтение» (`[]` — папка этой ОС неизвестна или агент объявил тот же путь сам)."""
+    gate = state.FONTS
+    if gate is None:
+        return []
+    root = state.CTX.kernel_sanitize_path_atomic(gate.root).rstrip('/')
+    if any(path == root for path, _mode in declared):
+        return []
+    return [(root, FONTS_MODE)]
+
+
 def rules_for(paths_text):
     """Набор правил и база относительных путей скрипта → `(правила | None, база)`; иначе `PathsError`. `None` —
     правил нет: ядро ФС скрипту не подключается."""
     base_dir = working_dir()
-    rules = (list(MOUNT_RULES) if mounts_available() else []) + _declared(paths_text, base_dir)
+    declared = _declared(paths_text, base_dir)
+    rules = (list(MOUNT_RULES) if mounts_available() else []) + font_rule(declared) + declared
     if not rules:
         return None, base_dir or ROOT
     seen = set()
