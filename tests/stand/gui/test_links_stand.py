@@ -267,12 +267,28 @@ class LinkIntentsTest(ReachCase):
         self.assertFalse(self.can_write(self.b, self.a))
         self.assertTrue(await self.until(lambda: any('send_message' in t for t in self.texts(self.kernel, self.a))),
                         self.texts(self.kernel, self.a))
-        self.assertEqual(sum('send_message' in t for t in self.texts(self.kernel, self.a)), 1,
-                         'отправителю — одна строка проекции, без письма gui')
-        self.assertFalse(any(self.a.value in t for t in self.texts(self.kernel, self.b)),
-                         'gui о новой связи не пишет')
+        self.assertFalse(self.letters_from_gui(self.a, self.b), 'о новой связи агентам пишет модуль графов, не gui')
         again = await self.finished('link_add', **{'from': self.a.value, 'to': self.b.value})
         self.assertEqual(again['value'], {'added': []}, 'уже можно — тул не зовётся')
+
+    def letters_from_gui(self, *agents):
+        """Сообщения GUI-активности в лентах агентов (письма о связях gui больше не шлёт — решения владельца 03.11, 04.11)."""
+        return [message for agent in agents
+                for message in self.kernel.activities.kernel_get_feed_snapshot_non_atomic(agent).messages
+                if message.author == self.activity_id]
+
+    async def test_completing_a_dialog_keeps_the_arrow_start_as_initiator(self):
+        """X пишет Y уже есть; X↔Y от X — недостающее Y→X идёт с концами стрелки (`backward`), и инициатор разговора у
+        модуля графов — X, начало стрелки (письмо графов 04.11)."""
+        first = await self.finished('link_add', **{'from': self.a.value, 'to': self.b.value})
+        self.assertEqual(first['status'], 'done', first)
+        result = await self.finished('link_add', direction='both', **{'from': self.a.value, 'to': self.b.value})
+        self.assertEqual(result['value'], {'added': [f'{self.b.value}>{self.a.value}']}, result)
+        self.assertTrue(self.can_write(self.b, self.a))
+        start = lambda agent: any('Начни разговор ты' in t or 'You start the conversation' in t
+                                  for t in self.texts(self.kernel, agent))
+        self.assertTrue(await self.until(lambda: start(self.a)), self.texts(self.kernel, self.a))
+        self.assertFalse(start(self.b), self.texts(self.kernel, self.b))
 
     async def test_dialog_with_note_and_removal(self):
         note = 'сверяйте цифры'
@@ -290,6 +306,7 @@ class LinkIntentsTest(ReachCase):
         self.assertEqual(removed['status'], 'done', removed)
         self.assertEqual(len(removed['value']['removed']), 2, removed)
         self.assertFalse(self.can_write(self.a, self.c) or self.can_write(self.c, self.a))
+        self.assertFalse(self.letters_from_gui(self.a, self.c), 'о связях агентам пишет модуль графов, не gui')
         nothing = await self.finished('link_remove', **{'from': self.a.value, 'to': self.c.value})
         self.assertEqual(nothing['value'], {'removed': []})
 

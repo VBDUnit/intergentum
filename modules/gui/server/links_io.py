@@ -13,7 +13,8 @@
   вызов тула пары лентой GUI-активности с недостающим направлением и описанием (текст человека или умолчание на языке
   системы). Агентам о связи пишет модуль графов (проекция «Каналы связи:» с этим описанием); gui писем не шлёт
   (решение владельца 03.11: одно сообщение, не два).
-- **`link_remove`** (Т) — связь целиком: тул пары с `direction = both` и письма обоим, если было что снимать.
+- **`link_remove`** (Т) — связь целиком: тул пары с `direction = both`, если было что снимать; агентам о снятой связи
+  пишет модуль графов (решение владельца 04.11).
 
 Результат на экране приходит штатно: права изменились → фронтенд переспрашивает `message_targets` → линия."""
 from kernel.activities.errors import ActivityNotFoundError
@@ -30,7 +31,7 @@ SEND, SEND_INTERROOM = 'send_message', 'send_message_interroom'
 TARGET_ARGUMENT = 'target_activity_id'
 FROM_ARGUMENT, TO_ARGUMENT = 'from_activity_id', 'to_activity_id'
 CANCEL_WAIT = 'cancel_wait'
-FORWARD, BOTH = 'forward', 'both'
+FORWARD, BACKWARD, BOTH = 'forward', 'backward', 'both'
 
 class LinkIntents:
     def __init__(self, ctx, server, contracts, tool_intents):
@@ -142,12 +143,13 @@ class LinkIntents:
                 return 'refused', 'activity_gone', '', None
             if not need_xy and not need_yx:
                 return DONE, None, '', {'added': []}           # уже можно — ничего не зовём
-            ends = (x, y) if need_xy else (y, x)
-            way = BOTH if need_xy and need_yx else FORWARD
+            # концы — всегда как у стрелки (X — начало): модуль графов считает `from` инициатором разговора (письмо
+            # графов 04.11); недостающее направление — `direction`
+            way = BOTH if need_xy and need_yx else FORWARD if need_xy else BACKWARD
             description = note or (texts.text('link_default_two') if way == BOTH else
-                                   texts.text('link_default_one', to=self._who(ends[1], 'dat')))
+                                   texts.text('link_default_one', to=self._who(y if way == FORWARD else x, 'dat')))
             tool = self._pair_tool(ADD, x, y)
-            outcome = await self._server.calls.run(tool, ((FROM_ARGUMENT, ends[0].value), (TO_ARGUMENT, ends[1].value),
+            outcome = await self._server.calls.run(tool, ((FROM_ARGUMENT, x.value), (TO_ARGUMENT, y.value),
                                                           ('description', description), ('direction', way)))
             if outcome.status != DONE:
                 return outcome.status, outcome.reason, outcome.text, None
@@ -171,24 +173,7 @@ class LinkIntents:
                 (FROM_ARGUMENT, x.value), (TO_ARGUMENT, y.value), ('direction', BOTH)))
             if outcome.status != DONE:
                 return outcome.status, outcome.reason, outcome.text, None
-            if had_xy and had_yx:
-                letters = [(x, texts.text('link_no_more_dialog', other=self._who(y, 'ins'))),
-                           (y, texts.text('link_no_more_dialog', other=self._who(x, 'ins')))]
-            else:
-                s, t = (x, y) if had_xy else (y, x)
-                who = self._who(s, 'nom')
-                letters = [(s, texts.text('link_no_more_write', to=self._who(t, 'dat'))),
-                           (t, texts.text('link_no_more_written', who=who[:1].upper() + who[1:]))]
-            await self._letters(letters)
+            # писем нет (решение владельца 04.11): о снятой связи агентам пишет модуль графов
             removed = ([f'{x.value}>{y.value}'] if had_xy else []) + ([f'{y.value}>{x.value}'] if had_yx else [])
             return DONE, None, '', {'removed': removed}
         return self._tools._accept(command, job)
-
-    async def _letters(self, letters):
-        """Письма агентам от GUI-активности тулом отправки окна (`[actions]`); не дошло — не повод отменять связь."""
-        for target, line in letters:
-            try:
-                tool = self._tools._tool_for('send_message', 'send_message', target)
-            except (Refused, ActivityNotFoundError):
-                continue
-            await self._server.calls.run(tool, ((TARGET_ARGUMENT, target.value), ('text', line)))

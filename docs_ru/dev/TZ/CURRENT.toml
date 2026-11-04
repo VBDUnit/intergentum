@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # модули на поиск ядра по чанку; навык модулей (решение владельца 03.11)
-tz = "modules_web_access"                         # ТЗ docs_ru/dev/TZ/TZ_modules_web_access.md
+area = "modules"                                  # gui: рекордер в доверенных модулях окна (просьба владельца 04.11)
+tz = "module_recorder"                            # ТЗ docs_ru/dev/TZ/TZ_module_recorder.md (кнопка вкладки)

@@ -250,9 +250,9 @@ nav_hint = true
 #@ title = { ru = "Доверенные модули интерфейса", en = "Interface-trusted modules" }
 #@ help.ru = "Чьи виды нод тулов и просмотрщики контента окно поднимает прямо в своей странице — быстрее и нашими контролами. Виды остальных модулей живут в песочнице. Не путать с критическими модулями ядра."
 #@ help.en = "Whose tool node views and content viewers the window runs right in its own page — faster and with our controls. Views of other modules live in a sandbox. Not the same as the kernel's critical modules."
-#@ default = ["gui"]
+#@ default = ["gui", "recorder"]
 #@ apply = "hot"
-trusted = ["gui"]
+trusted = ["gui", "recorder"]
 
 #@ title = { ru = "Вопрос человеку", en = "Question to the human" }
 [ask_user]

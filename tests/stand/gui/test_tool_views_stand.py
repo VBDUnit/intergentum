@@ -98,11 +98,11 @@ class AttentionTest(ToolViewsCase):
         import collections
         import importlib
         restore = importlib.import_module('modules.gui.snapshot').tool_restore_body
-        fake = collections.namedtuple('Fake', 'tool_name arguments')
+        fake = collections.namedtuple('Fake', 'id tool_name arguments')
         for name in ('set_attention', 'ask_user', 'launch_gui'):
-            self.assertTrue(callable(restore(None, fake(name, (('port', '1'),)), None, (), None)), name)
+            self.assertTrue(callable(restore(None, fake(None, name, (('port', '1'),)), None, (), None)), name)
         with self.assertRaises(LookupError):
-            restore(None, fake('nope', ()), None, (), None)
+            restore(None, fake(None, 'nope', ()), None, (), None)
 
     async def test_bad_icon_is_refused(self):
         tool = self.launch(self.agent_id, 'set_attention', (('icon', 'star'),))

@@ -217,10 +217,10 @@ async def create_agent_extended(role, extra_rights, task=None, provider=None, mo
 
 DESCRIPTION = {
     'ru': 'Создать агента в своей комнате: роль (что он умеет), задача (будит его), по желанию прицел модели и вложения. '
-          'Возвращает id агента — его ждут wait_agent и пишут send_message. Агента не ждёт.',
+          'Возвращает id агента. Его ответ придёт к тебе сам — ждать и опрашивать не нужно; написать ему — send_message.',
     'en': 'Create an agent in your room: a role (what it can do), a task (wakes it up), optionally a model aim and '
-          'attachments. Returns the agent id — wait for it with wait_agent, write to it with send_message. Does not '
-          'wait for the agent.'}
+          'attachments. Returns the agent id. Its answer comes to you by itself — no need to wait or poll; to write to '
+          'it, use send_message.'}
 #: Хвост описаний тулов создания агента: анонсы ролей, отфильтрованные правом (резолвер `public/describe.py`).
 ANNOUNCES = {'ru': '\nРоли, доступные тебе:\n{{role_announces}}', 'en': '\nRoles available to you:\n{{role_announces}}'}
 

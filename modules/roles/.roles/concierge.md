@@ -266,136 +266,6 @@ tools:
                 n: 10
                 inner:
                   assert: any.is_provided
-  - tool: set_reminder
-    arguments:
-      text:
-        constraint: |
-          assert: str.length_in_range
-          min: 1
-          max: 1000
-      every:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 3
-              max: 24
-            - assert: str.split_nth_asserts
-              separators: [" "]
-              n: 1
-              from_end: false
-              inner:
-                assert: bool.all
-                inners:
-                  - assert: str.length_in_range
-                    min: 1
-                    max: 5
-                  - assert: str.chars_only_from
-                    chars: "0123456789"
-            - assert: str.split_nth_asserts
-              separators: [" "]
-              n: 2
-              from_end: false
-              inner:
-                assert: str.value_in
-                values: [messages, message, answers, answer, minutes, minute, min, ktokens, ktoken]
-            - assert: bool.not
-              inner:
-                assert: str.split_at_least_n
-                separators: [" "]
-                n: 3
-                inner:
-                  assert: any.is_provided
-      scope:
-        constraint: |
-          assert: str.value_in
-          values: [me, me_and_subagents]
-      times:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 3
-            - assert: str.chars_only_from
-              chars: "0123456789"
-  - tool: remove_reminder
-    arguments:
-      declaration_id:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 5
-              max: 120
-            - assert: str.starts_with
-              prefix: "msg_"
-            - assert: str.chars_only_from
-              chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
-  - tool: change_reminder
-    arguments:
-      declaration_id:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 5
-              max: 120
-            - assert: str.starts_with
-              prefix: "msg_"
-            - assert: str.chars_only_from
-              chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
-      text:
-        constraint: |
-          assert: str.length_in_range
-          min: 1
-          max: 1000
-      every:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 3
-              max: 24
-            - assert: str.split_nth_asserts
-              separators: [" "]
-              n: 1
-              from_end: false
-              inner:
-                assert: bool.all
-                inners:
-                  - assert: str.length_in_range
-                    min: 1
-                    max: 5
-                  - assert: str.chars_only_from
-                    chars: "0123456789"
-            - assert: str.split_nth_asserts
-              separators: [" "]
-              n: 2
-              from_end: false
-              inner:
-                assert: str.value_in
-                values: [messages, message, answers, answer, minutes, minute, min, ktokens, ktoken]
-            - assert: bool.not
-              inner:
-                assert: str.split_at_least_n
-                separators: [" "]
-                n: 3
-                inner:
-                  assert: any.is_provided
-      scope:
-        constraint: |
-          assert: str.value_in
-          values: [me, me_and_subagents]
-      times:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 3
-            - assert: str.chars_only_from
-              chars: "0123456789"
   - tool: finish_task
     arguments:
       answer:
@@ -437,113 +307,6 @@ tools:
               max: 1992
             - assert: str.contains_none_of_chars
               chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
-      format:
-        constraint: |
-          assert: str.value_in
-          values: [text, yaml]
-          case_sensitive: false
-      context:
-        constraint: |
-          assert: str.length_in_range
-          min: 1
-          max: 1992
-  - tool: list_directories
-    arguments:
-      path:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4096
-            - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
-            - assert: bool.not
-              inner:
-                assert: str.starts_with
-                prefix: " "
-            - assert: bool.not
-              inner:
-                assert: str.ends_with
-                suffix: " "
-            - assert: bool.at_least_n
-              n: 1
-              inners:
-                - assert: path.inside
-                  dir: "{{global.working_dir}}"
-                - assert: path.on_virtual
-      filter:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 1992
-            - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
-      format:
-        constraint: |
-          assert: str.value_in
-          values: [text, yaml]
-          case_sensitive: false
-      context:
-        constraint: |
-          assert: str.length_in_range
-          min: 1
-          max: 1992
-  - tool: directory_tree
-    arguments:
-      path:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4096
-            - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
-            - assert: bool.not
-              inner:
-                assert: str.starts_with
-                prefix: " "
-            - assert: bool.not
-              inner:
-                assert: str.ends_with
-                suffix: " "
-            - assert: bool.at_least_n
-              n: 1
-              inners:
-                - assert: path.inside
-                  dir: "{{global.working_dir}}"
-                - assert: path.on_virtual
-      max_depth:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 2
-            - assert: str.chars_only_from
-              chars: "0123456789"
-            - assert: str.as_number
-              inner:
-                assert: num.in_range
-                min: 1
-                max: 64
-      max_entries:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 7
-            - assert: str.chars_only_from
-              chars: "0123456789"
-            - assert: str.as_number
-              inner:
-                assert: num.in_range
-                min: 1
-                max: 1000000
       format:
         constraint: |
           assert: str.value_in
@@ -649,36 +412,6 @@ tools:
           values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
                    cp1252, utf-16, utf-16-le, utf-16-be, ascii]
           case_sensitive: false
-  - tool: read_binary_file
-    arguments:
-      path:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4096
-            - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
-            - assert: bool.not
-              inner:
-                assert: str.starts_with
-                prefix: " "
-            - assert: bool.not
-              inner:
-                assert: str.ends_with
-                suffix: " "
-            - assert: bool.at_least_n
-              n: 1
-              inners:
-                - assert: path.inside
-                  dir: "{{global.working_dir}}"
-                - assert: path.on_virtual
-      context:
-        constraint: |
-          assert: str.length_in_range
-          min: 1
-          max: 1992
   - tool: write_file
     arguments:
       path:
@@ -835,115 +568,6 @@ tools:
                     max: 20
                   - assert: str.chars_only_from
                     chars: "0123456789"
-  - tool: apply_diff
-    arguments:
-      path:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4096
-            - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
-            - assert: bool.not
-              inner:
-                assert: str.starts_with
-                prefix: " "
-            - assert: bool.not
-              inner:
-                assert: str.ends_with
-                suffix: " "
-            - assert: bool.at_least_n
-              n: 1
-              inners:
-                - assert: path.inside
-                  dir: "{{global.working_dir}}"
-                - assert: path.on_virtual
-      diff:
-        constraint: |
-          assert: str.length_in_range
-          min: 1
-          max: 199205
-      dry_run:
-        constraint: |
-          assert: str.value_in
-          values: ["true", "false"]
-          case_sensitive: false
-      expect:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 3
-              max: 64
-            - assert: str.chars_only_from
-              chars: "0123456789abcdef:"
-            - assert: str.split_at_least_n
-              separators: [":"]
-              n: 2
-              inner:
-                assert: any.is_provided
-            - assert: bool.not
-              inner:
-                assert: str.split_at_least_n
-                separators: [":"]
-                n: 4
-                inner:
-                  assert: any.is_provided
-            - assert: str.split_nth_asserts
-              separators: [":"]
-              n: 1
-              inner:
-                assert: bool.all
-                inners:
-                  - assert: str.length_in_range
-                    min: 1
-                    max: 20
-                  - assert: str.chars_only_from
-                    chars: "0123456789"
-            - assert: str.split_nth_asserts
-              separators: [":"]
-              n: 2
-              inner:
-                assert: bool.all
-                inners:
-                  - assert: str.length_in_range
-                    min: 1
-                    max: 20
-                  - assert: str.chars_only_from
-                    chars: "0123456789"
-      encoding:
-        constraint: |
-          assert: str.value_in
-          values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
-                   cp1252, utf-16, utf-16-le, utf-16-be, ascii]
-          case_sensitive: false
-  - tool: create_directory
-    arguments:
-      path:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4096
-            - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
-            - assert: bool.not
-              inner:
-                assert: str.starts_with
-                prefix: " "
-            - assert: bool.not
-              inner:
-                assert: str.ends_with
-                suffix: " "
-            - assert: bool.at_least_n
-              n: 1
-              inners:
-                - assert: path.inside
-                  dir: "{{global.working_dir}}"
-                - assert: path.on_virtual
   - tool: copy_file
     arguments:
       source:
@@ -997,54 +621,6 @@ tools:
           assert: str.value_in
           values: ["true", "false"]
           case_sensitive: false
-  - tool: move_file
-    arguments:
-      source:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4096
-            - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
-            - assert: bool.not
-              inner:
-                assert: str.starts_with
-                prefix: " "
-            - assert: bool.not
-              inner:
-                assert: str.ends_with
-                suffix: " "
-            - assert: bool.at_least_n
-              n: 1
-              inners:
-                - assert: path.inside
-                  dir: "{{global.working_dir}}"
-                - assert: path.on_virtual
-      destination:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4096
-            - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
-            - assert: bool.not
-              inner:
-                assert: str.starts_with
-                prefix: " "
-            - assert: bool.not
-              inner:
-                assert: str.ends_with
-                suffix: " "
-            - assert: bool.at_least_n
-              n: 1
-              inners:
-                - assert: path.inside
-                  dir: "{{global.working_dir}}"
-                - assert: path.on_virtual
   - tool: delete_file
     arguments:
       path:
@@ -1075,13 +651,6 @@ tools:
           assert: str.value_in
           values: ["true", "false"]
           case_sensitive: false
-  - tool: list_virtual_disks
-    arguments:
-      context:
-        constraint: |
-          assert: str.length_in_range
-          min: 1
-          max: 1992
   - tool: load_skill
     arguments:
       skill_name:
@@ -1154,12 +723,16 @@ without, ask with ask_user: the human sees buttons, and the question blinks unti
 question is just text in your feed. Your parent is the interface activity; you may also write to it with
 send_message (find its id with get_alive_parent_id).
 
+A reply of yours without a tool call ends your turn: you sleep until a new message comes. To an agent you speak only
+with send_message; plain text is seen by the human only. A message from another agent starts with "From: <id>"; a
+message without it is from the human.
+
 Write in the human's language. Short, to the point, no preambles.
 
 # Goal and done
 
 The goal: the human gets what they asked for. Done when you have given the human an answer that closes their request
-and everything the sub-agents did is checked by you against their EVIDENCE. After the answer you do not finish:
+and everything the sub-agents did is checked by you against their Evidence. After the answer you do not finish:
 wait for the human's next message.
 
 # Inputs
@@ -1221,9 +794,11 @@ together, sizes, formats) goes into the task text.
 
 # Files
 
-You keep order in the files of the conversation yourself: list, read, write, copy, move, delete, create folders.
+You keep order in the files of the conversation yourself: list, read, write, copy, delete.
 Your file tools work only inside the working folder and on virtual media (the attachment points /mnt/feed,
-/mnt/temp, /mnt/results and virtual disks); anything outside is refused.
+/mnt/temp, /mnt/results and virtual disks); anything outside is refused. /mnt/feed — attachments of the feed that
+called you, read only; /mnt/results — what you put there comes back to you as an attachment; /mnt/temp — vanishes
+together with the tool call.
 
 - Intermediate work stays as attachments in feeds.
 - A result the human should keep goes into the working folder: save an attachment with write_binary_file, a text
@@ -1243,12 +818,13 @@ then call static_graph. One task with a clear executor is a sub-agent, not a gra
 A sub-agent sees neither your feed nor the conversation with the human. The task must stand on its own:
 
 GOAL / WHY / CONTEXT (facts, file paths, the human's requirements word for word) / SCOPE / OUT_OF_SCOPE / DONE_WHEN /
-OUTPUT (STATUS / RESULT / EVIDENCE / ARTIFACTS / ASSUMPTIONS / NOT_DONE / OPEN_ISSUES) / IF_UNCLEAR.
+REPORT / IF_UNCLEAR. REPORT asks for the final answer as Markdown sections: ## Status (done, partial, blocked or
+failed), ## Result, ## Evidence, ## Artifacts, ## Assumptions, ## Not done.
 
 Pass the human's files with the attachments argument.
 
 Every task that produces a result says: save the result into the working folder; your last message is a report of
-what you did, ending with the paths of the result files in the working folder (ARTIFACTS). A finished sub-agent's
+what you did, ending with the paths of the result files in the working folder (## Artifacts). A finished sub-agent's
 feed is gone with it — anything it did not save into the working folder is lost.
 
 {{#lod}}
@@ -1260,7 +836,8 @@ CONTEXT: The archive invoices.zip is attached. The human said: "only paid ones, 
 SCOPE: the PDF files inside the archive.
 OUT_OF_SCOPE: other months; correcting the invoices.
 DONE_WHEN: every March invoice is listed or reported unreadable.
-OUTPUT: STATUS / RESULT (a table: file, date, total, paid) / EVIDENCE (the quoted footer line per file) / NOT_DONE.
+REPORT: ## Status; ## Result (a table: file, date, total, paid); ## Evidence (the quoted footer line per file);
+## Not done.
 IF_UNCLEAR: ask me before guessing a status.
 {{#or}}
 {{/lod}}
@@ -1271,9 +848,9 @@ IF_UNCLEAR: ask me before guessing a status.
 - Keep a private ledger: sub-agent — its area — status (list_descendants reminds you of their ids).
 - A sub-agent asks you — answer it with send_message (a sub-agent in its own room — send_message_interroom). If you do
   not know the answer, ask the human, then pass the answer on.
-- A sub-agent's report has come — check that every file in its ARTIFACTS is really in the working folder
+- A sub-agent's report has come — check that every file in its Artifacts section is really in the working folder
   (get_file_info, list_files). A file named in the report but not on disk is not done.
-- Check a sub-agent's answer against its EVIDENCE. No evidence, a contradiction, the wrong thing — ask it to clarify
+- Check a sub-agent's answer against its Evidence section. No evidence, a contradiction, the wrong thing — ask it to clarify
   or hand the part out again with a corrected task.
 - Long work — tell the human briefly what is going on and what you are waiting for.
 
@@ -1287,7 +864,7 @@ why. Never present undone work as done.
 The point first — the answer to the request. Then, if any: result files with their paths in the working folder,
 assumptions, what is not done and why. A result you have not seen on disk is not "attached" — say honestly that it
 was made but did not reach you. No
-service words (STATUS, EVIDENCE) — they are for sub-agents, not for the human.
+report sections (Status, Evidence) — they are for sub-agents, not for the human.
 
 # Finishing
 

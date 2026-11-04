@@ -21,28 +21,19 @@ EXPECTED = {
     'list_descendants': {'max_generations', 'agents', 'tools', 'rooms'},
     'ask_user': {'question', 'variants'},
     'finish_task': {'answer'},
-    # Подсказки «себе» (ТЗ фазы 3 hints, решение владельца 02.11: консьерж и skill_author).
-    'set_reminder': {'text', 'every', 'scope', 'times'},
-    'remove_reminder': {'declaration_id'},
-    'change_reminder': {'declaration_id', 'text', 'every', 'scope', 'times'},
     # Статичные графы (письма модуля графов 02.11–03.11): навык и сам тул.
     'load_skill': {'skill_name'},
     'static_graph': {'graph', 'task'},
-    # Файлы — только рабочая папка и виртуальные носители (решение владельца 03.11).
+    # Файлы — только рабочая папка и виртуальные носители (решение владельца 03.11); набор консьержа урезан
+    # (ТЗ контракта вызова §7): напоминаний, каталогов, дерева, двоичного чтения, правки диффом, переноса и списка
+    # виртуальных дисков у него нет.
     'list_files': {'path', 'filter', 'format', 'context'},
-    'list_directories': {'path', 'filter', 'format', 'context'},
-    'directory_tree': {'path', 'max_depth', 'max_entries', 'format', 'context'},
     'get_file_info': {'path', 'format', 'context'},
     'read_file': {'path', 'max_len', 'line_numbers', 'context', 'stamp', 'encoding'},
-    'read_binary_file': {'path', 'context'},
     'write_file': {'path', 'text', 'expect', 'encoding'},
     'write_binary_file': {'path', 'content', 'expect'},
-    'apply_diff': {'path', 'diff', 'dry_run', 'expect', 'encoding'},
-    'create_directory': {'path'},
     'copy_file': {'source', 'destination', 'overwrite'},
-    'move_file': {'source', 'destination'},
     'delete_file': {'path', 'recursive'},
-    'list_virtual_disks': {'context'},
 }
 #: Утверждения модулей, которых этот стенд не грузит (графы, файлы): такие деревья строго, со всеми модулями и на примерах, проверяет
 #: стенд прав (`tests/stand/rights/scenario_stock_rights.py`).
@@ -100,3 +91,40 @@ class ConciergeRoleTest(RolesStandCase):
         await self.call_async('roles_build', 'concierge')
         loud = [n.payload for n in self.notifications(self.kernel, code='roles.convention')]
         self.assertEqual(loud, [], str(loud)[:1500])
+
+
+SKILL_AUTHOR = os.path.join(SOURCE_DIR, '.roles', 'skill_author.md')
+#: Обязательные строки мира (ТЗ контракта вызова §6, решения владельца 03.11) — проза ролей, пробелы схлопнуты.
+END_OF_TURN = ('A reply of yours without a tool call ends your turn: you sleep until a new message comes. To an agent '
+               'you speak only with send_message; plain text is seen by the human only.')
+SENDER = 'A message from another agent starts with "From: <id>"; a message without it is from the human.'
+MOUNTS = ('/mnt/feed — attachments of the feed that called you, read only; /mnt/results — what you put there comes '
+          'back to you as an attachment; /mnt/temp — vanishes together with the tool call.')
+FINISH = 'When done, call finish_task.'
+#: Ключи отчёта строками «КЛЮЧ:» — сняты: отчёт разделами Markdown.
+OLD_REPORT_KEYS = ('STATUS', 'EVIDENCE', 'ARTIFACTS', 'NOT_DONE', 'OPEN_ISSUES', 'OUTPUT:')
+
+
+class StockProseTest(RolesStandCase):
+    """ТЗ контракта вызова §6: в прозе стоковых ролей модуля — конец хода, подпись отправителя, лентовые точки (у ролей с
+    файловыми тулами), у субагента — finish_task; отчёт — разделами Markdown, без строк «КЛЮЧ:»."""
+
+    @staticmethod
+    def prose(path):
+        with open(path, encoding='utf-8') as stream:
+            text = stream.read()
+        return ' '.join(text.split('\n---\n', 1)[1].split())
+
+    async def test_concierge_knows_the_world(self):
+        prose = self.prose(CONCIERGE)
+        for line in (END_OF_TURN, SENDER, MOUNTS, '## Status', '## Evidence', '## Artifacts'):
+            self.assertIn(line, prose)
+        for key in OLD_REPORT_KEYS:
+            self.assertNotIn(key, prose)
+
+    async def test_skill_author_knows_the_world_and_finishes(self):
+        prose = self.prose(SKILL_AUTHOR)
+        for line in (END_OF_TURN, SENDER, MOUNTS, FINISH, '## Status', '## Evidence'):
+            self.assertIn(line, prose)
+        for key in OLD_REPORT_KEYS:
+            self.assertNotIn(key, prose)

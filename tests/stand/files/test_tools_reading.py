@@ -283,7 +283,8 @@ class ReadingTest(ToolsCase):
         plain = await self.call('read_file', path=self.rel('a.txt'), line_numbers='false')
         self.assertEqual(plain, 'one\ntwo\nthree')
         cut = await self.call('read_file', path=self.rel('a.txt'), max_len='5')
-        self.assertIn('read_file_lines', cut)
+        self.assertIn('read_file with a larger max_len', cut, 'дальше — тем же тулом (ТЗ контракта вызова §8.2)')
+        self.assertNotIn('read_file_lines', cut, 'не имя тула, которого у агента может не быть')
         self.assertNotIn('three', cut)
 
     async def test_read_file_fuzzy_name(self):

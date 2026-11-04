@@ -13,6 +13,8 @@ from kernel.multimodal.effectors import UNIVERSAL_BINARY_AND_TEXT
 CALLS = []
 #: Параметры каждого вызова «LLM» (системный промпт после рендера политики — виден тесту).
 PARAMETERS = []
+#: Тексты входа каждого вызова «LLM» — по порядку (что увидел компактор).
+INPUTS = []
 
 
 def _texts(input):
@@ -26,6 +28,7 @@ class FakeLlm(SingleShotSession):
     def process(self, input, parameters):
         chunks = _texts(input)
         CALLS.append((len(chunks), parameters.get('model_selector')))
+        INPUTS.append([chunk.text for chunk in chunks])
         return TextChunk(f'summary of {len(chunks)} chunk(s)')
 
 
@@ -71,6 +74,7 @@ class GatedLlm(AsyncSingleShotSession):
         chunks = _texts(input)
         CALLS.append((len(chunks), None))
         PARAMETERS.append(dict(parameters))
+        INPUTS.append([chunk.text for chunk in chunks])
         entered = GATE.get('entered')
         if entered is not None:
             entered.set()

@@ -44,6 +44,16 @@ class ToolsCase(RolesStandCase):
 
 
 class RegistrationTest(ToolsCase):
+    async def test_agent_creators_do_not_send_the_caller_to_wait(self):
+        """ТЗ контракта вызова §8.1: ответ агента приходит сам (пересылка) — описание не зовёт ждать его тулом
+        ожидания, которого у роли может не быть."""
+        for name in ('create_agent', 'create_agent_extended', 'create_agent_room'):
+            with self.subTest(name):
+                info, _alias = self.tools.kernel_find_tool_atomic(name, False)
+                self.assertNotIn('wait_agent', info.description['en'])
+                self.assertNotIn('wait_agent', info.description['ru'])
+                self.assertIn('comes', info.description['en'])
+
     async def test_registered_with_flags_and_timeouts(self):
         for name in ROLE_TOOLS:
             with self.subTest(name):

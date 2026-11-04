@@ -43,11 +43,16 @@ JOURNAL_SEQ = Atomic(0)
 #: Ждущие ответа человека тела `ask_user`: id своей активности → ждун (будит синхронный обработчик «сообщение
 #: добавлено»). Восстановимо: тело после вливания снимка встаёт заново.
 ASK_WAITERS = ConcurrentDict(name='gui-ask-waiters')
+#: Пересадка окна на GUI записи другого запуска (`handlers/reseat.py`): живые серверы на начало вливания (порт →
+#: конфиг) и места после него (id GUI-активности → живой конфиг; тело берёт своё один раз). Не едет в снимок.
+RESEAT_LIVE = Atomic({})
+SEATS = ConcurrentDict(name='gui-seats')
 
 
 def reset():
     global CTX, SETTINGS, ACTS, TOOLS, SERVERS, PORTS, TOKEN_WORDS, CONTRIBUTIONS, FUNCTIONS, SUBSCRIPTIONS, PALETTE_SUBSCRIPTIONS
     global LINKS, GRANTS_SUBSCRIPTION, VIEWERS, VIEWER_TYPES, SCANNED, ASK_WAITERS, JOURNAL, JOURNAL_SEQ
+    global RESEAT_LIVE, SEATS
     CTX = None
     SETTINGS = None
     ACTS = ()
@@ -67,3 +72,5 @@ def reset():
     ASK_WAITERS = ConcurrentDict(name='gui-ask-waiters')
     JOURNAL = ConcurrentDict(name='gui-journal')
     JOURNAL_SEQ = Atomic(0)
+    RESEAT_LIVE = Atomic({})
+    SEATS = ConcurrentDict(name='gui-seats')

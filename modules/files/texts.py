@@ -50,9 +50,15 @@ FIXED = {
     # --- чтение ---
     'binary_file': {'ru': '«{path}» выглядит бинарным файлом — для него read_binary_file или бинарные тулы',
                     'en': '«{path}» looks like a binary file — use read_binary_file or the binary tools'},
-    'truncated': {'ru': '… показано {shown} из {total} знаков; дальше — read_file_lines (строки {next_line}+) или '
-                        'read_file_part', 'en': '… {shown} of {total} characters shown; for the rest — read_file_lines '
-                                                '(lines {next_line}+) or read_file_part'},
+    # Подсказки «дальше» — тем же тулом: имени другого тула у агента может не быть (ТЗ контракта вызова §8.2).
+    'truncated': {'ru': '… показано {shown} из {total} знаков; дальше — read_file с max_len побольше (обрыв на '
+                        'строке {next_line})',
+                  'en': '… {shown} of {total} characters shown; for the rest — read_file with a larger max_len (cut '
+                        'at line {next_line})'},
+    'truncated_lines': {'ru': '… показано {shown} из {total} знаков диапазона; дальше — тот же тул с from_line '
+                              '{next_line}',
+                        'en': '… {shown} of {total} characters of the range shown; for the rest — the same tool with '
+                              'from_line {next_line}'},
     'damaged': {'ru': 'в файле есть байты не в кодировке {codec} — они показаны знаком «�»',
                 'en': 'the file has bytes outside the {codec} encoding — they are shown as «�»'},
     'stamp': {'ru': 'кодировка: {codec}; переводы строк: {newline}; BOM: {bom}; штамп: {stamp}',
