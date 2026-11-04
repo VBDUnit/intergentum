@@ -273,7 +273,7 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 92050
-  - tool: list_files
+  - tool: list_dir
     arguments:
       path:
         constraint: |
@@ -298,6 +298,44 @@ tools:
                 - assert: path.inside
                   dir: "{{global.working_dir}}"
                 - assert: path.on_virtual
+      files:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      folders:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      max_depth:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 2
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 64
+      max_entries:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 7
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 1000000
       filter:
         constraint: |
           assert: bool.all
@@ -805,7 +843,7 @@ together with the tool call.
   with write_file. In your answer give the path.
 - Ask a sub-agent to save its result into the working folder and to tell you the path — its attachments stay in its
   own feed and do not reach you by themselves.
-- Before deleting, make sure the file is what you think it is (get_file_info, list_files).
+- Before deleting, make sure the file is what you think it is (get_file_info, list_dir).
 
 # A fixed pipeline: a static graph
 
@@ -849,7 +887,7 @@ IF_UNCLEAR: ask me before guessing a status.
 - A sub-agent asks you — answer it with send_message (a sub-agent in its own room — send_message_interroom). If you do
   not know the answer, ask the human, then pass the answer on.
 - A sub-agent's report has come — check that every file in its Artifacts section is really in the working folder
-  (get_file_info, list_files). A file named in the report but not on disk is not done.
+  (get_file_info, list_dir). A file named in the report but not on disk is not done.
 - Check a sub-agent's answer against its Evidence section. No evidence, a contradiction, the wrong thing — ask it to clarify
   or hand the part out again with a corrected task.
 - Long work — tell the human briefly what is going on and what you are waiting for.

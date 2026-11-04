@@ -9,7 +9,7 @@
    ответ данными, отказ — `{refused: …}`): файл, папка; нет — последнее имя пути как вложение; нет — «похоже на
    домен» → `https://…`; иначе — поиск.
 3. **Добыча** (`[limits].max_parallel_sources` разом, сверх — очередь): адрес → `download_inline` с `compress=false`
-   (сырые байты для извлечения, ТЗ §3.5); файл → `read_binary_file`; папка → `list_directories` + `list_files`;
+   (сырые байты для извлечения, ТЗ §3.5); файл → `read_binary_file`; папка → `list_dir`;
    поиск → тул `web_search` (решение владельца 03.11). Нет тула-поставщика или модуля ролей — плашка по источнику и
    WARNING `universal_access.source_failed`, пачка продолжается.
 4. **Извлечение** (`extract.py`) — у адресов, файлов и вложений; листинг папки и выдача поиска — уже единицы.
@@ -32,8 +32,7 @@ FILE_INFO = 'get_file_info'
 DIRECTORY_INFO = 'get_directory_info'
 DOWNLOAD_INLINE = 'download_inline'
 READ_BINARY = 'read_binary_file'
-LIST_DIRECTORIES = 'list_directories'
-LIST_FILES = 'list_files'
+LIST_DIR = 'list_dir'
 WEB_SEARCH = 'web_search'
 YAML = 'yaml'
 #: `download_inline` из `open`/`fetch` — без сжатия (решение владельца 03.11, ТЗ §3.5): извлекателю нужны сырые байты,
@@ -45,7 +44,7 @@ REFUSED = 'refused'
 #: Какими тулами добывается вид источника и под каким словом он «недоступен» (арх §3: деградация по поставщикам).
 SUPPLIERS = {classify.KIND_URL: ((DOWNLOAD_INLINE,), 'what_url'),
              classify.KIND_FILE: ((READ_BINARY,), 'what_local'),
-             classify.KIND_DIRECTORY: ((LIST_DIRECTORIES, LIST_FILES), 'what_local'),
+             classify.KIND_DIRECTORY: ((LIST_DIR,), 'what_local'),
              classify.KIND_SEARCH: ((WEB_SEARCH,), 'what_search')}
 
 
@@ -183,7 +182,7 @@ def _arguments(job):
     if job.kind == classify.KIND_FILE:
         return {READ_BINARY: (('path', job.address),)}
     if job.kind == classify.KIND_DIRECTORY:
-        return {LIST_DIRECTORIES: (('path', job.address),), LIST_FILES: (('path', job.address),)}
+        return {LIST_DIR: (('path', job.address),)}
     if job.kind == classify.KIND_SEARCH:
         return {WEB_SEARCH: (('query', job.address),)}
     return {}

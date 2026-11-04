@@ -40,6 +40,16 @@ class FanOut(AccessStandCase):
             self.assertIn(f'file number {number}', answer.text)
         self.assert_no_warnings(self.kernel)
 
+    async def test_folder_is_listed_with_its_files_and_folders(self):
+        # Папка — одним `list_dir` модуля файлов (ТЗ «Порядок 04.11» §1): и файлы, и папки.
+        self.write(b'x', 'folder', 'inner.txt')
+        self.write(b'y', 'folder', 'deeper', 'leaf.txt')
+        answer = await self.open(self.agent(), 'folder/')
+        self.assertEqual(answer.outcome, 'result', answer.text)
+        self.assertIn('inner.txt', answer.text)
+        self.assertIn('deeper/', answer.text)
+        self.assert_no_warnings(self.kernel)
+
     async def test_bad_arguments_are_refused_as_text(self):
         agent = self.agent()
         self.assertIn('there are no sources', (await self.open(agent, ' ; ')).text)

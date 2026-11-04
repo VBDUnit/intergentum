@@ -200,10 +200,9 @@ KIND = {('create_agent', 'additional_roles'): 'role', ('create_agent_room', 'add
         ('reminder', 'text'): 'reminder_text', ('reminder', 'scope'): 'reminder_scope',
         ('reminder', 'operation'): 'reminder_operation',
         ('copy_file', 'source'): 'path', ('copy_file', 'destination'): 'path', ('move_file', 'source'): 'path',
-        ('move_file', 'destination'): 'path', ('list_files', 'filter'): 'name_mask', ('list_directories', 'filter'): 'name_mask',
-        ('list_files', 'format'): 'list_format', ('list_directories', 'format'): 'list_format',
-        ('directory_tree', 'format'): 'list_format', ('get_file_info', 'format'): 'list_format',
-        ('directory_tree', 'max_depth'): 'tree_depth', ('directory_tree', 'max_entries'): 'tree_entries',
+        ('move_file', 'destination'): 'path', ('list_dir', 'filter'): 'name_mask', ('list_dir', 'format'): 'list_format',
+        ('list_dir', 'files'): 'flag', ('list_dir', 'folders'): 'flag', ('get_file_info', 'format'): 'list_format',
+        ('list_dir', 'max_depth'): 'tree_depth', ('list_dir', 'max_entries'): 'tree_entries',
         ('write_binary_file', 'content'): 'one_chunk', ('apply_diff', 'dry_run'): 'flag', ('copy_file', 'overwrite'): 'flag',
         ('delete_file', 'recursive'): 'flag'}
 #: Уже ограниченные до разбора и не переписанные — проверяются своими тестами модулей.
@@ -218,7 +217,9 @@ WIDE_ARGUMENTS = 8
 KNOWN_WIDE = {'read_file_lines', 'insert_into_file', 'image_watermark', 'create_virtual_disk',
               'create_shading_virtual_disk', 'create_global_disk', 'create_shading_global_disk', 'apply_patch',
               'plot_stat', 'plot_chart', 'generate_qr', 'create_agent_room', 'create_agent_extended', 'edit_file',
-              'search_files'}
+              'search_files',
+              # Сигнатура — решение владельца 04.11 (ТЗ «Порядок 04.11» §1): один тул вместо трёх.
+              'list_dir'}
 #: Сверх потолка — до правки своим модулем (письмо головной сессии 03.11).
 OVER_LIMIT_PENDING = {'image_draw_text': 'письмо модулю картинок 03.11'}
 

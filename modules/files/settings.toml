@@ -122,13 +122,17 @@ get_markdown_toc_level = 5
 
 #@ group = { ru = "Листинги", en = "Listings" }
 #@ title = { ru = "Фильтр имён по умолчанию", en = "Default name filter" }
-#@ help = { ru = "Маска имён для list_files и list_directories, если агент свою не дал.", en = "Name mask for list_files and list_directories when the agent gives none." }
+#@ help = { ru = "Маска имён файлов для list_dir, если агент свою не дал; папки видны всегда.", en = "File name mask for list_dir when the agent gives none; folders are always shown." }
 #@ default = "*"
 list_filter = "*"
 #@ title = { ru = "Лимит узлов дерева каталогов", en = "Directory tree node limit" }
-#@ help = { ru = "Сколько файлов и папок directory_tree показывает самое большее. От 10 до 1 000 000.", en = "At most how many files and folders directory_tree shows. From 10 to 1,000,000." }
+#@ help = { ru = "Сколько файлов и папок list_dir показывает самое большее. От 10 до 1 000 000.", en = "At most how many files and folders list_dir shows. From 10 to 1,000,000." }
 #@ default = 2000
 tree_max_entries = 2000
+#@ title = { ru = "Глубина списка папки", en = "Folder listing depth" }
+#@ help = { ru = "На сколько уровней вглубь list_dir показывает, если агент не дал max_depth. От 1 до 64.", en = "How many levels deep list_dir shows when the agent gives no max_depth. From 1 to 64." }
+#@ default = 1
+list_depth = 1
 
 #@ group = { ru = "Поиск", en = "Search" }
 #@ title = { ru = "Расширения поиска по содержимому", en = "Extensions for content search" }
@@ -141,7 +145,7 @@ search_content_ext = "*text"
 #@ default = 524288
 search_content_max_size = 524288
 #@ title = { ru = "Глубина обхода папок", en = "Folder walk depth" }
-#@ help = { ru = "На сколько уровней вглубь заходят поиск и дерево каталогов. От 1 до 64.", en = "How many levels deep search and directory tree go. From 1 to 64." }
+#@ help = { ru = "На сколько уровней вглубь заходит поиск. От 1 до 64.", en = "How many levels deep search goes. From 1 to 64." }
 #@ default = 16
 search_max_depth = 16
 #@ title = { ru = "Перебор имён при поиске", en = "Names scanned per search" }

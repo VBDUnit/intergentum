@@ -49,26 +49,24 @@
     format:
       constraint: |
         assert: const.true
-- tool: list_files
+- tool: list_dir
   arguments:
     path:
+      constraint: |
+        assert: const.true
+    files:
+      constraint: |
+        assert: const.true
+    folders:
+      constraint: |
+        assert: const.true
+    max_depth:
       constraint: |
         assert: const.true
     filter:
       constraint: |
         assert: const.true
-    format:
-      constraint: |
-        assert: const.true
-    context:
-      constraint: |
-        assert: const.true
-- tool: list_directories
-  arguments:
-    path:
-      constraint: |
-        assert: const.true
-    filter:
+    max_entries:
       constraint: |
         assert: const.true
     format:

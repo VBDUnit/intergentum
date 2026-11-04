@@ -27,7 +27,7 @@ EXPECTED = {
     # Файлы — только рабочая папка и виртуальные носители (решение владельца 03.11); набор консьержа урезан
     # (ТЗ контракта вызова §7): напоминаний, каталогов, дерева, двоичного чтения, правки диффом, переноса и списка
     # виртуальных дисков у него нет.
-    'list_files': {'path', 'filter', 'format', 'context'},
+    'list_dir': {'path', 'files', 'folders', 'max_depth', 'filter', 'max_entries', 'format', 'context'},
     'get_file_info': {'path', 'format', 'context'},
     'read_file': {'path', 'max_len', 'line_numbers', 'context', 'stamp', 'encoding'},
     'write_file': {'path', 'text', 'expect', 'encoding'},
