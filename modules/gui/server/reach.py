@@ -79,7 +79,7 @@ class Reach:
         return out
 
     def _candidates(self):
-        return tuple(activity_id.value for activity_id in self._ctx.kernel_get_descendants_atomic(self._server.room_id))
+        return self._server.zone.candidates()            # вся зона, со вложенными комнатами (кеш `zone.py`)
 
     def _reach_of(self, activity_id, tools, candidates):
         """К кому активность может писать → `{targets: [...], cross: [...]}` (своя комната / другие комнаты зоны)."""
