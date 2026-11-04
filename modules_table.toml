@@ -545,13 +545,13 @@ critical = false
 critical = true
 
 [gui.files]
+"[rule]" = "a9033ccc3649b4b16657fbef6f2bcb33"
 ".gui/about.toml" = "d4df98a3a26681d6f7c698b2dee22da0"
 ".gui/activity_menu/finish.toml" = "33ba24230dc7e8a0395c06ac1322d075"
 ".gui/activity_settings/info.toml" = "e6884d1216708709c4bb8aa2e21904c8"
 ".gui/activity_settings/look.toml" = "45284a1240dd6ebe6f76c26c19fa4fcd"
 ".gui/subtitles/system.toml" = "e8573de7dc32f096a57e6c2d969295d9"
 ".gui/tool_views/ask_user/view.toml" = "7f81ff6875e84d06272e5bd0f72a723a"
-"[rule]" = "a9033ccc3649b4b16657fbef6f2bcb33"
 "acts/__init__.py" = "d398323cdcce7a89749370b0e8a1d4c3"
 "acts/browser.py" = "36c20f31d89118603c4d11c7d46acb6a"
 "contributions/__init__.py" = "0b293c09778a5c7aa496e294318d370f"
@@ -620,7 +620,7 @@ critical = true
 "frontend/src/files/editors.js" = "680bebaac90f7b11fc95c5677b8fcde7"
 "frontend/src/files/file-doc.js" = "fb81b5af55a461432b7013fb2fd77f4a"
 "frontend/src/files/files-menu.js" = "3e72d1df7c95be71dff7c9ed62885a07"
-"frontend/src/files/files-state.js" = "54210129e36bcf4a6c0effc339bf969b"
+"frontend/src/files/files-state.js" = "4d9cd54138aa31c60439eb5a64e4609f"
 "frontend/src/files/md-assets.js" = "5e8d5a32cf3479793db28028cb3865ac"
 "frontend/src/files/settings-root.js" = "b735d59bda1577db2f2f58ecbb27b773"
 "frontend/src/files/settings/controls.js" = "a1ccb639a8f11726015d5d4e0929f6b6"
@@ -745,8 +745,8 @@ critical = true
 "frontend/src/views/feed/role-titles.js" = "42821296f93a36a80a03493c8ba6565e"
 "frontend/src/views/feed/texts.js" = "812e759010de153e2e9261aafdabcc95"
 "frontend/src/views/feed/uploads.js" = "da71741a9ee04be44990828402533050"
-"frontend/src/views/files/files-view.js" = "5fae64bfb601268cf1b7ae0b6013f7b0"
-"frontend/src/views/files/texts.js" = "109b865dc1b34d6465845bf9fe3f3022"
+"frontend/src/views/files/files-view.js" = "a2936610444af9c97b87d7c6fa9137b4"
+"frontend/src/views/files/texts.js" = "81cb1e39d862659852453225b44d3ef3"
 "frontend/src/views/graph/attention.js" = "27cb490b39ef011cb4febd65a18fc65e"
 "frontend/src/views/graph/camera-owner.js" = "cbbc4ba72b43bb390bc89b16cd7222a3"
 "frontend/src/views/graph/caption.js" = "716e69d9fd80ce77a8b50d5bf6454ace"
@@ -1015,7 +1015,7 @@ critical = true
 "server/commands.py" = "faac87e43c2ccba22c375131d19e10cc"
 "server/config.py" = "4a12c9a21acee40e02a87bf88ef1c6ec"
 "server/custom_tabs.py" = "82c9b3727d9d0be6a4263cb5c1272cd9"
-"server/files_io.py" = "29455371b9869d6aa3def80f4eaf96a2"
+"server/files_io.py" = "c927f8662a627e70d4433fcb47727f09"
 "server/files_menu.py" = "69a07750b87e0b32818e264ee7842d19"
 "server/files_tree.py" = "547a980a40230df5bed409db6c708496"
 "server/links_io.py" = "7cccfcc460c45e9b1a6c7f24902b1c3e"
@@ -1046,7 +1046,6 @@ critical = true
 "tools/ask_user.py" = "68d9c3c53575cec40a71435b938dbe47"
 "tools/launch_gui.py" = "2139163353f6a158dbd32997293375fc"
 "tools/set_attention.py" = "82c319edc47b1ed77674127752a858a2"
-
 [hints]
 critical = false
 

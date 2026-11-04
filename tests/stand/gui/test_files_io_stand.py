@@ -133,3 +133,10 @@ class FilesIoTest(ActionsCase):
         self.assertEqual((status, reason), ('refused', 'not_file'))
         status, reason, _, _ = await self.intent('fs_read', id=987654321)
         self.assertEqual((status, reason), ('refused', 'not_found'))
+
+    def test_listing_row_without_tree_number_is_kept(self):
+        """Строка листинга, которую модель дерева модуля файлов ещё не знает, не выбрасывается: номер — `None`, окно
+        покажет её «призраком» (письмо сессии модуля файлов 04.11)."""
+        row_tuple = importlib.import_module('modules.gui.server.files_io').row_tuple
+        self.assertEqual(row_tuple({'name': 'new.svg', 'kind': 'f', 'size': 9}, 7)[:5], [None, 7, 'f', 'new.svg', 9])
+        self.assertEqual(row_tuple({'id': 12, 'name': 'a.txt', 'kind': 'f', 'size': 1}, 7)[:4], [12, 7, 'f', 'a.txt'])
