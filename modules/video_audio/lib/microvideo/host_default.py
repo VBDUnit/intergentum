@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# external-environment
 """Дверь хоста по умолчанию — на stdlib, для работы либы вне системы.
 
 Единственный файл либы, который касается мира сам. Остальная либа ходит в мир

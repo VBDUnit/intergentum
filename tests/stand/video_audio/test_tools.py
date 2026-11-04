@@ -88,6 +88,12 @@ class ToolsStand(VideoAudioStandCase):
         (wav,) = await self.answer('video_extract_audio', video=(mkv,), to='2')
         self.assertEqual(wav.type_hint, 'audio/wav')
         self.assertAlmostEqual(len((await self.audio_of(wav)).tracks[0].samples) / 2 / 44100, 2.0, delta=0.1)
+        (kept,) = await self.answer('video_extract_audio', video=(mkv,), to='2', format='copy')
+        self.assertIn(kept.type_hint, ('audio/aac', 'audio/mpeg', 'audio/ogg', 'audio/flac', 'audio/wav'),
+                      'format=copy — дорожка в её кодеке, без перекодирования')
+        self.assertLess(kept.size, wav.size)
+        (refusal,) = await self.answer('video_extract_audio', video=(mkv,), format='copy', dest='out.xyz.m4a')
+        self.assertIn('as is it is written to a', refusal.text)
         (text,) = await self.answer('video_audio_text', video=(mkv,))
         self.assertIn('spectrogram', text.text)
         (refusal,) = await self.answer('video_info', video=(self.wav(),))

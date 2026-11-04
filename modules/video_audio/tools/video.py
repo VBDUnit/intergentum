@@ -114,15 +114,31 @@ async def video_subtitles(track, video=None, path='', **span):
     return made.text or texts.text('no_subtitles')
 
 
-async def _audio_track(chunk, track, span):
+async def _track(chunk, track, span):
+    """Звуковая дорожка извлекателем — как есть (AAC, MP3, Opus, FLAC, WAV), а где кодек файлом не отдаётся — сырьём."""
     container = effector(f'converter_video_{_container(chunk)}_extract')
     made = await container.invoke_async(chunk, _span(span) | {'track': track or ''})
     sounds = [part for part in made if (part.type_hint or '').startswith('audio/')]
     if not sounds:
         raise Refusal(texts.text('no_audio_track', name=chunk.visible_name, track=track or '0', count=0))
-    # Извлекатель отдаёт дорожку в её кодеке (AAC, MP3, Opus, FLAC, WAV), где может, — сырьё для тулов: декодер модуля.
-    raw, _ = await raw_of(sounds[0])
+    return sounds[0]
+
+
+async def _audio_track(chunk, track, span):
+    """Дорожка сырьём — для обработки и анализа (декодер модуля, если извлекатель отдал её в кодеке)."""
+    raw, _ = await raw_of(await _track(chunk, track, span))
     return raw
+
+
+#: `format` тула `video_extract_audio`: WAV (декод) или дорожка как есть.
+EXTRACT_FORMATS = ('wav', 'copy')
+#: Подсказка дорожки как есть → имя кодека для отказа.
+CODECS = {'audio/aac': 'AAC', 'audio/mpeg': 'MP3', 'audio/ogg': 'Opus', 'audio/flac': 'FLAC', 'audio/wav': 'WAV'}
+
+
+def _extension_of(dest):
+    name = dest.strip().replace('\\', '/').rsplit('/', 1)[-1]
+    return name.rsplit('.', 1)[-1].casefold() if '.' in name else ''
 
 
 def _container(chunk):
@@ -134,9 +150,25 @@ def _container(chunk):
 
 
 @refusing
-async def video_extract_audio(track, video=None, path='', dest='', **span):
+async def video_extract_audio(track, format, video=None, path='', dest='', **span):
+    kind = (format or 'wav').strip().casefold()
+    if kind not in EXTRACT_FORMATS:
+        raise ValueError(f'format: wav or copy, got {format!r}')
     chunk = await video_input(video, path)
-    return await deliver(await encode(await _audio_track(chunk, track, span), None, 'wav'), dest)
+    found = await _track(chunk, track, span)
+    if kind == 'copy' and found.type_hint in CODECS:
+        wanted = _extension_of(dest) if (dest or '').strip() else ''
+        allowed = {found.extension} | ({'ogg'} if found.extension == 'opus' else set()) \
+            | ({'wave'} if found.extension == 'wav' else set())
+        if wanted and wanted not in allowed:
+            raise Refusal(texts.text('copy_extension', codec=CODECS[found.type_hint], extension=found.extension))
+        return await deliver(found, dest)
+    raw, _ = await raw_of(found)
+    made = await deliver(await encode(raw, None, 'wav'), dest)
+    if kind == 'copy':
+        note = texts.text('copy_raw')
+        return f'{note}\n{made}' if isinstance(made, str) else made
+    return made
 
 
 @refusing
@@ -190,8 +222,15 @@ def tools(settings):
         (d('video_subtitles', 'Субтитры фрагмента с временами, текстом; дорожка — номер или язык.',
            'Subtitles of a fragment with times, as text; the track is a number or a language.',
            (VIDEO,) + span + (track,)), video_subtitles),
-        (d('video_extract_audio', 'Звуковую дорожку фрагмента — в ленту звуком WAV.',
-           'The audio track of a fragment — into the feed as WAV audio.', (VIDEO, track) + span),
+        (d('video_extract_audio', 'Звуковую дорожку фрагмента — в ленту звуком: WAV (умолчание) или format=copy — как '
+                                  'есть, в её кодеке без перекодирования (AAC — .aac, MP3 — .mp3, Opus — .opus, FLAC — '
+                                  '.flac, PCM — .wav; в десятки раз легче WAV). Кодек, который так не отдаётся (Vorbis, '
+                                  'AC-3, звук TS), — WAV.',
+           'The audio track of a fragment — into the feed as audio: WAV (default) or format=copy — as is, in its own '
+           'codec without re-encoding (AAC — .aac, MP3 — .mp3, Opus — .opus, FLAC — .flac, PCM — .wav; tens of times '
+           'lighter than WAV). A codec that cannot be exported so (Vorbis, AC-3, TS audio) comes as WAV.',
+           (VIDEO, track) + span + (_optional('format', 'wav (умолчание) или copy — дорожка как есть в её кодеке',
+                                              'wav (default) or copy — the track as is in its own codec', 'wav'),)),
          video_extract_audio),
         (d('video_audio_text', 'Звук фрагмента ролика текстом (спектрограмма: частоты, громкость, атаки) — для модели, '
                                'которая не слышит.',

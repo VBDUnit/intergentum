@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# external-environment
 """microvideo: асинхронный вариант сессии.
 
     async with microvideo.open_async(path, ...) as s:

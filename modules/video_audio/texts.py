@@ -55,6 +55,12 @@ TEXTS = {
                             'audio or video as an attachment.'},
     'file_tool_failed': {'ru': '{tool} не удался: {error}', 'en': '{tool} failed: {error}'},
     'written': {'ru': 'записано: {path} ({size} байт)', 'en': 'written: {path} ({size} bytes)'},
+    'copy_extension': {'ru': 'дорожка — {codec}, как есть она пишется в файл .{extension}: возьмите dest с этим '
+                             'расширением или format=wav.',
+                       'en': 'the track is {codec}; as is it is written to a .{extension} file: give dest with that '
+                             'extension or use format=wav.'},
+    'copy_raw': {'ru': 'кодек дорожки файлом как есть не отдаётся (Vorbis, AC-3, звук TS) — отдано WAV.',
+                 'en': 'the track codec cannot be exported as is (Vorbis, AC-3, TS audio) — given as WAV.'},
     'path_or_attachment': {'ru': 'нужно ровно одно из двух: вложение в {argument} или путь к файлу в path.',
                            'en': 'give exactly one of the two: an attachment in {argument} or a file path in path.'},
     'yes': {'ru': 'да', 'en': 'yes'},

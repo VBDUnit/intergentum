@@ -13,7 +13,7 @@ description: How to work with audio and video here — facts first, then a story
 2. **Storyboard.** video_storyboard shows the whole clip as one picture with times and subtitle lines under the
    frames. Start here instead of pulling frames one by one.
 3. **Closer.** video_storyboard with from/to for a part, or video_frames with a step, where something happens.
-4. **Words.** video_subtitles for the subtitle lines with times; video_extract_audio for the sound as WAV;
+4. **Words.** video_subtitles for the subtitle lines with times; video_extract_audio for the sound as WAV (format=copy — the track as is, much lighter);
    video_audio_text for the sound as text if you cannot hear.
 5. **One frame large.** video_frame at the exact moment (exact=true when the exact frame matters).
 
