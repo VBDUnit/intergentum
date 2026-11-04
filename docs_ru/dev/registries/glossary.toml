@@ -1012,7 +1012,6 @@ tool = [
     "describe_package",
     "describe_table",
     "diff_files",
-    "directory_tree",
     "display",
     "download",
     "download_async",
@@ -1096,9 +1095,8 @@ tool = [
     "list_db_tables",
     "list_descendants",
     "list_devices",
-    "list_directories",
+    "list_dir",
     "list_engines",
-    "list_files",
     "list_models",
     "list_my_processes",
     "list_packages",
@@ -2061,6 +2059,7 @@ setting = [
     "tools.frame_duration_ms",
     "tools.get_markdown_toc_level",
     "tools.line_width",
+    "tools.list_depth",
     "tools.list_filter",
     "tools.markup",
     "tools.max_patterns",
@@ -2424,12 +2423,12 @@ global_variable = 5
 act = 151
 assertion = 270
 effector = 93
-tool = 263
+tool = 261
 event_semantic = 44
 event_derived = 173
 event_module = 26
 meta_key = 98
-setting = 556
+setting = 557
 notification = 240
 module = 45
 conflicts = 46

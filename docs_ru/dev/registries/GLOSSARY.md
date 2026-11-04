@@ -10,12 +10,12 @@
 | Акты внешнего взаимодействия | 151 |
 | Утверждения | 270 |
 | Эффекторы | 93 |
-| Тулы | 263 |
+| Тулы | 261 |
 | События смысловые | 44 |
 | События производные | 173 |
 | События модулей | 26 |
 | Ключи меты | 98 |
-| Настройки | 556 |
+| Настройки | 557 |
 | Оповещения | 240 |
 | Модули | 45 |
 | **Конфликты** | **46** |
@@ -1069,7 +1069,6 @@ _имена, которыми агент зовёт действие из лен
 | `describe_package` | docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
 | `describe_table` | docs_ru/canon/architecture/modules/architecture_module_local_db.md | — |  |
 | `diff_files` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
-| `directory_tree` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `display` | docs_ru/canon/architecture/modules/architecture_module_peripherals.md | — |  |
 | `download` | docs_ru/canon/architecture/modules/architecture_module_download.md | — |  |
 | `download_async` | docs_ru/canon/architecture/modules/architecture_module_download.md | — |  |
@@ -1153,9 +1152,8 @@ _имена, которыми агент зовёт действие из лен
 | `list_db_tables` | docs_ru/canon/architecture/modules/architecture_module_external_db.md | — |  |
 | `list_descendants` | docs_ru/canon/architecture/modules/architecture_module_basic_tools.md | — |  |
 | `list_devices` | docs_ru/canon/architecture/modules/architecture_module_peripherals.md | — |  |
-| `list_directories` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
+| `list_dir` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `list_engines` | docs_ru/canon/architecture/modules/architecture_module_local_engines.md | — |  |
-| `list_files` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `list_models` | docs_ru/canon/architecture/modules/architecture_module_local_models.md | — |  |
 | `list_my_processes` | docs_ru/canon/architecture/modules/architecture_module_process_manager.md | — |  |
 | `list_packages` | docs_ru/canon/architecture/modules/architecture_module_python_scripts.md, docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
@@ -2138,6 +2136,7 @@ _из §13 арх-доков модулей_
 | `tools.frame_duration_ms` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `tools.get_markdown_toc_level` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `tools.line_width` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
+| `tools.list_depth` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `tools.list_filter` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `tools.markup` | docs_ru/canon/architecture/modules/architecture_module_graphics3d.md | — |  |
 | `tools.max_patterns` | docs_ru/canon/architecture/modules/architecture_module_typhon_light.md | — |  |
