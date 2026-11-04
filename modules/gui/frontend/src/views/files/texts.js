@@ -30,6 +30,11 @@ export const filesTexts = defineTexts('files', {
   size: { en: '{size} · modified {time}', ru: '{size} · изменён {time}' },
   binary: { en: 'Binary file — no preview.', ru: 'Двоичный файл — просмотра нет.' },
   download: { en: 'Download', ru: 'Скачать' },
+  // кнопка «⤓ Скачать» в шапке вкладки файла — у любого вида (владелец 04.11)
+  downloadBtn: { en: '⤓ Download', ru: '⤓ Скачать' },
+  downloadHint: { en: 'Download the file you are viewing', ru: 'Скачать файл, который смотрите' },
+  downloading: { en: '⤓ Downloading…', ru: '⤓ Скачиваю…' },
+  downloadFailed: { en: 'Could not download: {reason}', ru: 'Не удалось скачать: {reason}' },
   truncated: { en: 'Showing the first {shown} of {size}.', ru: 'Показаны первые {shown} из {size}.' },
   readError: { en: 'Could not read the file: {reason}', ru: 'Не удалось прочитать файл: {reason}' },
   gone: { en: 'The file is no longer in the tree.', ru: 'Файла больше нет в дереве.' },
