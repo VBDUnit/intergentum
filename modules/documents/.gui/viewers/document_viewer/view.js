@@ -8,7 +8,6 @@
 (() => {
   const OPTIONS = ViewerBridge.options();
   const option = (key, fallback) => (typeof OPTIONS[key] === "number" ? OPTIONS[key] : fallback);
-  const DPI = option("dpi", 110);
   const ZOOM_STEP = Math.max(option("zoom_step", 1.15), 1.01);
   const ZOOM_MIN = option("zoom_min", 0.25);
   const ZOOM_MAX = Math.max(option("zoom_max", 4), ZOOM_MIN);
@@ -52,7 +51,8 @@
     if (slot.loading) return;
     slot.loading = true;
     try {
-      const answer = await ViewerBridge.call("page", { page: slot.index, dpi: DPI });
+      // Страница — вектором: при любом масштабе резкая, буквы — кривыми (глиф хранится в svg один раз).
+      const answer = await ViewerBridge.call("page", { page: slot.index, format: "svg" });
       if (!answer.bytes) throw Object.assign(new Error("failed"), { code: "failed" });
       const image = new Image();
       image.alt = "";
@@ -60,7 +60,7 @@
         if (image.naturalWidth > 0) slot.aspect = image.naturalHeight / image.naturalWidth;
         layout();
       };
-      image.src = URL.createObjectURL(new Blob([answer.bytes], { type: "image/png" }));
+      image.src = URL.createObjectURL(new Blob([answer.bytes], { type: answer.contentType || "image/svg+xml" }));
       slot.box.prepend(image);
     } catch (error) {
       slot.loading = false;

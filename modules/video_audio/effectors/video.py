@@ -5,7 +5,7 @@
 исполнение — только в пуле воркеров.
 
 - `converter_video_<контейнер>_extract` — разбор контейнера (немаршрутизируемый, несколько выходов): звуковые дорожки
-  сырьём, субтитры текстом;
+  сырьём, субтитры текстом; `with_images` — ещё и кадры картинкой, не больше `max_images` (конвенция извлекателей);
 - `converter_video_keyframes` — маршрутизируемый (арх §9.1: выход — N кадров независимо от длины ролика, перемотка
   к ключевым — дёшево);
 - `converter_video_subtitles` — реплики текстом (немаршрутизируемый);
@@ -56,13 +56,16 @@ def effectors(settings, processes):
         _info_analyzer('analyzer_video_has_subtitles', 'has_subtitles', _BOOL, base),
         _info_analyzer('analyzer_video_info', 'all', _INFO, base),
     ]
-    outputs = formats.PCM_HINTS + ('text/plain',)
+    outputs = formats.PCM_HINTS + ('text/plain', 'image/bgra8')
     extract = ExternalClass('modules.video_audio.effectors.external_environment.video', 'ExtractSession')
     for name in CONTAINERS:
         hint = formats.BY_NAME[name].hint
         made.append(Converter(name=f'converter_video_{name}_extract', session=extract,
                               pairs=tuple((hint, out) for out in outputs),
-                              parameters=base + (Field('track', 'str', default=''),) + _span(),
+                              parameters=base + (Field('track', 'str', default=''),
+                                                 Field('with_images', 'bool', default=False),
+                                                 Field('max_images', 'int', default=settings.keyframes.count),
+                                                 Field('exact', 'bool', default=False)) + _span(),
                               routable=False, lossy=False, **pool))
     made += [
         Converter(name='converter_video_keyframes',

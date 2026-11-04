@@ -27,6 +27,17 @@ class VideoEffectorsStand(VideoAudioStandCase):
         self.assertAlmostEqual(self.pcm.info(out[0])['duration_ms'], 4000.0, delta=100.0)
         self.assertIn('Hello', out[-1].text)
 
+    async def test_extract_with_images(self):
+        """Конвенция извлекателей: `with_images` — кадры картинкой первым выходом, не больше `max_images`."""
+        out = await self.effector('converter_video_x_matroska_extract').invoke_async(
+            self.golden('video.mkv', 'video/x-matroska'), {'with_images': True, 'max_images': 3})
+        kinds = [chunk.type_hint for chunk in out]
+        self.assertEqual(kinds[0], 'image/bgra8', kinds)
+        self.assertTrue(kinds[1].startswith('audio/pcm_'), kinds)
+        self.assertEqual(kinds[-1], 'text/plain')
+        found, bounds = out[0].meta.find_visible('images.frame_bounds')
+        self.assertTrue(1 <= len(bounds) <= 3, bounds)
+
     async def test_keyframes_with_captions(self):
         frames = await self.effector('converter_video_keyframes').invoke_async(
             self.golden('video.mkv', 'video/x-matroska'), {'count': 4})

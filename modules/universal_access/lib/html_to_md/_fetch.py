@@ -27,10 +27,11 @@ from typing import Callable, Optional, Sequence
 from urllib.parse import urlparse
 
 from . import host as _host
-from ._contract import FetchError, Warning, __version__
+from ._contract import FetchError, Warning
+from ._version import LIB_VERSION
 
 DEFAULT_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-              "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 html_to_md/" + __version__)
+              "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 html_to_md/" + LIB_VERSION)
 
 ALLOWED_SCHEMES = frozenset({"http", "https"})
 _RETRY_STATUSES = frozenset({429, 500, 502, 503})

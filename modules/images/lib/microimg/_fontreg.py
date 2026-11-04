@@ -313,7 +313,7 @@ def _font_from_source(cls, src, fallback, org):
 # Opening a face: ONE entry for every source (built-in blob, system file, bytes).
 # --------------------------------------------------------------------------
 @font_backstop
-def open_face(data, face_id, org, index=0):
+def open_face(data, face_id, org, index=0, lock=None):
     """Parse an SFNT font (member `index` of a collection) into a face whose
     outlines we can draw. The parse's working memory is cortisol for its duration;
     the parsed face itself lives on in a bounded cache (its own ceiling)."""
@@ -321,9 +321,9 @@ def open_face(data, face_id, org, index=0):
     with org.scope():
         r = SfntReader(data, org, index)
         if r.outline_kind == "cff":
-            return CffFace(r, face_id, org)
+            return CffFace(r, face_id, org, lock)
         if r.outline_kind == "truetype":
-            return TrueTypeFace(r, face_id, org)
+            return TrueTypeFace(r, face_id, org, lock)
         raise FontError("no drawable outlines in this font (%s)"
                         % (r.outline_kind or "none"))
 
@@ -353,6 +353,7 @@ def face_for(font, org=None):
     face = _faces.get(key)                  # one dict read: atomic
     if face is not None:
         return face
+    face_lock = _host.host_new_lock()       # the door is asked before the lock is taken
     with _host.host_lock("fonts"):          # built ONCE per process: the unpack is big
         face = _faces.get(key)
         if face is not None:
@@ -367,7 +368,7 @@ def face_for(font, org=None):
                 blobs = _fontdata.unpack_family(fam)
             _unpacked[fam] = blobs
         data = blobs.get(var) or blobs["r"]     # fall back to roman if a style is absent
-        face = open_face(data, ("builtin", fam, var), org)
+        face = open_face(data, ("builtin", fam, var), org, lock=face_lock)
         _faces[key] = face
         return face
 

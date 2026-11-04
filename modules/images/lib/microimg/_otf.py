@@ -573,9 +573,9 @@ def _flex(op, st, curveto):
 class CffFace(SfntFace):
     """A face with CFF outlines (.otf, and the built-in Noto/STIX)."""
 
-    def __init__(self, reader, face_id, org):
+    def __init__(self, reader, face_id, org, lock=None):
         need_organism(org, "CffFace.__init__")   # internal layer
-        SfntFace.__init__(self, reader, face_id)
+        SfntFace.__init__(self, reader, face_id, lock)
         o, l = reader._need("CFF ")
         self.cff = _CFF(memoryview(reader.data)[o:o + l], org)
 

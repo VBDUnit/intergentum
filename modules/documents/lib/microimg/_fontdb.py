@@ -242,9 +242,9 @@ def _stat_files(by_dir, org):
     return out
 
 
-def _signature(org):
-    """Freshness check: every folder and every font file the index saw, unchanged."""
-    sig = _INDEX["sig"]
+def _signature(org, sig):
+    """Freshness check of a snapshot `sig` of the index: every folder and every
+    font file it saw, unchanged. Asks the door: never called under a lock."""
     if sig is None:
         return None
     dirs, files = sig
@@ -274,9 +274,11 @@ def system_fonts_enabled():
     """True when system fonts are used (the default)."""
     on = _SWITCH["on"]
     if on is None:
+        # the door is asked OUTSIDE the lock (its own locks may rank above ours);
+        # the first answer published wins
+        v = (_host.host_call("setting", "MICROIMG_SYSTEM_FONTS") or "1").strip().lower()
         with _host.host_lock("fonts"):
             if _SWITCH["on"] is None:
-                v = (_host.host_call("setting", "MICROIMG_SYSTEM_FONTS") or "1").strip().lower()
                 _SWITCH["on"] = v not in ("0", "off", "false", "no")
             on = _SWITCH["on"]
     return on
@@ -286,8 +288,9 @@ def set_system_fonts(enabled):
     """Turn system fonts on or off for the whole process. Every cache built on the
     index (resolved families, opened system faces, fallback hits) is invalidated, so
     the change applies to the very next draw. Returns the previous setting."""
+    system_fonts_enabled()                   # settle the default first (asks the door)
     with _host.host_lock("fonts"):
-        prev = system_fonts_enabled()
+        prev = _SWITCH["on"]
         on = bool(enabled)
         if on != prev:
             _SWITCH["on"] = on
@@ -317,15 +320,34 @@ def font_index(org, refresh=False):
     the caller pays a toll -- a tick per call, a tick per file indexed for it."""
     need_organism(org, "font_index")   # internal layer
     org.stress(1)
-    if not system_fonts_enabled() or not _have_files():
-        return ()                                    # switched off: no folder is read
-    with _host.host_lock("fonts"):                        # one build at a time, shared result
-        if not refresh and _INDEX["sig"] is not None and _signature(org) is not None:
-            return _INDEX["entries"]
-        return _build_index(org)
+    # Every touch of the door (listing folders, probing files, checking times) runs
+    # OUTSIDE the lock: a host's door may take locks of its own that rank above the
+    # library's. The lock only guards reading a snapshot and installing a new index.
+    while True:
+        if not system_fonts_enabled() or not _have_files():
+            return ()                                # switched off: no folder is read
+        with _host.host_lock("fonts"):
+            sig, entries, gen = _INDEX["sig"], _INDEX["entries"], _INDEX["gen"]
+        if not refresh and sig is not None and _signature(org, sig) is not None:
+            return entries
+        built = _build_index(org)
+        with _host.host_lock("fonts"):
+            if _INDEX["gen"] == gen:
+                _forget_index()
+                _INDEX["sig"], _INDEX["entries"], _INDEX["skipped"] = built
+                return _INDEX["entries"]
+            if _INDEX["sig"] is not None:
+                # another thread installed a fresh index meanwhile: take it, drop ours
+                return _INDEX["entries"]
+        # the index was dropped meanwhile (the switch or the door changed): ours may
+        # describe the old world -- start over (each round pays its toll)
+        refresh = False
+        org.stress(1)
 
 
 def _build_index(org):
+    """Walk the folders and probe every font file -> (sig, entries, skipped). Talks
+    to the door; touches no shared state (the caller installs the result)."""
     walk_org = EnvHomeostasis(Limits())
     try:
         files, sig, stats = _walk(font_dirs(), walk_org)
@@ -333,11 +355,8 @@ def _build_index(org):
         # the folders themselves are absurd (a bottomless tree, a flood of entries):
         # no index -- system families fall back to the built-ins until they change
         org.stress(1)
-        _forget_index()
-        _INDEX["sig"] = (_top_signature(), ())
-        _INDEX["skipped"] = (("<font folders>", "panicked: %s: %s"
-                              % (type(e).__name__, e)),)
-        return ()
+        return ((_top_signature(), ()), (),
+                (("<font folders>", "panicked: %s: %s" % (type(e).__name__, e)),))
     org.stress(1 + len(files))                       # the caller's toll
     entries = []
     skipped = []
@@ -359,11 +378,7 @@ def _build_index(org):
             keys = {_norm(n) for n in (family, names.get(1, ""), names.get(4, ""),
                                        names.get(6, "")) if n}
             entries.append(_Entry(info, frozenset(keys)))
-    _forget_index()
-    _INDEX["sig"] = (sig, tuple((p,) + stats[p] for p in files))
-    _INDEX["entries"] = tuple(entries)
-    _INDEX["skipped"] = tuple(skipped)
-    return _INDEX["entries"]
+    return ((sig, tuple((p,) + stats[p] for p in files)), tuple(entries), tuple(skipped))
 
 
 _RESOLVED = OrderedDict()        # (family key, bold, italic) -> FontInfo | None

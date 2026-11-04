@@ -11530,7 +11530,8 @@ def _load_from_micropdf(family):
     raise RuntimeError("font bundle %s is missing from the build" % bundle_name)
 
 # ---- render_fontindex ----
-#: Расширения файлов-шрифтов (растровые pcf/bdf, dfont, Type1 — не наши).
+#: Расширения файлов-шрифтов по умолчанию (растровые pcf/bdf, dfont, Type1 —
+#: не наши); у двери с font_exts() — её список.
 FONT_EXTS = (".ttf", ".otf", ".ttc", ".otc", ".woff")
 #: Файлов шрифтов: 300–1500 типично, 20–30 тыс. дизайнер — точка ~300 тыс.
 SOFT_FILES = 300000
@@ -11649,8 +11650,22 @@ def font_index_info(org=None):
 # --------------------------------------------------------------------------
 # Папки ОС
 # --------------------------------------------------------------------------
+def font_exts(host):
+    """Расширения файлов-шрифтов: у двери с font_exts() — её список (в
+    нижнем регистре, с точкой), иначе FONT_EXTS."""
+    fn = getattr(host, "font_exts", None)
+    if fn is None:
+        return FONT_EXTS
+    return tuple(e.lower() if e.startswith(".") else "." + e.lower()
+                 for e in fn())
+
+
 def system_dirs(host):
-    """Папки шрифтов текущей ОС по документации (список, по порядку)."""
+    """Папки шрифтов ОС (список, по порядку): у двери с font_dirs() — её
+    список, иначе по документации ОС."""
+    fn = getattr(host, "font_dirs", None)
+    if fn is not None:
+        return list(fn())
     plat = host.platform()
     home = host.home() or ""
     out = []
@@ -11717,13 +11732,15 @@ class FontIndex(object):
     def build(cls, host, dirs, system, org):
         org.stress(1)
         roots = list(dirs) + (system_dirs(host) if system else [])
+        exts = font_exts(host)
         files, seen_dirs, seen_files = [], set(), set()
         for root in roots:
-            _walk(host, root, org, seen_dirs, files)
-        if system:
-            for _, path in host.font_registry():
+            _walk(host, root, exts, org, seen_dirs, files)
+        registry = getattr(host, "font_registry", None)
+        if system and registry is not None:
+            for _, path in registry():
                 org.stress(1)
-                if path.lower().endswith(FONT_EXTS):
+                if path.lower().endswith(exts):
                     files.append(path)
         records = []
         count = 0
@@ -11793,7 +11810,7 @@ def _check_record(r):
         raise MalformedError("font index: face")
 
 
-def _walk(host, root, org, seen, files):
+def _walk(host, root, exts, org, seen, files):
     """Обход папки: пол на папку и на запись; вложенность — общий счётчик."""
     org.stress(1)
     real = host.real_path(root)
@@ -11806,8 +11823,8 @@ def _walk(host, root, org, seen, files):
         path = os.path.join(root, name)
         if is_dir:
             with org.descend():
-                _walk(host, path, org, seen, files)
-        elif is_file and name.lower().endswith(FONT_EXTS):
+                _walk(host, path, exts, org, seen, files)
+        elif is_file and name.lower().endswith(exts):
             files.append(path)
 
 

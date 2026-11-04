@@ -64,10 +64,9 @@ from ._core import (
     bytes_per_pixel,
     validate_buffer,
     charge_layer,
-    _array_view,
+    _array_view, le_load, le_dump, le_view,
 )
 
-_BE = _array.array("H", b"\x00\x01")[0] == 1   # native big-endian? (array.frombytes is native)
 
 
 # --------------------------------------------------------------------------
@@ -230,7 +229,7 @@ def _downscale_reference(w, h, fmt, data, n, gamma, bleed, alpha_floor):
 
     # ---- float path (also the degenerate fallback for float) ----
     if kind == "float":
-        mv = memoryview(data).cast("f")
+        mv = le_view(data, "f")
         out_arr = _array.array("f", bytes(ow * oh * channels * 4))
         def fget(y, x, c):
             return mv[(y * w + x) * channels + c]
@@ -264,7 +263,7 @@ def _downscale_reference(w, h, fmt, data, n, gamma, bleed, alpha_floor):
                                 acc += s if (isA or not use_g) else _srgb_to_linear(s)
                         avg = acc / count
                         out_arr[off0 + ci] = avg if (isA or not use_g) else _linear_to_srgb(avg)
-        return bytearray(out_arr.tobytes())
+        return bytearray(le_dump(out_arr))
 
     # ---- uint path: integer arithmetic identical to the SWAR fast path ----
     if bits == 8:
@@ -376,10 +375,7 @@ def swar_block_sums(buf, w, h, n, lb):
         for bo in range(lb):
             ob[bo::lb] = yb[bo::step][:ow]
         if lb == 4:
-            va = _array.array("I")
-            va.frombytes(bytes(ob))
-            if _BE:
-                va.byteswap()
+            va = le_load("I", ob)
             sums.extend(va)
         else:
             for i in range(ow):
@@ -431,10 +427,7 @@ def _swar_downscale(w, h, fmt, data, n, gamma, bleed, alpha_floor):
                     idx = bytearray(2 * len(cp))
                     idx[0::2] = ap
                     idx[1::2] = cp
-                    ia = _array.array("H")
-                    ia.frombytes(bytes(idx))
-                    if _BE:
-                        ia.byteswap()
+                    ia = le_load("H", idx)
                     buf = bytearray(4 * len(cp))
                     buf[0::4] = bytes([pm_lo[v] for v in ia])
                     buf[1::4] = bytes([pm_hi[v] for v in ia])
@@ -451,10 +444,7 @@ def _swar_downscale(w, h, fmt, data, n, gamma, bleed, alpha_floor):
             abuf16 = bytearray(2 * np_)
             abuf16[0::2] = alo
             abuf16[1::2] = ahi
-            av = _array.array("H")
-            av.frombytes(bytes(abuf16))
-            if _BE:
-                av.byteswap()
+            av = le_load("H", abuf16)
             if floor > 1:
                 av = [0 if x < floor else x for x in av]
             abuf = _pack_lohi(bytes(x & 0xFF for x in av),
@@ -466,10 +456,7 @@ def _swar_downscale(w, h, fmt, data, n, gamma, bleed, alpha_floor):
                 cb = bytearray(2 * np_)
                 cb[0::2] = clo
                 cb[1::2] = chi
-                col = _array.array("H")
-                col.frombytes(bytes(cb))
-                if _BE:
-                    col.byteswap()
+                col = le_load("H", cb)
                 if lut is not None:
                     pv = [lut[x] for x in col]
                 else:
@@ -612,8 +599,7 @@ def _gamma_filter_raw(img, g):
     g = float(g)
 
     if kind == "float":
-        src = _array.array("f")
-        src.frombytes(bytes(data))
+        src = le_load("f", data)
         out = _array.array("f", src)
         npix = len(src) // ch
         for c in color_idx:
@@ -623,7 +609,7 @@ def _gamma_filter_raw(img, g):
                     out[i * ch + c] = 0.0
                 else:
                     out[i * ch + c] = x ** g
-        return (w, h, fmt, bytearray(out.tobytes()))
+        return (w, h, fmt, bytearray(le_dump(out)))
 
     if bits == 8:
         lut = bytes(max(0, min(255, round((i / 255.0) ** g * 255))) for i in range(256))
@@ -684,14 +670,19 @@ def _apply_color_curve(img, curve, org=None):
         curves = {int(k): v for k, v in dict(curve).items() if v is not None}
 
     if kind == "float":
-        src = _array.array("f"); src.frombytes(bytes(data))
+        src = le_load("f", data)
         out = _array.array("f", src)
         npix = len(src) // ch
+        # a curve is defined on [0, 1]: the sample is clamped into it first (a
+        # negative sample would make x ** g complex); NaN ("no data") stays NaN
         for c, fn in curves.items():
             for i in range(npix):
-                y = fn(src[i * ch + c])
+                x = src[i * ch + c]
+                if x != x:
+                    continue
+                y = fn(0.0 if x < 0.0 else (1.0 if x > 1.0 else x))
                 out[i * ch + c] = 0.0 if y < 0.0 else (1.0 if y > 1.0 else y)
-        return (w, h, fmt, bytearray(out.tobytes()))
+        return (w, h, fmt, bytearray(le_dump(out)))
 
     if bits == 8:
         luts = {c: _build_lut8(fn) for c, fn in curves.items()}
@@ -858,14 +849,14 @@ def _fill_channels_raw(img, values, org=None):
     npix = w * h
     out = bytearray(data)
     if kind == "float":
-        arr = _array.array("f"); arr.frombytes(bytes(out))
+        arr = le_load("f", out)
         for c, v in enumerate(values):
             if v is None:
                 continue
             fv = float(v)
             for i in range(npix):
                 arr[i * ch + c] = fv
-        return (w, h, fmt, bytearray(arr.tobytes()))
+        return (w, h, fmt, bytearray(le_dump(arr)))
     if bits == 8:
         for c, v in enumerate(values):
             if v is None:
@@ -894,12 +885,12 @@ def _scrub_transparent_raw(img, org=None, parallel=None):
     npix = w * h
     out = bytearray(data)
     if kind == "float":
-        arr = _array.array("f"); arr.frombytes(bytes(out))
+        arr = le_load("f", out)
         for i in range(npix):
             o = i * ch
             if arr[o + 3] == 0.0:
                 arr[o] = arr[o + 1] = arr[o + 2] = 0.0
-        return (w, h, fmt, bytearray(arr.tobytes()))
+        return (w, h, fmt, bytearray(le_dump(arr)))
     if bits == 8:
         a = out[3::ch]
         for i in range(npix):
@@ -952,7 +943,7 @@ def _count_hidden_raw(img):
     npix = w * h
     cnt = 0
     if kind == "float":
-        arr = _array.array("f"); arr.frombytes(bytes(data))
+        arr = le_load("f", data)
         for i in range(npix):
             o = i * ch
             if arr[o + 3] == 0.0 and (arr[o] or arr[o + 1] or arr[o + 2]):
@@ -982,7 +973,7 @@ def _pixel_luma_norm(img):
     npix = w * h
     lum = [0.0] * npix
     if kind == "float":
-        arr = _array.array("f"); arr.frombytes(bytes(data))
+        arr = le_load("f", data)
         for i in range(npix):
             o = i * ch
             if ch >= 3:
@@ -1014,9 +1005,17 @@ def _pixel_luma_norm(img):
 def _otsu(lum, npix):
     hist = [0] * 256
     for v in lum:
-        bi = int(v * 255.0 + 0.5)
-        hist[0 if bi < 0 else (255 if bi > 255 else bi)] += 1
-    total = npix
+        if v != v:                      # NaN: "no data" takes no part in the threshold
+            continue
+        if v >= 1.0:                    # also +inf
+            hist[255] += 1
+        elif v > 0.0:
+            hist[int(v * 255.0 + 0.5)] += 1
+        else:                           # <= 0, -inf
+            hist[0] += 1
+    total = sum(hist)
+    if total == 0:
+        return 128 / 255.0             # nothing to split: the default middle
     sum_all = sum(i * hist[i] for i in range(256))
     sumB = 0.0; wB = 0; maxvar = -1.0; thr = 128
     for i in range(256):
@@ -1044,13 +1043,13 @@ def _write_binary(img, mask):
     npix = w * h
     out = bytearray(data)
     if kind == "float":
-        arr = _array.array("f"); arr.frombytes(bytes(out))
+        arr = le_load("f", out)
         for i in range(npix):
             v = 1.0 if mask[i] else 0.0
             o = i * ch
             for c in range(cn):
                 arr[o + c] = v
-        return (w, h, fmt, bytearray(arr.tobytes()))
+        return (w, h, fmt, bytearray(le_dump(arr)))
     if bits == 8:
         for i in range(npix):
             v = 255 if mask[i] else 0

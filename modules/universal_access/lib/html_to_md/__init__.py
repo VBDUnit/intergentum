@@ -16,8 +16,13 @@ from __future__ import annotations
 from ._contract import (
     DownloadReport, DomBuildError, ExtractOptions, FetchError, HtmlToMdError, ImageDownload,
     ImageRef, ImageValidator, ImagesMode, LinkRewriter, MarkdownConverter, Metadata, Result,
-    Stats, Warning, WARN_CODES, extract_from_url, __version__,
+    Stats, Warning, WARN_CODES, extract_from_url,
 )
+from ._contract import __version__ as CONTRACT_VERSION
+
+# Версия библиотеки — явным присваиванием (её ищут синхронизаторы копий). Должна совпадать с
+# _version.LIB_VERSION и LIB.toml (тест TestVersion).
+__version__ = "0.4.1"
 
 # M1-артефакты (не публичный контракт, но полезны агентам «под капотом» и тестам)
 from ._encoding import DecodedText, detect_and_decode
@@ -69,7 +74,7 @@ __all__ = [
     "extract", "extract_from_url", "MarkdownConverter", "ExtractOptions", "Result", "Metadata",
     "ImageRef", "Stats", "Warning", "WARN_CODES", "LinkRewriter", "ImageValidator", "ImagesMode",
     "ImageDownload", "DownloadReport", "HtmlToMdError", "FetchError", "DomBuildError",
-    "__version__",
+    "__version__", "CONTRACT_VERSION",
     # M1 internals (стабильны с M1)
     "DecodedText", "detect_and_decode", "DOMBuilder", "DomBuildResult", "Node", "dump",
     "mark_dropped", "Fetcher", "RawDoc",
