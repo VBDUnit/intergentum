@@ -31,7 +31,7 @@ scan_limit = 4000
 
 [softcap]
 #@ title = { ru = "Мягкий порог", en = "Soft threshold" }
-#@ help = { ru = "До стольких своих напоминаний set_reminder не сопротивляется.", en = "Up to this many own reminders set_reminder does not resist." }
+#@ help = { ru = "До стольких своих напоминаний reminder (operation=set) не сопротивляется.", en = "Up to this many own reminders reminder (operation=set) does not resist." }
 soft = 3
 #@ title = { ru = "Жёсткий порог", en = "Hard threshold" }
 #@ help = { ru = "Между мягким и жёстким вероятность «ты уверен?» растёт от 0 до 1; с жёсткого — честный отказ.", en = "Between soft and hard the chance of \"are you sure?\" grows from 0 to 1; from hard on — a plain refusal." }
@@ -42,6 +42,6 @@ hard_everything_inside = 2
 #@ help = { ru = "Варианты ответа «ты уверен?»; <count> — число напоминаний, <list> — их перечень; {а|б} — варианты.", en = "Variants of the \"are you sure?\" answer; <count> — number of reminders, <list> — their list; {a|b} — variants." }
 #@ type = "list"
 phrases = [
-    "{Are you sure?|Hold on.|Wait a moment.} You {already have|are already carrying} <count> reminders: <list>. {Reread them|Look them over} — {remove an outdated one with remove_reminder|fix one with change_reminder} {before adding more|first}. {This is not an error|Nothing is broken}: {asking again is a new try|you may ask again}.",
+    "{Are you sure?|Hold on.|Wait a moment.} You {already have|are already carrying} <count> reminders: <list>. {Reread them|Look them over} — {remove an outdated one: reminder with operation=remove|fix one: reminder with operation=set and its declaration_id} {before adding more|first}. {This is not an error|Nothing is broken}: {asking again is a new try|you may ask again}.",
     "{You have|There are already} <count> reminders {on you|in your feed}: <list>. {Maybe one of them already covers this?|Does one of them already cover this?} {Drop a stale one|Change one} {and try again|then ask again} — {this is a nudge, not a ban|it is a nudge, not a wall}.",
 ]

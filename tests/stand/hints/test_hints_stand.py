@@ -137,35 +137,51 @@ class ToolsTest(HintsStandCase):
         return ''.join(c.text for c in feeds['feed'][-1].chunks if hasattr(c, 'text'))
 
     async def test_set_reminder_puts_a_declaration_by_the_agent(self):
-        text = await self.answer('set_reminder', ('text', 'check twice'), ('every', '3 messages'))
+        text = await self.answer('reminder', ('operation', 'set'), ('text', 'check twice'), ('every', '3 messages'))
         self.assertIn('I will remind you every 3 messages, 20 times: «check twice».', text)
         declarations = [m for m in self.feed() if meta(m).get('hint.declaration') is True]
         self.assertEqual(len(declarations), 1)
         self.assertEqual(meta(declarations[0])['hint.by'], self.agent_id.value)
-        again = await self.answer('set_reminder', ('text', 'check twice'), ('every', '3 messages'))
+        again = await self.answer('reminder', ('operation', 'set'), ('text', 'check twice'), ('every', '3 messages'))
         self.assertIn(declarations[0].id.value, again, 'дубль не ставится')
 
     async def test_minimum_period_and_bad_arguments_are_refused(self):
-        self.assertIn('30', await self.answer('set_reminder', ('text', 'x'), ('every', '5 minutes')))
-        self.assertIn('every', await self.answer('set_reminder', ('text', 'x'), ('every', 'often')))
-        self.assertIn('times', await self.answer('set_reminder', ('text', 'x'), ('every', '3 messages'),
+        self.assertIn('30', await self.answer('reminder', ('operation', 'set'), ('text', 'x'), ('every', '5 minutes')))
+        self.assertIn('every', await self.answer('reminder', ('operation', 'set'), ('text', 'x'), ('every', 'often')))
+        self.assertIn('times', await self.answer('reminder', ('operation', 'set'), ('text', 'x'), ('every', '3 messages'),
                                                  ('times', '-1')))
 
     async def test_hard_cap_refuses_with_the_list(self):
         self.state.SETTINGS.softcap.soft = 1        # одно — молча, со второго — жёсткий предел без броска
         self.state.SETTINGS.softcap.hard = 1
-        await self.answer('set_reminder', ('text', 'first'), ('every', '3 messages'))
-        text = await self.answer('set_reminder', ('text', 'second'), ('every', '3 messages'))
+        await self.answer('reminder', ('operation', 'set'), ('text', 'first'), ('every', '3 messages'))
+        text = await self.answer('reminder', ('operation', 'set'), ('text', 'second'), ('every', '3 messages'))
         self.assertIn('first', text)
         self.assertEqual(len([m for m in self.feed() if meta(m).get('hint.declaration') is True]), 1)
 
     async def test_remove_and_change_only_own_declarations(self):
-        await self.answer('set_reminder', ('text', 'first'), ('every', '3 messages'))
+        await self.answer('reminder', ('operation', 'set'), ('text', 'first'), ('every', '3 messages'))
         declaration = [m for m in self.feed() if meta(m).get('hint.declaration') is True][0]
-        changed = await self.answer('change_reminder', ('declaration_id', declaration.id.value), ('every', '4 messages'))
-        self.assertIn('every 4 messages', changed)
-        removed = await self.answer('remove_reminder', ('declaration_id', declaration.id.value))
+        changed = await self.answer('reminder', ('operation', 'set'), ('declaration_id', declaration.id.value),
+                                    ('every', '4 messages'))
+        self.assertIn('every 4 messages', changed, 'set с id декларации — правка, не новая')
+        self.assertEqual(len([m for m in self.feed() if meta(m).get('hint.declaration') is True]), 1)
+        removed = await self.answer('reminder', ('operation', 'remove'), ('declaration_id', declaration.id.value))
         self.assertIn(declaration.id.value, removed)
+        self.assertEqual([m for m in self.feed() if meta(m).get('hint.declaration') is True], [])
+
+    async def test_one_tool_with_an_operation(self):
+        """Решение владельца 04.11: три тула напоминаний себе — один `reminder` с `operation`; неизвестная операция и
+        лишние для операции аргументы — отказ, который называет, что есть."""
+        for name in ('set_reminder', 'remove_reminder', 'change_reminder'):
+            self.assertFalse(self.kernel.tools.kernel_tool_exists_atomic(name), name)
+        unknown = await self.answer('reminder', ('operation', 'add'), ('text', 'x'), ('every', '3 messages'))
+        self.assertIn('set', unknown)
+        self.assertIn('remove', unknown)
+        extra = await self.answer('reminder', ('operation', 'remove'), ('declaration_id', 'msg_x'), ('text', 'x'))
+        self.assertIn('text', extra)
+        missing = await self.answer('reminder', ('operation', 'remove'))
+        self.assertIn('declaration_id', missing)
         self.assertEqual([m for m in self.feed() if meta(m).get('hint.declaration') is True], [])
 
     async def test_for_tools_stay_inside_the_room(self):
@@ -194,7 +210,7 @@ class RoomsAndUnloadTest(HintsStandCase):
         module = importlib.import_module(f'modules.{MODULE}.main')
         ctx = self.state.CTX
         module.unload(ctx)
-        for name in ('set_reminder', 'list_reminders_for'):
+        for name in ('reminder', 'list_reminders_for'):
             self.assertFalse(self.kernel.tools.kernel_tool_exists_atomic(name))
         self.assertEqual(self.notifications(self.kernel, severity='WARNING'), ())
 
