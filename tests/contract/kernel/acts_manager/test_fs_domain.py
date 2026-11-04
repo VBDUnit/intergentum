@@ -232,7 +232,7 @@ class ReadProtectedTest(ActsContractCase):
         self.assertEqual(found['size'], 10)
         self.assertEqual(found['names'], 1)
         self.assertEqual(found['sha256'], hashlib.sha256(b'font-bytes').hexdigest())
-        os.link(path, os.path.join(self.dir, 'twin.ttf'))
+        world.hard_link(path, os.path.join(self.dir, 'twin.ttf'))
         self.assertEqual(self._read(path, 64)['names'], 2)
 
     def test_too_big_directory_and_fifo_are_refused(self):
