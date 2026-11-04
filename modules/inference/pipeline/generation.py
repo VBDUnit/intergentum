@@ -14,6 +14,7 @@
 события (арх §8а) в своих точках: `before_send` до `begin`, `after_send` — `begin` удался, `before_receive` — первая
 порция, `after_receive_completed` / `after_receive_interrupted` — конец."""
 import asyncio
+import dataclasses
 
 from kernel.notifications import SEVERITY_DEBUG, SEVERITY_ERROR, SEVERITY_WARNING
 from modules.inference import state
@@ -47,6 +48,10 @@ HALF_DROP = 'drop'
 FALLBACK_RESTART = 'restart'
 #: Исход попытки «поток кончился, а ответа нет»: по тому же якорю не повторяется (лента та же — ответ мира тот же).
 KIND_EMPTY = 'empty'
+#: Сервер отверг запрос с полем `tools` (ТЗ «Порядок 04.11» §5): та же попытка сразу текстом, без счёта попыток.
+KIND_TOOLS_REFUSED = 'tools_refused'
+PLACEMENT_FIELD = 'field'
+PLACEMENT_TEXT = 'system_text'
 
 
 async def run(ctx, agent_id, token):
@@ -114,6 +119,8 @@ async def _generate(ctx, agent_id, failed_at):
         kind, error, message_id, anchor = failure
         if kind == KIND_EMPTY:
             return anchor
+        if kind == KIND_TOOLS_REFUSED:
+            continue                                     # пара помечена: следующая попытка — тулы текстом
         if kind in retry.FINAL:
             _refused(ctx, agent_id, provider, model, kind, error)
             return anchor
@@ -185,6 +192,9 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
                                  f'{provider.dialect} не поддержаны этой сборкой модуля')
         return None
     info = selection.info_of(provider, model)
+    if info is not None and info.tools_placement == PLACEMENT_FIELD \
+            and state.NATIVE_TOOLS_REFUSED.try_get((provider.name, model))[0]:
+        info = dataclasses.replace(info, tools_placement=PLACEMENT_TEXT)    # сервер поле `tools` отверг (§5)
     phase.set_phase(ctx, agent_id, phase.PREPARING)
     if state.SETTINGS.agents.tell_self:
         self_info.tell(ctx, agent_id, regs, provider, model)
@@ -234,7 +244,10 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
                                        family.serialize(request, quirks), options,
                                        await manager.token_async(ctx, provider))).value
     except OSError as error:
-        return retry.classify(error, quirks), error, None, anchor
+        kind = retry.classify(error, quirks)
+        if kind == retry.KIND_REJECTED and request.get('tools') and _tools_refused(ctx, provider, model, error):
+            return KIND_TOOLS_REFUSED, error, None, anchor
+        return kind, error, None, anchor
     phase.set_phase(ctx, agent_id, phase.PREFILL)
     epoch = state.EPOCH.get()
     record = state.StreamRecord(talon, ctx.kernel_create_stopwatch_atomic(state.SETTINGS.generation.watchdog_timeout_sec))
@@ -248,6 +261,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
     record.message_id = writer.message_id
     events.publish(ctx, events.AFTER_SEND, {**send, 'sent_at': meter.started})
     context_tokens = sum(send['tokens'][part] for part in ('tools', 'system', 'messages'))
+    meter.sent_input = context_tokens
     stream = _Stream(ctx, agent_id, record, writer, meter, common)
     mode = MODE_ABORT
     closed = False
@@ -286,6 +300,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
             _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_PAUSE_OVERFLOW)
             return None
         passport = meter.passport(bank.now(ctx))
+        _unreported(ctx, meter, passport)
         received = writer.received
         writer.finish(passport)                          # без единой порции — пустое сообщение удаляется
         _closed(ctx, agent_id, stamp, passport, context_tokens, interrupted=False)
@@ -411,6 +426,31 @@ class _Stream:
                                                               'ttft_ms': self._meter.ttft_ms})
 
 
+def _tools_refused(ctx, provider, model, error):
+    """Окончательный отказ запроса, где было поле `tools` (ТЗ «Порядок 04.11» §5): этой паре «провайдер, модель» до
+    конца жизни модуля — тулы текстом, сказать раз. По тексту ошибки не угадываем — у серверов он разный: решает успех
+    того же запроса без поля. `False` — пара уже помечена, а отказ повторился: это отказ не из-за тулов."""
+    if not state.NATIVE_TOOLS_REFUSED.try_add((provider.name, model), True):
+        return False
+    body = str(getattr(error, 'body', '') or error)[:200]
+    ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.native_tools_refused',
+                             f'провайдер «{provider.name}», модель «{model}»: запрос с полем tools отвергнут '
+                             f'({getattr(error, "status", "?")}: {body}) — тулы этой модели описываются текстом')
+    return True
+
+
+def _unreported(ctx, meter, passport):
+    """Провайдер довёл поток до финала, а учёт входа не прислал (ТЗ «Порядок 04.11» §4) — вход в паспорте уже оценкой
+    по сборке; сказать раз на пару «провайдер, модель» за жизнь модуля. Только у завершённой генерации: оборванная
+    финала не дождалась, провайдер не успел сказать. Правило одно для любого провайдера."""
+    if passport.get('input', {}).get('accuracy') != bank.ESTIMATED:
+        return
+    if state.USAGE_WARNED.try_add((meter.provider, meter.model), True):
+        ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.usage_not_reported',
+                                 f'провайдер «{meter.provider}», модель «{meter.model}»: число входных токенов не '
+                                 f'прислано — вход считается оценкой по сборке запроса (счётчик токенов ядра)')
+
+
 def _sent(ctx, agent_id, stamp, request, messages, anchor, common):
     """Момент (а) — отправка: ссылки и счётчики сборки, новизна против прошлой отправки, запись в банк. Агента уже нет —
     `None` (банк, заведённый после удаления агента, снимается тут же: обработчик удаления его уже не увидит)."""
@@ -438,7 +478,8 @@ def _closed(ctx, agent_id, stamp, passport, context_tokens, *, interrupted):
 
 def _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, reason):
     """Обрыв: дописанное остаётся, паспорт с накопленным (заплачено же) и причиной, М-5, событие обрыва."""
-    passport = {**meter.passport(bank.now(ctx)), 'interrupted_by': reason}
+    passport = {**meter.passport(bank.now(ctx)), 'interrupted_by': reason}   # вход оценкой, но без WARNING: финала
+                                                                            # не было — провайдер не успел сказать
     if ctx.kernel_activity_exists_atomic(agent_id):
         writer.finish(passport, interrupted=True)
     _closed(ctx, agent_id, stamp, passport, context_tokens, interrupted=True)

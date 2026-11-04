@@ -105,6 +105,30 @@ class RightsDeclarationTest(_FeedBuilder):
         self.assertEqual(first['tools'], self.request()['tools'], 'кеш разбора и сборка — байт в байт')
 
 
+class NativeToolsRefusedTest(_FeedBuilder):
+    """ТЗ «Порядок 04.11» §5: сервер отверг запрос с полем `tools` (как llama-server без `--jinja`) — WARNING, этой
+    паре «провайдер, модель» тулы текстом, тот же запрос сразу повторяется; следующий — сразу текстом."""
+    EXTRA = {'reject_tools': True}
+
+    def load_modules(self):
+        load_modules(self.kernel, _module_set(), TABLE)
+
+    async def test_a_refused_tools_field_falls_back_to_text_once_and_for_good(self):
+        self.register_tool('read_file', arguments=(A('path'),))
+        agent = self.quiet_agent()
+        self.add(agent, RIGHT, author=self.root, meta=((AREA_GLOBAL, TYPE, 'tool'),))
+        await self.wake(agent)
+        self.assertEqual(len(self.requests), 2, 'отказ и сразу повтор')
+        self.assertIn('tools', self.request(0))
+        self.assertNotIn('tools', self.request(1))
+        self.assertIn(FORMAT_MARK, self.request(1)['system'], 'тулы — текстом с инструкцией формата')
+        self.assertEqual(len(self.notifications(self.kernel, 'inference.native_tools_refused')), 1)
+        self.add(agent, 'more')
+        await self.settle(agent, 2)
+        self.assertNotIn('tools', self.request())
+        self.assertEqual(len(self.notifications(self.kernel, 'inference.native_tools_refused')), 1, 'сказано раз')
+
+
 class SystemTextDeclarationTest(_FeedBuilder):
     """Тулы текстом в `system` (`tools_placement = system_text`; трассы porridge, ibis, baku 03.11): кроме списка тулов
     модель получает, КАК вызывать, — инструкцию и пример эталонной печатью ядра (тот же формат, что распознаватель
