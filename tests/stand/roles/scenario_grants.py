@@ -96,6 +96,7 @@ class ReadWriteTest(GrantsCase):
 
 class MarkersTest(GrantsCase):
     async def test_rights_on_one_tool_are_addressed_by_markers(self):
+        self.allow_loud('roles.duplicate_tool_right')        # вольное и право навыка на shelf_read — повтор нарочно
         await self.acall('roles_set_tool_grant', self.agent_id, 'shelf_read', READ, 'add')
         await self.acall('roles_set_tool_grant', self.agent_id, 'shelf_read', READ_WIDE, 'add', False,
                          {'skill_name': 'reports'})

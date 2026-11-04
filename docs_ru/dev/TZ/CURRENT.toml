@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # recorder: [record].autostart (письмо головной 04.11)
+area = "modules"
 tz = "smoke_runs"

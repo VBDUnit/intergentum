@@ -202,3 +202,29 @@ class DuplicateRightTest(PacksCase):
         self.put_role('packed.md', role_text('packed', tools='tools:\n@parts/plain.yaml\n  - tool: shelf_lod\n'))
         await self.call_async('roles_set', self.agent_id, 'packed')
         self.assertFalse(self.warned())
+
+
+class IntendedNarrowingTest(PacksCase):
+    """Канон v26.178: повтор права на тул считается и у навыка (источник `skill_name`); не считается только право с
+    меткой `grant_intended_narrowing` — задуманное сужение (её ставит модуль, который кладёт такое право)."""
+    CODE = 'roles.duplicate_tool_right'
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.put_role('main.md', role_text('main', tools='tools:\n  - tool: shelf_plain\n'))
+        await self.call_async('roles_set', self.agent_id, 'main')
+
+    def warned(self):
+        return self.notifications(self.kernel, code=self.CODE)
+
+    async def test_a_skill_right_repeating_the_role_is_a_warning(self):
+        self.allow_loud(self.CODE)
+        await self.call_async('roles_set_tool_grant', self.agent_id, 'shelf_plain', {'tool': 'shelf_plain'}, 'upsert',
+                              False, (('skill_name', 'reports'),))
+        [warning] = self.warned()
+        self.assertIn('skill reports', str(warning.payload))
+
+    async def test_an_intended_narrowing_is_silent(self):
+        await self.call_async('roles_set_tool_grant', self.agent_id, 'shelf_plain', {'tool': 'shelf_plain'}, 'upsert',
+                              False, (('skill_name', 'reports'), ('grant_intended_narrowing', True)))
+        self.assertFalse(self.warned())
