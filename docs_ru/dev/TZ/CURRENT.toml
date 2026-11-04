@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "kernel"                                   # read_protected: перечитывание со сверкой хеша, потолок 16 МиБ (04.11)
-tz = "fs_read_protected"
+area = "modules"                                  # шрифты: потолок модулей (04.11)
+tz = "modules_web_access"
