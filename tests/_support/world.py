@@ -251,6 +251,16 @@ def hard_link(source, link):
     os.link(source, link)
 
 
+def can_make_fifo():
+    """Есть ли на этой ОС именованные каналы (`os.mkfifo`)."""
+    return hasattr(os, 'mkfifo')
+
+
+def make_fifo(path):
+    """Именованный канал (`os.mkfifo`)."""
+    os.mkfifo(path)
+
+
 def process_nice(pid):
     """Значение `nice` процесса (`os.getpriority`, POSIX)."""
     return os.getpriority(os.PRIO_PROCESS, pid)

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "microdocx"
-version = "1.2.3"
-source_repo = "поставка семейства microdoc 1.2.3, 04.11"
+version = "1.2.4"
+source_repo = "поставка семейства microdoc 1.2.4, 04.11"
 source_commit = ""
 status = "ready"
 mirrors = []

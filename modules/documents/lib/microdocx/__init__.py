@@ -545,6 +545,20 @@ def percent_decode(text):
     return out.decode("utf-8", "replace")
 
 
+def wml_page_field(cached="1"):
+    """Поле номера страницы WordprocessingML (§17.16.18) — прогоны абзаца:
+    begin, инструкция PAGE, separate, ЗАПАСЁННОЕ значение, end. Без
+    separate и значения Word показывает код поля «{ PAGE }», пока его не
+    обновят; запасённое значение — то, что Word видит до пересчёта (свой
+    номер он ставит сам на каждой странице, отрисовка — тоже). Одно
+    представление на семейство: microooxml и microdocx."""
+    return ('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+            '<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>'
+            '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+            '<w:r><w:t>%s</w:t></w:r>'
+            '<w:r><w:fldChar w:fldCharType="end"/></w:r>' % xml_escape(cached))
+
+
 def short_int(raw, maxlen=20):
     """`int(str(raw).strip())` с проверкой ШИРИНЫ ПОЛЯ по схеме (канон §25).
 
@@ -4550,13 +4564,9 @@ def _page_number_part(st):
            '<w:%s xmlns:w="http://schemas.openxmlformats.org/'
            'wordprocessingml/2006/main"><w:p><w:pPr><w:jc w:val="center"/>'
            '<w:ind w:firstLine="0"/></w:pPr>'
-           # составное поле БЕЗ запасённого значения — как у microooxml (одно
-           # представление в семействе); fldSimple с запасённым «1» наша
-           # отрисовка показывала как есть на КАЖДОЙ странице
-           '<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
-           '<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>'
-           '<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:%s>'
-           % (tag, tag))
+           # составное поле с запасённым значением — одно представление в
+           # семействе (core_helpers.wml_page_field)
+           '%s</w:p></w:%s>' % (tag, wml_page_field(), tag))
     return part, xml
 
 
@@ -4608,7 +4618,9 @@ def _numbering_xml():
                      '<w:pPr><w:ind w:left="%d" w:hanging="360"/></w:pPr></w:lvl>'
                      % (il, fmt, text_fn(il), ind))
         return "".join(s)
-    bullet = lvls("bullet", lambda il: "\uf0b7")
+    # «•» самим Юникодом: U+F0B7 — код шрифта Symbol, и без rFonts Symbol
+    # у уровня Word рисует на его месте пустой квадрат
+    bullet = lvls("bullet", lambda il: "\u2022")
     decimal = lvls("decimal", lambda il: "%%%d." % (il + 1))
     return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'

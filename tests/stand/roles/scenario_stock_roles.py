@@ -2,8 +2,9 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд модуля ролей, часть «стоковые роли» (навык `roles` §11–§12): стоковая роль `concierge` — файл роли по
 формату; права — ровно на тулы консьержа, у каждого права ограничены все аргументы тула (имена — по регистрациям
-тулов); каждое ограничение — дерево движка ядра; конвенция ролей соблюдена (узнать родителя, писать предку и
-потомку). Консьерж модель субагентам не выбирает: `provider`, `model`, `generation_params` у него не разрешены."""
+тулов); каждое ограничение — дерево движка ядра; писать консьерж может только вниз — межкомнатным близнецом (решения
+владельца 04.11: он верхняя роль, родитель — окно интерфейса; близнец покрывает обычный тул). Конвенцию ролей судит
+линтер ролей и навыков (`tests/lint/test_role_convention.py`). Консьерж модель субагентам не выбирает: `provider`, `model`, `generation_params` у него не разрешены."""
 import os
 
 from tests.stand.roles._support import SOURCE_DIR, RolesStandCase
@@ -15,9 +16,7 @@ CONCIERGE = os.path.join(SOURCE_DIR, '.roles', 'concierge.md')
 EXPECTED = {
     'create_agent': {'role', 'task', 'attachments', 'additional_roles'},
     'create_agent_room': {'role', 'task', 'attachments', 'additional_roles', 'isolation'},
-    'send_message': {'target_activity_id', 'text', 'chunks', 'variants'},
     'send_message_interroom': {'target_activity_id', 'text', 'chunks', 'variants', 'wait_ack_sec'},
-    'get_alive_parent_id': {'agents', 'tools'},
     'list_descendants': {'max_generations', 'agents', 'tools', 'rooms'},
     'ask_user': {'question', 'variants'},
     'finish_task': {'answer'},
@@ -72,31 +71,30 @@ class ConciergeRoleTest(RolesStandCase):
                                                                         strict=True)
                     self.assertEqual(tree.issues, (), f'{right["tool"]}.{name}: {tree.issues}')
 
-    async def test_convention_up_and_down(self):
+    async def test_writes_only_down_with_the_twin(self):
         rights = {right['tool']: right for right in self.role().tools}
-        up_and_down = rights['send_message']['arguments']['target_activity_id']['constraint']
-        self.assertIn('activity.is_ancestor_of_caller', up_and_down)
-        self.assertIn('activity.is_descendant_of_caller', up_and_down)
         into_rooms = rights['send_message_interroom']['arguments']['target_activity_id']['constraint']
         self.assertIn('activity.is_descendant_of_caller', into_rooms)
+        self.assertNotIn('activity.is_ancestor_of_caller', into_rooms, 'предок консьержа — окно: писать ему незачем')
         self.assertIn('across_rooms: true', into_rooms, 'субагент в своей комнате — сквозь комнаты, только вниз')
-        self.assertIn('get_alive_parent_id', rights)
+        self.assertNotIn('send_message', rights, 'близнец покрывает обычный тул')
+        self.assertNotIn('get_alive_parent_id', rights, 'верхняя роль: родитель — окно интерфейса, не агент')
 
-    async def test_builds_without_a_convention_warning(self):
+    async def test_builds(self):
         # Стенд перед каждым тестом очищает `.roles` модуля ролей — стоковая роль кладётся туда, как в поставке. Базовых
         # тулов и инференса на стенде нет: о праве на незарегистрированный тул модуль ролей честно предупреждает.
         self.allow_loud('roles.unknown_tool_in_role')
         with open(CONCIERGE, encoding='utf-8') as stream:
             self.put_role('concierge.md', stream.read(), folder=self.own_shelf)
-        await self.call_async('roles_build', 'concierge')
-        loud = [n.payload for n in self.notifications(self.kernel, code='roles.convention')]
-        self.assertEqual(loud, [], str(loud)[:1500])
+        self.assertTrue(await self.call_async('roles_build', 'concierge'))
 
 
 SKILL_AUTHOR = os.path.join(SOURCE_DIR, '.roles', 'skill_author.md')
 #: Обязательные строки мира (ТЗ контракта вызова §6, решения владельца 03.11) — проза ролей, пробелы схлопнуты.
 END_OF_TURN = ('A reply of yours without a tool call ends your turn: you sleep until a new message comes. To an agent '
                'you speak only with send_message; plain text is seen by the human only.')
+#: У роли, у которой есть только межкомнатный близнец (навык `roles` §4), — его имя.
+END_OF_TURN_TWIN = END_OF_TURN.replace('send_message;', 'send_message_interroom;')
 SENDER = 'A message from another agent starts with "From: <id>"; a message without it is from the human.'
 MOUNTS = ('/mnt/feed — attachments of the feed that called you, read only; /mnt/results — what you put there comes '
           'back to you as an attachment; /mnt/temp — vanishes together with the tool call.')
@@ -117,7 +115,7 @@ class StockProseTest(RolesStandCase):
 
     async def test_concierge_knows_the_world(self):
         prose = self.prose(CONCIERGE)
-        for line in (END_OF_TURN, SENDER, MOUNTS, '## Status', '## Evidence', '## Artifacts'):
+        for line in (END_OF_TURN_TWIN, SENDER, MOUNTS, '## Status', '## Evidence', '## Artifacts'):
             self.assertIn(line, prose)
         for key in OLD_REPORT_KEYS:
             self.assertNotIn(key, prose)
