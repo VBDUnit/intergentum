@@ -332,24 +332,34 @@ def _text(value):
     return getattr(value, 'value', value)
 
 
+#: Тул интерфейса: его активность в мире кадра — окну gui есть куда сесть после «Вернуться сюда» (gui пересаживает окно
+#: на GUI-активность записи, `modules/gui/handlers/reseat.py`; решение владельца 04.11 — узнавать по имени тула).
+GUI_TOOL = 'launch_gui'
+
+
 def activities_delta(kind, records):
-    """Из записей кадра: I → `(все активности,)`; P → `(родились, умерли)` — множества id текстом. Активности дочерних
-    миров (вложенные кадры) не разбираются: окно gui смотрит свой мир."""
+    """Из записей кадра: I → `(все активности, активности интерфейса)`; P → `(родились, умерли, родились из них —
+    интерфейса)` — множества id текстом. Активности дочерних миров (вложенные кадры) не разбираются: окно gui смотрит
+    свой мир."""
     if kind == FRAME_I:
-        return (frozenset(_text(record.fields[1]) for record in records
-                          if getattr(record, 'label', None) == frame_records.LABEL_ACTIVITY),)
-    born, gone = set(), set()
+        found = [record for record in records if getattr(record, 'label', None) == frame_records.LABEL_ACTIVITY]
+        return (frozenset(_text(record.fields[1]) for record in found),
+                frozenset(_text(record.fields[1]) for record in found if record.fields[5] == GUI_TOOL))
+    born, gone, interfaces = set(), set(), set()
     for record in records:
         label = getattr(record, 'label', None)
         if label == frame_records.LABEL_ACTIVITY_CREATED:
-            identifier = _text(frame_records.activity_of(record).fields[1])
+            activity = frame_records.activity_of(record)
+            identifier = _text(activity.fields[1])
             born.add(identifier)
             gone.discard(identifier)
+            if activity.fields[5] == GUI_TOOL:
+                interfaces.add(identifier)
         elif label == frame_records.LABEL_ACTIVITY_REMOVED:
             identifier = _text(record.fields[1])
             gone.add(identifier)
             born.discard(identifier)
-    return frozenset(born), frozenset(gone)
+    return frozenset(born), frozenset(gone), frozenset(interfaces)
 
 
 async def _delta(index, entry):
@@ -359,15 +369,18 @@ async def _delta(index, entry):
     return entry.delta
 
 
-async def activity_exists(index, position, activity_id):
-    """Была ли активность в мире кадра позиции: I группы + рождения и смерти P до позиции. Только справка."""
+async def interface_exists(index, position):
+    """Была ли в мире кадра позиции хоть одна активность интерфейса (тул `launch_gui`): I группы + рождения и смерти P
+    до позиции. Только справка фронтенду."""
     start = index.group(position)
     if start is None:
         return False
     entries = index.snapshot()
-    alive = set((await _delta(index, entries[start]))[0])
+    first = await _delta(index, entries[start])
+    alive, interfaces = set(first[0]), set(first[1])
     for entry in entries[start + 1:position + 1]:
-        born, gone = await _delta(index, entry)
+        born, gone, born_interfaces = await _delta(index, entry)
         alive -= gone
         alive |= born
-    return activity_id in alive
+        interfaces |= born_interfaces
+    return bool(alive & interfaces)
