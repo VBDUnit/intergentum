@@ -43,7 +43,7 @@ class LinksCase(StreamCase):
 
 
 class PulseTest(LinksCase):
-    async def test_message_with_target_pulses_at_birth(self):
+    async def test_message_with_target_pulses_on_delivery(self):
         self.launch(self.a, 'send_message', (('target_activity_id', self.b.value), ('text', 'hi')))
         expected = {'from': self.a.value, 'to': self.b.value, 'tool': 'send_message'}
         self.assertTrue(await self.until(lambda: expected in self.notices('pulse')), self.notices('pulse'))
@@ -139,6 +139,21 @@ class TargetsTest(ReachCase):
         _, _, _, value = await self.intent('message_targets', activities=[self.a.value, self.b.value])
         self.assertIn(self.b.value, value['rights'][self.a.value]['targets'])
         self.assertEqual(value['rights'][self.b.value], {'targets': [], 'cross': []}, 'без прав — никому')
+
+    async def test_nested_room_residents_are_candidates(self):
+        """Зона — комната окна и вложенные в неё (решение владельца 04.11): жилец вложенной комнаты — адресат `cross`;
+        кеш зоны собирается заново при рождении комнаты, агенты вложенных комнат — в счёте зоны."""
+        with as_module('tester'):
+            nested = self.kernel.activities.kernel_create_agent_room_atomic(self.a, AgentActivityParams())
+            inner = self.kernel.activities.kernel_get_activity_atomic(nested).root_id
+        self.grant(self.a, 'send_message_interroom', ('target_activity_id', 'text', 'chunks'))
+        server = next(iter(self.state.SERVERS.values_snapshot()))
+        self.assertTrue(await self.until(lambda: inner in server.zone.ids()), 'событие «комната родилась» дошло')
+        _, _, _, value = await self.intent('message_targets', activities=[self.a.value])
+        self.assertIn(inner.value, value['rights'][self.a.value]['cross'], value)
+        self.assertEqual(server.agents_in_zone(), 3, 'a, b и агент вложенной комнаты')
+        candidates = server.zone.candidates()
+        self.assertIs(server.zone.candidates(), candidates, 'набор не менялся — тот же кортеж, без новых выделений')
 
     async def test_out_of_zone_is_refused(self):
         other_room, _ = self.room(self.kernel)

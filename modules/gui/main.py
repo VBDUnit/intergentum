@@ -62,6 +62,9 @@ TOOL_ACTIVITY_CREATED = 'after_kernel_create_tool_activity_atomic'
 ACTIVITY_DELETED = 'after_kernel_delete_activity_atomic'
 ROOM_DELETED = 'after_kernel_delete_room_long_atomic'
 AGENT_CREATED = 'after_kernel_create_agent_activity_atomic'
+#: Рождение комнаты (своей, из снимка, по заказу) — кеш жителей зоны собирается заново (`server/zone.py`).
+ROOM_CREATED = ('after_kernel_create_agent_room_atomic', 'after_kernel_create_tool_room_atomic',
+                'after_kernel_create_launched_room_atomic')
 
 
 def _subscriptions(ctx):
@@ -81,6 +84,7 @@ def _subscriptions(ctx):
         ctx.kernel_subscribe_atomic(ACTIVITY_DELETED, links.on_activity_deleted, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(ROOM_DELETED, links.on_room_deleted, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(AGENT_CREATED, links.on_agent_created, FORM_ASYNC_TASK),
+        *(ctx.kernel_subscribe_atomic(event, links.on_room_created, FORM_ASYNC_TASK) for event in ROOM_CREATED),
         ctx.kernel_subscribe_atomic(caption.EVENT, caption.on_activity_meta_changed, FORM_SYNC),
         *(ctx.kernel_subscribe_atomic(event, ask.on_message_added, FORM_SYNC, 0) for event in MESSAGE_ADDED_EVENTS))
 

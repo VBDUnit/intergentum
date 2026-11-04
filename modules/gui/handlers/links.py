@@ -5,9 +5,10 @@
 Модуль один раз на процесс смотрит рождение и смерть инструментальных активностей (асинхронные подписки ядра) и
 спрашивает у модуля-владельца тула, связь ли это (`get_tool_link_semantics`, конвенция 060, по обязательной
 процедуре; ответ, в том числе «нет функции», кешируется по имени тула — горячей загрузки модулей нет):
-- **сообщение с адресатом в аргументах** — импульс `pulse {from, to, tool}` сразу при рождении;
-- **сообщение без адресата в аргументах** (тул находит его сам) — по факту доставки, когда тул кончился: ближайший
-  предок вызвавшего внутри его комнаты, в чьей ленте появилось новое сообщение от вызвавшего;
+- **сообщение** — импульс `pulse {from, to, tool}` по факту доставки, когда тул кончился: адресат (из аргументов, а
+  если тул находит его сам — ближайший предок вызвавшего внутри его комнаты), в чьей ленте появилось новое сообщение
+  от вызвавшего. Отказанный вызов (адресат вне комнаты, нет прав) письма не оставил — импульса нет (решение владельца
+  04.11: раньше импульс с адресатом в аргументах шёл сразу при рождении — и к тем, кому письмо так и не дошло);
 - **ожидание** — `wait {tool, from, target, on: true}` при рождении, `on: false` при смерти; при подключении окна —
   личное `waits` со всеми текущими ожиданиями зоны.
 
@@ -16,7 +17,7 @@
 Права изменились — событие модуля ролей `grants_changed` (конвенция 060, по обязательной процедуре): уведомление
 `grants_changed {activity}` серверам, в чьей зоне эта активность; фронтенд переспрашивает адресатов.
 
-Память — текущие ожидания и письма без адресата, `{инструментальная → запись}`: восстановима наблюдением, в снимок не
+Память — текущие ожидания и письма в пути, `{инструментальная → запись}`: восстановима наблюдением, в снимок не
 едет; на «все модули загружены» и после вливания снимка — обход живых исполнений тулов.
 
 Порядок обработчиков. Оба — задачи одного цикла и между проверкой и записью не уступают управление; но тул может
@@ -43,6 +44,7 @@ UNSUBSCRIBE_GRANTS = 'unsubscribe_grants_changed_event_async'
 MESSAGE = 'message'
 WAIT = 'wait'
 AGENT = 'agent'
+TOOL = 'tool'
 ACTIVITY_KINDS = (AgentActivityId, ToolActivityId, RoomId)
 #: Сколько последних показанных писем помнить (защита от повторного импульса по старому письму).
 SEEN_MAX = 4096
@@ -65,8 +67,8 @@ class Wait:
 
 @dataclasses.dataclass(frozen=True)
 class Letter:
-    """Письмо без адресата в аргументах: кто пишет и кому оно может достаться (предки внутри комнаты, ближайший
-    первым)."""
+    """Письмо: кто пишет и кому оно может достаться — адресат из аргументов или предки внутри комнаты, ближайший
+    первым."""
     tool: str
     source: Identifier
     room: Identifier | None
@@ -146,12 +148,8 @@ class LinkWatch:
                 self._waits.set(activity_id, wait)
                 self.spread('wait', wait.value(on=True), (wait.room, wait.target_room))
             return
-        if target is not None:
-            self.spread('pulse', {'from': source.value, 'to': target.value, 'tool': tool_name},
-                         (room, self.room_of(target)))
-            return
-        if meaning['target_argument'] is None:
-            letter = Letter(tool_name, source, room, self._ancestors(source, room))
+        if target is not None or meaning['target_argument'] is None:
+            letter = Letter(tool_name, source, room, (target,) if target is not None else self._ancestors(source, room))
             if alive:
                 self._letters.set(activity_id, letter)
             else:
@@ -184,7 +182,7 @@ class LinkWatch:
                 if message.author == letter.source and message.id not in self._seen_set:
                     self._remember(message.id)
                     self.spread('pulse', {'from': letter.source.value, 'to': ancestor.value, 'tool': letter.tool},
-                                 (letter.room,))
+                                 (letter.room, self.room_of(ancestor)))
                     return
 
     def _remember(self, message_id):
@@ -242,7 +240,14 @@ def watch():
     return state.LINKS
 
 
+def _zones(apply):
+    """Кеш жителей зоны (`server/zone.py`) у каждого живого сервера."""
+    for server in state.SERVERS.values_snapshot():
+        apply(server.zone)
+
+
 async def on_tool_activity_created(payload):
+    _zones(lambda zone: zone.born(payload.activity_id, payload.room_id, TOOL))
     params = payload.params
     try:
         owner = state.CTX.kernel_get_tool_info_atomic(params.tool_name).owner
@@ -253,6 +258,7 @@ async def on_tool_activity_created(payload):
 
 
 async def on_activity_deleted(payload):
+    _zones(lambda zone: zone.gone(payload.activity_id))
     if state.LINKS is not None:
         state.LINKS.tool_gone(payload.activity_id)
     if payload.kind == AGENT:
@@ -260,7 +266,13 @@ async def on_activity_deleted(payload):
 
 
 async def on_agent_created(payload):
+    _zones(lambda zone: zone.born(payload.activity_id, payload.room_id, AGENT))
     _agents_changed(payload.room_id)
+
+
+async def on_room_created(payload):
+    """Родилась комната (своя, из снимка, по заказу): её жильцов кеш зоны соберёт заново."""
+    _zones(lambda zone: zone.invalidate())
 
 
 def _agents_changed(room_id):
@@ -271,13 +283,15 @@ def _agents_changed(room_id):
 
 
 async def on_room_deleted(payload):
-    """Комната снесена целиком: записи активностей, которых больше нет, закрываются."""
+    """Комната снесена целиком: записи активностей, которых больше нет, закрываются; кеш зоны — заново."""
+    _zones(lambda zone: zone.invalidate())
     if state.LINKS is not None:
         state.LINKS.prune()
 
 
 async def on_rebuild(payload):
     """«Снимок влит» — память заново по живым."""
+    _zones(lambda zone: zone.invalidate())
     watch().rebuild()
 
 
