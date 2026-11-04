@@ -12,7 +12,7 @@ from kernel.entities.meta import AREA_GLOBAL
 from kernel.events import FORM_SYNC
 from kernel.tools import ToolArgument
 from tests._support.waiting import wait_until_async
-from tests.stand.recognizer._support import RecognizerStandCase, TESTER, A, as_module
+from tests.stand.recognizer._support import RecognizerStandCase, TESTER, A, as_activity, as_module
 
 CALL = '<tool_call>{{"name": "{name}", "arguments": {args}}}</tool_call>'
 STARTS = 'constraint: |\n      assert: str.starts_with\n      prefix: {prefix}\n'
@@ -287,3 +287,93 @@ class CallerTest(CheckCase):
         await self.finished()
         self.assertEqual(self.started, [{'path': 'a.txt'}])
         self.assertEqual(set(seen), {self.agent_id}, 'вызывающий — агент, написавший вызов')
+
+
+class TextNamesAttachedTest(CheckCase):
+    """Утверждение `recognizer.text_names_attached` (канон v26.177, арх модуля §11; ТЗ «finish_task возвращает
+    вложения» §1а): имя вложения в тексте — только вместе с ним в `attachments`. Ищется тем же поиском по видимому
+    имени, что у аргументов-вложений: лента вызывающего и родословная в пределах комнаты; чужая комната — не вложение.
+    `uses: [attachments]` при непереданном необязательном аргументе без умолчания — не отказ: ключа в корне нет."""
+    ANSWER = ('uses:\n      - attachments\n    constraint: |\n      assert: bool.all\n      inners:\n'
+              '        - assert: recognizer.text_names_attached\n        - assert: dict.value_asserts\n'
+              '          key: value\n          inner:\n            assert: str.length_in_range\n            min: 1\n            max: 1992\n')
+    FILES = 'constraint: |\n      assert: chunk.each_asserts\n      min: 1\n      max: 9\n      inner:\n' \
+            '        assert: const.true\n'
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+
+        async def body(**kwargs):
+            self.started.append(kwargs)
+            return 'done'
+        self.register_tool('deliver', body, arguments=(A('answer', optional=True),
+                                                       A('attachments', 'chunks', optional=True)))
+        self.grant(self.agent_id, 'deliver', argument('answer', self.ANSWER), argument('attachments', self.FILES))
+
+    def attach(self, activity_id, text='отчёт'):
+        from kernel.entities.chunks import TextChunk
+        from kernel.entities.message import Message
+        message = Message((TextChunk(text, extension='txt'),), author=self.root)
+        with as_module(TESTER):
+            self.acts.kernel_add_message_atomic(activity_id, message)
+        return message.chunks_non_atomic()[0].visible_name
+
+    async def deliver(self, args):
+        self.say(self.agent_id, call('deliver', args))
+        await self.finished()
+
+    async def test_named_and_attached_passes(self):
+        name = self.attach(self.agent_id)
+        await self.deliver('{"answer": "готово: %s", "attachments": "%s"}' % (name, name))
+        self.assertEqual(len(self.started), 1, self.explained)
+        self.assertEqual(self.started[0]['answer'], f'готово: {name}')
+
+    async def test_named_but_not_attached_refuses(self):
+        name = self.attach(self.agent_id)
+        await self.deliver('{"answer": "готово: %s"}' % name)
+        self.assertEqual(self.started, [])
+        self.assertIn(name, self.explained[0])
+        self.assertIn('attachments', self.explained[0])
+
+    async def test_one_attached_another_named_refuses(self):
+        first, second = self.attach(self.agent_id, 'один'), self.attach(self.agent_id, 'два')
+        await self.deliver('{"answer": "%s и %s", "attachments": "%s"}' % (first, second, first))
+        self.assertEqual(self.started, [])
+        self.assertIn(second, self.explained[0])
+
+    async def test_an_ancestor_attachment_is_found(self):
+        from kernel.entities.activity import AgentActivityParams
+        with as_activity(TESTER, self.agent_id, self.room_id):
+            child = self.acts.kernel_create_agent_activity_atomic(self.room_id, AgentActivityParams(()))
+        self.grant(child, 'deliver', argument('answer', self.ANSWER), argument('attachments', self.FILES))
+        name = self.attach(self.agent_id)
+        self.say(child, call('deliver', '{"answer": "вот %s"}' % name))
+        await self.finished()
+        self.assertEqual(self.started, [], 'вложение предка в пределах комнаты — вложение')
+        self.assertIn(name, self.explained[0])
+
+    async def test_a_name_from_another_room_is_not_an_attachment(self):
+        other_room, _other_root = self.room(self.kernel)
+        name = self.attach(self.agent(other_room))
+        await self.deliver('{"answer": "вот %s"}' % name)
+        self.assertEqual(len(self.started), 1, self.explained)
+
+    async def test_file_like_words_without_attachments_pass(self):
+        await self.deliver('{"answer": "поправил file.py до v1.2, см. docs/readme.md."}')
+        self.assertEqual(len(self.started), 1, self.explained)
+        self.assertNotIn('attachments', self.started[0], 'непереданный аргумент тело не получает')
+
+    async def test_backticks_and_a_sentence_end_are_cut(self):
+        for wrap in ('`{}`', '{}.', '«{}»,'):
+            with self.subTest(wrap=wrap):
+                self.started.clear()
+                self.explained.clear()
+                name = self.attach(self.agent_id)
+                await self.deliver('{"answer": "файл %s"}' % wrap.format(name))
+                self.assertEqual(self.started, [])
+                self.assertIn(name, self.explained[0])
+
+    async def test_registered_as_sync(self):
+        [found] = [item for item in self.kernel.rules.kernel_get_assertions_atomic()
+                   if item.name == 'recognizer.text_names_attached']
+        self.assertTrue(found.sync_allowed)

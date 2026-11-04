@@ -33,7 +33,7 @@ class RoleFile:
     prose: str
 
 
-def _split(text):
+def split(text):
     """Текст → (шапка, проза)."""
     lines = text.splitlines(keepends=True)
     if not lines or lines[0].rstrip('\r\n') != FENCE:
@@ -90,7 +90,7 @@ def parse(ctx, text):
     """Текст файла роли → `RoleFile`; не роль — `RoleFileError` с причиной."""
     if not isinstance(text, str):
         raise RoleFileError('файл роли — текст')
-    head, prose = _split(text)
+    head, prose = split(text)
     try:
         documents = ctx.kernel_parse_strict_yaml_non_atomic(head)
     except ValueError as error:

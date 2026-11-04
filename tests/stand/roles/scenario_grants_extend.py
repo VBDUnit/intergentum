@@ -131,6 +131,7 @@ class ExtendValueTest(ExtendCase):
         self.assertTrue(self.allowed(self.child, '/data/own/a'))
 
     async def test_the_role_right_of_the_ancestor_is_extended_too(self):
+        self.allow_loud('roles.duplicate_tool_right')        # у предка вольное право и роль на shelf_read — нарочно
         tools = ('tools:\n  - tool: shelf_read\n    arguments:\n      path:\n        constraint: |\n'
                  '          assert: str.starts_with\n          prefix: /role\n      mode:\n        constraint: |\n'
                  '          assert: const.true\n')

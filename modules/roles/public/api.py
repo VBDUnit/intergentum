@@ -5,7 +5,7 @@
 Функции имени — атомарно-быстрые и чистые (разбор короткой строки): соседям не нужно ни считать точки в имени роли
 самим, ни знать конвенцию. `roles_list` — асинхронная: поиск читает диск при каждом вызове."""
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
-from modules.roles import catalog, extend, grants, install, names, rolefile, state
+from modules.roles import catalog, extend, grants, install, names, packs, rolefile, state
 from modules.roles.public import describe, gui
 from modules.roles.build import assemble
 from modules.roles.build import rights as rights_texts
@@ -60,6 +60,15 @@ def roles_check_rights(rights, deny=()):
     return rights_texts.problems(state.CTX, rights, deny)
 
 
+async def roles_expand_rights_packs(text, path):
+    """Текст с секциями `tools:` / `deny:` и директивами пачек прав (блок `tool-grants` навыка) → он же с развёрнутыми
+    пачками; `path` — абсолютный путь файла, где стоят директивы (база путей и правило источника); пачка не по
+    правилам — `ValueError` с путём пачки (ТЗ «Пачки прав» §5: правила одни с ролями, у модуля ролей)."""
+    if not isinstance(text, str) or not isinstance(path, str) or not path:
+        raise ValueError('text — строка, path — абсолютный путь файла')
+    return await packs.expand_async(state.CTX, text, path)
+
+
 async def roles_set(activity_id, role, params=None, additional_roles=None):
     """Собрать роль (с доп-ролями) и поставить её активности одной операцией ядра → `(имя, путь)`."""
     installed = await install.set_async(state.CTX, activity_id, role, params, additional=additional_roles or ())
@@ -109,6 +118,10 @@ FUNCTIONS = (
      'Проверить права в формате секции tools: файла роли и запреты (имена тулов), ничего не собирая: кортеж изъянов '
      'по-английски (форма, нет тула, обязательный аргумент без ограничения, дерево не загружается, нет аргумента), '
      'пустой — годны.'),
+    ('roles_expand_rights_packs', roles_expand_rights_packs, FUNCTION_ASYNC,
+     'Развернуть пачки прав (строки «@путь» с первой колонки в секциях tools: и deny:) в тексте блока прав навыка: '
+     'path — абсолютный путь файла с директивами; пачка — из папки модуля этого файла или критического; ошибка — '
+     'ValueError с путём пачки. Одна правда о правилах пачек — у модуля ролей.'),
     ('roles_set', roles_set, FUNCTION_ASYNC,
      'Собрать роль (имя или абсолютный путь в папке модуля) и поставить её активности одной атомарной операцией: '
      'все сообщения прежней роли (и её доп-ролей) заменяются набором; additional_roles — доп-роли (только права '

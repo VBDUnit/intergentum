@@ -3,11 +3,13 @@
 """Тулы и публичные функции инференса на стенде (арх инференса §7, §8, §7.4, §7.5): пять тулов в реестре с группами и
 таймаутами, ответы диагностических тулов, `open_attachment` по видимой форме чанка (своя лента, родословная, префикс
 `/mnt/feed`), прерывание генерации снаружи без ретрая, сведения о бюджете провайдера, запечатление уровня экономии."""
+import asyncio
+
 from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.entities.message import Message
 from kernel.entities.activity import AgentActivityParams
-from tests.stand.inference._support import InferenceStandCase, MODULE, TESTER, as_activity, as_module
+from tests.stand.inference._support import InferenceStandCase, MODULE, RECOGNIZER, TESTER, as_activity, as_module
 
 TOOLS = ('finish_task', 'open_attachment', 'get_inference_info', 'get_context_length', 'count_tokens',
          'get_generation_stats')
@@ -218,3 +220,100 @@ class EconomyDefaultTest(ToolsStandCase):
             level, _source = self.kernel.modules.kernel_call_module_function_non_atomic(
                 MODULE, 'inference_get_effective', agent)['economy_level']
         self.assertEqual(level, 0, 'локальный провайдер без своего уровня — economy_default_local')
+
+
+class FinishTaskAttachmentsTest(ToolsStandCase):
+    """`finish_task` с вложениями (канон v26.176, ТЗ `TZ_finish_task_attachments`): аргумент `attachments` вида `chunks`;
+    тело возвращает текст и следом чанки — пересылка доставит последнее сообщение агента эмиттеру вместе с вложениями.
+    Только `attachments` — текст «как без ответа» (копия с пометкой), затем чанки; пустого набора чанков ядро не
+    пропускает."""
+
+    def child(self):
+        with as_activity(TESTER, self.root, self.room_id):
+            return self.acts.kernel_create_agent_activity_atomic(self.room_id, AgentActivityParams())
+
+    def picture(self, agent):
+        with as_module(TESTER):
+            chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'\x89PNG\r\n\x1a\n' + bytes(64),
+                                                                           type_hint='image/png', extension='png')
+            self.acts.kernel_add_message_atomic(agent, Message((TextChunk('made it'), chunk), author=agent))
+        return chunk
+
+    async def finish(self, agent, arguments):
+        """Позвать `finish_task` агента и дождаться, пока пересылка (заглушка стенда) положит его последнее сообщение
+        в слот эмиттера → чанки этого сообщения."""
+        self.put_slot(self.root, agent, tool='create_agent')
+        tool = self.launch(agent, 'finish_task', arguments)
+        self.put_slot(agent, tool, tool='finish_task')
+
+        def delivered():
+            found = [m for m in self.feed(self.root) if m.author == agent and self.meta_of(m).get('answer') is True
+                     and m.chunks]
+            return found[0].chunks if found else None
+        self.assertTrue(await self.wait_for(lambda: delivered() is not None, 5.0), self.dump(self.root))
+        return delivered()
+
+    async def test_attachments_is_an_optional_chunks_argument(self):
+        info = self.kernel.tools.kernel_get_tool_info_atomic('finish_task')
+        arguments = {argument.name: argument for argument in info.arguments}
+        self.assertEqual(set(arguments), {'answer', 'attachments'})
+        self.assertEqual(arguments['attachments'].kind, 'chunks')
+        self.assertTrue(arguments['attachments'].optional)
+        self.assertIn('attachments', info.description['en'])
+
+    async def test_answer_and_attachments_reach_the_emitter(self):
+        agent = self.child()
+        chunk = self.picture(agent)
+        chunks = await self.finish(agent, (('answer', 'done'), ('attachments', (chunk,))))
+        self.assertEqual([getattr(item, 'text', None) for item in chunks], ['done', None])
+        self.assertEqual(chunks[1].body_token, chunk.body_token, 'тот же блок, по ссылке')
+
+    async def test_only_attachments_is_the_copy_and_then_the_chunks(self):
+        agent = self.child()
+        chunk = self.picture(agent)
+        chunks = await self.finish(agent, (('attachments', (chunk,)),))
+        self.assertTrue(chunks[0].text.startswith('The agent finished its work'), chunks[0].text)
+        self.assertEqual(chunks[-1].body_token, chunk.body_token)
+
+    async def test_only_answer_is_the_echo(self):
+        agent = self.child()
+        chunks = await self.finish(agent, (('answer', 'just words'),))
+        self.assertEqual([item.text for item in chunks], ['just words'])
+
+
+class FinishTaskRefusedTest(ToolsStandCase):
+    """Агент завершается, только если тело `finish_task` отработало (решение владельца 04.11, вариант (а)): тело ставит
+    метку в мете своей активности; слот без метки — отказ проверки перед запуском или ошибка тела — обычный ответ, агент
+    жив и видит причину."""
+
+    child = FinishTaskAttachmentsTest.child
+
+    async def fill(self, agent, launch_check):
+        from kernel.entities.activity import ToolLaunchParams
+        self.put_slot(self.root, agent, tool='create_agent')
+        with as_module(RECOGNIZER):
+            tool = self.acts.kernel_create_tool_activity_atomic(
+                agent, ToolLaunchParams('finish_task', (('answer', 'done'),), launch_check=launch_check))
+        self.put_slot(agent, tool, tool='finish_task')
+
+        def filled():
+            if not self.acts.kernel_activity_exists_atomic(agent):
+                return True                              # агент уже удалён — слот заполнен и прочитан инференсом
+            return [m for m in self.feed(agent) if m.author == tool and m.chunks]
+        self.assertTrue(await self.wait_for(filled, 5.0))
+        await asyncio.sleep(0.05)
+
+    async def test_a_refused_launch_keeps_the_agent(self):
+        async def refuse():
+            return False
+        agent = self.child()
+        await self.fill(agent, refuse)
+        self.assertTrue(self.acts.kernel_activity_exists_atomic(agent), 'отказ проверки — не завершение агента')
+
+    async def test_a_passed_launch_finishes_the_agent(self):
+        async def allow():
+            return True
+        agent = self.child()
+        await self.fill(agent, allow)
+        exists = self.acts.kernel_activity_exists_atomic
+        self.assertTrue(await self.wait_for(lambda: not exists(agent), 5.0), 'тело отработало — агент завершён')

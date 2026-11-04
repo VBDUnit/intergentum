@@ -25,6 +25,7 @@ from kernel.entities.identifiers import Identifier, IdentifierError
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.modules import FUNCTION_NON_ATOMIC
+from kernel.notifications import SEVERITY_WARNING
 from modules.roles import install, rolefile, state
 from modules.roles.build import assemble
 
@@ -42,6 +43,10 @@ SERVICE_PREFIX = 'roles.'
 MODES = ('add', 'replace', 'upsert')
 #: Повторов «сравнить и записать» при конкуренте: каждый — новый снимок; дальше — честный отказ.
 CAS_ATTEMPTS = 9
+DUPLICATE = 'roles.duplicate_tool_right'
+#: Метка пачки навыка (её ставит модуль навыков): право навыка в подсчёт повторов не идёт.
+SKILL_MARKER = 'skill_name'
+FREE = 'free'
 
 
 @dataclasses.dataclass(frozen=True)
@@ -268,6 +273,7 @@ async def set_tool_grant(activity_id, tool_name, grant_spec, mode, extended=Fals
                 message.generation_atomic(), target, message_id, _message(text, bool(extended), pairs, history),
                 REPLACE_ALL)
         if outcome.applied:
+            warn_duplicates(ctx, target)
             return outcome.result if found is None else found[0]
     raise GrantError(f'право на «{tool_name}»: лента менялась все {CAS_ATTEMPTS} попыток подряд — запись не легла')
 
@@ -276,8 +282,38 @@ def replace_role_pack(ctx, activity_id, messages):
     """Ролевая пачка — тем же слоем (установка роли лежит поверх Grant-API): одной атомарной операцией ядра заменить
     все сообщения с `role_filepath` по всей ленте набором (вместе с пачками навыков под этой ролью); не нашлось —
     положить набор в начало ленты; пустой набор — снять. Вернуть вынутые сообщения."""
-    return ctx.kernel_replace_messages_by_meta_atomic(activity_id, ROLE_PATH_KEY, tuple(messages), False,
-                                                      insert_at=0 if messages else None)
+    removed = ctx.kernel_replace_messages_by_meta_atomic(activity_id, ROLE_PATH_KEY, tuple(messages), False,
+                                                         insert_at=0 if messages else None)
+    if messages:
+        warn_duplicates(ctx, activity_id)
+    return removed
+
+
+def _source(message):
+    own = _own_pairs(message)
+    if own.get(ROLE_PATH_KEY):
+        return f'role {own[ROLE_PATH_KEY]}'
+    return FREE
+
+
+def warn_duplicates(ctx, activity_id):
+    """Повтор тула в ленте (ТЗ `TZ_rights_packs` §4.4): два права (не запреты) на один тул распознаватель пересекает
+    по «И» — право молча сужается. Тул с двумя и более правами → WARNING `roles.duplicate_tool_right` с тулом и
+    источниками (роль — путь файла, вольное — `free`), один раз на (активность, тул, набор источников).
+    Только эта лента: пересечение с правами предков задумано каноном. Право навыка не считается: навык расширяет
+    существующее право, а отдельное ставит, только когда сужение задумано (`load_skill` навыка, арх навыков §7)."""
+    sources = {}
+    for _message_id, message, parsed in _rights(ctx, activity_id):
+        if not parsed['deny'] and not _own_pairs(message).get(SKILL_MARKER):
+            sources.setdefault(parsed['tool'].casefold(), []).append(_source(message))
+    for tool, found in sources.items():
+        if len(found) < 2 or not state.WARNED.try_add((DUPLICATE, activity_id.value, tool, tuple(sorted(found))), True):
+            continue
+        ctx.kernel_notify_atomic(SEVERITY_WARNING, DUPLICATE, {
+            'text': f'в ленте {activity_id.value} {len(found)} права на тул {tool} ({"; ".join(found)}): распознаватель '
+                    f'пересекает их ограничения по «И», и право сужается. Оставьте одно право на тул — роль и её '
+                    f'пачки, доп-роли, навыки и вольные права не должны повторять тул',
+            'activity': activity_id.value, 'tool': tool, 'sources': tuple(found)})
 
 
 def remove_tool_grant(activity_id, tool_name, markers=()):
