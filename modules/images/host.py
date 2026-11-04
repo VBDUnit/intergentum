@@ -68,6 +68,11 @@ class _LibraryLock:
         return False
 
 
+#: Потолок файла шрифта при чтении целиком — со стороны модуля: самые большие системные шрифты (CJK-коллекции .ttc) —
+#: десятки мегабайт. Действует меньшее из этого и потолка ядра `fs_read_protected_max_bytes` (умолчание 16 МиБ).
+FONT_FILE_MAX_BYTES = 64 * 1024 * 1024
+
+
 class ActsWorld:
     """Мир двери шрифтов в процессе системы — синхронными актами `fs.*` по имени (кто их завёл — ядро или модуль работы
     с файлами, затеняющий их, — двери знать не надо). Путь сюда приходит только после проверки двери."""
@@ -96,10 +101,20 @@ class ActsWorld:
         info = self._run(act_names.FS_FILE_INFO_ACT_NAME, path)
         return info.size, int(info.modified.timestamp() * NANOSECONDS)
 
+    def names(self, path):
+        found = self._run(act_names.FS_FILE_LINK_INFO_ACT_NAME, path)
+        if found is None:
+            raise FileNotFoundError(2, 'No such file or directory', path)
+        return found.links
+
     def dir_mtime(self, path):
         return int(self._run(act_names.FS_FILE_INFO_ACT_NAME, path).modified.timestamp() * NANOSECONDS)
 
     def read(self, path, offset=0, size=None):
+        if offset == 0 and size is None:
+            # Файл целиком — защищённым чтением ядра (решение владельца 04.11): проверка «обычный файл» и чтение по
+            # одному дескриптору, окна для подмены файла на FIFO нет. Куски — обычным чтением окна.
+            return bytes(self._run(act_names.FS_BINARY_READ_PROTECTED_ACT_NAME, path, FONT_FILE_MAX_BYTES)['data'])
         return bytes(self._run(act_names.FS_BINARY_READ_ACT_NAME, path, offset, size))
 
 

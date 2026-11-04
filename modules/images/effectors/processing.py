@@ -21,14 +21,14 @@ from modules.images.effectors.common import (CODEC_DURATION, PROCESS_DURATION, I
                                              native_field)
 from modules.images.lib import microimg
 
-# CANON-QUESTION: канон v26.170 (арх images §9) даёт `converter_image_depth` маршрутизируемым и с парами float → 8 и
-# float → 16 у одного входа (`gray32f` → `gray8`/`gray16`, `bgra32f` → `bgra8`/`bgra16`), а «обратно — целые → float»
-# добавляет второй выход целым (`gray8` → `gray16` и → `gray32f`). Гейт ядра (043, решение владельца 28.10): у
-# маршрутизируемого конвертера у входа один выход. Пока объявлены только пары, которые гейт принимает: прежние «8 ↔ 16»
-# и float → 8 бит (по ней маршрутизатор ведёт float-сырьё к кодировщикам); float → 16 и целые → float умеет
-# `ops.depth`, паспорта для них ждут решения архитектора (отчёт захода, вопрос 1).
+#: Битность, маршрутизируемая часть (канон v26.170, арх images §9): у маршрутизируемого конвертера у входа один выход
+#: (гейт ядра 043) — «8 ↔ 16» и float → 8 бит (по ней маршрутизатор ведёт float-сырьё к кодировщикам).
 DEPTH = {'image/bgra8': 'image/bgra16', 'image/bgra16': 'image/bgra8', 'image/gray8': 'image/gray16',
          'image/gray16': 'image/gray8', 'image/gray32f': 'image/gray8', 'image/bgra32f': 'image/bgra8'}
+#: Остальные пары битности — немаршрутизируемым `converter_image_depth_extra` (решение владельца 04.11): float → 16 бит
+#: и целые → float (0…1); зовут по имени.
+DEPTH_EXTRA = {'image/gray32f': 'image/gray16', 'image/bgra32f': 'image/bgra16', 'image/gray8': 'image/gray32f',
+               'image/gray16': 'image/gray32f', 'image/bgra8': 'image/bgra32f', 'image/bgra16': 'image/bgra32f'}
 COLORSPACE = {'image/bgra8': 'image/gray8', 'image/gray8': 'image/bgra8', 'image/bgra16': 'image/gray16',
               'image/gray16': 'image/bgra16', 'image/bgra32f': 'image/gray32f', 'image/gray32f': 'image/bgra32f'}
 #: Входы ascii-конвертера: растровые форматы и сырьё (вектор идёт к модели текстом или плашкой).
@@ -60,6 +60,11 @@ class DepthSession(_ConvertSession):
     @staticmethod
     def convert(image, target, parameters):
         return ops.depth(image, target, parameters['mapping'])
+
+
+class DepthExtraSession(DepthSession):
+    """Битность, немаршрутизируемые пары: float → 16 бит по `mapping`, целые → float (0…1)."""
+    PAIRS = DEPTH_EXTRA
 
 
 class ColorspaceSession(_ConvertSession):
@@ -324,6 +329,9 @@ def effectors(settings):
     made = [
         Converter(name='converter_image_depth', session=DepthSession, pairs=DEPTH,
                   parameters=(Field('mapping', 'str', default=ops.MAPPINGS[0]),), routable=True, lossy=True, cost=100,
+                  **local),
+        Converter(name='converter_image_depth_extra', session=DepthExtraSession, pairs=DEPTH_EXTRA,
+                  parameters=(Field('mapping', 'str', default=ops.MAPPINGS[0]),), routable=False, lossy=True,
                   **local),
         Converter(name='converter_image_colorspace', session=ColorspaceSession, pairs=COLORSPACE, routable=True,
                   lossy=True, cost=100, **local),

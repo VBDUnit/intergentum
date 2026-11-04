@@ -30,6 +30,9 @@ the host, for five things (all synchronous; OSError is the world's answer):
                                          then refused)
     list_names(path) -> [name, ...]      the names in a folder
     stat(path) -> (size, mtime_ns)       of a regular file (links followed)
+    names(path) -> int                   how many names (hard links) the regular file has
+                                         (links followed); a host layer refuses a file
+                                         with more than one, as everywhere else
     dir_mtime(path) -> int               modification time (ns) of a folder
     read(path, offset, size) -> bytes    of a regular file; size None: to the end
 
@@ -43,7 +46,7 @@ microviz / micropdf, ``font_sources(host=...)``).
 """
 import errno
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 EXTENSIONS = (".ttf", ".otf", ".ttc", ".otc")
 LINUX, WINDOWS, DARWIN = "linux", "windows", "darwin"
@@ -312,6 +315,11 @@ class Gate:
     def stat(self, path):
         """(size, mtime_ns) of a font file the gate lets read."""
         return self._world.stat(self.check_file(path))
+
+    def names(self, path):
+        """How many names (hard links) a font file the gate lets read has -- the real count,
+        so the host's guard against files with several names works here as everywhere."""
+        return self._world.names(self.check_file(path))
 
     def dir_mtime(self, path):
         """Modification time (ns) of the font folder (or, on Linux, a sub-folder of it)."""

@@ -222,6 +222,13 @@ fs_watch_fingerprint_limit = 4096
 #@ title = { ru = "Потолок наблюдателей", en = "Watcher limit" }
 fs_watch_limit = 64
 
+#@ title = { ru = "Потолок защищённого чтения, байт", en = "Protected read ceiling, bytes" }
+#@ help.ru = """Самый большой файл, который акт защищённого чтения (fs.binary.read_protected) читает целиком: проверка
+#@ «обычный файл» и чтение по одному дескриптору, без окна для подмены файла. Больше — отказ."""
+#@ help.en = """The largest file the protected read act (fs.binary.read_protected) reads whole: the "regular file"
+#@ check and the read on one descriptor, with no window to swap the file. Larger — refused."""
+fs_read_protected_max_bytes = 16777216
+
 #@ group = { ru = "Транспорт и каналы", en = "Transport and channels" }
 #@ title = { ru = "Тело ссылкой на файл с, байт", en = "Body as file reference from, bytes" }
 structural_file_ref_threshold = 4194304

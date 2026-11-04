@@ -139,7 +139,7 @@ def _font_info(path):
     try:
         size, mtime_ns = gate.stat(path)
         return {'size': size, 'kind': 'file', 'mtime': mtime_ns / fonts.NANOSECONDS, 'atime': None, 'btime': None,
-                'metatime': None, 'nlink': 1}
+                'metatime': None, 'nlink': gate.names(path)}   # настоящее число имён: файл с несколькими — отказ слоя
     except OSError:
         pass
     try:

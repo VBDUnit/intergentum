@@ -65,6 +65,18 @@ class FontFolderTest(ShellStandCase):
         self.assertNotIn('Escape.ttf', text)
         self.assert_no_warnings(self.kernel)
 
+    async def test_font_file_with_two_names_is_refused(self):
+        """Жёсткая ссылка (решение владельца 04.11): дверь отдаёт настоящее число имён файла, и защита слоя от файлов с
+        несколькими именами действует в папке шрифтов, как везде."""
+        os.link(os.path.join(self.font_root, 'Top.ttf'), os.path.join(self.font_root, 'Twin.ttf'))
+        for world in (None, self.os_world()):
+            with self.subTest(world='acts' if world is None else 'os'):
+                self.use('linux', world)
+                self.assertEqual(self.module_state.FONTS.names(self.path('Twin.ttf')), 2)
+                text = self.text_of(await self.call(f'cat {self.path("Twin.ttf")}', 'cat'))
+                self.assertNotIn('top-font', text)
+                self.assertNotIn('[exit code: 0]', text)
+
     async def test_other_extension_is_refused(self):
         self.use('linux')
         text = self.text_of(await self.call(f'cat {self.path("notes.txt")}', 'cat'))

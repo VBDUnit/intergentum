@@ -98,7 +98,10 @@ class FsAccess:
         имени нет. Вид ядра `dir` слой правил либы зовёт `directory`. В папке шрифтов — разыменованный вид двери."""
         if self._font(path):
             found = self._font_details(path)
-            return None if found is None else {'kind': FONT_KINDS[found[0]], 'names': 1}
+            if found is None:
+                return None
+            names = self._fonts.names(path) if found[0] == 'file' else 1   # настоящее число имён файла шрифта
+            return {'kind': FONT_KINDS[found[0]], 'names': names}
         found = self._run(act_names.FS_FILE_LINK_INFO_ACT_NAME, path)
         if found is None:
             return None

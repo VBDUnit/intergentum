@@ -65,6 +65,21 @@ class FloatRawStand(ImagesStandCase):
         for got, want in zip(back, source):
             self.assertAlmostEqual(got, (want - low) / (high - low), delta=HALF_STEP)
 
+    async def test_extra_depth_converter_takes_the_other_pairs(self):
+        """Решение владельца 04.11: float → 16 бит и целые → float — немаршрутизируемым `converter_image_depth_extra`
+        (у маршрутизируемого у входа один выход — гейт ядра); круг 8 бит → float → 16 бит."""
+        extra = self.effector('converter_image_depth_extra')
+        self.assertFalse(extra.routable)
+        source = [0.0, 0.25, 0.5, 1.0]
+        chunk = self.float_chunk('gray32f', 2, 2, source)
+        sixteen = await within(extra.invoke_async(chunk, {'mapping': 'clamp'}))
+        self.assertEqual(sixteen.type_hint, 'image/gray16')
+        eight = await within(self.effector('converter_image_depth').invoke_async(chunk, {'mapping': 'clamp'}))
+        back = await within(extra.invoke_async(eight))
+        self.assertEqual(back.type_hint, 'image/gray32f')
+        for got, want in zip(floats((await self.pixels(back)).data), source):
+            self.assertAlmostEqual(got, want, delta=HALF_STEP)
+
     async def test_clamp_keeps_unit_values_and_survives_nan_and_infinity(self):
         unit = [0.0, 0.25, 0.5, 1.0, -1.0, 2.0, float('nan'), float('inf')]
         chunk = self.float_chunk('gray32f', 4, 2, unit)
