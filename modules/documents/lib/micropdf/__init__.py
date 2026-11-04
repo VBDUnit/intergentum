@@ -560,6 +560,20 @@ def percent_decode(text):
     return out.decode("utf-8", "replace")
 
 
+def wml_page_field(cached="1"):
+    """Поле номера страницы WordprocessingML (§17.16.18) — прогоны абзаца:
+    begin, инструкция PAGE, separate, ЗАПАСЁННОЕ значение, end. Без
+    separate и значения Word показывает код поля «{ PAGE }», пока его не
+    обновят; запасённое значение — то, что Word видит до пересчёта (свой
+    номер он ставит сам на каждой странице, отрисовка — тоже). Одно
+    представление на семейство: microooxml и microdocx."""
+    return ('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+            '<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>'
+            '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+            '<w:r><w:t>%s</w:t></w:r>'
+            '<w:r><w:fldChar w:fldCharType="end"/></w:r>' % xml_escape(cached))
+
+
 def short_int(raw, maxlen=20):
     """`int(str(raw).strip())` с проверкой ШИРИНЫ ПОЛЯ по схеме (канон §25).
 
