@@ -6,7 +6,7 @@
 (окно gui покажет его человеку). Операции над записями — по одной (`state.OPERATIONS`)."""
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 
-from modules.recorder import model, pack, playback, recording, seek, state, storage
+from modules.recorder import model, pack, playback, reading, recording, seek, state, storage
 
 #: Потолок страницы списка записей.
 PAGE_LIMIT = 200
@@ -139,6 +139,24 @@ def recorder_get_state():
             'storage': model.get(model.STORAGE)}
 
 
+async def recorder_get_trace_info(directory_path):
+    """Сведения о записи по пути её папки (чужая запись — не из своего списка): кадров, позиции полных, время
+    первого и последнего, байт на диске, тел. Не запись — `ValueError` с текстом."""
+    return await reading.trace_info(directory_path)
+
+
+async def recorder_get_frame(directory_path, frame_index, feeds=True, meta_keys=()):
+    """Мир на кадре `frame_index` записи по пути её папки: активности, глобальные и (`feeds`) ленты; мета сообщений —
+    только ключи `meta_keys`. Мир системы не трогается."""
+    return await reading.frame(directory_path, frame_index, feeds, tuple(meta_keys or ()))
+
+
+async def recorder_get_records(directory_path, kinds=(), start=0, count=200):
+    """Записи между кадрами записи по пути её папки по порядку, куском `[start, start + count)`: оповещения, рождения
+    и смерти активностей, сообщения, мета, глобальные (`kinds` — каких; пусто — всех). → `{total, records}`."""
+    return await reading.records(directory_path, tuple(kinds or ()), start, count)
+
+
 #: (имя, функция, описание, класс) — регистрирует `main.py`.
 def registrations():
     from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
@@ -157,4 +175,10 @@ def registrations():
          FUNCTION_NON_ATOMIC),
         ('recorder_list_breakpoints', recorder_list_breakpoints, 'перечень точек останова', FUNCTION_ATOMIC),
         ('recorder_get_state', recorder_get_state, 'пауза, идущая запись, хранилище', FUNCTION_ATOMIC),
+        ('recorder_get_trace_info', recorder_get_trace_info, 'сведения о записи по пути её папки', FUNCTION_ASYNC),
+        ('recorder_get_frame', recorder_get_frame, 'мир на кадре записи по пути её папки (мир системы не трогается)',
+         FUNCTION_ASYNC),
+        ('recorder_get_records', recorder_get_records,
+         'записи между кадрами записи по пути её папки (оповещения, активности, сообщения, мета) кусками',
+         FUNCTION_ASYNC),
     )

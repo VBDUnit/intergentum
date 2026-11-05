@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # compress: отбор except_latest_by (решение владельца 05.11)
-tz = "module_compress"
+area = "modules"                                  # recorder: чтение записи по пути (письмо головной 05.11)
+tz = "smoke_runs"
