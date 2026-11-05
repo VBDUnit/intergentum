@@ -6,7 +6,7 @@
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 from kernel.entities.chunks import TextChunk
-from kernel.multimodal import AsyncSingleShotSession, Converter, Field, Processor, SingleShotSession
+from kernel.multimodal import Analyzer, AsyncSingleShotSession, Converter, Field, Processor, Schema, SingleShotSession
 from kernel.multimodal.effectors import UNIVERSAL_BINARY_AND_TEXT
 
 #: Сколько раз звали «LLM» и с каким числом чанков — по порядку (пачки видны тесту).
@@ -37,6 +37,13 @@ class Broken(SingleShotSession):
         raise ValueError('тестовая поломка обработчика')
 
 
+class GroupKey(SingleShotSession):
+    """Ключ группы для второй ступени отбора: первое слово текста."""
+
+    def process(self, input, parameters):
+        return {'value': input.text.split(' ', 1)[0]}
+
+
 class Grow(SingleShotSession):
     """Обработчик, который ничего не уменьшает (текст как был) — для бесполезных итераций."""
 
@@ -57,6 +64,11 @@ def llm():
 
 def broken():
     return Processor(name='processor_test_broken', session=Broken, types=('text/plain',), max_duration=30.0)
+
+
+def group_key():
+    return Analyzer(name='analyzer_test_group_key', session=GroupKey, input_types=('text/plain',),
+                    output_schema=Schema((Field('value', 'str'),)), max_duration=30.0)
 
 
 def grow():

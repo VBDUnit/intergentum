@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "microvideo"
-version = "1.2.1"
-source_repo = "поставка microvideo 1.2.1 (звук как есть), 04.11; пометка внешней среды у host_default и mv_async — хозяин"
+version = "1.2.2"
+source_repo = "поставка microvideo 1.2.2 (без audiocodec, на microaudio 1.4.0), 05.11; пометка внешней среды у host_default и mv_async — хозяин"
 source_commit = ""
 status = "checking"
 mirrors = []

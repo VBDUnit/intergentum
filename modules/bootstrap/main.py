@@ -44,6 +44,10 @@ def _on_module_unloading(payload):
     return None
 
 
+#: Изменение меты сообщения — переход флага стрима ответа к текстовому собеседнику (`projection.on_meta_changed`).
+META_CHANGED = 'after_kernel_change_message_meta_atomic'
+
+
 def _subscriptions(ctx):
     from kernel.activities import MESSAGE_ADDED_EVENTS, MESSAGE_CHANGED_EVENTS
     from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
@@ -56,6 +60,7 @@ def _subscriptions(ctx):
         for name in MESSAGE_CHANGED_EVENTS:
             ctx.kernel_subscribe_atomic(name, projection.on_feed_changed, FORM_SYNC)
         ctx.kernel_subscribe_atomic(TOOL_FINISHED, projection.on_tool_finished, FORM_SYNC)
+        ctx.kernel_subscribe_atomic(META_CHANGED, projection.on_meta_changed, FORM_SYNC)
     ctx.kernel_subscribe_atomic(MODULE_UNLOADING, _on_module_unloading, FORM_SYNC)
     ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, lifecycle.on_all_loaded, FORM_ASYNC_TASK)
 

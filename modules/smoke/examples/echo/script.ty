@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#
+# Скрипт сценария — две точки входа на TyphonLight.
+#
+# agent(request) — ход любого агента копии: request — текст запроса блоками system: / tools: / user: / assistant: /
+#   tool:; ответ — текст реплики агента (вызов тула пишется текстом, как его пишет модель).
+#
+# human(conversation) — реплика человека: conversation — разговор блоками human: / system:; пустая строка — начало.
+#   Ответ: строка в одну строку — реплика; "WAIT" — ждать следующей строки системы; "CLOSE" — закрыть разговор.
+#   Сначала в разговор приходит вся стартовая лента корня (права, текст роли) — на неё человек отвечает WAIT.
+
+def agent(request):
+    return "Hello, human! The answer is 1992."
+
+def human(conversation):
+    if conversation == "":
+        return "Say hello"
+    if "Hello, human!" in conversation:
+        return "CLOSE"
+    return "WAIT"

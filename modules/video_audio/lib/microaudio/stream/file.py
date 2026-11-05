@@ -35,7 +35,7 @@ from ..codecs.mp3.decoder import (_mp3__find_sync, _mp3__is_info_only_frame, _mp
 from ..codecs.aac.decoder import (_aac__ADTS_HEADER, _aac__parse_adts_header, _aac__peek_first_frame_sbr,
                                   _aac_adts_to_config, _aac_sniff)
 from ..codecs.opus.header import (_opus_parse_head)
-from ..containers.ogg_pages import (_ogg_crc)
+from ..containers.ogg_pages import (_ogg_crc, _ogg_opus_info)
 
 _FILE_SCAN_CHUNK = 1 << 16
 _FILE_DEFAULT_BLOCK = 4096
@@ -811,9 +811,7 @@ class _OggOpusFile(_FmtBase):
             if eos:
                 break
         head = self.head
-        return {'format': 'ogg', 'codec': 'opus', 'sample_rate': 48000, 'channels': head.channels,
-                'pre_skip': head.pre_skip, 'input_sample_rate': head.input_rate,
-                'duration_samples': max(0, (last or 0) - head.pre_skip)}
+        return _ogg_opus_info(head, last)
 
     def next_chunk(self, want):
         while True:

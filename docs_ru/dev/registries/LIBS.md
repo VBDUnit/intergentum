@@ -34,9 +34,9 @@
 | typhon_heavy | typhon_heavy | 0.8.0 | поставка TyphonHeavy 0.8.0 (27.10.2026) | ready | да |  |
 | typhon_light | typhon_light | 0.6.6 | поставка TyphonLight 0.6.6 (21.10.2026) | ready | да |  |
 | html_to_md | universal_access | 0.4.1 | поставка html_to_md 0.4.1, 04.11 |  | да |  |
-| microaudio | video_audio | 1.3.0 | поставка 03.11; пометка внешней среды у host_default — хозяин | ready | да |  |
+| microaudio | video_audio | 1.4.0 | поставка microaudio 1.4.0 (одно имя, probe → AudioInfo), 05.11; пометка внешней среды у host_default — хозяин | ready | да |  |
 | microimg | video_audio | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |
-| microvideo | video_audio | 1.2.1 | поставка microvideo 1.2.1 (звук как есть), 04.11; пометка внешней среды у host_default и mv_async — хозяин | checking | да |  |
+| microvideo | video_audio | 1.2.2 | поставка microvideo 1.2.2 (без audiocodec, на microaudio 1.4.0), 05.11; пометка внешней среды у host_default и mv_async — хозяин | checking | да |  |
 
 ## Ожидаемые либы (план; переезжают в таблицу по мере появления папок)
 

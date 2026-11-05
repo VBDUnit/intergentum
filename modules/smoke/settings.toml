@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль смоук-прогонов (архитектура модуля smoke §13).
+
+[module]
+name = "smoke"
+
+[run]
+#@ title = { ru = "Настройки копии по умолчанию", en = "Default settings of the copy" }
+#@ help = { ru = "Откуда взять настройки копии системы, если агент не указал: stock — умолчания поставки, user — настройки этого пользователя.", en = "Where the copy of the system takes its settings when the agent did not say: stock — the defaults of the distribution, user — the settings of this user." }
+#@ default = "stock"
+#@ values = ["stock", "user"]
+default_settings = "stock"
+#@ title = { ru = "Срок прогона по умолчанию, секунд", en = "Default run deadline, seconds" }
+#@ help = { ru = "Если сценарий не задал свой срок. Пауза системы срок не тратит. От 60 до 86400.", en = "When the scenario sets no deadline of its own. A pause of the system does not spend it. From 60 to 86400." }
+#@ default = 1800
+default_timeout_sec = 1800
+#@ title = { ru = "Ожидание выхода копии после конца разговора, секунд", en = "Wait for the copy to exit after the conversation ends, seconds" }
+#@ default = 30
+eof_grace_sec = 30
+#@ title = { ru = "Ожидание после мягкого сигнала, секунд", en = "Wait after the soft signal, seconds" }
+#@ default = 10
+terminate_grace_sec = 10
+#@ title = { ru = "Папка прогонов в рабочей папке", en = "Runs folder inside the working folder" }
+#@ default = "smoke_runs"
+runs_dir = "smoke_runs"
+#@ title = { ru = "Потолок стартовых файлов сценария, байт", en = "Ceiling of the scenario starter files, bytes" }
+#@ default = 268435456
+max_copy_bytes = 268435456
+#@ title = { ru = "Потолок числа стартовых файлов сценария", en = "Ceiling of the number of scenario starter files" }
+#@ default = 10000
+max_copy_files = 10000
+#@ title = { ru = "Прогонов одновременно, не больше", en = "Runs at the same time, at most" }
+#@ help = { ru = "Каждая копия системы — полная система со своей памятью. Лишний вызов получает отказ. От 1 до 64.", en = "Every copy of the system is a whole system with its own memory. An extra call is refused. From 1 to 64." }
+#@ default = 2
+max_parallel = 2
+
+[summary]
+#@ title = { ru = "Хвост stderr копии в сводке, знаков", en = "Tail of the copy stderr in the summary, characters" }
+#@ default = 16384
+stderr_tail_chars = 16384
+#@ title = { ru = "Длина реплики в сводке, знаков", en = "Length of a line in the summary, characters" }
+#@ default = 2000
+line_chars = 2000
+#@ title = { ru = "Файлов рабочей папки в сводке, не больше", en = "Working folder files in the summary, at most" }
+#@ default = 200
+max_files = 200
+#@ title = { ru = "Предупреждений в сводке, не больше", en = "Warnings in the summary, at most" }
+#@ default = 100
+max_warnings = 100
