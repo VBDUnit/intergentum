@@ -50,7 +50,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "020b9c5281ef7b87f614610036c36895"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "13d6e7a729bdc2577b81aa12b0caddb3"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "33b2375cd013255d7cc269182a30d1a2"
-"docs_ru/canon/architecture/modules/architecture_module_compress.md" = "5f4fc551a72db5e09c49946c1e00ef8f"
+"docs_ru/canon/architecture/modules/architecture_module_compress.md" = "1b5a707ee1ec0bd3bdd1a45f360d9511"
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "301d04bee53b7a87ff09c53bbd0d03d9"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "04e4b7f5fe7b5367ef43496234dbcb2d"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
@@ -117,7 +117,7 @@
 "docs_ru/canon/concept/modules/concept_module_bootstrap.md" = "1de4a3e6f2192259153022be04f7daeb"
 "docs_ru/canon/concept/modules/concept_module_budget_control.md" = "76ea17f519f55c97312cf1ace79c9681"
 "docs_ru/canon/concept/modules/concept_module_clipboard.md" = "aeb8eac6aed8250dad6eae55638950fd"
-"docs_ru/canon/concept/modules/concept_module_compress.md" = "0ac0c68a5d98f3f5964c62c2ff58b140"
+"docs_ru/canon/concept/modules/concept_module_compress.md" = "4f4c6e3327da921012a97e522e6cf7af"
 "docs_ru/canon/concept/modules/concept_module_content_conversion.md" = "4e65df3c960e3efaa675dab899d40341"
 "docs_ru/canon/concept/modules/concept_module_documents.md" = "a49b7ebb6b8f70c6344726ea50328531"
 "docs_ru/canon/concept/modules/concept_module_download.md" = "1ad837c41d2a409127186c98fc2a1b8c"
@@ -1146,4 +1146,9 @@ files = 158
 [[history]]
 date = "2026-11-05"
 verdict = "v26.179: сводный пакет правок 03–04.11 под код main (ядро: str.as_yaml schema, загрузка без склейки, MessagePredicate, fs.binary.read_protected, эффекторы и акты 043, строка 060; исполнители кода, файлы is_virtual_path и лентовая точка, архивы dest, документы formulas/pdf/hidden/system_fonts/коды, шрифты fontgate; картинки is_color и depth_extra; видео и звук: замеры коротких звуков, извлекатель, format; сетевые модули download/search/universal_access, compress carry_meta; концепт smoke — настройки экземпляра 05.11)"
+files = 158
+
+[[history]]
+date = "2026-11-05"
+verdict = "v26.180: модуль сжатия — вторая ступень отбора except_latest_by (решение владельца 05.11): концепт «Все, кроме последнего», арх — поле действия, GroupKey, шаг 0 _run_action, нештатные ситуации"
 files = 158
