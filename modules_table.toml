@@ -1778,6 +1778,25 @@ critical = true
 "tools/load.py" = "b117011e4a55688ee65b6f8f9a6121d4"
 "tools/restart.py" = "d6908984298471e7ed6e97462052a8e6"
 
+[smoke]
+critical = false
+
+[smoke.files]
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"examples/echo/scenario.toml" = "7cc22031457619cd8dd877369b6ce90b"
+"folder.py" = "2f8c854073eedab45352213095f76b78"
+"human.py" = "f2347562014ef0f6a8afeb1b473f781a"
+"instance.py" = "c793f1db3dfbc918131d735a5b3a1721"
+"main.py" = "103bc611ae60201eb67b540b9e4a5910"
+"scenario.py" = "d2798dfe7acb0ef6b0c63448fb37414a"
+"schema.py" = "29d8f634985a58c42e00c4f747912f68"
+"settings.toml" = "7636047678f55e3542ffdfb9301744cf"
+"state.py" = "9efe2efbd230f12e5bb7714dd307896e"
+"summary.py" = "e402b7bca6435c0f9c486a163d5532d5"
+"templates.py" = "c1f006e3eb5f650448528f23b9990a47"
+"tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"tools/run.py" = "b87cff280fe56f8a78cb349c12bab9d1"
+
 [typhon_heavy]
 critical = true
 
