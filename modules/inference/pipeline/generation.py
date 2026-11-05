@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Задача генерации (арх §6.2, канон v26.55; ТЗ 2.2 §2.5): по кругу, пока гейт взводил перепроверку, — выбор
-провайдера → снимок ленты → сборка (хвост-ассистент — генерации нет) → тройка актов → запись ответа → М-5.
+провайдера → снимок ленты → сборка (хвост-ассистент — генерации нет) → источник порций (`pipeline/sources.py`: тройка актов или
+внутренний генератор семейства без внешнего мира) → запись ответа → М-5.
 
 Задача — вне замка ядра; мутации ленты — одиночные атомарные операции. Одна задача на агента (замок `state.LOCKS`):
 конец круга снимает замок либо, если гейт взвёл перепроверку, переоценивает ленту заново по актуальному состоянию.
@@ -23,15 +24,12 @@ from modules.inference.build import request as request_builder
 from modules.inference.build import sampling
 from modules.inference.conversion import prepare
 from modules.inference.metrics import bank
-from modules.inference.pipeline import gate, phase, reasoning_tags, retry
+from modules.inference.pipeline import gate, phase, reasoning_tags, retry, sources
 from modules.inference.pipeline.answer import AnswerWriter
 from modules.inference.providers import manager, selection
 from modules.inference.providers.families import base as families
 from modules.inference.public import events
 
-BEGIN = 'inference.generation.begin'
-NEXT = 'inference.generation.next'
-FINISH = 'inference.generation.finish'
 MODE_COMPLETED = 'completed'
 MODE_ABORT = 'abort'
 FINISH_LENGTH = 'length'
@@ -237,12 +235,11 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
                'attempt': attempt, 'connect_timeout': generation.connect_timeout_sec,
                'read_timeout': generation.read_timeout_sec, 'wire': family.wire_options(quirks),
                'headers': dict(provider.extra.get('headers') or {}), 'transport': state.SETTINGS.transport.options()}
-    begin = ctx.kernel_get_act_atomic(BEGIN)
+    source = sources.source_of(ctx, family, agent_id)
     phase.set_phase(ctx, agent_id, phase.SENDING)
     try:
-        talon = (await begin.run_async(provider.family, provider.dialect, provider.base_url, model,
-                                       family.serialize(request, quirks), options,
-                                       await manager.token_async(ctx, provider))).value
+        talon = await source.begin(provider, model, family.serialize(request, quirks), options,
+                                   await manager.token_async(ctx, provider))
     except OSError as error:
         kind = retry.classify(error, quirks)
         if kind == retry.KIND_REJECTED and request.get('tools') and _tools_refused(ctx, provider, model, error):
@@ -266,9 +263,8 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
     mode = MODE_ABORT
     closed = False
     try:
-        step = ctx.kernel_get_act_atomic(NEXT)
         while True:
-            portion = (await step.run_async(talon)).value
+            portion = await source.next(talon)
             record.stopwatch.restart()
             meter.portion(portion['events'], bank.now(ctx))
             if state.EPOCH.get() != epoch or not ctx.kernel_activity_exists_atomic(agent_id):
@@ -276,7 +272,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
             if ctx.kernel_is_world_paused_atomic():
                 # Накопление не паузится, изъятие в ленту — стоит; фору сторожу даёт событие «сняли паузу».
                 if stream.queue(portion['events']) and not portion['done']:
-                    await ctx.kernel_get_act_atomic(FINISH).run_async(talon, MODE_ABORT)
+                    await source.finish(talon, MODE_ABORT)
                     closed = True
                     break
                 if portion['done']:
@@ -337,7 +333,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
         state.STREAMS.update_or_remove(agent_id, lambda found, value: (False, None) if found and value is record
                                        else (found, value))
         if not closed and state.CTX is ctx:               # модуль выгружен — актов его уже нет
-            await ctx.kernel_get_act_atomic(FINISH).run_async(talon, mode)
+            await source.finish(talon, mode)
 
 
 async def _forms_async(ctx, messages, regs, provider, info):

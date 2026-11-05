@@ -44,8 +44,10 @@ MODES = ('add', 'replace', 'upsert')
 #: Повторов «сравнить и записать» при конкуренте: каждый — новый снимок; дальше — честный отказ.
 CAS_ATTEMPTS = 9
 DUPLICATE = 'roles.duplicate_tool_right'
-#: Метка пачки навыка (её ставит модуль навыков): право навыка в подсчёт повторов не идёт.
+#: Метка пачки навыка (её ставит модуль навыков) — источник права в предупреждении о повторе.
 SKILL_MARKER = 'skill_name'
+#: Метка «второе право на тул — задуманное сужение» (канон 120, v26.178): такое право в повторы не идёт.
+NARROWING_MARKER = 'grant_intended_narrowing'
 FREE = 'free'
 
 
@@ -291,6 +293,8 @@ def replace_role_pack(ctx, activity_id, messages):
 
 def _source(message):
     own = _own_pairs(message)
+    if own.get(SKILL_MARKER):
+        return f'skill {own[SKILL_MARKER]}'
     if own.get(ROLE_PATH_KEY):
         return f'role {own[ROLE_PATH_KEY]}'
     return FREE
@@ -299,12 +303,13 @@ def _source(message):
 def warn_duplicates(ctx, activity_id):
     """Повтор тула в ленте (ТЗ `TZ_rights_packs` §4.4): два права (не запреты) на один тул распознаватель пересекает
     по «И» — право молча сужается. Тул с двумя и более правами → WARNING `roles.duplicate_tool_right` с тулом и
-    источниками (роль — путь файла, вольное — `free`), один раз на (активность, тул, набор источников).
-    Только эта лента: пересечение с правами предков задумано каноном. Право навыка не считается: навык расширяет
-    существующее право, а отдельное ставит, только когда сужение задумано (`load_skill` навыка, арх навыков §7)."""
+    источниками (роль — путь файла, навык — имя, вольное — `free`), один раз на (активность, тул, набор источников).
+    Только эта лента: пересечение с правами предков задумано каноном. Не считается только право с меткой
+    `grant_intended_narrowing` — задуманное сужение (канон v26.178: её ставит модуль, который кладёт такое право; в стоке
+    — модуль навыков на право навыка на `load_skill`); о тулах других модулей модуль ролей не знает."""
     sources = {}
     for _message_id, message, parsed in _rights(ctx, activity_id):
-        if not parsed['deny'] and not _own_pairs(message).get(SKILL_MARKER):
+        if not parsed['deny'] and not _own_pairs(message).get(NARROWING_MARKER):
             sources.setdefault(parsed['tool'].casefold(), []).append(_source(message))
     for tool, found in sources.items():
         if len(found) < 2 or not state.WARNED.try_add((DUPLICATE, activity_id.value, tool, tuple(sorted(found))), True):

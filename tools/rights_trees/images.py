@@ -222,12 +222,14 @@ inners:
             - assert: str.chars_only_from
               chars: "0123456789.x"
             - {item(nums(1, 1, scale[0], scale[1]), 14)}'''
+    # Выражение с обратной косой — до f-строки: внутри её скобок `\` Python 3.11 не разбирает (только 3.12+).
+    at_most = item(parts_at_most('[";", "\\n"]', count), 4)
     return f'''assert: bool.all
 inners:
   - assert: str.length_in_range
     min: 3
     max: {count * 33}
-  - {item(parts_at_most('[";", "\\n"]', count), 4)}
+  - {at_most}
   - assert: str.split_at_least_n
     separators: [";", "\\n"]
     n: 1
