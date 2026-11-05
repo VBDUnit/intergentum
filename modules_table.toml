@@ -1783,7 +1783,7 @@ critical = false
 
 [smoke.files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
-"examples/echo/scenario.toml" = "7cc22031457619cd8dd877369b6ce90b"
+"examples/echo/scenario.toml" = "539e94da3520ab686c3d9a05692a5723"
 "folder.py" = "2f8c854073eedab45352213095f76b78"
 "human.py" = "f2347562014ef0f6a8afeb1b473f781a"
 "instance.py" = "c793f1db3dfbc918131d735a5b3a1721"
