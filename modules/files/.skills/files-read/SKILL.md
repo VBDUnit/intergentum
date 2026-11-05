@@ -13,9 +13,10 @@ You get eyes for the human's files: look, read, search. You change nothing on di
 - `list_dir`, `get_file_info` — what is where; up to 16 levels deep, up to 5000 entries per answer.
 - `read_file` — a text file, up to 199205 characters per call; `read_binary_file` — a file as an attachment.
 - `search_files` — by name or by content (text, word, glob, regex); up to 1000 results.
-- Paths: inside the working folder `{{global.working_dir}}`, or on virtual media — the attachment points
-  `/mnt/feed` (attachments of the feed that called you, read only), `/mnt/temp` (vanishes together with the tool
-  call), `/mnt/results` (what you put there comes back to you as an attachment), and virtual disks.
+- Paths: inside the working folder (a relative path starts there: `report.md`, `docs/a.txt`), or on virtual
+  media — the attachment points `/mnt/feed` (attachments of the feed that called you, read only), `/mnt/temp`
+  (vanishes together with the tool call), `/mnt/results` (what you put there comes back to you as an attachment),
+  and virtual disks.
 
 You do NOT get writing, copying or deleting. A result goes back as attachments of your final answer.
 
@@ -320,11 +321,11 @@ deny: []
 ## Workflow
 
 Copy this checklist and tick items as you go:
-- [ ] 1. Look first: `list_dir(path="{{global.working_dir}}", max_depth="2")`.
+- [ ] 1. Look first: `list_dir(path=".", max_depth="2")`.
 - [ ] 2. Find what the task is about: `search_files(query="invoice", scope="names")`, or by content —
   `search_files(query="total", scope="content")`.
-- [ ] 3. Read it: `read_file(path="{{global.working_dir}}/notes.md")`; a picture or a document —
-  `read_binary_file(path="{{global.working_dir}}/photo.png")`, it comes as an attachment for the tools of its type.
+- [ ] 3. Read it: `read_file(path="notes.md")`; a picture or a document —
+  `read_binary_file(path="photo.png")`, it comes as an attachment for the tools of its type.
 - [ ] 4. Verify (below), then report.
 
 ## Verify

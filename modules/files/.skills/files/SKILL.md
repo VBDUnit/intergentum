@@ -16,9 +16,10 @@ the working folder and on virtual media only; anything outside is refused.
 - `search_files` — by name or by content (text, word, glob, regex); up to 1000 results.
 - `write_file` — a text file; `write_binary_file` — an attachment saved as a file.
 - `copy_file`, `create_directory`, `delete_file`.
-- Paths: inside the working folder `{{global.working_dir}}`, or on virtual media — the attachment points
-  `/mnt/feed` (attachments of the feed that called you, read only), `/mnt/temp` (vanishes together with the tool
-  call), `/mnt/results` (what you put there comes back to you as an attachment), and virtual disks.
+- Paths: inside the working folder (a relative path starts there: `report.md`, `docs/a.txt`), or on virtual
+  media — the attachment points `/mnt/feed` (attachments of the feed that called you, read only), `/mnt/temp`
+  (vanishes together with the tool call), `/mnt/results` (what you put there comes back to you as an attachment),
+  and virtual disks.
 
 You do NOT get moving, patching or editing in place: to change a file, read it, then write it whole.
 
@@ -587,13 +588,12 @@ deny: []
 ## Workflow
 
 Copy this checklist and tick items as you go:
-- [ ] 1. Look before you touch: `list_dir(path="{{global.working_dir}}", max_depth="2")`.
-- [ ] 2. Read what you need: `read_file(path="{{global.working_dir}}/notes.md")`; a picture or a document —
-  `read_binary_file(path="{{global.working_dir}}/photo.png")`, it comes as an attachment for the tools of its type.
+- [ ] 1. Look before you touch: `list_dir(path=".", max_depth="2")`.
+- [ ] 2. Read what you need: `read_file(path="notes.md")`; a picture or a document —
+  `read_binary_file(path="photo.png")`, it comes as an attachment for the tools of its type.
 - [ ] 3. Do the work with the tools of your other skills; their results come to you as attachments.
-- [ ] 4. Save only what the human should keep: a text — `write_file(path="{{global.working_dir}}/report.md",
-  text="…")`; an attachment — `write_binary_file(path="{{global.working_dir}}/result.png", content="<attachment
-  name>")`.
+- [ ] 4. Save only what the human should keep: a text — `write_file(path="report.md", text="…")`; an
+  attachment — `write_binary_file(path="result.png", content="<attachment name>")`.
 - [ ] 5. Verify (below), then report.
 
 ## Verify
