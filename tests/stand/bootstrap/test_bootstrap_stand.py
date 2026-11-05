@@ -152,6 +152,25 @@ class SettingsRootTest(BootstrapStandCase):
         self.assertEqual(code, 0, stderr)
         self.assertNotIn('bootstrap.root_create_failed', stderr, 'без модуля ролей — голый агент, не отказ')
 
+    async def test_a_streamed_answer_of_the_agent_root_goes_to_a_text_peer_once_and_whole(self):
+        """Решение владельца 05.11: ответ модели рождается пустой вставкой и дописывается правками — текстовому
+        собеседнику (второго уровня у него нет) он уходит одной строкой целиком по переходу `inference.token_receiving`
+        true→false (М-5, реестр 120); пустой строки при рождении ответа нет."""
+        kernel, _ = self.make_channels_kernel()
+        modules, settings = self.module_set(extra=('boot_stream',), root={'kind': 'agent', 'task': 'жди'})
+        child = await self.spawn(kernel, modules, settings)
+        received = []
+        await self.lines_until(child, lambda lines: 'жди' in lines, received)
+        await self.say(child, 'два')
+        await self.lines_until(child, lambda lines: 'ответ: ДВА' in lines, received)
+        await child.channel().close_write_async()
+        await self.lines_until(child, lambda lines: False, received)
+        code, stderr = await self.finish(child)
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(received.count('ответ: ДВА'), 1, received)
+        self.assertNotIn('', received, 'рождение пустого ответа наружу не уходит')
+        self.assertNotIn('ответ: ', received, 'недописанный ответ наружу не уходит')
+
     async def test_agent_root_is_born_with_its_role_set_before_the_task(self):
         """ТЗ 2.5 §5: набор роли собирается до рождения корня (`roles_build(роль, {task})`) и ложится стартовыми
         сообщениями одной операцией создания комнаты — агент просыпается сразу со всем; проза — раньше задачи."""
