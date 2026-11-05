@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # compress: отбор except_latest_by (решение владельца 05.11)
+area = "tools"
 tz = "module_compress"
