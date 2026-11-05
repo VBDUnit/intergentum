@@ -3,7 +3,7 @@
 """microaudio.containers.ogg -- контейнер Ogg (RFC 3533) с Opus (RFC 7845)."""
 from ..core.common import (DEFAULT, MalformedError, UnsupportedError, Track, Sound, beast)
 from ..registry import (Container, Demuxed)
-from .ogg_pages import (_ogg_packets)
+from .ogg_pages import (_ogg_opus_info, _ogg_packets)
 from ..codecs.opus.header import (_opus_parse_head)
 
 
@@ -48,9 +48,7 @@ class OggContainer(Container):
         h = beast(state, limits)
         h.touch('probe.ogg')
         head, pkts, last = self._opus_stream(data, h)
-        return {'format': 'ogg', 'codec': 'opus', 'sample_rate': 48000, 'channels': head.channels,
-                'pre_skip': head.pre_skip, 'input_sample_rate': head.input_rate,
-                'duration_samples': max(0, (last or 0) - head.pre_skip)}
+        return _ogg_opus_info(head, last)
 
     def demux(self, data, h):
         head, pkts, last = self._opus_stream(data, h)

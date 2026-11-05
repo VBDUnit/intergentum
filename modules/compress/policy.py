@@ -104,6 +104,15 @@ class BatchLimitTriplet:
 
 
 @dataclasses.dataclass(frozen=True)
+class GroupKey:
+    """Вторая ступень отбора действия (`except_latest_by`, решение владельца 05.11): анализатор (с параметрами) даёт
+    чанку ключ группы — строку или число; из отобранных утверждением в каждой группе последний по положению в наборе
+    действие не трогает («все версии, кроме последней»)."""
+    analyzer: str
+    parameters: dict = dataclasses.field(default_factory=dict)
+
+
+@dataclasses.dataclass(frozen=True)
 class CompressionAction:
     chunk_assertion: object
     batch_limits: tuple
@@ -120,6 +129,8 @@ class CompressionAction:
     keep_if_meta_template: str = DEFAULT_KEEP_IF_META
     model_selector: object = None
     meta: dict = dataclasses.field(default_factory=dict)
+    #: Вторая ступень отбора: из отобранных утверждением — кроме последнего в каждой группе (`None` — все отобранные).
+    except_latest_by: GroupKey | None = None
     #: Откуда действие: `None` — сама политика, иначе — модуль, чьё дополнение его вложило (отчёт, порядок).
     source: str | None = None
 
@@ -338,7 +349,14 @@ def _triplet(value, path):
 
 _ACTION_FIELDS = ('meta', 'on_missing', 'chunk_assertion', 'batch_limits', 'kind', 'effector', 'parameters', 'priority',
                   'placeholder_template', 'per_chunk_caption_template', 'result_caption_template', 'result_meta_pairs',
-                  'keep_if_meta', 'keep_if_meta_template', 'model_selector')
+                  'keep_if_meta', 'keep_if_meta_template', 'model_selector', 'except_latest_by')
+
+
+def _group_key(value, path):
+    table = _table(value, path)
+    _known(table, path, ('analyzer', 'parameters'))
+    return GroupKey(analyzer=_text(_required(table, 'analyzer', path), _join(path, 'analyzer')),
+                    parameters=_dict_field(table, 'parameters', path))
 
 
 def _action(value, path):
@@ -375,7 +393,9 @@ def _action(value, path):
         result_caption_template=_optional_text(table, 'result_caption_template', path),
         result_meta_pairs=_dict_field(table, 'result_meta_pairs', path),
         keep_if_meta=_flag(table.get('keep_if_meta', False), _join(path, 'keep_if_meta')),
-        keep_if_meta_template=keep_template, model_selector=selector, meta=_dict_field(table, 'meta', path))
+        keep_if_meta_template=keep_template, model_selector=selector, meta=_dict_field(table, 'meta', path),
+        except_latest_by=None if table.get('except_latest_by') is None else _group_key(
+            table['except_latest_by'], _join(path, 'except_latest_by')))
 
 
 def _phase(value, path):

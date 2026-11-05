@@ -137,7 +137,7 @@ class Homeostasis:
         SystemExit -- программа «падает» (без os._exit и без управления процессами:
         изоляция -- забота вызывающего; ловится, если вызывающий хочет)."""
         if self.mem_kill:
-            raise SystemExit(f'audiocodec: memory ceiling exceeded during {op} ({msg}); mem_kill=on')
+            raise SystemExit(f'microaudio: memory ceiling exceeded during {op} ({msg}); mem_kill=on')
         raise LimitExceededError(f'cortisol cap exceeded during {op}: {msg}', hormone='cortisol', op=op)
 
     def stress(self, n: int=1, op: str='work') -> None:
@@ -451,6 +451,8 @@ class AudioInfo:
     native_output_bytes: int
     subtype: str
     trailing_bytes: int = 0
+    pre_skip: int = 0              # Opus: отсчётов в начале, которые декодер отбрасывает (RFC 7845 §4.2)
+    input_sample_rate: int = 0     # Opus: частота исходника до кодирования (справочно; 0 -- не указана)
 
 
 @dataclass(frozen=True)

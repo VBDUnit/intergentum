@@ -6,7 +6,7 @@ CRC: полином 0x04C11DB7 (RFC 3533), старший бит первым, �
 на реальных файлах: единственный совпадающий вариант).
 """
 import struct
-from ..core.common import (MalformedError)
+from ..core.common import (AudioInfo, MalformedError)
 
 _OGG_CRC = []
 for _i in range(256):
@@ -101,3 +101,12 @@ def _ogg_packets(data, h):
                 cur = bytearray()
                 dropping = False
         partial[s] = ((cur if (p.segments and p.segments[-1] == 255 and not dropping) else None), (p.seq + 1) & 0xFFFFFFFF)
+
+
+def _ogg_opus_info(head, last_granule):
+    """AudioInfo потока Ogg Opus: длина -- последняя гранула минус pre-skip (RFC 7845 §4), выход декодера --
+    s16, 48 кГц."""
+    n = max(0, (last_granule or 0) - head.pre_skip)
+    return AudioInfo(format='ogg', track_count=head.channels, sample_rate=48000, sample_format='s16',
+                     duration_ms=n * 1000.0 / 48000, declared_samples=n, native_output_bytes=n * head.channels * 2,
+                     subtype='opus', trailing_bytes=0, pre_skip=head.pre_skip, input_sample_rate=head.input_rate)
