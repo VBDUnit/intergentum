@@ -47,7 +47,7 @@ class RunnerStandCase(CompressStandCase):
         await super().asyncSetUp()
         samples.CALLS.clear()
         with as_module('tester'):
-            for effector in (samples.llm(), samples.broken(), samples.grow()):
+            for effector in (samples.llm(), samples.broken(), samples.grow(), samples.group_key()):
                 self.kernel.multimodal.kernel_register_effector_atomic(effector)
 
     def message(self, text, *, disabled=None, meta=()):
@@ -136,6 +136,45 @@ class PhasesTest(RunnerStandCase):
         policy = _policy([_action('MERGE_TO_ONE', 'converter_any_llm', model_selector='same_as_target')], limit=10)
         await self.compress((self.message('q' * 40),), policy, model_selector={'model': 'cheap'})
         self.assertEqual(samples.CALLS[0][1], {'model': 'cheap'})
+
+
+class ExceptLatestTest(RunnerStandCase):
+    """Вторая ступень отбора `except_latest_by` (решение владельца 05.11): из отобранных утверждением — кроме последнего
+    по положению в каждой группе; ключ группы даёт анализатор."""
+
+    def versions(self):
+        return tuple(self.message(f'{key} ' + 'v' * 58) for key in ('A', 'B', 'A', 'A', 'B'))
+
+    async def test_every_group_keeps_its_latest(self):
+        out, report = await self.compress(self.versions(), _policy([_action(
+            'REPLACE_EACH', 'converter_any_llm', except_latest_by={'analyzer': 'analyzer_test_group_key'})],
+            limit=200))
+        self.assertTrue(report['success'], report)
+        texts = _texts(out)
+        self.assertEqual(texts[:3], ['summary of 1 chunk(s)'] * 3)
+        self.assertEqual([text[0] for text in texts[3:]], ['A', 'B'], 'последние в группах A и B не тронуты')
+
+    async def test_latest_stay_even_when_the_target_is_not_reached(self):
+        out, report = await self.compress(self.versions(), _policy([_action(
+            'DELETE', except_latest_by={'analyzer': 'analyzer_test_group_key'})], limit=10))
+        self.assertFalse(report['success'], 'последних удалить нельзя — цель недостижима, лента как была')
+        self.assertEqual(len(out), 5)
+
+    async def test_missing_key_analyzer_is_one_group(self):
+        out, report = await self.compress(self.versions(), _policy([_action(
+            'REPLACE_EACH', 'converter_any_llm', except_latest_by={'analyzer': 'analyzer_nobody'})], limit=200))
+        self.assertTrue(report['success'], report)
+        self.assertEqual(_texts(out)[-1][0], 'B', 'нетронутым остаётся последний в наборе')
+        self.assertEqual(_texts(out)[:4], ['summary of 1 chunk(s)'] * 4)
+
+    async def test_bad_field_is_a_policy_error(self):
+        policy = code('policy')
+        with self.assertRaises(policy.PolicyError):
+            policy.parse_policy(_policy([_action('DELETE', except_latest_by={'analyser': 'x'})]))
+        parsed = policy.parse_policy(_policy([_action('DELETE', except_latest_by={'analyzer': 'x',
+                                                                                  'parameters': {'k': 1}})]))
+        key = parsed.phases[0].actions[0].except_latest_by
+        self.assertEqual((key.analyzer, key.parameters), ('x', {'k': 1}))
 
 
 class MissingTest(RunnerStandCase):
