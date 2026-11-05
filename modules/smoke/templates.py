@@ -19,8 +19,9 @@ FILES = 'files'
 ROLES = 'roles'
 RECORDER = 'recorder'
 GUI = 'gui'
+SMOKE = 'smoke'
 #: Модули, файл настроек которых у копии всегда смоука (в режиме `user` файл пользователя для них не копируется).
-MANAGED_MODULES = (INFERENCE, BOOTSTRAP, FILES, ROLES, RECORDER, GUI)
+MANAGED_MODULES = (INFERENCE, BOOTSTRAP, FILES, ROLES, RECORDER, GUI, SMOKE)
 PROVIDER = 'scenario'
 TABLE_GUI_CRITICAL = '[gui]\ncritical = true\n'
 TABLE_GUI_OPTIONAL = '[gui]\ncritical = false\n'
@@ -106,7 +107,9 @@ def recorder():
     return _checked('[record]\nautostart = true\n', {'record': {'autostart': True}})
 
 
-def gui():
+def disabled_module():
+    """Модуль выключен в копии: окно (сервер, браузер, порт) и сам смоук (решение владельца 05.11: смоук внутри
+    смоука — лавина копий системы)."""
     return _checked('[module]\ndisabled = true\n', {'module': {'disabled': True}})
 
 

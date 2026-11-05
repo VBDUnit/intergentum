@@ -26,7 +26,8 @@ WORDS = {
            'stderr': 'Хвост stderr копии', 'paths': 'Пути', 'folder': 'папка прогона',
            'trace': 'трасса', 'cut': '… (обрезано)', 'more': '… и ещё',
            'omitted': 'строк системы без ответа человека (стартовая лента и прочее) — в conversation.md:',
-           'whole': 'весь разговор'},
+           'whole': 'весь разговор', 'disk': 'Место на диске',
+           'disk_line': 'новый прогон занимает {run} МБ; все прогоны в {where} вместе — {all} МБ'},
     'en': {PASSED: 'passed', FAILED: 'failed', TIMED_OUT: 'timed out', SCENARIO_ERROR: 'scenario error',
            CANCELLED: 'cancelled', 'title': 'Smoke run', 'outcome': 'Outcome', 'exit': 'exit code of the copy',
            'no_exit': 'the copy did not exit by itself', 'seconds': 'duration, s', 'reason': 'Reason',
@@ -36,7 +37,8 @@ WORDS = {
            'phrase': 'phrase in the last system line', 'stderr': 'Tail of the copy stderr', 'paths': 'Paths',
            'folder': 'run folder', 'trace': 'trace', 'cut': '… (cut)', 'more': '… and more',
            'omitted': 'system lines the human did not answer (the start feed and the like) are in conversation.md:',
-           'whole': 'the whole conversation'},
+           'whole': 'the whole conversation', 'disk': 'Disk space',
+           'disk_line': 'the new run takes {run} MB; all runs in {where} together take {all} MB'},
 }
 
 
@@ -58,6 +60,11 @@ class Facts:
     warnings: tuple = ()
     expectations: tuple = ()
     stderr: str = ''
+    #: Место на диске: папка этого прогона и все папки прогонов вместе (решение владельца 05.11: чтобы агент видел,
+    #: что прогоны копятся).
+    run_bytes: int = 0
+    all_bytes: int = 0
+    runs_dir: str = ''
 
 
 def bootlog_warnings(text, limit):
@@ -84,6 +91,10 @@ def expectations(scenario, present_files, last_system_line):
 def outcome_of(exit_code, checks):
     """Исход прогона, который дошёл до конца разговора: код выхода и ожидания."""
     return PASSED if exit_code == 0 and all(done for _kind, _what, done in checks) else FAILED
+
+
+def _megabytes(size):
+    return f'{size / 1048576:.1f}'
 
 
 def _short(text, limit, words):
@@ -134,4 +145,8 @@ def render(facts, language, line_chars):
         lines += ['', f'## {words["stderr"]}', '```', facts.stderr, '```']
     lines += ['', f'## {words["paths"]}', f'- {words["folder"]}: `{facts.folder}`', f'- {words["trace"]}: `{facts.trace}`',
               f'- {words["whole"]}: `{facts.folder}/{CONVERSATION}`']
+    if facts.runs_dir:
+        lines += ['', f'## {words["disk"]}',
+                  words['disk_line'].format(run=_megabytes(facts.run_bytes), all=_megabytes(facts.all_bytes),
+                                            where=f'`{facts.runs_dir}`')]
     return '\n'.join(lines) + '\n'

@@ -30,6 +30,10 @@ max_copy_bytes = 268435456
 #@ title = { ru = "Потолок числа стартовых файлов сценария", en = "Ceiling of the number of scenario starter files" }
 #@ default = 10000
 max_copy_files = 10000
+#@ title = { ru = "Прогонов одновременно, не больше", en = "Runs at the same time, at most" }
+#@ help = { ru = "Каждая копия системы — полная система со своей памятью. Лишний вызов получает отказ. От 1 до 64.", en = "Every copy of the system is a whole system with its own memory. An extra call is refused. From 1 to 64." }
+#@ default = 2
+max_parallel = 2
 
 [summary]
 #@ title = { ru = "Хвост stderr копии в сводке, знаков", en = "Tail of the copy stderr in the summary, characters" }

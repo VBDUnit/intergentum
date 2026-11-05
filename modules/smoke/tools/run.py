@@ -86,7 +86,7 @@ def _command(ctx, config, folder, language):
     return argv
 
 
-async def _prepare(ctx, files, scenario, source_kind):
+async def _prepare(ctx, files, scenario, source, source_kind):
     found, base = ctx.kernel_global_try_get_atomic(WORKING_DIR_VARIABLE)
     if not found or not isinstance(base, str) or not ctx.kernel_is_absolute_path_atomic(base):
         raise ScenarioError('this system has no working folder: there is nowhere to put the run folder')
@@ -99,7 +99,7 @@ async def _prepare(ctx, files, scenario, source_kind):
     folder = await run_folder.create(files, os.path.join(base, state.SETTINGS.run.runs_dir), scenario.name,
                                      _stamp(ctx))
     budget = [state.SETTINGS.run.max_copy_bytes, state.SETTINGS.run.max_copy_files]
-    await run_folder.copy_scenario(files, scenario, folder, budget)
+    await run_folder.copy_scenario(files, scenario, folder, budget, source)
     if source_kind == schema.SETTINGS_USER:
         await run_folder.copy_user_settings(files, user_dir, folder)
     providers = (await ctx.kernel_read_default_settings_async(INFERENCE)).get('providers', {})
@@ -141,6 +141,18 @@ async def _converse(ctx, instance, source, turns, answered, deadline):
 
 
 async def run_smoke_scenario(scenario, settings=None):
+    """Прогонов одновременно — не больше `[run].max_parallel` (решение владельца 05.11): лишний вызов — отказ."""
+    limit = state.SETTINGS.run.max_parallel
+    if not state.enter_run(limit):
+        return (f'{limit} smoke runs are going on already — the limit of the smoke module ([run].max_parallel); '
+                f'call again when one of them finishes')
+    try:
+        return await _run(scenario, settings)
+    finally:
+        state.leave_run()
+
+
+async def _run(scenario, settings):
     ctx, config = state.CTX, state.SETTINGS
     source_kind = settings or config.run.default_settings
     files = run_folder.Files(ctx)
@@ -152,7 +164,7 @@ async def run_smoke_scenario(scenario, settings=None):
         first = await human.ask_async(ctx, source, [])
         if first in (human.WAIT, human.CLOSE):
             raise ScenarioError('human("") must return the first line of the human — the task of the root')
-        folder, launch = await _prepare(ctx, files, loaded, source_kind)
+        folder, launch = await _prepare(ctx, files, loaded, source, source_kind)
     except ScenarioError as error:
         _notify(ctx, SEVERITY_WARNING, 'smoke.scenario_failed', scenario, reason=str(error))
         return f'{summary.WORDS[language][summary.SCENARIO_ERROR]}: {error}'
@@ -190,6 +202,9 @@ async def run_smoke_scenario(scenario, settings=None):
     facts.warnings = summary.bootlog_warnings(boot, config.summary.max_warnings)
     facts.outcome = outcome if outcome is not None else summary.outcome_of(facts.exit_code, facts.expectations)
     facts.reason = reason
+    runs = os.path.dirname(folder.path)
+    facts.runs_dir, facts.run_bytes, facts.all_bytes = runs, await run_folder.size_of(files, folder.path), \
+        await run_folder.size_of(files, runs)
     if facts.outcome == summary.TIMED_OUT:
         _notify(ctx, SEVERITY_WARNING, 'smoke.run_timed_out', loaded.name, folder=folder.path)
     elif facts.outcome == summary.SCENARIO_ERROR:

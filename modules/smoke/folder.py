@@ -22,7 +22,7 @@ import os
 
 from kernel.acts import names as act_names
 from modules.smoke import templates
-from modules.smoke.scenario import FileArgument, ScenarioError
+from modules.smoke.scenario import SCENARIO_FILE, SCRIPT_FILE, FileArgument, ScenarioError
 
 SETTINGS = 'settings'
 MODULES = 'modules'
@@ -35,6 +35,9 @@ WORKDIR = 'workdir'
 WORKDIR_ROLES = '.roles'
 KEY_FILE = 'local.bin'
 SUMMARY = 'summary.md'
+#: Копия сценария в папке прогона (решение владельца 05.11): копия системы читает скрипт отсюда — прогон
+#: воспроизводим по своей папке, правка сценария во время прогона его не трогает.
+SCENARIO = 'scenario'
 RECORDINGS = 'recordings'
 _READ = act_names.async_twin(act_names.FS_FILE_READ_ACT_NAME)
 _WRITE = act_names.async_twin(act_names.FS_FILE_WRITE_ACT_NAME)
@@ -69,6 +72,10 @@ class RunFolder:
     @property
     def summary(self):
         return self.at(SUMMARY)
+
+    @property
+    def script(self):
+        return self.at(SCENARIO, SCRIPT_FILE)
 
 
 class Files:
@@ -132,8 +139,12 @@ async def copy_tree(files, source, target, budget):
         await files.write(dst, data)
 
 
-async def copy_scenario(files, scenario, folder, budget):
-    """`workdir/` сценария → `workdir/` прогона; `roles/*.md` → `workdir/.roles/`."""
+async def copy_scenario(files, scenario, folder, budget, source):
+    """`scenario.toml` и `script.ty` (`source` — текст, уже прочитанный и проверенный) → `scenario/` прогона;
+    `workdir/` сценария → `workdir/` прогона; `roles/*.md` → `workdir/.roles/`."""
+    await files.mkdir(folder.at(SCENARIO))
+    await files.write(folder.at(SCENARIO, SCENARIO_FILE), await files.read(os.path.join(scenario.folder, SCENARIO_FILE)))
+    await files.write_text(folder.script, source)
     if await files.exists(scenario.workdir_path):
         await copy_tree(files, scenario.workdir_path, folder.workdir, budget)
     if await files.exists(scenario.roles_path):
@@ -175,12 +186,13 @@ async def write_managed(files, scenario, folder, stock_providers):
             except UnicodeDecodeError:
                 raise ScenarioError(f'the file {value.path} for an argument of the root tool is not UTF-8') from None
     managed = {
-        templates.INFERENCE: templates.inference(scenario.script_path, stock_providers),
+        templates.INFERENCE: templates.inference(folder.script, stock_providers),
         templates.BOOTSTRAP: templates.bootstrap(scenario.root, texts),
         templates.FILES: templates.files(folder.workdir),
         templates.ROLES: templates.roles(),
         templates.RECORDER: templates.recorder(),
-        templates.GUI: templates.gui(),
+        templates.GUI: templates.disabled_module(),
+        templates.SMOKE: templates.disabled_module(),
     }
     for module, text in managed.items():
         target = os.path.join(folder.settings, MODULES, module)
@@ -198,6 +210,17 @@ async def write_table(files, source, folder):
     except FileNotFoundError:
         raise ScenarioError(f'there is no module table {source} of this system') from None
     await files.write_text(folder.table, templates.modules_table(text))
+
+
+async def size_of(files, path):
+    """Сколько байт занимает папка со всем содержимым (размер файлов; папки без размера — ноль)."""
+    total = 0
+    for entry in await files.listing(path):
+        if entry.is_dir:
+            total += await size_of(files, os.path.join(path, entry.name))
+        elif entry.is_file and entry.size:
+            total += entry.size
+    return total
 
 
 async def workdir_files(files, workdir, limit):

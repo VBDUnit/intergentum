@@ -42,8 +42,14 @@ class EchoTest(SmokeStandCase):
         [folder] = self.run_folders('echo')
         for part in ('settings/kernel/settings.toml', 'settings/modules/inference/settings.toml',
                      'settings/modules/gui/settings.toml', 'modules_table.toml', 'bootlog.txt', 'summary.md',
-                     'workdir/recordings'):
+                     'workdir/recordings', 'scenario/scenario.toml', 'scenario/script.ty'):
             self.assertTrue(os.path.exists(os.path.join(folder, part)), part)
+        with open(os.path.join(folder, 'settings', 'modules', 'smoke', 'settings.toml'), 'rb') as stream:
+            self.assertTrue(tomllib.load(stream)['module']['disabled'], 'смоук внутри смоука выключен')
+        with open(os.path.join(folder, 'settings', 'modules', 'inference', 'settings.toml'), 'rb') as stream:
+            script = tomllib.load(stream)['providers']['scenario']['extra']['script']
+        self.assertEqual(script, os.path.join(folder, 'scenario', 'script.ty'), 'копия читает скрипт из папки прогона')
+        self.assertIn('the new run takes', answer)
         with open(os.path.join(folder, 'modules_table.toml'), 'rb') as stream:
             self.assertFalse(tomllib.load(stream)['gui']['critical'])
         with open(os.path.join(folder, 'summary.md'), encoding='utf-8', newline='') as stream:
@@ -99,6 +105,20 @@ class UserSettingsTest(SmokeStandCase):
         with open(os.path.join(modules, 'inference', 'settings.toml'), 'rb') as stream:
             self.assertEqual(tomllib.load(stream)['default_provider'], 'scenario', 'у модулей смоука — его файл')
         self.assertIn('passed', answer)
+
+
+class ParallelTest(SmokeStandCase):
+    async def test_a_third_run_at_once_is_refused(self):
+        script = 'def agent(request):\n    return "ok"\n\ndef human(conversation):\n' \
+                 '    if conversation == "":\n        return "Say hello"\n    return "WAIT"\n'
+        folders = [self.scenario(f'p{index}', f'name = "p{index}"\ntimeout_sec = 20\n', script) for index in range(3)]
+        launched = [self.start(folder) for folder in folders]
+        for activity_id in launched:
+            await self.wait_gone(self.kernel, activity_id, RUN_DEADLINE)
+        answers = [self.answer_of(activity_id) for activity_id in launched]
+        refused = [answer for answer in answers if 'smoke runs are going on already' in answer]
+        self.assertEqual(len(refused), 1, answers)
+        self.assertEqual(sum('timed out' in answer for answer in answers), 2)
 
 
 class CancelTest(SmokeStandCase):

@@ -6,7 +6,7 @@ import tomllib
 import unittest
 
 from kernel.entities.chunks import TextChunk
-from modules.smoke import human, summary, templates
+from modules.smoke import human, state, summary, templates
 from modules.smoke.scenario import (FileArgument, ROOT_AGENT, ROOT_TOOL, ScenarioError, check_script, inside,
                                     parse)
 
@@ -86,7 +86,7 @@ class TemplatesTest(unittest.TestCase):
         self.assertEqual(tomllib.loads(templates.files('/r/workdir')), {'working_dir': {'override': '/r/workdir'}})
         self.assertEqual(tomllib.loads(templates.roles()), {'scan': {'include_working_dir': True}})
         self.assertEqual(tomllib.loads(templates.recorder()), {'record': {'autostart': True}})
-        self.assertEqual(tomllib.loads(templates.gui()), {'module': {'disabled': True}})
+        self.assertEqual(tomllib.loads(templates.disabled_module()), {'module': {'disabled': True}})
         self.assertEqual(tomllib.loads(templates.kernel('/r/swap', '/r/local.bin')),
                          {'block_swap_dir': '/r/swap', 'protected_settings_key_path': '/r/local.bin'})
 
@@ -99,6 +99,17 @@ class TemplatesTest(unittest.TestCase):
         for broken in ('[files]\ncritical = true\n', table + '[gui]\ncritical = true\n'):
             with self.subTest(broken=broken), self.assertRaises(templates.TemplateError):
                 templates.modules_table(broken)
+
+
+class ParallelTest(unittest.TestCase):
+    def test_runs_take_places_up_to_the_limit_and_give_them_back(self):
+        state.reset()
+        self.addCleanup(state.reset)
+        self.assertTrue(state.enter_run(2))
+        self.assertTrue(state.enter_run(2))
+        self.assertFalse(state.enter_run(2), 'третий при пределе 2 — отказ')
+        state.leave_run()
+        self.assertTrue(state.enter_run(2), 'место вернулось')
 
 
 class HumanTest(unittest.TestCase):
@@ -131,6 +142,12 @@ class SummaryTest(unittest.TestCase):
         self.assertNotIn('права', text)
         self.assertIn('in conversation.md: 2', text)
         self.assertIn('## human\n\nзадача', summary.conversation_text(turns, 'en'))
+
+    def test_the_summary_tells_the_disk_space_of_the_runs(self):
+        facts = summary.Facts('E', '/w/smoke_runs/e_1', 't', run_bytes=3 * 1048576, all_bytes=92 * 1048576,
+                              runs_dir='/w/smoke_runs')
+        self.assertIn('the new run takes 3.0 MB; all runs in `/w/smoke_runs` together take 92.0 MB',
+                      summary.render(facts, 'en', 80))
 
     def test_outcome_by_exit_code_and_expectations(self):
         scenario = _parse('name = "e"\n[expect]\nfiles = ["r.txt"]\nlast_answer_contains = "1992"\n')

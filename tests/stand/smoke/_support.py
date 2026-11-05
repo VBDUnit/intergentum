@@ -112,6 +112,10 @@ class SmokeStandCase(ToolsAsyncContractCase):
         """Прогнать сценарий и дождаться конца тула → текст ответа (сводка или отказ)."""
         activity_id = self.start(folder, settings)
         await self.wait_gone(self.kernel, activity_id, RUN_DEADLINE)
+        return self.answer_of(activity_id)
+
+    def answer_of(self, activity_id):
+        """Текст последнего сообщения ленты завершившегося тула."""
         message = self._last.get(activity_id)
         return ''.join(chunk.text for chunk in message.chunks_non_atomic() if hasattr(chunk, 'text')) if message else ''
 

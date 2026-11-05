@@ -30,6 +30,9 @@ class RunSettings:
     # Потолок копии стартовых файлов сценария: байты и число файлов (сценарий — не склад данных).
     max_copy_bytes: int = 268435456
     max_copy_files: int = 10000
+    # Сколько прогонов одновременно: каждая копия — полная система (секунды старта, своя память); умолчание —
+    # решение владельца 05.11.
+    max_parallel: int = 2
 
     def __post_init__(self):
         if self.default_settings not in SETTINGS_SOURCES:
@@ -39,6 +42,7 @@ class RunSettings:
         _range('run', 'terminate_grace_sec', self.terminate_grace_sec, 1, 600)
         _range('run', 'max_copy_bytes', self.max_copy_bytes, 0, 1 << 40)
         _range('run', 'max_copy_files', self.max_copy_files, 0, 10000000)
+        _range('run', 'max_parallel', self.max_parallel, 1, 64)
         if not isinstance(self.runs_dir, str) or not self.runs_dir or '/' in self.runs_dir or '\\' in self.runs_dir \
                 or self.runs_dir in ('.', '..'):
             raise ValueError(f'[run].runs_dir must be a plain folder name, got {self.runs_dir!r}')
