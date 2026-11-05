@@ -3,7 +3,9 @@
 """Жизненный цикл и пауза мира (ТЗ `TZ_module_recorder` §6.4, §7.1, §8).
 
 «Все модули загружены» — дамп утверждений (если включён, `assertions_dump`), скан записей корня (рабочую папку ведёт
-модуль файлов: в `init` её ещё может не быть) и опрос точек по времени.
+модуль файлов: в `init` её ещё может не быть), запись с порога при `[record].autostart` (арх: «стартует функцией или
+настройкой»; хранилище известно только здесь — значит, и старт здесь, сразу за сканом, тем же путём, что
+`recorder_start_recording`) и опрос точек по времени.
 Пауза и её снятие — ключ модели `paused` (паузу мог поставить кто угодно); снятие гасит подсветку сработавших точек."""
 from modules.recorder import assertions_dump, model, recording, state, storage
 from modules.recorder.breakpoints import manager
@@ -23,8 +25,10 @@ async def on_all_modules_loaded(payload):
         try:
             async with state.OPERATIONS.held(state.alive):
                 await storage.scan()
-            model.set_values(**{model.STORAGE: recording.storage_value(True, root),
-                                model.RECORDINGS: recording.recordings_value()})
+                model.set_values(**{model.STORAGE: recording.storage_value(True, root),
+                                    model.RECORDINGS: recording.recordings_value()})
+                if state.SETTINGS.record.autostart and state.RECORDING.get() is None:
+                    await recording.start()     # недоступное хранилище: ERROR и модель — внутри `start`
         except OSError as error:
             model.set_values(**{model.STORAGE: recording.storage_value(False, root, str(error))})
     ctx.kernel_spawn_task_non_atomic(manager.time_poll_async, name='recorder: точки по времени')

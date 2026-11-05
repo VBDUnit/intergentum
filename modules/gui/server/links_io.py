@@ -61,12 +61,8 @@ class LinkIntents:
         return SEND if info(x).room_id == info(y).room_id else SEND_INTERROOM
 
     def _candidates(self):
-        """Жители зоны окна — агенты и тулы (id текстом)."""
-        out = []
-        for activity_id in self._ctx.kernel_get_descendants_atomic(self._server.room_id):
-            if activity_id != self._server.activity_id:
-                out.append(activity_id)
-        return out
+        """Жители зоны окна, со вложенными комнатами (кеш `zone.py`; без самой GUI-активности)."""
+        return self._server.zone.ids()
 
     def _allowed_targets(self, tool, argument, candidates, known=None):
         """Кандидаты, которых GUI-активность может подставить в аргумент тула (тула нет — никто)."""

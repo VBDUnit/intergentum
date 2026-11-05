@@ -21,6 +21,19 @@ call_id_length = 24
 max_tokens_field = "max_tokens"
 reasoning_style = "none"
 
+[scenario]
+# Сценарный провайдер (арх §8.3): тулы — текстом в system (скрипт пишет вызовы текстом), реплики не склеиваются.
+tools_placement = "text"
+models_sources = ["openai"]               # список моделей — `extra.models` провайдера, по умолчанию одна `scenario`
+mid_system = "native"
+merge_consecutive = false
+requires_reasoning_echo = false
+tool_result_error_flag = false
+call_id_prefix = "call_"
+call_id_length = 24
+max_tokens_field = "max_tokens"
+reasoning_style = "none"
+
 [lmstudio]
 # Тулы — полем `tools` (ТЗ «Порядок 04.11» §5): сервер включает грамматику вызова; отверг поле — откат на текст
 # (`inference.native_tools_refused`). `tool_choice` — только при поле `tools`.

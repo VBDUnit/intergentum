@@ -9,7 +9,8 @@
 Автор — как его видит инференс: `inference.author_override` затеняет поле автора (`view.author`); сообщение агента с
 пометкой `user` (замечание распознавателя) — реплика собеседника. Добавление и вставка под сообщение (ответ
 распознавателя встаёт под вызовом): сообщение собеседника (не сам агент, не идущий чужой стрим) → гейт. Правка: заполнился ответ тула (`answer`,
-≥ 1 чанк, автор — инструментальная активность) → сначала `finish_task` (агент завершён — генерации нет), иначе гейт;
+≥ 1 чанк, автор — инструментальная активность) → сначала `finish_task`, чьё тело отработало (агент завершён —
+генерации нет; отказ проверки перед запуском и ошибка тела — обычный ответ), иначе гейт;
 правки сообщений самого агента и чужих стримов — мимо. Повторная генерация по правке старого ответа (сжатие) отсекается
 правилом хвоста: запрос, кончающийся репликой агента, не отправляется. Рождение агента со стартовыми сообщениями
 (вердикт И2) — как добавление; при `[agents].imprint_on_birth` — регулировка с действующими параметрами.
@@ -96,8 +97,12 @@ def on_message_changed(payload):
         if not isinstance(author, ToolActivity):
             continue
         if author.tool_name == finish_task.NAME and author.tool_owner == ctx.module_name:
-            finish_task.on_filled(ctx, activity_id)
-            continue
+            if finish_task.slot_finished(message):
+                continue                                 # решено раньше: это правка нашей же метки
+            if finish_task.body_finished(author):
+                finish_task.mark_slot(message)
+                finish_task.on_filled(ctx, activity_id)
+                continue
         gate.consider(ctx, activity_id)
     return None
 

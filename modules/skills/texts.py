@@ -11,6 +11,8 @@ TEXTS = {
     'not_granted': 'Right on {tool} was not granted: {reason}',
     'reason_direct': 'this tool needs a direct right of your role',
     'no_grant_api': 'The rights of this skill were not granted: the system has no role module.',
+    'grants_pending': 'The rights of this skill are still being assembled (the system is starting): no rights were '
+                      'granted; load the skill again a bit later.',
     'dropped': 'This skill cannot grant rights on: {tools} (they need a direct right of your role).',
     'no_folder_tool': 'The folder of this skill cannot be opened: there is no {tool} tool.',
     'now_unavailable': 'Now unavailable: {skills}.',

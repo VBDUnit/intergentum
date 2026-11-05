@@ -26,6 +26,8 @@ RECOGNIZER = 'recognizer'
 LOAD_SKILL = 'load_skill'
 SKILL_MARKER = 'skill_name'
 ROLE_MARKER = 'role_filepath'
+#: Метка задуманного сужения на право навыка на `load_skill` (канон 120, v26.178).
+NARROWING_MARKER = 'grant_intended_narrowing'
 ONLY_DIRECT = 'only_direct_resolution'
 UNAVAILABLE = 'skills.grant_api_unavailable'
 REFUSED = 'skills.grant_refused'
@@ -87,7 +89,13 @@ class Granting:
         if found is not None and dict(found[0].meta).get(ONLY_DIRECT):
             self._refused(tool, texts.text('reason_direct'))
             return
-        if tool.casefold() == LOAD_SKILL or not self._has_right(tool):
+        if tool.casefold() == LOAD_SKILL:
+            # Задуманное сужение (арх навыков §7): метка — модулю ролей не считать это право повтором (канон v26.178).
+            await self.ctx.kernel_call_module_function_async(ROLES, 'roles_set_tool_grant', self.target_id, tool,
+                                                             dict(spec), 'upsert', False,
+                                                             self.markers + ((NARROWING_MARKER, True),))
+            return
+        if not self._has_right(tool):
             await self.ctx.kernel_call_module_function_async(ROLES, 'roles_set_tool_grant', self.target_id, tool,
                                                              dict(spec), 'upsert', False, self.markers)
             return
@@ -130,6 +138,9 @@ class Granting:
         """Выдать права навыка и право на его папку → строки ответа."""
         ctx = self.ctx
         file = self.entry.file
+        if file.grants_pending:                          # пачки прав ещё не развёрнуты (синхронный скан `init`)
+            self.lines.append(texts.text('grants_pending'))
+            return self.lines
         if not _roles_ready(ctx):
             _unavailable(ctx)
             if file.tools or file.deny or state.SETTINGS.grant.skill_folder_auto:

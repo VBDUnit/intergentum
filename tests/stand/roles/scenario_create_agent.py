@@ -168,6 +168,7 @@ class CreateTest(CreateAgentCase):
 
 class ExtendedTest(CreateAgentCase):
     async def test_extra_rights_are_weak_and_without_role_meta(self):
+        self.allow_loud('roles.duplicate_tool_right')        # роль coding тоже даёт shelf_plain
         rights = '- tool: shelf_plain\n'
         outcome = await self.create(('role', 'coding'), ('task', 't'), ('extra_rights', rights),
                                     tool='create_agent_extended')
@@ -177,6 +178,14 @@ class ExtendedTest(CreateAgentCase):
         self.assertEqual(meta(extended[0], 'type'), 'tool')
         self.assertIsNone(meta(extended[0], 'role_filepath'), 'переживает смену роли')
         self.assertTrue(outcome.text)
+
+    async def test_extra_rights_repeating_a_role_tool_are_a_warning(self):
+        """ТЗ «Пачки прав» §4.4: доп-право на тул, который даёт роль, сужает право — WARNING."""
+        self.allow_loud('roles.duplicate_tool_right')
+        await self.create(('role', 'coding'), ('task', 't'), ('extra_rights', '- tool: shelf_plain\n'),
+                          tool='create_agent_extended')
+        [warning] = self.notifications(self.kernel, code='roles.duplicate_tool_right')
+        self.assertIn('shelf_plain', str(warning.payload))
 
     async def test_only_direct_tool_is_reported_useless(self):
         rights = ('- tool: assign_role\n  arguments:\n    target_activity_id:\n      constraint: |\n        assert: const.true\n'

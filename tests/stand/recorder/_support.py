@@ -34,9 +34,22 @@ def module_set():
 
 
 class RecorderStandCase(ToolsAsyncContractCase):
+    #: Текст текущего файла настроек модуля в папке настроек стенда (`None` — без папки настроек, умолчания).
+    SETTINGS_TEXT = None
+
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        self.kernel = self.make_tools_kernel()
+        if self.SETTINGS_TEXT is None:
+            self.kernel = self.make_tools_kernel()
+        else:
+            from kernel.launch_config import LaunchConfiguration
+            from tests._support.settings import current_settings_path
+            settings_dir = self.tmp_dir('settings-')
+            path = current_settings_path(settings_dir, MODULE)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(self.SETTINGS_TEXT)
+            self.kernel = self.make_tools_kernel(launch=LaunchConfiguration(settings_dir=settings_dir))
         self.acts = self.kernel.activities
         self.work = self.tmp_dir()
         with as_module('files'):

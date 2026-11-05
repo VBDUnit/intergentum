@@ -5,7 +5,7 @@
 сторож паузу не считает; снимок посреди генерации — прошлая жизнь в новую ленту не пишет, сторож доводит влитый стрим,
 переоценка ставит генерацию; выгрузка посреди потока — М-5, без ошибок."""
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
-from tests.stand.inference._support import InferenceStandCase, TESTER, as_module
+from tests.stand.inference._support import InferenceStandCase, MODULE, TESTER, as_module
 
 FAST = {('generation', 'retry_backoff_sec'): 0.01, ('generation', 'watchdog_timeout_sec'): 0.3,
         ('generation', 'watchdog_period_sec'): 0.1, ('generation', 'watchdog_pause_grace_sec'): 0.3}
@@ -199,3 +199,36 @@ class UnloadBeforeFirstPortionTest(LifecycleStandCase):
         self.assertEqual(self.answers(agent), [], 'ни одной порции — пустой ответ удаляется и при выгрузке')
         self.assertEqual(len(self.finishes), 1, 'поток без порций тоже закрыт завершающим актом')
         self.assertEqual(self.errors(), [])
+
+
+class SnapshotFinishTaskTest(LifecycleStandCase):
+    """После загрузки снимка завершение агента опознаётся по метке слота `finish_task` (решение владельца 04.11,
+    вариант (а)): метку ставит инференс в той же операции, что решение «тело отработало — завершить». Заполненный слот
+    `finish_task` без метки — отказ проверки перед запуском или ошибка тела — не завершение."""
+
+    def slot(self, agent, finished):
+        from kernel.entities.chunks import TextChunk
+        from kernel.entities.meta import AREA_LOCAL
+        slot_id = self.put_slot(agent, self.root, tool='finish_task', chunks=(TextChunk('итог'),))
+        if finished:
+            with as_module(MODULE):
+                message = self.acts.kernel_get_message_atomic(agent, slot_id)
+                message.meta.set(AREA_LOCAL, 'inference.finished', True)
+
+    async def reload(self):
+        frame = self.snapshot_i(self.kernel)
+        await self.load_world(self.kernel, frame)
+
+    async def test_an_unmarked_finish_task_slot_keeps_the_agent(self):
+        agent = self.agent()
+        self.slot(agent, finished=False)
+        await self.reload()
+        await self.wait_for(lambda: len(self.requests) >= 1, 2.0)
+        self.assertTrue(self.acts.kernel_activity_exists_atomic(agent), 'отказ в слоте finish_task — не финал')
+
+    async def test_a_marked_finish_task_slot_finishes_the_agent(self):
+        agent = self.agent()
+        self.slot(agent, finished=True)
+        await self.reload()
+        exists = self.acts.kernel_activity_exists_atomic
+        self.assertTrue(await self.wait_for(lambda: not exists(agent), 5.0), 'метка слота — агент завершён')

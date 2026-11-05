@@ -83,10 +83,10 @@ def _prose_allowed(language):
 
 
 ASSERTIONS = (
-    ('recognizer.is_tool_call', is_tool_call, SCHEMA_ANY,
+    ('recognizer.is_tool_call', is_tool_call, SCHEMA_ANY, False,
      'Сообщение — вызов тула (любого или названного): детектор распознавателя без исполнения.',
      {'ru': _prose_call('ru'), 'en': _prose_call('en')}),
-    ('recognizer.is_tool_call_allowed', is_tool_call_allowed, SCHEMA_NAMED,
+    ('recognizer.is_tool_call_allowed', is_tool_call_allowed, SCHEMA_NAMED, False,
      'Сообщение — вызов названного тула, и у автора-активности есть на него право (машина прав распознавателя).',
      {'ru': _prose_allowed('ru'), 'en': _prose_allowed('en')}),
 )
