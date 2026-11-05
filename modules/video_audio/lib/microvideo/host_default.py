@@ -318,14 +318,12 @@ class DefaultHost:
             return None
         with self._lock:
             if not self._audio:
-                # microaudio — пакетом или одним собранным файлом (audiocodec.py)
+                # microaudio — пакетом или одним собранным файлом (microaudio.py):
+                # одно имя на оба вида
                 try:
                     import microaudio as lib
                 except ImportError:
-                    try:
-                        import audiocodec as lib
-                    except ImportError:
-                        lib = None
+                    lib = None
                 self._audio.append(lib)
             return self._audio[0]
 

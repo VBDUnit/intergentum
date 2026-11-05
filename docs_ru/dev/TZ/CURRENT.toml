@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "tools"                                  # images.py под Python 3.11 (05.11)
+area = "modules"                                # video_audio: microaudio 1.4.0, microvideo 1.2.2 (05.11)
 tz = "smoke_runs"

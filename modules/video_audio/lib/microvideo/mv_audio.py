@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""microvideo: звук через microaudio (если рядом лежит audiocodec.py или пакет
-microaudio). Нет библиотеки — сессия работает без звука, audio_status с причиной.
+"""microvideo: звук через microaudio (пакетом или одним файлом microaudio.py —
+имя одно). Нет библиотеки — сессия работает без звука, audio_status с причиной.
 
 Устройство
 ----------
