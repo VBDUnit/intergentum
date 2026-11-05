@@ -138,9 +138,6 @@ class Granting:
         """Выдать права навыка и право на его папку → строки ответа."""
         ctx = self.ctx
         file = self.entry.file
-        if file.grants_pending:                          # пачки прав ещё не развёрнуты (синхронный скан `init`)
-            self.lines.append(texts.text('grants_pending'))
-            return self.lines
         if not _roles_ready(ctx):
             _unavailable(ctx)
             if file.tools or file.deny or state.SETTINGS.grant.skill_folder_auto:

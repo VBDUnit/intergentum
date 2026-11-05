@@ -12,15 +12,14 @@
 Адресов вида `модуль:имя` нет. Битый файл пропускается с WARNING `roles.role_file_invalid`; оба предупреждения — один раз
 на пару «путь, время изменения».
 
-Обход написан один раз — генератором запросов: к файловой системе (асинхронные двойники актов `fs.*`) и «развернуть
-пачки прав в шапке» (`packs.py`: включения ядра собираются только асинхронно). Исполнитель один — асинхронный (тела
-тулов, задачи); синхронного поиска нет (решение владельца 04.11): его никто не звал, а пачкам он не под силу."""
+Обход написан один раз — генератором запросов к файловой системе (асинхронные двойники актов `fs.*`). Исполнитель
+один — асинхронный (тела тулов, задачи); синхронного поиска нет (решение владельца 04.11): его никто не звал."""
 import dataclasses
 import os
 
 from kernel.acts import names as act_names
 from kernel.notifications import SEVERITY_WARNING
-from modules.roles import names, packs, rolefile, state
+from modules.roles import names, rolefile, state
 
 FOLDER = '.roles'
 SUFFIX = '.md'
@@ -30,8 +29,6 @@ INVALID = 'roles.role_file_invalid'
 DUPLICATE = 'roles.duplicate_role_name'
 
 _LIST, _READ, _INFO = act_names.FS_DIR_LIST_ACT_NAME, act_names.FS_FILE_READ_ACT_NAME, act_names.FS_FILE_INFO_ACT_NAME
-#: Запрос обхода «развернуть пачки прав в шапке» (`packs.expand_role_async`): значение — `(путь, текст)`.
-_EXPAND = 'roles.expand_packs'
 
 
 @dataclasses.dataclass(frozen=True)
@@ -111,7 +108,7 @@ def _walk(ctx, folders):
                 _warn(ctx, path, stamp, 'не текст UTF-8')
                 continue
             try:
-                role = rolefile.parse(ctx, (yield _EXPAND, (path, text)))
+                role = rolefile.parse(ctx, text)
             except rolefile.RoleFileError as error:
                 _warn(ctx, path, stamp, str(error))
                 continue
@@ -140,12 +137,6 @@ async def scan_async(ctx, include_working_dir):
         except StopIteration as stop:
             return _catalog(stop.value)
         reply = error = None
-        if act == _EXPAND:
-            try:
-                reply = await packs.expand_role_async(ctx, path[1], path[0])
-            except rolefile.RoleFileError as broken:
-                error = broken
-            continue
         try:
             reply = (await ctx.kernel_get_act_atomic(act_names.async_twin(act)).run_async(path)).value
         except (FileNotFoundError, NotADirectoryError) as missing:
