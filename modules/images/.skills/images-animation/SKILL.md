@@ -143,15 +143,18 @@ tools:
           max: 60000
       packages:
         constraint: |
-          assert: str.with_replacements
-          pairs: [["; ", ";"]]
+          assert: str.split_each
+          separators: [";"]
           inner:
-            assert: str.split_each
-            separators: [";"]
-            inner:
-              assert: str.value_in
-              values: ["Pillow"]
-              case_sensitive: false
+            assert: bool.at_least_n
+            n: 1
+            inners:
+              - assert: str.length_in_range
+                min: 0
+                max: 0
+              - assert: str.value_in
+                values: ["Pillow", " Pillow"]
+                case_sensitive: false
       attachments:
         constraint: |
           assert: chunk.each_asserts
@@ -219,15 +222,18 @@ tools:
             - assert: str.length_in_range
               min: 0
               max: 0
-            - assert: str.with_replacements
-              pairs: [[", ", ","]]
+            - assert: str.split_each
+              separators: [","]
               inner:
-                assert: str.split_each
-                separators: [","]
-                inner:
-                  assert: str.value_in
-                  values: ["apngasm", "apngdis", "convert"]
-                  case_sensitive: false
+                assert: bool.at_least_n
+                n: 1
+                inners:
+                  - assert: str.length_in_range
+                    min: 0
+                    max: 0
+                  - assert: str.value_in
+                    values: ["apngasm", "apngdis", "convert", " apngasm", " apngdis", " convert"]
+                    case_sensitive: false
       paths:
         constraint: |
           assert: str.split_each

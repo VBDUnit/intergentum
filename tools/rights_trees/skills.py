@@ -137,9 +137,12 @@ def decimal(lo, hi, digits=12):
 
 
 def listed(separator, spaced, items):
-    """Перечень через `separator` (с пробелом после — тоже), каждый элемент — из `items` (без учёта регистра)."""
-    return (f'assert: str.with_replacements\npairs: [["{spaced}", "{separator}"]]\ninner:\n'
-            + ind(f'assert: str.split_each\nseparators: ["{separator}"]\ninner:\n' + ind(values(items), 2), 2))
+    """Перечень через `separator` (с пробелом после — тоже: значения с ведущим пробелом в списке), каждый элемент —
+    из `items` (без учёта регистра); пустая часть (хвостовой разделитель) — допустима. `str.with_replacements` здесь
+    нельзя: его `pairs` — список списков, а строгий YAML ядра их не выражает (Grant-API переписать право не сможет)."""
+    both = tuple(items) + tuple(' ' + item for item in items)
+    return (f'assert: str.split_each\nseparators: ["{separator}"]\ninner:\n'
+            + ind(any_(length(0, 0), values(both)), 2))
 
 
 def paths_lines(modes):

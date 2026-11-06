@@ -292,15 +292,18 @@ tools:
           max: 60000
       packages:
         constraint: |
-          assert: str.with_replacements
-          pairs: [["; ", ";"]]
+          assert: str.split_each
+          separators: [";"]
           inner:
-            assert: str.split_each
-            separators: [";"]
-            inner:
-              assert: str.value_in
-              values: ["ThreeD"]
-              case_sensitive: false
+            assert: bool.at_least_n
+            n: 1
+            inners:
+              - assert: str.length_in_range
+                min: 0
+                max: 0
+              - assert: str.value_in
+                values: ["ThreeD", " ThreeD"]
+                case_sensitive: false
       attachments:
         constraint: |
           assert: chunk.each_asserts
@@ -368,15 +371,18 @@ tools:
             - assert: str.length_in_range
               min: 0
               max: 0
-            - assert: str.with_replacements
-              pairs: [[", ", ","]]
+            - assert: str.split_each
+              separators: [","]
               inner:
-                assert: str.split_each
-                separators: [","]
-                inner:
-                  assert: str.value_in
-                  values: ["blender"]
-                  case_sensitive: false
+                assert: bool.at_least_n
+                n: 1
+                inners:
+                  - assert: str.length_in_range
+                    min: 0
+                    max: 0
+                  - assert: str.value_in
+                    values: ["blender", " blender"]
+                    case_sensitive: false
       paths:
         constraint: |
           assert: str.split_each

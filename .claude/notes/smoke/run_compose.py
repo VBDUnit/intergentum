@@ -125,7 +125,7 @@ def make_wav():
 
 class Compose(SmokeStandCase):
     async def go(self, name, title, done, script, binaries):
-        folder = self.scenario(name, f'name = "{name}"\ntitle = "{title}"\ntimeout_sec = 240\n[expect]\n'
+        folder = self.scenario(name, f'name = "{name}"\ntitle = "{title}"\ntimeout_sec = 150\n[expect]\n'
                                      f'last_answer_contains = "{done}"\n', script)
         for rel, data in binaries.items():
             path = os.path.join(folder, rel)
