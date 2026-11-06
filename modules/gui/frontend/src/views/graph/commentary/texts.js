@@ -21,6 +21,12 @@ const EV = {
     ['{a}: работа кипит', '{a}: work in full swing'],
     ['{a} занят — лента растёт', '{a} is busy — the feed keeps growing'],
   ],
+  // тихий агент — сцена из розыгрыша «никого не забыть» (владелец 06.11): камера заглянула, но там пока тихо
+  soloIdle: [
+    ['{a} пока ничего не делает', '{a} is idle for now'],
+    ['{a} ждёт своей очереди', '{a} is waiting for its turn'],
+    ['{a}: сейчас тихо', '{a}: quiet for now'],
+  ],
   soloTool: [
     ['{a} запустил тул {tool}', '{a} launched the {tool} tool'],
     ['{a} вызывает {tool}', '{a} calls {tool}'],

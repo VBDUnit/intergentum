@@ -763,13 +763,13 @@ critical = false
 critical = true
 
 [gui.files]
+"[rule]" = "a9033ccc3649b4b16657fbef6f2bcb33"
 ".gui/about.toml" = "d4df98a3a26681d6f7c698b2dee22da0"
 ".gui/activity_menu/finish.toml" = "33ba24230dc7e8a0395c06ac1322d075"
 ".gui/activity_settings/info.toml" = "e6884d1216708709c4bb8aa2e21904c8"
 ".gui/activity_settings/look.toml" = "45284a1240dd6ebe6f76c26c19fa4fcd"
 ".gui/subtitles/system.toml" = "e8573de7dc32f096a57e6c2d969295d9"
 ".gui/tool_views/ask_user/view.toml" = "7f81ff6875e84d06272e5bd0f72a723a"
-"[rule]" = "a9033ccc3649b4b16657fbef6f2bcb33"
 "acts/__init__.py" = "d398323cdcce7a89749370b0e8a1d4c3"
 "acts/browser.py" = "36c20f31d89118603c4d11c7d46acb6a"
 "contributions/__init__.py" = "0b293c09778a5c7aa496e294318d370f"
@@ -970,9 +970,9 @@ critical = true
 "frontend/src/views/graph/caption.js" = "716e69d9fd80ce77a8b50d5bf6454ace"
 "frontend/src/views/graph/commentary/commentator.js" = "6789df99198ff551dbae8103ac5884c7"
 "frontend/src/views/graph/commentary/module-lines.js" = "beb67aac8991c274c683a5e904db74f7"
-"frontend/src/views/graph/commentary/texts.js" = "fbb7802b5561c7579bfdcdc164d6915e"
+"frontend/src/views/graph/commentary/texts.js" = "15c72cdd487091668b6020d129209705"
 "frontend/src/views/graph/director-shots.js" = "11e5a71f885ac1b4a594e9f8a3274ebd"
-"frontend/src/views/graph/director.js" = "de542f11a7f925640dae439c230fd029"
+"frontend/src/views/graph/director.js" = "f6d4d8828d5fddda7be39e154d2f0446"
 "frontend/src/views/graph/drop-target.js" = "8e940ce30cb8bce547bfeb25c6eac30c"
 "frontend/src/views/graph/file-drop.js" = "c9794da528a01367c133064a8f2c2233"
 "frontend/src/views/graph/fly.js" = "e034e4a09cf23f13d4eacd3cb715df1f"
@@ -990,7 +990,7 @@ critical = true
 "frontend/src/views/graph/node-content.js" = "9db0ac5436eb504799c8f3da8c6f8075"
 "frontend/src/views/graph/node-highlight.js" = "8bec47b5d082a07d1c6f4defdfddec52"
 "frontend/src/views/graph/sound.js" = "31894f2267b1857439739090e86af68b"
-"frontend/src/views/graph/texts.js" = "865f92868d0ea464d4c76ddb3b7e4d09"
+"frontend/src/views/graph/texts.js" = "cdc8c440b139e1fa95e6823836ae8c38"
 "frontend/src/views/graph/tool-view-data.js" = "673dc9adcedd21c78273f249ea5e369a"
 "frontend/src/views/graph/tool-views.js" = "830a13e523d1e1ea0014ed1e70e04c6b"
 "frontend/src/views/placeholder/clock-stats-view.js" = "f8e9bd25f4898adc353e9d0800ffd6b0"
@@ -1265,7 +1265,6 @@ critical = true
 "tools/ask_user.py" = "68d9c3c53575cec40a71435b938dbe47"
 "tools/launch_gui.py" = "2139163353f6a158dbd32997293375fc"
 "tools/set_attention.py" = "82c319edc47b1ed77674127752a858a2"
-
 [hints]
 critical = false
 
