@@ -8929,7 +8929,11 @@ class DocTools:
         "PDF; PPTX takes HTML with <presentation><slide>…</slide></presentation>, XLSX "
         "takes <workbook><sheet name='…'>…</sheet></workbook>. style is one of the GOST "
         "styles (DOCX and PDF). <img src='pic.png'> takes pictures from files; SVG stays "
-        "vector in Office files.")
+        "vector in Office files. In DOCX, inline style=\"…\" attributes of the HTML work "
+        "on text (color, background, font-size, font-weight…), paragraphs (border, "
+        "background, margin-*, text-indent, line-height, text-align, page-break-before/"
+        "after) and table cells (background, borders, padding-*, vertical-align); an "
+        "unsupported property or tag is refused with the list of what works.")
     def create(self, path: str, markdown: str = None, html: str = None,
                style: str = None) -> None:
         self.milieu.organism.stress(1)

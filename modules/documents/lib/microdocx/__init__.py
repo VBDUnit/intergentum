@@ -3856,6 +3856,24 @@ def _deltas_to_style(deltas):
     return ";".join(props)
 
 
+def _split_atx(chunks):
+    """Заголовок ATX («# …») — блок в одну строку (CommonMark §4.2): текст
+    сразу под ним — уже следующий блок, а не продолжение заголовка (прежде
+    «# Итоги\nТекст» давал заголовок «Итоги Текст»)."""
+    for raw in chunks:
+        part = []
+        for line in raw.split("\n"):
+            if line.lstrip().startswith("#"):
+                if part:
+                    yield "\n".join(part)
+                yield line
+                part = []
+            else:
+                part.append(line)
+        if part:
+            yield "\n".join(part)
+
+
 def md_to_html(md, profile=None, *, budget, autoformat=None):
     """markdown -> строка нашего HTML. profile — экземпляр TranslationProfile
     (даёт дефолтные правила автоформата). autoformat: None -> правила профиля;
@@ -3876,7 +3894,7 @@ def md_to_html(md, profile=None, *, budget, autoformat=None):
     # остаётся ОДНИМ списком. split("\n\n") рвёт его на чанки-одиночки — склеиваем
     # соседние чанки, если оба целиком состоят из маркеров списка того же рода.
     chunks = []
-    for raw in md.split("\n\n"):
+    for raw in _split_atx(md.split("\n\n")):
         stripped = raw.strip("\n")
         if not stripped.strip():
             continue
@@ -3924,7 +3942,7 @@ def md_to_html(md, profile=None, *, budget, autoformat=None):
             while i < len(line) and line[i] == "#":
                 i += 1
             lvl = min(i, 6)
-            out.append("<h%d%s>%s</h%d>" % (lvl, sattr, xml_escape(line[i:].strip()), lvl))
+            out.append("<h%d%s>%s</h%d>" % (lvl, sattr, _inline(line[i:].strip()), lvl))
         elif line in ("---", "***", "___"):
             out.append("<hr/>")
         else:

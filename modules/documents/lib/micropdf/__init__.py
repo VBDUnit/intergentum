@@ -4177,6 +4177,24 @@ def _deltas_to_style(deltas):
     return ";".join(props)
 
 
+def _split_atx(chunks):
+    """Заголовок ATX («# …») — блок в одну строку (CommonMark §4.2): текст
+    сразу под ним — уже следующий блок, а не продолжение заголовка (прежде
+    «# Итоги\nТекст» давал заголовок «Итоги Текст»)."""
+    for raw in chunks:
+        part = []
+        for line in raw.split("\n"):
+            if line.lstrip().startswith("#"):
+                if part:
+                    yield "\n".join(part)
+                yield line
+                part = []
+            else:
+                part.append(line)
+        if part:
+            yield "\n".join(part)
+
+
 def md_to_html(md, profile=None, *, budget, autoformat=None):
     """markdown -> строка нашего HTML. profile — экземпляр TranslationProfile
     (даёт дефолтные правила автоформата). autoformat: None -> правила профиля;
@@ -4197,7 +4215,7 @@ def md_to_html(md, profile=None, *, budget, autoformat=None):
     # остаётся ОДНИМ списком. split("\n\n") рвёт его на чанки-одиночки — склеиваем
     # соседние чанки, если оба целиком состоят из маркеров списка того же рода.
     chunks = []
-    for raw in md.split("\n\n"):
+    for raw in _split_atx(md.split("\n\n")):
         stripped = raw.strip("\n")
         if not stripped.strip():
             continue
@@ -4245,7 +4263,7 @@ def md_to_html(md, profile=None, *, budget, autoformat=None):
             while i < len(line) and line[i] == "#":
                 i += 1
             lvl = min(i, 6)
-            out.append("<h%d%s>%s</h%d>" % (lvl, sattr, xml_escape(line[i:].strip()), lvl))
+            out.append("<h%d%s>%s</h%d>" % (lvl, sattr, _inline(line[i:].strip()), lvl))
         elif line in ("---", "***", "___"):
             out.append("<hr/>")
         else:
@@ -10685,6 +10703,19 @@ class _SfntReader(_FontReader):
         self.line_gap = _i16(self.data, oh + 8)
         self._read_os2()
 
+    def _read_post_underline(self):
+        """(underlinePosition, underlineThickness) из таблицы post (font
+        units; позиция — от базовой линии вверх, обычно отрицательна) или
+        None — таблицы нет."""
+        self.b.stress(1)
+        try:
+            o, l = self._need("post")
+        except FontError:
+            return None
+        if l < 12:
+            return None
+        return (_i16(self.data, o + 8), _i16(self.data, o + 10))
+
     def _read_os2(self):
         """Вертикальные метрики из таблицы OS/2 (OpenType spec, OS/2).
 
@@ -10700,12 +10731,19 @@ class _SfntReader(_FontReader):
         self.os2_win_descent = None
         self.os2_typo = None
         self.use_typo_metrics = False
+        self.strikeout = None             # (yStrikeoutPosition, Size), OS/2
+        self.x_height = None              # sxHeight, OS/2 v2+
+        self.underline = self._read_post_underline()
         try:
             o, l = self._need("OS/2")
         except FontError:                            # нет таблицы / за границей
             return
+        if l >= 30:
+            self.strikeout = (_i16(self.data, o + 28), _i16(self.data, o + 26))
         if l < 78:
             return
+        if _u16(self.data, o) >= 2 and l >= 88:
+            self.x_height = _i16(self.data, o + 86) or None
         version = _u16(self.data, o)
         self.os2_typo = (_i16(self.data, o + 68),      # sTypoAscender
                          _i16(self.data, o + 70),      # sTypoDescender
@@ -12255,6 +12293,30 @@ def vmetrics(font, size, org):
     return f.ascender * k, -f.descender * k, f.line_gap * k
 
 
+def decoration_metrics(font, size, org):
+    """Линии оформления текста ИЗ ФАЙЛА грани, в pt (y вверх от базовой):
+
+        (underline_y, underline_thickness, strike_y, strike_thickness,
+         x_height)
+
+    подчёркивание — таблица post (underlinePosition/Thickness), зачёркивание
+    — OS/2 (yStrikeoutPosition/Size), высота строчных — OS/2 sxHeight. Поля
+    нет в файле — None (вызывающий берёт соседнее поле той же грани, см.
+    viz_runlayout.run_decorations)."""
+    org.stress(1)
+    f = face_for(font, org)
+    k = size / float(f.units_per_em)
+    sfnt = getattr(f, "sfnt", None)
+    und = getattr(sfnt, "underline", None)
+    strike = getattr(sfnt, "strikeout", None)
+    xh = getattr(sfnt, "x_height", None)
+    return (und[0] * k if und else None,
+            und[1] * k if und and und[1] > 0 else None,
+            strike[0] * k if strike else None,
+            strike[1] * k if strike and strike[1] > 0 else None,
+            xh * k if xh else None)
+
+
 # --------------------------------------------------------------------------
 # L1: (family, variant, codepoint) -> (path tuples in font units, advance units)
 # --------------------------------------------------------------------------
@@ -12337,25 +12399,11 @@ def glyph_vector(font, cp, org):
     знак важнее единообразия начертания, а пропажа знака заметна сразу.
     """
     org.stress(1)
-    face = face_for(font, org)
-    gid = face.gid(cp)
+    glyph_font, face, gid = glyph_source(font, cp, org)
     try:
-        result = glyph_vector_by_gid(font, gid, org, _face=face)
+        return glyph_vector_by_gid(glyph_font, gid, org, _face=face)
     except FontError:
-        result = None                            # битый глиф чужой грани
-    if not _needs_substitute(result, cp, gid):
-        return result
-
-    substitute = _substitute_face(font, cp, org)
-    if substitute is not None:
-        other, other_gid = substitute
-        return glyph_vector_by_gid(other, other_gid, org)
-
-    # Знака нет нигде: берём похожий (см. `_LOOKALIKE`).
-    lookalike = _LOOKALIKE.get(cp)
-    if lookalike is not None and lookalike != cp:
-        return glyph_vector(font, lookalike, org)
-    return result
+        return None                              # битый глиф чужой грани
 
 
 #: Знаки, у которых пустой контур — норма: они и должны быть невидимыми.
@@ -12419,22 +12467,36 @@ def _substitute_face(font, cp, org):
 
 
 @fonts_locked
-def glyph_source(font, cp, org):
-    """Знак -> (шрифт, грань, gid), которыми его рисовать: внешняя грань,
-    а если знака в ней нет — наша гарнитура того же класса (с теми же
-    метриками документа). Для наших гарнитур — как прежде. ОДИН выбор для
-    растра, контурного текста и SVG."""
+def glyph_source(font, cp, org, _depth=0):
+    """Знак -> (шрифт, грань, gid), которыми его рисовать И МЕРИТЬ —
+    ОДНА цепочка для раскладки, растра, SVG и PDF (font fallback):
+
+        1. грань шрифта (системная по имени, иначе наша того же класса);
+        2. знака в ней нет или его контур пуст (урезанный сабсет) — наши
+           гарнитуры по порядку (_substitute_face);
+        3. нет нигде — похожий знак (_LOOKALIKE);
+        4. нет и его — грань шрифта как есть (gid 0: .notdef; рисует
+           геометрия замены в ширину .notdef).
+
+    Ширина знака — advance этой грани (hmtx), положение — её полуапроши:
+    знак рисуется и мерится одной гранью."""
     org.stress(1)
     face = face_for(font, org)
     gid = face.gid(cp)
-    if gid or system_ref(font) is None or cp in _BLANK_CODEPOINTS:
+    try:
+        result = glyph_vector_by_gid(font, gid, org, _face=face) if gid else None
+    except FontError:
+        result = None                            # битый глиф чужой грани
+    if not _needs_substitute(result, cp, gid):
         return font, face, gid
-    # НАША гарнитура: без имени и метрик документа, иначе system_ref снова
-    # нашёл бы ту же внешнюю грань. Ширину такого знака задаёт вызывающий
-    # по метрикам документа (как у встроенного пути) — см. from_system.
-    own = Font(font.family, font.bold, font.italic)
-    own_face = face_for(own, org)
-    return own, own_face, own_face.gid(cp)
+    substitute = _substitute_face(font, cp, org)
+    if substitute is not None:
+        other, other_gid = substitute
+        return other, face_for(other, org), other_gid
+    lookalike = _LOOKALIKE.get(cp)
+    if lookalike is not None and lookalike != cp and _depth < 2:
+        return glyph_source(font, lookalike, org, _depth + 1)
+    return font, face, gid
 
 
 #: «номера глифа нет» — знак выбирается по кодпоинту (glyph_source)
@@ -12532,15 +12594,18 @@ def glyph_stamp(font, cp, size, org, aa=True):
 
 
 @fonts_locked
-def glyph_stamp_by_gid(font, gid, size, org, aa=True):
+def glyph_stamp_by_gid(font, gid, size, org, aa=True, hscale=1.0):
     """То же, но по GID — для рендера PDF (мостик, §3a). aa в ключе кеша: AA и
     не-AA штампы хранятся раздельно (иначе повторный вызов с другим aa вернёт
-    закешированный не тот)."""
+    закешированный не тот). hscale — сжатие/растяжение знака по горизонтали
+    (подгонка подменной буквы под ширину ячейки, viz_runlayout); квант
+    1/64."""
     org.stress(1)
     global _L2_BYTES
     org.stress(1)
     sq = _quantize_size(size)
-    key = face_key(font) + ("g", gid, sq, aa)
+    hq = round(hscale * 64) / 64.0 or 1.0
+    key = face_key(font) + ("g", gid, sq, aa) + ((hq,) if hq != 1.0 else ())
     hit = _L2.get(key)
     if hit is not None:
         _L2.move_to_end(key)
@@ -12548,7 +12613,7 @@ def glyph_stamp_by_gid(font, gid, size, org, aa=True):
 
     path, adv, upm, zones = glyph_vector_by_gid(font, gid, org)
     s = sq / upm
-    dpath = _scale_flip(path, s, zones)
+    dpath = _scale_flip(path, s, zones, hq)
     stamp = _rasterise_stamp(dpath, org, aa)
     _L2[key] = stamp
     _L2_BYTES += len(stamp[0])
@@ -12601,16 +12666,17 @@ def _snap_dev_y(yf, s, zones):
     return -yf * s
 
 
-def _scale_flip(path, s, zones=()):
+def _scale_flip(path, s, zones=(), hscale=1.0):
     out = []
+    sx = s * hscale
     for c in path:
         op = c[0]
         if op == "M" or op == "L":
-            out.append((op, c[1] * s, _snap_dev_y(c[2], s, zones)))
+            out.append((op, c[1] * sx, _snap_dev_y(c[2], s, zones)))
         elif op == "C":
-            out.append((op, c[1] * s, _snap_dev_y(c[2], s, zones),
-                        c[3] * s, _snap_dev_y(c[4], s, zones),
-                        c[5] * s, _snap_dev_y(c[6], s, zones)))
+            out.append((op, c[1] * sx, _snap_dev_y(c[2], s, zones),
+                        c[3] * sx, _snap_dev_y(c[4], s, zones),
+                        c[5] * sx, _snap_dev_y(c[6], s, zones)))
         else:
             out.append(c)                # Z
     return out
@@ -13768,247 +13834,38 @@ def wave_points(x0, x1, y, amplitude, step, org):
 _WAVE_POINT_BYTES = 128
 
 # ---- viz_fontdb ----
-# «Нереальное» значение: ширина знакоместа не может быть отрицательной,
-# поэтому им безопасно помечать выключенную моноширинность.
-MONO_OFF = -1.0
-
-
 class FontRecord(object):
-    """Строка базы: всё, что известно о гарнитуре."""
+    """Гарнитура документа: имя и класс (чем её рисовать)."""
 
-    __slots__ = ("name", "family", "widths", "line", "xheight",
-                 "mono_advance", "advances", "kern", "source", "guessed")
+    __slots__ = ("name", "family", "source", "guessed")
 
-    def __init__(self, name, family, widths, line=None, xheight=0.5,
-                 mono_advance=MONO_OFF, advances=None, kern=None,
-                 source="", guessed=False):
+    def __init__(self, name, family, source="", guessed=False):
         self.name = name
         self.family = family            # sans | serif | mono
-        self.widths = widths            # {категория: доля em}
-        self.line = line or (0.90, 0.22, 0.0)   # ascent, descent, gap (em)
-        self.xheight = xheight
-        self.mono_advance = mono_advance
-        self.advances = advances        # {codepoint: доля em} | None
-        self.kern = kern                # {(cp1, cp2): доля em} | None
-        self.source = source            # происхождение чисел
-        self.guessed = guessed          # запись выведена по признакам имени
-
-    @property
-    def is_mono(self):
-        return self.mono_advance > 0.0
-
-    def line_height(self, size_pt):
-        """Высота строки в пунктах по метрикам ЭТОЙ гарнитуры."""
-        asc, desc, gap = self.line
-        return (asc + desc + gap) * size_pt
+        self.source = source            # откуда известен класс
+        self.guessed = guessed          # класс выведен по признакам имени
 
     def __repr__(self):
         return "FontRecord(%s, %s%s)" % (self.name, self.family,
                                          ", guessed" if self.guessed else "")
 
 
-def _cat_of(cp):
-    """Категория кодовой позиции."""
-    if 0x30 <= cp <= 0x39:
-        return "digit"
-    if 0x41 <= cp <= 0x5A:
-        return "upper"
-    if 0x61 <= cp <= 0x7A:
-        return "lower"
-    if 0x410 <= cp <= 0x42F or cp == 0x401:
-        return "cyr_upper"
-    if 0x430 <= cp <= 0x44F or cp == 0x451:
-        return "cyr_lower"
-    return "punct"
+#: Известные гарнитуры по классам.
+_CLASSES = {
+    "sans": ("Calibri", "Aptos", "Arial", "Helvetica", "Verdana", "Tahoma", "Segoe UI", "Trebuchet MS", "Century Gothic", "PT Sans", "Open Sans", "Roboto", "Liberation Sans", "Carlito", "Calibri Light"),
+    "serif": ("Times New Roman", "Liberation Serif", "Cambria", "Caladea", "Georgia", "Gelasio", "Garamond", "Book Antiqua", "Palatino Linotype", "Century Schoolbook", "Constantia", "PT Serif", "Noto Serif", "Merriweather"),
+    "mono": ("Courier New", "Liberation Mono", "Consolas", "Cascadia Mono", "DejaVu Sans Mono", "JetBrains Mono"),
+}
 
+_KNOWN = "известная гарнитура"
+DB = {name.lower(): FontRecord(name, family, _KNOWN)
+      for family, names in _CLASSES.items() for name in names}
 
-# --------------------------------------------------------------------------
-# Поглифные ширины собственных гарнитур
-# --------------------------------------------------------------------------
-# Для гарнитур, которыми мы рисуем, точная таблица advance лежит в самом
-# файле шрифта (`hmtx`). Мерить их средними по классу — терять до восьми
-# процентов на строке: база даёт 509.9 pt там, где на деле 473.0, и строка
-# рвётся раньше, чем нужно.
-#
-# Таблица заполняется лениво: распаковка шрифта стоит дорого, а документы
-# в этих гарнитурах встречаются не всегда.
-
-
-def glyph_cell_offset(cell, own, size):
-    """Сдвиг НАШЕЙ буквы внутри её ячейки: (ячейка − наша ширина) / 2.
-
-    v1 рисует своими двумя шрифтами, а ячейку (позицию) задаёт шрифт
-    ДОКУМЕНТА (метрики Cambria/Calibri/…, ширины PDF). Буква у левого края
-    чужой ячейки даёт зазоры внутри слов («gr ewby»); по центру — зазор
-    делится поровну на обе стороны (решение автора, вариант «а»). ОДНО
-    правило для растра и SVG всех форматов. Разница меньше 2 % кегля —
-    округление (наш шрифт = шрифт документа): сдвига нет, вывод прежний."""
-    diff = cell - own
-    return diff / 2.0 if abs(diff) > 0.02 * size else 0.0
-
-
-@fonts_locked
-def measure_text(text, rec, size_pt):
-    """Ширина строки в пунктах по метрикам записи.
-
-    Порядок: поглифная таблица -> категория -> моноширинный шаг. Кернинг
-    применяется, если пара есть в таблице.
-
-    Здесь живут ЧУЖИЕ гарнитуры — те, которых у нас нет и метрики которых
-    приходится хранить. Для собственных база не нужна: их ширины лежат в
-    самих файлах шрифтов, и брать их надо оттуда (см. `docx_measure`).
-    """
-    if not text or rec is None:
-        return 0.0
-    if rec.is_mono:
-        return len(text) * rec.mono_advance * size_pt
-    guess = _guessed_entry(rec)
-    if guess is not None:
-        return _sum_widths(text, guess, size_pt)
-    total = 0.0
-    prev = None
-    adv = rec.advances
-    for ch in text:
-        cp = ord(ch)
-        w = None
-        if adv is not None:
-            w = adv.get(cp)
-        if w is None:
-            w = rec.widths.get(_cat_of(cp), 0.5)
-        total += w
-        if prev is not None and rec.kern:
-            total += rec.kern.get((prev, cp), 0.0)
-        prev = cp
-    return total * size_pt
-
-
-# --------------------------------------------------------------------------
-# Данные
-# --------------------------------------------------------------------------
-# Ширины измерены по метрическим клонам (Carlito=Calibri, Caladea=Cambria,
-# Liberation=Arial/Times/Courier) и свободным гарнитурам одним методом:
-# средняя ширина знаков категории в долях em, шрифтовые таблицы hmtx/OS-2.
-# Гарнитуры без свободного клона (Aptos, Segoe UI, Calibri Light) помечены
-# как оценка по родственной гарнитуре — это записанное допущение.
-
-def _rec(name, family, lower, upper, digit, punct, cyr_lower, cyr_upper,
-         asc=0.90, desc=0.22, gap=0.0, xh=0.50, mono=MONO_OFF, source=""):
-    return FontRecord(name, family,
-                      {"lower": lower, "upper": upper, "digit": digit,
-                       "punct": punct, "cyr_lower": cyr_lower,
-                       "cyr_upper": cyr_upper},
-                      line=(asc, desc, gap), xheight=xh,
-                      mono_advance=mono, source=source)
-
-
-_MEASURED = "измерено по метрическому клону, 2026-09"
-_FONTDB_OURS = "наша встроенная гарнитура: знаменатель коррекции"
-_DERIVED = "оценка по родственной гарнитуре, 2026-09"
-
-_RECORDS = [
-    # --- гротески ---
-    _rec("Calibri", "sans", 0.4870, 0.6060, 0.5070, 0.3200, 0.4980, 0.6100,
-         asc=0.750, desc=0.250, gap=0.221, xh=0.466, source=_MEASURED),
-    _rec("Aptos", "sans", 0.4950, 0.6150, 0.5200, 0.3250, 0.5050, 0.6200,
-         asc=0.760, desc=0.240, gap=0.200, xh=0.470, source=_DERIVED),
-    _rec("Arial", "sans", 0.5560, 0.7180, 0.5560, 0.3400, 0.5560, 0.6670,
-         asc=0.905, desc=0.212, gap=0.033, xh=0.519, source=_MEASURED),
-    _rec("Helvetica", "sans", 0.5560, 0.7180, 0.5560, 0.3400, 0.5560, 0.6670,
-         asc=0.905, desc=0.212, gap=0.033, xh=0.523, source=_DERIVED),
-    _rec("Verdana", "sans", 0.6010, 0.7270, 0.6360, 0.3640, 0.6100, 0.7000,
-         asc=1.005, desc=0.210, gap=0.000, xh=0.545, source=_MEASURED),
-    _rec("Tahoma", "sans", 0.5460, 0.6820, 0.5460, 0.3300, 0.5500, 0.6600,
-         asc=1.000, desc=0.206, gap=0.000, xh=0.546, source=_MEASURED),
-    _rec("Segoe UI", "sans", 0.5100, 0.6300, 0.5200, 0.3200, 0.5200, 0.6300,
-         asc=0.938, desc=0.250, gap=0.000, xh=0.500, source=_DERIVED),
-    _rec("Trebuchet MS", "sans", 0.5240, 0.6800, 0.5240, 0.3200, 0.5300, 0.6500,
-         asc=0.939, desc=0.222, gap=0.000, xh=0.522, source=_MEASURED),
-    _rec("Century Gothic", "sans", 0.5700, 0.7300, 0.5560, 0.3200, 0.5700,
-         0.7000, asc=0.900, desc=0.220, gap=0.000, xh=0.482, source=_DERIVED),
-    _rec("PT Sans", "sans", 0.5000, 0.6300, 0.5000, 0.3100, 0.5100, 0.6300,
-         asc=0.900, desc=0.240, gap=0.000, xh=0.500, source=_MEASURED),
-    _rec("Open Sans", "sans", 0.5340, 0.6700, 0.5720, 0.3300, 0.5400, 0.6700,
-         asc=1.069, desc=0.293, gap=0.000, xh=0.535, source=_MEASURED),
-    _rec("Roboto", "sans", 0.5210, 0.6600, 0.5680, 0.3200, 0.5300, 0.6600,
-         asc=0.927, desc=0.244, gap=0.000, xh=0.528, source=_MEASURED),
-    _rec("Liberation Sans", "sans", 0.5560, 0.7180, 0.5560, 0.3400, 0.5560,
-         0.6670, asc=0.905, desc=0.212, gap=0.033, source=_MEASURED),
-    _rec("Carlito", "sans", 0.4870, 0.6060, 0.5070, 0.3200, 0.4980, 0.6100,
-         asc=0.750, desc=0.250, gap=0.221, xh=0.466, source=_MEASURED),
-    _rec("Calibri Light", "sans", 0.4830, 0.6000, 0.5070, 0.3150, 0.4950,
-         0.6050, asc=0.750, desc=0.250, gap=0.221, source=_DERIVED),
-
-    # --- антиквы ---
-    _rec("Times New Roman", "serif", 0.4640, 0.6620, 0.5000, 0.3050, 0.4900,
-         0.6400, asc=0.891, desc=0.216, gap=0.042, xh=0.448, source=_MEASURED),
-    _rec("Liberation Serif", "serif", 0.4640, 0.6620, 0.5000, 0.3050, 0.4900,
-         0.6400, asc=0.891, desc=0.216, gap=0.042, source=_MEASURED),
-    _rec("Cambria", "serif", 0.5010, 0.6600, 0.5060, 0.3200, 0.5100, 0.6500,
-         asc=0.950, desc=0.222, gap=0.000, xh=0.467, source=_MEASURED),
-    _rec("Caladea", "serif", 0.5010, 0.6600, 0.5060, 0.3200, 0.5100, 0.6500,
-         asc=0.950, desc=0.222, gap=0.000, source=_MEASURED),
-    _rec("Georgia", "serif", 0.5030, 0.6900, 0.5560, 0.3200, 0.5200, 0.6800,
-         asc=0.917, desc=0.219, gap=0.000, xh=0.484, source=_MEASURED),
-    _rec("Gelasio", "serif", 0.5030, 0.6900, 0.5560, 0.3200, 0.5200, 0.6800,
-         asc=0.917, desc=0.219, gap=0.000, source=_MEASURED),
-    _rec("Garamond", "serif", 0.4300, 0.6300, 0.4600, 0.2700, 0.4500, 0.6200,
-         asc=0.860, desc=0.240, gap=0.000, xh=0.400, source=_DERIVED),
-    _rec("Book Antiqua", "serif", 0.4900, 0.6900, 0.5000, 0.3000, 0.5000,
-         0.6700, asc=0.900, desc=0.240, gap=0.000, source=_DERIVED),
-    _rec("Palatino Linotype", "serif", 0.4900, 0.6900, 0.5000, 0.3000, 0.5000,
-         0.6700, asc=0.900, desc=0.240, gap=0.000, source=_DERIVED),
-    _rec("Century Schoolbook", "serif", 0.5100, 0.6900, 0.5560, 0.3200,
-         0.5200, 0.6800, asc=0.900, desc=0.230, gap=0.000, source=_DERIVED),
-    _rec("Constantia", "serif", 0.5000, 0.6600, 0.5060, 0.3100, 0.5100, 0.6500,
-         asc=0.940, desc=0.230, gap=0.000, source=_DERIVED),
-    _rec("PT Serif", "serif", 0.4900, 0.6600, 0.5000, 0.3000, 0.5000, 0.6500,
-         asc=0.900, desc=0.240, gap=0.000, source=_MEASURED),
-    _rec("Noto Serif", "serif", 0.5000, 0.6700, 0.5300, 0.3100, 0.5100, 0.6600,
-         asc=1.069, desc=0.293, gap=0.000, source=_MEASURED),
-    _rec("Merriweather", "serif", 0.5300, 0.7000, 0.5600, 0.3300, 0.5400,
-         0.6900, asc=0.984, desc=0.273, gap=0.000, source=_MEASURED),
-
-    # --- моноширинные ---
-    _rec("Courier New", "mono", 0.6000, 0.6000, 0.6000, 0.6000, 0.6000, 0.6000,
-         asc=0.833, desc=0.300, gap=0.000, mono=0.6000, source=_MEASURED),
-    _rec("Liberation Mono", "mono", 0.6000, 0.6000, 0.6000, 0.6000, 0.6000,
-         0.6000, asc=0.833, desc=0.300, gap=0.000, mono=0.6000,
-         source=_MEASURED),
-    _rec("Consolas", "mono", 0.5500, 0.5500, 0.5500, 0.5500, 0.5500, 0.5500,
-         asc=0.879, desc=0.243, gap=0.000, mono=0.5500, source=_DERIVED),
-    _rec("Cascadia Mono", "mono", 0.6000, 0.6000, 0.6000, 0.6000, 0.6000,
-         0.6000, asc=0.900, desc=0.250, gap=0.000, mono=0.6000,
-         source=_DERIVED),
-    _rec("DejaVu Sans Mono", "mono", 0.6021, 0.6021, 0.6021, 0.6021, 0.6021,
-         0.6021, asc=0.928, desc=0.236, gap=0.000, mono=0.6021,
-         source=_MEASURED),
-    _rec("JetBrains Mono", "mono", 0.6000, 0.6000, 0.6000, 0.6000, 0.6000,
-         0.6000, asc=1.020, desc=0.300, gap=0.000, mono=0.6000,
-         source=_MEASURED),
-
-    # --- наши встроенные гарнитуры: нужны, чтобы коррекция считалась как
-    #     отношение «оригинал / наш» и не ломалась при их замене ---
-    _rec("__ours_sans", "sans", 0.5180, 0.6620, 0.5560, 0.3300, 0.5300, 0.6600,
-         asc=1.069, desc=0.293, gap=0.000, source=_FONTDB_OURS),
-    _rec("__ours_serif", "serif", 0.4900, 0.6700, 0.5200, 0.3100, 0.5000,
-         0.6500, asc=1.069, desc=0.293, gap=0.000, source=_FONTDB_OURS),
-    _rec("__ours_mono", "mono", 0.6021, 0.6021, 0.6021, 0.6021, 0.6021,
-         0.6021, asc=0.928, desc=0.236, gap=0.000, mono=0.6021, source=_FONTDB_OURS),
-]
-
-DB = {}
-for _r in _RECORDS:
-    DB[_r.name.lower()] = _r
-
-# Признаки в названии для гарнитур, которых нет в базе. Порядок важен:
-# «гротеск» проверяется первым, иначе «PT Sans Serif» уйдёт в антикву.
+# Признаки в названии для гарнитур, которых нет в базе. Порядок: моно,
+# затем гротеск («PT Sans Serif» — гротеск); ни того ни другого — антиква.
 _SANS_MARKS = ("sans", "grotesk", "grotesque", "gothic", "futura", "helvet",
-               "arial", "verdana", "tahoma", "segoe", "roboto", "inter")
-_SERIF_MARKS = ("serif", "roman", "times", "georgia", "garamond", "book",
-                "slab", "schoolbook", "baskerv", "caslon", "bodoni", "didot",
-                "clarendon", "libertine", "utopia", "charter", "cambria",
-                "minion", "sabon", "palatino", "antiqua", "mincho", "song",
-                "batang", "ming")
+               "arial", "verdana", "tahoma", "segoe", "roboto", "inter",
+               "impact", "trebuchet", "comic", "calibri", "aptos")
 _MONO_MARKS = ("mono", "console", "courier", "code", "terminal", "typewriter")
 
 _FALLBACK_SOURCE = "оценка по признакам названия"
@@ -14031,31 +13888,18 @@ def lookup_font(name):
     if rec is not None:
         return rec
     if any(m in key for m in _MONO_MARKS):
-        base, fam = DB["dejavu sans mono"], "mono"
+        fam = "mono"
     elif any(m in key for m in _SANS_MARKS):
-        base, fam = DB["arial"], "sans"
-    elif any(m in key for m in _SERIF_MARKS):
-        base, fam = DB["times new roman"], "serif"
+        fam = "sans"
     else:
-        # ни одного признака: берём нейтральную антикву (в документах
-        # неизвестные имена чаще оказываются текстовыми гарнитурами)
-        base, fam = DB["times new roman"], "serif"
-    # Таблица ширин РАЗДЕЛЯЕТСЯ с базовой записью (её после создания никто
-    # не правит): догадка стоит O(1), помнить её незачем.
-    #
-    # Прежде здесь был модульный словарь догадок: ключ — имя шрифта ИЗ
-    # ДОКУМЕНТА, значение — копия таблицы ширин (десятки КБ); он рос между
-    # процессами без предела, и ни одно существо этого не видело. Замена его
-    # на LRU с пределом была КЕПОМ (правило 6). По образцу microimg либа не
-    # держит состояния вовсе: нет памяти — нечего и ограничивать.
-    return FontRecord(name or "?", fam, base.widths, base.line,
-                      base.xheight, base.mono_advance, None, None,
-                      _FALLBACK_SOURCE, guessed=True)
+        # ни одного признака: в документах неизвестные имена чаще
+        # оказываются текстовыми гарнитурами с засечками
+        fam = "serif"
+    return FontRecord(name or "?", fam, _FALLBACK_SOURCE, guessed=True)
 
 
-# Семейства, которыми мы РИСУЕМ. Моноширинность — свойство метрик
-# (mono_advance), а не отдельная гарнитура: моноширинный текст рисуется
-# гротеском с равномерным шагом знакомест.
+# Семейства, которыми мы РИСУЕМ: моноширинной гарнитуры среди наших нет —
+# моноширинное имя без системной грани рисуется гротеском (его же advance).
 _RENDER_FAMILY = {"sans": "sans", "serif": "serif", "mono": "sans"}
 
 
@@ -14064,159 +13908,15 @@ def render_family(rec):
     return _RENDER_FAMILY.get(getattr(rec, "family", "sans"), "sans")
 
 
-def ours_for(family):
-    """Запись нашей встроенной гарнитуры того же класса."""
-    return DB.get("__ours_" + (family or "sans"), DB["__ours_sans"])
-
-
-def width_ratio(rec, category="lower"):
-    """Отношение ширин «оригинал / наша гарнитура» для категории знаков.
-
-    Считается на лету, поэтому замена встроенной гарнитуры не требует
-    пересчёта таблиц.
-    """
-    ours = ours_for(rec.family)
-    mine = ours.widths.get(category, 0.5)
-    if mine <= 0:
-        return 1.0
-    return rec.widths.get(category, 0.5) / mine
-
-
-# --------------------------------------------------------------------------
-# Уровень 2: поглифные ширины
-# --------------------------------------------------------------------------
-# Средняя ширина по категории занижает кириллицу: в Arial «и» = 556, а «ш» и
-# «м» = 833 при средней 556. На строке, заполненной почти до края, это решает
-# исход переноса — то есть меняет вёрстку, а не только вид.
-#
-# Данные: таблицы hmtx метрических клонов (Liberation Sans = Arial,
-# Liberation Serif = Times New Roman, Carlito = Calibri), в долях em × 1000.
-
-def _widths(spec):
-    """'a:556 b:556' -> {codepoint: доля em}. Компактная запись таблицы."""
-    out = {}
-    for item in spec.split():
-        ch, _, w = item.rpartition(":")   # символ-разделитель может быть ":"
-        if not w:
-            continue
-        # 'u20' — код позиции в hex (для пробела и прочих непечатных),
-        # иначе первый символ записи
-        cp = int(ch[1:], 16) if (len(ch) > 1 and ch[0] == "u") else ord(ch)
-        out[cp] = int(w) / 1000.0
-    return out
-
-
-_LAT_ARIAL = (
-    "u20:278 !:278 \":355 #:556 $:556 %:889 &:667 ':191 (:333 ):333 *:389 "
-    "+:584 ,:278 -:333 .:278 /:278 0:556 1:556 2:556 3:556 4:556 5:556 "
-    "6:556 7:556 8:556 9:556 ::278 ;:278 <:584 =:584 >:584 ?:556 @:1015 "
-    "A:667 B:667 C:722 D:722 E:667 F:611 G:778 H:722 I:278 J:500 K:667 "
-    "L:556 M:833 N:722 O:778 P:667 Q:778 R:722 S:667 T:611 U:722 V:667 "
-    "W:944 X:667 Y:667 Z:611 [:278 ]:278 _:556 a:556 b:556 c:500 d:556 "
-    "e:556 f:278 g:556 h:556 i:222 j:222 k:500 l:222 m:833 n:556 o:556 "
-    "p:556 q:556 r:333 s:500 t:278 u:556 v:500 w:722 x:500 y:500 z:500 "
-    "{:334 |:260 }:334")
-_CYR_ARIAL = (
-    "А:667 Б:667 В:667 Г:611 Д:722 Е:667 Ж:944 З:667 И:722 Й:722 К:667 "
-    "Л:667 М:833 Н:722 О:778 П:722 Р:667 С:722 Т:611 У:667 Ф:778 Х:667 "
-    "Ц:722 Ч:667 Ш:944 Щ:944 Ъ:778 Ы:944 Ь:667 Э:722 Ю:944 Я:667 Ё:667 "
-    "а:556 б:556 в:556 г:500 д:556 е:556 ж:778 з:500 и:556 й:556 к:500 "
-    "л:556 м:833 н:556 о:556 п:556 р:556 с:500 т:500 у:500 ф:778 х:500 "
-    "ц:556 ч:556 ш:833 щ:833 ъ:611 ы:778 ь:556 э:500 ю:778 я:556 ё:556")
-
-_LAT_TIMES = (
-    "u20:250 !:333 \":408 #:500 $:500 %:833 &:778 ':180 (:333 ):333 *:500 "
-    "+:564 ,:250 -:333 .:250 /:278 0:500 1:500 2:500 3:500 4:500 5:500 "
-    "6:500 7:500 8:500 9:500 ::278 ;:278 <:564 =:564 >:564 ?:444 @:921 "
-    "A:722 B:667 C:667 D:722 E:611 F:556 G:722 H:722 I:333 J:389 K:722 "
-    "L:611 M:889 N:722 O:722 P:556 Q:722 R:667 S:556 T:611 U:722 V:722 "
-    "W:944 X:722 Y:722 Z:611 [:333 ]:333 _:500 a:444 b:500 c:444 d:500 "
-    "e:444 f:333 g:500 h:500 i:278 j:278 k:500 l:278 m:778 n:500 o:500 "
-    "p:500 q:500 r:333 s:389 t:278 u:500 v:500 w:722 x:500 y:500 z:444")
-_CYR_TIMES = (
-    "А:722 Б:611 В:667 Г:611 Д:722 Е:611 Ж:889 З:611 И:722 Й:722 К:722 "
-    "Л:722 М:889 Н:722 О:722 П:722 Р:556 С:667 Т:611 У:722 Ф:722 Х:722 "
-    "Ц:722 Ч:722 Ш:1000 Щ:1000 Ъ:778 Ы:1000 Ь:611 Э:667 Ю:1000 Я:667 Ё:611 "
-    "а:444 б:500 в:444 г:389 д:500 е:444 ж:667 з:444 и:500 й:500 к:500 "
-    "л:500 м:722 н:500 о:500 п:500 р:500 с:444 т:444 у:500 ф:722 х:500 "
-    "ц:500 ч:500 ш:722 щ:722 ъ:556 ы:722 ь:444 э:444 ю:722 я:500 ё:444")
-
-_LAT_CALIBRI = (
-    "u20:226 !:259 \":391 #:498 $:498 %:793 &:683 ':217 (:303 ):303 *:498 "
-    "+:498 ,:249 -:306 .:252 /:386 0:507 1:507 2:507 3:507 4:507 5:507 "
-    "6:507 7:507 8:507 9:507 ::252 ;:252 <:498 =:498 >:498 ?:423 @:865 "
-    "A:579 B:544 C:533 D:615 E:488 F:459 G:631 H:623 I:252 J:319 K:520 "
-    "L:420 M:855 N:646 O:662 P:517 Q:673 R:543 S:459 T:487 U:642 V:567 "
-    "W:890 X:519 Y:487 Z:468 [:303 ]:303 _:498 a:479 b:525 c:423 d:525 "
-    "e:498 f:305 g:471 h:525 i:229 j:239 k:455 l:229 m:799 n:525 o:527 "
-    "p:525 q:525 r:349 s:391 t:335 u:525 v:452 w:715 x:433 y:453 z:395")
-_CYR_CALIBRI = (
-    "А:579 Б:528 В:544 Г:421 Д:578 Е:488 Ж:786 З:501 И:634 Й:634 К:543 "
-    "Л:570 М:855 Н:623 О:662 П:623 Р:517 С:533 Т:487 У:502 Ф:703 Х:519 "
-    "Ц:634 Ч:553 Ш:855 Щ:872 Ъ:610 Ы:764 Ь:528 Э:533 Ю:812 Я:542 Ё:488 "
-    "а:479 б:512 в:465 г:384 д:502 е:498 ж:690 з:407 и:533 й:533 к:452 "
-    "л:502 м:636 н:525 о:527 п:525 р:525 с:423 т:393 у:453 ф:686 х:433 "
-    "ц:533 ч:493 ш:750 щ:767 ъ:546 ы:673 ь:470 э:434 ю:733 я:476")
-
-# Cambria: латиница — hmtx метрического клона Caladea (сгенерировано из
-# Caladea-Regular.ttf). Кириллицы в Caladea НЕТ — у Cambria она меряется
-# по категориям (пока). Прежде таблицы у Cambria не было вовсе: все
-# строчные мерились одной шириной 501 (i = m), отсюда «f i r s t».
-_LAT_CAMBRIA = (
-    'u20:220 !:286 ":393 #:619 $:506 %:890 &:687 \':237 (:382 ):382 *:427 '
-    '+:554 ,:205 -:329 .:206 /:490 0:517 1:362 2:472 3:461 4:492 5:475 '
-    '6:470 7:470 8:485 9:478 ::264 ;:264 <:554 =:554 >:554 ?:422 @:885 '
-    'A:599 B:579 C:519 D:625 E:540 F:509 G:539 H:696 I:343 J:304 K:630 '
-    'L:501 M:888 N:693 O:599 P:533 Q:599 R:613 S:453 T:557 U:687 V:598 '
-    'W:889 X:571 Y:557 Z:507 [:350 \\:490 ]:350 ^:554 _:371 `:151 a:470 '
-    'b:520 c:421 d:520 e:441 f:313 g:459 h:554 i:277 j:255 k:525 l:271 '
-    'm:813 n:558 o:480 p:520 q:501 r:396 s:392 t:325 u:546 v:470 w:720 '
-    'x:483 y:482 z:428 {:387 |:316 }:387 ~:712 ')
-
-_HMTX = "таблица hmtx метрического клона, 2026-09"
-
-# Общая типографика: одинакова в пределах гарнитуры, добавляется ко всем.
-_COMMON = "–:500 —:1000 «:500 »:500 “:333 ”:333 „:333 …:1000 №:1000 ·:250"
-
-_ADVANCE_TABLES = {
-    "arial": _LAT_ARIAL + " " + _CYR_ARIAL,
-    "liberation sans": _LAT_ARIAL + " " + _CYR_ARIAL,
-    "helvetica": _LAT_ARIAL + " " + _CYR_ARIAL,
-    "times new roman": _LAT_TIMES + " " + _CYR_TIMES,
-    "liberation serif": _LAT_TIMES + " " + _CYR_TIMES,
-    "calibri": _LAT_CALIBRI + " " + _CYR_CALIBRI,
-    "carlito": _LAT_CALIBRI + " " + _CYR_CALIBRI,
-    "cambria": _LAT_CAMBRIA,
-    "caladea": _LAT_CAMBRIA,
-}
-
-def _attach_advance_tables():
-    """Поглифные ширины -> записи DB. В функции, а не циклом на уровне
-    модуля: переменные цикла (_name, _spec, _r) были глобальными именами
-    собранной либы и сталкивались с чужими (сборщик поймал _name)."""
-    for name, spec in _ADVANCE_TABLES.items():
-        record = DB.get(name)
-        if record is not None:
-            record.advances = _widths(spec + " " + _COMMON)
-            record.source = record.source + "; поглифно — " + _HMTX
-
-
-_attach_advance_tables()
 
 
 # --------------------------------------------------------------------------
 # Единый вход: ширина текста
 # --------------------------------------------------------------------------
-# Вызывающему не нужно знать, ЧЕЙ это шрифт. Он спрашивает ширину — база
-# решает, откуда её взять:
-#
-#     гарнитура наша    -> метрики из самого файла шрифта, точно
-#     гарнитура чужая   -> наш шрифт с коэффициентом отличия
-#     неизвестная       -> наш шрифт как есть, запись помечена `guessed`
-#
-# Держать эту развилку в вызывающем коде нельзя: мест, где нужна ширина,
-# много (раскладка текста, ширины колонок таблиц, измерение сносок), и
-# каждое написало бы свою версию. Они бы разошлись.
+# Вызывающему не нужно знать, ЧЕЙ это шрифт: он спрашивает ширину, а
+# грань выбирается здесь (_own_entry) — та же, которой текст нарисуется.
+# Мест, где нужна ширина, много (раскладка текста, ширины колонок таблиц,
+# измерение сносок); развилка в каждом разошлась бы.
 
 #: Кэш поглифных ширин наших начертаний: (семейство, жирный, курсив).
 #: Распаковка шрифта дорога, а спрашивают ширину на каждое слово.
@@ -14238,16 +13938,13 @@ def text_width(text, font_name, size_pt, bold=False, italic=False,
                kern=False):
     """Ширина текста в пунктах. ЕДИНЫЙ вход для всех форматов. kern —
     кернинг по парам грани (включает правило формата: Word w:kern, PPTX
-    kern); у ширин по базе метрик пар нет — без него."""
+    kern)."""
     if not text or size_pt <= 0:
         return 0.0
-    entry = _own_entry(font_name, bold, italic)
-    if entry is not None:
-        if kern and len(text) > 1:
-            return sum(char_widths(text, font_name, size_pt, bold, italic,
-                                   kern=True))
-        return _sum_widths(text, entry, size_pt)
-    return measure_text(text, lookup_font(font_name), size_pt)
+    if kern and len(text) > 1:
+        return sum(char_widths(text, font_name, size_pt, bold, italic,
+                               kern=True))
+    return _sum_widths(text, _own_entry(font_name, bold, italic), size_pt)
 
 
 @fonts_locked
@@ -14261,44 +13958,17 @@ def char_widths(text, font_name, size_pt, bold=False, italic=False,
 
     kern: поправка пары (render_kern) прибавляется к ширине ПЕРВОГО знака
     пары — так её применяет и GPOS (xAdvance valueRecord1), и kern. Только
-    у ширин из файла грани и только когда оба знака — из одной грани.
+    когда оба знака — из одной грани.
     """
     if not text or size_pt <= 0:
         return []
     entry = _own_entry(font_name, bold, italic)
-    if entry is not None:
-        out = [_own_char_width(entry, ord(ch)) * size_pt for ch in text]
-        if kern and len(text) > 1:
-            pair = entry[5]
-            for i in range(len(text) - 1):
-                out[i] += pair(entry[2], ord(text[i]), ord(text[i + 1])) \
-                    * size_pt
-        return out
-
-    record = lookup_font(font_name)
-    out = []
-    for ch in text:
-        out.append(_single_width(ch, record) * size_pt)
+    out = [_own_char_width(entry, ord(ch)) * size_pt for ch in text]
+    if kern and len(text) > 1:
+        pair = entry[5]
+        for i in range(len(text) - 1):
+            out[i] += pair(entry[2], ord(text[i]), ord(text[i + 1])) * size_pt
     return out
-
-
-def _single_width(char, rec):
-    """Ширина одного знака в долях em по записи базы."""
-    if rec is None:
-        return 0.5
-    # MONO_OFF = -1.0 означает «не моноширинный»: проверять на истинность
-    # нельзя, отрицательное число истинно.
-    if rec.mono_advance and rec.mono_advance > 0:
-        return rec.mono_advance
-    guess = _guessed_entry(rec)
-    if guess is not None:
-        return _own_char_width(guess, ord(char))
-    advances = rec.advances
-    if advances:
-        found = advances.get(ord(char))
-        if found is not None:
-            return found
-    return rec.widths.get(_cat_of(ord(char)), 0.5)
 
 
 @fonts_locked
@@ -14306,22 +13976,14 @@ def line_height(font_name, size_pt, bold=False, italic=False):
     """Естественная высота строки в пунктах: ascent + descent + gap."""
     if size_pt <= 0:
         return 0.0
-    metrics = _own_line_metrics(font_name, bold, italic)
-    if metrics is not None:
-        return sum(metrics) * size_pt
-    record = lookup_font(font_name)
-    line = getattr(record, "line", None) or (0.9, 0.22, 0.0)
-    return sum(line) * size_pt
+    return sum(_own_line_metrics(font_name, bold, italic)) * size_pt
 
 
 @fonts_locked
 def font_line_parts(font_name, size_pt, bold=False, italic=False):
     """(ascent, descent, gap) в пунктах — для базовой линии."""
-    metrics = _own_line_metrics(font_name, bold, italic)
-    if metrics is None:
-        record = lookup_font(font_name)
-        metrics = getattr(record, "line", None) or (0.9, 0.22, 0.0)
-    return tuple(value * size_pt for value in metrics)
+    return tuple(value * size_pt
+                 for value in _own_line_metrics(font_name, bold, italic))
 
 
 def _sum_widths(text, entry, size_pt):
@@ -14332,14 +13994,10 @@ def _sum_widths(text, entry, size_pt):
 
 
 def _own_char_width(entry, code):
-    """Ширина знака нашего шрифта, в долях em.
-
-    Знаки, которых нет в заготовленной таблице, читаются из шрифта ПО
-    ТРЕБОВАНИЮ и запоминаются. Заранее перебирать весь репертуар незачем —
-    это тысячи глифов, — но и подставлять половину em нельзя: тире,
-    кавычки и математические знаки встречаются постоянно, и грубая замена
-    сдвигает строку.
-    """
+    """Ширина знака в долях em — advance (hmtx) глифа той грани, которой он
+    будет нарисован (render_fontreg.glyph_source). Читается по требованию и
+    запоминается. Нулевая ширина — законна (комбинирующие знаки); глиф
+    не читается — ширина .notdef той же грани."""
     widths, _metrics, font, upm, get_width, _pair = entry
     found = widths.get(code)
     if found is not None:
@@ -14350,23 +14008,25 @@ def _own_char_width(entry, code):
         raise
     except INPUT_ERRORS:
         width = None
-    if not width:
-        width = 0.5
+    if width is None:
+        width = get_width(font, 0) or 0.0
     widths[code] = width
     return width
 
 
 def _own_entry(font_name, bold, italic):
-    """Запись начертания, ширины которого известны ИЗ ФАЙЛА шрифта: наше
-    или внешняя грань (системная, своя папка), найденная по имени. None —
-    гарнитуры нет: ширины по базе метрик."""
+    """Грань, которой рисуется гарнитура документа, -> запись её ширин и
+    метрик строки ИЗ ФАЙЛА: наша гарнитура по имени; внешняя грань
+    (системная, своя папка) по имени; нет её — наша гарнитура того же
+    класса (serif / sans). Меряем той же гранью, которой рисуем: ни
+    средних по категориям, ни поправок «под оригинал»."""
     family = _our_family(font_name)
-    if family is None:
-        entry = _external_entry(font_name, bold, italic)
-        if entry is None:
-            entry = _guessed_entry(lookup_font(font_name), bold, italic)
+    if family is not None:
+        return _our_face_entry(family, bold, italic)
+    entry = _external_entry(font_name, bold, italic)
+    if entry is not None:
         return entry
-    return _our_face_entry(family, bold, italic)
+    return _our_face_entry(render_family(lookup_font(font_name)), bold, italic)
 
 
 def _our_face_entry(family, bold, italic):
@@ -14377,25 +14037,8 @@ def _our_face_entry(family, bold, italic):
     return _own_face_cache[key]
 
 
-def _guessed_entry(rec, bold=False, italic=False):
-    """Незнакомая гарнитура (запись-догадка) -> запись НАШЕЙ гарнитуры её
-    класса: ширины и метрики строки — из файла нашего шрифта, поглифно.
-
-    Правило базы (см. «Единый вход»): неизвестная -> наш шрифт как есть.
-    Прежде догадка несла средние ширины КАТЕГОРИЙ базовой записи (все
-    строчные — 0,556 em): рисуемая буква Noto ставилась по центру клетки
-    чужой ширины — «м» наезжала на соседей, «т» стояла с воздухом. Моно-
-    ширинная догадка остаётся моноширинной (равный шаг — суть класса).
-    Знакомые записи — None."""
-    if rec is None or not rec.guessed or rec.is_mono:
-        return None
-    family = render_family(rec)
-    return _our_face_entry(family, bold, italic)
-
-
 def _own_line_metrics(font_name, bold, italic):
-    entry = _own_entry(font_name, bold, italic)
-    return entry[1] if entry else None
+    return _own_entry(font_name, bold, italic)[1]
 
 
 def _external_entry(font_name, bold, italic):
@@ -14478,18 +14121,14 @@ def _read_own_face(family, bold, italic):
 
 
 def _glyph_width_em(font, code, org, upm):
-    """Ширина знака в долях em — той гранью, которой он будет нарисован
-    (render_fontreg.glyph_source). Знак, которого во внешней грани нет,
-    рисуется нашей запасной гарнитурой и мерится, как во встроенном пути:
-    по базе метрик гарнитуры документа (from_system — то же правило у
-    растра и SVG)."""
+    """Ширина знака в долях em: advance глифа (hmtx) той грани, которой он
+    будет нарисован (render_fontreg.glyph_source — одна цепочка подстановки
+    для раскладки и отрисовки); code 0 — .notdef основной грани."""
     org.stress(1)
-    if system_ref(font) is None:
-        result = glyph_vector(font, code, org)
-        return (result[1] / upm) if result and len(result) > 1 else None
-    glyph_font, face, gid = glyph_source(font, code, org)
-    if not from_system(font, glyph_font):
-        return _single_width(chr(code), lookup_font(font.doc_name))
+    if code == 0:
+        face = face_for(font, org)
+        return face.advance(0) / float(face.units_per_em)
+    _glyph_font, face, gid = glyph_source(font, code, org)
     return face.advance(gid) / float(face.units_per_em)
 
 
@@ -14664,14 +14303,9 @@ def line_metrics(font, size_pt, policy="win", *, org):
 
 
 def text_advance(font, text, size_pt, tracking=0.0, *, org):
-    """Ширина строки в пунктах.
-
-    Если у шрифта есть ССЫЛКА НА ЗАПИСЬ БАЗЫ (гарнитура из документа), строка
-    меряется по метрикам ОРИГИНАЛА: от ширины зависят переносы и число строк,
-    поэтому мерить по нашей подменной гарнитуре нельзя — вёрстка разъедется.
-    Рисуется при этом всё равно нашими глифами.
-
-    Без записи базы (внутренние надписи, отладка) — по собственным метрикам.
+    """Ширина строки в пунктах — advance глифов (hmtx) той грани, которой
+    строка рисуется (viz_fontdb.text_width: гарнитура документа — её
+    системная грань или наша того же класса; без имени — грань Font).
 
     Существо обязательно (ТЗ §4.1): рождает его только публичный вход. Пол, затем длина текста
     пачкой (§22).
@@ -14680,31 +14314,19 @@ def text_advance(font, text, size_pt, tracking=0.0, *, org):
     org.stress(len(text or "") // 64)
     office = getattr(font, "doc_name", None)
     if office:
-        # Единый вход: развилка «наша гарнитура или чужая» живёт внутри
-        # базы. Звать `measure_text` отсюда нельзя — она знает только про
-        # чужие, и для собственных гарнитур вернула бы догадку.
         w = text_width(text, office, size_pt,
                        bold=bool(getattr(font, "bold", False)),
                        italic=bool(getattr(font, "italic", False)))
         return w + tracking * len(text) if tracking else w
-    face = face_for(font, org)
-    upm = face.units_per_em
+    # без имени гарнитуры — грань Font как есть; знак — той гранью, которой
+    # рисуется (одна цепочка подстановки, render_fontreg.glyph_source)
     w = 0.0
     for ch in text:
-        gid = face.gid(ord(ch))
-        w += face.advance(gid) / upm * size_pt + tracking
+        _gf, face, gid = glyph_source(font, ord(ch), org)
+        w += face.advance(gid) / face.units_per_em * size_pt + tracking
     return w
 
 
-# --------------------------------------------------------------------------
-# Коррекция ширины: наши шрифты != офисные. Ширина строки определяет переносы,
-# поэтому расхождение метрик ломает раскладку во ВСЕХ форматах. Здесь —
-# измеренная средняя ширина символа (доля em) офисных шрифтов и наших, и
-# коэффициент = офисная/наша. Не подгонка: значения получены измерением
-# метрических клонов (Carlito=Calibri, Caladea=Cambria, Liberation=Arial/Times).
-# --------------------------------------------------------------------------
-# наши шрифты (измерено): sans(Noto) лат .5823 кир .6606; serif(STIX) .5715/.6453
-_OUR_AVG = {"sans": (0.5823, 0.6606), "serif": (0.5715, 0.6453)}
 
 #: Гарнитуры, которыми мы РИСУЕМ. Их метрики лежат в самих файлах шрифтов,
 #: поэтому в базе им делать нечего: вторая копия разошлась бы с первой при
@@ -14775,38 +14397,6 @@ def our_family_of(name):
     из базы отличий.
     """
     return _OUR_FONTS.get(" ".join((name or "").split()).lower())
-
-# офисные (измерено на метрических клонах): (лат, кир)
-_OFFICE_AVG = {
-    "calibri": (0.5028, 0.5682), "carlito": (0.5028, 0.5682),
-    "cambria": (0.5230, 0.6170), "caladea": (0.5230, 0.6170),
-    "arial": (0.5835, 0.6477), "liberation sans": (0.5835, 0.6477),
-    "helvetica": (0.5835, 0.6477),
-    "times new roman": (0.5630, 0.6188), "times": (0.5630, 0.6188),
-    "liberation serif": (0.5630, 0.6188),
-    # часто встречающиеся, метрики близки к перечисленным
-    "aptos": (0.5100, 0.5750),          # преемник Calibri, чуть шире
-    "verdana": (0.6400, 0.7000),        # заметно шире
-    "tahoma": (0.5500, 0.6100),
-    "segoe ui": (0.5250, 0.5900),
-    "georgia": (0.5700, 0.6300),
-    "courier new": (0.6000, 0.6000),    # моноширинный
-}
-
-
-def width_factor(office_name, our_family, cyrillic=False):
-    """Коэффициент коррекции ширины: офисная средняя ширина / наша. Умножается
-    на advance при раскладке, чтобы строки ломались там же, где в Office.
-    Неизвестный шрифт -> 1.0 (без коррекции, честно)."""
-    key = (office_name or "").strip().lower()
-    off = _OFFICE_AVG.get(key)
-    if off is None:
-        return 1.0
-    our = _OUR_AVG.get(our_family, _OUR_AVG["sans"])
-    i = 1 if cyrillic else 0
-    if our[i] <= 0:
-        return 1.0
-    return off[i] / our[i]
 
 # ---- viz_ir ----
 #: Грубая пугливая оценка живой памяти ОДНОГО элемента сцены для кортизола
@@ -15626,14 +15216,18 @@ def _named_shape(shape, cx, cy, s, t, px):
     return ("fill", polys)
 
 
-def fallback_pieces(ch, x, baseline, size, px, org):
+def fallback_pieces(ch, x, baseline, size, px, org, cell=None):
     """Знак без глифа -> куски геометрии (см. модуль) или [] (неизвестный
-    знак — пустое место честнее «кракозябры»)."""
+    знак — пустое место честнее «кракозябры»). cell — ширина ячейки знака:
+    фигура (свои 0,62 кегля) встаёт по её центру, как буква
+    (advance .notdef); без неё — от левого края, x — начало фигуры."""
     org.stress(1)
     s = size
     mid = baseline - s * 0.28           # оптическая середина строки
     t = max(px, s * 0.07)               # толщина штриха
     w = s * 0.62
+    if cell is not None:
+        x += (cell - w) / 2.0
     out = []
 
     def rect(rx, ry, rw, rh):
@@ -15810,14 +15404,17 @@ def fallback_pieces(ch, x, baseline, size, px, org):
         hline(x + s * 0.1, x + w - s * 0.1, mid + s * 0.1)
         poly([(x + w * 0.62, mid - s * 0.34), (x + w * 0.62 + t, mid - s * 0.34),
               (x + w * 0.34 + t, mid + s * 0.32), (x + w * 0.34, mid + s * 0.32)])
+    # Точки, круги, квадраты и фигуры по имени — по центру своего места
+    # (прежде — на 0,35 ширины фигуры: смещение под маркер списка, точка
+    # «·» между словами прилипала к слову слева).
     elif ch in "•∙·●⦁":     # • ∙ · ● — точки
         d = s * (0.32 if ch in "•●⦁" else 0.2)
-        out.append(_disc(x + w * 0.35, mid, d))
+        out.append(_disc(x + w / 2.0, mid, d))
     elif ch in "◦○":                        # ◦ ○ — пустые круги
-        out.append(_ring(x + w * 0.35, mid, s * 0.34, t))
+        out.append(_ring(x + w / 2.0, mid, s * 0.34, t))
     elif ch in "▪■◾":                  # ▪ ■ — квадраты
         d = s * (0.34 if ch == "▪" else 0.44)
-        rect(x + w * 0.35 - d / 2, mid - d / 2, d, d)
+        rect(x + w / 2.0 - d / 2, mid - d / 2, d, d)
     elif ch in "✓✔√":                  # ✓ ✔ √
         poly_line([(x + w * 0.12, mid), (x + w * 0.38, mid + s * 0.22),
                    (x + w * 0.85, mid - s * 0.34)], t * 1.3)
@@ -15834,7 +15431,7 @@ def fallback_pieces(ch, x, baseline, size, px, org):
         # DOWN. Одно правило на класс, а не список кодов.
         shape = _shape_from_name(ch)
         if shape is not None:
-            out.append(_named_shape(shape, x + w * 0.35, mid, s, t, px))
+            out.append(_named_shape(shape, x + w / 2.0, mid, s, t, px))
     return out
 
 
@@ -15856,16 +15453,17 @@ class GlyphPos(object):
     """Знак рана на своём месте (pt, ось y вниз).
 
     ch — знак; face_font/face/gid — грань и глиф (render_fontreg.glyph_pick);
-    pen — начало ячейки знака; at — начало глифа (по центру ячейки, у
-    встроенной грани PDF — в её начале); adv — ширина ячейки; own — своя
-    ширина глифа; embedded — грань встроена в PDF; fallback — глифа нет,
-    знак рисуется геометрией замены (viz_glyph_fallback)."""
+    pen — положение пера (начало глифа: точка отсчёта его контура); at —
+    то же (оставлено для потребителей); adv — сдвиг пера; own — advance
+    глифа по hmtx; embedded — грань встроена в PDF; fallback — глифа нет
+    ни в одной грани, знак рисуется геометрией замены (viz_glyph_fallback);
+    sx — горизонтальный масштаб знака (w:w рана, §17.3.2.43)."""
 
     __slots__ = ("ch", "face_font", "face", "gid", "pen", "at", "adv", "own",
-                 "embedded", "fallback")
+                 "embedded", "fallback", "sx")
 
     def __init__(self, ch, face_font, face, gid, pen, at, adv, own, embedded,
-                 fallback):
+                 fallback, sx=1.0):
         self.ch = ch
         self.face_font = face_font
         self.face = face
@@ -15873,6 +15471,7 @@ class GlyphPos(object):
         self.pen = pen
         self.at = at
         self.adv = adv
+        self.sx = sx
         self.own = own
         self.embedded = embedded
         self.fallback = fallback
@@ -15885,58 +15484,64 @@ def glyph_scale(it):
 
 
 def glyph_positions(it, font, org):
-    """Знаки рана -> [GlyphPos], по одному на знак текста. Продолжение
-    лигатуры (glyph_pick -> None) — GlyphPos без грани (face_font=None):
-    двигает перо, рисовать нечего. Ширина ячейки — из advances рана, иначе
-    по гарнитуре документа (метрики шрифта), иначе своя ширина глифа."""
+    """Знаки рана -> [GlyphPos], по одному на знак текста — как в любом
+    движке набора: перо на базовой линии, глиф ставится в точку пера (его
+    положение внутри задают полуапроши самого глифа), перо сдвигается на
+    advance. Advance — из advances рана (раскладка мерила ТОЙ ЖЕ гранью,
+    плюс кернинг, разрядка, выключка; у PDF — ширины из файла), иначе —
+    advance глифа (hmtx). Грань знака — render_fontreg.glyph_pick: одна
+    цепочка подстановки для раскладки и отрисовки. Продолжение лигатуры —
+    GlyphPos без грани (face_font=None): двигает перо, рисовать нечего."""
     org.stress(1)
     org.stress(len(it.text or "") >> 4)
     out = []
     pen = it.x
     ids = it.glyph_ids
     advances = it.advances
-    doc_metrics = getattr(font, "metrics", None)
     sc = glyph_scale(it)
     for i, ch in enumerate(it.text or ""):
         got = glyph_pick(font, ch, ids[i] if ids is not None and i < len(ids)
                          else NO_GLYPH_ID, org)
+        step = advances[i] if advances and i < len(advances) else None
         if got is None:                          # продолжение лигатуры
-            step = advances[i] if advances and i < len(advances) else 0.0
             # знак без своего глифа: место в строке есть (у режима «текст»
             # позиция — каждому знаку), рисовать нечего (face_font=None)
-            out.append(GlyphPos(ch, None, None, None, pen, pen, step, 0.0,
-                                False, False))
-            pen += step
+            out.append(GlyphPos(ch, None, None, None, pen, pen, step or 0.0,
+                                0.0, False, False))
+            pen += step or 0.0
             continue
         cf, cface, gid = got
         emb = from_embedded(cf)
         own = cface.advance(gid) / cface.units_per_em * it.size
-        adv = own
-        # внешняя грань И ЕСТЬ шрифт документа: её ширины — свои
-        if doc_metrics is not None and not from_system(font, cf):
-            adv = measure_text(ch, doc_metrics, it.size)
-        if advances and i < len(advances):
-            adv = advances[i]
+        adv = own if step is None else step
         fallback = ch != " " and not emb and needs_fallback(cf, gid, ch, org)
-        at = pen if emb else pen + glyph_cell_offset(adv, own * sc, it.size)
-        out.append(GlyphPos(ch, cf, cface, gid, pen, at, adv, own, emb,
-                            fallback))
+        out.append(GlyphPos(ch, cf, cface, gid, pen, pen, adv, own, emb,
+                            fallback, sc))
         pen += adv
     return out
 
 
-def _line_box(it):
-    """(восходящая, нисходящая) часть строки рана в pt — по метрикам
-    гарнитуры документа, иначе типичные доли кегля."""
-    rec = getattr(it.font, "metrics", None)
-    line = getattr(rec, "line", None) if rec is not None else None
-    return ((line[0] if line else 0.9) * it.size,
-            (line[1] if line else 0.22) * it.size)
+def _line_box(it, org):
+    """(восходящая, нисходящая) часть строки рана в pt — вертикальные
+    метрики грани, которой ран рисуется (render_fontreg.vmetrics: OS/2
+    win/typo, иначе hhea)."""
+    org.stress(1)
+    asc, desc, _gap = vmetrics(_draw_font(it), it.size, org)
+    return asc, desc
 
 
-def run_highlight(it):
+def _draw_font(it):
+    """Font рана (кортеж (семейство, жирный, курсив) — тоже)."""
+    font = it.font
+    if isinstance(font, tuple):
+        font = Font(family=font[0], bold=font[1], italic=font[2])
+    return font
+
+
+def run_highlight(it, org):
     """Подложка выделения (§17.3.2.15) -> Rect или None: под текстом на
     высоту строки — от восходящей части до нисходящей."""
+    org.stress(1)
     colour = getattr(it, "highlight", None)
     if not colour:
         return None
@@ -15944,14 +15549,15 @@ def run_highlight(it):
     width = sum(advances) if advances else 0.0
     if width <= 0:
         return None
-    ascent, descent = _line_box(it)
+    ascent, descent = _line_box(it, org)
     return Rect(it.x, it.baseline - ascent, width, ascent + descent,
                 SolidPaint(colour))
 
 
-def run_border(it):
+def run_border(it, org):
     """Рамка рана (§17.3.2.4 `w:bdr`) -> (Stroke, замкнутая ломаная) или
     None: охватывает ран на высоту строки, `w:space` отодвигает её наружу."""
+    org.stress(1)
     border = getattr(it, "border", None)
     if not border:
         return None
@@ -15960,7 +15566,7 @@ def run_border(it):
     text_width = sum(advances) if advances else 0.0
     if text_width <= 0:
         return None
-    ascent, descent = _line_box(it)
+    ascent, descent = _line_box(it, org)
     left = it.x - space
     right = it.x + text_width + space
     top = it.baseline - ascent - space
@@ -15982,21 +15588,28 @@ def run_decorations(it, width_pt, org):
     strike = getattr(it, "strike", False)
     if (not und or und == "none") and not strike:
         return []
-    rec = getattr(it.font, "metrics", None)
     size = it.size
     base = it.baseline - size * (getattr(it, "baseline_shift", 0.0) or 0.0)
-    thick = max(0.6, size * 0.06)
+    # положение и толщина линий — из файла грани (post, OS/2)
+    und_y, und_t, str_y, str_t, _xh = decoration_metrics(_draw_font(it),
+                                                         size, org)
+    thick = und_t or str_t or size / 20.0      # без post и OS/2 — 1/20 em
     lines = []
     style = underline_style(und) if und else None
     if style is not None:
         weight = thick * style.weight
-        y0 = base + size * 0.12
+        # post.underlinePosition — верх линии (OpenType: «top of the
+        # underline»), y вверх; в сцене y вниз — центр линии ниже на t/2
+        y0 = base - (und_y if und_y is not None else -thick * 2) + thick / 2
         lines.append((y0, weight, style))
         if style.lines > 1:
             lines.append((y0 + weight * 2.2, weight, style))
     if strike:
-        xh = getattr(rec, "xheight", 0.5) if rec else 0.5
-        middle = base - size * xh * 0.5
+        s_t = str_t or thick
+        # yStrikeoutPosition — верх штриха над базовой линией
+        middle = base - (str_y - s_t / 2 if str_y is not None
+                         else (_xh or size / 2.0) / 2.0)
+        thick = s_t
         if strike == "double":
             lines.append((middle - thick, thick, None))
             lines.append((middle + thick, thick, None))
@@ -16558,7 +16171,7 @@ class SceneRasterizer:
     def _run_border(self, it, buf, W, H, ctm, clip, org):
         """Рамка вокруг рана (§17.3.2.4) — viz_runlayout.run_border."""
         org.stress(1)
-        got = run_border(it)
+        got = run_border(it, org)
         if got is None:
             return
         stroke, corners = got
@@ -16569,7 +16182,7 @@ class SceneRasterizer:
     def _highlight(self, it, buf, W, H, ctm, clip, org):
         """Подложка выделения (§17.3.2.15) — viz_runlayout.run_highlight."""
         org.stress(1)
-        rect = run_highlight(it)
+        rect = run_highlight(it, org)
         if rect is not None:
             self._rect(rect, buf, W, H, ctm, clip, org)
 
@@ -16610,7 +16223,6 @@ class SceneRasterizer:
         # greeking: mode off->глифы; on->полосы; auto->полоса если мелко
         boxed = gm == "on" or (gm == "auto" and size_px < 5.0)
         face = face_for(font, org)
-        upm = face.units_per_em
         # Матрица с поворотом/наклоном: штампы глифов всегда горизонтальны,
         # поэтому повёрнутый текст рисуем КОНТУРАМИ через CTM (ядро умеет).
         # Растровые штампы глифов всегда обычной ширины, поэтому текст с
@@ -16628,49 +16240,32 @@ class SceneRasterizer:
             return
         # ширина строки для декораций: по метрикам документа, если они есть
         deco_w = text_advance(font, it.text, it.size, org=org)
-        # Если шрифт несёт метрики документа, перо двигается ПО НИМ: раскладка
-        # считала ширину по гарнитуре документа, и рисовать по ширинам наших
-        # глифов значит разъехаться с собственным расчётом.
-        doc_metrics = getattr(font, "metrics", None)
-        pen = x
-        ids = it.glyph_ids
-        for i, ch in enumerate(it.text):
-            # знак -> грань: встроенная (номер из потока), внешняя, а нет
-            # знака — наша (render_fontreg.glyph_pick)
-            got = glyph_pick(font, ch, ids[i] if ids is not None
-                             and i < len(ids) else NO_GLYPH_ID, org)
-            if got is None:                  # продолжение лигатуры
-                if it.advances and i < len(it.advances):
-                    pen += it.advances[i] * scale
+        # Места знаков — ОДНИМ расчётом для растра, SVG и PDF
+        # (viz_runlayout.glyph_positions): ячейка — по метрикам документа,
+        # буква — по её центру, подменная буква рана сжата под ячейки.
+        for g in glyph_positions(it, font, org):
+            if g.face is None:                   # продолжение лигатуры
                 continue
-            cf, cface, gid = got
-            emb = from_embedded(cf)
-            own = cface.advance(gid) / cface.units_per_em * it.size * scale
-            adv = own
-            # внешняя грань И ЕСТЬ шрифт документа: её ширины — свои
-            if doc_metrics is not None and not from_system(font, cf):
-                adv = measure_text(ch, doc_metrics, it.size) * scale
-            if it.advances and i < len(it.advances):
-                adv = it.advances[i] * scale
+            pen = x + (g.pen - it.x) * scale
+            adv = g.adv * scale
             if boxed:
-                if ch != " ":
+                if g.ch != " ":
                     bw = max(1, int(adv * 0.85)); bh = max(1, int(size_px * 0.5))
                     fill_rect_solid(buf, W, H, pen, baseline - bh, bw, bh,
                                     col, clip, org=org)
-            elif not emb and needs_fallback(cf, gid, ch, org):
+            elif g.fallback:
                 # Глифа нет (или он пустой) — рисовать .notdef-квадратик нельзя:
                 # в документах часто встречаются стрелки и мат. знаки, которых
                 # нет в наших гарнитурах. Рисуем их геометрией; остальное
                 # пропускаем — пустое место честнее «кракозябры».
-                self._fallback_glyph(ch, buf, W, H, pen, baseline,
-                                     it.size * scale, col, clip, org)
+                self._fallback_glyph(g.ch, buf, W, H, pen, baseline,
+                                     it.size * scale, col, clip, org, adv)
             else:
-                stamp = glyph_stamp_by_gid(cf, gid, size_px, org=org, aa=True)
-                # по центру ячейки; глиф встроенной грани — в её начале
-                at = pen if emb else pen + glyph_cell_offset(adv, own, size_px)
+                stamp = glyph_stamp_by_gid(g.face_font, g.gid, size_px, org=org,
+                                           aa=True, hscale=g.sx)
+                at = x + (g.at - it.x) * scale
                 blit_stamp(buf, W, H, stamp, int(round(at)),
                            int(round(baseline)), col, org, clip)
-            pen += adv
         self._text_decorations(it, buf, W, H, ctm, scale, clip, org, deco_w)
 
     def _text_outlined(self, it, font, face, buf, W, H, ctm, col, clip, org):
@@ -16678,33 +16273,21 @@ class SceneRasterizer:
         заливка. Штамповый путь тут не годится (штампы горизонтальны)."""
         org.stress(1)
         upm = face.units_per_em
-        s = it.size / upm                    # font units -> pt
-        pen = it.x
-        ids = it.glyph_ids
-        for i, ch in enumerate(it.text):
-            got = glyph_pick(font, ch, ids[i] if ids is not None
-                             and i < len(ids) else NO_GLYPH_ID, org)
-            if got is None:                  # продолжение лигатуры
-                if it.advances and i < len(it.advances):
-                    pen += it.advances[i]
+        # места знаков — тот же расчёт, что у штампов, SVG и PDF
+        for g in glyph_positions(it, font, org):
+            if g.face is None:                   # продолжение лигатуры
                 continue
-            cf, cface, gid = got
-            emb = from_embedded(cf)
-            own = cface.advance(gid) / cface.units_per_em * it.size
-            adv = own
-            if it.advances and i < len(it.advances):
-                adv = it.advances[i]
-            if ch != " " and not emb and needs_fallback(cf, gid, ch, org):
+            cf, gid, ch, pen = g.face_font, g.gid, g.ch, g.pen
+            if g.fallback:
                 # знак без глифа — та же замена, что у штампов, через CTM
                 # (минимальная толщина — пиксель устройства)
                 px = 1.0 / max(_ctm_scale(ctm), 1e-9)
                 self._draw_pieces(transform_pieces(
-                    fallback_pieces(ch, pen, it.baseline, it.size, px, org),
+                    fallback_pieces(ch, pen, it.baseline, it.size, px, org,
+                                    g.adv),
                     _apply, ctm), buf, W, H, col, clip, org)
             elif ch != " ":
-                # буква — по центру ячейки (glyph_cell_offset), как у штампов
-                pen_at = pen if emb else pen + glyph_cell_offset(
-                    adv, own * self._glyph_scale(it), it.size)
+                pen_at = g.at
                 # glyph_vector_by_gid -> (cmds, adv, upm, ...); cmds — команды
                 # ('M',x,y)/('L',x,y)/('C',x1,y1,x2,y2,x,y)/('Z',) в единицах
                 # глифа при size=1000 (y вниз от baseline, вверх отрицательно).
@@ -16716,7 +16299,7 @@ class SceneRasterizer:
                 # сжимает ЗНАК, не трогая его высоту. Ширины в `advances`
                 # уже учтены движком; здесь масштабируется сам контур,
                 # иначе буквы налезают друг на друга.
-                kx = k * self._glyph_scale(it)
+                kx = k * g.sx
                 subs = []; cur = []
                 for c in cmds or ():
                     op = c[0]
@@ -16751,13 +16334,14 @@ class SceneRasterizer:
                 if subs:
                     fill_polygons_aa(buf, W, H, subs, col, "nonzero", clip,
                                      4, True, org=org)
-            pen += adv
 
-    def _fallback_glyph(self, ch, buf, W, H, x, baseline, size, col, clip, org):
+    def _fallback_glyph(self, ch, buf, W, H, x, baseline, size, col, clip, org,
+                        cell=None):
         """Знак без глифа — куски геометрии (viz_glyph_fallback, одни на растр
-        и SVG): прямоугольник — fill_rect_solid, заливка — по куску."""
+        и SVG): прямоугольник — fill_rect_solid, заливка — по куску; cell —
+        ширина ячейки (фигура — по её центру)."""
         org.stress(1)
-        self._draw_pieces(fallback_pieces(ch, x, baseline, size, 1.0, org),
+        self._draw_pieces(fallback_pieces(ch, x, baseline, size, 1.0, org, cell),
                           buf, W, H, col, clip, org)
 
     def _draw_pieces(self, pieces, buf, W, H, col, clip, org):
@@ -17857,12 +17441,11 @@ class SceneSvgWriter:
             elif isinstance(font, tuple):
                 font = Font(family=font[0], bold=font[1], italic=font[2])
         fill = _text_fill(it.color)
-        sc = glyph_scale(it)
         paths = []
-        hl = run_highlight(it)
+        hl = run_highlight(it, org)
         if hl is not None:
             paths.append(self._draw(hl, org))
-        border = run_border(it)
+        border = run_border(it, org)
         if border is not None:
             paths.append(_polyline_svg(border[0], border[1], self))
         uses = []                                # glyph_reuse: (масштаб, id, x)
@@ -17889,7 +17472,7 @@ class SceneSvgWriter:
                     # знак без глифа — та же замена, что в растре (одна
                     # геометрия, viz_glyph_fallback)
                     for piece in fallback_pieces(g.ch, g.pen, base_y, it.size,
-                                                 0.0, org):
+                                                 0.0, org, g.adv):
                         paths.append('<path d="%s" fill=%s/>'
                                      % (_piece_path(piece), fill))
                     continue
@@ -17901,9 +17484,9 @@ class SceneSvgWriter:
                 if self.glyph_reuse:
                     ref = self._glyph_ref(g.face, g.gid, contours, org)
                     if ref and gs:                   # кегль 0 — не видно
-                        uses.append(((gs * sc, gs), ref, g.at))
+                        uses.append(((gs * g.sx, gs), ref, g.at))
                 else:
-                    d = _contour_d(contours, g.at, base_y, gs * sc, -gs)
+                    d = _contour_d(contours, g.at, base_y, gs * g.sx, -gs)
                     if d:
                         paths.append('<path d="%s" fill=%s/>' % (d, fill))
         if uses:
@@ -18557,19 +18140,21 @@ class ScenePdfWriter(object):
                 font = self.font_resolver(font)
             elif isinstance(font, tuple):
                 font = Font(family=font[0], bold=font[1], italic=font[2])
-        hl = run_highlight(it)
+        hl = run_highlight(it, org)
         if hl is not None:
             self._shape(hl, st, org, self._rect_path(hl.x, hl.y, hl.w, hl.h),
                         None, True, "nonzero")
-        border = run_border(it)
+        border = run_border(it, org)
         if border is not None:
             self._stroke_only(st, org, border[0],
                               self._poly_path([border[1]], False, org))
         shift = getattr(it, "baseline_shift", 0.0) or 0.0
         base = it.baseline - it.size * shift
         rgb, alpha = _rgb(it.color)
-        sc = glyph_scale(it)
         glyphs = glyph_positions(it, font, org)
+        # масштаб знаков рана (w:w × подгонка, viz_runlayout) — один на ран
+        sc = next((g.sx for g in glyphs if g.face is not None
+                   and not g.embedded), glyph_scale(it))
         st.push()
         st.op(_ns(*rgb) + b" rg")
         if alpha < 1:
@@ -18583,7 +18168,7 @@ class ScenePdfWriter(object):
                 ff = self.res.font(g.face)
             if ff is None:
                 current = None
-                self._glyph_outline(g, it, base, sc, st, org)
+                self._glyph_outline(g, it, base, g.sx, st, org)
                 continue
             if current is None or current[0] is not ff:
                 current = (ff, [])
@@ -18627,7 +18212,8 @@ class ScenePdfWriter(object):
         if g.ch == " ":
             return
         if g.fallback:
-            for piece in fallback_pieces(g.ch, g.pen, base, it.size, 0.0, org):
+            for piece in fallback_pieces(g.ch, g.pen, base, it.size, 0.0, org,
+                                         g.adv):
                 if piece[0] == "rect":
                     _k, x, y, w, h = piece
                     st.op(_ns(x, y, w, h) + b" re f")
@@ -25761,8 +25347,12 @@ class SceneDevice(PdfDevice):
         return picker
 
     def glyph_width(self, font, char):
-        rec = lookup_font(_METRIC_FACE.get(font.family, "Arial"))
-        return measure_text(char, rec, 1000.0) if rec else 500.0
+        """Ширина знака (1000-е em) шрифта без /Widths — той гранью, которой
+        он будет нарисован: стандартный шрифт PDF по его имени-двойнику
+        (Helvetica — Arial, Times — Times New Roman, Courier — Courier New:
+        системная грань или метрический клон, иначе наша того же класса)."""
+        return text_width(char, _METRIC_FACE.get(font.family, "Arial"), 1000.0,
+                          font.bold, font.italic)
 
     def note(self, text):
         if text not in self.notes:
