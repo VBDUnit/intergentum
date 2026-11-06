@@ -253,7 +253,7 @@ critical = false
 ".inference_politics/documents.toml" = "63c3c2dea45ce335f1eaca3ad08cfc3e"
 ".roles/operator.md" = "e0f616c75350a067d9e1847a877b0bdf"
 ".safe_shell/codes.py" = "bb9a08b475f7126bb0ffe865b0cbaf05"
-".skills/documents-making/SKILL.md" = "bc4b73884f47e3f7e1767e79c9990574"
+".skills/documents-making/SKILL.md" = "aca3fa07a7505eca816788d70d648c93"
 ".skills/documents-reading/SKILL.md" = "399df7a97bbef1daa404172d35890375"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/document.py" = "773f3e3d81882b3177aa368e690b6e50"
@@ -500,19 +500,19 @@ critical = true
 "snapshot.py" = "3e3fa257256c38c501105ca2630a6c2d"
 "state.py" = "f7171bc878a3731ffa81cb7dbf568752"
 "textio.py" = "247d010c5604fe804081328c3c2e9e96"
-"texts.py" = "94da7a67c93d44b60cc80c91aa2c1e8f"
-"tools/binary.py" = "9e3507910636dd60a963292a596bd1ea"
+"texts.py" = "33294d7b37ead8e6ae50ca66037e78d8"
+"tools/binary.py" = "c7c7ebdbba1610fe82adad9ddab820a9"
 "tools/common.py" = "f9999a596e0572ed82fe766bd4fdcb0a"
 "tools/disks.py" = "e2d9a22447047ac68c5fb2dc8beb7112"
 "tools/editing.py" = "2dcb95a1e91dd0cdb49fdd37ed77db8e"
 "tools/listing.py" = "7fc268f63c7e56525f0fe3dddc117508"
-"tools/paths.py" = "118c5c58787580f3082fa992ee2a38e8"
+"tools/paths.py" = "1ea68787f5c55756be6cd6b8102c337f"
 "tools/reading.py" = "e795c8310714dc53139b8477bdfd84ad"
 "tools/search.py" = "e068931abc5692bbec480873dcd8aaed"
-"tools/textfile.py" = "a00451e458a080ddf4e840c27ebd1d63"
-"tools/writing.py" = "53db026f6ddffaccc43c343c82d92e1d"
-"tree_model.py" = "e64910ff0955413b87a6884cdf01aeff"
-"tree_scan.py" = "ab23fabfe13c5052879b75aec07156e5"
+"tools/textfile.py" = "28af2377bb87e61ed359f1b5d8d246eb"
+"tools/writing.py" = "3367c84612199369081ea9071376fcb7"
+"tree_model.py" = "930e6232278aaca47c58970b3d7e82ec"
+"tree_scan.py" = "f5406a4f92714c832d3a74db31f16658"
 "vdisk_address.py" = "6cc671ab69bf18fb0672b8372a7f0fd5"
 "vdisk_images.py" = "3e6640d62fbb098cbc872b46ce9d27ea"
 "vdisk_shared.py" = "797cb068e9238e2d3fbd10f725bb92fa"
@@ -814,13 +814,13 @@ critical = false
 critical = true
 
 [gui.files]
-"[rule]" = "a9033ccc3649b4b16657fbef6f2bcb33"
 ".gui/about.toml" = "d4df98a3a26681d6f7c698b2dee22da0"
 ".gui/activity_menu/finish.toml" = "33ba24230dc7e8a0395c06ac1322d075"
 ".gui/activity_settings/info.toml" = "e6884d1216708709c4bb8aa2e21904c8"
 ".gui/activity_settings/look.toml" = "45284a1240dd6ebe6f76c26c19fa4fcd"
 ".gui/subtitles/system.toml" = "e8573de7dc32f096a57e6c2d969295d9"
 ".gui/tool_views/ask_user/view.toml" = "7f81ff6875e84d06272e5bd0f72a723a"
+"[rule]" = "a9033ccc3649b4b16657fbef6f2bcb33"
 "acts/__init__.py" = "d398323cdcce7a89749370b0e8a1d4c3"
 "acts/browser.py" = "36c20f31d89118603c4d11c7d46acb6a"
 "contributions/__init__.py" = "0b293c09778a5c7aa496e294318d370f"
@@ -1316,6 +1316,7 @@ critical = true
 "tools/ask_user.py" = "68d9c3c53575cec40a71435b938dbe47"
 "tools/launch_gui.py" = "2139163353f6a158dbd32997293375fc"
 "tools/set_attention.py" = "82c319edc47b1ed77674127752a858a2"
+
 [hints]
 critical = false
 
@@ -1826,7 +1827,7 @@ critical = true
 ".gui/palettes/roles.toml" = "bd1aea0b958572f7fd038a49c6692a3b"
 ".gui/rights/roles.yaml" = "fd7ad10d4c3460dcec38dfb1ce651df2"
 ".gui/subtitles/roles.toml" = "5eba4e3e0e168ac008978e3181137efd"
-".roles/concierge.md" = "29700bbde0c0a2bdaf2a4185ef68b5a3"
+".roles/concierge.md" = "b8134fc1f23a6f56b667453d34fe27af"
 ".roles/reviewer.md" = "52572e3498fcd56e806842d8679f59a1"
 ".roles/skill_author.md" = "7d27460796e4a14cca8ba1147eac0a35"
 ".roles/worker.md" = "a58f966399d7bfc961007e2e4b152dac"
@@ -2230,7 +2231,7 @@ critical = true
 "texts/ru.toml" = "b6e6f5ae3018a1f8166cdc562aba6a2f"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/calculate.py" = "029c2770e82e4787ec27d01f459a1277"
-"tools/common.py" = "b900a8321b76d0a18748bc4aeaaf3a53"
+"tools/common.py" = "b4be45bb49693d1810a042598993b684"
 "tools/regex.py" = "3d7b5de55f5f05a7b76510bf51d36c76"
 
 [universal_access]
