@@ -6,17 +6,32 @@
 Оркестратор доступа: пара тулов `open`/`fetch` на одном ядре принимает пачку источников, раздаёт добычу тулам
 поставщиков (скачивание, файлы, поиск) печатью вызовов в свою ленту, добытые байты отдаёт извлекателям-эффекторам
 модулей контента и собирает один ответ. Некритический, жёстких зависимостей нет: поставщики и форматы деградируют
-раздельно. Своих актов, утверждений, публичных функций и подписок нет (арх §8, §10–§12, §16); эффектор один —
-извлекатель веб-страниц на своей либе `html_to_md` (арх §9).
+раздельно. Своих актов, публичных функций и подписок нет (арх §8, §10, §12, §16). Эффекторы (арх §9; ТЗ починки
+`fetch` 06.11): распознавание веб-страницы по байтам и её цена в контексте, извлекатель веб-страниц на своей либе
+`html_to_md`, извлекатель лент RSS / Atom; утверждение `html.is_content` (арх §11).
 
-`init` (арх §4): состояние → настройки → эффекторы → тулы. Состояния модуля в кадре снимка нет (оркестрация живёт в телах)."""
+`init` (арх §4): состояние → настройки → утверждения → эффекторы → тулы. Состояния модуля в кадре снимка нет (оркестрация живёт в телах)."""
 from modules.universal_access import schema, state
 
 
-def _effectors(ctx):
-    from modules.universal_access.effectors import html
+def _assertions(ctx):
+    from modules.universal_access.assertions import html
     names = []
-    for effector in html.effectors(ctx.kernel_normalize_type_hint_atomic, state.SETTINGS.multimodal.max_images):
+    for descriptor in html.assertions():
+        ctx.kernel_register_assertion_atomic(**descriptor)
+        names.append(descriptor['name'])
+    state.ASSERTIONS = tuple(names)
+
+
+def _effectors(ctx):
+    """Порядок канона контент-модулей: распознавание и токены → извлекатели (HTML, ленты)."""
+    from modules.universal_access.effectors import feeds, html, recognize
+    settings = state.SETTINGS
+    normalize = ctx.kernel_normalize_type_hint_atomic
+    names = []
+    for effector in (*recognize.effectors(normalize, settings.tokens.stub_tokens),
+                     *html.effectors(normalize, settings.multimodal.max_images),
+                     *feeds.effectors(normalize, settings.feeds.max_entries, settings.feeds.max_description_chars)):
         ctx.kernel_register_effector_atomic(effector)
         names.append(effector.name)
     state.EFFECTORS = tuple(names)
@@ -35,13 +50,15 @@ def init(ctx):
     state.reset()
     state.CTX = ctx
     state.SETTINGS = schema.check(ctx.kernel_get_module_settings_atomic(schema.AccessSettings))
+    _assertions(ctx)
     _effectors(ctx)
     _tools(ctx)
     return None
 
 
 def unload(ctx):
-    """Снятие тулов и эффекторов в обратном порядке регистрации (живые исполнения ядро уже остановило), сброс состояния."""
+    """Снятие тулов, эффекторов и утверждений в обратном порядке регистрации (живые исполнения ядро уже остановило),
+    сброс состояния."""
     from kernel.tools import ToolInUseError
     for name in reversed(state.TOOLS):
         try:
@@ -50,6 +67,8 @@ def unload(ctx):
             pass        # живое исполнение держит имя до своего конца — остаток снимет ядро по журналу
     for name in reversed(state.EFFECTORS):
         ctx.kernel_delete_effector_atomic(name)
+    for name in reversed(state.ASSERTIONS):
+        ctx.kernel_delete_assertion_atomic(name)
     state.reset()
     return None
 

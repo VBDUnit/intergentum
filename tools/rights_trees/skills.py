@@ -52,13 +52,13 @@ COMMANDS = {
 # --- навыки: (модуль, источник деревьев тулов, тулы, фасады, команды) ---
 IMAGES_OPERATOR_SKIP = {'image_animate', 'image_frames', 'image_render_vector'}
 SKILLS = {
-    'images-basics': ('images', 'images:operator', 'all-except', IMAGES_OPERATOR_SKIP, FACADES['images'],
+    'images-basics': ('images', 'images:change', 'all-except', IMAGES_OPERATOR_SKIP, FACADES['images'],
                       COMMANDS['images']),
-    'images-animation': ('images', 'images:operator', 'only', {'image_animate', 'image_frames'}, FACADES['images'],
+    'images-animation': ('images', 'images:change', 'only', {'image_animate', 'image_frames'}, FACADES['images'],
                          ('apngasm', 'apngdis', 'convert')),
-    'images-vector': ('images', 'images:operator', 'only', {'image_render_vector'}, (), ('rsvg-convert', 'convert')),
-    'images-looking': ('images', 'images:viewer', 'all-except', set(), (), ()),
-    'archives-basics': ('archives', 'archives:operator', 'all-except', set(), FACADES['archives'], COMMANDS['archives']),
+    'images-vector': ('images', 'images:change', 'only', {'image_render_vector'}, (), ('rsvg-convert', 'convert')),
+    'images-looking': ('images', 'images:look', 'all-except', set(), (), ()),
+    'archives-basics': ('archives', 'archives:change', 'all-except', set(), FACADES['archives'], COMMANDS['archives']),
     'video-audio-basics': ('video_audio', 'video_audio', 'all-except', {'audio_generate'}, FACADES['video_audio'],
                            COMMANDS['video_audio']),
     'video-audio-synthesis': ('video_audio', 'video_audio', 'only',
@@ -204,13 +204,13 @@ def _load(name):
 
 
 def _section(source):
-    if source == 'images:operator':
-        return _load('images').section('operator')
-    if source == 'images:viewer':
-        return _load('images').section('viewer')
-    if source == 'archives:operator':
+    if source == 'images:change':
+        return _load('images').section('change')
+    if source == 'images:look':
+        return _load('images').section('look')
+    if source == 'archives:change':
         archives = _load('archives')
-        return archives.render(archives.TREES['modules/archives/.roles/operator.md'])
+        return archives.render(archives.TREES['change'])
     if source == 'video_audio':
         return _load('video_audio').section()
     if source == 'documents':

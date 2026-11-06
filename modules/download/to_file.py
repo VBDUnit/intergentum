@@ -180,8 +180,9 @@ async def _pump(activity, record_id, target, stream, writer, progress):
 
 
 async def _transfer(activity, record_id, url, target, partial, offset):
-    """Скачать в `.download` с `offset` → `(как, смещение начала докачки, всего | None)`."""
+    """Скачать в `.download` с `offset` → `(как, смещение начала докачки, всего | None, способы сжатия при передаче)`."""
     how, started_at, total, restarted = None, offset, None, False
+    encodings = ()
     while True:
         stream = await http_stream.open_stream(url, {'Range': f'bytes={offset}-'} if offset else None)
         writer = None
@@ -191,11 +192,12 @@ async def _transfer(activity, record_id, url, target, partial, offset):
                 offset, restarted, how = 0, True, 'how_restarted'
                 continue
             total, offset, found_how = accepted
+            encodings = stream.head.encodings
             how = how or found_how
             if found_how == 'how_restarted':
                 how = found_how
             if total == 'complete':
-                return how, started_at, offset
+                return how, started_at, offset, encodings
             writer = disk.Writer(partial, append=offset > 0)
             await writer.open()
             progress = Progress(total, offset)
@@ -208,7 +210,7 @@ async def _transfer(activity, record_id, url, target, partial, offset):
                 offset = await disk.size(partial) or 0
                 continue
             await writer.close()
-            return how, started_at, total
+            return how, started_at, total, encodings
         finally:
             if writer is not None:
                 await writer.close()
@@ -259,7 +261,7 @@ async def _fetch(activity, record_id, url, target, partial, policy, info, clock)
                 _show(activity, record_id, text, target)
                 return answer(activity, url, text)
     try:
-        how, started_at, total = await _transfer(activity, record_id, url, target, partial, offset or 0)
+        how, started_at, total, encodings = await _transfer(activity, record_id, url, target, partial, offset or 0)
     except _Interrupted as interrupted:
         on_disk = await disk.size(partial) or 0
         text = texts.text('interrupted', error=interrupted.error, size=on_disk, partial=partial)
@@ -276,6 +278,10 @@ async def _fetch(activity, record_id, url, target, partial, policy, info, clock)
     await disk.rename(partial, target)
     how_text = texts.text(how, offset=started_at)
     _show(activity, record_id, texts.text('progress_percent', percent=100, done=size, total=size), target)
-    return answer(activity, url, texts.text('done', path=target, size=size, how=how_text,
-                                             seconds=int(clock.elapsed)))
+    text = texts.text('done', path=target, size=size, how=how_text, seconds=int(clock.elapsed))
+    if encodings:
+        # Тело не распаковывается (решение владельца 06.11): файл — как прислал сервер; читать — open/fetch или тулы
+        # архивов.
+        text += ' ' + texts.text('saved_encoded', encoding=', '.join(encodings))
+    return answer(activity, url, text)
 

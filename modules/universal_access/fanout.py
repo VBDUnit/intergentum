@@ -174,9 +174,9 @@ async def classify_all(activity, jobs):
 
 def _arguments(job):
     # CANON-QUESTION: ветка «сервер заявил размер больше потолка inline → `download` во временный файл на /mnt/temp»
-    # (ТЗ §3.3) не сделана: `/mnt/temp` ребёнка — его собственная лента и умирает с ним; `download_inline` с
-    # `compress=false` режет уже на `[inline].max_bytes_no_compress` (16 КиБ); размер сервера тул узнаёт только текстом
-    # `get_size`. Отчёт захода, «Вопросы архитектору».
+    # (ТЗ §3.3) не сделана: `/mnt/temp` ребёнка — его собственная лента и умирает с ним; размер сервера тул узнаёт
+    # только текстом `get_size`. Обрезки текста на 16 КиБ больше нет: длинный текст `download_inline` отдаёт вложением
+    # целиком (решения владельца 06.11) — до `[inline].max_bytes` (30 МиБ). Отчёт захода, «Вопросы архитектору».
     if job.kind == classify.KIND_URL:
         return {DOWNLOAD_INLINE: (('url', job.address), ('compress', NO_COMPRESS))}
     if job.kind == classify.KIND_FILE:
@@ -208,15 +208,25 @@ async def _grant_fetch(activity, jobs):
 
 
 async def _extracted(job, chunks, multimodal, cap):
+    """Добытые чанки → извлечённые. Плашка поставщика о вложении (скачивание: «отдан вложением X, прочитать open/fetch»;
+    «прислано сжатым — вложением X») к ответу не относится, если само вложение здесь же разобрано: агенту открывать
+    нечего. Такая плашка — текст без подсказки типа с видимым именем разобранного чанка (имя — идентификатор чанка,
+    другого текста с ним в ответе поставщика нет)."""
     out = []
+    taken = set()
     for chunk in chunks:
         if isinstance(chunk, BinaryChunk) or isinstance(chunk, TextChunk) and chunk.type_hint:
             base = job.address if job.kind == classify.KIND_URL else ''
             made, planks = await extract.extract(chunk, multimodal, cap, base)
+            if isinstance(chunk, BinaryChunk) and not planks and chunk not in made:
+                taken.add(chunk.visible_name)
             out.extend(made)
             job.planks.extend(planks)
         else:
             out.append(chunk)
+    if taken:
+        out = [chunk for chunk in out if not (isinstance(chunk, TextChunk) and not chunk.type_hint
+                                              and any(name in chunk.text for name in taken))]
     return tuple(out)
 
 

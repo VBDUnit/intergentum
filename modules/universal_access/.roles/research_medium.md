@@ -8,11 +8,11 @@ titles:
 description:
   ru: |
     Исследует тему средней глубины: план из нескольких подтем, параллельные быстрые поиски, проверка фактов и
-    противоречий, итог в нужном виде (текст, документ, картинки). Брать для обзора или сравнения, где важна сверка
+    противоречий, итог — текст с источниками. Брать для обзора или сравнения, где важна сверка
     источников. Не брать для одного факта (universal_access.research.tiny) и для большого исследования (universal_access.research.large).
   en: |
     Researches a topic of medium depth: a plan of a few subtopics, parallel quick lookups, a fact and contradiction
-    check, and the result in the requested form (text, document, pictures). Use for a survey or a comparison where
+    check, and the result as text with sources. Use for a survey or a comparison where
     sources must be cross-checked. Do not use for a single fact (use universal_access.research.tiny) or a large study (use
     universal_access.research.large).
 tools:
@@ -28,11 +28,6 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 19920
-      additional_roles:
-        constraint: |
-          assert: str.value_in
-          values: [documents.operator, images.operator]
-          case_sensitive: true
   - tool: list_dir
     arguments:
       path:
@@ -268,7 +263,7 @@ deliver one result. You do not search the web yourself: the search agents do, an
 
 # Goal and done
 
-Done when the result is in research/<topic>/ in the requested form, every key claim in it has a source, and checked
+Done when the result is in research/<topic>/ as markdown, every key claim in it has a source, and checked
 contradictions are either resolved or stated openly.
 
 # Inputs
@@ -287,8 +282,9 @@ A reply of yours without a tool call ends your turn: you sleep until a new messa
    subtopic is open, unless the budget is gone.
 5. Check: create universal_access.research.medium.fact_checker (key claims and their sources from the answers) and
    universal_access.research.medium.contradiction_finder (all the answers) — both at once.
-6. Compile: create universal_access.research.compiler with the checked material, the requested form and the folder. For a document add
-   the additional role documents.operator; for pictures — images.operator.
+6. Compile: create universal_access.research.compiler with the checked material and the folder; it writes the result
+   as markdown. A document, a table file or pictures are not yours: your creator gives them to a worker, the text is
+   their input.
 7. Finish with a short answer and the path of the result.
 
 # Delegating

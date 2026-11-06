@@ -17,7 +17,7 @@ from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import EXECUTION_POOL_ONLY, UNIVERSAL_BINARY, UNIVERSAL_BINARY_AND_TEXT, Converter, Field
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from modules.archives import formats
-from modules.archives.effectors.common import PASSWORD, UNPACK_DURATION, ArchiveSession
+from modules.archives.effectors.common import PASSWORD, UNPACK_DURATION, ArchiveSession, input_refusal
 
 EXTRACTED_FROM = 'archives.extracted_from'
 #: Формат записи библиотеки → (часть имени конвертера сборки, подсказка выхода, расширение чанка). У `tar.gz` расширение —
@@ -69,7 +69,10 @@ class CreateSession(ArchiveSession):
         items += [(name, chunk, mtimes[index] if index < len(mtimes) else None)
                   for index, (name, chunk) in enumerate(zip(names, chunks))]
         from kernel.entities.identifiers import ChunkId
-        data = engine.create(items, parameters['format'], parameters['method'], parameters['level'])
+        try:
+            data = engine.create(items, parameters['format'], parameters['method'], parameters['level'])
+        except engine.Refusal as refusal:
+            raise input_refusal(refusal) from refusal
         identifier = ChunkId.parse(parameters['identifier']) if parameters['identifier'] else None
         return DetachedBinaryChunk(data, type_hint=parameters['hint'], extension=parameters['extension'],
                                    identifier=identifier)

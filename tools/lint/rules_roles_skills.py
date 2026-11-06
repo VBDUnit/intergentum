@@ -324,6 +324,108 @@ RULE_DUPLICATE = Rule('duplicate_tool_right', SRC_DUPLICATE, MODULE_AREAS,
                       'два права на один тул в одном файле прав (шапка роли, блок tool-grants навыка)', lambda unit: [])
 
 
+# --- право ссылается на роль или навык, которых нет (решение владельца 06.11, снос ролей-операторов) ---
+
+SRC_UNKNOWN = ('решение владельца 06.11 (снос ролей-операторов): право на создание агента или графа и на load_skill '
+               'перечисляет только роли и навыки, которые есть в репозитории; иначе модель зовёт пустоту')
+#: Тулы, в правах которых перечни значений — имена ролей или навыков.
+_NAMING_TOOLS = re.compile(r'^(create_agent\w*|static_graph\w*|graph_io\w*|load_skill)$')
+#: Контекст перечня (аргумент права или ключ `dict.value_asserts`) → что в нём перечислено.
+_ROLE_KEYS = frozenset(('role', 'roles', 'additional_roles'))
+_SKILL_KEYS = frozenset(('skill_name', 'skill', 'skills'))
+#: Аргумент права (`      role:`) и ключ поддерева (`key: role`).
+_ARGUMENT = re.compile(r'^ {6}([A-Za-z_][A-Za-z0-9_]*):\s*$')
+_SUBKEY = re.compile(r'^\s*(?:-\s*)?key:\s*["\']?([A-Za-z_][A-Za-z0-9_]*)["\']?\s*$')
+_VALUES = re.compile(r'^\s*(?:-\s*)?values:\s*\[(.*)$')
+
+
+def known_names(root):
+    """Имена ролей (`name:` шапок `.roles/*.md`) и навыков (папки `.skills/<имя>/SKILL.md`) — в нижнем регистре."""
+    roles, skills = set(), set()
+    for path in role_files(root):
+        with open(path, encoding='utf-8') as stream:
+            header = role_header(stream.read())
+        if header is not None and header[0]:
+            roles.add(header[0].lower())
+    base = os.path.join(root, 'modules')
+    if os.path.isdir(base):
+        for module in sorted(os.listdir(base)):
+            top = os.path.join(base, module, '.skills')
+            if os.path.isdir(top):
+                skills.update(name.lower() for name in os.listdir(top)
+                              if os.path.isfile(os.path.join(top, name, 'SKILL.md')))
+    return roles, skills
+
+
+def _flow_items(text):
+    """Содержимое `[a, "b", c]` без скобок → имена (кавычки и пробелы сняты, пустые — пропущены)."""
+    return [item.strip().strip('"\'').strip() for item in text.split(',') if item.strip().strip('"\'').strip()]
+
+
+def named_values(part):
+    """Части файла прав → `[(номер строки, тул, контекст, имя)]` для перечней в правах тулов `_NAMING_TOOLS`.
+    Контекст — ближайший ключ поддерева `key: …` после начала аргумента, иначе имя аргумента."""
+    out = []
+    tool = argument = subkey = None
+    pending = None                                    # (номер, контекст, накопленный текст) многострочного перечня
+    for number, line in part:
+        if pending is not None:
+            start, context, text = pending
+            text += ' ' + line.strip()
+            if ']' in text:
+                out.extend((start, tool, context, name) for name in _flow_items(text.split(']', 1)[0]))
+                pending = None
+            else:
+                pending = (start, context, text)
+            continue
+        grant = _GRANT.match(line)
+        if grant:
+            tool, argument, subkey = grant.group(1), None, None
+            continue
+        if tool is None or not _NAMING_TOOLS.match(tool):
+            continue
+        match = _ARGUMENT.match(line)
+        if match:
+            argument, subkey = match.group(1), None
+            continue
+        match = _SUBKEY.match(line)
+        if match:
+            subkey = match.group(1)
+            continue
+        match = _VALUES.match(line)
+        if match:
+            context = subkey or argument
+            rest = match.group(1)
+            if ']' in rest:
+                out.extend((number, tool, context, name) for name in _flow_items(rest.split(']', 1)[0]))
+            else:
+                pending = (number, context, rest)
+    return out
+
+
+def check_unknown_names(root, units):
+    roles, skills = known_names(root)
+    out = []
+    for path in rights_files(root):
+        if not path.endswith('.md'):
+            continue
+        with open(path, encoding='utf-8') as stream:
+            text = stream.read()
+        rel = os.path.relpath(path, root).replace(os.sep, '/')
+        for part in _rights_parts(path, text):
+            for number, tool, context, name in named_values(part):
+                if tool == 'load_skill' or context in _SKILL_KEYS:
+                    if name.lower() not in skills:
+                        out.append(Violation(rel, number, 0, RULE_UNKNOWN, f'{tool}: навыка «{name}» нет'))
+                elif context in _ROLE_KEYS and name.lower() not in roles:
+                    out.append(Violation(rel, number, 0, RULE_UNKNOWN, f'{tool}.{context}: роли «{name}» нет'))
+    return out
+
+
+RULE_UNKNOWN = Rule('unknown_role_or_skill_in_rights', SRC_UNKNOWN, MODULE_AREAS,
+                    'право перечисляет роль или навык, которых нет в репозитории', lambda unit: [])
+
+
 RULES = []
 REPO_RULES = [(RULE_RIGHTS, check_rights), (RULE_TWINS, check_twins), (RULE_CONVENTION, check_convention),
-              (RULE_DUPLICATE, check_duplicates)]
+              (RULE_DUPLICATE, check_duplicates), (RULE_UNKNOWN, check_unknown_names)]

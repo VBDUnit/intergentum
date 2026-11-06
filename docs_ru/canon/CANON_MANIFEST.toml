@@ -44,7 +44,7 @@
 "docs_ru/canon/architecture/modules/appendix_research_model_intelligence_metric.md" = "24536f427568fef98474d15231e2857c"
 "docs_ru/canon/architecture/modules/appendix_research_model_routing_selection.md" = "a09020c452dd5637e47cfe5a449cc50e"
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
-"docs_ru/canon/architecture/modules/architecture_module_archives.md" = "399439e96e072e365e036ae2a8f37ab3"
+"docs_ru/canon/architecture/modules/architecture_module_archives.md" = "d3559322d6e328766e8af25a78980ea9"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "18c5122c228f63db21a55782b2d37fee"
 "docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "1eb1fe4c18b002f5fcfec152a0e6e034"
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "020b9c5281ef7b87f614610036c36895"
@@ -52,9 +52,9 @@
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "33b2375cd013255d7cc269182a30d1a2"
 "docs_ru/canon/architecture/modules/architecture_module_compress.md" = "1b5a707ee1ec0bd3bdd1a45f360d9511"
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "52a92d3eb494229b72c9a2e3ef4e9884"
-"docs_ru/canon/architecture/modules/architecture_module_download.md" = "04e4b7f5fe7b5367ef43496234dbcb2d"
+"docs_ru/canon/architecture/modules/architecture_module_download.md" = "c7b4e8dc69fbee2b1fc9ef4802c13b94"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "4a0ae0a45003b2e513c346e8ec2b0f7b"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "80fb45d4dcce4d5af745caa618b5058e"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "ce47d1d464aefca17cbd1cc561f62cec"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "fb1ad330a0722dc92e6f49a1583f69c1"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "f15da3be11bbefdd77e278acd576d8e2"
@@ -87,7 +87,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "743e531a2d1730a9a3f026c355fa06d5"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "f7a1e866893d865fd07fbfbfaef3a877"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "508620af365906ae00e35fd25c16704d"
-"docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "c4471491fd22eb8c751692507664e517"
+"docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "eeb215f0a8fdcd5a77874ced36de1410"
 "docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "90bdd555be6955d6e6eaf782e7fe0aea"
 "docs_ru/canon/canon.dontunpackthisinfrountedplease" = "8e96552a4000e0bb1d083bd6dec4bc47"
 "docs_ru/canon/concept/docs_conventions.md" = "cdcbce4fd6def7a222ff40e0406c02f0"
@@ -110,7 +110,7 @@
 "docs_ru/canon/concept/kernel/concept_085_generation_sync.md" = "5b6b3bf62517cf490ad60c456ffb64a8"
 "docs_ru/canon/concept/kernel/concept_090_snapshots.md" = "992986ccccf9ca40e1f855b7d1869798"
 "docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "1a890da8dfa635ab3a14c49fa41ce946"
-"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "b8f0cb05e5946dc7805943f7d2a265ab"
+"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "394ba3db3d0a6c956c8763f29d86f677"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "ea928cdcb81892655c71685fdd8cf006"
 "docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "adaa6cb30d09c140a623ca1b44b725e1"
@@ -1166,4 +1166,14 @@ files = 158
 [[history]]
 date = "2026-11-06"
 verdict = "v26.183: graphics3d — просмотрщик в окне (решения владельца 06.11): страница viewer_html либы и мост bridge.js, render_scene_view — операции glb и png с отказами, эффекторы converter_model_view и converter_model_view_image, настройки [viewer]"
+files = 158
+
+[[history]]
+date = "2026-11-06"
+verdict = "v26.184: файлы (06.11, код в main) — write_file и write_binary_file создают недостающие папки пути по праву вызвавшего, квитанция write_binary_file текстом, дерево файлов без различения регистра на Windows и macOS"
+files = 158
+
+[[history]]
+date = "2026-11-06"
+verdict = "v26.185: починка fetch (решения владельца 06.11, код в main): download — честный транспорт (без обрезки и распаковки, длинный текст и сжатое тело вложением, мета content_type/content_encoding); universal_access — распознавание и цена HTML, извлекатели лент, выбор извлекателя и распаковка сжатого, утверждение html.is_content, настройки [feeds] и [tokens]; archives — ожидаемый отказ EffectorInputError; 120 — content_type, content_encoding"
 files = 158

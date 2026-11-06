@@ -16,9 +16,10 @@ import functools
 from kernel.acts import names as act_names
 from kernel.acts.results import LINK_KIND_SYMLINK
 from kernel.modules.model import FUNCTION_ASYNC, FUNCTION_NON_ATOMIC
-from kernel.multimodal import EffectorExecutionError
+from kernel.multimodal import EffectorInputError
 from kernel.render import RULES_PARAMETERS
 from modules.archives import engine, formats, state, texts
+from modules.archives.effectors.common import refusal_code
 
 GROUP = 'archives'
 #: Таймаут жизни тулов по умолчанию, секунды (оператор переопределяет в `[tool_timeouts]`).
@@ -110,22 +111,21 @@ async def structure(chunk, password, depth=engine.RECURSIVE):
     return found['members'], found['about']
 
 
+#: Коды ожидаемых отказов конвертеров модуля (`engine.Refusal`) — у каждого слова агенту в `texts`.
+REFUSAL_CODES = (engine.BAD_PASSWORD, engine.PASSWORD, engine.HEAVY, engine.NO_MEMBER, engine.UNSUPPORTED,
+                 engine.BROKEN, engine.NOT_ARCHIVE)
+
+
 async def run_effector(chunk, effector_object, *args):
-    """Конвертер модуля; отказ из воркера (`engine.Refusal` в тексте ошибки) — словами."""
+    """Конвертер модуля; ожидаемый отказ из воркера — штатный отказ ядра `EffectorInputError` с текстом
+    `код: подробность` (решение владельца 06.11) — словами по коду. Прочее — поломка, пролетает."""
     try:
         return await effector_object.invoke_async(*args)
-    except EffectorExecutionError as error:
-        message = str(error)
-        for code in (engine.BAD_PASSWORD, engine.PASSWORD, engine.HEAVY, engine.NO_MEMBER, engine.UNSUPPORTED,
-                     engine.BROKEN, engine.NOT_ARCHIVE):
-            if f"'{code}'" in message and 'Refusal' in message:
-                raise refuse(code, chunk, _last_line(message)) from error
+    except EffectorInputError as error:
+        code, detail = refusal_code(error.text)
+        if code in REFUSAL_CODES:
+            raise refuse(code, chunk, detail) from error
         raise
-
-
-def _last_line(message):
-    lines = [line for line in message.splitlines() if line.strip()]
-    return lines[-1] if lines else message
 
 
 def choice(value, argument, choices):

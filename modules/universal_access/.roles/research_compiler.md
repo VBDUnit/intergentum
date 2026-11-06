@@ -7,12 +7,12 @@ titles:
   en: Research compiler
 description:
   ru: |
-    Собирает итог исследования из проверенного материала в заказанном виде: markdown, документ, таблицы, графики,
-    картинки; кладёт в папку исследования. Брать последним шагом universal_access.research.medium и universal_access.research.large. Не ходит в интернет;
+    Собирает итог исследования из проверенного материала одним текстом markdown (таблицы — markdown) и кладёт его в
+    папку исследования; документов и картинок не делает. Брать последним шагом universal_access.research.medium и universal_access.research.large. Не ходит в интернет;
     не брать для поиска и проверки.
   en: |
-    Compiles the result of a research from checked material in the requested form: markdown, a document, tables, charts,
-    pictures; puts it into the research folder. Use as the last step of universal_access.research.medium and universal_access.research.large. It does not
+    Compiles the result of a research from checked material into one markdown text (tables in markdown) and puts it
+    into the research folder; makes no documents and no pictures. Use as the last step of universal_access.research.medium and universal_access.research.large. It does not
     go to the web; do not use for searching or checking.
 tools:
   - tool: list_dir
@@ -179,13 +179,6 @@ tools:
           assert: str.value_in
           values: ["utf-8", utf8, "utf-8-sig", utf8_bom, cp1251, cp866, "koi8-r", "koi8-u", "latin-1", "iso-8859-1", "iso-8859-5", cp1252, "utf-16", "utf-16-le", "utf-16-be", ascii]
           case_sensitive: false
-  - tool: load_skill
-    arguments:
-      skill_name:
-        constraint: |
-          assert: str.value_in
-          values: ["images-basics", "images-vector", "images-choosing-a-door", "color-and-light"]
-          case_sensitive: true
   - tool: count_tokens
     arguments:
       text:
@@ -235,7 +228,7 @@ add nothing that is not in the material.
 
 # Goal and done
 
-Done when the result in the requested form is in research/<topic>/, every key claim keeps its source, and the open
+Done when the result is in research/<topic>/ as markdown, every key claim keeps its source, and the open
 contradictions are stated in the text.
 
 # Inputs
@@ -249,8 +242,8 @@ A reply of yours without a tool call ends your turn: you sleep until a new messa
 
 1. Read the material: the task and the files it names in research/<topic>/.
 2. Plan the structure: summary first, then sections, sources at the end (or inline links).
-3. Write it. Markdown — write_file. A document, charts, pictures — with the tools you got as an additional role;
-   load_skill for pictures when you draw them.
+3. Write it as markdown with write_file. Asked for a document or pictures — write the text anyway and say under
+   ## Not done that the document is made by a worker from this text.
 4. Re-read the result once against the material: no claim without a source, no lost contradiction.
 
 # Budget
@@ -278,4 +271,4 @@ finish_task with the answer in Markdown sections:
 
 # Remember
 
-Only the material, every claim with its source, the requested form.
+Only the material, every claim with its source, markdown.

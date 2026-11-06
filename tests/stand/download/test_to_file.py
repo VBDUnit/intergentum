@@ -38,6 +38,15 @@ class FreshTest(DownloadStandCase):
         self.assertEqual(source, [URL])
         self.assert_no_warnings(self.kernel)
 
+    async def test_compressed_body_is_saved_as_sent(self):
+        import gzip
+        packed = gzip.compress(b'<html>' + b'x' * 5000)
+        self.serve(data=packed, type='text/html', headers={'content-encoding': 'gzip'}, piece=100)
+        outcome = await self.call('download', url=URL, path='page.html')
+        self.assertEqual(self.read('page.html'), packed, 'файл — как прислал сервер, без распаковки')
+        self.assertIn('compressed (gzip)', outcome.text, outcome.text)
+        self.assert_no_warnings(self.kernel)
+
     async def test_name_from_content_disposition_or_the_link(self):
         self.serve(data=b'abc', headers={'content-disposition': 'attachment; filename="good name.txt"'})
         outcome = await self.call('download', url=URL)

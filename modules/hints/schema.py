@@ -25,6 +25,30 @@ class SoftcapSettings:
 
 
 @dataclasses.dataclass
+class CreationSettings:
+    """Печать при создании агента (решение владельца 06.11): у каждой части — «писать ли» и шаблон рендера ядра."""
+    system_prompt_enabled: bool = False
+    system_prompt: str = ''
+    date_enabled: bool = True
+    date: str = 'Now: {{now.date}}'
+    time_enabled: bool = True
+    time: str = 'Time: {{now.time}}'
+    zone_enabled: bool = False
+    zone: str = 'Time zone: UTC{{now.zone}}'
+    refresh_seconds: int = 60
+
+
+@dataclasses.dataclass
+class StockReminder:
+    """Стоковое напоминание: шаблон, период «N minutes | N messages | N ktokens», сколько раз (0 — без предела)."""
+    text: str = ''
+    every: str = '60 minutes'
+    times: int = 0
+
+
+@dataclasses.dataclass
 class HintsSettings:
     limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
     softcap: SoftcapSettings = dataclasses.field(default_factory=SoftcapSettings)
+    creation: CreationSettings = dataclasses.field(default_factory=CreationSettings)
+    stock: dict[str, StockReminder] = dataclasses.field(default_factory=dict)
