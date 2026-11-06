@@ -406,7 +406,7 @@ n вызовов в одном сообщении → n сообщений-от�
 
 - 06.11: трасса `clove` (новости Вены → docx, 49 мин): консьерж — по умолчанию `research.tiny`, глубже — только по
   явному «исследуй» и после `ask_user`; один worker на документ; не диктовать технику. `documents-making` — оформление
-  темой/картинкой, тонкое — фасад `Documents` (`docx` без `import`). Письма — `letter_trace_clove_06_11.md`
+  темой/картинкой, тонкое — фасад `Documents` (`docx` без `import`). Письма — `letter_trace_clove_{head_inference,files_typhon_documents,fetch,gui}_06_11.md`
   (пересылка теряет ответ finish_task; LM Studio делит окно на слоты; дата в строках мира; TyphonHeavy прячет текст
   ошибки; файлы — папки сами; fetch режет до извлечения, Content-Encoding, RSS; GUI-имена; вопросы владельца).
 
