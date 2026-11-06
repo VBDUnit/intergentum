@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # graphics3d: первый заход (решения владельца 03–05.11)
-tz = "graphics3d"
+area = "modules"                                  # autocompress: стенд — окно дамми записью оператора
+tz = "module_compress"
