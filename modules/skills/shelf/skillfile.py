@@ -11,19 +11,12 @@
 Тело — инструкция. Блок кода с меткой `tool-grants` — права навыка: строгий YAML, ровно секции `tools:` и `deny:` файла
 роли; здесь проверяется только форма, полную проверку делает Grant-API ролей при загрузке. Блок остаётся в тексте.
 Права на тулы из `[grant].forbidden` отбрасываются здесь же (их список уходит в `dropped`); запреты на них живы —
-запрет только сужает.
-
-Пачки прав (`@путь` с первой колонки в секции блока, ТЗ «Пачки прав» §5): ядро внутри блоков кода директив не
-разворачивает, поэтому каталог вынимает текст блока (`grants_block`), отдаёт его модулю ролей
-(`roles_expand_rights_packs`: правила пачек одни с ролями) и передаёт сюда уже развёрнутым. Синхронный скан пачек не
-развернуть — права такого навыка «не готовы» (`grants_pending`)."""
+запрет только сужает."""
 import dataclasses
 import re
 
 FENCE = '---'
 GRANTS_LABEL = 'tool-grants'
-#: Строка-директива пачки прав: `@` в первой колонке (правила пачек — у модуля ролей; здесь — только «есть ли»).
-PACK_DIRECTIVE = '@'
 #: Правило имени стандарта Agent Skills (статичный шаблон из кода): сегменты строчных букв и цифр через одиночный дефис.
 _NAME = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
 NAME_MAX = 64
@@ -43,8 +36,7 @@ class GrantsBlockError(ValueError):
 @dataclasses.dataclass(frozen=True)
 class SkillFile:
     """Разобранный `SKILL.md`: имя, анонс, инструкция (тело целиком), права (`tools` — отображения формата роли),
-    запреты (имена тулов), отброшенные невыдаваемые тулы, сведения шапки, причина отказа блока прав (или `None`),
-    права ещё не собраны (пачки не развёрнуты: синхронный скан)."""
+    запреты (имена тулов), отброшенные невыдаваемые тулы, сведения шапки, причина отказа блока прав (или `None`)."""
     name: str
     description: str
     instruction: str
@@ -53,7 +45,6 @@ class SkillFile:
     dropped: tuple
     extra: dict
     grants_error: str | None
-    grants_pending: bool = False
 
 
 def _split(text):
@@ -130,31 +121,14 @@ def _blocks(body):
     return found
 
 
-def body_of(text):
-    """Текст `SKILL.md` → тело (инструкция) без шапки."""
-    return _split(text)[1]
-
-
-def grants_block(body):
-    """Текст блока `tool-grants` тела или `None`; блоков больше одного — `GrantsBlockError`."""
+def _grants(ctx, body):
     blocks = _blocks(body)
+    if not blocks:
+        return (), ()
     if len(blocks) > 1:
         raise GrantsBlockError(f'more than one «{GRANTS_LABEL}» block')
-    return blocks[0] if blocks else None
-
-
-def has_packs(block):
-    """В блоке есть строки-директивы пачек прав."""
-    return any(line.startswith(PACK_DIRECTIVE) for line in block.split('\n'))
-
-
-def _grants(ctx, body, block=None):
-    if block is None:
-        block = grants_block(body)
-    if block is None:
-        return (), ()
     try:
-        documents = ctx.kernel_parse_strict_yaml_non_atomic(block)
+        documents = ctx.kernel_parse_strict_yaml_non_atomic(blocks[0])
     except ValueError as error:
         raise GrantsBlockError(f'the «{GRANTS_LABEL}» block is not strict YAML: {error}') from None
     value = documents[0] if len(documents) == 1 else None
@@ -170,21 +144,15 @@ def _grants(ctx, body, block=None):
     return tuple(tools), tuple(deny)
 
 
-def parse(ctx, text, folder_name, forbidden, *, block=None, block_error=None, pending=False):
-    """Текст `SKILL.md` и имя его папки → `SkillFile`; не по стандарту — `SkillFileError`. `block` — текст блока прав
-    с развёрнутыми пачками (нет — блок из тела как есть); `block_error` — пачки не развернулись (причина);
-    `pending` — пачки ещё не развёрнуты (синхронный скан): права навыка не готовы."""
+def parse(ctx, text, folder_name, forbidden):
+    """Текст `SKILL.md` и имя его папки → `SkillFile`; не по стандарту — `SkillFileError`."""
     head_text, body = _split(text)
     head = _head(ctx, head_text)
     name = check_name(head.get('name'), folder_name)
     description = _description(head.get('description'))
     extra = {key: value for key, value in head.items() if key not in ('name', 'description')}
-    if pending:
-        return SkillFile(name, description, body.lstrip('\n'), (), (), (), extra, None, True)
     try:
-        if block_error is not None:
-            raise GrantsBlockError(block_error)
-        tools, deny = _grants(ctx, body, block)
+        tools, deny = _grants(ctx, body)
         error = None
     except GrantsBlockError as problem:
         tools, deny, error = (), (), str(problem)
