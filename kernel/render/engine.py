@@ -15,7 +15,7 @@ from kernel.render.errors import RenderMissingKeyError, RenderValueTypeError
 from kernel.render.serotonin import Serotonin
 
 MISSING = ast.MISSING
-_NOW_FIELDS = frozenset(('date', 'time', 'datetime', 'iso', 'weekday', 'unix'))
+_NOW_FIELDS = frozenset(('date', 'time', 'datetime', 'iso', 'weekday', 'unix', 'zone'))
 _WEEKDAYS = {'ru': ('понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'),
              'en': ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')}
 
@@ -82,6 +82,9 @@ def _now_field(now, field, language):
         return now.strftime('%Y-%m-%d %H:%M:%S')
     if field == 'iso':
         return now.isoformat()
+    if field == 'zone':
+        offset = now.strftime('%z')                      # «+0300» → «+03:00»: смещение пояса от UTC
+        return f'{offset[:3]}:{offset[3:]}' if offset else ''
     if field == 'weekday':
         return _WEEKDAYS[language if language in _WEEKDAYS else 'en'][now.weekday()]
     return int(now.timestamp())
