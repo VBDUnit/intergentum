@@ -17,6 +17,7 @@ from kernel.activities import FEED_INSERTED, MessageChangePayload, added_message
 from kernel.entities.meta import AREA_GLOBAL
 from modules.hints import declarations as decl
 from modules.hints import prose, state
+from modules.hints.handlers import birth
 
 ANSWER_KEY = 'answer'
 #: Операции сноса комнаты в стеке контекста: ленты поддерева обречены — поводов нет.
@@ -48,9 +49,10 @@ def consider(ctx, agent_id, message):
         return
     if activity.meta.is_in_scope(AREA_GLOBAL, decl.INFERENCE_DISABLE_KEY):
         return
+    birth.print_on_first_occasion(ctx, activity)
     if not _is_last(ctx, agent_id, message):
         return
-    found = decl.collect(ctx, agent_id)
+    found = decl.collect(ctx, agent_id) + decl.stock(ctx, activity)
     if not found:
         return
     items = decl.due(ctx, agent_id, found, message)

@@ -26,9 +26,11 @@ DECLARATION_KEY = 'hint.declaration'
 BY_KEY = 'hint.by'
 HINT_KEY = 'hint'
 OF_KEY = 'hint.of'
+CLOCK_KEY = 'hint.clock'
 COMPRESS_DISABLE_KEY = 'compress.disable'
 NO_FORWARD_KEY = 'no_forward'
 INFERENCE_DISABLE_KEY = 'inference.disable'
+STOCK_PREFIX = 'stock:'
 #: Варианты `{а|б}` и `{{global.*}}`, без условных блоков (арх §9 формата: рендер обязан быть мгновенным).
 RENDER_OPTIONS = dataclasses.replace(VARIANTS_ONLY, substitute_globals=True)
 DECLARATIONS = MessagePredicate(meta_key=DECLARATION_KEY, meta_condition=COND_EQUALS, meta_value=True)
@@ -43,6 +45,30 @@ class Found:
     activity_id: object
     parsed: object
     own: bool
+
+    @property
+    def key(self):
+        """Чьи напоминания (`hint.of`): id сообщения-декларации."""
+        return self.message.id.value
+
+    @property
+    def origin(self):
+        """С какого времени считаются минуты, пока напоминаний нет: время декларации."""
+        return self.message.time
+
+
+@dataclasses.dataclass(frozen=True)
+class Stock:
+    """Стоковое напоминание из настроек модуля (решение владельца 06.11): на каждого агента, как своя декларация без
+    сообщения; минуты — от рождения агента; варианты — общий кеш часов (`state.STOCK`)."""
+    name: str
+    parsed: object
+    origin: object
+    own: bool = True
+
+    @property
+    def key(self):
+        return STOCK_PREFIX + self.name
 
 
 def meta_value(message, key):
@@ -66,11 +92,20 @@ def declaration_message(text, by=None):
     return message
 
 
-def reminder_message(text, declaration_id):
-    """Сообщение-напоминание (автор — никто: для модели это не её слова; решение владельца 02.11)."""
+def reminder_message(text, key):
+    """Сообщение-напоминание (автор — никто: для модели это не её слова; решение владельца 02.11); `key` — чьё:
+    id декларации либо `stock:<имя>`."""
     message = Message((TextChunk(text),))
     message.meta.set(AREA_GLOBAL, HINT_KEY, True)
-    message.meta.set(AREA_GLOBAL, OF_KEY, declaration_id.value)
+    message.meta.set(AREA_GLOBAL, OF_KEY, key)
+    message.meta.set(AREA_GLOBAL, NO_FORWARD_KEY, True)
+    return message
+
+
+def clock_message(text):
+    """Печать при создании агента: автор — никто, служебная (`no_forward`), не напоминание декларации."""
+    message = Message((TextChunk(text),))
+    message.meta.set(AREA_GLOBAL, CLOCK_KEY, True)
     message.meta.set(AREA_GLOBAL, NO_FORWARD_KEY, True)
     return message
 
@@ -101,9 +136,21 @@ def collect(ctx, agent_id):
     return out
 
 
-def reminders_of(ctx, agent_id, declaration_id):
-    """Напоминания декларации в ленте агента (с конца)."""
-    return ctx.kernel_find_messages_atomic(agent_id, OF_KEY, declaration_id.value)
+def stock(ctx, activity):
+    """Стоковые напоминания, действующие на агента: все из настроек, у которых готовы варианты (кеш часов)."""
+    out = []
+    for name, reminder in state.SETTINGS.stock.items():
+        every = prose.parse_every(reminder.every)
+        if every is None:
+            continue                                              # кривой период — оповещает `clock.refresh`
+        parsed = prose.Declaration(prose.SCOPE_ME, every[0], every[1], reminder.times or None, reminder.text)
+        out.append(Stock(name, parsed, activity.created))
+    return out
+
+
+def reminders_of(ctx, agent_id, key):
+    """Напоминания декларации (по `key`) в ленте агента (с конца)."""
+    return ctx.kernel_find_messages_atomic(agent_id, OF_KEY, key)
 
 
 def _text_tokens(ctx, message):
@@ -124,9 +171,9 @@ def due(ctx, agent_id, found, occasion):
     pending = {}
     for item in found:
         times = item.parsed.times
-        if times and len(reminders_of(ctx, agent_id, item.message.id)) >= times:
+        if times and len(reminders_of(ctx, agent_id, item.key)) >= times:
             continue                                              # исчерпана
-        pending[item.message.id.value] = {'item': item, 'count': 0, 'anchor': None}
+        pending[item.key] = {'item': item, 'count': 0, 'anchor': None}
     if not pending:
         return []
     length = ctx.kernel_get_feed_length_atomic(agent_id)
@@ -153,8 +200,8 @@ def due(ctx, agent_id, found, occasion):
         parsed = entry['item'].parsed
         anchor = entry['anchor']
         if parsed.every_kind == prose.EVERY_MINUTES:
-            since = anchor if anchor is not None else entry['item'].message
-            ready = (occasion.time - since.time).total_seconds() >= parsed.every * 60
+            since = anchor.time if anchor is not None else entry['item'].origin
+            ready = since is not None and (occasion.time - since).total_seconds() >= parsed.every * 60
         elif parsed.every_kind == prose.EVERY_KTOKENS:
             ready = anchor is None and not entry['item'].own or entry['count'] >= parsed.every * 1000
         else:
@@ -172,7 +219,11 @@ def _key(item):
 
 
 def ready_variant(ctx, item):
-    """Готовая строка напоминания (случайностью ядра) либо `None` — вариантов ещё нет: поставлена подготовка."""
+    """Готовая строка напоминания (случайностью ядра) либо `None` — вариантов ещё нет: поставлена подготовка (у
+    стоковых — ждём такта часов)."""
+    if isinstance(item, Stock):
+        found, variants = state.STOCK.try_get(item.name)
+        return variants[ctx.kernel_random_below_atomic(len(variants))] if found and variants else None
     found, variants = state.VARIANTS.try_get(_key(item))
     if found and variants:
         return variants[ctx.kernel_random_below_atomic(len(variants))]
@@ -232,7 +283,7 @@ def insert(ctx, activity, occasion, items):
             break
         text = ready_variant(ctx, item)
         if text is not None:
-            ready.append(reminder_message(text, item.message.id))
+            ready.append(reminder_message(text, item.key))
     if not ready:
         return
     with service_scope(activity):
