@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Дополнение модуля трёхмерной графики к политике сжатия (арх graphics3d §6.3; решение владельца 05.11): каждая правка
+# тулом — новая версия сцены в ленте («scene.m3d», «scene (2).m3d», «scene (3).m3d» — приписку ставит ядро, канон 005).
+# Фаза 1 — старые версии каждой сцены заменяются картинкой её видов (`converter_model_views`: шесть видов, разметка
+# деталей, имя файла); последняя версия каждой сцены остаётся файлом — её не трогает вторая ступень отбора
+# `except_latest_by`: ключ группы — видимое имя без приписки ` (N)` (`analyzer_model_version_key`), «последняя» — по
+# положению в наборе. Дальше картинку ужимает дополнение модуля картинок (сырьё → доводка → png, коллажи). Картинка —
+# не сцена: на следующих итерациях её этот отбор уже не берёт, метка от повторов не нужна.
+
+[meta]
+name = "graphics3d"
+description = "Older versions of every 3D scene become a picture of its views; the latest version stays a file"
+source = "graphics3d"
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "converter_model_views"
+chunk_assertion = { assert = "scene.is_content" }
+except_latest_by = { analyzer = "analyzer_model_version_key" }
+per_chunk_caption_template = "{[an earlier version of this 3D scene, kept as a picture of its views]|[earlier 3D scene version, now only its views]}"
+meta = { name = "earlier scene versions to views" }
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.greater_than", value = 16 }

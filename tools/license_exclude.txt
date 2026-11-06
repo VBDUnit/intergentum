@@ -5,6 +5,10 @@ CITATION.cff
 # либы с иной лицензией (если появятся): modules/<имя>/lib/<либа>/**
 # глифы формул microplotlib — производные DejaVu Math: «Apache-2.0 AND Bitstream-Vera», уведомление в шапке файла
 modules/*/lib/microplotlib/_fontdata_math.py
+# встроенные шрифты micro3d (STIX Two Text, Noto Sans) — SIL OFL 1.1: SPDX `OFL-1.1`, уведомления и полный текст лицензии
+# в шапке файла (условие 2 OFL)
+modules/*/lib/micro3d/image/_font_serif.py
+modules/*/lib/micro3d/image/_font_sans.py
 # генерируемые реестры — заголовок не вставляется (перезаписываются оркестратором)
 docs_ru/dev/registries/*
 # фикстура правила license_header: файл намеренно без заголовка, фиксеру его не дописывать

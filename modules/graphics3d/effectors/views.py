@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""«Первый взгляд» на сцену для модели (арх §6.2, §9): два маршрутизируемых конвертера — с каждой подсказки 3D.
+
+- `converter_model_views` → `image/bgra8`: шесть ортографических видов коллажем, разметка деталей (цвета и подписи —
+  те же, что в отчётах и на тестовом рендере), сверху — видимое имя файла; проекцией, стандартным светом. Дальше
+  картинку доводит до модели модуль картинок (повторный прогон политики инференса; этот модуль о нём не знает).
+- `converter_model_ascii_views` → `text/plain`: ASCII-виды с ракурсов `[ascii_views].views`, над каждым — подпись
+  ракурса, сверху — видимое имя файла.
+
+Почему маршрутизируемые (арх §6.2): без них модель не знает, что в файле, пока не позовёт тул; выход ограничен
+независимо от входа (картинка — шесть видов × `[views].size`², текст — ракурсы × столбцы × строки), работа растёт с
+треугольниками, но её держит вегетативный запас либы (непосильное отказывает до начала).
+
+Оси и виды — общей либой масок (`micro3d_masks`): виды названы и направлены как в Blender; сцена с контейнером масок
+(её писали тулы или скрипты фасада, файл чужого формата кладётся под него при чтении) на время рендера
+поворачивается в оси либы; `.m3d` без контейнера (её писала голая либа) — уже в осях либы."""
+import contextlib
+
+from kernel.entities.chunks import TextChunk
+from kernel.entities.meta import AREA_SEMILOCAL
+from kernel.multimodal import EXECUTION_POOL_ONLY, Converter, Field
+from modules.graphics3d import formats, rawimage
+from modules.graphics3d.effectors.common import CODEC_DURATION, Micro3dSession, body, limits, multiplier_field
+from modules.graphics3d.lib import micro3d
+from modules.graphics3d.lib import micro3d_masks as masks
+from modules.graphics3d.lib.micro3d.core.limits import Homeostasis
+from modules.graphics3d.lib.micro3d.core.names import LABEL_FONT
+from modules.graphics3d.lib.micro3d.image.text import draw_text, size_for_cap
+from modules.graphics3d.lib.micro3d.io.m3d import decode_m3d
+from modules.graphics3d.lib.micro3d.render.background import MARKUP_BACKGROUND
+from modules.graphics3d.lib.micro3d.render.framebuffer import Framebuffer
+
+MANIFEST_KEY = 'graphics3d.manifest'
+#: Видимое имя сцены, чью картинку видов несёт чанк (арх §15; сжатие ставит её на место старой версии, §6.3).
+VIEWS_OF_KEY = 'graphics3d.views_of'
+#: Виды картинки «первого взгляда» (арх §6.2: шесть ортографических).
+PICTURE_VIEWS = masks.SIX
+#: Высота прописной подписи имени файла над коллажем, px (как подписи видов либы — 10 px) и белила подписи.
+TITLE_CAP = 10
+TITLE_INK = (0.95, 0.95, 0.95)
+#: Цена ребра: проекция на чистом Python — секунды на сцену, дороже кодека.
+VIEWS_COST = 400
+
+
+def scene_of(data, hint, parameters):
+    """Байты чанка сцены → сцена либы: `.m3d` — без потерь, прочие форматы — под контейнер масок (`import_file`, оси
+    файла — как у декодеров модуля)."""
+    fmt = formats.BY_HINT.get(hint)
+    if fmt is None or fmt is formats.M3D:
+        return decode_m3d(data, limits=limits(parameters)).scene
+    scene = micro3d.Scene(limits=limits(parameters))
+    masks.import_file(scene, data, fmt.lib, container=masks.container(scene))
+    return scene
+
+
+def lib_axes(scene):
+    """Контекст осей либы на время рендера: у сцены с контейнером масок — поворот контейнера, у прочих — ничего."""
+    cont = masks.container(scene, create=False)
+    return masks.in_lib_axes(scene, cont) if cont is not None else contextlib.nullcontext()
+
+
+def caption(chunk):
+    """Видимое имя файла для подписи (у чанка без имени — пусто)."""
+    return str(getattr(chunk, 'visible_name', '') or '')
+
+
+class ViewsSession(Micro3dSession):
+    """Сцена → коллаж шести видов с разметкой деталей (`image/bgra8`), манифест — в мете результата."""
+
+    async def run(self, input, parameters, caught):
+        scene = scene_of(await body(input), input.type_hint, parameters)
+        side = int(parameters['size'])
+        with lib_axes(scene):
+            result = micro3d.render_views(scene, views=masks.view_set(list(PICTURE_VIEWS)),
+                                          mode=micro3d.face_markup(level='node'), width=side, height=side,
+                                          renderer='projection', lighting='default')
+        frame = titled(result.collage, caption(input), scene, Homeostasis(limits(parameters)))
+        chunk = rawimage.bgra8_chunk(frame.width, frame.height, frame.to_bgra8(), source_format='views')
+        chunk.meta.set(AREA_SEMILOCAL, MANIFEST_KEY, manifest_value(result.manifest))
+        if caption(input):
+            chunk.meta.set(AREA_SEMILOCAL, VIEWS_OF_KEY, caption(input))
+        return chunk
+
+
+class AsciiViewsSession(Micro3dSession):
+    """Сцена → ASCII-виды с подписями ракурсов (`text/plain`)."""
+
+    async def run(self, input, parameters, caught):
+        scene = scene_of(await body(input), input.type_hint, parameters)
+        cols, rows = int(parameters['cols']), int(parameters['rows'])
+        parts = []
+        name = caption(input)
+        if name:
+            parts.append(f'[3D scene {name}: ASCII views]')
+        with lib_axes(scene):
+            for view in parameters['views']:
+                camera = masks.view_camera(scene, view, aspect=cols * 4 / float(rows * 8), projection='ortho')
+                text = micro3d.render_ascii(scene, camera, cols=cols, rows=rows, mode='brightness',
+                                            renderer=micro3d.ProjectionRenderer(), lighting='default')
+                parts.append(f'[{view}]\n{text.rstrip()}')
+        return TextChunk('\n\n'.join(parts), type_hint='text/plain')
+
+
+def titled(collage, name, scene, h):
+    """Коллаж с полосой подписи сверху — видимым именем файла (нет имени — коллаж как есть)."""
+    if not name:
+        return collage
+    band = 2 * TITLE_CAP
+    width, height = collage.width, collage.height
+    frame = Framebuffer(h, width, height + band)
+    frame.clear(*MARKUP_BACKGROUND)
+    frame.color[band * width * 4:] = collage.color[:width * height * 4]
+    family, variant = LABEL_FONT
+    size = size_for_cap(scene.fonts, family, variant, TITLE_CAP, h)
+    draw_text(frame.color, width, height + band, TITLE_CAP // 2, int(1.5 * TITLE_CAP), name, TITLE_INK, scene.fonts,
+              family, variant, size, h)
+    return frame
+
+
+def manifest_value(manifest):
+    """Манифест разметки либы — значением меты (набор 078): короткое имя → имя, узел, пиксели по видам."""
+    out = {}
+    for short, entry in (manifest or {}).items():
+        node = entry.get('node')
+        out[str(short)] = {'name': str(entry.get('name', '')),
+                           'node': None if node is None else str(getattr(node, 'name', node)),
+                           'views': {str(view): int(px) for view, px in entry.get('views', {}).items()}}
+    return out
+
+
+def effectors(settings):
+    """Паспорта конвертеров «первого взгляда» (маршрутизируемые: у каждого входа один выход)."""
+    multiplier = multiplier_field(settings.limits.multiplier)
+    views, ascii_views = settings.views, settings.ascii_views
+    return [
+        Converter(name='converter_model_views', session=ViewsSession, execution=EXECUTION_POOL_ONLY,
+                  pairs=tuple((hint, 'image/bgra8') for hint in formats.MODEL_HINTS),
+                  parameters=(Field('size', 'int', default=views.size), multiplier),
+                  routable=True, lossy=True, cost=VIEWS_COST, max_duration=CODEC_DURATION),
+        Converter(name='converter_model_ascii_views', session=AsciiViewsSession, execution=EXECUTION_POOL_ONLY,
+                  pairs=tuple((hint, 'text/plain') for hint in formats.MODEL_HINTS),
+                  parameters=(Field('views', 'list', default=list(ascii_views.views)),
+                              Field('cols', 'int', default=ascii_views.cols),
+                              Field('rows', 'int', default=ascii_views.rows), multiplier),
+                  routable=True, lossy=True, cost=VIEWS_COST, max_duration=CODEC_DURATION),
+    ]
