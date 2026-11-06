@@ -18,7 +18,8 @@ from kernel.entities.chunks import BinaryChunk
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.predicates import MessagePredicate, SearchOptions
 from kernel.modules.model import FUNCTION_ASYNC
-from kernel.multimodal import EffectorExecutionError
+from kernel.multimodal import EffectorExecutionError, EffectorInputError
+from modules.graphics3d.effectors.common import HEAVY_MARK
 from modules.graphics3d import formats, measure, state, texts
 
 GROUP_OBJECTS = 'scene_objects'
@@ -41,12 +42,6 @@ FILES = 'files'
 #: Отчёт кодека в мете результата (`effectors.codecs.REPORT_KEY`).
 REPORT_KEY = 'graphics3d.report'
 READ_BINARY = 'read_binary_file_pf_async'
-#: Признаки непосильной задачи в тексте ошибки эффектора (вегетативный запас либы).
-_HEAVY = ('LimitExceededError', 'EffortExhaustedError', 'MemoryExceededError', 'Burnout', 'CortisolOverflow')
-#: Отказ по вине входа внутри эффектора (`effectors.scene.SceneError`): его текст — агенту как есть.
-_SCENE_ERROR = 'SceneError'
-
-
 class Refusal(Exception):
     """Отказ по вине вызвавшего: текст для агента."""
 
@@ -72,13 +67,13 @@ def refusing(body):
 
 
 def effector_failure(error):
-    """Ошибка эффектора словами: непосильное — «слишком тяжело», отказ входа — его текст, прочее — «не удалось»."""
-    message = str(error)
-    if any(marker in message for marker in _HEAVY):
-        return texts.text('too_heavy')
-    if _SCENE_ERROR in message:
-        return message[message.index(_SCENE_ERROR) + len(_SCENE_ERROR):].lstrip(': ').strip()
-    return texts.text('failed', error=message)
+    """Ошибка эффектора словами: отказ входа (`EffectorInputError`) — его чистый текст, непосильное — «слишком
+    тяжело» на языке системы; иное — поломка эффектора (её уже доложило ядро), агенту — «не удалось»."""
+    if isinstance(error, EffectorInputError):
+        if error.text.startswith(HEAVY_MARK):
+            return texts.text('too_heavy')
+        return error.text
+    return texts.text('failed', error=str(error))
 
 
 def effector(name):

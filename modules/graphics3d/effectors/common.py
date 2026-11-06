@@ -11,11 +11,12 @@
 словами в мете результата. Сцена либы не потокобезопасна — у каждого сеанса своя."""
 import warnings
 
-from kernel.multimodal import AsyncSingleShotSession, Field
+from kernel.multimodal import AsyncSingleShotSession, EffectorInputError, Field
 from modules.graphics3d import libdoor
 from modules.graphics3d.lib import fontgate
 from modules.graphics3d.lib.micro3d.core import host as micro3d_host
-from modules.graphics3d.lib.micro3d.core.errors import Micro3DWarning
+from modules.graphics3d.lib.micro3d.core.errors import (DecodeError, LimitExceededError, MalformedError,
+                                                         Micro3DWarning, UnsupportedError)
 from modules.graphics3d.lib.micro3d.core.limits import Limits
 
 #: Пределы времени в худшем случае на типовой машине, секунды (арх 043 «Предел времени»): шапка — доли секунды;
@@ -24,9 +25,21 @@ HEAD_DURATION = 4.97
 CODEC_DURATION = 599.0
 #: Цена ребра маршрута (арх 043): чистый Python, нативного ядра у либы нет.
 CODEC_COST = 200
-class SceneError(ValueError):
-    """Отказ по вине входа (нет такой камеры или объекта, не тот ракурс, битый файл): текст для агента, тул отдаёт
-    его словами (`tools.common.effector_failure`)."""
+#: Отказ по вине входа (нет такой камеры или объекта, не тот ракурс, битый файл, непосильная сцена) — штатный отказ
+#: эффектора ядра `EffectorInputError` (решение владельца 06.11): граница тела его не докладывает, тул получает чистый
+#: `text` и отвечает агенту словами (`tools.common.effector_failure`). Своего наследника нет: из пула ядро узнаёт
+#: отказ входа по имени типа, наследник доехал бы поломкой.
+#: Начало текста отказа «непосильно» (вегетативный запас либы): тул отвечает своим текстом на языке системы.
+HEAVY_MARK = 'too heavy: '
+
+
+def input_refusal(error):
+    """Ошибка либы по вине входа → отказ входа: битый файл (`DecodeError`, `MalformedError` — вход синтаксически или
+    семантически битый, `UnsupportedError` — то, чего либа не читает: новая версия файла) и непосильная сцена (`LimitExceededError` — запас работы или памяти). Прочие исключения —
+    поломка, их докладывает ядро."""
+    if isinstance(error, LimitExceededError):
+        return EffectorInputError(HEAVY_MARK + str(error))
+    return EffectorInputError(f'the file does not read: {error}')
 
 
 def find_node(scene, cont, name):
@@ -34,7 +47,7 @@ def find_node(scene, cont, name):
     for node in scene.iter_nodes(cont):
         if node is not cont and node.name == name:
             return node
-    raise SceneError(f'no object named {name!r} in the scene')
+    raise EffectorInputError(f'no object named {name!r} in the scene')
 
 
 def prepare():
@@ -88,7 +101,10 @@ class Micro3dSession(AsyncSingleShotSession):
     async def process(self, input, parameters):
         prepare()
         with Warnings() as caught:
-            return await self.run(input, parameters, caught)
+            try:
+                return await self.run(input, parameters, caught)
+            except (DecodeError, MalformedError, UnsupportedError, LimitExceededError) as error:
+                raise input_refusal(error) from error
 
     async def run(self, input, parameters, caught):
         raise NotImplementedError(f'{type(self).__name__}: run is not defined')

@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # graphics3d: ТЗ либы micro3d в репо (решение владельца 06.11)
+area = "modules"                                  # graphics3d: отказы по вине входа — EffectorInputError (письмо головной 06.11)
 tz = "graphics3d"

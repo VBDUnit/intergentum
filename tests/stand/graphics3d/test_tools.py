@@ -152,6 +152,20 @@ class ToolsStand(_ToolCalls):
                 text, chunks = await self.answer('get_viewport_screenshot', **arguments)
                 self.assertEqual(chunks, ())
                 self.assertIn(expected, text)
+        self.assert_no_warnings(self.kernel)
+
+    async def test_refusals_inside_effectors_are_silent(self):
+        """Отказ по вине входа внутри эффектора (нет камеры, битый файл) — штатный `EffectorInputError`: агенту
+        словами, оператору — ни одного ERROR (решение владельца 06.11)."""
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        self.attach('broken', b'M3D\0' + b'\xff' * 64)
+        text, chunks = await self.answer('get_viewport_screenshot', scene='desk.m3d', camera='nope', max_size='96')
+        self.assertEqual(chunks, ())
+        self.assertIn('no camera', text)
+        text, chunks = await self.answer('get_viewport_screenshot', scene='broken.m3d', max_size='96')
+        self.assertEqual(chunks, ())
+        self.assertIn('does not read', text)
+        self.assert_no_warnings(self.kernel)
 
     async def test_tools_are_registered_as_canon_says(self):
         for name, group in (('scene_new', 'scene_objects'), ('get_viewport_screenshot', 'scene_view')):
