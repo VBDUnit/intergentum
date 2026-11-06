@@ -40,7 +40,7 @@
 import { Feed } from '../../../vendor/controls/l4/feed.js';
 import { Lifecycle } from '../../../vendor/controls/l1/lifecycle.js';
 import { Ticker } from '../../../vendor/controls/l1/ticker.js';
-import { format, bindAttr, t } from '../../core/lang/index.js';
+import { format, bindAttr, bindText, t } from '../../core/lang/index.js';
 import { feedTexts } from './texts.js';
 import { isServiceMessage } from './chunks.js';
 
@@ -96,6 +96,29 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
   el.appendChild(feedHost);
   let act = null, model = null, detach = null;
   let key = null, shown = false, waiting = null, lod = 2;
+
+  // «Пишет вызов тула…» (письмо сессии ролей 06.11, трасса clove): агент генерирует (фаза инференса receiving), а лента
+  // не меняется дольше SILENT_MS — модель пишет то, что провайдер не стримит видимым текстом (обычно аргументы вызова
+  // тула: LM Studio их не шлёт порциями). Без строки окно выглядит замершим. Лента изменилась или генерация кончилась —
+  // строка уходит. На уровнях детализации, где лента читается (1 и 2); на силуэте (0) — нет.
+  const SILENT_MS = 1500;
+  const silentEl = document.createElement('div');
+  silentEl.className = 'fv__silent';
+  silentEl.hidden = true;
+  bindText(silentEl, feedTexts.writingCall);
+  el.appendChild(silentEl);
+  let lastFeedAt = 0, silentTimer = 0, offPhase = null;
+  function syncSilent() {
+    clearTimeout(silentTimer); silentTimer = 0;
+    const p = act && lod >= 1 ? models.phaseOf(act) : null;
+    if (!p || p.phase !== 'receiving') { silentEl.hidden = true; return; }
+    const left = lastFeedAt + SILENT_MS - performance.now();
+    if (left > 0) { silentEl.hidden = true; silentTimer = setTimeout(syncSilent, left + 20); return; }
+    silentEl.style.bottom = (('input' in el.dataset) ? dockH : 0) + 8 + 'px';
+    silentEl.hidden = false;
+    silentTimer = setTimeout(syncSilent, 500);      // поле ввода могло выехать — строка над ним
+  }
+  const fed = () => { lastFeedAt = performance.now(); if (!silentEl.hidden) syncSilent(); };
 
   const feed = new Feed({
     host: feedHost,
@@ -267,21 +290,23 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
   // Свои сообщения (extras) стоят после ленты модели: модель о них не знает, её индексы — до них.
   const sink = {
     reset(list) {
+      fed();
       modelLen = list.length;
       feed.setMessages(extras.length ? list.concat(extras) : list);
       if (waiting) { const w = waiting; waiting = null; Lifecycle.show(feed, w.key, w.ctx); }
       if (replyWaits.size) checkReplies();
     },
     append(items) {
+      fed();
       if (!extras.length) feed.append(items);
       else items.forEach((m, k) => feed.insertAt(modelLen + k, m));
       modelLen += items.length;
       if (replyWaits.size) checkReplies();
     },
-    insert(i, m) { feed.insertAt(i, m); modelLen++; if (replyWaits.size) checkReplies(); },
-    remove(i, n) { feed.removeAt(i, n); modelLen -= n; },
-    changed(id) { feed.changed(id); },
-    tail(id, text) { feed.appendTail(id, text); },
+    insert(i, m) { fed(); feed.insertAt(i, m); modelLen++; if (replyWaits.size) checkReplies(); },
+    remove(i, n) { fed(); feed.removeAt(i, n); modelLen -= n; },
+    changed(id) { fed(); feed.changed(id); },
+    tail(id, text) { fed(); feed.appendTail(id, text); },
   };
 
   // тон ленты — цвет активности (меты gui.color или подобранный); поменялся — перекраситься
@@ -315,7 +340,7 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
   function forgetAuthors() { for (const n of authorNo.values()) el.style.removeProperty('--a-' + n); authorNo.clear(); }
   const offColors = models.colors ? models.colors.watch((ids) => { if (act && (!ids || ids.includes(act))) paintHue(); paintAuthors(ids); }) : null;
 
-  const setLod = (l) => { lod = l; el.dataset.lod = String(l); syncDock(); syncReserve(); };
+  const setLod = (l) => { lod = l; el.dataset.lod = String(l); syncDock(); syncReserve(); syncSilent(); };
 
   return {
     el, feed,
@@ -341,11 +366,15 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
       paintHue();
       model = models.acquire(id);
       detach = model.attach(sink);           // готовая лента придёт сразу (reset)
+      offPhase = models.watchActivity(id, syncSilent);
+      syncSilent();
     },
     unbind() {
       if (!act) return;
       settleReplies();
       if (shown) this.onHide();
+      if (offPhase) { offPhase(); offPhase = null; }
+      clearTimeout(silentTimer); silentTimer = 0; silentEl.hidden = true;
       detach(); models.release(act);
       act = null; model = null; detach = null;
       el.style.removeProperty('--own-hue');

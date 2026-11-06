@@ -21,7 +21,8 @@ class DeliveryTest(BasicToolsStandCase):
         delivered = self.delivered(target, 'hello')
         self.assertEqual(len(delivered), 1)
         self.assertEqual(delivered[0].author, self.root, 'автор — вызвавший, не активность тула')
-        self.assertEqual(self.meta_of(delivered[0]), {'import': 'activity', 'letter': {'from': self.root.value,
+        self.assertEqual(self.meta_of(delivered[0]), {'import': 'activity', 'no_forward': True,
+                                                      'letter': {'from': self.root.value,
                                                                                        'variants': [],
                                                                                        'sender_line': False}})
         self.assertIn(delivered[0].id.value, text)
@@ -330,3 +331,108 @@ class _Request:
     def __init__(self, payload, deadline=5):
         self.payload = payload
         self.deadline = deadline
+
+
+class NoForwardTest(BasicToolsStandCase):
+    """Письма почтовых тулов — `no_forward` (решение владельца 06.11, трасса `clove` §1): письмо, пришедшее агенту
+    последним, не становится его «последним словом» при пересылке родителю."""
+
+    async def test_send_message_letter_is_not_forwardable(self):
+        target = self.agent()
+        await self.ok(self.root, 'send_message', (('target_activity_id', target.value), ('text', 'finish your work')))
+        self.assertIs(self.meta_of(self.delivered(target, 'finish your work')[0]).get('no_forward'), True)
+
+    async def test_broadcast_is_not_forwardable(self):
+        target = self.agent()
+        await self.ok(self.root, 'send_to_all', (('text', 'to everyone'),))
+        self.assertIs(self.meta_of(self.delivered(target, 'to everyone')[0]).get('no_forward'), True)
+
+    async def test_interroom_delivery_is_not_forwardable(self):
+        from modules.basic_tools.handlers.deliver import on_deliver_request
+        from modules.basic_tools.tools.deliver import deliver_payload
+        target = self.agent()
+        payload = deliver_payload(target, self.root, 'remote hello', (), (), hidden=False)
+        with as_module(MODULE):
+            answer = await on_deliver_request(_Request(payload))
+        self.assertIs(answer['found'], True)
+        self.assertIs(self.meta_of(self.delivered(target, 'remote hello')[0]).get('no_forward'), True)
+
+
+class KinshipAssertionsTest(BasicToolsStandCase):
+    """Утверждения родства (письмо сессии ролей 06.11, решение владельца): «родитель-агент / родитель-тул» и «ребёнок-
+    агент» — только в своей комнате; «ближайший» — живой и считается той же функцией, что тул `get_alive_parent_id`."""
+
+    PARENT_AGENT = 'activity.is_parent_agent_of_caller'
+    PARENT_TOOL = 'activity.is_parent_tool_of_caller'
+    NEAREST_AGENT = 'activity.is_nearest_parent_agent_of_caller'
+    NEAREST_TOOL = 'activity.is_nearest_parent_tool_of_caller'
+    CHILD_AGENT = 'activity.is_child_agent_of_caller'
+    NEAREST_CHILD = 'activity.is_nearest_child_agent_of_caller'
+
+    def holds(self, name, argument, caller):
+        from kernel.rules import CheckContext
+        tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic({'assert': name}, format='structure')
+        return tree.check(argument, CheckContext(caller=caller)) is True
+
+    async def family(self):
+        """Корень → тул `holder` (жив) → агент `child` → тул `holder2` (жив) → агент `grand`."""
+        holder = self.start(self.root, 'waiting')
+        child = self.agent(emitter=holder)
+        holder2 = self.start(child, 'waiting')
+        grand = self.agent(emitter=holder2)
+        return holder, child, holder2, grand
+
+    async def test_parent_agent_and_tool_any_generation(self):
+        holder, child, holder2, grand = await self.family()
+        for parent in (child, self.root):
+            self.assertTrue(self.holds(self.PARENT_AGENT, parent.value, grand), parent)
+            self.assertFalse(self.holds(self.PARENT_TOOL, parent.value, grand), parent)
+        for tool in (holder2, holder):
+            self.assertTrue(self.holds(self.PARENT_TOOL, tool.value, grand), tool)
+            self.assertFalse(self.holds(self.PARENT_AGENT, tool.value, grand), tool)
+        self.assertFalse(self.holds(self.PARENT_AGENT, grand.value, grand), 'сам себе не родитель')
+        self.assertFalse(self.holds(self.PARENT_AGENT, grand.value, child), 'потомок — не родитель')
+        self.open_gate()
+
+    async def test_nearest_is_exactly_what_get_alive_parent_id_answers(self):
+        holder, child, holder2, grand = await self.family()
+        for agents, tools, name in (('true', 'false', self.NEAREST_AGENT), ('false', 'true', self.NEAREST_TOOL)):
+            text = await self.ok(grand, 'get_alive_parent_id', (('agents', agents), ('tools', tools)))
+            for candidate in (self.root, holder, child, holder2):
+                self.assertEqual(self.holds(name, candidate.value, grand), candidate.value in text, (name, candidate))
+        self.assertTrue(self.holds(self.NEAREST_AGENT, child.value, grand))
+        self.assertFalse(self.holds(self.NEAREST_AGENT, self.root.value, grand), 'дед — не ближайший, пока жив отец')
+        self.assertTrue(self.holds(self.NEAREST_TOOL, holder2.value, grand))
+        self.open_gate()
+
+    async def test_an_orphan_asks_the_grandparent(self):
+        spawner = self.start(self.root, 'instant')
+        child = self.agent(emitter=spawner)
+        await self.wait_gone(self.kernel, spawner)
+        holder = self.start(child, 'waiting')
+        grand = self.agent(emitter=holder)
+        self.delete(child)
+        self.assertTrue(self.holds(self.NEAREST_AGENT, self.root.value, grand), 'умер отец — ближайший живой дед')
+        self.assertIn(self.root.value, await self.ok(grand, 'get_alive_parent_id'))
+        self.open_gate()
+
+    async def test_children_downwards(self):
+        holder, child, holder2, grand = await self.family()
+        self.assertTrue(self.holds(self.CHILD_AGENT, child.value, self.root))
+        self.assertTrue(self.holds(self.CHILD_AGENT, grand.value, self.root), 'любое поколение')
+        self.assertTrue(self.holds(self.NEAREST_CHILD, child.value, self.root))
+        self.assertFalse(self.holds(self.NEAREST_CHILD, grand.value, self.root), 'внук — не прямой подагент')
+        self.assertTrue(self.holds(self.NEAREST_CHILD, grand.value, child))
+        self.assertFalse(self.holds(self.CHILD_AGENT, holder.value, self.root), 'тул — не агент-ребёнок')
+        self.assertFalse(self.holds(self.CHILD_AGENT, self.root.value, child), 'родитель — не ребёнок')
+        self.open_gate()
+
+    async def test_the_room_boundary_is_not_crossed(self):
+        from kernel.entities.activity import AgentActivityParams as Params
+        with as_activity(TESTER, self.root, self.room_id):
+            inner_room = self.acts.kernel_create_agent_room_atomic(self.root, Params())
+        inner_root = self.acts.kernel_get_activity_atomic(inner_room).root_id
+        for name in (self.PARENT_AGENT, self.NEAREST_AGENT):
+            self.assertFalse(self.holds(name, self.root.value, inner_root), name)
+        for name in (self.CHILD_AGENT, self.NEAREST_CHILD):
+            self.assertFalse(self.holds(name, inner_root.value, self.root), name)
