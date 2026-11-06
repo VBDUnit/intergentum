@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Стенд просмотрщика сцены (арх §6.4, §8): бекенд `render_scene_view` (снимок GLB, запасная картинка, отказы
+ответом), свежесть страницы либы в `.gui/viewers/graphics3d/`, манифест.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
+import importlib
+import os
+import tomllib
+
+from kernel.modules import FUNCTION_ASYNC
+from tests._support.frames import as_module
+from tests.stand.graphics3d._support import MODULE, SOURCE_DIR, Graphics3dStandCase
+
+VIEWER_DIR = os.path.join(SOURCE_DIR, '.gui', 'viewers', 'graphics3d')
+SLOW = 300
+
+
+class _Api:
+    """То, что gui отдаёт бекенду просмотрщика: чанк из кадров окна (навык viewers.md §4)."""
+
+    def __init__(self, chunk):
+        self.chunk = chunk
+
+
+class ViewerStand(Graphics3dStandCase):
+    async def view(self, chunk, op, args=None):
+        modules = self.kernel.modules
+        with as_module('gui'):
+            found = {item.name: item for item in modules.kernel_get_module_public_functions_atomic(MODULE)}
+            self.assertEqual(found['render_scene_view'].function_class, FUNCTION_ASYNC)
+            return await modules.kernel_call_module_function_async(MODULE, 'render_scene_view', chunk.id.value, op,
+                                                                    args or {}, _Api(chunk))
+
+    async def test_glb_snapshot_reads_back_as_gltf(self):
+        chunk = self.chunk(self.m3d.encode_m3d(self.scene()), 'model/x-m3d', 'm3d')
+        kind, data = await self.view(chunk, 'glb')
+        self.assertEqual(kind, 'model/gltf-binary')
+        self.assertEqual(data[:4], b'glTF')
+        names = {node.name for node in self.m3d.decode_gltf(data).scene.iter_nodes()}
+        self.assertTrue({'plate', 'leg'} <= names, names)
+
+    async def test_snapshot_of_a_foreign_format_with_a_lying_hint(self):
+        chunk = self.chunk(self.encoded('stl'), 'application/octet-stream', 'stl')
+        kind, data = await self.view(chunk, 'glb')
+        self.assertEqual((kind, data[:4]), ('model/gltf-binary', b'glTF'))
+
+    async def test_fallback_picture_without_webgl(self):
+        chunk = self.chunk(self.m3d.encode_m3d(self.scene()), 'model/x-m3d', 'm3d')
+        kind, data = await self.view(chunk, 'png', {'width': 64, 'height': 48, 'mode': 'flat'})
+        self.assertEqual(kind, 'image/png')
+        self.assertEqual(data[:8], b'\x89PNG\r\n\x1a\n')
+
+    async def test_expected_refusals_are_answers(self):
+        scene = self.chunk(self.m3d.encode_m3d(self.scene()), 'model/x-m3d', 'm3d')
+        self.assertEqual(await self.view(scene, 'rotate'), ('struct', {'error': 'unknown_op'}))
+        text = self.chunk(b'not a scene at all', 'text/plain', 'txt')
+        self.assertEqual(await self.view(text, 'glb'), ('struct', {'error': 'not_scene'}))
+        kind, value = await self.view(scene, 'png', {'mode': 'sepia'})
+        self.assertEqual((kind, value['error']), ('struct', 'bad_input'))
+        self.assert_no_warnings(self.kernel)
+
+    def test_page_is_the_fresh_copy_of_the_library_page(self):
+        lib = importlib.import_module(f'modules.{MODULE}.lib.micro3d')
+        with open(os.path.join(VIEWER_DIR, 'index.html'), encoding='utf-8') as stream:
+            self.assertEqual(stream.read(), lib.viewer_html(), 'index.html — копия micro3d.viewer_html()')
+
+    def test_manifest_serves_every_scene_type(self):
+        formats = importlib.import_module(f'modules.{MODULE}.formats')
+        with open(os.path.join(VIEWER_DIR, 'viewer.toml'), 'rb') as stream:
+            manifest = tomllib.load(stream)
+        self.assertEqual(sorted(manifest['types']), sorted(formats.MODEL_HINTS))
+        self.assertEqual(manifest['backend'], 'render_scene_view')
+        self.assertEqual(manifest['options'], {'interactive': True, 'wants_wheel': False})
+        self.assertTrue(os.path.exists(os.path.join(VIEWER_DIR, 'bridge.js')))

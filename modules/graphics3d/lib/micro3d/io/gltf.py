@@ -303,26 +303,8 @@ def _mesh(out, nd):
     if type(p).__name__ not in ("Mesh",):
         out.rep.note("в меш: %s «%s»" % (type(p).__name__, nd.name))
     rm = p.render_mesh(h)
-    attrs = {"POSITION": out.accessor(rm.positions, 3, _FLOAT, "VEC3", _ARRAY_BUFFER, True)}
-    ch = rm.channels
-    if "normal" in ch:
-        attrs["NORMAL"] = out.accessor(ch["normal"][1], 3, _FLOAT, "VEC3", _ARRAY_BUFFER)
-    if "uv" in ch:
-        uv = ch["uv"][1]
-        flip = _array.array("f", uv)
-        for i in range(1, len(flip), 2):
-            flip[i] = 1.0 - flip[i]
-        attrs["TEXCOORD_0"] = out.accessor(flip, 2, _FLOAT, "VEC2", _ARRAY_BUFFER)
     subs = mat.submaterials if isinstance(mat, MultiMaterial) else [mat]
-    wants_t = any(isinstance(sm, StandardMaterial) and sm.effective_params(h).get("normal") is not None for sm in subs)
-    if "tangent" in ch and ch["tangent"][0] == 4 and wants_t:          # касательные — только под карту нормалей
-        attrs["TANGENT"] = out.accessor(ch["tangent"][1], 4, _FLOAT, "VEC4", _ARRAY_BUFFER)
-    if "color" in ch:
-        comp = ch["color"][0]
-        attrs["COLOR_0"] = out.accessor(ch["color"][1], comp, _FLOAT, "VEC%d" % comp, _ARRAY_BUFFER)
-    for name in ch:
-        if name not in ("normal", "uv", "tangent", "color"):
-            out.rep.skip("канал вершин %r «%s»" % (name, nd.name), "в glTF нет соответствия")
+    attrs = mesh_attributes(out, rm, subs, nd.name)
     idx = rm.indices
     tc = rm.triangle_count
     mid = rm.material_id if isinstance(mat, MultiMaterial) else None
@@ -350,6 +332,33 @@ def _mesh(out, nd):
         prims.append(prim)
     out.doc["meshes"].append({"name": nd.name, "primitives": prims})
     return len(out.doc["meshes"]) - 1
+
+
+def mesh_attributes(out, rm, subs, name):
+    """Атрибуты вершин рендер-меша → аксессоры glTF (позиция, нормаль, UV с v вниз, касательные — только
+    под карту нормалей материалов `subs`, цвет вершин); прочие каналы — в отчёт. Одно место для
+    `encode_gltf` и снимка просмотрщика (`io.view`)."""
+    h = out.h
+    attrs = {"POSITION": out.accessor(rm.positions, 3, _FLOAT, "VEC3", _ARRAY_BUFFER, True)}
+    ch = rm.channels
+    if "normal" in ch:
+        attrs["NORMAL"] = out.accessor(ch["normal"][1], 3, _FLOAT, "VEC3", _ARRAY_BUFFER)
+    if "uv" in ch:
+        uv = ch["uv"][1]
+        flip = _array.array("f", uv)
+        for i in range(1, len(flip), 2):
+            flip[i] = 1.0 - flip[i]
+        attrs["TEXCOORD_0"] = out.accessor(flip, 2, _FLOAT, "VEC2", _ARRAY_BUFFER)
+    wants_t = any(isinstance(sm, StandardMaterial) and sm.effective_params(h).get("normal") is not None for sm in subs)
+    if "tangent" in ch and ch["tangent"][0] == 4 and wants_t:          # касательные — только под карту нормалей
+        attrs["TANGENT"] = out.accessor(ch["tangent"][1], 4, _FLOAT, "VEC4", _ARRAY_BUFFER)
+    if "color" in ch:
+        comp = ch["color"][0]
+        attrs["COLOR_0"] = out.accessor(ch["color"][1], comp, _FLOAT, "VEC%d" % comp, _ARRAY_BUFFER)
+    for cn in ch:
+        if cn not in ("normal", "uv", "tangent", "color"):
+            out.rep.skip("канал вершин %r «%s»" % (cn, name), "в glTF нет соответствия")
+    return attrs
 
 
 def _face_names(out, nd, rm):
@@ -480,16 +489,21 @@ def encode_gltf(scene, node=None, binary=False, name="scene", bake_size=1024, re
                 doc["buffers"][0]["uri"] = name + ".bin"
         js = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         if binary:
-            js += b" " * (-len(js) % 4)
-            chunks = struct.pack("<II", len(js), _CH_JSON) + js
-            if out.buf:
-                chunks += struct.pack("<II", len(out.buf), _CH_BIN) + bytes(out.buf)
-            return struct.pack("<III", GLB_MAGIC, 2, 12 + len(chunks)) + chunks
+            return pack_glb(js, out.buf)
         files = {name + ".gltf": js}
         if out.buf:
             files[name + ".bin"] = bytes(out.buf)
         files.update(out.files)
         return ExportResult(files, name + ".gltf", rep)
+
+
+def pack_glb(js, buf):
+    """Контейнер GLB: заголовок, блок JSON (дополнен пробелами до 4 байт), блок BIN (если есть)."""
+    js = js + b" " * (-len(js) % 4)
+    chunks = struct.pack("<II", len(js), _CH_JSON) + js
+    if buf:
+        chunks += struct.pack("<II", len(buf), _CH_BIN) + bytes(buf)
+    return struct.pack("<III", GLB_MAGIC, 2, 12 + len(chunks)) + chunks
 
 
 # ─────────────────────────────────────────────────────────────────────────────

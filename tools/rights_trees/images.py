@@ -659,7 +659,7 @@ LADDER = (
     ('send_message', {'target_activity_id': 'assert: activity.is_ancestor_of_caller', 'text': TEXT(1, 19920),
                       'chunks': IMAGES_OUT, 'variants': VARIANTS}),
 )
-FINISH = ('finish_task', {'answer': TEXT(1, 92050)})
+FINISH = ('finish_task', {'answer': TEXT(1, 92050), 'attachments': IMAGES_OUT})
 
 
 def geometry(out_side):

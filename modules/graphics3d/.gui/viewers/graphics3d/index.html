@@ -1,0 +1,1280 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>micro3d viewer</title>
+<style>
+/* стиль интерфейса системы (Intergentum): тёмная — почти чёрная с оранжевым акцентом, светлая — тёплая бежевая */
+:root { --bg:#121212; --fg:#e4e4e4; --dim:#858585; --panel:rgba(18,18,18,.9); --btn:#191919; --btnh:#222222;
+  --border:#3b3b3b; --acc:#d8743c; --accSoft:#4b2c18; --accFg:#f0d2bc; --tip:#1d1d1d;
+  --mono:"JetBrains Mono","SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Inter",sans-serif; }
+:root[data-theme="light"] { --bg:#f1ece2; --fg:#1d1d1d; --dim:#7a756c; --panel:rgba(246,242,234,.94); --btn:#faf7f1;
+  --btnh:#ffffff; --border:#cdc6ba; --acc:#e2783c; --accSoft:#f1cdb1; --accFg:#5a2a0e; --tip:#fbf8f2; }
+html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); overflow:hidden;
+  font:13px/1.35 var(--sans); }
+#host { position:absolute; inset:0; overflow:hidden; touch-action:none; }
+#cv { position:absolute; left:0; top:0; width:100%; height:100%; display:block; }
+#bar, #status, #tip, #drop { position:absolute; display:none; }
+body[data-layout="panel"] #bar, body[data-layout="panel"] #status { display:flex; }
+#bar { top:8px; left:8px; right:8px; flex-wrap:wrap; gap:5px; align-items:center; pointer-events:none; }
+#bar > * { pointer-events:auto; }
+#bar button, #bar select { background:var(--btn); color:var(--fg); border:1px solid var(--border); border-radius:5px;
+  padding:4px 11px; font:inherit; cursor:pointer; outline:none; }
+#bar button:hover, #bar select:hover { background:var(--btnh); }
+#bar button.on { background:var(--accSoft); border-color:var(--acc); color:var(--accFg); }
+#bar select { padding-right:22px; appearance:none; -webkit-appearance:none;
+  background-image:linear-gradient(45deg,transparent 50%,var(--dim) 50%),linear-gradient(135deg,var(--dim) 50%,transparent 50%);
+  background-position:calc(100% - 11px) 52%,calc(100% - 7px) 52%; background-size:4px 4px; background-repeat:no-repeat; }
+#bar .sep { width:8px; }
+#status { bottom:6px; left:8px; right:8px; color:var(--dim); gap:14px; pointer-events:none; white-space:nowrap; overflow:hidden;
+  font:11px/1.3 var(--mono); }
+#tip { background:var(--tip); color:var(--fg); border:1px solid var(--border); padding:3px 8px; border-radius:5px;
+  pointer-events:none; white-space:nowrap; font:12px/1.35 var(--mono); }
+#msg { position:absolute; inset:0; display:none; align-items:center; justify-content:center; text-align:center; padding:12px;
+  color:var(--dim); font:12px/1.4 var(--mono); }
+#drop { inset:6px; border:1px dashed var(--acc); border-radius:6px; pointer-events:none; }
+#file { display:none; }
+</style>
+</head>
+<body data-layout="panel">
+<div id="host"><canvas id="cv"></canvas></div>
+<div id="bar"></div>
+<div id="status"></div>
+<div id="tip"></div>
+<div id="msg"></div>
+<div id="drop"></div>
+<input type="file" id="file" accept=".glb">
+<script>
+(function () {
+'use strict';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Константы и тексты
+// ─────────────────────────────────────────────────────────────────────────────
+var EXT = 'MICRO3D_view';
+var CAP_SIDE = 2048, CAP_PX = 2097152;           // потолок буфера рисования (решение владельца: 2K)
+var SETTLE_MS = 2000, REFINE_MS = 200;
+var EDGE_BOUNDARY = 1, EDGE_FACE = 2, EDGE_DIAGONAL = 4;
+var MAX_LIGHTS = 8, MAX_SHADOWS = 4;
+var QUALITY = {
+  low:    { scale: 0.75, msaa: 0, shadow: 1024, pcss: 8,  shadows: 1, fxaa: true },
+  medium: { scale: 1.0,  msaa: 4, shadow: 2048, pcss: 16, shadows: 2, fxaa: false },
+  high:   { scale: 1.0,  msaa: 4, shadow: 2048, pcss: 32, shadows: 4, fxaa: true }
+};
+var TEXT = {
+  ru: { wire: 'Каркас', flat: 'Плоский', smooth: 'Гладкий', hq: 'Качество', markup: 'Разметка',
+        shadows: 'Тени', edges: 'Рёбра', diag: 'Диагонали', hard: 'Только жёсткие', sil: 'Силуэт',
+        xray: 'Скрытые', fxaa: 'FXAA', low: 'Низкое', medium: 'Среднее', high: 'Высокое',
+        face: 'Грани', surface: 'Поверхности', node: 'Детали', reset: 'Камера сцены', fit: 'Показать всё',
+        open: 'Открыть…', tris: 'треуг.', edgesN: 'рёбер', lights: 'ламп', fps: 'кадр/с',
+        nogl: 'Просмотр недоступен: браузер не поддерживает WebGL2.', drop: 'Перетащите .glb или нажмите «Открыть…»',
+        bad: 'Файл не читается: ', report: 'приближено: ' },
+  en: { wire: 'Wireframe', flat: 'Flat', smooth: 'Smooth', hq: 'Quality', markup: 'Markup',
+        shadows: 'Shadows', edges: 'Edges', diag: 'Diagonals', hard: 'Hard only', sil: 'Silhouette',
+        xray: 'Hidden', fxaa: 'FXAA', low: 'Low', medium: 'Medium', high: 'High',
+        face: 'Faces', surface: 'Surfaces', node: 'Parts', reset: 'Scene camera', fit: 'Fit all',
+        open: 'Open…', tris: 'tris', edgesN: 'edges', lights: 'lights', fps: 'fps',
+        nogl: 'Viewer unavailable: this browser has no WebGL2.', drop: 'Drop a .glb or press “Open…”',
+        bad: 'Cannot read the file: ', report: 'approximated: ' }
+};
+
+var $ = function (id) { return document.getElementById(id); };
+var canvas = $('cv'), host = $('host');
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Состояние (маленькое, наружу — getState / setState)
+// ─────────────────────────────────────────────────────────────────────────────
+var S = { v: 1, mode: 'hq', shadows: true, edges: false, diag: false, hard: false, sil: true, xray: false,
+          fxaa: null, quality: 'medium', scale: 1.0, level: 'face', cam: null };
+var lang = 'ru', theme = 'dark', layout = 'panel', wheel = !window.viewer;
+var listeners = [];
+var model = null, gl = null, R = null;            // модель (данные JS), GL, ресурсы GL
+var vp = { rect: null, scale: 0, visible: true, gesture: false };
+var fixedSize = null;
+var t = function (k) { return (TEXT[lang] || TEXT.ru)[k] || k; };
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Математика (матрицы — по столбцам, как в GL)
+// ─────────────────────────────────────────────────────────────────────────────
+function m4() { var m = new Float32Array(16); m[0] = m[5] = m[10] = m[15] = 1; return m; }
+function mul(a, b) {
+  var o = new Float32Array(16);
+  for (var c = 0; c < 4; c++) for (var r = 0; r < 4; r++) {
+    var s = 0; for (var k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s;
+  }
+  return o;
+}
+function inv(m) {
+  var a = m, o = new Float32Array(16);
+  var b00 = a[0]*a[5]-a[1]*a[4], b01 = a[0]*a[6]-a[2]*a[4], b02 = a[0]*a[7]-a[3]*a[4],
+      b03 = a[1]*a[6]-a[2]*a[5], b04 = a[1]*a[7]-a[3]*a[5], b05 = a[2]*a[7]-a[3]*a[6],
+      b06 = a[8]*a[13]-a[9]*a[12], b07 = a[8]*a[14]-a[10]*a[12], b08 = a[8]*a[15]-a[11]*a[12],
+      b09 = a[9]*a[14]-a[10]*a[13], b10 = a[9]*a[15]-a[11]*a[13], b11 = a[10]*a[15]-a[11]*a[14];
+  var d = b00*b11 - b01*b10 + b02*b09 + b03*b08 - b04*b07 + b05*b06;
+  if (!d) return m4();
+  d = 1 / d;
+  o[0] = (a[5]*b11 - a[6]*b10 + a[7]*b09)*d; o[1] = (a[2]*b10 - a[1]*b11 - a[3]*b09)*d;
+  o[2] = (a[13]*b05 - a[14]*b04 + a[15]*b03)*d; o[3] = (a[10]*b04 - a[9]*b05 - a[11]*b03)*d;
+  o[4] = (a[6]*b08 - a[4]*b11 - a[7]*b07)*d; o[5] = (a[0]*b11 - a[2]*b08 + a[3]*b07)*d;
+  o[6] = (a[14]*b02 - a[12]*b05 - a[15]*b01)*d; o[7] = (a[8]*b05 - a[10]*b02 + a[11]*b01)*d;
+  o[8] = (a[4]*b10 - a[5]*b08 + a[7]*b06)*d; o[9] = (a[1]*b08 - a[0]*b10 - a[3]*b06)*d;
+  o[10] = (a[12]*b04 - a[13]*b02 + a[15]*b00)*d; o[11] = (a[9]*b02 - a[8]*b04 - a[11]*b00)*d;
+  o[12] = (a[5]*b07 - a[4]*b09 - a[6]*b06)*d; o[13] = (a[0]*b09 - a[1]*b07 + a[2]*b06)*d;
+  o[14] = (a[13]*b01 - a[12]*b03 - a[14]*b00)*d; o[15] = (a[8]*b03 - a[9]*b01 + a[10]*b00)*d;
+  return o;
+}
+function v3(x, y, z) { return [x, y, z]; }
+function sub(a, b) { return [a[0]-b[0], a[1]-b[1], a[2]-b[2]]; }
+function add(a, b) { return [a[0]+b[0], a[1]+b[1], a[2]+b[2]]; }
+function scl(a, s) { return [a[0]*s, a[1]*s, a[2]*s]; }
+function dot(a, b) { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]; }
+function cross(a, b) { return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]; }
+function len(a) { return Math.sqrt(dot(a, a)); }
+function norm(a) { var l = len(a); return l > 0 ? scl(a, 1 / l) : [0, 0, 0]; }
+function lookAt(eye, target, up) {
+  var z = norm(sub(eye, target)), x = norm(cross(up, z));
+  if (len(x) < 1e-9) x = norm(cross([0, 0, 1], z));
+  var y = cross(z, x), m = m4();
+  m[0] = x[0]; m[4] = x[1]; m[8] = x[2];  m[12] = -dot(x, eye);
+  m[1] = y[0]; m[5] = y[1]; m[9] = y[2];  m[13] = -dot(y, eye);
+  m[2] = z[0]; m[6] = z[1]; m[10] = z[2]; m[14] = -dot(z, eye);
+  return m;
+}
+function perspective(fovy, aspect, n, f, sx, sy) {                // как PerspectiveCamera.projection_matrix
+  var k = 1 / Math.tan(fovy / 2), m = new Float32Array(16), nf = 1 / (n - f);
+  m[0] = k / aspect; m[5] = k; m[8] = 2 * (sx || 0); m[9] = 2 * (sy || 0);
+  m[10] = (f + n) * nf; m[11] = -1; m[14] = 2 * f * n * nf;
+  return m;
+}
+function ortho(top, aspect, n, f) {                                 // как OrthographicCamera.projection_matrix
+  var r = top * aspect, m = m4();
+  m[0] = 1 / r; m[5] = 1 / top; m[10] = -2 / (f - n); m[14] = -(f + n) / (f - n);
+  return m;
+}
+function orthoBox(l, r, b, tp, n, f) {
+  var m = m4();
+  m[0] = 2 / (r - l); m[5] = 2 / (tp - b); m[10] = -2 / (f - n);
+  m[12] = -(r + l) / (r - l); m[13] = -(tp + b) / (tp - b); m[14] = -(f + n) / (f - n);
+  return m;
+}
+function xform(m, p) {
+  return [m[0]*p[0] + m[4]*p[1] + m[8]*p[2] + m[12], m[1]*p[0] + m[5]*p[1] + m[9]*p[2] + m[13],
+          m[2]*p[0] + m[6]*p[1] + m[10]*p[2] + m[14]];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Разбор GLB (недоверенные байты: каждая граница проверена)
+// ─────────────────────────────────────────────────────────────────────────────
+var LIM = { bytes: 1 << 30, count: 1 << 27, faces: 1 << 26 };
+function fail(why) { throw new Error(why); }
+function parseGLB(buf) {
+  if (!(buf instanceof ArrayBuffer)) fail('not an ArrayBuffer');
+  if (buf.byteLength < 20 || buf.byteLength > LIM.bytes) fail('size');
+  var dv = new DataView(buf);
+  if (dv.getUint32(0, true) !== 0x46546C67) fail('not GLB');
+  if (dv.getUint32(4, true) !== 2) fail('GLB version');
+  if (dv.getUint32(8, true) !== buf.byteLength) fail('GLB length');
+  var jl = dv.getUint32(12, true);
+  if (dv.getUint32(16, true) !== 0x4E4F534A || 20 + jl > buf.byteLength) fail('JSON chunk');
+  var doc = JSON.parse(new TextDecoder('utf-8').decode(new Uint8Array(buf, 20, jl)));
+  var bin = null, off = 20 + jl;
+  if (off + 8 <= buf.byteLength) {
+    var bl = dv.getUint32(off, true);
+    if (dv.getUint32(off + 4, true) !== 0x004E4942 || off + 8 + bl > buf.byteLength) fail('BIN chunk');
+    bin = new Uint8Array(buf, off + 8, bl);
+  }
+  var CT = { 5120: [Int8Array, 1], 5121: [Uint8Array, 1], 5122: [Int16Array, 2], 5123: [Uint16Array, 2],
+             5125: [Uint32Array, 4], 5126: [Float32Array, 4] };
+  var NC = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
+  function accessor(k) {
+    var acc = (doc.accessors || [])[k];
+    if (!acc) fail('accessor ' + k);
+    var ct = CT[acc.componentType], nc = NC[acc.type];
+    if (!ct || !nc) fail('accessor type');
+    var count = acc.count | 0;
+    if (count < 0 || count > LIM.count) fail('accessor count');
+    var bv = (doc.bufferViews || [])[acc.bufferView];
+    if (!bv || !bin) fail('bufferView');
+    var start = (bv.byteOffset || 0) + (acc.byteOffset || 0), n = count * nc, bytes = n * ct[1];
+    if (bv.byteStride && bv.byteStride !== nc * ct[1]) fail('strided accessor');
+    if (start < 0 || start + bytes > bin.byteLength || bytes > (bv.byteLength || 0)) fail('accessor bounds');
+    var copy = new Uint8Array(bytes); copy.set(bin.subarray(start, start + bytes));
+    var arr = new ct[0](copy.buffer);
+    return { data: arr, comp: nc, count: count, normalized: !!acc.normalized };
+  }
+  return { doc: doc, bin: bin, accessor: accessor };
+}
+
+function buildModel(buf) {
+  var g = parseGLB(buf), doc = g.doc;
+  var ext = (doc.extensions || {})[EXT] || {};
+  var mdl = { ext: ext, meshes: [], materials: doc.materials || [], images: doc.images || [],
+              textures: doc.textures || [], samplers: doc.samplers || [], faceTotal: 0, tris: 0, edges: 0,
+              lines: [], g: g };
+  var strings = ext.strings || [];
+  (doc.nodes || []).forEach(function (nd, ni) {
+    if (nd.mesh == null) return;
+    var ms = (doc.meshes || [])[nd.mesh];
+    if (!ms) fail('mesh');
+    var M = new Float32Array(nd.matrix && nd.matrix.length === 16 ? nd.matrix : m4());
+    var me = (ms.extensions || {})[EXT] || null;
+    var mesh = { name: nd.name || ms.name || ('#' + ni), matrix: M, prims: [], ext: me, base: mdl.faceTotal };
+    var vcount = -1;
+    ms.primitives.forEach(function (p) {
+      var a = p.attributes || {}, mode = p.mode == null ? 4 : p.mode;
+      var pos = g.accessor(a.POSITION);
+      if (pos.comp !== 3) fail('POSITION');
+      if (vcount < 0) vcount = pos.count;
+      var prim = { mode: mode, pos: pos.data, nrm: a.NORMAL != null ? g.accessor(a.NORMAL).data : null,
+                   uv: a.TEXCOORD_0 != null ? g.accessor(a.TEXCOORD_0).data : null,
+                   tan: a.TANGENT != null ? g.accessor(a.TANGENT).data : null,
+                   idx: p.indices != null ? g.accessor(p.indices).data : null, material: p.material,
+                   triFace: null, vcount: pos.count };
+      if (prim.idx) for (var i = 0; i < prim.idx.length; i++) if (prim.idx[i] >= pos.count) fail('index range');
+      var pe = (p.extensions || {})[EXT];
+      if (pe && pe.triFace != null) prim.triFace = g.accessor(pe.triFace).data;
+      if (mode === 4) mdl.tris += (prim.idx ? prim.idx.length : pos.count) / 3;
+      if (mode === 1 || mode === 0) mdl.lines.push(prim);
+      mesh.prims.push(prim);
+    });
+    if (me && me.faces) {
+      var fc = me.faces, n = fc.count | 0;
+      if (n < 0 || n > LIM.faces) fail('faces');
+      mesh.faces = { count: n, color: g.accessor(fc.color).data, surfaceColor: g.accessor(fc.surfaceColor).data,
+                     debugId: g.accessor(fc.debugId).data, surfaceId: g.accessor(fc.surfaceId).data,
+                     name: g.accessor(fc.name).data, short: g.accessor(fc.short).data, strings: strings };
+      mesh.prims.forEach(function (p) {
+        if (p.triFace) for (var i = 0; i < p.triFace.length; i++) if (p.triFace[i] >= n) fail('triFace range');
+      });
+      mdl.faceTotal += n;
+    }
+    if (me && me.edges && me.edges.count) {
+      var ed = me.edges;
+      mesh.edges = { count: ed.count | 0, v: g.accessor(ed.vertices).data, flags: g.accessor(ed.flags).data,
+                     cos: g.accessor(ed.cos).data, n: g.accessor(ed.normals).data };
+      for (var i = 0; i < mesh.edges.v.length; i++) if (mesh.edges.v[i] >= vcount) fail('edge vertex range');
+      mdl.edges += mesh.edges.count;
+    }
+    mesh.node = (ext.nodes || [])[me ? me.node : -1] || null;
+    mdl.meshes.push(mesh);
+  });
+  // габарит: из снимка или по вершинам
+  var bb = ext.bbox;
+  if (!bb) {
+    var lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    mdl.meshes.forEach(function (ms) { ms.prims.forEach(function (p) {
+      for (var i = 0; i < p.pos.length; i += 3) {
+        var w = xform(ms.matrix, [p.pos[i], p.pos[i + 1], p.pos[i + 2]]);
+        for (var k = 0; k < 3; k++) { if (w[k] < lo[k]) lo[k] = w[k]; if (w[k] > hi[k]) hi[k] = w[k]; }
+      }
+    }); });
+    bb = isFinite(lo[0]) ? [lo, hi] : [[-1, -1, -1], [1, 1, 1]];
+  }
+  mdl.bbox = bb;
+  mdl.center = scl(add(bb[0], bb[1]), 0.5);
+  mdl.radius = Math.max(1e-6, len(sub(bb[1], bb[0])) * 0.5);
+  return mdl;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Шейдеры
+// ─────────────────────────────────────────────────────────────────────────────
+var GLSL_TONE = [
+  'uniform int uTone; uniform float uExposure;',
+  'float lum(vec3 c){ return dot(c, vec3(0.2126,0.7152,0.0722)); }',
+  'vec3 tNeutral(vec3 c){ float x=min(c.r,min(c.g,c.b)); float off = x<0.08 ? x-6.25*x*x : 0.04; c-=off;',
+  '  float pk=max(c.r,max(c.g,c.b)); float st=0.76; if(pk<st) return c; float d=1.0-st;',
+  '  float np=1.0-d*d/(pk+d-st); c*=np/pk; float gm=1.0-1.0/(0.15*(pk-np)+1.0); return mix(c, vec3(np), gm); }',
+  'float fHill(float x){ if(x<=0.0) return 0.0; float p=pow(x,1.35); return p/(p+' + (Math.pow(0.18, 1.35) * (1 / 0.18 - 1)).toFixed(8) + '); }',
+  'vec3 tone(vec3 c){ c*=uExposure; if(uTone==0) c=tNeutral(c); else if(uTone==1) c=vec3(fHill(c.r),fHill(c.g),fHill(c.b));',
+  '  else if(uTone==2){ float l=lum(c); if(l>0.0) c*=1.0/(1.0+l); } return c; }',
+  'vec3 toSRGB(vec3 c){ c=clamp(c,0.0,1.0); return mix(c*12.92, 1.055*pow(c,vec3(1.0/2.4))-0.055, step(0.0031308,c)); }'
+].join('\n');
+
+var VS_MAIN = [
+  '#version 300 es',
+  'precision highp float; precision highp int;',
+  'layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec2 aUV;',
+  'layout(location=3) in vec4 aTan; layout(location=4) in uint aSlot;',
+  'uniform mat4 uModel, uView, uProj; uniform mat3 uNrmM;',
+  'out vec3 vW; out vec3 vN; out vec2 vUV; out vec4 vT; flat out uint vSlot;',
+  'void main(){ vec4 w=uModel*vec4(aPos,1.0); vW=w.xyz; vN=uNrmM*aNrm; vUV=aUV;',
+  '  vT=vec4(uNrmM*aTan.xyz, aTan.w); vSlot=aSlot; gl_Position=uProj*uView*w; }'
+].join('\n');
+
+var FS_MAIN = [
+  '#version 300 es',
+  'precision highp float; precision highp int; precision highp usampler2D;',
+  'in vec3 vW; in vec3 vN; in vec2 vUV; in vec4 vT; flat in uint vSlot;',
+  'out vec4 oCol;',
+  GLSL_TONE,
+  'uniform int uMode;                 // 1 плоский, 2 гладкий, 3 качество, 4 разметка',
+  'uniform vec3 uCam; uniform vec3 uViewDir; uniform int uOrtho;',
+  'uniform vec4 uBase; uniform float uMetal, uRough; uniform vec3 uEmis; uniform float uCutoff; uniform int uAlphaMode;',
+  'uniform int uHasBase, uHasMR, uHasNrm, uHasEmis, uHasTan; uniform float uNrmScale;',
+  'uniform sampler2D tBase, tMR, tNrm, tEmis;',
+  'uniform sampler2D tFace; uniform int uFaceW; uniform int uMarkNode; uniform vec3 uNodeCol; uniform uint uBase0;',
+  'uniform int uLN; uniform int uLT[8]; uniform vec3 uLP[8]; uniform vec3 uLD[8]; uniform vec3 uLC[8];',
+  'uniform vec4 uLX[8]; uniform int uLS[8];',
+  'uniform vec3 uAmb;',
+  'uniform sampler2D tSh0, tSh1, tSh2, tSh3; uniform mat4 uShM[4]; uniform vec4 uShP[4]; uniform int uShOn; uniform int uPCSS;',
+  'const float PI=3.14159265;',
+  'vec2 poisson(int i, float a){ float r=sqrt((float(i)+0.5)/float(max(uPCSS,1))); float th=float(i)*2.39996323+a; return r*vec2(cos(th),sin(th)); }',
+  'float shTex(int k, vec2 uv){ if(k==0) return texture(tSh0,uv).r; if(k==1) return texture(tSh1,uv).r; if(k==2) return texture(tSh2,uv).r; return texture(tSh3,uv).r; }',
+  'float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }',
+  'uniform vec4 uShQ[4];              // (near, far, bias, сдвиг по нормали)',
+  'float linz(int k, float z){ float n=uShQ[k].x, f=uShQ[k].y; return n*f/(f - z*(f-n)); }',
+  'float shadow(int k, vec3 w, vec3 n, vec3 l){',
+  '  vec4 sc=uShM[k]*vec4(w + n*uShQ[k].w, 1.0); vec3 p=sc.xyz/sc.w*0.5+0.5;',
+  '  if(p.x<=0.0||p.x>=1.0||p.y<=0.0||p.y>=1.0||p.z>=1.0) return 1.0;',
+  '  bool persp = uShP[k].x > 0.5; float texel=uShP[k].w; float bias=uShQ[k].z;',
+  '  float a=hash(gl_FragCoord.xy)*6.2831853;',
+  '  float dr = persp ? linz(k,p.z) : p.z;',
+  '  float sr = persp ? uShP[k].y/(2.0*dr*uShP[k].z) : uShP[k].y*0.35;   // радиус поиска заслонителей',
+  '  sr = max(sr, texel*3.0);',
+  '  float bsum=0.0; float bn=0.0;',
+  '  for(int i=0;i<20;i++){ float d=shTex(k, p.xy+poisson(i,a)*sr); if(d<p.z-bias){ bsum+=persp?linz(k,d):d; bn+=1.0; } }',
+  '  if(bn<0.5) return 1.0;',
+  '  float db=bsum/bn; float pen;',
+  '  if(persp) pen=(dr-db)/max(db,1e-5)*uShP[k].y/(2.0*dr*uShP[k].z); else pen=(dr-db)*uShP[k].y;',
+  '  pen=clamp(pen, texel*1.0, 0.08);',
+  '  float lit=0.0; int N=max(uPCSS,1);',
+  '  for(int i=0;i<64;i++){ if(i>=N) break; float d=shTex(k, p.xy+poisson(i,a+1.7)*pen); lit+= (d>=p.z-bias)?1.0:0.0; }',
+  '  return lit/float(N); }',
+  'vec3 srgbDec(vec3 c){ return mix(c/12.92, pow((c+0.055)/1.055, vec3(2.4)), step(0.04045,c)); }',
+  'void main(){',
+  '  if(uMode==4){ vec3 c; if(uMarkNode==1) c=uNodeCol; else { uint s=vSlot+uBase0; ivec2 q=ivec2(int(s)%uFaceW, int(s)/uFaceW); c=texelFetch(tFace,q,0).rgb; }',
+  '    vec3 dn=normalize(cross(dFdx(vW),dFdy(vW))); vec3 vv = uOrtho==1 ? -uViewDir : normalize(uCam-vW);',
+  '    float sh=0.82+0.18*abs(dot(dn,vv)); oCol=vec4(c*sh,1.0); return; }',
+  '  vec4 base=uBase; if(uHasBase==1){ vec4 tb=texture(tBase,vUV); base*=tb; }',
+  '  if(uAlphaMode==1 && base.a<uCutoff) discard;',
+  '  vec3 V = uOrtho==1 ? -uViewDir : normalize(uCam - vW);',
+  '  vec3 gn = normalize(cross(dFdx(vW), dFdy(vW)));',
+  '  vec3 N = (uMode==1) ? gn : normalize(vN);',
+  '  if(uMode!=1 && length(vN)<1e-6) N=gn;',
+  '  if(!gl_FrontFacing){ N=-N; gn=-gn; }',
+  '  if(uMode==3 && uHasNrm==1 && uHasTan==1){ vec3 T=normalize(vT.xyz - N*dot(N,vT.xyz)); vec3 B=cross(N,T)*vT.w;',
+  '    vec3 tn=texture(tNrm,vUV).xyz*2.0-1.0; tn.xy*=uNrmScale; N=normalize(T*tn.x+B*tn.y+N*tn.z); }',
+  '  if(dot(N,V)<0.0) N=gn;',
+  '  if(uMode!=3){ vec3 L=normalize(V+vec3(0.25,0.5,0.0)); float d=max(dot(N,L),0.0);',
+  '    vec3 c=base.rgb*(0.28+0.72*d); oCol=vec4(toSRGB(c), base.a); return; }',
+  '  float rough=clamp(uRough,0.03,1.0), metal=uMetal;',
+  '  if(uHasMR==1){ vec4 mr=texture(tMR,vUV); rough=clamp(rough*mr.g,0.03,1.0); metal*=mr.b; }',
+  '  vec3 albedo=base.rgb; vec3 F0=mix(vec3(0.04), albedo, metal); float a2=rough*rough*rough*rough;',
+  '  float NV=max(dot(N,V),1e-4); vec3 col=vec3(0.0);',
+  '  for(int i=0;i<8;i++){ if(i>=uLN) break; int ty=uLT[i]; vec3 L; vec3 E=uLC[i];',
+  '    if(ty==0){ L=normalize(uLP[i]); }',
+  '    else { vec3 d=uLP[i]-vW; float d2=max(dot(d,d),1e-8); L=d/sqrt(d2); E/=d2;',
+  '      if(ty==2){ float cd=-dot(L,uLD[i]); if(cd<=uLX[i].x) continue; float tt=(cd-uLX[i].x)*uLX[i].y; if(uLX[i].y>0.0 && tt<1.0) E*=tt*tt; }',
+  '      if(ty==3){ float ce=dot(-L,uLD[i]); if(uLX[i].w>0.5) ce=abs(ce); E*=max(ce,0.0)*uLX[i].z; } }',
+  '    float NL=dot(N,L); if(NL<=0.0) continue;',
+  '    float vis=1.0; if(uShOn==1 && uLS[i]>=0) vis=shadow(uLS[i], vW, gn, L); if(vis<=0.0) continue;',
+  '    vec3 H=normalize(V+L); float NH=max(dot(N,H),0.0), VH=max(dot(V,H),0.0);',
+  '    float D=a2/(PI*pow(NH*NH*(a2-1.0)+1.0,2.0)); float k=(rough+1.0)*(rough+1.0)/8.0;',
+  '    float G=(NV/(NV*(1.0-k)+k))*(NL/(NL*(1.0-k)+k)); vec3 F=F0+(1.0-F0)*pow(1.0-VH,5.0);',
+  '    vec3 spec=D*G*F/max(4.0*NV*NL,1e-4); vec3 diff=(1.0-F)*(1.0-metal)*albedo/PI;',
+  '    col += (diff+spec)*E*NL*vis; }',
+  '  vec3 Fa=F0+(max(vec3(1.0-rough),F0)-F0)*pow(1.0-NV,5.0);',
+  '  col += uAmb*((1.0-Fa)*(1.0-metal)*albedo + Fa*(1.0-rough*0.5));',
+  '  vec3 em=uEmis; if(uHasEmis==1) em*=srgbDec(texture(tEmis,vUV).rgb);',
+  '  col += em;',
+  '  oCol=vec4(toSRGB(tone(col)), uAlphaMode==2 ? base.a : 1.0); }'
+].join('\n');
+
+var VS_DEPTH = ['#version 300 es', 'layout(location=0) in vec3 aPos; uniform mat4 uMVP;',
+                'void main(){ gl_Position=uMVP*vec4(aPos,1.0); }'].join('\n');
+var FS_DEPTH = ['#version 300 es', 'precision highp float; out vec4 o; void main(){ o=vec4(1.0); }'].join('\n');
+
+var VS_PICK = ['#version 300 es', 'precision highp float; precision highp int;',
+               'layout(location=0) in vec3 aPos; layout(location=4) in uint aSlot;',
+               'uniform mat4 uModel, uView, uProj; flat out uint vSlot;',
+               'void main(){ vSlot=aSlot; gl_Position=uProj*uView*uModel*vec4(aPos,1.0); }'].join('\n');
+var FS_PICK = ['#version 300 es', 'precision highp float; precision highp int;',
+               'flat in uint vSlot; uniform uint uBase0; out uvec4 o; void main(){ o=uvec4(vSlot+uBase0+1u,0u,0u,1u); }'].join('\n');
+
+var VS_EDGE = [
+  '#version 300 es', 'precision highp float; precision highp int;',
+  'layout(location=0) in vec2 aCorner; layout(location=1) in vec3 aP0; layout(location=2) in vec3 aP1;',
+  'layout(location=3) in vec3 aN1; layout(location=4) in vec3 aN2; layout(location=5) in vec2 aCF;',
+  'uniform mat4 uModel, uView, uProj; uniform mat3 uNrmM; uniform vec3 uCam; uniform vec3 uViewDir; uniform int uOrtho;',
+  'uniform vec2 uVP; uniform float uWidth; uniform int uShow; uniform float uCosThr; uniform float uBias;',
+  'void main(){ int f=int(aCF.y+0.5); bool hard = aCF.x < uCosThr;',
+  '  bool vis = ((f&1)!=0 && (uShow&1)!=0) || ((f&2)!=0 && (uShow&2)!=0 && ((uShow&8)==0 || hard)) || ((f&4)!=0 && (uShow&4)!=0);',
+  '  if(!vis && (uShow&16)!=0){ vec3 w=(uModel*vec4((aP0+aP1)*0.5,1.0)).xyz; vec3 v = uOrtho==1 ? -uViewDir : uCam-w;',
+  '    vis = dot(uNrmM*aN1, v)*dot(uNrmM*aN2, v) < 0.0; }',
+  '  if(!vis){ gl_Position=vec4(2.0,2.0,2.0,1.0); return; }',
+  '  mat4 MV=uView*uModel; vec4 v0=MV*vec4(aP0,1.0), v1=MV*vec4(aP1,1.0);',
+  '  if(uOrtho==1){ v0.z+=uBias; v1.z+=uBias; } else { v0.xyz*=1.0-uBias; v1.xyz*=1.0-uBias; }',
+  '  vec4 c0=uProj*v0, c1=uProj*v1;',
+  '  if(c0.w<1e-5 || c1.w<1e-5){ gl_Position=vec4(2.0,2.0,2.0,1.0); return; }',
+  '  vec2 s0=c0.xy/c0.w*uVP*0.5, s1=c1.xy/c1.w*uVP*0.5; vec2 d=s1-s0; float l=length(d); d = l>1e-6 ? d/l : vec2(1.0,0.0);',
+  '  vec2 nperp=vec2(-d.y,d.x); vec4 c = aCorner.x<0.5 ? c0 : c1;',
+  '  c.xy += nperp*aCorner.y*uWidth*0.5/(uVP*0.5)*c.w + d*(aCorner.x<0.5?-1.0:1.0)*uWidth*0.5/(uVP*0.5)*c.w;',
+  '  gl_Position=c; }'
+].join('\n');
+var FS_EDGE = ['#version 300 es', 'precision highp float; uniform vec4 uCol; out vec4 o; void main(){ o=uCol; }'].join('\n');
+
+var VS_QUAD = ['#version 300 es', 'out vec2 vUV; void main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2);',
+               'vUV=p; gl_Position=vec4(p*2.0-1.0,0.0,1.0); }'].join('\n');
+var FS_BLIT = [
+  '#version 300 es', 'precision highp float; in vec2 vUV; uniform sampler2D tSrc; uniform vec2 uTexel; uniform int uFXAA; out vec4 o;',
+  'float L(vec3 c){ return dot(c, vec3(0.299,0.587,0.114)); }',
+  'void main(){ vec4 c=texture(tSrc,vUV); if(uFXAA==0){ o=c; return; }',
+  '  vec3 nw=texture(tSrc,vUV+uTexel*vec2(-1,-1)).rgb, ne=texture(tSrc,vUV+uTexel*vec2(1,-1)).rgb;',
+  '  vec3 sw=texture(tSrc,vUV+uTexel*vec2(-1,1)).rgb, se=texture(tSrc,vUV+uTexel*vec2(1,1)).rgb;',
+  '  float lnw=L(nw), lne=L(ne), lsw=L(sw), lse=L(se), lm=L(c.rgb);',
+  '  float mn=min(lm,min(min(lnw,lne),min(lsw,lse))), mx=max(lm,max(max(lnw,lne),max(lsw,lse)));',
+  '  if(mx-mn < max(0.0312, mx*0.125)){ o=c; return; }',
+  '  vec2 dir=vec2(-((lnw+lne)-(lsw+lse)), (lnw+lsw)-(lne+lse));',
+  '  float rd=max((lnw+lne+lsw+lse)*0.25*0.125, 1.0/128.0); float rcp=1.0/(min(abs(dir.x),abs(dir.y))+rd);',
+  '  dir=clamp(dir*rcp, vec2(-8.0), vec2(8.0))*uTexel;',
+  '  vec4 a=0.5*(texture(tSrc,vUV+dir*(1.0/3.0-0.5))+texture(tSrc,vUV+dir*(2.0/3.0-0.5)));',
+  '  vec4 b=a*0.5+0.25*(texture(tSrc,vUV-dir*0.5)+texture(tSrc,vUV+dir*0.5));',
+  '  float lb=L(b.rgb); o = (lb<mn||lb>mx) ? a : b; }'
+].join('\n');
+
+// ─────────────────────────────────────────────────────────────────────────────
+// GL: программы, ресурсы
+// ─────────────────────────────────────────────────────────────────────────────
+function compile(src, type) {
+  var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('shader: ' + gl.getShaderInfoLog(s));
+  return s;
+}
+function program(vs, fs) {
+  var p = gl.createProgram();
+  gl.attachShader(p, compile(vs, gl.VERTEX_SHADER)); gl.attachShader(p, compile(fs, gl.FRAGMENT_SHADER));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link: ' + gl.getProgramInfoLog(p));
+  var u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (var i = 0; i < n; i++) {
+    var info = gl.getActiveUniform(p, i), nm = info.name.replace(/\[0\]$/, '');
+    u[nm] = gl.getUniformLocation(p, info.name);
+  }
+  return { p: p, u: u };
+}
+
+var fallback = { kind: 'image', size: [640, 480], request: null, noGL: false, img: null };
+function requestImageFn() {
+  if (fallback.request) return fallback.request;
+  if (window.viewer && typeof window.viewer.call === 'function')
+    return function (p) { return Promise.resolve(window.viewer.call('png', p)).then(function (r) { return r && r.payload ? r.payload : r; }); };
+  return null;
+}
+// без WebGL2: статичная картинка от бэкенда (сканлайн либы, micro3d.view_image) или сообщение
+function showFallback() {
+  var fn = fallback.kind === 'image' ? requestImageFn() : null;
+  if (!fn) { showMsg(t('nogl')); return Promise.resolve(false); }
+  var G = frameGeom(), w = fallback.size[0], h = fallback.size[1];
+  return Promise.resolve(fn({ width: w, height: h, mode: S.mode === 'wire' || S.mode === 'markup' || S.mode === 'flat' ||
+                                                          S.mode === 'smooth' ? S.mode : 'hq', state: getState() }))
+    .then(function (bytes) {
+      if (!bytes) { showMsg(t('nogl')); return false; }
+      var url = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
+      var img = fallback.img || document.createElement('img');
+      img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain';
+      if (fallback.img && fallback.img.src) URL.revokeObjectURL(fallback.img.src);
+      img.src = url; if (!fallback.img) host.appendChild(img); fallback.img = img;
+      canvas.style.display = 'none'; showMsg(''); return true;
+    }, function () { showMsg(t('nogl')); return false; });
+}
+function initGL() {
+  if (gl) return true;
+  if (fallback.noGL) return false;
+  gl = canvas.getContext('webgl2', { alpha: true, antialias: false, depth: true, premultipliedAlpha: true,
+                                       preserveDrawingBuffer: false, powerPreference: 'high-performance' });
+  if (!gl) return false;
+  canvas.addEventListener('webglcontextlost', function (e) { e.preventDefault(); R = null; }, false);
+  canvas.addEventListener('webglcontextrestored', function () { R = null; if (model) { uploadModel(); requestRender(); } }, false);
+  return true;
+}
+function limits() {
+  var vd = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+  return Math.min(CAP_SIDE, gl.getParameter(gl.MAX_TEXTURE_SIZE), gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), vd[0], vd[1]);
+}
+
+function makeTarget(w, h, samples) {
+  var T = { w: w, h: h, samples: samples };
+  T.tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, T.tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  T.resolve = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, T.resolve);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, T.tex, 0);
+  T.fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, T.fb);
+  T.color = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, T.color);
+  if (samples > 1) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, w, h);
+  else gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, T.color);
+  T.depth = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, T.depth);
+  if (samples > 1) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h);
+  else gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, T.depth);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return T;
+}
+function freeTarget(T) {
+  if (!T) return;
+  gl.deleteTexture(T.tex); gl.deleteFramebuffer(T.fb); gl.deleteFramebuffer(T.resolve);
+  gl.deleteRenderbuffer(T.color); gl.deleteRenderbuffer(T.depth);
+  if (T.pick) { gl.deleteFramebuffer(T.pick.fb); gl.deleteTexture(T.pick.tex); gl.deleteRenderbuffer(T.pick.depth); }
+}
+
+function buffer(target, data) {
+  var b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, gl.STATIC_DRAW); return b;
+}
+
+function uploadModel() {
+  R = { prog: program(VS_MAIN, FS_MAIN), depth: program(VS_DEPTH, FS_DEPTH), pick: program(VS_PICK, FS_PICK),
+        edge: program(VS_EDGE, FS_EDGE), blit: program(VS_QUAD, FS_BLIT), target: null, shadows: [], shadowKey: '',
+        tex: {}, white: null, pending: [] };
+  R.empty = gl.createVertexArray();
+  // текстуры материалов (картинки — асинхронно; кадр перерисуется, когда придут)
+  R.texOf = function (ti, srgb) {
+    var key = ti + (srgb ? 's' : 'l');
+    if (R.tex[key] !== undefined) return R.tex[key];
+    R.tex[key] = null;
+    var td = model.textures[ti]; if (!td) return null;
+    var done; R.pending.push(new Promise(function (r) { done = r; }));
+    var im = model.images[td.source]; if (!im || im.bufferView == null) return null;
+    var bv = model.g.doc.bufferViews[im.bufferView];
+    var bytes = model.g.bin.slice(bv.byteOffset || 0, (bv.byteOffset || 0) + bv.byteLength);
+    var smp = model.samplers[td.sampler] || {};
+    createImageBitmap(new Blob([bytes], { type: im.mimeType || 'image/png' })).then(function (bmp) {
+      if (!R) return;
+      var tx = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tx);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, smp.wrapS || gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, smp.wrapT || gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, smp.minFilter || gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, smp.magFilter || gl.LINEAR);
+      var an = gl.getExtension('EXT_texture_filter_anisotropic');
+      if (an) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+      R.tex[key] = tx; R.shadowKey = ''; requestRender(); done();
+    }, function () { done(); });
+    return null;
+  };
+  // таблица цветов граней — текстура (номер грани в модели → цвет)
+  var FW = 2048, total = Math.max(1, model.faceTotal), FH = Math.ceil(total / FW);
+  function faceTex(field) {
+    var px = new Uint8Array(FW * FH * 4);
+    model.meshes.forEach(function (ms) {
+      if (!ms.faces) return;
+      var c = ms.faces[field];
+      for (var f = 0; f < ms.faces.count; f++) {
+        var s = (ms.base + f) * 4; px[s] = c[3 * f]; px[s + 1] = c[3 * f + 1]; px[s + 2] = c[3 * f + 2]; px[s + 3] = 255;
+      }
+    });
+    var tx = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tx);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, FW, FH, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    return tx;
+  }
+  R.faceW = FW; R.faceTex = faceTex('color'); R.surfTex = faceTex('surfaceColor');
+  // геометрия
+  model.meshes.forEach(function (ms) {
+    ms.gl = [];
+    ms.prims.forEach(function (p) {
+      var o = { vao: gl.createVertexArray(), count: p.idx ? p.idx.length : p.pos.length / 3, mode: p.mode };
+      gl.bindVertexArray(o.vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer(gl.ARRAY_BUFFER, p.pos)); gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+      if (p.nrm) { gl.bindBuffer(gl.ARRAY_BUFFER, buffer(gl.ARRAY_BUFFER, p.nrm)); gl.enableVertexAttribArray(1);
+        gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0); } else gl.vertexAttrib3f(1, 0, 0, 0);
+      if (p.uv) { gl.bindBuffer(gl.ARRAY_BUFFER, buffer(gl.ARRAY_BUFFER, p.uv)); gl.enableVertexAttribArray(2);
+        gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0); }
+      if (p.tan) { gl.bindBuffer(gl.ARRAY_BUFFER, buffer(gl.ARRAY_BUFFER, p.tan)); gl.enableVertexAttribArray(3);
+        gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 0, 0); }
+      gl.vertexAttribI4ui(4, 0, 0, 0, 0);
+      if (p.idx) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffer(gl.ELEMENT_ARRAY_BUFFER, p.idx)); o.indexed = true; }
+      gl.bindVertexArray(null);
+      o.src = p;
+      ms.gl.push(o);
+    });
+    if (ms.edges) {
+      var E = ms.edges, n = E.count, inst = new Float32Array(n * 14);
+      var pos = ms.prims.length ? ms.prims[0].pos : null;
+      for (var e = 0; e < n && pos; e++) {
+        var a = E.v[2 * e] * 3, b = E.v[2 * e + 1] * 3, q = e * 14;
+        inst[q] = pos[a]; inst[q + 1] = pos[a + 1]; inst[q + 2] = pos[a + 2];
+        inst[q + 3] = pos[b]; inst[q + 4] = pos[b + 1]; inst[q + 5] = pos[b + 2];
+        for (var k = 0; k < 6; k++) inst[q + 6 + k] = E.n[6 * e + k];
+        inst[q + 12] = E.cos[e]; inst[q + 13] = E.flags[e];
+      }
+      var ev = gl.createVertexArray(); gl.bindVertexArray(ev);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer(gl.ARRAY_BUFFER, new Float32Array([0, -1, 0, 1, 1, -1, 1, 1])));
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer(gl.ARRAY_BUFFER, inst));
+      var specs = [[1, 3, 0], [2, 3, 12], [3, 3, 24], [4, 3, 36], [5, 2, 48]];
+      specs.forEach(function (s) { gl.enableVertexAttribArray(s[0]); gl.vertexAttribPointer(s[0], s[1], gl.FLOAT, false, 56, s[2]);
+                                   gl.vertexAttribDivisor(s[0], 1); });
+      gl.bindVertexArray(null);
+      ms.edgeVAO = ev; ms.edgeN = n;
+    }
+    var nm = new Float32Array(9), iv = inv(ms.matrix);
+    nm[0] = iv[0]; nm[1] = iv[4]; nm[2] = iv[8]; nm[3] = iv[1]; nm[4] = iv[5]; nm[5] = iv[9]; nm[6] = iv[2]; nm[7] = iv[6]; nm[8] = iv[10];
+    ms.nrmM = nm;
+  });
+}
+
+// развёрнутая геометрия (вершина на угол треугольника) — разметка и выбор грани: номер грани — атрибутом
+function expanded(ms, o) {
+  if (o.exp) return o.exp;
+  var p = o.src, tc = (p.idx ? p.idx.length : p.pos.length / 3) / 3;
+  var pos = new Float32Array(tc * 9), slot = new Uint32Array(tc * 3);
+  for (var tr = 0; tr < tc; tr++) {
+    var f = p.triFace ? p.triFace[tr] : tr;
+    for (var k = 0; k < 3; k++) {
+      var vi = p.idx ? p.idx[3 * tr + k] : 3 * tr + k;
+      pos[9 * tr + 3 * k] = p.pos[3 * vi]; pos[9 * tr + 3 * k + 1] = p.pos[3 * vi + 1]; pos[9 * tr + 3 * k + 2] = p.pos[3 * vi + 2];
+      slot[3 * tr + k] = f;
+    }
+  }
+  var vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer(gl.ARRAY_BUFFER, pos)); gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  gl.vertexAttrib3f(1, 0, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer(gl.ARRAY_BUFFER, slot)); gl.enableVertexAttribArray(4);
+  gl.vertexAttribIPointer(4, 1, gl.UNSIGNED_INT, 0, 0);
+  gl.bindVertexArray(null);
+  o.exp = { vao: vao, count: tc * 3 };
+  return o.exp;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Камера
+// ─────────────────────────────────────────────────────────────────────────────
+var C = null;     // {target, yaw, pitch, dist, fov, near, far, ortho, height, sceneM}
+function cameraFromScene() {
+  var ext = model.ext, cams = ext.cameras || [], cd = cams[ext.camera || 0];
+  var c = { fov: 0.8, near: 0.01, far: 10000, ortho: false, height: 2, shift: [0, 0], exposure: 1, sceneM: null };
+  if (cd) {
+    c.fov = cd.fov_y || c.fov; c.near = cd.near || c.near; c.far = cd.far || c.far; c.ortho = cd.type === 'orthographic';
+    c.height = cd.height || c.height; c.shift = cd.shift || c.shift; c.exposure = cd.exposure || 1;
+    c.sceneM = new Float32Array(cd.matrix);
+    var M = c.sceneM, eye = [M[12], M[13], M[14]], fwd = norm([-M[8], -M[9], -M[10]]);
+    var d = Math.max(dot(sub(model.center, eye), fwd), model.radius * 0.1);
+    c.target = add(eye, scl(fwd, d)); c.dist = d;
+    c.yaw = Math.atan2(-fwd[0], -fwd[2]); c.pitch = Math.asin(Math.max(-1, Math.min(1, -fwd[1])));
+  } else {
+    c.target = model.center.slice(); c.dist = model.radius * 2.5; c.yaw = 0.6; c.pitch = 0.45;
+  }
+  return c;
+}
+function eyeOf(c) {
+  var cp = Math.cos(c.pitch);
+  return add(c.target, scl([Math.sin(c.yaw) * cp, Math.sin(c.pitch), Math.cos(c.yaw) * cp], c.dist));
+}
+function viewMatrix() { return C.sceneM ? inv(C.sceneM) : lookAt(eyeOf(C), C.target, [0, 1, 0]); }
+function fitAll() {
+  C.sceneM = null; C.target = model.center.slice();
+  var f = C.ortho ? 1.0 : Math.sin(Math.min(C.fov, 2.8) / 2);
+  C.dist = model.radius / Math.max(f, 1e-3) * 1.08;
+  if (C.ortho) C.height = model.radius * 2.2;
+  stateChanged(); requestRender();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Размер буфера: устоявшийся размер, видимая часть, потолок
+// ─────────────────────────────────────────────────────────────────────────────
+var sizeWatch = { w: 0, h: 0, since: 0, timer: 0 };
+function frameGeom() {
+  var full = host.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  var W = Math.max(1, full.width), H = Math.max(1, full.height);
+  var rect = vp.rect || { x: 0, y: 0, w: W, h: H };
+  var rx = Math.max(0, Math.min(W, rect.x)), ry = Math.max(0, Math.min(H, rect.y));
+  var rw = Math.max(0, Math.min(W - rx, rect.w)), rh = Math.max(0, Math.min(H - ry, rect.h));
+  return { W: W, H: H, x: rx, y: ry, w: rw, h: rh, dpr: vp.scale || dpr };
+}
+function bufferSize(G) {
+  if (fixedSize) return { w: fixedSize[0], h: fixedSize[1] };
+  var q = QUALITY[S.quality] || QUALITY.medium;
+  var k = G.dpr * q.scale * (S.scale || 1);
+  var w = Math.max(1, Math.round(G.w * k)), h = Math.max(1, Math.round(G.h * k));
+  var cap = gl ? limits() : CAP_SIDE;
+  var s = Math.min(1, cap / w, cap / h, Math.sqrt(CAP_PX / (w * h)));
+  return { w: Math.max(1, Math.floor(w * s)), h: Math.max(1, Math.floor(h * s)) };
+}
+function placeCanvas(G) {
+  canvas.style.left = G.x + 'px'; canvas.style.top = G.y + 'px';
+  canvas.style.width = G.w + 'px'; canvas.style.height = G.h + 'px';
+}
+function ensureTarget(force) {
+  var G = frameGeom(); placeCanvas(G);
+  var want = bufferSize(G);
+  var q = QUALITY[S.quality] || QUALITY.medium;
+  var samples = (interacting ? 0 : q.msaa) > 1 ? Math.min(q.msaa, gl.getParameter(gl.MAX_SAMPLES)) : 0;
+  var T = R.target;
+  var changed = !T || Math.abs(T.w - want.w) > 1 || Math.abs(T.h - want.h) > 1;
+  var now = performance.now();
+  if (changed && T && !force && !fixedSize) {
+    // окно меняется (зум, жест): буфер не трогаем — холст растягивается; новый — когда устоялось
+    if (Math.abs(sizeWatch.w - want.w) > 1 || Math.abs(sizeWatch.h - want.h) > 1) {
+      sizeWatch.w = want.w; sizeWatch.h = want.h; sizeWatch.since = now;
+    }
+    if (vp.gesture || now - sizeWatch.since < SETTLE_MS) {
+      clearTimeout(sizeWatch.timer);
+      sizeWatch.timer = setTimeout(requestRender, SETTLE_MS + 30);
+      changed = false;
+    }
+  }
+  if (changed || !T || T.samples !== samples) {
+    freeTarget(T);
+    R.target = makeTarget(want.w, want.h, samples);
+    canvas.width = want.w; canvas.height = want.h;
+  }
+  return G;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Свет и тени
+// ─────────────────────────────────────────────────────────────────────────────
+var LT = { directional: 0, point: 1, spot: 2, area: 3 };
+function sceneLights() {
+  var out = [], amb = (model.ext.ambient || [0, 0, 0]).slice();
+  (model.ext.lights || []).forEach(function (l) {
+    if (l.kind === 'sky') { amb[0] += l.color[0]; amb[1] += l.color[1]; amb[2] += l.color[2]; return; }
+    if (LT[l.kind] === undefined || out.length >= MAX_LIGHTS) return;
+    out.push(l);
+  });
+  return { list: out, amb: amb };
+}
+function shadowCasters(list, q) {
+  var picked = [];
+  list.forEach(function (l, i) { if (l.shadows && l.kind !== 'point' && picked.length < Math.min(q.shadows, MAX_SHADOWS)) picked.push(i); });
+  return picked;
+}
+function lightMatrix(l) {
+  var c = model.center, r = model.radius;
+  if (l.kind === 'directional') {
+    var d = norm(l.direction), eye = add(c, scl(d, r * 2));
+    var V = lookAt(eye, c, Math.abs(d[1]) > 0.99 ? [0, 0, 1] : [0, 1, 0]);
+    // орто: глубина [0,1] на (far − near) мира, ширина карты 2r → полутень в UV = Δz·(far−near)·tg(полуугла)/(2r)
+    return { M: mul(orthoBox(-r, r, -r, r, r * 0.5, r * 3.5), V), persp: false, near: r * 0.5, far: r * 3.5,
+             a: (r * 3.0) * Math.tan(Math.max(l.spread || 0, 0.002)) / (2 * r), b: 0 };
+  }
+  var p = l.position, ax = l.kind === 'spot' ? norm(l.axis) : norm(l.normal || [0, -1, 0]);
+  var fov = l.kind === 'spot' ? Math.min(2.6, 2 * Math.acos(Math.max(-1, Math.min(1, l.cos_outer || 0.5))) + 0.1) : 2.1;
+  var far = len(sub(c, p)) + r * 2, near = Math.max(far * 1e-3, 0.01);
+  var V2 = lookAt(p, add(p, ax), Math.abs(ax[1]) > 0.99 ? [0, 0, 1] : [0, 1, 0]);
+  var ls = l.kind === 'area' ? Math.sqrt(Math.max(l.area || 0, 1e-6)) : r * 0.01;   // размер источника, мир
+  return { M: mul(perspective(fov, 1, near, far), V2), persp: true, near: near, far: far, a: ls, b: Math.tan(fov / 2) };
+}
+function updateShadows() {
+  var q = QUALITY[S.quality] || QUALITY.medium, L = sceneLights(), cast = shadowCasters(L.list, q);
+  var key = [S.quality, cast.join(','), q.shadow].join('|');
+  if (key === R.shadowKey) return;
+  R.shadows.forEach(function (s) { gl.deleteTexture(s.tex); gl.deleteFramebuffer(s.fb); });
+  R.shadows = [];
+  cast.forEach(function (li) {
+    var l = L.list[li], lm = lightMatrix(l), size = q.shadow;
+    var tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT32F, size, size, 0, gl.DEPTH_COMPONENT, gl.FLOAT, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    var fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tex, 0);
+    gl.viewport(0, 0, size, size); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.colorMask(false, false, false, false);
+    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3.0);
+    gl.useProgram(R.depth.p);
+    model.meshes.forEach(function (ms) {
+      gl.uniformMatrix4fv(R.depth.u.uMVP, false, mul(lm.M, ms.matrix));
+      ms.gl.forEach(function (o) { if (o.mode !== 4) return; gl.bindVertexArray(o.vao);
+        if (o.indexed) gl.drawElements(gl.TRIANGLES, o.count, gl.UNSIGNED_INT, 0); else gl.drawArrays(gl.TRIANGLES, 0, o.count); });
+    });
+    gl.disable(gl.POLYGON_OFFSET_FILL); gl.colorMask(true, true, true, true);
+    R.shadows.push({ tex: tex, fb: fb, M: lm.M, lm: lm, light: li, res: size });
+  });
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindVertexArray(null);
+  R.shadowKey = key;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Кадр
+// ─────────────────────────────────────────────────────────────────────────────
+var rafPending = false, interacting = false, idleTimer = 0, lastDraw = 0, fps = 0;
+function requestRender() {
+  if (rafPending || !model || !gl) return;
+  rafPending = true;
+  requestAnimationFrame(function () { rafPending = false; draw(); });
+}
+function projection(G, T) {
+  var aspect = G.W / G.H, P;
+  if (fixedSize) aspect = T.w / T.h;
+  P = C.ortho ? ortho(C.height / 2, aspect, C.near, C.far)
+              : perspective(C.fov, aspect, C.near, C.far, C.shift[0], C.shift[1]);
+  if (!fixedSize && (G.w < G.W || G.h < G.H)) {                   // окно кадра: только видимая часть
+    var xl = G.x / G.W * 2 - 1, xr = (G.x + G.w) / G.W * 2 - 1;
+    var yt = 1 - G.y / G.H * 2, yb = 1 - (G.y + G.h) / G.H * 2;
+    var Wn = m4(); Wn[0] = 2 / (xr - xl); Wn[5] = 2 / (yt - yb); Wn[12] = -(xr + xl) / (xr - xl); Wn[13] = -(yt + yb) / (yt - yb);
+    P = mul(Wn, P);
+  }
+  return P;
+}
+function setMaterial(u, mi) {
+  var m = model.materials[mi] || {}, pbr = m.pbrMetallicRoughness || {}, ext = m.extensions || {};
+  var bc = pbr.baseColorFactor || [0.8, 0.8, 0.8, 1];
+  gl.uniform4fv(u.uBase, bc);
+  gl.uniform1f(u.uMetal, pbr.metallicFactor != null ? pbr.metallicFactor : 1);
+  gl.uniform1f(u.uRough, pbr.roughnessFactor != null ? pbr.roughnessFactor : 1);
+  var es = (ext.KHR_materials_emissive_strength || {}).emissiveStrength || 1, ef = m.emissiveFactor || [0, 0, 0];
+  gl.uniform3f(u.uEmis, ef[0] * es, ef[1] * es, ef[2] * es);
+  var am = m.alphaMode === 'MASK' ? 1 : (m.alphaMode === 'BLEND' ? 2 : 0);
+  gl.uniform1i(u.uAlphaMode, am); gl.uniform1f(u.uCutoff, m.alphaCutoff != null ? m.alphaCutoff : 0.5);
+  var slots = [['uHasBase', 'tBase', pbr.baseColorTexture, true, 0], ['uHasMR', 'tMR', pbr.metallicRoughnessTexture, false, 1],
+               ['uHasNrm', 'tNrm', m.normalTexture, false, 2], ['uHasEmis', 'tEmis', m.emissiveTexture, true, 3]];
+  slots.forEach(function (s) {
+    var tx = s[2] ? R.texOf(s[2].index, s[3]) : null;
+    gl.uniform1i(u[s[0]], tx ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE0 + s[4]); gl.bindTexture(gl.TEXTURE_2D, tx || null); gl.uniform1i(u[s[1]], s[4]);
+  });
+  gl.uniform1f(u.uNrmScale, m.normalTexture && m.normalTexture.scale != null ? m.normalTexture.scale : 1);
+  return am;
+}
+function draw() {
+  if (!model || !gl || !R || document.hidden || vp.visible === false) return;
+  var t0 = performance.now();
+  var G = ensureTarget(false), T = R.target, q = QUALITY[S.quality] || QUALITY.medium;
+  var hq = S.mode === 'hq', useSh = hq && S.shadows;
+  if (useSh) updateShadows();
+  var V = viewMatrix(), P = projection(G, T), iv = inv(V), cam = [iv[12], iv[13], iv[14]];
+  var vdir = norm([-iv[8], -iv[9], -iv[10]]);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, T.fb); gl.viewport(0, 0, T.w, T.h);
+  var bg = (model.ext.background || {}).color || [0, 0, 0, 0];
+  gl.clearColor(bg[0] * bg[3], bg[1] * bg[3], bg[2] * bg[3], bg[3]); gl.clearDepth(1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
+  var showSurf = S.mode !== 'wire';
+  var pr = R.prog, u = pr.u;
+  if (showSurf || !S.xray) {
+    gl.useProgram(pr.p);
+    gl.uniformMatrix4fv(u.uView, false, V); gl.uniformMatrix4fv(u.uProj, false, P);
+    gl.uniform3fv(u.uCam, cam); gl.uniform3fv(u.uViewDir, vdir); gl.uniform1i(u.uOrtho, C.ortho ? 1 : 0);
+    gl.uniform1i(u.uMode, { flat: 1, smooth: 2, hq: 3, markup: 4, wire: 2 }[S.mode]);
+    gl.uniform1i(u.uTone, { neutral: 0, filmic: 1, reinhard: 2, none: 3 }[(model.ext.display || {}).tonemap] || 0);
+    gl.uniform1f(u.uExposure, C.exposure || 1);
+    var L = sceneLights(); gl.uniform3fv(u.uAmb, L.amb);
+    var cast = useSh ? R.shadows : [];
+    gl.uniform1i(u.uLN, L.list.length);
+    L.list.forEach(function (l, i) {
+      gl.uniform1i(gl.getUniformLocation(pr.p, 'uLT[' + i + ']'), LT[l.kind]);
+      gl.uniform3fv(gl.getUniformLocation(pr.p, 'uLP[' + i + ']'), l.kind === 'directional' ? l.direction : l.position);
+      gl.uniform3fv(gl.getUniformLocation(pr.p, 'uLD[' + i + ']'), l.kind === 'spot' ? l.axis : (l.normal || [0, -1, 0]));
+      gl.uniform3fv(gl.getUniformLocation(pr.p, 'uLC[' + i + ']'), l.color);
+      gl.uniform4f(gl.getUniformLocation(pr.p, 'uLX[' + i + ']'), l.cos_outer || 0, l.inv_soft || 0, l.area || 0, l.two_sided ? 1 : 0);
+      var si = -1; cast.forEach(function (s, k) { if (s.light === i) si = k; });
+      gl.uniform1i(gl.getUniformLocation(pr.p, 'uLS[' + i + ']'), si);
+    });
+    gl.uniform1i(u.uShOn, cast.length ? 1 : 0);
+    gl.uniform1i(u.uPCSS, interacting ? Math.min(8, q.pcss) : q.pcss);
+    for (var k = 0; k < 4; k++) {
+      var s = cast[k];
+      gl.activeTexture(gl.TEXTURE5 + k); gl.bindTexture(gl.TEXTURE_2D, s ? s.tex : null);
+      gl.uniform1i(u['tSh' + k], 5 + k);
+      if (s) {
+        gl.uniformMatrix4fv(gl.getUniformLocation(pr.p, 'uShM[' + k + ']'), false, s.M);
+        gl.uniform4f(gl.getUniformLocation(pr.p, 'uShP[' + k + ']'), s.lm.persp ? 1 : 0, s.lm.a, s.lm.b, 1 / s.res);
+        gl.uniform4f(gl.getUniformLocation(pr.p, 'uShQ[' + k + ']'), s.lm.near, s.lm.far, s.lm.persp ? 0.00002 : 0.0008,
+                     model.radius * 0.004);
+      }
+    }
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, S.level === 'surface' ? R.surfTex : R.faceTex);
+    gl.uniform1i(u.tFace, 4); gl.uniform1i(u.uFaceW, R.faceW);
+    gl.uniform1i(u.uMarkNode, S.level === 'node' ? 1 : 0);
+    if (!showSurf) gl.colorMask(false, false, false, false);
+    var blended = [];
+    model.meshes.forEach(function (ms) {
+      gl.uniformMatrix4fv(u.uModel, false, ms.matrix); gl.uniformMatrix3fv(u.uNrmM, false, ms.nrmM);
+      var nc = ms.node && ms.node.color ? ms.node.color : [128, 128, 128];
+      gl.uniform3f(u.uNodeCol, nc[0] / 255, nc[1] / 255, nc[2] / 255);
+      gl.uniform1ui(u.uBase0, ms.base >>> 0);
+      ms.gl.forEach(function (o) {
+        if (o.mode !== 4) return;
+        var am = setMaterial(u, o.src.material);
+        gl.uniform1i(u.uHasTan, o.src.tan ? 1 : 0);
+        if (am === 2 && S.mode === 'hq') { blended.push([ms, o]); return; }
+        drawPrim(ms, o, S.mode === 'markup');
+      });
+    });
+    if (blended.length && showSurf) {                            // прозрачное — после, от дальнего к ближнему
+      blended.sort(function (a, b) { return len(sub(xform(b[0].matrix, model.center), cam)) - len(sub(xform(a[0].matrix, model.center), cam)); });
+      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+      blended.forEach(function (bo) {
+        gl.uniformMatrix4fv(u.uModel, false, bo[0].matrix); gl.uniformMatrix3fv(u.uNrmM, false, bo[0].nrmM);
+        setMaterial(u, bo[1].src.material); drawPrim(bo[0], bo[1], false);
+      });
+      gl.depthMask(true); gl.disable(gl.BLEND);
+    }
+    gl.colorMask(true, true, true, true);
+  }
+  // рёбра: каркас — сами по себе; в прочих режимах — по переключателю
+  if (S.mode === 'wire' || S.edges) drawEdges(V, P, cam, vdir, T);
+  drawLines(V, P, T);
+  // сведение MSAA и вывод на холст
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, T.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, T.resolve);
+  gl.blitFramebuffer(0, 0, T.w, T.h, 0, 0, T.w, T.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.disable(gl.DEPTH_TEST);
+  gl.useProgram(R.blit.p); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.tex);
+  gl.uniform1i(R.blit.u.tSrc, 0); gl.uniform2f(R.blit.u.uTexel, 1 / T.w, 1 / T.h);
+  var fx = S.fxaa != null ? S.fxaa : q.fxaa;
+  gl.uniform1i(R.blit.u.uFXAA, fx && S.mode !== 'markup' ? 1 : 0);
+  gl.bindVertexArray(R.empty); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
+  var dt = performance.now() - t0; fps = dt > 0 ? 1000 / dt : 0; lastDraw = performance.now();
+  status();
+}
+function drawPrim(ms, o, exp) {
+  if (exp) { var e = expanded(ms, o); gl.bindVertexArray(e.vao); gl.drawArrays(gl.TRIANGLES, 0, e.count); }
+  else { gl.bindVertexArray(o.vao);
+    if (o.indexed) gl.drawElements(gl.TRIANGLES, o.count, gl.UNSIGNED_INT, 0); else gl.drawArrays(gl.TRIANGLES, 0, o.count); }
+  gl.bindVertexArray(null);
+}
+function drawEdges(V, P, cam, vdir, T) {
+  var pr = R.edge, u = pr.u;
+  gl.useProgram(pr.p);
+  gl.uniformMatrix4fv(u.uView, false, V); gl.uniformMatrix4fv(u.uProj, false, P);
+  gl.uniform3fv(u.uCam, cam); gl.uniform3fv(u.uViewDir, vdir); gl.uniform1i(u.uOrtho, C.ortho ? 1 : 0);
+  gl.uniform2f(u.uVP, T.w, T.h);
+  var px = Math.max(1, T.w / Math.max(1, frameGeom().w));
+  gl.uniform1f(u.uWidth, 1.2 * px);
+  var show = EDGE_BOUNDARY | EDGE_FACE | (S.diag ? EDGE_DIAGONAL : 0) | (S.hard ? 8 : 0) | (S.sil ? 16 : 0);
+  gl.uniform1i(u.uShow, show); gl.uniform1f(u.uCosThr, Math.cos(30 * Math.PI / 180));
+  gl.uniform1f(u.uBias, C.ortho ? model.radius * 0.004 : 0.003);
+  var col = S.mode === 'wire' ? (theme === 'light' ? [0.16, 0.15, 0.13, 1] : [0.86, 0.86, 0.86, 1]) : [0.04, 0.04, 0.04, 1];
+  gl.uniform4fv(u.uCol, col);
+  if (S.mode === 'wire' && S.xray) gl.disable(gl.DEPTH_TEST); else gl.enable(gl.DEPTH_TEST);
+  model.meshes.forEach(function (ms) {
+    if (!ms.edgeVAO) return;
+    gl.uniformMatrix4fv(u.uModel, false, ms.matrix); gl.uniformMatrix3fv(u.uNrmM, false, ms.nrmM);
+    gl.bindVertexArray(ms.edgeVAO); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, ms.edgeN);
+  });
+  gl.bindVertexArray(null); gl.enable(gl.DEPTH_TEST);
+}
+function drawLines(V, P, T) {
+  if (!model.lines.length) return;
+  var pr = R.depth; gl.useProgram(pr.p);
+  model.meshes.forEach(function (ms) {
+    ms.gl.forEach(function (o) {
+      if (o.mode !== 1 && o.mode !== 0) return;
+      gl.uniformMatrix4fv(pr.u.uMVP, false, mul(mul(P, V), ms.matrix)); gl.bindVertexArray(o.vao);
+      if (o.indexed) gl.drawElements(o.mode === 1 ? gl.LINES : gl.POINTS, o.count, gl.UNSIGNED_INT, 0);
+      else gl.drawArrays(o.mode === 1 ? gl.LINES : gl.POINTS, 0, o.count);
+    });
+  });
+  gl.bindVertexArray(null);
+}
+
+// выбор грани: целочисленная цель, номер грани модели + 1 (0 — фон)
+function pickAt(cx, cy) {
+  if (!model || !gl || !R || !R.target) return null;
+  var T = R.target;
+  if (!T.pick) {
+    var pk = { fb: gl.createFramebuffer(), tex: gl.createTexture(), depth: gl.createRenderbuffer() };
+    gl.bindTexture(gl.TEXTURE_2D, pk.tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32UI, T.w, T.h, 0, gl.RED_INTEGER, gl.UNSIGNED_INT, null);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, pk.depth); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, T.w, T.h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, pk.fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, pk.tex, 0);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, pk.depth);
+    T.pick = pk;
+  }
+  var G = frameGeom(), V = viewMatrix(), P = projection(G, T);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, T.pick.fb); gl.viewport(0, 0, T.w, T.h);
+  gl.clearBufferuiv(gl.COLOR, 0, new Uint32Array([0, 0, 0, 0])); gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND);
+  var pr = R.pick; gl.useProgram(pr.p);
+  gl.uniformMatrix4fv(pr.u.uView, false, V); gl.uniformMatrix4fv(pr.u.uProj, false, P);
+  model.meshes.forEach(function (ms) {
+    gl.uniformMatrix4fv(pr.u.uModel, false, ms.matrix); gl.uniform1ui(pr.u.uBase0, ms.base >>> 0);
+    ms.gl.forEach(function (o) { if (o.mode === 4) { var e = expanded(ms, o); gl.bindVertexArray(e.vao); gl.drawArrays(gl.TRIANGLES, 0, e.count); } });
+  });
+  gl.bindVertexArray(null);
+  var x = Math.floor(cx), y = T.h - 1 - Math.floor(cy), out = new Uint32Array(4);
+  if (x < 0 || y < 0 || x >= T.w || y >= T.h) return null;
+  gl.readPixels(x, y, 1, 1, gl.RGBA_INTEGER, gl.UNSIGNED_INT, out);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  var slot = out[0];
+  return slot ? faceInfo(slot - 1) : null;
+}
+function faceInfo(slot) {
+  for (var i = 0; i < model.meshes.length; i++) {
+    var ms = model.meshes[i], F = ms.faces;
+    if (!F || slot < ms.base || slot >= ms.base + F.count) continue;
+    var f = slot - ms.base, str = F.strings;
+    var id = (BigInt(F.debugId[2 * f + 1]) << 32n) | BigInt(F.debugId[2 * f]);
+    if (id >= (1n << 63n)) id -= (1n << 64n);
+    return { node: ms.name, face: f, debugId: id.toString(), short: F.short[f] !== 0xFFFFFFFF ? str[F.short[f]] : null,
+             name: F.name[f] !== 0xFFFFFFFF ? str[F.name[f]] : null,
+             color: [F.color[3 * f], F.color[3 * f + 1], F.color[3 * f + 2]] };
+  }
+  return null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Управление
+// ─────────────────────────────────────────────────────────────────────────────
+var drag = null, pointers = {};
+function beginInteract() { interacting = true; clearTimeout(idleTimer); }
+function endInteract() {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(function () { interacting = false; requestRender(); }, REFINE_MS);
+}
+function orbitParamsFromScene() {
+  if (!C.sceneM) return;
+  C.sceneM = null;                                                 // дальше — орбита (без крена)
+}
+host.addEventListener('pointerdown', function (e) {
+  if (!model) return;
+  host.setPointerCapture(e.pointerId); pointers[e.pointerId] = [e.clientX, e.clientY];
+  drag = { x: e.clientX, y: e.clientY, button: e.button, shift: e.shiftKey };
+  orbitParamsFromScene(); beginInteract();
+});
+host.addEventListener('pointermove', function (e) {
+  if (!model) return;
+  if (!drag) { hover(e); return; }
+  var ids = Object.keys(pointers);
+  var prev = pointers[e.pointerId]; pointers[e.pointerId] = [e.clientX, e.clientY];
+  if (ids.length >= 2 && prev) {                                    // два пальца: щипок — зум, сдвиг — панорама
+    var a = pointers[ids[0]], b = pointers[ids[1]];
+    var d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (drag.pinch) { zoomBy(drag.pinch / Math.max(d, 1)); }
+    drag.pinch = d; requestRender(); stateChanged(); return;
+  }
+  var dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  var G = frameGeom();
+  if (drag.button === 1 || drag.button === 2 || drag.shift) {
+    var iv = inv(viewMatrix()), right = [iv[0], iv[1], iv[2]], up = [iv[4], iv[5], iv[6]];
+    var k = (C.ortho ? C.height : 2 * C.dist * Math.tan(C.fov / 2)) / G.H;
+    C.target = add(C.target, add(scl(right, -dx * k), scl(up, dy * k)));
+  } else {
+    C.yaw -= dx * 0.008; C.pitch = Math.max(-1.55, Math.min(1.55, C.pitch + dy * 0.008));
+  }
+  requestRender(); stateChanged();
+});
+function endDrag(e) { delete pointers[e.pointerId]; if (!Object.keys(pointers).length) { drag = null; endInteract(); } }
+host.addEventListener('pointerup', endDrag); host.addEventListener('pointercancel', endDrag);
+host.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+function zoomBy(f) {
+  if (C.ortho) C.height = Math.max(1e-6, C.height * f); else C.dist = Math.max(model.radius * 1e-4, C.dist * f);
+}
+host.addEventListener('wheel', function (e) {
+  if (!wheel || !model) return;
+  e.preventDefault(); orbitParamsFromScene(); beginInteract();
+  zoomBy(Math.exp(e.deltaY * 0.0015)); requestRender(); stateChanged(); endInteract();
+}, { passive: false });
+host.addEventListener('dblclick', function () { if (model) { fitAll(); } });
+var hoverTimer = 0;
+function hover(e) {
+  if (layout !== 'panel' || S.mode !== 'markup' || !R || !R.target) { $('tip').style.display = 'none'; return; }
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(function () {
+    var r = canvas.getBoundingClientRect(), T = R.target;
+    var info = pickAt((e.clientX - r.left) / r.width * T.w, (e.clientY - r.top) / r.height * T.h);
+    var tip = $('tip');
+    if (!info) { tip.style.display = 'none'; return; }
+    tip.textContent = (info.short || '') + '  ' + (info.name || '') + '  #' + info.debugId;
+    tip.style.left = (e.clientX + 12) + 'px'; tip.style.top = (e.clientY + 12) + 'px'; tip.style.display = 'block';
+  }, 60);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Панель (только крупный вид), строка состояния, сообщения
+// ─────────────────────────────────────────────────────────────────────────────
+function showMsg(s) { var m = $('msg'); m.textContent = s; m.style.display = s ? 'flex' : 'none'; }
+function buildBar() {
+  var bar = $('bar'); bar.innerHTML = '';
+  function btn(label, on, fn) { var b = document.createElement('button'); b.textContent = label; if (on) b.className = 'on';
+    b.onclick = function () { fn(); buildBar(); requestRender(); stateChanged(); }; bar.appendChild(b); return b; }
+  ['wire', 'flat', 'smooth', 'hq', 'markup'].forEach(function (m) { btn(t(m), S.mode === m, function () { S.mode = m; }); });
+  var sp = document.createElement('span'); sp.className = 'sep'; bar.appendChild(sp);
+  btn(t('shadows'), S.shadows, function () { S.shadows = !S.shadows; });
+  btn(t('edges'), S.edges || S.mode === 'wire', function () { S.edges = !S.edges; });
+  btn(t('diag'), S.diag, function () { S.diag = !S.diag; });
+  btn(t('hard'), S.hard, function () { S.hard = !S.hard; });
+  btn(t('sil'), S.sil, function () { S.sil = !S.sil; });
+  if (S.mode === 'wire') btn(t('xray'), S.xray, function () { S.xray = !S.xray; });
+  var sel = document.createElement('select');
+  ['low', 'medium', 'high'].forEach(function (k) { var o = document.createElement('option'); o.value = k; o.textContent = t(k);
+    if (S.quality === k) o.selected = true; sel.appendChild(o); });
+  sel.onchange = function () { S.quality = sel.value; requestRender(); stateChanged(); }; bar.appendChild(sel);
+  if (S.mode === 'markup') {
+    var lv = document.createElement('select');
+    ['face', 'surface', 'node'].forEach(function (k) { var o = document.createElement('option'); o.value = k; o.textContent = t(k);
+      if (S.level === k) o.selected = true; lv.appendChild(o); });
+    lv.onchange = function () { S.level = lv.value; requestRender(); stateChanged(); }; bar.appendChild(lv);
+  }
+  btn(t('reset'), false, function () { if (model) { C = cameraFromScene(); } });
+  btn(t('fit'), false, function () { if (model) fitAll(); });
+  if (!window.viewer) btn(t('open'), false, function () { $('file').click(); });
+}
+function status() {
+  if (layout !== 'panel' || !model) return;
+  var L = (model.ext.lights || []).length, r = model.ext.report;
+  var parts = [Math.round(model.tris) + ' ' + t('tris'), model.edges + ' ' + t('edgesN'), L + ' ' + t('lights'),
+               (R && R.target ? R.target.w + '×' + R.target.h : ''), fps ? Math.round(fps) + ' ' + t('fps') : ''];
+  $('status').textContent = parts.filter(Boolean).join('   ');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Состояние наружу и внутрь
+// ─────────────────────────────────────────────────────────────────────────────
+var stTimer = 0;
+function getState() {
+  var s = JSON.parse(JSON.stringify(S));
+  if (C) s.cam = C.sceneM ? { scene: true } : { t: C.target, yaw: C.yaw, pitch: C.pitch, dist: C.dist, h: C.height };
+  return s;
+}
+function setState(s) {
+  if (!s || typeof s !== 'object') return;
+  ['mode', 'shadows', 'edges', 'diag', 'hard', 'sil', 'xray', 'fxaa', 'quality', 'scale', 'level'].forEach(function (k) {
+    if (s[k] !== undefined) S[k] = s[k];
+  });
+  if (!QUALITY[S.quality]) S.quality = 'medium';
+  if (['wire', 'flat', 'smooth', 'hq', 'markup'].indexOf(S.mode) < 0) S.mode = 'hq';
+  S.cam = s.cam || null;
+  applyCam();
+  buildBar(); requestRender();
+  if (!gl && fallback.img) showFallback();
+}
+function applyCam() {
+  if (!model || !C || !S.cam || S.cam.scene) return;
+  var c = S.cam;
+  if (Array.isArray(c.t) && c.t.length === 3) { C.sceneM = null; C.target = c.t.map(Number); }
+  if (isFinite(c.yaw)) C.yaw = +c.yaw; if (isFinite(c.pitch)) C.pitch = +c.pitch;
+  if (isFinite(c.dist) && c.dist > 0) C.dist = +c.dist; if (isFinite(c.h) && c.h > 0) C.height = +c.h;
+}
+function stateChanged() {
+  clearTimeout(stTimer);
+  stTimer = setTimeout(function () {
+    var s = getState();
+    if (window.viewer && typeof window.viewer.setState === 'function') { try { window.viewer.setState(s); } catch (e) {} }
+    listeners.forEach(function (fn) { try { fn(s); } catch (e) {} });
+  }, 250);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Загрузка
+// ─────────────────────────────────────────────────────────────────────────────
+function load(buf) {
+  return new Promise(function (resolve, reject) {
+    try {
+      if (buf && buf.buffer instanceof ArrayBuffer && !(buf instanceof ArrayBuffer))
+        buf = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+      var mdl = buildModel(buf);
+      if (!initGL()) { model = null; showFallback().then(function (ok) { resolve({ fallback: ok }); }); return; }
+      if (R) disposeModel();
+      model = mdl; showMsg('');
+      uploadModel();
+      C = cameraFromScene(); applyCam();
+      // текстуры материалов — до первого кадра (картинки декодируются асинхронно)
+      (model.materials || []).forEach(function (m) {
+        var p = m.pbrMetallicRoughness || {};
+        [[p.baseColorTexture, true], [p.metallicRoughnessTexture, false], [m.normalTexture, false], [m.emissiveTexture, true]]
+          .forEach(function (x) { if (x[0]) R.texOf(x[0].index, x[1]); });
+      });
+      var mine = model;
+      Promise.all(R.pending).then(function () {
+        if (model !== mine) return;
+        ensureTarget(true);
+        draw(); buildBar();
+        resolve({ tris: model.tris, edges: model.edges, faces: model.faceTotal });
+      });
+    } catch (e) {
+      showMsg(t('bad') + (e && e.message ? e.message : e)); reject(e);
+    }
+  });
+}
+function disposeModel() {
+  // контекст тот же: ресурсы старой модели отпускает сборщик вместе с объектами; цели — явно
+  if (R && R.target) freeTarget(R.target);
+  if (R) R.shadows.forEach(function (s) { gl.deleteTexture(s.tex); gl.deleteFramebuffer(s.fb); });
+  R = null;
+}
+$('file').addEventListener('change', function (e) {
+  var f = e.target.files && e.target.files[0]; if (!f) return;
+  f.arrayBuffer().then(load).catch(function () {});
+});
+document.addEventListener('dragover', function (e) { e.preventDefault(); $('drop').style.display = 'block'; });
+document.addEventListener('dragleave', function () { $('drop').style.display = 'none'; });
+document.addEventListener('drop', function (e) {
+  e.preventDefault(); $('drop').style.display = 'none';
+  var f = e.dataTransfer.files && e.dataTransfer.files[0]; if (f) f.arrayBuffer().then(load).catch(function () {});
+});
+window.addEventListener('message', function (e) {
+  var d = e.data; if (d && d.glb instanceof ArrayBuffer) load(d.glb).catch(function () {});
+});
+window.addEventListener('resize', function () { requestRender(); });
+document.addEventListener('visibilitychange', function () { if (!document.hidden) requestRender(); });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Внешний вход (ТЗ_ПРОСМОТРЩИК §1.3а)
+// ─────────────────────────────────────────────────────────────────────────────
+var api = {
+  load: load,
+  getState: getState,
+  setState: setState,
+  onState: function (fn) { if (typeof fn === 'function') listeners.push(fn); },
+  configure: function (o) {
+    o = o || {};
+    if (o.wheel !== undefined) wheel = !!o.wheel;
+    if (o.fixedSize !== undefined) fixedSize = o.fixedSize;
+    if (o.fallback !== undefined) fallback.kind = o.fallback === 'message' ? 'message' : 'image';
+    if (Array.isArray(o.fallbackSize) && o.fallbackSize.length === 2) fallback.size = [Math.max(1, o.fallbackSize[0] | 0), Math.max(1, o.fallbackSize[1] | 0)];
+    if (typeof o.requestImage === 'function') fallback.request = o.requestImage;
+    if (o.noWebGL !== undefined) fallback.noGL = !!o.noWebGL;          // проверка запасного пути
+    requestRender();
+  },
+  setLanguage: function (l) { lang = TEXT[l] ? l : 'ru'; document.documentElement.lang = lang; buildBar(); status();
+    if (!gl && $('msg').style.display === 'flex') showMsg(t('nogl')); },
+  setTheme: function (th) { theme = th === 'light' ? 'light' : 'dark'; document.documentElement.dataset.theme = theme; requestRender(); },
+  setLayout: function (l) { layout = l === 'feed' ? 'feed' : 'panel'; document.body.dataset.layout = layout; $('tip').style.display = 'none';
+    buildBar(); status(); },
+  setViewport: function (v) {
+    v = v || {};
+    if (v.rect) vp.rect = { x: +v.rect.x || 0, y: +v.rect.y || 0, w: +v.rect.w || +v.rect.width || 0, h: +v.rect.h || +v.rect.height || 0 };
+    if (v.scale) vp.scale = +v.scale;
+    if (v.visible !== undefined) vp.visible = !!v.visible;
+    if (v.gesture !== undefined) vp.gesture = !!v.gesture;
+    requestRender();
+  },
+  fit: function () { if (model) fitAll(); },
+  // для гейтов и для хоста: кадр сейчас (RGBA сверху вниз) и выбор грани в пикселе буфера
+  renderNow: function () {
+    if (!model) return null;
+    interacting = false; draw();
+    var T = R.target, px = new Uint8Array(T.w * T.h * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.resolve); gl.readPixels(0, 0, T.w, T.h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    var out = new Uint8Array(px.length), row = T.w * 4;
+    for (var y = 0; y < T.h; y++) out.set(px.subarray((T.h - 1 - y) * row, (T.h - y) * row), y * row);
+    return { width: T.w, height: T.h, rgba: out };
+  },
+  pickAt: pickAt,
+  info: function () { return model ? { tris: model.tris, edges: model.edges, faces: model.faceTotal,
+                                         lights: (model.ext.lights || []).length, report: model.ext.report || null,
+                                         buffer: R && R.target ? [R.target.w, R.target.h] : null } : null; },
+  layout: function () { return layout; }
+};
+window.micro3dViewer = api;
+
+// встраивание: интерфейс системы (window.viewer) — восстановление состояния и геометрия слота
+if (window.viewer && typeof window.viewer.on === 'function') {
+  try {
+    window.viewer.on('restore', function (s) { setState(s); });
+    window.viewer.on('viewport', function (v) { api.setViewport(v); });
+  } catch (e) {}
+}
+buildBar();
+if (!document.createElement('canvas').getContext('webgl2')) showMsg(t('nogl'));
+else if (!window.viewer) showMsg(t('drop'));
+})();
+</script>
+</body>
+</html>

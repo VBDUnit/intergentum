@@ -45,6 +45,7 @@ CASES = {
                  ['@pdf', '@png', '@text', '@two_docs', '@empty_binary', '@zip', '@empty_set']),
     'pdf': (['@pdf', '@pdf_gost', '@pdf_set', '@pdf', '@pdf_gost'],
             ['@docx', '@two_pdfs', '@png', '@text', '@text_pdf', '@empty_set']),
+    'result_files': (['@docx', '@pdf', '@png', '@two_docs', '@zip'], ['@text', '@empty_binary', '@empty_set', '', 'abc']),
     'pdfs': (['@pdf', '@pdf_set', '@two_pdfs', '@pdfs16', '@pdf_twice'],
              ['@pdfs17', '@pdf_docx', '@docx', '@text', '@empty_set', '@png']),
     'convert_source': (['@docx', '@pdf', '@xlsx', '@markdown_text', '@markdown_binary', '@html_binary',
@@ -191,6 +192,7 @@ KIND = {
     ('get_alive_parent_id', 'agents'): 'flag', ('get_alive_parent_id', 'tools'): 'flag',
     ('send_message', 'target_activity_id'): 'target', ('send_message', 'text'): 'message',
     ('create_document', 'content'): 'content', ('create_document_gost', 'content'): 'content',
+    ('finish_task', 'attachments'): 'result_files',
 }
 PAGES_A = {'read_document', 'extract_tables', 'search_document', 'render_pages', 'render_pages_overview'}
 DOCUMENT = PAGES_A | {'get_metadata', 'extract_images', 'render_page'}

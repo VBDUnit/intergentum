@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # autocompress: стенд — окно дамми записью оператора
-tz = "module_compress"
+area = "modules"                                  # graphics3d: просмотрщик сцены в окне (решения владельца 06.11)
+tz = "graphics3d"

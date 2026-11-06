@@ -15,25 +15,17 @@ CONCIERGE = os.path.join(SOURCE_DIR, '.roles', 'concierge.md')
 #: `modules/basic_tools/tools/deliver.py`, `parent.py`, `tree.py`, `modules/inference/tools/finish_task.py`,
 #: `modules/gui/tools/ask_user.py`).
 EXPECTED = {
-    'create_agent': {'role', 'task', 'attachments', 'additional_roles'},
-    'create_agent_room': {'role', 'task', 'attachments', 'additional_roles', 'isolation'},
+    # Раскладка 05.11: консьерж создаёт роли из списка, отдаёт вложения только worker и reviewer; файлы — навыком
+    # `files`; `create_agent_room` снят; долгие тулы — через `run_in_background`.
+    'create_agent': {'role', 'task', 'attachments'},
     'send_message': {'target_activity_id', 'text', 'chunks', 'variants'},
     'list_descendants': {'max_generations', 'agents', 'tools', 'rooms'},
     'ask_user': {'question', 'variants'},
+    'run_in_background': set(),
     'finish_task': {'answer'},
     # Статичные графы (письма модуля графов 02.11–03.11): навык и сам тул.
     'load_skill': {'skill_name'},
     'static_graph': {'graph', 'task'},
-    # Файлы — только рабочая папка и виртуальные носители (решение владельца 03.11); набор консьержа урезан
-    # (ТЗ контракта вызова §7): напоминаний, каталогов, дерева, двоичного чтения, правки диффом, переноса и списка
-    # виртуальных дисков у него нет.
-    'list_dir': {'path', 'files', 'folders', 'max_depth', 'filter', 'max_entries', 'format', 'context'},
-    'get_file_info': {'path', 'format', 'context'},
-    'read_file': {'path', 'max_len', 'line_numbers', 'context', 'stamp', 'encoding'},
-    'write_file': {'path', 'text', 'expect', 'encoding'},
-    'write_binary_file': {'path', 'content', 'expect'},
-    'copy_file': {'source', 'destination', 'overwrite'},
-    'delete_file': {'path', 'recursive'},
 }
 #: Утверждения модулей, которых этот стенд не грузит (графы, файлы): такие деревья строго, со всеми модулями и на примерах, проверяет
 #: стенд прав (`tests/stand/rights/scenario_stock_rights.py`).
@@ -58,7 +50,7 @@ class ConciergeRoleTest(RolesStandCase):
     async def test_rights_cover_every_argument_of_the_tools(self):
         rights = {right['tool']: set(right.get('arguments', {})) for right in self.role().tools}
         self.assertEqual(rights, EXPECTED)
-        for tool in ('create_agent', 'create_agent_room'):
+        for tool in ('create_agent',):
             self.assertFalse(rights[tool] & NOT_GIVEN, 'модель субагентам консьерж не выбирает')
 
     async def test_every_constraint_is_a_tree_of_the_kernel(self):
@@ -114,7 +106,8 @@ class StockProseTest(RolesStandCase):
 
     async def test_concierge_knows_the_world(self):
         prose = self.prose(CONCIERGE)
-        for line in (END_OF_TURN, SENDER, MOUNTS, '## Status', '## Evidence', '## Artifacts'):
+        # лентовые точки (MOUNTS) — в навыке `files`, не в роли: файловых тулов у консьержа нет (раскладка 05.11)
+        for line in (END_OF_TURN, SENDER, '## Status', '## Evidence', '## Artifacts'):
             self.assertIn(line, prose)
         for key in OLD_REPORT_KEYS:
             self.assertNotIn(key, prose)

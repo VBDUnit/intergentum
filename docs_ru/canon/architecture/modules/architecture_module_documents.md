@@ -968,9 +968,9 @@ svg в pdf            svgtopdf (ряд XtoY: pdftoppm/pdftotext)
 
 **Роль решает, какие скиллы выдать.**
 
-### `.roles` — роль работы с документами
+### `.roles` — ролей у модуля нет **[🔧 v26.182: решения владельца 05.11]**
 
-Пакет прав на `read_document`/`extract_tables`/`get_metadata` (чтение) + опционально создание/правку. ⚠ **Состав — после устаканивания тулов (§18).**
+Тулы — навыками модуля (`.skills`): **`documents-reading`** — `read_document`, `extract_tables`, `get_metadata`, `search_document`, `extract_images`, `render_page`, `render_pages`, `render_pages_overview`, `read_qr`; **`documents-making`** — `create_document`, `create_document_gost`, `convert_document`, `edit_document`, `add_office_chart`, `add_office_shape`, `plot_chart`, `plot_3d`, `plot_stat`, `render_formula`, `generate_qr`, `generate_barcode`, `merge_pdf`, `split_pdf`, `render_pages_overview`. Права генерирует `tools/rights_trees/documents.py`. Делает работу `worker`, читает и проверяет — `reviewer` (модуль ролей).
 
 ---
 

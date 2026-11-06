@@ -25,6 +25,18 @@ class EffectorExecutionError(MultimodalError):
     результат не сходится с паспортом, исполнение в пуле упало (текст — из воркера)."""
 
 
+class EffectorInputError(EffectorExecutionError):
+    """Штатный отказ тела эффектора по вине входа (письмо сессии модулей 05.11, решение владельца 06.11): эффектор цел,
+    вход негодный — битый файл, в сцене нет камеры с таким именем, неверный пароль архива. Бросает тело; граница тела
+    не докладывает его как поломку `effector_error`, оповещения нет — решает вызывающий (тул отвечает агенту или
+    бросает свой `ToolFailedError`). Из пула и цепочки доезжает своим видом; `text` — ровно текст тела, без префиксов
+    и трассы воркера; имя эффектора — заметкой. Наследник ошибки исполнения: кто ловит общую — ловит и эту."""
+
+    def __init__(self, text):
+        self.text = str(text)
+        super().__init__(self.text)
+
+
 class SyncAttemptRefusedError(MultimodalError):
     """Синхронная попытка не удалась (вердикт архитектора, заход 1.11г): синхронному телу нужно тело чанка, а его нет
     в памяти — как у синхронной попытки чтения чанка. При «попытаться синхронно» это штатное «не удалось»
@@ -44,6 +56,18 @@ class EffectorChainError(MultimodalError):
 
 class EffectorRouteError(MultimodalError, LookupError):
     """Маршрута нет (в пределах шагов, с флагами и синхронностью вызова) или закреплённый маршрут невозможен."""
+
+
+def is_input_error(error):
+    """Ошибка задачи пула — отказ тела по вине входа: вид узнаётся по имени типа, как отказ синхронной попытки."""
+    return getattr(error, 'type_name', None) == EffectorInputError.__name__
+
+
+def input_error(effector, error):
+    """Отказ по вине входа из пула → тот же вид вызывающему: ровно текст тела, имя эффектора — заметкой."""
+    failure = EffectorInputError(error.text)
+    failure.add_note(f'эффектор «{effector.name}»')
+    return failure
 
 
 def cleanup_failed(error, failure):
