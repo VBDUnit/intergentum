@@ -21,10 +21,12 @@ markdown'ом — своя либа модуля `html_to_md` (поставка 
 
 Вход — текстовый чанк (страница, раскодированная модулем скачивания) или бинарный (файл с диска; кодировку либа
 определяет сама). Выход — один текстовый чанк `text/markdown`; основное содержимое не выделилось — всё тело страницы;
-пусто и там — пустой выход."""
+пусто и там — пустой выход. Страница переадресует (поставка либы 0.5.0, письмо 06.11) — на чанке мета
+`redirect_url` с адресом (текста может не быть — тогда чанк пустой, но несёт адрес)."""
 import dataclasses
 
 from kernel.entities.chunks import TextChunk
+from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import EXECUTION_POOL_ONLY, AsyncSingleShotSession, Converter, Field
 
 HTML = 'text/html'
@@ -33,6 +35,10 @@ MARKDOWN = 'text/markdown'
 #: Предел времени в худшем случае (арх 043): либа — около 50 мкс на элемент (письмо сессии либы 03.11), страница в
 #: 32 МБ на пределе входа либы — порядка минуты на типовой машине.
 EXTRACT_DURATION = 119.0
+#: Адрес, куда страница переадресует (`Result.redirect_url` либы 0.5.0: `meta refresh`; у страницы без текста ещё
+#: `canonical` / `og:url` на другой сайт или путь и простая переадресация скриптом) — полулокальная мета модуля на
+#: чанке результата; `fetch` показывает агенту плашкой (`extract.py`).
+REDIRECT_KEY = 'redirect_url'
 KEEP = 'keep'
 DROP = 'drop'
 
@@ -50,14 +56,19 @@ class HtmlExtractSession(AsyncSingleShotSession):
                                             max_images=max(0, int(parameters['max_images'])))
         hint = parameters['encoding'] or None
         result = html_to_md.extract(source, base_url=parameters['base_url'], options=options, encoding_hint=hint)
+        redirect = result.redirect_url
         if not result.markdown.strip():
             # Основное содержимое не выделилось (короткая страница, заглушка SPA) — всё тело страницы: слово лучше,
             # чем пустой ответ (`extract_main=False` — режим либы «весь <body>»).
             options = dataclasses.replace(options, extract_main=False)
             result = html_to_md.extract(source, base_url=parameters['base_url'], options=options, encoding_hint=hint)
-        if not result.markdown.strip():
+            redirect = redirect or result.redirect_url
+        if not result.markdown.strip() and not redirect:
             return []
-        return [TextChunk(result.markdown, type_hint=MARKDOWN)]
+        chunk = TextChunk(result.markdown if result.markdown.strip() else '', type_hint=MARKDOWN)
+        if redirect:
+            chunk.meta.set(AREA_SEMILOCAL, REDIRECT_KEY, redirect)
+        return [chunk]
 
 
 def effectors(normalize, max_images):

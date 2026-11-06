@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "html_to_md"
-version = "0.4.1"
-source_repo = "поставка html_to_md 0.4.1, 04.11"
+version = "0.5.0"
+source_repo = "поставка html_to_md 0.5.0, 06.11 (Result.redirect_url — адрес переадресации)"
 source_commit = ""
 status = ""
 mirrors = []

@@ -18,6 +18,7 @@ from ._encoding import DecodedText, detect_and_decode
 from ._extract import _count_words, select_content
 from ._images import build_image_catalog, ImageDownloader
 from ._meta import extract_metadata
+from ._redirect import EMPTY_PAGE_WORDS, find_redirect
 from ._render import Renderer, build_front_matter
 from ._safe import clean_text
 from ._util import absolutize
@@ -120,10 +121,15 @@ def run_extract(source: "str | bytes", base_url: str, opt: ExtractOptions,
     try:
         tree = DOMBuilder(text, max_depth=opt.max_dom_depth, max_nodes=opt.max_dom_nodes,
                           max_attr_chars=opt.max_attr_chars).build()
-    except DomBuildError:
-        # Пустой/не-HTML контент → Result(markdown='', warning EMPTY_CONTENT)
+    except DomBuildError as exc:
+        # Пустой/не-HTML контент → Result(markdown='', warning EMPTY_CONTENT). Разобранное
+        # дерево (если было) — только чтобы найти адрес переадресации: это ровно такие страницы.
         all_warnings.append(Warning("EMPTY_CONTENT", "документ пуст или не HTML"))
+        partial = getattr(exc, "partial", None)
+        redirect = (find_redirect(partial, _effective_base(partial, base_url), base_url, True)
+                    if partial is not None else "")
         return Result(
+            redirect_url=redirect,
             markdown="",
             metadata=Metadata(),
             images=[],
@@ -167,6 +173,7 @@ def run_extract(source: "str | bytes", base_url: str, opt: ExtractOptions,
         # Нет body — пустой результат
         all_warnings.append(Warning("EMPTY_CONTENT", "нет <body> в документе"))
         return Result(
+            redirect_url=find_redirect(tree, base_url, doc_url, True),
             markdown="",
             metadata=meta,
             images=[],
@@ -244,12 +251,17 @@ def run_extract(source: "str | bytes", base_url: str, opt: ExtractOptions,
         html_bytes=html_bytes,
     )
 
+    # Переадресация (0.5.0): refresh — всегда; canonical/og:url/скрипт — только если
+    # основного текста нет (меньше EMPTY_PAGE_WORDS слов в выделенном содержимом)
+    redirect = find_redirect(tree, base_url, doc_url, content_words < EMPTY_PAGE_WORDS)
+
     return Result(
         markdown=md,
         metadata=meta,
         images=catalog,
         stats=stats,
         warnings=all_warnings,
+        redirect_url=redirect,
     )
 
 
