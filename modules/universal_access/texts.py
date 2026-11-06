@@ -49,6 +49,13 @@ TEXTS = {
                      'en': '[the content type of {name} is not recognized — the content as is]'},
     'extract_failed': {'ru': '[извлечь {type} не удалось: {error} — содержимое как есть]',
                        'en': '[extracting {type} failed: {error} — the content as is]'},
+    'cannot_unpack': {'ru': '[сервер прислал тело сжатым ({encoding}), распаковать нечем — {name} как есть]',
+                      'en': '[the server sent the body compressed ({encoding}), there is nothing to unpack it with — '
+                            '{name} as is]'},
+    'no_text': {'ru': '[текста нет: из {type} ничего не извлечено — у веб-страницы это обычно страница на скрипте или '
+                      'переадресация; содержимого здесь нет]',
+                'en': '[no text: nothing was extracted from {type} — for a web page this usually means a page built by '
+                      'a script or a redirect; there is no content here]'},
 
     # --- лимиты ---
     'cut': {'ru': '[урезано: лимит {limit}]', 'en': '[cut: limit {limit}]'},

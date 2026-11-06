@@ -88,6 +88,11 @@ class CalculateTest(TyphonStandCase):
         self.assertTrue(all('слишком много' in t or 'too much' in t for t in texts), texts)
         self.assertLessEqual(len(stopped), 2)
 
+    async def test_script_error_names_line_and_column(self):
+        text = self.text_of(await self.answer('calculate', expression='x = 1\ny = x +* 2'))
+        self.assertIn('line 2, column ', text)
+        self.assertNotIn('line 2: ', text)
+
     async def test_inputs_arrive_as_variables(self):
         # Письмо сессии графов 02.11: входы — YAML-словарём, ключи — переменные кода.
         final = await self.answer('calculate', expression='x * 2', inputs='x: 21')

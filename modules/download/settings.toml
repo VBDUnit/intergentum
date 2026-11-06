@@ -44,8 +44,8 @@ flush_bytes = 262144
 #@ title = { ru = "Срок буфера, с", en = "Buffer deadline, s" }
 #@ default = 2
 flush_seconds = 2
-#@ title = { ru = "Потолок без сжатия, байт", en = "Ceiling without compression, bytes" }
-#@ help = { ru = "Больше — обрезка с плашкой, если сжатия нет или оно выключено.", en = "Beyond it the content is cut with a notice when there is no compression or it is off." }
+#@ title = { ru = "Текстом без сжатия, байт", en = "As text without compression, bytes" }
+#@ help = { ru = "Текст длиннее отдаётся целиком вложением, если сжатия нет, оно выключено или не удалось.", en = "Longer text is given whole as an attachment when there is no compression, it is off or it failed." }
 #@ default = 16384
 max_bytes_no_compress = 16384
 #@ title = { ru = "Жёсткий потолок, байт", en = "Hard ceiling, bytes" }

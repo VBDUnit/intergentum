@@ -50,6 +50,10 @@ TEXTS = {
     'reason_not_newer': {'ru': 'на сервере не новее', 'en': 'the server has no newer one'},
     'done': {'ru': 'скачано: {path} — {size} байт; {how}; {seconds} с.',
              'en': 'downloaded: {path} — {size} bytes; {how}; {seconds} s.'},
+    'saved_encoded': {'ru': 'Сервер прислал тело сжатым ({encoding}) — файл сохранён как есть; прочитать — тулом open '
+                            'или fetch с путём файла.',
+                      'en': 'The server sent the body compressed ({encoding}) — the file is saved as is; to read it, '
+                            'use the tool open or fetch with the file path.'},
     'how_fresh': {'ru': 'скачано с начала', 'en': 'downloaded from the start'},
     'how_resumed': {'ru': 'докачано с {offset} байт', 'en': 'resumed from {offset} bytes'},
     'how_restarted': {'ru': 'докачка не срослась — скачано заново', 'en': 'resume did not fit — downloaded anew'},
@@ -82,12 +86,25 @@ TEXTS = {
                      'en': '[end of the content from the external source {url}]'},
     'plank_truncated': {'ru': '[содержимое обрезано: превышен порог {limit} байт]',
                         'en': '[the content is cut: the threshold of {limit} bytes is exceeded]'},
-    'plank_no_local': {'ru': '[содержимое обрезано до {limit} байт: нет локальной модели для сжатия]',
-                       'en': '[the content is cut to {limit} bytes: there is no local model to compress it]'},
-    'plank_vanished': {'ru': '[содержимое обрезано до {limit} байт: модуль сжатия стал недоступен]',
-                       'en': '[the content is cut to {limit} bytes: the compression module became unavailable]'},
-    'plank_not_compressed': {'ru': '[содержимое обрезано до {limit} байт: сжать не удалось]',
-                             'en': '[the content is cut to {limit} bytes: compression did not succeed]'},
+    'plank_attached': {'ru': '[текст длиннее {limit} байт — отдан целиком вложением {name}; прочитать его текстом — '
+                             'тулом open или fetch с этим именем]',
+                       'en': '[the text is longer than {limit} bytes — it is given whole as the attachment {name}; to '
+                             'read it as text, use the tool open or fetch with this name]'},
+    'plank_encoded': {'ru': '[сервер прислал тело сжатым ({encoding}) — отдано как есть вложением {name}; прочитать — '
+                            'тулом open или fetch с этим именем]',
+                      'en': '[the server sent the body compressed ({encoding}) — it is given as is as the attachment '
+                            '{name}; to read it, use the tool open or fetch with this name]'},
+    'plank_binary_text': {'ru': '[сервер назвал тело текстом ({type}), но в нём двоичные байты — отдано вложением '
+                                '{name}]',
+                          'en': '[the server called the body text ({type}), but it holds binary bytes — it is given '
+                                'as the attachment {name}]'},
+    'plank_no_compress_module': {'ru': '[сжать нечем: модуля сжатия нет]',
+                                 'en': '[nothing to compress with: there is no compression module]'},
+    'plank_no_local': {'ru': '[сжать нечем: нет локальной модели]',
+                       'en': '[nothing to compress with: there is no local model]'},
+    'plank_vanished': {'ru': '[сжать нечем: модуль сжатия стал недоступен]',
+                       'en': '[nothing to compress with: the compression module became unavailable]'},
+    'plank_not_compressed': {'ru': '[сжать не удалось]', 'en': '[compression did not succeed]'},
     'plank_interrupted': {'ru': '[скачивание прервано: {error}]', 'en': '[the download was interrupted: {error}]'},
     'plank_empty': {'ru': '(пусто)', 'en': '(empty)'},
     'finished': {'ru': 'скачивание завершено: {size} байт', 'en': 'download finished: {size} bytes'},

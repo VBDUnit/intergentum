@@ -15,7 +15,9 @@ markdown'ом — своя либа модуля `html_to_md` (поставка 
 - `with_images` — оставлять ли в тексте ссылки на картинки страницы (`images_mode` `keep` / `drop`); сами картинки
   извлекатель не качает — в пуле нет актов;
 - `max_images` — потолок ссылок на картинки;
-- `base_url` — адрес страницы: относительные ссылки становятся абсолютными.
+- `base_url` — адрес страницы: относительные ссылки становятся абсолютными;
+- `encoding` — заголовок `Content-Type` сервера целиком (с `charset`; ТЗ починки `fetch` 06.11): кодировка байтов,
+  которую сервер назвал только в заголовке (`html_to_md.extract(encoding_hint=…)`; для текста не нужна).
 
 Вход — текстовый чанк (страница, раскодированная модулем скачивания) или бинарный (файл с диска; кодировку либа
 определяет сама). Выход — один текстовый чанк `text/markdown`; основное содержимое не выделилось — всё тело страницы;
@@ -46,12 +48,13 @@ class HtmlExtractSession(AsyncSingleShotSession):
             source = bytes(await input.read_all_async())
         options = html_to_md.ExtractOptions(images_mode=KEEP if parameters['with_images'] else DROP,
                                             max_images=max(0, int(parameters['max_images'])))
-        result = html_to_md.extract(source, base_url=parameters['base_url'], options=options)
+        hint = parameters['encoding'] or None
+        result = html_to_md.extract(source, base_url=parameters['base_url'], options=options, encoding_hint=hint)
         if not result.markdown.strip():
             # Основное содержимое не выделилось (короткая страница, заглушка SPA) — всё тело страницы: слово лучше,
             # чем пустой ответ (`extract_main=False` — режим либы «весь <body>»).
             options = dataclasses.replace(options, extract_main=False)
-            result = html_to_md.extract(source, base_url=parameters['base_url'], options=options)
+            result = html_to_md.extract(source, base_url=parameters['base_url'], options=options, encoding_hint=hint)
         if not result.markdown.strip():
             return []
         return [TextChunk(result.markdown, type_hint=MARKDOWN)]
@@ -60,7 +63,7 @@ class HtmlExtractSession(AsyncSingleShotSession):
 def effectors(normalize, max_images):
     """Паспорта извлекателя: HTML и XHTML, параметры по конвенции; `max_images` — умолчание из настроек модуля."""
     parameters = (Field('with_images', 'bool', default=False), Field('max_images', 'int', default=int(max_images)),
-                  Field('base_url', 'str', default=''))
+                  Field('base_url', 'str', default=''), Field('encoding', 'str', default=''))
     return [Converter(name=f'converter_{normalize(hint)}_extract', session=HtmlExtractSession,
                       pairs=((hint, MARKDOWN),), parameters=parameters, lossy=True, routable=False,
                       execution=EXECUTION_POOL_ONLY, cost=100, max_duration=EXTRACT_DURATION)

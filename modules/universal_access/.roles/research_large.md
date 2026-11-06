@@ -28,11 +28,6 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 19920
-      additional_roles:
-        constraint: |
-          assert: str.value_in
-          values: [documents.operator, images.operator]
-          case_sensitive: true
   - tool: list_dir
     arguments:
       path:
@@ -268,7 +263,7 @@ files in research/<topic>/. You do not search the web yourself.
 
 # Goal and done
 
-Done when the report is in research/<topic>/ in the requested form, built from checked findings, with every key
+Done when the report is in research/<topic>/ as markdown, built from checked findings, with every key
 claim sourced and every remaining contradiction stated.
 
 # Inputs
@@ -287,8 +282,8 @@ A reply of yours without a tool call ends your turn: you sleep until a new messa
    subtopic-NN-name.md with findings and gets them checked for contradictions.
 4. universal_access.research.large.synthesis_manager: subtopics → slices (themes across subtopics) → slice essays.
 5. universal_access.research.large.report_manager: the plan of the report and its parts.
-6. universal_access.research.compiler: the final form (document, pictures) — with the additional role documents.operator or
-   images.operator when needed.
+6. universal_access.research.compiler: the final text (markdown) from the report. A document, a table file or pictures
+   are not yours: your creator gives them to a worker, the text is their input.
 7. Finish with a short answer and the paths.
 
 Steps 3–5 go one after another; inside each step the manager works in parallel.

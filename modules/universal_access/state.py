@@ -8,14 +8,16 @@ SETTINGS = None
 #: Имена зарегистрированных тулов — снимаются в `unload` в обратном порядке.
 TOOLS = ()
 EFFECTORS = ()
+ASSERTIONS = ()
 
 
 def reset():
-    global CTX, SETTINGS, TOOLS, EFFECTORS
+    global CTX, SETTINGS, TOOLS, EFFECTORS, ASSERTIONS
     CTX = None
     SETTINGS = None
     TOOLS = ()
     EFFECTORS = ()
+    ASSERTIONS = ()
 
 
 def alive():

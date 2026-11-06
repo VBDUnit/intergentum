@@ -83,6 +83,7 @@ export const directorTexts = defineTexts('director', {
   bornAgent: { en: '{a} is born', ru: 'Родился {a}' },
   bornTool:  { en: 'The {a} tool is launched', ru: 'Запущен тул {a}' },
   solo:     { en: '{a} is at work', ru: '{a} — в работе' },
+  soloIdle: { en: '{a} is idle for now', ru: '{a} пока ничего не делает' },
   soloTool: { en: '{a} calls {tool}', ru: '{a} вызывает {tool}' },
   // тул агента задался вопросом к человеку (значок «вопрос» меты внимания — ask_user) и ждёт ответа
   ask:      { en: '{a} has a question and waits for the user to answer', ru: '{a} задался вопросом и ждёт ответа пользователя' },
