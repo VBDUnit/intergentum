@@ -75,7 +75,7 @@ SKILLS = {
                          FACADES['documents'], ('qrencode',)),
     'threed-modeling': ('graphics3d', 'threed', 'only',
                         {'scene_new', 'get_scene_info', 'get_viewport_screenshot', 'import_model', 'export_model'},
-                        FACADES['graphics3d'], COMMANDS['graphics3d']),
+                        FACADES['graphics3d'], ()),  # команда blender — заглушка без Python (--version/--help)
     'threed-looking': ('graphics3d', 'threed', 'only', {'get_scene_info', 'get_viewport_screenshot'}, (), ()),
 }
 LADDER = {'get_alive_parent_id', 'send_message', 'finish_task'}

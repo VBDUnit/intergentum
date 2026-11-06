@@ -125,7 +125,10 @@ Copy this checklist and tick items as you go:
 
 ## Verify
 
+- The scene text (`get_scene_info`) is the truth; a render only shows which name is where. A render and the text
+  disagree — render again from the same version before you say anything.
 - Every size you report is a number from `get_scene_info`, not an estimate from a picture.
+- Questions you put to a picture are yes-or-no ("is face F7 a through hole?"), never "what is wrong?".
 - Every object you name is in the tree; every face you name carries its label on a render you attached.
 
 ## Edge cases
