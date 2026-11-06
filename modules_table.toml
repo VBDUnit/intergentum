@@ -737,7 +737,7 @@ critical = false
 [graphs.files]
 ".gui/rights/graphs.yaml" = "6fa7a1babd01b375666891c1a399b7e2"
 ".gui/tool_views/node/view.toml" = "f4b265dc39459e3a520eea89a54c0c5f"
-".skills/how-to-make-static-graph/SKILL.md" = "bdce97de4bc07483c7bf9654320e1682"
+".skills/how-to-make-static-graph/SKILL.md" = "59610587f66e8d5bf9f4f25f1ab5fa92"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "assertions/graph.py" = "ea5d4f7ebd0c6eb79d6ad827358d3faa"
@@ -757,7 +757,7 @@ critical = false
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/edges.py" = "4945225862204f79ae305573d4c451fa"
 "tools/graph.py" = "a18d800dccf928d188e82aca30a4aac1"
-"tools/node.py" = "33d772aa0557d97efa370f3991333cf2"
+"tools/node.py" = "e2049fc1ebd91de4248e11d1624a25ed"
 
 [gui]
 critical = true
