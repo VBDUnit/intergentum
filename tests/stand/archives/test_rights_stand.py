@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Права ролей модуля архивов (`.roles/viewer.md`, `.roles/operator.md`) — настоящие ограничения (решение владельца
-02.11: «безобидных аргументов не бывает»; генератор — `tools/rights_trees/archives.py`).
+"""Права тулов модуля архивов, наборы `look` и `change` — настоящие ограничения (решение владельца 02.11: «безобидных
+аргументов не бывает»; генератор — `tools/rights_trees/archives.py`). В блок `tool-grants` навыка `archives-basics` их
+переносит генератор навыков (сверка — `tools/rights_trees/skills.py --check`); ролей модуль не держит (роли-операторы
+сняты 06.11).
 
 Стенд грузит модули архивов, файлов, базовых тулов и инференса (тулы прав и утверждения `archive.*`, `path.*`) и
-проверяет каждое право обеих ролей:
-- блок `tools:` ролей совпадает с генератором (руками не правится);
+проверяет каждое право обоих наборов:
 - `const.true` нет, каждое ограничение загружается строго (как его загрузит распознаватель), тул права существует;
 - по каждому аргументу — не меньше пяти легитимных значений проходят и не меньше пяти нелегитимных отвергаются, края —
   по своей стороне границы;
@@ -102,10 +103,8 @@ KIND = {('finish_task', 'attachments'): 'chunks', ('archive_extract', 'archive_p
 OWN_TESTS = {('send_message', 'target_activity_id')}
 
 
-def _rights(rel):
-    with open(os.path.join(ROOT, rel), encoding='utf-8') as stream:
-        text = stream.read()
-    return loads(text.split('\n---', 1)[0][3:])[0]['tools']
+def _rights(name):
+    return loads(generator.render(generator.TREES[name]))[0]['tools']
 
 
 def _fixture(name):
@@ -222,15 +221,10 @@ class ArchivesRightsStand(SnapshotsAsyncContractCase):
         self.assertIsNotNone(found, f'право на тул «{name}», которого нет в системе')
         return found[0]
 
-    def test_roles_match_the_generator(self):
-        for rel in generator.ROLES:
-            new, old = generator.rebuilt(rel)
-            self.assertEqual(new, old, f'{rel}: блок tools: разошёлся с tools/rights_trees/archives.py')
-
     async def test_every_right_is_a_real_constraint(self):
         problems = []
         checked = 0
-        for rel in generator.ROLES:
+        for rel in generator.TREES:
             for right in _rights(rel):
                 info = self.tool(right['tool'])
                 declared = {argument.name: argument for argument in info.arguments}

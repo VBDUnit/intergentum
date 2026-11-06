@@ -1,6 +1,6 @@
 # Реестр правил линтеров (генерируется `tools/registries/lint_rules.py`; руками не править)
 
-Правил: 74. Правило по файлу — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать. Правило по репозиторию целиком (`pause_aware_list_current`, `dangerous_assertion_in_rights`, `interroom_twin_in_rights`, `role_convention`, `duplicate_tool_right`, `silent_assertion_listed`) — с тестом на временном дереве.
+Правил: 75. Правило по файлу — с парой файлов `tests/lint/<id>/bad.py` и `good.py`: `bad` обязан сработать ровно на помеченных строках, `good` — промолчать. Правило по репозиторию целиком (`pause_aware_list_current`, `dangerous_assertion_in_rights`, `interroom_twin_in_rights`, `role_convention`, `duplicate_tool_right`, `unknown_role_or_skill_in_rights`, `silent_assertion_listed`) — с тестом на временном дереве.
 
 | Правило | Уровень | Области | Источник канона | Что запрещает |
 |---|---|---|---|---|
@@ -78,6 +78,7 @@
 | `sync_world_outside_provider` | ошибка | `sync/` | architecture_006_sync_primitives «Межпроцессный этаж» / вердикт по вопросу 6 второго ревью (мир — поставщиком) | сведения о мире (pid, живость процесса, жетон старта, часы heartbeat) примитив слоя спрашивает у поставщика World, данного при создании; прямые вопросы к ОС — только в sync/os_world.py и sync/processes.py |
 | `tests_outside_world` | ошибка | `tests/` | general-coding §13.3 п.3 (внешний мир и в тестах только через акты) / discipline_plate п.6 / ТЗ 1.15ж пакет 6.20 | прямой внешний мир в тесте: файлы, время, pid, окружение, процессы, случайность, сеть — только актами ядра либо помощниками из tests/_support/ (прямой внешний мир в tests/ живёт лишь в tests/_support/ и стендах tests/stand/; тесты не образец: копировать код из tests/ в ядро и модули запрещено) |
 | `third_party_import` | ошибка | `sync/`, `kernel/`, `kernel/acts/builtin/`, `modules/`, `modules/lib/`, `launch/`, `tools/`, `tests/` | architecture_060_modules §«зависимости» (сторонних пакетов не бывает) | сторонний импорт: зависимостей у системы ровно ноль — либа своя (папка lib/ модуля с LIB.toml) или её нет; чужие — только из перечня, разрешённого владельцем (tools/own_libs.py) |
+| `unknown_role_or_skill_in_rights` | ошибка | `modules/`, `modules/lib/` | решение владельца 06.11 (снос ролей-операторов): право на создание агента или графа и на load_skill перечисляет только роли и навыки, которые есть в репозитории; иначе модель зовёт пустоту | право перечисляет роль или навык, которых нет в репозитории |
 
 ## Узаконенные исключения областей
 

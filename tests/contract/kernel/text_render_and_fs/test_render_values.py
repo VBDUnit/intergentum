@@ -106,6 +106,10 @@ class NowTest(RenderContractCase):
                                '1791286205|2026-10-06')
         self.assertEqual(samples.CALLS, ['sys.time.local'])
 
+    def test_zone_is_the_utc_offset(self):
+        """Пояс — смещение от UTC (решение владельца 06.11: строка пояса в напоминаниях о времени)."""
+        self.assertEqual(render(self.kernel, 'UTC{{now.zone}}', options=WORLD), 'UTC+03:00')
+
     def test_weekday_in_english(self):
         options = dataclasses.replace(WORLD, language='en')
         self.assertEqual(render(self.kernel, '{{now.weekday}}', options=options), 'Tuesday')

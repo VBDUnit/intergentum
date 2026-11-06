@@ -5,7 +5,8 @@
 (длина, тип и кодировка, даты, `Content-Range`, `ETag`, `Content-Disposition`, хеши).
 
 Клиент `net` переадресации не проходит и тело не распаковывает (арх net §10): переадресации — здесь, до
-`[http].max_redirects`, только на `http(s)`; распаковку не просим (`Accept-Encoding: identity`). Модуль файлов знать не
+`[http].max_redirects`, только на `http(s)`; распаковку не просим (`Accept-Encoding: identity`); прислал сжатым — тело отдаётся как есть, способ сжатия
+— сведение `Head.encodings` (решение владельца 06.11: распаковывает читающий эффектором). Модуль файлов знать не
 нужно: это сеть. Имя файла сервера и сведения — чужие данные, они чистятся (`urls.clean_name`)."""
 import dataclasses
 import email.message
@@ -23,6 +24,8 @@ STREAM_FINISH = 'net.http_client.stream.finish'
 REDIRECTS = (301, 302, 303, 307, 308)
 #: Сервер не умеет `HEAD` (RFC 9110 §15.5.6, §15.6.2) — сведения берутся `GET` с диапазоном в один байт.
 HEAD_UNSUPPORTED = (405, 501)
+#: «Без сжатия» в `Content-Encoding` (RFC 9110 §8.4.1).
+IDENTITY = 'identity'
 #: Алгоритмы хешей заголовков (`Digest` RFC 3230, `Repr-Digest` RFC 9530, `Content-MD5` RFC 1864) → имя `hashlib`.
 HASH_NAMES = {'md5': 'md5', 'sha': 'sha1', 'sha-1': 'sha1', 'sha-256': 'sha256', 'sha-512': 'sha512',
               'sha256': 'sha256', 'sha512': 'sha512'}
@@ -78,6 +81,14 @@ class Head:
             return email.utils.parsedate_to_datetime(value)
         except (TypeError, ValueError, IndexError):
             return None
+
+    @property
+    def encodings(self):
+        """`Content-Encoding` → способы сжатия при передаче по порядку наложения, без `identity` (пусто — не сжато;
+        RFC 9110 §8.4). Тело модуль не распаковывает: отдаёт как прислано, способ сжатия — сведением сервера."""
+        value = self.get('content-encoding') or ''
+        return tuple(item for item in (part.strip().lower() for part in value.split(','))
+                     if item and item != IDENTITY)
 
     @property
     def etag(self):

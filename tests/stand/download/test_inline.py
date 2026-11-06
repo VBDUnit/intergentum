@@ -2,8 +2,9 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд `download_inline` (ТЗ §2.3, §4): текст и байты по `Content-Type`, плашки внешнего источника, буфер
 дописывания (дописываний меньше, чем порций сети), прогресс — вставками предпоследним, результат — последнее сообщение,
-слияние бинарных кусков в один чанк, обрезка с плашкой, сжатие аргументом `compress` (`false` / `only_local` / `true`),
-сжатие исчезло между проверками, сжатие не удалось, рестарт с очисткой после снимка.
+слияние бинарных кусков в один чанк, обрезка по потолку с плашкой, сжатие аргументом `compress` (`false` / `only_local` / `true`),
+сжатие исчезло между проверками, сжатие не удалось, рестарт с очисткой после снимка; текст сверх порога — вложением
+целиком, честный транспорт (сжатое при передаче — как есть, сведения сервера в мете; ТЗ починки `fetch` 06.11).
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
@@ -19,6 +20,10 @@ VANISHED = 'download.compress_vanished'
 
 def _texts(message):
     return [chunk.text for chunk in message.chunks if isinstance(chunk, TextChunk)]
+
+
+def _meta(chunk, name):
+    return chunk.meta.find_visible(name)[1]
 
 
 def _is_result(message):
@@ -104,19 +109,42 @@ class TextAndBytesTest(InlineCase):
 
 
 class LimitsAndCompressionTest(InlineCase):
-    async def test_false_cuts_with_a_plank(self):
-        data = b'a' * 20000
+    async def attachment(self, result, data, hint='text/plain'):
+        """Текст сверх порога — вложением целиком: один бинарный чанк с сырыми байтами, сведения сервера в мете."""
+        binary = [chunk for chunk in result.chunks if isinstance(chunk, BinaryChunk)]
+        self.assertEqual(len(binary), 1, _texts(result))
+        self.assertEqual(await self.body(binary[0]), data)
+        self.assertEqual(binary[0].type_hint, hint)
+        self.assertEqual(_meta(binary[0], 'content_type'), hint)
+        self.assertTrue(any(f'given whole as the attachment {binary[0].visible_name}' in text
+                            for text in _texts(result)), _texts(result))
+        return binary[0]
+
+    async def test_false_gives_long_text_as_an_attachment(self):
+        data = 'ж'.encode('utf-8') * 10000          # 20000 байт: порог пересекается на ходу
         self.serve(data=data, type='text/plain', piece=4096)
         _, result = await self.inline(compress='false')
-        texts = _texts(result)
-        self.assertEqual(len(texts[1]), 16384)
-        self.assertTrue(any('threshold of 16384 bytes' in text for text in texts), texts)
+        await self.attachment(result, data)
         self.assertEqual(self.compress.CALLS, [])
+        self.assertFalse(any('cut' in text for text in _texts(result)), _texts(result))
+
+    async def test_short_text_stays_text_with_server_facts(self):
+        self.serve(data=TEXT.encode('cp1251'), type='text/html; charset=windows-1251', piece=100)
+        _, result = await self.inline(compress='false')
+        self.assertEqual(_texts(result)[1], TEXT)
+        self.assertEqual(_meta(result.chunks[1], 'content_type'), 'text/html; charset=windows-1251')
+        self.assertIsNone(_meta(result.chunks[1], 'content_encoding'))
 
     async def test_max_bytes_argument_narrows(self):
         self.serve(data=b'b' * 5000, type='text/plain', piece=1000)
         _, result = await self.inline(compress='false', max_bytes='1000')
         self.assertEqual(len(_texts(result)[1]), 1000)
+
+    async def test_hard_ceiling_cuts_the_attachment(self):
+        self.serve(data=b'k' * 30000, type='text/plain', piece=4096)
+        _, result = await self.inline(compress='false', max_bytes='20000')
+        await self.attachment(result, b'k' * 20000)
+        self.assertTrue(any('threshold of 20000 bytes' in text for text in _texts(result)), _texts(result))
 
     async def test_true_compresses_with_context(self):
         data = b'c' * 50000
@@ -136,22 +164,20 @@ class LimitsAndCompressionTest(InlineCase):
         await self.inline(compress='only_local')
         self.assertEqual(self.compress.CALLS[0]['selector'], {'provider': 'home'})
 
-    async def test_only_local_without_local_model_cuts(self):
+    async def test_only_local_without_local_model_attaches(self):
         self.inference.PROVIDERS[:] = [{'name': 'cloudy', 'placement': 'cloud', 'default': True}]
         self.serve(data=b'e' * 30000, type='text/plain', piece=8192)
         _, result = await self.inline(compress='only_local')
         self.assertEqual(self.compress.CALLS, [])
-        texts = _texts(result)
-        self.assertEqual(len(texts[1]), 16384)
-        self.assertTrue(any('no local model' in text for text in texts), texts)
+        await self.attachment(result, b'e' * 30000)
+        self.assertTrue(any('no local model' in text for text in _texts(result)), _texts(result))
 
-    async def test_compression_failure_cuts(self):
+    async def test_compression_failure_attaches(self):
         self.compress.SUCCESS[0] = False
         self.serve(data=b'f' * 30000, type='text/plain', piece=8192)
         _, result = await self.inline(compress='true')
-        texts = _texts(result)
-        self.assertEqual(len(texts[1]), 16384)
-        self.assertTrue(any('compression did not succeed' in text for text in texts), texts)
+        await self.attachment(result, b'f' * 30000)
+        self.assertTrue(any('compression did not succeed' in text for text in _texts(result)), _texts(result))
 
     async def test_compression_vanished_between_checks(self):
         self.serve(data=b'g' * 30000, type='text/plain', piece=4096, hold_at=8192)
@@ -160,18 +186,63 @@ class LimitsAndCompressionTest(InlineCase):
         self.compress.drop()
         self.net.release()
         outcome = await self.finished(activity)
-        texts = _texts(outcome.feed[-1])
-        self.assertEqual(len(texts[1]), 16384)
-        self.assertTrue(any('compression module became unavailable' in text for text in texts), texts)
+        await self.attachment(outcome.feed[-1], b'g' * 30000)
+        self.assertTrue(any('compression module became unavailable' in text for text in _texts(outcome.feed[-1])))
         self.assertEqual(len(self.notifications(self.kernel, VANISHED)), 1)
         self.assert_no_warnings(self.kernel, allowed=(VANISHED,))
 
-    async def test_without_compression_module_downloads_only_up_to_the_threshold(self):
+    async def test_without_compression_module_attaches_whole(self):
         self.compress.drop()
         self.serve(data=b'h' * 30000, type='text/plain', piece=4096)
         _, result = await self.inline(compress='true')
-        self.assertEqual(len(_texts(result)[1]), 16384)
-        self.assertLess(sum(1 for _ in self.requests()), 2)
+        await self.attachment(result, b'h' * 30000)
+        self.assertTrue(any('there is no compression module' in text for text in _texts(result)), _texts(result))
+
+
+class HonestTransportTest(InlineCase):
+    """Тело — как прислал сервер: сжатое при передаче не распаковывается, двоичное под видом текста — не текст."""
+
+    async def test_gzip_body_is_given_as_is(self):
+        import gzip
+        page = ('<!doctype html><title>t</title>' + 'слово ' * 4000).encode('utf-8')
+        packed = gzip.compress(page)
+        self.serve(data=packed, type='text/html; charset=utf-8', headers={'content-encoding': 'gzip'}, piece=1000)
+        _, result = await self.inline(compress='true')
+        binary = [chunk for chunk in result.chunks if isinstance(chunk, BinaryChunk)]
+        self.assertEqual(len(binary), 1)
+        self.assertEqual(await self.body(binary[0]), packed, 'байты — как прислал сервер, без распаковки')
+        self.assertEqual(binary[0].type_hint, 'application/gzip')
+        self.assertEqual(_meta(binary[0], 'content_type'), 'text/html; charset=utf-8')
+        self.assertEqual(_meta(binary[0], 'content_encoding'), 'gzip')
+        self.assertTrue(any('compressed (gzip)' in text for text in _texts(result)), _texts(result))
+        self.assertEqual(self.compress.CALLS, [], 'сжатое тело — не текст, не жмётся')
+
+    async def test_unknown_encoding_is_given_as_is(self):
+        self.serve(data=b'\x0b\x02\x80brotli-ish', type='text/html', headers={'content-encoding': 'br'}, piece=100)
+        _, result = await self.inline(compress='false')
+        binary = [chunk for chunk in result.chunks if isinstance(chunk, BinaryChunk)]
+        self.assertEqual(binary[0].type_hint, 'application/octet-stream')
+        self.assertEqual(_meta(binary[0], 'content_encoding'), 'br')
+
+    async def test_identity_is_not_compression(self):
+        self.serve(data=TEXT.encode('utf-8'), type='text/plain', headers={'content-encoding': 'identity'}, piece=100)
+        _, result = await self.inline(compress='false')
+        self.assertEqual(_texts(result)[1], TEXT)
+
+    async def test_binary_under_a_text_type_is_not_text(self):
+        data = b'PK\x03\x04' + bytes(range(256)) * 4
+        self.serve(data=data, type='text/html', piece=100)
+        _, result = await self.inline(compress='true')
+        binary = [chunk for chunk in result.chunks if isinstance(chunk, BinaryChunk)]
+        self.assertEqual(len(binary), 1)
+        self.assertEqual(await self.body(binary[0]), data)
+        self.assertTrue(any('holds binary bytes' in text for text in _texts(result)), _texts(result))
+        self.assertEqual(self.compress.CALLS, [])
+
+    async def test_utf16_text_keeps_its_zero_bytes(self):
+        self.serve(data=TEXT.encode('utf-16'), type='text/plain; charset=utf-16', piece=100)
+        _, result = await self.inline(compress='false')
+        self.assertEqual(_texts(result)[1], TEXT)
 
 
 class RestartTest(InlineCase):

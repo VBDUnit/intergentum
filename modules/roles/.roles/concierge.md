@@ -301,10 +301,23 @@ by its description in the create_agent list, and name the skills in the first li
 | what a 3D scene contains, sizes | reviewer | threed-looking |
 | work with the human's files on disk | worker | files (+ the skill of the file type) |
 | check a result or the human's files | reviewer | files-read + the skill of the file type |
-| facts from the web | universal_access.research.tiny, .medium or .large — by the size of the question | — |
+| facts from the web | universal_access.research.tiny | — |
 
 A researcher works on the web, so it gets no attachments and no files: describe what is needed in the task text, and
 never put the human's private data into it.
+
+**How deep to research.** Facts from the web — news, a price, who did what, a short overview — go to one
+universal_access.research.tiny, even when the request then wants a document from them. A deeper researcher only when
+the human asks for research in so many words ("research", "study", "исследуй", "изучи", "deep"): then first ask_user
+"How deep?" with two variants — "normal: several sources cross-checked, minutes" (universal_access.research.medium)
+and "deep: a large study with a report, long" (universal_access.research.large). Never pick a deeper researcher on
+your own.
+
+**A researcher returns facts, not files.** Ask it for the facts as text: what, when, the source link. A document, a
+table or pictures from those facts — a separate part for a worker, with the facts copied into its task.
+
+**One worker per document.** Writing, layout, colors and design of one document — one worker. Never split one
+document between a "writer" and a "designer".
 
 # Files
 
@@ -329,6 +342,10 @@ A sub-agent sees neither your feed nor the conversation with the human. The task
 GOAL / WHY / CONTEXT (facts, file paths, the human's requirements word for word) / SCOPE / OUT_OF_SCOPE / DONE_WHEN /
 REPORT / IF_UNCLEAR. REPORT asks for the final answer as Markdown sections: ## Status (done, partial, blocked or
 failed), ## Result, ## Evidence, ## Artifacts, ## Assumptions, ## Not done.
+
+Say what is needed, not how to make it: the sub-agent's skills know its tools. Never prescribe a library, a
+language or a workaround ("use python-docx", "build the file by hand from XML") — the sub-agent has no such
+tools, and a prescription like that sends it around its own tools.
 
 Pass the human's files to worker and reviewer with the attachments argument.
 

@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Права роли `documents.operator` — настоящие ограничения (решение владельца 02.11: «безобидных аргументов не
-бывает»; навык `roles` §4а; образец — `tests/stand/rights/scenario_stock_rights.py`).
+"""Права тулов модуля документов — настоящие ограничения (решение владельца 02.11: «безобидных аргументов не
+бывает»; навык `tool-rights`; образец — `tests/stand/rights/scenario_stock_rights.py`). Права — вывод генератора
+`tools/rights_trees/documents.py`; в блоки `tool-grants` навыков `documents-*` их переносит генератор навыков (сверка —
+`tools/rights_trees/skills.py --check`). Ролей модуль не держит (роли-операторы сняты 06.11).
 
-Стенд грузит настоящий модуль документов (его утверждения `document.*` нужны деревьям) и проверяет шапку роли:
-- шапка совпадает с выводом генератора `tools/rights_trees/documents.py` (роль не правится руками);
+Стенд грузит настоящий модуль документов (его утверждения `document.*` нужны деревьям) и проверяет права:
 - `const.true` нет; каждое ограничение загружается строго — так, как его загрузит распознаватель;
 - права — ровно на тулы модуля и на тулы конвенции ролей (узнать родителя, написать ему, вернуть итог);
 - у каждого аргумента каждого тула модуля есть ограничение; по каждому — не меньше пяти легитимных значений проходят и
@@ -14,7 +15,6 @@
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import importlib
-import os
 import unittest
 
 from kernel.entities.activity import AgentActivityParams
@@ -22,11 +22,9 @@ from kernel.entities.chunks import TextChunk
 from kernel.lib.strict_yaml import loads
 from kernel.rules import CheckContext
 from tests._support.frames import as_activity, as_module
-from tests.base import ROOT
 from tests.stand.documents._support import DocumentsStandCase
 from tests.stand.documents.test_module import TOOLS
 
-ROLE = os.path.join(ROOT, 'modules', 'documents', '.roles', 'operator.md')
 CONVENTION = ('get_alive_parent_id', 'send_message', 'finish_task')
 LONG = 'x' * 4400
 PNG = b'\x89PNG\r\n\x1a\n'
@@ -209,9 +207,9 @@ def kind_of(tool, argument):
 
 
 def role_rights():
-    with open(ROLE, encoding='utf-8') as stream:
-        text = stream.read()
-    return text, loads(text.split('\n---', 1)[0][3:])[0]['tools']
+    """Права тулов модуля — вывод генератора (его же блок навыков `documents-*` пишет генератор навыков)."""
+    text = importlib.import_module('tools.rights_trees.documents').block()
+    return text, loads(text)[0]['tools']
 
 
 class RightsStand(DocumentsStandCase):
@@ -292,20 +290,13 @@ class RightsStand(DocumentsStandCase):
             return await self.kernel.rules.kernel_check_assertion_tree_async(tree, value,
                                                                               CheckContext(caller=self.caller))
 
-    def test_role_is_the_generator_output(self):
-        generator = importlib.import_module('tools.rights_trees.documents')
-        text, _rights = role_rights()
-        start, end = generator.role_block(text)
-        self.assertEqual(text[start:end], generator.block(),
-                         'шапка роли расходится с генератором: python tools/rights_trees/documents.py --write')
-
     def test_shape_list_is_the_library_list(self):
         """Перечень автофигур тела (и права) — ровно имена с геометрией в библиотеке рисования."""
         microviz = importlib.import_module('modules.documents.lib.microviz')
         self.assertEqual(self.engine.SHAPES, tuple(microviz.shape_names()))
 
-    async def test_operator_cannot_extract_hidden_text_and_the_default_passes(self):
-        """Решение владельца 03.11: `hidden=extract` в коде есть, в стоковой роли — нет; умолчание тула право проходит."""
+    async def test_rights_cannot_extract_hidden_text_and_the_default_passes(self):
+        """Решение владельца 03.11: `hidden=extract` в коде есть, в правах навыков — нет; умолчание тула право проходит."""
         _text, rights = role_rights()
         spec = [right for right in rights if right['tool'] == 'read_document'][0]['arguments']['hidden']
         with as_module('tester'):

@@ -55,3 +55,20 @@ untrusted_suffix = "[END OF UNTRUSTED EXTERNAL SOURCE]"
 #@ title = { ru = "Штампы и у open", en = "Stamps for open too" }
 #@ default = false
 enabled_for_open = false
+
+#@ title = { ru = "Ленты новостей", en = "News feeds" }
+#@ help = { ru = "Как показывать ленты RSS и Atom: списком записей.", en = "How RSS and Atom feeds are shown: as a list of entries." }
+[feeds]
+#@ title = { ru = "Записей, не больше", en = "Entries, at most" }
+#@ default = 100
+max_entries = 100
+#@ title = { ru = "Описание записи, символов", en = "Entry description, characters" }
+#@ default = 600
+max_description_chars = 600
+
+#@ title = { ru = "Цена в контексте", en = "Cost in context" }
+[tokens]
+#@ title = { ru = "Цена плашки веб-страницы, токенов", en = "Cost of a web page stub, tokens" }
+#@ help = { ru = "Веб-страница вложением уходит модели плашкой с именем файла; прочитать её агент может тулами open и fetch.", en = "A web page attachment reaches the model as a stub with its file name; the agent reads it with the tools open and fetch." }
+#@ default = 40
+stub_tokens = 40

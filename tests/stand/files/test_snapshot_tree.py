@@ -24,9 +24,9 @@ CONTENT = 'zq-file-content-must-not-travel-zq'
 class TreeModelStand(FilesStandCase):
     """Модель без ФС: код — из копии, которую грузит стенд."""
 
-    def model(self, budget=10 ** 6, max_entries=10 ** 6, journal_limit=10 ** 6, idle=600):
+    def model(self, budget=10 ** 6, max_entries=10 ** 6, journal_limit=10 ** 6, idle=600, fold_case=False):
         tree_model = importlib.import_module(f'modules.{MODULE}.tree_model')
-        return tree_model, tree_model.TreeModel(budget, max_entries, journal_limit, idle)
+        return tree_model, tree_model.TreeModel(budget, max_entries, journal_limit, idle, fold_case=fold_case)
 
     @staticmethod
     def listing(names, kind='f'):
@@ -145,6 +145,27 @@ class TreeModelStand(FilesStandCase):
         body, _ = model.i_state('ctx', 0.0)
         self.assertEqual(len(body['entries']), 3)
         self.assertEqual(body['more'], [(work, 2)])
+
+    def test_case_insensitive_names_keep_one_entry_with_the_disk_name(self):
+        tm, model = self.model(fold_case=True)
+        work = model.add_root(tm.WORKDIR, 'C:/work', 0)
+        first = model.put(work, 'Abc.txt', 'f', 1, 0, 1, 0)
+        self.assertEqual(model.put(work, 'abc.txt', 'f', 2, 0, 2, 0), first, 'другой регистр — та же запись')
+        self.assertEqual(model.lineage(first)[1], ('abc.txt',))
+        model.put(work, 'ABC.txt', 'f', 2, 0, 2, 0)
+        self.assertEqual(model.lineage(first)[1], ('ABC.txt',), 'переименование только регистра отражено')
+        self.assertEqual(model.resolve(work, ('abc.TXT',)), first)
+        model.sync_children(work, self.listing(['Abc.txt']))
+        body, _ = model.i_state('ctx', 0.0)
+        self.assertEqual([entry[3] for entry in body['entries'][1:]], ['Abc.txt'], 'одна строка, без призрака')
+        self.assertTrue(model.remove(work, 'ABC.TXT'))
+        self.assertIsNone(model.resolve(work, ('Abc.txt',)))
+
+    def test_case_sensitive_names_stay_apart(self):
+        tm, model = self.model()
+        work = model.add_root(tm.WORKDIR, '/work', 0)
+        self.assertNotEqual(model.put(work, 'Abc.txt', 'f', 1, 0, 1, 0), model.put(work, 'abc.txt', 'f', 1, 0, 1, 0))
+        self.assertIsNone(model.resolve(work, ('ABC.txt',)))
 
     def test_long_name_is_cut_with_flag(self):
         tm, model = self.model()

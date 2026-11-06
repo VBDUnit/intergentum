@@ -128,6 +128,8 @@ FIXED = {
                          'en': '«{name}» is not UTF-8 text; the file is untouched (write_binary_file writes binary)'},
     'written': {'ru': '{path}: записано {lines} строк, {size} байт ({codec})',
                 'en': '{path}: {lines} lines, {size} bytes written ({codec})'},
+    'written_binary': {'ru': '{path}: записано {size} байт', 'en': '{path}: {size} bytes written'},
+    'parent_created': {'ru': 'создана папка {path}', 'en': 'folder {path} created'},
     'appended': {'ru': '{path}: дописана строка {line}', 'en': '{path}: line {line} appended'},
     'appended_big': {'ru': '{path}: дописано {size} байт, в файле {total} байт',
                      'en': '{path}: {size} bytes appended, the file has {total} bytes'},

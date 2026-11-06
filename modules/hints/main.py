@@ -13,6 +13,8 @@ from modules.hints import schema, state
 INSERTED_EVENTS = ('after_kernel_insert_message_after_atomic',)
 #: Проход «все внутри» в новую комнату.
 ROOM_CREATED_EVENTS = ('after_kernel_create_agent_room_atomic', 'after_kernel_create_tool_room_atomic')
+#: Запуск тикера часов (печать при создании и стоковые напоминания).
+ALL_MODULES_LOADED = 'all_modules_loaded_atomic'
 
 
 def _settings(ctx):
@@ -37,20 +39,29 @@ def _tools(ctx):
 def _subscriptions(ctx):
     from kernel.activities.manager import MESSAGE_ADDED_EVENTS
     from kernel.events import FORM_SYNC
-    from modules.hints.handlers import feed
+    from modules.hints.handlers import birth, feed
     subscriptions = [ctx.kernel_subscribe_atomic(event, feed.on_message_added, FORM_SYNC, 0)
                      for event in MESSAGE_ADDED_EVENTS]
     subscriptions += [ctx.kernel_subscribe_atomic(event, feed.on_message_inserted, FORM_SYNC, 0)
                       for event in INSERTED_EVENTS]
     subscriptions += [ctx.kernel_subscribe_atomic(event, feed.on_room_created, FORM_SYNC, 0)
                       for event in ROOM_CREATED_EVENTS]
+    subscriptions.append(ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, birth.on_all_modules_loaded, FORM_SYNC, 0))
     state.SUBSCRIPTIONS = tuple(subscriptions)
+
+
+def _clock(ctx):
+    """Кеш часов — до подписок: первое рождение уже найдёт готовый текст. Тикер — по «все модули загружены»: задачу
+    модуля из `init` не поставить (модуль ещё не загружен)."""
+    from modules.hints import clock
+    clock.refresh(ctx)
 
 
 def init(ctx):
     state.reset()
     state.CTX = ctx
     _settings(ctx)
+    _clock(ctx)
     _public_functions(ctx)
     _tools(ctx)
     _subscriptions(ctx)
@@ -62,6 +73,7 @@ def unload(ctx):
     from modules.hints.tools import reminders
     for subscription in reversed(state.SUBSCRIPTIONS):
         ctx.kernel_unsubscribe_atomic(subscription)
+    state.STOP.set()
     for descriptor, _body in reversed(reminders.TOOLS):
         ctx.kernel_delete_tool_atomic(descriptor['name'])
     for name, _function, _description in reversed(api.FUNCTIONS + gui.FUNCTIONS):
