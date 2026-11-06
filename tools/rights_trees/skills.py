@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Генератор блоков прав `tool-grants` навыков модулей контента и базовых дверей ролей `worker` / `reviewer`
+(раскладка 05–06.11: роль — «кто ты», навык — «что умеешь»; тулы, фасады и команды модуля приходят навыком).
+
+Деревья тулов модулей — из генераторов модулей (`images.py`, `documents.py`, `archives.py`, `video_audio.py`: одна
+правда, таблицы потолков модулей); деревья трёх дверей — здесь: `run_python` (фасады модуля в `packages`, пути
+«путь режим» в `paths`), `run_shell_command` (команды модуля в `commands`, те же пути), `calculate`. Права навыка
+складываются с правами роли и других навыков по «ИЛИ» (Grant-API): роль даёт двери без фасадов и команд, навыки
+расширяют их своим модулем.
+
+    python tools/rights_trees/skills.py             — переписать блоки tool-grants всех навыков таблицы
+    python tools/rights_trees/skills.py --check     — только сравнить (код 1, если навык разошёлся)
+    python tools/rights_trees/skills.py --print S   — напечатать блок навыка S (или worker-doors / reviewer-doors)
+
+Оснастка разработки: в систему не входит."""
+import argparse
+import importlib.util
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+CTRL = ('\\x00\\x01\\x02\\x03\\x04\\x05\\x06\\x07\\x08\\x09\\x0a\\x0b\\x0c\\x0d\\x0e\\x0f\\x10\\x11\\x12\\x13\\x14'
+        '\\x15\\x16\\x17\\x18\\x19\\x1a\\x1b\\x1c\\x1d\\x1e\\x1f\\x7f\\x85\\xa0')
+SCRIPT_CHARS, LINE_CHARS, EXPRESSION_CHARS, INPUTS_CHARS, CONTEXT_CHARS = 60000, 4000, 4000, 20000, 1992
+PATH_CHARS = 4096
+
+# --- двери модулей: фасады TyphonHeavy (имена `Facade(name=…)` в `.facades/_*.py`) и команды оболочки
+# (`@command("…")` в `.safe_shell/*.py`) ---
+FACADES = {
+    'images': ('Pillow',),
+    'video_audio': ('PyAV', 'OpenCV', 'Pydub'),
+    'documents': ('Documents', 'Matplotlib', 'Codes'),
+    'archives': ('Python archive modules',),
+    'graphics3d': ('ThreeD',),
+}
+COMMANDS = {
+    'images': ('convert', 'identify', 'compare', 'composite', 'apngasm', 'apngdis', 'jp2a', 'montage', 'rsvg-convert'),
+    'video_audio': ('ffmpeg', 'ffprobe', 'sox', 'soxi'),
+    'documents': ('qrencode', 'zbarimg'),
+    'archives': ('zip', 'unzip', 'tar', '7z', 'unrar'),
+    'graphics3d': ('blender',),
+    'safe_shell': ('patch',),
+}
+
+# --- навыки: (модуль, источник деревьев тулов, тулы, фасады, команды) ---
+IMAGES_OPERATOR_SKIP = {'image_animate', 'image_frames', 'image_render_vector'}
+SKILLS = {
+    'images-basics': ('images', 'images:operator', 'all-except', IMAGES_OPERATOR_SKIP, FACADES['images'],
+                      COMMANDS['images']),
+    'images-animation': ('images', 'images:operator', 'only', {'image_animate', 'image_frames'}, FACADES['images'],
+                         ('apngasm', 'apngdis', 'convert')),
+    'images-vector': ('images', 'images:operator', 'only', {'image_render_vector'}, (), ('rsvg-convert', 'convert')),
+    'images-looking': ('images', 'images:viewer', 'all-except', set(), (), ()),
+    'archives-basics': ('archives', 'archives:operator', 'all-except', set(), FACADES['archives'], COMMANDS['archives']),
+    'video-audio-basics': ('video_audio', 'video_audio', 'all-except', {'audio_generate'}, FACADES['video_audio'],
+                           COMMANDS['video_audio']),
+    'video-audio-synthesis': ('video_audio', 'video_audio', 'only',
+                              {'audio_generate', 'audio_measure', 'audio_compare', 'audio_summarize'}, ('Pydub',), ()),
+    'documents-reading': ('documents', 'documents', 'only',
+                          {'read_document', 'extract_tables', 'get_metadata', 'search_document', 'extract_images',
+                           'render_page', 'render_pages', 'render_pages_overview', 'read_qr'},
+                          ('Documents', 'Codes'), ('zbarimg',)),
+    'documents-making': ('documents', 'documents', 'only',
+                         {'create_document', 'create_document_gost', 'convert_document', 'edit_document',
+                          'add_office_chart', 'add_office_shape', 'plot_chart', 'plot_3d', 'plot_stat',
+                          'render_formula', 'generate_qr', 'generate_barcode', 'merge_pdf', 'split_pdf',
+                          'render_pages_overview'},
+                         FACADES['documents'], ('qrencode',)),
+    'threed-modeling': ('graphics3d', 'threed', 'only',
+                        {'scene_new', 'get_scene_info', 'get_viewport_screenshot', 'import_model', 'export_model'},
+                        FACADES['graphics3d'], COMMANDS['graphics3d']),
+    'threed-looking': ('graphics3d', 'threed', 'only', {'get_scene_info', 'get_viewport_screenshot'}, (), ()),
+}
+LADDER = {'get_alive_parent_id', 'send_message', 'finish_task'}
+
+
+def ind(text, n):
+    pad = ' ' * n
+    return '\n'.join(pad + line if line else line for line in text.rstrip('\n').split('\n'))
+
+
+# --- деревья ---
+
+def length(lo, hi):
+    return f'assert: str.length_in_range\nmin: {lo}\nmax: {hi}'
+
+
+def all_(*inners):
+    return 'assert: bool.all\ninners:\n' + '\n'.join('  - ' + ind(i, 4).lstrip() for i in inners)
+
+
+def any_(*inners):
+    return 'assert: bool.at_least_n\nn: 1\ninners:\n' + '\n'.join('  - ' + ind(i, 4).lstrip() for i in inners)
+
+
+def not_(inner):
+    return 'assert: bool.not\ninner:\n' + ind(inner, 2)
+
+
+def values(items, case_sensitive=False):
+    quoted = ', '.join(f'"{v}"' for v in items)
+    return f'assert: str.value_in\nvalues: [{quoted}]\ncase_sensitive: {"true" if case_sensitive else "false"}'
+
+
+def flag():
+    return values(('true', 'false'))
+
+
+def no_ctrl():
+    return f'assert: str.contains_none_of_chars\nchars: "{CTRL}"'
+
+
+def inside():
+    return any_('assert: path.inside\ndir: "{{global.working_dir}}"', 'assert: path.on_virtual')
+
+
+def path_text():
+    return all_(length(1, PATH_CHARS), no_ctrl(),
+                not_('assert: str.starts_with\nprefix: " "'), not_('assert: str.ends_with\nsuffix: " "'), inside())
+
+
+def integer(lo, hi, digits):
+    return all_(length(1, digits), 'assert: str.chars_only_from\nchars: "0123456789"',
+                f'assert: str.as_number\ninner:\n  assert: num.in_range\n  min: {lo}\n  max: {hi}')
+
+
+def decimal(lo, hi, digits=12):
+    return all_(length(1, digits), 'assert: str.chars_only_from\nchars: "0123456789."',
+                f'assert: str.as_number\ninner:\n  assert: num.is_finite_in_range\n  min: {lo}\n  max: {hi}')
+
+
+def listed(separator, spaced, items):
+    """Перечень через `separator` (с пробелом после — тоже), каждый элемент — из `items` (без учёта регистра)."""
+    return (f'assert: str.with_replacements\npairs: [["{spaced}", "{separator}"]]\ninner:\n'
+            + ind(f'assert: str.split_each\nseparators: ["{separator}"]\ninner:\n' + ind(values(items), 2), 2))
+
+
+def paths_lines(modes):
+    """`paths`: строка «путь режим» на каждой строке; путь — без пробелов, внутри рабочей папки или на носителе."""
+    line = all_(length(3, PATH_CHARS + 3), no_ctrl(),
+                not_('assert: str.split_at_least_n\nseparators: [" "]\nn: 3\ninner:\n  assert: any.is_provided'),
+                f'assert: str.suffix_from_last_in\nmarker: " "\nvalues: [{", ".join(f"{chr(34)}{m}{chr(34)}" for m in modes)}]',
+                'assert: str.split_nth_asserts\nseparators: [" "]\nn: 1\nfrom_end: false\ninner:\n' + ind(inside(), 2))
+    return f'assert: str.split_each\nseparators: ["\\n"]\ninner:\n' + ind(line, 2)
+
+
+def door_calculate():
+    return ('calculate', {'expression': length(1, EXPRESSION_CHARS), 'inputs': length(0, INPUTS_CHARS),
+                          'context': length(1, CONTEXT_CHARS)})
+
+
+def door_python(facades, modes):
+    packages = listed(';', '; ', facades) if facades else 'assert: const.false'
+    return ('run_python', {'script': length(1, SCRIPT_CHARS), 'packages': packages,
+                           'attachments': 'assert: chunk.each_asserts\nmin: 1\nmax: 16\ninner:\n'
+                                          '  assert: chunk.size_in_range\n  min: 0\n  max: 2147483647',
+                           'paths': paths_lines(modes), 'inputs': length(0, INPUTS_CHARS),
+                           'context': length(1, CONTEXT_CHARS)})
+
+
+def door_shell(commands, modes):
+    names = any_(length(0, 0), listed(',', ', ', commands)) if commands else length(0, 0)
+    return ('run_shell_command', {'line': length(1, LINE_CHARS), 'commands': names, 'paths': paths_lines(modes),
+                                  'context': length(1, CONTEXT_CHARS)})
+
+
+# --- тулы 3D (генератора у модуля пока нет: деревья здесь, по справкам аргументов тулов) ---
+def threed_tools():
+    scene = path_text()
+    name = all_(length(1, 120), no_ctrl(), 'assert: str.contains_none_of_chars\nchars: "/\\\\:*?\\"<>|"')
+    vector = all_(length(5, 64), 'assert: str.chars_only_from\nchars: "0123456789.,-+e[] "')
+    views = ['front', 'back', 'left', 'right', 'top', 'bottom', 'iso'] + [
+        f'iso_{a}_{b}_{c}' for a in ('front', 'back') for b in ('left', 'right') for c in ('top', 'bottom')]
+    return (
+        ('scene_new', {'name': name, 'unit': decimal(0.0001, 1000)}),
+        ('get_scene_info', {'scene': scene, 'faces': flag()}),
+        ('get_viewport_screenshot', {'scene': scene, 'level': values(('SURFACE', 'POLYGON', 'OBJECT', 'MATERIAL'), True),
+                                     'view': values(views, True), 'camera': name, 'max_size': integer(64, 2048, 4)}),
+        ('import_model', {'filepath': path_text(), 'scene': scene, 'name': name, 'location': vector,
+                          'rotation': vector}),
+        ('export_model', {'scene': scene, 'format': values(('m3d', 'glb', 'gltf', 'obj', 'stl', 'ply', '3mf', 'dxf')),
+                          'object_name': name, 'name': name,
+                          'parameters': all_(length(1, 400), no_ctrl().replace('\\x0a', ''))}),
+    )
+
+
+# --- деревья тулов модулей из их генераторов ---
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(f'rights_trees_{name}', os.path.join(HERE, f'{name}.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _section(source):
+    if source == 'images:operator':
+        return _load('images').section('operator')
+    if source == 'images:viewer':
+        return _load('images').section('viewer')
+    if source == 'archives:operator':
+        archives = _load('archives')
+        return archives.render(archives.TREES['modules/archives/.roles/operator.md'])
+    if source == 'video_audio':
+        return _load('video_audio').section()
+    if source == 'documents':
+        return _load('documents').block()
+    raise ValueError(source)
+
+
+def _blocks(section):
+    """Текст секции `tools:` → {тул: текст блока `  - tool: …` до следующего тула}."""
+    out = {}
+    for chunk in re.split(r'\n(?=  - tool: )', section.split('tools:\n', 1)[1].rstrip('\n')):
+        out[re.match(r'  - tool: (\S+)', chunk).group(1)] = chunk.rstrip('\n')
+    return out
+
+
+def _render(tool, arguments):
+    lines = [f'  - tool: {tool}', '    arguments:']
+    for name, tree in arguments.items():
+        lines += [f'      {name}:', '        constraint: |', ind(tree, 10)]
+    return '\n'.join(lines)
+
+
+def skill_block(skill):
+    module, source, mode, names, facades, commands = SKILLS[skill]
+    if source == 'threed':
+        tools = {tool: _render(tool, args) for tool, args in threed_tools()}
+    else:
+        tools = _blocks(_section(source))
+    chosen = [t for t in tools if t not in LADDER and ((mode == 'only') == (t in names) if mode == 'only'
+                                                                            else t not in names)]
+    parts = [tools[t] for t in chosen]
+    if facades:
+        parts.append(_render(*door_python(facades, ('r', 'w', 'rw'))))
+    if commands:
+        parts.append(_render(*door_shell(commands, ('r', 'w', 'rw'))))
+    return 'tools:\n' + '\n'.join(parts) + '\ndeny: []\n'
+
+
+def role_doors(role):
+    modes = ('r', 'w', 'rw') if role == 'worker' else ('r',)
+    parts = [_render(*door_calculate()), _render(*door_python((), modes))]
+    if role == 'worker':
+        parts.append(_render(*door_shell(COMMANDS['safe_shell'], modes)))
+    return '\n'.join(parts) + '\n'
+
+
+# --- запись в SKILL.md ---
+
+def skill_path(skill):
+    return os.path.join(ROOT, 'modules', SKILLS[skill][0], '.skills', skill, 'SKILL.md')
+
+
+FENCE = re.compile(r'```tool-grants\n.*?\n```\n', re.S)
+
+
+def replaced(text, block):
+    fenced = '```tool-grants\n' + block + '```\n'
+    if FENCE.search(text):
+        return FENCE.sub(lambda _m: fenced, text, count=1)
+    anchor = re.search(r'^## Tools you get.*?\n(.*?)(?=^## )', text, re.S | re.M)
+    if anchor is None:
+        raise ValueError('no «## Tools you get» section and no tool-grants block')
+    end = anchor.end()
+    return text[:end].rstrip('\n') + '\n\n' + fenced + '\n' + text[end:]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    parser.add_argument('--check', action='store_true')
+    parser.add_argument('--print', dest='show')
+    options = parser.parse_args(argv)
+    if options.show:
+        if options.show in ('worker-doors', 'reviewer-doors'):
+            sys.stdout.write(role_doors(options.show.split('-')[0]))
+        else:
+            sys.stdout.write(skill_block(options.show))
+        return 0
+    stale = []
+    for skill in SKILLS:
+        path = skill_path(skill)
+        if not os.path.isfile(path):
+            print(f'нет навыка: {path}')
+            stale.append(skill)
+            continue
+        with open(path, encoding='utf-8') as stream:
+            text = stream.read()
+        fresh = replaced(text, skill_block(skill))
+        if fresh == text:
+            continue
+        stale.append(skill)
+        if not options.check:
+            with open(path, 'w', encoding='utf-8') as stream:
+                stream.write(fresh)
+    if stale:
+        print(('разошлись: ' if options.check else 'записаны: ') + ', '.join(stale))
+    return 1 if options.check and stale else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -297,6 +297,8 @@ by its description in the create_agent list, and name the skills in the first li
 | archives: look inside, extract, pack | worker | archives-basics |
 | audio or video: facts, fragments, frames | worker | video-audio-basics |
 | make short sounds | worker | video-audio-synthesis |
+| model, change or convert a 3D part or scene | worker | threed-modeling |
+| what a 3D scene contains, sizes | reviewer | threed-looking |
 | work with the human's files on disk | worker | files (+ the skill of the file type) |
 | check a result or the human's files | reviewer | files-read + the skill of the file type |
 | facts from the web | universal_access.research.tiny, .medium or .large — by the size of the question | — |

@@ -107,6 +107,147 @@ tools:
                   assert: chunk.size_in_range
                   min: 0
                   max: 2147483647
+  - tool: calculate
+    arguments:
+      expression:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4000
+      inputs:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: run_python
+    arguments:
+      script:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 60000
+      packages:
+        constraint: |
+          assert: const.false
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
+      paths:
+        constraint: |
+          assert: str.split_each
+          separators: ["\n"]
+          inner:
+            assert: bool.all
+            inners:
+              - assert: str.length_in_range
+                min: 3
+                max: 4099
+              - assert: str.contains_none_of_chars
+                chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
+              - assert: bool.not
+                inner:
+                  assert: str.split_at_least_n
+                  separators: [" "]
+                  n: 3
+                  inner:
+                    assert: any.is_provided
+              - assert: str.suffix_from_last_in
+                marker: " "
+                values: ["r", "w", "rw"]
+              - assert: str.split_nth_asserts
+                separators: [" "]
+                n: 1
+                from_end: false
+                inner:
+                  assert: bool.at_least_n
+                  n: 1
+                  inners:
+                    - assert: path.inside
+                      dir: "{{global.working_dir}}"
+                    - assert: path.on_virtual
+      inputs:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: run_shell_command
+    arguments:
+      line:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4000
+      commands:
+        constraint: |
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: str.length_in_range
+              min: 0
+              max: 0
+            - assert: str.with_replacements
+              pairs: [[", ", ","]]
+              inner:
+                assert: str.split_each
+                separators: [","]
+                inner:
+                  assert: str.value_in
+                  values: ["patch"]
+                  case_sensitive: false
+      paths:
+        constraint: |
+          assert: str.split_each
+          separators: ["\n"]
+          inner:
+            assert: bool.all
+            inners:
+              - assert: str.length_in_range
+                min: 3
+                max: 4099
+              - assert: str.contains_none_of_chars
+                chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
+              - assert: bool.not
+                inner:
+                  assert: str.split_at_least_n
+                  separators: [" "]
+                  n: 3
+                  inner:
+                    assert: any.is_provided
+              - assert: str.suffix_from_last_in
+                marker: " "
+                values: ["r", "w", "rw"]
+              - assert: str.split_nth_asserts
+                separators: [" "]
+                n: 1
+                from_end: false
+                inner:
+                  assert: bool.at_least_n
+                  n: 1
+                  inners:
+                    - assert: path.inside
+                      dir: "{{global.working_dir}}"
+                    - assert: path.on_virtual
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
   - tool: finish_task
     arguments:
       answer:
@@ -138,7 +279,8 @@ tools:
           assert: str.value_in
           values: [files, images-basics, images-animation, images-vector, images-looking,
                    images-choosing-a-door, archives-basics, archives-safety, video-audio-basics,
-                   video-audio-synthesis, documents-reading, documents-making, naming, color-and-light]
+                   video-audio-synthesis, documents-reading, documents-making, threed-modeling,
+                   threed-looking, naming, color-and-light]
 ---
 # Role
 
@@ -163,9 +305,15 @@ back with finish_task — result files in attachments.
 - **An unclear task** — a cheap wrong guess: make a reasonable assumption and list it under ## Assumptions; an
   expensive one: ask your creator with send_message (get_alive_parent_id gives its id) and wait for the answer.
 
+# Your own hands
+
+Without any skill you can count and script: `calculate` for an expression; `run_python` for a script in a sandbox
+(no libraries, declared `paths` only inside the working folder); `run_shell_command` with the `patch` command. Skills
+widen these doors with their libraries (`packages`) and commands (`commands`) — everything else is refused.
+
 # Work
 
-1. Load the skills. Each skill's instructions start with "Skill <name> loaded" — follow them.
+1. Load the skills. An archive among the inputs — `archives-basics` first; the human's files on disk — `files`. Each skill's instructions start with "Skill <name> loaded" — follow them.
 2. Look at the input before changing anything.
 3. Do the work step by step; after each step check the result as the skill says.
 4. Intermediate results stay as attachments in your feed; the working folder gets only what the task asks to save.

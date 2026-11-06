@@ -7,6 +7,2005 @@ description: How to work with pictures here — which formats can be read and wh
 
 # Working with images
 
+## Tools you get and their limits
+
+- The `image_*` tools of this module except animation and vector rendering (those come with `images-animation` and
+  `images-vector`): info and colours, crop, rotate, resize, colour and curves, drawing, text, watermark, caption,
+  paste, canvas, charts and diagrams. Pictures are attachments; sizes are capped by the module's limits (a refusal
+  names the cap).
+- `run_python` with `packages: "Pillow"` — a Pillow-style script over the same library for what the tools do not
+  cover; `describe_package("Pillow")` lists what the facade allows. Declared `paths` — only inside the working folder.
+- `run_shell_command` with `commands:` from convert, identify, compare, composite, montage, apngasm, apngdis, jp2a,
+  rsvg-convert — ImageMagick-style commands over the same library; see `images-choosing-a-door` for which door when.
+
+```tool-grants
+tools:
+  - tool: image_info
+    arguments:
+      image:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_content
+              - assert: bool.at_least_n
+                n: 1
+                inners:
+                  - assert: image.is_raster
+                  - assert: chunk.size_in_range
+                    min: 1
+                    max: 16777216
+  - tool: image_sample_colors
+    arguments:
+      image:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_raster
+              - assert: image.measure
+                measure_name: width
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.measure
+                measure_name: height
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.frame_count_in_range
+                min: 1
+                max: 1000
+      points:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 6144
+            - assert: str.chars_only_from
+              chars: "0123456789., ;"
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: [";"]
+                n: 257
+                inner:
+                  assert: any.is_provided
+            - assert: str.numbers_as_list
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: list.size_in_range
+                    min: 2
+                    max: 512
+                  - assert: list.each
+                    inner:
+                      assert: num.in_range
+                      min: 0
+                      max: 16384
+            - assert: str.split_each
+              separators: [";"]
+              inner:
+                assert: bool.at_least_n
+                n: 1
+                inners:
+                  - assert: str.chars_only_from
+                    chars: " "
+                  - assert: str.numbers_as_list
+                    inner:
+                      assert: bool.all
+                      inners:
+                        - assert: list.size_in_range
+                          min: 2
+                          max: 2
+                        - assert: list.each
+                          inner:
+                            assert: num.in_range
+                            min: 0
+                            max: 16384
+      absolute:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+  - tool: image_crop
+    arguments:
+      image:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_raster
+              - assert: image.measure
+                measure_name: width
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.measure
+                measure_name: height
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.frame_count_in_range
+                min: 1
+                max: 1000
+      rect:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 23
+            - assert: str.chars_only_from
+              chars: "0123456789x+"
+            - assert: str.split_at_least_n
+              separators: ["x"]
+              n: 2
+              inner:
+                assert: any.is_provided
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: ["x"]
+                n: 3
+                inner:
+                  assert: any.is_provided
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: ["+"]
+                n: 4
+                inner:
+                  assert: any.is_provided
+            - assert: str.split_nth_asserts
+              separators: ["+"]
+              n: 1
+              inner:
+                assert: str.numbers_as_list
+                inner:
+                  assert: bool.all
+                  inners:
+                    - assert: list.size_in_range
+                      min: 2
+                      max: 2
+                    - assert: list.each
+                      inner:
+                        assert: num.in_range
+                        min: 1
+                        max: 16384
+            - assert: str.numbers_as_list
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: list.size_in_range
+                    min: 2
+                    max: 4
+                  - assert: list.each
+                    inner:
+                      assert: num.in_range
+                      min: 0
+                      max: 16384
+  - tool: image_crop_multi
+    arguments:
+      image:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_raster
+              - assert: image.measure
+                measure_name: width
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.measure
+                measure_name: height
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.frame_count_in_range
+                min: 1
+                max: 1000
+      rects:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 2112
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: [";", "\n"]
+                n: 65
+                inner:
+                  assert: any.is_provided
+            - assert: str.split_at_least_n
+              separators: [";", "\n"]
+              n: 1
+              inner:
+                assert: str.norm.trimmed
+                inner:
+                  assert: str.length_in_range
+                  min: 1
+                  max: 32
+            - assert: str.split_each
+              separators: [";", "\n"]
+              inner:
+                assert: str.norm.trimmed
+                inner:
+                  assert: bool.at_least_n
+                  n: 1
+                  inners:
+                    - assert: str.length_in_range
+                      min: 0
+                      max: 0
+                    - assert: bool.all
+                      inners:
+                        - assert: str.length_in_range
+                          min: 3
+                          max: 32
+                        - assert: bool.not
+                          inner:
+                            assert: str.split_at_least_n
+                            separators: ["@"]
+                            n: 3
+                            inner:
+                              assert: any.is_provided
+                        - assert: str.split_nth_asserts
+                          separators: ["@"]
+                          n: 1
+                          inner:
+                            assert: bool.all
+                            inners:
+                              - assert: str.chars_only_from
+                                chars: "0123456789x+"
+                              - assert: str.split_at_least_n
+                                separators: ["x"]
+                                n: 2
+                                inner:
+                                  assert: any.is_provided
+                              - assert: bool.not
+                                inner:
+                                  assert: str.split_at_least_n
+                                  separators: ["x"]
+                                  n: 3
+                                  inner:
+                                    assert: any.is_provided
+                              - assert: bool.not
+                                inner:
+                                  assert: str.split_at_least_n
+                                  separators: ["+"]
+                                  n: 4
+                                  inner:
+                                    assert: any.is_provided
+                              - assert: str.split_nth_asserts
+                                separators: ["+"]
+                                n: 1
+                                inner:
+                                  assert: str.numbers_as_list
+                                  inner:
+                                    assert: bool.all
+                                    inners:
+                                      - assert: list.size_in_range
+                                        min: 2
+                                        max: 2
+                                      - assert: list.each
+                                        inner:
+                                          assert: num.in_range
+                                          min: 1
+                                          max: 16384
+                              - assert: str.numbers_as_list
+                                inner:
+                                  assert: bool.all
+                                  inners:
+                                    - assert: list.size_in_range
+                                      min: 2
+                                      max: 4
+                                    - assert: list.each
+                                      inner:
+                                        assert: num.in_range
+                                        min: 0
+                                        max: 16384
+                        - assert: bool.at_least_n
+                          n: 1
+                          inners:
+                            - assert: str.contains_none_of_chars
+                              chars: "@"
+                            - assert: str.split_nth_asserts
+                              separators: ["@"]
+                              n: 2
+                              inner:
+                                assert: bool.all
+                                inners:
+                                  - assert: str.chars_only_from
+                                    chars: "0123456789.x"
+                                  - assert: str.numbers_as_list
+                                    inner:
+                                      assert: bool.all
+                                      inners:
+                                        - assert: list.size_in_range
+                                          min: 1
+                                          max: 1
+                                        - assert: list.each
+                                          inner:
+                                            assert: num.in_range
+                                            min: 0.01
+                                            max: 8
+  - tool: image_rotate
+    arguments:
+      image:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_raster
+              - assert: image.measure
+                measure_name: width
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.measure
+                measure_name: height
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.frame_count_in_range
+                min: 1
+                max: 1000
+      degrees:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 12
+            - assert: str.chars_only_from
+              chars: "0123456789.-"
+            - assert: str.as_number
+              inner:
+                assert: num.is_finite_in_range
+                min: -360
+                max: 360
+      background:
+        constraint: |
+          assert: image.is_color
+  - tool: image_resize
+    arguments:
+      image:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_raster
+              - assert: image.measure
+                measure_name: width
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.measure
+                measure_name: height
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.frame_count_in_range
+                min: 1
+                max: 1000
+      size:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 2
+              max: 10
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: bool.all
+                  inners:
+                    - assert: str.chars_only_from
+                      chars: "0123456789%"
+                    - assert: str.ends_with
+                      suffix: "%"
+                    - assert: bool.not
+                      inner:
+                        assert: str.split_at_least_n
+                        separators: ["%"]
+                        n: 3
+                        inner:
+                          assert: any.is_provided
+                    - assert: str.numbers_as_list
+                      inner:
+                        assert: bool.all
+                        inners:
+                          - assert: list.size_in_range
+                            min: 1
+                            max: 1
+                          - assert: list.each
+                            inner:
+                              assert: num.in_range
+                              min: 1
+                              max: 1600
+                - assert: bool.all
+                  inners:
+                    - assert: str.chars_only_from
+                      chars: "0123456789x!<>^"
+                    - assert: str.split_at_least_n
+                      separators: ["x"]
+                      n: 2
+                      inner:
+                        assert: any.is_provided
+                    - assert: bool.not
+                      inner:
+                        assert: str.split_at_least_n
+                        separators: ["x"]
+                        n: 3
+                        inner:
+                          assert: any.is_provided
+                    - assert: bool.not
+                      inner:
+                        assert: str.split_at_least_n
+                        separators: ["!", "<", ">", "^"]
+                        n: 3
+                        inner:
+                          assert: any.is_provided
+                    - assert: bool.at_least_n
+                      n: 1
+                      inners:
+                        - assert: str.chars_only_from
+                          chars: "0123456789x"
+                        - assert: str.ends_with
+                          suffix: "!"
+                        - assert: str.ends_with
+                          suffix: "<"
+                        - assert: str.ends_with
+                          suffix: ">"
+                        - assert: str.ends_with
+                          suffix: "^"
+                    - assert: str.numbers_as_list
+                      inner:
+                        assert: bool.all
+                        inners:
+                          - assert: list.size_in_range
+                            min: 1
+                            max: 2
+                          - assert: list.each
+                            inner:
+                              assert: num.in_range
+                              min: 1
+                              max: 8192
+      filter:
+        constraint: |
+          assert: str.value_in
+          values: [lanczos, box]
+  - tool: image_adjust_color
+    arguments:
+      image:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_raster
+              - assert: image.measure
+                measure_name: width
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 4096
+              - assert: image.measure
+                measure_name: height
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 4096
+              - assert: image.frame_count_in_range
+                min: 1
+                max: 100
+      brightness:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 12
+            - assert: str.chars_only_from
+              chars: "0123456789."
+            - assert: str.as_number
+              inner:
+                assert: num.is_finite_in_range
+                min: 0
+                max: 4
+      contrast:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 12
+            - assert: str.chars_only_from
+              chars: "0123456789."
+            - assert: str.as_number
+              inner:
+                assert: num.is_finite_in_range
+                min: 0
+                max: 2
+      saturation:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 12
+            - assert: str.chars_only_from
+              chars: "0123456789.-"
+            - assert: str.as_number
+              inner:
+                assert: num.is_finite_in_range
+                min: -1
+                max: 4
+      temperature:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 12
+            - assert: str.chars_only_from
+              chars: "0123456789.-"
+            - assert: str.as_number
+              inner:
+                assert: num.is_finite_in_range
+                min: -1
+                max: 1
+  - tool: image_curves
+    arguments:
+      image:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_raster
+              - assert: image.measure
+                measure_name: width
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.measure
+                measure_name: height
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.frame_count_in_range
+                min: 1
+                max: 1000
+      r:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 384
+            - assert: str.chars_only_from
+              chars: "0123456789., ;"
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: [";"]
+                n: 17
+                inner:
+                  assert: any.is_provided
+            - assert: str.numbers_as_list
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: list.size_in_range
+                    min: 2
+                    max: 32
+                  - assert: list.each
+                    inner:
+                      assert: num.in_range
+                      min: 0
+                      max: 1
+            - assert: str.split_each
+              separators: [";"]
+              inner:
+                assert: bool.at_least_n
+                n: 1
+                inners:
+                  - assert: str.chars_only_from
+                    chars: " "
+                  - assert: str.numbers_as_list
+                    inner:
+                      assert: bool.all
+                      inners:
+                        - assert: list.size_in_range
+                          min: 2
+                          max: 2
+                        - assert: list.each
+                          inner:
+                            assert: num.in_range
+                            min: 0
+                            max: 1
+      g:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 384
+            - assert: str.chars_only_from
+              chars: "0123456789., ;"
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: [";"]
+                n: 17
+                inner:
+                  assert: any.is_provided
+            - assert: str.numbers_as_list
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: list.size_in_range
+                    min: 2
+                    max: 32
+                  - assert: list.each
+                    inner:
+                      assert: num.in_range
+                      min: 0
+                      max: 1
+            - assert: str.split_each
+              separators: [";"]
+              inner:
+                assert: bool.at_least_n
+                n: 1
+                inners:
+                  - assert: str.chars_only_from
+                    chars: " "
+                  - assert: str.numbers_as_list
+                    inner:
+                      assert: bool.all
+                      inners:
+                        - assert: list.size_in_range
+                          min: 2
+                          max: 2
+                        - assert: list.each
+                          inner:
+                            assert: num.in_range
+                            min: 0
+                            max: 1
+      b:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 384
+            - assert: str.chars_only_from
+              chars: "0123456789., ;"
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: [";"]
+                n: 17
+                inner:
+                  assert: any.is_provided
+            - assert: str.numbers_as_list
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: list.size_in_range
+                    min: 2
+                    max: 32
+                  - assert: list.each
+                    inner:
+                      assert: num.in_range
+                      min: 0
+                      max: 1
+            - assert: str.split_each
+              separators: [";"]
+              inner:
+                assert: bool.at_least_n
+                n: 1
+                inners:
+                  - assert: str.chars_only_from
+                    chars: " "
+                  - assert: str.numbers_as_list
+                    inner:
+                      assert: bool.all
+                      inners:
+                        - assert: list.size_in_range
+                          min: 2
+                          max: 2
+                        - assert: list.each
+                          inner:
+                            assert: num.in_range
+                            min: 0
+                            max: 1
+  - tool: image_draw_shape
+    arguments:
+      image:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_raster
+              - assert: image.measure
+                measure_name: width
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.measure
+                measure_name: height
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.frame_count_in_range
+                min: 1
+                max: 1000
+      type:
+        constraint: |
+          assert: str.value_in
+          values: [rectangle, ellipse, line, polygon, arc]
+      xy:
+        uses:
+          - type
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: dict.value_asserts
+              key: value
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: str.length_in_range
+                    min: 7
+                    max: 8192
+                  - assert: str.chars_only_from
+                    chars: "0123456789.-, ;"
+                  - assert: str.numbers_as_list
+                    inner:
+                      assert: bool.all
+                      inners:
+                        - assert: list.size_in_range
+                          min: 4
+                          max: 512
+                        - assert: list.each
+                          inner:
+                            assert: num.in_range
+                            min: -16384
+                            max: 16384
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: bool.all
+                  inners:
+                    - assert: dict.value_asserts
+                      key: type
+                      inner:
+                        assert: str.value_in
+                        values: [rectangle, ellipse]
+                    - assert: dict.value_asserts
+                      key: value
+                      inner:
+                        assert: str.numbers_as_list
+                        inner:
+                          assert: list.size_in_range
+                          min: 4
+                          max: 4
+                - assert: bool.all
+                  inners:
+                    - assert: dict.value_asserts
+                      key: type
+                      inner:
+                        assert: str.value_in
+                        values: [arc]
+                    - assert: dict.value_asserts
+                      key: value
+                      inner:
+                        assert: str.numbers_as_list
+                        inner:
+                          assert: list.size_in_range
+                          min: 6
+                          max: 6
+                - assert: bool.all
+                  inners:
+                    - assert: dict.value_asserts
+                      key: type
+                      inner:
+                        assert: str.value_in
+                        values: [line]
+                    - assert: dict.value_asserts
+                      key: value
+                      inner:
+                        assert: str.numbers_as_list
+                        inner:
+                          assert: list.size_in_range
+                          min: 4
+                          max: 512
+                - assert: bool.all
+                  inners:
+                    - assert: dict.value_asserts
+                      key: type
+                      inner:
+                        assert: str.value_in
+                        values: [polygon]
+                    - assert: dict.value_asserts
+                      key: value
+                      inner:
+                        assert: str.numbers_as_list
+                        inner:
+                          assert: list.size_in_range
+                          min: 6
+                          max: 512
+      width:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 12
+            - assert: str.chars_only_from
+              chars: "0123456789."
+            - assert: str.as_number
+              inner:
+                assert: num.is_finite_in_range
+                min: 0.1
+                max: 256
+      fill:
+        uses:
+          - type
+        constraint: |
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: bool.all
+              inners:
+                - assert: dict.value_asserts
+                  key: type
+                  inner:
+                    assert: str.value_in
+                    values: [arc, line]
+                - assert: dict.value_asserts
+                  key: value
+                  inner:
+                    assert: image.is_color
+            - assert: bool.all
+              inners:
+                - assert: dict.value_asserts
+                  key: type
+                  inner:
+                    assert: str.value_in
+                    values: [rectangle, ellipse, polygon]
+                - assert: dict.value_asserts
+                  key: value
+                  inner:
+                    assert: image.is_color
+                    allow_gradient: true
+      outline:
+        constraint: |
+          assert: image.is_color
+  - tool: image_draw_text
+    arguments:
+      image:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_raster
+              - assert: image.measure
+                measure_name: width
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.measure
+                measure_name: height
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.frame_count_in_range
+                min: 1
+                max: 1000
+      xy:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 64
+            - assert: str.chars_only_from
+              chars: "0123456789.-, ;"
+            - assert: str.numbers_as_list
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: list.size_in_range
+                    min: 2
+                    max: 2
+                  - assert: list.each
+                    inner:
+                      assert: num.in_range
+                      min: -16384
+                      max: 16384
+      text:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      fill:
+        constraint: |
+          assert: image.is_color
+      size:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 12
+            - assert: str.chars_only_from
+              chars: "0123456789."
+            - assert: str.as_number
+              inner:
+                assert: num.is_finite_in_range
+                min: 4
+                max: 2048
+      align:
+        constraint: |
+          assert: str.value_in
+          values: [left, center, right]
+      valign:
+        constraint: |
+          assert: str.value_in
+          values: [top, middle, baseline, bottom]
+      stroke_width:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 3
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 0
+                max: 64
+      stroke_fill:
+        constraint: |
+          assert: image.is_color
+      bg:
+        constraint: |
+          assert: image.is_color
+      bg_pad:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 12
+            - assert: str.chars_only_from
+              chars: "0123456789."
+            - assert: str.as_number
+              inner:
+                assert: num.is_finite_in_range
+                min: 0
+                max: 512
+      bg_opacity:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 12
+            - assert: str.chars_only_from
+              chars: "0123456789."
+            - assert: str.as_number
+              inner:
+                assert: num.is_finite_in_range
+                min: 0
+                max: 1
+  - tool: image_watermark
+    arguments:
+      image:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_raster
+              - assert: image.measure
+                measure_name: width
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.measure
+                measure_name: height
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.frame_count_in_range
+                min: 1
+                max: 1000
+      mark:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_raster
+              - assert: image.measure
+                measure_name: width
+                inner:
+                  assert: num.in_range
+                  min: 32
+                  max: 4096
+              - assert: image.measure
+                measure_name: height
+                inner:
+                  assert: num.in_range
+                  min: 32
+                  max: 4096
+              - assert: image.frame_count_in_range
+                min: 1
+                max: 1000
+      text:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 205
+            - assert: bool.not
+              inner:
+                assert: str.chars_only_from
+                chars: " \t\n\r"
+      mode:
+        constraint: |
+          assert: str.value_in
+          values: [single, tile]
+      opacity:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 12
+            - assert: str.chars_only_from
+              chars: "0123456789."
+            - assert: str.as_number
+              inner:
+                assert: num.is_finite_in_range
+                min: 0
+                max: 1
+      color:
+        constraint: |
+          assert: image.is_color
+          allow_alpha: false
+      gap_x:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 5
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 0
+                max: 4096
+      gap_y:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 5
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 0
+                max: 4096
+      wobble:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 12
+            - assert: str.chars_only_from
+              chars: "0123456789."
+            - assert: str.as_number
+              inner:
+                assert: num.is_finite_in_range
+                min: 0
+                max: 1
+  - tool: image_caption
+    arguments:
+      image:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_raster
+              - assert: image.measure
+                measure_name: width
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.measure
+                measure_name: height
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.frame_count_in_range
+                min: 1
+                max: 1000
+      text:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 920
+      position:
+        constraint: |
+          assert: str.value_in
+          values: [bottom, top]
+      bg_color:
+        constraint: |
+          assert: image.is_color
+          allow_alpha: false
+      text_color:
+        constraint: |
+          assert: image.is_color
+          allow_alpha: false
+      wrap:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+  - tool: image_paste
+    arguments:
+      base:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_raster
+              - assert: image.measure
+                measure_name: width
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.measure
+                measure_name: height
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.frame_count_in_range
+                min: 1
+                max: 1000
+      overlay:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_raster
+              - assert: image.measure
+                measure_name: width
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.measure
+                measure_name: height
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.frame_count_in_range
+                min: 1
+                max: 1000
+      xy:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 64
+            - assert: str.chars_only_from
+              chars: "0123456789-, ;"
+            - assert: str.numbers_as_list
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: list.size_in_range
+                    min: 2
+                    max: 2
+                  - assert: list.each
+                    inner:
+                      assert: num.in_range
+                      min: -16384
+                      max: 16384
+      mask:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_raster
+              - assert: image.measure
+                measure_name: width
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.measure
+                measure_name: height
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 16384
+              - assert: image.frame_count_in_range
+                min: 1
+                max: 1000
+      opacity:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 12
+            - assert: str.chars_only_from
+              chars: "0123456789."
+            - assert: str.as_number
+              inner:
+                assert: num.is_finite_in_range
+                min: 0
+                max: 1
+      src_rect:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 23
+            - assert: str.chars_only_from
+              chars: "0123456789x+"
+            - assert: str.split_at_least_n
+              separators: ["x"]
+              n: 2
+              inner:
+                assert: any.is_provided
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: ["x"]
+                n: 3
+                inner:
+                  assert: any.is_provided
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: ["+"]
+                n: 4
+                inner:
+                  assert: any.is_provided
+            - assert: str.split_nth_asserts
+              separators: ["+"]
+              n: 1
+              inner:
+                assert: str.numbers_as_list
+                inner:
+                  assert: bool.all
+                  inners:
+                    - assert: list.size_in_range
+                      min: 2
+                      max: 2
+                    - assert: list.each
+                      inner:
+                        assert: num.in_range
+                        min: 1
+                        max: 16384
+            - assert: str.numbers_as_list
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: list.size_in_range
+                    min: 2
+                    max: 4
+                  - assert: list.each
+                    inner:
+                      assert: num.in_range
+                      min: 0
+                      max: 16384
+  - tool: image_create_canvas
+    arguments:
+      width:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 5
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 8192
+      height:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 5
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 8192
+      color:
+        constraint: |
+          assert: image.is_color
+  - tool: image_render_chart
+    arguments:
+      spec:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 10
+              max: 19920
+            - assert: str.as_yaml
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: dict.has_key
+                    key: series
+                  - assert: dict.each_key
+                    inner:
+                      assert: str.value_in
+                      values: [series, type, title, x, labels, width_px, height_px, font_size, background]
+                  - assert: bool.at_least_n
+                    n: 1
+                    inners:
+                      - assert: bool.not
+                        inner:
+                          assert: dict.has_key
+                          key: series
+                      - assert: dict.value_asserts
+                        key: series
+                        inner:
+                          assert: bool.all
+                          inners:
+                            - assert: list.size_in_range
+                              min: 1
+                              max: 64
+                            - assert: list.each
+                              inner:
+                                assert: bool.all
+                                inners:
+                                  - assert: dict.each_key
+                                    inner:
+                                      assert: str.value_in
+                                      values: [name, values]
+                                  - assert: dict.has_key
+                                    key: values
+                                  - assert: bool.at_least_n
+                                    n: 1
+                                    inners:
+                                      - assert: bool.not
+                                        inner:
+                                          assert: dict.has_key
+                                          key: name
+                                      - assert: dict.value_asserts
+                                        key: name
+                                        inner:
+                                          assert: bool.at_least_n
+                                          n: 1
+                                          inners:
+                                            - assert: num.is_finite
+                                            - assert: str.length_in_range
+                                              min: 0
+                                              max: 205
+                                  - assert: dict.value_asserts
+                                    key: values
+                                    inner:
+                                      assert: bool.all
+                                      inners:
+                                        - assert: list.size_in_range
+                                          min: 1
+                                          max: 4096
+                                        - assert: list.each
+                                          inner:
+                                            assert: num.is_finite
+                  - assert: bool.at_least_n
+                    n: 1
+                    inners:
+                      - assert: bool.not
+                        inner:
+                          assert: dict.has_key
+                          key: type
+                      - assert: dict.value_asserts
+                        key: type
+                        inner:
+                          assert: str.value_in
+                          values: [bar, line, scatter, pie]
+                          case_sensitive: false
+                  - assert: bool.at_least_n
+                    n: 1
+                    inners:
+                      - assert: bool.not
+                        inner:
+                          assert: dict.has_key
+                          key: title
+                      - assert: dict.value_asserts
+                        key: title
+                        inner:
+                          assert: str.length_in_range
+                          min: 0
+                          max: 205
+                  - assert: bool.at_least_n
+                    n: 1
+                    inners:
+                      - assert: bool.not
+                        inner:
+                          assert: dict.has_key
+                          key: x
+                      - assert: dict.value_asserts
+                        key: x
+                        inner:
+                          assert: bool.all
+                          inners:
+                            - assert: list.size_in_range
+                              min: 0
+                              max: 4096
+                            - assert: list.each
+                              inner:
+                                assert: bool.at_least_n
+                                n: 1
+                                inners:
+                                  - assert: num.is_finite
+                                  - assert: str.length_in_range
+                                    min: 0
+                                    max: 205
+                  - assert: bool.at_least_n
+                    n: 1
+                    inners:
+                      - assert: bool.not
+                        inner:
+                          assert: dict.has_key
+                          key: labels
+                      - assert: dict.value_asserts
+                        key: labels
+                        inner:
+                          assert: bool.all
+                          inners:
+                            - assert: list.size_in_range
+                              min: 0
+                              max: 4096
+                            - assert: list.each
+                              inner:
+                                assert: bool.at_least_n
+                                n: 1
+                                inners:
+                                  - assert: num.is_finite
+                                  - assert: str.length_in_range
+                                    min: 0
+                                    max: 205
+                  - assert: bool.at_least_n
+                    n: 1
+                    inners:
+                      - assert: bool.not
+                        inner:
+                          assert: dict.has_key
+                          key: width_px
+                      - assert: dict.value_asserts
+                        key: width_px
+                        inner:
+                          assert: bool.all
+                          inners:
+                            - assert: num.is_integer
+                            - assert: num.in_range
+                              min: 1
+                              max: 8192
+                  - assert: bool.at_least_n
+                    n: 1
+                    inners:
+                      - assert: bool.not
+                        inner:
+                          assert: dict.has_key
+                          key: height_px
+                      - assert: dict.value_asserts
+                        key: height_px
+                        inner:
+                          assert: bool.all
+                          inners:
+                            - assert: num.is_integer
+                            - assert: num.in_range
+                              min: 1
+                              max: 8192
+                  - assert: bool.at_least_n
+                    n: 1
+                    inners:
+                      - assert: bool.not
+                        inner:
+                          assert: dict.has_key
+                          key: font_size
+                      - assert: dict.value_asserts
+                        key: font_size
+                        inner:
+                          assert: num.is_finite_in_range
+                          min: 4
+                          max: 256
+                  - assert: bool.at_least_n
+                    n: 1
+                    inners:
+                      - assert: bool.not
+                        inner:
+                          assert: dict.has_key
+                          key: background
+                      - assert: dict.value_asserts
+                        key: background
+                        inner:
+                          assert: image.is_color
+  - tool: image_render_diagram
+    arguments:
+      spec:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 10
+              max: 19920
+            - assert: str.as_yaml
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: dict.has_key
+                    key: nodes
+                  - assert: dict.each_key
+                    inner:
+                      assert: str.value_in
+                      values: [nodes, edges, direction, font_size, background, line_color, node_color]
+                  - assert: bool.at_least_n
+                    n: 1
+                    inners:
+                      - assert: bool.not
+                        inner:
+                          assert: dict.has_key
+                          key: nodes
+                      - assert: dict.value_asserts
+                        key: nodes
+                        inner:
+                          assert: bool.all
+                          inners:
+                            - assert: list.size_in_range
+                              min: 1
+                              max: 512
+                            - assert: list.each
+                              inner:
+                                assert: bool.at_least_n
+                                n: 1
+                                inners:
+                                  - assert: bool.at_least_n
+                                    n: 1
+                                    inners:
+                                      - assert: num.is_finite
+                                      - assert: str.length_in_range
+                                        min: 0
+                                        max: 205
+                                  - assert: bool.all
+                                    inners:
+                                      - assert: dict.each_key
+                                        inner:
+                                          assert: str.value_in
+                                          values: [id, label]
+                                      - assert: dict.value_asserts
+                                        key: id
+                                        inner:
+                                          assert: bool.at_least_n
+                                          n: 1
+                                          inners:
+                                            - assert: num.is_finite
+                                            - assert: str.length_in_range
+                                              min: 0
+                                              max: 205
+                                      - assert: bool.at_least_n
+                                        n: 1
+                                        inners:
+                                          - assert: bool.not
+                                            inner:
+                                              assert: dict.has_key
+                                              key: label
+                                          - assert: dict.value_asserts
+                                            key: label
+                                            inner:
+                                              assert: bool.at_least_n
+                                              n: 1
+                                              inners:
+                                                - assert: num.is_finite
+                                                - assert: str.length_in_range
+                                                  min: 0
+                                                  max: 205
+                  - assert: bool.at_least_n
+                    n: 1
+                    inners:
+                      - assert: bool.not
+                        inner:
+                          assert: dict.has_key
+                          key: edges
+                      - assert: dict.value_asserts
+                        key: edges
+                        inner:
+                          assert: bool.all
+                          inners:
+                            - assert: list.size_in_range
+                              min: 0
+                              max: 2048
+                            - assert: list.each
+                              inner:
+                                assert: bool.all
+                                inners:
+                                  - assert: dict.each_key
+                                    inner:
+                                      assert: str.value_in
+                                      values: [from, to, label]
+                                  - assert: dict.value_asserts
+                                    key: from
+                                    inner:
+                                      assert: bool.at_least_n
+                                      n: 1
+                                      inners:
+                                        - assert: num.is_finite
+                                        - assert: str.length_in_range
+                                          min: 0
+                                          max: 205
+                                  - assert: dict.value_asserts
+                                    key: to
+                                    inner:
+                                      assert: bool.at_least_n
+                                      n: 1
+                                      inners:
+                                        - assert: num.is_finite
+                                        - assert: str.length_in_range
+                                          min: 0
+                                          max: 205
+                                  - assert: bool.at_least_n
+                                    n: 1
+                                    inners:
+                                      - assert: bool.not
+                                        inner:
+                                          assert: dict.has_key
+                                          key: label
+                                      - assert: dict.value_asserts
+                                        key: label
+                                        inner:
+                                          assert: bool.at_least_n
+                                          n: 1
+                                          inners:
+                                            - assert: num.is_finite
+                                            - assert: str.length_in_range
+                                              min: 0
+                                              max: 205
+                  - assert: bool.at_least_n
+                    n: 1
+                    inners:
+                      - assert: bool.not
+                        inner:
+                          assert: dict.has_key
+                          key: direction
+                      - assert: dict.value_asserts
+                        key: direction
+                        inner:
+                          assert: str.value_in
+                          values: [TB, LR]
+                          case_sensitive: false
+                  - assert: bool.at_least_n
+                    n: 1
+                    inners:
+                      - assert: bool.not
+                        inner:
+                          assert: dict.has_key
+                          key: font_size
+                      - assert: dict.value_asserts
+                        key: font_size
+                        inner:
+                          assert: num.is_finite_in_range
+                          min: 4
+                          max: 256
+                  - assert: bool.at_least_n
+                    n: 1
+                    inners:
+                      - assert: bool.not
+                        inner:
+                          assert: dict.has_key
+                          key: background
+                      - assert: dict.value_asserts
+                        key: background
+                        inner:
+                          assert: image.is_color
+                  - assert: bool.at_least_n
+                    n: 1
+                    inners:
+                      - assert: bool.not
+                        inner:
+                          assert: dict.has_key
+                          key: line_color
+                      - assert: dict.value_asserts
+                        key: line_color
+                        inner:
+                          assert: image.is_color
+                  - assert: bool.at_least_n
+                    n: 1
+                    inners:
+                      - assert: bool.not
+                        inner:
+                          assert: dict.has_key
+                          key: node_color
+                      - assert: dict.value_asserts
+                        key: node_color
+                        inner:
+                          assert: image.is_color
+  - tool: run_python
+    arguments:
+      script:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 60000
+      packages:
+        constraint: |
+          assert: str.with_replacements
+          pairs: [["; ", ";"]]
+          inner:
+            assert: str.split_each
+            separators: [";"]
+            inner:
+              assert: str.value_in
+              values: ["Pillow"]
+              case_sensitive: false
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
+      paths:
+        constraint: |
+          assert: str.split_each
+          separators: ["\n"]
+          inner:
+            assert: bool.all
+            inners:
+              - assert: str.length_in_range
+                min: 3
+                max: 4099
+              - assert: str.contains_none_of_chars
+                chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
+              - assert: bool.not
+                inner:
+                  assert: str.split_at_least_n
+                  separators: [" "]
+                  n: 3
+                  inner:
+                    assert: any.is_provided
+              - assert: str.suffix_from_last_in
+                marker: " "
+                values: ["r", "w", "rw"]
+              - assert: str.split_nth_asserts
+                separators: [" "]
+                n: 1
+                from_end: false
+                inner:
+                  assert: bool.at_least_n
+                  n: 1
+                  inners:
+                    - assert: path.inside
+                      dir: "{{global.working_dir}}"
+                    - assert: path.on_virtual
+      inputs:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: run_shell_command
+    arguments:
+      line:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4000
+      commands:
+        constraint: |
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: str.length_in_range
+              min: 0
+              max: 0
+            - assert: str.with_replacements
+              pairs: [[", ", ","]]
+              inner:
+                assert: str.split_each
+                separators: [","]
+                inner:
+                  assert: str.value_in
+                  values: ["convert", "identify", "compare", "composite", "apngasm", "apngdis", "jp2a", "montage", "rsvg-convert"]
+                  case_sensitive: false
+      paths:
+        constraint: |
+          assert: str.split_each
+          separators: ["\n"]
+          inner:
+            assert: bool.all
+            inners:
+              - assert: str.length_in_range
+                min: 3
+                max: 4099
+              - assert: str.contains_none_of_chars
+                chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
+              - assert: bool.not
+                inner:
+                  assert: str.split_at_least_n
+                  separators: [" "]
+                  n: 3
+                  inner:
+                    assert: any.is_provided
+              - assert: str.suffix_from_last_in
+                marker: " "
+                values: ["r", "w", "rw"]
+              - assert: str.split_nth_asserts
+                separators: [" "]
+                n: 1
+                from_end: false
+                inner:
+                  assert: bool.at_least_n
+                  n: 1
+                  inners:
+                    - assert: path.inside
+                      dir: "{{global.working_dir}}"
+                    - assert: path.on_virtual
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+deny: []
+```
+
 ## The loop: make → look → fix
 
 Every result is a picture, and you can see it. After each step, look at what came out before the next one.

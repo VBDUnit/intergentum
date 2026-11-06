@@ -7,6 +7,268 @@ description: How animation works here — gif and apng are read frame by frame, 
 
 # Animation
 
+## Tools you get and their limits
+
+- `image_animate` — frames into an apng or gif (direction, loop, duration); `image_frames` — an animation into its
+  frames. Other picture tools come with `images-basics`.
+- `run_python` with `packages: "Pillow"` — frame-by-frame scripts over the same library.
+- `run_shell_command` with `commands:` from apngasm, apngdis, convert.
+
+```tool-grants
+tools:
+  - tool: image_animate
+    arguments:
+      frames:
+        constraint: |
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: chunk.each_asserts
+              min: 1
+              max: 1
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: chunk.is_binary_with_size_in_range
+                    min: 1
+                    max: 268435456
+                  - assert: image.is_raster
+                  - assert: image.measure
+                    measure_name: width
+                    inner:
+                      assert: num.in_range
+                      min: 1
+                      max: 1024
+                  - assert: image.measure
+                    measure_name: height
+                    inner:
+                      assert: num.in_range
+                      min: 1
+                      max: 1024
+                  - assert: image.frame_count_in_range
+                    min: 1
+                    max: 256
+            - assert: chunk.each_asserts
+              min: 2
+              max: 256
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: chunk.is_binary_with_size_in_range
+                    min: 1
+                    max: 268435456
+                  - assert: image.is_raster
+                  - assert: image.measure
+                    measure_name: width
+                    inner:
+                      assert: num.in_range
+                      min: 1
+                      max: 1024
+                  - assert: image.measure
+                    measure_name: height
+                    inner:
+                      assert: num.in_range
+                      min: 1
+                      max: 1024
+                  - assert: image.frame_count_in_range
+                    min: 1
+                    max: 1
+      direction:
+        constraint: |
+          assert: str.value_in
+          values: [forward, pingpong]
+      loop:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 6
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 0
+                max: 65535
+      duration:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 6
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 10
+                max: 60000
+  - tool: image_frames
+    arguments:
+      image:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_raster
+              - assert: image.measure
+                measure_name: width
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 4096
+              - assert: image.measure
+                measure_name: height
+                inner:
+                  assert: num.in_range
+                  min: 1
+                  max: 4096
+              - assert: image.frame_count_in_range
+                min: 1
+                max: 256
+  - tool: run_python
+    arguments:
+      script:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 60000
+      packages:
+        constraint: |
+          assert: str.with_replacements
+          pairs: [["; ", ";"]]
+          inner:
+            assert: str.split_each
+            separators: [";"]
+            inner:
+              assert: str.value_in
+              values: ["Pillow"]
+              case_sensitive: false
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
+      paths:
+        constraint: |
+          assert: str.split_each
+          separators: ["\n"]
+          inner:
+            assert: bool.all
+            inners:
+              - assert: str.length_in_range
+                min: 3
+                max: 4099
+              - assert: str.contains_none_of_chars
+                chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
+              - assert: bool.not
+                inner:
+                  assert: str.split_at_least_n
+                  separators: [" "]
+                  n: 3
+                  inner:
+                    assert: any.is_provided
+              - assert: str.suffix_from_last_in
+                marker: " "
+                values: ["r", "w", "rw"]
+              - assert: str.split_nth_asserts
+                separators: [" "]
+                n: 1
+                from_end: false
+                inner:
+                  assert: bool.at_least_n
+                  n: 1
+                  inners:
+                    - assert: path.inside
+                      dir: "{{global.working_dir}}"
+                    - assert: path.on_virtual
+      inputs:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: run_shell_command
+    arguments:
+      line:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4000
+      commands:
+        constraint: |
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: str.length_in_range
+              min: 0
+              max: 0
+            - assert: str.with_replacements
+              pairs: [[", ", ","]]
+              inner:
+                assert: str.split_each
+                separators: [","]
+                inner:
+                  assert: str.value_in
+                  values: ["apngasm", "apngdis", "convert"]
+                  case_sensitive: false
+      paths:
+        constraint: |
+          assert: str.split_each
+          separators: ["\n"]
+          inner:
+            assert: bool.all
+            inners:
+              - assert: str.length_in_range
+                min: 3
+                max: 4099
+              - assert: str.contains_none_of_chars
+                chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
+              - assert: bool.not
+                inner:
+                  assert: str.split_at_least_n
+                  separators: [" "]
+                  n: 3
+                  inner:
+                    assert: any.is_provided
+              - assert: str.suffix_from_last_in
+                marker: " "
+                values: ["r", "w", "rw"]
+              - assert: str.split_nth_asserts
+                separators: [" "]
+                n: 1
+                from_end: false
+                inner:
+                  assert: bool.at_least_n
+                  n: 1
+                  inners:
+                    - assert: path.inside
+                      dir: "{{global.working_dir}}"
+                    - assert: path.on_virtual
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+deny: []
+```
+
 ## Loop: make → look → fix
 
 Build the animation, look at the result (it plays in the answer), then adjust timing or frames and build again.

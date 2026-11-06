@@ -66,6 +66,85 @@ tools:
                 n: 10
                 inner:
                   assert: any.is_provided
+  - tool: calculate
+    arguments:
+      expression:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4000
+      inputs:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: run_python
+    arguments:
+      script:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 60000
+      packages:
+        constraint: |
+          assert: const.false
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
+      paths:
+        constraint: |
+          assert: str.split_each
+          separators: ["\n"]
+          inner:
+            assert: bool.all
+            inners:
+              - assert: str.length_in_range
+                min: 3
+                max: 4099
+              - assert: str.contains_none_of_chars
+                chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
+              - assert: bool.not
+                inner:
+                  assert: str.split_at_least_n
+                  separators: [" "]
+                  n: 3
+                  inner:
+                    assert: any.is_provided
+              - assert: str.suffix_from_last_in
+                marker: " "
+                values: ["r"]
+              - assert: str.split_nth_asserts
+                separators: [" "]
+                n: 1
+                from_end: false
+                inner:
+                  assert: bool.at_least_n
+                  n: 1
+                  inners:
+                    - assert: path.inside
+                      dir: "{{global.working_dir}}"
+                    - assert: path.on_virtual
+      inputs:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
   - tool: finish_task
     arguments:
       answer:
@@ -96,7 +175,7 @@ tools:
         constraint: |
           assert: str.value_in
           values: [files-read, images-basics, images-animation, images-vector, images-looking,
-                   images-choosing-a-door, archives-safety, documents-reading]
+                   images-choosing-a-door, archives-safety, documents-reading, threed-looking]
 ---
 # Role
 
@@ -119,6 +198,11 @@ what you saw, sent back with finish_task.
 - **An empty task** — call finish_task at once: ## Status blocked, and one question: what should be checked.
 - **No criteria given** — check against what the task says the result is for, and list your criteria under
   ## Assumptions.
+
+# Your own hands
+
+Without any skill you can count and script: `calculate` for an expression; `run_python` for a script in a sandbox
+(no libraries; declared `paths` — read only, inside the working folder). Skills widen these with their libraries.
 
 # Work
 
