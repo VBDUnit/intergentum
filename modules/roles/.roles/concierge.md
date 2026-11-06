@@ -54,7 +54,7 @@ tools:
     arguments:
       target_activity_id:
         constraint: |
-          assert: activity.is_descendant_of_caller
+          assert: activity.is_nearest_child_agent_of_caller
       text:
         constraint: |
           assert: str.length_in_range
