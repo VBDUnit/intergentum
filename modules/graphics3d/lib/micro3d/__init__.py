@@ -139,6 +139,7 @@ from .render.views import (View, ViewSet, ViewSetResult, render_views)  # noqa
 from .render.api import (render_projection, render_ssaa, render_ascii, render_raycast, render_svg, render_pathtrace, render_raytrace)  # noqa
 from .render.progressive import (render_progressive)  # noqa
 from .render.progress import (RenderProgress)  # noqa
+from .io.view import (encode_view, view_image, viewer_html)  # noqa
 from .render.camera import (Ray, CameraFrame, ScreenFrame, NonlinearFrame, ThinLens, lens_of, camera_pv, camera_matrices, project, unproject, bounding_sphere, _frame_points, frame_object, resolve_camera, default_view_rotation)  # noqa
 from .image.model import (Image)  # noqa
 from .image.decode import (decode_image, sniff_image)  # noqa
@@ -239,7 +240,7 @@ __all__ = [
     # рендер / вывод
     "Framebuffer", "render_projection", "render_ascii", "write_png", "apply_fxaa", "render_ssaa",
     # форматы
-    "load", "save", "Report", "ImportResult", "ExportResult", "Resolver", "FORMATS", "encode_m3d", "decode_m3d", "encode_gltf", "decode_gltf", "decode_3ds", "decode_3mf", "encode_3mf", "decode_dxf", "encode_dxf", "dump_object", "load_object", "decode_stl", "encode_stl", "decode_obj", "encode_obj", "encode_obj_files", "decode_ply", "encode_ply",
+    "load", "save", "Report", "ImportResult", "ExportResult", "Resolver", "FORMATS", "encode_m3d", "decode_m3d", "encode_gltf", "encode_view", "view_image", "viewer_html", "decode_gltf", "decode_3ds", "decode_3mf", "encode_3mf", "decode_dxf", "encode_dxf", "dump_object", "load_object", "decode_stl", "encode_stl", "decode_obj", "encode_obj", "encode_obj_files", "decode_ply", "encode_ply",
     # обработка меша
     "weld_vertices", "clean_mesh", "compute_normals", "auto_smooth", "mesh_to_poly",
     "PolyOperation", "MoveVertices", "move_vertices", "BevelEdges", "bevel_edges",

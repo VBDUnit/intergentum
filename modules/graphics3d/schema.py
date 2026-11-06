@@ -71,6 +71,15 @@ class RenderSettings:
 
 
 @dataclasses.dataclass
+class ViewerSettings:
+    # Снимок для просмотрщика в окне интерфейса (арх §6.4): пропорция кадра камеры и сторона запекания процедурных
+    # полей материалов; запасная картинка без WebGL2 — того же размера.
+    width: int = 1280
+    height: int = 720
+    bake_size: int = 256
+
+
+@dataclasses.dataclass
 class TurntableSettings:
     frames: int = 24
 
@@ -103,6 +112,7 @@ class Graphics3dSettings:
     views: ViewsSettings = dataclasses.field(default_factory=ViewsSettings)
     ascii_views: AsciiViewsSettings = dataclasses.field(default_factory=AsciiViewsSettings)
     render: RenderSettings = dataclasses.field(default_factory=RenderSettings)
+    viewer: ViewerSettings = dataclasses.field(default_factory=ViewerSettings)
     turntable: TurntableSettings = dataclasses.field(default_factory=TurntableSettings)
     limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
     tokens: TokensSettings = dataclasses.field(default_factory=TokensSettings)

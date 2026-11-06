@@ -104,6 +104,19 @@ show_progress = true
 #@ default = 0.05
 progress_every = 0.05
 
+[viewer]
+#@ title = { ru = "Ширина кадра просмотрщика, пикселей", en = "Viewer frame width, pixels" }
+#@ help = { ru = "Пропорция кадра камеры снимка для просмотрщика в окне и размер запасной картинки без WebGL2.", en = "The camera frame proportion of the viewer snapshot in the window and the size of the fallback picture without WebGL2." }
+#@ default = 1280
+width = 1280
+#@ title = { ru = "Высота кадра просмотрщика, пикселей", en = "Viewer frame height, pixels" }
+#@ default = 720
+height = 720
+#@ title = { ru = "Сторона запекания текстур для просмотрщика, пикселей", en = "Texture baking side for the viewer, pixels" }
+#@ help = { ru = "Процедурные текстуры материалов просмотрщик получает картинкой такого размера.", en = "The viewer gets procedural material textures as pictures of this size." }
+#@ default = 256
+bake_size = 256
+
 [turntable]
 #@ title = { ru = "Кадров облёта", en = "Turntable frames" }
 #@ default = 24

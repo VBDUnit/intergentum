@@ -9,8 +9,8 @@
 
 `init` (арх §4): состояние → настройки → предел процессов рендера (ядра машины — глобальная
 `kernel_local_cpu_count`, один раз) → дверь хоста либы в процессе системы (до любой работы с ней) → утверждения →
-эффекторы (распознавание и токены → декодеры → кодеры → конвертеры видов → генератор сцены и тестовый рендер)
-→ тулы. Подписок нет (пауза мира — забота ядра). Состояния
+эффекторы (распознавание и токены → декодеры → кодеры → конвертеры видов → генератор сцены и тестовый рендер →
+снимок просмотрщика) → публичная функция просмотрщика → тулы. Подписок нет (пауза мира — забота ядра). Состояния
 модуля в кадре снимка нет: сцена живёт в чанках ленты."""
 from modules.graphics3d import host, schema, snapshot, state
 from modules.graphics3d.lib.micro3d.core import host as micro3d_host
@@ -49,14 +49,24 @@ def _assertions(ctx):
 
 
 def _effectors(ctx):
-    from modules.graphics3d.effectors import analyzers, codecs, references, scene, views
+    from modules.graphics3d.effectors import analyzers, codecs, references, scene, viewer, views
     names = []
     for effector in (analyzers.effectors(state.SETTINGS, ctx.kernel_normalize_type_hint_atomic)
                      + codecs.effectors(state.SETTINGS) + views.effectors(state.SETTINGS)
-                     + scene.effectors(state.SETTINGS) + references.effectors(state.SETTINGS)):
+                     + scene.effectors(state.SETTINGS) + references.effectors(state.SETTINGS)
+                     + viewer.effectors(state.SETTINGS)):
         ctx.kernel_register_effector_atomic(effector)
         names.append(effector.name)
     state.EFFECTORS = tuple(names)
+
+
+def _public(ctx):
+    from modules.graphics3d.public import viewer
+    names = []
+    for name, function, description, function_class in viewer.registrations():
+        ctx.kernel_register_public_function_atomic(name, function, description, function_class)
+        names.append(name)
+    state.PUBLIC_FUNCTIONS = tuple(names)
 
 
 def _tools(ctx):
@@ -76,6 +86,7 @@ def init(ctx):
     _host(ctx)
     _assertions(ctx)
     _effectors(ctx)
+    _public(ctx)
     _tools(ctx)
     return None
 
@@ -89,6 +100,8 @@ def unload(ctx):
             ctx.kernel_delete_tool_atomic(name)
         except ToolInUseError:
             pass        # живое исполнение держит имя до своего конца — остаток снимет ядро по журналу
+    for name in reversed(state.PUBLIC_FUNCTIONS):
+        ctx.kernel_unregister_public_function_atomic(name)
     for name in reversed(state.EFFECTORS):
         ctx.kernel_delete_effector_atomic(name)
     for name in reversed(state.ASSERTIONS):
