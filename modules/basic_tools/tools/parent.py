@@ -11,21 +11,9 @@
 from kernel.channels import RequestError
 from modules.basic_tools import state
 from modules.basic_tools import texts
-from modules.basic_tools.common import argument, find, is_agent, is_tool_or_room, kind_of, me, parse_flag, parse_positive
+from modules.basic_tools.common import argument, find, kind_of, me, nearest_ancestor, parse_flag, parse_positive
 
 FIND_PARENT_KIND = 'basic_tools.find_parent'
-
-
-def nearest_ancestor(cards, *, agents, tools, room_id=None):
-    """Ближайший живой по родословной `cards` (снизу вверх), подходящий по флагам; `room_id` — только из этой комнаты;
-    `None` — нет."""
-    for card in reversed(cards):
-        ancestor = find(card.activity_id)
-        if ancestor is None or (room_id is not None and ancestor.room_id != room_id):
-            continue
-        if (agents and is_agent(ancestor)) or (tools and is_tool_or_room(ancestor)):
-            return ancestor
-    return None
 
 
 def parent_across_rooms(cards, room_id, *, agents, tools):

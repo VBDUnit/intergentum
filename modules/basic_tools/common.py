@@ -100,6 +100,18 @@ def is_tool_or_room(activity):
     return kind_of(activity) in (TOOL, ROOM)
 
 
+def nearest_ancestor(cards, *, agents, tools, room_id=None):
+    """Ближайший живой по родословной `cards` (снизу вверх), подходящий по флагам; `room_id` — только из этой комнаты;
+    `None` — нет."""
+    for card in reversed(cards):
+        ancestor = find(card.activity_id)
+        if ancestor is None or (room_id is not None and ancestor.room_id != room_id):
+            continue
+        if (agents and is_agent(ancestor)) or (tools and is_tool_or_room(ancestor)):
+            return ancestor
+    return None
+
+
 def mark(me_activity, text):
     """Сообщение-отметка состояния тула для собственной ленты (`tool_state=true`, полулокально, владелец — модуль)."""
     message = Message((TextChunk(text),), author=me_activity.id)
