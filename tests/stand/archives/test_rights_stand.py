@@ -91,7 +91,7 @@ CASES = {
 }
 
 #: (тул, аргумент) → вид примеров; нет в таблице — вид — имя аргумента.
-KIND = {('archive_extract', 'archive_path'): 'archive_extract', ('archive_extract', 'dest'): 'extract_dest',
+KIND = {('finish_task', 'attachments'): 'chunks', ('archive_extract', 'archive_path'): 'archive_extract', ('archive_extract', 'dest'): 'extract_dest',
         ('archive_create', 'dest'): 'create_dest', ('archive_list', 'archive_path'): 'archive',
         ('archive_tree', 'archive_path'): 'archive', ('archive_test', 'archive_path'): 'archive',
         ('archive_list', 'recursive'): 'flag', ('archive_tree', 'recursive'): 'flag',
