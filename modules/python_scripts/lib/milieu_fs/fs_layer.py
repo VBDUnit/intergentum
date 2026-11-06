@@ -48,7 +48,24 @@
 и проверка отработает вхолостую.
 """
 
+import sys
+
 from fs_rules import Access, RuleSet
+
+
+def регистр_без_различия():
+    """Сравнивать ли пути с правилами без учёта регистра — по умолчанию для этой платформы.
+
+    Тот же выбор, что у файлового интерфейса (`MatchMode.NATIVE`): Windows — без регистра,
+    иначе — с ним. ⚠ Ошибиться здесь можно в обе стороны, и обе опасны:
+
+        с регистром на Windows      `C:/Work/AGENT_1` не совпадёт с правилом
+                                    `C:/work/agent_*  hide_and_deny`, а совпадёт с
+                                    `C:/work  rw` — скрытая папка открыта сменой регистра
+        без регистра на Unix        `/data/Public` и `/data/public` — разные папки, и
+                                    правило на одну дало бы доступ к другой
+    """
+    return sys.platform.startswith("win")
 
 
 # ⚠ ЕДИНЫЙ текст отказа для скрытого и несуществующего. Одна константа, а не два похожих
@@ -151,8 +168,11 @@ class RuledCore:
                  "_открытые", "_журнал")
 
     def __init__(self, core, rules, serotonin=None,
-                 deny_symlinks=True, deny_multilink=True):
+                 deny_symlinks=True, deny_multilink=True, fold=None):
         """`rules` — `RuleSet` или список пар. `serotonin` — счётчик, чтобы проверка платила.
+
+        `fold` — сравнивать пути с правилами без учёта регистра. `None` — по платформе
+        (`регистр_без_различия`): Windows — без регистра. Готовый `RuleSet` несёт свой.
 
         Флаги ссылок **включены по умолчанию**: направление отказа единственно верное. Хост, которому ссылки нужны, выключает их осознанно; хост, забывший про них,
         получает защиту, а не дыру.
@@ -160,7 +180,9 @@ class RuledCore:
         if core is None:
             raise ValueError("слою правил нужно ядро")
         self._core = core
-        self._rules = rules if isinstance(rules, RuleSet) else RuleSet(rules)
+        if fold is None:
+            fold = регистр_без_различия()
+        self._rules = rules if isinstance(rules, RuleSet) else RuleSet(rules, fold=fold)
         self._serotonin = serotonin
         self._deny_symlinks = bool(deny_symlinks)
         self._deny_multilink = bool(deny_multilink)
@@ -275,9 +297,12 @@ class RuledCore:
         #     mkdir /работа/новая   родитель — rw           → проходит
         #
         # Создать под скрытым нельзя; внутри уже созданного работа идёт как обычно.
-        родитель = путь.rsplit("/", 1)[0] or "/"
-        if родитель == путь:
+        # Родитель — по разбору ЯДРА, а не срезом строки по последнему «/»: срез дал бы для
+        # `C:/f` корень `C:` без слэша — это путь «от текущего каталога диска», а не корень.
+        anchor, comps = self._core.split(путь)
+        if not comps:
             return
+        родитель = self._core.join(anchor, comps[:-1])
         # ⚠ Отказ только при ЯВНОМ скрытии, а не при закрытом умолчании.
         #
         # `resolve` отвечает HIDE в двух разных случаях, и первая версия их не различала:

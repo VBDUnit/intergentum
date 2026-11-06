@@ -58,8 +58,8 @@ _РАЗРЕШЁННЫЕ_КАТАЛОГИ = []
 
 
 # Что видит скрипт, если пакет или файловую систему прогона подготовить не удалось. Это
-# ошибка настройки хоста: путь, причина и рецепт — в debug. Путь в тексте для скрипта
-# раскрывал бы устройство диска хоста.
+# ошибка настройки хоста (вид `host_setup`): путь, причина и рецепт — в debug, и он
+# доезжает до хозяина. Путь в тексте для скрипта раскрывал бы устройство диска хоста.
 ПАКЕТ_НЕ_ЗАГРУЖЕН = "the package could not be loaded"
 ЯДРО_НЕ_ГОТОВО = "file access is restricted here"
 
@@ -151,9 +151,9 @@ def _ядро_разрешено(полный):
 def _ранний_путь(путь, отказ, что):
     """Путь из параметров прогона → нормальная форма, или отказ с причиной в `debug`."""
     if not isinstance(путь, str) or not путь:
-        raise TyphonError(ErrorKind.VALUE, отказ, None, debug="%s — не строка" % что)
+        raise TyphonError(ErrorKind.HOST_SETUP, отказ, None, debug="%s — не строка" % что)
     if not os.path.isabs(путь):
-        raise TyphonError(ErrorKind.VALUE, отказ, None,
+        raise TyphonError(ErrorKind.HOST_SETUP, отказ, None,
                           debug="%s должен быть абсолютным путём: %s" % (что, путь))
     return os.path.normpath(путь)
 
@@ -166,7 +166,7 @@ def ensure_core_allowed(путь):
     полный = _ранний_путь(путь, ЯДРО_НЕ_ГОТОВО, "путь к модулю ядра ФС")
     if not _ядро_разрешено(полный):
         raise TyphonError(
-            ErrorKind.VALUE, ЯДРО_НЕ_ГОТОВО, None,
+            ErrorKind.HOST_SETUP, ЯДРО_НЕ_ГОТОВО, None,
             debug="модуль ядра ФС вне разрешённых каталогов: %s. Каталог объявляется через "
                   "allow_core_directory при настройке процесса" % путь)
     return полный
@@ -182,7 +182,7 @@ def ensure_path_allowed(путь):
     полный = _ранний_путь(путь, ПАКЕТ_НЕ_ЗАГРУЖЕН, "путь к модулю фасадов")
     if not _путь_разрешён(полный):
         raise TyphonError(
-            ErrorKind.VALUE, ПАКЕТ_НЕ_ЗАГРУЖЕН, None,
+            ErrorKind.HOST_SETUP, ПАКЕТ_НЕ_ЗАГРУЖЕН, None,
             debug="модуль фасадов вне разрешённых каталогов: %s. Каталог объявляется через "
                   "allow_facade_directory при настройке процесса" % путь)
     return полный
@@ -322,7 +322,7 @@ def create_instances(serotonin, creates, type_registry, registry, milieu):
                 "name %r is not defined" % имя_типа, None)
         if псевдоним in имена:
             raise TyphonError(
-                ErrorKind.VALUE, ПАКЕТ_НЕ_ЗАГРУЖЕН, None,
+                ErrorKind.HOST_SETUP, ПАКЕТ_НЕ_ЗАГРУЖЕН, None,
                 debug="псевдоним %s указан дважды: под одним именем не может быть двух объектов"
                       % псевдоним)
 

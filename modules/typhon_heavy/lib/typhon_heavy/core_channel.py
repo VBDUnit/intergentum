@@ -214,7 +214,9 @@ class ChannelError(TyphonError):
 
 
 def _channel_error(текст):
-    return ChannelError(ErrorKind.VALUE, КАНАЛ_НЕ_ОТВЕТИЛ, None, debug=текст)
+    # Вид `host_setup`: канал — то, что хозяин дал прогону (обработчик запросов ядра), и сбой
+    # в нём скрипт не исправит. Подробность доезжает до хозяина.
+    return ChannelError(ErrorKind.HOST_SETUP, КАНАЛ_НЕ_ОТВЕТИЛ, None, debug=текст)
 
 
 class CoreChannel(object):
