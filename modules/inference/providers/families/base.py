@@ -12,7 +12,7 @@
 import json
 
 from modules.inference.providers.families import (anthropic, bedrock, cohere, dummy, gemini, ollama, openai_chat,
-                                                openai_responses)
+                                                openai_responses, scenario)
 from modules.inference.providers.families.family import STYLE_USER_INSTRUCTION
 
 FAMILY_DUMMY = dummy.DummyFamily.name
@@ -23,10 +23,11 @@ FAMILY_OLLAMA_NATIVE = ollama.OllamaFamily.name
 FAMILY_OPENAI_RESPONSES = openai_responses.OpenAIResponsesFamily.name
 FAMILY_COHERE = cohere.CohereFamily.name
 FAMILY_BEDROCK = bedrock.BedrockFamily.name
+FAMILY_SCENARIO = scenario.ScenarioFamily.name
 FAMILIES = {item.name: item for item in (dummy.DummyFamily(), openai_chat.OpenAIChatFamily(),
                                          anthropic.AnthropicFamily(), gemini.GeminiFamily(), ollama.OllamaFamily(),
                                          openai_responses.OpenAIResponsesFamily(), cohere.CohereFamily(),
-                                         bedrock.BedrockFamily())}
+                                         bedrock.BedrockFamily(), scenario.ScenarioFamily())}
 
 
 def family_of(name):

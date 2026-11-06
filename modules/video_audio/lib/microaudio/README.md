@@ -23,6 +23,11 @@
 | Звук текстом | `TextSpectrogram`: спектрограмма или хромаграмма текстом для модели без зрения (см. ниже) |
 | Анализ коротких звуков | `stereo_stats`, `level_curve`, `envelope_shape`, `TextEnvelope`, `pitch_track`, `pitch_events`, `loudness`, `partials`, `compare`, `summarize` (см. ниже) |
 
+`probe(src)` для всех форматов возвращает `AudioInfo`: `format` (`wav`, `flac`, `mp3`, `aac`, `ogg`), `subtype`
+(`wav-pcm`, `mp3-cbr`, `aac-lc`, `opus`, ...), `track_count`, `sample_rate`, `sample_format`, `duration_ms`,
+`declared_samples`, `native_output_bytes` (сколько байт отсчётов даст `decode`), `trailing_bytes`; у Opus ещё
+`pre_skip` и `input_sample_rate` (у прочих — 0).
+
 Данные: `Track` — один канал (`samples: bytearray`, `sample_rate`, `sample_format`, `channel_role`),
 `Sound` — набор дорожек. Форматы отсчётов: `u8`, `s16`, `s24`, `s32`, `f32`, `f64`.
 Функции не меняют входные дорожки и возвращают новые.
@@ -104,7 +109,7 @@ print(ma.compare(snd, ma.decode(other)).text())
 
 ### Примеры текста
 
-Сигналы — из тестов (`tests/test_audiocodec.py`, раздел анализа коротких звуков); длинные таблицы обрезаны
+Сигналы — из тестов (`tests/test_microaudio.py`, раздел анализа коротких звуков); длинные таблицы обрезаны
 (`...`).
 
 `stereo_stats(s3)` — S3: тон 1 кГц, R = −L:

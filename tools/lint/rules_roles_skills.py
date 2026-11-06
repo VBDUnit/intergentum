@@ -244,5 +244,86 @@ RULE_CONVENTION = Rule('role_convention', SRC_CONVENTION, MODULE_AREAS,
                        'роль вне конвенции ролей: вопросы идут вверх по лестнице, создавший агентов пишет им, '
                        'задача завершается finish_task', lambda unit: [])
 
+# --- повтор тула в одном файле прав (канон v26.178; решение владельца 04.11, В5 — отказ) ---
+
+SRC_DUPLICATE = ('канон v26.178 (арх ролей, Grant-API): два права на один тул в одной ленте распознаватель пересекает '
+                 'по «И» — право молча сужается; повтор тула в одном файле прав — отказ (решение владельца 04.11, В5)')
+_FENCES = ('```', '~~~')
+GRANTS_LABEL = 'tool-grants'
+
+
+def _header_lines(text):
+    """Шапка файла роли между `---` → `[(номер строки, строка)]` или `None`."""
+    lines = text.split('\n')
+    if not lines or lines[0].strip() != '---':
+        return None
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == '---'), None)
+    if end is None:
+        return None
+    return [(number + 1, lines[number]) for number in range(1, end)]
+
+
+def _grants_blocks(text):
+    """Блоки `tool-grants` навыка → списки `[(номер строки, строка)]` содержимого."""
+    out, current, fence = [], None, None
+    for number, line in enumerate(text.split('\n'), 1):
+        stripped = line.strip()
+        if fence is None:
+            opener = next((mark for mark in _FENCES if stripped.startswith(mark)), None)
+            if opener is not None:
+                fence = opener
+                current = [] if stripped[len(opener):].strip() == GRANTS_LABEL else None
+            continue
+        if stripped.startswith(fence) and not stripped.lstrip(fence[0]):
+            if current is not None:
+                out.append(current)
+            fence = current = None
+        elif current is not None:
+            current.append((number, line))
+    return out
+
+
+def _rights_parts(path, text):
+    """Части файла прав: шапка роли (файл в `.roles`) и блоки `tool-grants` навыка — списки `[(номер, строка)]`."""
+    parts = []
+    header = _header_lines(text)
+    if header is not None and os.sep + '.roles' + os.sep in path:
+        parts.append(header)
+    parts.extend(_grants_blocks(text))
+    return parts
+
+
+def check_duplicates(root, units):
+    out = []
+    for path in rights_files(root):
+        if not path.endswith('.md'):
+            continue
+        with open(path, encoding='utf-8') as stream:
+            text = stream.read()
+        rel = os.path.relpath(path, root).replace(os.sep, '/')
+        for part in _rights_parts(path, text):
+            section, granted = None, {}
+            for number, line in part:
+                key = _KEY.match(line)
+                if key:
+                    section = key.group(1)
+                    continue
+                grant = _GRANT.match(line)
+                if section == 'tools' and grant:
+                    tool = grant.group(1)
+                    if tool in granted:
+                        out.append(Violation(rel, number, 0, RULE_DUPLICATE,
+                                             f'второе право на {tool} (первое — строка {granted[tool]}): права на '
+                                             f'один тул пересекаются по «И» — право сужается'))
+                    else:
+                        granted[tool] = number
+    return out
+
+
+RULE_DUPLICATE = Rule('duplicate_tool_right', SRC_DUPLICATE, MODULE_AREAS,
+                      'два права на один тул в одном файле прав (шапка роли, блок tool-grants навыка)', lambda unit: [])
+
+
 RULES = []
-REPO_RULES = [(RULE_RIGHTS, check_rights), (RULE_TWINS, check_twins), (RULE_CONVENTION, check_convention)]
+REPO_RULES = [(RULE_RIGHTS, check_rights), (RULE_TWINS, check_twins), (RULE_CONVENTION, check_convention),
+              (RULE_DUPLICATE, check_duplicates)]

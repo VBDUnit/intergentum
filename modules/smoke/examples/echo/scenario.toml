@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Пример сценария смоук-прогона: человек просит консьержа поздороваться, консьерж отвечает, человек закрывает разговор.
+# Прогон: тул run_smoke_scenario, аргумент scenario — абсолютный путь этой папки.
+name = "echo"
+title = "Echo: the concierge answers the human"
+timeout_sec = 300
+
+# Кто стоит в корне копии. Без секции — агент с ролью concierge. Тул корнем:
+# [root]
+# kind = "tool"
+# name = "graph_io"
+# [root.args]
+# graph = { file = "graph.yaml" }
+[root]
+kind = "agent"
+role = "concierge"
+
+[expect]
+last_answer_contains = "1992"

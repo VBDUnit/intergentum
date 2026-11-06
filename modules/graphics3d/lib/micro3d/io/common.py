@@ -1,0 +1,309 @@
+# -*- coding: utf-8 -*-
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""io.common — общий контракт кодеков (АРХ_IO §1): байты на вход и выход, отчёт импорта и экспорта,
+разрешитель ресурсов многофайловых форматов, регистр форматов и обёртки `load`/`save` — ЕДИНСТВЕННОЕ
+место IO, которое касается файлов, и только через дверь хоста (`core/host`).
+
+Кодеки файлов не открывают: `decode_X(data: bytes, …) → ImportResult`, `encode_X(scene, …) → bytes`
+(многофайловые — `{имя: bytes}`). Ресурсы (MTL, текстуры, внешние буферы) кодек получает через
+`Resolver`: словарь `{uri: bytes}`, вызываемое `uri → bytes` или — у `load` — папку главного файла
+дверью. Пути за пределы папки (`..`, абсолютные, `file://`, сеть) — отказ по умолчанию
+(`allow_outside=True` — явный выбор вызывающего); `data:` URI — разбираются сами.
+"""
+import base64
+import binascii
+import json
+import re
+
+from ..core import host as _host
+from ..core.errors import DecodeError, MalformedError, UnsupportedError
+from ..core.limits import _builder_h
+
+_P_URI_CHARS = 40_960            # URI ресурса: 10–200 знаков, тяжело 4096 → ×10
+
+
+class Report:
+    """Отчёт кодека: что прочитано/записано и что ПРОПУЩЕНО с причиной (молчаливых пропусков нет)."""
+    __slots__ = ("read", "skipped")
+
+    def __init__(self):
+        self.read = []           # (что, сколько)
+        self.skipped = []        # (что, почему)
+
+    def note(self, what, count=1):
+        self.read.append((what, count))
+
+    def skip(self, what, why):
+        self.skipped.append((what, why))
+
+    def __bool__(self):
+        return True
+
+    def __repr__(self):
+        return "Report(прочитано %d, пропущено %d)" % (len(self.read), len(self.skipped))
+
+    def text(self):
+        """Отчёт строками (агенту)."""
+        rows = ["прочитано: %s ×%s" % (w, c) for w, c in self.read]
+        rows += ["пропущено: %s — %s" % (w, why) for w, why in self.skipped]
+        return "\n".join(rows)
+
+
+class ImportResult:
+    """Итог импорта: сцена, корень импортированного (узел), отчёт."""
+    __slots__ = ("scene", "root", "report")
+
+    def __init__(self, scene, root, report):
+        self.scene = scene; self.root = root; self.report = report
+
+    def __repr__(self):
+        return "ImportResult(%r, root=%r, %r)" % (self.scene, self.root, self.report)
+
+
+class ExportResult:
+    """Итог экспорта многофайлового формата: `files` — {имя: bytes} (главный — `main`), отчёт."""
+    __slots__ = ("files", "main", "report")
+
+    def __init__(self, files, main, report):
+        self.files = files; self.main = main; self.report = report
+
+
+def unchecked_groups(scene, root):
+    """Группы импорта чужого формата (узел `root` и его потомки с детьми) — исключение FLOATING
+    проверки сцены (решение Дмитрия 2026-11-02): детали файла врозь — замысел автора (буквы логотипа
+    и рамка), не ошибка сборки. Исключение — у группы, в `.m3d`; `scene.check.unignore` снимает."""
+    stack = [root] if root is not None else []
+    while stack:
+        nd = stack.pop()
+        if nd.children:
+            scene.check.ignore(nd, "FLOATING")
+            stack.extend(nd.children)
+
+
+def as_bytes(data, who):
+    """Вход кодека — ТОЛЬКО байты (путь открывает вызывающий или `load` дверью)."""
+    if isinstance(data, (bytes, bytearray, memoryview)):
+        return bytes(data)
+    raise MalformedError("%s: ожидаются байты (путь к файлу — m.load(путь))" % who)
+
+
+def _unquote(s):
+    """Процент-кодирование URI (%20 → пробел) — по RFC 3986, байты → UTF-8."""
+    if "%" not in s:
+        return s
+    out = bytearray()
+    i = 0
+    b = s.encode("utf-8")
+    while i < len(b):
+        c = b[i]
+        if c == 0x25 and i + 2 < len(b):
+            try:
+                out.append(int(b[i + 1:i + 3].decode("ascii"), 16))
+                i += 3
+                continue
+            except ValueError:
+                pass
+        out.append(c)
+        i += 1
+    return out.decode("utf-8", "replace")
+
+
+def safe_relative(uri, allow_outside=False):
+    """URI ресурса → относительный нормализованный путь (разделитель «/»). Абсолютный, со схемой
+    (кроме data:), с выходом за папку — MalformedError, если не `allow_outside`."""
+    u = _unquote(uri.strip())
+    low = u.lower()
+    if "://" in low or low.startswith("file:"):
+        raise MalformedError("ресурс %r: URI со схемой (сеть/file://) не читается" % uri)
+    p = u.replace("\\", "/")
+    if p.startswith("/") or (len(p) > 1 and p[1] == ":"):
+        if not allow_outside:
+            raise MalformedError("ресурс %r: абсолютный путь — за папкой главного файла" % uri)
+        return p
+    parts = []
+    for seg in p.split("/"):
+        if seg in ("", "."):
+            continue
+        if seg == "..":
+            if not parts:
+                if not allow_outside:
+                    raise MalformedError("ресурс %r: путь выходит за папку главного файла" % uri)
+                parts.append("..")
+                continue
+            parts.pop()
+            continue
+        parts.append(seg)
+    return "/".join(parts)
+
+
+class Resolver:
+    """Ресурсы многофайлового формата: `source` — {uri: bytes}, вызываемое `(отн. путь) → bytes`
+    или None (ресурсов нет). `data:` — сам; прочее — через `safe_relative`."""
+    __slots__ = ("_src", "_h", "allow_outside")
+
+    def __init__(self, source=None, h=None, allow_outside=False):
+        self._src = source
+        self._h = _builder_h(h)
+        self.allow_outside = bool(allow_outside)
+
+    def __call__(self, uri):
+        h = self._h
+        h.stress()
+        if not isinstance(uri, str):
+            raise MalformedError("ресурс: URI — строка")
+        h.stress_amount(len(uri) / 256.0)
+        if uri[:5].lower() == "data:":
+            return self._data_uri(uri, h)
+        h.strangeness(len(uri), _P_URI_CHARS)
+        rel = safe_relative(uri, self.allow_outside)
+        src = self._src
+        if src is None:
+            raise MalformedError("ресурс %r: ресурсов не дано (resources=)" % uri)
+        if callable(src):
+            return src(rel)
+        for key in (rel, uri):
+            if key in src:
+                return as_bytes(src[key], "ресурс %r" % uri)
+        norm = {safe_relative(k, True): v for k, v in src.items()}
+        if rel in norm:
+            return as_bytes(norm[rel], "ресурс %r" % uri)
+        raise MalformedError("ресурс %r не найден (есть: %s)" % (uri, ", ".join(sorted(src))[:200]))
+
+    @staticmethod
+    def _data_uri(uri, h):
+        comma = uri.find(",")
+        if comma < 0:
+            raise MalformedError("data: URI без запятой")
+        head = uri[5:comma].lower()
+        body = uri[comma + 1:]
+        h.stress_amount(len(body) / 1024.0)              # заряд по длине ДО разбора
+        h.charge(len(body))
+        if head.endswith(";base64"):
+            try:
+                return base64.b64decode(body, validate=True)
+            except (binascii.Error, ValueError):
+                raise MalformedError("data: URI — битый base64") from None
+        return _unquote(body).encode("utf-8")
+
+
+_P_DEPTH = 64              # вложенность JSON: норма 5–10, тяжело 32 → ×2
+_P_LITERAL = 400           # длина числового литерала: норма ≤ 25 знаков, тяжело 40 → ×10
+_STR = re.compile(rb'"(?:[^"\\]|\\.)*"', re.S)
+_BRACKET = re.compile(rb'[\[\]{}]')
+_NUM = re.compile(rb'[-+0-9.eE]{41,}')
+
+
+def json_guarded(js, h, who):
+    """JSON (байты UTF-8) → значение под существом: страх ДО `json.loads` — глубина вложенности (вне
+    строк) и длина числовых литералов (разбор stdlib рекурсивен и переводит длинные числа
+    квадратично, КАНОН §14, §15); битый — DecodeError."""
+    h.stress_amount(len(js) / 1024.0)
+    h.charge(len(js))
+    bare = _STR.sub(b'""', js)
+    depth = 0
+    for m in _BRACKET.finditer(bare):
+        if m.group() in (b"[", b"{"):
+            depth += 1
+            h.strangeness(depth, _P_DEPTH)
+        else:
+            depth -= 1
+    for m in _NUM.finditer(bare):
+        h.strangeness(m.end() - m.start(), _P_LITERAL)
+    try:
+        return json.loads(js.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError) as e:
+        raise DecodeError("%s: битый JSON (%s)" % (who, str(e)[:80])) from None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Регистр форматов и обёртки load/save (единственное место IO, касающееся файлов — дверью)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class Format:
+    """Формат: расширения, декодер `(bytes, resources=…, **kw) → ImportResult`, кодер
+    `(scene, **kw) → bytes | ExportResult`, многофайловый ли (ресурсы рядом)."""
+    __slots__ = ("name", "exts", "decode", "encode", "multi")
+
+    def __init__(self, name, exts, decode, encode, multi=False):
+        self.name = name; self.exts = tuple(exts); self.decode = decode; self.encode = encode
+        self.multi = multi
+
+
+FORMATS = {}
+
+
+def register(fmt):
+    """Записать формат в регистр (кодеки — при импорте своего модуля пакетом)."""
+    FORMATS[fmt.name] = fmt
+    return fmt
+
+
+def format_of(path, format=None):
+    if format is not None:
+        f = FORMATS.get(format)
+        if f is None:
+            raise UnsupportedError("формат %r неизвестен (есть: %s)" % (format, ", ".join(sorted(FORMATS))))
+        return f
+    ext = _host.path_module().splitext(path)[1].lower()
+    for f in FORMATS.values():
+        if ext in f.exts:
+            return f
+    raise UnsupportedError("расширение %r: формат неизвестен (есть: %s)"
+                           % (ext, ", ".join(sorted(e for f in FORMATS.values() for e in f.exts))))
+
+
+def read_file(path, h):
+    """Файл целиком через дверь: кортизол по размеру ДО чтения, ровно `size` байт."""
+    f = _host.open_regular(path)
+    with f:
+        size = int(f.size)
+        h.bits_cost(size, 32)
+        h.stress()
+        h.stress_amount(1 + size / 4096.0)
+        h.charge(size)
+        data = f.read_at(0, size)
+    if len(data) != size:
+        raise MalformedError("файл %r изменился во время чтения" % (path,))
+    return data
+
+
+def write_file(path, data):
+    if not _host.host_has("write_file"):
+        raise UnsupportedError("файл %r: дверь хоста не даёт записи файлов" % (path,))
+    try:
+        _host.get_host().write_file(path, data)
+    except OSError as e:
+        raise MalformedError("файл %r не записывается: %s" % (path, e.strerror or e)) from None
+
+
+def load(path, scene=None, format=None, allow_outside=False, limits=None, **kw):
+    """Файл → сцена (импорт): формат по расширению или `format=`; ресурсы многофайловых — дверью
+    из папки главного файла (за папку — только `allow_outside=True`). → ImportResult."""
+    fmt = format_of(path, format)
+    h = _builder_h(scene.h if scene is not None else None, limits)     # чтение — под лимитами вызывающего
+    data = read_file(path, h)
+    if fmt.multi:
+        base = _host.path_module().dirname(path)
+        rh = h
+
+        def from_door(rel):
+            return read_file(_host.path_module().join(base, *rel.split("/")) if not _host.path_module().isabs(rel) else rel, rh)
+        kw["resources"] = Resolver(from_door, h, allow_outside)
+    return fmt.decode(data, scene=scene, limits=limits, **kw)
+
+
+def save(scene, path, node=None, format=None, **kw):
+    """Сцена → файл(ы) через дверь: формат по расширению; многофайловый кладёт ресурсы рядом.
+    → отчёт (`Report`)."""
+    fmt = format_of(path, format)
+    if fmt.encode is None:
+        raise UnsupportedError("формат %s: экспорт не поддержан" % fmt.name)
+    out = fmt.encode(scene, node=node, **kw)
+    if isinstance(out, ExportResult):
+        base = _host.path_module().dirname(path)
+        for name, data in out.files.items():
+            write_file(path if name == out.main else _host.path_module().join(base, name), data)
+        return out.report
+    write_file(path, out)
+    return Report()

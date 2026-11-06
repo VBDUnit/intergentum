@@ -4,13 +4,14 @@
 прогон», «Отзыв расширений»; канон v26.116–v26.117).
 
 `additional_allow` — значение («писать агенту №5») либо условие — дерево утверждений структурой движка (словарь с
-ключом `assert`: «всё из каталогов навыков»). Права на один тул пересекаются по «И» по всей родословной: у цели
-расширяются все её права на тул (прямо), у предков с правом на тот же тул — туннелем «(наше И вызывающий — цель)»
-(`roles.activity_id_is`), так личная узда предка не мягчеет. Родословную и права на ней даёт распознаватель
-(`recognizer_get_tool_grants_chain`): ровно те права, что он пересекает при проверке вызова.
+ключом `assert`: «всё из каталогов навыков»). Ограничения предков действуют только на слабые права (решение владельца
+05.11–06.11): сильное право цели проверяется правами её ленты — расширяются все права цели на тул, права предков не
+трогаются. Нет права — создаётся сильное. У цели на тул только слабые права — отказ: их потолок — сильное право выше,
+расширение у цели не сработало бы. Права на тул и запреты по родословной даёт распознаватель
+(`recognizer_get_tool_grants_chain`).
 
 Запись — по сообщению: снимок → правка дерева (`trees.py`) → «сравнить и заменить» по поколению сообщения; конкурент
-между чтением и записью — повтор с новым снимком (шаг 4). Сообщение-право не пересоздаётся (id тот же — досье
+между чтением и записью — повтор с новым снимком. Сообщение-право не пересоздаётся (id тот же — досье
 сборщика и снимки распознавателя целы), `grant_edited_by` дописывается. Ролевые права расширение правит (запрета нет:
 расширения в ролевом праве умирают со сменой роли носителя — документированное свойство)."""
 import dataclasses
@@ -21,7 +22,7 @@ from kernel.entities.message import Message
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from kernel.rules import AssertionCheckError, CheckContext, RulesEngineError
-from modules.roles import grants, state, trees, tunnel_gc
+from modules.roles import grants, state, trees
 from modules.roles.build.rights import CONSTRAINT_LABEL
 
 CHAIN = 'recognizer_get_tool_grants_chain'
@@ -61,7 +62,6 @@ class _Plan:
     value: object
     ours: dict
     own: tuple
-    ancestors: tuple
 
 
 # --- разбор запроса ---
@@ -117,25 +117,31 @@ def _argument_tree(ctx, parsed, argument):
     return None
 
 
-def _plan(ctx, target, tool_name, argument, allow, *, refuse_deny=True):
-    """Шаги 0–1 без записи: запрет по цепочке — отказ; права на тул по родословной с ограничениями аргумента."""
+def _plan(ctx, target, tool_name, argument, allow, *, refuse_deny=True, refuse_weak=True):
+    """Без записи: запрет по цепочке — отказ; у цели только слабые права — отказ; права цели на тул с ограничениями
+    аргумента."""
     tool = _tool(ctx, tool_name, argument)
     mode, value, ours = _mode(ctx, allow)
     parse = grants._parser(ctx)
-    own, ancestors = [], []
+    own, strong = [], False
     for entry in _chain(ctx, target, tool):
         if entry['deny']:
             if refuse_deny:
                 raise grants.GrantError(f'операция невозможна: на тул «{tool.name}» стоит запрет в ленте '
                                         f'{entry["activity"]} — расширять под вечным запретом бессмысленно')
             continue
+        if not entry['own']:
+            continue                                      # права предков сильное право цели не ограничивают
+        strong = strong or not entry['extended']
         message = ctx.kernel_get_message_atomic(entry['activity'], entry['message'])
         parsed = parse(message)
         if parsed is None:
             continue
-        right = _Right(entry['activity'], entry['message'], bool(entry['own']), _argument_tree(ctx, parsed, argument))
-        (own if right.own else ancestors).append(right)
-    return _Plan(target, tool, argument, mode, value, ours, tuple(own), tuple(ancestors))
+        own.append(_Right(entry['activity'], entry['message'], True, _argument_tree(ctx, parsed, argument)))
+    if refuse_weak and own and not strong:
+        raise grants.GrantError(f'у активности на тул «{tool.name}» только слабое право: его потолок — сильное право '
+                                f'выше по родословной, расширение у неё не сработало бы')
+    return _Plan(target, tool, argument, mode, value, ours, tuple(own))
 
 
 def _passes(ctx, plan, tree):
@@ -158,12 +164,6 @@ def _own_edit(ctx, plan):
         if plan.mode == MODE_VALUE:
             return trees.add_value(tree, plan.value)
         return trees.add_branch(tree, plan.ours)
-    return edit
-
-
-def _tunnel_edit(plan):
-    def edit(tree):
-        return trees.add_tunnel(tree, plan.ours, plan.target.value)
     return edit
 
 
@@ -199,22 +199,21 @@ def _prose(description, prose):
 
 def rewrite(ctx, activity_id, message_id, edit, *, arguments=None):
     """Правка ограничений одного сообщения-права «сравнить и заменить»: `edit(структура) → новое | UNCHANGED | None`
-    (`None` — ограничений не осталось: право снимается целиком). `arguments` — имена (casefold) или все. Вернуть
-    `(изменилось ли, есть ли в итоге туннели)`; конкурент — повтор со свежим снимком."""
+    (`None` — ограничений не осталось: право снимается целиком). `arguments` — имена (casefold) или все. Вернуть,
+    изменилось ли; конкурент — повтор со свежим снимком."""
     language = state.SETTINGS.descriptions.inference_language
     for _attempt in range(grants.CAS_ATTEMPTS):
         message = ctx.kernel_get_message_atomic(activity_id, message_id)
         generation = message.generation_atomic()
         documents = ctx.kernel_parse_strict_yaml_non_atomic(_text(message))
         document = documents[0]
-        changed, tunnels, removed = False, False, False
+        changed, removed = False, False
         for name, spec in dict(document.get('arguments') or {}).items():
             if not isinstance(spec, dict) or spec.get('constraint') is None:
                 continue
             tree = _canonical(ctx, spec['constraint'], 'yaml')
             new = edit(tree) if arguments is None or name.casefold() in arguments else trees.UNCHANGED
             if new is trees.UNCHANGED:
-                tunnels = tunnels or bool(trees.tunnel_ids(tree))
                 continue
             changed = True
             if new is None:
@@ -223,12 +222,11 @@ def rewrite(ctx, activity_id, message_id, edit, *, arguments=None):
             loaded = _loaded(ctx, new)
             spec['constraint'] = ctx.kernel_serialize_assertion_tree_non_atomic(loaded, 'yaml')
             spec['description'] = _prose(spec.get('description'), loaded.prose(language))
-            tunnels = tunnels or bool(trees.tunnel_ids(new))
         if not changed:
-            return False, tunnels
+            return False
         if removed:
             if message.cas_remove_atomic(generation):
-                return True, False
+                return True
             continue
         history = tuple(grants._own_pairs(message).get(grants.EDITED_BY_KEY) or ()) + (grants._caller(),)
         replacement = Message((TextChunk(ctx.kernel_dump_strict_yaml_non_atomic(documents, documents=True)
@@ -236,9 +234,7 @@ def rewrite(ctx, activity_id, message_id, edit, *, arguments=None):
         replacement.meta.set_many(AREA_SEMILOCAL, [(grants.EDITED_BY_KEY, list(history))])
         if ctx.kernel_cas_replace_message_content_atomic(generation, activity_id, message_id, replacement,
                                                          MERGE_SILENT).applied:
-            if tunnels:
-                tunnel_gc.note(ctx.kernel_get_message_atomic(activity_id, message_id))
-            return True, tunnels
+            return True
     raise grants.GrantError(f'право {message_id}: сообщение менялось все {grants.CAS_ATTEMPTS} попыток подряд — '
                             f'правка не легла')
 
@@ -285,7 +281,7 @@ def check_extend(activity_id, tool, argument_name, additional_allow):
 
 
 async def extend(activity_id, tool, argument_name, additional_allow, others):
-    """Разрешить активности ещё вот это (шаги 0–4)."""
+    """Разрешить активности ещё вот это: правка её прав на тул или новое сильное право."""
     ctx = state.CTX
     target = grants._activity_id(activity_id)
     for _attempt in range(grants.CAS_ATTEMPTS):
@@ -306,10 +302,6 @@ async def extend(activity_id, tool, argument_name, additional_allow, others):
                         rewrite(ctx, right.activity_id, right.message_id, edit, arguments={plan.argument.casefold()})
             else:
                 _put_constraint(ctx, plan, _first_constrainable(plan))
-        tunnel = _tunnel_edit(plan)
-        for right in plan.ancestors:
-            if _needs(ctx, plan, right, tunnel):
-                rewrite(ctx, right.activity_id, right.message_id, tunnel, arguments={plan.argument.casefold()})
         return None
     raise grants.GrantError(f'право цели на «{tool}» создавалось конкурентами все {grants.CAS_ATTEMPTS} попыток подряд')
 
@@ -339,11 +331,11 @@ def _put_constraint(ctx, plan, right):
 
 
 def retract(activity_id, tool, argument_name, additional_allow):
-    """Отозвать то, что раздало расширение (шаги 1–6) → `RetractOutcome`. Природа — синтаксическая: снимаются
-    только наши конструкции; запрет в цепочке отзыву не мешает (чистка мёртвого)."""
+    """Отозвать то, что раздало расширение, у самой активности → `RetractOutcome`. Природа — синтаксическая:
+    снимаются только наши конструкции; запрет в цепочке и слабость права отзыву не мешают (чистка мёртвого)."""
     ctx = state.CTX
     target = grants._activity_id(activity_id)
-    plan = _plan(ctx, target, tool, argument_name, additional_allow, refuse_deny=False)
+    plan = _plan(ctx, target, tool, argument_name, additional_allow, refuse_deny=False, refuse_weak=False)
     if not plan.own:
         return RetractOutcome(REFUSED, f'у активности нет права на «{plan.tool.name}»: нечего отзывать')
 
@@ -357,12 +349,6 @@ def retract(activity_id, tool, argument_name, additional_allow):
     only = {plan.argument.casefold()}
     for right in found:
         rewrite(ctx, right.activity_id, right.message_id, own_edit, arguments=only)
-
-    def tunnel_edit(tree):
-        return trees.remove_tunnel_ids(tree, (target.value,), plan.ours)
-    for right in plan.ancestors:
-        if right.tree is not None and tunnel_edit(right.tree) is not trees.UNCHANGED:
-            rewrite(ctx, right.activity_id, right.message_id, tunnel_edit, arguments=only)
     if plan.mode == MODE_CONDITION:
         return RetractOutcome(RETRACTED_NO_GUARANTEE, 'реверс выполнен; гарантий итогового запрета для условий нет')
     name = grants.recognizer_function(ctx, CHECK_CALL, FUNCTION_NON_ATOMIC)

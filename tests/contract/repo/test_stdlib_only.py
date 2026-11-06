@@ -30,6 +30,11 @@ from tools.lint.rules_imports import WORKER_MODULES, in_service_folder
 CODE_AREAS = ('sync', 'kernel', 'modules', 'tools', 'tests', 'launch')
 #: Пакеты самого репозитория: импорт из них — не сторонний.
 REPO_PACKAGES = frozenset(CODE_AREAS)
+#: Копии наших пакетов, которые модуль собирает из репозитория при упаковке под другим именем: код внешней среды рядом
+#: с копией импортирует её по этому имени. Имя → файл, где упаковщик его объявляет (гейт проверяет, что объявляет, —
+#: исключение не переживёт переименования). `serialization078` — базовый слой 078 ядра (`kernel/serialization`) в
+#: читалке записи модуля записи и перемотки (`pack.SERIALIZATION_PACKAGE`).
+PACKED_COPIES = {'serialization078': 'modules/recorder/pack.py'}
 #: Файлы менеджеров пакетов и лок-файлы: их существование означало бы, что зависимости появились.
 #: Вердикт архитектора (сессия фазы 0, заход 01): у системы РОВНО НОЛЬ зависимостей — ни рантайм, ни
 #: dev; `pip` не существует; лок-файлу нечего фиксировать, поэтому его нет. Строки про лок-файл и
@@ -72,6 +77,9 @@ def _own_external_names():
         if parts[2] == 'lib' and len(parts) >= 5:
             names.add(parts[3])                 # пакет либы целиком
     names.discard('__init__')
+    for name, declared_in in PACKED_COPIES.items():
+        if f"'{name}'" in world.read_text(os.path.join(ROOT, declared_in)):
+            names.add(name)
     return names
 
 

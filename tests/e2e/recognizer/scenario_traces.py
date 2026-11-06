@@ -264,5 +264,46 @@ class Traces110Test(TracesCase):
         await self.run_to_end(self.start())
 
 
+
+class FinishTaskAttachmentsE2ETest(InferenceStandCase):
+    """ТЗ «finish_task возвращает вложения» §2 (канон v26.176–177): агент называет файл в ответе, но не прикладывает —
+    распознаватель отказывает до запуска тула (`recognizer.text_names_attached`), агент жив; повтор с `attachments` —
+    агент завершён, у эмиттера последнее сообщение — текст и тот же чанк. Не golden-трасса: имя чанка задано тестом."""
+    ANSWER = 'готово, файл deck.txt'
+    SCRIPT = (({'content': f'tool: finish_task\nanswer: {ANSWER}'},),
+              ({'content': f'tool: finish_task\nanswer: {ANSWER}\nattachments: deck.txt'},))
+    RIGHT = ('tool: finish_task\narguments:\n'
+             '  answer:\n    uses:\n      - attachments\n    constraint: |\n      assert: bool.all\n      inners:\n'
+             '        - assert: recognizer.text_names_attached\n        - assert: dict.value_asserts\n'
+             '          key: value\n          inner:\n            assert: str.length_in_range\n'
+             '            min: 1\n            max: 1992\n'
+             '  attachments:\n    constraint: |\n      assert: chunk.each_asserts\n      min: 1\n      max: 9\n'
+             '      inner:\n        assert: const.true\n')
+
+    def load_modules(self):
+        load_modules(self.kernel, _module_set(), TABLE)
+
+    def _forward_stub(self, payload):
+        return None                                      # пересылка настоящая
+
+    async def test_named_but_not_attached_then_attached(self):
+        from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+        right = Message((TextChunk(self.RIGHT),), author=self.root)
+        with as_module('tester'):
+            right.meta.set(AREA_GLOBAL, 'type', 'tool')
+        deck = TextChunk('слайды', identifier=new_identifier_with_custom_tail(ChunkId, 'deck'))
+        self.assertEqual(deck.visible_name, 'deck.txt')
+        agent = self.agent(start_messages=(right, Message((deck,), author=self.root),
+                                           Message((TextChunk('сделай презентацию'),), author=self.root)))
+        exists = self.acts.kernel_activity_exists_atomic
+        self.assertTrue(await self.wait_for(lambda: not exists(agent), TRACE_SECONDS), 'агент завершён')
+        self.assertEqual(len(self.requests), 2, 'первый вызов отказан, агент жил и повторил')
+        self.assertIn('attachments', repr(self.request(1)), 'причина отказа дошла до модели')
+        last = self.feed(self.root)[-1]
+        chunks = last.chunks
+        self.assertEqual(chunks[0].text, self.ANSWER)
+        self.assertEqual([chunk.text for chunk in chunks[1:]], ['слайды'], 'вложение доехало следом за текстом')
+
+
 if __name__ == '__main__':
     unittest.main()

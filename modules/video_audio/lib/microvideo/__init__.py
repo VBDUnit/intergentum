@@ -18,6 +18,6 @@ from .mv_api import *                                                          #
 from .mv_api import __all__ as _API
 from . import h264dec                                                          # noqa: F401
 
-__version__ = "1.2.1"
+__version__ = "1.2.2"
 __all__ = list(_API) + ["set_host", "get_host", "HostMethods", "HostError",
                         "HostNotSetError", "h264dec", "__version__"]

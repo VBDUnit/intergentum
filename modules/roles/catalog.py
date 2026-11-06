@@ -12,8 +12,8 @@
 Адресов вида `модуль:имя` нет. Битый файл пропускается с WARNING `roles.role_file_invalid`; оба предупреждения — один раз
 на пару «путь, время изменения».
 
-Обход написан один раз — генератором запросов к файловой системе; синхронный поиск (функции без замка) и асинхронный
-(тела тулов, задачи) — два исполнителя одного обхода актами `fs.*` и их асинхронными двойниками."""
+Обход написан один раз — генератором запросов к файловой системе (асинхронные двойники актов `fs.*`). Исполнитель
+один — асинхронный (тела тулов, задачи); синхронного поиска нет (решение владельца 04.11): его никто не звал."""
 import dataclasses
 import os
 
@@ -124,23 +124,6 @@ def _walk(ctx, folders):
 def _catalog(found):
     return Catalog(tuple(RoleEntry(role.name, role.name, source, path, role.titles, role.description)
                          for source, role, path in found))
-
-
-def scan(ctx, include_working_dir):
-    """Поиск ролей синхронными актами (вне замка ядра) → `Catalog`."""
-    walk = _walk(ctx, _folders(ctx, include_working_dir))
-    reply = None
-    error = None
-    while True:
-        try:
-            act, path = walk.throw(error) if error is not None else walk.send(reply)
-        except StopIteration as stop:
-            return _catalog(stop.value)
-        reply = error = None
-        try:
-            reply = ctx.kernel_get_act_atomic(act).run(path).value
-        except (FileNotFoundError, NotADirectoryError) as missing:
-            error = missing
 
 
 async def scan_async(ctx, include_working_dir):

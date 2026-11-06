@@ -138,6 +138,8 @@ class CompressionRun:
         self._trees = {}
         self._measures = {}
         self._checks = {}
+        #: Чанки, которые текущее действие не трогает (`except_latest_by`): id последних в своих группах.
+        self._spared = frozenset()
         self.report = reports.CompressionReport(policy=policy.name, composition=policy.composition,
                                                 messages_in=len(self._entries),
                                                 excluded=sum(entry.excluded for entry in self._entries))
@@ -222,6 +224,7 @@ class CompressionRun:
                 raise _Skip(behavior.processor)
             if behavior.processor == model.FAIL_POLICY:
                 raise PolicyFailed(f'нет обработчика {action.effector} ({where})')
+        self._spared = await self._spared_async(action, behavior, tree, where)
         visited = set()
         while True:
             batch = await self._batch_async(action, behavior, tree, where, visited)
@@ -237,6 +240,42 @@ class CompressionRun:
             else:
                 await self._delete_async(batch, action, tree)
             self._drop_emptied(batch)
+
+    async def _spared_async(self, action, behavior, tree, where):
+        """Вторая ступень отбора (`except_latest_by`): из отобранных утверждением чанков всего набора — в каждой группе
+        (ключ — анализатор действия) последний по положению; их действие не трогает. Считается один раз на действие,
+        до пачек: «последний в группе» — свойство всего набора, а не пачки. Нет анализатора — инструкция (`assume_zero`:
+        одна группа на всех — нетронутым остаётся последний в наборе); сбой на чанке — чанк сам себе группа (не тронут):
+        ошибиться можно только в сторону «сжато меньше»."""
+        source = action.except_latest_by
+        if source is None:
+            return frozenset()
+        latest = {}
+        for entry in self._entries:
+            if not self._eligible(entry):
+                continue
+            for chunk in entry.chunks:
+                if await self._check_async(tree, chunk, behavior):
+                    latest[await self._group_key_async(source, chunk, behavior, where)] = id(chunk)
+        return frozenset(latest.values())
+
+    async def _group_key_async(self, source, chunk, behavior, where):
+        analyzer = source.analyzer
+        if not self._ctx.kernel_effector_exists_atomic(analyzer):
+            return ('value', self._absent(analyzer, behavior, where))
+        try:
+            answer = await self._ctx.kernel_get_effector_atomic(analyzer).invoke_async(chunk, dict(source.parameters))
+        except EffectorNotRegisteredError:
+            return ('value', 0)
+        except _EFFECTOR_ERRORS as error:
+            self._effector_failed(analyzer, where, error)
+            return ('alone', id(chunk))
+        value = answer['value'] if isinstance(answer, dict) and 'value' in answer else None
+        if isinstance(value, bool) or not isinstance(value, (str, int)):
+            self._effector_failed(analyzer, where, StructureError(
+                f'анализатор {analyzer} вернул не ключ группы (строку или целое): {value!r}'))
+            return ('alone', id(chunk))
+        return ('value', value)
 
     def _eligible(self, entry):
         return not entry.excluded and not entry.appending
@@ -482,6 +521,8 @@ class CompressionRun:
         return False
 
     async def _matches_async(self, tree, chunk, behavior):
+        if id(chunk) in self._spared:
+            return False
         return await self._check_async(tree, chunk, behavior)
 
     async def _check_async(self, tree, data, behavior):

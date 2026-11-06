@@ -234,6 +234,27 @@ class LoadTest(SkillsStandCase):
         self.assertIs(await tree.check_async(os.path.join(folder, 'SKILL.md')), True)
         self.assertIsNot(await tree.check_async(os.path.join(self.workspace, 'other.md')), True)
 
+    async def test_the_folder_right_is_not_narrowed_by_an_ancestor(self):
+        """Ограничения предков — только для слабых прав (решение владельца 05.11–06.11): право навыка на папку у
+        потомка — своё сильное, узкое право предка на `read_file` его не режет (туннели не нужны)."""
+        from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
+        from tests._support.frames import as_activity
+        await self.grant(self.agent_id, {'tool': 'read_file', 'arguments': {
+            'path': {'constraint': 'assert: str.starts_with\nprefix: /data\n'}}})
+        with as_module(TESTER):
+            tool = self.acts.kernel_create_tool_activity_atomic(self.agent_id, ToolLaunchParams('load_skill', (('skill_name', 'x'),)))
+        with as_activity(TESTER, tool, self.room_id):
+            child = self.acts.kernel_create_agent_activity_atomic(self.room_id, AgentActivityParams())
+        self.put_skill('writer', skill_text('writer', grants=WRITE_GRANT))
+        await self.wait_skill('writer')
+        await self.load('writer', child)
+        chain = self.call_module('recognizer', 'recognizer_get_tool_grants_chain', child, 'read_file')
+        self.assertTrue(chain)
+        self.assertEqual({item['activity'] for item in chain}, {child}, 'проверяются только права своей ленты')
+        constraint = self.grants_of(self.agent_id)[0].arguments['path']['constraint']
+        self.assertTrue(constraint.startswith('assert: str.starts_with\nprefix: /data\n'), constraint)
+        self.assertNotIn('bool.', constraint, 'право предка не тронуто')
+
     async def test_loading_again_makes_no_duplicates(self):
         self.put_skill('writer', skill_text('writer', grants=WRITE_GRANT))
         await self.wait_skill('writer')

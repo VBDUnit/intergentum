@@ -54,10 +54,11 @@ def _scoring():
 
 
 def _assertions(ctx):
-    from modules.recognizer.assertions import message
-    state.ASSERTIONS = tuple(name for name, *_ in message.ASSERTIONS)
-    for name, body, schema_, description, prose in message.ASSERTIONS:
-        ctx.kernel_register_assertion_atomic(name, body, schema_, False, description, prose=prose)
+    from modules.recognizer.assertions import message, text
+    entries = message.ASSERTIONS + text.ASSERTIONS
+    state.ASSERTIONS = tuple(name for name, *_ in entries)
+    for name, body, schema_, sync_allowed, description, prose in entries:
+        ctx.kernel_register_assertion_atomic(name, body, schema_, sync_allowed, description, prose=prose)
 
 
 def _public_functions(ctx):

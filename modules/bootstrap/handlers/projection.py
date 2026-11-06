@@ -8,7 +8,9 @@
 - **Чья лента**: корневая активность главной комнаты процесса (ядро знает её само; канон MCP-сервера — «первая
   корневая комната всего процесса»).
 - **Что уходит наружу**: то, что написала сама корневая (одно правило на всех уровнях: у дочернего процесса
-  «stdout» — канал к родителю), — отправкой `send`, штатно «поставить в очередь вывода».
+  «stdout» — канал к родителю), — отправкой `send`, штатно «поставить в очередь вывода». Текстовому собеседнику
+  (без второго уровня) ответ модели уходит целиком, когда дописан: по переходу `inference.token_receiving`
+  true→false (реестр 120; решение владельца 05.11); пока флаг `true`, сообщение наружу не идёт.
 - **Вход**: сообщение собеседника — доставкой `deliver`, штатно «в ленту корневой с автором `stdin`, тот же
   идентификатор» («добавить, если нет»: у ребёнка перекачка родителя дедупится по id).
 - **Затенение** обеих сторон — публичной функцией `override_stdio_integration(send=, deliver=)`: затеняющий даёт пару
@@ -33,6 +35,9 @@ from kernel.entities.message import Message, ServiceAuthor
 from kernel.modules import remote_control
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from modules.bootstrap import schema, state
+
+#: Флаг стрима ответа модели (реестр 120, писатель — инференс): `true` — дописывается, переход в `false` — дописан.
+TOKEN_RECEIVING_KEY = 'inference.token_receiving'
 
 
 def make_projection(ctx, settings):
@@ -169,10 +174,44 @@ def _deliver_chain():
 
 # --- выход ---
 
+def _text_peer():
+    """Собеседник без объектов (текстовый протокол): второго уровня (правок, вставок) у него нет."""
+    channel = state.PROJECTION.channel
+    return channel is not None and not channel.carries_objects
+
+
+def _streaming(message):
+    """Сообщение ещё дописывается инференсом: `inference.token_receiving = true` (реестр 120)."""
+    return message.meta.find_visible(TOKEN_RECEIVING_KEY)[1] is True
+
+
 def offer(message):
-    """Сообщение ленты корневой — наружу, если его написала сама корневая: отправкой с затенениями."""
-    if state.PROJECTION is not None and message.author is not None and message.author == projected_root():
+    """Сообщение ленты корневой — наружу, если его написала сама корневая: отправкой с затенениями. Текстовому
+    собеседнику дописываемое сообщение не уходит — оно уйдёт целиком по переходу флага стрима (`on_meta_changed`)."""
+    if state.PROJECTION is None or message.author is None or message.author != projected_root():
+        return
+    if _text_peer() and _streaming(message):
+        return
+    _send_chain()(message)
+
+
+def on_meta_changed(payload):
+    """Синхронный обработчик изменения меты сообщения: текстовому собеседнику ответ модели уходит одной строкой, когда
+    он дописан, — по переходу `inference.token_receiving` true→false (гарантия М-5: последнее изменение сообщения;
+    решение владельца 05.11). Ответ рождается пустой вставкой и растёт правками — второй уровень, которого у
+    текстового собеседника нет; канал с объектами везёт их сам и сюда не попадает."""
+    if state.PROJECTION is None or not _text_peer():
+        return None
+    if not any(change.name == TOKEN_RECEIVING_KEY and change.old is True and change.new is not True
+               for change in payload.meta_changes):
+        return None
+    pair = _projected_pair()
+    if pair is None or payload.activity_id not in pair:
+        return None
+    message = payload.message
+    if message.author is not None and message.author == pair[1]:
         _send_chain()(message)
+    return None
 
 
 def on_feed_added(payload):

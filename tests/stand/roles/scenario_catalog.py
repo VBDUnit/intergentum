@@ -17,9 +17,6 @@ class CatalogTest(RolesStandCase):
         catalog = self.code('catalog')
         return await catalog.scan_async(self.code('state').CTX, include_working_dir)
 
-    def scan_sync(self, include_working_dir=False):
-        return self.code('catalog').scan(self.code('state').CTX, include_working_dir)
-
     def warnings(self):
         return self.notifications(self.kernel, code=INVALID)
 
@@ -37,11 +34,6 @@ class CatalogTest(RolesStandCase):
         self.assertEqual(catalog.find('coding.python').name, 'Coding.Python')
         self.assertEqual(catalog.find('CODING.PYTHON').name, 'Coding.Python')
         self.assertIsNone(catalog.find('coding'))
-
-    async def test_sync_and_async_scans_agree(self):
-        self.put_role('a.md', role_text('a'))
-        self.put_role('b.md', role_text('b'))
-        self.assertEqual(self.scan_sync().roles, (await self.scan()).roles)
 
     async def test_only_md_files_count(self):
         self.put_role('notes.txt', role_text('notes'))

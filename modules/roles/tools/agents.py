@@ -17,7 +17,7 @@ from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.modules import FUNCTION_ATOMIC
 from kernel.tools import ToolArgument
-from modules.roles import rolefile, state, texts
+from modules.roles import grants, rolefile, state, texts
 from modules.roles.build import assemble, window
 from modules.roles.build.errors import RoleBuildError
 from modules.roles.tools.common import ADDITIONAL_ARGUMENT, answer, argument, me, parse_additional
@@ -184,6 +184,8 @@ async def _create(role, task, provider, model, attachments, generation_params, a
         return None
     start = built.messages + (extra.messages if extra is not None else ())
     agent_id = ctx.kernel_create_agent_activity_atomic(me_activity.room_id, AgentActivityParams(start_messages=start))
+    if extra is not None:
+        grants.warn_duplicates(ctx, agent_id)                # доп-права — стартовыми сообщениями, мимо Grant-API
     notes = [note for note in (await adjust_async(ctx, agent_id, changes),) if note]
     key = 'created' if task or attachments else 'created_no_task'
     text = await texts.say(ctx, key, agent=agent_id.value, role=built.name)
