@@ -65,9 +65,17 @@ def agent(request):
             return 'archive_extract(archive_path="contracts.zip", members="*.txt")'
         if "read_document(" not in request:
             return 'read_document(file_path="vasya_2026.txt")'
-        if "create_document_gost(" not in request:
-            return 'create_document_gost(content="# Contracts with Vasya\\n\\n| contract | deadline |\\n|---|---|\\n| vasya_2026 | 2026-12-31 |\\n", standard="gost-7.32")'
-        docx = name_after(request, "create_document_gost(", ".docx")
+        if "create_document_gost" not in request[request.rfind("Skill documents-making loaded"):]:
+            return """tool: create_document_gost
+standard: gost-7.32
+content: |
+  # Contracts with Vasya
+
+  | contract | deadline |
+  |---|---|
+  | vasya_2026 | 2026-12-31 |
+"""
+        docx = name_after(request, "tool: create_document_gost", ".pdf")
         if docx == "":
             return "waiting for the document"
         return 'finish_task(answer="WORKER-C1-DONE", attachments="' + docx + '")'
@@ -89,8 +97,10 @@ def agent(request):
             return 'load_skill(skill_name="video-audio-basics")'
         if 'read_binary_file(path="song.wav"' not in request:
             return 'read_binary_file(path="song.wav")'
-        if "audio_spectrogram(" not in request:
-            return 'audio_spectrogram(audio="song.wav", as="text")'
+        if "tool: audio_spectrogram" not in request:
+            return """tool: audio_spectrogram
+audio: song.wav
+as: text"""
         if "audio_strip_silence(" not in request:
             return 'audio_strip_silence(audio="song.wav")'
         trimmed = name_after(request, "audio_strip_silence(", ".wav")
