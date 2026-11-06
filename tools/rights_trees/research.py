@@ -139,11 +139,8 @@ def finish(answer_max):
     return ('finish_task', {'answer': length(1, answer_max)})
 
 
-#: Навыки компилятора: картинки и цвет (у модулей документов и 3D навыков пока нет — их тулы приходят доп-ролью).
-COMPILER_SKILLS = ['images-basics', 'images-vector', 'images-choosing-a-door', 'color-and-light']
-LOAD_SKILL = ('load_skill', {'skill_name': values(COMPILER_SKILLS)})
-#: Доп-роли компилятора от оркестратора: тулы документов и картинок (веба в них нет).
-COMPILER_EXTRA = ['documents.operator', 'images.operator']
+#: Компилятор пишет итог текстом (markdown в `research/<topic>/`): документ и картинки из итога делает worker того, кто
+#: заказал исследование (решение владельца 06.11) — ни доп-ролей, ни навыков картинок у компилятора нет.
 
 WEB = (WEB_SEARCH, FETCH)
 FILES = (LIST_DIR, READ_FILE, WRITE_FILE)
@@ -156,15 +153,14 @@ def role(*rights, children=False, answer=ANSWER_WORKER):
 RIGHTS = {
     'research_tiny': role(*WEB, GET_CONTEXT_LENGTH, COUNT_TOKENS, answer=ANSWER_SEARCH),
     'research_medium': role(
-        create_agent([f'{R}.tiny', f'{R}.medium.fact_checker', f'{R}.medium.contradiction_finder', f'{R}.compiler'],
-                     COMPILER_EXTRA),
+        create_agent([f'{R}.tiny', f'{R}.medium.fact_checker', f'{R}.medium.contradiction_finder', f'{R}.compiler']),
         *FILES, GET_CONTEXT_LENGTH, CALCULATE, children=True, answer=ANSWER_TOP),
     'research_medium_fact_checker': role(*WEB, GET_CONTEXT_LENGTH, COUNT_TOKENS),
     'research_medium_contradiction_finder': role(COUNT_TOKENS),
-    'research_compiler': role(*FILES, LOAD_SKILL, COUNT_TOKENS),
+    'research_compiler': role(*FILES, COUNT_TOKENS),
     'research_large': role(
         create_agent([f'{R}.large.glossary_builder', f'{R}.large.search_manager', f'{R}.large.synthesis_manager',
-                      f'{R}.large.report_manager', f'{R}.compiler'], COMPILER_EXTRA),
+                      f'{R}.large.report_manager', f'{R}.compiler']),
         *FILES, GET_CONTEXT_LENGTH, CALCULATE, children=True, answer=ANSWER_TOP),
     'research_large_glossary_builder': role(*WEB, *FILES, GET_CONTEXT_LENGTH, COUNT_TOKENS),
     'research_large_search_manager': role(create_agent([f'{R}.large.searcher']), *FILES, GET_CONTEXT_LENGTH, CALCULATE,

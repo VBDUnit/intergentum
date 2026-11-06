@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Генератор прав ролей модуля изображений (`modules/images/.roles/viewer.md`, `operator.md`): шаблоны деревьев
-ограничений один раз, числа — из таблицы потолков модуля `modules/images/limits.py` (та же таблица, по которой тела тулов
-отказывают текстом), затем тул за тулом — дерево на каждый аргумент (решение владельца 02.11 «безобидных аргументов не
-бывает»). Вывод вставляется в шапку роли целиком, секцией `tools:`, без ручной правки.
+"""Деревья прав тулов модуля изображений — два набора: `look` (смотреть: геометрия с потолком стороны просмотра) и
+`change` (менять: все тулы модуля). Шаблоны деревьев ограничений один раз, числа — из таблицы потолков модуля
+`modules/images/limits.py` (та же таблица, по которой тела тулов отказывают текстом), затем тул за тулом — дерево на
+каждый аргумент (решение владельца 02.11 «безобидных аргументов не бывает»). Наборы берёт генератор навыков
+`tools/rights_trees/skills.py` и пишет их в блоки `tool-grants` навыков `images-*`; ролей модуль не держит.
 
-    python tools/rights_trees/images.py            — переписать секцию `tools:` обеих ролей
-    python tools/rights_trees/images.py --check    — только сравнить (код 1, если роль разошлась с генератором)
-    python tools/rights_trees/images.py --print R  — напечатать секцию роли R (viewer | operator)
+    python tools/rights_trees/images.py --print S  — напечатать секцию `tools:` набора S (look | change)
 
 Утверждения — только из живой системы: ядро (`kernel/rules/builtin/*.py`) и модуль изображений
 (`modules/images/assertions/image.py`); чужих модулей права картинок не касаются. Синхронные узлы — первыми,
@@ -26,8 +25,7 @@ if ROOT not in sys.path:
 
 from modules.images import limits as L  # noqa: E402
 
-ROLES_DIR = os.path.join(ROOT, 'modules', 'images', '.roles')
-ROLES = ('viewer', 'operator')
+SETS = ('look', 'change')
 
 
 def ind(text, n):
@@ -673,10 +671,10 @@ def geometry(out_side):
     )
 
 
-#: Роль → [(тул, {аргумент: дерево | (дерево, uses)})] в порядке шапки.
+#: Набор → [(тул, {аргумент: дерево | (дерево, uses)})] в порядке шапки.
 RIGHTS = {
-    'viewer': geometry(L.SIDE_OUT_VIEWER) + LADDER + (FINISH,),
-    'operator': (
+    'look': geometry(L.SIDE_OUT_VIEWER) + LADDER + (FINISH,),
+    'change': (
         ('image_info', {'image': INFO}),
         ('image_sample_colors', {'image': RASTER(), 'points': POINTS(L.POINTS, 0, L.SIDE_IN, 24 * L.POINTS),
                                  'absolute': FLAG}),
@@ -715,10 +713,10 @@ RIGHTS = {
 }
 
 
-def section(role):
-    """Секция `tools:` шапки роли."""
+def section(name):
+    """Секция `tools:` набора `name`."""
     lines = ['tools:']
-    for tool, arguments in RIGHTS[role]:
+    for tool, arguments in RIGHTS[name]:
         lines += [f'  - tool: {tool}', '    arguments:']
         for name, spec in arguments.items():
             tree, uses = spec if isinstance(spec, tuple) else (spec, ())
@@ -731,40 +729,11 @@ def section(role):
     return '\n'.join(lines) + '\n'
 
 
-def role_path(role):
-    return os.path.join(ROLES_DIR, f'{role}.md')
-
-
-def replaced(text, role):
-    """Текст файла роли с секцией `tools:` от генератора: от строки `tools:` до следующего ключа шапки или `---`."""
-    lines = text.split('\n')
-    start = lines.index('tools:')
-    end = next(i for i in range(start + 1, len(lines)) if lines[i] == '---' or lines[i][:1] not in ('', ' '))
-    return '\n'.join(lines[:start]) + '\n' + section(role) + '\n'.join(lines[end:])
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    parser.add_argument('--check', action='store_true', help='только сравнить роли с генератором')
-    parser.add_argument('--print', dest='show', choices=ROLES, help='напечатать секцию tools: роли')
+    parser.add_argument('--print', dest='show', choices=SETS, required=True, help='напечатать секцию tools: набора')
     options = parser.parse_args(argv)
-    if options.show:
-        sys.stdout.write(section(options.show))
-        return 0
-    stale = []
-    for role in ROLES:
-        with open(role_path(role), encoding='utf-8') as stream:
-            text = stream.read()
-        fresh = replaced(text, role)
-        if fresh == text:
-            continue
-        stale.append(role)
-        if not options.check:
-            with open(role_path(role), 'w', encoding='utf-8') as stream:
-                stream.write(fresh)
-    if options.check and stale:
-        print(f'роли разошлись с генератором: {", ".join(stale)}')
-        return 1
+    sys.stdout.write(section(options.show))
     return 0
 
 
