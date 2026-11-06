@@ -15,7 +15,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Зеркало: два агента в слотах 0 и 1; watch / listen — ручные.
 function fakeMirror() {
-  const A = { present: [1, 1], kind: [KIND.AGENT, KIND.AGENT], id: ['ag_a', 'ag_b'], flags: [1, 1] };
+  const A = { present: [1, 1], kind: [KIND.AGENT, KIND.AGENT], id: ['ag_a', 'ag_b'], flags: [1, 1], emitter: [-1, -1] };
   const watchers = new Set(), listeners = new Set();
   return {
     A, byId: new Map([['ag_a', 0], ['ag_b', 1]]), alive: (a) => (A.flags[a] & 1) === 1,

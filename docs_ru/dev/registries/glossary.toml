@@ -787,7 +787,6 @@ assertion = [
     "process_arguments.count_in_range",
     "process_arguments.each",
     "process_arguments.starts_with",
-    "roles.activity_id_is",
     "scene.check_clean",
     "scene.is_content",
     "scene.measure",
@@ -865,7 +864,10 @@ effector = [
     "analyzer_document_is_content",
     "analyzer_image_is_content",
     "analyzer_model_check",
+    "analyzer_model_is_content",
     "analyzer_model_measure",
+    "analyzer_model_references",
+    "analyzer_model_version_key",
     "analyzer_text_regex_count",
     "analyzer_video_info",
     "analyzer_video_is_content",
@@ -935,6 +937,7 @@ effector = [
     "generator_document_formula",
     "generator_document_office",
     "generator_document_pdf",
+    "generator_model_scene",
     "processor_any_typhon_code",
     "processor_any_typhon_expression",
     "processor_audio_apply",
@@ -1535,9 +1538,12 @@ meta_key = [
     "documents.hidden_found",
     "documents.source_page",
     "forwarding.chunk_not_found",
+    "graphics3d.file_name",
     "graphics3d.manifest",
     "graphics3d.report",
+    "graphics3d.root",
     "graphics3d.views_of",
+    "graphics3d.warnings",
     "graphs.program",
     "gui.color",
     "gui.detached",
@@ -1612,6 +1618,7 @@ meta_key = [
     "safe_shell.commands_used",
     "safe_shell.exit_code",
     "safe_shell.produced",
+    "scene.bin",
     "shell_commands.exit_code",
     "shell_commands.shell",
     "skills.lod",
@@ -1761,7 +1768,6 @@ setting = [
     "fuzzy.margin",
     "fuzzy.suggest_count",
     "fuzzy.threshold",
-    "gc.tick_min",
     "generation.cancel_powerless_policy",
     "generation.chunk_tokens",
     "generation.connect_timeout_sec",
@@ -2015,8 +2021,10 @@ setting = [
     "render.from_line",
     "render.max_pages_per_call",
     "render.max_processes",
+    "render.progress_every",
     "render.resolution_x",
     "render.samples",
+    "render.show_progress",
     "render.system_fonts",
     "render.thumb_width",
     "render.tool_result_prefix",
@@ -2504,14 +2512,14 @@ kernel_function = 377
 kernel_class = 32
 global_variable = 5
 act = 151
-assertion = 271
-effector = 98
+assertion = 270
+effector = 102
 tool = 309
 event_semantic = 44
 event_derived = 173
 event_module = 26
-meta_key = 101
-setting = 581
+meta_key = 105
+setting = 582
 notification = 243
 module = 45
 conflicts = 47

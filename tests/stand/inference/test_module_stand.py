@@ -23,6 +23,11 @@ class StockSettingsTest(InferenceStandCase):
         openrouter = stock['providers']['openrouter']
         self.assertEqual((openrouter['base_url'], openrouter['enabled'], openrouter['token']),
                          ('https://openrouter.ai/api/v1', False, ''))
+        strata = stock['providers']['strata']
+        self.assertEqual((strata['family'], strata['dialect'], strata['placement'], strata['base_url'],
+                          strata['enabled'], strata['token']),
+                         ('OPENAI_CHAT', 'llamacpp', 'local', 'http://127.0.0.1:8080/v1', False, ''),
+                         'Strata на этой машине — в поставке выключенной (решение владельца 06.11)')
 
 
 class ModuleLifecycleTest(InferenceStandCase):
