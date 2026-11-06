@@ -8,6 +8,11 @@
 в своей ленте — можно → только слабое (мета `extended_tool`): у тула `only_direct_resolution` — отказ, иначе сильное
 по родословной — можно, нет — отказ. Исключений нет: тулы каталога — под теми же правилами (вердикт Р16).
 
+Какими правами проверяются аргументы (решение владельца 05.11–06.11: ограничения предков — только для слабых прав):
+при своём сильном — только правами своей ленты; при одном слабом — своими и лент выше до ближайшей ленты с сильным
+правом на тул включительно. Этот набор — `Verdict.rights`: по нему же триада, копии прав у обёрток, ссылки для
+восстановления из снимка и публичные функции.
+
 Запрет-маска `tool: "*"` + `deny: true` (решение владельца 30.10, «Заблокировать все права» модуля ролей) — запрет
 всех тулов: где угодно по родословной он сильнее любого права, как обычный запрет. Право на `*` без запрета ничего не
 даёт — маска бывает только у запрета."""
@@ -44,7 +49,8 @@ class Right:
 
 @dataclasses.dataclass(frozen=True)
 class Verdict:
-    """Решение по тулу: `ALLOWED` или причина отказа; права снимка на этот тул (для функции-проверки и копий)."""
+    """Решение по тулу: `ALLOWED` или причина отказа; права снимка на этот тул, которыми проверяются аргументы (у
+    отказа — все права на тул по родословной)."""
     reason: str
     rights: tuple
 
@@ -96,14 +102,26 @@ def decide(ctx, tool, rights, aliases):
         return Verdict(DENIED, mine + blocked)
     allows = [right for right in mine if not right.deny]
     if any(right.own and not right.extended for right in allows):
-        return Verdict(ALLOWED, mine)
+        return Verdict(ALLOWED, tuple(right for right in mine if right.own))
     if not any(right.own for right in allows):
         return Verdict(NO_RIGHT, mine)
     if dict(tool.meta).get(ONLY_DIRECT_KEY) is True:
         return Verdict(ONLY_DIRECT, mine)
     if any(not right.extended for right in allows):
-        return Verdict(ALLOWED, mine)
+        return Verdict(ALLOWED, _up_to_strong(mine))
     return Verdict(NO_STRONG, mine)
+
+
+def _up_to_strong(rights):
+    """Права слабого пути: лента за лентой от своей вверх — до ближайшей ленты с сильным правом на тул включительно
+    (снимок идёт лентами подряд, своя первой); ленты выше в проверку не входят."""
+    strong = next(right.activity_id for right in rights if not right.extended)
+    out = []
+    for right in rights:
+        if out and out[-1].activity_id == strong and right.activity_id != strong:
+            break
+        out.append(right)
+    return tuple(out)
 
 
 def accessible(ctx, rights, aliases):
