@@ -15,7 +15,7 @@
 | События производные | 173 |
 | События модулей | 26 |
 | Ключи меты | 105 |
-| Настройки | 584 |
+| Настройки | 586 |
 | Оповещения | 243 |
 | Модули | 45 |
 | **Конфликты** | **47** |
@@ -1836,6 +1836,8 @@ _из §13 арх-доков модулей_
 | `feed_io.window_bytes` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `feed_projection.default_group` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `feed_projection.points` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
+| `feeds.max_description_chars` | docs_ru/canon/architecture/modules/architecture_module_universal_access.md | — |  |
+| `feeds.max_entries` | docs_ru/canon/architecture/modules/architecture_module_universal_access.md | — |  |
 | `file.write_buffer_bytes` | docs_ru/canon/architecture/modules/architecture_module_download.md | — |  |
 | `filters.query_rules` | docs_ru/canon/architecture/modules/architecture_module_external_db.md, docs_ru/canon/architecture/modules/architecture_module_local_db.md | — |  |
 | `formats.disabled` | docs_ru/canon/architecture/modules/architecture_module_skills.md | — |  |
@@ -2211,7 +2213,7 @@ _из §13 арх-доков модулей_
 | `tokens.audio_per_second` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `tokens.chars_per_token` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `tokens.pixels_per_token` | docs_ru/canon/architecture/modules/architecture_module_graphics3d.md, docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
-| `tokens.stub_tokens` | docs_ru/canon/architecture/modules/architecture_module_images.md, docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
+| `tokens.stub_tokens` | docs_ru/canon/architecture/modules/architecture_module_images.md, docs_ru/canon/architecture/modules/architecture_module_universal_access.md, docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `tokens.video_fallback_kbps` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `tokens.video_per_second` | docs_ru/canon/architecture/modules/architecture_module_video_audio.md | — |  |
 | `tools.ascii_cols` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
