@@ -73,7 +73,18 @@ def failure_text(error, *, regex=False):
         return texts.variant('internal')
     if regex and error.kind == lib.ErrorKind.SYNTAX:
         return error.message + '\n' + texts.variant('regex_syntax_hint')
-    return error.message
+    return with_column(error)
+
+
+def with_column(error):
+    """Публичный текст ошибки со строкой И колонкой, когда позиция известна (просьба владельца 06.11, как у
+    TyphonHeavy): библиотека пишет впереди только «line N:», колонка — из поля позиции."""
+    position = getattr(error, 'position', None)
+    if position is None:
+        return error.message
+    prefix = f'line {position.line}: '
+    rest = error.message[len(prefix):] if error.message.startswith(prefix) else error.message
+    return f'line {position.line}, column {position.column}: {rest}'
 
 
 def script_output(text, kind):
