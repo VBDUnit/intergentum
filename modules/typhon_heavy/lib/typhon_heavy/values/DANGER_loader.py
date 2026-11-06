@@ -105,15 +105,16 @@ def _проверить_и_найти(путь, каталоги, отказ, ч
     Текст отказа намеренно не раскрывает содержимое белого списка: это конфигурация хоста, и
     знать её тому, кто прислал путь, незачем."""
     if not isinstance(путь, str) or not путь:
-        raise TyphonError(ErrorKind.VALUE, отказ, None, debug="%s — не строка" % что)
+        raise TyphonError(ErrorKind.HOST_SETUP, отказ, None, debug="%s — не строка" % что)
     полный = os.path.realpath(путь)
     if not _внутри_настоящих(полный, каталоги):
         raise TyphonError(
-            ErrorKind.VALUE, отказ, None,
+            ErrorKind.HOST_SETUP, отказ, None,
             debug="%s вне разрешённых каталогов: %s. Каталог объявляется через %s при "
                   "настройке процесса" % (что, путь, как_объявить))
     if not os.path.isfile(полный):
-        raise TyphonError(ErrorKind.VALUE, отказ, None, debug="%s не найден: %s" % (что, путь))
+        raise TyphonError(ErrorKind.HOST_SETUP, отказ, None,
+                          debug="%s не найден: %s" % (что, путь))
     return полный
 
 
@@ -143,7 +144,7 @@ def load_facade_module(путь, serotonin=None):
     имя_модуля = "typhon_heavy_facades_%s" % os.path.splitext(os.path.basename(полный))[0]
     спец = importlib.util.spec_from_file_location(имя_модуля, полный)
     if спец is None or спец.loader is None:
-        raise TyphonError(ErrorKind.VALUE, _factory.ПАКЕТ_НЕ_ЗАГРУЖЕН, None,
+        raise TyphonError(ErrorKind.HOST_SETUP, _factory.ПАКЕТ_НЕ_ЗАГРУЖЕН, None,
                           debug="не удалось прочитать модуль фасадов: %s" % путь)
     _псевдоним_facade_kit()
 
@@ -156,7 +157,7 @@ def load_facade_module(путь, serotonin=None):
         # Файл наш и доверенный, но упасть он может — и падение обязано быть внятным, а не
         # сырым питоновским трейсбеком через границу процессов.
         raise TyphonError(
-            ErrorKind.VALUE, _factory.ПАКЕТ_НЕ_ЗАГРУЖЕН, None,
+            ErrorKind.HOST_SETUP, _factory.ПАКЕТ_НЕ_ЗАГРУЖЕН, None,
             debug="модуль фасадов %s не загрузился: %s: %s" % (путь, type(e).__name__, e))
     finally:
         # ⚠ Снимается ВСЕГДА, в том числе при падении загрузки. Без этого стек течёт: имя
@@ -215,7 +216,7 @@ def load_core_module(путь, serotonin=None):
     имя_модуля = "typhon_heavy_core_%s" % os.path.splitext(os.path.basename(полный))[0]
     спец = importlib.util.spec_from_file_location(имя_модуля, полный)
     if спец is None or спец.loader is None:
-        raise TyphonError(ErrorKind.VALUE, _factory.ЯДРО_НЕ_ГОТОВО, None,
+        raise TyphonError(ErrorKind.HOST_SETUP, _factory.ЯДРО_НЕ_ГОТОВО, None,
                           debug="не удалось прочитать модуль ядра: %s" % путь)
     _псевдоним_facade_kit()
 
@@ -224,7 +225,7 @@ def load_core_module(путь, serotonin=None):
         спец.loader.exec_module(модуль)
     except Exception as e:                                       # noqa: BLE001
         raise TyphonError(
-            ErrorKind.VALUE, _factory.ЯДРО_НЕ_ГОТОВО, None,
+            ErrorKind.HOST_SETUP, _factory.ЯДРО_НЕ_ГОТОВО, None,
             debug="модуль ядра ФС %s не загрузился: %s: %s" % (путь, type(e).__name__, e))
     return модуль
 

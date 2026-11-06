@@ -38,6 +38,21 @@ READ, WRITE, CREATE, EXCLUSIVE, TRUNCATE, APPEND = 1, 2, 4, 8, 16, 32
 SEEK_SET, SEEK_CUR, SEEK_END = 0, 1, 2
 
 
+def _anchor(text):
+    """Корень абсолютного пути (разделители уже `/`) и остаток; относительный путь → `(None, text)`. Корни: `/`,
+    диск `X:/` (буква — латинская), сетевой `//сервер/ресурс/` (без ресурса — как у `DefaultCore`: корень `//`)."""
+    if text.startswith('//'):
+        pieces = text[2:].split('/', 2)
+        if len(pieces) >= 2 and pieces[0] and pieces[1]:
+            return '//' + pieces[0] + '/' + pieces[1] + '/', pieces[2] if len(pieces) > 2 else ''
+        return '//', text[2:]
+    if text.startswith('/'):
+        return '/', text[1:]
+    if len(text) >= 3 and text[1] == ':' and text[2] == '/' and 'a' <= text[0].lower() <= 'z':
+        return text[0].upper() + ':/', text[3:]
+    return None, text
+
+
 class _Open:
     """Открытый файл: путь, буфер (целиком) либо окно (крупный файл на чтение), позиция, признаки записи."""
 
@@ -86,11 +101,17 @@ class ChunkCore:
     # --- пути ---
 
     def normalize(self, path):
+        """Путь скрипта → абсолютный нормализованный: разделители `/`, без `.`/`..`; корень — `/`, диск Windows
+        (`C:/`) или сетевой путь (`//сервер/ресурс/`), как у `milieu_fs.DefaultCore` (TyphonHeavy 0.8.1: слой правил
+        принимает все три). Относительный — от базы (рабочей папки), у которой корень свой."""
         text = str(path).replace('\\', '/')
-        if not text.startswith('/'):
-            text = self._base.replace('\\', '/').rstrip('/') + '/' + text
+        anchor, rest = _anchor(text)
+        if anchor is None:
+            anchor, base = _anchor(self._base.replace('\\', '/'))
+            anchor = anchor or '/'
+            rest = base.rstrip('/') + '/' + text
         parts = []
-        for piece in text.split('/'):
+        for piece in rest.split('/'):
             if not piece or piece == '.':
                 continue
             if piece == '..':
@@ -98,13 +119,16 @@ class ChunkCore:
                     parts.pop()
                 continue
             parts.append(piece)
-        return '/' + '/'.join(parts)
+        return anchor + '/'.join(parts)
 
     def split(self, path):
-        return '/', [piece for piece in self.normalize(path).split('/') if piece]
+        """→ `(корень, [звенья])`: `"C:/a/b"` → `("C:/", ["a", "b"])`, `"/a"` → `("/", ["a"])`."""
+        anchor, rest = _anchor(self.normalize(path))
+        return anchor, [piece for piece in rest.split('/') if piece]
 
     def join(self, anchor, components):
-        return '/' + '/'.join(components)
+        """Обратное `split`: `join("C:/", [])` → `"C:/"`."""
+        return (anchor or '/') + '/'.join(components)
 
     # --- содержимое ---
 

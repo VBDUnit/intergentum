@@ -1387,7 +1387,7 @@ def _собрать_fs(serotonin, options):
         # Модуль ядра обязан объявить `build_core(base)` — как модуль фасадов объявляет типы.
         # Без этого непонятно, что именно в нём ядро.
         raise TyphonError(
-            ErrorKind.VALUE, ФС_НЕ_СОБРАНА, None,
+            ErrorKind.HOST_SETUP, ФС_НЕ_СОБРАНА, None,
             debug="модуль ядра %s не объявляет build_core(base). Ядро создаётся этой функцией "
                   "— иначе непонятно, какой из объектов модуля является ядром" % путь_ядра)
 
@@ -1416,12 +1416,12 @@ def _собрать_fs(serotonin, options):
         raise
     except Exception as e:                                       # noqa: BLE001
         raise TyphonError(
-            ErrorKind.VALUE, ФС_НЕ_СОБРАНА, None,
+            ErrorKind.HOST_SETUP, ФС_НЕ_СОБРАНА, None,
             debug="не удалось собрать файловую систему: %s: %s" % (type(e).__name__, e))
 
 
 # Что видит скрипт, если файловую систему прогона собрать не удалось: это ошибка настройки
-# хоста, подробность — в debug.
+# хоста (вид `host_setup`), подробность — в debug, и она доезжает до хозяина.
 ФС_НЕ_СОБРАНА = "file access is restricted here"
 
 
