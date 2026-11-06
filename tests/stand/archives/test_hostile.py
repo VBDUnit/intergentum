@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Враждебный вход на стенде модуля архивов (навык content-modules §10): зип-бомба не роняет ни воркер, ни систему —
 вегетативка библиотеки обрывает распаковку, агент получает слова «слишком тяжело» без упоминания механизма защиты,
-оператор — доклад ошибки эффектора;
+оператору — тишина: это вина входа (`EffectorInputError` ядра), не поломка эффектора;
 zip-slip отвергается и в ленту не мешает, и на диск не попадает.
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
@@ -35,7 +35,7 @@ class HostileStand(ArchivesStandCase):
         self.assertIn('too heavy', refused)
         for word in ('serotonin', 'cortisol', 'vegetative', 'Panic'):
             self.assertNotIn(word, refused)
-        # Битый и враждебный вход у эффектора — честная громкая ошибка формата (навык effectors §5): оператор видит
-        # доклад `effector_error` (политика по умолчанию — запись, не останов), агент — слова.
-        reports = self.notifications(self.kernel, 'errors.reported')
-        self.assertTrue(reports and all(report.payload['kind'] == 'effector_error' for report in reports), reports)
+        # Враждебный вход — вина входа, не поломка эффектора (`EffectorInputError` ядра; решение владельца 06.11):
+        # агенту — слова, оператору — тишина (бомба из сети не должна ронять критический модуль докладом).
+        self.assertFalse(self.notifications(self.kernel, 'errors.reported'))
+        self.assert_no_warnings(self.kernel)

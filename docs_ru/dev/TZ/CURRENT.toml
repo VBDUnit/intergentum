@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # починка fetch по трассе clove
-tz = "TZ_fetch_fixes_2026-11-06 (письмо сессии ролей 06.11)"
+area = "modules"                                  # архивы на EffectorInputError
+tz = "письмо головной 06.11 (EffectorInputError); ТЗ_fetch 06.11"
