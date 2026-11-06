@@ -218,6 +218,7 @@ def restore_tool_state(ctx, tool_activity, i_state, p_states, load_params):
 '''
 INFERENCE = 'inference'
 RECOGNIZER = 'recognizer'
+BASIC_TOOLS = 'basic_tools'
 
 
 def module_set():
@@ -229,6 +230,10 @@ def module_set():
         shutil.copytree(SOURCE_DIR, os.path.join(folder, MODULE), ignore=shutil.ignore_patterns('__pycache__', 'tests'))
         # Настоящий распознаватель: разбор права — его публичная функция (вкладка «Права»; решение 22.10).
         shutil.copytree(os.path.join(ROOT, 'modules', RECOGNIZER), os.path.join(folder, RECOGNIZER),
+                        ignore=shutil.ignore_patterns('__pycache__', 'tests'))
+        # Базовые тулы: утверждения родства (`activity.is_nearest_*_agent_of_caller`) стоят в правах стоковых ролей;
+        # грузит их только тот стенд, кому они нужны (`TABLE` с BASIC_TOOLS).
+        shutil.copytree(os.path.join(ROOT, 'modules', BASIC_TOOLS), os.path.join(folder, BASIC_TOOLS),
                         ignore=shutil.ignore_patterns('__pycache__', 'tests'))
         shelf = os.path.join(folder, SHELF)
         os.makedirs(os.path.join(shelf, '.roles'))
