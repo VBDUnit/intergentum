@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Тексты модуля для агента на двух языках (навык tools §9а: тул сам ничего не переводит — словарь и язык системы).
+Язык — глобальная переменная `kernel_language`; нет текста на языке — английский. Механизм защиты библиотеки
+(вегетативный запас) в текстах не упоминается: «слишком тяжело» — без слов о том, почему."""
+from modules.graphics3d import state
+
+LANGUAGE_VARIABLE = 'kernel_language'
+DEFAULT_LANGUAGE = 'en'
+
+TEXTS = {
+    'no_scene': {'ru': 'укажите сцену в scene: имя вложения (как имя файла) или путь к файлу.',
+                 'en': 'give the scene in scene: an attachment name (like a file name) or a file path.'},
+    'not_found': {'ru': 'вложения {name} нет ни в этой ленте, ни выше; путь к файлу пишется со слешем.',
+                  'en': 'there is no attachment {name} in this feed or above it; a file path is written with a slash.'},
+    'no_file': {'ru': 'файла {path} нет или он не читается ({error}).',
+                'en': 'the file {path} does not exist or cannot be read ({error}).'},
+    'not_scene': {'ru': '{name} — не 3D-сцена: по содержимому это не m3d, glTF, OBJ, STL, PLY, 3MF, 3DS или DXF.',
+                  'en': '{name} is not a 3D scene: by its content it is not m3d, glTF, OBJ, STL, PLY, 3MF, 3DS or '
+                        'DXF.'},
+    'bad_name': {'ru': 'имя сцены {name!r} не годится для имени файла: {error}',
+                 'en': 'the scene name {name!r} does not work as a file name: {error}'},
+    'bad_argument': {'ru': 'неверный аргумент: {error}', 'en': 'invalid argument: {error}'},
+    'one_of': {'ru': 'аргумент {argument}: одно из {choices}, получено {value!r}.',
+               'en': 'argument {argument}: one of {choices}, got {value!r}.'},
+    'too_heavy': {'ru': 'сцена слишком тяжёлая для этой операции: упростите её (меньше полигонов, деталей, размер '
+                        'кадра) и повторите.',
+                  'en': 'the scene is too heavy for this operation: simplify it (fewer polygons, parts, a smaller '
+                        'frame) and try again.'},
+    'failed': {'ru': 'не удалось: {error}', 'en': 'failed: {error}'},
+    'created': {'ru': 'Сцена создана: {file} (пустая, {unit} м в единице сцены; ламп и камер нет — рендер возьмёт '
+                      'стандартный свет и ракурс 3/4). Дальше передавайте этот файл в scene.',
+                'en': 'Scene created: {file} (empty, {unit} m per scene unit; no lights or cameras — a render takes '
+                      'the default light and a 3/4 view). Pass this file in scene from now on.'},
+    'shot': {'ru': 'Тестовый рендер {scene}: разметка {level}, {where}, {width}x{height}.',
+             'en': 'Test render of {scene}: {level} markup, {where}, {width}x{height}.'},
+    'shot_view': {'ru': 'вид {view}', 'en': 'view {view}'},
+    'shot_camera': {'ru': 'камера {camera}', 'en': 'camera {camera}'},
+    'shot_active': {'ru': 'активная камера', 'en': 'the active camera'},
+    'legend': {'ru': 'На картинке (короткое имя — объект, цвет, пикселей{labeled}):',
+               'en': 'In the picture (short name — object, colour, pixels{labeled}):'},
+    'labeled_note': {'ru': '; * — подпись не поместилась', 'en': '; * — no room for the label'},
+    'nothing': {'ru': 'В кадре ничего нет: сцена пуста или всё вне кадра.',
+                'en': 'Nothing is in the frame: the scene is empty or everything is off the frame.'},
+    'warnings': {'ru': 'Предупреждения:', 'en': 'Warnings:'},
+    'imported': {'ru': 'Прочитано: {file} → объект {object} в сцене {scene}.',
+                 'en': 'Read: {file} → object {object} in the scene {scene}.'},
+    'm3d_import': {'ru': 'это уже сцена .m3d: передавайте её в scene других тулов как есть; слить две сцены .m3d '
+                         'пока нельзя — экспортируйте одну в glb и импортируйте её в другую.',
+                   'en': 'this is already a .m3d scene: pass it in scene of other tools as is; merging two .m3d scenes '
+                         'is not available yet — export one to glb and import it into the other.'},
+    'm3d_part': {'ru': 'один объект в .m3d не записывается: возьмите glb (без потерь для мешей и материалов) или '
+                       'запишите сцену целиком.',
+                 'en': 'one object is not written to .m3d: take glb (lossless for meshes and materials) or write the '
+                       'whole scene.'},
+    'exported': {'ru': 'Записано: {scene} → {files}.', 'en': 'Written: {scene} → {files}.'},
+    'neighbours': {'ru': 'Главный файл ссылается на соседей по их именам: сохраняйте их в одну папку под этими '
+                         'именами.',
+                   'en': 'The main file refers to its neighbours by these names: save them into one folder under '
+                         'these names.'},
+}
+
+
+def language():
+    found, value = state.CTX.kernel_global_try_get_atomic(LANGUAGE_VARIABLE)
+    return value if found and value in ('ru', 'en') else DEFAULT_LANGUAGE
+
+
+def text(key, **values):
+    entry = TEXTS[key]
+    return entry.get(language(), entry[DEFAULT_LANGUAGE]).format(**values)

@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Дополнение модуля трёхмерной графики к политике инференса (арх graphics3d §6.2): 3D идёт к модели файлом, а «первым
+# взглядом» — его вид по способности модели. Зрячей — картинка шести видов с разметкой деталей и именем файла
+# (`converter_model_views`, дальше её доводит до пределов модели модуль картинок повторным прогоном — этот модуль о нём
+# не знает); текстовой — ASCII-виды с подписями ракурсов и именем файла (`converter_model_ascii_views`). Цепочки строит
+# маршрутизатор: у каждой подсказки 3D к картинке и к тексту ровно одно ребро. Тип проверяется по байтам (`type`), не по
+# подсказке. Модуль картинок не знает подсказки `image/vnd.dxf` (это чертёж, не картинка) — поэтому правила 3D стоят
+# раньше его правил «картинка — в сырьё» по составу подсказок, а не по порядку файлов.
+#
+# EXR и HDR — картинки с плавающей точкой, кодеки этого модуля до переезда в картинки (арх §6): к модели — сырьём через
+# маршрутизатор (EXR / HDR → float-сырьё → 8 бит), дальше — правила модуля картинок.
+
+[meta]
+name = "graphics3d"
+description = "3D scenes reach a seeing model as a six-view picture with the file name, a blind one as ASCII views; EXR and HDR as raw pixels"
+
+# Зрячая модель, 3D-сцена: картинка видов.
+[[conversion]]
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["model/x-m3d", "model/gltf-binary", "model/gltf+json", "model/obj", "model/stl", "model/ply", "model/3mf", "application/x-3ds", "image/vnd.dxf"] } },
+    { assert = "dict.value_asserts", key = "model", inner = { assert = "dict.value_asserts", key = "modalities", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["image"] } } } },
+] }
+action = { kind = "convert_auto", target = "image/bgra8" }
+
+# Модель картинок не видит, 3D-сцена: ASCII-виды.
+[[conversion]]
+when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["model/x-m3d", "model/gltf-binary", "model/gltf+json", "model/obj", "model/stl", "model/ply", "model/3mf", "application/x-3ds", "image/vnd.dxf"] } }
+action = { kind = "convert_auto", target = "text/plain" }
+
+# EXR и HDR: в 8-битное сырьё, дальше — модуль картинок (доводка, png или ascii для слепой модели).
+[[conversion]]
+when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["image/x-exr", "image/vnd.radiance"] } }
+action = { kind = "convert_auto", target = "image/bgra8" }

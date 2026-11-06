@@ -220,8 +220,14 @@ class ThresholdTest(AutocompressCase):
             self.assertEqual(record.messages[message_id], value, 'старые сообщения — из кеша')
 
 
+#: Окно дамми-модели — записью оператора (инференс с 03.11 окно без карточки не выдумывает: «неизвестно» — `None`, и
+#: автосжатие берёт условное окно 128000; решение владельца, трасса porridge). Записью окно известно — 8192.
+KNOWN_WINDOW = '\n[models."dummy-model"]\ncontext_window = 8192\n'
+
+
 class PercentThresholdTest(AutocompressCase):
-    """Без абсолютного порога: доля окна модели агента от инференса (дамми без карточки — 8192 токена)."""
+    """Без абсолютного порога: доля окна модели агента от инференса (окно — записью оператора, 8192 токена)."""
+    SETTINGS_TAIL = KNOWN_WINDOW
     SETTINGS = {'threshold_tokens_abs = 0': 'threshold_tokens_abs = 0', 'threshold_percent = 80': 'threshold_percent = 10'}
 
     async def test_share_of_the_model_window_triggers(self):
@@ -238,6 +244,7 @@ class PercentThresholdTest(AutocompressCase):
 
 class CaptionTest(AutocompressCase):
     """Шапка ноды агента (решение архитектора 29.10): `{{original}} занято/окно`, полоса — доля окна."""
+    SETTINGS_TAIL = KNOWN_WINDOW
 
     def caption(self, agent):
         meta = self.acts.kernel_get_activity_atomic(agent).meta
@@ -456,9 +463,10 @@ class SnapshotTest(AutocompressCase):
 
 
 class WindowShareTest(AutocompressCase):
-    """Цель политики долей окна (решение архитектора 29.10): у ленты агента — от окна его модели (инференс, дамми без
-    карточки — 8192), без ответа инференса — от условного окна модуля сжатия (128000). Неизвестный провайдер окно не
-    отнимает: инференс подбирает агенту запасного."""
+    """Цель политики долей окна (решение архитектора 29.10): у ленты агента — от окна его модели (инференс; окно дамми —
+    записью оператора, 8192), без ответа инференса — от условного окна модуля сжатия (128000). Неизвестный провайдер
+    окно не отнимает: инференс подбирает агенту запасного."""
+    SETTINGS_TAIL = KNOWN_WINDOW
     POLICY = {'meta': {'name': 'share'}, 'targets': [{
         'meta': {'name': 'tokens'}, 'chunk_assertion': 'const.true', 'tokens': True, 'aggregator': {'kind': 'SUM'},
         'target_value': {'of_context_window': 0.1}}], 'phases': [{'max_iterations': 1, 'actions': []}]}
