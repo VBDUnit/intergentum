@@ -76,9 +76,9 @@ class BigPages(AccessStandCase):
                    piece=65536)
         answer = await self.fetch(self.agent(), 'https://example.test/bomb')
         self.assertLess(len(answer.text), 1 << 20, 'бомба не развернулась в ответ')
-        self.assertIn('extracting application/gzip failed', answer.text)
-        # Отказ либы архивов («heavy») модуль архивов пока докладывает ERROR-ом (`engine.Refusal`, а не
-        # `EffectorInputError` ядра) — перевод архивов отдельным заходом; тишину здесь не проверяем.
+        self.assertIn('extracting application/gzip failed: heavy', answer.text)
+        self.assertFalse(self.notifications(self.kernel, 'errors.reported'), 'вина входа — не доклад оператору')
+        self.assert_no_warnings(self.kernel)
 
     async def test_brotli_page_cannot_be_unpacked_and_says_so(self):
         self.serve('https://example.test/br', data=b'\x1b\x03\x00\xf8\xa5brotli', type='text/html',

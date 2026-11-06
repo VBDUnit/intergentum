@@ -9,7 +9,7 @@
 Вход всех эффекторов модуля — любой бинарный чанк (`UNIVERSAL_BINARY`): архив узнаётся по байтам, а подсказка у
 вложенного архива, вынутого из другого, — «двоичные данные» (решение владельца 28.10, В2). Так матрёшка вскрывается
 нашими же эффекторами без копии чанка с другой подсказкой. Не архив — честный отказ кодом `not_archive`."""
-from kernel.multimodal import AsyncSingleShotSession, Field, Schema
+from kernel.multimodal import AsyncSingleShotSession, EffectorInputError, Field, Schema
 
 #: Пределы времени в худшем случае на типовой машине, секунды (арх 043 «Предел времени»): шапка — доли секунды;
 #: оглавление и распаковка большого архива на чистом Python (RAR LZ ~2 МБ/с, PPMd ~0,1 МБ/с) — минуты.
@@ -21,9 +21,26 @@ ANSWER = Schema((Field('value', 'any'), Field('error', 'any', default=None), Fie
 PASSWORD = Field('password', 'str', default='')
 
 
+#: Разделитель кода и подробности в тексте `EffectorInputError` конвертеров модуля.
+CODE_SEPARATOR = ': '
+
+
+def input_refusal(refusal):
+    """`engine.Refusal` → штатный отказ ядра с текстом `код: подробность` (код — первое слово до разделителя)."""
+    return EffectorInputError(refusal.code + (CODE_SEPARATOR + refusal.detail if refusal.detail else ''))
+
+
+def refusal_code(text):
+    """Код отказа из текста `EffectorInputError` конвертера модуля → `(код, подробность)`."""
+    code, _, detail = text.partition(CODE_SEPARATOR)
+    return code, detail
+
+
 class ArchiveSession(AsyncSingleShotSession):
     """Предок пуловых сеансов модуля: открыть архив из чанка и отдать работу `run(архив, параметры)`; ожидаемый
-    отказ — структура с кодом (у анализаторов) либо исключение `engine.Refusal` (у конвертеров)."""
+    отказ — структура с кодом (у анализаторов) либо штатный отказ ядра `EffectorInputError` (у конвертеров; решение
+    владельца 06.11): вход негодный — не архив, пароль, битые данные, слишком тяжело, — эффектор цел, граница ядра его
+    не докладывает. Текст — `код: подробность` (`input_refusal`): тулы модуля читают код и пишут агенту слова."""
 
     #: Анализатор отдаёт отказ структурой; конвертер — исключением (у него выход — чанки).
     STRUCTURED = True
@@ -38,7 +55,7 @@ class ArchiveSession(AsyncSingleShotSession):
                 archive.close()
         except engine.Refusal as refusal:
             if not self.STRUCTURED:
-                raise
+                raise input_refusal(refusal) from refusal
             return {'value': None, 'error': refusal.code, 'detail': refusal.detail}
 
     def run(self, archive, parameters):
