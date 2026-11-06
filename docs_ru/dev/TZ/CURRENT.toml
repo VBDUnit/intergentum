@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # autocompress: стенд — окно дамми записью оператора
+area = "kernel"
 tz = "module_compress"
