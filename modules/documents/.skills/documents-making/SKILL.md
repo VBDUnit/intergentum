@@ -1181,6 +1181,45 @@ Copy this checklist and tick items as you go:
 - [ ] 3. Something is off — fix with one more call and look again.
 - [ ] 4. Verify, then report.
 
+## Design: colors, fonts, a title block
+
+Two ways, nothing else: `create_document` with pseudo-html (`format="docx"`, `content` starts with `<document>`) —
+first choice; `run_python` with `packages="Documents"` — only for what pseudo-html does not take (below). Never
+build an office file by hand from zip and XML: a hand-made file breaks in Word.
+
+A docx skeleton that works:
+
+```
+<document>
+<theme accent1="#1B2A4A" accent2="#C8963E" major-font="Georgia" minor-font="Calibri"/>
+<header>Vienna · news · 6 November 2026</header>
+<img src="banner.png"/>
+<h1>The main news</h1>
+<p style="text-align:justify">Text of the paragraph, <b>bold</b>, <i>italic</i>.</p>
+<h2>Transport</h2>
+<table><thead><tr><th>Topic</th><th>Source</th></tr></thead><tr><td>…</td><td>…</td></tr></table>
+<footer>Sources: ORF, Der Standard</footer>
+</document>
+```
+
+- `<theme>` — the palette and fonts of the whole document: headings take the color `accent1`; slots `accent1` …
+  `accent6`, `dk1`, `dk2`, `lt1`, `lt2`; fonts `major-font` (headings) and `minor-font` (text).
+- `<header>`, `<footer>` — on every page; `<section/>` — a page break with its own page size.
+- A colored title block or a stripe — a picture: make it with your picture skill (`banner.png`) and put it in with
+  `<img src="banner.png"/>` and the attachment in `objects`; it stays in the flow of the text.
+- A native chart — `<chart>`; an Office autoshape (arrow, callout) — `add_office_shape`, it makes a separate
+  document.
+- What docx does not take, and silently drops: the color and background of a single paragraph, a word or a table
+  cell (`style="color:…"` / `background:…` on `p`, `td`, `tr`), and lines between paragraphs. Only `text-align` works
+  on a paragraph. A `<shape>` in docx floats over the text from the page corner and needs `left`, `top`, `width`,
+  `height` — it covers the text, avoid it. Asked for any of these — first try the theme and a picture.
+- Still needed (the color or size of a word, a page break, a line) — `run_python` with `packages="Documents"`: the
+  package `docx` (python-docx) is ready under its name, there is no `import` line in these scripts —
+  `doc = docx.Document()`, then the usual python-docx calls, `doc.save("/mnt/results/report.docx")`; the file comes
+  back as an attachment; what the package allows is in the description of `run_python`.
+- `run_python` fails twice with the same error — stop it and make the document with `create_document`; say under
+  ## Assumptions what of the design was dropped and quote the error.
+
 ## Verify
 
 - Every page you were asked for exists and reads as intended on the overview.
