@@ -35,10 +35,27 @@ class StampsSection:
 
 
 @dataclasses.dataclass
+class FeedsSection:
+    # ТЗ починки `fetch` 06.11: сто записей — больше, чем отдаёт типовая лента новостей (Google News — сто).
+    max_entries: int = 100
+    # Описание записи — аннотация, не статья: 600 символов — два-три предложения.
+    max_description_chars: int = 600
+
+
+@dataclasses.dataclass
+class TokensSection:
+    # Веб-страница вложением уходит модели плашкой с именем файла (стоковый финал инференса) — цена плашки, как у
+    # архивов (арх archives §13).
+    stub_tokens: int = 40
+
+
+@dataclasses.dataclass
 class AccessSettings:
     limits: LimitsSection = dataclasses.field(default_factory=LimitsSection)
     multimodal: MultimodalSection = dataclasses.field(default_factory=MultimodalSection)
     stamps: StampsSection = dataclasses.field(default_factory=StampsSection)
+    feeds: FeedsSection = dataclasses.field(default_factory=FeedsSection)
+    tokens: TokensSection = dataclasses.field(default_factory=TokensSection)
 
 
 def check(settings):
@@ -55,6 +72,12 @@ def check(settings):
         problems.append(f'[multimodal].max_images = {settings.multimodal.max_images}: must be >= 0')
     if not settings.multimodal.max_image_mpix > 0:
         problems.append(f'[multimodal].max_image_mpix = {settings.multimodal.max_image_mpix}: must be > 0')
+    if settings.feeds.max_entries < 1:
+        problems.append(f'[feeds].max_entries = {settings.feeds.max_entries}: must be >= 1')
+    if settings.feeds.max_description_chars < 16:
+        problems.append(f'[feeds].max_description_chars = {settings.feeds.max_description_chars}: must be >= 16')
+    if settings.tokens.stub_tokens < 0:
+        problems.append(f'[tokens].stub_tokens = {settings.tokens.stub_tokens}: must be >= 0')
     if not settings.stamps.untrusted_prefix.strip() or not settings.stamps.untrusted_suffix.strip():
         problems.append('[stamps]: untrusted_prefix and untrusted_suffix must not be empty')
     if problems:

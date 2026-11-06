@@ -1,23 +1,33 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Скачивание прямо в ответ (арх §7 `download_inline`; концепт «Скачивание inline», FIX v7; ТЗ §2.3).
+"""Скачивание прямо в ответ (арх §7 `download_inline`; концепт «Скачивание inline», FIX v7; ТЗ §2.3; ТЗ починки
+`fetch` 06.11).
 
 Результат — **последнее сообщение ленты** (его подхватит пересылка): первая порция рождает его (плашка «внешний
 источник» сверху и первый кусок), дальше куски дописываются **буфером** — по `[inline].flush_bytes` или по
 `[inline].flush_seconds`, что раньше: каждое дописывание — событие изменения сообщения, на которое синхронно реагируют
 подписчики, и тысячи мелких порций сети превратились бы в тысячи событий. Прогресс — **вставкой предпоследним** (перед
-результатом), по правилу `[progress]`. Текст или байты — по `Content-Type` (маски `[inline].text_types`); кодировка —
-`charset`, иначе определитель ядра по образцу. По завершении бинарные куски **сливаются в один чанк**, сверху и снизу —
+результатом), по правилу `[progress]`. По завершении бинарные куски **сливаются в один чанк**, сверху и снизу —
 плашки; меты: `tool_state=true` (отметка собственного результата — для рестарта с очисткой), `source` — адрес;
 `import=network` ставит пересылка по метке тула.
 
-**Сжатие — сам тул, аргументом `compress`** (решение владельца 03.11): `false` — не жать, ТЕКСТ сверх
-`[inline].max_bytes_no_compress` — обрезка с плашкой (байты — до `[inline].max_bytes`: порог бережёт контекст от сырого
-текста, бинарь идёт в разбор); `only_local` — модель выбирает инференс (умолчание локальное —
-оно, иначе первый пригодный провайдер с `placement = "local"`; регулировка `{'provider': имя}`), локального нет или
-инференса нет — обрезка с плашкой; `true` — жать моделью по политике сжатия. Модуль сжатия проверяется до и после
-скачивания: нет до — качается только до порога без сжатия; исчез между — обрезка (`download.compress_vanished`).
-Сжатие, не достигшее цели, — тоже обрезка до порога с плашкой: 30 МБ сырого текста в контекст агента не идут.
+**Транспорт честный** (решения владельца 06.11): тело отдаётся, как прислал сервер, без обрезки по порогу и без
+распаковки; сведения сервера — в мете кусков тела (`content_type` — заголовок `Content-Type` как есть, с `charset`;
+`content_encoding` — `Content-Encoding`, если тело сжато; реестр 120). Как читать тело — дело читающего (`open`/`fetch`
+разбирают его эффекторами).
+- **Сжатое при передаче** (`Content-Encoding` не пуст и не `identity`) — двоичным куском как есть; подсказка — тип
+  сжатия (`application/gzip`, …), исходный тип — в мете; плашка «прислано сжатым — вложением, прочитать open/fetch».
+- **Текст** (`Content-Type` по маскам `[inline].text_types`; кодировка — `charset`, иначе определитель ядра по образцу)
+  до `[inline].max_bytes_no_compress` — текстом. Больше и без удачного сжатия — **вложением целиком**: двоичный кусок
+  с сырыми байтами и подсказкой типа сервера, плашка «отдан вложением, прочитать open/fetch». Без сжатия решение
+  принимается на ходу — на пороге результат переходит в двоичный вид; сжатие берёт весь текст, а не удалось оно — те
+  же сырые байты вложением. Нулевые байты в образце «текста» (кроме объявленных UTF-16/32) — тело двоичное.
+- **Байты** — до `[inline].max_bytes` (аргумент `max_bytes` только сужает), как и текст: потолок один.
+
+**Сжатие — сам тул, аргументом `compress`** (решение владельца 03.11): `false` — не жать; `only_local` — модель
+выбирает инференс (умолчание локальное — оно, иначе первый пригодный провайдер с `placement = "local"`; регулировка
+`{'provider': имя}`), локального нет или инференса нет — не жать; `true` — жать моделью по политике сжатия. Модуль
+сжатия проверяется до и после скачивания: исчез между — не жать (`download.compress_vanished`). Жмётся только текст.
 
 Снапшот-контракт — РЕСТАРТ с очисткой: тело начинает с удаления своего недокачанного результата (сообщения с отметкой
 модуля) и качает заново."""
@@ -25,6 +35,7 @@ import codecs
 import dataclasses
 
 from kernel.entities.chunks import BinaryChunk, TextChunk
+from kernel.entities.meta import AREA_GLOBAL
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
 from kernel.notifications import SEVERITY_WARNING
 from modules.download import http_stream, state, texts, urls
@@ -46,12 +57,29 @@ SAMPLE_BYTES = 2048
 DEFAULT_ENCODING = 'utf-8'
 
 
+#: Сведения сервера в мете кусков тела (реестр 120; пишет скачивание, читают `open`/`fetch`): заголовок `Content-Type`
+#: как есть (с `charset`) и `Content-Encoding`, если тело сжато.
+CONTENT_TYPE_KEY = 'content_type'
+CONTENT_ENCODING_KEY = 'content_encoding'
+#: Сжатие при передаче (RFC 9110 §8.4.1) → подсказка типа байтов и расширение. Прочее — двоичное без типа.
+ENCODED_TYPES = {'gzip': ('application/gzip', 'gz'), 'x-gzip': ('application/gzip', 'gz'),
+                 'deflate': ('application/zlib', 'zz'), 'zstd': ('application/zstd', 'zst')}
+UNKNOWN_ENCODED = ('application/octet-stream', 'bin')
+#: Расширение вложения по типу сервера, когда в адресе его нет (имя вложения видит агент).
+TEXT_EXTENSIONS = {'text/html': 'html', 'application/xhtml+xml': 'xhtml', 'application/xml': 'xml', 'text/xml': 'xml',
+                   'application/rss+xml': 'xml', 'application/atom+xml': 'xml', 'application/json': 'json',
+                   'text/csv': 'csv', 'text/markdown': 'md', 'text/css': 'css', 'text/javascript': 'js',
+                   'application/javascript': 'js'}
+#: Кодировки, в тексте которых нулевой байт законен (без них нулевой байт в образце — признак двоичного тела).
+WIDE_ENCODINGS = ('utf-16', 'utf-32')
+
+
 @dataclasses.dataclass(frozen=True)
 class Plan:
-    """Решение о сжатии до скачивания: жать ли, регулировка модели, плашка обрезки, если не жмём."""
+    """Решение о сжатии до скачивания: жать ли, регулировка модели, плашка «почему не жали» (ключ текста или `None`)."""
     compress: bool
     selector: dict | None
-    plank: str
+    reason: str | None
 
 
 def _cap(value):
@@ -96,14 +124,16 @@ def _local_selector():
 
 
 def _plan(mode):
-    if mode == 'false' or not _compress_ready():
-        return Plan(False, None, 'plank_truncated')
+    if mode == 'false':
+        return Plan(False, None, None)
+    if not _compress_ready():
+        return Plan(False, None, 'plank_no_compress_module')
     if mode == 'true':
-        return Plan(True, None, 'plank_truncated')
+        return Plan(True, None, None)
     selector = _local_selector()
     if selector is None:
         return Plan(False, None, 'plank_no_local')
-    return Plan(True, selector, 'plank_truncated')
+    return Plan(True, selector, None)
 
 
 def _is_text(media_type):
@@ -143,17 +173,22 @@ def _insert_before(activity, anchor_id, message):
 class _Job:
     """Одно скачивание в ответ: приём порций, буфер, результат в ленте, финал."""
 
-    def __init__(self, activity, url, context, head, limit):
+    def __init__(self, activity, url, context, head, limit, plan):
         settings = state.SETTINGS
         self.ctx = state.CTX
         self.activity = activity
         self.url = url
         self.context = context
         self.limit = limit
+        self.plan = plan
+        self.threshold = settings.inline.max_bytes_no_compress
+        self.server_type = head.get('content-type')
+        self.encodings = head.encodings
         self.media_type = head.media_type
-        self.text = _is_text(self.media_type)
+        self.text = _is_text(self.media_type) and not self.encodings
         self.encoding = _codec(head.charset) if self.text else None
         self.decoder = None
+        self.raw = bytearray() if self.text else None   # сырые байты текста — на случай «вложением»
         self.pending = bytearray()           # текст без charset — до образца для определителя
         self.buffer = bytearray()            # байты ждут дописывания
         self.text_buffer = []                # раскодированный текст ждёт дописывания
@@ -162,8 +197,13 @@ class _Job:
         self.truncated = False
         self.interrupted = None
         self.result_id = None
-        self.type_hint = self.media_type or ('text/plain' if self.text else None)
-        self.extension = urls.extension_of(url) or ('txt' if self.text else 'bin')
+        self.attached = None                 # почему текст ушёл вложением: ключ плашки или None
+        if self.encodings:
+            self.type_hint, self.extension = ENCODED_TYPES.get(self.encodings[-1], UNKNOWN_ENCODED)
+        else:
+            self.type_hint = self.media_type or ('text/plain' if self.text else None)
+            self.extension = urls.extension_of(url) or TEXT_EXTENSIONS.get(self.media_type) or \
+                ('txt' if self.text else 'bin')
         self.flush_bytes = settings.inline.flush_bytes
         self.flush_seconds = settings.inline.flush_seconds
         self.flush_clock = self.ctx.kernel_create_stopwatch_atomic(None)
@@ -185,8 +225,31 @@ class _Job:
         if piece:
             self.text_buffer.append(piece)
 
+    def _looks_binary(self):
+        """Нулевой байт в образце «текста» — тело двоичное (кроме объявленных UTF-16/32, где он законен)."""
+        if self.encoding is not None and self.encoding.startswith(WIDE_ENCODINGS):
+            return False
+        return 0 in self.raw[:SAMPLE_BYTES]
+
+    def _to_binary(self, reason):
+        """Текст → вложение на ходу: результат — плашка и сырые байты, дальше куски — двоичными."""
+        self.text, self.attached = False, reason
+        self.buffer, self.raw = bytearray(self.raw), None
+        self.text_buffer, self.pending, self.decoder = [], bytearray(), None
+        self.buffered = len(self.buffer)
+        if self.result_id is not None:
+            self.ctx.kernel_exchange_message_content_atomic(self.activity.id, self.result_id,
+                                                            (TextChunk(self._top()),))
+
     def _take(self, data, final=False):
         if self.text:
+            self.raw += data
+            if len(self.raw) - len(data) < SAMPLE_BYTES and self._looks_binary():
+                self._to_binary('plank_binary_text')
+                return
+            if not self.plan.compress and len(self.raw) > self.threshold:
+                self._to_binary('plank_attached')
+                return
             self._decode(data, final)
         else:
             self.buffer += data
@@ -264,35 +327,33 @@ class _Job:
         return (self.ctx.kernel_create_binary_chunk_from_bytes_atomic(b''.join(parts), type_hint=self.type_hint,
                                                                       extension=self.extension),)
 
-    async def _cut(self, content, limit):
-        """Содержимое (один чанк) → не больше `limit` байт; `(чанки, обрезано ли)`."""
-        if not content:
-            return content, False
-        chunk = content[0]
-        if isinstance(chunk, TextChunk):
-            raw = chunk.text.encode('utf-8')
-            if len(raw) <= limit:
-                return content, False
-            return (TextChunk(raw[:limit].decode('utf-8', 'ignore'), type_hint=self.type_hint,
-                              extension=self.extension),), True
-        if chunk.size <= limit:
-            return content, False
-        data = bytes(await chunk.read_async(0, limit))
-        return (self.ctx.kernel_create_binary_chunk_from_bytes_atomic(data, type_hint=self.type_hint,
-                                                                      extension=self.extension),), True
+    def _raw_attachment(self, reason):
+        """Весь скачанный текст — сырыми байтами вложением (сжать не вышло или нечем)."""
+        self.attached = reason
+        chunk = self.ctx.kernel_create_binary_chunk_from_bytes_atomic(bytes(self.raw), type_hint=self.type_hint,
+                                                                      extension=self.extension)
+        return (chunk,)
 
-    async def _compress(self, content, plan):
+    async def _compress(self, content):
         """Сжать содержимое модулем сжатия (обязательная процедура 060; функция асинхронная) → `(чанки, удалось)`."""
         context = (self.context or '').strip()
         prompt = (texts.text('compress_prompt', url=self.url, context=context) if context
                   else texts.text('compress_prompt_plain', url=self.url))
         compressed, report = await self.ctx.kernel_call_module_function_async(
-            COMPRESS, COMPRESS_CHUNKS, tuple(content), None, {PROMPT_KEY: prompt}, plan.selector)
+            COMPRESS, COMPRESS_CHUNKS, tuple(content), None, {PROMPT_KEY: prompt}, self.plan.selector)
         if isinstance(report, dict) and report.get('success'):
             return tuple(compressed), True
         return content, False
 
-    async def finish(self, plan):
+    def _tag(self, content):
+        """Сведения сервера — в мету кусков тела (реестр 120)."""
+        for chunk in content:
+            if self.server_type:
+                chunk.meta.set(AREA_GLOBAL, CONTENT_TYPE_KEY, self.server_type)
+            if self.encodings:
+                chunk.meta.set(AREA_GLOBAL, CONTENT_ENCODING_KEY, ', '.join(self.encodings))
+
+    async def finish(self):
         if self.text:
             self._decode(b'', final=True)
         self._flush()
@@ -301,21 +362,34 @@ class _Job:
                 state_message((TextChunk(self._top()),), self.activity.id, self.url))
         content = await self._content()
         planks = []
-        no_compress = state.SETTINGS.inline.max_bytes_no_compress
-        if plan.compress and content and self.text:
-            if _compress_ready():
-                content, done = await self._compress(content, plan)
-                if not done:
-                    content, cut = await self._cut(content, no_compress)
-                    if cut:
-                        planks.append(texts.text('plank_not_compressed', limit=no_compress))
+        compressed = False
+        if self.text and content:
+            if self.plan.compress and _compress_ready():
+                content, compressed = await self._compress(content)
+                if not compressed:
+                    planks.append(texts.text('plank_not_compressed'))
+                    content = self._raw_attachment('plank_attached')
+            elif self.plan.compress:
+                self.ctx.kernel_notify_atomic(SEVERITY_WARNING, VANISHED, {'size': self.received,
+                                                                          'limit': self.threshold})
+                planks.append(texts.text('plank_vanished'))
+                if self.received > self.threshold:
+                    content = self._raw_attachment('plank_attached')
+        if not compressed:
+            self._tag(content)
+        if self.attached is not None and content:
+            name = content[0].visible_name
+            if self.attached == 'plank_binary_text':
+                planks.append(texts.text('plank_binary_text', type=self.media_type, name=name))
             else:
-                self.ctx.kernel_notify_atomic(SEVERITY_WARNING, VANISHED, {'size': self.received, 'limit': no_compress})
-                content, cut = await self._cut(content, no_compress)
-                if cut:
-                    planks.append(texts.text('plank_vanished', limit=no_compress))
+                if self.plan.reason is not None:
+                    planks.append(texts.text(self.plan.reason))
+                planks.append(texts.text('plank_attached', limit=self.threshold, name=name))
+        if self.encodings and content:
+            planks.append(texts.text('plank_encoded', encoding=', '.join(self.encodings),
+                                     name=content[0].visible_name))
         if self.truncated:
-            planks.insert(0, texts.text(plan.plank, limit=self.limit))
+            planks.insert(0, texts.text('plank_truncated', limit=self.limit))
         if self.interrupted is not None:
             planks.append(texts.text('plank_interrupted', error=self.interrupted))
         if not content:
@@ -331,7 +405,7 @@ async def download_inline_body(url, max_bytes=None, context=None, compress=None)
     """Тело `download_inline`: void — ответ эмерджентно последнее сообщение ленты (результат); отказ — текстом."""
     activity = me()
     url = checked_url(url)
-    limit_cap = _cap(max_bytes)
+    limit = _cap(max_bytes)
     plan = _plan(_mode(compress))
     _clean(activity)
     try:
@@ -341,14 +415,9 @@ async def download_inline_body(url, max_bytes=None, context=None, compress=None)
     try:
         if not 200 <= stream.status < 300:
             return texts.text('http_status', status=stream.status)
-        # Порог «без сжатия» бережёт контекст агента от сырого ТЕКСТА; к байтам он не относится — бинарь отдаётся до
-        # общего потолка (решение владельца 03.11: `fetch` берёт pdf и картинки целиком на разбор).
-        text = _is_text(stream.head.media_type)
-        limit = limit_cap if plan.compress or not text else min(limit_cap,
-                                                                 state.SETTINGS.inline.max_bytes_no_compress)
-        job = _Job(activity, url, context, stream.head, limit)
+        job = _Job(activity, url, context, stream.head, limit, plan)
         await job.receive(stream)
     finally:
         await stream.finish()
-    await job.finish(plan)
+    await job.finish()
     return None
