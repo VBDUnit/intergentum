@@ -400,7 +400,7 @@ class WorkerChannel(object):
             if self._serotonin is not None:
                 оплатить_ответ(self._serotonin, len(ответ))
             return ответ
-        raise ChannelError(ErrorKind.VALUE, КАНАЛ_НЕ_ОТВЕТИЛ, None,
+        raise ChannelError(ErrorKind.HOST_SETUP, КАНАЛ_НЕ_ОТВЕТИЛ, None,
                            debug="обмен по каналу не состоялся: %s"
                            % тело[1:].decode("utf-8", "replace"))
 

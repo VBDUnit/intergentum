@@ -306,6 +306,15 @@ def _report(script, result):
     elif error.kind in BROKEN_KINDS:
         state.CTX.kernel_notify_atomic(SEVERITY_ERROR, 'typhon_heavy.worker_crashed',
                                        dict(source, kind=error.kind, detail=error.message))
+    elif error.kind == lib.ErrorKind.HOST_SETUP:
+        _report_host_setup(source, error)
+
+
+def _report_host_setup(source, error):
+    """Ошибка настройки хоста — оператору с причиной (`debug`, только у этого вида; недоверенный текст: в нём бывают
+    имена, названные скриптом, — едет строкой в нагрузке, не разметкой)."""
+    state.CTX.kernel_notify_atomic(SEVERITY_ERROR, 'typhon_heavy.host_setup',
+                                   dict(source, detail=str(getattr(error, 'debug', '') or error.message)))
 
 
 def _report_files(result):
@@ -325,6 +334,8 @@ def _answer_segments(script, result):
         return [texts.variant('stopped')], True
     if error.kind in BROKEN_KINDS:
         return [texts.variant('internal')], False
+    if error.kind == lib.ErrorKind.HOST_SETUP:
+        return [texts.host_setup_error(error.position)], False
     return [texts.script_error(script, error.kind, error.position, error.mismatch)], False
 
 
@@ -357,11 +368,18 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
         return _imported([texts.text('refused', reason=reason)])
     values = [lib.create(type_name, as_=alias) for package in declared for alias, type_name in package.entries]
     output = _Output(state.CTX.kernel_get_current_activity_atomic(), limits.max_console_chars)
-    result = await lib.run_async(
-        script, serotonin=limits.serotonin, inputs=values_in, values=values or None, multiplier=limits.multiplier,
-        cortisol_cap=limits.cortisol_cap_bytes, facade_module=[package.path for package in declared],
-        core_module=state.CORE_PATH if rules else None, fs_rules=rules, fs_base=base if rules else None,
-        on_core_request=channel.serve if rules else None, timeout=None, on_output=output)
+    try:
+        result = await lib.run_async(
+            script, serotonin=limits.serotonin, inputs=values_in, values=values or None, multiplier=limits.multiplier,
+            cortisol_cap=limits.cortisol_cap_bytes, facade_module=[package.path for package in declared],
+            core_module=state.CORE_PATH if rules else None, fs_rules=rules, fs_base=base if rules else None,
+            on_core_request=channel.serve if rules else None, timeout=None, on_output=output)
+    except lib.TyphonError as error:
+        # Отказ до отправки исполнителю (путь фасада или ядра вне белого списка) — тот же вид, исключением.
+        if error.kind != lib.ErrorKind.HOST_SETUP:
+            raise
+        _report_host_setup(_describe_source(script), error)
+        return _imported([texts.host_setup_error(None)])
     if not result.ok:
         _report(script, result)
     _report_files(result)

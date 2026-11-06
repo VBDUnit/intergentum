@@ -1759,6 +1759,8 @@ setting = [
     "feed_io.window_bytes",
     "feed_projection.default_group",
     "feed_projection.points",
+    "feeds.max_description_chars",
+    "feeds.max_entries",
     "file.write_buffer_bytes",
     "filters.query_rules",
     "formats.disabled",
@@ -2523,7 +2525,7 @@ event_semantic = 44
 event_derived = 173
 event_module = 26
 meta_key = 105
-setting = 584
+setting = 586
 notification = 243
 module = 45
 conflicts = 47

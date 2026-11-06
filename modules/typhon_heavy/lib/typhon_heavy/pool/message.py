@@ -178,10 +178,20 @@ def _error_to_repr(error):
     # он виден только внутри воркера и бесполезен — хост накапливает опыт агента именно по
     # нему, а разбирать текст сообщения строкой хрупко.
     #
-    # ⚠ В кадр едет `message` — PUBLIC-текст. `debug` НЕ кладётся сюда НИКОГДА: он остаётся в
-    # процессе воркера, и агенту недоступен физически, а не по обещанию текста. Добавлять
-    # `error.debug` в этот кортеж нельзя.
-    return (error.kind, error.message, pos_repr, getattr(error, "mismatch", None))
+    # ⚠ В кадр едет `message` — PUBLIC-текст. `debug` остаётся в процессе воркера у всех
+    # видов, кроме одного: ПЯТОЕ поле — причина для хозяина, и ТОЛЬКО у ошибки настройки хоста
+    # (`host_setup`). Без неё хозяин видел нейтральный текст и не знал, что чинить у себя:
+    # правило с путём Windows роняло каждый прогон, а причина оставалась в исполнителе.
+    # Агенту хозяин отдаёт по-прежнему `message`.
+    подробность = None
+    if error.kind == ErrorKind.HOST_SETUP and error.debug and error.debug != error.message:
+        подробность = error.debug[:ПРЕДЕЛ_ПОДРОБНОСТИ]
+    return (error.kind, error.message, pos_repr, getattr(error, "mismatch", None), подробность)
+
+
+# Предел причины ошибки настройки в кадре. Причина — строка-другая с путём и рецептом; ×10 с
+# запасом. Длиннее — обрезается в исполнителе, а принятая длиннее — порча кадра.
+ПРЕДЕЛ_ПОДРОБНОСТИ = 4096
 
 
 def pack_result(serotonin, ok, value, error, input_reads=None, trace=None,
@@ -245,9 +255,16 @@ def unpack_result(serotonin, body):
 def _repr_to_error(err_repr):
     if err_repr is None:
         return None
-    if not (isinstance(err_repr, tuple) and len(err_repr) == 4):
-        raise protocol_violation("ошибка в результате — не четвёрка")
-    kind, message, pos_repr, mismatch = err_repr
+    if not (isinstance(err_repr, tuple) and len(err_repr) == 5):
+        raise protocol_violation("ошибка в результате — не пятёрка")
+    kind, message, pos_repr, mismatch, подробность = err_repr
+    if подробность is not None:
+        if kind != ErrorKind.HOST_SETUP:
+            # Причина едет только у ошибки настройки: у другого вида это чужой текст в поле,
+            # которое хозяин считает своим.
+            raise protocol_violation("причина для хозяина у ошибки не того вида")
+        if not isinstance(подробность, str) or len(подробность) > ПРЕДЕЛ_ПОДРОБНОСТИ:
+            raise protocol_violation("причина ошибки настройки — не строка или слишком длинная")
     # Кадр — периметр: новое поле проверяется на приёме, как всё остальное.
     if mismatch is not None:
         if not isinstance(mismatch, str) or not mismatch:
@@ -267,7 +284,7 @@ def _repr_to_error(err_repr):
                 or not isinstance(line, int) or not isinstance(column, int)):
             raise protocol_violation("строка/столбец позиции — не целые")
         position = Position(line, column)
-    return TyphonError(kind, message, position, mismatch=mismatch)
+    return TyphonError(kind, message, position, mismatch=mismatch, debug=подробность)
 
 
 # Готовые тела на случай, когда упаковать настоящий результат в остаток серотонина не вышло (результат

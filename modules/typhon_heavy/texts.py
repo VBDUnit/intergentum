@@ -68,6 +68,13 @@ FIXED = {
 
 #: Ошибка скрипта — только по-английски (вердикт архитектора 20.10): что не удалось и где, с самой лексемой
 #: из текста скрипта. Вид ошибки библиотеки → что случилось, своими словами (арх II.3.5).
+#: Ошибка настройки хоста (вид `host_setup`, TyphonHeavy 0.8.1): сломался не скрипт, а то, что хозяин готовит прогону
+#: (файлы, пакет, канал к ядру). Свои слова, без текста библиотеки (арх II.3.5); причина — оператору оповещением.
+HOST_SETUP_BEFORE = ('Error before the script ran: this run could not be set up on the host side (file access or a '
+                     'package). This is not a problem in the script — do not change the script because of it.')
+HOST_SETUP_AT = ('Error at line {line}, column {column}: a file operation could not be completed on the host side. '
+                 'This is not a problem in the script.')
+
 KIND_TEXTS = {
     'syntax': 'the script text does not parse',
     'name': 'a name that does not exist was used',
@@ -177,6 +184,13 @@ def _token(script, position):
         end += 1
     token = line[start:end] if end > start else line[start]
     return token if len(token) <= TOKEN_LIMIT else token[:TOKEN_LIMIT] + TRIM
+
+
+def host_setup_error(position):
+    """Ошибка настройки хоста своими словами: до запуска скрипта либо на его строке (сбой канала к ядру ФС)."""
+    if position is None:
+        return HOST_SETUP_BEFORE
+    return HOST_SETUP_AT.format(line=position.line, column=position.column)
 
 
 def script_error(script, kind, position, mismatch):
