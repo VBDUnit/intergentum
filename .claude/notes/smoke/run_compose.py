@@ -59,13 +59,11 @@ def agent(request):
             return 'load_skill(skill_name="documents-making")'
         if 'read_binary_file(path="contracts.zip"' not in request:
             return 'read_binary_file(path="contracts.zip")'
-        if "archive_list(" not in request:
+        if 'archive_list(archive_path="contracts.zip"' not in request:
             return 'archive_list(archive_path="contracts.zip")'
-        if "archive_extract(" not in request:
+        if 'archive_extract(archive_path="contracts.zip"' not in request:
             return 'archive_extract(archive_path="contracts.zip", members="*.txt")'
-        if "read_document(" not in request:
-            return 'read_document(file_path="vasya_2026.txt")'
-        if "create_document_gost" not in request[request.rfind("Skill documents-making loaded"):]:
+        if "standard: gost-7.32" not in request:
             return """tool: create_document_gost
 standard: gost-7.32
 content: |
@@ -75,7 +73,7 @@ content: |
   |---|---|
   | vasya_2026 | 2026-12-31 |
 """
-        docx = name_after(request, "tool: create_document_gost", ".pdf")
+        docx = name_after(request, "| vasya_2026 | 2026-12-31 |", ".pdf")
         if docx == "":
             return "waiting for the document"
         return 'finish_task(answer="WORKER-C1-DONE", attachments="' + docx + '")'
@@ -97,13 +95,13 @@ def agent(request):
             return 'load_skill(skill_name="video-audio-basics")'
         if 'read_binary_file(path="song.wav"' not in request:
             return 'read_binary_file(path="song.wav")'
-        if "tool: audio_spectrogram" not in request:
+        if "as: text" not in request:
             return """tool: audio_spectrogram
 audio: song.wav
 as: text"""
-        if "audio_strip_silence(" not in request:
+        if 'audio_strip_silence(audio="song.wav"' not in request:
             return 'audio_strip_silence(audio="song.wav")'
-        trimmed = name_after(request, "audio_strip_silence(", ".wav")
+        trimmed = name_after(request, 'audio_strip_silence(audio="song.wav")', ".wav")
         if trimmed == "" or trimmed == "song.wav":
             return "waiting for the trimmed file"
         return 'finish_task(answer="WORKER-C2-DONE: a steady tone, likely a test signal", attachments="' + trimmed + '")'
