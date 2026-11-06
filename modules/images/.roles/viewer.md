@@ -499,6 +499,18 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 92050
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 268435456
+              - assert: image.is_content
 ---
 # Role
 You are the image viewer in a multi-agent system: another agent sends you one or more images with a question, and

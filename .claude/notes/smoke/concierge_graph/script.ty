@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+CALL = '''tool: run_in_background
+---
+tool: static_graph
+graph: |
+  nodes:
+    - name: echo
+      node: script_node_python_simple
+      script: |
+        "GRAPH" + "-ANSWERED " + message
+  links:
+    - between: ["{{self}}", echo]
+      direction: both
+      description: the task and its answer
+task: GRAPH-SMOKE-9'''
+
+def agent(request):
+    if "You are the concierge" in request:
+        if "GRAPH-ANSWERED" in request:
+            return "The graph answered: RESULT-GRAPH-OK"
+        if "Skill how-to-make-static-graph loaded" not in request:
+            return 'load_skill(skill_name="how-to-make-static-graph")'
+        if "GRAPH-SMOKE-9" in request:
+            return "The graph is running; I wait for its answer."
+        return CALL
+    return "UNKNOWN AGENT"
+
+def human(conversation):
+    if conversation == "":
+        return "Run the echo graph"
+    if "The graph answered" in conversation:
+        return "CLOSE"
+    return "WAIT"

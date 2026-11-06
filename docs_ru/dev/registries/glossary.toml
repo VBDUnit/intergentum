@@ -898,6 +898,8 @@ effector = [
     "converter_model_render",
     "converter_model_svg",
     "converter_model_text",
+    "converter_model_view",
+    "converter_model_view_image",
     "converter_model_views",
     "converter_pack_bzip2",
     "converter_pack_gzip",
@@ -2193,8 +2195,10 @@ setting = [
     "vdisks.max_total_per_process",
     "vdisks.startup",
     "vdisks.watch_generation_ms",
+    "viewer.bake_size",
     "viewer.cache_bytes",
     "viewer.call_timeout_s",
+    "viewer.width",
     "viewport.max_size",
     "views.<имя>.*",
     "views.size",
@@ -2513,13 +2517,13 @@ kernel_class = 32
 global_variable = 5
 act = 151
 assertion = 270
-effector = 102
+effector = 104
 tool = 309
 event_semantic = 44
 event_derived = 173
 event_module = 26
 meta_key = 105
-setting = 582
+setting = 584
 notification = 243
 module = 45
 conflicts = 47

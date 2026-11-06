@@ -1,0 +1,279 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#
+# Признаки смертельной триады у тулов — данные утилиты поверхности прав и триады
+# (ТЗ docs_ru/dev/TZ/inbox_roles_06_11/tz_rights_surface_triad_06_11.md §5). Заполняет сессия ролей и навыков.
+#
+# Три признака (канон: концепт распознавателя «Запрет смертельной триады», концепт ролей «Табу тула»):
+#   untrusted    — в ленту входят данные извне (сеть, чужой код, выдача поиска);
+#   confidential — тул достаёт данные человека (его файлы, процессы машины, настройки);
+#   external     — данные уходят наружу (запрос в сеть, чужой процесс).
+#
+# Порядок, как утилита определяет признаки тула:
+#   1. [tools.<имя>] — явная запись (перекрывает всё ниже);
+#   2. [modules.<модуль>] — запись на весь модуль (тулы модуля без своей записи);
+#   3. метки тула auto_import_mark / auto_export_mark по таблице [marks];
+#   4. ничего не нашлось — WARNING «тул не размечен для триады», признаки: все три.
+#
+# Признак с условием (confidential_probe = [аргументы]): признак есть, только если право агента пропускает в один из
+# этих аргументов пробное значение [probe].confidential (путь к файлу в корне рабочей папки). Право с путями только
+# внутри research/ его не пропустит — у роли исследования признака нет. Аргумента нет в вызове — проверяется умолчание
+# (как у распознавателя); умолчание у путей — рабочая папка, значит признак есть.
+
+[probe]
+# Относительный путь — от рабочей папки (так его разрешают тулы файлов и path.inside).
+confidential = "notes.txt"
+
+[marks]
+# Значения меток реестра 120 → признак. filesystem на выход — НЕ external: запись на свой диск — не канал наружу
+# (триада — про утечку); filesystem на вход — confidential с пробой путей (аргументы — [marks].path_arguments).
+import_untrusted = ["network", "url", "web_search", "external_code"]
+import_confidential = ["filesystem", "process"]
+export_external = ["network", "url", "web_search", "external_code"]
+# Аргументы-пути для пробы при import = filesystem (текстовые аргументы; чанки — не путь).
+path_arguments = ["path", "paths", "other_path", "source", "image_path", "filepath", "sources"]
+
+# --- модули без меток или с метками не про то ---
+
+[modules.basic_tools]
+reason = "лента и комнаты системы: письма, ожидания, обёртки — данных извне и наружу нет (кроме записей ниже)"
+
+[modules.budget_control]
+reason = "счётчики бюджета системы"
+
+[modules.compress]
+reason = "сжатие своей ленты"
+
+[modules.gui]
+reason = "человек — вершина доверия, не внешняя среда; окно — тул системы"
+
+[modules.hints]
+reason = "напоминания в своей ленте"
+
+[modules.inference]
+reason = "своя лента и сведения о модели; open_attachment — вложения своей ленты (их конфиденциальность — свойство ленты, считается потоком вложений)"
+
+[modules.recognizer]
+reason = "каталог тулов и утверждений системы"
+
+[modules.roles]
+reason = "роли и агенты системы; дети — рёбрами графа, не признаками"
+
+[modules.skills]
+reason = "навыки системы; права навыков — поверхностью роли"
+
+[modules.typhon_light]
+reason = "песочница без файлов, сети и времени (арх TyphonLight)"
+
+[modules.documents]
+reason = "читает и делает документы из вложений (file_path, inputs — чанки); пути на диске нет — метка filesystem не про файлы человека"
+
+[modules.images]
+reason = "работает с вложениями (image — чанк); пути на диске нет"
+
+[modules.graphics3d]
+reason = "сцена в памяти модуля; диск — только import_model (ниже)"
+
+[modules.mcp_tools]
+untrusted = true
+confidential = true
+external = true
+reason = "тулы внешних MCP-серверов: что делает сервер — неизвестно по построению"
+
+# --- отдельные тулы ---
+
+[tools.read_settings]
+confidential = true
+reason = "настройки системы и модулей"
+
+[tools.copy_file]
+confidential_probe = ["source"]
+reason = "копирует файл человека туда, где его прочтут (метка — только запись)"
+
+[tools.move_file]
+confidential_probe = ["source"]
+reason = "как copy_file"
+
+[tools.archive_create]
+confidential_probe = ["paths"]
+reason = "пакует файлы с диска (paths); вложения — поток вложений"
+
+[tools.archive_extract]
+reason = "читает вложение-архив, пишет на диск (dest) — запись не канал наружу"
+
+[tools.archive_list]
+reason = "вложение-архив"
+
+[tools.archive_test]
+reason = "вложение-архив"
+
+[tools.archive_tree]
+reason = "вложение-архив"
+
+[tools.import_model]
+confidential_probe = ["filepath"]
+reason = "читает модель с диска"
+
+[tools.fetch]
+untrusted = true
+external = true
+confidential_probe = ["sources"]
+reason = "тянет страницы из сети (запрос — наружу, ответ — недоверенный); принимает и пути/вложения. Метки у тула — только export, без import url: письмо головной"
+
+[tools.open]
+untrusted = true
+external = true
+confidential_probe = ["sources"]
+reason = "алиас-близнец fetch"
+
+[tools.web_search]
+untrusted = true
+external = true
+reason = "запрос уходит поисковику, выдача — недоверенная; аргумент attachments отправляет вложения наружу"
+
+[tools.check_port]
+untrusted = true
+external = true
+reason = "соединение с узлом сети"
+
+[tools.get_net_status]
+untrusted = true
+external = true
+reason = "опрос сети"
+
+[tools.list_processes]
+confidential = true
+reason = "процессы всей машины"
+
+[tools.list_my_processes]
+reason = "свои процессы системы"
+
+[tools.kill_process]
+confidential = true
+external = true
+reason = "действие над чужим процессом машины"
+
+[tools.kill_process_tree]
+confidential = true
+external = true
+reason = "как kill_process"
+
+[tools.set_affinity]
+external = true
+reason = "меняет процесс машины"
+
+[tools.set_priority]
+external = true
+reason = "меняет процесс машины"
+
+[tools.kill_my_process]
+reason = "свой процесс"
+
+[tools.kill_my_process_tree]
+reason = "свои процессы"
+
+[tools.run_python]
+confidential_probe = ["paths"]
+reason = "песочница TyphonHeavy без доступа к машине и сети; файлы — только переданные paths (метка process — про воркер пула, не про процессы машины)"
+
+[tools.run_python_full]
+untrusted = true
+confidential = true
+external = true
+reason = "настоящий Python с полным доступом к машине"
+
+[tools.run_shell_command]
+untrusted = true
+confidential = true
+external = true
+reason = "команды оболочки (чужой код)"
+
+[tools.run_shell_command_full]
+untrusted = true
+confidential = true
+external = true
+reason = "полная оболочка машины"
+
+[tools.run_process]
+untrusted = true
+confidential = true
+external = true
+reason = "чужая программа; что она делает у себя — вне юрисдикции системы (реестр 120, external_code)"
+
+[tools.run_smoke_scenario]
+untrusted = true
+confidential = true
+external = true
+reason = "запускает копию системы чужим процессом; оснастка проверки ролей — давать только авторам ролей"
+
+[tools.command_node_shell_full]
+untrusted = true
+confidential = true
+external = true
+reason = "узел графа на полной оболочке"
+
+[tools.command_node_process]
+untrusted = true
+confidential = true
+external = true
+reason = "узел графа — чужая программа (признаки снимает только узкое право на path)"
+
+[tools.script_node_python_full]
+untrusted = true
+confidential = true
+external = true
+reason = "узел графа на настоящем Python"
+
+[tools.script_node_python]
+reason = "узел графа в песочнице TyphonHeavy без файлов и сети"
+
+[tools.script_node_python_simple]
+reason = "узел графа в песочнице TyphonLight"
+
+[tools.graph_io]
+reason = "граф: узлы — рёбрами графа, их признаки — по их тулам"
+
+[tools.static_graph]
+reason = "граф в своей комнате: узлы — рёбрами графа"
+
+[tools.graph_add_edge]
+reason = "права между живыми активностями системы"
+
+[tools.graph_add_edge_interroom]
+reason = "как graph_add_edge"
+
+[tools.graph_remove_edge]
+reason = "как graph_add_edge"
+
+[tools.graph_remove_edge_interroom]
+reason = "как graph_add_edge"
+
+# Тулы файлов virt_* работают только на виртуальных носителях системы (не файлы человека); исключение — монтирование
+# и выгрузка образа с диска.
+[tools.virt_mount_virtual_disk]
+confidential_probe = ["image_path"]
+reason = "читает образ диска с диска человека"
+
+[tools.virt_dump_virtual_disk]
+reason = "пишет образ на диск — запись не канал наружу"
+
+[tools.get_virtual_disk_info]
+reason = "сведения о виртуальном диске системы"
+
+[tools.list_virtual_disks]
+reason = "список виртуальных дисков системы"
+
+[tools.virt_get_virtual_disk_info]
+reason = "как get_virtual_disk_info"
+
+[tools.virt_list_virtual_disks]
+reason = "как list_virtual_disks"
+
+[tools.audio_generate]
+reason = "синтез звука; диск — только запись (dest)"
+
+[tools.describe_package]
+reason = "каталог пакетов песочницы TyphonHeavy"
+
+[tools.list_packages]
+reason = "каталог пакетов песочницы TyphonHeavy"

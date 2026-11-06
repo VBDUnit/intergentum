@@ -2,13 +2,26 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: how-to-make-static-graph
-description: How to decide that a task needs a static graph of agents and program nodes, design it and launch it with static_graph. Use before calling static_graph or when a task splits into fixed roles that pass work to each other.
+description: How to decide that a task needs a static graph of agents and program nodes, design it and launch it in the background with static_graph. Use before calling static_graph or when a task splits into fixed roles that pass work to each other. Not for one task with a clear executor (create a sub-agent instead).
 ---
 
 # Designing a static graph
 
 A static graph is a fixed team: agents and program nodes, each allowed to write only to its neighbours. You describe
 it once in YAML, `static_graph` builds it in its own room, sends your task in, and returns the answer.
+
+## Tools you get and their limits
+
+- `run_in_background` — runs the call written right after it in the same message in the background: you get
+  "started" at once and stay free to talk; the graph's answer comes to you later by itself.
+- `static_graph` is not given by this skill: it needs a direct right of your role. Without it you can design a
+  graph but not launch it — say so to whoever asked.
+
+```tool-grants
+tools:
+  - tool: run_in_background
+deny: []
+```
 
 ## When a graph is worth it
 
@@ -27,7 +40,10 @@ it once in YAML, `static_graph` builds it in its own room, sends your task in, a
 5. Pick directions: `forward` (first writes to second), `backward`, `both`.
 6. Make sure the work ends: some node must eventually write to `{{self}}` — that letter is the answer and stops the
    graph.
-7. Call `static_graph(graph=…, task=…)`.
+7. Launch it in the background — two flat calls in one message, `run_in_background` first, then
+   `static_graph(graph=…, task=…)`. A graph works for minutes; without `run_in_background` you are frozen until it
+   ends and cannot answer anyone.
+8. When the answer comes, check it against the task before passing it on.
 
 ## Nodes
 
@@ -77,3 +93,9 @@ links:
 - A program node answers its sender unless the first line names another addressee; `addresses` lists only the nodes
   a link lets it write to — a name missing there is a link you did not draw.
 - A link the node needs but you did not draw is simply refused — check the arrows before launching.
+
+## When a call is denied
+
+Do not retry with altered arguments and do not try other tools to get around it. A refusal of `static_graph` names
+the limit of your right (how many nodes, which roles and program nodes are allowed): fit the graph into it, or report
+what the limit does not let you build.
