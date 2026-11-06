@@ -6,8 +6,8 @@ import tomllib
 import unittest
 
 from kernel.entities.chunks import TextChunk
-from modules.smoke import human, state, summary, templates
-from modules.smoke.scenario import (FileArgument, ROOT_AGENT, ROOT_TOOL, ScenarioError, check_script, inside,
+from modules.diag_smoke import human, state, summary, templates
+from modules.diag_smoke.scenario import (FileArgument, ROOT_AGENT, ROOT_TOOL, ScenarioError, check_script, inside,
                                     parse)
 
 FOLDER = '/scenarios/echo'

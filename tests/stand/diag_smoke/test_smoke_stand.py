@@ -11,7 +11,7 @@ import tomllib
 
 from tests._support.processes import process_alive
 from tests.base import ROOT
-from tests.stand.smoke._support import RUN_DEADLINE, SmokeStandCase, TESTER, as_module
+from tests.stand.diag_smoke._support import RUN_DEADLINE, SmokeStandCase, TESTER, as_module
 
 ECHO_TOML = 'name = "echo"\ntitle = "Echo"\ntimeout_sec = 180\n[expect]\nlast_answer_contains = "1992"\n'
 #: Консьерж отвечает одной фразой; человек ждёт, пока она придёт, и закрывает разговор. Стартовая лента корня (права,
@@ -30,8 +30,8 @@ def human(conversation):
 
 class EchoTest(SmokeStandCase):
     async def test_the_echo_example_passes_and_leaves_a_run_folder(self):
-        """Пример сценария из поставки (`modules/smoke/examples/echo`) — как есть."""
-        example = os.path.join(ROOT, 'modules', 'smoke', 'examples', 'echo')
+        """Пример сценария из поставки (`modules/diag_smoke/examples/echo`) — как есть."""
+        example = os.path.join(ROOT, 'modules', 'diag_smoke', 'examples', 'echo')
         with open(os.path.join(example, 'scenario.toml'), encoding='utf-8') as stream:
             toml = stream.read()
         with open(os.path.join(example, 'script.ty'), encoding='utf-8') as stream:
@@ -44,7 +44,7 @@ class EchoTest(SmokeStandCase):
                      'settings/modules/gui/settings.toml', 'modules_table.toml', 'bootlog.txt', 'summary.md',
                      'workdir/recordings', 'scenario/scenario.toml', 'scenario/script.ty'):
             self.assertTrue(os.path.exists(os.path.join(folder, part)), part)
-        with open(os.path.join(folder, 'settings', 'modules', 'smoke', 'settings.toml'), 'rb') as stream:
+        with open(os.path.join(folder, 'settings', 'modules', 'diag_smoke', 'settings.toml'), 'rb') as stream:
             self.assertTrue(tomllib.load(stream)['module']['disabled'], 'смоук внутри смоука выключен')
         with open(os.path.join(folder, 'settings', 'modules', 'inference', 'settings.toml'), 'rb') as stream:
             script = tomllib.load(stream)['providers']['scenario']['extra']['script']
@@ -67,8 +67,8 @@ class TimeoutTest(SmokeStandCase):
                  '    if conversation == "":\n        return "Say hello"\n    return "WAIT"\n'
         answer = await self.run_scenario(self.scenario('slow', 'name = "slow"\ntimeout_sec = 3\n', script))
         self.assertIn('timed out', answer)
-        self.assertTrue(self.notifications(self.kernel, code='smoke.run_timed_out'))
-        started = self.notifications(self.kernel, code='smoke.run_started')
+        self.assertTrue(self.notifications(self.kernel, code='diag_smoke.run_timed_out'))
+        started = self.notifications(self.kernel, code='diag_smoke.run_started')
         pid = started[-1].payload['pid']
         self.assertFalse(process_alive(pid), 'копия снесена')
 
@@ -79,7 +79,7 @@ class BrokenHumanTest(SmokeStandCase):
         answer = await self.run_scenario(self.scenario('broken', 'name = "broken"\n', script))
         self.assertIn('scenario error', answer)
         self.assertEqual(self.run_folders('broken'), [], 'копия не запускалась — папки прогона нет')
-        self.assertTrue(self.notifications(self.kernel, code='smoke.scenario_failed'))
+        self.assertTrue(self.notifications(self.kernel, code='diag_smoke.scenario_failed'))
 
     async def test_a_scenario_without_the_agent_entry_is_refused(self):
         answer = await self.run_scenario(self.scenario('noagent', 'name = "noagent"\n',
@@ -126,9 +126,9 @@ class CancelTest(SmokeStandCase):
         script = 'def agent(request):\n    return "ok"\n\ndef human(conversation):\n' \
                  '    if conversation == "":\n        return "Say hello"\n    return "WAIT"\n'
         activity_id = self.start(self.scenario('cancel', 'name = "cancel"\n', script))
-        self.assertTrue(await self.wait_for(lambda: self.notifications(self.kernel, code='smoke.run_started'),
+        self.assertTrue(await self.wait_for(lambda: self.notifications(self.kernel, code='diag_smoke.run_started'),
                                             RUN_DEADLINE))
-        pid = self.notifications(self.kernel, code='smoke.run_started')[-1].payload['pid']
+        pid = self.notifications(self.kernel, code='diag_smoke.run_started')[-1].payload['pid']
         with as_module(TESTER):
             self.kernel.activities.kernel_delete_activity_atomic(activity_id)
         self.assertTrue(await self.wait_for(lambda: not process_alive(pid), RUN_DEADLINE), 'копия снесена отменой')

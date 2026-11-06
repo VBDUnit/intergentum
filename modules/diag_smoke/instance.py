@@ -18,7 +18,7 @@ from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.serialization.structural import DetachedUnpackContext
 from kernel.transport.text_protocol import TextTransportProtocol
-from modules.smoke import state
+from modules.diag_smoke import state
 
 #: Байт за одно чтение: размер трубы ОС по умолчанию (Linux — 64 КиБ).
 READ_CHUNK = 65536
@@ -75,7 +75,7 @@ class Instance:
         self.pid = self._talons.pid
         self._input_open = True
         self._reader = (await self._act(_READ_BEGIN).run_async(self._talons.stdout, READ_CHUNK)).value
-        self._stderr_task = self._ctx.kernel_spawn_task_non_atomic(self._pump_stderr, name='smoke: stderr копии',
+        self._stderr_task = self._ctx.kernel_spawn_task_non_atomic(self._pump_stderr, name='diag_smoke: stderr копии',
                                                                     awaited=True)
 
     async def _pump_stderr(self):

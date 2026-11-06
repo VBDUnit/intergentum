@@ -11,7 +11,7 @@
 сверяется, что отличается только `gui.critical`."""
 import tomllib
 
-from modules.smoke.scenario import ROOT_AGENT, FileArgument
+from modules.diag_smoke.scenario import ROOT_AGENT, FileArgument
 
 INFERENCE = 'inference'
 BOOTSTRAP = 'bootstrap'
@@ -19,7 +19,7 @@ FILES = 'files'
 ROLES = 'roles'
 RECORDER = 'recorder'
 GUI = 'gui'
-SMOKE = 'smoke'
+SMOKE = 'diag_smoke'
 #: Модули, файл настроек которых у копии всегда смоука (в режиме `user` файл пользователя для них не копируется).
 MANAGED_MODULES = (INFERENCE, BOOTSTRAP, FILES, ROLES, RECORDER, GUI, SMOKE)
 PROVIDER = 'scenario'

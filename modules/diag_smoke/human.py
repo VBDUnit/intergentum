@@ -9,7 +9,7 @@
 (пусто, несколько строк, несколько значений) и любой сбой скрипта — `ScenarioError`: конец прогона «ошибка
 сценария»."""
 from kernel.entities.chunks import TextChunk
-from modules.smoke.scenario import ScenarioError
+from modules.diag_smoke.scenario import ScenarioError
 
 EFFECTOR = 'processor_any_typhon_code'
 ENTRY = '\n\nhuman(value)\n'

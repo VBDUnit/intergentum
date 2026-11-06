@@ -16,11 +16,11 @@ import os
 from kernel.acts import names as act_names
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from kernel.tools import ToolArgument
-from modules.smoke import folder as run_folder
-from modules.smoke import human, schema, state, summary
-from modules.smoke.instance import Instance
-from modules.smoke.scenario import SCENARIO_FILE, ScenarioError, check_script, parse
-from modules.smoke.templates import INFERENCE, TemplateError
+from modules.diag_smoke import folder as run_folder
+from modules.diag_smoke import human, schema, state, summary
+from modules.diag_smoke.instance import Instance
+from modules.diag_smoke.scenario import SCENARIO_FILE, ScenarioError, check_script, parse
+from modules.diag_smoke.templates import INFERENCE, TemplateError
 
 NAME = 'run_smoke_scenario'
 WORKING_DIR_VARIABLE = 'working_dir'
@@ -166,7 +166,7 @@ async def _run(scenario, settings):
             raise ScenarioError('human("") must return the first line of the human — the task of the root')
         folder, launch = await _prepare(ctx, files, loaded, source, source_kind)
     except ScenarioError as error:
-        _notify(ctx, SEVERITY_WARNING, 'smoke.scenario_failed', scenario, reason=str(error))
+        _notify(ctx, SEVERITY_WARNING, 'diag_smoke.scenario_failed', scenario, reason=str(error))
         return f'{summary.WORDS[language][summary.SCENARIO_ERROR]}: {error}'
     turns = [(human.SPEAKER_HUMAN, first)]
     answered = set()
@@ -175,7 +175,7 @@ async def _run(scenario, settings):
     clock = ctx.kernel_create_stopwatch_atomic()
     try:
         await instance.start_async(_command(ctx, launch, folder, language), os.path.dirname(launch.modules_dir))
-        _notify(ctx, SEVERITY_INFO, 'smoke.run_started', loaded.name, folder=folder.path, pid=instance.pid)
+        _notify(ctx, SEVERITY_INFO, 'diag_smoke.run_started', loaded.name, folder=folder.path, pid=instance.pid)
         await instance.say_async(first)
         outcome, reason = await _converse(ctx, instance, source, turns, answered,
                                           ctx.kernel_create_stopwatch_atomic(loaded.timeout_sec))
@@ -185,7 +185,7 @@ async def _run(scenario, settings):
         outcome, reason = summary.FAILED, f'the copy failed to start or to talk: {error}'
     finally:
         if not await instance.demolish_async(config.run.eof_grace_sec, config.run.terminate_grace_sec):
-            _notify(ctx, SEVERITY_WARNING, 'smoke.kill_failed', loaded.name, folder=folder.path, pid=instance.pid)
+            _notify(ctx, SEVERITY_WARNING, 'diag_smoke.kill_failed', loaded.name, folder=folder.path, pid=instance.pid)
     facts.exit_code = instance.code
     facts.seconds = clock.elapsed
     facts.turns = turns
@@ -206,13 +206,13 @@ async def _run(scenario, settings):
     facts.runs_dir, facts.run_bytes, facts.all_bytes = runs, await run_folder.size_of(files, folder.path), \
         await run_folder.size_of(files, runs)
     if facts.outcome == summary.TIMED_OUT:
-        _notify(ctx, SEVERITY_WARNING, 'smoke.run_timed_out', loaded.name, folder=folder.path)
+        _notify(ctx, SEVERITY_WARNING, 'diag_smoke.run_timed_out', loaded.name, folder=folder.path)
     elif facts.outcome == summary.SCENARIO_ERROR:
-        _notify(ctx, SEVERITY_WARNING, 'smoke.scenario_failed', loaded.name, folder=folder.path, reason=reason)
+        _notify(ctx, SEVERITY_WARNING, 'diag_smoke.scenario_failed', loaded.name, folder=folder.path, reason=reason)
     text = summary.render(facts, language, config.summary.line_chars)
     await files.write_text(folder.summary, text)
     await files.write_text(folder.at(summary.CONVERSATION), summary.conversation_text(turns, language))
-    _notify(ctx, SEVERITY_INFO, 'smoke.run_finished', loaded.name, folder=folder.path, outcome=facts.outcome,
+    _notify(ctx, SEVERITY_INFO, 'diag_smoke.run_finished', loaded.name, folder=folder.path, outcome=facts.outcome,
             exit_code=facts.exit_code)
     return text
 

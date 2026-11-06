@@ -2,6 +2,8 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # ТЗ «Модуль smoke»: смоук-прогоны на отдельном экземпляре системы
 
+> **06.11, решение владельца:** диагностические модули — с приставкой `diag_`; модуль переименован в **`diag_smoke`** (папка `modules/diag_smoke/`, стенд `tests/stand/diag_smoke/`, коды оповещений `diag_smoke.…`). Имя тула `run_smoke_scenario` прежнее. Ниже по тексту `smoke` — это `diag_smoke`.
+
 **Основание:**
 - концепт `concept_module_smoke.md` (редакция владельца 05.11);
 - арх-док `architecture_module_smoke.md` (черновик 05.11, у владельца);

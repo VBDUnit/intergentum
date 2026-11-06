@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Опора стенда модуля смоук-прогонов (ТЗ `TZ_module_smoke` §12): настоящее ядро-родитель с копиями модулей `smoke`,
+"""Опора стенда модуля смоук-прогонов (ТЗ `TZ_module_smoke` §12): настоящее ядро-родитель с копиями модулей `diag_smoke`,
 `typhon_light` (скрипт «человека») и `inference` (умолчания провайдеров для файла копии); конфигурация запуска родителя
 указывает на настоящую папку модулей — её грузит копия системы, настоящий `python -m launch.main`. Рабочая папка и
 папка настроек пользователя родителя — временные.
@@ -20,7 +20,7 @@ from tests.contract.kernel.tools_manager._support import TOOL_FINISHED, ToolsAsy
 
 __all__ = ('SmokeStandCase', 'TESTER', 'RUN_DEADLINE', 'as_module')
 
-MODULE = 'smoke'
+MODULE = 'diag_smoke'
 TESTER = 'tester'
 COPIES = (MODULE, 'typhon_light', 'inference')
 #: Срок одного прогона в стенде: копия системы поднимается за 5–10 с, разговор по сценарию — секунды.
@@ -30,7 +30,7 @@ _SETS = []
 
 
 def _release_repository_import():
-    """Отпустить `modules.smoke`, импортированный прямо из репозитория (тест чистых частей): ядро держит правило «один
+    """Отпустить `modules.diag_smoke`, импортированный прямо из репозитория (тест чистых частей): ядро держит правило «один
     модуль — одна папка на процесс», и пакет из чужой папки не дал бы загрузить копию стенда."""
     import sys
     source = os.path.realpath(os.path.join(ROOT, 'modules', MODULE))

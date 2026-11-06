@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-# Модуль смоук-прогонов (архитектура модуля smoke §13).
+# Модуль смоук-прогонов diag_smoke (архитектура модуля smoke §13).
 
 [module]
-name = "smoke"
+name = "diag_smoke"
 
 [run]
 #@ title = { ru = "Настройки копии по умолчанию", en = "Default settings of the copy" }

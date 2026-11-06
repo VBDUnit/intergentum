@@ -21,8 +21,8 @@ import dataclasses
 import os
 
 from kernel.acts import names as act_names
-from modules.smoke import templates
-from modules.smoke.scenario import SCENARIO_FILE, SCRIPT_FILE, FileArgument, ScenarioError
+from modules.diag_smoke import templates
+from modules.diag_smoke.scenario import SCENARIO_FILE, SCRIPT_FILE, FileArgument, ScenarioError
 
 SETTINGS = 'settings'
 MODULES = 'modules'

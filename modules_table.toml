@@ -217,6 +217,25 @@ critical = true
 "tools/compress_context.py" = "8508a5c02913308f3b549c5bf77bc0ec"
 "window.py" = "10e9982e409e886dbd879f733f4348b7"
 
+[diag_smoke]
+critical = false
+
+[diag_smoke.files]
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"examples/echo/scenario.toml" = "539e94da3520ab686c3d9a05692a5723"
+"folder.py" = "3a7415b50cde4d2be0d3a0c1fa9fd366"
+"human.py" = "4f49671576861c82aa97a5676ff4649a"
+"instance.py" = "739659d6320c4526e60c9aeadf40a83d"
+"main.py" = "29d0f07eee8b659cdc068aa14a070d5f"
+"scenario.py" = "d2798dfe7acb0ef6b0c63448fb37414a"
+"schema.py" = "b734c723a337be5c397619129b877fb6"
+"settings.toml" = "fb98b651d32ac5143a681822eaabee60"
+"state.py" = "1823d4a87ba102dc3e9c5edc386af103"
+"summary.py" = "c73f661293612de775fa2bf726c3fb0b"
+"templates.py" = "a440306cfe1eb4ff8446a2c4c94548c2"
+"tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
+"tools/run.py" = "a601da310566c88e10a4b4f183718238"
+
 [documents]
 critical = false
 
@@ -2028,25 +2047,6 @@ critical = true
 "tools/listing.py" = "441c53f6355cde23965cda757269b863"
 "tools/load.py" = "b117011e4a55688ee65b6f8f9a6121d4"
 "tools/restart.py" = "d6908984298471e7ed6e97462052a8e6"
-
-[smoke]
-critical = false
-
-[smoke.files]
-"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
-"examples/echo/scenario.toml" = "539e94da3520ab686c3d9a05692a5723"
-"folder.py" = "7c467b26da85df68c83509c5b9254868"
-"human.py" = "f2347562014ef0f6a8afeb1b473f781a"
-"instance.py" = "c793f1db3dfbc918131d735a5b3a1721"
-"main.py" = "103bc611ae60201eb67b540b9e4a5910"
-"scenario.py" = "d2798dfe7acb0ef6b0c63448fb37414a"
-"schema.py" = "b734c723a337be5c397619129b877fb6"
-"settings.toml" = "9e3e8c7116dad3052931b793030616c7"
-"state.py" = "1823d4a87ba102dc3e9c5edc386af103"
-"summary.py" = "c73f661293612de775fa2bf726c3fb0b"
-"templates.py" = "e53ae9c1fe02e221e149a32463f13335"
-"tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
-"tools/run.py" = "b7e80460abaa74695aea4a10755be8ae"
 
 [typhon_heavy]
 critical = true
