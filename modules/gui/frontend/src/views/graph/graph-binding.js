@@ -143,7 +143,8 @@ export function createGraphBinding(engine, mirror, colors = null) {
       preset: gui ? 'gui' : A.kind[a] === KIND_TOOL ? 'tool' : 'agent',
       parentId: sameRoom ? em : -1,
       roomId: room,
-      // подпись — данные (activity-look.js): у тула заголовка нет, вид = имя тула; у агента — хвост id
+      // подпись — данные (activity-look.js): у тула заголовка нет, вид = имя тула; у агента — короткое имя
+      // (первое слово id)
       label: A.kind[a] === KIND_TOOL && !gui ? '' : look.title,
       kind: kindOf(a, look),
       activityId: A.id[a],
@@ -349,7 +350,7 @@ export function createGraphBinding(engine, mirror, colors = null) {
     instant = false;
   }
 
-  // Заголовок ноды: у агента — «Агент 1b» на языке интерфейса (слово — интерфейс, хвост id — данные); у тула — имя
+  // Заголовок ноды: у агента — «Агент 1b» на языке интерфейса (слово — интерфейс, имя из id — данные); у тула — имя
   // тула, у GUI — своё (activity-look.js). Язык сменился — заголовки агентов на лету.
   function kindOf(a, look = activityLook(A, a)) {
     return A.kind[a] === KIND.AGENT ? t(graphTexts.agentKind, { id: shortId(A.id[a]) }) : look.kind;

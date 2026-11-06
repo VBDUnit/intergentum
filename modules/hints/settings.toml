@@ -45,3 +45,59 @@ phrases = [
     "{Are you sure?|Hold on.|Wait a moment.} You {already have|are already carrying} <count> reminders: <list>. {Reread them|Look them over} — {remove an outdated one: reminder with operation=remove|fix one: reminder with operation=set and its declaration_id} {before adding more|first}. {This is not an error|Nothing is broken}: {asking again is a new try|you may ask again}.",
     "{You have|There are already} <count> reminders {on you|in your feed}: <list>. {Maybe one of them already covers this?|Does one of them already cover this?} {Drop a stale one|Change one} {and try again|then ask again} — {this is a nudge, not a ban|it is a nudge, not a wall}.",
 ]
+
+[creation]
+#@ title = { ru = "Системный промпт при создании", en = "System prompt at creation" }
+#@ help = { ru = "Печатать ли всем новым агентам первым сообщением общий системный промпт (шаблон ниже).", en = "Whether every new agent gets a common system prompt as its first message (the template below)." }
+#@ default = false
+system_prompt_enabled = false
+#@ title = { ru = "Текст системного промпта", en = "System prompt text" }
+#@ help = { ru = "Шаблон рендера ядра: варианты {а|б}, {{global.*}}, {{now.*}}.", en = "A kernel render template: variants {a|b}, {{global.*}}, {{now.*}}." }
+#@ type = "text"
+#@ default = ""
+system_prompt = ""
+#@ title = { ru = "Дата при создании", en = "Date at creation" }
+#@ help = { ru = "Печатать ли новому агенту текущую дату.", en = "Whether a new agent is told the current date." }
+#@ default = true
+date_enabled = true
+#@ title = { ru = "Шаблон даты", en = "Date template" }
+#@ help = { ru = "Шаблон рендера ядра; {{now.date}} — дата, {{now.weekday}} — день недели.", en = "A kernel render template; {{now.date}} is the date, {{now.weekday}} the day of the week." }
+#@ default = "Now: {{now.date}}"
+date = "Now: {{now.date}}"
+#@ title = { ru = "Время при создании", en = "Time at creation" }
+#@ help = { ru = "Печатать ли новому агенту текущее время.", en = "Whether a new agent is told the current time." }
+#@ default = true
+time_enabled = true
+#@ title = { ru = "Шаблон времени", en = "Time template" }
+#@ help = { ru = "Шаблон рендера ядра; {{now.time}} — время.", en = "A kernel render template; {{now.time}} is the time." }
+#@ default = "Time: {{now.time}}"
+time = "Time: {{now.time}}"
+#@ title = { ru = "Часовой пояс при создании", en = "Time zone at creation" }
+#@ help = { ru = "Печатать ли новому агенту часовой пояс.", en = "Whether a new agent is told the time zone." }
+#@ default = false
+zone_enabled = false
+#@ title = { ru = "Шаблон часового пояса", en = "Time zone template" }
+#@ help = { ru = "Шаблон рендера ядра; {{now.zone}} — смещение от UTC (+03:00).", en = "A kernel render template; {{now.zone}} is the UTC offset (+03:00)." }
+#@ default = "Time zone: UTC{{now.zone}}"
+zone = "Time zone: UTC{{now.zone}}"
+#@ title = { ru = "Обновление готового текста, с", en = "Ready text refresh, s" }
+#@ help = { ru = "Как часто модуль заново рендерит текст при создании и стоковые напоминания (дата в них отстаёт не больше этого). Ещё — после каждого рождения агента.", en = "How often the module re-renders the creation text and the stock reminders (their date lags no more than this). Also after every agent birth." }
+#@ min = 1
+#@ default = 60
+refresh_seconds = 60
+
+#@ type = "entities"
+#@ title = { ru = "Стоковые напоминания", en = "Stock reminders" }
+#@ item = { ru = "напоминание", en = "reminder" }
+#@ label = "every"
+#@ template.text = { type = "text", default = "" }
+#@ template.every = { default = "60 minutes" }
+#@ template.times = { default = 0 }
+[stock]
+
+#@ title = { ru = "Дата и время раз в час", en = "Date and time hourly" }
+#@ help = { ru = "Всем агентам, раз в 60 минут, без предела раз (times = 0). Вставляется с первым входящим сообщением, когда период прошёл.", en = "To every agent, every 60 minutes, without a limit (times = 0). Inserted with the first incoming message once the period has passed." }
+[stock.time]
+text = "Now: {{now.date}}, {{now.time}}."
+every = "60 minutes"
+times = 0

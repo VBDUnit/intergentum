@@ -261,3 +261,109 @@ class GuiTest(HintsStandCase):
         await self.call('gui_activity_settings_set', self.agent_id, 'hints', {'declarations': []}, (), {})
         rows = (await self.call('gui_activity_settings_get', self.agent_id, 'hints', {}))['declarations']['value']
         self.assertEqual(rows, [])
+
+
+CLOCK_KEY = 'hint.clock'
+
+
+def text_of(message):
+    return ''.join(chunk.text for chunk in message.chunks if hasattr(chunk, 'text'))
+
+
+class CreationTest(HintsStandCase):
+    """Печать при создании агента (решения владельца 06.11): системный промпт для всех, дата, время, пояс — у каждого
+    «писать ли» и шаблон рендера ядра; текст готовит кеш модуля вне замка. Кладётся на первом поводе в начало ленты:
+    агент без задачи сам по себе не заговорит, а печать стоит до задачи."""
+
+    def clock_messages(self, activity=None):
+        return [m for m in self.feed(activity) if meta(m).get(CLOCK_KEY) is True]
+
+    def today(self):
+        from kernel import system_acts
+        return system_acts.local_datetime().strftime('%Y-%m-%d')
+
+    async def test_a_bare_agent_gets_nothing_until_a_message_comes(self):
+        self.assertEqual(self.feed(), ())
+
+    async def test_the_first_message_brings_the_print_to_the_start_of_the_feed(self):
+        self.say(None, 'task')
+        feed = self.feed()
+        self.assertEqual(len(feed), 2)
+        message = feed[0]
+        self.assertIs(meta(message).get(CLOCK_KEY), True, 'печать — первой, до задачи')
+        text = text_of(message)
+        self.assertIn(f'Now: {self.today()}', text)
+        self.assertIn('Time: ', text)
+        self.assertNotIn('Time zone', text, 'пояс по умолчанию выключен')
+        self.assertIsNone(message.author)
+        self.assertIs(meta(message)['no_forward'], True)
+        self.assertNotIn('hint', meta(message), 'это не напоминание декларации')
+        self.assertFalse(self.acts.kernel_get_activity_atomic(self.agent_id).meta.is_in_scope(
+            AREA_GLOBAL, 'inference.disable'))
+        self.say(self.agent_id, 'answer')
+        self.say(None, 'next')
+        self.assertEqual(len(self.clock_messages()), 1, 'печать — один раз')
+
+    async def test_an_agent_that_already_answered_gets_no_print(self):
+        self.say(self.agent_id, 'an answer from before the print existed')
+        self.say(None, 'task')
+        self.assertEqual(self.clock_messages(), [])
+
+    async def test_settings_switch_the_parts(self):
+        clock = importlib.import_module(f'modules.{MODULE}.clock')
+        creation = self.state.SETTINGS.creation
+        creation.system_prompt_enabled = True
+        creation.system_prompt = 'Be {{global.kernel_language}} and brief.'
+        creation.zone_enabled = True
+        creation.time_enabled = False
+        clock.refresh(self.state.CTX)
+        self.say(None, 'task')
+        [message] = self.clock_messages()
+        text = text_of(message)
+        self.assertTrue(text.startswith('Be '), text)
+        self.assertNotIn('{{', text)
+        self.assertIn('Time zone: UTC', text)
+        self.assertNotIn('Time: ', text)
+
+    async def test_nothing_enabled_prints_nothing(self):
+        clock = importlib.import_module(f'modules.{MODULE}.clock')
+        creation = self.state.SETTINGS.creation
+        creation.date_enabled = creation.time_enabled = creation.zone_enabled = creation.system_prompt_enabled = False
+        clock.refresh(self.state.CTX)
+        self.say(None, 'task')
+        self.assertEqual(self.clock_messages(), [])
+
+    async def test_the_root_agent_of_a_new_room_gets_it_too(self):
+        _room_id, root = self.room(self.kernel, emitter=self.agent_id)
+        self.say(None, 'task', activity=root)
+        self.assertEqual(len(self.clock_messages(root)), 1)
+
+
+class StockTest(HintsStandCase):
+    """Стоковые напоминания (решение владельца 06.11): из настроек модуля, на всех агентов с загрузки, как будто
+    объявлены «всем внутри» в корне каждой комнаты; в поставке — дата и время раз в 60 минут без предела раз."""
+
+    async def test_the_stock_time_reminder_is_shipped(self):
+        stock = self.state.SETTINGS.stock
+        self.assertIn('time', stock)
+        self.assertEqual((stock['time'].every, stock['time'].times), ('60 minutes', 0))
+        self.assertIn('{{now.date}}', stock['time'].text)
+
+    async def test_a_stock_reminder_fires_by_its_period_with_the_live_date(self):
+        clock = importlib.import_module(f'modules.{MODULE}.clock')
+        self.state.SETTINGS.stock['time'].every = '1 messages'
+        clock.refresh(self.state.CTX)
+        self.say(self.agent_id, 'answer')
+        self.say(None, 'user')
+        reminders = self.reminders()
+        self.assertEqual(len(reminders), 1)
+        self.assertEqual(meta(reminders[0])['hint.of'], 'stock:time')
+        self.assertIn(CreationTest.today(self), text_of(reminders[0]))
+        self.say(self.agent_id, 'answer 2')
+        self.say(None, 'user 2')
+        self.assertEqual(len(self.reminders()), 2, 'без предела раз')
+
+    async def test_minutes_count_from_the_birth_of_the_agent(self):
+        self.say(self.agent_id, 'answer')
+        self.say(None, 'user')
+        self.assertEqual(self.reminders(), [], 'час с рождения агента ещё не прошёл')

@@ -42,6 +42,9 @@ LETTER_KEY = 'letter'
 SENDER_LINE_FIELD = 'sender_line'
 #: Не подписывать отправителя (ТЗ контракта вызова §3): глобальный ключ на активности-отправителе и на сообщении.
 HIDE_FROM_KEY = 'inference.hide_from'
+#: Письмо — не «последнее слово» адресата (решение владельца 06.11, трасса `clove` §1): пересылка берёт последнее
+#: сообщение ленты без этой метки, а письмо, пришедшее агенту последним, ответом агента не является.
+NO_FORWARD_KEY = 'no_forward'
 #: Сколько знаков начала и конца текста показывает квитанция; текст не длиннее двух таких — целиком.
 RECEIPT_EDGE = 40
 #: Чем квитанция показывает перевод строки внутри цитаты.
@@ -62,7 +65,7 @@ def sender_hidden(author_id):
 
 
 def build_message(author_id, text, chunks, variants=None, *, hidden=None):
-    """Сообщение доставки: текст и/или чанки по ссылке, автор — явно, мета — `import=activity`. `variants` — не `None`:
+    """Сообщение доставки: текст и/или чанки по ссылке, автор — явно, мета — `import=activity` и `no_forward`. `variants` — не `None`:
     письмо — текст, варианты; мета `letter`. `hidden` — флаг `inference.hide_from` отправителя; `None` — спросить
     активность-отправителя в этом мире."""
     if variants is not None:
@@ -70,6 +73,7 @@ def build_message(author_id, text, chunks, variants=None, *, hidden=None):
     parts = ((TextChunk(text),) if text else ()) + tuple(chunks or ())
     message = Message(parts, author=author_id)
     message.meta.set(AREA_GLOBAL, IMPORT_KEY, IMPORT_VALUE)
+    message.meta.set(AREA_GLOBAL, NO_FORWARD_KEY, True)
     if sender_hidden(author_id) if hidden is None else hidden:
         message.meta.set(AREA_GLOBAL, HIDE_FROM_KEY, True)
     if variants is not None:
