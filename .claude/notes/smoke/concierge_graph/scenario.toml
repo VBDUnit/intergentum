@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+name = "graph"
+title = "Concierge -> graph skill -> run_in_background + static_graph"
+timeout_sec = 120
+[expect]
+last_answer_contains = "RESULT-GRAPH-OK"
