@@ -23,6 +23,7 @@ from kernel.entities.chunks import TextChunk
 from kernel.errors.boundary import report_boundary
 from kernel.errors.kinds import ErrorKind
 from kernel.multimodal.effectors import accepts_input, is_recognizer, is_refusal
+from kernel.multimodal.errors import EffectorInputError
 from kernel.multimodal.execution import chunk_type
 from kernel.notifications import SEVERITY_WARNING
 
@@ -112,8 +113,9 @@ class ContentTypeDetector:
 
     def _failed(self, effector, error):
         """Исключение анализатора: отказ этого анализатора и доклад (тело уже доложено исполнителем — метка);
-        снятый на ходу анализатор просто не ответил; строгий режим воронки — исключение вызывающему."""
-        if not effector.is_alive:
+        снятый на ходу анализатор просто не ответил; отказ по вине входа (`EffectorInputError`) — тихий отказ, не
+        поломка; строгий режим воронки — исключение вызывающему."""
+        if not effector.is_alive or isinstance(error, EffectorInputError):
             return
         if not report_boundary(self._manager._kernel, error, ErrorKind.EFFECTOR_ERROR, culprit=effector.owner,
                                where=f'эффектор «{effector.name}»'):

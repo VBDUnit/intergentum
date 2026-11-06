@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "cb3a7d83b0e97dbc10166d48b7338880"
+kernel_hash = "7dd6ce295abbae5d859c6c0915a52c4b"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -192,12 +192,12 @@ kernel_hash = "cb3a7d83b0e97dbc10166d48b7338880"
 "kernel/modules/settings_secrets.py" = "fdbb0c9aa398f09a379a7d893cac4aab"
 "kernel/modules/settings_store.py" = "f4dfb260a748b1cd201e7c155cb300ed"
 "kernel/modules/settings_watch.py" = "b5678d0dc50105e27b5e156cfb53ba82"
-"kernel/multimodal/__init__.py" = "cd0700abd7a96edaf625479224c03786"
-"kernel/multimodal/chain.py" = "ecb379c3e0c2609d90993b01cca48dd0"
-"kernel/multimodal/detection.py" = "4097505353c87f1b526322bae32d7b58"
+"kernel/multimodal/__init__.py" = "60c4a9587c588f2f42f8e2d06c1aa59b"
+"kernel/multimodal/chain.py" = "b35b133608d79d88f9f4cebf0cd29e0a"
+"kernel/multimodal/detection.py" = "ac3369d5cdf209cc180baa5eb9df35c0"
 "kernel/multimodal/effectors.py" = "720562741c7978784844d2198a8b7494"
-"kernel/multimodal/errors.py" = "dc2cd320dae597ca79a67e64dbb6d587"
-"kernel/multimodal/execution.py" = "979bd6ee201e23eff0225f8c5715bf37"
+"kernel/multimodal/errors.py" = "e00bc29601b2cfd256360f2fc94929e1"
+"kernel/multimodal/execution.py" = "31dc79fd0864999cd464b533a250f6a7"
 "kernel/multimodal/gates.py" = "4aaf064eef3624bc58041825d4ccefc8"
 "kernel/multimodal/manager.py" = "46228e677afddbf8b86d7e7723229e5d"
 "kernel/multimodal/router.py" = "d86ef25e62861a7c5ea0584b0ad5e938"

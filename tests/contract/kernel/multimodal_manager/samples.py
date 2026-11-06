@@ -56,6 +56,13 @@ class Failing(SingleShotSession):
         raise ValueError('битый вход')
 
 
+class BadInput(SingleShotSession):
+    """Штатный отказ по вине входа (`EffectorInputError`): эффектор цел, вход негодный."""
+    def process(self, input, parameters):
+        from kernel.multimodal import EffectorInputError
+        raise EffectorInputError('в сцене нет камеры «0x7c8»')
+
+
 class Crashing(SingleShotSession):
     def process(self, input, parameters):
         world.exit_now(7)
