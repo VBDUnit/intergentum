@@ -14,16 +14,12 @@ WARNING `skills.scan_error`, папка пропускается; битый б�
 
 Обход написан один раз — генератором запросов к файловой системе; синхронный исполнитель (`init`, вне замка) и
 асинхронный (задачи пересканирования) — два исполнителя одного обхода актами `fs.*` и их асинхронными двойниками.
-Неизменившийся `SKILL.md` (путь, размер, время изменения) не перечитывается.
-
-Пачки прав в блоке `tool-grants` (ТЗ «Пачки прав» §5) разворачивает модуль ролей (`roles_expand_rights_packs`) —
-третьим видом запроса обхода. Синхронному исполнителю (`init`) включения ядра не под силу: права такого навыка «не
-готовы» до асинхронного перескана на «все модули загружены» (решение владельца 04.11, В2)."""
+Неизменившийся `SKILL.md` (путь, размер, время изменения) не перечитывается."""
 import dataclasses
 import os
 
 from kernel.acts import names as act_names
-from kernel.modules import FUNCTION_ASYNC, STATE_DISCOVERED, STATE_LOADED, STATE_LOADING
+from kernel.modules import STATE_DISCOVERED, STATE_LOADED, STATE_LOADING
 from kernel.notifications import SEVERITY_WARNING
 from modules.skills import state
 from modules.skills.shelf import skillfile
@@ -39,11 +35,6 @@ FORBIDDEN = 'skills.manifest_forbidden_grant'
 _LIVE = (STATE_LOADED, STATE_LOADING, STATE_DISCOVERED)
 
 _LIST, _READ, _INFO = act_names.FS_DIR_LIST_ACT_NAME, act_names.FS_FILE_READ_ACT_NAME, act_names.FS_FILE_INFO_ACT_NAME
-#: Запрос обхода «развернуть пачки прав блока» — `(путь SKILL.md, текст блока)`; ответ — исход `(вид, значение)`.
-_EXPAND = 'skills.expand_packs'
-EXPANDED, EXPAND_FAILED, EXPAND_PENDING = 'expanded', 'failed', 'pending'
-ROLES = 'roles'
-EXPAND_PACKS = 'roles_expand_rights_packs'
 
 
 @dataclasses.dataclass(frozen=True)
@@ -101,14 +92,9 @@ def _warn(ctx, code, path, stamp, text):
         ctx.kernel_notify_atomic(SEVERITY_WARNING, code, text)
 
 
-def _parse(ctx, path, folder_name, size, stamp, text, expansion=None):
-    """Разбор `SKILL.md`; `expansion` — исход разворота пачек блока прав `(вид, значение)` или `None` (пачек нет).
-    Разбор с пачками не кешируется: пачка живёт в чужой папке, и её правка `SKILL.md` не меняет."""
-    kind, value = expansion if expansion is not None else (None, None)
+def _parse(ctx, path, folder_name, size, stamp, text):
     try:
-        parsed = skillfile.parse(ctx, text, folder_name, state.SETTINGS.grant.forbidden,
-                                 block=value if kind == EXPANDED else None,
-                                 block_error=value if kind == EXPAND_FAILED else None, pending=kind == EXPAND_PENDING)
+        parsed = skillfile.parse(ctx, text, folder_name, state.SETTINGS.grant.forbidden)
     except skillfile.SkillFileError as error:
         _warn(ctx, SCAN_ERROR, path, stamp, f'навык {path} не принят: {error}')
         parsed = str(error)
@@ -119,29 +105,8 @@ def _parse(ctx, path, folder_name, size, stamp, text, expansion=None):
         if parsed.dropped:
             _warn(ctx, FORBIDDEN, path, stamp, f'навык {path}: права на {", ".join(parsed.dropped)} навык не выдаёт '
                                                f'([grant].forbidden) — отброшены, навык остаётся')
-    if expansion is None:
-        state.PARSED.set(path, (size, stamp, parsed))
+    state.PARSED.set(path, (size, stamp, parsed))
     return parsed
-
-
-def _grants_block(text):
-    """Блок прав навыка или `None` (битый файл и лишний блок — их честно опишет разбор)."""
-    try:
-        return skillfile.grants_block(skillfile.body_of(text))
-    except (skillfile.SkillFileError, skillfile.GrantsBlockError):
-        return None
-
-
-async def _expand_async(ctx, path, block):
-    """Пачки блока прав — публичной функцией модуля ролей по процедуре 060 → исход `(вид, значение)`."""
-    functions = ({item.name: item.function_class for item in ctx.kernel_get_module_public_functions_atomic(ROLES)}
-                 if ctx.kernel_module_exists_atomic(ROLES) else {})
-    if functions.get(EXPAND_PACKS) != FUNCTION_ASYNC:
-        return EXPAND_FAILED, 'the roles module is not loaded: the rights packs of the skill cannot be expanded'
-    try:
-        return EXPANDED, await ctx.kernel_call_module_function_async(ROLES, EXPAND_PACKS, block, path)
-    except ValueError as error:
-        return EXPAND_FAILED, str(error)
 
 
 def _walk(ctx, folders):
@@ -177,11 +142,7 @@ def _walk(ctx, folders):
                     _warn(ctx, SCAN_ERROR, path, info.modified, f'навык {path} не принят: не текст UTF-8')
                     state.PARSED.set(path, (info.size, info.modified, 'not UTF-8'))
                     continue
-                expansion = None
-                block = _grants_block(text)
-                if block is not None and skillfile.has_packs(block):
-                    expansion = yield _EXPAND, (path, block)
-                parsed = _parse(ctx, path, entry.name, info.size, info.modified, text, expansion)
+                parsed = _parse(ctx, path, entry.name, info.size, info.modified, text)
             if isinstance(parsed, str):
                 continue
             key = parsed.name.casefold()
@@ -208,9 +169,6 @@ def scan(ctx, loaded_only=False):
         except StopIteration as stop:
             return Catalog(tuple(stop.value), tuple(module for module, _ in folders))
         reply = error = None
-        if act == _EXPAND:
-            reply = (EXPAND_PENDING, None)               # включения ядра — только асинхронно: права «не готовы»
-            continue
         try:
             reply = ctx.kernel_get_act_atomic(act).run(path).value
         except (FileNotFoundError, NotADirectoryError) as missing:
@@ -228,9 +186,6 @@ async def scan_async(ctx, loaded_only=False):
         except StopIteration as stop:
             return Catalog(tuple(stop.value), tuple(module for module, _ in folders))
         reply = error = None
-        if act == _EXPAND:
-            reply = await _expand_async(ctx, *path)
-            continue
         try:
             reply = (await ctx.kernel_get_act_atomic(act_names.async_twin(act)).run_async(path)).value
         except (FileNotFoundError, NotADirectoryError) as missing:

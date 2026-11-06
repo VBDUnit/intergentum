@@ -12,7 +12,7 @@ import os
 
 from kernel.acts import names as act_names
 from kernel.notifications import SEVERITY_ERROR
-from modules.roles import catalog, packs, rolefile
+from modules.roles import catalog, rolefile
 from modules.roles.build.errors import RoleBuildError, RoleNotFoundError
 
 NOT_FOUND = 'roles.role_not_found'
@@ -30,7 +30,7 @@ async def _read(ctx, role, path):
     except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
         raise _missing(ctx, role, f'no file {path}') from None
     try:
-        return rolefile.parse(ctx, await packs.expand_role_async(ctx, raw.decode('utf-8'), path))
+        return rolefile.parse(ctx, raw.decode('utf-8'))
     except UnicodeDecodeError:
         raise RoleBuildError(f'the file {path} is not UTF-8 text') from None
     except rolefile.RoleFileError as error:
