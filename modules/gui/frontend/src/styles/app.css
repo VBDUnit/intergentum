@@ -341,6 +341,13 @@ body { background: var(--app-bg); }
 .fv__ended { padding: 10px 14px; font-size: var(--sz-sm, 13px); color: var(--ink-dim); background: var(--bg-elev);
   border-top: 1px solid var(--line); text-align: center; }
 .fv__ended[hidden], .fv__input[hidden] { display: none; }
+/* «пишет вызов тула…» — агент генерирует, а лента молчит (feed-view.js): маленькая плашка над низом ленты */
+.fv__silent { position: absolute; left: 12px; z-index: 3; pointer-events: none; padding: 3px 10px; border-radius: 999px;
+  font-family: var(--font-mono); font-size: var(--sz-xs, 11px); color: var(--ink-mut); background: var(--bg-elev);
+  box-shadow: 0 1px 4px color-mix(in oklab, #000 25%, transparent); animation: fv-silent-pulse 1.6s ease-in-out infinite; }
+.fv__silent[hidden] { display: none; }
+@keyframes fv-silent-pulse { 50% { opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) { .fv__silent { animation: none; } }
 .ctrl-msg[data-nature='unsent'] { opacity: 0.55; }
 /* Ширина пузыря — одна плавная функция от ширины строки ленты C (100% — строка без полей), без режимов и скачков
    (владелец, 13.10.2026):
