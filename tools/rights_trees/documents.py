@@ -337,7 +337,7 @@ def convention():
             'variants': all_of(length(1, 9 * (LINE_CHARS + 1)),
                                node('str.split_each', separators=['\n'], inner=length(0, LINE_CHARS)),
                                parts_at_most(['\n'], 9))}),
-        ('finish_task', {'answer': text(1, ANSWER_CHARS)}),
+        ('finish_task', {'answer': text(1, ANSWER_CHARS), 'attachments': attachments(1, 16, binary(DOC_BYTES))}),
     ]
 
 

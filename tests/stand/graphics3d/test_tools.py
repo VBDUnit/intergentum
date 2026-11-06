@@ -1,0 +1,303 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Стенд тулов первого захода (арх §7.1, §7.5): `scene_new`, `get_viewport_screenshot` — на настоящем ядре, пуле
+воркеров и модуле. Сцена — вложением ленты по видимому имени и файлом по пути; ответ — текст и чанк.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
+import os
+
+from kernel.entities.chunks import TextChunk
+from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+from kernel.entities.message import Message
+from tests._support.frames import as_module
+from tests.stand.graphics3d._support import Graphics3dStandCase
+
+BEFORE_DELETE = 'before_kernel_delete_activity_atomic'
+SLOW = 300
+
+
+class _ToolCalls(Graphics3dStandCase):
+    async def call(self, tool, /, **arguments):
+        """Вызвать тул модуля → лента его активности целиком перед удалением."""
+        feeds, launched = {}, []
+
+        def grab(payload):
+            if launched and payload.activity_id == launched[0]:
+                feeds['feed'] = self.kernel.activities.kernel_get_feed_snapshot_non_atomic(payload.activity_id).messages
+
+        self.subscribe(self.kernel, BEFORE_DELETE, grab, module=f'grab-{tool}')
+        launched.append(self.launch(self.kernel, self.root, tool, tuple(arguments.items())))
+        await self.wait_gone(self.kernel, launched[0], SLOW)
+        return feeds['feed']
+
+    async def answer(self, tool, /, **arguments):
+        """Финальное сообщение тула: `(текст, чанки после текста)`."""
+        chunks = (await self.call(tool, **arguments))[-1].chunks
+        texts = [chunk.text for chunk in chunks if isinstance(chunk, TextChunk)]
+        return '\n'.join(texts), tuple(chunk for chunk in chunks if not isinstance(chunk, TextChunk))
+
+    def attach(self, tail, data, hint='model/x-m3d', extension='m3d'):
+        """Вложение в ленту корневой с видимым именем `<tail>.<extension>` (как файл, который прислали агенту)."""
+        chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
+            data, type_hint=hint, extension=extension, identifier=new_identifier_with_custom_tail(ChunkId, tail))
+        with as_module('tester'):
+            self.kernel.activities.kernel_add_message_atomic(self.root, Message((chunk,), author=self.root))
+        return chunk
+
+
+class ToolsStand(_ToolCalls):
+    # --- scene_new ---
+
+    async def test_new_scene_is_an_empty_m3d_with_the_mask_container_and_units(self):
+        text, (scene,) = await self.answer('scene_new', name='robot', unit='0.001')
+        self.assertEqual(scene.type_hint, 'model/x-m3d')
+        self.assertEqual(scene.visible_name, 'robot.m3d')
+        self.assertIn('robot.m3d', text)
+        decoded = await self.decoded(scene)
+        self.assertAlmostEqual(decoded.unit, 0.001)
+        masks = __import__('modules.graphics3d.lib.micro3d_masks', fromlist=['container'])
+        self.assertIsNotNone(masks.container(decoded, create=False), 'контейнер масок — как у фасада')
+        self.assertEqual(masks.mask_nodes(decoded), [], 'сцена пустая')
+
+    async def test_new_scene_unit_default_and_refusals(self):
+        _, (scene,) = await self.answer('scene_new', name='room.m3d')       # расширение в имени — не удваивается
+        self.assertEqual(scene.visible_name, 'room.m3d')
+        self.assertAlmostEqual((await self.decoded(scene)).unit, 1.0)        # умолчание `[scene].unit`
+        text, chunks = await self.answer('scene_new', name='x', unit='-1')
+        self.assertEqual(chunks, ())
+        self.assertIn('unit', text)
+        text, chunks = await self.answer('scene_new', name='   ')
+        self.assertEqual(chunks, ())
+        self.assertIn('name', text)
+
+    # --- get_viewport_screenshot ---
+
+    async def test_screenshot_of_an_attachment_by_name(self):
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        text, (frame,) = await self.answer('get_viewport_screenshot', scene='desk.m3d', max_size='96')
+        self.assertEqual(frame.type_hint, 'image/bgra8')
+        self.assertEqual(frame.visible_name.rsplit('.', 1)[0], 'desk_viewport')
+        found, info = frame.meta.find_visible('images.raw')
+        self.assertTrue(found)
+        self.assertEqual(info['width_px'] * info['height_px'] * 4, frame.size)
+        found, manifest = frame.meta.find_visible('graphics3d.manifest')
+        self.assertTrue(found)
+        self.assertTrue(manifest)
+        self.assertIn('desk.m3d', text)
+        nodes = {entry['node'] for entry in manifest.values()}
+        self.assertTrue(nodes & {'plate', 'leg'}, manifest)
+        for short in manifest:
+            self.assertIn(f'  {short}', text, 'каждое короткое имя — в списке ответа')
+
+    async def test_screenshot_levels_and_views(self):
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        text, (frame,) = await self.answer('get_viewport_screenshot', scene='desk.m3d', level='object', view='top',
+                                           max_size='96')
+        found, manifest = frame.meta.find_visible('graphics3d.manifest')
+        nodes = {entry['node'] for entry in manifest.values()}
+        self.assertTrue(nodes and nodes <= {'plate', 'leg'}, manifest)          # детали целиком, по имени узла
+        self.assertIn('top', text)
+        text, (frame,) = await self.answer('get_viewport_screenshot', scene='desk.m3d', level='MATERIAL',
+                                           max_size='96')
+        self.assertEqual(frame.type_hint, 'image/bgra8')
+
+    async def test_screenshot_of_a_foreign_format_and_a_file_path(self):
+        self.attach('chair', self.encoded('glb'), 'application/octet-stream', 'glb')     # подсказка лжёт — тип по байтам
+        _, (frame,) = await self.answer('get_viewport_screenshot', scene='chair.glb', max_size='96')
+        self.assertEqual(frame.type_hint, 'image/bgra8')
+        path = os.path.join(self.tmp_dir('scenes'), 'lamp.stl')
+        with open(path, 'wb') as handle:
+            handle.write(self.encoded('stl'))
+        _, (frame,) = await self.answer('get_viewport_screenshot', scene=path, max_size='96')
+        self.assertEqual(frame.visible_name.rsplit('.', 1)[0], 'lamp_viewport')
+
+    async def test_screenshot_of_the_newest_version(self):
+        small = self.m3d.Scene()
+        small.add_box(name='old', width=1, height=1, depth=1)
+        self.attach('desk', self.m3d.encode_m3d(small))
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))         # ядро даст имя «desk (2).m3d»
+        _, (frame,) = await self.answer('get_viewport_screenshot', scene='desk (2).m3d', level='OBJECT', max_size='96')
+        found, manifest = frame.meta.find_visible('graphics3d.manifest')
+        self.assertEqual({entry['node'] for entry in manifest.values()}, {'plate', 'leg'})
+        self.assertTrue(frame.visible_name.startswith('desk_viewport'), frame.visible_name)
+
+    async def test_screenshot_with_a_scene_camera(self):
+        scene = self.scene()
+        with scene.edit():
+            camera = scene.add_camera(name='front_cam', translation=(0, 0.5, 6))
+        self.assertIsNotNone(camera)
+        self.attach('desk', self.m3d.encode_m3d(scene))
+        text, (frame,) = await self.answer('get_viewport_screenshot', scene='desk.m3d', camera='front_cam',
+                                           max_size='96')
+        found, info = frame.meta.find_visible('images.raw')
+        self.assertEqual((info['width_px'], info['height_px']), (96, 72), 'пропорция кадра рендера 640×480')
+        self.assertIn('front_cam', text)
+        text, chunks = await self.answer('get_viewport_screenshot', scene='desk.m3d', camera='nope', max_size='96')
+        self.assertEqual(chunks, ())
+        self.assertIn('front_cam', text, 'отказ с перечнем камер')
+
+    async def test_screenshot_refusals_in_words(self):
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        self.attach('notes', b'just some text, not a scene', 'text/plain', 'txt')
+        cases = (({'scene': 'missing.m3d'}, 'missing.m3d'),
+                 ({'scene': 'notes.txt'}, 'not a 3D scene'),
+                 ({'scene': 'desk.m3d', 'level': 'shiny'}, 'level'),
+                 ({'scene': 'desk.m3d', 'view': 'sideways'}, 'view'),
+                 ({'scene': 'desk.m3d', 'view': 'top', 'camera': 'c'}, 'not both'),
+                 ({'scene': 'desk.m3d', 'max_size': '5'}, 'max_size'),
+                 ({'scene': '/no/such/file.m3d'}, '/no/such/file.m3d'))
+        for arguments, expected in cases:
+            with self.subTest(arguments=arguments):
+                text, chunks = await self.answer('get_viewport_screenshot', **arguments)
+                self.assertEqual(chunks, ())
+                self.assertIn(expected, text)
+        self.assert_no_warnings(self.kernel)
+
+    async def test_refusals_inside_effectors_are_silent(self):
+        """Отказ по вине входа внутри эффектора (нет камеры, битый файл) — штатный `EffectorInputError`: агенту
+        словами, оператору — ни одного ERROR (решение владельца 06.11)."""
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        self.attach('broken', b'M3D\0' + b'\xff' * 64)
+        text, chunks = await self.answer('get_viewport_screenshot', scene='desk.m3d', camera='nope', max_size='96')
+        self.assertEqual(chunks, ())
+        self.assertIn('no camera', text)
+        text, chunks = await self.answer('get_viewport_screenshot', scene='broken.m3d', max_size='96')
+        self.assertEqual(chunks, ())
+        self.assertIn('does not read', text)
+        self.assert_no_warnings(self.kernel)
+
+    async def test_tools_are_registered_as_canon_says(self):
+        for name, group in (('scene_new', 'scene_objects'), ('get_viewport_screenshot', 'scene_view')):
+            info = self.kernel.tools.kernel_get_tool_info_atomic(name)
+            self.assertTrue(info.external)
+            self.assertFalse(info.required)
+            self.assertEqual(info.group, group)
+            self.assertEqual(info.default_timeout, 120)
+            meta = dict(info.meta)
+            self.assertEqual(tuple(meta['auto_export_mark']), ('filesystem',))
+            self.assertEqual(tuple(meta['auto_import_mark']), ('filesystem',))
+
+
+class FilesStand(_ToolCalls):
+    def masks(self):
+        return __import__('modules.graphics3d.lib.micro3d_masks', fromlist=['container'])
+
+    def placed(self, scene):
+        """Сцена в осях масок, как её пишут тулы и фасад: коробка 2×1×0.2 на высоте 1 под контейнером."""
+        masks = self.masks()
+        cont = masks.container(scene)
+        with scene.edit():
+            box = scene.add_box(name='slab', width=2, height=1, depth=0.2, parent=cont)
+        pose = masks.Pose(box)
+        pose.location = (0.0, 0.0, 1.0)
+        with scene.edit():
+            pose.apply(scene)
+        return scene
+
+    async def test_scene_info_is_the_facade_text(self):
+        scene = self.placed(self.m3d.Scene())
+        self.attach('desk', self.m3d.encode_m3d(scene))
+        text, chunks = await self.answer('get_scene_info', scene='desk.m3d')
+        self.assertEqual(chunks, ())
+        self.assertIn('slab', text)
+        self.assertEqual(text.split('\n', 1)[1].strip(), self.masks().scene_text(scene).strip())
+        short, _ = await self.answer('get_scene_info', scene='desk.m3d', faces='false')
+        self.assertLess(len(short), len(text))
+
+    async def test_export_glb_and_import_it_back_keeps_the_pose(self):
+        self.attach('desk', self.m3d.encode_m3d(self.placed(self.m3d.Scene())))
+        text, (glb,) = await self.answer('export_model', scene='desk.m3d', format='glb')
+        self.assertEqual(glb.visible_name, 'desk.glb')
+        self.assertIn('desk.glb', text)
+        masks = self.masks()
+        scene = self.placed(self.m3d.Scene())
+        self.assertEqual(bytes(await glb.read_all_async()), masks.export_file(scene, 'glb', name='desk'),
+                         'те же байты, что export_file фасада')
+        self.attach('desk', bytes(await glb.read_all_async()), 'model/gltf-binary', 'glb')
+        text, (back,) = await self.answer('import_model', filepath='desk.glb', name='copy')
+        self.assertEqual(back.visible_name, 'copy.m3d')
+        decoded = await self.decoded(back)
+        self.assertIsNotNone(masks.container(decoded, create=False))
+        centre = self.world_centre(decoded, 'slab')
+        for got, want in zip(centre, (0.0, 0.0, 1.0)):
+            self.assertAlmostEqual(got, want, places=5, msg=centre)
+        self.assertIn('copy', text)
+
+    def world_centre(self, scene, name):
+        """Центр габарита узла в мире сцены — вне рендера это оси масок (поворот контейнера единичный)."""
+        for node in scene.iter_nodes():
+            if node.name == name:
+                low, high = scene.world_aabb(node)
+                return tuple((a + b) / 2 for a, b in zip(low, high))
+        raise AssertionError(f'no node {name}')
+
+    async def test_import_into_an_existing_scene_with_a_pose(self):
+        self.attach('desk', self.m3d.encode_m3d(self.placed(self.m3d.Scene())))
+        self.attach('part', self.encoded('stl'), 'model/stl', 'stl')
+        text, (scene,) = await self.answer('import_model', filepath='part.stl', scene='desk.m3d', name='leg',
+                                           location='[3, 0, 0]')
+        self.assertTrue(scene.visible_name.startswith('desk'), scene.visible_name)
+        decoded = await self.decoded(scene)
+        names = {node.name for node in self.masks().mask_nodes(decoded)}
+        self.assertIn('slab', names)
+        self.assertTrue(any(name.startswith('leg') for name in names), names)
+
+    async def test_export_gltf_gives_the_main_file_and_neighbours(self):
+        self.attach('desk', self.m3d.encode_m3d(self.placed(self.m3d.Scene())))
+        text, *files = await self.answer('export_model', scene='desk.m3d', format='gltf', name='table')
+        files = files[0]
+        self.assertEqual(files[0].visible_name, 'table.gltf')
+        self.assertTrue(any(part.visible_name == 'table.bin' for part in files[1:]), [p.visible_name for p in files])
+
+    async def test_import_gltf_by_path_takes_its_neighbours(self):
+        folder = self.tmp_dir('gltf')
+        written = self.masks().export_file(self.placed(self.m3d.Scene()), 'gltf', name='kit')
+        for name, data in written.files.items():
+            with open(os.path.join(folder, name), 'wb') as handle:
+                handle.write(data)
+        text, (scene,) = await self.answer('import_model', filepath=os.path.join(folder, written.main))
+        decoded = await self.decoded(scene)
+        centre = self.world_centre(decoded, 'slab')          # геометрия есть только с прочитанным .bin
+        for got, want in zip(centre, (0.0, 0.0, 1.0)):
+            self.assertAlmostEqual(got, want, places=5, msg=(centre, text))
+
+    async def test_import_obj_by_path_takes_its_material_library(self):
+        folder = self.tmp_dir('obj')
+        scene = self.placed(self.m3d.Scene())
+        with scene.edit():
+            scene.set_material(next(node for node in scene.iter_nodes() if node.name == 'slab'),
+                               self.m3d.StandardMaterial(base_color=(0.8, 0.2, 0.1)))
+        written = self.masks().export_file(scene, 'obj', name='kit')
+        self.assertIn('kit.mtl', written.files)
+        for name, data in written.files.items():
+            with open(os.path.join(folder, name), 'wb') as handle:
+                handle.write(data)
+        text, (scene,) = await self.answer('import_model', filepath=os.path.join(folder, written.main))
+        self.assertNotIn('skipped', text, 'библиотека материалов прочитана, не пропущена')
+        self.assertIn('kit.obj', text, 'имя файла по пути — в ответе')
+        alone = self.tmp_dir('obj_alone')
+        with open(os.path.join(alone, written.main), 'wb') as handle:
+            handle.write(written.files[written.main])
+        text, (scene,) = await self.answer('import_model', filepath=os.path.join(alone, written.main))
+        self.assertIn('skipped', text, 'без соседа — пропуск словами кодека')
+
+    async def test_format_refusals(self):
+        self.attach('desk', self.m3d.encode_m3d(self.placed(self.m3d.Scene())))
+        for fmt, expected in (('step', 'STEP'), ('fbx', 'glb'), ('3ds', 'unknown file type'), ('xyz', 'unknown')):
+            with self.subTest(fmt=fmt):
+                text, chunks = await self.answer('export_model', scene='desk.m3d', format=fmt)
+                self.assertEqual(chunks, ())
+                self.assertIn(expected, text)
+        text, chunks = await self.answer('export_model', scene='desk.m3d', format='glb', parameters='colour: red')
+        self.assertEqual(chunks, ())
+        self.assertIn('parameters', text)
+        text, chunks = await self.answer('import_model', filepath='desk.m3d')
+        self.assertEqual(chunks, ())
+        self.assertIn('.m3d', text)
+
+    def test_neighbour_references_stay_inside_the_folder(self):
+        files = __import__('modules.graphics3d.tools.files', fromlist=['_safe'])
+        self.assertEqual(files._safe('tex/a%20b.png'), 'tex/a b.png')
+        for bad in ('../secret.bin', '/etc/passwd', 'C:\\x.bin', 'a/../../b.bin', '..'):
+            self.assertIsNone(files._safe(bad), bad)

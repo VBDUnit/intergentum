@@ -23,7 +23,8 @@ from kernel import system_acts
 from kernel.errors.boundary import report_boundary
 from kernel.errors.kinds import ErrorKind
 from kernel.multimodal.effectors import EXECUTION_POOL_ONLY, KIND_ANALYZER, KIND_GENERATOR, NOT_UNIVERSAL
-from kernel.multimodal.errors import EffectorChainError, EffectorExecutionError, SyncAttemptRefusedError, cleanup_failed
+from kernel.multimodal.errors import (EffectorChainError, EffectorExecutionError, EffectorInputError,
+                                      SyncAttemptRefusedError, cleanup_failed, input_error, is_input_error)
 from kernel.multimodal.session import (SEGMENT_END, SEGMENT_ITEM, ChainSession, segment_close_input, segment_pull,
                                       segment_push, session_close, session_open)
 from kernel.workers.errors import RemoteWorkerError
@@ -378,9 +379,14 @@ class EffectorChain:
                     failed = self._marked_link(links, getattr(error, 'last_mark', None))
                 if failed is not None and getattr(error, 'type_name', None) == SyncAttemptRefusedError.__name__:
                     failure = execution._refused_async(failed, error)
+                elif failed is not None and is_input_error(error):
+                    failure = input_error(failed, error)
                 else:
                     failure = EffectorExecutionError(f'сегмент цепочки {tuple(link.name for link in links)}: исполнение '
                                                      f'в пуле не удалось — {error}')
+                if isinstance(failure, EffectorInputError):
+                    await self._close_segment(lease, ref, failure)
+                    raise failure from error                  # отказ по вине входа — не поломка: доклада нет
                 if failed is not None:
                     _note(failure, failed)
                 # Граница тела эффектора в объединённом сегменте (080 §2 п.1; заход 1.16): виновник — упавшее звено,

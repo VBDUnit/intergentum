@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+name = "layout"
+title = "Concierge -> worker -> files"
+timeout_sec = 200
+[expect]
+files = ["hello.txt"]
+last_answer_contains = "RESULT-1992-OK"

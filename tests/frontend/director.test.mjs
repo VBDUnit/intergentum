@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 // Режиссёр, слой 1: области интереса и их очки (views/graph/director.js, rankRegions — чистая функция).
-import { rankRegions } from '../../modules/gui/frontend/src/views/graph/director.js';
+import { rankRegions, pickProbs, PICK } from '../../modules/gui/frontend/src/views/graph/director.js';
 import { pickIdiom, shotMs, IDIOMS } from '../../modules/gui/frontend/src/views/graph/director-shots.js';
 import { createRng } from '../../modules/gui/frontend/src/core/rng.js';
 
@@ -90,6 +90,22 @@ check(rankRegions(snap({ agents: [{ id: 'a', room: 'r' }] })).length === 0, 'т�
   check(busy < one, 'кипит — короче (' + Math.round(busy) + ')');
   let lo = Infinity; for (let i = 0; i < 3000; i++) lo = Math.min(lo, shotMs('CU', 1, 0.7, rng));
   check(lo >= 4000, 'не короче 4 с (' + Math.round(lo) + ')');
+}
+
+// розыгрыш сцены — доли с порогами (владелец 06.11): не больше 80 %, не меньше min(15 %, 30 % / число сцен)
+{
+  const near = (a, b) => Math.abs(a - b) < 1e-6;
+  const sum = (p) => p.reduce((s, v) => s + v, 0);
+  const two = pickProbs([100, 0.01]);
+  check(near(sum(two), 1) && Math.abs(two[0] - 0.8) < 1e-6 && Math.abs(two[1] - 0.2) < 1e-6, 'двое: работающий 80 %, бездельник 20 % (' + two.map((v) => v.toFixed(3)) + ')');
+  const hot = pickProbs([1000, 1, 1, 1]);
+  check(near(sum(hot), 1) && hot[0] <= PICK.maxP + 1e-9 && near(hot[0], 1 - 3 * PICK.floorTotal / 4), 'один горячий из четырёх — не больше 80 %, тихим — их пол (' + hot.map((v) => v.toFixed(3)) + ')');
+  check(hot.slice(1).every((v) => v >= Math.min(PICK.minP, PICK.floorTotal / 4) - 1e-9), 'тихие — не ниже пола');
+  const many = pickProbs([50, ...new Array(99).fill(0.01)]);
+  check(near(sum(many), 1) && many.every((v) => v > 0) && many[0] <= PICK.maxP && many.slice(1).reduce((a, v) => a + v, 0) <= PICK.floorTotal + 1e-6, 'сто сцен: никто не ноль, горячий ≤ 80 %, тихие вместе ≤ 30 %');
+  check(JSON.stringify(pickProbs([5])) === '[1]', 'одна сцена — она');
+  const even = pickProbs([2, 2, 2]);
+  check(even.every((v) => near(v, 1 / 3)), 'равные — поровну');
 }
 
 if (fails) { console.log(fails + ' провалов'); process.exit(1); }

@@ -59,7 +59,11 @@ import { attentionOf } from './attention.js';
 const HALF_MS = 9000;                 // полураспад жара
 // импульс — автору больше, чем адресату (урок HLTV: показывать действие, а не следствие)
 const HEAT = { agentBorn: 6, toolBorn: 1.2, toolBornParent: 0.8, childBornParent: 2.5, died: 1.2, feedAgent: 0.7,
-  feedTool: 0.4, feedToolParent: 0.3, pulse: 2.5, pulseFrom: 1.5, pulseTo: 1 };
+  feedTool: 0.4, feedToolParent: 0.3, pulse: 2.5, pulseFrom: 1.5, pulseTo: 1,
+  // агент генерирует (мета модуля инференса inference.phase) — жар непрерывно, в секунду: модель думает, а лента может
+  // не меняться (размышление приходит целиком в конце), — и пашущий агент для режиссёра остывал до «спящего»
+  // (владелец 06.11). Установившийся жар ≈ generating · HALF_MS / ln 2 ≈ 10.
+  generating: 0.8 };
 const BROOD_MS = 30000;               // «только что родились» — окно для brood
 const P3_MS = 10000, P3_BURST = 3;    // внезапное: ≥ P3_BURST рождений у одного родителя за P3_MS
 // ── области ──
@@ -71,9 +75,11 @@ const LINK_BASE = 2;                  // связь без переписки �
 const WEIGHT = { solo: 1, dialog: 1.35, brood: 1.25, crowd: 0.9, wait: 0.9, link: 0.8 };
 // СЦЕНЫ СТРЕЛОК — квота: ожидание и связь тихие по природе и по жару не выигрывают никогда (замер v145: за минуты —
 // ни одной; владелец: «ни разу не видел»). Поэтому в такой доле выборов берётся лучшая из них, если есть
-const LINE_SHARE = 0.2, LINE_TYPES = new Set(['wait', 'link', 'dialog']);
+const LINE_TYPES = new Set(['wait', 'link', 'dialog']);
 const CROWD_MIN_AGENTS = 3, CROWD_MAX = 4, BROOD_MAX = 5, SOLO_TOOLS = 2;
-const NOVELTY_MS = 75000;             // «недавно смотрели» остывает за столько (ресерч §5.5)
+// «недавно смотрели» — мягкое понижение (владелец 06.11: жёсткий запрет «не возвращаться 25 с» и новизна ×0,3 уводили
+// камеру к бездельнику, пока другой пашет): сразу после показа ×(1 − NOVELTY_CUT), остывает за NOVELTY_MS
+const NOVELTY_MS = 30000, NOVELTY_CUT = 0.5;
 // ── эпизоды (ресерч §5.5) ──
 const TEMPO = { top: 5, calm: 2, busy: 14 };   // темп — средний жар TOP самых горячих агентов (не сумма: она растёт с
                                                 // размером мира); calm и ниже — тихо, busy и выше — кипит
@@ -84,7 +90,13 @@ const TIER = {                                  // по темпу: тихо →
   temp: [0.6, 0.3, 0.3],                        // «температура» случайного выбора из трёх лучших
 };
 const FLOOR_MIN = 3, FLOOR_HALF_MS = 10000;     // порог для смены: после смены ×1,5, затухает с полураспадом 10 с
-const NO_RETURN_MS = 25000;                     // на прошлую область не возвращаться столько (кроме внезапного)
+// ВЫБОР СЛЕДУЮЩЕЙ СЦЕНЫ — розыгрыш по активности (владелец 06.11): вес сцены — очки^PICK.gamma; вероятность каждой —
+// не больше PICK.maxP (камера никогда не залипает на одном) и не меньше min(PICK.minP, PICK.floorTotal / число сцен)
+// (никого не забывает совсем; все «полы» вместе — не больше floorTotal). Кандидаты — все области слоя 1 и каждый
+// агент-карточка, которого среди них нет, — «тихой» сценой с очками PICK.idle.
+export const PICK = { maxP: 0.8, minP: 0.15, floorTotal: 0.3, gamma: 1.5, idle: 0.4 };
+// сцена тихая (активность — очки без базового жара связи и ожидания — ниже QUIET.act): короче и уступает живой
+const QUIET = { act: 1.5, epMs: 5000, yieldMs: 3000, gain: 1.5 };
 const FRESH_MS = 60000;                         // область не видели столько — «новая»: первый план не ближний
 const P3_AFTER_MS = 2000;                       // внезапное прерывает план не раньше
 const LOOK_MS = 1500;                           // на стоянке — проверять, видны ли герои, так часто
@@ -128,8 +140,9 @@ function heatMap() {
 export function rankRegions(snap) {
   const { now, heat } = snap;
   const out = [];
-  const novelty = (key) => { const at = snap.shownAt(key); return at === undefined ? 1 : 1 - 0.7 * Math.exp(-(now - at) / NOVELTY_MS); };
-  const push = (type, key, ids, h, info) => out.push({ type, key, ids, heat: h, score: h * WEIGHT[type] * novelty(key), info });
+  const novelty = (key) => { const at = snap.shownAt(key); return at === undefined ? 1 : 1 - NOVELTY_CUT * Math.exp(-(now - at) / NOVELTY_MS); };
+  // act — активность сцены: жар без постоянной базы (у связи и ожидания база держит их в кандидатах, но это не «шевелится»)
+  const push = (type, key, ids, h, info, base = 0) => out.push({ type, key, ids, heat: h, act: h - base, score: h * WEIGHT[type] * novelty(key), info });
 
   const toolsOf = new Map();
   for (const x of snap.tools) { if (!toolsOf.has(x.emitter)) toolsOf.set(x.emitter, []); toolsOf.get(x.emitter).push(x.id); }
@@ -159,14 +172,14 @@ export function rankRegions(snap) {
     const h = WAIT_BASE + heat(tool) + 0.5 * heat(target);
     // в кадре и тот, кто ждёт (агент тула), — о нём подпись; без него кадр — тул и цель, а «кто ждёт» за кадром
     const ids = owner && agentIds.has(owner) && owner !== target ? [tool, target, owner] : [tool, target];
-    push('wait', 'wait:' + tool, ids, h, { a: owner || tool, b: target, tool, h: h0 });
+    push('wait', 'wait:' + tool, ids, h, { a: owner || tool, b: target, tool, h: h0 }, WAIT_BASE);
   }
   // link — связь пары (право писать), по которой сейчас не переписываются: стрелка есть — есть что показать
   const talking = new Set(out.filter((r) => r.type === 'dialog').map((r) => r.key.slice(7)));
   for (const [a, b, len] of snap.links || []) {
     const k = [a, b].sort().join('|');
     if (talking.has(k) || !(len >= LINK_MIN_WORLD)) continue;   // соседей связывает короткая плоская стрелка — проезжать нечего
-    push('link', 'link:' + k, [a, b], LINK_BASE + 0.5 * (heat(a) + heat(b)), { a, b });
+    push('link', 'link:' + k, [a, b], LINK_BASE + 0.5 * (heat(a) + heat(b)), { a, b }, LINK_BASE);
   }
   // brood — родитель и свежие дети
   for (const br of snap.broods) {
@@ -196,6 +209,24 @@ export function rankRegions(snap) {
   return out;
 }
 
+/* Вероятности розыгрыша сцены (чистая функция, тесты): веса ≥ 0 → доли с порогами PICK. Один кандидат — 1.
+   Доля i = clamp(t·вес_i, lo, hi), где t подобран так, чтобы доли сложились в 1 (сумма монотонна по t; при t = 0 —
+   n·lo ≤ 1, при t → ∞ — n·hi ≥ 1, так что решение есть всегда): пропорционально весам, пока никто не упёрся в край. */
+export function pickProbs(weights, opt = PICK) {
+  const n = weights.length;
+  if (!n) return [];
+  if (n === 1) return [1];
+  const lo = Math.min(opt.minP, opt.floorTotal / n), hi = Math.max(opt.maxP, 1 / n);
+  const w = weights.map((v) => (v > 0 ? v : 0));
+  const total = (t) => { let s = 0; for (const v of w) s += Math.min(hi, Math.max(lo, t * v)); return s; };
+  let a = 0, b = 1;
+  while (total(b) < 1 && b < 1e300) b *= 2;
+  for (let k = 0; k < 100; k++) { const m = (a + b) / 2; if (total(m) < 1) a = m; else b = m; }
+  const p = w.map((v) => Math.min(hi, Math.max(lo, b * v)));
+  const s = p.reduce((x, y) => x + y, 0);
+  return p.map((v) => v / s);                        // остаток округления — поровну по долям
+}
+
 /* СЛОИ 2 и 3 — режиссёр. */
 export function createDirector({ engine, host, mirror, binding, links, lines, inView, cam, wake, isVisible, theses = null }) {
   const A = mirror.A;
@@ -211,7 +242,7 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
   const teller = inView ? createCommentator({ engine, host, mirror, binding, lines, inView, rng, cardWorld: BEAD_WORLD, theses }) : null;
   let on = false, nextAt = 0, lastBusy = 0;
   let ep = null;                     // эпизод: { region, idiom, shots, i, epStart, shotStart, shotEnd, arriveAt, drifted, waitPulse }
-  let episodes = 0, floor = FLOOR_MIN, floorAt = 0, recentIdioms = [], prevKey = null, prevLeftAt = 0;
+  let episodes = 0, floor = FLOOR_MIN, floorAt = 0, recentIdioms = [], lastDecideAt = 0;
   let loneId = null, newcomer = null;   // мир из одной активности → родился новенький (см. newestOther)
   let autoArm = true;                // новый мир: включиться самому, если он из одной GUI (решается один раз)
   let pulseSeen = null;              // { from, to, t } последний импульс — для склейки на действии
@@ -327,6 +358,7 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
     const i = r.info;
     if (r.type === 'solo' && i.born) return t(i.born === 'agent' ? DT.bornAgent : DT.bornTool, { a: label(i.a) });
     if (r.type === 'solo' && i.ask) return t(DT.ask, { a: label(i.a), tool: toolName(i.tool) });
+    if (r.type === 'solo' && i.idle) return t(DT.soloIdle, { a: label(i.a) });
     if (r.type === 'solo') return i.tool ? t(DT.soloTool, { a: label(i.a), tool: toolName(i.tool) }) : t(DT.solo, { a: label(i.a) });
     if (r.type === 'dialog') return t(DT.dialog, { a: label(i.a), b: label(i.b) });
     if (r.type === 'link') return t(DT.link, { a: label(i.a), b: label(i.b) });
@@ -370,7 +402,7 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
     const r = ep.region;
     const born = r.info && r.info.born && !ep.bornTold ? (r.info.born === 'agent' ? 'bornAgent' : 'bornTool') : null;   // новость — один раз за эпизод
     if (born) ep.bornTold = true;
-    const l = teller.line({ type: born || r.type, params: r.type === 'overview' || r.type === 'gui' ? null : paramsOf(r),
+    const l = teller.line({ type: born || (r.info && r.info.idle ? 'soloIdle' : r.type), params: r.type === 'overview' || r.type === 'gui' ? null : paramsOf(r),
       nodes: ep.nodes || r.ids.map(nodeOf).filter((n) => n >= 0), slide: !!ep.slide, calm: !!r.calm });
     if (!l) { say(r); return; }
     sayLine(l, !l.text && l.params ? () => paramsOf(r) : null);
@@ -450,7 +482,7 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
     if ((story && teller) || ep.mute) show(null); else say(ep.region);
   }
   function startEpisode(region, now, busy) {
-    if (ep && ep.region.key !== region.key) { shown.set(ep.region.key, now); prevKey = ep.region.key; prevLeftAt = now; }
+    if (ep && ep.region.key !== region.key) shown.set(ep.region.key, now);
     episodes++;
     if (region.type === 'overview') {
       // общий план — не «вписать весь мир» (это далеко: карточки в силуэты), а горячие ноды (тихо — все агенты) рамкой
@@ -477,17 +509,24 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
     if (!playShot(now, true, busy)) ep = null;
   }
 
-  // следующая область: не жадно — случайно из трёх лучших; на прошлую не возвращаться (кроме внезапного);
-  function chooseNext(regions, now, busy) {
-    const ok = regions.filter((r) => (!ep || r.key !== ep.region.key) && (r.p3 || r.key !== prevKey || now - prevLeftAt > NO_RETURN_MS));
-    if (rng.next() < LINE_SHARE) { const line = ok.find((r) => LINE_TYPES.has(r.type)); if (line) return line; }
-    const top = ok.slice(0, 3);
-    if (!top.length) return null;
-    const T = tier(TIER.temp, busy), m = top[0].score;
-    const w = top.map((r) => Math.exp((r.score / Math.max(m, 1e-6) - 1) / T));
-    let x = rng.next() * w.reduce((s, v) => s + v, 0), k = 0;
-    for (; k < w.length - 1; k++) { x -= w[k]; if (x < 0) break; }
-    return top[k];
+  // тихая сцена: активность ниже порога (общий план, GUI — не сцены героев, не тихие)
+  const isQuiet = (r) => !!r && r.type !== 'overview' && r.type !== 'gui' && (r.act ?? r.heat ?? 0) < QUIET.act;
+  // следующая сцена — розыгрыш по активности (PICK, pickProbs): кандидаты — области, кроме текущей, и тихие агенты
+  function chooseNext(regions, now, busy, snap) {
+    const cands = regions.filter((r) => !ep || r.key !== ep.region.key);
+    if (snap) {
+      const solo = new Set(cands.filter((r) => r.type === 'solo').map((r) => r.info.a));
+      for (const g of snap.agents) {
+        const key = 'solo:' + g.id;
+        if (solo.has(g.id) || (ep && ep.region.key === key)) continue;
+        cands.push({ type: 'solo', key, ids: [g.id], heat: 0, act: 0, score: PICK.idle, info: { a: g.id, idle: true } });
+      }
+    }
+    if (!cands.length) return null;
+    const probs = pickProbs(cands.map((r) => Math.pow(Math.max(r.score, 1e-6), PICK.gamma)));
+    let x = rng.next(), k = 0;
+    for (; k < cands.length - 1; k++) { x -= probs[k]; if (x < 0) break; }
+    return cands[k];
   }
   function anyActivity() { for (let a = 0; a < A.cap; a++) if (A.present[a] && A.kind[a] !== KIND.ROOM) return true; return false; }
   // в мире одна активность (комнаты не в счёт), и это GUI → её id, иначе null
@@ -533,6 +572,10 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
 
   function decide(now) {
     const snap = snapshot(now);
+    // генерирует — греется непрерывно (HEAT.generating в секунду; пауза вкладки не копит жар — не больше двух тактов)
+    const dt = lastDecideAt ? Math.min(now - lastDecideAt, 2 * TICK_MS) / 1000 : 0;
+    lastDecideAt = now;
+    if (dt > 0) for (const g of snap.agents) if (g.busy) heat.add(g.id, HEAT.generating * dt, now);
     const regions = rankRegions(snap);
     const hs = snap.agents.map((g) => snap.heat(g.id)).sort((p, q) => q - p).slice(0, TEMPO.top);
     const tempo = hs.length ? hs.reduce((s, h) => s + h, 0) / hs.length : 0;
@@ -554,7 +597,7 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
     if (g) { if (!ep || ep.region.type !== 'gui') { startGui(g, now); return; } }
     else if (ep && ep.region.type === 'gui') ep = null;
 
-    if (!ep) { startEpisode(chooseNext(regions, now, busy) || overviewRegion(true), now, busy); return; }
+    if (!ep) { startEpisode(chooseNext(regions, now, busy, snap) || overviewRegion(true), now, busy); return; }
 
     // ── посреди плана ──
     if (now < ep.shotEnd) {
@@ -606,6 +649,14 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
       }
       // «всё тихо», а интересное появилось (например, первый агент после GUI) — не досиживать: дочитали — дальше
       if (ep.region.type === 'overview' && ep.region.calm && regions.length && !flying && now >= ep.arriveAt + CALM_LEAVE_MS) { ep.shotEnd = now; return; }
+      // тихую сцену прерывает живая: через QUIET.yieldMs после начала эпизода, если есть сцена с активностью и заметно
+      // выше очками — розыгрыш среди живых (живую тихая не прерывает никогда)
+      if (isQuiet(ep.region) && !flying && now - ep.epStart >= QUIET.yieldMs) {
+        const cur = regions.find((r) => r.key === ep.region.key), curScore = cur ? cur.score : ep.region.score || 0;
+        const live = regions.filter((r) => r.key !== ep.region.key && !isQuiet(r) && r.score > QUIET.gain * curScore);
+        const pick = live.length ? chooseNext(live, now, busy) : null;
+        if (pick) { startEpisode(pick, now, busy); return; }
+      }
       // внезапное — прерывает план через ≥ 2 с, не посреди перелёта
       const p3 = regions.find((r) => r.p3 && r.key !== ep.region.key);
       if (p3 && !flying && now - ep.shotStart >= P3_AFTER_MS) { startEpisode(p3, now, busy); return; }
@@ -629,11 +680,13 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
     const gone = ep.region.type !== 'overview' && !ep.region.ids.some(hasBody);
     const curNow = regions.find((r) => r.key === ep.region.key);
     const curScore = curNow ? curNow.score : 0;
-    const next = chooseNext(regions, now, busy);
+    const next = chooseNext(regions, now, busy, snap);
+    // тихая сцена (бездельник, спящая стрелка) — короче: дольше QUIET.epMs не держим
+    const quiet = isQuiet(ep.region);
     // уйти раньше конца идиомы — гистерезис: заметно интереснее и выше порога
-    const better = next && epLen >= epMin && next.score > tier(TIER.gain, busy) * curScore && next.score > curFloor;
+    const better = next && epLen >= (quiet ? Math.min(epMin, QUIET.yieldMs) : epMin) && next.score > tier(TIER.gain, busy) * curScore && next.score > curFloor;
     const more = ep.i + 1 < ep.shots.length;
-    if (!gone && more && !better && epLen < epMax) {
+    if (!gone && more && !better && epLen < (quiet ? Math.min(epMax, QUIET.epMs) : epMax)) {
       ep.i++;
       const cutHere = !!ep.cutNext; ep.cutNext = false;
       if (!playShot(now, false, busy, cutHere)) ep.shotEnd = now;   // герой плана ушёл — следующий план на следующем такте
@@ -655,7 +708,7 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
   function setOn(v) {
     v = !!v;
     if (v === on) return;
-    on = v; ep = null; episodes = 0; nextAt = 0; recentIdioms = []; prevKey = null;
+    on = v; ep = null; episodes = 0; nextAt = 0; recentIdioms = []; lastDecideAt = 0;
     if (!on) { clearTimeout(subTimer); sub.removeAttribute('data-on'); subFn = null; }
     for (const fn of subs) fn(on);
     if (on) wake();

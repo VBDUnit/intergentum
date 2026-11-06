@@ -368,7 +368,7 @@ RIGHTS = (
     ('get_alive_parent_id', {'agents': FLAG, 'tools': FLAG}),
     ('send_message', {'target_activity_id': node('activity.is_ancestor_of_caller'), 'text': TEXT_MESSAGE,
                       'chunks': CHUNKS_MESSAGE, 'variants': VARIANTS}),
-    ('finish_task', {'answer': ANSWER}),
+    ('finish_task', {'answer': ANSWER, 'attachments': CHUNKS_MESSAGE}),
 )
 
 

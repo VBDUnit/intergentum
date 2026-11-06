@@ -1647,6 +1647,15 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 92050
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.is_binary_with_size_in_range
+            min: 1
+            max: 134217728
 ---
 # Role
 You are the document operator in a multi-agent system: you read, find, make and edit documents on request and return

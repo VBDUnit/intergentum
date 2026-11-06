@@ -405,11 +405,11 @@
 
 `video-audio-basics`: видео — сведения → раскадровка → фрагмент гуще → субтитры → кадр крупно; звук — сведения → спектрограмма → фрагмент. Шпаргалка по фасадам и командам: что работает и чего нет.
 
-**[🔧 v26.179: решения владельца 03–04.11]** `video-audio-synthesis`: синтез коротких звуков в скрипте (`run_python`, пакет Pydub) и проверка результата числами (`audio_measure`, `audio_compare`, `audio_summarize`, `audio_spectrogram as=text`); прав не выдаёт.
+**[🔧 v26.179: решения владельца 03–04.11]** `video-audio-synthesis`: синтез коротких звуков в скрипте (`run_python`, пакет Pydub) и проверка результата числами (`audio_measure`, `audio_compare`, `audio_summarize`, `audio_spectrogram as=text`); **[🔧 v26.182: решения владельца 05.11]** права выдаёт — см. `.roles` ниже.
 
-### `.roles` — роль модуля
+### `.roles` — ролей у модуля нет **[🔧 v26.182: решения владельца 05.11]**
 
-Роль работы со звуком и видео — по конвенции «вопросы вверх» (навык `roles`).
+Тулы — навыками модуля: **`video-audio-basics`** — все тулы модуля, кроме `audio_generate`; **`video-audio-synthesis`** — `audio_generate`, `audio_measure`, `audio_compare`, `audio_summarize`, `run_python` (только `packages: "Pydub"`). Права генерирует `tools/rights_trees/video_audio.py`. Тулы пишут на диск (`dest`) — навыки в списке `worker`.
 
 ---
 

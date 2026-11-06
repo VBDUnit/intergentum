@@ -207,6 +207,7 @@ KIND = {
     ('*', 'get_alive_parent_id', 'tools'): 'flag',
     ('*', 'send_message', 'target_activity_id'): 'ancestor',
     ('*', 'send_message', 'chunks'): 'images_out',
+    ('*', 'finish_task', 'attachments'): 'images_out',
     ('viewer', 'image_resize', 'size'): 'size_viewer',
     ('operator', 'image_resize', 'size'): 'size_operator',
     **{('*', 'image_curves', channel): 'curve' for channel in 'rgb'},

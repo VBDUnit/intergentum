@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+name = "micro3d"
+version = "1.0.0"
+source_repo = "поставка micro3d 06.11 (просмотрщик: encode_view, viewer_html, view_image)"
+source_commit = ""
+status = "ready"
+mirrors = []
+binary_paths = []

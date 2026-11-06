@@ -24,8 +24,8 @@ from kernel.lib.type_hints import OCTET_STREAM, TEXT_PLAIN
 from kernel.multimodal.effectors import (EXECUTION_BOTH, EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY,
                                          KIND_ANALYZER, KIND_GENERATOR, NOT_UNIVERSAL, PREFER_IN_PROCESS, PREFER_POOL,
                                          PREFERENCES, ExternalClass, accepts_input, is_recognizer)
-from kernel.multimodal.errors import (EffectorExecutionError, EffectorRouteError, StructureError, SyncAttemptRefusedError,
-                                      cleanup_failed)
+from kernel.multimodal.errors import (EffectorExecutionError, EffectorInputError, EffectorRouteError, StructureError,
+                                      SyncAttemptRefusedError, cleanup_failed, input_error, is_input_error)
 from kernel.multimodal.schema import check_structure
 from kernel.multimodal.session import (drive, invoke_session, session_close, session_feed, session_finish,
                                        session_open, session_setup, session_step)
@@ -174,11 +174,11 @@ class EffectorExecution:
     @contextlib.contextmanager
     def body_errors(self, effector):
         """Граница тела эффектора (080 §2 п.1; вердикт 3 открытия 1.16): исключение тела — в процессе или в пуле —
-        доклад `effector_error` с владельцем эффектора и дальше вызывающему как есть. Отказ синхронной попытки — не
-        поломка (штатное «не удалось»), он не докладывается."""
+        доклад `effector_error` с владельцем эффектора и дальше вызывающему как есть. Отказ синхронной попытки и отказ
+        по вине входа (`EffectorInputError`) — не поломка, они не докладываются."""
         try:
             yield
-        except SyncAttemptRefusedError:
+        except (SyncAttemptRefusedError, EffectorInputError):
             raise
         except Exception as error:
             report_boundary(self._manager._kernel, error, ErrorKind.EFFECTOR_ERROR, culprit=effector.owner,
@@ -188,6 +188,8 @@ class EffectorExecution:
     def _pool_error(self, effector, error):
         if getattr(error, 'type_name', None) == SyncAttemptRefusedError.__name__:
             return self._refused_async(effector, error)
+        if is_input_error(error):
+            return input_error(effector, error)
         return EffectorExecutionError(f'эффектор «{effector.name}»: исполнение в пуле не удалось — {error}')
 
     @staticmethod

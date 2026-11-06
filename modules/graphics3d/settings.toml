@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль трёхмерной графики (архитектура модуля graphics3d §13). Потолков на «вредный вход» здесь нет: это забота
+# библиотеки (вегетативный запас) и таблицы `limits.py`. Ниже — умолчания тулов, размеры видов и рендера.
+
+[module]
+name = "graphics3d"
+
+[scene]
+#@ title = { ru = "Метров в единице новой сцены", en = "Metres per unit of a new scene" }
+#@ help = { ru = "Масштаб новой сцены: свет падает как 1/d², поэтому важен.", en = "The scale of a new scene: light falls off as 1/d², so it matters." }
+#@ default = 1.0
+unit = 1.0
+
+[info]
+#@ title = { ru = "Перечислять грани в сведениях о сцене", en = "List faces in scene info" }
+#@ default = true
+faces = true
+
+[create]
+#@ title = { ru = "Сегментов по кругу", en = "Segments around" }
+#@ help = { ru = "Разбиение тел вращения по умолчанию.", en = "Default subdivision of bodies of revolution." }
+#@ default = 32
+segments = 32
+#@ title = { ru = "Колец у сферы", en = "Sphere rings" }
+#@ default = 16
+rings = 16
+#@ title = { ru = "Сторон у трубки тора", en = "Torus tube sides" }
+#@ default = 16
+sides = 16
+
+[mesh]
+#@ title = { ru = "Длина выдавливания и скоса", en = "Extrude and bevel length" }
+#@ default = 0.1
+amount = 0.1
+#@ title = { ru = "Доля вставки грани", en = "Face inset fraction" }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.1
+inset = 0.1
+#@ title = { ru = "Порог острых рёбер, градусов", en = "Sharp edge threshold, degrees" }
+#@ min = 0.0
+#@ max = 180.0
+#@ default = 30.0
+edge_angle = 30.0
+
+[cad]
+#@ title = { ru = "Допуск стыков эскиза", en = "Sketch joint tolerance" }
+#@ default = 0.0001
+sketch_tolerance = 0.0001
+
+[viewport]
+#@ title = { ru = "Сторона тестового рендера, пикселей", en = "Test render side, pixels" }
+#@ default = 800
+max_size = 800
+
+[views]
+#@ title = { ru = "Сторона одного вида, пикселей", en = "Side of one view, pixels" }
+#@ help = { ru = "Картинка видов для модели и проверка видами.", en = "The views picture for the model and the views check." }
+#@ default = 256
+size = 256
+
+[ascii_views]
+#@ title = { ru = "Ракурсы ASCII-видов", en = "ASCII view angles" }
+#@ help = { ru = "Что видит модель без зрения вместо картинки видов.", en = "What a model without vision sees instead of the views picture." }
+#@ type = "list"
+#@ default = ["front", "right", "top", "iso"]
+views = ["front", "right", "top", "iso"]
+#@ title = { ru = "Ширина одного ASCII-вида, знаков", en = "Width of one ASCII view, characters" }
+#@ default = 60
+cols = 60
+#@ title = { ru = "Высота одного ASCII-вида, строк", en = "Height of one ASCII view, lines" }
+#@ default = 30
+rows = 30
+
+[render]
+#@ title = { ru = "Движок финального рендера", en = "Final render engine" }
+#@ help = { ru = "WORKBENCH — проекция (секунды); RAYCAST — рейкаст; EEVEE — зеркала и стекло; CYCLES — трассировка путей (минуты); PROGRESSIVE — проходами.", en = "WORKBENCH — projection (seconds); RAYCAST — ray casting; EEVEE — mirrors and glass; CYCLES — path tracing (minutes); PROGRESSIVE — in passes." }
+#@ type = "choice"
+#@ options = ["WORKBENCH", "RAYCAST", "EEVEE", "CYCLES", "PROGRESSIVE"]
+#@ default = "WORKBENCH"
+engine = "WORKBENCH"
+#@ title = { ru = "Ширина кадра, пикселей", en = "Frame width, pixels" }
+#@ default = 640
+resolution_x = 640
+#@ title = { ru = "Высота кадра, пикселей", en = "Frame height, pixels" }
+#@ default = 480
+resolution_y = 480
+#@ title = { ru = "Сэмплов на сторону пикселя", en = "Samples per pixel side" }
+#@ default = 1
+samples = 1
+#@ title = { ru = "Процессов рендера на машину", en = "Render processes per machine" }
+#@ help = { ru = "0 — все ядра; отрицательное — ядра минус столько, не меньше одного; положительное — столько, но не больше ядер. Одновременно идёт один многопроцессный рендер на машину. Меняется после перезапуска.", en = "0 — all cores; negative — cores minus that many, at least one; positive — that many, at most the cores. One multi-process render runs on the machine at a time. Takes effect after a restart." }
+#@ default = -1
+max_processes = -1
+#@ title = { ru = "Показывать рендер по ходу работы", en = "Show the render as it goes" }
+#@ help = { ru = "Тул рендера показывает кадр по мере готовности и процент готового. Выключено — только итоговый кадр.", en = "The render tool shows the frame as it fills in and the percentage done. Off means only the final frame." }
+#@ default = true
+show_progress = true
+#@ title = { ru = "Как часто обновлять кадр, доля", en = "How often to refresh the frame, fraction" }
+#@ help = { ru = "Промежуточный кадр — каждый раз, когда готова ещё такая доля кадра (по квадратам у обычного рендера, по проходам у прогрессивного). 0.05 — двадцать обновлений за кадр.", en = "An intermediate frame each time this much more of the frame is done (by tiles for an ordinary render, by passes for the progressive one). 0.05 means twenty refreshes per frame." }
+#@ min = 0.01
+#@ max = 1.0
+#@ default = 0.05
+progress_every = 0.05
+
+[viewer]
+#@ title = { ru = "Ширина кадра просмотрщика, пикселей", en = "Viewer frame width, pixels" }
+#@ help = { ru = "Пропорция кадра камеры снимка для просмотрщика в окне и размер запасной картинки без WebGL2.", en = "The camera frame proportion of the viewer snapshot in the window and the size of the fallback picture without WebGL2." }
+#@ default = 1280
+width = 1280
+#@ title = { ru = "Высота кадра просмотрщика, пикселей", en = "Viewer frame height, pixels" }
+#@ default = 720
+height = 720
+#@ title = { ru = "Сторона запекания текстур для просмотрщика, пикселей", en = "Texture baking side for the viewer, pixels" }
+#@ help = { ru = "Процедурные текстуры материалов просмотрщик получает картинкой такого размера.", en = "The viewer gets procedural material textures as pictures of this size." }
+#@ default = 256
+bake_size = 256
+
+[turntable]
+#@ title = { ru = "Кадров облёта", en = "Turntable frames" }
+#@ default = 24
+frames = 24
+
+[limits]
+#@ title = { ru = "Множитель запаса работы", en = "Work budget multiplier" }
+#@ help = { ru = "Во сколько раз больше работы и памяти библиотека позволяет одной операции. Больше — тяжёлые сцены проходят, но дольше и рискованнее.", en = "How many times more work and memory the library allows one operation. Higher lets heavy scenes through, but slower and riskier." }
+#@ default = 1.0
+multiplier = 1.0
+
+[tokens]
+#@ title = { ru = "Пикселей на токен", en = "Pixels per token" }
+#@ help = { ru = "Грубая цена картинки видов в контексте модели.", en = "A rough price of the views picture in the model context." }
+#@ default = 750
+pixels_per_token = 750
+#@ title = { ru = "Символов на токен", en = "Characters per token" }
+#@ help = { ru = "Грубая цена ASCII-видов в контексте модели.", en = "A rough price of the ASCII views in the model context." }
+#@ default = 4
+chars_per_token = 4
+#@ title = { ru = "Токенов у плашки файла", en = "Tokens of the file stub" }
+#@ default = 20
+stub_tokens = 20
+#@ title = { ru = "Предел площади картинки EXR и HDR, пикселей", en = "Area limit of an EXR or HDR picture, pixels" }
+#@ help = { ru = "Цена такой картинки в контексте — её площадь, но не больше этой, делённая на «пикселей на токен».", en = "The price of such a picture in the context is its area, at most this, divided by «pixels per token»." }
+#@ default = 4000000
+max_pixels = 4000000

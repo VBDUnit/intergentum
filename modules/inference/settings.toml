@@ -52,6 +52,21 @@ enabled = false
 models = ["*:free"]
 default_model = ""
 
+#@ title = { ru = "Strata на этой машине", en = "Strata on this machine" }
+#@ help = { ru = "Локальный сервер Strata (OpenAI-совместимый, по умолчанию 127.0.0.1:8080). Выключен: включите, когда Strata запущена. Ключ нужен, только если сервер открыт в сеть.", en = "Local Strata server (OpenAI-compatible, 127.0.0.1:8080 by default). Off: turn it on when Strata is running. A key is needed only if the server is open to the network." }
+[providers.strata]
+family = "OPENAI_CHAT"
+dialect = "llamacpp"
+placement = "local"
+base_url = "http://127.0.0.1:8080/v1"
+#@ type = "secret"
+#@ default = ""
+token = ""
+enabled = false
+models = ["*"]
+#@ help = { ru = "Пусто — модель, загруженная в Strata.", en = "Empty — the model loaded in Strata." }
+default_model = ""
+
 #@ title = { ru = "Карточки моделей", en = "Model cards" }
 #@ help = { ru = "Ручной оверрайд знаний о модели (слой 1 арх §4.1).", en = "Manual override of model knowledge (layer 1, arch §4.1)." }
 #@ advanced = true

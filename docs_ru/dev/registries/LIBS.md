@@ -18,6 +18,9 @@
 | microviz | documents | 1.2.4 | поставка семейства microdoc 1.2.4, 04.11 | ready | да |  |
 | patchlib | files | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
 | vbdisk | files | 0.14.0 | поставка vbdisk 0.14.0 (23.10.2026) | ready | да |  |
+| fontgate | graphics3d | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
+| micro3d | graphics3d | 1.0.0 | поставка micro3d 06.11 (просмотрщик: encode_view, viewer_html, view_image) | ready | да |  |
+| micro3d_masks | graphics3d | 1.1.0 | поставка фасада 3D 10 (05.11) | ready | да |  |
 | markup | gui | 0.1.0 | оригинал — modules/gui/lib/markup | in_progress | да |  |
 | fontgate | images | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | microimg | images | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |

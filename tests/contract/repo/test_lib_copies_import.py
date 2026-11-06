@@ -8,7 +8,9 @@
 колонке 3.11 до стенда.
 
 Импорт — в дочернем процессе и под служебными именами пакетов: имя `modules.<модуль>…` в процессе тестов занимают
-стенды (правило «один модуль — одна папка на процесс»), а импорт либы может оставить свои ленивые кеши."""
+стенды (правило «один модуль — одна папка на процесс»), а импорт либы может оставить свои ленивые кеши. Папка `lib/`
+модуля — в пути импорта: либа, которая берёт соседнюю либу того же модуля (`micro3d_masks` → `micro3d`), находит её
+по короткому имени, как в песочнице скриптов."""
 import os
 import sys
 import unittest
@@ -22,6 +24,9 @@ import importlib.util, os, sys, traceback
 failed = []
 for number, folder in enumerate(sys.argv[1:]):
     name = '_lib_copy_probe_%d' % number
+    lib_dir = os.path.dirname(folder)
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)     # соседние либы того же модуля — по короткому имени, как в песочнице
     try:
         spec = importlib.util.spec_from_file_location(name, os.path.join(folder, '__init__.py'),
                                                       submodule_search_locations=[folder])

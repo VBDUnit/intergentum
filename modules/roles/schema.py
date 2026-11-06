@@ -57,12 +57,6 @@ class GrantsChangedSettings:
 
 
 @dataclasses.dataclass
-class GcSettings:
-    tick_min: int = 10
-    suspects_threshold: int = 64
-
-
-@dataclasses.dataclass
 class RolesSettings:
     scan: ScanSettings = dataclasses.field(default_factory=ScanSettings)
     search: SearchSettings = dataclasses.field(default_factory=SearchSettings)
@@ -73,4 +67,3 @@ class RolesSettings:
     descriptions: DescriptionsSettings = dataclasses.field(default_factory=DescriptionsSettings)
     render: RenderSettings = dataclasses.field(default_factory=RenderSettings)
     grants_changed: GrantsChangedSettings = dataclasses.field(default_factory=GrantsChangedSettings)
-    gc: GcSettings = dataclasses.field(default_factory=GcSettings)
