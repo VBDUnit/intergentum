@@ -217,7 +217,7 @@ CREATE_DEST = or_empty(all_of(*PATH_FORM, f'assert: path.ext_in\nlist: "{ARCHIVE
 MSG = {'target_activity_id': 'assert: activity.is_ancestor_of_caller\n', 'text': TEXT(1, 19920),
        'chunks': CHUNKS(16, 0, 2147483647), 'variants': VARIANTS(9, 205)}
 PARENT = {'agents': FLAG, 'tools': FLAG}
-FINISH = {'answer': TEXT(1, 92050)}
+FINISH = {'answer': TEXT(1, 92050), 'attachments': CHUNKS(16, 0, ARCHIVE_MAX, at_least=1)}
 
 LOOK = (
     ('archive_list', {'archive_path': ARCHIVE, 'password': PASSWORD, 'recursive': FLAG}),

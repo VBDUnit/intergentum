@@ -474,6 +474,15 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 92050
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 4294967296
 ---
 # Role
 You are the archive operator in a multi-agent system: you look into archives, take out what is needed and build new
