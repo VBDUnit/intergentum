@@ -186,3 +186,15 @@ def numbered(lines, first_number, numbers=True):
         return '\n'.join(clean)
     width = max(NUMBER_WIDTH, len(str(first_number + len(clean) - 1)))
     return '\n'.join(f'{first_number + index:>{width}}{NUMBER_ARROW}{line}' for index, line in enumerate(clean))
+
+
+async def make_parent(located):
+    """Недостающие родительские папки нового пути (`NEW_WITH_PARENTS`): права на каждую уже проверены при поиске."""
+    if located.make_parent is not None:
+        await run(act_names.FS_DIR_CREATE_ACT_NAME, located.make_parent, True)
+
+
+def parent_note(located):
+    """Строка квитанции о созданной папке, иначе `None`."""
+    return texts.text('parent_created', path=located.make_parent) if located.make_parent is not None else None
+

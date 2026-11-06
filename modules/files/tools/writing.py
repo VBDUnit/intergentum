@@ -32,9 +32,10 @@ def _line_count(text):
 async def write_file(path, text=None, content=None, expect=None, encoding=None, format=None):
     form = as_format(format)
     text = await _new_text(text, content)
-    located = await pathing.locate_async(path, pathing.NEW, 'path')
+    located = await pathing.locate_async(path, pathing.NEW_WITH_PARENTS, 'path')
     target = located.path
     async with locked(target):
+        await textfile.make_parent(located)
         found = await textfile.info(target)
         textfile.check_expect(target, found, expect)
         if found is not None and found.is_dir:
@@ -48,7 +49,8 @@ async def write_file(path, text=None, content=None, expect=None, encoding=None, 
             written = await textfile.info(target)
             return data_answer(located, stamp=textfile.stamp(written, target), size=written.size,
                                modified=textfile.moment(written.modified))
-    return texts.text('written', path=target, lines=_line_count(text), size=len(data), codec=codec)
+    return joined(textfile.parent_note(located), texts.text('written', path=target, lines=_line_count(text), size=len(data),
+                                                   codec=codec))
 
 
 async def _new_text(text, content):
@@ -307,10 +309,11 @@ def _section():
 def descriptors():
     path = argument('path', PATH_RU, PATH_EN)
     return (
-        tool(write_file, GROUP_WRITING, 'Перезаписать текстовый файл целиком (нет — создать). Существующий '
-             'пишется в своей кодировке, с его BOM и переводами строк. Для правки куска — edit_file.',
-             'Overwrite a whole text file (create it when missing). An existing file keeps its encoding, BOM and '
-             'line breaks. To change a piece — edit_file.',
+        tool(write_file, GROUP_WRITING, 'Перезаписать текстовый файл целиком (нет — создать, с недостающими '
+             'папками пути). Существующий пишется в своей кодировке, с его BOM и переводами строк. Для правки куска '
+             '— edit_file.',
+             'Overwrite a whole text file (create it when missing, together with missing folders of the path). An '
+             'existing file keeps its encoding, BOM and line breaks. To change a piece — edit_file.',
              (path, argument('text', 'новое содержимое (или content)', 'new content (or content)', optional=True),
               argument('content', 'или новое содержимое одним чанком: текстовым либо байтами UTF-8',
                        'or the new content as one chunk: a text chunk or UTF-8 bytes', optional=True, kind='chunks'),

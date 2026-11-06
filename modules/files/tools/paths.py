@@ -29,6 +29,9 @@ from sync.threads import run_blocking
 READ = 'read'
 EXISTING = 'existing'
 NEW = 'new'
+#: Новый путь, недостающие родительские папки создаёт тул (`write_file`, `write_binary_file`): каждая создаваемая папка
+#: сама проходит проверку права вызвавшего — нет права на папку, нет и папки (ошибка «папки нет», как у `NEW`).
+NEW_WITH_PARENTS = 'new_with_parents'
 RECOGNIZER = 'recognizer'
 RECOGNIZER_CHECK = 'recognizer_check_tool_call'
 SETTINGS_FILE = 'settings.toml'
@@ -39,6 +42,8 @@ class Located:
     """Путь цели и отчёт о нечётком попадании (`None` — путь как дан)."""
     path: str
     note: str | None = None
+    #: Недостающая родительская папка, которую тул создаст перед записью (`NEW_WITH_PARENTS`), иначе `None`.
+    make_parent: str | None = None
 
 
 def _act(name):
@@ -207,12 +212,14 @@ def locate(text, mode, argument=None):
 
 def _locate(text, mode, argument):
     path = canonical(text)
-    if mode == NEW:
+    if mode in (NEW, NEW_WITH_PARENTS):
         root, parts = api.split_path(path)
         if len(parts) > 1:
             parent = api.join_path(root, parts[:-1])
             found = info(parent)
             if found is None:
+                if mode == NEW_WITH_PARENTS and _parents_allowed(root, parts[:-1], argument):
+                    return Located(path, make_parent=parent)
                 grand_root, grand_parts = api.split_path(parent)
                 names = _names(api.join_path(grand_root, grand_parts[:-1]), dirs_only=True)
                 raise _similar_text('no_parent', parent, _pick(grand_parts[-1], names).similar if grand_parts else ())
@@ -225,6 +232,21 @@ def _locate(text, mode, argument):
     if located.note is not None and argument is not None:
         canonical(located.path)                     # подставленный путь — те же проверки, что у агентова
     return located
+
+
+def _parents_allowed(root, folders, argument):
+    """Можно ли создать недостающие папки пути `folders`: первая существующая снизу — папка, а каждая недостающая
+    проходит проверку права вызвавшего, как если бы путём была она (тот же суд, что у подставленного пути)."""
+    for depth in range(len(folders), 0, -1):
+        folder = api.join_path(root, folders[:depth])
+        found = info(folder)
+        if found is not None:
+            if not found.is_dir:
+                raise refuse('not_a_dir', path=folder)
+            return True
+        if not allowed_by_rights(argument, folder):
+            return False
+    return True
 
 
 async def locate_async(text, mode, argument=None):

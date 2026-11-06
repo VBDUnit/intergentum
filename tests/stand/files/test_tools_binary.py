@@ -62,6 +62,15 @@ class BinaryTest(ToolsCase):
                               content=(self.chunk(b'a'), self.chunk(b'b')))
         self.assertIn('2', two)
 
+    async def test_write_binary_creates_folders_and_answers_text(self):
+        answer = await self.call('write_binary_file', path=self.rel('out/deep/w.bin'), content=(self.chunk(DATA),))
+        self.assertEqual(self.read('out/deep/w.bin'), DATA)
+        self.assertIn('out/deep', answer)
+        self.assertIn(str(len(DATA)), answer)
+        again = await self.call('write_binary_file', path=self.rel('out/deep/w.bin'), content=(self.chunk(b'xy'),))
+        self.assertIn('w.bin', again)
+        self.assertIn('2', again)
+
     async def test_edit_in_place_and_resize(self):
         self.put('e.bin', b'0123456789')
         await self.call('edit_binary_file', path=self.rel('e.bin'), offset='2', content=(self.chunk(b'AB'),))
