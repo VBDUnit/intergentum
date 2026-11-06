@@ -467,9 +467,13 @@ NOT_FEED_EN = ' Message attachments (/mnt/feed, /mnt/temp, /mnt/results) are not
 NODE_SHELL_FULL = dict(
     name='command_node_shell_full',
     description=_description('Узел графа с командой настоящей системной оболочки: полный доступ к машине; письмо — на '
-                             'вход команде, ответ — её вывод.' + NOT_FEED_RU,
+                             'вход команде, ответ — её вывод. Не рекомендуется: нужна одна программа — '
+                             'command_node_process (без оболочки; право на него ограничивает саму программу).'
+                             + NOT_FEED_RU,
                              'A graph node with a command of the real system shell: full access to the machine; the '
-                             'letter goes to the command input, the answer is its output.' + NOT_FEED_EN),
+                             'letter goes to the command input, the answer is its output. Not recommended: for one '
+                             'program use command_node_process (no shell; a right on it can limit the program itself).'
+                             + NOT_FEED_EN),
     arguments=(COMMAND, REPLY_ARGUMENT, DESCRIPTION_ARGUMENT), **COMMON)
 NODE_PROCESS = dict(
     name='command_node_process',

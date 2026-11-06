@@ -15,16 +15,15 @@ import math
 from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
-from kernel.multimodal import EXECUTION_POOL_ONLY, Converter, Field, Generator, Schema
+from kernel.multimodal import EXECUTION_POOL_ONLY, Converter, EffectorInputError, Field, Generator, Schema
 from modules.graphics3d import formats, rawimage
 from modules.graphics3d.effectors.common import (CODEC_COST, CODEC_DURATION, HEAD_DURATION, Micro3dSession,
-                                                 SceneError, body, find_node, limits,
+                                                 body, find_node, limits,
                                                  multiplier_field)
 from modules.graphics3d.effectors.views import MANIFEST_KEY, lib_axes, scene_of
 from modules.graphics3d.lib import micro3d
 from modules.graphics3d.lib import micro3d_masks as masks
 from modules.graphics3d.lib.micro3d.io.m3d import decode_m3d, encode_m3d
-from modules.graphics3d.lib.micro3d.core.errors import DecodeError as _CodecDecodeError
 
 #: Что размечать (имена тула — заглавными, как у Blender; арх §7.5) → разметка либы.
 LEVELS = ('SURFACE', 'POLYGON', 'OBJECT', 'MATERIAL')
@@ -49,7 +48,7 @@ def find_camera(scene, name):
         if node.name == name:
             return node
     known = ', '.join(sorted(node.name for node in cameras)) or 'none'
-    raise SceneError(f'no camera named {name!r} in the scene; cameras: {known}')
+    raise EffectorInputError(f'no camera named {name!r} in the scene; cameras: {known}')
 
 
 def manifest_entries(frames):
@@ -80,7 +79,7 @@ class NewSceneSession(Micro3dSession):
     async def run(self, input, parameters, caught):
         unit = float(input['unit'])
         if not math.isfinite(unit) or unit <= 0:
-            raise SceneError(f'unit is metres per scene unit, a number above zero; got {input["unit"]!r}')
+            raise EffectorInputError(f'unit is metres per scene unit, a number above zero; got {input["unit"]!r}')
         scene = micro3d.Scene()
         masks.container(scene)
         scene.unit = unit
@@ -93,11 +92,8 @@ class ViewportSession(Micro3dSession):
     async def run(self, input, parameters, caught):
         level = str(parameters['level']).upper()
         if level not in LEVELS:
-            raise SceneError(f'level is one of {", ".join(LEVELS)}; got {parameters["level"]!r}')
-        try:
-            scene = scene_of(await body(input), input.type_hint, parameters)
-        except _CodecDecodeError as error:
-            raise SceneError(f'the scene file does not read: {error}') from error
+            raise EffectorInputError(f'level is one of {", ".join(LEVELS)}; got {parameters["level"]!r}')
+        scene = scene_of(await body(input), input.type_hint, parameters)
         width, height = int(parameters['width']), int(parameters['height'])
         view, camera = str(parameters['view'] or ''), str(parameters['camera'] or '')
         mode = _mode(level)
@@ -110,7 +106,7 @@ class ViewportSession(Micro3dSession):
             else:
                 name = view or DEFAULT_VIEW
                 if name not in masks.VIEWS:
-                    raise SceneError(f'unknown view {name!r}; views: {", ".join(masks.VIEWS)}')
+                    raise EffectorInputError(f'unknown view {name!r}; views: {", ".join(masks.VIEWS)}')
                 result = micro3d.render_views(scene, views=masks.view_set([name]), mode=mode, width=width,
                                               height=height, renderer='projection', lighting='default')
                 picture, frames = result.collage, tuple(result.frames.values())
@@ -136,14 +132,11 @@ class TextSession(Micro3dSession):
         data = await body(input)
         fmt = formats.BY_HINT.get(input.type_hint)
         report = None
-        try:
-            if fmt is None or fmt is formats.M3D:
-                scene = decode_m3d(data, limits=limits(parameters)).scene
-            else:
-                scene = micro3d.Scene(limits=limits(parameters))
-                _, report = masks.import_file(scene, data, fmt.lib, container=masks.container(scene))
-        except _CodecDecodeError as error:
-            raise SceneError(f'the scene file does not read: {error}') from error
+        if fmt is None or fmt is formats.M3D:
+            scene = decode_m3d(data, limits=limits(parameters)).scene
+        else:
+            scene = micro3d.Scene(limits=limits(parameters))
+            _, report = masks.import_file(scene, data, fmt.lib, container=masks.container(scene))
         cont = masks.container(scene, create=False)
         name = str(parameters['node'] or '')
         node = find_node(scene, cont, name) if name else None

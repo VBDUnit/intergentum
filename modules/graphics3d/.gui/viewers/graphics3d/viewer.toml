@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Просмотрщик 3D-сцены (арх graphics3d §6.4): страница либы micro3d (`viewer_html()`, WebGL2 без библиотек) вертит и
+# рисует снимок сцены — то же сырьё, что у рендеров либы. Бекенд — публичная функция модуля `render_scene_view`:
+# `glb` — снимок, `png` — картинка без WebGL2. Мост `bridge.js` — язык, тема, состояние, геометрия слота.
+name = "scene_viewer"
+types = [
+    "model/x-m3d", "model/gltf-binary", "model/gltf+json", "model/obj", "model/stl", "model/ply", "model/3mf",
+    "application/x-3ds", "image/vnd.dxf",
+]
+backend = "render_scene_view"
+scripts = ["bridge.js"]
+
+[options]
+interactive = true
+# Колесо мыши над лентой прокручивает ленту, вне её — зумит граф (решение владельца 06.11): кадр его себе не берёт.
+wants_wheel = false
