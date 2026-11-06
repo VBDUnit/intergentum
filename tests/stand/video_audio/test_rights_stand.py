@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Права роли модуля видео и звука (`.roles/operator.md`) — настоящие ограничения (решение владельца 02.11:
-«безобидных аргументов не бывает»; генератор раздела `tools:` — `tools/rights_trees/video_audio.py`, потолки —
-`modules/video_audio/limits.py`).
+"""Права тулов модуля видео и звука — настоящие ограничения (решение владельца 02.11: «безобидных аргументов не
+бывает»; генератор раздела `tools:` — `tools/rights_trees/video_audio.py`, потолки — `modules/video_audio/limits.py`).
+В блоки `tool-grants` навыков `video-audio-*` их переносит генератор навыков (сверка — `tools/rights_trees/skills.py
+--check`); ролей модуль не держит (роли-операторы сняты 06.11).
 
 Стенд — настоящее ядро с модулем файлов (утверждения `path.*`) и модулем видео и звука (утверждения `audio.*`,
 `video.*`), без подмен:
-- раздел `tools:` роли совпадает с выводом генератора; `const.true` нет; права — ровно на тулы, которые есть в системе,
+- `const.true` нет; права — ровно на тулы, которые есть в системе,
   и ровно на их аргументы (ни одного без ограничения, ни одного лишнего);
 - каждое ограничение загружается строго (как его загрузит распознаватель);
 - по каждому аргументу — не меньше пяти легитимных значений проходят, не меньше пяти нелегитимных отвергаются (у закрытых
@@ -35,7 +36,6 @@ from tests.stand.video_audio._support import GOLDEN
 
 MODULE = 'video_audio'
 COPIES = (MODULE, 'files')
-ROLE = os.path.join(ROOT, 'modules', MODULE, '.roles', 'operator.md')
 HEAD = 4096
 CONVENTION = ('get_alive_parent_id', 'send_message', 'finish_task')
 _SET = []
@@ -68,9 +68,9 @@ def generator():
 
 
 def role_rights():
-    with open(ROLE, encoding='utf-8') as stream:
-        text = stream.read()
-    return text, loads(text.split('\n---', 1)[0][3:])[0]['tools']
+    """Права тулов модуля — вывод генератора."""
+    text = generator().section()
+    return text, loads(text)[0]['tools']
 
 
 LONG = 'x' * 4400
@@ -170,7 +170,7 @@ CASES = {
 #: Закрытые перечни, где законных значений меньше пяти по построению: пропускаются все — список целиком.
 CLOSED = {'format', 'channels', 'as', 'wave', 'profile', 'extract_format'}
 #: (тул, аргумент) → вид; нет — вид по имени аргумента.
-KIND = {('audio_concat', 'audio'): 'audios', ('audio_merge', 'audio'): 'audios', ('audio_concat', 'path'): 'paths',
+KIND = {('finish_task', 'attachments'): 'chunks', ('audio_concat', 'audio'): 'audios', ('audio_merge', 'audio'): 'audios', ('audio_concat', 'path'): 'paths',
         ('audio_merge', 'path'): 'paths', ('audio_delete_fragment', 'from'): 'audio_time',
         ('audio_delete_fragment', 'length'): 'audio_time_opt', ('video_frame', 'at'): 'video_time',
         ('audio_gain', 'db'): 'gain_db', ('audio_generate', 'db'): 'tone_db', ('audio_generate', 'frequency'): 'tone_hz',
@@ -297,10 +297,8 @@ class RightsStand(ToolsAsyncContractCase):
 
     # --- тесты ---
 
-    async def test_role_is_the_generator_output(self):
+    async def test_generator_output_is_sane(self):
         text, rights = role_rights()
-        self.assertEqual(generator().render(text), text, 'роль разошлась с генератором: tools/rights_trees/video_audio.py '
-                                                         '--write')
         self.assertNotIn('const.true', text)
         self.assertEqual(len(rights), 27)
 

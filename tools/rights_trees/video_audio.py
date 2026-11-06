@@ -1,18 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Генератор прав роли модуля видео и звука (`modules/video_audio/.roles/operator.md`, раздел `tools:`): настоящие
+"""Деревья прав тулов модуля видео и звука (секция `tools:` для блока `tool-grants` навыков `video-audio-*`; пишет их
+генератор навыков `tools/rights_trees/skills.py`, ролей модуль не держит): настоящие
 ограничения каждого аргумента (решение владельца 02.11 «безобидных аргументов не бывает»; гайд сессии контент-модулей,
 шаблоны навыка `roles` §4а). Числа — из таблицы потолков модуля `modules/video_audio/limits.py`; предел кадров за вызов — умолчание настройки
 `[frames].max_per_call` (схема `modules/video_audio/schema.py`).
 
 Деревья строятся структурой (словари и списки) и печатаются блочным YAML движка утверждений: строки, которые прочитались
-бы не строкой или не тем текстом, — в двойных кавычках с экранированием (`\\x00`, `\\u2028`). Раздел `tools:` роли —
-вывод генератора без ручной правки; проза роли (после второго `---`) и шапка до `tools:` не трогаются.
+бы не строкой или не тем текстом, — в двойных кавычках с экранированием (`\\x00`, `\\u2028`).
 
-Запуск (из корня репозитория):
-    python tools/rights_trees/video_audio.py           — напечатать раздел `tools:`;
-    python tools/rights_trees/video_audio.py --write   — записать его в роль;
-    python tools/rights_trees/video_audio.py --check   — код выхода 1, если роль разошлась с генератором."""
+Запуск (из корня репозитория): `python tools/rights_trees/video_audio.py` — напечатать раздел `tools:`."""
 import os
 import re
 import sys
@@ -30,7 +27,6 @@ from modules.video_audio.schema import FramesSettings  # noqa: E402
 #: список времён право держит на умолчании; опустил — лишнее отказывает тело текстом.
 FRAMES_PER_CALL = FramesSettings().max_per_call
 
-ROLE = os.path.join(ROOT, 'modules', 'video_audio', '.roles', 'operator.md')
 
 # --- печать дерева ---
 
@@ -368,12 +364,12 @@ RIGHTS = (
     ('get_alive_parent_id', {'agents': FLAG, 'tools': FLAG}),
     ('send_message', {'target_activity_id': node('activity.is_ancestor_of_caller'), 'text': TEXT_MESSAGE,
                       'chunks': CHUNKS_MESSAGE, 'variants': VARIANTS}),
-    ('finish_task', {'answer': ANSWER}),
+    ('finish_task', {'answer': ANSWER, 'attachments': CHUNKS_MESSAGE}),
 )
 
 
 def section():
-    """Раздел `tools:` роли."""
+    """Раздел `tools:` (лестницу и итог генератор навыков отбрасывает)."""
     lines = ['tools:']
     for tool, arguments in RIGHTS:
         lines += [f'  - tool: {tool}', '    arguments:']
@@ -388,23 +384,7 @@ def trees():
     return [(tool, name, dump(tree)) for tool, arguments in RIGHTS for name, tree in arguments.items()]
 
 
-def render(text):
-    """Роль с новым разделом `tools:` (шапка до него и проза после `---` — как были)."""
-    head, rest = text.split('\ntools:\n', 1)
-    _old, tail = rest.split('\n---\n', 1)
-    return head + '\n' + section() + '---\n' + tail
-
-
 def main(argv):
-    with open(ROLE, encoding='utf-8') as stream:
-        text = stream.read()
-    made = render(text)
-    if '--write' in argv:
-        with open(ROLE, 'w', encoding='utf-8') as stream:
-            stream.write(made)
-        return 0
-    if '--check' in argv:
-        return 0 if made == text else 1
     sys.stdout.write(section())
     return 0
 

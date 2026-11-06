@@ -9,13 +9,13 @@
 | Глобальные переменные ядерного сегмента | 5 |
 | Акты внешнего взаимодействия | 151 |
 | Утверждения | 270 |
-| Эффекторы | 102 |
+| Эффекторы | 104 |
 | Тулы | 309 |
 | События смысловые | 44 |
 | События производные | 173 |
 | События модулей | 26 |
 | Ключи меты | 105 |
-| Настройки | 582 |
+| Настройки | 584 |
 | Оповещения | 243 |
 | Модули | 45 |
 | **Конфликты** | **47** |
@@ -951,6 +951,8 @@ _конвенция имени ждёт вердикта — обе формы �
 | `converter_model_render` | docs_ru/canon/architecture/modules/architecture_module_graphics3d.md | — |  |
 | `converter_model_svg` | docs_ru/canon/architecture/modules/architecture_module_graphics3d.md | — |  |
 | `converter_model_text` | docs_ru/canon/architecture/modules/architecture_module_graphics3d.md | — |  |
+| `converter_model_view` | docs_ru/canon/architecture/modules/architecture_module_graphics3d.md | — |  |
+| `converter_model_view_image` | docs_ru/canon/architecture/modules/architecture_module_graphics3d.md | — |  |
 | `converter_model_views` | docs_ru/canon/architecture/modules/architecture_module_graphics3d.md | — |  |
 | `converter_pack_bzip2` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
 | `converter_pack_gzip` | docs_ru/canon/architecture/modules/architecture_module_archives.md | — |  |
@@ -2270,8 +2272,10 @@ _из §13 арх-доков модулей_
 | `vdisks.max_total_per_process` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `vdisks.startup` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `vdisks.watch_generation_ms` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
+| `viewer.bake_size` | docs_ru/canon/architecture/modules/architecture_module_graphics3d.md | — |  |
 | `viewer.cache_bytes` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `viewer.call_timeout_s` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
+| `viewer.width` | docs_ru/canon/architecture/modules/architecture_module_graphics3d.md | — |  |
 | `viewport.max_size` | docs_ru/canon/architecture/modules/architecture_module_graphics3d.md | — |  |
 | `views.<имя>.*` | docs_ru/canon/architecture/modules/architecture_module_budget_control.md | — | семейство |
 | `views.size` | docs_ru/canon/architecture/modules/architecture_module_graphics3d.md | — |  |

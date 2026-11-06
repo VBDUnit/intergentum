@@ -43,6 +43,8 @@ FILE_READ = act_names.async_twin(act_names.FS_FILE_READ_ACT_NAME)
 FILE_INFO = act_names.async_twin(act_names.FS_FILE_INFO_ACT_NAME)
 #: Ключ корня рабочей папки в `state.TREE_ROOTS`; корни дисков — по точке монтирования.
 WORKDIR_KEY = ':working_dir'
+#: Платформы (`state.PLATFORM`), где имена файлов по умолчанию без различения регистра.
+FOLD_CASE_PLATFORMS = frozenset(('win32', 'darwin'))
 RESCAN = 'rescan'
 RENAMED = 'renamed'
 #: Ожидание начала наблюдения перед первым обходом корня: квант и их число (до ~10 с).
@@ -129,12 +131,17 @@ def _parts(relative):
 def _relative(root, path):
     """Путь события → кортеж имён от корня; путь вне корня — `None`."""
     base = root.watcher.path if root.watcher is not None else root.path
+    fold = fold_case()
     for prefix in {base, root.path}:
         trimmed = prefix.rstrip('/\\')
-        if path == prefix or path == trimmed:
+        head = path[:len(trimmed)]
+        if not ((head.casefold() == trimmed.casefold()) if fold else head == trimmed):
+            continue
+        rest = path[len(trimmed):]
+        if rest in ('', '/', '\\'):
             return ()
-        if path.startswith(trimmed + '/') or path.startswith(trimmed + os.sep):
-            return _parts(path[len(trimmed) + 1:])
+        if rest[0] in ('/', os.sep):
+            return _parts(rest[1:])
     return None
 
 
@@ -177,11 +184,15 @@ def entry_id_of(path):
     if not running():
         return None
     wanted = path.replace('\\', '/').rstrip('/')
+    fold = fold_case()
     for root in state.TREE_ROOTS.values_snapshot():
         base = root.path.replace('\\', '/').rstrip('/')
-        if wanted == base:
-            return root.node
-        if wanted.startswith(base + '/'):
+        head = wanted[:len(base)]
+        if (head.casefold() == base.casefold()) if fold else head == base:
+            if len(wanted) == len(base):
+                return root.node
+            if wanted[len(base)] != '/':
+                continue
             return state.TREE.resolve(root.node, _parts(wanted[len(base) + 1:]))
     return None
 
@@ -200,7 +211,12 @@ def wanted_roots():
 def create_model():
     settings = state.SETTINGS.snapshot_tree
     return tree_model.TreeModel(settings.budget_bytes, settings.max_entries, settings.journal_limit,
-                                settings.context_idle_sec)
+                                settings.context_idle_sec, fold_case=fold_case())
+
+
+def fold_case():
+    """Имена файлов на этой машине без различения регистра (Windows; macOS — по умолчанию; письмо gui 06.11)."""
+    return state.PLATFORM in FOLD_CASE_PLATFORMS
 
 
 def _announce(cut):
@@ -511,12 +527,24 @@ async def _look(root, parts):
         state.TREE.remove(parent, parts[-1])
         return
     kind = tree_model.DIR if info.is_dir else tree_model.FILE if info.is_file else tree_model.LINK
+    if fold_case():                                     # имя записи — с диска, а не из пути события
+        parts = parts[:-1] + (await _disk_name(root, parts),)
     known = state.TREE.child(parent, parts[-1])
     was_dir = known is not None and state.TREE.kind_of(known) == tree_model.DIR
     node_id = state.TREE.put(parent, parts[-1], kind, 0 if info.is_dir else info.size, _micros(info.created),
                              _micros(info.modified), entry_flags(parts[-1], info.mode))
     if node_id is not None and kind == tree_model.DIR and not was_dir:
         await _scan(root, node_id, parts)               # папку могли перенести внутрь целиком — её содержимое
+
+
+async def _disk_name(root, parts):
+    """Настоящее имя последнего компонента пути по листингу его папки: файловая система без различения регистра
+    принимает путь в любом регистре, а в дереве должно стоять имя, как оно на диске. Не нашлось — имя из пути."""
+    wanted = parts[-1].casefold()
+    for entry in await _list(root, _join(root, parts[:-1])) or ():
+        if entry.name.casefold() == wanted:
+            return entry.name
+    return parts[-1]
 
 
 def _is_mark_file(root, parts):

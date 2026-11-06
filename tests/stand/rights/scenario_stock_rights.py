@@ -28,7 +28,8 @@ from tests.base import ROOT
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase
 
 #: Файлы прав ролей своих модулей (от `modules/`): каждое ограничение — настоящее.
-FILES = ('roles/.roles/concierge.md', 'roles/.roles/skill_author.md')
+FILES = ('roles/.roles/concierge.md', 'roles/.roles/skill_author.md', 'roles/.roles/worker.md',
+         'roles/.roles/reviewer.md')
 #: Права окна интерфейса своих модулей: человеку в окне можно всё (решение владельца 03.11) — `const.true` везде.
 WINDOW_FILES = ('roles/.gui/rights/roles.yaml', 'skills/.gui/rights/skills.yaml', 'compress/.gui/rights/compress.yaml',
                 'basic_tools/.gui/rights/settings.yaml', 'files/.gui/rights/files.yaml')
@@ -58,19 +59,21 @@ def _link(first, second, direction='both'):
 
 SELF = '{{self}}'
 GRAPHS_OK = [
-    _graph([_agent('writer', 'documents.operator')], [_link(SELF, 'writer')]),
+    _graph([_agent('writer', 'worker')], [_link(SELF, 'writer')]),
     _graph([_agent('writer'), _program('length')], [_link(SELF, 'writer'), _link('writer', 'length')]),
-    _graph([_agent('a', 'images.operator', 'archives.operator'), _program('p', 'script_node_python')],
+    _graph([_agent('a', 'reviewer', 'worker'), _program('p', 'script_node_python')],
            [_link(SELF, 'a'), _link('a', 'p')]),
     _graph([_agent(f'n{i}') for i in range(16)], [_link(SELF, 'n0')] + [_link(f'n{i}', f'n{i + 1}') for i in range(15)]),
-    _graph([_agent('w', 'skill_author'), _agent('r', 'images.viewer')],
+    _graph([_agent('w', 'universal_access.research.tiny'), _agent('r', 'reviewer')],
            [_link(SELF, 'w', 'forward'), _link('w', 'r'), _link('r', SELF, 'forward')]),
 ]
 GRAPHS_BAD = [
     _graph([_agent('w'), _program('p', 'script_node_python_full')], [_link(SELF, 'w'), _link('w', 'p')]),
     _graph([_agent('w', 'concierge')], [_link(SELF, 'w')]),
     _graph([_agent('w', 'Concierge')], [_link(SELF, 'w')]),
-    _graph([_agent('w', 'documents.operator', 'concierge')], [_link(SELF, 'w')]),
+    _graph([_agent('w', 'worker', 'concierge')], [_link(SELF, 'w')]),
+    _graph([_agent('w', 'documents.operator')], [_link(SELF, 'w')]),
+    _graph([_agent('w', 'skill_author')], [_link(SELF, 'w')]),
     _graph([_agent('w'), _program('p'), _program('q')], [_link(SELF, 'w'), _link('w', 'p'), _link('p', 'q')]),
     _graph([_agent(f'n{i}') for i in range(17)], [_link(SELF, 'n0')]),
     'nodes: []\nlinks: []\n',
@@ -93,6 +96,27 @@ CASES = {
                          '\n'.join(['y' * 205] * 9)],
                         ['\n'.join('abcdefghij'), 'x' * 206, '', _many(1992), 'x' * 2000]),
     ('*', 'flag'): (['true', 'false', 'TRUE', 'False', 'fAlSe'], ['yes', '1', 'да', ' true', 'truee', '']),
+    # Базовые двери worker / reviewer (раскладка 06.11): calculate, run_python без фасадов, run_shell_command с patch.
+    ('*', 'expression'): (['2 + 2', 'sum(range(10))', 'x' * 4000, 'a\nb', '1'],
+                          ['', 'x' * 4001, 'x' * 92050, LONG * 10, 'y' * 5000]),
+    ('*', 'script'): (['print(1)', 'def f():\n    return 1\nf()', 'x' * 60000, 'a\nb', '1'],
+                      ['', 'x' * 60001, 'x' * 199205, 'y' * 70000, 'z' * 100000]),
+    ('*', 'packages'): ([], ['Pillow', 'x', '', 'Pillow; PyAV', 'a']),
+    ('*', 'inputs'): (['', 'x: 21', 'a: 1\nb: 2', 'x' * 20000, 'name: value'],
+                      ['x' * 20001, 'x' * 92050, LONG * 10, 'y' * 30000, 'z' * 50000]),
+    ('*', 'paths'): (['out r', 'out/r.txt w', 'a.txt rw', '@workdir/out r', 'out r\nin w'],
+                     ['/etc r', 'out', 'out x', '../x r', 'out r w', '', 'a b r', '/etc/passwd rw']),
+    ('reviewer', 'paths'): (['out r', '@workdir/x r', 'a.txt r', 'docs/a r', 'out r\nx r'],
+                            ['out w', 'out rw', '/etc r', 'out', '', '../x r']),
+    ('*', 'line'): (['patch -p1 < a.diff', 'echo 1', 'x' * 4000, 'a\nb', 'ls'],
+                    ['', 'x' * 4001, 'x' * 92050, LONG * 10, 'y' * 5000]),
+    ('*', 'commands'): (['', 'patch', 'patch,patch', 'PATCH', 'patch, patch'],
+                        ['convert', 'patch,convert', 'patch convert', 'rm', 'ffmpeg']),
+    ('*', 'attachments'): (['@chunk', '@chunks2', '@chunks16', '@chunk_empty', '@chunk_binary'],
+                           ['@chunks17', '@chunks92', '', 'abc', '@chunks0']),
+    ('worker', 'role'): (['reviewer', 'universal_access.research.tiny', 'universal_access.research.medium',
+                          'universal_access.research.large', 'Reviewer'],
+                         ['worker', 'concierge', 'skill_author', 'documents.operator', '']),
     ('*', 'answer'): (['Готово: файл report.md', 'x' * 50000, 'x' * 92050, '| a | b |\n|---|---|', 'Done.'],
                       ['', 'x' * 92051, 'x' * 199205, LONG * 30, 'y' * 100000]),
     ('*', 'wait_ack_sec'): (['1', '30', '92', '205', '300', '0300'],
@@ -100,10 +124,12 @@ CASES = {
     ('*', 'max_generations'): (['1', '2', '5', '9', '09'], ['0', '10', 'inf', '0.5', '-1', '', '2 ']),
     ('*', 'question'): (['Какой формат?', 'Файл 1992 строк — делить?', 'x' * 1992, 'а\nб', '?'],
                         ['', 'x' * 1993, 'x' * 19920, LONG, 'y' * 5000]),
-    ('concierge', 'role'): (['skill_author', 'documents.operator', 'images.operator', 'archives.viewer',
-                             'video_audio.operator', 'Skill_Author', 'a.b.c.d.e.f.g.h.i.j'],
-                            ['concierge', 'CONCIERGE', '/home/x/modules/roles/.roles/concierge.md', '../x', '', 'a b',
-                             'a..b', '.a', 'a.b.c.d.e.f.g.h.i.j.k']),
+    # Раскладка 05.11: консьерж создаёт роли из явного списка (worker, reviewer, skill_author, верхи исследования).
+    ('concierge', 'role'): (['worker', 'reviewer', 'skill_author', 'universal_access.research.tiny',
+                             'universal_access.research.medium', 'universal_access.research.large', 'Worker'],
+                            ['concierge', 'CONCIERGE', 'documents.operator', 'images.operator',
+                             'universal_access.research.large.searcher', '/home/x/modules/roles/.roles/concierge.md',
+                             '../x', '', 'a b', 'a.b.c.d.e.f.g.h.i.j']),
     ('*', 'task'): (['Нарисуй график.', '1. собери\n2. проверь', 'x' * 19920, 'see /mnt/feed/a.png', 'Fix it.'],
                     ['', 'x' * 19921, 'x' * 92050, LONG * 10, 'y' * 30000]),
     ('*', 'isolation'): (['local', 'process'], ['container', 'Local', 'PROCESS', ' local', '', 'remote']),
@@ -181,7 +207,7 @@ CASES = {
 }
 
 #: Закрытые перечни, где законных значений меньше пяти по построению: пропускаются все — список целиком.
-CLOSED = {'isolation', 'reminder_scope', 'reminder_operation', 'list_format', 'one_chunk'}
+CLOSED = {'isolation', 'reminder_scope', 'reminder_operation', 'list_format', 'one_chunk', 'packages'}
 
 #: (тул, аргумент) → ключ набора примеров; аргумента нет — ключ — его имя.
 KIND = {('create_agent', 'additional_roles'): 'role', ('create_agent_room', 'additional_roles'): 'role',
@@ -208,7 +234,9 @@ KIND = {('create_agent', 'additional_roles'): 'role', ('create_agent_room', 'add
         ('delete_file', 'recursive'): 'flag'}
 #: Уже ограниченные до разбора и не переписанные — проверяются своими тестами модулей.
 OWN_TESTS = {('send_message', 'target_activity_id'), ('send_message_interroom', 'target_activity_id'),
-             ('load_skill', 'skill_name')}
+             ('load_skill', 'skill_name'),
+             # вложения — с `uses: [role]` (корень — словарь): проверяет смоук `.claude/notes/smoke/run_rules.py` (t1)
+             ('create_agent', 'attachments')}
 
 
 #: Потолок аргументов тула и порог «широкого» (решение владельца 03.11).
@@ -231,7 +259,7 @@ def _plain(name):
 
 
 def _who(rel):
-    return 'concierge' if rel.endswith('concierge.md') else 'skill_author'
+    return os.path.splitext(os.path.basename(rel))[0]
 
 
 def _rights(path):
@@ -374,8 +402,8 @@ class StockRightsTest(SnapshotsAsyncContractCase):
                     with as_module('tester'):
                         tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(text, 'yaml', name=where,
                                                                                          strict=True)
-                    if (right['tool'], argument) in OWN_TESTS:
-                        continue
+                    if (right['tool'], argument) in OWN_TESTS or spec.get('uses'):
+                        continue  # с `uses` корень — словарь; такие деревья проверяет смоук (`.claude/notes/smoke`)
                     accept, reject = self.samples(who, right['tool'], argument)
                     if KIND.get((right['tool'], argument), argument) not in CLOSED:
                         self.assertGreaterEqual(len(accept), 5, where)

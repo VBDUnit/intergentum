@@ -1,17 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Права ролей модуля изображений (`.roles/viewer.md`, `.roles/operator.md`) — настоящие ограничения (решение владельца
-02.11: «безобидных аргументов не бывает»; числа — таблица потолков `modules/images/limits.py`, деревья — генератор
-`tools/rights_trees/images.py`).
+"""Права тулов модуля изображений, наборы `look` и `change` — настоящие ограничения (решение владельца 02.11:
+«безобидных аргументов не бывает»; числа — таблица потолков `modules/images/limits.py`, деревья — генератор
+`tools/rights_trees/images.py`). В блоки `tool-grants` навыков `images-*` их переносит генератор навыков (сверка —
+`tools/rights_trees/skills.py --check`); ролей модуль не держит (роли-операторы сняты 06.11).
 
-Стенд грузит модули, чьи тулы и утверждения стоят в правах ролей (images, basic_tools, inference, roles), и проверяет:
-- роли совпадают с выводом генератора (правка руками в обход генератора — провал);
+Стенд грузит модули, чьи тулы и утверждения стоят в правах (images, basic_tools, inference, roles), и проверяет:
 - права только на тулы, которые есть в системе (снятый `send_to_parent` — ложь модели);
 - `const.true` нет нигде, каждое ограничение загружается строго (как его загрузит распознаватель);
 - по каждому аргументу — не меньше пяти легитимных значений проходят, не меньше пяти нелегитимных отвергаются (закрытый
   перечень короче пяти — весь), края — по своей стороне границы;
 - умолчание необязательного аргумента тула проходит ограничение (проверяется то, что получит тул);
-- роли собираются модулем ролей без предупреждений о файле и о конвенции «вопросы вверх по лестнице».
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
@@ -34,7 +33,7 @@ from tests.base import ROOT
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase
 
 MODULES = ('images', 'basic_tools', 'inference', 'roles')
-ROLES = ('viewer', 'operator')
+ROLES = ('look', 'change')
 
 NAN_INF = ['nan', 'inf', '-inf', '1e400', 'NaN']
 SVG_TEXT = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>'
@@ -125,12 +124,12 @@ CASES = {
                '64x64+0+0@0.5;', ';'.join(['10x10+0+0'] * 64), '10x10+0+0@8'],
               ['', ';', '@0', '100x100+0+0@9', '100x100+0+0@inf', '100x100+0+0@@2', '10x10@2@3',
                ';'.join(['10x10+0+0'] * 65), 'abc', '10x10@-1', '100x100-5+0', '10x10+0+0@0']),
-    'size_operator': (['50%', '800x600', '800x600!', '800x600>', '800x600<', '800x600^', 'x100', '200x', '1600%',
+    'size_change': (['50%', '800x600', '800x600!', '800x600>', '800x600<', '800x600^', 'x100', '200x', '1600%',
                        '8192x8192'],
                       ['', '200', '0x600', '800x0', '0%', '1601%', '50.5%', 'inf%', '1e9%', '100000x100000!',
                        '8193x10', '800x600!!', '!800x600', '8!00x600', '800x600x5', '%50', '50%%', 'x', '800X600',
                        '800 x 600', '-1x100', 'nan%']),
-    'size_viewer': (['50%', '2048x', 'x1024', '4096x4096', '1600%', '1024x768>'],
+    'size_look': (['50%', '2048x', 'x1024', '4096x4096', '1600%', '1024x768>'],
                     ['4097x10', 'x5000', '8192x8192', '1601%', '200', 'inf%', '']),
     'vector_size': (['800x600', '512x', 'x512', '8192x8192', '1x1'],
                     ['500', '0x600', '800x600!', 'inf x 1', '9000x10', 'x', '', '800x600x1', 'nanx1']),
@@ -207,8 +206,9 @@ KIND = {
     ('*', 'get_alive_parent_id', 'tools'): 'flag',
     ('*', 'send_message', 'target_activity_id'): 'ancestor',
     ('*', 'send_message', 'chunks'): 'images_out',
-    ('viewer', 'image_resize', 'size'): 'size_viewer',
-    ('operator', 'image_resize', 'size'): 'size_operator',
+    ('*', 'finish_task', 'attachments'): 'images_out',
+    ('look', 'image_resize', 'size'): 'size_look',
+    ('change', 'image_resize', 'size'): 'size_change',
     **{('*', 'image_curves', channel): 'curve' for channel in 'rgb'},
     **{('*', tool, 'image'): 'raster' for tool in ('image_crop', 'image_crop_multi', 'image_rotate', 'image_resize',
                                                      'image_sample_colors', 'image_curves', 'image_draw_shape',
@@ -234,10 +234,8 @@ SHAPE_CASES = {
 }
 
 
-def _rights(path):
-    with open(path, encoding='utf-8') as stream:
-        text = stream.read()
-    return loads(text.split('\n---', 1)[0][3:])[0]['tools']
+def _rights(text):
+    return loads(text)[0]['tools']
 
 
 def _png_header(width, height):
@@ -397,24 +395,14 @@ class ImagesRightsTest(SnapshotsAsyncContractCase):
         self.assertIsNotNone(found, f'право на тул «{name}», которого нет в системе')
         return found[0]
 
-    async def test_roles_are_the_generator_output(self):
-        for role in ROLES:
-            with open(self.generator.role_path(role), encoding='utf-8') as stream:
-                text = stream.read()
-            self.assertEqual(text, self.generator.replaced(text, role), f'роль {role} разошлась с генератором')
-            self.assertNotIn('send_to_parent', text, role)
-
-    async def test_roles_build_without_warnings(self):
-        for role in ('images.viewer', 'images.operator'):
-            with as_module('tester'):
-                await self.kernel.modules.kernel_call_module_function_async('roles', 'roles_build', role)
-        for code in ('roles.role_file_invalid', 'roles.convention'):
-            self.assertEqual(self.notifications(self.kernel, code), (), code)
+    async def test_no_removed_tools(self):
+        for name in ROLES:
+            self.assertNotIn('send_to_parent', self.generator.section(name), name)
 
     async def test_every_right_is_a_real_constraint(self):
         problems, checked = [], 0
         for role in ROLES:
-            for right in _rights(self.generator.role_path(role)):
+            for right in _rights(self.generator.section(role)):
                 info = self.tool(right['tool'])
                 declared = {argument.name: argument for argument in info.arguments}
                 defaults = {name: argument.default for name, argument in declared.items()}

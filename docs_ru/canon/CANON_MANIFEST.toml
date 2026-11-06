@@ -54,9 +54,9 @@
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "52a92d3eb494229b72c9a2e3ef4e9884"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "04e4b7f5fe7b5367ef43496234dbcb2d"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "4a0ae0a45003b2e513c346e8ec2b0f7b"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "80fb45d4dcce4d5af745caa618b5058e"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "ce47d1d464aefca17cbd1cc561f62cec"
-"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "f726d35e7b24d8e9b2990093512bca03"
+"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "fb1ad330a0722dc92e6f49a1583f69c1"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "f15da3be11bbefdd77e278acd576d8e2"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "8c8bb7b5488e7b8d7d5e615f862383f9"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
@@ -1161,4 +1161,14 @@ files = 158
 [[history]]
 date = "2026-11-06"
 verdict = "v26.182: раскладка ролей и навыков (решения владельца 05.11): роли-операторы модулей сняты — тулы навыками модулей (images-looking, documents-reading/making, archives-basics, video-audio-*), исполнитель worker и проверяющий reviewer модуля ролей; ответ load_skill — только проза навыка; утилита поверхности прав — граф детей и смертельная триада по цепочкам (06.11)"
+files = 158
+
+[[history]]
+date = "2026-11-06"
+verdict = "v26.183: graphics3d — просмотрщик в окне (решения владельца 06.11): страница viewer_html либы и мост bridge.js, render_scene_view — операции glb и png с отказами, эффекторы converter_model_view и converter_model_view_image, настройки [viewer]"
+files = 158
+
+[[history]]
+date = "2026-11-06"
+verdict = "v26.184: файлы (06.11, код в main) — write_file и write_binary_file создают недостающие папки пути по праву вызвавшего, квитанция write_binary_file текстом, дерево файлов без различения регистра на Windows и macOS"
 files = 158

@@ -1,13 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Генератор прав роли `documents.operator` (`modules/documents/.roles/operator.md`): блок `tools:` шапки роли —
-настоящие ограничения каждого аргумента (решение владельца 02.11: «безобидных аргументов не бывает»; навык `roles`
+"""Деревья прав тулов модуля документов: секция `tools:` для блока `tool-grants` навыков `documents-*` (пишет их
+генератор навыков `tools/rights_trees/skills.py`; ролей модуль не держит) — настоящие ограничения каждого аргумента (решение владельца 02.11: «безобидных аргументов не бывает»; навык `roles`
 §4а, `tool-rights`). Оснастка разработки, не код системы.
 
-Запуск из корня репозитория:
-    python tools/rights_trees/documents.py           — напечатать блок `tools:`;
-    python tools/rights_trees/documents.py --write   — заменить им блок `tools:` в шапке роли;
-    python tools/rights_trees/documents.py --check   — сверить роль с генератором (код выхода 1 — расходятся).
+Запуск из корня репозитория: `python tools/rights_trees/documents.py` — напечатать блок `tools:`.
 
 Закрытые перечни берутся из кода модуля (`modules.documents.tools.*`, `engine`) и его библиотеки кодов — одна правда:
 право перечисляет ровно то, что принимает тело. Деревья печатаются строгим YAML ядра; каждое дерево сверяется обратным
@@ -45,13 +42,11 @@
 - Формулы Excel (`formulas`) — обычный флаг: опасное режет тело белым списком функций (`modules/documents/formulas.py`),
   не чёрный список в праве.
 """
-import argparse
 import os
 import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-ROLE = os.path.join(ROOT, 'modules', 'documents', '.roles', 'operator.md')
 
 KIB, MIB = 1024, 1024 * 1024
 DOC_BYTES = 128 * MIB
@@ -337,7 +332,7 @@ def convention():
             'variants': all_of(length(1, 9 * (LINE_CHARS + 1)),
                                node('str.split_each', separators=['\n'], inner=length(0, LINE_CHARS)),
                                parts_at_most(['\n'], 9))}),
-        ('finish_task', {'answer': text(1, ANSWER_CHARS)}),
+        ('finish_task', {'answer': text(1, ANSWER_CHARS), 'attachments': attachments(1, 16, binary(DOC_BYTES))}),
     ]
 
 
@@ -461,7 +456,7 @@ def tree_text(tree):
 
 
 def block(lists=None):
-    """Блок `tools:` шапки роли."""
+    """Блок `tools:` (лестницу и итог генератор навыков отбрасывает)."""
     lines = ['tools:']
     for tool, arguments in rights(lists or module_lists()):
         lines += [f'  - tool: {tool}', '    arguments:']
@@ -471,33 +466,9 @@ def block(lists=None):
     return '\n'.join(lines) + '\n'
 
 
-def role_block(text):
-    """Блок `tools:` шапки роли: от строки `tools:` до закрывающей `---`."""
-    start = text.index('\ntools:\n') + 1
-    end = text.index('\n---\n', start) + 1
-    return start, end
-
-
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    parser.add_argument('--write', action='store_true', help='заменить блок tools: в роли')
-    parser.add_argument('--check', action='store_true', help='сверить роль с генератором')
-    options = parser.parse_args(argv)
     sys.path.insert(0, ROOT)
-    made = block()
-    if not options.write and not options.check:
-        sys.stdout.write(made)
-        return 0
-    with open(ROLE, encoding='utf-8') as stream:
-        text = stream.read()
-    start, end = role_block(text)
-    if options.check:
-        same = text[start:end] == made
-        print('роль совпадает с генератором' if same else 'роль расходится с генератором: --write')
-        return 0 if same else 1
-    with open(ROLE, 'w', encoding='utf-8') as stream:
-        stream.write(text[:start] + made + text[end:])
-    print(f'записано: {ROLE}')
+    sys.stdout.write(block())
     return 0
 
 

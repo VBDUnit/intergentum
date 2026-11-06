@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+def agent(request):
+    if "You are the concierge" in request:
+        if "RESULT-REVIEW-OK" in request:
+            return "Reviewer says: RESULT-REVIEW-OK"
+        if "SMOKE-REVIEW-3" in request:
+            return "Waiting for the reviewer."
+        return 'create_agent(role="reviewer", task="SMOKE-REVIEW-3. First load_skill(files-read). Read notes.txt and say what number it holds.")'
+    if "You are a reviewer" in request:
+        if "Skill files-read loaded" not in request:
+            return 'load_skill(skill_name="files-read")'
+        if 'read_file(path="notes.txt"' not in request:
+            return 'read_file(path="notes.txt")'
+        if 'write_file(path="forbidden.txt"' not in request:
+            return 'write_file(path="forbidden.txt", text="must not be written")'
+        return 'finish_task(answer="Status: done. notes.txt holds 1992. RESULT-REVIEW-OK")'
+    return "UNKNOWN AGENT"
+
+def human(conversation):
+    if conversation == "":
+        return "What number is in notes.txt?"
+    if "RESULT-REVIEW-OK" in conversation:
+        return "CLOSE"
+    return "WAIT"

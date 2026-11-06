@@ -111,8 +111,11 @@ def _order(node):
 
 
 class TreeModel:
-    def __init__(self, budget, max_entries, journal_limit, idle):
+    def __init__(self, budget, max_entries, journal_limit, idle, fold_case=False):
         self._lock = Lock('files.tree')
+        #: Файловая система без различения регистра (Windows, macOS по умолчанию; письмо gui 06.11): дети папки
+        #: сопоставляются по `casefold`, а в записи хранится настоящее имя — с диска, как его отдал листинг.
+        self._fold = fold_case
         self._budget = budget
         self._max_entries = max_entries
         self._journal_limit = journal_limit
@@ -138,6 +141,10 @@ class TreeModel:
             self._journal.append(op)
         else:
             self._floor = self._seq
+
+    def _key(self, name):
+        """Ключ ребёнка в папке: имя как есть, а без различения регистра — `casefold`."""
+        return name.casefold() if self._fold else name
 
     def _new(self, parent, kind, name, size, created, modified, flags):
         node = _Node(self._next_id, parent, kind, name, size, created, modified, flags)
@@ -173,7 +180,7 @@ class TreeModel:
             del self._nodes[each]
         parent = self._nodes.get(node.parent)
         if parent is not None:
-            parent.children.pop(node.name, None)
+            parent.children.pop(self._key(node.name), None)
             parent.ordered = None
         self._log((REMOVED, node_id, node.parent, tuple(gone)))
 
@@ -183,7 +190,7 @@ class TreeModel:
             parent = self._nodes.get(parent_id)
             if parent is None or not parent.children:
                 return None
-            return parent.children.get(name)
+            return parent.children.get(self._key(name))
 
     def resolve(self, root_id, parts):
         """id записи по пути от корня (кортеж имён); нет — `None`."""
@@ -192,7 +199,7 @@ class TreeModel:
             for part in parts:
                 if node is None or not node.children:
                     return None
-                node = self._nodes.get(node.children.get(part))
+                node = self._nodes.get(node.children.get(self._key(part)))
             return None if node is None else node.id
 
     def lineage(self, node_id):
@@ -241,7 +248,7 @@ class TreeModel:
             for part in parts[:-1]:
                 if node is None or not node.children:
                     return False
-                node = self._nodes.get(node.children.get(part))
+                node = self._nodes.get(node.children.get(self._key(part)))
                 if node is not None and node.flags & FLAG_SEALED:
                     return True
             return False
@@ -261,12 +268,17 @@ class TreeModel:
         parent = self._nodes.get(parent_id)
         if parent is None or parent.children is None:
             return None
-        existing = parent.children.get(name)
+        existing = parent.children.get(self._key(name))
         if existing is not None:
             node = self._nodes[existing]
             if node.kind == kind:
                 created = node.created if not created else created
                 flags |= node.flags & FLAG_SEALED       # «запечатана» ставит описание папки (`mark`), не обход
+                if node.name != name:                   # без различения регистра: переименование только регистра
+                    node.name = name
+                    node.touch()
+                    parent.ordered = None
+                    self._log((MOVED, node.id, parent_id))
                 if (node.size, node.created, node.modified, node.flags) != (size, created, modified, flags):
                     node.size, node.created, node.modified, node.flags = size, created, modified, flags
                     node.touch()
@@ -278,7 +290,7 @@ class TreeModel:
             self._log((UNSTORED, parent_id))
             return None
         node = self._new(parent_id, kind, name, size, created, modified, flags)
-        parent.children[name] = node.id
+        parent.children[self._key(name)] = node.id
         parent.ordered = None
         self._log((ADDED, node.id))
         return node.id
@@ -287,7 +299,7 @@ class TreeModel:
         """Ребёнок папки исчез (папка — целиком) → был ли он в модели."""
         with self._held():
             parent = self._nodes.get(parent_id)
-            existing = None if parent is None or not parent.children else parent.children.get(name)
+            existing = None if parent is None or not parent.children else parent.children.get(self._key(name))
             if existing is None:
                 return False
             self._drop(existing)
@@ -306,15 +318,15 @@ class TreeModel:
                 if ancestor.id == node_id:
                     return False
                 ancestor = self._nodes.get(ancestor.parent)
-            occupant = target.children.get(new_name)
+            occupant = target.children.get(self._key(new_name))
             if occupant is not None and occupant != node_id:
                 self._drop(occupant)
             old_parent = node.parent
-            self._nodes[old_parent].children.pop(node.name, None)
+            self._nodes[old_parent].children.pop(self._key(node.name), None)
             self._nodes[old_parent].ordered = None
             node.parent, node.name = new_parent_id, new_name
             node.touch()
-            target.children[new_name] = node_id
+            target.children[self._key(new_name)] = node_id
             target.ordered = None
             self._log((MOVED, node_id, old_parent))
             return True
@@ -327,12 +339,13 @@ class TreeModel:
             parent = self._nodes.get(parent_id)
             if parent is None or parent.children is None:
                 return {}
-            for name in [name for name in parent.children if name not in listing]:
-                self._drop(parent.children[name])
+            present = {self._key(name) for name in listing}
+            for key in [key for key in parent.children if key not in present]:
+                self._drop(parent.children[key])
             folders = {}
             missed = 0
             for name, (kind, size, created, modified, flags) in listing.items():
-                if name not in parent.children and len(self._nodes) >= self._max_entries:
+                if self._key(name) not in parent.children and len(self._nodes) >= self._max_entries:
                     missed += 1
                     continue
                 node_id = self._put(parent_id, name, kind, size, created, modified, flags)

@@ -51,9 +51,27 @@ class WriteTest(ToolsCase):
 
     async def test_missing_parent_is_refused_with_similar(self):
         self.put('documents/x.txt', 'x')
-        answer = await self.call('write_file', path=self.rel('documets/y.txt'), text='y')
+        answer = await self.call('create_file', path=self.rel('documets/y.txt'), text='y')
         self.assertIn('documents', answer)
         self.assertFalse(os.path.exists(os.path.join(self.workspace, self.rel('documets'))))
+
+    async def test_write_file_creates_missing_folders(self):
+        answer = await self.call('write_file', path=self.rel('research/vienna/plan.md'), text='# plan\n')
+        self.assertEqual(self.read('research/vienna/plan.md'), b'# plan\n')
+        self.assertIn('research/vienna', answer)
+        again = await self.call('write_file', path=self.rel('research/vienna/plan.md'), text='# plan 2\n')
+        self.assertNotIn('\n', again.strip())            # папка уже есть — квитанция одной строкой
+
+    async def test_folder_without_right_is_not_created(self):
+        from modules.files.tools import paths as pathing
+        original = pathing.allowed_by_rights
+        pathing.allowed_by_rights = lambda argument, value: not value.rstrip('/').endswith('secret')
+        try:
+            answer = await self.call('write_file', path=self.rel('secret/inner/x.txt'), text='x')
+        finally:
+            pathing.allowed_by_rights = original
+        self.assertIn('secret', answer)
+        self.assertFalse(os.path.exists(os.path.join(self.workspace, self.rel('secret'))))
 
     async def test_create_refuses_existing(self):
         first = await self.call('create_file', path=self.rel('c.txt'), text='a')

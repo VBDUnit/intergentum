@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Генератор прав ролей модуля архивов (`modules/archives/.roles/*.md`): ограничение каждого аргумента каждого тула —
-настоящее дерево утверждений (решение владельца 02.11: «безобидных аргументов не бывает»). Оснастка разработки, не
-код системы.
+"""Деревья прав тулов модуля архивов — два набора: `look` (смотреть внутрь) и `change` (смотреть, распаковать,
+упаковать). Ограничение каждого аргумента каждого тула — настоящее дерево утверждений (решение владельца 02.11:
+«безобидных аргументов не бывает»). Наборы берёт генератор навыков `tools/rights_trees/skills.py` и пишет их в блок
+`tool-grants` навыка `archives-basics`; ролей модуль не держит. Оснастка разработки, не код системы.
 
-`python tools/rights_trees/archives.py` — переписать блок `tools:` обеих ролей; `--check` — сверить, что роли
-совпадают с генератором (ненулевой код — расходятся). Шапка и проза ролей не трогаются; руками блок `tools:` не
-правится — правится здесь.
+`python tools/rights_trees/archives.py look|change` — напечатать секцию `tools:` набора.
 
 Потолки модуля (одни на модуль; права ссылаются на них, а не изобретают число на месте):
 
@@ -30,7 +29,6 @@ import sys
 import textwrap
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-ROLES = ('modules/archives/.roles/viewer.md', 'modules/archives/.roles/operator.md')
 
 # --- потолки ---
 ARCHIVE_MIN, ARCHIVE_MAX = 8, 4 * 2 ** 30
@@ -213,11 +211,11 @@ FORMAT = f'assert: str.value_in\nvalues: [{FORMATS}]\ncase_sensitive: false\n'
 #: Файл архива: путь в рабочей папке или на виртуальном диске с расширением архива (тул пишет архивы, не `.bashrc`).
 CREATE_DEST = or_empty(all_of(*PATH_FORM, f'assert: path.ext_in\nlist: "{ARCHIVE_EXTENSIONS}"\n', PLACE))
 
-#: Общие тулы ролей — те же деревья, что у стоковых ролей (`modules/roles/.roles/skill_author.md`).
+#: Общие тулы (лестница и итог; генератор навыков их отбрасывает) — те же деревья, что у стоковых ролей (`modules/roles/.roles/skill_author.md`).
 MSG = {'target_activity_id': 'assert: activity.is_ancestor_of_caller\n', 'text': TEXT(1, 19920),
        'chunks': CHUNKS(16, 0, 2147483647), 'variants': VARIANTS(9, 205)}
 PARENT = {'agents': FLAG, 'tools': FLAG}
-FINISH = {'answer': TEXT(1, 92050)}
+FINISH = {'answer': TEXT(1, 92050), 'attachments': CHUNKS(16, 0, ARCHIVE_MAX, at_least=1)}
 
 LOOK = (
     ('archive_list', {'archive_path': ARCHIVE, 'password': PASSWORD, 'recursive': FLAG}),
@@ -235,10 +233,10 @@ COMMON = (('get_alive_parent_id', PARENT), ('send_message', MSG), ('finish_task'
 #: Доп-переменные (`uses`): аргумент → другие аргументы вызова в корне проверки.
 USES = {('archive_extract', 'dest'): ('archive_path',)}
 
-#: Файл роли → права (тул, {аргумент: дерево}).
+#: Набор → права (тул, {аргумент: дерево}).
 TREES = {
-    'modules/archives/.roles/viewer.md': LOOK + COMMON,
-    'modules/archives/.roles/operator.md': LOOK + CHANGE + COMMON,
+    'look': LOOK + COMMON,
+    'change': LOOK + CHANGE + COMMON,
 }
 
 
@@ -257,31 +255,11 @@ def render(rights):
     return '\n'.join(out) + '\n'
 
 
-def rebuilt(rel):
-    """Текст роли с блоком `tools:` из генератора: шапка до `tools:` и всё после закрывающего `---` — как были."""
-    with open(os.path.join(ROOT, rel), encoding='utf-8') as stream:
-        text = stream.read()
-    start = text.index('\ntools:\n') + 1
-    end = text.index('\n---\n', start) + 1
-    return text[:start] + render(TREES[rel]) + text[end:], text
-
-
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.split('\n', 1)[0])
-    parser.add_argument('--check', action='store_true', help='only compare the roles with the generator')
-    check = parser.parse_args(argv).check
-    stale = []
-    for rel in ROLES:
-        new, old = rebuilt(rel)
-        if new == old:
-            continue
-        stale.append(rel)
-        if not check:
-            with open(os.path.join(ROOT, rel), 'w', encoding='utf-8') as stream:
-                stream.write(new)
-    for rel in stale:
-        print(('stale: ' if check else 'written: ') + rel)
-    return 1 if check and stale else 0
+    parser.add_argument('set', choices=tuple(TREES), help='набор тулов')
+    sys.stdout.write(render(TREES[parser.parse_args(argv).set]))
+    return 0
 
 
 if __name__ == '__main__':
