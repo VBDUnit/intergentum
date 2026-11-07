@@ -31,6 +31,12 @@ def _public_functions(ctx):
                                                'письмо почтового тула: {from, text, variants} либо None', FUNCTION_ATOMIC)
 
 
+def _assertions(ctx):
+    from modules.basic_tools.assertions import kinship
+    for descriptor in kinship.ASSERTIONS:
+        ctx.kernel_register_assertion_atomic(**descriptor)
+
+
 def _tools(ctx):
     from modules.basic_tools.tools import background, broadcast, deliver, feed, parent, room, settings, tree, wait
     for module in (deliver, parent, broadcast, feed, tree, settings, background, wait):
@@ -66,6 +72,7 @@ def init(ctx):
     state.CTX = ctx
     _settings(ctx)
     _public_functions(ctx)
+    _assertions(ctx)
     _tools(ctx)
     _request_handlers(ctx)
     _subscriptions(ctx)
@@ -87,6 +94,9 @@ def unload(ctx):
             ctx.kernel_delete_tool_atomic(name)
         except ToolInUseError:
             pass        # порождённая комната ещё жива: имя занято до её конца, остаток снимет ядро по журналу
+    from modules.basic_tools.assertions import kinship
+    for descriptor in reversed(kinship.ASSERTIONS):
+        ctx.kernel_delete_assertion_atomic(descriptor['name'])
     for name in ('basic_tools_read_letter', 'get_tool_link_semantics', 'basic_tools_protected_meta_keys'):
         ctx.kernel_unregister_public_function_atomic(name)
     state.reset()

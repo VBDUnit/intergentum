@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"
-tz = "graphics3d"
+area = "modules"                                  # html_to_md 0.5.0 — адрес переадресации
+tz = "письмо сессии html_to_md 06.11; ТЗ_fetch 06.11"

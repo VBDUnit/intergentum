@@ -52,6 +52,8 @@ TEXTS = {
     'cannot_unpack': {'ru': '[сервер прислал тело сжатым ({encoding}), распаковать нечем — {name} как есть]',
                       'en': '[the server sent the body compressed ({encoding}), there is nothing to unpack it with — '
                             '{name} as is]'},
+    'redirect': {'ru': '[страница переадресует на {url} — содержимое, видимо, там: открыть — fetch с этим адресом]',
+                 'en': '[the page redirects to {url} — the content is probably there: open it with fetch and this address]'},
     'no_text': {'ru': '[текста нет: из {type} ничего не извлечено — у веб-страницы это обычно страница на скрипте или '
                       'переадресация; содержимого здесь нет]',
                 'en': '[no text: nothing was extracted from {type} — for a web page this usually means a page built by '

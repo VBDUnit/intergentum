@@ -218,7 +218,7 @@ async def _extracted(job, chunks, multimodal, cap):
         if isinstance(chunk, BinaryChunk) or isinstance(chunk, TextChunk) and chunk.type_hint:
             base = job.address if job.kind == classify.KIND_URL else ''
             made, planks = await extract.extract(chunk, multimodal, cap, base)
-            if isinstance(chunk, BinaryChunk) and not planks and chunk not in made:
+            if isinstance(chunk, BinaryChunk) and chunk not in made:
                 taken.add(chunk.visible_name)
             out.extend(made)
             job.planks.extend(planks)

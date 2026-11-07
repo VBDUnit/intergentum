@@ -143,7 +143,7 @@ class ResearchRolesTest(AccessStandCase):
                 if name.endswith(('.medium', '.large', '_manager')):
                     self.assertFalse(tools & WEB, 'оркестраторы и менеджеры не ходят в веб')
                 if tools & SPAWN:
-                    self.assertIn('activity.is_descendant_of_caller', rights['send_message']['target_activity_id']
+                    self.assertIn('activity.is_nearest_child_agent_of_caller', rights['send_message']['target_activity_id']
                                   ['constraint'])
                 if name.endswith('.compiler'):
                     self.assertFalse(tools & WEB, 'компилятор не ходит в веб')

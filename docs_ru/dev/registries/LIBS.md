@@ -8,14 +8,14 @@
 | archivelib | archives | 2.1.1 |  | ready | да |  |
 | fontgate | documents | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | microbarcode | documents | 1.0.0 | поставка microbarcode 1.0.0 (чистка), 27.10 | ready | да |  |
-| microdocx | documents | 1.2.4 | поставка семейства microdoc 1.2.4, 04.11 | ready | да |  |
+| microdocx | documents | 1.3.0 | поставка семейства microdoc 1.3.0 (оформление DOCX), 06.11 | ready | да |  |
 | microimg | documents | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |
-| microooxml | documents | 1.2.4 | поставка семейства microdoc 1.2.4, 04.11 | ready | да |  |
-| micropdf | documents | 1.2.4 | поставка семейства microdoc 1.2.4, 04.11 | ready | да |  |
+| microooxml | documents | 1.3.0 | поставка семейства microdoc 1.3.0 (оформление DOCX), 06.11 | ready | да |  |
+| micropdf | documents | 1.3.0 | поставка семейства microdoc 1.3.0 (оформление DOCX), 06.11 | ready | да |  |
 | microplotlib | documents | 1.0.0 | поставка microplotlib 1.0.0, 27.10 | ready | да |  |
 | microqrdetect | documents | 1.1.0 | поставка microqrdetect 1.1.0, 28.10 | ready | да |  |
-| microread | documents | 1.2.4 | поставка семейства microdoc 1.2.4, 04.11 | ready | да |  |
-| microviz | documents | 1.2.4 | поставка семейства microdoc 1.2.4, 04.11 | ready | да |  |
+| microread | documents | 1.3.0 | поставка семейства microdoc 1.3.0 (оформление DOCX), 06.11 | ready | да |  |
+| microviz | documents | 1.3.0 | поставка семейства microdoc 1.3.0 (оформление DOCX), 06.11 | ready | да |  |
 | patchlib | files | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
 | vbdisk | files | 0.14.0 | поставка vbdisk 0.14.0 (23.10.2026) | ready | да |  |
 | fontgate | graphics3d | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
@@ -36,7 +36,7 @@
 | milieu_fs | typhon_heavy | 0.8.1 | поставка TyphonHeavy 0.8.1 (06.11.2026), папка facades/ | ready | да |  |
 | typhon_heavy | typhon_heavy | 0.8.1 | поставка TyphonHeavy 0.8.1 (06.11.2026): пути Windows в правилах, вид host_setup | ready | да |  |
 | typhon_light | typhon_light | 0.6.6 | поставка TyphonLight 0.6.6 (21.10.2026) | ready | да |  |
-| html_to_md | universal_access | 0.4.1 | поставка html_to_md 0.4.1, 04.11 |  | да |  |
+| html_to_md | universal_access | 0.5.0 | поставка html_to_md 0.5.0, 06.11 (Result.redirect_url — адрес переадресации) |  | да |  |
 | microaudio | video_audio | 1.4.0 | поставка microaudio 1.4.0 (одно имя, probe → AudioInfo), 05.11; пометка внешней среды у host_default — хозяин | ready | да |  |
 | microimg | video_audio | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |
 | microvideo | video_audio | 1.2.2 | поставка microvideo 1.2.2 (без audiocodec, на microaudio 1.4.0), 05.11; пометка внешней среды у host_default и mv_async — хозяин | checking | да |  |

@@ -115,11 +115,39 @@ class LocalPages(AccessStandCase):
         self.assertNotIn('<p>', answer.text)
 
     async def test_page_without_text_says_so(self):
-        page = '<!doctype html><html><head><script>location.replace("https://x.test/a")</script></head><body>' \
+        page = '<!doctype html><html><head><script>window.App && App.start()</script></head><body>' \
                '<script>' + 'var a = 1;' * 3000 + '</script></body></html>'
         self.serve('https://example.test/js', data=page.encode(), type='text/html; charset=utf-8')
         answer = await self.fetch(self.agent(), 'https://example.test/js')
         self.assertIn('no text: nothing was extracted', answer.text)
+        self.assertNotIn('given whole as the attachment', answer.text, 'вложение разобрано — плашки о нём нет')
+
+
+class Redirects(AccessStandCase):
+    """Адрес переадресации страницы (`html_to_md` 0.5.0, `Result.redirect_url`) — агенту плашкой."""
+
+    async def test_meta_refresh_page_points_to_the_target(self):
+        self.serve('https://example.test/r', type='text/html; charset=utf-8',
+                   data=b'<html><head><meta http-equiv="refresh" content="0; url=/article/42"></head><body></body></html>')
+        answer = await self.fetch(self.agent(), 'https://example.test/r')
+        self.assertIn('the page redirects to https://example.test/article/42', answer.text)
+        self.assertNotIn('no text: nothing was extracted', answer.text)
+        self.assert_no_warnings(self.kernel)
+
+    async def test_script_redirect_on_an_empty_page(self):
+        self.serve('https://example.test/js', type='text/html; charset=utf-8',
+                   data=b'<!doctype html><html><head><script>location.replace("https://news.example.org/a")</script>'
+                        b'</head><body></body></html>')
+        answer = await self.fetch(self.agent(), 'https://example.test/js')
+        self.assertIn('the page redirects to https://news.example.org/a', answer.text)
+
+    async def test_page_with_text_and_refresh_keeps_the_text(self):
+        self.serve('https://example.test/t', type='text/html; charset=utf-8',
+                   data=_page('Текст со ссылкой дальше', menu='').replace(
+                       '<title>', '<meta http-equiv="refresh" content="30; url=https://example.test/next"><title>').encode())
+        answer = await self.fetch(self.agent(), 'https://example.test/t')
+        self.assertIn('Абзац 11: Текст со ссылкой дальше', answer.text)
+        self.assertIn('the page redirects to https://example.test/next', answer.text)
 
 
 class Feeds(AccessStandCase):
