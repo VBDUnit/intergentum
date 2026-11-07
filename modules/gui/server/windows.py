@@ -314,9 +314,14 @@ class Windows:
         limit = state.SETTINGS.world_view.frames_max
         if sum(len(item) for item in frames) > limit:
             raise Refused('failed', f'кадров больше потолка [world_view].frames_max ({limit} Б)')
+        # Курсор — сколько кадров этого источника окно уже применило; он про окно и источник, а не про позицию. Пока шёл
+        # вызов, сдвиг мог заменить запись (новая позиция, тот же источник) — курсор из ответа кладётся в текущую
+        # запись того же источника, иначе он терялся, следующий запрос уходил с курсором «позади» окна, и окно тянуло
+        # мир заново с I (письмо сессии модулей 06.11). Окно тянет кадры по одному запросу за раз — ответы не обгоняют
+        # друг друга.
         found, now = self._views.try_get(command.session.id)
-        if found and now is entry:
-            entry.cursor = value.get('cursor')
+        if found and now.module == entry.module and now.source == entry.source:
+            now.cursor = value.get('cursor')
         return {'reset': bool(value.get('reset')), 'frames': frames, 'more': bool(value.get('more')),
                 'position': entry.position}
 

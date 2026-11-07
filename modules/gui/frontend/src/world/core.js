@@ -170,12 +170,20 @@ export function createCore(post) {
         if (!v.more && !pb.again) break;
       }
     } catch (e) {
-      if (view === pb) note('error', `кадры мира модуля: ${e.message}`);
+      // Исключение посреди кадра (письмо сессии модулей 06.11) оставляет мир полусброшенным: I-кадр оборван между
+      // beginReset и endReset, слоты могут быть выданы дважды. Продолжать на нём нельзя — каждая следующая пачка падала
+      // бы, и экран замирал до перезагрузки. Поэтому — новый мир и сразу заново с I.
+      if (view === pb) {
+        note('error', `кадры мира модуля: ${e.message} — мир заново с I`);
+        freshWorld(); schedulePack();
+        pb.fresh = true; pb.retry = true;
+      }
     } finally {
       if (view === pb) {
         pb.busy = false;
         const s = Math.max(1, Number(pb.spec.check_s) || 2);
-        pb.timer = setTimeout(pullFrames, s * 1000);   // «источник жив?» и новые кадры, если модуль дописал
+        const soon = pb.retry; pb.retry = false;
+        pb.timer = setTimeout(pullFrames, soon ? 0 : s * 1000);   // «источник жив?» и новые кадры, если модуль дописал
       }
     }
   }
@@ -188,8 +196,10 @@ export function createCore(post) {
       // окно показывает мир модуля — живые кадры идут в живой мир (из него — пульты модулей); на экране — мир модуля
       r = await applyFrameBytes(view && wLive ? wLive : w, u8, pulse);
     } catch (e) {
+      // мир, в котором кадр оборвался, битый (см. pullFrames) — I-кадр применяется в новый, а не поверх
       st.errors++;
-      note('error', `кадр не применён: ${e.message}; прошу I-кадр`);
+      note('error', `кадр не применён: ${e.message}; мир заново, прошу I-кадр`);
+      if (view && wLive) wLive = createWorld(); else { freshWorld(); schedulePack(); }
       source.requestI();
       return;
     }
