@@ -126,6 +126,14 @@ def _report_failures(outcome):
                                        {'count': len(outcome.failures), 'kinds': kinds})
 
 
+def _report_worker_died(used, error):
+    """Исполнитель строки умер — оператору с причиной (`detail`: текст либы — почему умер и последние слова процесса из
+    его потока ошибок; трасса 09.11 `marrow`: без причины смерть на Windows было не разобрать). Агенту — прежняя фраза:
+    в причине бывают пути машины. Недоверенный текст едет строкой в нагрузке, не разметкой."""
+    state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'safe_shell.worker_died',
+                                   {'commands': list(used), 'detail': str(error)})
+
+
 async def run_shell_command(line, commands, paths=None, context=None):
     used = inspect(line, state.HOST.limits).command_names
     try:
@@ -136,8 +144,8 @@ async def run_shell_command(line, commands, paths=None, context=None):
         return _answer([refusal], None, used)
     try:
         outcome = await shell.run_line(line, _allowed(commands), rules, place)
-    except WorkerDied:
-        state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'safe_shell.worker_died', {'commands': list(used)})
+    except WorkerDied as error:
+        _report_worker_died(used, error)
         return _answer([texts.variant('worker_died')], None, used)
     _report_failures(outcome)
     parts = _output_parts(outcome)
