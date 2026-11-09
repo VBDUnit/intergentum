@@ -17,9 +17,9 @@
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "7bb8984ee4c8115be7e8b2080598a580"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "0693d152795fbe43b760c7820caf2a0b"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "cad0bfb91ba6c387b7cfdd3bb3561f16"
-"docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "95668f8c58a346443cd3a6f60af076fa"
+"docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "4617c9b6eead18cf1700d94e9c6cb961"
 "docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "02c95c8c72dd6e68463b7e3833728b04"
-"docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "2dff54f7caedbe33f7926e4be4caaff7"
+"docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "36e14ba0769b61e711496866cfa4820f"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "8f199e9a8348104ca0ebbc11d7660927"
@@ -51,14 +51,14 @@
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "13d6e7a729bdc2577b81aa12b0caddb3"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "33b2375cd013255d7cc269182a30d1a2"
 "docs_ru/canon/architecture/modules/architecture_module_compress.md" = "1b5a707ee1ec0bd3bdd1a45f360d9511"
-"docs_ru/canon/architecture/modules/architecture_module_documents.md" = "52a92d3eb494229b72c9a2e3ef4e9884"
+"docs_ru/canon/architecture/modules/architecture_module_documents.md" = "66a93c5b7679e13ac200ce9134f96270"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "c7b4e8dc69fbee2b1fc9ef4802c13b94"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "80fb45d4dcce4d5af745caa618b5058e"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "ce47d1d464aefca17cbd1cc561f62cec"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "fb1ad330a0722dc92e6f49a1583f69c1"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "f15da3be11bbefdd77e278acd576d8e2"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "8c8bb7b5488e7b8d7d5e615f862383f9"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "196a9b108323fd3470fde96688c7c13a"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "5d69a2a691217ab65faae839e953c90c"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "299ddfb3ff3ca0c4e510088da24037f6"
@@ -110,7 +110,7 @@
 "docs_ru/canon/concept/kernel/concept_085_generation_sync.md" = "5b6b3bf62517cf490ad60c456ffb64a8"
 "docs_ru/canon/concept/kernel/concept_090_snapshots.md" = "992986ccccf9ca40e1f855b7d1869798"
 "docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "1a890da8dfa635ab3a14c49fa41ce946"
-"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "76097a755239c18f4e4b898c63689e88"
+"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "37ef02f0bd8adb7577eae0f7b110fa5b"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "ea928cdcb81892655c71685fdd8cf006"
 "docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "adaa6cb30d09c140a623ca1b44b725e1"
@@ -1181,4 +1181,14 @@ files = 158
 [[history]]
 date = "2026-11-09"
 verdict = "v26.186: universal_access — адрес переадресации (решения владельца 06.11, html_to_md 0.5.0): Result.redirect_url, полулокальная мета redirect_url на чанке результата извлекателя HTML, плашка open/fetch; 120 — redirect_url"
+files = 158
+
+[[history]]
+date = "2026-11-09"
+verdict = "v26.187: GUI — user_confirmed делается без замены на ask_operator и без галок «всегда разрешать / запрещать» (решение владельца 09.11): can_run_sync всегда «нет», причина отказа словами, ask_user_answer снят из 120; документы — пакет Office узнаётся по объявлению типов [Content_Types].xml, а не по порядку записей и именам папок (09.11, код в main)"
+files = 158
+
+[[history]]
+date = "2026-11-09"
+verdict = "v26.188: таймаут тула не идёт, пока идёт проверка перед запуском (решение владельца 09.11, код в main: стадия STAGE_CHECKING пропускается тикером)"
 files = 158

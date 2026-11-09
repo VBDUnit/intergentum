@@ -10,7 +10,8 @@
 код — `redirect_status`, по умолчанию 302), `head_status` (ответ на HEAD, например 405), `piece` (байт на порцию),
 `hold_at` (на этой позиции порция ждёт `release()`), `fail_next` (следующий `next` после захода — обрыв
 `ConnectionResetError`), `fail_at` (обрыв, когда позиция дошла до этого места; срабатывает один раз),
-`wrong_start` (206 с чужим началом `Content-Range`). `LOG` — запросы (метод, адрес, заголовки); `HELD` — порция ждёт.
+`wrong_start` (206 с чужим началом `Content-Range`), `need_cookie` (без этой подстроки в `Cookie` — 403); у `status`
+и `redirect` — тоже `headers` (и `data` у `status`). `LOG` — запросы (метод, адрес, заголовки); `HELD` — порция ждёт.
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
@@ -49,18 +50,26 @@ def _range_start(headers):
     return None
 
 
+def _header(headers, name):
+    return next((value for key, value in (headers or {}).items() if key.lower() == name), '')
+
+
 def _answer(method, url, headers):
     """→ (код, заголовки, тело, ресурс)."""
     LOG.append((method, url, dict(headers or {})))
     found = SERVER.get(url)
     if found is None:
         return 404, {}, b'', None
+    if found.get('need_cookie') and found['need_cookie'] not in _header(headers, 'cookie'):
+        return 403, {}, b'', found
     if 'redirect' in found:
-        return found.get('redirect_status', 302), {'location': found['redirect']}, b'', found
+        return found.get('redirect_status', 302), {'location': found['redirect'], **found.get('headers', {})}, b'', \
+            found
     if method == 'HEAD' and found.get('head_status'):
         return found['head_status'], {}, b'', found
     if found.get('status'):
-        return found['status'], {}, b'', found
+        out = dict(found.get('headers', {}))
+        return found['status'], out, (b'' if method == 'HEAD' else found.get('data', b'')), found
     data = found.get('data', b'')
     out = {}
     if found.get('type'):

@@ -93,10 +93,136 @@ default_file_name = "download"
 #@ title = { ru = "Переадресаций, не больше", en = "Redirects, at most" }
 #@ default = 5
 max_redirects = 5
-#@ title = { ru = "Имя клиента", en = "Client name" }
-#@ help = { ru = "Заголовок User-Agent запросов: нейтральное имя клиента.", en = "The User-Agent header of requests: a neutral client name." }
-#@ default = "Mozilla/5.0 (compatible; download/1.0)"
-user_agent = "Mozilla/5.0 (compatible; download/1.0)"
+
+#@ title = { ru = "Как браузер", en = "Like a browser" }
+#@ help = { ru = "Модуль говорит с сайтами, как обычный Chrome на компьютере: те же заголовки в том же порядке, куки, сжатие. Сайты с защитой от роботов реже режут такой запрос.", en = "The module talks to sites like an ordinary Chrome on a computer: the same headers in the same order, cookies, compression. Sites protected against robots cut such a request less often." }
+[browser]
+#@ title = { ru = "Профиль", en = "Profile" }
+#@ help = { ru = "Имя профиля из списка ниже; auto — Chrome для ОС этой машины.", en = "A profile name from the list below; auto — Chrome for this machine's OS." }
+#@ default = "auto"
+profile = "auto"
+#@ title = { ru = "Версия Chrome", en = "Chrome version" }
+#@ help = { ru = "Главный номер версии Chrome в заголовках. Держите близким к текущей версии Chrome (chrome://version): слишком старая версия — тоже признак робота.", en = "The major Chrome version in the headers. Keep it close to the current Chrome version (chrome://version): a too old version is a robot sign too." }
+#@ default = 142
+chrome_version = 142
+#@ title = { ru = "Язык", en = "Language" }
+#@ help = { ru = "Язык, на котором просить страницы (Accept-Language): system — язык системы; иначе тег языка (en, en-GB, de) или готовое значение заголовка. Агент может попросить другой язык аргументом language.", en = "The language to ask pages in (Accept-Language): system — the system language; otherwise a language tag (en, en-GB, de) or a ready header value. The agent can ask for another language with the language argument." }
+#@ default = "system"
+language = "system"
+
+#@ title = { ru = "Chrome на Windows", en = "Chrome on Windows" }
+[browser.profiles.chrome_windows]
+headers = [
+    ["sec-ch-ua", "\"Chromium\";v=\"{chrome}\", \"Google Chrome\";v=\"{chrome}\", \"Not_A Brand\";v=\"99\""],
+    ["sec-ch-ua-mobile", "?0"],
+    ["sec-ch-ua-platform", "\"Windows\""],
+    ["Upgrade-Insecure-Requests", "1"],
+    ["User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{chrome}.0.0.0 Safari/537.36"],
+    ["Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"],
+    ["Sec-Fetch-Site", "{sec_fetch_site}"],
+    ["Sec-Fetch-Mode", "navigate"],
+    ["Sec-Fetch-User", "?1"],
+    ["Sec-Fetch-Dest", "document"],
+    ["Referer", "{referer}"],
+    ["Accept-Encoding", "{accept_encoding}"],
+    ["Accept-Language", "{accept_language}"],
+    ["Cookie", "{cookie}"],
+]
+
+#@ title = { ru = "Chrome на macOS", en = "Chrome on macOS" }
+[browser.profiles.chrome_macos]
+headers = [
+    ["sec-ch-ua", "\"Chromium\";v=\"{chrome}\", \"Google Chrome\";v=\"{chrome}\", \"Not_A Brand\";v=\"99\""],
+    ["sec-ch-ua-mobile", "?0"],
+    ["sec-ch-ua-platform", "\"macOS\""],
+    ["Upgrade-Insecure-Requests", "1"],
+    ["User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{chrome}.0.0.0 Safari/537.36"],
+    ["Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"],
+    ["Sec-Fetch-Site", "{sec_fetch_site}"],
+    ["Sec-Fetch-Mode", "navigate"],
+    ["Sec-Fetch-User", "?1"],
+    ["Sec-Fetch-Dest", "document"],
+    ["Referer", "{referer}"],
+    ["Accept-Encoding", "{accept_encoding}"],
+    ["Accept-Language", "{accept_language}"],
+    ["Cookie", "{cookie}"],
+]
+
+#@ title = { ru = "Chrome на Linux", en = "Chrome on Linux" }
+[browser.profiles.chrome_linux]
+headers = [
+    ["sec-ch-ua", "\"Chromium\";v=\"{chrome}\", \"Google Chrome\";v=\"{chrome}\", \"Not_A Brand\";v=\"99\""],
+    ["sec-ch-ua-mobile", "?0"],
+    ["sec-ch-ua-platform", "\"Linux\""],
+    ["Upgrade-Insecure-Requests", "1"],
+    ["User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{chrome}.0.0.0 Safari/537.36"],
+    ["Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"],
+    ["Sec-Fetch-Site", "{sec_fetch_site}"],
+    ["Sec-Fetch-Mode", "navigate"],
+    ["Sec-Fetch-User", "?1"],
+    ["Sec-Fetch-Dest", "document"],
+    ["Referer", "{referer}"],
+    ["Accept-Encoding", "{accept_encoding}"],
+    ["Accept-Language", "{accept_language}"],
+    ["Cookie", "{cookie}"],
+]
+
+#@ title = { ru = "Куки", en = "Cookies" }
+#@ help = { ru = "Куки, которые ставят сайты, хранятся в памяти модуля до перезапуска — как в одном браузере — и уходят обратно тому же сайту.", en = "Cookies set by sites are kept in the module's memory until restart — as in one browser — and go back to the same site." }
+[cookies]
+#@ title = { ru = "На домен, не больше", en = "Per domain, at most" }
+#@ default = 50
+max_per_domain = 50
+#@ title = { ru = "Всего, не больше", en = "In total, at most" }
+#@ default = 3000
+max_total = 3000
+#@ title = { ru = "Длина одной, байт", en = "Length of one, bytes" }
+#@ default = 4096
+max_cookie_bytes = 4096
+
+#@ title = { ru = "Защита от роботов", en = "Protection against robots" }
+#@ help = { ru = "Как узнать, что сайт вместо страницы прислал проверку на робота: тогда агенту — честный отказ с именем защиты, а не страница проверки.", en = "How to tell that a site sent a robot check instead of the page: then the agent gets an honest refusal naming the protection, not the check page." }
+[protection]
+#@ title = { ru = "Коды ответа", en = "Response codes" }
+#@ help = { ru = "Признаки проверяются только у ответов с этими кодами: у нормальной страницы слово «captcha» в коде — не проверка.", en = "Signs are checked only on answers with these codes: the word captcha in a normal page's code is not a check." }
+#@ type = "list"
+#@ default = [401, 403, 429, 503]
+statuses = [401, 403, 429, 503]
+#@ title = { ru = "Начало тела, байт", en = "Body start, bytes" }
+#@ default = 65536
+probe_bytes = 65536
+
+#@ title = { ru = "Поставщики защиты", en = "Protection vendors" }
+#@ help = { ru = "Признаки: заголовок («имя: подстрока значения», пустая подстрока — сам заголовок) или подстрока в начале тела, без учёта регистра; сработал любой — это он.", en = "Signs: a header (\"name: value substring\", an empty substring — the header itself) or a substring in the body start, case-insensitive; any one fires — it is this vendor." }
+[protection.vendors.cloudflare]
+title = "Cloudflare"
+headers = ["cf-mitigated: challenge"]
+body = ["challenge-platform", "cf-chl-", "cf_chl_", "Just a moment...", "Checking your browser", "challenges.cloudflare.com"]
+
+[protection.vendors.datadome]
+title = "DataDome"
+headers = ["x-datadome:", "x-dd-b:"]
+body = ["captcha-delivery.com", "geo.captcha-delivery"]
+
+[protection.vendors.akamai]
+title = "Akamai"
+headers = ["server: AkamaiGHost"]
+body = ["_abck", "akamai bot manager"]
+
+[protection.vendors.perimeterx]
+title = "HUMAN (PerimeterX)"
+headers = []
+body = ["px-captcha", "_pxAppId", "perimeterx"]
+
+[protection.vendors.imperva]
+title = "Imperva (Incapsula)"
+headers = ["x-iinfo:"]
+body = ["_Incapsula_Resource", "Incapsula incident"]
+
+[protection.vendors.captcha]
+title = "CAPTCHA"
+headers = []
+body = ["g-recaptcha", "google.com/recaptcha", "hcaptcha.com", "cf-turnstile", "verify you are human", "are you a robot", "not a robot", "enable javascript and cookies", "unusual traffic", "не робот", "подтвердите, что вы человек"]
 
 #@ title = { ru = "Запись файла", en = "File writing" }
 [file]

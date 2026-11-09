@@ -57,7 +57,7 @@ class BigPages(AccessStandCase):
         self.assertEqual(self.codes(NO_EXTRACTOR), [])
         self.assert_no_warnings(self.kernel)
 
-    async def test_gzip_page_is_unpacked_by_the_archives_effector(self):
+    async def test_gzip_page_is_unpacked_by_the_download_module(self):
         page = _page('Сжатая новость')
         self.serve('https://example.test/gz', data=gzip.compress(page.encode()), type='text/html; charset=utf-8',
                    headers={'content-encoding': 'gzip'}, piece=4096)
@@ -66,7 +66,7 @@ class BigPages(AccessStandCase):
         self.assertNotIn('�', answer.text, 'двоичные байты не показаны текстом')
         self.assert_no_warnings(self.kernel)
 
-    async def test_gzip_bomb_is_stopped_by_the_archives_library(self):
+    async def test_gzip_bomb_is_stopped_by_the_download_ceiling(self):
         import zlib
         packer = zlib.compressobj(9, zlib.DEFLATED, 31)
         block = b'\0' * (1 << 20)
@@ -76,7 +76,8 @@ class BigPages(AccessStandCase):
                    piece=65536)
         answer = await self.fetch(self.agent(), 'https://example.test/bomb')
         self.assertLess(len(answer.text), 1 << 20, 'бомба не развернулась в ответ')
-        self.assertIn('extracting application/gzip failed: heavy', answer.text)
+        # решения владельца 09.11: gzip снимает модуль скачивания потоком — бомба упирается в его потолок max_bytes
+        self.assertIn('the content is cut', answer.text)
         self.assertFalse(self.notifications(self.kernel, 'errors.reported'), 'вина входа — не доклад оператору')
         self.assert_no_warnings(self.kernel)
 
@@ -221,7 +222,27 @@ class WithoutArchives(AccessStandCase):
     COPIES = BARE + ('download', 'search')
 
     async def test_gzip_page_without_the_archives_module(self):
-        self.serve('https://example.test/gz', data=gzip.compress(b'<html><p>x</p></html>'), type='text/html',
-                   headers={'content-encoding': 'gzip'})
+        self.serve('https://example.test/gz', data=gzip.compress(_page('Без архивов').encode()),
+                   type='text/html; charset=utf-8', headers={'content-encoding': 'gzip'})
         answer = await self.fetch(self.agent(), 'https://example.test/gz')
+        self.assertIn('Абзац 11: Без архивов', answer.text, 'gzip снял модуль скачивания — архивы не нужны')
+
+    async def test_unrequested_encoding_without_the_archives_module(self):
+        self.serve('https://example.test/br', data=b'\x1b\x03\x00\xf8\xa5brotli', type='text/html',
+                   headers={'content-encoding': 'br'})
+        answer = await self.fetch(self.agent(), 'https://example.test/br')
         self.assertIn('nothing to unpack it with', answer.text)
+
+
+class Language(AccessStandCase):
+    """Решения владельца 09.11: агент просит язык страницы аргументом `language` — он уходит `download_inline`."""
+
+    async def test_language_reaches_the_download(self):
+        self.serve('https://example.test/l', data=_page('Язык').encode(), type='text/html; charset=utf-8')
+        await self.fetch(self.agent(), 'https://example.test/l', language='en')
+        await self.fetch(self.agent(), 'https://example.test/l')
+        sent = [headers.get('Accept-Language') for method, url, headers in self.net.LOG
+                if method == 'GET' and url == 'https://example.test/l']
+        self.assertEqual(sent[0], 'en-US,en;q=0.9')
+        self.assertEqual(len(sent), 2)
+        self.assert_no_warnings(self.kernel)

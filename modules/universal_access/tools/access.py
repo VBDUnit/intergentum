@@ -64,7 +64,7 @@ def _stamps(untrusted):
 
 
 async def access(sources, max_tokens_total, max_tokens_each, max_bytes_each, max_bytes_total, multimodal, *,
-                 untrusted):
+                 untrusted, language=None):
     """Ядро пары: пачка → сообщение ответа (или текст отказа по вине вызвавшего)."""
     try:
         limits = _limits(max_tokens_total, max_tokens_each, max_bytes_each, max_bytes_total)
@@ -75,22 +75,23 @@ async def access(sources, max_tokens_total, max_tokens_each, max_bytes_each, max
     except _Refusal as refusal:
         return str(refusal)
     activity = state.CTX.kernel_get_current_activity_atomic()
-    jobs = [fanout.Job(number, text) for number, text in enumerate(items, 1)]
+    language = language.strip() if isinstance(language, str) else ''
+    jobs = [fanout.Job(number, text, language=language) for number, text in enumerate(items, 1)]
     await fanout.classify_all(activity, jobs)
     await fanout.fetch_all(activity, jobs, pulling, limits.bytes_total)
     return assemble.answer([job.section() for job in jobs], limits, _stamps(untrusted))
 
 
 async def open_body(sources, max_tokens_total=None, max_tokens_each=None, max_bytes_each=None, max_bytes_total=None,
-                    context=None, multimodal=None):
+                    context=None, multimodal=None, language=None):
     return await access(sources, max_tokens_total, max_tokens_each, max_bytes_each, max_bytes_total, multimodal,
-                        untrusted=False)
+                        untrusted=False, language=language)
 
 
 async def fetch_body(sources, max_tokens_total=None, max_tokens_each=None, max_bytes_each=None, max_bytes_total=None,
-                     context=None, multimodal=None):
+                     context=None, multimodal=None, language=None):
     return await access(sources, max_tokens_total, max_tokens_each, max_bytes_each, max_bytes_total, multimodal,
-                        untrusted=True)
+                        untrusted=True, language=language)
 
 
 def _arguments(settings):
@@ -122,6 +123,11 @@ def _arguments(settings):
             'true — вынимать и картинки из документов и страниц, false — только текст',
             'true — take pictures out of documents and pages too, false — text only'),
             optional=True, default='true' if settings.multimodal.enabled else 'false'),
+        ToolArgument('language', 'text', both(
+            'на каком языке просить страницы по адресу: тег (ru, en, en-GB); по умолчанию — язык из настроек модуля '
+            'скачивания (обычно язык системы). Нужен оригинал на другом языке — укажи его',
+            'the language to ask pages by address in: a tag (ru, en, en-GB); by default the download module setting '
+            '(usually the system language). Need the original in another language — name it'), optional=True),
     )
 
 

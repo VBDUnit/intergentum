@@ -25,6 +25,16 @@ TEXTS = {
     'network': {'ru': 'сеть: {error}', 'en': 'network: {error}'},
     'http_status': {'ru': 'сервер ответил {status}: скачивать нечего.',
                     'en': 'the server answered {status}: nothing to download.'},
+    'bad_referer': {'ru': 'referer — адрес http(s)://… страницы, с которой пришли; получено: {url}',
+                    'en': 'referer is the http(s)://… address of the page you came from; got: {url}'},
+    'bad_language': {'ru': 'language — тег языка (ru, en, en-GB) или значение Accept-Language; получено: {value}',
+                     'en': 'language is a language tag (ru, en, en-GB) or an Accept-Language value; got: {value}'},
+    'bot_check': {'ru': 'сайт не отдаёт содержимое программам: вместо страницы — проверка на робота (защита {vendor}, '
+                        'код {status}). Капчу и проверку скриптом модуль не проходит — ищи этот материал в другом '
+                        'источнике.',
+                  'en': 'the site does not give its content to programs: instead of the page it sent a robot check '
+                        '({vendor} protection, code {status}). The module cannot pass a captcha or a script check — '
+                        'look for this material in another source.'},
     'too_many_redirects': {'ru': 'больше {limit} переадресаций подряд — остановился.',
                            'en': 'more than {limit} redirects in a row — stopped.'},
     'redirect_without_location': {'ru': 'сервер ответил переадресацией {status} без адреса.',

@@ -133,6 +133,25 @@ def read_response_head(wire, numbers):
             return response
 
 
+def tls_context(numbers):
+    """Контекст TLS клиента: проверка сертификата и имени — как `ssl.create_default_context`; шифры TLS 1.2 и
+    ALPN — из настроек (`[client].tls_ciphers`, `tls_alpn`; решения владельца 09.11: говорить, как браузер). Строка
+    шифров, из которой OpenSSL ничего не выбрал, — `ssl.SSLError` с именем настройки (ответ мира `OSError`: оператор
+    увидит его в отказе запроса)."""
+    context = ssl.create_default_context()
+    ciphers = numbers.get('tls_ciphers') or ''
+    if ciphers:
+        try:
+            context.set_ciphers(ciphers)
+        except ssl.SSLError as error:
+            raise ssl.SSLError(f'настройка net [client].tls_ciphers не дала ни одного шифра: {ciphers[:200]!r}') \
+                from error
+    alpn = list(numbers.get('tls_alpn') or ())
+    if alpn:
+        context.set_alpn_protocols(alpn)
+    return context
+
+
 def connect(target, numbers):
     """Новое соединение к поставщику: напрямую или через прокси; HTTPS через прокси — туннель `CONNECT`, TLS — до
     самого поставщика (прокси видит только хост и порт)."""
@@ -152,8 +171,7 @@ def connect(target, numbers):
                 raise httpwire.ProtocolError('прокси прислал данные до начала туннеля')
             wire.received = False
         if target.scheme == 'https':
-            context = ssl.create_default_context()
-            wire.sock = context.wrap_socket(sock, server_hostname=target.host)
+            wire.sock = tls_context(numbers).wrap_socket(sock, server_hostname=target.host)
     except BaseException:
         wire.close()
         raise
