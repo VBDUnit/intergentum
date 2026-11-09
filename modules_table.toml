@@ -1891,7 +1891,7 @@ critical = true
 "fonts.py" = "0a3998ad13f9a990d618108acd078afc"
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "handlers/lifecycle.py" = "31b5f8d237531ac0c45ffcdb9c285179"
-"host.py" = "fcb89414b51e36a7505ef95281647d64"
+"host.py" = "10ea0238d500f72d5f53299d5603779e"
 "lib/fontgate/__init__.py" = "14d608192ce48fd21fd80c8aa824ba46"
 "lib/fontgate/LIB.toml" = "f321a7a335513b165a68e09e25b06b8f"
 "lib/fontgate/os_world.py" = "571371914bbe10c6c65c38264d691e41"
@@ -1963,7 +1963,7 @@ critical = true
 "texts/en.toml" = "988d279c7cec01371d3fd607e9c3d5aa"
 "texts/ru.toml" = "edf76a41214c76ae3cf1845159941037"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
-"tools/run.py" = "e7b86ad82aaabbb39ccc9acae95d4134"
+"tools/run.py" = "9d3124fcdde912d8ebb23768831efe3e"
 
 [search]
 critical = false
