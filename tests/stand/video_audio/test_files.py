@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Файлы на входе и выходе тулов модуля (решение владельца 02.11): `path` — тул сам зовёт `read_binary_file`, `dest` —
-`write_binary_file`, печатью вызова в свою ленту; права на файловые тулы — СЛАБЫЕ (модуль ролей), действуют только с
-сильным правом агента выше по родословной. Настоящие роли, распознаватель, пересылка и модуль файлов в одном ядре.
+"""Файлы на входе и выходе тулов модуля: `path` читает, `dest` пишет модуль файлов — его публичными функциями
+`read_binary_file_pf_async` и `write_binary_file_pf_async` (ТЗ `TZ_files_one_door.md` §4, решение владельца 09.11;
+«тул в туле» со слабыми правами снят). Права на `path`/`dest` судит распознаватель по праву агента на сам тул —
+здесь тул запускается напрямую, проверяется путь файла. Настоящие модули `video_audio` и `files` в одном ядре.
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
@@ -12,16 +13,18 @@ import shutil
 import tempfile
 
 from kernel.entities.activity import AgentActivityParams
+from kernel.entities.chunks import BinaryChunk
+from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+from kernel.entities.message import Message
 from kernel.launch_config import LaunchConfiguration
 from tests._support.frames import as_module
 from tests._support.module_packages import load_modules
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import TOOL_FINISHED, ToolsAsyncContractCase
-from tests.stand.roles._support import _FAKE_INFERENCE
 from tests.stand.video_audio._support import GOLDEN
 
 MODULE = 'video_audio'
-COPIES = (MODULE, 'roles', 'recognizer', 'forwarding', 'files')
+COPIES = (MODULE, 'files')
 BEFORE_DELETE = 'before_kernel_delete_activity_atomic'
 Outcome = collections.namedtuple('Outcome', 'outcome text message')
 _SET = []
@@ -42,9 +45,6 @@ def module_set():
             text = handle.read()
         with open(settings, 'w', encoding='utf-8') as handle:
             handle.write(text.replace('override = ""', f'override = {workspace!r}', 1))
-        os.makedirs(os.path.join(folder, 'inference'))
-        with open(os.path.join(folder, 'inference', 'main.py'), 'w', encoding='utf-8') as handle:
-            handle.write(_FAKE_INFERENCE)
         _SET.append((folder, workspace))
     return _SET[0]
 
@@ -76,12 +76,6 @@ class FilesStand(ToolsAsyncContractCase):
         with as_module('tester'):
             return self.kernel.activities.kernel_create_agent_activity_atomic(self.room_id, AgentActivityParams())
 
-    async def grant(self, activity_id, tool, arguments):
-        right = {'tool': tool, 'arguments': {name: {'constraint': 'assert: const.true\n'} for name in arguments}}
-        with as_module('tester'):
-            await self.kernel.modules.kernel_call_module_function_async('roles', 'roles_set_tool_grant', activity_id,
-                                                                        tool, right, 'add')
-
     async def tool(self, emitter_id, name, arguments):
         activity_id = self.launch(self.kernel, emitter_id, name, tuple(arguments))
         await self.wait_gone(self.kernel, activity_id, seconds=120)
@@ -89,22 +83,42 @@ class FilesStand(ToolsAsyncContractCase):
         text = ''.join(chunk.text for chunk in message.chunks_non_atomic() if hasattr(chunk, 'text')) if message else ''
         return Outcome(self._finished[activity_id].outcome, text, message)
 
-    async def test_path_needs_the_agent_right(self):
+    async def test_path_reads_a_file(self):
         shutil.copyfile(os.path.join(GOLDEN, 'voice.flac'), os.path.join(self.workspace, 'voice.flac'))
-        agent = self.agent()
-        refused = await self.tool(agent, 'video_info', (('path', 'voice.flac'),))
-        self.assertNotIn('duration', refused.text)
-        await self.grant(agent, 'read_binary_file', ('path', 'context'))
-        done = await self.tool(agent, 'audio_info', (('path', 'voice.flac'),))
+        done = await self.tool(self.agent(), 'audio_info', (('path', 'voice.flac'),))
         self.assertIn('flac', done.text, done.text)
+
+    async def test_path_on_a_feed_point(self):
+        """`/mnt/feed` — вложения ленты того, кто позвал тул: та же дверь модуля файлов."""
+        agent = self.agent()
+        with open(os.path.join(GOLDEN, 'voice.flac'), 'rb') as stream:
+            data = stream.read()
+        with as_module('tester'):
+            chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
+                data, extension='flac', identifier=new_identifier_with_custom_tail(ChunkId, 'voice'))
+            self.kernel.activities.kernel_add_message_atomic(agent, Message((chunk,), author=agent))
+        done = await self.tool(agent, 'audio_info', (('path', '/mnt/feed/voice.flac'),))
+        self.assertIn('flac', done.text, done.text)
+
+    async def test_missing_path_is_a_refusal_with_the_path(self):
+        done = await self.tool(self.agent(), 'audio_info', (('path', 'nowhere.flac'),))
+        self.assertIn('nowhere.flac', done.text)
+        self.assertNotIn('duration', done.text)
 
     async def test_dest_writes_a_file(self):
         shutil.copyfile(os.path.join(GOLDEN, 'video.mkv'), os.path.join(self.workspace, 'clip.mkv'))
-        agent = self.agent()
-        await self.grant(agent, 'read_binary_file', ('path', 'context'))
-        await self.grant(agent, 'write_binary_file', ('path', 'content', 'expect'))
-        done = await self.tool(agent, 'video_extract_audio', (('path', 'clip.mkv'), ('to', '1'),
-                                                              ('dest', 'sound.wav')))
+        done = await self.tool(self.agent(), 'video_extract_audio', (('path', 'clip.mkv'), ('to', '1'),
+                                                                     ('dest', 'sound.wav')))
         self.assertTrue(done.text.startswith('written: sound.wav'), done.text)
         with open(os.path.join(self.workspace, 'sound.wav'), 'rb') as stream:
             self.assertEqual(stream.read(4), b'RIFF')
+
+    async def test_dest_in_missing_folders(self):
+        shutil.copyfile(os.path.join(GOLDEN, 'video.mkv'), os.path.join(self.workspace, 'clip2.mkv'))
+        done = await self.tool(self.agent(), 'video_extract_audio', (('path', 'clip2.mkv'), ('to', '1'),
+                                                                     ('dest', 'out/deep/sound.wav')))
+        self.assertTrue(done.text.startswith('written: out/deep/sound.wav'), done.text)
+        target = os.path.join(self.workspace, 'out', 'deep', 'sound.wav')
+        with open(target, 'rb') as stream:
+            self.assertEqual(stream.read(4), b'RIFF')
+        self.assertEqual([name for name in os.listdir(os.path.dirname(target)) if name.endswith('.partial')], [])
