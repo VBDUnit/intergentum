@@ -29,6 +29,12 @@ CUSTOM_TAIL_MAX_BYTES = 255
 CUSTOM_TAIL_FORBIDDEN = frozenset('\\/:*?"<>|')
 #: Минимальная длина идентификатора по канону.
 MIN_LENGTH = 6
+#: Алфавит штатной части (до `__`): латиница, цифры, `_` (арх 005).
+HEAD_ALPHABET = frozenset('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_')
+#: Алфавит закодированного кастомного хвоста (после `__`) — ровно алфавит base64url, которым его пишет `_encode_tail`:
+#: латиница, цифры, `-`, `_` (арх 005: «в хвосте после `__` допустим ещё `-`»). Кодировщик и проверка формы — одна
+#: правда: проверка не пропускает того, чего кодировщик не пишет, и не отвергает того, что он пишет.
+TAIL_ALPHABET = HEAD_ALPHABET | frozenset('-')
 
 
 class IdentifierError(ValueError):
@@ -74,10 +80,17 @@ def _encode_tail(text):
 
 
 def _decode_tail(encoded):
-    """base64url без `=` → строка автора; чужие знаки и битая длина — `ValueError`."""
+    """base64url без `=` → строка автора; чужие знаки, битая длина и не та запись, что дал бы `_encode_tail` для той
+    же строки (лишние биты в последнем знаке), — `ValueError`: у одного имени одна запись, иначе побайтное сравнение
+    хвостов назвало бы одно имя двумя."""
+    if any(char not in TAIL_ALPHABET for char in encoded):
+        raise ValueError('в закодированном хвосте знак вне алфавита base64url')
     if len(encoded) % 4 == 1:
         raise ValueError('длина закодированного хвоста не может давать остаток 1 от четырёх')
-    return base64.urlsafe_b64decode(encoded + '=' * (-len(encoded) % 4)).decode('utf-8')
+    decoded = base64.urlsafe_b64decode(encoded + '=' * (-len(encoded) % 4)).decode('utf-8')
+    if base64.urlsafe_b64encode(decoded.encode('utf-8')).decode('ascii').rstrip('=') != encoded:
+        raise ValueError('закодированный хвост — не та запись, что даёт кодировщик для той же строки')
+    return decoded
 
 
 def _validate_head(kind, prefix, head, whole):
@@ -122,9 +135,9 @@ class Identifier:
             raise IdentifierError(f'{kind}: идентификатор — строка, получено {type(value).__name__}')
         if len(value) < MIN_LENGTH or not value.isascii():
             raise IdentifierError(f'{kind}: короче {MIN_LENGTH} символов или не ASCII: {value!r}')
-        if value[0].isdigit() or not all(char.isalnum() or char == '_' for char in value):
-            raise IdentifierError(f'{kind}: только латиница, цифры и «_», первый символ — не цифра: {value!r}')
         head, sep, tail = value.partition('__')
+        if value[0].isdigit() or any(char not in HEAD_ALPHABET for char in head):
+            raise IdentifierError(f'{kind}: только латиница, цифры и «_», первый символ — не цифра: {value!r}')
         if head != head.lower():
             # Штатная часть сравнивается без учёта регистра; хранится каноническая — строчная.
             head = head.lower()

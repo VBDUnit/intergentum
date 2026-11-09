@@ -160,6 +160,33 @@ class CustomTailTest(_WithKernel):
                 self.assertEqual(custom_tail(new_identifier_with_custom_tail(ChunkId, text)), text)
 
 
+    def test_every_base64url_sign_of_the_encoding_passes_the_shape_check(self):
+        """Кодировщик и проверка формы — одна правда (арх 005: после `__` допустим `-`): имена, в записи которых
+        встречаются все 64 знака base64url (и `-`, и `_`), рождают идентификатор, переживают разбор строки и
+        возвращают ту же строку автора. Пример из жизни — «Вена_последние_новости» (в записи есть `-`)."""
+        names = ['Вена_последние_новости', 'Возможности системы', 'отчёт за март'] + [
+            ''.join(chr(code) for code in range(start, start + 24)) for start in range(0x21, 0x3000, 37)
+            if all(chr(code) not in '\\/:*?"<>|' and chr(code).isprintable() for code in range(start, start + 24))]
+        seen = set()
+        for name in names:
+            with self.subTest(name=name):
+                identifier = new_identifier_with_custom_tail(ChunkId, name)
+                seen.update(str(identifier).partition('__')[2])
+                self.assertEqual(custom_tail(ChunkId(str(identifier))), name)
+                self.assertEqual(Identifier.parse(str(identifier)), identifier)
+        self.assertEqual(len(seen), 64, 'имена набора покрывают весь алфавит base64url')
+
+    def test_foreign_or_non_canonical_tail_is_refused(self):
+        """Хвост — только та запись, что даёт кодировщик: чужой знак или лишние биты в последнем знаке (вторая запись
+        того же имени) — отказ, иначе побайтное сравнение назвало бы одно имя двумя."""
+        good = str(new_identifier_with_custom_tail(ChunkId, 'ab'))       # хвост «YWI»: последний знак несёт 2 лишних бита
+        head, tail = good.split('__')
+        for bad in (tail[:-1] + 'J', tail + '+', tail + '=', tail[:-1] + '.'):
+            with self.subTest(tail=bad):
+                with self.assertRaises(IdentifierError):
+                    ChunkId(head + '__' + bad)
+
+
 class ParseTest(_WithKernel):
     """Разбор текста в идентификатор на самом типе (заход К-3 ТЗ 2.6; вердикт В14): подтип по префиксу, ожидаемый вид,
     `try_parse` без исключений — тулы получают id текстом от модели и разбирают его одним вызовом, а не каждый модуль
