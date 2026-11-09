@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Где тулы архивов трогают диск (арх §7: «путь в working_dir»): пути `paths` и `dest` вне рабочей папки и виртуальных
-дисков — отказ текстом; обход папки у `archive_create` не уходит по символьной ссылке наружу и не ходит по кругу;
-опасное и повторное имя члена — отказ текстом, не ошибка тула; `overwrite=false` не затирает чужой файл.
+"""Где тулы архивов трогают диск. Место путей `paths` и `dest` судит распознаватель по праву агента на тул (генератор
+`tools/rights_trees/archives.py`, `PLACE`; проверка — `test_rights_stand.py`), своей проверки места у тулов нет (ТЗ
+`TZ_files_one_door.md` §5, решение владельца 09.11). Здесь: путь, уходящий за базу (`../`), — отказ канонизации;
+недостающие папки `dest` создаёт модуль файлов; обход папки у `archive_create` не уходит по символьной ссылке наружу и
+не ходит по кругу; опасное и повторное имя члена — отказ текстом, не ошибка тула; `overwrite=false` не затирает чужой
+файл.
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
@@ -13,8 +16,6 @@ import tempfile
 
 from tests.stand.archives._support import ArchivesStandCase
 
-OUTSIDE = 'outside the working folder'
-
 
 class PlacesStand(ArchivesStandCase):
     def outside(self):
@@ -24,36 +25,28 @@ class PlacesStand(ArchivesStandCase):
             handle.write(b'top secret')
         return folder
 
-    async def test_create_refuses_paths_outside(self):
-        folder = self.outside()
-        for paths in (os.path.join(folder, 'secret.txt'), folder, 'notes\n' + folder):
-            answer = await self.answer('archive_create', paths=paths)
-            self.assertIn(OUTSIDE, answer[-1].text, paths)
-        answer = await self.answer('archive_create', paths='../' * 12 + folder.lstrip('/'))
+    async def test_path_leaving_its_base_is_refused(self):
+        answer = await self.answer('archive_create', paths='../' * 12 + 'etc/passwd')
         self.assertIn('leaves its base', answer[-1].text)
 
-    async def test_create_refuses_dest_outside(self):
-        folder = self.outside()
-        target = os.path.join(folder, 'made.zip')
-        text = await self.text('archive_create', files=(self.chunk(b'a', None, 'txt'),), dest=target)
-        self.assertIn(OUTSIDE, text)
-        self.assertFalse(os.path.exists(target))
+    async def test_missing_folders_of_dest_are_created(self):
+        """`dest` в несуществующих папках: архив и распаковка ложатся, папки создаёт модуль файлов (акт записи)."""
+        text = await self.text('archive_create', files=(self.chunk(b'a', None, 'txt'),), dest='made/in/deep/a.zip')
+        self.assertIn('written to', text)
+        self.assertTrue(os.path.getsize(os.path.join(self.workspace, 'made', 'in', 'deep', 'a.zip')) > 0)
+        text = await self.text('archive_extract', archive_path=(self.zip(),), dest='unpacked/into/deep')
+        self.assertIn('extracted to', text)
+        root = os.path.join(self.workspace, 'unpacked', 'into', 'deep')
+        self.assertTrue(os.path.exists(os.path.join(root, 'docs', 'readme.txt')))
+        self.assertTrue(os.path.isdir(os.path.join(root, 'empty')), 'пустая папка архива создана')
 
     async def test_absolute_path_inside_the_working_folder_is_fine(self):
         folder = os.path.join(self.workspace, 'abs_inside')
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, 'a.txt'), 'wb') as handle:
             handle.write(b'a')
-        text = await self.text('archive_create', paths=folder, dest=os.path.join(self.workspace, 'abs_inside.zip'))
-        self.assertNotIn(OUTSIDE, text)
+        await self.text('archive_create', paths=folder, dest=os.path.join(self.workspace, 'abs_inside.zip'))
         self.assertTrue(os.path.exists(os.path.join(self.workspace, 'abs_inside.zip')))
-
-    async def test_extract_refuses_dest_outside(self):
-        folder = self.outside()
-        target = os.path.join(folder, 'unpacked')
-        text = await self.text('archive_extract', archive_path=(self.zip(),), dest=target)
-        self.assertIn(OUTSIDE, text)
-        self.assertFalse(os.path.exists(target))
 
     async def test_walk_does_not_follow_links_outside_and_stops_loops(self):
         folder = self.outside()
@@ -100,18 +93,16 @@ class PlacesStand(ArchivesStandCase):
         self.assertTrue(os.path.getsize(os.path.join(self.workspace, 'fresh.zip')) > 0)
         self.assertFalse(os.path.exists(os.path.join(self.workspace, 'fresh.zip.partial')))
 
-    async def test_a_virtual_disk_path_is_a_legal_place(self):
-        """Место вне рабочей папки — виртуальный носитель: решает публичная функция модуля файлов `is_virtual_path`
-        (решение владельца 03.11), архивы зовут её по обязательной процедуре."""
+    async def test_a_link_into_a_virtual_disk_may_be_followed(self):
+        """Цель символьной ссылки при обходе папки — рабочая папка или виртуальный носитель: решает публичная функция
+        модуля файлов `is_virtual_path` (решение владельца 03.11), архивы зовут её по обязательной процедуре."""
         common = importlib.import_module('modules.archives.tools.common')
-        self.assertEqual(await common.place('/mnt/temp/unpacked'), '/mnt/temp/unpacked')
         self.assertIs(await common.allowed('/mnt/temp/unpacked'), True)
         self.assertIs(await common.allowed(self.outside()), False, 'настоящая папка вне рабочей — не виртуальная')
 
     async def test_create_into_the_temp_feed_point_is_an_attachment(self):
-        """`dest=/mnt/temp/a.zip`: архив пишется как всегда — исключительное создание имени, поток во временный
-        `a.zip.partial`, переименование на место; лентовая точка — своя лента тула, архив — её вложение `a.zip`, и он
-        открывается `archive_list`. До правки модуля файлов поток на точке отвечал «Operation not supported»."""
+        """`dest=/mnt/temp/a.zip`: лентовая точка — своя лента тула, архив — её вложение `a.zip` (модуль файлов пишет
+        туда сразу целиком, без временного файла), и он открывается `archive_list`."""
         feed = await self.call('archive_create', files=(self.chunk(b'hello', None, 'txt'),), dest='/mnt/temp/a.zip')
         answer = ''.join(chunk.text for chunk in feed[-1].chunks if hasattr(chunk, 'text'))
         self.assertNotIn('not supported', answer)
@@ -131,7 +122,6 @@ class PlacesStand(ArchivesStandCase):
         with open(os.path.join(folder, 'readme.txt'), 'wb') as handle:
             handle.write(b'mine')
         text = await self.text('archive_extract', archive_path=(self.zip(),), dest='existing_dest')
-        self.assertNotIn(OUTSIDE, text)
         self.assertIn('not overwritten', text)
         self.assertIn('docs/readme.txt', text)
         with open(os.path.join(folder, 'readme.txt'), 'rb') as handle:

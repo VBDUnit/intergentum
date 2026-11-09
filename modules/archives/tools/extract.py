@@ -5,18 +5,20 @@
 
 Шаги: оглавление — анализатором в пуле; маски `members` — утилитой ядра `kernel_match_wildcard_atomic`; вынуть —
 конвертером извлечения в пуле. В ленту: видимое имя вынутого — имя члена (идентификатор с хвостом рождается здесь, в
-процессе системы, и уходит конвертеру параметром). На диск: сама `dest` — только в рабочей папке или на виртуальном
-диске (арх §7), иначе отказ; имя — `scan_name` либы, путь — `canonize_path` модуля файлов от `dest` (выход за папку —
-отказ), запись — потоковыми актами ядра во временный файл и переименованием на место. Опасные члены (побег, абсолютный путь, ссылки, спецфайлы) не пишутся никогда и называются в ответе (арх §7а:
-защита не выключается). Между членами — дверь паузы мира. Снапшот: в ленту — рестарт, на диск — обрыв."""
+процессе системы, и уходит конвертеру параметром). На диск: место `dest` судит распознаватель по праву агента на тул
+(своей проверки места у тула нет — ТЗ `TZ_files_one_door.md` §5); имя — `scan_name` либы, путь — `canonize_path`
+модуля файлов от `dest` (выход за папку, в том числе через ссылку на диске, — отказ: защита от архива-ловушки, не
+права); запись и папки — публичными функциями модуля файлов (атомарная запись, недостающие папки создаёт его акт).
+Опасные члены (побег, абсолютный путь, ссылки, спецфайлы) не пишутся никогда и называются в ответе (арх §7а: защита
+не выключается). Между членами — дверь паузы мира. Снапшот: в ленту — рестарт, на диск — обрыв."""
 from kernel.entities.chunks import TextChunk
 from kernel.entities.identifiers import ChunkId, check_custom_tail, new_identifier_with_custom_tail
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.tools import ToolArgument
 from modules.archives import engine, state, texts
-from modules.archives.tools.common import (Refusal, archive, argument_text, canonize, descriptor, extractor, flag,
-                                           lines, make_dirs, notify, place, refusing, run_effector, structure,
-                                           write_chunk)
+from modules.archives.tools.common import (Refusal, archive, argument_text, canonize, create_directory, descriptor,
+                                           destination, extractor, flag, lines, notify, refusing, run_effector,
+                                           structure, write_file)
 from modules.archives.tools.inspect import ARCHIVE, PASSWORD
 
 UNSAFE_FOUND = 'archives.unsafe_found'
@@ -82,8 +84,8 @@ async def _to_feed(chunk, fmt, files, password, unsafe):
 
 async def _to_disk(chunk, fmt, members, files, dest, password, overwrite, unsafe):
     ctx = state.CTX
-    root = await place(dest)
-    await make_dirs(root)
+    root = destination(dest)
+    await create_directory(root)
     targets = []
     for member in files:
         try:
@@ -94,7 +96,7 @@ async def _to_disk(chunk, fmt, members, files, dest, password, overwrite, unsafe
     for member in members:
         if member['is_dir'] and not member['archive'] and _reason(member) is None:
             try:
-                await make_dirs(canonize(root, engine.safe_name(member['name'])))
+                await create_directory(canonize(root, engine.safe_name(member['name'])))
                 dirs += 1
             except ValueError:
                 unsafe.append((member['name'], texts.reason('escape_realpath')))
@@ -107,11 +109,8 @@ async def _to_disk(chunk, fmt, members, files, dest, password, overwrite, unsafe
         made = list(made) if isinstance(made, (list, tuple)) else [made]
         for (member, target), item in zip(batch, made):
             await ctx.kernel_wait_world_resumed_async()
-            parent = target.replace('\\', '/').rsplit('/', 1)[0]
-            if parent and parent != target:
-                await make_dirs(parent)
             try:
-                await write_chunk(item, target, overwrite)
+                await write_file(item, target, overwrite)
                 written += 1
             except FileExistsError:
                 skipped.append(member['name'])

@@ -4,20 +4,21 @@
 пуле воркеров (решение владельца 28.10, В1). Форматы записи библиотеки: zip (по умолчанию), tar, tar.gz, tar.bz2,
 tar.xz и одиночные gz, bz2, xz.
 
-Файлы с диска — чанками, привязанными к файлу (`kernel_create_binary_chunk_from_file_async(..., want_cold=True)`):
-в память не поднимаются, конвертер читает их окнами. Пути `paths` и `dest` — только в рабочей папке или на
-виртуальном диске (арх §7), иначе отказ текстом. Папки обходятся актом `fs.dir.list`; символьная ссылка внутри папки
+Файлы с диска — публичной функцией модуля файлов `read_binary_file_pf_async` (одна дверь к файлам, ТЗ
+`TZ_files_one_door.md` §5): настоящий файл — чанком, привязанным к файлу (в память не поднимается, конвертер читает
+окнами). Место путей `paths` и `dest` судит распознаватель по праву агента на тул — своей проверки места у тула нет.
+Папки обходятся актом `fs.dir.list`; символьная ссылка внутри папки
 проходится, только если ведёт в рабочую папку или на виртуальный диск, и каждая настоящая папка упаковывается один раз
 (петли ссылок не ходят по кругу) — остальное называется в ответе. Имена членов проверяются до сборки (`scan_name`
 либы, повторы): опасное или повторное имя — отказ текстом. Пусто `dest` — архив вложением к ответу; `dest` — файлом
-на диске (потоковые акты, временный файл и переименование). Снапшот: в ленту — рестарт, на диск — обрыв."""
+на диске (публичная функция модуля файлов: временный файл и переименование). Снапшот: в ленту — рестарт, на диск — обрыв."""
 from kernel.entities.identifiers import ChunkId, check_custom_tail, new_identifier_with_custom_tail
 from kernel.tools import ToolArgument
 from modules.archives import engine, state, texts
 from modules.archives.effectors.pack import BY_FORMAT
 from modules.archives.tools.common import (Refusal, allowed, argument_text, choice, descriptor, destination, effector,
-                                           exists, file_chunk, flag, info, is_link, lines, list_dir, place, refusing,
-                                           run_effector, write_chunk)
+                                           exists, flag, info, is_link, lines, list_dir, read_file, refusing,
+                                           run_effector, write_file)
 
 SINGLE = ('gz', 'bz2', 'xz')
 
@@ -42,7 +43,7 @@ async def _gather_path(path, arcname, walk):
     вызов."""
     found = await info(path)
     if not found.is_dir:
-        chunk = await file_chunk(path, engine.split_name(arcname)[1] or 'bin')
+        chunk = await read_file(path)
         walk.items.append((arcname, chunk, _mtime(found)))
         return
     if path in walk.seen:
@@ -120,11 +121,11 @@ async def archive_create(files=None, paths='', names='', format=None, dest='', o
     if given and len(given) != total:
         raise Refusal(texts.text('names_count', names=len(given), count=total))
     to_disk = (dest or '').strip()
-    target = await place(to_disk) if to_disk else None
+    target = destination(to_disk) if to_disk else None
     walk = _Walk()
     for index, chunk in enumerate(files or ()):
         walk.items.append((given[index] if given else chunk.visible_name, chunk, None))
-    places = [await place(source) for source in sources]       # все места — до чтения: путь наружу — отказ сразу
+    places = [destination(source) for source in sources]       # все пути — до чтения: негодный — отказ сразу
     for offset, (source, path) in enumerate(zip(sources, places)):
         if not await exists(path):
             raise Refusal(texts.text('no_path', path=source))
@@ -155,7 +156,7 @@ async def archive_create(files=None, paths='', names='', format=None, dest='', o
         return texts.text('created_feed', format=fmt, count=len(items), size=made.size) + skipped, made
     write_over = flag(overwrite, 'overwrite', state.SETTINGS.extract.default_overwrite)
     try:
-        await write_chunk(made, target, write_over)
+        await write_file(made, target, write_over)
     except FileExistsError:
         raise Refusal(texts.text('exists', dest=target)) from None
     return texts.text('created_disk', format=fmt, dest=target, count=len(items), size=made.size) + skipped

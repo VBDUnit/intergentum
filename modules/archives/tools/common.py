@@ -7,10 +7,12 @@
 ответа, не исключением (навык tools §15). Внешнее взаимодействие — да у всех тулов (арх §7): имена и содержимое членов
 пришли извне, а путь `dest` и запись уходят наружу; метки потоков — по меткам файловой системы.
 
-Диск — только готовыми актами ядра `fs.*` (модуль файлов их затеняет: виртуальные диски, алиасы, лентовые точки
-работают сами); путь — публичной функцией модуля файлов `canonize_path` по обязательной процедуре (060). Место пути —
-только рабочая папка или виртуальный диск (арх §7: «путь в working_dir»): иное — отказ текстом, как бы путь ни был
-написан (абсолютный, через ссылку)."""
+Диск — через модуль файлов (одна дверь, ТЗ `TZ_files_one_door.md` §5): чтение, запись (атомарная) и папки — его
+публичными функциями, листинг и сведения — затенёнными им актами `fs.*`; путь — его `canonize_path`; всё по
+обязательной процедуре (060). Место пути судит распознаватель по праву агента на тул — своей проверки места у тулов
+нет. Остаётся одна проверка места, которую право сделать не может: цель символьной ссылки ВНУТРИ папки, которую
+обходит `archive_create` (`allowed`) — распознаватель видит только текст аргумента, а не то, куда ведут ссылки
+внутри папки."""
 import functools
 
 from kernel.acts import names as act_names
@@ -37,11 +39,12 @@ META = (('auto_export_mark', ('filesystem',)), ('auto_import_mark', ('filesystem
 FILES = 'files'
 CANONIZE = 'canonize_path'
 READ_BINARY = 'read_binary_file_pf_async'
+WRITE_BINARY = 'write_binary_file_pf_async'
+CREATE_DIRECTORY = 'create_directory_pf_async'
 WORKING_DIR = 'working_dir'
 #: Публичная функция модуля файлов «путь на виртуальном носителе?» (лентовые точки, тома в ОЗУ) — логика его
 #: утверждения `path.on_virtual`, того же, что в правах ролей.
 IS_VIRTUAL = 'is_virtual_path'
-WRITE_WINDOW = 1 << 20
 
 
 class Refusal(Exception):
@@ -227,20 +230,8 @@ def _on_virtual(target):
         raise Refusal(texts.text('no_dest', dest=target, error=error)) from error
 
 
-async def place(path):
-    """Путь агента → канонический путь в рабочей папке или на виртуальном диске; иное — отказ текстом (арх §7)."""
-    target = destination(path)
-    if not await allowed(target):
-        raise Refusal(texts.text('outside', path=path))
-    return target
-
-
 async def act(name, *args):
     return (await state.CTX.kernel_get_act_atomic(act_names.async_twin(name)).run_async(*args)).value
-
-
-async def stream_act(name, *args):
-    return (await state.CTX.kernel_get_act_atomic(name).run_async(*args)).value
 
 
 async def exists(path):
@@ -249,10 +240,6 @@ async def exists(path):
 
 async def info(path):
     return await act(act_names.FS_FILE_INFO_ACT_NAME, path)
-
-
-async def make_dirs(path):
-    await act(act_names.FS_DIR_CREATE_ACT_NAME, path, True)
 
 
 async def list_dir(path):
@@ -265,65 +252,45 @@ async def is_link(path):
     return found is not None and found.kind == LINK_KIND_SYMLINK
 
 
-async def file_chunk(path, extension):
-    """Файл с диска → чанк, привязанный к файлу (`kernel_create_binary_chunk_from_file_async`, вечно холодный: в
-    память не поднимается). Путь вне настоящего диска (виртуальный диск, лентовая точка, алиас — их затеняет модуль
-    файлов, а менеджер блоков видит только настоящий диск) → чтение публичной функцией модуля файлов
-    `read_binary_file_pf_async` по обязательной процедуре."""
+async def read_file(path):
+    """Файл с диска → чанк публичной функцией модуля файлов `read_binary_file_pf_async` (обязательная процедура 060):
+    одна дверь к файлам (ТЗ `TZ_files_one_door.md` §5) — реальный путь (чанк привязан к файлу, в память не
+    поднимается), виртуальный диск, лентовая точка одинаково."""
     ctx = state.CTX
-    try:
-        return await ctx.kernel_create_binary_chunk_from_file_async(path, extension=extension, want_cold=True)
-    except FileNotFoundError:
-        if not ctx.kernel_module_exists_atomic(FILES):
-            raise
-        functions = {item.name: item for item in ctx.kernel_get_module_public_functions_atomic(FILES)}
-        found = functions.get(READ_BINARY)
-        if found is None or found.function_class != FUNCTION_ASYNC:
-            raise
-        return await ctx.kernel_call_module_function_async(FILES, READ_BINARY, path)
+    if not ctx.kernel_module_exists_atomic(FILES):
+        raise Refusal(texts.text('no_dest', dest=path, error='the files module is not loaded'))
+    functions = {item.name: item for item in ctx.kernel_get_module_public_functions_atomic(FILES)}
+    found = functions.get(READ_BINARY)
+    if found is None or found.function_class != FUNCTION_ASYNC:
+        raise Refusal(texts.text('no_dest', dest=path, error='the files module has no read_binary_file_pf_async'))
+    return await ctx.kernel_call_module_function_async(FILES, READ_BINARY, path)
 
 
-async def write_chunk(chunk, path, overwrite):
-    """Чанк на диск потоком во временный файл рядом и переименованием на место (как пишет сама либа): прерванная
-    запись не оставит половину файла под настоящим именем. `overwrite=false` — имя сначала занимается атомарно
-    (пустой файл исключительным созданием, `fs.file.write` с `overwrite=False`): файл есть — `FileExistsError`, и
-    между проверкой и записью чужой файл не появится; не дописали — занятое имя убирается."""
-    reserved = False
-    if not overwrite:
-        await act(act_names.FS_FILE_WRITE_ACT_NAME, path, b'', False)
-        reserved = True
-    try:
-        await _write_partial(chunk, path)
-    except BaseException:
-        if reserved:
-            await _discard(path)
-        raise
+async def write_file(chunk, path, overwrite):
+    """Чанк → файл публичной функцией модуля файлов `write_binary_file_pf_async` (процедура 060): атомарно —
+    временный файл рядом и переименование; `overwrite=False` и файл есть — `FileExistsError`; недостающие папки
+    создаёт акт записи модуля файлов."""
+    ctx = state.CTX
+    if not ctx.kernel_module_exists_atomic(FILES):
+        raise Refusal(texts.text('no_dest', dest=path, error='the files module is not loaded'))
+    functions = {item.name: item for item in ctx.kernel_get_module_public_functions_atomic(FILES)}
+    found = functions.get(WRITE_BINARY)
+    if found is None or found.function_class != FUNCTION_ASYNC:
+        raise Refusal(texts.text('no_dest', dest=path, error='the files module has no write_binary_file_pf_async'))
+    await ctx.kernel_call_module_function_async(FILES, WRITE_BINARY, chunk, path, overwrite)
 
 
-async def _write_partial(chunk, path):
-    partial = path + '.partial'
-    talon = await stream_act(act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME, partial, True)
-    try:
-        offset = 0
-        while offset < chunk.size:
-            piece = bytes(await chunk.read_async(offset, min(WRITE_WINDOW, chunk.size - offset)))
-            await stream_act(act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME, talon, piece)
-            offset += len(piece)
-    finally:
-        await stream_act(act_names.FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME, talon)
-    try:
-        await act(act_names.FS_FILE_RENAME_ACT_NAME, partial, path)
-    except OSError:
-        await _discard(partial)
-        raise
-
-
-async def _discard(path):
-    """Убрать свой недописанный файл; его уже нет — нечего убирать."""
-    try:
-        await act(act_names.FS_FILE_DELETE_ACT_NAME, path)
-    except FileNotFoundError:
-        pass
+async def create_directory(path):
+    """Папка со всеми недостающими родителями публичной функцией модуля файлов `create_directory_pf_async`
+    (процедура 060): корень распаковки и пустые папки архива."""
+    ctx = state.CTX
+    if not ctx.kernel_module_exists_atomic(FILES):
+        raise Refusal(texts.text('no_dest', dest=path, error='the files module is not loaded'))
+    functions = {item.name: item for item in ctx.kernel_get_module_public_functions_atomic(FILES)}
+    found = functions.get(CREATE_DIRECTORY)
+    if found is None or found.function_class != FUNCTION_ASYNC:
+        raise Refusal(texts.text('no_dest', dest=path, error='the files module has no create_directory_pf_async'))
+    await ctx.kernel_call_module_function_async(FILES, CREATE_DIRECTORY, path)
 
 
 def unsafe_members(members):
