@@ -790,7 +790,7 @@ critical = false
 [graphs.files]
 ".gui/rights/graphs.yaml" = "6fa7a1babd01b375666891c1a399b7e2"
 ".gui/tool_views/node/view.toml" = "f4b265dc39459e3a520eea89a54c0c5f"
-".skills/how-to-make-static-graph/SKILL.md" = "2e8a950d093d80db0b2faf0dc7e38453"
+".skills/how-to-make-static-graph/SKILL.md" = "184d3fb3eb6cd688d9e0f9c7f7cb0139"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "assertions/graph.py" = "ea5d4f7ebd0c6eb79d6ad827358d3faa"
@@ -806,10 +806,10 @@ critical = false
 "settings.toml" = "a27feb0690698787a43d69ad62355fdb"
 "snapshot.py" = "22294580fb5df8e40576e80bead02f13"
 "state.py" = "20975267e02cb3ce120e99b3797bb096"
-"texts.py" = "8c62b7e6403fed6a54c9bc2e2ada4a42"
+"texts.py" = "aca13feff19337c26535c77dad672b0f"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/edges.py" = "4945225862204f79ae305573d4c451fa"
-"tools/graph.py" = "a18d800dccf928d188e82aca30a4aac1"
+"tools/graph.py" = "f0c0c1544d6dc5e91023a1f3a1bf2457"
 "tools/node.py" = "e2049fc1ebd91de4248e11d1624a25ed"
 
 [gui]
