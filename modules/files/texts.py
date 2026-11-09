@@ -164,6 +164,13 @@ FIXED = {
                           'en': 'the regex mode is not available now — search in the text or glob mode'},
     'regex_error': {'ru': 'регулярное выражение «{pattern}»: {reason}', 'en': 'the regular expression «{pattern}»: {reason}'},
     'search_nothing': {'ru': 'ничего не найдено', 'en': 'nothing found'},
+    'search_names_in_file': {'ru': '«{path}» — файл, а не папка: по именам ищут в папке; в этом файле — scope=content',
+                             'en': '«{path}» is a file, not a folder: names are searched in a folder; inside this file '
+                                   '— scope=content'},
+    'search_binary_file': {'ru': '«{path}» — двоичный файл: по содержимому строками не ищется',
+                           'en': '«{path}» is a binary file: its content is not searched by lines'},
+    'search_file_cut': {'ru': '… в «{path}» просмотрены первые {size} байт; дальше — read_file с offset',
+                        'en': '… only the first {size} bytes of «{path}» were searched; further — read_file with offset'},
     'search_similar': {'ru': 'ничего не найдено; похожие имена: {names}', 'en': 'nothing found; similar names: {names}'},
     'search_cut_results': {'ru': '… показаны первые {results} найденных; больше — max_results',
                            'en': '… the first {results} found are shown; for more — max_results'},
