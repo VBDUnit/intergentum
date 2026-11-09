@@ -44,6 +44,7 @@ from kernel.globals.model import (FAT_REQUEST, GLOBAL_VAR_CHANGED, GLOBAL_VAR_RE
                                   MIRROR_WAVE, GlobalVarChangedPayload, GlobalVarReadPayload, check_generation,
                                   mirror_wave_payload, store_root_identity)
 from kernel.globals.sequence import PARENT, MirrorSequencer
+from kernel.launch_config import system_root
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from kernel import language as language_module
@@ -69,6 +70,10 @@ KERNEL_HASH_NAME = 'kernel_hash'
 #: Среда процесса — кортеж `(система, релиз, машина, версия python)`, дубль `Kernel.environment`: факт машины
 #: (у контейнера своя среда и своё хранилище), поэтому `kernel_local_` (вердикт 1.14 по вопросу 4).
 ENVIRONMENT_NAME = 'kernel_local_environment'
+#: Папка, откуда запущена система (где лежат `kernel/`, `modules/`, `docs_ru/`), — `system_root()` (решение владельца
+#: 09.11: не «папка установки» — установки нет, систему просто запускают из папки). Нужна правам ролей: граница
+#: «документация системы». Факт машины: у контейнера корень примонтирован по своему пути — поэтому `kernel_local_`.
+LAUNCH_DIR_NAME = 'kernel_local_launch_dir'
 ACT_NAMES = (act_names.GLOBAL_VAR_GET_ACT_NAME, act_names.GLOBAL_VAR_TRY_GET_ACT_NAME, act_names.GLOBAL_VAR_SET_ACT_NAME, act_names.GLOBAL_VAR_EXISTS_ACT_NAME, act_names.GLOBAL_VAR_DELETE_ACT_NAME,
              act_names.GLOBAL_VAR_KEYS_ACT_NAME, act_names.GLOBAL_VAR_PAIRS_ACT_NAME, act_names.GLOBAL_VAR_INCREMENT_ACT_NAME, act_names.GLOBAL_VAR_DECREMENT_ACT_NAME, act_names.GLOBAL_VAR_ADD_ACT_NAME,
              act_names.GLOBAL_VAR_EXCHANGE_ACT_NAME, act_names.GLOBAL_VAR_COMPARE_EXCHANGE_ACT_NAME, act_names.GLOBAL_VAR_READ_BATCH_ACT_NAME, act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME,
@@ -138,6 +143,7 @@ class KernelGlobalVariablesManager(KernelSubsystem):
                 self._acts[act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME].run(CPU_COUNT_NAME, self._kernel.cpu_count)
                 self._acts[act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME].run(KERNEL_HASH_NAME, self._kernel.code_hash)
                 self._acts[act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME].run(ENVIRONMENT_NAME, self._kernel.environment)
+                self._acts[act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME].run(LAUNCH_DIR_NAME, system_root())
             finally:
                 SKIP_MIRROR.reset(token)
         # Порядок волн зеркала (ТЗ 1.15ж, пакет 6.6). Контейнерный ребёнок — корень своего хранилища, чья корневая
