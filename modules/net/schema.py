@@ -4,6 +4,14 @@
 Умолчания совпадают с `#@ default` в `settings.toml`."""
 import dataclasses
 
+#: Шифры TLS 1.2 в порядке Chrome (TLS 1.3 OpenSSL выбирает сам): клиент HTTP говорит, как браузер, — сайты с защитой
+#: от роботов реже режут (решения владельца 09.11). Пусто в настройке — порядок OpenSSL.
+CHROME_CIPHERS = ':'.join((
+    'ECDHE-ECDSA-AES128-GCM-SHA256', 'ECDHE-RSA-AES128-GCM-SHA256', 'ECDHE-ECDSA-AES256-GCM-SHA384',
+    'ECDHE-RSA-AES256-GCM-SHA384', 'ECDHE-ECDSA-CHACHA20-POLY1305', 'ECDHE-RSA-CHACHA20-POLY1305',
+    'ECDHE-RSA-AES128-SHA', 'ECDHE-RSA-AES256-SHA', 'AES128-GCM-SHA256', 'AES256-GCM-SHA384', 'AES128-SHA',
+    'AES256-SHA'))
+
 
 @dataclasses.dataclass
 class ServerSettings:
@@ -24,6 +32,8 @@ class ClientSettings:
     pool_max_idle_per_host: int = 8
     pool_idle_sec: int = 50
     stale_retries: int = 1
+    tls_ciphers: str = CHROME_CIPHERS
+    tls_alpn: list[str] = dataclasses.field(default_factory=lambda: ['http/1.1'])
 
 
 @dataclasses.dataclass
@@ -60,7 +70,8 @@ class NetSettings:
                 'pool_max_idle': int(client.pool_max_idle_per_host), 'pool_idle': float(client.pool_idle_sec),
                 'stale_retries': int(client.stale_retries), 'max_body': int(limits.max_body_mb) * 1024 * 1024,
                 'max_line': int(limits.max_request_line_kb) * 1024, 'max_header': int(limits.max_header_kb) * 1024,
-                'max_ws_message': int(limits.max_ws_message_mb) * 1024 * 1024}
+                'max_ws_message': int(limits.max_ws_message_mb) * 1024 * 1024,
+                'tls_ciphers': str(client.tls_ciphers), 'tls_alpn': tuple(str(item) for item in client.tls_alpn)}
 
 
 def check(settings):
@@ -85,4 +96,7 @@ def check(settings):
                         ('client.stale_retries', client.stale_retries)):
         if value < 0:
             raise ValueError(f'настройка net {name} — не меньше 0, получено {value}')
+    for item in client.tls_alpn:
+        if not item or len(item.encode('ascii', 'replace')) > 255:
+            raise ValueError(f'настройка net client.tls_alpn — имена протоколов длиной 1–255, получено {item!r}')
     return settings

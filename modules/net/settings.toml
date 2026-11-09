@@ -65,6 +65,15 @@ pool_idle_sec = 50
 #@ help = { ru = "Сколько раз повторить запрос на новом соединении, если соединение из пула закрыто сервером до первого байта ответа. 0 — без повторов.", en = "How many times to repeat a request on a new connection if a pooled one was closed by the server before the first byte of the answer. 0 — no retries." }
 #@ default = 1
 stale_retries = 1
+#@ title = { ru = "Шифры TLS 1.2", en = "TLS 1.2 ciphers" }
+#@ help = { ru = "Шифры, которые клиент предлагает серверу, в порядке предпочтения (строка OpenSSL через двоеточие). По умолчанию — порядок Chrome: сайты с защитой от роботов реже режут. Пусто — порядок OpenSSL. TLS 1.3 выбирает OpenSSL сам.", en = "Ciphers the client offers to the server, in order of preference (an OpenSSL string separated by colons). Default — Chrome's order: sites protected against robots cut it less often. Empty — OpenSSL's order. TLS 1.3 is chosen by OpenSSL itself." }
+#@ default = "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-RSA-AES128-SHA:ECDHE-RSA-AES256-SHA:AES128-GCM-SHA256:AES256-GCM-SHA384:AES128-SHA:AES256-SHA"
+tls_ciphers = "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-RSA-AES128-SHA:ECDHE-RSA-AES256-SHA:AES128-GCM-SHA256:AES256-GCM-SHA384:AES128-SHA:AES256-SHA"
+#@ title = { ru = "Протоколы в рукопожатии (ALPN)", en = "Protocols in the handshake (ALPN)" }
+#@ help = { ru = "Какие протоколы клиент называет серверу при подключении. Браузер всегда называет их; клиент умеет только HTTP/1.1 — h2 сюда не ставить: сервер его выберет, и соединение не заработает. Пусто — не называть.", en = "Which protocols the client names to the server when connecting. A browser always names them; the client speaks only HTTP/1.1 — do not put h2 here: the server would pick it and the connection would not work. Empty — name none." }
+#@ type = "list"
+#@ default = ["http/1.1"]
+tls_alpn = ["http/1.1"]
 
 #@ title = { ru = "Пределы", en = "Limits" }
 [limits]
