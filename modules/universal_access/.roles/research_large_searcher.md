@@ -208,6 +208,21 @@ tools:
           assert: str.value_in
           values: ["true", "false"]
           case_sensitive: false
+      language:
+        constraint: |
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: str.length_in_range
+              min: 0
+              max: 0
+            - assert: bool.all
+              inners:
+                - assert: str.length_in_range
+                  min: 2
+                  max: 35
+                - assert: str.chars_only_from
+                  chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
   - tool: list_dir
     arguments:
       path:

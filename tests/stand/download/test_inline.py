@@ -200,22 +200,48 @@ class LimitsAndCompressionTest(InlineCase):
 
 
 class HonestTransportTest(InlineCase):
-    """Тело — как прислал сервер: сжатое при передаче не распаковывается, двоичное под видом текста — не текст."""
+    """Сжатие передачи, которое модуль просил (`gzip`, `deflate`), он снимает сам (решения владельца 09.11: как браузер);
+    непрошенное (`br`) — как есть со сведениями сервера в мете (06.11); двоичное под видом текста — не текст."""
 
-    async def test_gzip_body_is_given_as_is(self):
+    async def test_gzip_body_is_unpacked_like_a_browser(self):
         import gzip
         page = ('<!doctype html><title>t</title>' + 'слово ' * 4000).encode('utf-8')
-        packed = gzip.compress(page)
-        self.serve(data=packed, type='text/html; charset=utf-8', headers={'content-encoding': 'gzip'}, piece=1000)
-        _, result = await self.inline(compress='true')
+        self.serve(data=gzip.compress(page), type='text/html; charset=utf-8', headers={'content-encoding': 'gzip'},
+                   piece=1000)
+        self.state.SETTINGS.inline.max_bytes_no_compress = 1 << 20
+        _, result = await self.inline(compress='false')
+        self.assertEqual(_texts(result)[1], page.decode('utf-8'), 'страница распакована и раскодирована')
+        self.assertEqual(result.chunks[1].type_hint, 'text/html')
+        self.assertEqual(self.requests('GET')[0][2]['Accept-Encoding'], 'gzip, deflate')
+        self.assert_no_warnings(self.kernel)
+
+    async def test_deflate_with_and_without_the_zlib_header(self):
+        import zlib
+        raw = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+        for name, data in (('zlib', zlib.compress(TEXT.encode('utf-8'))),
+                           ('raw', raw.compress(TEXT.encode('utf-8')) + raw.flush())):
+            with self.subTest(deflate=name):
+                self.serve(data=data, type='text/plain; charset=utf-8', headers={'content-encoding': 'deflate'},
+                           piece=37)
+                _, result = await self.inline(compress='false')
+                self.assertEqual(_texts(result)[1], TEXT)
+
+    async def test_broken_gzip_is_a_network_answer_not_a_crash(self):
+        self.serve(data=b'\x1f\x8b\x08\x00garbage-garbage', type='text/plain', headers={'content-encoding': 'gzip'},
+                   piece=100)
+        _, result = await self.inline(compress='false')
+        self.assertTrue(any('сжатое тело' in text for text in _texts(result)), _texts(result))
+        self.assert_no_warnings(self.kernel)
+
+    async def test_bomb_is_cut_by_max_bytes_in_unpacked_bytes(self):
+        import gzip
+        bomb = gzip.compress(bytes(64 << 20))           # 64 МиБ нулей — ~64 КиБ сжатого
+        self.serve(data=bomb, type='application/octet-stream', headers={'content-encoding': 'gzip'}, piece=4096)
+        _, result = await self.inline(compress='false', max_bytes='200000')
         binary = [chunk for chunk in result.chunks if isinstance(chunk, BinaryChunk)]
         self.assertEqual(len(binary), 1)
-        self.assertEqual(await self.body(binary[0]), packed, 'байты — как прислал сервер, без распаковки')
-        self.assertEqual(binary[0].type_hint, 'application/gzip')
-        self.assertEqual(_meta(binary[0], 'content_type'), 'text/html; charset=utf-8')
-        self.assertEqual(_meta(binary[0], 'content_encoding'), 'gzip')
-        self.assertTrue(any('compressed (gzip)' in text for text in _texts(result)), _texts(result))
-        self.assertEqual(self.compress.CALLS, [], 'сжатое тело — не текст, не жмётся')
+        self.assertLessEqual(binary[0].size, 200000 + (1 << 20), 'распакованного не больше потолка и порции')
+        self.assertTrue(any('content is cut' in text for text in _texts(result)), _texts(result))
 
     async def test_unknown_encoding_is_given_as_is(self):
         self.serve(data=b'\x0b\x02\x80brotli-ish', type='text/html', headers={'content-encoding': 'br'}, piece=100)

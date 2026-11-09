@@ -106,10 +106,8 @@ def as_yaml(data):
 
 
 def data_answer(located, **values):
-    """Ответ данными: путь, заметка о попадании (если путь угадан), значения тула."""
+    """Ответ данными: путь и значения тула."""
     data = {'path': located.path}
-    if located.note:
-        data['note'] = located.note
     data.update(values)
     return as_yaml(data)
 

@@ -8,6 +8,7 @@
 import asyncio
 import base64
 import os
+import ssl
 
 from kernel.acts.errors import ActRefusedValueError, TalonError
 from tests.stand.net._support import TLS_CERT, TLS_KEY, NetStandCase, as_module, free_port
@@ -39,8 +40,8 @@ class Stub:
         self.server = None
         self.port = None
 
-    async def start(self):
-        self.server = await asyncio.start_server(self._serve, '127.0.0.1', 0)
+    async def start(self, tls=None):
+        self.server = await asyncio.start_server(self._serve, '127.0.0.1', 0, ssl=tls)
         self.port = self.server.sockets[0].getsockname()[1]
         return self
 
@@ -67,7 +68,8 @@ class Stub:
                         headers[name.strip().lower()] = value.strip()
                 body = await reader.readexactly(int(headers.get('content-length', '0')))
                 request = {'method': method, 'target': target, 'headers': headers, 'body': body,
-                           'connection': number, 'reader': reader, 'writer': writer}
+                           'connection': number, 'reader': reader, 'writer': writer,
+                           'tls': writer.get_extra_info('ssl_object')}
                 self.requests.append(request)
                 answer = self.respond(request)
                 if asyncio.iscoroutine(answer):
@@ -99,8 +101,8 @@ class ClientStandCase(NetStandCase):
             else:
                 os.environ[name] = value
 
-    async def stub(self, respond):
-        stub = await Stub(respond).start()
+    async def stub(self, respond, tls=None):
+        stub = await Stub(respond).start(tls)
         self.addCleanup(stub.close)
         return stub
 
@@ -321,6 +323,23 @@ class ProxyTest(ClientStandCase):
         direct = await self.request('GET', f'https://localhost:{tls_port}/direct', proxy='')
         self.assertEqual(direct['body'], b'secure /direct', 'net ↔ net по TLS напрямую')
         task.cancel()
+
+    async def test_tls_speaks_like_a_browser(self):
+        """Решения владельца 09.11: клиент называет в рукопожатии `http/1.1` (ALPN) и предлагает шифры TLS 1.2 в
+        порядке Chrome — сервер, уважающий выбор клиента, берёт первый подходящий (у пары стенда — ECDSA)."""
+        os.environ['SSL_CERT_FILE'] = TLS_CERT
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(TLS_CERT, TLS_KEY)
+        context.maximum_version = ssl.TLSVersion.TLSv1_2          # шифры TLS 1.3 OpenSSL выбирает сам
+        context.options &= ~ssl.OP_CIPHER_SERVER_PREFERENCE        # выбор — за клиентом, как у большинства сайтов
+        context.set_alpn_protocols(['h2', 'http/1.1'])
+        stub = await self.stub(lambda request: reply(200, b'ok'), tls=context)
+        result = await self.request('GET', f'https://localhost:{stub.port}/', proxy='')
+        self.assertEqual(result['body'], b'ok')
+        tls = stub.requests[0]['tls']
+        self.assertEqual(tls.selected_alpn_protocol(), 'http/1.1', 'h2 не назван — клиент его не умеет')
+        self.assertEqual(tls.cipher()[0], 'ECDHE-ECDSA-AES128-GCM-SHA256',
+                         'первый шифр Chrome (у OpenSSL по умолчанию первым был бы AES256)')
 
     async def test_proxy_refusing_the_tunnel(self):
         proxy = await self.stub(lambda request: reply(407, b'', reason='Proxy Authentication Required'))

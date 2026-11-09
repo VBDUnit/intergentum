@@ -58,6 +58,7 @@ CASES = {
     'provider': (['duckduckgo', 'stand', 'my-prov', 'mod: name', 'a'], ['', 'Duck', 'p' * 65, 'a/b', 'a\nb']),
     'fetch_previews': (['', 'true', 'false', 'TRUE'], ['yes', '1', 'tru', ' true', 'falsey']),
     'lang': (['', 'ru', 'en', 'de-de', 'zh-Hans'], ['r', 'ru_RU', '12', 'l' * 17, 'ru en']),
+    'language': (['', 'ru', 'en', 'en-GB', 'zh-Hans-CN'], ['r', 'ru_RU', 'l' * 36, 'ru en', 'ru;q=1', 'ru\r\nX: 1']),
     'sources': (['https://python.org', 'http://a.b/c?x=1', 'https://a.org; https://b.org', 'https://x.io/' + 'a' * 100,
                  ' https://a.org '],
                 ['python.org', '/etc/passwd', 'report.pdf', 'https://a.org; /etc/x', 'file:///etc/passwd',

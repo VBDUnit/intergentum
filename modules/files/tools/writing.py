@@ -32,7 +32,7 @@ def _line_count(text):
 async def write_file(path, text=None, content=None, expect=None, encoding=None, format=None):
     form = as_format(format)
     text = await _new_text(text, content)
-    located = await pathing.locate_async(path, pathing.NEW_WITH_PARENTS, 'path')
+    located = await pathing.locate_async(path, pathing.NEW_WITH_PARENTS)
     target = located.path
     async with locked(target):
         await textfile.make_parent(located)
@@ -76,7 +76,7 @@ async def _new_text(text, content):
 
 
 async def create_file(path, text, encoding=None):
-    located = await pathing.locate_async(path, pathing.NEW, 'path')
+    located = await pathing.locate_async(path, pathing.NEW)
     target = located.path
     data, codec = textfile.encoded(text, None, encoding)
     try:
@@ -91,7 +91,7 @@ async def create_file(path, text, encoding=None):
 async def append_to_file(path, line, expect=None, encoding=None):
     """Строка в конец файла: последняя строка без перевода — сначала перевод в стиле файла. Файл в потолке текста —
     отчёт фрагментом с номерами; больше — числами (дописать можно и в огромный журнал)."""
-    located = await pathing.locate_async(path, pathing.EXISTING, 'path')
+    located = await pathing.locate_async(path, pathing.EXISTING)
     target = located.path
     async with locked(target):
         found = await textfile.info(target)
@@ -117,7 +117,7 @@ async def append_to_file(path, line, expect=None, encoding=None):
 # --- разделы markdown ---
 
 async def _edit_section(path, section, text, expect, encoding, *, append):
-    located = await pathing.locate_async(path, pathing.EXISTING, 'path')
+    located = await pathing.locate_async(path, pathing.EXISTING)
     target = located.path
     async with locked(target):
         found = await textfile.info(target)
@@ -179,8 +179,8 @@ async def create_directory(path):
 
 async def _pair(source, destination):
     """Источник (существующий, без подстановки) и цель (новая, родитель есть); папку внутрь себя — отказ."""
-    origin = (await pathing.locate_async(source, pathing.EXISTING, 'source')).path
-    target = (await pathing.locate_async(destination, pathing.NEW, 'destination')).path
+    origin = (await pathing.locate_async(source, pathing.EXISTING)).path
+    target = (await pathing.locate_async(destination, pathing.NEW)).path
     if pathing.inside(target, origin):
         if pathing.inside(origin, target):
             raise refuse('same_path', path=origin)
@@ -273,7 +273,7 @@ async def delete_file(path, recursive=None):
     target = await pathing.canonical_async(path)
     if RESTARTED.get() and await textfile.link_info(target) is None:
         return texts.text('deleted_file', path=target)
-    target = (await pathing.locate_async(path, pathing.EXISTING, 'path')).path
+    target = (await pathing.locate_async(path, pathing.EXISTING)).path
     await pathing.guard_tree_async(target)
     async with locked(target):
         found = await textfile.info(target)

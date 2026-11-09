@@ -226,7 +226,7 @@ async def search_files(query, path=None, scope=None, mode=None, include=None, ma
     if not str(query):
         raise refuse('query_empty')
     matcher = _Matcher(str(query), match_mode, sensitive, word)
-    located = await pathing.locate_async(path if path is not None else '.', pathing.READ, 'path')
+    located = await pathing.locate_async(path if path is not None else '.', pathing.READ)
     root = located.path.rstrip('/') or '/'
     limits = _Limits(depth, scan if not by_content else settings.search_max_scan_names, scan, seconds,
                      results)
@@ -295,8 +295,8 @@ async def search_files(query, path=None, scope=None, mode=None, include=None, ma
                                  fuzzy_settings.suggest_count).similar
         nothing = texts.text('search_similar', names=', '.join(f'«{name}»' for name in similar)) if similar else \
             texts.text('search_nothing')
-        return joined(located.note, nothing, tail)
-    return joined(located.note, '\n'.join(found), tail)
+        return joined(nothing, tail)
+    return joined('\n'.join(found), tail)
 
 
 def descriptors():

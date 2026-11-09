@@ -47,7 +47,7 @@ def _mask(text, length):
 
 
 async def _file(path, mode):
-    located = await pathing.locate_async(path, mode, 'path')
+    located = await pathing.locate_async(path, mode)
     found = await textfile.info(located.path)
     if found.is_dir:
         raise refuse('not_a_file', path=located.path)
@@ -57,13 +57,13 @@ async def _file(path, mode):
 async def read_binary_file(path, context=None):
     located, found = await _file(path, pathing.READ)
     chunk = await binary.read_chunk(located.path, found)
-    return (located.note, chunk) if located.note else chunk
+    return chunk
 
 
 async def write_binary_file(path, content, expect=None):
     """Тело чанка в файл целиком (папки пути, которых нет, — создаются); ответ — квитанция текстом: путь и байты."""
     chunk = _one_chunk(content)
-    located = await pathing.locate_async(path, pathing.NEW_WITH_PARENTS, 'path')
+    located = await pathing.locate_async(path, pathing.NEW_WITH_PARENTS)
     target = located.path
     async with locked(target):
         await textfile.make_parent(located)
@@ -77,7 +77,7 @@ async def write_binary_file(path, content, expect=None):
 
 async def create_binary_file(path, content):
     chunk = _one_chunk(content)
-    target = (await pathing.locate_async(path, pathing.NEW, 'path')).path
+    target = (await pathing.locate_async(path, pathing.NEW)).path
     async with locked(target):
         if await textfile.link_info(target) is not None:
             raise refuse('exists', path=target)
@@ -90,7 +90,7 @@ async def create_binary_file(path, content):
 
 async def append_binary_file(path, content, expect=None):
     chunk = _one_chunk(content)
-    target = (await pathing.locate_async(path, pathing.EXISTING, 'path')).path
+    target = (await pathing.locate_async(path, pathing.EXISTING)).path
     async with locked(target):
         found = await textfile.info(target)
         if found.is_dir:
@@ -105,7 +105,7 @@ async def edit_binary_file(path, offset, content, length=None, expect=None):
     chunk = _one_chunk(content)
     start = as_int('offset', offset, low=0)
     span = as_int('length', length, low=0) if length is not None else chunk.size
-    target = (await pathing.locate_async(path, pathing.EXISTING, 'path')).path
+    target = (await pathing.locate_async(path, pathing.EXISTING)).path
     async with locked(target):
         found = await textfile.info(target)
         if found.is_dir:
@@ -131,16 +131,16 @@ async def search_binary_file(path, signature, max_hits=None, direction=None, sta
     located, found = await _file(path, pathing.READ)
     positions = await binary.search(located.path, found, wanted, hits_limit, way, offset, ignore)
     if not positions:
-        return joined(located.note, texts.text('binary_none', path=located.path))
+        return joined(texts.text('binary_none', path=located.path))
     shown = ', '.join(f'{position} (0x{position:x})' for position in positions)
-    return joined(located.note, texts.text('binary_hits', path=located.path, count=len(positions), positions=shown))
+    return joined(texts.text('binary_hits', path=located.path, count=len(positions), positions=shown))
 
 
 async def check_binary_filled(path, byte_value=None):
     value = as_int('byte_value', byte_value if byte_value is not None else 0, low=0, high=255)
     located, found = await _file(path, pathing.READ)
     filled = await textfile.run(act_names.FS_BINARY_CHECK_FILLED_ACT_NAME, located.path, value)
-    return joined(located.note, texts.text('filled_yes' if filled else 'filled_no', path=located.path, value=value,
+    return joined(texts.text('filled_yes' if filled else 'filled_no', path=located.path, value=value,
                                            size=found.size))
 
 

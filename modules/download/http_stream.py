@@ -5,15 +5,24 @@
 (длина, тип и кодировка, даты, `Content-Range`, `ETag`, `Content-Disposition`, хеши).
 
 Клиент `net` переадресации не проходит и тело не распаковывает (арх net §10): переадресации — здесь, до
-`[http].max_redirects`, только на `http(s)`; распаковку не просим (`Accept-Encoding: identity`); прислал сжатым — тело отдаётся как есть, способ сжатия
-— сведение `Head.encodings` (решение владельца 06.11: распаковывает читающий эффектором). Модуль файлов знать не
-нужно: это сеть. Имя файла сервера и сведения — чужие данные, они чистятся (`urls.clean_name`)."""
+`[http].max_redirects`, только на `http(s)`. Модуль скачивания говорит, как браузер (решения владельца 09.11,
+`browser.py`): просит сжатие `gzip, deflate` и **распаковывает сам, потоком** (`zlib` stdlib): распакованное отдаётся
+порциями не больше `DECODED_PIECE` — бомба не раздувает память, а потолки вызывающих (`max_bytes` у ответа) считают
+распакованные байты. Не распаковывается (тело — как прислано, способ сжатия — сведение `Stream.encodings`, решение
+владельца 06.11: распаковывает читающий эффектором):
+- то, чего модуль не просил (`br`, `zstd`, несколько слоёв);
+- сжатый файл, отданный со сжатием передачи того же рода (`.gz`, `.tgz`, тип `application/gzip`): правило браузеров —
+  иначе `.tar.gz` сохранился бы `.tar`.
+Запросы диапазона (докачка) и сведения (`HEAD`) просят тело как есть (`identity`, как Chrome): смещение и размер — в
+байтах самого файла. Модуль файлов знать не нужно: это сеть. Имя файла сервера и сведения — чужие данные, они
+чистятся (`urls.clean_name`)."""
 import dataclasses
 import email.message
 import email.utils
+import zlib
 
 from kernel.acts.errors import TalonError
-from modules.download import state, texts, urls
+from modules.download import browser, state, texts, urls
 from modules.download.common import Refusal, act
 
 REQUEST = 'net.http_client.request'
@@ -26,6 +35,15 @@ REDIRECTS = (301, 302, 303, 307, 308)
 HEAD_UNSUPPORTED = (405, 501)
 #: «Без сжатия» в `Content-Encoding` (RFC 9110 §8.4.1).
 IDENTITY = 'identity'
+#: Сжатие передачи, которое модуль просит и распаковывает сам (`zlib`); `x-gzip` — старое имя `gzip` (RFC 9110 §8.4.1.3).
+GZIP_NAMES = ('gzip', 'x-gzip')
+DEFLATE = 'deflate'
+#: Тело, которое само — сжатый файл: сжатие передачи того же рода не снимается (правило браузеров).
+COMPRESSED_FILE_TYPES = ('application/gzip', 'application/x-gzip', 'application/x-gunzip', 'application/gzip-compressed',
+                         'application/x-tgz', 'application/x-compressed-tar')
+COMPRESSED_FILE_SUFFIXES = ('.gz', '.tgz')
+#: Распакованная порция, не больше (байт): потолок памяти на одну порцию при любой степени сжатия.
+DECODED_PIECE = 1 << 20
 #: Алгоритмы хешей заголовков (`Digest` RFC 3230, `Repr-Digest` RFC 9530, `Content-MD5` RFC 1864) → имя `hashlib`.
 HASH_NAMES = {'md5': 'md5', 'sha': 'sha1', 'sha-1': 'sha1', 'sha-256': 'sha256', 'sha-512': 'sha512',
               'sha256': 'sha256', 'sha512': 'sha512'}
@@ -159,11 +177,29 @@ def _number(value):
     return int(value) if value.isdigit() else None
 
 
-def request_headers(extra=None):
-    """Заголовки запросов модуля: нейтральное имя клиента и запрет сжатия передачи (распаковывать нечем и незачем)."""
-    headers = {'User-Agent': state.SETTINGS.http.user_agent, 'Accept-Encoding': 'identity'}
-    headers.update(extra or {})
-    return headers
+def _now():
+    """Секунды эпохи по грубым часам ядра (точность ± период — срокам кук хватает)."""
+    local = state.CTX.kernel_get_coarse_time_atomic().local
+    return local.timestamp() if local is not None else 0.0
+
+
+def _headers(url, first_url, hop, browsing, extra, as_is=False):
+    """Заголовки запроса: профиль браузера (`browser.py`) с куками для этого адреса; служебные (`Range`) — в конце.
+    Запрос диапазона и сведения (`as_is`) просят тело как есть (`identity`, как Chrome): смещение докачки и размер — в
+    байтах файла."""
+    extra = dict(extra or {})
+    ranged = as_is or any(name.lower() == 'range' for name in extra)
+    out = browser.headers(url, first_url, hop, browsing or browser.Browsing(),
+                          state.COOKIES.header(url, _now()), ranged)
+    out.update(extra)
+    return out
+
+
+def _remember(url, head):
+    """Куки ответа — в хранилище модуля (и у переадресации: защиты ставят куку первым ответом)."""
+    cookie = head.get('set-cookie')
+    if cookie:
+        state.COOKIES.store(url, cookie, _now(), state.SETTINGS.cookies)
 
 
 def _timeouts():
@@ -171,19 +207,121 @@ def _timeouts():
     return float(timeouts.packet_timeout_s), float(timeouts.connect_s)
 
 
+class BrokenEncodingError(OSError):
+    """Сжатое тело не распаковывается (битые данные, оборвано посреди сжатого): ответ мира — сервер прислал негодное,
+    класс `OSError` (навык acts §8: вызывающий судит его как сеть, не как поломку модуля)."""
+
+
+class Decoder:
+    """Потоковая распаковка одного слоя `gzip` / `deflate` порциями не больше заданной. `deflate` по HTTP — поток
+    zlib (RFC 9110 §8.4.1.2), но часть серверов шлёт «голый» deflate — тогда вторая попытка без заголовка (как у
+    браузеров). Несколько членов gzip подряд — один поток (RFC 1952 §2.2)."""
+
+    def __init__(self, encoding):
+        self.gzip = encoding in GZIP_NAMES
+        self.raw_tried = self.gzip
+        self.started = False
+        self.finished = False
+        self.pending = b''
+        self.engine = self._engine(False)
+
+    def _engine(self, raw):
+        return zlib.decompressobj(16 + zlib.MAX_WBITS if self.gzip else (-zlib.MAX_WBITS if raw else zlib.MAX_WBITS))
+
+    def pull(self, limit):
+        """Распаковать из накопленного не больше `limit` байт; остаток входа — в `pending`."""
+        out = bytearray()
+        while self.pending and len(out) < limit:
+            before = len(self.pending)
+            try:
+                piece = self.engine.decompress(self.pending, limit - len(out))
+            except zlib.error as error:
+                if not self.started and not self.raw_tried:
+                    self.raw_tried = True
+                    self.engine = self._engine(True)
+                    continue
+                raise BrokenEncodingError(f'сжатое тело не распаковывается: {error}') from error
+            self.started = True
+            out += piece
+            if self.engine.eof:
+                rest = self.engine.unused_data
+                if self.gzip and rest.strip(b'\0'):
+                    self.engine = self._engine(False)        # следующий член gzip
+                    self.pending = rest
+                    continue
+                self.pending = b''
+                self.finished = True
+                break
+            self.pending = self.engine.unconsumed_tail
+            if not piece and len(self.pending) == before:
+                raise BrokenEncodingError('распаковка не продвигается')
+        return bytes(out)
+
+    def close(self):
+        """Сеть кончилась: сжатый поток обязан быть закончен (пустое тело — законно)."""
+        if self.started and not self.finished:
+            raise BrokenEncodingError('сжатое тело оборвано посреди данных')
+
+
+def _decoder(url, head):
+    """Распаковщик для ответа или `None` — отдавать как прислано (не сжато; не просили; сжатый файл)."""
+    layers = head.encodings
+    if len(layers) != 1 or layers[0] not in GZIP_NAMES + (DEFLATE,):
+        return None
+    _, _, path, _ = urls.split(url)
+    if layers[0] in GZIP_NAMES and (head.media_type in COMPRESSED_FILE_TYPES
+                                    or path.lower().endswith(COMPRESSED_FILE_SUFFIXES)):
+        return None
+    return Decoder(layers[0])
+
+
 @dataclasses.dataclass
 class Stream:
-    """Открытый ответ: талон потока `net`, код, заголовки, адрес после переадресаций."""
+    """Открытый ответ: талон потока `net`, код, заголовки, адрес после переадресаций; распаковщик, если тело сжато
+    тем, что модуль снимает сам."""
     talon: object
     status: int
     head: Head
     url: str
     closed: bool = False
+    decoder: Decoder | None = None
+    raw_done: bool = False
 
-    async def next(self):
-        """Следующая порция → `(байты, конец)`; обрыв и срок — `OSError` акта (ответ мира)."""
+    @property
+    def decoded(self):
+        """Тело распаковывается: `Content-Length` — длина сжатого, размер распакованного неизвестен до конца."""
+        return self.decoder is not None
+
+    @property
+    def encodings(self):
+        """Сжатие, оставшееся на отдаваемых байтах (пусто — байты как есть у файла)."""
+        return () if self.decoder is not None else self.head.encodings
+
+    @property
+    def length(self):
+        """Длина отдаваемого тела, если известна заранее."""
+        return None if self.decoder is not None else self.head.length
+
+    async def _raw_next(self):
         value = (await act(STREAM_NEXT).run_async(self.talon)).value
         return bytes(value['data'] or b''), bool(value['done'])
+
+    async def next(self):
+        """Следующая порция → `(байты, конец)`; обрыв и срок — `OSError` акта (ответ мира); битое сжатие —
+        `BrokenEncodingError` (тоже `OSError`)."""
+        decoder = self.decoder
+        if decoder is None:
+            return await self._raw_next()
+        while True:
+            if not decoder.pending and not self.raw_done:
+                data, self.raw_done = await self._raw_next()
+                decoder.pending = data
+            out = decoder.pull(DECODED_PIECE)
+            done = self.raw_done and not decoder.pending
+            if done:
+                decoder.close()
+            if out or done:
+                return out, done
 
     async def finish(self):
         """Погасить талон (идемпотентно): ответ уже закрыт или соединение умерло — закрывать нечего."""
@@ -208,32 +346,38 @@ def _next_hop(url, status, head):
     return urls.resolve(url, location)
 
 
-async def open_stream(url, extra_headers=None):
-    """`GET` потоком с переадресациями → `Stream` (код ответа — данные: решает вызывающий). Сеть — ответ мира
-    `OSError` из акта, пролетает вызывающему."""
+async def open_stream(url, extra_headers=None, browsing=None):
+    """`GET` потоком с переадресациями → `Stream` (код ответа — данные: решает вызывающий). Заголовки — профиль
+    браузера по каждому шагу цепочки, куки — туда и обратно. Сеть — ответ мира `OSError` из акта, пролетает
+    вызывающему."""
     timeout, connect = _timeouts()
-    headers = request_headers(extra_headers)
     limit = state.SETTINGS.http.max_redirects
+    first = url
     for hop in range(limit + 1):
         _check_hop(url, hop)
+        headers = _headers(url, first, hop, browsing, extra_headers)
         value = (await act(STREAM_BEGIN).run_async('GET', url, headers, b'', timeout, connect, None)).value
         stream = Stream(value['talon'], int(value['status']), Head(dict(value['headers'])), url)
+        _remember(url, stream.head)
         if stream.status not in REDIRECTS:
+            stream.decoder = _decoder(url, stream.head)
             return stream
         await stream.finish()
         url = _next_hop(url, stream.status, stream.head)
     raise Refusal(texts.text('too_many_redirects', limit=limit))
 
 
-async def _head(url):
+async def _head(url, browsing=None):
     """`HEAD` с переадресациями → `(код, заголовки, адрес)`."""
     timeout, connect = _timeouts()
-    headers = request_headers()
     limit = state.SETTINGS.http.max_redirects
+    first = url
     for hop in range(limit + 1):
         _check_hop(url, hop)
+        headers = _headers(url, first, hop, browsing, None, as_is=True)
         value = (await act(REQUEST).run_async('HEAD', url, headers, b'', timeout, connect, None)).value
         status, head = int(value['status']), Head(dict(value['headers']))
+        _remember(url, head)
         if status not in REDIRECTS:
             return status, head, url
         url = _next_hop(url, status, head)
@@ -254,6 +398,8 @@ class Info:
     hashes: dict
     ranges: bool | None
     filename: str | None
+    #: Заголовки ответа (имена в нижнем регистре) — для признаков защиты от роботов (`protection.py`).
+    headers: dict = dataclasses.field(default_factory=dict)
 
 
 def _info(url, status, head, ranged):
@@ -264,16 +410,16 @@ def _info(url, status, head, ranged):
     ranges = True if (ranged or head.accepts_ranges) else (False if (head.get('accept-ranges') or '').strip().lower()
                                                            == 'none' else None)
     return Info(url, status, size, head.media_type, head.get('content-type'), head.modified, head.etag, head.hashes(),
-                ranges, head.filename)
+                ranges, head.filename, dict(head.raw))
 
 
-async def probe(url):
+async def probe(url, browsing=None):
     """Сведения об объекте: `HEAD`; сервер его не умеет — `GET` с `Range: bytes=0-0` (тело не читается). Код ответа —
     в сведениях, не исключение."""
-    status, head, final = await _head(url)
+    status, head, final = await _head(url, browsing)
     if status not in HEAD_UNSUPPORTED:
         return _info(final, status, head, False)
-    stream = await open_stream(url, {'Range': 'bytes=0-0'})
+    stream = await open_stream(url, {'Range': 'bytes=0-0'}, browsing)
     try:
         return _info(stream.url, stream.status, stream.head, stream.status == 206)
     finally:
