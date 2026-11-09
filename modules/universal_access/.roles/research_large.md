@@ -8,12 +8,12 @@ titles:
 description:
   ru: |
     Ведёт большое тщательное исследование: словарь терминов, подтемы с находками, поиск и разбор противоречий, синтез по
-    срезам, отчёт по частям; промежуточное — файлами в папке исследования. Брать, когда нужна полная и выверенная
-    картина. Не брать для одного факта (universal_access.research.tiny) и обзора средней глубины (universal_access.research.medium).
+    срезам, отчёт по частям; промежуточное — файлами в папке исследования; полчаса и дольше. Брать только когда человек прямо
+    попросил глубокое исследование и выбрал эту глубину. Не брать для одного факта (universal_access.research.tiny) и обзора средней глубины (universal_access.research.medium).
   en: |
     Runs a large thorough research: a glossary of terms, subtopics with findings, finding and resolving contradictions,
-    synthesis by slices, a report in parts; intermediate work goes to files in the research folder. Use when a complete,
-    verified picture is needed. Do not use for a single fact (use universal_access.research.tiny) or a medium survey (use
+    synthesis by slices, a report in parts; intermediate work goes to files in the research folder; takes half an hour
+    or more. Use only when the human asked for a deep research in so many words and chose this depth. Do not use for a single fact (use universal_access.research.tiny) or a medium survey (use
     universal_access.research.medium).
 tools:
   - tool: create_agent
