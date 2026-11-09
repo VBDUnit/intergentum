@@ -4,7 +4,7 @@
 `GET` с `Range: bytes=0-0`, тело не читается). `get_info` отдаёт всё разом, пятёрка — по одному полю поверх той же
 функции. «Сервер не отдал» — честный текст, не ошибка; даты создания в HTTP не бывает — всегда честное «не сообщает»,
 запроса для неё нет."""
-from modules.download import http_stream, texts
+from modules.download import http_stream, protection, texts
 from modules.download.common import answer, checked_url, me
 
 FIELDS = ('all', 'size', 'type', 'modified', 'hash')
@@ -60,7 +60,7 @@ async def describe(url, field):
     except OSError as error:
         return answer(activity, url, texts.text('network', error=error))
     if info.status >= 400:
-        text = texts.text('http_status', status=info.status)
+        text = protection.refusal_by_head(info.status, info.headers)
     elif field == 'all':
         text = _all(info)
     else:

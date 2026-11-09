@@ -20,6 +20,17 @@ CONTEXT = ToolArgument('context', 'text', both('зачем качаем: что 
                                                'why we download: what we want to learn (goes to compression)'),
                        optional=True)
 
+REFERER = ToolArgument('referer', 'text', both(
+    'адрес страницы, с которой пришла ссылка (картинка или файл со страницы): некоторые сайты без него не отдают',
+    'the address of the page the link came from (a picture or a file from a page): some sites do not serve without it'),
+    optional=True)
+LANGUAGE = ToolArgument('language', 'text', both(
+    'на каком языке просить страницу: тег (ru, en, en-GB); по умолчанию — язык из настроек модуля (обычно язык '
+    'системы). Нужен оригинал на другом языке — укажи его',
+    'the language to ask the page in: a tag (ru, en, en-GB); by default the module setting (usually the system '
+    'language). Need the original in another language — name it'),
+    optional=True)
+
 
 def descriptor(name, description, arguments, *, timeout):
     return dict(name=name, description=description, arguments=tuple(arguments), group=GROUP, external=True,

@@ -50,7 +50,45 @@ class BehaviorSettings:
 @dataclasses.dataclass
 class HttpSettings:
     max_redirects: int = 5
-    user_agent: str = 'Mozilla/5.0 (compatible; download/1.0)'
+
+
+@dataclasses.dataclass
+class BrowserProfile:
+    """Заголовки профиля: пары «имя, значение» в порядке браузера (`browser.py` — подстановки)."""
+    headers: list[list[str]] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass
+class BrowserSettings:
+    profile: str = 'auto'
+    chrome_version: int = 142
+    language: str = 'system'
+    #: Профили — данными поставки в `settings.toml` (здесь пусто: схема их не дублирует).
+    profiles: dict[str, BrowserProfile] = dataclasses.field(default_factory=dict)
+
+
+@dataclasses.dataclass
+class CookiesSettings:
+    max_per_domain: int = 50
+    max_total: int = 3000
+    max_cookie_bytes: int = 4096
+
+
+@dataclasses.dataclass
+class ProtectionVendor:
+    """Признаки защиты от роботов одного поставщика: заголовок (`имя: подстрока значения`, пустая подстрока — сам факт
+    заголовка) или подстрока начала тела, без учёта регистра; сработал любой — это он."""
+    title: str = ''
+    headers: list[str] = dataclasses.field(default_factory=list)
+    body: list[str] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass
+class ProtectionSettings:
+    statuses: list[int] = dataclasses.field(default_factory=lambda: [401, 403, 429, 503])
+    probe_bytes: int = 65536
+    #: Поставщики — данными поставки в `settings.toml`.
+    vendors: dict[str, ProtectionVendor] = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass
@@ -66,6 +104,9 @@ class DownloadSettings:
     limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
     behavior: BehaviorSettings = dataclasses.field(default_factory=BehaviorSettings)
     http: HttpSettings = dataclasses.field(default_factory=HttpSettings)
+    browser: BrowserSettings = dataclasses.field(default_factory=BrowserSettings)
+    cookies: CookiesSettings = dataclasses.field(default_factory=CookiesSettings)
+    protection: ProtectionSettings = dataclasses.field(default_factory=ProtectionSettings)
     file: FileSettings = dataclasses.field(default_factory=FileSettings)
 
 
@@ -98,4 +139,31 @@ def check(settings):
                          f'got {settings.behavior.replace_policy!r}')
     if not settings.behavior.default_file_name.strip():
         raise ValueError('download setting behavior.default_file_name must not be empty')
+    _check_browser(settings)
+    _at_least('cookies.max_per_domain', settings.cookies.max_per_domain, 1)
+    _at_least('cookies.max_total', settings.cookies.max_total, 1)
+    _at_least('cookies.max_cookie_bytes', settings.cookies.max_cookie_bytes, 64)
+    _at_least('protection.probe_bytes', settings.protection.probe_bytes, 256)
     return settings
+
+
+#: Подстановки, которые знает профиль браузера (`browser.headers`).
+PROFILE_FIELDS = {'chrome': '', 'accept_language': '', 'sec_fetch_site': '', 'accept_encoding': '', 'referer': '',
+                  'cookie': ''}
+
+
+def _check_browser(settings):
+    from modules.download import browser
+    _at_least('browser.chrome_version', settings.browser.chrome_version, 1)
+    for name in browser.profile_names(settings):
+        if name not in settings.browser.profiles:
+            raise ValueError(f'download setting browser.profile: no profile {name!r} in [browser.profiles]')
+    for name, profile in settings.browser.profiles.items():
+        for index, pair in enumerate(profile.headers):
+            if len(pair) != 2 or not pair[0].strip():
+                raise ValueError(f'download setting browser.profiles.{name}.headers[{index}] must be [name, value]')
+            try:
+                pair[1].format_map(PROFILE_FIELDS)
+            except (KeyError, ValueError, IndexError) as error:
+                raise ValueError(f'download setting browser.profiles.{name}.headers[{index}]: unknown substitution '
+                                 f'{error} (known: {", ".join(PROFILE_FIELDS)})') from None

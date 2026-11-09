@@ -44,6 +44,41 @@ def is_web(url):
             and not any(char.isspace() or ord(char) < 32 for char in url))
 
 
+DEFAULT_PORTS = {'http': 80, 'https': 443}
+
+
+def host_port(url):
+    """`(хост в нижнем регистре без скобок IPv6, порт)`: порт не назван — по схеме. Не адрес — `ValueError`."""
+    scheme, authority, _, _ = split(url)
+    hostport = authority.rpartition('@')[2]
+    if hostport.startswith('['):
+        host, _, rest = hostport[1:].partition(']')
+        port = rest[1:] if rest.startswith(':') else ''
+    else:
+        host, _, port = hostport.partition(':')
+    port = int(port) if port.isdigit() else DEFAULT_PORTS.get(scheme)
+    return host.lower().rstrip('.'), port
+
+
+def origin(url):
+    """Происхождение (схема, хост, порт) — «тот же сайт до байта» по правилам браузера."""
+    host, port = host_port(url)
+    return split(url)[0], host, port
+
+
+def is_ip(host):
+    return ':' in host or host.replace('.', '').isdigit()
+
+
+def site(url):
+    """«Сайт» для `Sec-Fetch-Site`: схема и два последних имени хоста (`news.example.com` → `example.com`); адрес IP —
+    он сам. Приближение без списка публичных суффиксов: `a.co.uk` и `b.co.uk` сочтутся одним сайтом — ошибка только в
+    сторону «тот же сайт», вреда сайту нет."""
+    host, _ = host_port(url)
+    tail = host if is_ip(host) else '.'.join(host.split('.')[-2:])
+    return split(url)[0], tail
+
+
 def _directory(path):
     return path[:path.rfind('/') + 1]
 

@@ -59,6 +59,26 @@ def checked_url(url):
     return url
 
 
+#: Язык запроса агента: тег (`en`, `en-GB`) или готовое значение `Accept-Language` — без переводов строк и прочего.
+LANGUAGE_CHARS = frozenset('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_,;=. *')
+LANGUAGE_MAX = 200
+
+
+def browsing_of(referer, language):
+    """Аргументы агента о запросе → `browser.Browsing`: `referer` — адрес страницы, с которой пришли (http(s), в
+    рамке длины); `language` — язык (тег или значение заголовка). Негодное — отказ текстом."""
+    from modules.download import browser
+    referer = (referer or '').strip() if isinstance(referer, str) else ''
+    if referer:
+        if len(referer) > state.SETTINGS.limits.url_max_chars or not urls.is_web(referer):
+            raise Refusal(texts.text('bad_referer', url=referer[:200]))
+        referer = referer.split('#', 1)[0]      # фрагмент серверу не уходит (как у браузера)
+    language = (language or '').strip() if isinstance(language, str) else ''
+    if language and (len(language) > LANGUAGE_MAX or not set(language) <= LANGUAGE_CHARS):
+        raise Refusal(texts.text('bad_language', value=language[:LANGUAGE_MAX]))
+    return browser.Browsing(referer, language)
+
+
 def me():
     """Своя инструментальная активность (живой объект ядра)."""
     return state.CTX.kernel_get_current_activity_atomic()

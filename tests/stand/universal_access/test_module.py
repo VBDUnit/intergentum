@@ -27,7 +27,7 @@ class Registrations(AccessStandCase):
                 self.assertIn('{{context|', meta['compress.result_prompt'])
                 self.assertEqual([argument.name for argument in info.arguments],
                                  ['sources', 'max_tokens_total', 'max_tokens_each', 'max_bytes_each',
-                                  'max_bytes_total', 'context', 'multimodal'])
+                                  'max_bytes_total', 'context', 'multimodal', 'language'])
         self.assertIn('штампы недоверия', dict(self.kernel.tools.kernel_get_tool_info_atomic('fetch').meta)[
             'compress.result_prompt'])
         self.assertEqual(self.kernel.tools.kernel_get_tool_info_atomic('web_search').group, 'web')

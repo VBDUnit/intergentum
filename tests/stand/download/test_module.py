@@ -43,12 +43,20 @@ class ModuleTest(DownloadStandCase):
 
     async def test_settings_physics(self):
         schema = importlib.import_module('modules.download.schema')
-        settings = schema.DownloadSettings()
+        # профили браузера и поставщики защиты — данные поставки settings.toml; прогресс стенд ускорил — вернуть умолчание
+        settings = dataclasses.replace(self.state.SETTINGS, progress=schema.ProgressSettings())
         self.assertIs(schema.check(settings), settings)
+        windows = settings.browser.profiles['chrome_windows']
         for change in ({'inline': dataclasses.replace(settings.inline, flush_bytes=100)},
                        {'inline': dataclasses.replace(settings.inline, compress='maybe')},
                        {'behavior': dataclasses.replace(settings.behavior, replace_policy='never')},
-                       {'progress': dataclasses.replace(settings.progress, min_percent=0)}):
+                       {'progress': dataclasses.replace(settings.progress, min_percent=0)},
+                       {'browser': dataclasses.replace(settings.browser, profiles={})},
+                       {'browser': dataclasses.replace(settings.browser, profile='firefox')},
+                       {'browser': dataclasses.replace(settings.browser, profiles={
+                           **settings.browser.profiles,
+                           'chrome_windows': dataclasses.replace(windows, headers=[['X-Bad', '{nope}']])})},
+                       {'cookies': dataclasses.replace(settings.cookies, max_total=0)}):
             with self.assertRaises(ValueError):
                 schema.check(dataclasses.replace(settings, **change))
 

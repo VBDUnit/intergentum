@@ -35,8 +35,8 @@ export const feedTexts = defineTexts('feed', {
   phaseSendingModel: { en: 'Sending to the model{progress}', ru: 'Отправка модели{progress}' },
   phasePrefill: { en: 'The model is reading the context{progress}', ru: 'Модель читает контекст{progress}' },
   phaseRetry: { en: 'The model did not answer — retrying{progress}', ru: 'Модель не ответила — повтор{progress}' },
-  // агент генерирует, а лента молчит (feed-view.js, «пишет вызов тула…»)
-  writingCall: { en: 'writing a tool call…', ru: 'пишет вызов тула…' },
+  // агент генерирует, а лента молчит: заголовок временного блока ленты и подпись его крутилки (writing-ghost.js)
+  writingCall: { en: 'Writing a tool call…', ru: 'Пишет вызов тула…' },
   // вложение не загрузилось: {name} — имя файла, {reason} — причина
   uploadFailed: { en: '{name} was not uploaded: {reason}.', ru: '{name} не загрузился: {reason}.' },
   // причины отказа (коды бекенда и канала команд); незнакомый код — 'reason.other' с текстом бекенда или кодом

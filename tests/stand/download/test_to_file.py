@@ -33,19 +33,34 @@ class FreshTest(DownloadStandCase):
         self.assertIn('downloaded', outcome.text, outcome.text)
         self.assertEqual(self.read('out', 'x.bin'), DATA)
         self.assertFalse(os.path.exists(self.path('out', 'x.bin.download')))
-        self.assertEqual(self.requests('GET')[0][2].get('Accept-Encoding'), 'identity')
+        self.assertEqual(self.requests('GET')[0][2].get('Accept-Encoding'), 'gzip, deflate')
         source = [value for key, value in outcome.message.meta.pairs() if key.name == 'source']
         self.assertEqual(source, [URL])
         self.assert_no_warnings(self.kernel)
 
-    async def test_compressed_body_is_saved_as_sent(self):
+    async def test_compressed_body_is_unpacked_like_a_browser(self):
         import gzip
-        packed = gzip.compress(b'<html>' + b'x' * 5000)
-        self.serve(data=packed, type='text/html', headers={'content-encoding': 'gzip'}, piece=100)
+        page = b'<html>' + b'x' * 5000
+        self.serve(data=gzip.compress(page), type='text/html', headers={'content-encoding': 'gzip'}, piece=100)
         outcome = await self.call('download', url=URL, path='page.html')
-        self.assertEqual(self.read('page.html'), packed, 'файл — как прислал сервер, без распаковки')
-        self.assertIn('compressed (gzip)', outcome.text, outcome.text)
+        self.assertEqual(self.read('page.html'), page, 'файл — распакованный, как сохранил бы браузер')
+        self.assertNotIn('compressed', outcome.text, outcome.text)
         self.assert_no_warnings(self.kernel)
+
+    async def test_gz_file_with_gzip_transfer_stays_packed(self):
+        import gzip
+        packed = gzip.compress(b'tar bytes' * 100)
+        url = self.serve('https://example.test/files/a.tar.gz', data=packed, type='application/gzip',
+                         headers={'content-encoding': 'gzip'}, piece=100)
+        outcome = await self.call('download', url=url, path='a.tar.gz')
+        self.assertEqual(self.read('a.tar.gz'), packed, 'сжатый файл не распаковывается (правило браузеров)')
+        self.assertIn('compressed (gzip)', outcome.text, outcome.text)
+
+    async def test_unrequested_encoding_is_saved_as_sent(self):
+        self.serve(data=b'\x0b\x02\x80brotli-ish', type='text/html', headers={'content-encoding': 'br'}, piece=100)
+        outcome = await self.call('download', url=URL, path='page.html')
+        self.assertEqual(self.read('page.html'), b'\x0b\x02\x80brotli-ish')
+        self.assertIn('compressed (br)', outcome.text, outcome.text)
 
     async def test_name_from_content_disposition_or_the_link(self):
         self.serve(data=b'abc', headers={'content-disposition': 'attachment; filename="good name.txt"'})
