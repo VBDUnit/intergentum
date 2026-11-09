@@ -67,9 +67,9 @@ TEXTS = {
     'duplicate_name': {'ru': 'в архиве два файла с одним именем {name!r}: дайте разные имена аргументом names.',
                        'en': 'two files would get the same name {name!r} in the archive: give different names in '
                              'names.'},
-    'skipped_links': {'ru': 'Не упакованы (символьная ссылка ведёт вне рабочей папки, по кругу или туда, что уже '
+    'skipped_links': {'ru': 'Не упакованы (символьная ссылка ведёт вне упаковываемой папки, по кругу или туда, что уже '
                             'упаковано): {names}',
-                      'en': 'Not packed (a symbolic link leads outside the working folder, in a loop or to what is '
+                      'en': 'Not packed (a symbolic link leads outside the folder being packed, in a loop or to what is '
                             'already packed): {names}'},
     'one_member': {'ru': 'формат {format} хранит ровно один файл, а дано {count}: возьмите zip или tar.',
                    'en': 'the {format} format holds exactly one file, {count} given: use zip or tar.'},

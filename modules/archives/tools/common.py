@@ -10,9 +10,8 @@
 Диск — через модуль файлов (одна дверь, ТЗ `TZ_files_one_door.md` §5): чтение, запись (атомарная) и папки — его
 публичными функциями, листинг и сведения — затенёнными им актами `fs.*`; путь — его `canonize_path`; всё по
 обязательной процедуре (060). Место пути судит распознаватель по праву агента на тул — своей проверки места у тулов
-нет. Остаётся одна проверка места, которую право сделать не может: цель символьной ссылки ВНУТРИ папки, которую
-обходит `archive_create` (`allowed`) — распознаватель видит только текст аргумента, а не то, куда ведут ссылки
-внутри папки."""
+нет. Одна граница остаётся, потому что право её не видит: `archive_create` идёт по символьной ссылке внутри обходимой
+папки, только если её цель внутри той же папки из `paths` (`within`; решение владельца 09.11)."""
 import functools
 
 from kernel.acts import names as act_names
@@ -42,9 +41,6 @@ READ_BINARY = 'read_binary_file_pf_async'
 WRITE_BINARY = 'write_binary_file_pf_async'
 CREATE_DIRECTORY = 'create_directory_pf_async'
 WORKING_DIR = 'working_dir'
-#: Публичная функция модуля файлов «путь на виртуальном носителе?» (лентовые точки, тома в ОЗУ) — логика его
-#: утверждения `path.on_virtual`, того же, что в правах ролей.
-IS_VIRTUAL = 'is_virtual_path'
 
 
 class Refusal(Exception):
@@ -195,39 +191,10 @@ def destination(path):
         raise Refusal(texts.text('no_dest', dest=path, error=error)) from error
 
 
-def _within(path, folder):
+def within(path, folder):
+    """Канонический `path` — сама папка `folder` или внутри неё (оба пути — от `canonize_path` модуля файлов)."""
     folder = folder.rstrip('/')
     return path == folder or path.startswith(folder + '/')
-
-
-async def allowed(target):
-    """Канонический путь — в рабочей папке (её канонический вид: сама папка может быть ссылкой) или на виртуальном
-    диске модуля файлов."""
-    base = working_dir()
-    try:
-        root = canonize(base, base)
-    except ValueError as error:
-        raise Refusal(texts.text('no_dest', dest=base, error=error)) from error
-    if _within(target, root):
-        return True
-    return _on_virtual(target)
-
-
-def _on_virtual(target):
-    """Виртуальный ли носитель — решает модуль файлов (лентовые точки и тома в ОЗУ живут в нём): публичная функция
-    `is_virtual_path` по обязательной процедуре (060) — та же логика, что его утверждение `path.on_virtual` в правах
-    ролей. Нет модуля или функции — отказ: место пути вне рабочей папки без модуля файлов не установить."""
-    ctx = state.CTX
-    if not ctx.kernel_module_exists_atomic(FILES):
-        raise Refusal(texts.text('no_dest', dest=target, error='the files module is not loaded'))
-    functions = {item.name: item for item in ctx.kernel_get_module_public_functions_atomic(FILES)}
-    found = functions.get(IS_VIRTUAL)
-    if found is None or found.function_class != FUNCTION_NON_ATOMIC:
-        raise Refusal(texts.text('no_dest', dest=target, error='the files module has no is_virtual_path'))
-    try:
-        return ctx.kernel_call_module_function_non_atomic(FILES, IS_VIRTUAL, target) is True
-    except (ValueError, OSError) as error:
-        raise Refusal(texts.text('no_dest', dest=target, error=error)) from error
 
 
 async def act(name, *args):

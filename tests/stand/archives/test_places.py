@@ -9,7 +9,6 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
-import importlib
 import os
 import shutil
 import tempfile
@@ -93,12 +92,25 @@ class PlacesStand(ArchivesStandCase):
         self.assertTrue(os.path.getsize(os.path.join(self.workspace, 'fresh.zip')) > 0)
         self.assertFalse(os.path.exists(os.path.join(self.workspace, 'fresh.zip.partial')))
 
-    async def test_a_link_into_a_virtual_disk_may_be_followed(self):
-        """Цель символьной ссылки при обходе папки — рабочая папка или виртуальный носитель: решает публичная функция
-        модуля файлов `is_virtual_path` (решение владельца 03.11), архивы зовут её по обязательной процедуре."""
-        common = importlib.import_module('modules.archives.tools.common')
-        self.assertIs(await common.allowed('/mnt/temp/unpacked'), True)
-        self.assertIs(await common.allowed(self.outside()), False, 'настоящая папка вне рабочей — не виртуальная')
+    async def test_link_is_followed_only_inside_the_packed_folder(self):
+        """Ссылка внутри обходимой папки проходится, только если её цель внутри той же папки из `paths` (решение
+        владельца 09.11): соседняя папка рабочей папки — тоже «наружу», распознаватель её для этого вызова не судил."""
+        project = os.path.join(self.workspace, 'rooted')
+        sibling = os.path.join(self.workspace, 'rooted_sibling')
+        os.makedirs(os.path.join(project, 'real'), exist_ok=True)
+        os.makedirs(sibling, exist_ok=True)
+        with open(os.path.join(project, 'real', 'in.txt'), 'wb') as handle:
+            handle.write(b'in')
+        with open(os.path.join(sibling, 'private.txt'), 'wb') as handle:
+            handle.write(b'private')
+        os.symlink(os.path.join(project, 'real', 'in.txt'), os.path.join(project, 'alias.txt'))
+        os.symlink(sibling, os.path.join(project, 'neighbour'))
+        answer = await self.answer('archive_create', paths='rooted')
+        text = '\n'.join(chunk.text for chunk in answer if hasattr(chunk, 'text'))
+        self.assertIn('neighbour', text)
+        listed = await self.text('archive_list', archive_path=(answer[-1],))
+        self.assertIn('rooted/alias.txt', listed)
+        self.assertNotIn('private', listed)
 
     async def test_create_into_the_temp_feed_point_is_an_attachment(self):
         """`dest=/mnt/temp/a.zip`: лентовая точка — своя лента тула, архив — её вложение `a.zip` (модуль файлов пишет

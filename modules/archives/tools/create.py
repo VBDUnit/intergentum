@@ -8,7 +8,8 @@ tar.xz и одиночные gz, bz2, xz.
 `TZ_files_one_door.md` §5): настоящий файл — чанком, привязанным к файлу (в память не поднимается, конвертер читает
 окнами). Место путей `paths` и `dest` судит распознаватель по праву агента на тул — своей проверки места у тула нет.
 Папки обходятся актом `fs.dir.list`; символьная ссылка внутри папки
-проходится, только если ведёт в рабочую папку или на виртуальный диск, и каждая настоящая папка упаковывается один раз
+проходится, только если ведёт внутрь той же папки из `paths` (решение владельца 09.11: за то, что пропустил
+распознаватель, обход не выходит), и каждая настоящая папка упаковывается один раз
 (петли ссылок не ходят по кругу) — остальное называется в ответе. Имена членов проверяются до сборки (`scan_name`
 либы, повторы): опасное или повторное имя — отказ текстом. Пусто `dest` — архив вложением к ответу; `dest` — файлом
 на диске (публичная функция модуля файлов: временный файл и переименование). Снапшот: в ленту — рестарт, на диск — обрыв."""
@@ -16,9 +17,9 @@ from kernel.entities.identifiers import ChunkId, check_custom_tail, new_identifi
 from kernel.tools import ToolArgument
 from modules.archives import engine, state, texts
 from modules.archives.effectors.pack import BY_FORMAT
-from modules.archives.tools.common import (Refusal, allowed, argument_text, choice, descriptor, destination, effector,
-                                           exists, flag, info, is_link, lines, list_dir, read_file, refusing,
-                                           run_effector, write_file)
+from modules.archives.tools.common import (Refusal, argument_text, choice, descriptor, destination, effector, exists,
+                                           flag, info, is_link, lines, list_dir, read_file, refusing, run_effector,
+                                           within, write_file)
 
 SINGLE = ('gz', 'bz2', 'xz')
 
@@ -36,11 +37,11 @@ class _Walk:
         self.items, self.dirs, self.seen, self.links, self.skipped = [], [], set(), [], []
 
 
-async def _gather_path(path, arcname, walk):
+async def _gather_path(path, arcname, walk, root):
     """Файл или папка с диска (`path` — канонический: ссылок в нём нет) → члены (`(имя, чанк, время)`) и пустые
-    папки. Символьные ссылки внутри папки откладываются (`_follow_links`): сначала обходится настоящее дерево, и
-    настоящая папка попадает в архив под своим именем, а не под именем ссылки на неё. Настоящая папка — один раз на
-    вызов."""
+    папки. `root` — канонический путь из `paths`, который пропустил распознаватель: за него обход не выходит.
+    Символьные ссылки внутри папки откладываются (`_follow_links`): сначала обходится настоящее дерево, и настоящая
+    папка попадает в архив под своим именем, а не под именем ссылки на неё. Настоящая папка — один раз на вызов."""
     found = await info(path)
     if not found.is_dir:
         chunk = await read_file(path)
@@ -57,31 +58,32 @@ async def _gather_path(path, arcname, walk):
         child = path.rstrip('/\\') + '/' + entry.name
         name = arcname.rstrip('/') + '/' + entry.name
         if await is_link(child):
-            walk.links.append((name, child))
+            walk.links.append((name, child, root))
             continue
-        await _gather_path(child, name, walk)
+        await _gather_path(child, name, walk, root)
 
 
 async def _follow_links(walk):
-    """Отложенные ссылки — по канонической цели, если та в рабочей папке или на виртуальном диске и (папка) ещё не
-    упакована; иначе — имя в ответ. Каждая настоящая папка входит один раз, поэтому петля ссылок конечна."""
+    """Отложенные ссылки — по канонической цели, если та внутри своего корня из `paths` и (папка) ещё не упакована;
+    иначе — имя в ответ. Каждая настоящая папка входит один раз, поэтому петля ссылок конечна."""
     while walk.links:
-        name, link = walk.links.pop(0)
-        target = await _link_target(link)
+        name, link, root = walk.links.pop(0)
+        target = await _link_target(link, root)
         if target is None:
             walk.skipped.append(name)
             continue
-        await _gather_path(target, name, walk)
+        await _gather_path(target, name, walk, root)
 
 
-async def _link_target(link):
-    """Каноническая цель ссылки, если она в рабочей папке или на виртуальном диске; иначе (наружу, битая, петля
-    развёртки) — `None`."""
+async def _link_target(link, root):
+    """Каноническая цель ссылки, если она внутри `root` — пути из `paths`, который пропустил распознаватель (решение
+    владельца 09.11); иначе (наружу, битая, петля развёртки) — `None`. Это не второй суд над аргументом: куда ведут
+    ссылки ВНУТРИ папки, распознаватель не видит — без этой границы ссылка `x → /etc` упаковала бы `/etc` мимо права."""
     try:
         target = destination(link)
     except Refusal:
         return None
-    if not await exists(target) or not await allowed(target):
+    if not within(target, root) or not await exists(target):
         return None
     return target
 
@@ -130,7 +132,7 @@ async def archive_create(files=None, paths='', names='', format=None, dest='', o
         if not await exists(path):
             raise Refusal(texts.text('no_path', path=source))
         arcname = given[len(files or ()) + offset] if given else path.replace('\\', '/').rstrip('/').rsplit('/', 1)[-1]
-        await _gather_path(path, arcname, walk)
+        await _gather_path(path, arcname, walk, path)
     await _follow_links(walk)
     items, dirs = walk.items, walk.dirs
     if not items:
