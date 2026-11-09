@@ -3,10 +3,10 @@
 """Утверждения о документах для движка правил (арх §11): распознавание по байтам, свойства глубже шапки, комбинатор
 «для показателя верно вложенное».
 
-Аргумент — чанк (или набор чанков: тогда верно для каждого). Проверяются байты, а не подсказка типа. Синхронные
-(`document.is_content`, `document.is_pdf`) читают только шапку. docx, pptx и xlsx по первым байтам не различаются —
-`document.is_docx` и соседи отвечают синхронно, если шапка уже назвала части пакета, иначе — асинхронно по оглавлению
-zip. Шифрование, число страниц и таблицы требуют открыть документ — асинхронный вид: анализатор модуля
+Аргумент — чанк (или набор чанков: тогда верно для каждого). Проверяются байты, а не подсказка типа. `document.is_pdf`
+— синхронно по сигнатуре. Пакет Office узнаётся по объявлению типов (`[Content_Types].xml`, тип главной части):
+`document.is_content`, `document.is_docx` и соседи отвечают синхронно, если объявление целиком в шапке, иначе —
+асинхронно по оглавлению zip. Шифрование, число страниц и таблицы требуют открыть документ — асинхронный вид: анализатор модуля
 `analyzer_document_info` в пуле воркеров (та же реализация, что у тула `get_metadata`). Причины провала — словами на
 языке проверки."""
 from kernel.entities.chunks import TextChunk
@@ -44,7 +44,7 @@ def _not_chunk(argument, ctx):
 
 
 def _head_format(chunk):
-    """Формат по шапке: `Format`, `OFFICE_UNKNOWN` или `None`; текстовый чанк — не документ."""
+    """Формат по шапке: `Format`, `UNDECIDED` (zip, решает оглавление) или `None`; текстовый чанк — не документ."""
     if isinstance(chunk, TextChunk):
         return None
     head = formats.head_of(chunk)
@@ -59,15 +59,45 @@ def _what(fmt):
     return f'документ {fmt.title}', f'a {fmt.title} document'
 
 
-# --- распознавание: синхронно по шапке ---
+# --- распознавание: по шапке, если она решает; иначе по оглавлению zip ---
+
+def _decided_by_head(argument, **params):
+    """Шапка решает за каждый чанк (не zip без объявления типов в шапке) — можно синхронно."""
+    chunks = _chunks(argument)
+    if chunks is None:
+        return True
+    try:
+        return all(_head_format(chunk) != formats.UNDECIDED for chunk in chunks)
+    except ValueError:
+        return False
+
+
+def _content_verdict(chunk, fmt, ctx):
+    if fmt is None:
+        return fail(ctx, f'{chunk.visible_name} — не документ', f'{chunk.visible_name} is not a document')
+    return True
+
 
 def is_content(argument, ctx=None):
     chunks = _chunks(argument)
     if chunks is None:
         return _not_chunk(argument, ctx)
     for chunk in chunks:
-        if _head_format(chunk) is None:
-            return fail(ctx, f'{chunk.visible_name} — не документ', f'{chunk.visible_name} is not a document')
+        result = _content_verdict(chunk, _head_format(chunk), ctx)
+        if result is not True:
+            return result
+    return True
+
+
+async def is_content_async(argument, ctx=None):
+    chunks = _chunks(argument)
+    if chunks is None:
+        return _not_chunk(argument, ctx)
+    for chunk in chunks:
+        fmt = None if isinstance(chunk, TextChunk) else await formats.recognize_chunk(chunk)
+        result = _content_verdict(chunk, fmt, ctx)
+        if result is not True:
+            return result
     return True
 
 
@@ -78,13 +108,14 @@ def is_pdf(argument, ctx=None):
     for chunk in chunks:
         fmt = _head_format(chunk)
         if fmt is not formats.PDF:
-            found = 'документ Office' if fmt == formats.OFFICE_UNKNOWN else _what(fmt)[0]
-            found_en = 'an Office document' if fmt == formats.OFFICE_UNKNOWN else _what(fmt)[1]
+            if fmt == formats.UNDECIDED:            # zip — не PDF; чем именно он окажется, PDF-у не важно
+                return fail(ctx, f'{chunk.visible_name} — не PDF', f'{chunk.visible_name} is not PDF')
+            found, found_en = _what(fmt)
             return fail(ctx, f'{chunk.visible_name} — не PDF, а {found}', f'{chunk.visible_name} is not PDF but {found_en}')
     return True
 
 
-# --- формат office: синхронно, если шапка назвала части; иначе по оглавлению zip ---
+# --- формат office: синхронно, если объявление типов в шапке; иначе по оглавлению zip ---
 
 def _office(name):
     target = formats.BY_NAME[name]
@@ -95,15 +126,6 @@ def _office(name):
         ru, en = _what(fmt)
         return fail(ctx, f'{chunk.visible_name} — не {target.title}, а {ru}',
                     f'{chunk.visible_name} is not a {target.title} document but {en}')
-
-    def can_run_sync(argument, **params):
-        chunks = _chunks(argument)
-        if chunks is None:
-            return True
-        try:
-            return all(_head_format(chunk) != formats.OFFICE_UNKNOWN for chunk in chunks)
-        except ValueError:
-            return False
 
     def body(argument, ctx=None):
         chunks = _chunks(argument)
@@ -126,7 +148,7 @@ def _office(name):
                 return result
         return True
     body.__name__ = f'is_{name}'
-    return body, can_run_sync, body_async
+    return body, _decided_by_head, body_async
 
 
 # --- свойства: документ открывает анализатор модуля в пуле ---
@@ -206,13 +228,17 @@ def _async(name, body_async, schema, ru, en, description):
 
 def assertions():
     """Описания регистраций (порядок канона: распознавание → формат office → свойства → комбинатор)."""
-    made = [_sync('document.is_content', is_content, 'это документ', 'is a document',
-                  'чанк хранит документ: pdf или пакет OOXML (docx, pptx, xlsx) — по сигнатуре'),
+    made = [dict(name='document.is_content', body=is_content, schema=(), sync_allowed=False,
+                 description='чанк хранит документ: pdf по сигнатуре или пакет OOXML (docx, pptx, xlsx) по объявлению '
+                             'типов [Content_Types].xml',
+                 can_run_sync=_decided_by_head, body_async=is_content_async,
+                 prose=_prose('это документ', 'is a document')),
             _sync('document.is_pdf', is_pdf, 'это документ PDF', 'is a PDF document', 'чанк хранит pdf — по сигнатуре')]
     for fmt in formats.OFFICE:
         body, can_run_sync, body_async = _office(fmt.name)
         made.append(dict(name=f'document.is_{fmt.name}', body=body, schema=(), sync_allowed=False,
-                         description=f'чанк хранит документ {fmt.title} — по именам частей пакета',
+                         description=f'чанк хранит документ {fmt.title} — по типу главной части в объявлении типов '
+                                     f'пакета [Content_Types].xml',
                          can_run_sync=can_run_sync, body_async=body_async,
                          prose=_prose(f'это документ {fmt.title}', f'is a {fmt.title} document')))
     made += [

@@ -4,12 +4,19 @@
 добросовестно неверной — решают байты.
 
 - pdf — сигнатура `%PDF-` в первом килобайте (ISO 32000-1 §7.5.2 допускает мусор перед ней);
-- docx, pptx, xlsx — zip-пакет OOXML, первая запись которого `[Content_Types].xml`; по первым байтам три формата
-  не различаются — тип задают имена частей (`word/`, `ppt/`, `xl/`). Шапка часто их уже содержит (локальные заголовки
-  идут подряд), тогда ответ синхронный; иначе — оглавление zip в хвосте файла, асинхронно.
+- docx, pptx, xlsx — пакет OOXML (ECMA-376, часть 2, «Open Packaging Conventions»): zip, в котором есть часть
+  `[Content_Types].xml`. Вид документа объявлен в ней — типом главной части (`…wordprocessingml.document.main+xml` —
+  Word и т. д.). Ни порядок записей zip, ни имена папок (`word/`, `ppt/`, `xl/`) стандартом не заданы — это привычки
+  программ, и по ним формат не решается.
+
+Синхронно — по шапке (она всегда в памяти): pdf; пакет, у которого `[Content_Types].xml` целиком лежит в шапке.
+Иначе шапка формат не решает (`UNDECIDED` — zip, ответ — в его оглавлении) — асинхронно: оглавление zip в хвосте
+файла, по нему — сама часть `[Content_Types].xml`.
 
 Это распознавание, а не разбор: содержимое читают библиотеки в процессах-воркерах."""
+import re
 import struct
+import zlib
 from dataclasses import dataclass
 
 #: Сколько байт шапки смотрит распознавание (шапка чанка всегда в памяти — первые килобайты).
@@ -42,64 +49,107 @@ OFFICE_HINTS = tuple(fmt.hint for fmt in OFFICE)
 ZIP_LOCAL = b'PK\x03\x04'
 ZIP_CENTRAL = b'PK\x01\x02'
 ZIP_END = b'PK\x05\x06'
-CONTENT_TYPES = b'[Content_Types].xml'
+#: Имя части объявлений типов пакета OOXML; имена частей OPC сравниваются без учёта регистра (ECMA-376 ч. 2 §9.1.1.1).
+CONTENT_TYPES = '[content_types].xml'
 #: Хвост, в котором ищется конец оглавления zip: 22 байта записи плюс комментарий до 65535.
 ZIP_TAIL = 22 + 65535
+#: Предел части `[Content_Types].xml` — сжатой и распакованной: настоящая весит единицы килобайт; больше — не пакет
+#: Office, а попытка заставить распознавание распаковывать (бомба), и распаковка обрывается на пределе.
+CONTENT_TYPES_MAX = 1 << 20
 _LOCAL = struct.Struct('<4sHHHHHIIIHH')
 _END = struct.Struct('<4sHHHHIIH')
 _CENTRAL = struct.Struct('<4sHHHHHHIIIHHHHHII')
+_STORED, _DEFLATED = 0, 8
+_DATA_DESCRIPTOR = 0x08
+_ZIP64 = 0xFFFFFFFF
+#: Значение атрибута `ContentType` в объявлениях типов (шаблон — статичный, из кода).
+_CONTENT_TYPE = re.compile(rb'ContentType\s*=\s*["\']([^"\']{1,200})["\']')
 
-#: Результат распознавания офисного пакета, когда шапка не назвала формат.
-OFFICE_UNKNOWN = 'office'
+#: Тип главной части → формат (ECMA-376 ч. 1 и расширения Office для макросов и шаблонов). Шаблоны и книги с
+#: макросами — тот же формат: их читают и пишут те же библиотеки.
+MAIN_TYPES = {
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml': DOCX,
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml': DOCX,
+    'application/vnd.ms-word.document.macroenabled.main+xml': DOCX,
+    'application/vnd.ms-word.template.macroenabledtemplate.main+xml': DOCX,
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml': PPTX,
+    'application/vnd.openxmlformats-officedocument.presentationml.slideshow.main+xml': PPTX,
+    'application/vnd.openxmlformats-officedocument.presentationml.template.main+xml': PPTX,
+    'application/vnd.ms-powerpoint.presentation.macroenabled.main+xml': PPTX,
+    'application/vnd.ms-powerpoint.slideshow.macroenabled.main+xml': PPTX,
+    'application/vnd.ms-powerpoint.template.macroenabled.main+xml': PPTX,
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml': XLSX,
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml': XLSX,
+    'application/vnd.ms-excel.sheet.macroenabled.main+xml': XLSX,
+    'application/vnd.ms-excel.template.macroenabled.main+xml': XLSX,
+}
+
+#: Шапка формат не решила: это zip, и ответ — в его оглавлении (асинхронно).
+UNDECIDED = 'undecided'
 
 
 def is_pdf(head):
     return b'%PDF-' in head[:PDF_WINDOW]
 
 
-def is_office_package(head):
-    """zip-пакет OOXML: первая локальная запись — `[Content_Types].xml`."""
-    if len(head) < _LOCAL.size or not head.startswith(ZIP_LOCAL):
-        return False
-    name_len = _LOCAL.unpack_from(head)[9]
-    return head[_LOCAL.size:_LOCAL.size + name_len] == CONTENT_TYPES
+def declared_format(content_types):
+    """Байты части `[Content_Types].xml` → формат по типу главной части; главной части Office нет — `None`
+    (пакет OPC другого рода — не наш документ)."""
+    found = {MAIN_TYPES.get(value.decode('ascii', 'replace').strip().casefold())
+             for value in _CONTENT_TYPE.findall(content_types)}
+    found.discard(None)
+    return next(iter(found)) if len(found) == 1 else None
 
 
-def _by_part(names):
-    for name in names:
-        for fmt in OFFICE:
-            if name.startswith(fmt.part.encode()):
-                return fmt
-    return None
+def _unpacked(method, packed):
+    """Тело записи zip → байты части; способ сжатия не stored/deflate или больше предела — `None`."""
+    if method == _STORED:
+        return packed if len(packed) <= CONTENT_TYPES_MAX else None
+    if method != _DEFLATED:
+        return None
+    inflater = zlib.decompressobj(-zlib.MAX_WBITS)
+    try:
+        data = inflater.decompress(packed, CONTENT_TYPES_MAX + 1)
+    except zlib.error:
+        return None
+    return data if len(data) <= CONTENT_TYPES_MAX else None
 
 
-def head_names(head):
-    """Имена локальных записей zip, целиком лежащих в шапке (запись с отложенными размерами — конец перебора)."""
-    names, offset = [], 0
+def _local_entries(head):
+    """Записи zip, чьи заголовки целиком в шапке: `(имя, флаги, способ, сжатый размер, начало данных)`. Запись с
+    отложенными размерами — конец перебора: где следующая, шапка не скажет."""
+    offset = 0
     while offset + _LOCAL.size <= len(head) and head[offset:offset + 4] == ZIP_LOCAL:
-        _sig, _ver, flags, _method, _t, _d, _crc, packed, _size, name_len, extra_len = _LOCAL.unpack_from(head, offset)
+        _sig, _ver, flags, method, _t, _d, _crc, packed, _size, name_len, extra_len = _LOCAL.unpack_from(head, offset)
         start = offset + _LOCAL.size
-        if start + name_len > len(head):
-            break
-        names.append(head[start:start + name_len])
-        if flags & 0x08:
-            break       # размер данных — после данных: где следующая запись, шапка не скажет
-        offset = start + name_len + extra_len + packed
-    return names
+        if start + name_len + extra_len > len(head):
+            return
+        data = start + name_len + extra_len
+        yield head[start:start + name_len], flags, method, packed, data
+        if flags & _DATA_DESCRIPTOR:
+            return
+        offset = data + packed
 
 
 def recognize(head):
-    """Формат по шапке: `Format`, `OFFICE_UNKNOWN` (пакет OOXML, формат — в оглавлении) или `None` (не документ)."""
+    """Формат по шапке: `Format`, `UNDECIDED` (zip, решает оглавление — асинхронно) или `None` (не документ)."""
     if is_pdf(head):
         return PDF
-    if not is_office_package(head):
+    if not head.startswith(ZIP_LOCAL):
         return None
-    return _by_part(head_names(head)) or OFFICE_UNKNOWN
+    for name, flags, method, packed, data in _local_entries(head):
+        if name.decode('utf-8', 'replace').casefold() != CONTENT_TYPES:
+            continue
+        if flags & _DATA_DESCRIPTOR or packed > CONTENT_TYPES_MAX or data + packed > len(head):
+            return UNDECIDED
+        part = _unpacked(method, head[data:data + packed])
+        return None if part is None else declared_format(part)
+    return UNDECIDED
 
 
-def central_names(tail, tail_offset):
-    """Имена записей из оглавления zip в хвосте файла; оглавление не целиком в хвосте — `None` (смещение и размер
-    вернёт `central_window`)."""
+def _central_entries(tail, tail_offset):
+    """Записи оглавления zip в хвосте файла: `[(имя, способ, сжатый размер, смещение заголовка)]`; оглавление не
+    целиком в хвосте — `(смещение, размер)` оглавления; конца оглавления нет — `None`."""
     end = tail.rfind(ZIP_END)
     if end < 0 or end + _END.size > len(tail):
         return None
@@ -107,28 +157,46 @@ def central_names(tail, tail_offset):
     local = offset - tail_offset
     if local < 0 or local + size > len(tail):
         return (offset, size)
-    names, pos = [], local
+    entries, pos = [], local
     while pos + _CENTRAL.size <= local + size and tail[pos:pos + 4] == ZIP_CENTRAL:
         fields = _CENTRAL.unpack_from(tail, pos)
-        name_len, extra_len, comment_len = fields[10], fields[11], fields[12]
+        method, packed, name_len, extra_len, comment_len, header = (fields[4], fields[8], fields[10], fields[11],
+                                                                    fields[12], fields[16])
         start = pos + _CENTRAL.size
-        names.append(tail[start:start + name_len])
+        entries.append((tail[start:start + name_len], method, packed, header))
         pos = start + name_len + extra_len + comment_len
-    return names
+    return entries
 
 
 async def office_format(chunk):
-    """Точный формат пакета OOXML по оглавлению zip (хвост файла, асинхронно); не нашли — `None`."""
+    """Формат пакета OOXML по объявлению типов: оглавление zip в хвосте файла → запись `[Content_Types].xml` → тип
+    главной части (асинхронно, окнами). Не пакет Office — `None`."""
     size = chunk.size
     start = max(0, size - ZIP_TAIL)
     tail = bytes(await chunk.read_async(start, size - start))
-    found = central_names(tail, start)
+    found = _central_entries(tail, start)
     if isinstance(found, tuple):
         offset, length = found
-        found = central_names(bytes(await chunk.read_async(offset, size - offset)), offset)
+        if offset + length > size:
+            return None
+        found = _central_entries(bytes(await chunk.read_async(offset, size - offset)), offset)
     if not found or isinstance(found, tuple):
         return None
-    return _by_part(found)
+    for name, method, packed, header in found:
+        if name.decode('utf-8', 'replace').casefold() != CONTENT_TYPES:
+            continue
+        if packed > CONTENT_TYPES_MAX or header == _ZIP64 or header + _LOCAL.size > size:
+            return None
+        local = bytes(await chunk.read_async(header, _LOCAL.size))
+        if not local.startswith(ZIP_LOCAL):
+            return None
+        name_len, extra_len = _LOCAL.unpack_from(local)[9:11]
+        data = header + _LOCAL.size + name_len + extra_len
+        if data + packed > size:
+            return None
+        part = _unpacked(method, bytes(await chunk.read_async(data, packed)))
+        return None if part is None else declared_format(part)
+    return None
 
 
 def head_of(chunk):
@@ -143,6 +211,6 @@ async def recognize_chunk(chunk):
     if head is None:
         head = bytes(await chunk.read_async(0, min(chunk.size, HEAD)))
     fmt = recognize(head)
-    if fmt == OFFICE_UNKNOWN:
+    if fmt == UNDECIDED:
         return await office_format(chunk)
     return fmt
