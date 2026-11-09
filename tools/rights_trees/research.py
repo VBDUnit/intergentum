@@ -121,10 +121,11 @@ PARENT = ('get_alive_parent_id', {'agents': FLAG, 'tools': FLAG})
 
 
 def send_message(children):
-    """«Вопросы вверх по лестнице»: предку всегда; потомку — если роль создаёт агентов (навык `roles` §5)."""
-    target = node('activity.is_ancestor_of_caller')
+    """«Вопросы вверх по лестнице»: ближайшему живому агенту-предку всегда; прямому подагенту — если роль создаёт
+    агентов (навык `roles` §5; утверждения родства модуля `basic_tools`, решение владельца 06.11)."""
+    target = node('activity.is_nearest_parent_agent_of_caller')
     if children:
-        target = any_(target, node('activity.is_descendant_of_caller'))
+        target = any_(target, node('activity.is_nearest_child_agent_of_caller'))
     return ('send_message', {'target_activity_id': target, 'text': length(1, TEXT_MAX)})
 
 

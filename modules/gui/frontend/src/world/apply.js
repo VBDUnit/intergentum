@@ -54,10 +54,16 @@ export function applyBody(w, st) {
   const bodies = [-1];
   while (!K.atEnd(st) && peekLabel(st) === REC.BODY.label) {
     const b = parseBody(K.value(st), bodies.length);
-    bodies.push(addBody(w, {
+    const s = addBody(w, {
       form: b.form, size: b.size, data: b.data, token: b.token ?? null, head: b.head ?? null,
       info: b.form === 'deferred' ? b.deferred : b.form === 'file' ? b.file : null,
-    }));
+    });
+    // Кадр держит свои тела ссылкой до конца применения (письмо сессии модулей 06.11). Известный знак возвращает слот
+    // тела, который держат только старые чанки; сброс старых лент в этом же кадре (upsertActivity → freeChunk) отпустил
+    // бы его до того, как новые чанки кадра на него сошлются, — новые чанки смотрели бы на свободный слот, слот выдавался
+    // заново, и в конце сброса тело освобождалось второй раз: «bodies: слот N уже свободен» посреди I-кадра.
+    refBody(w, s);
+    bodies.push(s);
   }
 
   w.epoch++;
@@ -66,8 +72,8 @@ export function applyBody(w, st) {
   while (!K.atEnd(st)) applyRecord(cx);
   if (header.kind === 'I') endReset(w);
   lineageGhosts(w);       // недостающие предки — узелками по родословной (после кадра: в I эмиттер мог прийти позже)
-  // Тела, на которые в кадре никто не сослался (ссылка держит тело), уходят сразу.
-  for (let i = 1; i < bodies.length; i++) { refBody(w, bodies[i]); unrefBody(w, bodies[i]); }
+  // Удержание кадра снято: тела, на которые в кадре никто не сослался (ссылка держит тело), уходят сразу.
+  for (let i = 1; i < bodies.length; i++) unrefBody(w, bodies[i]);
   maybeCompact(w);
 
   w.frame = {

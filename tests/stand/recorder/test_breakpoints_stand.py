@@ -38,6 +38,35 @@ class BreakpointsTest(RecorderStandCase):
         self.resume()
         self.assertFalse(self.item(bp)['hit'], 'снятие паузы гасит подсветку')
 
+    def insert(self, text, anchor):
+        """Ответ агента вставкой за якорем — как его кладёт инференс (`kernel_insert_message_after_atomic`)."""
+        from kernel.entities.message import Message
+        with as_module('tester'):
+            return self.kernel.activities.kernel_insert_message_after_atomic(
+                self.agent_id, anchor, Message((TextChunk(text),), author=self.agent_id))
+
+    async def test_agent_answer_inserted_like_inference_pauses(self):
+        bp = await self.put({'kind': 'wrote', 'who': 'agent', 'what': 'any', 'list': []})
+        anchor = self.say('задача от человека', self.agent_id)
+        self.assertFalse(self.paused())
+        self.insert('ответ агента', anchor)
+        self.assertTrue(self.paused(), 'вставленный ответ агента — тоже «написал»')
+        self.assertTrue(self.item(bp)['hit'])
+
+    async def test_text_in_an_inserted_answer(self):
+        await self.put({'kind': 'wrote', 'who': 'agent', 'what': 'text', 'text': 'Готово'})
+        anchor = self.say('задача от человека', self.agent_id)
+        self.insert('всё готово, начальник', anchor)
+        self.assertTrue(self.paused(), 'текст в первом же куске вставленного ответа')
+
+    async def test_any_does_not_fire_on_an_edit(self):
+        await self.put({'kind': 'wrote', 'who': 'agent'})
+        message_id = self.say('ответ агента', self.agent_id, author=self.agent_id)
+        self.resume()
+        with as_module('tester'):
+            self.kernel.activities.kernel_append_chunk_atomic(self.agent_id, message_id, TextChunk(' и ещё'))
+        self.assertFalse(self.paused(), '«что угодно» — новое сообщение, а не дописанный кусок старого')
+
     async def test_text_case_insensitive_across_streamed_pieces(self):
         await self.put({'kind': 'wrote', 'who': 'agent', 'list': [self.agent_id.value], 'what': 'text',
                         'text': 'Привет МИР'})

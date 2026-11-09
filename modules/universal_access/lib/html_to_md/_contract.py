@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """html_to_md — FROZEN PUBLIC CONTRACT.
 
-Версия контракта: 0.4.0 (см. CHANGELOG.md, docs/rfc/004.md). Менять имена/семантику/дефолты — только через
+Версия контракта: 0.5.0 (см. CHANGELOG.md, docs/rfc/004.md, docs/rfc/005.md). Менять имена/семантику/дефолты — только через
 RFC-заметку в /docs/rfc/ + bump версии. Реализация обязана реализовывать ровно эти сигнатуры;
 внутренние модули свободны в деталях (см. docs/01_architecture.md).
 
@@ -17,7 +17,7 @@ import dataclasses
 from dataclasses import dataclass, field
 from typing import Callable, Literal, Optional, Sequence, Iterable, Protocol
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 # ---------------------------------------------------------------- type aliases
 
@@ -145,6 +145,10 @@ class Result:
     images: list[ImageRef]
     stats: Stats
     warnings: list[Warning]
+    # 0.5.0 (RFC 005): куда страница переадресует (абсолютный http/https) или '' — нет.
+    # Источники: <meta http-equiv=refresh> (всегда); если основного текста нет — <link
+    # rel=canonical> / og:url на другой сайт или путь, затем простая JS-переадресация литералом.
+    redirect_url: str = ""
 
 
 # ---------------------------------------------------------------- images API (docs/06)

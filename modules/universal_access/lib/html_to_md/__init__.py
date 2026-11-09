@@ -22,7 +22,7 @@ from ._contract import __version__ as CONTRACT_VERSION
 
 # Версия библиотеки — явным присваиванием (её ищут синхронизаторы копий). Должна совпадать с
 # _version.LIB_VERSION и LIB.toml (тест TestVersion).
-__version__ = "0.4.1"
+__version__ = "0.5.0"
 
 # M1-артефакты (не публичный контракт, но полезны агентам «под капотом» и тестам)
 from ._encoding import DecodedText, detect_and_decode

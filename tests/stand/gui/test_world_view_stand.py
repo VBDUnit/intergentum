@@ -158,6 +158,29 @@ class OrderTest(WorldViewCase):
         self.windows.apply_answer(PROBE, 'counter', {'world_view': {'source': 'r1', 'position': 1}}, self.command(), seek)
         self.assertIsNone(self.entry(), 'окно осталось в живом мире')
 
+    async def test_shift_during_frames_keeps_the_cursor(self):
+        """Сдвиг пришёл, пока шёл запрос кадров (письмо сессии модулей 06.11): курсор ответа — в новую запись того же
+        источника; следующий запрос продолжает с него, а не тянет мир заново с I."""
+        self.probe.SOURCES['r1'] = self.frames_of(4)
+        await self.watch('r1', 1)
+        original, shifted = self.windows._contracts.call, []
+
+        async def call(module, name, *args, **kwargs):
+            answer = await original(module, name, *args, **kwargs)
+            if name == 'gui_world_view_frames' and not shifted:
+                shifted.append(True)
+                await self.watch('r1', 3)                       # сдвиг, пока ответ ещё не вернулся окну
+            return answer
+        self.windows._contracts.call = call
+        try:
+            first = await self.done('world_view_frames', fresh=True)
+            self.assertEqual((first['reset'], len(first['frames'])), (True, 2), 'I и P до позиции 1')
+            second = await self.done('world_view_frames')
+        finally:
+            self.windows._contracts.call = original
+        self.assertEqual(self.probe.FRAME_CALLS[-1], ('r1', 1, 3), 'второй запрос — с курсора первого ответа')
+        self.assertEqual((second['reset'], len(second['frames'])), (False, 2), 'только недостающие P, без I')
+
     async def test_stale_gone_does_not_end_the_new_source(self):
         self.probe.SOURCES['r1'] = self.frames_of(2)
         self.probe.SOURCES['r2'] = self.frames_of(2)

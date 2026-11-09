@@ -8,12 +8,12 @@ titles:
 description:
   ru: |
     Исследует тему средней глубины: план из нескольких подтем, параллельные быстрые поиски, проверка фактов и
-    противоречий, итог — текст с источниками. Брать для обзора или сравнения, где важна сверка
-    источников. Не брать для одного факта (universal_access.research.tiny) и для большого исследования (universal_access.research.large).
+    противоречий, итог — текст с источниками; десять минут и дольше. Брать только когда человек прямо попросил
+    исследование и выбрал эту глубину. Не брать для одного факта (universal_access.research.tiny) и для большого исследования (universal_access.research.large).
   en: |
     Researches a topic of medium depth: a plan of a few subtopics, parallel quick lookups, a fact and contradiction
-    check, and the result as text with sources. Use for a survey or a comparison where
-    sources must be cross-checked. Do not use for a single fact (use universal_access.research.tiny) or a large study (use
+    check, and the result as text with sources; takes ten minutes or more. Use only when the human asked for a
+    research in so many words and chose this depth. Do not use for a single fact (use universal_access.research.tiny) or a large study (use
     universal_access.research.large).
 tools:
   - tool: create_agent
@@ -241,8 +241,8 @@ tools:
           assert: bool.at_least_n
           n: 1
           inners:
-            - assert: activity.is_ancestor_of_caller
-            - assert: activity.is_descendant_of_caller
+            - assert: activity.is_nearest_parent_agent_of_caller
+            - assert: activity.is_nearest_child_agent_of_caller
       text:
         constraint: |
           assert: str.length_in_range

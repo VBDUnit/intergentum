@@ -71,6 +71,9 @@ MAX_DEPTH = 120                 # doc 02 §3.4 «<div>-штормы» (умол�
 MAX_DEPTH_HARD = 200            # выше нельзя: рекурсивные проходы упрутся в стек Python
 _MAX_WARN_MISMATCHED = 50       # кап на MISMATCHED_END_TAG (защита от спама листом)
 _MIN_DOC_TEXT_CHARS = 16        # DomBuildError только если текста меньше (doc 02 §5)
+_MAX_INLINE_JS = 256 * 1024     # сколько текста inline-скриптов держать для поиска переадресации
+_JS_TYPES = frozenset({"", "text/javascript", "application/javascript", "module",
+                       "text/ecmascript", "application/ecmascript", "application/x-javascript"})
 
 # ---------------------------------------------------------------- auto-close матрица (§3.3)
 # CLOSE_BY[start_tag] = набор тегов открытых предков, которые start_tag неявно закрывает.
@@ -288,9 +291,13 @@ class DomBuildResult:
     """Результат build'а (doc 02 §5)."""
 
     def __init__(self, root: Node, warnings: list[Warning],
-                 json_ld_scripts: Optional[list[str]] = None):
+                 json_ld_scripts: Optional[list[str]] = None,
+                 inline_scripts: Optional[list[str]] = None):
         self.root = root
         self.warnings = warnings
+        # текст inline-скриптов (без src, тип JS; суммарно ≤ _MAX_INLINE_JS) — только для
+        # поиска простой переадресации (_redirect.py); не исполняется и в вывод не идёт
+        self.inline_scripts: list[str] = list(inline_scripts) if inline_scripts else []
         # ld+json-скрипты (doc 07 §2): сырой текст <script type="application/ld+json">.
         # Содержимое script не в дереве (REMOVE_SUBTREE), поэтому L3 доставляет его сюда.
         self.json_ld_scripts: list[str] = list(json_ld_scripts) if json_ld_scripts else []
@@ -332,7 +339,11 @@ class DOMBuilder(HTMLParser):
         self._ld_buf: list[str] = []
         self._ld_scripts: list[str] = []
         self._nodes = 0
-        self._full = False                     # max_nodes достигнут: дальше не разбираем
+        self._full = False
+        self._js_capturing = False
+        self._js_buf: list[str] = []
+        self._js_scripts: list[str] = []
+        self._js_total = 0                     # max_nodes достигнут: дальше не разбираем
 
     def _warn(self, code: str, msg: str = "") -> None:
         if code == "MISMATCHED_END_TAG":
@@ -464,6 +475,13 @@ class DOMBuilder(HTMLParser):
         if self._ld_capturing and data is not None:   # ld+json (doc 07 §2): в буфер, не в дерево
             self._ld_buf.append(data)
             return
+        if self._js_capturing and data is not None:   # inline-JS: в буфер (поиск переадресации)
+            room = _MAX_INLINE_JS - self._js_total
+            if room > 0:
+                piece = data[:room]
+                self._js_buf.append(piece)
+                self._js_total += len(piece)
+            return
         if not data or self._in_skip() or self._full:
             return
         # F5: чистим ПОСЛЕ декодирования сущностей (convert_charrefs) — `&#8203;`, `&shy;`
@@ -521,9 +539,13 @@ class DOMBuilder(HTMLParser):
             for k, v in attrs or ():
                 if k and k.lower() == "type" and v:
                     atype = (v or "").strip().lower()
+            has_src = any(k and k.lower() == "src" for k, _v in attrs or ())
             if "application/ld+json" in atype:
                 self._ld_capturing = True
                 self._ld_buf = []
+            elif not has_src and atype in _JS_TYPES and not self._in_skip():
+                self._js_capturing = True
+                self._js_buf = []
 
         if tag in REMOVE_SUBTREE:               # FLOW_NOISE (§2): содержимое не в дереве
             if tag not in VOID:                 # void (input/embed…) — без фрейма И без узла:
@@ -561,6 +583,12 @@ class DOMBuilder(HTMLParser):
             self._ld_buf = []
             if text:
                 self._ld_scripts.append(text)
+        if self._js_capturing and tag == "script":
+            self._js_capturing = False
+            text = "".join(self._js_buf).strip()
+            self._js_buf = []
+            if text:
+                self._js_scripts.append(text)
         if self._in_skip():                     # закрытие внутри мёртвой зоны (§2/§3.1-3.2)
             for i in range(len(self.stack) - 1, 0, -1):
                 f = self.stack[i]
@@ -598,12 +626,17 @@ class DOMBuilder(HTMLParser):
         except AssertionError as exc:           # внутренности html.parser при жёстко битых данных
             raise DomBuildError(f"парсер не смог скормить документ: {exc!r}") from None
         _unwrap_pass(self.root)
+        result = DomBuildResult(self.root, self.warnings, self._ld_scripts, self._js_scripts)
         body = self.body_node or self.root.find_first("body")
         text_len = len(body.ntext()) if body is not None else 0
         if text_len < _MIN_DOC_TEXT_CHARS:      # §5 — единственное исключение из «не бросает»
-            raise DomBuildError(f"документ пуст или не HTML (текста {text_len} < "
+            err = DomBuildError(f"документ пуст или не HTML (текста {text_len} < "
                                 f"{_MIN_DOC_TEXT_CHARS})")
-        return DomBuildResult(self.root, self.warnings, self._ld_scripts)
+            # разобранное всё равно отдаём: у пустой страницы-переадресации в <head> есть
+            # <meta refresh>/<link canonical> — пайплайн достанет адрес (0.5.0)
+            err.partial = result
+            raise err
+        return result
 
 
 # ---------------------------------------------------------------- unwrap pass (§2)

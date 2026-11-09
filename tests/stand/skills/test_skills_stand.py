@@ -663,7 +663,7 @@ class SkillAuthorRoleTest(SkillsStandCase):
         rights = {right['tool']: right for right in self.role().tools}
         for tool, arguments in registered.items():
             self.assertEqual(set(rights[tool].get('arguments', {})), arguments, tool)
-        self.assertIn('activity.is_ancestor_of_caller',
+        self.assertIn('activity.is_nearest_parent_agent_of_caller',
                       rights['send_message']['arguments']['target_activity_id']['constraint'])
 
     async def test_header(self):

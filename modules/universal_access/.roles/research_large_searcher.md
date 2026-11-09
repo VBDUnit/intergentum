@@ -410,8 +410,8 @@ tools:
           assert: bool.at_least_n
           n: 1
           inners:
-            - assert: activity.is_ancestor_of_caller
-            - assert: activity.is_descendant_of_caller
+            - assert: activity.is_nearest_parent_agent_of_caller
+            - assert: activity.is_nearest_child_agent_of_caller
       text:
         constraint: |
           assert: str.length_in_range

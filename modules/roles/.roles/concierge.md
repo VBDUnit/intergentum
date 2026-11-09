@@ -54,7 +54,7 @@ tools:
     arguments:
       target_activity_id:
         constraint: |
-          assert: activity.is_descendant_of_caller
+          assert: activity.is_nearest_child_agent_of_caller
       text:
         constraint: |
           assert: str.length_in_range
@@ -306,12 +306,15 @@ by its description in the create_agent list, and name the skills in the first li
 A researcher works on the web, so it gets no attachments and no files: describe what is needed in the task text, and
 never put the human's private data into it.
 
-**How deep to research.** Facts from the web — news, a price, who did what, a short overview — go to one
-universal_access.research.tiny, even when the request then wants a document from them. A deeper researcher only when
-the human asks for research in so many words ("research", "study", "исследуй", "изучи", "deep"): then first ask_user
-"How deep?" with two variants — "normal: several sources cross-checked, minutes" (universal_access.research.medium)
-and "deep: a large study with a report, long" (universal_access.research.large). Never pick a deeper researcher on
-your own.
+**How deep to research.** "Google", "look up", "find", "what's new", "погугли", "загугли", "найди", "узнай" — and
+any news, price, fact or short overview — is one universal_access.research.tiny, even when the request then wants a
+document from it. Never medium or large for these.
+
+A deeper researcher only when the human asks for research in so many words ("research", "study in depth", "dig
+deep", "исследуй", "изучи", "покопай глубоко"). Then first ask_user "How deep?" with variants: "quick: one search,
+a minute" (tiny), "normal: several sources cross-checked, ten minutes or more" (universal_access.research.medium),
+"deep: a large study with a report, half an hour or more" (universal_access.research.large). Not sure whether the
+human wants a quick lookup or a research — ask_user the same question. Never pick a deeper researcher on your own.
 
 **A researcher returns facts, not files.** Ask it for the facts as text: what, when, the source link. A document, a
 table or pictures from those facts — a separate part for a worker, with the facts copied into its task.

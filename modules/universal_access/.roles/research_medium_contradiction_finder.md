@@ -43,7 +43,7 @@ tools:
     arguments:
       target_activity_id:
         constraint: |
-          assert: activity.is_ancestor_of_caller
+          assert: activity.is_nearest_parent_agent_of_caller
       text:
         constraint: |
           assert: str.length_in_range

@@ -4,7 +4,7 @@
 
 | вид | условие | повод | точность |
 |---|---|---|---|
-| `wrote` | агент / тул (любой или из списка) написал что угодно / текст / нечто под дерево утверждений | события ленты | что угодно и текст — синхронно; текст при потоке — когда кусок дописан; дерево — асинхронно, с опозданием |
+| `wrote` | агент / тул (любой или из списка) написал что угодно / текст / нечто под дерево утверждений | события ленты: новое сообщение (в конец или вставкой — так пишет ответ инференс) и, для текста и дерева, правка | что угодно и текст — синхронно; текст при потоке — когда кусок дописан; дерево — асинхронно, с опозданием |
 | `agent_appeared` | появился агент | рождение агента и агентной комнаты | точно |
 | `tool_appeared` | вызвался тул (любой или из списка имён; вызвал — любой или из списка агентов) | рождение тула и комнатного тула | точно |
 | `agent_gone` | исчез агент (любой или из списка id) | после удаления активности | точно |
@@ -16,7 +16,8 @@
 События вливания снимка (перемотка) точки не будят — см. `manager`."""
 import datetime
 
-from kernel.activities import MESSAGE_ADDED_EVENTS, MESSAGE_CHANGED_EVENTS, FEED_EDITED, added_messages, feed_changes
+from kernel.activities import (MESSAGE_ADDED_EVENTS, MESSAGE_CHANGED_EVENTS, FEED_EDITED, FEED_INSERTED, added_messages,
+                               feed_changes)
 from kernel.entities.activity import AGENT, TOOL
 from kernel.entities.identifiers import AgentActivityId, ToolActivityId
 from kernel.events import FORM_ASYNC_TASK
@@ -111,9 +112,11 @@ class Wrote(Breakpoint):
         return {'ru': f'{ru} написал нечто под дерево утверждений', 'en': f'{en} wrote something matching a tree'}
 
     def events(self):
+        # Новое сообщение приходит и добавлением в конец, и вставкой: инференс кладёт ответ сразу за последним
+        # сообщением, которое видел запрос (`kernel_insert_message_after_atomic`), а вставки ядро объявляет событиями
+        # изменения ленты. Поэтому подписка — на оба перечня при любом «что»; правки берёт только поиск текста.
         form = FORM_ASYNC_TASK if self.args['what'] == 'tree' else SYNC
-        names = MESSAGE_ADDED_EVENTS if self.args['what'] == 'any' else MESSAGE_ADDED_EVENTS + MESSAGE_CHANGED_EVENTS
-        return tuple((name, form) for name in dict.fromkeys(names))
+        return tuple((name, form) for name in dict.fromkeys(MESSAGE_ADDED_EVENTS + MESSAGE_CHANGED_EVENTS))
 
     def _author_ok(self, author):
         wanted = AgentActivityId if self.args['who'] == 'agent' else ToolActivityId
@@ -127,12 +130,15 @@ class Wrote(Breakpoint):
         return self.args['who'] == 'tool' and _tool_name(author) in whom
 
     def _messages(self, payload):
+        """Сообщения повода: новые (добавленные в конец и вставленные) — всегда; правленые — только для поиска текста и
+        дерева (дописанный кусок ответа)."""
         if payload.event in MESSAGE_ADDED_EVENTS:
             found = list(added_messages(payload))
             if found or payload.event not in MESSAGE_CHANGED_EVENTS:
                 return found
+        kinds = (FEED_INSERTED,) if self.args['what'] == 'any' else (FEED_INSERTED, FEED_EDITED)
         return [(activity_id, change.message) for activity_id, change in feed_changes(payload)
-                if change.kind == FEED_EDITED and change.message is not None]
+                if change.kind in kinds and change.message is not None]
 
     def check(self, payload):
         for _, message in self._messages(payload):

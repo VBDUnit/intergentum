@@ -6,4 +6,4 @@
 совпадение всех трёх проверяет tests/test_host.py::TestVersion. Версия КОНТРАКТА — отдельно,
 `_contract.__version__` (= `html_to_md.CONTRACT_VERSION`)."""
 
-LIB_VERSION = "0.4.1"
+LIB_VERSION = "0.5.0"

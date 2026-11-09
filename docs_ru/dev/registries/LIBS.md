@@ -36,7 +36,7 @@
 | milieu_fs | typhon_heavy | 0.8.1 | поставка TyphonHeavy 0.8.1 (06.11.2026), папка facades/ | ready | да |  |
 | typhon_heavy | typhon_heavy | 0.8.1 | поставка TyphonHeavy 0.8.1 (06.11.2026): пути Windows в правилах, вид host_setup | ready | да |  |
 | typhon_light | typhon_light | 0.6.6 | поставка TyphonLight 0.6.6 (21.10.2026) | ready | да |  |
-| html_to_md | universal_access | 0.4.1 | поставка html_to_md 0.4.1, 04.11 |  | да |  |
+| html_to_md | universal_access | 0.5.0 | поставка html_to_md 0.5.0, 06.11 (Result.redirect_url — адрес переадресации) |  | да |  |
 | microaudio | video_audio | 1.4.0 | поставка microaudio 1.4.0 (одно имя, probe → AudioInfo), 05.11; пометка внешней среды у host_default — хозяин | ready | да |  |
 | microimg | video_audio | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |
 | microvideo | video_audio | 1.2.2 | поставка microvideo 1.2.2 (без audiocodec, на microaudio 1.4.0), 05.11; пометка внешней среды у host_default и mv_async — хозяин | checking | да |  |

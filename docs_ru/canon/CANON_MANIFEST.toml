@@ -87,7 +87,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "743e531a2d1730a9a3f026c355fa06d5"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "f7a1e866893d865fd07fbfbfaef3a877"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "508620af365906ae00e35fd25c16704d"
-"docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "eeb215f0a8fdcd5a77874ced36de1410"
+"docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "7850ebd77f7d60238a10fbe9545bbd6d"
 "docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "90bdd555be6955d6e6eaf782e7fe0aea"
 "docs_ru/canon/canon.dontunpackthisinfrountedplease" = "8e96552a4000e0bb1d083bd6dec4bc47"
 "docs_ru/canon/concept/docs_conventions.md" = "cdcbce4fd6def7a222ff40e0406c02f0"
@@ -110,7 +110,7 @@
 "docs_ru/canon/concept/kernel/concept_085_generation_sync.md" = "5b6b3bf62517cf490ad60c456ffb64a8"
 "docs_ru/canon/concept/kernel/concept_090_snapshots.md" = "992986ccccf9ca40e1f855b7d1869798"
 "docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "1a890da8dfa635ab3a14c49fa41ce946"
-"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "394ba3db3d0a6c956c8763f29d86f677"
+"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "76097a755239c18f4e4b898c63689e88"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "ea928cdcb81892655c71685fdd8cf006"
 "docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "adaa6cb30d09c140a623ca1b44b725e1"
@@ -1176,4 +1176,9 @@ files = 158
 [[history]]
 date = "2026-11-06"
 verdict = "v26.185: починка fetch (решения владельца 06.11, код в main): download — честный транспорт (без обрезки и распаковки, длинный текст и сжатое тело вложением, мета content_type/content_encoding); universal_access — распознавание и цена HTML, извлекатели лент, выбор извлекателя и распаковка сжатого, утверждение html.is_content, настройки [feeds] и [tokens]; archives — ожидаемый отказ EffectorInputError; 120 — content_type, content_encoding"
+files = 158
+
+[[history]]
+date = "2026-11-09"
+verdict = "v26.186: universal_access — адрес переадресации (решения владельца 06.11, html_to_md 0.5.0): Result.redirect_url, полулокальная мета redirect_url на чанке результата извлекателя HTML, плашка open/fetch; 120 — redirect_url"
 files = 158

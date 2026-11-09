@@ -29,7 +29,9 @@
 
 Параметры извлекателю — конвенция владельца 03.11 (ТЗ §3.6): `with_images` (bool) и `max_images` (int); `base_url` и
 `encoding` — сверх неё; передаются только те, что объявлены в паспорте эффектора (лишний ключ параметров — ошибка
-исполнения). Извлекатель вернул пусто из непустого входа — плашка «текста нет» (страница на скрипте, переадресация)."""
+исполнения). Извлекатель вернул пусто из непустого входа — плашка «текста нет» (страница на скрипте, переадресация);
+страница переадресует (мета `redirect_url` на чанке результата; либа `html_to_md` 0.5.0) — плашка с адресом вместо неё:
+агент сходит туда сам."""
 import codecs
 import email.message
 
@@ -49,6 +51,8 @@ ENCODING = 'encoding'
 #: Сведения сервера в мете кусков тела (реестр 120; пишет модуль скачивания).
 CONTENT_TYPE_KEY = 'content_type'
 CONTENT_ENCODING_KEY = 'content_encoding'
+#: Адрес переадресации страницы — полулокальная мета модуля на чанке результата своего извлекателя HTML.
+REDIRECT_KEY = 'redirect_url'
 TEXT_FAMILY = 'text/'
 #: Образец для определителя кодировки ядра — до 2 КБ (`kernel_detect_text_encoding_non_atomic`).
 SAMPLE_BYTES = 2048
@@ -174,6 +178,17 @@ async def _unpack(chunk, server_type, layers):
     return chunk, ()
 
 
+def _redirects(made):
+    """Адреса переадресации, которые извлекатель модуля положил на чанки результата (мета `redirect_url`), по порядку,
+    без повторов."""
+    found = []
+    for item in made:
+        has, url = item.meta.find_visible(REDIRECT_KEY)
+        if has and isinstance(url, str) and url and url not in found:
+            found.append(url)
+    return found
+
+
 def _empty(made):
     return not made or all(isinstance(item, TextChunk) and not item.text.strip() for item in made)
 
@@ -210,6 +225,8 @@ async def extract(chunk, multimodal, cap, base_url=''):
                              _parameters(effector, multimodal, base_url, server_type))
     if error is not None:
         return (chunk,), (_failure(content_type, error),)
+    redirects = _redirects(made)
+    planks = tuple(texts.text('redirect', url=url) for url in redirects)
     if _empty(made) and (chunk.size if not isinstance(chunk, TextChunk) else len(chunk.text.strip())):
-        return (), (texts.text('no_text', type=content_type),)
-    return tuple(made), ()
+        return (), planks or (texts.text('no_text', type=content_type),)
+    return tuple(item for item in made if not (isinstance(item, TextChunk) and not item.text.strip())), planks

@@ -8,7 +8,7 @@
 линтер ролей и навыков (`tests/lint/test_role_convention.py`). Консьерж модель субагентам не выбирает: `provider`, `model`, `generation_params` у него не разрешены."""
 import os
 
-from tests.stand.roles._support import SOURCE_DIR, RolesStandCase
+from tests.stand.roles._support import BASIC_TOOLS, MODULE, SOURCE_DIR, RolesStandCase
 
 CONCIERGE = os.path.join(SOURCE_DIR, '.roles', 'concierge.md')
 #: Аргументы тулов консьержа — по их регистрациям (`modules/roles/tools/agents.py`, `agent_room.py`,
@@ -34,6 +34,8 @@ NOT_GIVEN = {'provider', 'model', 'generation_params'}
 
 
 class ConciergeRoleTest(RolesStandCase):
+    TABLE = {MODULE: {'critical': True}, BASIC_TOOLS: {'critical': True}}
+
     def role(self):
         with open(CONCIERGE, encoding='utf-8') as stream:
             return self.code('rolefile').parse(self.code('state').CTX, stream.read())
@@ -67,8 +69,8 @@ class ConciergeRoleTest(RolesStandCase):
     async def test_writes_only_down(self):
         rights = {right['tool']: right for right in self.role().tools}
         down = rights['send_message']['arguments']['target_activity_id']['constraint']
-        self.assertIn('activity.is_descendant_of_caller', down)
-        self.assertNotIn('activity.is_ancestor_of_caller', down, 'предок консьержа — окно: писать ему незачем')
+        self.assertIn('activity.is_nearest_child_agent_of_caller', down)
+        self.assertNotIn('parent', down, 'предок консьержа — окно: писать ему незачем')
         self.assertNotIn('across_rooms', down, 'комната-ребёнок — жилец его комнаты: сквозь комнаты не нужно')
         self.assertNotIn('send_message_interroom', rights, 'межкомнатный близнец консьержу не нужен')
         self.assertNotIn('get_alive_parent_id', rights, 'верхняя роль: родитель — окно интерфейса, не агент')
