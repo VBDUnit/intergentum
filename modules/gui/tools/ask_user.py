@@ -5,8 +5,13 @@
 Состояние — в собственной ленте тула. Тело кладёт туда вопрос: текст (его видит и чат — запасной вид ноды) и
 полулокальную мету модуля gui `gui.ask` = `{question, variants}` — по ней вид ноды (`.gui/tool_views/ask_user`) рисует
 вопрос и кнопки вариантов. Человек отвечает из окна — сообщением в ленту этого тула (кнопкой вида или полем чата; окно
-пишет его своим `send_message`). Тело ждёт первое сообщение в своей ленте не своего авторства, кладёт ответ в мету
-вопроса (`answer`: вид показывает, что ответ дан) и возвращает его агенту.
+пишет его своим `send_message`). Тело ждёт первое сообщение в своей ленте от активности интерфейса (решение владельца
+09.11: ответ — только от окна; агент, которому можно писать в эту ленту, ответить за человека не может), кладёт ответ в
+мету вопроса (`answer`: вид показывает, что ответ дан) и возвращает его агенту.
+
+Спрашивавшего (эмиттера) больше нет — вопрос снят, тело уходит. Итог (ответ, срок вышел, снят) тело отдаёт ещё и
+утверждению `user_confirmed`, если спрашивает проверка перед запуском тула (эмиттер — инструментальная активность;
+`assertions/user_confirmed.py`).
 
 Перед вопросом тул просит внимания к своей ноде: выдаёт себе право на свой же тул `set_attention` через модуль
 ролей и печатает его вызов в свою ленту (`set_attention(blink = true, icon = question)`) — окно мигает нодой вопроса и
@@ -16,6 +21,7 @@
 Вечного ожидания нет: `[ask_user].timeout_s`; не дождались — честный ответ «человек не ответил». Ожидание — квантами
 секундомера ядра с проверкой ленты: побудку даёт синхронный обработчик «сообщение добавлено» (`handlers/ask.py`), квант
 страхует. После вливания снимка тело встаёт заново (рестарт) и вопрос второй раз не кладёт: он уже в ленте."""
+from kernel.activities.errors import ActivityNotFoundError
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_SEMILOCAL
@@ -26,8 +32,11 @@ from sync.base import running_loop_or_none
 
 from modules.gui import state
 from modules.gui import texts
+from modules.gui.assertions import user_confirmed
 
 NAME = 'ask_user'
+#: Тул активности интерфейса: только её сообщение — ответ человека.
+WINDOW_TOOL = 'launch_gui'
 GROUP = 'gui'
 MODULE = 'gui'
 ASK_KEY = 'gui.ask'
@@ -89,15 +98,26 @@ def _question_text(question, variants):
     return '\n'.join(lines)
 
 
+def _from_window(author):
+    """Автор — активность интерфейса (тул `launch_gui`): ответ человека из окна. Её уже нет — не ответ."""
+    if author is None:
+        return False
+    try:
+        return getattr(state.CTX.kernel_get_activity_info_atomic(author), 'tool_name', None) == WINDOW_TOOL
+    except ActivityNotFoundError:
+        return False
+
+
 def _find(me_id):
-    """Вопрос и первый ответ в своей ленте (снимком): `(вопрос | None, ответ | None)`."""
+    """Вопрос и первый ответ окна в своей ленте (снимком): `(вопрос | None, ответ | None)`."""
     question = answer = None
     for message in state.CTX.kernel_get_feed_snapshot_non_atomic(me_id).messages:
         if question is None:
             if message.author == me_id and _ask_meta(message) is not None:
                 question = message
             continue
-        if message.author != me_id and not any(key.name == SLOT_KEY for key, _ in message.meta):
+        if (message.author != me_id and not any(key.name == SLOT_KEY for key, _ in message.meta)
+                and _from_window(message.author)):
             answer = message
             break
     return question, answer
@@ -146,7 +166,12 @@ async def body(question, variants=None):
         stopwatch = ctx.kernel_create_stopwatch_atomic(state.SETTINGS.ask_user.timeout_s)
         while answer is None:
             if stopwatch.expired:
-                return texts.text('ask_timeout', seconds=int(state.SETTINGS.ask_user.timeout_s))
+                seconds = int(state.SETTINGS.ask_user.timeout_s)
+                user_confirmed.publish(me.emitter_id, (user_confirmed.TIMEOUT, seconds))
+                return texts.text('ask_timeout', seconds=seconds)
+            if ctx.kernel_find_activity_atomic(me.emitter_id) is None:
+                user_confirmed.publish(me.emitter_id, (user_confirmed.DROPPED,))
+                return texts.text('ask_dropped')
             quantum = ctx.kernel_create_stopwatch_atomic(QUANTUM_S)
             if await quantum.wait_async(waiter.event):
                 waiter.event.clear()
@@ -154,6 +179,7 @@ async def body(question, variants=None):
         text = _text_of(answer)
         if asked is not None:
             _mark_answered(me.id, asked, text)
+        user_confirmed.publish(me.emitter_id, (user_confirmed.ANSWER, text))
         return texts.text('ask_answer', answer=text)
     finally:
         state.ASK_WAITERS.update_or_remove(me.id, lambda found, value: (found and value is not waiter, value))

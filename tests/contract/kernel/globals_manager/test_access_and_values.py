@@ -6,16 +6,20 @@
 import datetime
 import decimal
 
+from kernel.launch_config import system_root
 from kernel.globals.errors import GlobalVariableAccessError, GlobalVariableNotFoundError, GlobalVariableValueError
 from tests.contract.kernel.globals_manager._support import GlobalsContractCase, act, as_module
 
-#: Ядерные переменные, записанные с порога, в порядке записи (число ядер, хеш ядра, среда, пауза, язык; 1.8 и 1.15).
-KERNEL_KEYS = ('kernel_local_cpu_count', 'kernel_hash', 'kernel_local_environment', 'kernel_pause', 'kernel_language')
+#: Ядерные переменные, записанные с порога, в порядке записи (число ядер, хеш ядра, среда, пауза, папка запуска, язык;
+#: 1.8, 1.15 и 09.11).
+KERNEL_KEYS = ('kernel_local_cpu_count', 'kernel_hash', 'kernel_local_environment', 'kernel_pause', 'kernel_local_launch_dir',
+               'kernel_language')
 
 
 def kernel_pairs(kernel):
     return [('kernel_local_cpu_count', kernel.cpu_count), ('kernel_hash', kernel.code_hash),
             ('kernel_local_environment', kernel.environment), ('kernel_pause', False),
+            ('kernel_local_launch_dir', system_root()),
             ('kernel_language', kernel.language)]
 
 
@@ -49,13 +53,13 @@ class KernelPrefixTest(GlobalsContractCase):
         kernel = self.make_globals_kernel()
         act(kernel, 'global.var.set', 'kernel_flag', True)
         act(kernel, 'global.var.set', 'plain', 1)
-        self.assertEqual(self.snapshot(kernel, 'kernel')['variables'], 6,
-                         'kernel_flag, kernel_pause, kernel_language, kernel_local_cpu_count, kernel_hash и '
-                         'kernel_local_environment (последние четыре есть с порога)')
+        self.assertEqual(self.snapshot(kernel, 'kernel')['variables'], 7,
+                         'kernel_flag, kernel_pause, kernel_language, kernel_local_cpu_count, kernel_hash, '
+                         'kernel_local_environment и kernel_local_launch_dir (последние пять есть с порога)')
         self.assertEqual(self.snapshot(kernel, 'ordinary')['variables'], 1)
         self.assertNotEqual(self.snapshot(kernel, 'kernel')['segment'], self.snapshot(kernel, 'ordinary')['segment'])
         self.assertEqual(set(act(kernel, 'global.var.keys')), {'kernel_flag', 'kernel_pause', 'kernel_language', 'kernel_local_cpu_count', 'kernel_hash',
-                          'kernel_local_environment', 'plain'})
+                          'kernel_local_environment', 'kernel_local_launch_dir', 'plain'})
 
 
 class ValueRulesTest(GlobalsContractCase):
