@@ -261,6 +261,7 @@
 | Ключ | Носитель | Пишет | Читает | Область | Смысл |
 |---|---|---|---|---|---|
 | `content_type` | чанк | `download` (`download_inline`) | `universal_access` (`open`/`fetch`) | Г | Заголовок `Content-Type` сервера как есть (с `charset`): тип и кодировка тела |
+| `redirect_url` **[🔧 v26.186]** | чанк | `universal_access` (извлекатель HTML) | `universal_access` (`open`/`fetch`) | П (владелец — модуль) | Адрес, куда страница переадресует |
 | `content_encoding` | чанк | `download` (`download_inline`) | `universal_access` (`open`/`fetch`) | Г | Способ сжатия тела при передаче (`Content-Encoding`), если тело сжато: тело отдано как есть |
 
 ## Внесение v26.172 (модуль трёхмерной графики — решения владельца 03.11)
