@@ -31,7 +31,7 @@ def _numbers(value):
 
 
 def _header(located, decoded, found, with_stamp):
-    lines = [located.note]
+    lines = []
     if decoded.damaged:
         lines.append(texts.text('damaged', codec=decoded.codec))
     if with_stamp:
@@ -41,7 +41,7 @@ def _header(located, decoded, found, with_stamp):
 
 
 async def _read_one(path_text, max_len, numbers, encoding, with_stamp=False):
-    located = await pathing.locate_async(path_text, pathing.READ, 'path')
+    located = await pathing.locate_async(path_text, pathing.READ)
     decoded, found = await textfile.read_text(located.path, encoding)
     text = decoded.text
     if not text:
@@ -67,7 +67,7 @@ async def _read_data(path_text, limit, encoding):
     """Ответ данными (письмо сессии gui 30.10, редактор текстовых файлов): текст без номеров строк и всё, чтобы
     сохранить файл так же, — кодировка, переводы строк, BOM — и штамп для `expect`, снятые на том же чтении.
     Бинарный файл — отказ с `not_text`: окно покажет его двоичным."""
-    located = await pathing.locate_async(path_text, pathing.READ, 'path')
+    located = await pathing.locate_async(path_text, pathing.READ)
     decoded, found = await textfile.read_text(located.path, encoding)
     values = dict(text=decoded.text[:limit], encoding=decoded.codec, newline=decoded.newline, bom=bool(decoded.bom),
                   stamp=textfile.stamp(found, located.path), size=found.size,
@@ -81,7 +81,7 @@ async def read_file_part(path, from_percent, len_percent, context=None, encoding
     """Примерный кусок по процентам длины в байтах: быстро, без чтения файла целиком."""
     start_percent = as_int('from_percent', from_percent, low=0, high=100)
     length_percent = as_int('len_percent', len_percent, low=1, high=100)
-    located = await pathing.locate_async(path, pathing.READ, 'path')
+    located = await pathing.locate_async(path, pathing.READ)
     found = await textfile.info(located.path)
     if found.is_dir:
         raise refuse('not_a_file', path=located.path)
@@ -101,7 +101,7 @@ async def read_file_part(path, from_percent, len_percent, context=None, encoding
         window = window[skip:]
     part = window.decode(codec, errors='replace')
     end = min(size, start + length)
-    return joined(located.note, texts.text('part', from_percent=start_percent,
+    return joined(texts.text('part', from_percent=start_percent,
                                           to_percent=min(100, start_percent + length_percent),
                                           start=start, end=end, size=size), part)
 
@@ -116,7 +116,7 @@ async def read_file_lines(path, from_line=None, to_line=None, offset=None, limit
         raise refuse('lines_pair')
     if (last_text is not None and first_text is None and offset is None):
         first_text = '1'
-    located = await pathing.locate_async(path, pathing.READ, 'path')
+    located = await pathing.locate_async(path, pathing.READ)
     decoded, found = await textfile.read_text(located.path, encoding)
     lines = textfile.split_lines(decoded.text)
     total = len(lines)
@@ -132,7 +132,7 @@ async def read_file_lines(path, from_line=None, to_line=None, offset=None, limit
             first = max(1, total + first + 1)
         last = as_int('to_line', last_text, low=first) if last_text is not None else total
     if first > total:
-        return joined(located.note, texts.text('lines_none', total=total, first=first))
+        return joined(texts.text('lines_none', total=total, first=first))
     last = min(last, total)
     budget = state.SETTINGS.tools.read_max_len
     chosen = []
@@ -155,16 +155,16 @@ async def read_file_lines(path, from_line=None, to_line=None, offset=None, limit
 async def get_markdown_toc(path, max_level=None, context=None, encoding=None):
     level = as_int('max_level', max_level if max_level is not None else state.SETTINGS.tools.get_markdown_toc_level,
                    low=1, high=6)
-    located = await pathing.locate_async(path, pathing.READ, 'path')
+    located = await pathing.locate_async(path, pathing.READ)
     decoded, _found = await textfile.read_text(located.path, encoding)
     found_headings = [heading for heading in markdown.headings(textfile.split_lines(decoded.text))
                       if heading.level <= level]
     if not found_headings:
-        return joined(located.note, texts.text('no_headings', path=located.path))
+        return joined(texts.text('no_headings', path=located.path))
     width = len(str(found_headings[-1].line + 1))
     rows = [f'{heading.line + 1:>{width}}  ' + '  ' * (heading.level - 1) + '#' * heading.level + ' ' + heading.text
             for heading in found_headings]
-    return joined(located.note, '\n'.join(rows))
+    return joined('\n'.join(rows))
 
 
 def find_section(located, lines, section):
@@ -193,11 +193,11 @@ def find_section(located, lines, section):
 
 
 async def read_markdown_section(path, section, line_numbers=None, context=None, encoding=None):
-    located = await pathing.locate_async(path, pathing.READ, 'path')
+    located = await pathing.locate_async(path, pathing.READ)
     decoded, _found = await textfile.read_text(located.path, encoding)
     lines = textfile.split_lines(decoded.text)
     _heading, first, end, note = find_section(located, lines, section)
-    return joined(located.note, note, textfile.numbered(lines[first:end], first + 1, _numbers(line_numbers)))
+    return joined(note, textfile.numbered(lines[first:end], first + 1, _numbers(line_numbers)))
 
 
 def _split_paths(text):
@@ -231,42 +231,40 @@ async def diff_files(path, other_path=None, text=None, context_lines=None, conte
         raise refuse('diff_one_of')
     lines_around = as_int('context_lines', context_lines if context_lines is not None else DIFF_CONTEXT_LINES,
                          low=0)
-    located = await pathing.locate_async(path, pathing.READ, 'path')
+    located = await pathing.locate_async(path, pathing.READ)
     left, _found = await textfile.read_text(located.path, encoding)
-    notes = [located.note]
     if other_path is not None:
-        other = await pathing.locate_async(other_path, pathing.READ, 'other_path')
+        other = await pathing.locate_async(other_path, pathing.READ)
         right, _found = await textfile.read_text(other.path, encoding)
         right_text, right_name = right.text, other.path
-        notes.append(other.note)
     else:
         right_text, right_name = text, 'text'
     diff = list(difflib.unified_diff(left.text.splitlines(), right_text.splitlines(), located.path, right_name,
                                      n=lines_around, lineterm=''))
-    return joined(*notes, '\n'.join(diff) if diff else texts.text('diff_same'))
+    return '\n'.join(diff) if diff else texts.text('diff_same')
 
 
 async def calculate_file_hash(path, algorithm=None):
     chosen = as_choice('algorithm', algorithm if algorithm is not None else state.SETTINGS.binary.hash_default,
                        HASH_ALGORITHMS)
-    located = await pathing.locate_async(path, pathing.READ, 'path')
+    located = await pathing.locate_async(path, pathing.READ)
     found = await textfile.info(located.path)
     if found.is_dir:
         raise refuse('not_a_file', path=located.path)
     digest = await binary.file_hash(located.path, found, chosen)
-    return joined(located.note, texts.text('hash', algorithm=chosen, path=located.path, digest=digest))
+    return joined(texts.text('hash', algorithm=chosen, path=located.path, digest=digest))
 
 
 async def get_file_encoding(path):
-    located = await pathing.locate_async(path, pathing.READ, 'path')
+    located = await pathing.locate_async(path, pathing.READ)
     found = await textfile.info(located.path)
     if found.is_dir:
         raise refuse('not_a_file', path=located.path)
     decoded = await binary.encoding(located.path, found)
     if decoded == binary.BINARY:
-        return joined(located.note, texts.text('encoding_binary', path=located.path))
+        return joined(texts.text('encoding_binary', path=located.path))
     bom = texts.text('encoding_bom') if decoded.bom else ''
-    return joined(located.note, texts.text('encoding_answer', path=located.path, codec=decoded.codec,
+    return joined(texts.text('encoding_answer', path=located.path, codec=decoded.codec,
                                            confidence=int(decoded.confidence * 100), bom=bom))
 
 

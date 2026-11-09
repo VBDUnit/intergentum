@@ -23,7 +23,7 @@ def _case_sensitive():
 
 
 async def _folder(path_text):
-    located = await paths.locate_async(path_text, paths.READ, 'path')
+    located = await paths.locate_async(path_text, paths.READ)
     found = await file_info(located.path)
     if found is not None and not found.is_dir:
         raise refuse('not_a_dir', path=located.path)
@@ -59,7 +59,7 @@ def _mode(value):
 
 async def get_file_info(path, format=None, context=None):
     form = as_format(format)
-    located = await paths.locate_async(path, paths.EXISTING, 'path')
+    located = await paths.locate_async(path, paths.EXISTING)
     found = await file_info(located.path)
     if found.is_dir:
         raise refuse('not_a_file', path=located.path)
@@ -72,7 +72,7 @@ async def get_file_info(path, format=None, context=None):
 
 async def get_directory_info(path, format=None, context=None):
     form = as_format(format)
-    located = await paths.locate_async(path, paths.EXISTING, 'path')
+    located = await paths.locate_async(path, paths.EXISTING)
     found = await file_info(located.path)
     if not found.is_dir:
         raise refuse('not_a_dir', path=located.path)
@@ -151,13 +151,13 @@ async def list_dir(path, files=None, folders=None, max_depth=None, filter=None, 
         limits = {'cut_at': entry_limit} if cut else {'depth_limit': depth_limit} if deep else {}
         return data_answer(located, entries=root, **limits)
     if not lines:
-        return joined(located.note, texts.text('listing_empty', path=located.path))
+        return joined(texts.text('listing_empty', path=located.path))
     lines.insert(0, texts.text('listing_header', path=located.path, count=count))
     if cut:
         lines.append(texts.text('tree_cut', limit=entry_limit))
     elif deep:
         lines.append(texts.text('tree_deep', depth=depth_limit))
-    return joined(located.note, '\n'.join(lines))
+    return joined('\n'.join(lines))
 
 
 PATH_RU = 'путь (относительный — от рабочей папки)'

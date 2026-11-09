@@ -62,16 +62,11 @@ class WriteTest(ToolsCase):
         again = await self.call('write_file', path=self.rel('research/vienna/plan.md'), text='# plan 2\n')
         self.assertNotIn('\n', again.strip())            # папка уже есть — квитанция одной строкой
 
-    async def test_folder_without_right_is_not_created(self):
-        from modules.files.tools import paths as pathing
-        original = pathing.allowed_by_rights
-        pathing.allowed_by_rights = lambda argument, value: not value.rstrip('/').endswith('secret')
-        try:
-            answer = await self.call('write_file', path=self.rel('secret/inner/x.txt'), text='x')
-        finally:
-            pathing.allowed_by_rights = original
-        self.assertIn('secret', answer)
-        self.assertFalse(os.path.exists(os.path.join(self.workspace, self.rel('secret'))))
+    async def test_file_in_place_of_a_folder_is_refused(self):
+        self.put('notes', 'a file, not a folder')
+        answer = await self.call('write_file', path=self.rel('notes/inner/x.txt'), text='x')
+        self.assertIn('notes', answer)
+        self.assertFalse(os.path.isdir(os.path.join(self.workspace, self.rel('notes'))))
 
     async def test_create_refuses_existing(self):
         first = await self.call('create_file', path=self.rel('c.txt'), text='a')

@@ -189,12 +189,16 @@ def numbered(lines, first_number, numbers=True):
 
 
 async def make_parent(located):
-    """Недостающие родительские папки нового пути (`NEW_WITH_PARENTS`): права на каждую уже проверены при поиске."""
+    """Недостающие папки нового пути (`NEW_WITH_PARENTS`) — одним актом со всеми промежуточными."""
     if located.make_parent is not None:
         await run(act_names.FS_DIR_CREATE_ACT_NAME, located.make_parent, True)
 
 
 def parent_note(located):
     """Строка квитанции о созданной папке, иначе `None`."""
-    return texts.text('parent_created', path=located.make_parent) if located.make_parent is not None else None
+    if located.make_parent is None:
+        return None
+    if located.first_missing in (None, located.make_parent):
+        return texts.text('parent_created', path=located.make_parent)
+    return texts.text('parents_created', first=located.first_missing, last=located.make_parent)
 

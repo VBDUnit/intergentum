@@ -119,12 +119,14 @@ class ListingTest(ToolsCase):
         self.assertIn('files', nothing)
         self.assertIn('folders', nothing)
 
-    async def test_listing_takes_a_similar_folder_and_says_so(self):
+    async def test_listing_names_a_similar_folder_and_does_not_list_it(self):
+        """Похожее не подставляется (права на чужой путь распознаватель не проверял — решение владельца 09.11):
+        отказ называет похожее, агент повторит вызов с верным именем."""
         self.put('documents/x.txt', 'x')
         answer = await self.call('list_dir', path=self.rel('documets'))
-        self.assertIn('«documets»', answer)
+        self.assertIn('documets', answer)
         self.assertIn('«documents»', answer)
-        self.assertIn('x.txt', answer)
+        self.assertNotIn('x.txt', answer)
 
     async def test_info_does_not_substitute(self):
         self.put('config.yaml', 'a: 1')
@@ -212,11 +214,11 @@ class ListingYamlTest(ToolsCase):
         empty = await self.yaml('list_dir', path=self.rel('sub'), filter='*.txt')
         self.assertEqual(empty['entries'], [])
 
-    async def test_similar_folder_is_said_in_a_note(self):
+    async def test_similar_folder_in_data_form_is_a_refusal(self):
         self.put('documents/x.txt', 'x')
-        found = await self.yaml('list_dir', path=self.rel('documets'))
-        self.assertIn('documents', found['note'])
-        self.assertEqual([entry['name'] for entry in found['entries']], ['x.txt'])
+        answer = await self.call('list_dir', path=self.rel('documets'), format='yaml')
+        self.assertIn('«documents»', answer)
+        self.assertNotIn('x.txt', answer)
 
     async def test_info(self):
         self.put('dir/f.txt', 'f')
@@ -310,12 +312,12 @@ class ReadingTest(ToolsCase):
         self.assertNotIn('read_file_lines', cut, 'не имя тула, которого у агента может не быть')
         self.assertNotIn('three', cut)
 
-    async def test_read_file_fuzzy_name(self):
+    async def test_read_file_similar_name_is_named_not_read(self):
         self.put('config.yaml', 'key: 1\n')
         answer = await self.call('read_file', path=self.rel('confg.yaml'))
-        self.assertIn('«confg.yaml»', answer)
+        self.assertIn('confg.yaml', answer)
         self.assertIn('«config.yaml»', answer)
-        self.assertIn('key: 1', answer)
+        self.assertNotIn('key: 1', answer)
 
     async def test_missing_without_similar(self):
         self.put('a.txt', 'a')

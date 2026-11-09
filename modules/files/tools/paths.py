@@ -19,7 +19,6 @@
 import dataclasses
 
 from kernel.acts import names as act_names
-from kernel.modules.model import FUNCTION_NON_ATOMIC
 from kernel.settings import KERNEL_DEFAULTS_PATH
 from modules.files import fuzzy, router, state, texts
 from modules.files.public import api
@@ -29,21 +28,21 @@ from sync.threads import run_blocking
 READ = 'read'
 EXISTING = 'existing'
 NEW = 'new'
-#: Новый путь, недостающие родительские папки создаёт тул (`write_file`, `write_binary_file`): каждая создаваемая папка
-#: сама проходит проверку права вызвавшего — нет права на папку, нет и папки (ошибка «папки нет», как у `NEW`).
+#: Новый путь, недостающие папки которого создаёт тул (`write_file`, `write_binary_file`). Права тул не судит: путь
+#: файла уже пропустил распознаватель, а папки этого же пути — меньше, чем запись файла в них (письмо головной сессии
+#: 07.11, решение владельца).
 NEW_WITH_PARENTS = 'new_with_parents'
-RECOGNIZER = 'recognizer'
-RECOGNIZER_CHECK = 'recognizer_check_tool_call'
 SETTINGS_FILE = 'settings.toml'
 
 
 @dataclasses.dataclass(frozen=True)
 class Located:
-    """Путь цели и отчёт о нечётком попадании (`None` — путь как дан)."""
+    """Путь цели (для нового пути — какие папки тул создаст)."""
     path: str
-    note: str | None = None
     #: Недостающая родительская папка, которую тул создаст перед записью (`NEW_WITH_PARENTS`), иначе `None`.
     make_parent: str | None = None
+    #: Верхняя из недостающих папок (с неё создаётся цепочка до `make_parent`).
+    first_missing: str | None = None
 
 
 def _act(name):
@@ -160,57 +159,30 @@ def _similar_text(key, path, similar):
     return refuse(key, path=path)
 
 
-def allowed_by_rights(argument, value):
-    """Право вызвавшего на вызов с подставленным путём (обязательная процедура 060) → разрешено ли."""
-    ctx = state.CTX
-    if argument is None or not ctx.kernel_module_exists_atomic(RECOGNIZER):
-        return True
-    functions = {item.name: item for item in ctx.kernel_get_module_public_functions_atomic(RECOGNIZER)}
-    check = functions.get(RECOGNIZER_CHECK)
-    if check is None or check.function_class != FUNCTION_NON_ATOMIC:
-        return True
-    activity = ctx.kernel_get_current_activity_atomic()
-    arguments = {name: value for name, value in activity.arguments if isinstance(value, str)}
-    arguments[argument] = value
-    verdict = ctx.kernel_call_module_function_non_atomic(RECOGNIZER, RECOGNIZER_CHECK, activity.emitter_id,
-                                                         ctx.kernel_find_current_tool_atomic(), arguments)
-    return bool(verdict.get('checked')) and bool(verdict.get('allowed'))
-
-
-def _walk(path, mode, argument):
-    """Компоненты пути по очереди: есть — дальше; нет — кандидаты из родительской папки. → `Located`."""
+def _walk(path):
+    """Компоненты пути по очереди: есть — дальше; первого нет — отказ «не найден» с похожими из его папки. Похожее
+    не подставляется: путь, который тул прочитал бы вместо названного, распознаватель не проверял (права судит он —
+    один раз, на фактический вызов); агент повторит вызов с верным именем (решение владельца 09.11)."""
     root, parts = api.split_path(path)
-    taken = []
-    notes = []
     for index, part in enumerate(parts):
-        candidate = api.join_path(root, taken + [part])
-        last = index == len(parts) - 1
+        candidate = api.join_path(root, parts[:index + 1])
         if info(candidate) is not None:
-            taken.append(part)
             continue
-        names = _names(api.join_path(root, taken), dirs_only=not last)
+        names = _names(api.join_path(root, parts[:index]), dirs_only=index < len(parts) - 1)
         chosen = _pick(part, names)
-        if mode != READ or chosen.kind != 'fuzzy':
-            raise _similar_text('not_found', candidate, chosen.similar)
-        substituted = api.join_path(root, taken + [chosen.choice] + parts[index + 1:])
-        if not allowed_by_rights(argument, substituted):
-            raise _similar_text('not_found', candidate, (chosen.choice,))
-        notes.append(texts.text('fuzzy_path', wanted=part, taken=chosen.choice,
-                                percent=fuzzy.percent(chosen.similarity)))
-        taken.append(chosen.choice)
-    return Located(api.join_path(root, taken), '; '.join(notes) or None)
+        raise _similar_text('not_found', candidate, chosen.similar)
+    return Located(path)
 
 
-def locate(text, mode, argument=None):
-    """Путь агента для тула вида `mode` (`READ` / `EXISTING` / `NEW`); `argument` — имя аргумента (для перепроверки
-    прав подставленного пути)."""
-    located = _locate(text, mode, argument)
+def locate(text, mode):
+    """Путь агента для тула вида `mode` (`READ` / `EXISTING` / `NEW` / `NEW_WITH_PARENTS`)."""
+    located = _locate(text, mode)
     if router.target_of(located.path).place is None:
         _refuse_twins(located.path)
     return located
 
 
-def _locate(text, mode, argument):
+def _locate(text, mode):
     path = canonical(text)
     if mode in (NEW, NEW_WITH_PARENTS):
         root, parts = api.split_path(path)
@@ -218,8 +190,8 @@ def _locate(text, mode, argument):
             parent = api.join_path(root, parts[:-1])
             found = info(parent)
             if found is None:
-                if mode == NEW_WITH_PARENTS and _parents_allowed(root, parts[:-1], argument):
-                    return Located(path, make_parent=parent)
+                if mode == NEW_WITH_PARENTS:
+                    return Located(path, make_parent=parent, first_missing=_first_missing(root, parts[:-1]))
                 grand_root, grand_parts = api.split_path(parent)
                 names = _names(api.join_path(grand_root, grand_parts[:-1]), dirs_only=True)
                 raise _similar_text('no_parent', parent, _pick(grand_parts[-1], names).similar if grand_parts else ())
@@ -228,30 +200,25 @@ def _locate(text, mode, argument):
         return Located(path)
     if info(path) is not None:
         return Located(path)
-    located = _walk(path, mode, argument)
-    if located.note is not None and argument is not None:
-        canonical(located.path)                     # подставленный путь — те же проверки, что у агентова
-    return located
+    return _walk(path)
 
 
-def _parents_allowed(root, folders, argument):
-    """Можно ли создать недостающие папки пути `folders`: первая существующая снизу — папка, а каждая недостающая
-    проходит проверку права вызвавшего, как если бы путём была она (тот же суд, что у подставленного пути)."""
-    for depth in range(len(folders), 0, -1):
+def _first_missing(root, folders):
+    """Верхняя недостающая папка пути `folders` (`folders` целиком уже не существует): ближайшее существующее звено
+    снизу вверх — папка, иначе отказ «не папка» (файл на месте папки)."""
+    for depth in range(len(folders) - 1, 0, -1):
         folder = api.join_path(root, folders[:depth])
         found = info(folder)
         if found is not None:
             if not found.is_dir:
                 raise refuse('not_a_dir', path=folder)
-            return True
-        if not allowed_by_rights(argument, folder):
-            return False
-    return True
+            return api.join_path(root, folders[:depth + 1])
+    return api.join_path(root, folders[:1])
 
 
-async def locate_async(text, mode, argument=None):
+async def locate_async(text, mode):
     """`locate` из тела тула: в пуле потоков слоя, цикл событий не ждёт файловую систему."""
-    return await run_blocking(locate, text, mode, argument, sanity=state.alive)
+    return await run_blocking(locate, text, mode, sanity=state.alive)
 
 
 async def canonical_async(text):
