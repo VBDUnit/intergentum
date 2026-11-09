@@ -42,9 +42,9 @@ tools:
                   dir: "{{global.working_dir}}"
                 - assert: path.on_virtual
                 - assert: path.inside
-                  dir: "{{global.system_dir}}/docs_ru"
+                  dir: "{{global.kernel_local_launch_dir}}/docs_ru"
                 - assert: path.inside
-                  dir: "{{global.system_dir}}/docs_eng"
+                  dir: "{{global.kernel_local_launch_dir}}/docs_eng"
       files:
         constraint: |
           assert: str.value_in
@@ -128,9 +128,9 @@ tools:
                   dir: "{{global.working_dir}}"
                 - assert: path.on_virtual
                 - assert: path.inside
-                  dir: "{{global.system_dir}}/docs_ru"
+                  dir: "{{global.kernel_local_launch_dir}}/docs_ru"
                 - assert: path.inside
-                  dir: "{{global.system_dir}}/docs_eng"
+                  dir: "{{global.kernel_local_launch_dir}}/docs_eng"
       format:
         constraint: |
           assert: str.value_in
@@ -167,9 +167,9 @@ tools:
                   dir: "{{global.working_dir}}"
                 - assert: path.on_virtual
                 - assert: path.inside
-                  dir: "{{global.system_dir}}/docs_ru"
+                  dir: "{{global.kernel_local_launch_dir}}/docs_ru"
                 - assert: path.inside
-                  dir: "{{global.system_dir}}/docs_eng"
+                  dir: "{{global.kernel_local_launch_dir}}/docs_eng"
       max_len:
         constraint: |
           assert: bool.all
@@ -231,9 +231,9 @@ tools:
                   dir: "{{global.working_dir}}"
                 - assert: path.on_virtual
                 - assert: path.inside
-                  dir: "{{global.system_dir}}/docs_ru"
+                  dir: "{{global.kernel_local_launch_dir}}/docs_ru"
                 - assert: path.inside
-                  dir: "{{global.system_dir}}/docs_eng"
+                  dir: "{{global.kernel_local_launch_dir}}/docs_eng"
       context:
         constraint: |
           assert: str.length_in_range
@@ -274,9 +274,9 @@ tools:
                   dir: "{{global.working_dir}}"
                 - assert: path.on_virtual
                 - assert: path.inside
-                  dir: "{{global.system_dir}}/docs_ru"
+                  dir: "{{global.kernel_local_launch_dir}}/docs_ru"
                 - assert: path.inside
-                  dir: "{{global.system_dir}}/docs_eng"
+                  dir: "{{global.kernel_local_launch_dir}}/docs_eng"
       scope:
         constraint: |
           assert: str.value_in
@@ -474,9 +474,9 @@ tools:
                           n: 1
                           inners:
                             - assert: path.inside
-                              dir: "{{global.system_dir}}/docs_ru"
+                              dir: "{{global.kernel_local_launch_dir}}/docs_ru"
                             - assert: path.inside
-                              dir: "{{global.system_dir}}/docs_eng"
+                              dir: "{{global.kernel_local_launch_dir}}/docs_eng"
                   - assert: bool.all
                     inners:
                       - assert: str.suffix_from_last_in
@@ -566,9 +566,9 @@ tools:
                           n: 1
                           inners:
                             - assert: path.inside
-                              dir: "{{global.system_dir}}/docs_ru"
+                              dir: "{{global.kernel_local_launch_dir}}/docs_ru"
                             - assert: path.inside
-                              dir: "{{global.system_dir}}/docs_eng"
+                              dir: "{{global.kernel_local_launch_dir}}/docs_eng"
                   - assert: bool.all
                     inners:
                       - assert: str.suffix_from_last_in
@@ -695,7 +695,7 @@ from, and what the documentation does not say is said openly.
 
 # Where the documentation is
 
-Russian: {{global.system_dir}}/docs_ru. English (when it appears): {{global.system_dir}}/docs_eng. Read only there and
+Russian: {{global.kernel_local_launch_dir}}/docs_ru. English (when it appears): {{global.kernel_local_launch_dir}}/docs_eng. Read only there and
 in the working folder.
 
 | folder | what it is | trust |
