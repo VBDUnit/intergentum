@@ -46,6 +46,13 @@ BANK = {
     'ask_variants': {'ru': 'Варианты ответа:', 'en': 'Answer variants:'},
     'ask_answer': {'ru': 'Человек ответил: {answer}', 'en': 'The human answered: {answer}'},
     'ask_timeout': {'ru': 'Человек не ответил за {seconds} с', 'en': 'The human did not answer within {seconds} s'},
+    'ask_dropped': {'ru': 'Вопрос снят: того, кто спрашивал, уже нет', 'en': 'The question is withdrawn: the asker is gone'},
+    # вопрос утверждения user_confirmed (assertions/user_confirmed.py): дочерний ask_user у проверяемого тула
+    'confirm_question': {'ru': 'Разрешить вызов тула «{tool}»? Просит: {caller}.',
+                         'en': 'Allow the call of the tool «{tool}»? Asked by: {caller}.'},
+    'confirm_arguments': {'ru': 'Аргументы:', 'en': 'Arguments:'},
+    'confirm_allow': {'ru': 'Разрешить', 'en': 'Allow'},
+    'confirm_deny': {'ru': 'Запретить', 'en': 'Deny'},
     'bad_icon': {'ru': 'значок «{value}» — одно из: {icons}', 'en': 'icon «{value}» is one of: {icons}'},
     'no_caller': {'ru': 'вызвавшей активности нет', 'en': 'there is no calling activity'},
     'attention_on': {'ru': 'внимание включено: мигать — {blink}, значок — {icon}',

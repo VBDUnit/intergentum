@@ -47,12 +47,17 @@ ASK_WAITERS = ConcurrentDict(name='gui-ask-waiters')
 #: конфиг) и места после него (id GUI-активности → живой конфиг; тело берёт своё один раз). Не едет в снимок.
 RESEAT_LIVE = Atomic({})
 SEATS = ConcurrentDict(name='gui-seats')
+#: Утверждение `user_confirmed` (`assertions/user_confirmed.py`): id проверяемой инструментальной активности → ожидание
+#: ответа человека (`Pending`: дочерний `ask_user`, исход). Исход живёт, пока жива проверяемая, — второй узел той же
+#: проверки получает тот же ответ. Не едет в снимок: после вливания очищается, ответ берётся у воскрешённого `ask_user`.
+ASSERTIONS = ()
+CONFIRMS = ConcurrentDict(name='gui-confirms')
 
 
 def reset():
     global CTX, SETTINGS, ACTS, TOOLS, SERVERS, PORTS, TOKEN_WORDS, CONTRIBUTIONS, FUNCTIONS, SUBSCRIPTIONS, PALETTE_SUBSCRIPTIONS
     global LINKS, GRANTS_SUBSCRIPTION, VIEWERS, VIEWER_TYPES, SCANNED, ASK_WAITERS, JOURNAL, JOURNAL_SEQ
-    global RESEAT_LIVE, SEATS
+    global RESEAT_LIVE, SEATS, ASSERTIONS, CONFIRMS
     CTX = None
     SETTINGS = None
     ACTS = ()
@@ -74,3 +79,5 @@ def reset():
     JOURNAL_SEQ = Atomic(0)
     RESEAT_LIVE = Atomic({})
     SEATS = ConcurrentDict(name='gui-seats')
+    ASSERTIONS = ()
+    CONFIRMS = ConcurrentDict(name='gui-confirms')

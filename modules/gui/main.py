@@ -49,6 +49,14 @@ def _public_functions(ctx):
     state.FUNCTIONS = tuple(name for name, *_ in own.FUNCTIONS + viewers.FUNCTIONS)
 
 
+def _assertions(ctx):
+    """Утверждение `user_confirmed` (арх §11): до тулов — ограничения аргументов в правах ссылаются на него."""
+    from modules.gui.assertions import user_confirmed
+    for descriptor in user_confirmed.ASSERTIONS:
+        ctx.kernel_register_assertion_atomic(**descriptor)
+    state.ASSERTIONS = tuple(descriptor['name'] for descriptor in user_confirmed.ASSERTIONS)
+
+
 def _tools(ctx):
     from modules.gui.tools import ask_user, launch_gui, set_attention
     tools = launch_gui.TOOLS + ask_user.TOOLS + set_attention.TOOLS
@@ -72,7 +80,7 @@ def _subscriptions(ctx):
     from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
     from kernel.modules import ALL_MODULES_LOADED, MODULE_SETTINGS_CHANGED
     from kernel.snapshots import SNAPSHOT_LOADED, SNAPSHOT_LOADING
-    from modules.gui.handlers import ask, caption, contributions, links, reseat, settings
+    from modules.gui.handlers import ask, caption, confirm, contributions, links, reseat, settings
     state.SUBSCRIPTIONS = (
         ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, contributions.on_all_modules_loaded, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(MODULE_SETTINGS_CHANGED, settings.on_settings_changed, FORM_ASYNC_TASK),
@@ -80,6 +88,7 @@ def _subscriptions(ctx):
         ctx.kernel_subscribe_atomic(SNAPSHOT_LOADED, links.on_rebuild, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(SNAPSHOT_LOADING, reseat.on_snapshot_loading, FORM_SYNC),
         ctx.kernel_subscribe_atomic(SNAPSHOT_LOADED, reseat.on_snapshot_loaded, FORM_SYNC),
+        ctx.kernel_subscribe_atomic(SNAPSHOT_LOADED, confirm.on_snapshot_loaded, FORM_SYNC),
         ctx.kernel_subscribe_atomic(TOOL_ACTIVITY_CREATED, links.on_tool_activity_created, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(ACTIVITY_DELETED, links.on_activity_deleted, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(ROOM_DELETED, links.on_room_deleted, FORM_ASYNC_TASK),
@@ -96,6 +105,7 @@ def init(ctx):
     _settings(ctx)
     _acts(ctx)
     _public_functions(ctx)
+    _assertions(ctx)
     _tools(ctx)
     _subscriptions(ctx)
     return None
@@ -103,7 +113,7 @@ def init(ctx):
 
 def unload(ctx):
     """Снятие в обратном порядке регистрации: подписки → тулы (живые исполнения ядро остановило до `unload`) →
-    публичные функции → акты."""
+    утверждения → публичные функции → акты."""
     from modules.gui.handlers import contributions, links
     links.unsubscribe_grants(ctx)
     contributions.unsubscribe_palettes(ctx)
@@ -111,6 +121,8 @@ def unload(ctx):
         ctx.kernel_unsubscribe_atomic(subscription)
     for name in reversed(state.TOOLS):
         ctx.kernel_delete_tool_atomic(name)
+    for name in reversed(state.ASSERTIONS):
+        ctx.kernel_delete_assertion_atomic(name)
     for name in reversed(state.FUNCTIONS):
         ctx.kernel_unregister_public_function_atomic(name)
     for name in reversed(state.ACTS):
