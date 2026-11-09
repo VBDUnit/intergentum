@@ -78,7 +78,7 @@ class IntegrityCheckerTest(ModulesContractCase):
         value = kernel.globals.kernel_global_get_atomic('kernel_local_launch_dir')
         self.assertEqual(value, system_root())
         self.assertTrue(os.path.isabs(value))
-        self.assertTrue(os.path.isdir(os.path.join(value, 'kernel')))
+        self.assertTrue(world.isdir(os.path.join(value, 'kernel')))
 
     def test_module_hashes_for_the_frame_header(self):
         kernel = self.make_modules_kernel()

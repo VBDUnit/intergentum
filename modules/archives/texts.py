@@ -62,17 +62,14 @@ TEXTS = {
     'names_count': {'ru': 'аргумент names: имён {names}, а файлов {count} — по одному имени на файл.',
                     'en': 'argument names: {names} names for {count} files — one name per file.'},
     'no_path': {'ru': 'пути {path} нет.', 'en': 'the path {path} does not exist.'},
-    'outside': {'ru': 'путь {path} — вне рабочей папки и виртуальных дисков: тулы архивов работают только там.',
-                'en': 'the path {path} is outside the working folder and the virtual disks: archive tools work only '
-                      'there.'},
     'bad_name': {'ru': 'имя {name!r} не годится для члена архива ({reason}): задайте другое аргументом names.',
                  'en': 'the name {name!r} is not fit for an archive member ({reason}): give another one in names.'},
     'duplicate_name': {'ru': 'в архиве два файла с одним именем {name!r}: дайте разные имена аргументом names.',
                        'en': 'two files would get the same name {name!r} in the archive: give different names in '
                              'names.'},
-    'skipped_links': {'ru': 'Не упакованы (символьная ссылка ведёт вне рабочей папки, по кругу или туда, что уже '
+    'skipped_links': {'ru': 'Не упакованы (символьная ссылка ведёт вне упаковываемой папки, по кругу или туда, что уже '
                             'упаковано): {names}',
-                      'en': 'Not packed (a symbolic link leads outside the working folder, in a loop or to what is '
+                      'en': 'Not packed (a symbolic link leads outside the folder being packed, in a loop or to what is '
                             'already packed): {names}'},
     'one_member': {'ru': 'формат {format} хранит ровно один файл, а дано {count}: возьмите zip или tar.',
                    'en': 'the {format} format holds exactly one file, {count} given: use zip or tar.'},

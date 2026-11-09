@@ -61,18 +61,16 @@ async def read_binary_file(path, context=None):
 
 
 async def write_binary_file(path, content, expect=None):
-    """Тело чанка в файл целиком (папки пути, которых нет, — создаются); ответ — квитанция текстом: путь и байты."""
+    """Тело чанка в файл целиком; ответ — квитанция текстом: путь и байты (пустой ответ модель не видит)."""
     chunk = _one_chunk(content)
-    located = await pathing.locate_async(path, pathing.NEW_WITH_PARENTS)
-    target = located.path
+    target = (await pathing.locate_async(path, pathing.NEW)).path
     async with locked(target):
-        await textfile.make_parent(located)
         found = await textfile.info(target)
         textfile.check_expect(target, found, expect)
         if found is not None and found.is_dir:
             raise refuse('not_a_file', path=target)
         await binary.write_chunk(chunk, target)
-    return joined(textfile.parent_note(located), texts.text('written_binary', path=target, size=chunk.size))
+    return texts.text('written_binary', path=target, size=chunk.size)
 
 
 async def create_binary_file(path, content):
@@ -165,10 +163,9 @@ def descriptors():
              'архив, документ; слишком большой — работай с ним путём.', 'Read a file of any type into an attachment '
              '(a binary chunk) — an image, an archive, a document; a too big one — work with it by path.',
              (path, context_argument()), reading=True, contract=RESTART),
-        tool(write_binary_file, GROUP_BINARY, 'Записать вложение в файл: создать (с недостающими папками пути) или '
-             'перезаписать. Ответ — путь и число записанных байт.',
-             'Write an attachment to a file: create it (together with missing folders of the path) or overwrite. '
-             'The answer is the path and the number of bytes written.',
+        tool(write_binary_file, GROUP_BINARY, 'Записать вложение в файл: создать или перезаписать. Ответ — путь и '
+             'число записанных байт.', 'Write an attachment to a file: create it or overwrite. The answer is the path '
+             'and the number of bytes written.',
              (path, _content('что писать', 'what to write'), _expect()), reading=False, contract=RESTART),
         tool(create_binary_file, GROUP_BINARY, 'Записать вложение в новый файл; уже существует — отказ.',
              'Write an attachment to a new file; refused when it exists.',

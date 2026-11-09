@@ -3,16 +3,14 @@
 """Пути тулов (арх §7): каждый аргумент-путь — рендер `{{global.*}}`, канонизация от `{{global.working_dir}}`
 (`canonize_path`, §8), отказ на файлах настроек модулей и ядра; затем — нечёткое попадание по виду тула.
 
-Виды (арх §7 «Нечёткое попадание», пункт «путь»):
-- `READ` — читающие и листающие: несуществующий путь ищется по компонентам среди содержимого родительской папки;
-  однозначно похожий подставляется с отчётом «файла X нет; прочитан Y (сходство N%)»;
-- `EXISTING` — пишущие по существующему и проверяющие существование: не подставляют, отвечают «не найден; похожие»;
-- `NEW` — новый путь: имя не сравнивается, но родительская папка обязана быть (иначе — похожие папки).
+Виды (арх §7 «Нечёткое попадание», пункт «путь»; решения владельца 09.11):
+- `READ` и `EXISTING` — путь обязан быть; нет — отказ «не найден; похожие: …» с похожими из папки первого
+  недостающего компонента. Похожее НЕ подставляется: путь, который тул прочитал бы вместо названного, распознаватель
+  не проверял (права судит он — один раз, на фактический вызов); агент повторит вызов с верным именем;
+- `NEW` — новый путь: имя не сравнивается, родитель не проверяется — недостающие папки создаёт акт записи модуля
+  (настройка `[write].create_parents`), иначе отвечает мир ошибкой ОС.
 
-Подставленный путь проходит канонизацию и ПРАВА заново, как если бы его передал агент: тул прав не знает, поэтому
-спрашивает распознаватель (`recognizer_check_tool_call`, обязательная процедура 060) — вызов от имени вызвавшего
-агента с подставленным аргументом. Нет распознавателя — правил в системе нет; «не проверено» (асинхронные узлы) —
-не подставляем. Кандидаты — листингом через затенённые акты от имени вызывающего: видно только видимое ему.
+Кандидаты в похожие — листингом через затенённые акты от имени вызывающего: видно только видимое ему.
 
 Канонизация и попадание — синхронные акты по компоненту пути (ссылки, листинг родительской папки): из тела тула —
 `locate_async`, в пуле потоков слоя (контекст действия едет с ним — акты знают тул, скоупы те же)."""
@@ -20,29 +18,24 @@ import dataclasses
 
 from kernel.acts import names as act_names
 from kernel.settings import KERNEL_DEFAULTS_PATH
-from modules.files import fuzzy, router, state, texts
+from modules.files import fuzzy, router, state
 from modules.files.public import api
 from modules.files.tools.common import refuse
 from sync.threads import run_blocking
 
 READ = 'read'
 EXISTING = 'existing'
+#: Новый путь: родителя тул не проверяет — недостающие папки создаёт акт записи модуля (настройка
+#: `[write].create_parents`), при выключенной настройке или файле на месте папки отвечает мир ошибкой ОС
+#: (ТЗ `TZ_files_one_door.md` §3.4, решение владельца 09.11).
 NEW = 'new'
-#: Новый путь, недостающие папки которого создаёт тул (`write_file`, `write_binary_file`). Права тул не судит: путь
-#: файла уже пропустил распознаватель, а папки этого же пути — меньше, чем запись файла в них (письмо головной сессии
-#: 07.11, решение владельца).
-NEW_WITH_PARENTS = 'new_with_parents'
 SETTINGS_FILE = 'settings.toml'
 
 
 @dataclasses.dataclass(frozen=True)
 class Located:
-    """Путь цели (для нового пути — какие папки тул создаст)."""
+    """Путь цели."""
     path: str
-    #: Недостающая родительская папка, которую тул создаст перед записью (`NEW_WITH_PARENTS`), иначе `None`.
-    make_parent: str | None = None
-    #: Верхняя из недостающих папок (с неё создаётся цепочка до `make_parent`).
-    first_missing: str | None = None
 
 
 def _act(name):
@@ -175,7 +168,7 @@ def _walk(path):
 
 
 def locate(text, mode):
-    """Путь агента для тула вида `mode` (`READ` / `EXISTING` / `NEW` / `NEW_WITH_PARENTS`)."""
+    """Путь агента для тула вида `mode` (`READ` / `EXISTING` / `NEW`)."""
     located = _locate(text, mode)
     if router.target_of(located.path).place is None:
         _refuse_twins(located.path)
@@ -184,36 +177,11 @@ def locate(text, mode):
 
 def _locate(text, mode):
     path = canonical(text)
-    if mode in (NEW, NEW_WITH_PARENTS):
-        root, parts = api.split_path(path)
-        if len(parts) > 1:
-            parent = api.join_path(root, parts[:-1])
-            found = info(parent)
-            if found is None:
-                if mode == NEW_WITH_PARENTS:
-                    return Located(path, make_parent=parent, first_missing=_first_missing(root, parts[:-1]))
-                grand_root, grand_parts = api.split_path(parent)
-                names = _names(api.join_path(grand_root, grand_parts[:-1]), dirs_only=True)
-                raise _similar_text('no_parent', parent, _pick(grand_parts[-1], names).similar if grand_parts else ())
-            if not found.is_dir:
-                raise refuse('not_a_dir', path=parent)
+    if mode == NEW:
         return Located(path)
     if info(path) is not None:
         return Located(path)
     return _walk(path)
-
-
-def _first_missing(root, folders):
-    """Верхняя недостающая папка пути `folders` (`folders` целиком уже не существует): ближайшее существующее звено
-    снизу вверх — папка, иначе отказ «не папка» (файл на месте папки)."""
-    for depth in range(len(folders) - 1, 0, -1):
-        folder = api.join_path(root, folders[:depth])
-        found = info(folder)
-        if found is not None:
-            if not found.is_dir:
-                raise refuse('not_a_dir', path=folder)
-            return api.join_path(root, folders[:depth + 1])
-    return api.join_path(root, folders[:1])
 
 
 async def locate_async(text, mode):
