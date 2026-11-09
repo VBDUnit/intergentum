@@ -65,6 +65,12 @@ on_write = "set_group"
 #@ default = true
 deny_dot_write = true
 
+[write]
+#@ title = { ru = "Создавать недостающие папки при записи", en = "Create missing folders on write" }
+#@ help = { ru = "Включено — запись файла (создание, дописывание, потоковая запись, перенос) создаёт недостающие папки его пути. Действует на всех, кто пишет: тулы, другие модули, скрипты, командную строку. Выключено — нет папки, нет и записи: ошибка «нет такого файла или папки».", en = "When on, writing a file (create, append, stream write, move) creates the missing folders of its path. Applies to every writer: tools, other modules, scripts, the command line. When off, no folder means no write: the error is \"no such file or directory\"." }
+#@ default = true
+create_parents = true
+
 [real_fs]
 #@ title = { ru = "Только виртуальные носители", en = "Virtual drives only" }
 #@ help = { ru = "Включено — обращения к настоящим дискам отклоняются; работают лентовые точки и виртуальные диски.", en = "When on, access to real drives is refused; feed points and virtual drives work." }

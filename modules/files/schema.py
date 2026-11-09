@@ -78,6 +78,12 @@ class SafetySettings:
 
 
 @dataclasses.dataclass
+class WriteSettings:
+    # Недостающие папки пути при записи (ТЗ `TZ_files_one_door.md` §3): решает обёртка затеняющего акта, создаёт тело.
+    create_parents: bool = True
+
+
+@dataclasses.dataclass
 class RealFsSettings:
     deny_real: bool = False
     # Запрет путей с регистровыми двойниками (`Foo` и `foo` в одной папке, арх §13): тулы и `path.inside`.
@@ -292,6 +298,7 @@ class FilesSettings:
     working_dir: WorkingDirSettings = dataclasses.field(default_factory=WorkingDirSettings)
     feed_projection: FeedProjectionSettings = dataclasses.field(default_factory=FeedProjectionSettings)
     safety: SafetySettings = dataclasses.field(default_factory=SafetySettings)
+    write: WriteSettings = dataclasses.field(default_factory=WriteSettings)
     real_fs: RealFsSettings = dataclasses.field(default_factory=RealFsSettings)
     canonize: CanonizeSettings = dataclasses.field(default_factory=CanonizeSettings)
     feed_io: FeedIoSettings = dataclasses.field(default_factory=FeedIoSettings)

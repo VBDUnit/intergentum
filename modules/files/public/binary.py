@@ -199,14 +199,92 @@ async def content_type(target, found):
 
 # --- запись чанка ---
 
+#: Временный файл атомарной записи — рядом с целью (тот же носитель: переименование не пересекает устройства).
+PARTIAL_SUFFIX = '.partial'
+
+
+def _on_feed(target):
+    """Цель — файл лентовой точки: тело чанка там заменяется целиком и так, временный файл стал бы лишним вложением."""
+    return router.target_of(target).place is not None
+
+
 def write_binary_file_pf(chunk, path, overwrite=False):
-    target = canonical(path)
-    _sync(act_names.FS_BINARY_WRITE_ACT_NAME, target, _whole_body(chunk), bool(overwrite))
+    """Чанк → файл атомарно (`_write_whole_sync`); тело чанка — синхронной попыткой."""
+    _write_whole_sync(_whole_body(chunk), canonical(path), bool(overwrite))
     return None
 
 
 async def write_binary_file_pf_async(chunk, path, overwrite=False):
-    await write_chunk(chunk, canonical(path), overwrite=bool(overwrite))
+    """Чанк → файл атомарно (`write_whole`), тело — окнами."""
+    await write_whole(chunk, canonical(path), bool(overwrite))
+    return None
+
+
+def _write_whole_sync(body, target, overwrite):
+    """Синхронный двойник `write_whole`."""
+    if _on_feed(target):
+        _sync(act_names.FS_BINARY_WRITE_ACT_NAME, target, body, overwrite)
+        return
+    partial = target + PARTIAL_SUFFIX
+    if not overwrite:
+        _sync(act_names.FS_BINARY_WRITE_ACT_NAME, target, b'', False)
+    try:
+        _sync(act_names.FS_BINARY_WRITE_ACT_NAME, partial, body, True)
+        _sync(act_names.FS_FILE_RENAME_ACT_NAME, partial, target)
+    except BaseException:
+        _discard_sync(partial)
+        if not overwrite:
+            _discard_sync(target)
+        raise
+
+
+async def write_whole(chunk, target, overwrite):
+    """Тело чанка в файл атомарно (ТЗ `TZ_files_one_door.md` §3.5; перенесено из модуля архивов): окнами во
+    временный файл рядом (`<имя>.partial`) и переименованием на место — прерванная запись не оставит половину файла
+    под настоящим именем. `overwrite=False` — имя сначала занимается исключительным созданием пустого файла: файл есть
+    — `FileExistsError`, и между проверкой и записью чужой файл не появится; не дописали — занятое имя убирается.
+    Недостающие папки пути создаёт акт записи (настройка `[write].create_parents`). Лентовая точка — запись как есть."""
+    if _on_feed(target):
+        await write_chunk(chunk, target, overwrite=overwrite)
+        return
+    partial = target + PARTIAL_SUFFIX
+    if not overwrite:
+        await _async(act_names.FS_BINARY_WRITE_ACT_NAME, target, b'', False)
+    try:
+        await write_chunk(chunk, partial)
+        await _async(act_names.FS_FILE_RENAME_ACT_NAME, partial, target)
+    except BaseException:
+        await _discard(partial)
+        if not overwrite:
+            await _discard(target)
+        raise
+
+
+def _discard_sync(path):
+    """Убрать свой недописанный файл; его уже нет — нечего убирать."""
+    try:
+        _sync(act_names.FS_FILE_DELETE_ACT_NAME, path)
+    except FileNotFoundError:
+        pass
+
+
+async def _discard(path):
+    try:
+        await _async(act_names.FS_FILE_DELETE_ACT_NAME, path)
+    except FileNotFoundError:
+        pass
+
+
+# --- папка ---
+
+def create_directory_pf(path):
+    """Папка со всеми недостающими родителями (как `mkdir -p`); есть — не ошибка; файл на месте — ошибка ОС."""
+    _sync(act_names.FS_DIR_CREATE_ACT_NAME, canonical(path), True)
+    return None
+
+
+async def create_directory_pf_async(path):
+    await _async(act_names.FS_DIR_CREATE_ACT_NAME, canonical(path), True)
     return None
 
 
@@ -427,10 +505,14 @@ async def check_binary_filled_pf_async(path, byte_value=0):
 FUNCTIONS = (
     ('read_binary_file_pf', read_binary_file_pf, 'файл → бинарный чанк (path) — долгая синхронная', False),
     ('read_binary_file_pf_async', read_binary_file_pf_async, 'файл → бинарный чанк (path)', True),
-    ('write_binary_file_pf', write_binary_file_pf, 'чанк → файл (chunk, path, overwrite=False); тело чанка — '
-     'синхронной попыткой (холодное — BlockingIOError)', False),
-    ('write_binary_file_pf_async', write_binary_file_pf_async, 'чанк → файл окнами (chunk, path, overwrite=False)',
-     True),
+    ('write_binary_file_pf', write_binary_file_pf, 'чанк → файл атомарно: временный файл рядом и переименование '
+     '(chunk, path, overwrite=False); тело чанка — синхронной попыткой (холодное — BlockingIOError)', False),
+    ('write_binary_file_pf_async', write_binary_file_pf_async, 'чанк → файл атомарно окнами: временный файл рядом и '
+     'переименование (chunk, path, overwrite=False)', True),
+    ('create_directory_pf', create_directory_pf, 'папка со всеми недостающими родителями (path); есть — не ошибка',
+     False),
+    ('create_directory_pf_async', create_directory_pf_async, 'папка со всеми недостающими родителями (path); есть — '
+     'не ошибка', True),
     ('append_binary_file_pf', append_binary_file_pf, 'дописать чанк в конец файла (chunk, path)', False),
     ('append_binary_file_pf_async', append_binary_file_pf_async, 'дописать чанк в конец файла окнами (chunk, path)',
      True),

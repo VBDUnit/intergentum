@@ -6,7 +6,9 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+import dataclasses
 import os
+import shutil
 import unittest
 
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
@@ -28,6 +30,8 @@ BINARY = ('read_binary_file_pf', 'write_binary_file_pf', 'append_binary_file_pf'
           'detect_binary_content_type_pf')
 DECLARED.update({name: FUNCTION_NON_ATOMIC for name in BINARY})
 DECLARED.update({name + '_async': FUNCTION_ASYNC for name in BINARY})
+#: Папка (ТЗ `TZ_files_one_door.md` §3.5): дверь для модулей, которым нужна пустая папка (распаковка архива).
+DECLARED.update({'create_directory_pf': FUNCTION_NON_ATOMIC, 'create_directory_pf_async': FUNCTION_ASYNC})
 #: Виртуальные диски (арх §8): создание и снос без сохранения — долгие синхронные, остальное — асинхронные.
 DECLARED.update({'vdisk_create_pf': FUNCTION_NON_ATOMIC, 'vdisk_create_pf_async': FUNCTION_ASYNC,
                  'vdisk_delete_pf': FUNCTION_NON_ATOMIC,
@@ -205,6 +209,113 @@ class BinaryPublicFunctionsTest(FilesStandCase):
             self.assertEqual(modules.kernel_call_module_function_non_atomic('files', 'get_file_encoding_pf', copy),
                              'binary')
             self.assertFalse(modules.kernel_call_module_function_non_atomic('files', 'check_binary_filled_pf', copy))
+
+
+class AtomicWriteTest(FilesStandCase):
+    """Запись публичной функцией — атомарная (ТЗ `TZ_files_one_door.md` §3.5): временный файл рядом и
+    переименование; недостающие папки создаёт акт; занятое имя при `overwrite=False` — `FileExistsError`."""
+
+    async def pf(self, function, *args):
+        with as_module('tester'):
+            return await self.kernel.modules.kernel_call_module_function_async(MODULE, function, *args)
+
+    def pf_sync(self, function, *args):
+        with as_module('tester'):
+            return self.kernel.modules.kernel_call_module_function_non_atomic(MODULE, function, *args)
+
+    def chunk(self, data):
+        with as_module('tester'):
+            return self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(data, extension='bin')
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.base = os.path.join(self.workspace, 'pf_atomic_' + self.id().rsplit('.', 1)[-1])
+        shutil.rmtree(self.base, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.base, True)
+
+    def leftovers(self, folder):
+        return sorted(name for name in os.listdir(folder) if name.endswith('.partial'))
+
+    async def test_writes_into_missing_folders_and_leaves_no_partial(self):
+        target = os.path.join(self.base, 'a', 'b', 'out.bin')
+        await self.pf('write_binary_file_pf_async', self.chunk(b'first'), target)
+        self.pf_sync('write_binary_file_pf', self.chunk(b'second'), target, True)
+        with open(target, 'rb') as stream:
+            self.assertEqual(stream.read(), b'second')
+        self.assertEqual(self.leftovers(os.path.dirname(target)), [])
+
+    async def test_taken_name_without_overwrite_is_refused_and_untouched(self):
+        os.makedirs(self.base)
+        target = os.path.join(self.base, 'taken.bin')
+        with open(target, 'wb') as stream:
+            stream.write(b'mine')
+        with self.assertRaises(FileExistsError):
+            await self.pf('write_binary_file_pf_async', self.chunk(b'theirs'), target)
+        with self.assertRaises(FileExistsError):
+            self.pf_sync('write_binary_file_pf', self.chunk(b'theirs'), target)
+        with open(target, 'rb') as stream:
+            self.assertEqual(stream.read(), b'mine')
+        self.assertEqual(self.leftovers(self.base), [])
+
+    async def test_interrupted_write_leaves_nothing_under_the_name(self):
+        """Тело чанка пропало посреди записи: первое окно уже записано, перед вторым файл, к которому привязан чанк,
+        удалили. Под настоящим именем — ничего, временного файла нет; при `overwrite=False` занятое имя освобождено."""
+        state = self.module_state
+        before = state.SETTINGS
+        state.SETTINGS = dataclasses.replace(before, feed_io=dataclasses.replace(before.feed_io, window_bytes=4096))
+        self.addCleanup(setattr, state, 'SETTINGS', before)
+        os.makedirs(self.base)
+        source = os.path.join(self.base, 'source.bin')
+        appended = []
+
+        def cut(payload):
+            if payload.act.startswith('fs.binary.append') and not appended:
+                appended.append(payload.arguments[0])
+                os.remove(source)                      # оснастка: мир меняется посреди записи
+            return None
+
+        self.subscribe(self.kernel, 'async_act_run_before_non_atomic', cut, module='cutter')
+        for overwrite in (True, False):
+            appended.clear()
+            with open(source, 'wb') as stream:
+                stream.write(os.urandom(1 << 16))
+            with as_module('tester'):
+                chunk = await self.kernel.activities.kernel_create_binary_chunk_from_file_async(source, want_cold=True)
+            target = os.path.join(self.base, f'out_{overwrite}.bin')
+            with self.assertRaises(Exception):
+                await self.pf('write_binary_file_pf_async', chunk, target, overwrite)
+            self.assertTrue(appended, 'запись дошла до второго окна')
+            self.assertFalse(os.path.exists(target), overwrite)
+        self.assertEqual(self.leftovers(self.base), [])
+
+    async def test_create_directory(self):
+        folder = os.path.join(self.base, 'x', 'y')
+        await self.pf('create_directory_pf_async', folder)
+        self.pf_sync('create_directory_pf', folder)                 # есть — не ошибка
+        self.assertTrue(os.path.isdir(folder))
+        blocker = os.path.join(self.base, 'file')
+        with open(blocker, 'wb') as stream:
+            stream.write(b'f')
+        with self.assertRaises(OSError):
+            await self.pf('create_directory_pf_async', os.path.join(blocker, 'inner'))
+
+    async def test_virtual_disk(self):
+        await self.pf('write_binary_file_pf_async', self.chunk(b'vdisk'), 'Ъ:\\pf_atomic\\deep\\v.bin')
+        chunk = await self.pf('read_binary_file_pf_async', 'Ъ:/pf_atomic/deep/v.bin')
+        self.assertEqual(bytes(await chunk.read_all_async()), b'vdisk')
+        with self.assertRaises(FileExistsError):
+            await self.pf('write_binary_file_pf_async', self.chunk(b'again'), 'Ъ:/pf_atomic/deep/v.bin')
+        await self.pf('create_directory_pf_async', 'Ъ:/pf_atomic/empty')
+
+        async def listed():
+            act = self.kernel.acts.kernel_get_act_atomic('fs.dir.list')
+            names = sorted(entry.name for entry in act.run('Ъ:/pf_atomic').value)
+            inner = sorted(entry.name for entry in act.run('Ъ:/pf_atomic/deep').value)
+            self.kernel.acts.kernel_get_act_atomic('fs.dir.delete').run('Ъ:/pf_atomic', True)
+            return names, inner
+        value, error, _feed = await self.in_tool(listed)
+        self.assertIsNone(error, repr(error))
+        self.assertEqual(value, (['deep', 'empty'], ['v.bin']))
 
 
 class DiskPublicFunctionsTest(FilesStandCase):
