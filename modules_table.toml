@@ -816,13 +816,13 @@ critical = false
 critical = true
 
 [gui.files]
-"[rule]" = "a9033ccc3649b4b16657fbef6f2bcb33"
 ".gui/about.toml" = "d4df98a3a26681d6f7c698b2dee22da0"
 ".gui/activity_menu/finish.toml" = "33ba24230dc7e8a0395c06ac1322d075"
 ".gui/activity_settings/info.toml" = "e6884d1216708709c4bb8aa2e21904c8"
 ".gui/activity_settings/look.toml" = "45284a1240dd6ebe6f76c26c19fa4fcd"
 ".gui/subtitles/system.toml" = "e8573de7dc32f096a57e6c2d969295d9"
 ".gui/tool_views/ask_user/view.toml" = "7f81ff6875e84d06272e5bd0f72a723a"
+"[rule]" = "a9033ccc3649b4b16657fbef6f2bcb33"
 "acts/__init__.py" = "d398323cdcce7a89749370b0e8a1d4c3"
 "acts/browser.py" = "36c20f31d89118603c4d11c7d46acb6a"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
@@ -1836,7 +1836,7 @@ critical = true
 ".gui/rights/roles.yaml" = "fd7ad10d4c3460dcec38dfb1ce651df2"
 ".gui/subtitles/roles.toml" = "5eba4e3e0e168ac008978e3181137efd"
 ".roles/concierge.md" = "2357ebea148a361571d2aed7b6c3a727"
-".roles/consultant.md" = "4ae9b776ac595ebea5c45a743d3fdb27"
+".roles/consultant.md" = "0bba6eb2a87e0c9fe165c821e49cab2b"
 ".roles/reviewer.md" = "a52862e491af8def77ba89f30f09fdac"
 ".roles/skill_author.md" = "485994598a44f12bfc3ef326b039556d"
 ".roles/worker.md" = "100df1e04c22735379311300452e44d2"

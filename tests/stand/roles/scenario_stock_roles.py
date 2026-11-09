@@ -125,16 +125,16 @@ class ConsultantRoleTest(RolesStandCase):
     async def test_docs_are_read_only_and_writing_stays_in_the_working_folder(self):
         rights = self.rights()
         for tool in ('list_dir', 'read_file', 'search_files'):
-            self.assertIn('{{global.system_dir}}/docs_ru', rights[tool]['arguments']['path']['constraint'], tool)
+            self.assertIn('{{global.kernel_local_launch_dir}}/docs_ru', rights[tool]['arguments']['path']['constraint'], tool)
         write = rights['write_file']['arguments']['path']['constraint']
-        self.assertNotIn('system_dir', write, 'запись — только рабочая папка')
+        self.assertNotIn('kernel_local_launch_dir', write, 'запись — только рабочая папка')
         commands = rights['run_shell_command']['arguments']['commands']['constraint']
         for command in WRITING_COMMANDS:
             self.assertNotIn(f'"{command}"', commands, command)
             self.assertNotIn(f' {command},', commands, command)
         for door in ('run_python', 'run_shell_command'):
             paths = rights[door]['arguments']['paths']['constraint']
-            self.assertIn('system_dir', paths, door)
+            self.assertIn('kernel_local_launch_dir', paths, door)
 
     async def test_asks_only_its_creator(self):
         target = self.rights()['send_message']['arguments']['target_activity_id']['constraint']
