@@ -10,7 +10,7 @@
 отказ), запись — потоковыми актами ядра во временный файл и переименованием на место. Опасные члены (побег, абсолютный путь, ссылки, спецфайлы) не пишутся никогда и называются в ответе (арх §7а:
 защита не выключается). Между членами — дверь паузы мира. Снапшот: в ленту — рестарт, на диск — обрыв."""
 from kernel.entities.chunks import TextChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+from kernel.entities.identifiers import ChunkId, check_custom_tail, new_identifier_with_custom_tail
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.tools import ToolArgument
 from modules.archives import engine, state, texts
@@ -40,9 +40,10 @@ def _identifier(name):
     """Идентификатор с хвостом — имя члена без расширения; имя не годится для хвоста — без хвоста (полный id)."""
     stem, _extension = engine.split_name(name)
     try:
-        return new_identifier_with_custom_tail(ChunkId, stem).value
+        check_custom_tail(stem)                 # имя члена, негодное в хвост (арх 005), — без хвоста
     except ValueError:
         return ChunkId.generate().value
+    return new_identifier_with_custom_tail(ChunkId, stem).value
 
 
 def _answer(text, unsafe):

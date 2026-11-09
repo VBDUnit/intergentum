@@ -11,7 +11,7 @@ tar.xz и одиночные gz, bz2, xz.
 (петли ссылок не ходят по кругу) — остальное называется в ответе. Имена членов проверяются до сборки (`scan_name`
 либы, повторы): опасное или повторное имя — отказ текстом. Пусто `dest` — архив вложением к ответу; `dest` — файлом
 на диске (потоковые акты, временный файл и переименование). Снапшот: в ленту — рестарт, на диск — обрыв."""
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+from kernel.entities.identifiers import ChunkId, check_custom_tail, new_identifier_with_custom_tail
 from kernel.tools import ToolArgument
 from modules.archives import engine, state, texts
 from modules.archives.effectors.pack import BY_FORMAT
@@ -139,10 +139,13 @@ async def archive_create(files=None, paths='', names='', format=None, dest='', o
     _check_names(items, dirs)
     part, _hint, _extension = BY_FORMAT[fmt]
     stem = engine.split_name(items[0][0])[0] if len(items) == 1 and not dirs else 'archive'
+    name = _name_of(stem, fmt)
     try:
-        identifier = new_identifier_with_custom_tail(ChunkId, _name_of(stem, fmt)).value
+        check_custom_tail(name)                 # имя, негодное в хвост (арх 005), — архив без своего имени
     except ValueError:
         identifier = ''
+    else:
+        identifier = new_identifier_with_custom_tail(ChunkId, name).value
     chunks = [chunk for _name, chunk, _mtime_value in items]
     made = await run_effector(chunks[0], effector(f'converter_pack_{part}'), chunks, {
         'names': [name for name, _chunk, _time in items], 'mtimes': [mtime for _n, _c, mtime in items],

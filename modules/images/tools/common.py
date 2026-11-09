@@ -11,7 +11,7 @@
 import functools
 
 from kernel.entities.chunks import BinaryChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+from kernel.entities.identifiers import ChunkId, check_custom_tail, new_identifier_with_custom_tail
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import EffectorExecutionError
 from modules.images import formats, limits, measure, ops, raw, state, texts, work
@@ -95,9 +95,10 @@ def _named(chunk, tail):
     if not tail or not isinstance(chunk, BinaryChunk):
         return chunk
     try:
-        identifier = new_identifier_with_custom_tail(ChunkId, tail)
-    except ValueError:                          # IdentifierError — её наследник
+        check_custom_tail(tail)                 # имя, негодное в хвост (арх 005), — чанк как есть
+    except ValueError:
         return chunk
+    identifier = new_identifier_with_custom_tail(ChunkId, tail)
     return state.CTX.kernel_copy_chunk_atomic(chunk, identifier=identifier)
 
 

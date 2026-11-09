@@ -21,7 +21,7 @@ import stat
 from kernel.acts.results import DirEntry, FileInfo, LINK_KIND_DIR, LINK_KIND_FILE, LinkInfo
 from kernel.activities.errors import ActivityNotFoundError, MessageNotFoundError
 from kernel.entities.chunks import BinaryChunk, TextChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+from kernel.entities.identifiers import ChunkId, check_custom_tail, new_identifier_with_custom_tail
 from kernel.entities.message import Message, MessageNotInFeedError
 from kernel.entities.meta import AREA_GLOBAL
 from modules.files import os_errors, state
@@ -370,9 +370,11 @@ def chunk_identifier(name, path):
     """Имя файла → (идентификатор чанка с хвостом из имени, расширение); имя, негодное в хвост, — `EINVAL`."""
     stem, extension = _split_name(name, path)
     try:
-        return new_identifier_with_custom_tail(ChunkId, stem), extension
-    except ValueError:              # запреты хвоста ядра (арх 005): `__`, символ, длина, одни точки — имя не годится
+        check_custom_tail(stem)     # запреты хвоста ядра (арх 005): `__`, символ, длина, одни точки — имя не годится
+    except ValueError:
         raise os_errors.invalid(path) from None
+    # Имя годно — рождение id ничем не прикрыто: отказ здесь — поломка ядра, она должна быть громкой, а не «EINVAL».
+    return new_identifier_with_custom_tail(ChunkId, stem), extension
 
 
 def _apply_on_write(point, message):
