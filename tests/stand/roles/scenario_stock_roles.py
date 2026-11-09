@@ -84,6 +84,63 @@ class ConciergeRoleTest(RolesStandCase):
         self.assertTrue(await self.call_async('roles_build', 'concierge'))
 
 
+CONSULTANT = os.path.join(SOURCE_DIR, '.roles', 'consultant.md')
+#: Консультант (решение владельца 09.11): читает документацию установки, пишет только в рабочую папку, веба нет.
+CONSULTANT_TOOLS = {'list_dir', 'get_file_info', 'read_file', 'read_binary_file', 'search_files', 'write_file',
+                    'run_python', 'run_shell_command', 'load_skill', 'get_alive_parent_id', 'send_message',
+                    'finish_task'}
+#: Пишущие команды safe_shell — консультанту не даются (документацию он не меняет).
+WRITING_COMMANDS = ('sed', 'mv', 'cp', 'rm', 'mkdir', 'patch')
+
+
+class ConsultantRoleTest(RolesStandCase):
+    TABLE = {MODULE: {'critical': True}, BASIC_TOOLS: {'critical': True}}
+
+    def role(self):
+        with open(CONSULTANT, encoding='utf-8') as stream:
+            return self.code('rolefile').parse(self.code('state').CTX, stream.read())
+
+    def rights(self):
+        return {right['tool']: right for right in self.role().tools}
+
+    async def test_header_and_tools(self):
+        role = self.role()
+        self.assertEqual(role.name, 'consultant')
+        self.assertEqual(set(role.description), {'ru', 'en'})
+        self.assertEqual(set(self.rights()), CONSULTANT_TOOLS)
+        self.assertFalse(set(self.rights()) & {'fetch', 'web_search', 'open', 'run_python_full',
+                                               'run_shell_command_full', 'create_agent'}, 'веба и настоящих дверей нет')
+
+    async def test_every_constraint_is_a_tree_of_the_kernel(self):
+        rules = self.kernel.rules
+        for right in self.role().tools:
+            for name, argument in right.get('arguments', {}).items():
+                with self.subTest(tool=right['tool'], argument=name):
+                    if any(prefix in argument['constraint'] for prefix in FOREIGN_ASSERTIONS):
+                        continue
+                    tree = rules.kernel_parse_assertion_tree_non_atomic(argument['constraint'], format='yaml',
+                                                                        strict=True)
+                    self.assertEqual(tree.issues, (), f'{right["tool"]}.{name}: {tree.issues}')
+
+    async def test_docs_are_read_only_and_writing_stays_in_the_working_folder(self):
+        rights = self.rights()
+        for tool in ('list_dir', 'read_file', 'search_files'):
+            self.assertIn('{{global.kernel_local_launch_dir}}/docs_ru', rights[tool]['arguments']['path']['constraint'], tool)
+        write = rights['write_file']['arguments']['path']['constraint']
+        self.assertNotIn('kernel_local_launch_dir', write, 'запись — только рабочая папка')
+        commands = rights['run_shell_command']['arguments']['commands']['constraint']
+        for command in WRITING_COMMANDS:
+            self.assertNotIn(f'"{command}"', commands, command)
+            self.assertNotIn(f' {command},', commands, command)
+        for door in ('run_python', 'run_shell_command'):
+            paths = rights[door]['arguments']['paths']['constraint']
+            self.assertIn('kernel_local_launch_dir', paths, door)
+
+    async def test_asks_only_its_creator(self):
+        target = self.rights()['send_message']['arguments']['target_activity_id']['constraint']
+        self.assertIn('activity.is_nearest_parent_agent_of_caller', target)
+
+
 SKILL_AUTHOR = os.path.join(SOURCE_DIR, '.roles', 'skill_author.md')
 #: Обязательные строки мира (ТЗ контракта вызова §6, решения владельца 03.11) — проза ролей, пробелы схлопнуты.
 END_OF_TURN = ('A reply of yours without a tool call ends your turn: you sleep until a new message comes. To an agent '

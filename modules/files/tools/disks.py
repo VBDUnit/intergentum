@@ -65,7 +65,7 @@ async def _create(name, size, sort, owner, cluster, encryption, children_visible
             visible=as_bool('visible', visible) if visible is not None else True,
             save_policy=as_choice('save_policy', save_policy, vdisks.SAVE_POLICIES) if save_policy is not None
             else 'none', shading=shading,
-            dump_path=(await pathing.locate_async(dump_path, pathing.NEW, 'dump_path')).path if dump_path else None,
+            dump_path=(await pathing.locate_async(dump_path, pathing.NEW)).path if dump_path else None,
             in_snapshot=as_choice('in_snapshot', in_snapshot, vdisks.IN_SNAPSHOT) if in_snapshot is not None
             else 'no')
         if sort == vdisks.GLOBAL:                       # глобальные создаёт головной процесс; здесь — подключение
@@ -228,7 +228,7 @@ async def dump_virtual_disk(name, image_path, decrypt=None, compress=None, encry
     """Образ своего (видимого) диска в файл: формат по расширению или явно; шифрование — `vdisk_images`."""
     owner = _owner()
     volume = _find(name, owner)
-    target = (await pathing.locate_async(image_path, pathing.NEW, 'image_path')).path
+    target = (await pathing.locate_async(image_path, pathing.NEW)).path
     decrypt = as_bool('decrypt', decrypt) if decrypt is not None else state.SETTINGS.vdisks.dump_decrypt
     try:
         image_format = vdisk_images.format_of(target, format)
@@ -253,7 +253,7 @@ async def mount_virtual_disk(image_path, name, encryption_key=None):
         existing = vdisks.by_name(name)
         if existing is not None and existing.owner == owner:
             return texts.text('vdisk_mounted', name=existing.name, size=vdisks.human_size(existing.size))
-    source = (await pathing.locate_async(image_path, pathing.EXISTING, 'image_path')).path
+    source = (await pathing.locate_async(image_path, pathing.EXISTING)).path
     data = await vdisk_images.read(source)
     try:
         volume = await vdisk_images.mount(data, name, sort=vdisks.PRIVATE, owner=owner, key=encryption_key)

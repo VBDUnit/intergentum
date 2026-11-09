@@ -70,6 +70,16 @@ class IntegrityCheckerTest(ModulesContractCase):
         self.assertEqual(kernel.globals.kernel_global_get_atomic('kernel_hash'), kernel.code_hash)
         self.assertEqual(kernel.globals.kernel_global_get_atomic('kernel_local_environment'), kernel.environment)
 
+    def test_the_launch_folder_is_a_kernel_global(self):
+        """Решение владельца 09.11 (письмо сессии ролей): папка, откуда запущена система, — та, где лежат `kernel/`,
+        `modules/`, `docs_ru/`; ставит ядро при старте, читают права (`{{global.kernel_local_launch_dir}}`)."""
+        from kernel.launch_config import system_root
+        kernel = self.make_modules_kernel()
+        value = kernel.globals.kernel_global_get_atomic('kernel_local_launch_dir')
+        self.assertEqual(value, system_root())
+        self.assertTrue(os.path.isabs(value))
+        self.assertTrue(world.isdir(os.path.join(value, 'kernel')))
+
     def test_module_hashes_for_the_frame_header(self):
         kernel = self.make_modules_kernel()
         listing = hash_tool.compute(MODULE_FOLDER)

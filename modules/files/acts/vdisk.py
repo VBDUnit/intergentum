@@ -390,8 +390,16 @@ def _talon_operation(operation, volume, talon, args, quarantine):
     return None
 
 
-def volume_fs(address, args, quarantine):
-    """Файловая операция над томом по адресу обёртки (`args` — аргументы акта ядра; путь — первый)."""
+def _make_parents(fs, address):
+    """Недостающие папки пути на томе (адрес обёртки — путь файла или назначения переноса); есть — ничего."""
+    folder = vdisk_address.decode(address)[2].rsplit('/', 1)[0]
+    if folder:
+        fs.makedirs(folder)
+
+
+def volume_fs(address, args, quarantine, parents=None):
+    """Файловая операция над томом по адресу обёртки (`args` — аргументы акта ядра; путь — первый). `parents` —
+    позиция аргумента-адреса, чьи недостающие папки создать перед операцией (решение обёртки), либо `None`."""
     vdisk_host.install()
     operation, volume, inner = vdisk_address.decode(address)
     path = inner
@@ -408,6 +416,8 @@ def volume_fs(address, args, quarantine):
                                                         bool(_arg(args, 2, False))))
         if operation == 'watch_begin':
             return _watch_begin(fs, disk, inner, _arg(args, 1, False), _arg(args, 2, False), quarantine)
+        if parents is not None:
+            _make_parents(fs, args[parents])
         return _operate(fs, operation, inner, args, path)
     except vbdisk_errors.VBDiskError as error:
         raise _translated(error, path) from None

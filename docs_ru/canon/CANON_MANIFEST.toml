@@ -19,7 +19,7 @@
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "cad0bfb91ba6c387b7cfdd3bb3561f16"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "4617c9b6eead18cf1700d94e9c6cb961"
 "docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "02c95c8c72dd6e68463b7e3833728b04"
-"docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "2dff54f7caedbe33f7926e4be4caaff7"
+"docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "36e14ba0769b61e711496866cfa4820f"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "8f199e9a8348104ca0ebbc11d7660927"
@@ -1186,4 +1186,9 @@ files = 158
 [[history]]
 date = "2026-11-09"
 verdict = "v26.187: GUI — user_confirmed делается без замены на ask_operator и без галок «всегда разрешать / запрещать» (решение владельца 09.11): can_run_sync всегда «нет», причина отказа словами, ask_user_answer снят из 120; документы — пакет Office узнаётся по объявлению типов [Content_Types].xml, а не по порядку записей и именам папок (09.11, код в main)"
+files = 158
+
+[[history]]
+date = "2026-11-09"
+verdict = "v26.188: таймаут тула не идёт, пока идёт проверка перед запуском (решение владельца 09.11, код в main: стадия STAGE_CHECKING пропускается тикером)"
 files = 158

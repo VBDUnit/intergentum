@@ -3,8 +3,8 @@
 """Тулы записи без правки по тексту (арх §7, группа `file_writing`): `write_file`, `create_file`, `append_to_file`,
 `edit_markdown_section`, `append_markdown_section`, `create_directory`, `move_file`, `copy_file`, `delete_file`.
 
-Пишущие по существующему путь не подставляют (вид `EXISTING`), новые пути — только с существующей родительской
-папкой (вид `NEW`). Запись — в кодировке файла с его BOM и переводами строк (канон кодировок), новые файлы — по
+Пишущие по существующему путь не подставляют (вид `EXISTING`); у нового пути (вид `NEW`) родителя тул не проверяет —
+недостающие папки создаёт акт записи модуля по настройке `[write].create_parents`, иначе отвечает мир. Запись — в кодировке файла с его BOM и переводами строк (канон кодировок), новые файлы — по
 `[encoding]`. Проверка штампа `expect` и запись — под замком файла модуля: окна «проверил, потом записал» нет.
 Ответ — отчёт: что изменилось и фрагмент вокруг правки с номерами строк.
 
@@ -32,10 +32,9 @@ def _line_count(text):
 async def write_file(path, text=None, content=None, expect=None, encoding=None, format=None):
     form = as_format(format)
     text = await _new_text(text, content)
-    located = await pathing.locate_async(path, pathing.NEW_WITH_PARENTS, 'path')
+    located = await pathing.locate_async(path, pathing.NEW)
     target = located.path
     async with locked(target):
-        await textfile.make_parent(located)
         found = await textfile.info(target)
         textfile.check_expect(target, found, expect)
         if found is not None and found.is_dir:
@@ -49,8 +48,7 @@ async def write_file(path, text=None, content=None, expect=None, encoding=None, 
             written = await textfile.info(target)
             return data_answer(located, stamp=textfile.stamp(written, target), size=written.size,
                                modified=textfile.moment(written.modified))
-    return joined(textfile.parent_note(located), texts.text('written', path=target, lines=_line_count(text), size=len(data),
-                                                   codec=codec))
+    return texts.text('written', path=target, lines=_line_count(text), size=len(data), codec=codec)
 
 
 async def _new_text(text, content):
@@ -76,7 +74,7 @@ async def _new_text(text, content):
 
 
 async def create_file(path, text, encoding=None):
-    located = await pathing.locate_async(path, pathing.NEW, 'path')
+    located = await pathing.locate_async(path, pathing.NEW)
     target = located.path
     data, codec = textfile.encoded(text, None, encoding)
     try:
@@ -91,7 +89,7 @@ async def create_file(path, text, encoding=None):
 async def append_to_file(path, line, expect=None, encoding=None):
     """Строка в конец файла: последняя строка без перевода — сначала перевод в стиле файла. Файл в потолке текста —
     отчёт фрагментом с номерами; больше — числами (дописать можно и в огромный журнал)."""
-    located = await pathing.locate_async(path, pathing.EXISTING, 'path')
+    located = await pathing.locate_async(path, pathing.EXISTING)
     target = located.path
     async with locked(target):
         found = await textfile.info(target)
@@ -117,7 +115,7 @@ async def append_to_file(path, line, expect=None, encoding=None):
 # --- разделы markdown ---
 
 async def _edit_section(path, section, text, expect, encoding, *, append):
-    located = await pathing.locate_async(path, pathing.EXISTING, 'path')
+    located = await pathing.locate_async(path, pathing.EXISTING)
     target = located.path
     async with locked(target):
         found = await textfile.info(target)
@@ -179,8 +177,8 @@ async def create_directory(path):
 
 async def _pair(source, destination):
     """Источник (существующий, без подстановки) и цель (новая, родитель есть); папку внутрь себя — отказ."""
-    origin = (await pathing.locate_async(source, pathing.EXISTING, 'source')).path
-    target = (await pathing.locate_async(destination, pathing.NEW, 'destination')).path
+    origin = (await pathing.locate_async(source, pathing.EXISTING)).path
+    target = (await pathing.locate_async(destination, pathing.NEW)).path
     if pathing.inside(target, origin):
         if pathing.inside(origin, target):
             raise refuse('same_path', path=origin)
@@ -273,7 +271,7 @@ async def delete_file(path, recursive=None):
     target = await pathing.canonical_async(path)
     if RESTARTED.get() and await textfile.link_info(target) is None:
         return texts.text('deleted_file', path=target)
-    target = (await pathing.locate_async(path, pathing.EXISTING, 'path')).path
+    target = (await pathing.locate_async(path, pathing.EXISTING)).path
     await pathing.guard_tree_async(target)
     async with locked(target):
         found = await textfile.info(target)
@@ -309,11 +307,10 @@ def _section():
 def descriptors():
     path = argument('path', PATH_RU, PATH_EN)
     return (
-        tool(write_file, GROUP_WRITING, 'Перезаписать текстовый файл целиком (нет — создать, с недостающими '
-             'папками пути). Существующий пишется в своей кодировке, с его BOM и переводами строк. Для правки куска '
-             '— edit_file.',
-             'Overwrite a whole text file (create it when missing, together with missing folders of the path). An '
-             'existing file keeps its encoding, BOM and line breaks. To change a piece — edit_file.',
+        tool(write_file, GROUP_WRITING, 'Перезаписать текстовый файл целиком (нет — создать). Существующий пишется в '
+             'своей кодировке, с его BOM и переводами строк. Для правки куска — edit_file.',
+             'Overwrite a whole text file (create it when missing). An existing file keeps its encoding, BOM and line '
+             'breaks. To change a piece — edit_file.',
              (path, argument('text', 'новое содержимое (или content)', 'new content (or content)', optional=True),
               argument('content', 'или новое содержимое одним чанком: текстовым либо байтами UTF-8',
                        'or the new content as one chunk: a text chunk or UTF-8 bytes', optional=True, kind='chunks'),

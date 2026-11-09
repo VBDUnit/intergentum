@@ -135,7 +135,7 @@ async def edit_file(path, old_text, new_text, replace_all=None, expected_count=N
         raise refuse('edit_old_empty')
     every = as_bool('replace_all', replace_all) if replace_all is not None else False
     count = as_int('expected_count', expected_count, low=1) if expected_count is not None else None
-    target_path = (await pathing.locate_async(path, pathing.EXISTING, 'path')).path
+    target_path = (await pathing.locate_async(path, pathing.EXISTING)).path
     async with locked(target_path):
         target = await _read_target(target_path, encoding, expect)
         result = await run_blocking(functools.partial(patchlib.str_replace, replace_all=every, expected=count,
@@ -151,7 +151,7 @@ async def replace_lines(path, from_line, to_line, text, dry_run=None, expect=Non
     dry = as_bool('dry_run', dry_run) if dry_run is not None else False
     first = as_int('from_line', from_line, low=1)
     last = as_int('to_line', to_line, low=first)
-    target_path = (await pathing.locate_async(path, pathing.EXISTING, 'path')).path
+    target_path = (await pathing.locate_async(path, pathing.EXISTING)).path
     async with locked(target_path):
         target = await _read_target(target_path, encoding, expect)
         lines = textfile.split_lines(target.decoded.text)
@@ -177,7 +177,7 @@ async def replace_lines(path, from_line, to_line, text, dry_run=None, expect=Non
 
 async def apply_diff(path, diff, dry_run=None, expect=None, encoding=None):
     dry = as_bool('dry_run', dry_run) if dry_run is not None else False
-    target_path = (await pathing.locate_async(path, pathing.EXISTING, 'path')).path
+    target_path = (await pathing.locate_async(path, pathing.EXISTING)).path
     patch = patchlib.parse(str(diff), 'search-replace', path=target_path)
     if patch.errors:
         return patchlib.apply(patch, {target_path: None}).message
@@ -212,7 +212,7 @@ def patch_target_texts(parsed, base):
 async def _patch_target(base, path, flags, mode):
     """Путь из патча → канонический путь цели; без нечёткого попадания (вид `EXISTING` / `NEW`). Права на цели
     проверяет распознаватель до запуска — утверждением `patch.each_target` на аргументе `patch` (арх §11)."""
-    return (await pathing.locate_async(patch_target_text(base, path, flags), mode, None)).path
+    return (await pathing.locate_async(patch_target_text(base, path, flags), mode)).path
 
 
 async def apply_patch(patch, strip=None, base=None, fuzz=None, dry_run=None, expect=None, diff=None, input=None):
@@ -258,7 +258,7 @@ async def insert_into_file(path, after_line=None, text=None, expect=None, encodi
     if where_text is None or body is None:
         raise refuse('insert_args')
     where = as_int('after_line', where_text, low=0)
-    target_path = (await pathing.locate_async(path, pathing.EXISTING, 'path')).path
+    target_path = (await pathing.locate_async(path, pathing.EXISTING)).path
     async with locked(target_path):
         target = await _read_target(target_path, encoding, expect)
         total = len(textfile.split_lines(target.decoded.text))

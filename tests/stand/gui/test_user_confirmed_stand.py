@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Стенд модуля gui: утверждение `user_confirmed` (арх gui §11, v26.187; решения владельца 09.11) и ответ `ask_user`
+только из окна.
+
+Проверяемый тул — `set_attention` с функцией-проверкой, которая, как распознаватель, гоняет дерево с
+`user_confirmed` асинхронно до тела. Вопрос — дочерний `ask_user` проверяемого; отвечает окно командой
+`send_message` (как кнопка вида). Проверяется: «да» → тело запущено; «нет» и непонятный ответ → отказ с причиной
+словами; агент ответить за человека не может; окна нет → отказ сразу; два узла одного вызова — один вопрос; снос
+проверяемого — вопрос уходит сам; снос вопроса — отказ «снят»; разбор ответов по наборам слов."""
+import importlib
+import unittest
+
+from kernel.entities.activity import ToolLaunchParams
+from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
+from kernel.rules import CheckContext
+from tests.stand.gui._support import MODULE, as_module
+from tests.stand.gui.test_tool_views_stand import ToolViewsCase
+
+ONE = 'assert = "gui.user_confirmed"'
+TWO = '''assert = "bool.all"
+
+[[inners]]
+assert = "gui.user_confirmed"
+
+[[inners]]
+assert = "gui.user_confirmed"
+'''
+
+
+class ConfirmCase(ToolViewsCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.verdicts = []
+        self.ask_module = importlib.import_module(f'modules.{MODULE}.tools.ask_user')
+        self.confirm_module = importlib.import_module(f'modules.{MODULE}.assertions.user_confirmed')
+        self.saved_quanta = (self.ask_module.QUANTUM_S, self.confirm_module.QUANTUM_S)
+        self.ask_module.QUANTUM_S = self.confirm_module.QUANTUM_S = 0.2
+
+    async def asyncTearDown(self):
+        self.ask_module.QUANTUM_S, self.confirm_module.QUANTUM_S = self.saved_quanta
+        await super().asyncTearDown()
+
+    def checked(self, source=ONE):
+        """`set_attention` от агента с проверкой перед запуском: дерево `source` над значением аргумента."""
+        tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(source, 'toml')
+
+        async def check():
+            verdict = await self.kernel.rules.kernel_check_assertion_tree_async(tree, 'false', CheckContext())
+            self.verdicts.append(verdict)
+            return verdict is True
+
+        with as_module('tester'):
+            return self.kernel.activities.kernel_create_tool_activity_atomic(
+                self.agent_id, ToolLaunchParams('set_attention', (('blink', 'false'),), launch_check=check))
+
+    def asks_of(self, emitter_id):
+        out = []
+        for activity_id in self.kernel.activities.kernel_get_activities_of_tool_atomic('ask_user'):
+            if self.kernel.activities.kernel_get_activity_info_atomic(activity_id).emitter_id == emitter_id:
+                out.append(activity_id)
+        return out
+
+    async def question(self, checked_id):
+        """Дождаться дочернего `ask_user` с вопросом в ленте."""
+        self.assertTrue(await self.wait_for(lambda: len(self.asks_of(checked_id)) == 1, 5), 'вопрос родился')
+        ask = self.asks_of(checked_id)[0]
+        self.assertTrue(await self.wait_for(lambda: self.ask_meta(ask) is not None, 5), 'вопрос лёг в ленту')
+        return ask
+
+    async def answer(self, ask, text):
+        result = await self.result_of('send_message', activity=ask.value, chunks=[{'kind': 'text', 'text': text}])
+        self.assertEqual(result['status'], 'done', result)
+
+    async def verdict(self):
+        self.assertTrue(await self.wait_for(lambda: bool(self.verdicts), 5), 'проверка закончилась')
+        return self.verdicts[-1]
+
+
+class AnswerTest(ConfirmCase):
+    async def test_yes_runs_the_body(self):
+        tool = self.checked()
+        ask = await self.question(tool)
+        meta = self.ask_meta(ask)
+        self.assertIn('set_attention', meta['question'])
+        self.assertIn('blink = false', meta['question'])
+        self.assertEqual(len(meta['variants']), 2)
+        await self.answer(ask, meta['variants'][0])
+        self.assertIs(await self.verdict(), True)
+        await self.wait_gone(self.kernel, tool)
+
+    async def test_no_and_unclear_are_refusals_in_words(self):
+        tool = self.checked()
+        ask = await self.question(tool)
+        await self.answer(ask, 'Нет!')
+        verdict = await self.verdict()
+        self.assertIsNot(verdict, True)
+        self.assertTrue('не разрешил' in str(verdict) or 'did not allow' in str(verdict), verdict)
+        await self.wait_gone(self.kernel, tool)
+
+        tool = self.checked()
+        ask = await self.question(tool)
+        await self.answer(ask, 'может быть')
+        self.assertTrue(await self.wait_for(lambda: len(self.verdicts) == 2, 5))
+        self.assertTrue('непонятно' in str(self.verdicts[-1]) or 'unclearly' in str(self.verdicts[-1]),
+                        self.verdicts[-1])
+
+    async def test_an_agent_cannot_answer_for_the_human(self):
+        tool = self.checked()
+        ask = await self.question(tool)
+        with as_module('tester'):
+            self.kernel.activities.kernel_add_message_atomic(ask, Message((TextChunk('да'),), author=self.agent_id))
+        await self.wait_for(lambda: bool(self.verdicts), 1)
+        self.assertEqual(self.verdicts, [], 'ответ агента не принят')
+        await self.answer(ask, 'да')
+        self.assertIs(await self.verdict(), True)
+
+    async def test_two_nodes_of_one_call_ask_once(self):
+        tool = self.checked(TWO)
+        ask = await self.question(tool)
+        await self.answer(ask, 'ok')
+        self.assertIs(await self.verdict(), True)
+        await self.wait_gone(self.kernel, tool)
+        self.assertEqual(self.asks_of(tool), [])
+
+
+class NoOneTest(ConfirmCase):
+    async def test_no_window_is_an_immediate_refusal(self):
+        server = next(server for _id, server in self.state.SERVERS.snapshot())
+        server.broadcaster.connected = lambda: False
+        try:
+            tool = self.checked()
+            verdict = await self.verdict()
+        finally:
+            del server.broadcaster.connected
+        self.assertTrue('некого' in str(verdict) or 'no one to ask' in str(verdict), verdict)
+        self.assertEqual(self.asks_of(tool), [], 'вопрос не рождался')
+
+    async def test_deleting_the_checked_tool_withdraws_the_question(self):
+        tool = self.checked()
+        ask = await self.question(tool)
+        await self.kernel.activities.kernel_delete_activity_async(tool)
+        await self.wait_gone(self.kernel, ask)
+
+    async def test_deleting_the_question_is_a_refusal(self):
+        tool = self.checked()
+        ask = await self.question(tool)
+        await self.kernel.activities.kernel_delete_activity_async(ask)
+        verdict = await self.verdict()
+        self.assertTrue('снят' in str(verdict) or 'withdrawn' in str(verdict), verdict)
+
+
+class WordsTest(unittest.TestCase):
+    def test_yes_no_and_unclear(self):
+        answers = importlib.import_module('modules.gui.assertions.answers')
+        for text in ('Разрешить', 'да', 'ДА!', 'ok', 'Okay 👍', 'yes, go', '+', '1', 'Ок, давай', 'Allow'):
+            self.assertEqual(answers.classify(text), answers.YES, text)
+        for text in ('Запретить', 'нет', 'No.', 'не разрешаю', 'not ok', '-', '0', 'Deny', 'неа, стоп'):
+            self.assertEqual(answers.classify(text), answers.NO, text)
+        for text in ('', 'может быть', 'да нет', 'не знаю', '🤔'):
+            self.assertIsNone(answers.classify(text), text)

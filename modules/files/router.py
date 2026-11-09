@@ -10,6 +10,10 @@
 `[real_fs].deny_real`, `[safety].deny_dot_write` у пишущих) → тело затеняющего (`acts/shadow.py`), которое зовёт
 ОРИГИНАЛ ядра целиком — с его обёрткой (защита своп-файлов и файлов под блоками-ссылками цела).
 
+Тело всегда получает перед аргументами акта один аргумент обёртки — `parents`: позицию пути, чьи недостающие папки
+создать (запись, дописывание, потоковая запись, путь назначения переноса; настройка `[write].create_parents`), либо
+`None` (`parents_of`; ТЗ `TZ_files_one_door.md` §3). Решает обёртка, создаёт тело — папка это внешний мир.
+
 Для вызывающего всё это — один неделимый акт. Путь, который не разобрать (относительный, не строка, «опасный» для
 очистки), идёт оригиналу как есть — ядро ответит само. Акты без путей (по талону сессии или потока, перечень носителей)
 идут оригиналу без разбора, кроме шагов по меченым талонам модуля (потоки записи лентовых точек — `feed_stream`, обход
@@ -100,6 +104,10 @@ ASYNC_ONLY = frozenset((
     act_names.FS_BINARY_STREAM_READ_FINISH_ACT_NAME, act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME,
     act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME, act_names.FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME,
 ))
+#: Операции, создающие файл по пути, → позиция аргумента-пути, чьи недостающие папки создаёт тело (настройка
+#: `[write].create_parents`; ТЗ `TZ_files_one_door.md` §3): запись, дописывание, потоковая запись — путь файла;
+#: перенос — путь назначения. Копирование идёт записью; `DIR_CREATE` цепочку создаёт и так.
+PARENTS = {WRITE: 0, APPEND: 0, STREAM_WRITE: 0, RENAME: 1}
 #: Значения по умолчанию необязательных аргументов актов ядра (сигнатуры тел `kernel/acts/builtin/fs`).
 DEFAULT_WINDOW_LENGTH = None
 DEFAULT_PROBE_COUNT = 512
@@ -418,6 +426,19 @@ async def _rename_async(targets):
 
 # --- обёртки ---
 
+def parents_of(spec, args, targets):
+    """Политика (внутренняя среда, мир не трогает): позиция аргумента-пути, чьи недостающие папки тело создаст
+    перед операцией, либо `None`. Неразобранный путь (относительный, «опасный») идёт оригиналу как есть — папок под
+    него не создаём: ответит ядро."""
+    position = PARENTS.get(spec[0])
+    if position is None or position >= len(args) or not state.SETTINGS.write.create_parents:
+        return None
+    target = targets[spec[1].index(position)]
+    if target.clean is None and target.volume is None:
+        return None
+    return position
+
+
 def _route(spec, args):
     """Цели путей акта и решение: (ветка, цели, аргументы для тела). Ветки: `feed`, `real`, `mixed`."""
     targets = []
@@ -451,7 +472,7 @@ def _shown(error, targets):
 
 def _volume_call(call_body, spec, args, targets):
     try:
-        value = call_body(*_volume_args(spec, args, targets))
+        value = call_body(parents_of(spec, args, targets), *_volume_args(spec, args, targets))
     except OSError as error:
         raise _shown(error, targets) from None
     return _volume_done(spec[0], args, targets, value)
@@ -459,7 +480,7 @@ def _volume_call(call_body, spec, args, targets):
 
 async def _volume_call_async(call_body, spec, args, targets):
     try:
-        value = await call_body(*_volume_args(spec, args, targets))
+        value = await call_body(parents_of(spec, args, targets), *_volume_args(spec, args, targets))
     except OSError as error:
         raise _shown(error, targets) from None
     return _volume_done(spec[0], args, targets, value)
@@ -561,9 +582,9 @@ def make_wrapper(name):
                 step = _step_args(base, args)
                 if step is None:
                     _gate_pass(base)
-                    return await call_body(*args)
+                    return await call_body(None, *args)
                 body_args, watch = step
-                value = await call_body(*body_args)
+                value = await call_body(None, *body_args)
                 return vdisk_watch.shown(watch, value) if watch is not None else value
             return stepping_async
 
@@ -571,9 +592,9 @@ def make_wrapper(name):
             step = _step_args(base, args)
             if step is None:
                 _gate_pass(base)
-                return call_body(*args)
+                return call_body(None, *args)
             body_args, watch = step
-            value = call_body(*body_args)
+            value = call_body(None, *body_args)
             return vdisk_watch.shown(watch, value) if watch is not None else value
         return stepping
     if base in PASS_THROUGH:
@@ -582,12 +603,12 @@ def make_wrapper(name):
                 if base in FEED_STREAM_STEPS and args and feed_stream.is_marked(args[0]):
                     return _feed_stream_step(base, args)
                 _gate_pass(base)
-                return await call_body(*args)
+                return await call_body(None, *args)
             return passing_async
 
         def passing(*args, call_body, raise_external_touched):
             _gate_pass(base)
-            return call_body(*args)
+            return call_body(None, *args)
         return passing
     spec = SPECS[base]
     operation = spec[0]
@@ -605,9 +626,9 @@ def make_wrapper(name):
                 gate_real(target, _mutating(spec, args))
             parent = _parent_of_points(operation, targets)
             if parent is None:
-                return await call_body(*body_args)
+                return await call_body(parents_of(spec, args, targets), *body_args)
             try:
-                value = await call_body(*body_args)
+                value = await call_body(None, *body_args)
             except FileNotFoundError:
                 return _merge_parent(operation, parent, None, True)
             return _merge_parent(operation, parent, value, (operation == EXISTS and value is False)
@@ -626,9 +647,9 @@ def make_wrapper(name):
             gate_real(target, _mutating(spec, args))
         parent = _parent_of_points(operation, targets)
         if parent is None:
-            return call_body(*body_args)
+            return call_body(parents_of(spec, args, targets), *body_args)
         try:
-            value = call_body(*body_args)
+            value = call_body(None, *body_args)
         except FileNotFoundError:
             return _merge_parent(operation, parent, None, True)
         return _merge_parent(operation, parent, value, (operation == EXISTS and value is False)

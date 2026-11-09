@@ -127,7 +127,7 @@ CASES = {
     ('*', 'question'): (['Какой формат?', 'Файл 1992 строк — делить?', 'x' * 1992, 'а\nб', '?'],
                         ['', 'x' * 1993, 'x' * 19920, LONG, 'y' * 5000]),
     # Раскладка 05.11: консьерж создаёт роли из явного списка (worker, reviewer, skill_author, верхи исследования).
-    ('concierge', 'role'): (['worker', 'reviewer', 'skill_author', 'universal_access.research.tiny',
+    ('concierge', 'role'): (['worker', 'reviewer', 'skill_author', 'consultant', 'universal_access.research.tiny',
                              'universal_access.research.medium', 'universal_access.research.large', 'Worker'],
                             ['concierge', 'CONCIERGE', 'documents.operator', 'images.operator',
                              'universal_access.research.large.searcher', '/home/x/modules/roles/.roles/concierge.md',
@@ -250,7 +250,9 @@ KNOWN_WIDE = {'read_file_lines', 'insert_into_file', 'image_watermark', 'create_
               'plot_stat', 'plot_chart', 'generate_qr', 'create_agent_room', 'create_agent_extended', 'edit_file',
               'search_files',
               # Сигнатура — решение владельца 04.11 (ТЗ «Порядок 04.11» §1): один тул вместо трёх.
-              'list_dir'}
+              'list_dir',
+              # Аргумент `language` (скачивание как браузер) — решения владельца 07.11 и 09.11.
+              'fetch', 'open'}
 #: Сверх потолка — до правки своим модулем (письмо головной сессии 03.11).
 OVER_LIMIT_PENDING = {'image_draw_text': 'письмо модулю картинок 03.11'}
 
@@ -353,6 +355,50 @@ class StockRightsTest(SnapshotsAsyncContractCase):
             found = self.kernel.tools.kernel_find_tool_atomic(name, False)
         self.assertIsNotNone(found, f'право на тул «{name}», которого нет в системе')
         return found[0]
+
+    async def test_consultant_reads_docs_and_writes_only_the_working_folder(self):
+        """Консультант (решение владельца 09.11): документация системы — только чтение, запись — рабочая папка;
+        двери — тот же раздел. Деревья тулов файлов целиком проверяет стенд навыков (`files-read`, `files`), здесь —
+        то, что у консультанта своё: граница путей, строка `paths`, команды, фасады. Папку системы ставит ядро —
+        глобальная `kernel_local_launch_dir` (письмо головной 09.11); примеры строятся от неё, включая склейку
+        с другими разделителями и `..`."""
+        with as_module('tester'):
+            system = self.kernel.globals.kernel_global_get_atomic('kernel_local_launch_dir')
+        self.assertTrue(os.path.isdir(os.path.join(system, 'docs_ru')), system)
+        with open(os.path.join(ROOT, 'modules', 'roles', '.roles', 'consultant.md'), encoding='utf-8') as stream:
+            rights = {right['tool']: right['arguments']
+                      for right in loads(stream.read().split('\n---', 1)[0][3:])[0]['tools']}
+        work = self.workdir
+        cases = {
+            ('read_file', 'path'): ([f'{work}/a.txt', 'notes', f'{system}/docs_ru/canon/x.md', f'{system}/docs_eng/a.md',
+                                     f'{system}/docs_ru/./canon//x.md'],
+                                    [f'{system}/modules/x.py', f'{system}/docs_ru/../modules/x.py', '/etc/passwd',
+                                     f'{system}/docs_rux/a.md', '']),
+            ('search_files', 'path'): ([work, f'{system}/docs_ru', f'{system}/docs_ru/canon', 'notes', f'{system}/docs_eng'],
+                                       [system, f'{system}/modules', '/etc', '..', '']),
+            ('write_file', 'path'): ([f'{work}/answer.md', 'answer.md', 'notes/a.md', f'{work}/x/y.md', 'a.txt'],
+                                     [f'{system}/docs_ru/a.md', f'{system}/docs_ru/canon/x.md', '/etc/x', '../x.md', '']),
+            ('run_shell_command', 'paths'): ([f'{system}/docs_ru r', f'{system}/docs_eng r', 'out rw', 'notes w',
+                                              f'{system}/docs_ru r\nout rw'],
+                                             [f'{system}/docs_ru w', f'{system}/docs_ru rw', f'{system}/modules r',
+                                              '/etc r', f'{system}/docs_ru r\n/etc r']),
+            ('run_python', 'paths'): ([f'{system}/docs_ru r', 'out rw', 'a.txt r', f'{system}/docs_eng/x r', 'x w'],
+                                      [f'{system}/docs_ru rw', f'{system} r', '../x r', 'out x', '']),
+            ('run_shell_command', 'commands'): (['grep', 'grep, find', 'cat,head,tail', 'GREP', ''],
+                                                ['rm', 'sed', 'grep, rm', 'mv', 'patch']),
+            ('run_python', 'packages'): (['Documents', 'documents', 'Documents;', '', 'DOCUMENTS'],
+                                         ['Pillow', 'Documents; Pillow', 'x', 'ThreeD', 'PyAV']),
+        }
+        problems = []
+        for (tool, argument), (accept, reject) in cases.items():
+            text = rights[tool][argument]['constraint']
+            with as_module('tester'):
+                tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(text, 'yaml', strict=True)
+            for sample, want in [(item, True) for item in accept] + [(item, False) for item in reject]:
+                got = await self.check(tree, sample)
+                if (got is True) != want:
+                    problems.append(f'{tool}.{argument}: {sample!r} → {"пропущено" if got is True else got}')
+        self.assertEqual(problems, [], '\n'.join(problems))
 
     async def test_tools_have_few_arguments(self):
         """Решение владельца 03.11: у тула не больше 10 аргументов (модель путается в длинных схемах, а каждому

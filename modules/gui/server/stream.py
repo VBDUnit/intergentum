@@ -261,6 +261,10 @@ class Broadcaster:
         for _, block in sorted(session.results.snapshot(), key=lambda pair: pair[0]):
             self.send_personal(session, block)
 
+    def connected(self):
+        """Есть ли подключённое окно (живой поток) — спросить человека есть у кого (утверждение `user_confirmed`)."""
+        return len(self._streams) > 0
+
     def detach(self, session, outbox):
         self._streams.try_remove(outbox)
         if session.outbox is outbox:

@@ -5,6 +5,7 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+import dataclasses
 import importlib
 import os
 
@@ -49,29 +50,29 @@ class WriteTest(ToolsCase):
         self.assertIn(stamp, stale)
         self.assertEqual(self.read('s.txt'), b'two\n')
 
-    async def test_missing_parent_is_refused_with_similar(self):
-        self.put('documents/x.txt', 'x')
-        answer = await self.call('create_file', path=self.rel('documets/y.txt'), text='y')
-        self.assertIn('documents', answer)
-        self.assertFalse(os.path.exists(os.path.join(self.workspace, self.rel('documets'))))
+    async def test_every_creating_tool_gets_missing_folders_from_the_act(self):
+        """Папки создаёт акт записи модуля (ТЗ `TZ_files_one_door.md` §3) — значит, у всех создающих тулов сразу."""
+        for tool, name in (('write_file', 'w'), ('create_file', 'c')):
+            answer = await self.call(tool, path=self.rel(f'research/{name}/vienna/plan.md'), text='# plan\n')
+            self.assertEqual(self.read(f'research/{name}/vienna/plan.md'), b'# plan\n', answer)
+        self.put('src.txt', 'moved')
+        await self.call('move_file', source=self.rel('src.txt'), destination=self.rel('moved/deep/dst.txt'))
+        self.assertEqual(self.read('moved/deep/dst.txt'), b'moved')
 
-    async def test_write_file_creates_missing_folders(self):
-        answer = await self.call('write_file', path=self.rel('research/vienna/plan.md'), text='# plan\n')
-        self.assertEqual(self.read('research/vienna/plan.md'), b'# plan\n')
-        self.assertIn('research/vienna', answer)
-        again = await self.call('write_file', path=self.rel('research/vienna/plan.md'), text='# plan 2\n')
-        self.assertNotIn('\n', again.strip())            # папка уже есть — квитанция одной строкой
+    async def test_switched_off_missing_folder_is_the_error_of_the_world(self):
+        state = importlib.import_module('modules.files.state')
+        before = state.SETTINGS
+        state.SETTINGS = dataclasses.replace(before, write=dataclasses.replace(before.write, create_parents=False))
+        self.addCleanup(setattr, state, 'SETTINGS', before)
+        answer = await self.call('write_file', path=self.rel('nowhere/plan.md'), text='# plan\n')
+        self.assertIn('nowhere', answer)
+        self.assertFalse(os.path.exists(os.path.join(self.workspace, self.rel('nowhere'))))
 
-    async def test_folder_without_right_is_not_created(self):
-        from modules.files.tools import paths as pathing
-        original = pathing.allowed_by_rights
-        pathing.allowed_by_rights = lambda argument, value: not value.rstrip('/').endswith('secret')
-        try:
-            answer = await self.call('write_file', path=self.rel('secret/inner/x.txt'), text='x')
-        finally:
-            pathing.allowed_by_rights = original
-        self.assertIn('secret', answer)
-        self.assertFalse(os.path.exists(os.path.join(self.workspace, self.rel('secret'))))
+    async def test_file_in_place_of_a_folder_is_refused(self):
+        self.put('notes', 'a file, not a folder')
+        answer = await self.call('write_file', path=self.rel('notes/inner/x.txt'), text='x')
+        self.assertIn('notes', answer)
+        self.assertFalse(os.path.isdir(os.path.join(self.workspace, self.rel('notes'))))
 
     async def test_create_refuses_existing(self):
         first = await self.call('create_file', path=self.rel('c.txt'), text='a')

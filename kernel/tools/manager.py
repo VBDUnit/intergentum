@@ -1191,8 +1191,10 @@ class KernelToolManager(KernelSubsystem):
         if self._kernel.globals.kernel_is_world_paused_atomic():
             return
         for execution in self._executions.values_snapshot():
+            # Таймаут — время работы тела: не запущенные циклом, ждущие снятия паузы и проходящие проверку перед
+            # запуском (права, ответ человека) его не тратят (решение владельца 09.11).
             if (execution.timeout == 0 or execution.stop_reason is not None
-                    or execution.stage in (STAGE_WAITING_LOOP, STAGE_WAITING_RESUME)):
+                    or execution.stage in (STAGE_WAITING_LOOP, STAGE_WAITING_RESUME, STAGE_CHECKING)):
                 continue
             execution.elapsed_ticks += 1
             # Счётчик — в тактах тикера; дедлайн — таймаут в секундах, переведённый в такты (1 Гц: такт = секунда).

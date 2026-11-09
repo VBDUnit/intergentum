@@ -87,3 +87,33 @@ class TimeoutsTest(ToolsAsyncContractCase):
         second = self.launch(self.kernel, self.root, 'short')
         await self.wait_gone(self.kernel, second, seconds=5)
         await self.wait_gone(self.kernel, first, seconds=5)
+
+    async def test_the_launch_check_does_not_spend_the_timeout(self):
+        """Решение владельца 09.11 (письмо сессии GUI): таймаут — время работы тела; проверка перед запуском (права,
+        асинхронные утверждения — например, ответ человека) его не тратит."""
+        async def slow_check():
+            await asyncio.sleep(1.6)
+            return True
+
+        async def quick(**kwargs):
+            return 'done'
+
+        self.register(self.kernel, 'checked', quick, default_timeout=1)
+        finished = self.collect(self.kernel, TOOL_FINISHED)
+        activity_id = self.launch(self.kernel, self.root, 'checked', launch_check=slow_check)
+        await self.wait_gone(self.kernel, activity_id, seconds=5)
+        [payload] = [p for p in finished if p.activity_id == activity_id]
+        self.assertIsNone(payload.stop_reason, 'тул не снят по таймауту, пока шла проверка')
+        self.assertEqual(payload.outcome, 'result')
+
+    async def test_the_body_still_has_its_timeout_after_a_long_check(self):
+        async def slow_check():
+            await asyncio.sleep(1.6)
+            return True
+
+        self.register(self.kernel, 'checked', self.waiting, default_timeout=1)
+        finished = self.collect(self.kernel, TOOL_FINISHED)
+        activity_id = self.launch(self.kernel, self.root, 'checked', launch_check=slow_check)
+        await self.wait_gone(self.kernel, activity_id, seconds=6)
+        [payload] = [p for p in finished if p.activity_id == activity_id]
+        self.assertEqual(payload.stop_reason, 'timeout', 'тело само по себе снимается по таймауту')
