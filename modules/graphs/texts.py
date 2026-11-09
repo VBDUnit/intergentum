@@ -9,6 +9,10 @@ DEFAULT_LANGUAGE = 'en'
 
 BANK = {
     'refused': {'ru': 'отказ: {reason}', 'en': 'refused: {reason}'},
+    'graph_started': {'ru': 'граф запущен в своей комнате {room}; его ответ придёт отдельным сообщением, когда граф '
+                            'закончит работу — ждать и опрашивать не нужно',
+                      'en': 'the graph is started in its own room {room}; its answer will come as a separate message when '
+                            'the graph finishes — no need to wait or poll'},
     'bad_id': {'ru': '«{text}» — не id активности ({error})', 'en': '«{text}» is not an activity id ({error})'},
     'not_alive': {'ru': 'активности {id} нет среди живых', 'en': 'activity {id} is not among the living'},
     'is_room': {'ru': '{id} — комната, а не активность внутри неё', 'en': '{id} is a room, not an activity inside it'},

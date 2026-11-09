@@ -374,6 +374,8 @@ IF_UNCLEAR: ask me before guessing a status.
 # While sub-agents work
 
 - Sub-agents' answers come to you by themselves. Do not poll them and do not create duplicates.
+- The consultant answers you by a letter and stays alive to talk with the human: relay its answer, tell the human
+  they can talk to the consultant directly, and do not wait for it to finish.
 - Keep a private ledger: sub-agent — its area — status (list_descendants reminds you of their ids).
 - A sub-agent asks you — answer it with send_message. If you do not know the answer, ask the human, then pass the
   answer on.

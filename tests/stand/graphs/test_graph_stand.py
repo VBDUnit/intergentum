@@ -52,9 +52,24 @@ class GraphTest(GraphsStandCase):
         self.assertEqual(set(self.runs[1]['addresses']), {'self'})
 
     async def test_static_graph_in_own_room(self):
+        """Решения владельца 09.11: `static_graph` фоновый сам — отвечает сразу «запущен», а ответ графа приезжает
+        вызвавшему эскалацией, когда комната умрёт (концепт 110 §7.1; без `run_in_background`)."""
         await self.grant_root('script_node_python_simple')
         outcome = await self.tool(self.root, 'static_graph', (('graph', GRAPH), ('task', 'мир')))
-        self.assertIn('мир!', outcome.text, outcome)
+        self.assertIn('room_', outcome.text, outcome)
+        self.assertNotIn('мир!', outcome.text, 'ответ графа — не ответ тула')
+        arrived = await self.wait_for(lambda: any('мир!' in text for text in self.texts(self.kernel, self.root)), 20)
+        self.assertTrue(arrived, self.texts(self.kernel, self.root))
+
+    async def test_descriptions_have_no_unescaped_keys(self):
+        """Трасса `raleigh` 09.11: `{{self}}` двумя скобками в английском описании `static_graph` сборщик описаний
+        ролей принимал за ключ подстановки, и агент видел «(not available)». Буквальные скобки — тройные."""
+        import re
+        graph = self.code('tools.graph')
+        for descriptor, _body in graph.TOOLS:
+            for language, text in descriptor['description'].items():
+                with self.subTest(tool=descriptor['name'], language=language):
+                    self.assertFalse(re.findall(r'(?<!\{)\{\{(?!\{)[a-z_]', text), text)
 
     async def test_graph_needs_no_rights_of_the_caller_on_its_nodes(self):
         """Решение владельца 03.11: от вызвавшего — только право на сам тул графа; узлы корень создаёт сам, id узлов
