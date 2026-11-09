@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # net: TLS как у браузера (ALPN http/1.1, шифры Chrome)
+area = "modules"                                  # download: как браузер — профиль Chrome, язык, referer, куки, распаковка gzip/deflate, отказ про защиту
 tz = "TZ_download_browser_like_2026-11-09"

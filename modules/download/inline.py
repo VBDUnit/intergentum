@@ -11,12 +11,13 @@
 плашки; меты: `tool_state=true` (отметка собственного результата — для рестарта с очисткой), `source` — адрес;
 `import=network` ставит пересылка по метке тула.
 
-**Транспорт честный** (решения владельца 06.11): тело отдаётся, как прислал сервер, без обрезки по порогу и без
-распаковки; сведения сервера — в мете кусков тела (`content_type` — заголовок `Content-Type` как есть, с `charset`;
-`content_encoding` — `Content-Encoding`, если тело сжато; реестр 120). Как читать тело — дело читающего (`open`/`fetch`
-разбирают его эффекторами).
-- **Сжатое при передаче** (`Content-Encoding` не пуст и не `identity`) — двоичным куском как есть; подсказка — тип
-  сжатия (`application/gzip`, …), исходный тип — в мете; плашка «прислано сжатым — вложением, прочитать open/fetch».
+**Транспорт честный** (решения владельца 06.11): тело отдаётся без обрезки по порогу; сведения сервера — в мете кусков
+тела (`content_type` — заголовок `Content-Type` как есть, с `charset`; `content_encoding` — `Content-Encoding`, если тело
+осталось сжатым; реестр 120). Как читать тело — дело читающего (`open`/`fetch` разбирают его эффекторами).
+- **Сжатие передачи** `gzip`/`deflate` модуль просит и снимает сам, потоком (решения владельца 09.11: как браузер;
+  `http_stream.Stream`), потолок считает распакованные байты. **Непрошенное** (`br`, `zstd`, несколько слоёв) —
+  двоичным куском как есть; подсказка — тип сжатия (`application/gzip`, …), исходный тип — в мете; плашка «прислано
+  сжатым — вложением, прочитать open/fetch».
 - **Текст** (`Content-Type` по маскам `[inline].text_types`; кодировка — `charset`, иначе определитель ядра по образцу)
   до `[inline].max_bytes_no_compress` — текстом. Больше и без удачного сжатия — **вложением целиком**: двоичный кусок
   с сырыми байтами и подсказкой типа сервера, плашка «отдан вложением, прочитать open/fetch». Без сжатия решение
@@ -38,8 +39,9 @@ from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
 from kernel.notifications import SEVERITY_WARNING
-from modules.download import http_stream, state, texts, urls
-from modules.download.common import Refusal, checked_url, me, own_states, state_message, text_message
+from modules.download import http_stream, protection, state, texts, urls
+from modules.download.common import (Refusal, browsing_of, checked_url, me, own_states, state_message,
+                                     text_message)
 from modules.download.progress import Progress
 from modules.download.schema import COMPRESS_MODES
 
@@ -173,7 +175,8 @@ def _insert_before(activity, anchor_id, message):
 class _Job:
     """Одно скачивание в ответ: приём порций, буфер, результат в ленте, финал."""
 
-    def __init__(self, activity, url, context, head, limit, plan):
+    def __init__(self, activity, url, context, stream, limit, plan):
+        head = stream.head
         settings = state.SETTINGS
         self.ctx = state.CTX
         self.activity = activity
@@ -183,7 +186,7 @@ class _Job:
         self.plan = plan
         self.threshold = settings.inline.max_bytes_no_compress
         self.server_type = head.get('content-type')
-        self.encodings = head.encodings
+        self.encodings = stream.encodings     # сжатие, которое модуль не снял (сам снимает gzip/deflate)
         self.media_type = head.media_type
         self.text = _is_text(self.media_type) and not self.encodings
         self.encoding = _codec(head.charset) if self.text else None
@@ -207,7 +210,7 @@ class _Job:
         self.flush_bytes = settings.inline.flush_bytes
         self.flush_seconds = settings.inline.flush_seconds
         self.flush_clock = self.ctx.kernel_create_stopwatch_atomic(None)
-        self.progress = Progress(head.length)
+        self.progress = Progress(stream.length)
 
     # --- приём ---
 
@@ -401,21 +404,22 @@ class _Job:
                        text_message(texts.text('finished', size=self.received), self.activity.id))
 
 
-async def download_inline_body(url, max_bytes=None, context=None, compress=None):
+async def download_inline_body(url, max_bytes=None, context=None, compress=None, referer=None, language=None):
     """Тело `download_inline`: void — ответ эмерджентно последнее сообщение ленты (результат); отказ — текстом."""
     activity = me()
     url = checked_url(url)
+    browsing = browsing_of(referer, language)
     limit = _cap(max_bytes)
     plan = _plan(_mode(compress))
     _clean(activity)
     try:
-        stream = await http_stream.open_stream(url)
+        stream = await http_stream.open_stream(url, browsing=browsing)
     except OSError as error:
         return texts.text('network', error=error)
     try:
         if not 200 <= stream.status < 300:
-            return texts.text('http_status', status=stream.status)
-        job = _Job(activity, url, context, stream.head, limit, plan)
+            return await protection.refusal(stream)
+        job = _Job(activity, url, context, stream, limit, plan)
         await job.receive(stream)
     finally:
         await stream.finish()

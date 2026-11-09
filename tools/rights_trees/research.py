@@ -102,6 +102,8 @@ FETCH = ('fetch', {
     'max_bytes_total': integer(1, BYTES_MAX),
     'context': CONTEXT,
     'multimodal': FLAG,
+    # язык страниц (решения владельца 09.11): тег, как `lang` у поиска; 35 — длиннейший тег BCP 47 с регионом и письмом
+    'language': or_empty(all_(length(2, 35), chars('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-'))),
 })
 GET_CONTEXT_LENGTH = ('get_context_length', {'context': CONTEXT})
 COUNT_TOKENS = ('count_tokens', {'text': length(1, COUNT_TEXT_MAX), 'context': CONTEXT})

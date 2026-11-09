@@ -22,8 +22,8 @@ import datetime
 
 from kernel.entities.chunks import TextChunk
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
-from modules.download import disk, http_stream, state, texts, urls
-from modules.download.common import Refusal, answer, checked_url, me, own_states, state_message, text_of
+from modules.download import disk, http_stream, protection, state, texts, urls
+from modules.download.common import Refusal, answer, browsing_of, checked_url, me, own_states, state_message, text_of
 from modules.download.progress import Progress
 from modules.download.schema import REPLACE_POLICIES
 from sync.async_floor import AsyncLock
@@ -74,24 +74,25 @@ def _name(info, url):
             or urls.clean_name(state.SETTINGS.behavior.default_file_name) or 'download')
 
 
-async def _probe(url):
-    """Сведения сервера для имени и политики; сервер ответил ошибкой — отказ текстом."""
-    info = await http_stream.probe(url)
+async def _probe(url, browsing):
+    """Сведения сервера для имени и политики; сервер ответил ошибкой — отказ текстом (проверка на робота — с именем
+    защиты, по заголовкам)."""
+    info = await http_stream.probe(url, browsing)
     if info.status >= 400:
-        raise Refusal(texts.text('http_status', status=info.status))
+        raise Refusal(protection.refusal_by_head(info.status, info.headers))
     return info
 
 
-async def _target(url, path):
+async def _target(url, path, browsing):
     """`(целевой путь, сведения сервера | None)`."""
     if path is not None and path.strip():
         target = disk.destination(path)
         found = await disk.file_info(target)
         if found is None or not found.is_dir:
             return target, None
-        info = await _probe(url)
+        info = await _probe(url, browsing)
         return disk.inside(target, _name(info, url)), info
-    info = await _probe(url)
+    info = await _probe(url, browsing)
     return disk.inside(disk.working_dir(), _name(info, url)), info
 
 
@@ -140,17 +141,17 @@ async def _accept(stream, partial, offset, restarted):
             return found.total, offset, 'how_resumed'
         if status == 200:
             _notify(SEVERITY_WARNING, INTEGRITY_RETRY, {'path': partial, 'offset': offset, 'status': status})
-            return stream.head.length, 0, 'how_restarted'
+            return stream.length, 0, 'how_restarted'
         if status == 416 and found is not None and found.total == offset:
             return 'complete', offset, 'how_complete'
         if status in (206, 416) and not restarted:
             _notify(SEVERITY_WARNING, INTEGRITY_RETRY, {'path': partial, 'offset': offset, 'status': status})
             await stream.finish()
             return None
-        raise Refusal(texts.text('http_status', status=status))
+        raise Refusal(await protection.refusal(stream))
     if not 200 <= status < 300:
-        raise Refusal(texts.text('http_status', status=status))
-    return stream.head.length, 0, 'how_fresh'
+        raise Refusal(await protection.refusal(stream))
+    return stream.length, 0, 'how_fresh'
 
 
 async def _pump(activity, record_id, target, stream, writer, progress):
@@ -179,12 +180,12 @@ async def _pump(activity, record_id, target, stream, writer, progress):
             return
 
 
-async def _transfer(activity, record_id, url, target, partial, offset):
+async def _transfer(activity, record_id, url, target, partial, offset, browsing):
     """Скачать в `.download` с `offset` → `(как, смещение начала докачки, всего | None, способы сжатия при передаче)`."""
     how, started_at, total, restarted = None, offset, None, False
     encodings = ()
     while True:
-        stream = await http_stream.open_stream(url, {'Range': f'bytes={offset}-'} if offset else None)
+        stream = await http_stream.open_stream(url, {'Range': f'bytes={offset}-'} if offset else None, browsing)
         writer = None
         try:
             accepted = await _accept(stream, partial, offset, restarted)
@@ -192,7 +193,7 @@ async def _transfer(activity, record_id, url, target, partial, offset):
                 offset, restarted, how = 0, True, 'how_restarted'
                 continue
             total, offset, found_how = accepted
-            encodings = stream.head.encodings
+            encodings = stream.encodings      # сжатие, которое модуль не снял (gzip/deflate снимает сам)
             how = how or found_how
             if found_how == 'how_restarted':
                 how = found_how
@@ -217,26 +218,27 @@ async def _transfer(activity, record_id, url, target, partial, offset):
             await stream.finish()
 
 
-async def download_to_file(url, path=None, replace_policy=None, context=None):
+async def download_to_file(url, path=None, replace_policy=None, context=None, referer=None, language=None):
     """Тело `download` (и `download` под `run_in_background` у `download_async`)."""
     ctx = state.CTX
     activity = me()
     url = checked_url(url)
+    browsing = browsing_of(referer, language)
     policy = (replace_policy or state.SETTINGS.behavior.replace_policy).strip().lower()
     if policy not in REPLACE_POLICIES:
         raise Refusal(texts.text('bad_policy', options=', '.join(REPLACE_POLICIES), value=replace_policy))
     clock = ctx.kernel_create_stopwatch_atomic(None)
     try:
-        return await _download(activity, url, path, policy, clock)
+        return await _download(activity, url, path, policy, clock, browsing)
     except OSError as error:            # сеть ответила отказом (подключение, срок, TLS) — ответ мира, текстом
         return answer(activity, url, texts.text('network', error=error))
 
 
-async def _download(activity, url, path, policy, clock):
+async def _download(activity, url, path, policy, clock, browsing):
     remembered = _remembered(activity)
     info = None
     if remembered is None:
-        target, info = await _target(url, path)
+        target, info = await _target(url, path, browsing)
         record_id = activity.feed.add_message_atomic(
             state_message((TextChunk(_state_text(texts.text('progress_started'), target)),), activity.id, url))
     else:
@@ -244,10 +246,10 @@ async def _download(activity, url, path, policy, clock):
     partial = target + PARTIAL_SUFFIX
     lock = state.WRITERS.get_or_add(partial, lambda: AsyncLock(name=f'download.writer:{partial}'))
     async with lock.held(state.alive):
-        return await _fetch(activity, record_id, url, target, partial, policy, info, clock)
+        return await _fetch(activity, record_id, url, target, partial, policy, info, clock, browsing)
 
 
-async def _fetch(activity, record_id, url, target, partial, policy, info, clock):
+async def _fetch(activity, record_id, url, target, partial, policy, info, clock, browsing):
     """Под замком записи хвоста: политика замены, перекачка, проверка, замена файла."""
     offset = await disk.size(partial)
     if offset is None:
@@ -255,13 +257,14 @@ async def _fetch(activity, record_id, url, target, partial, policy, info, clock)
         if existing is not None and existing.is_dir:
             raise Refusal(texts.text('bad_path', path=target, error='a folder'))
         if existing is not None and policy != 'overwrite':
-            keep, reason = await _keep(policy, target, existing, info or await _probe(url))
+            keep, reason = await _keep(policy, target, existing, info or await _probe(url, browsing))
             if keep:
                 text = texts.text('skipped', path=target, reason=texts.text(reason))
                 _show(activity, record_id, text, target)
                 return answer(activity, url, text)
     try:
-        how, started_at, total, encodings = await _transfer(activity, record_id, url, target, partial, offset or 0)
+        how, started_at, total, encodings = await _transfer(activity, record_id, url, target, partial, offset or 0,
+                                                            browsing)
     except _Interrupted as interrupted:
         on_disk = await disk.size(partial) or 0
         text = texts.text('interrupted', error=interrupted.error, size=on_disk, partial=partial)
@@ -280,8 +283,8 @@ async def _fetch(activity, record_id, url, target, partial, policy, info, clock)
     _show(activity, record_id, texts.text('progress_percent', percent=100, done=size, total=size), target)
     text = texts.text('done', path=target, size=size, how=how_text, seconds=int(clock.elapsed))
     if encodings:
-        # Тело не распаковывается (решение владельца 06.11): файл — как прислал сервер; читать — open/fetch или тулы
-        # архивов.
+        # Непрошенное сжатие или сжатый файл (`.gz`) не снимается (решения владельца 06.11 и 09.11): файл — как прислал
+        # сервер; читать — open/fetch или тулы архивов.
         text += ' ' + texts.text('saved_encoded', encoding=', '.join(encodings))
     return answer(activity, url, text)
 

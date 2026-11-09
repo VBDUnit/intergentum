@@ -8,17 +8,17 @@ from kernel.tools import ToolArgument
 from modules.download import launch, to_file
 from modules.download.common import refusing
 from modules.download.texts import both
-from modules.download.tools.common import CONTEXT, TIMEOUT_DOWNLOAD, URL, descriptor
+from modules.download.tools.common import CONTEXT, LANGUAGE, REFERER, TIMEOUT_DOWNLOAD, URL, descriptor
 
 
 @refusing
-async def download(url, path=None, replace_policy=None, context=None):
-    return await to_file.download_to_file(url, path, replace_policy, context)
+async def download(url, path=None, replace_policy=None, context=None, referer=None, language=None):
+    return await to_file.download_to_file(url, path, replace_policy, context, referer, language)
 
 
 @refusing
-async def download_async(url, path=None, replace_policy=None, context=None):
-    return await launch.download_async_body(url, path, replace_policy, context)
+async def download_async(url, path=None, replace_policy=None, context=None, referer=None, language=None):
+    return await launch.download_async_body(url, path, replace_policy, context, referer, language)
 
 
 def _arguments(settings):
@@ -32,7 +32,7 @@ def _arguments(settings):
         'the file already exists: skip — keep it, overwrite — download again, if_newer — when the server has a newer '
         'one, if_differs — when it differs (size, hash, date)'),
         optional=True, default=settings.behavior.replace_policy)
-    return (URL, path, policy, CONTEXT)
+    return (URL, path, policy, CONTEXT, REFERER, LANGUAGE)
 
 
 def tools(settings):

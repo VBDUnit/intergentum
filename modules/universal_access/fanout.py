@@ -59,6 +59,8 @@ class Job:
     chunks: tuple = ()
     planks: list = dataclasses.field(default_factory=list)
     failure: str | None = None
+    #: Язык, на котором просить страницы (аргумент `language` тула; решения владельца 09.11) — `download_inline`.
+    language: str = ''
 
     def fail(self, reason):
         self.failure = reason
@@ -178,7 +180,8 @@ def _arguments(job):
     # только текстом `get_size`. Обрезки текста на 16 КиБ больше нет: длинный текст `download_inline` отдаёт вложением
     # целиком (решения владельца 06.11) — до `[inline].max_bytes` (30 МиБ). Отчёт захода, «Вопросы архитектору».
     if job.kind == classify.KIND_URL:
-        return {DOWNLOAD_INLINE: (('url', job.address), ('compress', NO_COMPRESS))}
+        language = (('language', job.language),) if job.language else ()
+        return {DOWNLOAD_INLINE: (('url', job.address), ('compress', NO_COMPRESS)) + language}
     if job.kind == classify.KIND_FILE:
         return {READ_BINARY: (('path', job.address),)}
     if job.kind == classify.KIND_DIRECTORY:

@@ -18,7 +18,8 @@ from kernel.entities.activity import ToolLaunchParams
 from kernel.entities.chunks import TextChunk
 from kernel.modules import FUNCTION_ASYNC
 from modules.download import state, texts
-from modules.download.common import Refusal, checked_url, me, meta_value, own_states, state_message, text_of
+from modules.download.common import (Refusal, browsing_of, checked_url, me, meta_value, own_states, state_message,
+                                     text_of)
 
 # CANON-QUESTION: сила самовыданных прав на печатаемый вызов (здесь — сильные ровно на вызов, как решено владельцем для
 # `open`/`fetch` 03.11, ТЗ §3.5) для `download_async` в каноне не названа — отчёт захода, «Вопросы архитектору».
@@ -80,15 +81,17 @@ def _outcome(activity, call_id, url):
     return texts.text('started', url=url)
 
 
-async def download_async_body(url, path=None, replace_policy=None, context=None):
+async def download_async_body(url, path=None, replace_policy=None, context=None, referer=None, language=None):
     """Тело `download_async`: печать `run_in_background` с нагрузкой `download` → ответ обёртки (запущено или отказ)."""
     ctx = state.CTX
     activity = me()
     url = checked_url(url)
+    browsing_of(referer, language)          # негодное — отказ сразу, а не в фоне
     printed = own_states(activity)
     if printed:
         return _outcome(activity, printed[-1].id, url)
-    given = {'url': url, 'path': path, 'replace_policy': replace_policy, 'context': context}
+    given = {'url': url, 'path': path, 'replace_policy': replace_policy, 'context': context, 'referer': referer,
+             'language': language}
     arguments = tuple((name, value) for name, value in given.items() if isinstance(value, str) and value != '')
     await _grant(activity, arguments)
     text = ctx.kernel_generate_tool_call_text_atomic(BACKGROUND, (), payload=ToolLaunchParams(DOWNLOAD, arguments))
