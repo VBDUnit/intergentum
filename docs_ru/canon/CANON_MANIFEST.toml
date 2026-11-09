@@ -5,7 +5,7 @@
 
 [files]
 "docs_ru/canon/architecture/kernel/APPENDIX_pause_aware_tools.md" = "262b444f5dff9aa9b265fec77204068c"
-"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "889cd0666dd8af62b0bbb5a992c41191"
+"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "d65dab4def15ad64fa7dda85912cb858"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "1d6c5949dd22f8d7cb86f76cc0ebe6bf"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "3c2255e266bb7a9f0b39a8892e5f317a"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "fa40b24158bf7c9c0e8ffb1976951340"
@@ -57,7 +57,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "80fb45d4dcce4d5af745caa618b5058e"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "ce47d1d464aefca17cbd1cc561f62cec"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "fb1ad330a0722dc92e6f49a1583f69c1"
-"docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "f15da3be11bbefdd77e278acd576d8e2"
+"docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "540f24ef115fe9742bde0d8dd69bd9a7"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "196a9b108323fd3470fde96688c7c13a"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "5d69a2a691217ab65faae839e953c90c"
@@ -1191,4 +1191,9 @@ files = 158
 [[history]]
 date = "2026-11-09"
 verdict = "v26.188: таймаут тула не идёт, пока идёт проверка перед запуском (решение владельца 09.11, код в main: стадия STAGE_CHECKING пропускается тикером)"
+files = 158
+
+[[history]]
+date = "2026-11-09"
+verdict = "v26.189: graphs — static_graph запускает граф в фоне сам (решения владельца 09.11, трасса raleigh, код в main d0690a36): сразу ответ «граф запущен», ответ графа — эскалацией вызвавшему (110 §7.1); снапшот-контракт и таймауты"
 files = 158
