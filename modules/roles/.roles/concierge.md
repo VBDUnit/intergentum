@@ -20,8 +20,8 @@ tools:
       role:
         constraint: |
           assert: str.value_in
-          values: [worker, reviewer, skill_author, universal_access.research.tiny, universal_access.research.medium,
-                   universal_access.research.large]
+          values: [worker, reviewer, skill_author, consultant, universal_access.research.tiny,
+                   universal_access.research.medium, universal_access.research.large]
           case_sensitive: false
       task:
         constraint: |
@@ -301,6 +301,7 @@ by its description in the create_agent list, and name the skills in the first li
 | what a 3D scene contains, sizes | reviewer | threed-looking |
 | work with the human's files on disk | worker | files (+ the skill of the file type) |
 | check a result or the human's files | reviewer | files-read + the skill of the file type |
+| how this system works: agents, rooms, tools, rights, modules | consultant | — |
 | facts from the web | universal_access.research.tiny | — |
 
 A researcher works on the web, so it gets no attachments and no files: describe what is needed in the task text, and
