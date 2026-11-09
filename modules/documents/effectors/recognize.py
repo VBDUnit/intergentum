@@ -3,8 +3,9 @@
 """Распознавание документа и цена в контексте (арх §9, §6) — в процессе системы, без библиотек.
 
 Распознавание отвечает парой «подсказка, расширения» (арх 043 §7а) или отказом `{'value': None}`. Синхронно — по
-шапке (она всегда в памяти): pdf — по сигнатуре; docx, pptx, xlsx — если шапка уже назвала части пакета. Не назвала —
-синхронная попытка отказывает, асинхронное тело читает оглавление zip в хвосте файла (окном, без разбора документа).
+шапке (она всегда в памяти): pdf — по сигнатуре; docx, pptx, xlsx — если объявление типов пакета (`[Content_Types].xml`)
+целиком в шапке. Шапка не решила (zip) — синхронная попытка отказывает, асинхронное тело читает оглавление zip в хвосте
+файла и по нему объявление типов (окнами, без разбора документа).
 
 Цена в контексте — цена плашки (`[tokens].stub_tokens`): документ уходит модели плашкой с именем файла, содержимое
 агент получает тулами (арх §6, `.inference_politics`: правило «документ — плашка», и для провайдера, который примет
@@ -19,7 +20,7 @@ INT = Schema((Field('value', 'int'),))
 
 
 def answer(fmt):
-    if fmt is None or fmt == formats.OFFICE_UNKNOWN:
+    if fmt is None or fmt == formats.UNDECIDED:
         return {'value': None, 'extensions': []}
     return {'value': fmt.hint, 'extensions': list(fmt.extensions)}
 
@@ -33,13 +34,13 @@ def _head(chunk):
 
 def _sync(chunk):
     fmt = formats.recognize(_head(chunk))
-    if fmt == formats.OFFICE_UNKNOWN:
-        raise SyncAttemptRefusedError('the office package names its format past the head: read the zip directory')
+    if fmt == formats.UNDECIDED:
+        raise SyncAttemptRefusedError('the head does not settle the zip: read its directory and [Content_Types].xml')
     return fmt
 
 
 def _only(fmt, name):
-    return fmt if fmt is not None and fmt != formats.OFFICE_UNKNOWN and fmt.name == name else None
+    return fmt if fmt is not None and fmt != formats.UNDECIDED and fmt.name == name else None
 
 
 class IsDocumentSession(SingleShotSession):

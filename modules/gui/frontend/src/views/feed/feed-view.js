@@ -54,11 +54,15 @@ function feedGroup(lm) {
     const [, names, owner, pending] = g;
     return { key: `call|${owner}`, title: () => (t(names.includes(', ') ? feedTexts.groupCalls : feedTexts.groupCall, { name: names }).trim() + (pending ? '…' : '')) };
   }
+  // «Пишет вызов тула…» (writing-ghost.js): свой блок места показа, ключ — по его id
+  if (g && g[0] === 'writing') return { key: `writing|${lm.id}`, title: () => t(feedTexts.writingCall) };
   if (!g || !GROUP_TEXT[g[0]]) return null;
   const [code, name] = g;
   return { key: `${code}|${name}`, title: () => t(GROUP_TEXT[code], { name: code === 'role' ? roleTitle(name) : name }) };
 }
 import { createComposerBox, discardDraft } from './composer-box.js';
+import { createLocalTail } from './local-tail.js';
+import { createWritingGhost } from './writing-ghost.js';
 import { roleTitle } from './role-titles.js';
 import { moduleViewers } from '../../viewers/module-viewers.js';
 
@@ -67,6 +71,7 @@ const HIDE_INPUT_MS = 350;        // мышь ушла — поле уезжае
 const DOCK_MS = 160;              // выезд поля ввода
 const drafts = new Map();     // ключ места показа → черновик поля ввода (пережил уход ноды с экрана)
 let unsentSeq = 0;
+let writingSeq = 0;
 
 /* Текст черновика: текстовые чанки и вложения по имени («[вложение: …]» — подпись даёт место показа через unsent). */
 function draftText(d) {
@@ -97,29 +102,6 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
   let act = null, model = null, detach = null;
   let key = null, shown = false, waiting = null, lod = 2;
 
-  // «Пишет вызов тула…» (письмо сессии ролей 06.11, трасса clove): агент генерирует (фаза инференса receiving), а лента
-  // не меняется дольше SILENT_MS — модель пишет то, что провайдер не стримит видимым текстом (обычно аргументы вызова
-  // тула: LM Studio их не шлёт порциями). Без строки окно выглядит замершим. Лента изменилась или генерация кончилась —
-  // строка уходит. На уровнях детализации, где лента читается (1 и 2); на силуэте (0) — нет.
-  const SILENT_MS = 1500;
-  const silentEl = document.createElement('div');
-  silentEl.className = 'fv__silent';
-  silentEl.hidden = true;
-  bindText(silentEl, feedTexts.writingCall);
-  el.appendChild(silentEl);
-  let lastFeedAt = 0, silentTimer = 0, offPhase = null;
-  function syncSilent() {
-    clearTimeout(silentTimer); silentTimer = 0;
-    const p = act && lod >= 1 ? models.phaseOf(act) : null;
-    if (!p || p.phase !== 'receiving') { silentEl.hidden = true; return; }
-    const left = lastFeedAt + SILENT_MS - performance.now();
-    if (left > 0) { silentEl.hidden = true; silentTimer = setTimeout(syncSilent, left + 20); return; }
-    silentEl.style.bottom = (('input' in el.dataset) ? dockH : 0) + 8 + 'px';
-    silentEl.hidden = false;
-    silentTimer = setTimeout(syncSilent, 500);      // поле ввода могло выехать — строка над ним
-  }
-  const fed = () => { lastFeedAt = performance.now(); if (!silentEl.hidden) syncSilent(); };
-
   const feed = new Feed({
     host: feedHost,
     isOwn: (m) => m.author === act,
@@ -149,7 +131,20 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
     },
   });
 
-  el.__feed = feed;   // для отладки из консоли: document.querySelector('.fv').__feed.debugScroll()
+  el.__feed = feed;
+
+  // Свои сообщения места показа (неотправленный черновик, «Пишет вызов тула…») — после ленты модели (local-tail.js).
+  const tail = createLocalTail(feed);
+  const writing = createWritingGhost({
+    tail, phaseOf: (id) => models.phaseOf(id),
+    make: (id) => {
+      const m = { id: `writing:${++writingSeq}`, author: id, nature: models.who(id).nature, name: '', editable: false,
+        chunks: [], chars: 0, meta: { group: ['writing'] } };
+      // подпись крутилки развёрнутого блока — на языке окна при каждой отрисовке
+      Object.defineProperty(m, 'waitLabel', { get: () => t(feedTexts.writingCall), enumerable: true });
+      return m;
+    },
+  });   // для отладки из консоли: document.querySelector('.fv').__feed.debugScroll()
 
   // --- поле ввода: выезжает снизу поверх ленты, лента отодвигается заслонкой (setInsets — та же доля каждый кадр) ---
   const dock = document.createElement('div');
@@ -169,7 +164,8 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
   const replied = (mark) => {
     if (mark < 0) return false;
     const list = feed.msgs;
-    for (let i = Math.min(mark, modelLen); i < modelLen; i++) if (list[i] && list[i].author === act) return true;
+    const n = tail.modelLen;
+    for (let i = Math.min(mark, n); i < n; i++) if (list[i] && list[i].author === act) return true;
     return false;
   };
   const checkReplies = () => { for (const w of [...replyWaits]) if (replied(w.mark)) w(); };
@@ -198,15 +194,13 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
       cancel() { replyWaits.delete(done); if (offWatch) { offWatch(); offWatch = null; } listeners.clear(); },
     };
   }
-  if (send) box = createComposerBox(dock, { send: (chunks) => { sendMark = modelLen; return send(act, chunks); }, uploads: models.uploads, onState: syncDock, awaitReply });
+  if (send) box = createComposerBox(dock, { send: (chunks) => { sendMark = tail.modelLen; return send(act, chunks); }, uploads: models.uploads, onState: syncDock, awaitReply });
   // активность завершилась: вместо поля — строка (dockEl — что сейчас выезжает снизу: поле или эта строка)
   const endEl = document.createElement('div');
   endEl.className = 'fv__ended';
   endEl.hidden = true;
   dock.appendChild(endEl);
   dockEl = box ? box.el : null;
-  const extras = [];   // свои сообщения этого места (неотправленный черновик) — после ленты модели
-  let modelLen = 0;
   function busy() { return ended ? true : !!box && box.busy(); }
   let dockT = 0, dockTarget = 0, dockRaf = 0, dockH = 0;   // доля выезда 0…1, цель, кадр анимации, высота поля
   function syncDock() {
@@ -286,27 +280,24 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
   if (box) dockRo.observe(box.el);
   dockRo.observe(endEl);
 
-  // Сток модели: операции один в один — API Feed.
-  // Свои сообщения (extras) стоят после ленты модели: модель о них не знает, её индексы — до них.
+  // Сток модели: операции один в один — API Feed, позиции — через свой хвост (свои сообщения после ленты модели).
+  // Любая операция — лента изменилась: «Пишет вызов тула…» уходит в том же такте (writing-ghost.js).
   const sink = {
     reset(list) {
-      fed();
-      modelLen = list.length;
-      feed.setMessages(extras.length ? list.concat(extras) : list);
+      writing.fed();
+      tail.reset(list);
       if (waiting) { const w = waiting; waiting = null; Lifecycle.show(feed, w.key, w.ctx); }
       if (replyWaits.size) checkReplies();
     },
     append(items) {
-      fed();
-      if (!extras.length) feed.append(items);
-      else items.forEach((m, k) => feed.insertAt(modelLen + k, m));
-      modelLen += items.length;
+      writing.fed();
+      tail.append(items);
       if (replyWaits.size) checkReplies();
     },
-    insert(i, m) { fed(); feed.insertAt(i, m); modelLen++; if (replyWaits.size) checkReplies(); },
-    remove(i, n) { fed(); feed.removeAt(i, n); modelLen -= n; },
-    changed(id) { fed(); feed.changed(id); },
-    tail(id, text) { fed(); feed.appendTail(id, text); },
+    insert(i, m) { writing.fed(); tail.insert(i, m); if (replyWaits.size) checkReplies(); },
+    remove(i, n) { writing.fed(); tail.remove(i, n); },
+    changed(id) { writing.fed(); feed.changed(id); },
+    tail(id, text) { writing.fed(); feed.appendTail(id, text); },
   };
 
   // тон ленты — цвет активности (меты gui.color или подобранный); поменялся — перекраситься
@@ -340,7 +331,8 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
   function forgetAuthors() { for (const n of authorNo.values()) el.style.removeProperty('--a-' + n); authorNo.clear(); }
   const offColors = models.colors ? models.colors.watch((ids) => { if (act && (!ids || ids.includes(act))) paintHue(); paintAuthors(ids); }) : null;
 
-  const setLod = (l) => { lod = l; el.dataset.lod = String(l); syncDock(); syncReserve(); syncSilent(); };
+  const setLod = (l) => { lod = l; el.dataset.lod = String(l); syncDock(); syncReserve(); };
+  let offPhase = null;
 
   return {
     el, feed,
@@ -366,20 +358,20 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
       paintHue();
       model = models.acquire(id);
       detach = model.attach(sink);           // готовая лента придёт сразу (reset)
-      offPhase = models.watchActivity(id, syncSilent);
-      syncSilent();
+      offPhase = models.watchActivity(id, writing.sync);
+      writing.bind(id);
     },
     unbind() {
       if (!act) return;
       settleReplies();
       if (shown) this.onHide();
       if (offPhase) { offPhase(); offPhase = null; }
-      clearTimeout(silentTimer); silentTimer = 0; silentEl.hidden = true;
+      writing.unbind();
       detach(); models.release(act);
       act = null; model = null; detach = null;
       el.style.removeProperty('--own-hue');
       forgetAuthors();
-      extras.length = 0; modelLen = 0;
+      tail.clear();
       this.setEnded(null);
       feed.setMessages([]);                   // не держать чужие сообщения в пуле
     },
@@ -406,8 +398,7 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
           const m = { id: `unsent:${++unsentSeq}`, author: '~unsent', nature: 'unsent', name: '', editable: false,
             chunks: [{ type: 'text', id: `unsent:${unsentSeq}#0`, text: unsent(body) }], meta: { timeUs: Date.now() * 1000 } };
           m.chars = m.chunks[0].text.length;
-          extras.push(m);
-          feed.insertAt(modelLen + extras.length - 1, m);
+          tail.add(m);
         }
         discardDraft(d);
         box.el.hidden = true;

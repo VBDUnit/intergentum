@@ -49,6 +49,16 @@ class BinaryTest(ToolsCase):
         self.assertEqual([chunk.visible_name for chunk in bare.chunks if isinstance(chunk, BinaryChunk)],
                          ['makefile.__missing_extension__'])
 
+    async def test_cyrillic_name_becomes_the_attachment_name(self):
+        """Имя файла — хвост имени вложения (арх 005), какие бы знаки ни дала его запись: «Вена_последние_новости»
+        в записи содержит «-», и прежде ядро такой хвост отвергало, а модуль отвечал «Invalid argument»."""
+        for name in ('Вена_последние_новости.docx', 'возможности_системы.docx', 'отчёт за март.csv'):
+            with self.subTest(name=name):
+                self.put(name, DATA)
+                message = await self.call_feed('read_binary_file', path=self.rel(name))
+                chunks = [chunk for chunk in message.chunks if isinstance(chunk, BinaryChunk)]
+                self.assertEqual([chunk.visible_name for chunk in chunks], [name])
+
     async def test_write_create_append(self):
         await self.call('write_binary_file', path=self.rel('w.bin'), content=(self.chunk(DATA),))
         self.assertEqual(self.read('w.bin'), DATA)

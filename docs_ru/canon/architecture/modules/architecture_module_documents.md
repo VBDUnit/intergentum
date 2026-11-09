@@ -1004,7 +1004,7 @@ svg в pdf            svgtopdf (ряд XtoY: pdftoppm/pdftotext)
 | `converter_application_vnd_openxmlformats_officedocument_wordprocessingml_document_extract` | Converter (то же) | docx → `text/markdown` + вложения | `pool_only` | false | false | 100 | да |
 | `converter_application_vnd_openxmlformats_officedocument_presentationml_presentation_extract` | Converter (то же) | pptx → `text/markdown` + вложения | `pool_only` | false | false | 100 | да |
 | `converter_application_vnd_openxmlformats_officedocument_spreadsheetml_sheet_extract` | Converter (то же) | xlsx → `text/markdown` + вложения | `pool_only` | false | false | 100 | да |
-| `analyzer_document_is_content` **[🔧 v26.74: решение владельца 23.10]** | Analyzer | любой бинарный → `{'value', 'extensions'}`; офис по первым байтам — zip: синхронно семейный отвечает `document` только когда уверен | `in_process_only` | false | — | — | нет (синхронный, только шапка) |
+| `analyzer_document_is_content` **[🔧 v26.74: решение владельца 23.10]** | Analyzer | любой бинарный → `{'value', 'extensions'}`; **[🔧 v26.187: решение владельца 09.11]** офис — по объявлению типов пакета: синхронно, если оно целиком в шапке; иначе синхронная попытка отказывает, асинхронный близнец читает оглавление zip в хвосте и само объявление | `in_process_only` | false | — | — | синхронный по шапке + асинхронный близнец |
 | `analyzer_application_pdf_is_content` и офисные `analyzer_<подсказка формата>_is_content` **[🔧 v26.74: решение владельца 23.10]** | Analyzer | любой бинарный → `{'value', 'extensions'}`; точный формат офиса — асинхронный анализатор (имена частей внутри пакета) | pdf — `in_process_only`; офисные — по реализации | false | — | — | pdf — нет; офисные — да |
 | `analyzer_document_{pages,format,encrypted}` | Analyzer | документ → число | `in_process_only` | false | — | — | нет |
 | `get_<подсказка>_tokens` ×4 (имена ниже) | Analyzer | документ → число токенов | `in_process_only` | false | — | — | нет |
@@ -1057,11 +1057,11 @@ get_application_vnd_openxmlformats_officedocument_spreadsheetml_sheet_tokens
 
 | имя | проверка | параметры | sync | prose("ru") | prose("en") |
 |---|---|---|---|---|---|
-| `document.is_content` | чанк хранит документ: pdf по сигнатуре `%PDF`, office — zip, первая запись которого `[Content_Types].xml` | `value` | да | «{value} — документ» | "{value} is a document" |
+| `document.is_content` | чанк хранит документ: pdf по сигнатуре `%PDF`; **[🔧 v26.187: решение владельца 09.11]** office — пакет OOXML: zip с частью `[Content_Types].xml`, в которой объявлен тип главной части Word, PowerPoint или Excel | `value` | **по шапке, если она решает; иначе асинхронно** | «{value} — документ» | "{value} is a document" |
 | `document.is_pdf` | чанк хранит pdf — по сигнатуре | `value` | да | «{value} — документ PDF» | "{value} is a PDF document" |
-| `document.is_{docx,pptx,xlsx}` | чанк хранит документ Word / PowerPoint / Excel — по именам частей пакета | `value` | **нет** | «{value} — документ {FMT}» | "{value} is a {FMT} document" |
+| `document.is_{docx,pptx,xlsx}` | чанк хранит документ Word / PowerPoint / Excel — **[🔧 v26.187: решение владельца 09.11]** по типу главной части в объявлении типов пакета `[Content_Types].xml` | `value` | **нет** | «{value} — документ {FMT}» | "{value} is a {FMT} document" |
 
-**docx, pptx и xlsx по первым байтам не различаются** — все три начинаются как zip-пакет, а тип определяют имена частей внутри (`word/`, `ppt/`, `xl/`). Поэтому точное распознавание формата office — асинхронное; синхронное `document.is_content` отвечает на вопрос «документ ли это вообще».
+**[🔧 v26.187: решение владельца 09.11]** **Пакет Office узнаётся по объявлению типов, а не по порядку записей и не по именам папок** (ECMA-376 ч. 2): zip, в котором есть часть `[Content_Types].xml`; формат — тип главной части (`…wordprocessingml.document.main+xml` — Word, `…presentationml.presentation.main+xml` — PowerPoint, `…spreadsheetml.sheet.main+xml` — Excel; шаблоны и варианты с макросами — тот же формат). Объявление целиком в шапке чанка — ответ синхронный (так у файлов из Word: объявление идёт первым и весит единицы килобайт); иначе — асинхронно: оглавление zip в хвосте файла, по нему — сама часть. Объявление больше 1 МиБ (сжатое или распакованное) — не документ: распаковка на распознавании не идёт дальше предела. Пакет OPC другого рода (3MF и т. п.) — не документ этого модуля.
 
 **Утверждения «сырой или закодированный» у документов нет** — несжатого внутреннего представления документа в конвейере нет.
 

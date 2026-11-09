@@ -15,7 +15,7 @@
 import functools
 
 from kernel.entities.chunks import BinaryChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+from kernel.entities.identifiers import ChunkId, check_custom_tail, new_identifier_with_custom_tail
 from kernel.entities.predicates import MessagePredicate, SearchOptions
 from kernel.modules.model import FUNCTION_ASYNC
 from kernel.multimodal import EffectorExecutionError, EffectorInputError
@@ -147,9 +147,10 @@ def _with_name(chunk, path):
     base = path.replace('\\', '/').rsplit('/', 1)[-1]
     tail = base.rsplit('.', 1)[0] if '.' in base else base
     try:
-        identifier = new_identifier_with_custom_tail(ChunkId, tail)
+        check_custom_tail(tail)                 # имя, негодное в хвост (арх 005), — чанк как есть
     except ValueError:
         return chunk
+    identifier = new_identifier_with_custom_tail(ChunkId, tail)
     return state.CTX.kernel_copy_chunk_atomic(chunk, identifier=identifier)
 
 
@@ -182,9 +183,10 @@ def named(chunk, tail):
     if not isinstance(chunk, BinaryChunk):
         return chunk
     try:
-        identifier = new_identifier_with_custom_tail(ChunkId, tail)
-    except ValueError as error:                 # IdentifierError — её наследник
+        check_custom_tail(tail)                 # имя, негодное в хвост (арх 005), — отказ с причиной ядра
+    except ValueError as error:
         raise Refusal(texts.text('bad_name', name=tail, error=error)) from error
+    identifier = new_identifier_with_custom_tail(ChunkId, tail)
     return state.CTX.kernel_copy_chunk_atomic(chunk, identifier=identifier)
 
 

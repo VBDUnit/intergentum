@@ -7,12 +7,13 @@ titles:
   en: Quick web lookup
 description:
   ru: |
-    Быстро ищет ответ в интернете: один-три запроса, до десятка страниц, ответ с источниками. Брать, когда нужно просто
-    загуглить — факт, версию, определение, ссылку. Не брать для обзора темы со сверкой источников (universal_access.research.medium,
+    Быстро ищет ответ в интернете: один-три запроса, до десятка страниц, ответ с источниками. Брать на любое «погугли»,
+    «найди», «узнай», «что нового»: новости, цены, факты, версии, определения, ссылки, короткий обзор. Не брать для обзора темы со сверкой источников (universal_access.research.medium,
     universal_access.research.large). Вход — вопрос и, по желанию, бюджет ответа.
   en: |
     Quickly looks something up on the web: one to three searches, up to about ten pages, an answer with sources. Use
-    when you just need to google a fact, a version, a definition or a link. Do not use for a survey with source cross-
+    for every "google it", "look up", "find out", "what's new": news, prices, facts, versions, definitions, links, a
+    short overview. Do not use for a survey with source cross-
     checking (use universal_access.research.medium or universal_access.research.large). Input: the question and, optionally, an answer budget.
 tools:
   - tool: web_search
