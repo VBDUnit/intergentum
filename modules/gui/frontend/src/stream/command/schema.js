@@ -164,7 +164,7 @@ export const INTENT = Object.freeze({
   // Настройки активности — вкладки от модулей. Шаблон вкладки лежит у модуля
   // (.gui/activity_settings/<вкладка>.toml), значения хранит и правит модуль своими функциями; модуль gui проверяет зону
   // и рубильник оператора и зовёт их. language — язык интерфейса (тексты ошибок и пояснений модуля).
-  //   activity_tabs {} → value: { tabs: [{ module, tab, title, for, tools, order, template }] }
+  //   activity_tabs {} → value: { tabs: [{ module, tab, title: { язык: текст }, for, tools, order, template }] }
   //   activity_settings_get { activity, module, tab, language } → value: { settings: { ключ: Setting } }
   //   activity_settings_set { activity, module, tab, changes, reset, language } → value: { result: { ключ: null | текст } }
   //   Setting — { value, readonly?, note?, options?: [{ value, label }], source?: 'own' | 'base', base? }

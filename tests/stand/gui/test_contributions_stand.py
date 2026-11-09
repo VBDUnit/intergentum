@@ -80,7 +80,9 @@ class ScanTest(ContributionsCase):
     async def test_tabs_menus_palettes_about_announcements(self):
         tabs = (await self.done('activity_tabs', language='ru'))['tabs']
         probe = next(tab for tab in tabs if tab['module'] == PROBE)
-        self.assertEqual((probe['title'], probe['for'], probe['order']), ('Пробник', ['agent'], 50))
+        # подпись — на всех языках (окно выбирает по своему языку и не переспрашивает при смене)
+        self.assertEqual((probe['title']['ru'], probe['for'], probe['order']), ('Пробник', ['agent'], 50))
+        self.assertTrue(probe['title']['en'])
         self.assertIn('level = 1', probe['template'])
         groups = (await self.done('activity_menu_groups'))['groups']
         self.assertEqual([item['id'] for item in groups[1]['items'] if item['kind'] == 'item'], ['poke', 'more'])

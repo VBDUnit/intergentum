@@ -119,8 +119,9 @@ class Contracts:
 
     async def activity_tabs(self, args, command):
         await self.scanned()
-        language = command.language
-        return {'tabs': [{'module': tab.module, 'tab': tab.tab, 'title': localized(tab.title, language),
+        # подпись вкладки — на всех языках: окно выбирает по своему языку при отрисовке и перерисовывает при смене
+        # языка без переспроса (как поля шаблона — их подписи тоже на всех языках в тексте шаблона)
+        return {'tabs': [{'module': tab.module, 'tab': tab.tab, 'title': dict(tab.title),
                           'for': list(tab.for_), 'tools': list(tab.tools), 'order': tab.order, 'template': tab.template}
                          for tab in contributions().tabs]}
 
