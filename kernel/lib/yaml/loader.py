@@ -19,18 +19,19 @@ def schema_for(schema, version):
     return get_schema('yaml11' if version == (1, 1) else 'core')
 
 
-def compose_documents(text):
-    """`(исходник, генератор DocumentNode, сканер)` — комментарии копит сканер по ходу разбора."""
+def compose_documents(text, *, lenient=False):
+    """`(исходник, генератор DocumentNode, сканер)` — комментарии копит сканер по ходу разбора; `lenient` —
+    лояльный режим сканера (поблажки к однозначным ошибкам текста модели, `scanner`)."""
     text = reader.decode(text)
     source = reader.Source(text)
     reader.check_printable(text, source)
-    scanner = Scanner(text, source)
+    scanner = Scanner(text, source, lenient=lenient)
     return source, Composer(Parser(scanner), source).documents(), scanner
 
 
-def load_values(text, schema):
+def load_values(text, schema, *, lenient=False):
     """Генератор `(DocumentNode, значение)` по документам потока."""
-    source, documents, _ = compose_documents(text)
+    source, documents, _ = compose_documents(text, lenient=lenient)
     for document in documents:
         chosen = schema_for(schema, document.version)
         yield document, Constructor(chosen, source).construct(document.root)

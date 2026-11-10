@@ -8,6 +8,14 @@
 списком `comments` (позиция начала, конца, текст, одни ли на строке).
 
 Табуляция в отступе блочного контекста — ошибка (как у libyaml); после индикаторов и внутри строки она — пробел.
+
+Лояльный режим (`lenient=True`; решение владельца 10.11, трасса `stable`) — поблажки к однозначным ошибкам текста,
+который пишет модель. Только в блочном контексте и только у значения, начатого на строке своего ключа (после `ключ: `):
+- двоеточие в значении — `: ` в простом скаляре текст до конца строки (стандарт такую строку отвергает: вложенный
+  ключ на строке ключа запрещён); строки продолжения — по стандарту: там `: ` двусмысленно;
+- кавычки — скаляр в кавычках не закрыт, или за закрывающей кавычкой на той же строке не пробелы и не комментарий
+  (стандарт отвергает оба случая): весь остаток строки — простой скаляр как написан, кавычки — часть текста.
+Правильный YAML лояльный режим читает ровно как обычный: поблажка срабатывает только там, где стандарт отказал бы.
 """
 
 __all__ = ('Token', 'Scanner', 'Comment', 'KINDS')
@@ -107,8 +115,10 @@ class _SimpleKey:
 class Scanner:
     """Поток токенов по тексту: `peek()` / `take()` / `check(*kinds)`. Позиции токенов — индексы в `text`."""
 
-    def __init__(self, text, source):
+    def __init__(self, text, source, *, lenient=False):
         self.text = text
+        self.lenient = lenient
+        self.value_line = -1                 # строка последнего `:` значения в блочном контексте (лояльный режим)
         self.source = source
         self.length = len(text)
         self.position = 1 if text.startswith('﻿') else 0
@@ -412,6 +422,8 @@ class Scanner:
                     self.tokens.append(Token(BLOCK_MAPPING_START, self.position, self.position))
             self.allow_simple_key = not self.flow_level
             self._remove_key()
+        if not self.flow_level:
+            self.value_line = self.line
         start = self.position
         self.forward()
         self.tokens.append(Token(VALUE, start, self.position))
@@ -592,6 +604,7 @@ class Scanner:
         spaces = ''
         text = self.text
         flow = self.flow_level
+        loyal = self._loyal_value()          # двоеточие в значении — текст, пока скаляр на строке ключа
         while True:
             if self.ch() == '#':
                 break
@@ -600,7 +613,7 @@ class Scanner:
                 ch = text[run]
                 if ch in ' \t\r\n':
                     break
-                if ch == ':':
+                if ch == ':' and not (loyal and self.line == self.value_line):
                     following = text[run + 1] if run + 1 < self.length else _EOF
                     if following in _BLANK or (flow and following in _FLOW_INDICATORS):
                         break
@@ -655,10 +668,34 @@ class Scanner:
 
     # --- скаляры в кавычках ---
 
+    def _loyal_value(self):
+        """Лояльный режим и значение блочного отображения, начатое на строке своего ключа."""
+        return self.lenient and not self.flow_level and self.value_line == self.line
+
     def _fetch_quoted(self, double):
         self._save_key()
         self.allow_simple_key = False
         start = self.position
+        if self._loyal_value():
+            mark = (self.position, self.line, self.line_begin)
+            try:
+                chunks = self._quoted_body(double, start)
+                clean = self._tail_is_clean()
+            except YamlError:
+                clean = False
+            if not clean:
+                self.position, self.line, self.line_begin = mark
+                return self._fetch_line_as_plain(start)
+            self.json_end = self.position
+            self.tokens.append(Token(SCALAR, start, self.position, ''.join(chunks), DOUBLE if double else SINGLE))
+            return None
+        chunks = self._quoted_body(double, start)
+        self.json_end = self.position
+        self.tokens.append(Token(SCALAR, start, self.position, ''.join(chunks), DOUBLE if double else SINGLE))
+        return None
+
+    def _quoted_body(self, double, start):
+        """Скаляр в кавычках от открывающей до закрывающей включительно → куски значения."""
         quote = self.ch()
         self.forward()
         chunks = []
@@ -668,8 +705,30 @@ class Scanner:
                 break
             self._quoted_spaces(chunks, start)
         self.forward()
-        self.json_end = self.position
-        self.tokens.append(Token(SCALAR, start, self.position, ''.join(chunks), DOUBLE if double else SINGLE))
+        return chunks
+
+    def _tail_is_clean(self):
+        """За закрывающей кавычкой до конца строки — только пробелы и комментарий (позиция не сдвигается)."""
+        run = self.position
+        while run < self.length and self.text[run] in ' \t':
+            run += 1
+        if run >= self.length or self.text[run] in _BREAK:
+            return True
+        return self.text[run] == '#' and run > self.position
+
+    def _fetch_line_as_plain(self, start):
+        """Лояльный режим: остаток строки от `start` — простой скаляр как написан, до комментария (` #`)."""
+        text = self.text
+        run = start
+        while run < self.length and text[run] not in _BREAK:
+            if text[run] == '#' and run > start and text[run - 1] in ' \t':
+                break
+            run += 1
+        end = run
+        while end > start and text[end - 1] in ' \t':
+            end -= 1
+        self.position = end
+        self.tokens.append(Token(SCALAR, start, end, text[start:end], PLAIN))
 
     def _quoted_run(self, chunks, double, start):
         text = self.text

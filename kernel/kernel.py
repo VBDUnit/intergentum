@@ -718,12 +718,17 @@ class Kernel:
         трогает. Внутри — YAML ядра со строгим профилем."""
         return yaml.dump_all(value, schema='strict') if documents else yaml.dump(value, schema='strict')
 
-    def kernel_load_yaml_non_atomic(self, text, *, schema=None, documents=False):
+    def kernel_load_yaml_non_atomic(self, text, *, schema=None, documents=False, lenient=False):
         """Утилита ядра (040 §6.3; ТЗ «полный YAML в ядре» §3): текст YAML 1.2 (str или bytes) → значение; `documents`
         — все документы кортежем. Схема: `None` — по директиве `%YAML` (1.1 → `yaml11`), иначе ядерная 1.2; явно —
-        `core`, `json`, `failsafe`, `yaml11`, `strict`. Незнакомый тег — `Tagged`; битый текст — `YamlError`
-        (`ValueError`: строка, позиция, ступень), потолок — `YamlLimitError`. Чистая."""
-        return yaml.load_all(text, schema=schema) if documents else yaml.load(text, schema=schema)
+        `core`, `json`, `failsafe`, `yaml11`, `strict`. `lenient` — лояльный режим для текста, который пишет модель
+        (решение владельца 10.11): поблажки только там, где стандарт отказал бы — двоеточие в значении на строке ключа,
+        незакрытые кавычки и текст за закрывающей кавычкой (остаток строки — текстом); правильный YAML читается как в
+        обычном; со `strict` — `ValueError`. Незнакомый тег — `Tagged`; битый текст — `YamlError` (`ValueError`:
+        строка, позиция, ступень), потолок — `YamlLimitError`. Чистая."""
+        if documents:
+            return yaml.load_all(text, schema=schema, lenient=lenient)
+        return yaml.load(text, schema=schema, lenient=lenient)
 
     def kernel_dump_yaml_non_atomic(self, value, *, schema=None, documents=False, indent=2, width=100,
                                     sort_keys=False):
