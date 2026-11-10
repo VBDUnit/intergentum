@@ -49,15 +49,33 @@ def _dotted(node):
     return None
 
 
+def _plain(value):
+    """Значение из набора вызова — того же, что даёт разбор JSON (строки, числа, логика, `None`, списки и кортежи,
+    словари со строковыми ключами). `literal_eval` шире: `...`, байты, комплексные числа, множества — у вызова таких
+    значений нет, это запись кода (трасса `shepherd` 09.11: `Image.new(...)` в прозе дал аргумент `Ellipsis`, и перевод
+    аргумента в текст уронил обработчик ленты)."""
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return True
+    if isinstance(value, (list, tuple)):
+        return all(_plain(item) for item in value)
+    if isinstance(value, dict):
+        return all(isinstance(key, str) and _plain(item) for key, item in value.items())
+    return False
+
+
 def _value(node, source, defects):
     try:
-        return ast.literal_eval(node)
+        value = ast.literal_eval(node)
     except (ValueError, TypeError, SyntaxError, RecursionError, MemoryError):
-        # Выражение вместо литерала (`read_file(path)`): так пишут в коде и прозе, не в вызове — дефект, не исполнять
-        # без спроса.
-        if not defects:
-            defects.append(Defect(EXPRESSION_VALUE))
-        return ast.get_source_segment(source, node) or ''
+        pass                                             # не литерал — как и литерал вне набора вызова
+    else:
+        if _plain(value):
+            return value
+    # Выражение вместо литерала (`read_file(path)`, `new(...)`): так пишут в коде и прозе, не в вызове — дефект, не
+    # исполнять без спроса.
+    if not defects:
+        defects.append(Defect(EXPRESSION_VALUE))
+    return ast.get_source_segment(source, node) or ''
 
 
 def _call(node, source):

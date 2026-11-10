@@ -193,10 +193,23 @@ def host_setup_error(position):
     return HOST_SETUP_AT.format(line=position.line, column=position.column)
 
 
-def script_error(script, kind, position, mismatch):
-    """Ошибка скрипта своими словами, по-английски: что не удалось (лексема из скрипта), где и почему (по виду или
-    признаку расхождения с Python)."""
-    what = MISMATCH_TEXTS.get(mismatch) or KIND_TEXTS.get(kind, GENERIC_KIND)
+def _library_reason(message):
+    """Текст ошибки библиотеки без её приставки позиции (`line 3: …`, `строка 3: …`): позицию называем сами."""
+    text = (message or '').strip()
+    for prefix in ('line ', 'строка '):
+        if text.startswith(prefix):
+            head, colon, rest = text.partition(': ')
+            if colon and head[len(prefix):].isdigit():
+                return rest.strip()
+    return text
+
+
+def script_error(script, kind, position, mismatch, message=None):
+    """Ошибка скрипта по-английски: что не удалось (лексема из скрипта), где и почему. Почему — текст самой
+    библиотеки: её тексты ошибок нейтральны и пишутся для модели (решение владельца 10.11; трасса `shepherd` 09.11 —
+    общая фраза «an invalid value» вместо «CSS colour names are restricted here» не давала агенту ничего); свои слова
+    по виду или признаку расхождения с Python — только когда текста нет."""
+    what = _library_reason(message).rstrip('.') or MISMATCH_TEXTS.get(mismatch) or KIND_TEXTS.get(kind, GENERIC_KIND)
     token = _token(script, position).strip() if position is not None else ''
     if token:
         return (f'Error while running `{token}` (line {position.line}, column {position.column}): '

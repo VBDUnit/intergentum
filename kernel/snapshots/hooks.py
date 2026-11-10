@@ -13,7 +13,7 @@ from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.chunks import Chunk
 from kernel.entities.meta import CARRIER_ACTIVITY, CARRIER_CHUNK, CARRIER_MESSAGE
-from kernel.snapshots.journal import (APPEND_OVERSIZED, ENTRY_CHILD_FRAME, ENTRY_ACTIVITY_CREATED, ENTRY_ACTIVITY_REMOVED, ENTRY_GLOBAL, ENTRY_META,
+from kernel.snapshots.journal import (APPEND_OVERSIZED, Departure, is_shell, ENTRY_CHILD_FRAME, ENTRY_ACTIVITY_CREATED, ENTRY_ACTIVITY_REMOVED, ENTRY_GLOBAL, ENTRY_META,
                                       ENTRY_MESSAGE_ADDED, ENTRY_MESSAGE_CHANGED, ENTRY_MESSAGE_INSERTED,
                                       ENTRY_MESSAGE_REMOVED, ENTRY_NOTIFICATION, ENTRY_PROCESS_APPEARED,
                                       ENTRY_PROCESS_DISAPPEARED)
@@ -58,8 +58,10 @@ class SnapshotHooks:
     def note_activity_created(self, activity):
         self._journal.append(ENTRY_ACTIVITY_CREATED, activity, ENTRY_WEIGHT)
 
-    def note_activity_removed(self, activity_id, kind, room_id):
-        self._journal.append(ENTRY_ACTIVITY_REMOVED, (activity_id, kind, room_id), ENTRY_WEIGHT)
+    def note_activity_removed(self, activity):
+        """Уход активности: факты о ней — сейчас, пока она такая, какой жила (`Departure`)."""
+        departure = Departure(activity.id, activity.kind, activity.room_id, is_shell(activity))
+        self._journal.append(ENTRY_ACTIVITY_REMOVED, departure, ENTRY_WEIGHT)
 
     def note_message_placed(self, activity_id, room_id, message, index):
         kind = ENTRY_MESSAGE_ADDED if index is None else ENTRY_MESSAGE_INSERTED

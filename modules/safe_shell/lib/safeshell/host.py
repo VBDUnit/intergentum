@@ -27,7 +27,8 @@ from .channel import (
     encode,
 )
 from .serial import SerialError
-from .guarded import GuardSetupError, Guarded, build_rules, normalize
+from .guarded import GuardSetupError, Guarded, build_rules
+from .paths import Style
 from .declaration import Declaration, TeardownReason
 from .host_door import get_host
 from .launcher import KillFailed, start_worker
@@ -526,7 +527,7 @@ def _род_отказа(err: OSError) -> str:
     return "os"
 
 
-def _собрать_доступ(rules, base, unrestricted, fold, обязательны=True):
+def _собрать_доступ(rules, base, unrestricted, fold, стиль, обязательны=True):
     """Проверить правила и базу при СТАРТЕ, а не при первом обращении.
 
     Старт - это создание хоста (правила по умолчанию) и начало прогона
@@ -536,30 +537,35 @@ def _собрать_доступ(rules, base, unrestricted, fold, обязате
     ⚠ Тексты здесь - для ХОСТА, а не агента: ими можно называть пути и
     правила. Их читает тот, кто настраивал.
     """
-    if rules is None and not unrestricted and not обязательны:
-        if base is not None and not base.startswith("/"):
+    def _база(base):
+        """Нормализованная база - или отказ: не абсолютная, не путь."""
+        место = стиль.normalize(base, base, trusted=True) if стиль.is_absolute(base) else None
+        if место is None:
             raise GuardSetupError(f"база должна быть абсолютным путём: {base!r}")
-        return None, (normalize(base, "/") if base is not None else None)
+        return место
+
+    if rules is None and not unrestricted and not обязательны:
+        return None, (_база(base) if base is not None else None)
     if unrestricted:
         if rules is not None:
             raise GuardSetupError(
                 "заданы и правила, и отказ от ограничений - непонятно, что "
                 "имелось в виду. Уберите одно из двух"
             )
-        if base is not None and not base.startswith("/"):
-            raise GuardSetupError(f"база должна быть абсолютным путём: {base!r}")
+        if base is not None:
+            _база(base)
         return None, base
     if rules is None:
         raise GuardSetupError(
             "не задан перечень доступа к файлам. Передайте rules=[(путь, "
             "режим), ...] или явно unrestricted=True"
         )
-    if base is None or not base.startswith("/"):
+    if base is None or not стиль.is_absolute(base):
         raise GuardSetupError(
             f"база (стартовое место) обязательна и должна быть абсолютной: {base!r}"
         )
-    собранные = build_rules(rules, fold=fold)
-    место = normalize(base, "/")
+    собранные = build_rules(rules, fold=fold, style=стиль)
+    место = _база(base)
     режим = собранные.набор.resolve(место)
     if режим in ("hide_and_deny", "deny"):
         raise GuardSetupError(
@@ -583,8 +589,9 @@ class Host:
         rules: list[tuple[str, str]] | None = None,
         base: str | None = None,
         unrestricted: bool = False,
-        fold: bool = False,
+        fold: bool | None = None,
         limits: Limits | None = None,
+        windows: bool | None = None,
     ) -> None:
         """⚠ Правила доступа к файлам ОБЯЗАТЕЛЬНЫ - у хоста или у прогона.
 
@@ -609,6 +616,10 @@ class Host:
         `host.limits` - чтобы `parser.inspect(text, host.limits)` разбирал так
         же, как исполнит рабочий процесс.
 
+        `windows` - стиль путей (`paths.Style`): Windows (`C:/…`,
+        `//сервер/ресурс/…`, `/…`) или POSIX. None - по ОС. `fold` -
+        сравнение правил без учёта регистра; None - по стилю (на Windows да).
+
         `door` - дверь хоста (`host_door.HostMethods`) для ЭТОГО хоста. Не
         задана - берётся текущая (`host_door.get_host()`): по умолчанию это
         стандартная библиотека, в системе - дверь, подставленная модулем.
@@ -621,10 +632,12 @@ class Host:
         self.services = dict(services or {})
         self.paths = list(paths)
         self.access = access
-        self.fold = fold
+        #: Стиль путей хоста - один на правила, базу, обёртку и рабочие процессы.
+        self.style = Style(windows)
+        self.fold = self.style.windows if fold is None else bool(fold)
         self.unrestricted = unrestricted
         self.rules, self.base = _собрать_доступ(
-            rules, base, unrestricted, fold, обязательны=False
+            rules, base, unrestricted, self.fold, self.style, обязательны=False
         )
         #: Пределы разбора - одни на хост и его рабочие процессы.
         self.limits = limits if limits is not None else Limits()
@@ -717,7 +730,7 @@ class Host:
         точка = место or база
         if точка is None:
             return self.access
-        return Guarded(self.access, правила, точка, base=база)
+        return Guarded(self.access, правила, точка, base=база, style=self.style)
 
     def _доступ_прогона(self, rules, base) -> tuple[Any, str | None]:
         """Правила и база для одного прогона - проверены ДО отправки задачи.
@@ -731,7 +744,8 @@ class Host:
         """
         if rules is not None:
             return _собрать_доступ(
-                rules, base if base is not None else self.base, False, self.fold
+                rules, base if base is not None else self.base, False, self.fold,
+                self.style,
             )
         if base is not None:
             raise GuardSetupError(
@@ -941,6 +955,8 @@ class Host:
                         # Пределы разбора хоста - чтобы рабочий процесс
                         # разбирал строку так же, как `inspect` у вызывающего.
                         "limits": asdict(self.limits),
+                        # Стиль путей хоста - для `ctx.resolve` в командах.
+                        "windows": self.style.windows,
                     },
                 }
             )

@@ -51,6 +51,7 @@ from .parser import (
     RedirectKind,
     parse,
 )
+from .paths import Style
 from .registry import Registry
 from .streams import ENCODING, Stream, StreamError, as_bytes, join
 
@@ -138,6 +139,8 @@ class RunParameters:
     #: Пределы разбора строки. Хост присылает свои - те же, с которыми
     #: вызывающий проверяет строку `inspect`-ом; не задано - умолчания.
     limits: Limits | None = None
+    #: Стиль путей хоста: Windows (`C:/…`) или POSIX. None - по ОС процесса.
+    windows: bool | None = None
 
 
 class Context:
@@ -161,8 +164,11 @@ class Context:
         state: RunState,
         extra: Any,
         cancelled: "CancelFlag",
+        windows: bool | None = None,
     ) -> None:
         self.input = incoming
+        #: Стиль путей хоста - для `resolve`.
+        self._стиль = Style(windows)
         self.extra = extra
         self._state = state
         self._cancel = cancelled
@@ -239,10 +245,11 @@ class Context:
         никуда по нему не ходит. Он лишь склеивает то, что склеили бы все
         команды по отдельности, - чтобы не разошлись в мелочах.
         """
-        if path.startswith("/"):
+        if self._стиль.is_absolute(path):
             return path
-        основа = self._location.rstrip("/")
-        return f"{основа}/{path}" if основа else path
+        if not self._location:
+            return path
+        return self._стиль.join(self._location, path)
 
     # -- вход: байты и удобства поверх них ---------------------------------
 
@@ -433,7 +440,8 @@ class Executor:
         сторонами, и канал нужен им так же, как прочим. Раздавать его только
         основным звеньям значило бы, что роль записи не может ничего записать.
         """
-        return Context(value, state, self.parameters.extra, self.cancel)
+        return Context(value, state, self.parameters.extra, self.cancel,
+                       windows=self.parameters.windows)
 
     def _refuse(self, err: LexError, state: RunState | None = None) -> RunResult:
         # Диагностика, накопленная до отказа, не пропадает: конвейер мог что-то

@@ -50,7 +50,11 @@ async def body(**arguments):
 
 def get_tool_description_variable_value(keys, tool_name, argument_name, argument_constraints):
     CALLS.append((tuple(keys), tool_name, argument_name, argument_constraints))
-    return {key: VALUES[key] for key in keys if key in VALUES}
+    out = {key: VALUES[key] for key in keys if key in VALUES}
+    if 'shelf.allowed' in keys:                 # значение зависит от прав: проза ограничения пути
+        tree = argument_constraints.get('path') if argument_constraints else None
+        out['shelf.allowed'] = tree.prose('en') if tree is not None else 'nothing'
+    return out
 
 
 TOOLS = (
@@ -63,6 +67,9 @@ TOOLS = (
          arguments=(ToolArgument('url', description={'en': 'Address.', 'ru': 'Адрес.'}),),
          meta=(('additionalmessages', (SLASHES, SLOW)),)),
     dict(name='shelf_plain', aliases=('shelf_alias',), description={'en': 'Do nothing.', 'ru': 'Ничего.'}),
+    dict(name='shelf_scope', description={'en': 'Read under {{#lod}}these folders, in full: {{shelf.allowed}}{{#or}}{{shelf.allowed}}{{/lod}}.',
+                                          'ru': 'Читать в {{#lod}}этих папках, полностью: {{shelf.allowed}}{{#or}}{{shelf.allowed}}{{/lod}}.'},
+         arguments=(ToolArgument('path', description={'en': 'Path ({{shelf.allowed}}).', 'ru': 'Путь ({{shelf.allowed}}).'}),)),
     dict(name='shelf_lod', description={'en': 'Look {{#lod}}very closely at everything{{#or}}closely{{/lod}}.',
                                         'ru': 'Смотреть {{#lod}}очень внимательно на всё{{#or}}внимательно{{/lod}}.'}),
 )

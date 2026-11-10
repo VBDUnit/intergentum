@@ -1476,7 +1476,7 @@ class KernelActivityManager(KernelSubsystem):
         self._unregister(activity)
         hooks = self._snapshot_hooks
         if hooks is not None:
-            hooks.note_activity_removed(activity.id, activity.kind, activity.room_id)
+            hooks.note_activity_removed(activity)
         self._announce_death(activity.id)
         activity._feed.unsubscribe(activity)
         if isinstance(activity, ToolActivity) and self._kernel.is_started('tools'):

@@ -33,7 +33,7 @@
 | milieu_fs | python_scripts | 0.8.1 | поставка TyphonHeavy 0.8.1 (06.11.2026), папка facades/ | ready | да |  |
 | fontgate | safe_shell | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | patchlib | safe_shell | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
-| safeshell | safe_shell | 0.4.2 | поставка SafeShell 0.4.2 (27.10.2026) | ready | да |  |
+| safeshell | safe_shell | 0.5.0 | поставка SafeShell 0.5.0 (10.11.2026) | ready | да |  |
 | fontgate | typhon_heavy | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | milieu_fs | typhon_heavy | 0.8.1 | поставка TyphonHeavy 0.8.1 (06.11.2026), папка facades/ | ready | да |  |
 | typhon_heavy | typhon_heavy | 0.8.1 | поставка TyphonHeavy 0.8.1 (06.11.2026): пути Windows в правилах, вид host_setup | ready | да |  |

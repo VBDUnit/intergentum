@@ -63,7 +63,14 @@ def _имя_внутри_пакета(path):
     """
     настоящий = os.path.realpath(path)
     корень = os.path.realpath(_КАТАЛОГ_ПАКЕТА)
-    if os.path.commonpath([настоящий, корень]) != корень:
+    # ⚠ На Windows файл и пакет могут лежать на РАЗНЫХ ДИСКАХ: `commonpath`
+    # тогда бросает ValueError, и загрузка любого файла команд с другого диска
+    # роняла хост. Разные диски - заведомо не внутри пакета.
+    try:
+        общий = os.path.commonpath([настоящий, корень])
+    except ValueError:
+        return None
+    if os.path.normcase(общий) != os.path.normcase(корень):
         return None
     относительный, расширение = os.path.splitext(os.path.relpath(настоящий, корень))
     if расширение != ".py":

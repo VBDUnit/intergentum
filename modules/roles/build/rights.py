@@ -126,3 +126,23 @@ async def right_async(ctx, right, info, language, kept, missing_owners, *, lod=1
     if described:
         document['arguments'] = described
     return ctx.kernel_dump_strict_yaml_non_atomic(document), tuple(broken)
+
+
+async def rerender_async(ctx, document, language, *, lod=1.0):
+    """Документ сообщения-права → тот же документ, собранный заново (описание тула и аргументов — по нынешним деревьям
+    ограничений, на уровне `lod`); запрет и право на тул, которого больше нет, — `None` (пересобирать нечего). Нужен
+    после правки ограничений (расширение, отзыв): ключи `{{…}}` описаний, зависящие от прав, иначе застыли бы на
+    моменте сборки (письмо сессии модулей 10.11)."""
+    if not isinstance(document, dict) or document.get('deny') is True or not isinstance(document.get('tool'), str):
+        return None
+    found = ctx.kernel_find_tool_atomic(document['tool'], True)
+    if found is None:
+        return None
+    arguments = {}
+    for name, spec in (document.get('arguments') or {}).items():
+        if isinstance(spec, dict):
+            arguments[name] = {key: spec[key] for key in ('constraint', 'uses') if key in spec}
+    right = {'tool': document['tool'], 'arguments': arguments}
+    text, _broken = await right_async(ctx, right, found[0], language, list(document.get('taboo_kept') or ()), set(),
+                                      lod=lod)
+    return ctx.kernel_parse_strict_yaml_non_atomic(text)[0]
