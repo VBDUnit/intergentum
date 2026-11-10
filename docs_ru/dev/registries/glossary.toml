@@ -1666,6 +1666,10 @@ setting = [
     "binary.probe_size",
     "binary.quarantine_threshold",
     "binary.search_max_hits",
+    "browser.connection",
+    "browser.language",
+    "browser.profile",
+    "browser.profiles.<имя>.headers",
     "budget.expensive_every_chars",
     "budget.max_us_per_chunk",
     "cad.sketch_tolerance",
@@ -1678,6 +1682,9 @@ setting = [
     "client.proxy",
     "client.request_timeout_sec",
     "client.stale_retries",
+    "client.tls_alpn",
+    "client.tls_ciphers",
+    "client.wire",
     "commands.folder",
     "compress.canvas_pixels",
     "compress.max_images_in_answer",
@@ -1698,6 +1705,9 @@ setting = [
     "convention.spawn_tools",
     "convert.default_format",
     "convert.mp3_bitrate",
+    "cookies.max_cookie_bytes",
+    "cookies.max_per_domain",
+    "cookies.max_total",
     "create.default_format",
     "create.default_level",
     "create.default_method",
@@ -1800,7 +1810,6 @@ setting = [
     "http.max_redirects",
     "http.read_timeout_sec",
     "http.reconnect_sec",
-    "http.user_agent",
     "imports.<клиент>",
     "inference_check.stop_after_scans",
     "info.faces",
@@ -1989,6 +1998,9 @@ setting = [
     "prompt.inline_limit_tokens",
     "protected.extra_meta_keys",
     "protected.meta_keys",
+    "protection.probe_bytes",
+    "protection.statuses",
+    "protection.vendors.<имя>",
     "protocol.max_frame_mb",
     "protocol.max_pending",
     "protocol.name",
@@ -2526,7 +2538,7 @@ event_semantic = 44
 event_derived = 173
 event_module = 26
 meta_key = 105
-setting = 586
+setting = 598
 notification = 244
 module = 45
 conflicts = 47

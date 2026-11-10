@@ -4,7 +4,7 @@
 
 Поставщик «общественных» сетевых актов системы: HTTP-сервер и клиент, TCP, веб-сокеты, адреса машины; тулы
 диагностики. Протокол — либа `httpwire` (оригинал здесь, `lib/httpwire/`); тела актов — обвязка сокетов. `init`:
-состояние → настройки → акты → публичные функции → тулы → подписки последними. Состояния модуля в кадре снимка нет: слушатели и
+состояние → настройки → акты → тулы → подписки последними. Состояния модуля в кадре снимка нет: слушатели и
 соединения — свойства живого процесса, невосстановимы (арх §4); потребители переподнимают своё сами.
 """
 from modules.net import schema, snapshot, state
@@ -17,13 +17,6 @@ SETTINGS_CHANGED = 'module_settings_changed_atomic'
 
 def _settings(ctx):
     state.SETTINGS = schema.check(ctx.kernel_get_module_settings_atomic(schema.NetSettings))
-
-
-def _public_functions(ctx):
-    from modules.net.public import api
-    for name, function, function_class, description in api.FUNCTIONS:
-        ctx.kernel_register_public_function_atomic(name, function, description, function_class)
-    state.FUNCTIONS = tuple(name for name, _function, _class, _description in api.FUNCTIONS)
 
 
 def _acts(ctx):
@@ -65,7 +58,6 @@ def init(ctx):
     state.CTX = ctx
     _settings(ctx)
     _acts(ctx)
-    _public_functions(ctx)
     _tools(ctx)
     _subscriptions(ctx)
     return None
@@ -90,8 +82,6 @@ def unload(ctx):
         except ToolInUseError:
             pass        # живое исполнение держит имя до своего конца — остаток снимет ядро по журналу
     snapshot.BODIES.clear()
-    for name in reversed(state.FUNCTIONS):
-        ctx.kernel_unregister_public_function_atomic(name)
     for name in reversed(state.ACTS):
         ctx.kernel_delete_act_atomic(name)
     state.reset()

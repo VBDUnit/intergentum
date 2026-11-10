@@ -194,7 +194,12 @@ class ChromeExchange(Exchange):
     `finish`, `close`, `response`, `done`, `numbers`), — тела актов и `stream.*` не различают их иначе как классом.
 
     `response` — голова ответа в виде `httpwire.Response` (заголовки — словарь в нижнем регистре, повторы склеены по
-    правилу `httpwire`); тело — как пришло (сжатое — сжатым: распаковка — дело потребителя)."""
+    правилу `httpwire`); тело — как пришло (сжатое — сжатым: распаковка — дело потребителя).
+
+    Запасной путь (решение владельца 10.11 В7): рукопожатие упёрлось в пробел либы (`UnsupportedError` — ключ или
+    подпись сертификата, которых она не умеет, …) — тот же запрос обычным соединением (`Exchange` целиком, с пулом);
+    `fallback` — что именно не поддержано (для оповещения оператору). Отказ по существу (сертификат не прошёл, алерт
+    сервера, обрыв, вегетативная паника) не повторяется: повтор другим TLS был бы обходом проверки."""
 
     def __init__(self, hub, method, target, numbers, pairs, doors, store, owner_module=None, owner_activity=None):
         super().__init__(hub, method, target, numbers, owner_module, owner_activity)
@@ -203,6 +208,7 @@ class ChromeExchange(Exchange):
         self.store = store
         self.session = None
         self.chrome_response = None
+        self.fallback = None
 
     def perform(self, head, body, pool):
         """Подключиться (рукопожатие «как Chrome», по билету — если есть), отправить запрос, получить голову ответа.
@@ -213,8 +219,15 @@ class ChromeExchange(Exchange):
                 raise ConnectionAbortedError('обмен закрыт до отправки запроса')
             self.session = chromewire.Session(self.doors, tickets=self.store)
         try:
-            connection = self.session.connect(self.target.host, self.target.port,
-                                              timeout=numbers['connect_timeout'])
+            try:
+                connection = self.session.connect(self.target.host, self.target.port,
+                                                  timeout=numbers['connect_timeout'])
+            except chromewire.UnsupportedError as error:
+                if self.closed:
+                    raise
+                self.fallback = error.what
+                self.session.close()                 # сокет рукопожатия либа уже закрыла
+                return Exchange.perform(self, head, body, pool)
             response = connection.request(self.method, self.target.target, self.pairs, body,
                                           timeout=numbers['timeout'])
         except OSError:
@@ -231,6 +244,8 @@ class ChromeExchange(Exchange):
         return self.response
 
     def _read_piece(self):
+        if self.fallback is not None:
+            return Exchange._read_piece(self)
         if self.done:
             return b'', True
         data = self.chrome_response.read(PIECE)
@@ -241,7 +256,9 @@ class ChromeExchange(Exchange):
 
     def finish(self, pool):
         """Конец обмена: сокеты закрываются, сессия либы — тоже (билеты остаются в хранилище модуля). → `False`:
-        в пул соединение «как Chrome» не возвращается."""
+        в пул соединение «как Chrome» не возвращается (на запасном пути — как у обычного обмена)."""
+        if self.fallback is not None:
+            return Exchange.finish(self, pool)
         with self._held():
             if self.closed:
                 return False
@@ -253,9 +270,9 @@ class ChromeExchange(Exchange):
         return False
 
     def close(self):
-        """Закрыть из любого потока: только сокеты дверей (будит читающего); сессию либы чужой поток не трогает."""
-        with self._held():
-            self.closed = True
+        """Закрыть из любого потока: только сокеты (дверей и запасного пути; будит читающего); сессию либы чужой
+        поток не трогает."""
+        Exchange.close(self)
         self.doors.abort()
 
     force_close = close
