@@ -52,7 +52,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "33b2375cd013255d7cc269182a30d1a2"
 "docs_ru/canon/architecture/modules/architecture_module_compress.md" = "1b5a707ee1ec0bd3bdd1a45f360d9511"
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "66a93c5b7679e13ac200ce9134f96270"
-"docs_ru/canon/architecture/modules/architecture_module_download.md" = "c7b4e8dc69fbee2b1fc9ef4802c13b94"
+"docs_ru/canon/architecture/modules/architecture_module_download.md" = "8824bce3c277ea2ad07cef0d954bb1dc"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "80fb45d4dcce4d5af745caa618b5058e"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "ce47d1d464aefca17cbd1cc561f62cec"
@@ -73,7 +73,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_mcp_server.md" = "6c70c67bb91404aacf3d69c8ca0c70f6"
 "docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md" = "503e1ca160f23e60e77c93554a567dd2"
 "docs_ru/canon/architecture/modules/architecture_module_messengers.md" = "8a1c8df9760f0a59f231706a3ef7dde9"
-"docs_ru/canon/architecture/modules/architecture_module_net.md" = "74d2c08ce5d9f7f0c453481bd1f1b289"
+"docs_ru/canon/architecture/modules/architecture_module_net.md" = "ece308922cdb936ac4bc3d9be8b17873"
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "a9427cabcd2d262bcbe6748f05b3c256"
@@ -87,7 +87,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "743e531a2d1730a9a3f026c355fa06d5"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "c1d01b494f9317b21d508b596af7bd39"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "508620af365906ae00e35fd25c16704d"
-"docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "7850ebd77f7d60238a10fbe9545bbd6d"
+"docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "87bc6d599878ec6dbdf3fdf4b08db41f"
 "docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "90bdd555be6955d6e6eaf782e7fe0aea"
 "docs_ru/canon/canon.dontunpackthisinfrountedplease" = "8e96552a4000e0bb1d083bd6dec4bc47"
 "docs_ru/canon/concept/docs_conventions.md" = "cdcbce4fd6def7a222ff40e0406c02f0"
@@ -1201,4 +1201,9 @@ files = 158
 [[history]]
 date = "2026-11-10"
 verdict = "v26.190: TyphonHeavy — текст ошибки библиотеки идёт агенту (решение владельца 10.11, трасса shepherd, код в main 63025fe9), кроме «скрипт остановлен»; оповещение typhon_heavy.script_error; языковой текст библиотеки в описании run_python ключом language_prompt"
+files = 158
+
+[[history]]
+date = "2026-11-10"
+verdict = "v26.191: скачивание как браузер (решения владельца 07.11, 09.11, 10.11; код в main): net — шифры и ALPN клиента TLS, аргумент wire и соединение «как Chrome» либой chromewire, настройки [client].tls_ciphers/tls_alpn/wire; download — профиль заголовков, язык, referer, куки, страница проверки на робота, распаковка gzip/deflate/br, соединение [browser].connection; universal_access — аргумент language. Публичная функция net_chrome_version не внесена — на обсуждении"
 files = 158
