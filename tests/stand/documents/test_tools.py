@@ -82,6 +82,27 @@ class MakingStand(DocumentsStandCase):
         refused = await self.text('create_document', content='# только markdown', format='pptx')
         self.assertIn('pptx', refused)
 
+    async def test_style_the_format_does_not_express_is_a_warning_not_a_failure(self):
+        """Трасса obsidian 09.11: `line-height` на `<ul>` ронял docx целиком («файл документа повреждён»). С microdoc
+        1.4.0 наследуемое свойство контейнера работает, невыразимое — предупреждение канала `Document.warnings`;
+        тул отдаёт документ и строки предупреждений рядом, разметку не исправляет."""
+        markup = ('<h1>Список</h1><ul style="font-size:11pt; line-height:1.4"><li>один</li><li>два</li></ul>'
+                  '<p><span style="text-align:center">строка</span></p>')
+        answer = await self.answer('create_document', content=markup, format='docx')
+        self.assertEqual([chunk.type_hint for chunk in answer if not hasattr(chunk, 'text')], [DOCX])
+        said = '\n'.join(chunk.text for chunk in answer if hasattr(chunk, 'text'))
+        self.assertIn('text-align', said)
+        self.assertIn('<span>', said)
+        self.assertNotIn('line-height', said)                 # на списке теперь работает
+        plain = await self.answer('create_document', content='<p>просто</p>', format='docx')
+        self.assertEqual([chunk.type_hint for chunk in plain], [DOCX])
+
+    async def test_markup_the_library_refuses_is_not_called_a_broken_file(self):
+        refused = await self.text('create_document', content='<p>без корня книги</p>', format='xlsx')
+        self.assertNotIn('broken', refused)
+        self.assertNotIn('повреждён', refused)
+        self.assertIn('workbook', refused)
+
     async def test_gost_pdf_and_conversion(self):
         made = await self.answer('create_document_gost', content='# Введение\n\nТекст.', standard='gost-2.105-eskd')
         self.assertTrue((await self.body(made[0])).startswith(b'%PDF'))

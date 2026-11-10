@@ -15,6 +15,7 @@ docx — `paragraph:<N>`; pptx — `slide:<N>`.
 такой ячейки — отказ."""
 from kernel.tools import ToolArgument
 from modules.documents import engine, formats, formulas as formula_rules, state, texts
+from modules.documents.effectors.make import WARNINGS_KEY
 from modules.documents.tools.common import (Refusal, argument_text, choice, descriptor, document, effector, extractor,
                                             flag, page_count, parse_yaml, refusing, single, typed)
 
@@ -29,6 +30,8 @@ GOST = ('gost-7.32', 'gost-2.105-eskd', 'gost-r-7.0.97')
 #: Картинки для вставки едут во входе генератора — в пределах потолка структуры менеджера (1 МиБ по умолчанию).
 IMAGES_LIMIT = 900 * 1024
 TEXT_HINTS = ('text/markdown', 'text/html', 'text/plain', 'text/x-markdown')
+#: Сколько предупреждений создания показать агенту строками; остальные — числом.
+WARNINGS_SHOWN = 20
 
 
 def _markup(content):
@@ -58,17 +61,30 @@ async def _office(to, content, markup, images=None, profile=None, formulas=False
         {'content': content, 'markup': markup, 'format': to, 'profile': profile, 'images': images or {}})
 
 
-@refusing
+def _with_warnings(chunk):
+    """Документ создан; что из разметки не подействовало (канал предупреждений microdoc 1.4.0) — агенту строками
+    рядом с файлом: это подсказка, как писать разметку (письмо автора microdoc 10.11). Без предупреждений — файл."""
+    found, warnings = chunk.meta.find_visible(WARNINGS_KEY)
+    if not found or not warnings:
+        return chunk
+    lines = [texts.text('created_with_warnings', count=len(warnings))]
+    lines += [f'  {line}' for line in warnings[:WARNINGS_SHOWN]]
+    if len(warnings) > WARNINGS_SHOWN:
+        lines.append(texts.text('more_warnings', count=len(warnings) - WARNINGS_SHOWN))
+    return '\n'.join(lines), chunk
+
+
+@refusing(broken='bad_markup')
 async def create_document(content, format, objects=(), formulas='false'):
     to = choice(format, 'format', TARGETS)
     allow = flag(formulas, 'formulas')
-    return await _office(to, content, _markup(content), await _images(objects), formulas=allow)
+    return _with_warnings(await _office(to, content, _markup(content), await _images(objects), formulas=allow))
 
 
-@refusing
+@refusing(broken='bad_markup')
 async def create_document_gost(content, standard='gost-7.32'):
     style = choice(standard, 'standard', GOST)
-    return await _office('pdf', content, _markup(content), profile=style)
+    return _with_warnings(await _office('pdf', content, _markup(content), profile=style))
 
 
 def _text_file(text, to):

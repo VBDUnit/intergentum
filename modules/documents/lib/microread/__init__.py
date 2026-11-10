@@ -158,6 +158,146 @@ class Limits:
 
 DEFAULT = Limits()
 
+# ---- core_warn ----
+class Warn(object):
+    """Одно предупреждение: код, где (часть пакета, место) и что."""
+
+    __slots__ = ("code", "part", "ref", "message", "count")
+
+    def __init__(self, code, part=None, ref=None, message=""):
+        self.code = code          # см. коды ниже
+        self.part = part          # часть пакета / формат
+        self.ref = ref            # ячейка, фигура, элемент
+        self.message = message
+        self.count = 1            # сколько раз встретилось (объединение)
+
+    def __str__(self):
+        loc = " ".join(x for x in (self.part, self.ref) if x)
+        text = "[%s] %s%s" % (self.code, (loc + ": ") if loc else "",
+                              self.message)
+        if self.count > 1:
+            text += " (повторяется %d раз)" % self.count
+        return text
+
+    def __repr__(self):
+        return "Warn(%s)" % self
+
+
+# Коды — перечисление, а не свободный текст: по ним проверяют, что множество
+# предупреждений документа не выросло, и по ним вызывающий решает, что делать.
+MALFORMED = "MALFORMED"              # фрагмент не разобран / исправлен на ходу
+UNSUPPORTED = "UNSUPPORTED"          # возможность не реализована
+IGNORED = "IGNORED"                  # указанное во входе не подействовало
+                                     # (свойство не выражается в формате)
+APPROXIMATED = "APPROXIMATED"        # сделано приближённо (осознанно)
+FONT_SUBSTITUTED = "FONT_SUBSTITUTED"
+NO_CACHED_VALUE = "NO_CACHED_VALUE"  # формула без сохранённого значения
+BUDGET = "BUDGET"                    # не доделано из-за лимита
+MISSING_PART = "MISSING_PART"        # часть пакета не найдена
+MISSING_LIBRARY = "MISSING_LIBRARY"  # нужна опциональная либа, её нет
+
+#: Режимы объединения ОДИНАКОВЫХ предупреждений (одинаковое = совпадают
+#: код, часть, ссылка и текст; повтор -> счётчик «повторяется N раз»):
+#:   "none"      — не объединять вообще;
+#:   "adjacent"  — объединять одинаковое, идущее ПОДРЯД;
+#:   "unordered" — как adjacent + одинаковое по ВСЕМУ отчёту, если порядок
+#:                 не важен (код из ORDER_FREE_CODES);
+#:   "always"    — одинаковое по всему отчёту всегда.
+MERGE_MODES = ("none", "adjacent", "unordered", "always")
+#: По умолчанию — "unordered": свойства документа (замена шрифта, нет
+#: библиотеки, неподдерживаемое, приближённое, не подействовавшее)
+#: сворачиваются по всему документу, а предупреждения С МЕСТОМ (битый
+#: фрагмент, пропавшая часть) остаются на своих местах и склеиваются лишь
+#: подряд — иначе пропадает, где именно беда.
+MERGE_DEFAULT = "unordered"
+#: Коды, у которых порядок в отчёте не важен: это свойства документа, а не
+#: конкретного места.
+ORDER_FREE_CODES = frozenset((FONT_SUBSTITUTED, MISSING_LIBRARY, UNSUPPORTED,
+                              APPROXIMATED, IGNORED))
+#: Грубая пугливая оценка живой памяти одной записи сверх её текста (§4).
+_WARN_BYTES = 256
+
+
+class Warnings(object):
+    """Сборщик предупреждений.
+
+    НИЧЕГО не отбрасывается: повторы объединяются по режиму merge
+    (MERGE_MODES) со счётчиком. Каждое add — операция существа (пол);
+    каждая НОВАЯ запись — кортизол за свой размер: потоп предупреждений —
+    стена гормонов (различимая паника), не тихая обрезка. parent — сборщик
+    выше (канал документа): каждая запись уходит и туда.
+    """
+
+    __slots__ = ("items", "merge", "parent", "_org", "_index")
+
+    #: Чтение уже оплаченных записей (каждая оплачена в add).
+    _VEG_EXEMPT = {"as_strings": "выдача записей, оплаченных в add",
+                   "codes": "выдача кодов записей, оплаченных в add"}
+
+    def __init__(self, org, merge=None, parent=None):
+        if merge is None:
+            merge = MERGE_DEFAULT
+        if merge not in MERGE_MODES:
+            raise ValueError("warnings merge: %r (expected one of %s)"
+                             % (merge, ", ".join(MERGE_MODES)))
+        self.items = []
+        self.merge = merge
+        self.parent = parent
+        self._org = org
+        self._index = {}                  # ключ -> запись (для глобальных)
+
+    def add(self, code, part=None, ref=None, message=""):
+        org = self._org
+        org.stress(1)
+        if self.parent is not None:
+            self.parent.add(code, part, ref, message)
+        key = (code, part, ref, message)
+        mode = self.merge
+        glob = mode == "always" or (mode == "unordered"
+                                    and code in ORDER_FREE_CODES)
+        if glob:
+            hit = self._index.get(key)
+            if hit is not None:
+                hit.count += 1
+                return
+        elif mode != "none" and self.items:
+            last = self.items[-1]
+            if (last.code, last.part, last.ref, last.message) == key:
+                last.count += 1
+                return
+        # Новая запись — кортизол за её размер ДО создания (§16).
+        org.charge(_WARN_BYTES + len(message or "") + len(str(ref or ""))
+                   + len(str(part or "")))
+        entry = Warn(code, part, ref, message)
+        self.items.append(entry)
+        if glob:
+            self._index[key] = entry
+
+    def failed(self, exc, part=None, ref=None, what=""):
+        """Записать пойманное исключение вместо молчаливого пропуска."""
+        self.add(MALFORMED, part, ref,
+                 "%s: %s: %s" % (what or "разбор", type(exc).__name__, exc))
+
+    def codes(self):
+        return sorted({w.code for w in self.items})
+
+    def __len__(self):
+        return len(self.items)
+
+    def __iter__(self):
+        return iter(self.items)
+
+    def as_strings(self):
+        return [str(w) for w in self.items]
+
+
+def warnings_of(org):
+    """Канал документа по существу: Budget или обёртка с `.budget`
+    (RenderOrg, существо microimg). Одно место, где канал находится."""
+    budget = getattr(org, "budget", org)
+    budget.stress(1)
+    return budget.warnings
+
 # ---- core_budget ----
 _PEN_SCALE = 1000          # масштаб fixed-point для штрафа вложенности
 _PEN_CAP = 10 ** 15        # потолок штрафа, чтобы целое не разрослось
@@ -209,7 +349,7 @@ class Budget:
 
     __slots__ = ("_ticks", "_ceil", "_live", "_peak",
                  "_num", "_den", "_pstack", "_nfloor",
-                 "_opcount", "_pgate", "_ppow", "_pden")
+                 "_opcount", "_pgate", "_ppow", "_pden", "_warnings")
 
     def __init__(self, limits, serotonin_mult=None):
         # серотонин: ПЛОСКАЯ база x множитель. От размера входа НЕ зависит -
@@ -237,6 +377,16 @@ class Budget:
         self._pgate = int(limits.persist_gate)
         self._ppow = int(limits.persist_pow)
         self._pden = self._pgate ** self._ppow   # (N/гейт)^p = N^p // гейт^p
+        self._warnings = None
+
+    @property
+    def warnings(self):
+        """Канал предупреждений документа (core_warn): одно существо — один
+        документ — один канал на все операции с ним. Рождается при первой
+        записи или чтении."""
+        if self._warnings is None:
+            self._warnings = Warnings(self)
+        return self._warnings
 
     # -------------------- серотонин --------------------
     def stress(self, n):
@@ -1918,6 +2068,17 @@ class Document(object):
         """Блоки потоком (у microread — пик памяти не зависит от объёма)."""
         self.organism.stress(1)
         return self._content().iter_blocks(self)
+
+    @property
+    def warnings(self):
+        """Предупреждения документа (core_warn.Warnings: итерация по Warn с
+        полями code, part, ref, message, count; str(w) — «[КОД] где: что»).
+        ОДИН канал на все операции с документом и все форматы: создание
+        (свойство, не выразимое в формате, — IGNORED), отрисовка (замена
+        шрифта, нет microimg, битый фрагмент), правка. Пополняется по мере
+        работы с документом: страница, которую ещё не рисовали, о себе
+        ещё не сообщила."""
+        return self.organism.warnings
 
     @property
     def info(self):
@@ -6816,8 +6977,8 @@ class RenderOrg:
 
     Проксирует stress/charge/release напрямую (одноимённые методы Budget).
     descend() возвращает контекст-менеджер (рендер зовёт `with org.descend():`).
-    note_repair() копит пометки о толерантно исправленных дефектах входа
-    (у Budget нет — храним здесь; рендер их читает после разбора)."""
+    note_repair() — пометка о толерантно исправленном дефекте входа: здесь
+    и в канале предупреждений документа (Budget.warnings)."""
 
     _VEG_MACHINERY = True                # сам механизм оплаты (канон §20)
 
@@ -6886,10 +7047,14 @@ class RenderOrg:
         # рендер зовёт `with org.descend():` — возвращаем контекст-менеджер
         return DescendScope(self._budget)
 
-    def note_repair(self, reason):
+    def note_repair(self, reason, code=MALFORMED):
+        """Дефект входа исправлен на ходу (или обойдён): пометка существа и
+        запись в канал документа (core_warn) — один раз на причину. Прежде
+        пометки копились здесь и не читались никем — то есть молча."""
         self.repaired = True
         if reason not in self.repair_notes:
             self.repair_notes.append(reason)
+            self._budget.warnings.add(code, None, None, reason)
 
 
 def org_or_new(org, serotonin_mult=None):

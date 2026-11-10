@@ -266,19 +266,30 @@ def search(text, query, *, whole_word=False, match_case=False, fold_yo=True, sni
 
 # --- создание ---
 
-def create(content, *, to, markup='markdown', profile=None, images=None, objects=None):
+def made(content, *, to, markup='markdown', profile=None, images=None, objects=None):
     """Документ из markdown или псевдо-HTML: office с вёрсткой (html) — microooxml; docx из markdown — microdocx;
-    pdf — micropdf. Байты."""
+    pdf — micropdf. → документ либы: `.bytes` и `.warnings` — канал предупреждений семейства microdoc 1.4.0 (что из
+    разметки не подействовало и почему — `[IGNORED] docx <span>: …`; документ при них создан)."""
     _read, microooxml, microdocx, micropdf, _viz = libs()
     source = {'html': content} if markup == 'html' else {'markdown': content}
     if to == 'pdf':
-        return micropdf.create('pdf', profile=profile, images=images or None, **source).bytes
+        return micropdf.create('pdf', profile=profile, images=images or None, **source)
     if to in ('pptx', 'xlsx') and markup != 'html':
         raise Refusal('markdown_office', format=to)
     if to == 'docx' and markup != 'html' and not objects:
         lib = microdocx if not images else microooxml
-        return lib.create('docx', profile=profile, images=images or None, **source).bytes
-    return microooxml.create(to, profile=profile, images=images or None, objects=objects or None, **source).bytes
+        return lib.create('docx', profile=profile, images=images or None, **source)
+    return microooxml.create(to, profile=profile, images=images or None, objects=objects or None, **source)
+
+
+def create(content, **options):
+    """То же, только байты."""
+    return made(content, **options).bytes
+
+
+def warnings_of(document):
+    """Предупреждения документа либы строками (`[IGNORED] docx <span>: style text-align: …`)."""
+    return [str(warning) for warning in document.warnings]
 
 
 def chart_object(spec):
