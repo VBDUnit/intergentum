@@ -7,23 +7,21 @@
 // Запуск: node tests/frontend/activity-colors-lineage.test.mjs
 globalThis.document = { documentElement: { dataset: {} } };
 const { createActivityColors } = await import('../../modules/gui/frontend/src/views/activity-color.js');
-const { KIND } = await import('../../modules/gui/frontend/src/world/world.js');
+const { KIND, AF } = await import('../../modules/gui/frontend/src/world/world.js');
 const { RAINBOW, hexToOklch } = await import('../../modules/gui/frontend/src/views/color-pick.js');
 
 let failed = 0;
 const check = (cond, what, detail) => { if (!cond) { failed++; console.log('FAIL', what, detail ?? ''); } else console.log('ok  ', what); };
 
-const A = { id: [], kind: [], emitter: [], room: [], root: [], present: [], lineage: [], meta: [], toolName: [], owner: [], created: [] };
+// поля как у зеркала (mirror/mirror.js): родословной у зеркала нет — только эмиттеры
+const A = { id: [], kind: [], emitter: [], room: [], root: [], present: [], flags: [], meta: [], toolName: [], owner: [], created: [] };
 const byId = new Map();
 let watcher = null;
 const mirror = { A, byId, watch(fn) { watcher = fn; return () => {}; } };
-const card = (slot) => ({ kind: A.kind[slot] === KIND.AGENT ? 'agent' : A.kind[slot] === KIND.TOOL ? 'tool' : 'room',
-  id: A.id[slot], room: '', toolName: A.toolName[slot] || '' });
 function add(id, kind, emitter, toolName = '', owner = '') {
   const s = A.id.length;
-  A.id.push(id); A.kind.push(kind); A.emitter.push(emitter); A.room.push(-1); A.root.push(-1); A.present.push(1);
+  A.id.push(id); A.kind.push(kind); A.emitter.push(emitter); A.room.push(-1); A.root.push(-1); A.present.push(1); A.flags.push(AF.ALIVE);
   A.meta.push([]); A.toolName.push(toolName); A.owner.push(owner); A.created.push(s);
-  A.lineage.push(emitter >= 0 ? [...A.lineage[emitter], card(emitter)] : []);
   byId.set(id, s);
   return s;
 }
@@ -50,6 +48,14 @@ const child = add('agent_child', KIND.AGENT, spawn);
 born(spawn, child);
 const d = Math.abs(hueOf(child) - hueOf(tops[2])) % 360;
 check(Math.min(d, 360 - d) <= 22, 'ребёнок агента — в тонах родителя', JSON.stringify([hueOf(child), hueOf(tops[2])]));
+
+// тул между ними уже ушёл (узелок: слот есть, не жив) — всё равно к агенту-предку
+const gone = add('tool_create_gone', KIND.TOOL, tops[0], 'create_agent', 'basic_tools');
+A.flags[gone] = 0;
+const late = add('agent_late', KIND.AGENT, gone);
+born(late);
+const d2 = Math.abs(hueOf(late) - hueOf(tops[0])) % 360;
+check(Math.min(d2, 360 - d2) <= 22, 'через ушедший тул — к агенту-предку', JSON.stringify([hueOf(late), hueOf(tops[0])]));
 
 if (failed) { console.log(`\n${failed} провал(ов)`); process.exit(1); }
 console.log('\nвсе проверки прошли');
