@@ -34,36 +34,22 @@ class HeadersTest(BrowserCase):
         self.assertEqual(names, [name for name in PROFILE_ORDER if name in headers], 'порядок профиля')
         self.assertNotIn('Cookie', headers, 'кук нет — заголовка нет')
         self.assertNotIn('Referer', headers, 'адрес «набран руками» — без Referer')
-        self.assertIn('Chrome/156.0.0.0', headers['User-Agent'], 'версия — от соединения net')
-        self.assertNotIn('download', headers['User-Agent'].lower(), 'клиент себя не называет')
-        self.assertEqual(headers['sec-ch-ua'], '"Not:A-Brand";v="8", "Chromium";v="156", "Google Chrome";v="156"')
+        for name in ('sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform', 'User-Agent'):
+            self.assertEqual(headers[name], '', f'{name}: место заголовка «кто я» — значение ставит net')
         self.assertEqual(headers['Sec-Fetch-Site'], 'none')
         self.assertEqual((headers['Sec-Fetch-Mode'], headers['Sec-Fetch-Dest']), ('navigate', 'document'))
         self.assertEqual(headers['Accept-Encoding'], 'gzip, deflate, br')
-        self.assertEqual(self.net.WIRES, ['chrome'], 'скачивание ходит соединением «как Chrome» (настройка)')
+        self.assertEqual(self.net.WIRES, ['chrome'], 'скачивание ходит соединением «как Chrome»')
         self.assert_no_warnings(self.kernel)
 
-    async def test_profile_follows_the_machine_and_the_setting(self):
+    async def test_profile_is_the_setting(self):
         self.serve(data=b'x', type='text/plain')
-        self.state.SETTINGS.browser.profile = 'chrome_macos'
+        self.state.SETTINGS.browser.profiles['mine'] = type(self.state.SETTINGS.browser.profiles['chrome'])(
+            headers=[['User-Agent', ''], ['Accept', '*/*'], ['X-Mine', '1']])
+        self.state.SETTINGS.browser.profile = 'mine'
         await self.inline()
-        self.assertEqual(self.gets()[0]['sec-ch-ua-platform'], '"macOS"')
-        self.assertIn('Macintosh', self.gets()[0]['User-Agent'])
-        self.net.CHROME_VERSION[0] = 157                  # net обновил профиль соединения — заголовки следом
-        self.state.SETTINGS.browser.connection = 'stdlib'
-        await self.inline()
-        self.assertIn('Chrome/157.0.0.0', self.gets()[1]['User-Agent'])
-        self.assertEqual(self.gets()[1]['sec-ch-ua'],
-                         '"Not-A.Brand";v="99", "Google Chrome";v="157", "Chromium";v="157"', 'марки — по версии')
-        self.assertEqual(self.net.WIRES[-1], 'stdlib')
-
-    def test_sec_ch_ua_is_built_like_chromium_for_any_version(self):
-        """Марка-обманка и порядок марок — по основной версии (сверено с заголовками настоящего Chrome)."""
-        from modules.download.browser import sec_ch_ua
-        self.assertEqual(sec_ch_ua(120), '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"')
-        self.assertEqual(sec_ch_ua(124), '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"')
-        self.assertEqual(sec_ch_ua(131), '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"')
-        self.assertEqual(sec_ch_ua(156), '"Not:A-Brand";v="8", "Chromium";v="156", "Google Chrome";v="156"')
+        self.assertEqual(list(self.gets()[0]), ['User-Agent', 'Accept', 'X-Mine'])
+        self.assertEqual(self.net.WIRES, ['chrome'])
 
     async def test_sec_fetch_site_along_redirects_and_referer_stays(self):
         self.serve('https://example.test/a', redirect='https://example.test/b')

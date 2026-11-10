@@ -15,7 +15,7 @@
 - сжатый файл, отданный со сжатием передачи того же рода (`.gz`, `.tgz`, тип `application/gzip`): правило браузеров —
   иначе `.tar.gz` сохранился бы `.tar`.
 Запросы диапазона (докачка) и сведения (`HEAD`) просят тело как есть (`identity`, как Chrome): смещение и размер — в
-байтах самого файла. Соединение — `[browser].connection` (аргумент `wire` актов `net`: `chrome` — «как Chrome»).
+байтах самого файла. Соединение — всегда «как Chrome» (аргумент `wire = chrome` актов `net`; `browser.WIRE`).
 Модуль файлов знать не нужно: это сеть. Имя файла сервера и сведения — чужие данные, они
 чистятся (`urls.clean_name`)."""
 import dataclasses
@@ -404,7 +404,7 @@ async def open_stream(url, extra_headers=None, browsing=None):
         _check_hop(url, hop)
         headers = _headers(url, first, hop, browsing, extra_headers)
         value = (await act(STREAM_BEGIN).run_async('GET', url, headers, b'', timeout, connect, None,
-                                                   state.SETTINGS.browser.connection)).value
+                                                   browser.WIRE)).value
         stream = Stream(value['talon'], int(value['status']), Head(dict(value['headers'])), url)
         _remember(url, stream.head)
         if stream.status not in REDIRECTS:
@@ -424,7 +424,7 @@ async def _head(url, browsing=None):
         _check_hop(url, hop)
         headers = _headers(url, first, hop, browsing, None, as_is=True)
         value = (await act(REQUEST).run_async('HEAD', url, headers, b'', timeout, connect, None,
-                                               state.SETTINGS.browser.connection)).value
+                                               browser.WIRE)).value
         status, head = int(value['status']), Head(dict(value['headers']))
         _remember(url, head)
         if status not in REDIRECTS:
