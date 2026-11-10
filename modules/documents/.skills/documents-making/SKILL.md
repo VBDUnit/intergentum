@@ -1227,8 +1227,11 @@ Which `style` each element takes in docx:
 - `<hr/>` — a line; `<page/>` — a page break; `<section size="A4-landscape"/>` — a section with its own page size;
   `<chart>` — a native Office chart; `<img src="file.png"/>` with the attachment in `objects` — a picture.
 - Colors: `#RRGGBB`, `#RGB`, `rgb()`, names (`navy`, `teal`, `orange` …). Lengths: `pt`, `mm`, `cm`, `in`, `px`.
-- Not taken: a property the element does not apply, a block like `<blockquote>`, `<pre>`, `<style>` and `class=`.
-  The tool refuses and lists what is allowed there — fix that one place and call again; do not drop the design.
+- Properties on a container (`ul`, `ol`, `div`, `table`, `tr`) pass to its paragraphs: `line-height`, `text-align`,
+  `margin-left` on a list act on every item. `<blockquote>` and `<pre>` work; `<style>` and `class=` do not.
+- A property the format cannot express does not stop the document: the file is made, and the tool lists under it
+  what did not apply (`[IGNORED] docx <span>: style text-align: …`). Read the list: move that property to where it
+  works (here — to the `<p>`) or drop it; do not drop the rest of the design.
 - Pictures inside docx, pptx and xlsx show as grey boxes on `render_pages_overview`; in the file they are in place.
   To look at a document with pictures, convert it to pdf (`convert_document`, `to="pdf"`) and look at that.
 

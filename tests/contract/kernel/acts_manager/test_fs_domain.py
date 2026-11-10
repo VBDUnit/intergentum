@@ -193,6 +193,25 @@ class LinkInfoTest(ActsAsyncContractCase):
             self.assertTrue(self.kernel.acts.kernel_get_act_atomic('fs.file.info').run(bridge).value.is_file,
                             '`fs.file.info` по-прежнему разыменовывает')
 
+    def test_windows_junction_is_a_link_and_a_cloud_placeholder_is_not(self):
+        """Windows: точка соединения (`mklink /J`) — `S_ISLNK` ложно, это точка повторной обработки с тегом
+        «имя-заместитель»: ссылка. Облачная заглушка OneDrive — тоже точка повторной обработки, но тег без этого бита:
+        сам файл. Стенд не на Windows — проверяется разбор сведений `lstat`, как их отдаёт Windows."""
+        import stat
+        import types
+        from kernel.acts.builtin import fs
+        reparse = stat.FILE_ATTRIBUTE_REPARSE_POINT | stat.FILE_ATTRIBUTE_DIRECTORY
+
+        def windows(mode, attributes, tag):
+            return types.SimpleNamespace(st_mode=mode, st_nlink=1, st_file_attributes=attributes, st_reparse_tag=tag)
+
+        self.assertTrue(fs._is_link(windows(stat.S_IFDIR | 0o777, reparse, 0xA0000003)), 'точка соединения')
+        self.assertTrue(fs._is_link(windows(stat.S_IFLNK | 0o777, stat.FILE_ATTRIBUTE_REPARSE_POINT, 0xA000000C)))
+        self.assertFalse(fs._is_link(windows(stat.S_IFREG | 0o666, stat.FILE_ATTRIBUTE_REPARSE_POINT, 0x9000001A)),
+                         'облачная заглушка OneDrive')
+        self.assertFalse(fs._is_link(windows(stat.S_IFDIR | 0o777, stat.FILE_ATTRIBUTE_DIRECTORY, 0)))
+        self.assertFalse(fs._is_link(types.SimpleNamespace(st_mode=stat.S_IFDIR | 0o777)), 'POSIX: полей Windows нет')
+
     def test_missing_name_is_none(self):
         self.assertIsNone(self._info(os.path.join(self.dir, 'нет такого')))
         self.assertIsNone(self._info(os.path.join(self.file, 'внутри файла')))

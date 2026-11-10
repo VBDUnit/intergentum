@@ -46,6 +46,10 @@ KILL_REAP_WAIT = 5.0
 #: Переменные окружения хозяина, без которых интерпретатор воркера не стартует: на Windows без `SYSTEMROOT` не
 #: инициализируется источник случайности Python. Остальное окружение воркеру не передаётся.
 INHERITED_ENV = ('SYSTEMROOT',)
+#: Имя Windows в ответе акта `sys.platform` (`platform.system()`).
+WINDOWS_SYSTEM = 'Windows'
+#: Кодировки текста ОС на Windows для потока ошибок упавшего процесса: ANSI и консоль (письмо автора SafeShell 0.6.0).
+WINDOWS_TEXT_ENCODINGS = ('mbcs', 'oem')
 #: Префикс имён модулей, под которыми грузятся файлы команд: имя обязано быть своим у каждого файла (реестр отличает
 #: классы файла от импортированных по `__module__`).
 COMMAND_MODULE_PREFIX = 'safe_shell_command_'
@@ -393,6 +397,27 @@ class ActsHost:
     def make_lock(self):
         """Замок (`async with`) — то же условие слоя `sync/` без ожидания сигналов."""
         return _Condition(self._alive, 'safe_shell.lock')
+
+    # --- машина (SafeShell 0.6.0: всё, что узнаётся о машине, либа спрашивает у двери) ---
+
+    def _windows(self):
+        return self._act(act_names.PLATFORM_ACT_NAME).run().value.system == WINDOWS_SYSTEM
+
+    def path_style(self):
+        """Стиль путей хоста: True — Windows (`C:/…`), False — POSIX; по ОС машины (акт `sys.platform`)."""
+        return self._windows()
+
+    def os_text_encodings(self):
+        """Кодировки текста ОС для потока ошибок упавшего процесса (после строгого UTF-8): на Windows — ANSI и
+        консоль; иначе — кодировка локали ОС (акт `sys.locale`, часть после точки: `ru_RU.KOI8-R` → `KOI8-R`), если
+        она названа."""
+        if self._windows():
+            return WINDOWS_TEXT_ENCODINGS
+        locale = self._act(act_names.LOCALE_ACT_NAME).run().value
+        if not isinstance(locale, str) or '.' not in locale:
+            return ()
+        encoding = locale.split('.', 1)[1].split('@', 1)[0]
+        return (encoding,) if encoding else ()
 
 
 def _library_alias():

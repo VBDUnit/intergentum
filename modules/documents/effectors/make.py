@@ -19,6 +19,7 @@
 `snake_case` латиницей: такие данные едут списком пар «имя — значения» (`columns`, `series`), ключи словарей — свои."""
 from kernel.multimodal import (EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, Converter, Field, Generator, Processor,
                                Schema, SingleShotSession)
+from kernel.entities.meta import AREA_SEMILOCAL
 from modules.documents import formats
 from modules.documents.effectors.common import (CODE_DURATION, DRAW_DURATION, PARSE_DURATION, DocumentSession, binary,
                                                 body, fonts_field)
@@ -40,6 +41,18 @@ CODE_INPUT = Schema((Field('data', 'str'), Field('symbology', 'str', default='qr
                      Field('eye_shape', 'str', default=''), Field('gradient', 'str', default=''),
                      Field('logo', 'any', default=None), Field('frame', 'str', default='')))
 PICTURES = ('image/svg+xml', 'image/png')
+#: Предупреждения создания (канал `Document.warnings` семейства microdoc 1.4.0) — в мете чанка, агенту в ответе тула.
+WARNINGS_KEY = 'documents.warnings'
+
+
+def _created(document, hint, extension):
+    """Документ либы → чанк; что из разметки не подействовало — словами в мету (документ при этом создан)."""
+    from modules.documents import engine
+    chunk = binary(document.bytes, hint, extension)
+    warnings = engine.warnings_of(document)
+    if warnings:
+        chunk.meta.set(AREA_SEMILOCAL, WARNINGS_KEY, warnings)
+    return chunk
 
 
 class OfficeSession(DocumentSession):
@@ -51,17 +64,16 @@ class OfficeSession(DocumentSession):
         elif input.get('shape'):
             data = engine.office_with_shape(input['shape'], to)
         else:
-            data = engine.create(input['content'], to=to, markup=input['markup'], profile=input.get('profile'),
-                                 images=input.get('images') or None)
+            return _created(engine.made(input['content'], to=to, markup=input['markup'], profile=input.get('profile'),
+                                        images=input.get('images') or None), formats.BY_NAME[to].hint, to)
         return binary(data, formats.BY_NAME[to].hint, to)
 
 
 class PdfSession(DocumentSession):
     async def run(self, input, parameters):
         from modules.documents import engine
-        data = engine.create(input['content'], to='pdf', markup=input['markup'], profile=input.get('profile'),
-                             images=input.get('images') or None)
-        return binary(data, formats.PDF.hint, 'pdf')
+        return _created(engine.made(input['content'], to='pdf', markup=input['markup'], profile=input.get('profile'),
+                                    images=input.get('images') or None), formats.PDF.hint, 'pdf')
 
 
 def _picture(svg, parameters):

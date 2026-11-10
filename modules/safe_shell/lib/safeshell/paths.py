@@ -18,7 +18,9 @@
 
 Корень пишется с хвостовой чертой (`/`, `C:/`, `//с/р/`), прочие пути — без.
 
-Стиль выбирает вызывающий (`windows=`), по умолчанию — по ОС. На POSIX `C:/x` —
+⚠ Стиль выбирает ВЫЗЫВАЮЩИЙ (`windows=`), модуль ОС не спрашивает: всё, что
+узнаётся о машине, узнаётся через дверь хоста (`HostMethods.path_style`), а не
+через `os` здесь — правило системы, где живёт копия. На POSIX `C:/x` —
 обычный относительный путь, а обратная черта — обычный символ имени, как в
 любой POSIX-системе.
 
@@ -51,11 +53,7 @@
 
 from __future__ import annotations
 
-import os
 import re
-
-#: Стиль по умолчанию — по ОС, на которой работает процесс.
-WINDOWS_DEFAULT = os.name == "nt"
 
 #: Пределы — как у TyphonHeavy (`milieu_fs.Core`).
 MAX_PATH_LEN = 32000
@@ -78,8 +76,11 @@ class Style:
 
     __slots__ = ("windows",)
 
-    def __init__(self, windows: bool | None = None) -> None:
-        object.__setattr__(self, "windows", WINDOWS_DEFAULT if windows is None else bool(windows))
+    def __init__(self, windows: bool) -> None:
+        if not isinstance(windows, bool):
+            # ⚠ Без умолчания «по ОС»: стиль знает вызывающий (дверь хоста).
+            raise TypeError(f"стиль путей задаётся явно: windows=True/False, а не {windows!r}")
+        object.__setattr__(self, "windows", windows)
 
     def __setattr__(self, *_):
         raise AttributeError("Style неизменяем")

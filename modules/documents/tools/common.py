@@ -35,8 +35,13 @@ class Refusal(Exception):
     """Отказ по вине вызвавшего: текст для агента."""
 
 
-def refusing(body):
-    """Обёртка тела тула: отказы и ошибки входа — текстом ответа."""
+def refusing(body=None, *, broken='broken'):
+    """Обёртка тела тула: отказы и ошибки входа — текстом ответа. `broken` — ключ текста для входа, который либа не
+    приняла: у тулов, читающих файл, — «файл повреждён»; у создающих из разметки — `bad_markup` (входа-файла у них
+    нет; письмо автору microdoc 10.11 — прежняя формулировка вводила агента в заблуждение)."""
+    if body is None:
+        return functools.partial(refusing, broken=broken)
+
     @functools.wraps(body)
     async def wrapped(**arguments):
         try:
@@ -50,7 +55,7 @@ def refusing(body):
             if any(marker in message for marker in _HEAVY):
                 return texts.text('too_heavy')
             if any(marker in message for marker in _BROKEN):
-                return texts.text('broken', error=_last_line(message))
+                return texts.text(broken, error=_last_line(message))
             raise
         except ValueError as error:
             return texts.text('bad_argument', error=error)
