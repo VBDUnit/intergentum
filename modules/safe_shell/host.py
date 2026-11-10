@@ -77,7 +77,9 @@ _END = object()
 
 
 class _Stream:
-    """Поток байт воркера: насос кладёт порции в очередь, чтение дверью отдаёт не больше `size` байт."""
+    """Поток байт воркера: насос кладёт порции в очередь, чтение дверью отдаёт не больше `size` байт — всё, что уже
+    пришло (как `StreamReader.read` двери либы по умолчанию), а не одну порцию насоса: иначе «последние слова» упавшего
+    процесса (`failure_text` либы) обрывались на первой строке трассировки (трасса `marrow` 09.11)."""
 
     __slots__ = ('_queue', '_rest', '_ended', '_alive')
 
@@ -103,6 +105,15 @@ class _Stream:
                 self._queue.enqueue(_END)          # метку видит и второй читатель
                 return b''
             self._rest = item
+        while len(self._rest) < size and not self._ended:
+            found, item = self._queue.try_dequeue()
+            if not found:
+                break
+            if item is _END:
+                self._ended = True
+                self._queue.enqueue(_END)
+                break
+            self._rest += item
         out, self._rest = self._rest[:size], self._rest[size:]
         return out
 

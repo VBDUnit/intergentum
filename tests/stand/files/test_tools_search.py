@@ -84,6 +84,21 @@ class SearchTest(ToolsCase):
         self.assertIn('2', cut)
         self.assertNotIn('max_scan', cut)                  # аргумента больше нет — ответ на него не ссылается
 
+    async def test_a_file_path_searches_inside_the_file(self):
+        """Путь — файл (трасса `marrow` 09.11: агент искал заголовки в одном .md и получал «ничего не найдено» —
+        тул листал файл как папку, ошибку «не папка» проглатывал): ищется содержимое этого файла, как у grep."""
+        self.put('docs/concept.md', '# Title\n\ntext\n\n## Part one\nmore\n## Part two\n')
+        default = await self.call('search_files', query='## ', path=self.rel('docs/concept.md'))
+        self.assertIn('concept.md:5: ## Part one', default)
+        self.assertIn('concept.md:7: ## Part two', default)
+        content = await self.call('search_files', query='## ', path=self.rel('docs/concept.md'), scope='content')
+        self.assertEqual(content, default)
+        named = await self.call('search_files', query='part', path=self.rel('docs/concept.md'), scope='content_files')
+        self.assertTrue(named.endswith('docs/concept.md'), named)
+        by_name = await self.call('search_files', query='concept', path=self.rel('docs/concept.md'), scope='names')
+        self.assertIn('is a file', by_name, 'по именам ищут в папке: честный отказ, не «ничего не найдено»')
+        self.assertNotIn('nothing found', by_name)
+
     async def test_tool_has_few_arguments(self):
         info, _by_alias = self.kernel.tools.kernel_find_tool_atomic('search_files')
         self.assertEqual([argument.name for argument in info.arguments],
