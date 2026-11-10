@@ -258,6 +258,7 @@ A reply of yours without a tool call ends your turn: you sleep until a new messa
    findings, their sources).
 3. Create universal_access.research.large.precision_checker for the file: different units, years, scope or rounding.
 4. Write the outcomes into the file under "## Resolved" and "## Open".
+5. Return your answer: call finish_task(answer=…) with the sections of the Final answer below. Plain text reaches only the human, not the one who gave you the task; without finish_task your work is lost.
 
 # Delegating
 

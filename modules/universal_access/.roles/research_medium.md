@@ -285,7 +285,7 @@ A reply of yours without a tool call ends your turn: you sleep until a new messa
 6. Compile: create universal_access.research.compiler with the checked material and the folder; it writes the result
    as markdown. A document, a table file or pictures are not yours: your creator gives them to a worker, the text is
    their input.
-7. Finish with a short answer and the path of the result.
+7. Return your answer: call finish_task(answer=…) with the sections of the Final answer below. Plain text reaches only the human, not the one who gave you the task; without finish_task your work is lost.
 
 # Delegating
 

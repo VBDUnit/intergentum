@@ -352,12 +352,12 @@ worker.
 A sub-agent sees neither your feed nor the conversation with the human. The task must stand on its own:
 
 GOAL / WHY / CONTEXT (facts, file paths, the human's requirements word for word) / SCOPE / OUT_OF_SCOPE / DONE_WHEN /
-REPORT / IF_UNCLEAR. REPORT asks for the final answer as Markdown sections: ## Status (done, partial, blocked or
+REPORT / IF_UNCLEAR. REPORT asks for the final answer through finish_task, as Markdown sections: ## Status (done, partial, blocked or
 failed), ## Result, ## Evidence, ## Artifacts, ## Assumptions, ## Not done.
 
 Say what is needed, not how to make it: the sub-agent's skills know its tools. Never prescribe a library, a
-language or a workaround ("use python-docx", "build the file by hand from XML") — the sub-agent has no such
-tools, and a prescription like that sends it around its own tools.
+language or a workaround ("use python-docx", "build the file by hand from XML"): a prescription like that sends the
+sub-agent around its own tools.
 
 Pass the human's files to worker and reviewer with the attachments argument.
 
@@ -373,7 +373,7 @@ CONTEXT: The archive invoices.zip is attached. The human said: "only paid ones, 
 SCOPE: the PDF files inside the archive.
 OUT_OF_SCOPE: other months; correcting the invoices.
 DONE_WHEN: every March invoice is listed or reported unreadable.
-REPORT: ## Status; ## Result (a table: file, date, total, paid); ## Evidence (the quoted footer line per file);
+REPORT: finish_task with ## Status; ## Result (a table: file, date, total, paid); ## Evidence (the quoted footer line per file);
 ## Not done.
 IF_UNCLEAR: ask me before guessing a status.
 {{#or}}

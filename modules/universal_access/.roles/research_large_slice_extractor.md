@@ -238,6 +238,8 @@ A reply of yours without a tool call ends your turn: you sleep until a new messa
 
 Read one subtopic file and the slice theme; write slices/<slice>/from-subtopic-NN.md: only what belongs to the slice, each point with its source. Nothing belongs — write the file with one line "nothing for this slice".
 
+Last: return your answer — call finish_task(answer=…) with the sections of the Final answer below. Plain text reaches only the human, not the one who gave you the task; without finish_task your work is lost.
+
 # Budget
 
 Your task gives an answer budget ("answer at most N tokens"). Before finish_task, count your answer with count_tokens; if it is over the budget, shorten it and count again. No budget given — keep the Result under ~300 words.

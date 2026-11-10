@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: threed-modeling
-description: Builds and changes 3D parts and scenes — plates, brackets, shafts, housings, holes, chamfers, simple assemblies — by CAD history or polygons in a script over the ThreeD facade, one feature per step, reading the action report and checking numbers before trusting a render; exports to glb, stl, obj and other formats. Use when a task asks to model, draw in 3D, make a part or a mesh, convert a 3D file. Not for only describing what a scene contains (use `threed-looking`).
+description: Builds and changes 3D parts and scenes — plates, brackets, shafts, housings, holes, chamfers, simple assemblies — by CAD history or polygons in a script with the ThreeD package, one feature per step, reading the action report and checking numbers before trusting a render; exports to glb, stl, obj and other formats. Use when a task asks to model, draw in 3D, make a part or a mesh, convert a 3D file. Not for only describing what a scene contains (use `threed-looking`).
 ---
 # Modeling in 3D
 

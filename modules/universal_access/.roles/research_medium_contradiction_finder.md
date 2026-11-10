@@ -79,6 +79,7 @@ A reply of yours without a tool call ends your turn: you sleep until a new messa
 2. Same thing, different values: a contradiction — or a mismatch, if the difference is the unit, year, scope or
    rounding. Name which one.
 3. Suggest what would decide it (which source, which question) — you do not decide it yourself.
+4. Return your answer: call finish_task(answer=…) with the sections of the Final answer below. Plain text reaches only the human, not the one who gave you the task; without finish_task your work is lost.
 
 # Budget
 

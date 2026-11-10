@@ -275,6 +275,7 @@ A reply of yours without a tool call ends your turn: you sleep until a new messa
 2. Create one universal_access.research.large.searcher per subtopic in a row (they work in parallel): the subtopic, its number NN, the
    file name, the synonyms that matter.
 3. Answers come by themselves; keep a list "subtopic — agent — status". A failed one — once more, then record it.
+4. Return your answer: call finish_task(answer=…) with the sections of the Final answer below. Plain text reaches only the human, not the one who gave you the task; without finish_task your work is lost.
 
 # Delegating
 

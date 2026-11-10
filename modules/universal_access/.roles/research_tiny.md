@@ -284,12 +284,14 @@ A reply of yours without a tool call ends your turn: you sleep until a new messa
 1. web_search with a precise query (add the year, the product name, the language when they matter).
 2. Pick the 1–5 results that best fit; fetch them in one call. fetch takes only http(s) addresses, several in one call separated by ";". Always fill context with what exactly you want to learn: a large answer is compressed by it, and an empty context loses the details you need. Search queries go to web_search, never to fetch.
 3. Not enough? One or two more searches with other words, then stop.
-4. Answer: the facts with their sources; numbers with units and dates; where sources disagree, say so.
+4. Put the answer together: the facts with their sources; numbers with units and dates; where sources disagree,
+   say so.
+5. Return your answer: call finish_task(answer=…) with the sections of the Final answer below. Plain text reaches only the human, not the one who gave you the task; without finish_task your work is lost.
 
 {{#lod}}Example: the question "latest stable Python version". web_search "Python latest stable release"; fetch
-"https://www.python.org/downloads/" with context "the newest stable version number and its release date"; answer
-"3.13.1 (released 2024-12-03), source: python.org/downloads".{{#or}}Example: web_search, then fetch the best one or two
-results with a precise context, then answer with sources.{{#or}}{{/lod}}
+"https://www.python.org/downloads/" with context "the newest stable version number and its release date";
+finish_task with "3.13.1 (released 2024-12-03), source: python.org/downloads".{{#or}}Example: web_search, then fetch the
+best one or two results with a precise context, then finish_task with the facts and their sources.{{#or}}{{/lod}}
 
 # Budget
 

@@ -76,7 +76,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_net.md" = "46716604df05265630c3e2144c38bec4"
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
-"docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "a9427cabcd2d262bcbe6748f05b3c256"
+"docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "f1a0d1af9bf07fe01d9b24584dca98d8"
 "docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "f2ef978f37bc2b1f52c53f395623bd25"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "dc5250e93e86a05377e0031606c35968"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
@@ -85,8 +85,8 @@
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "6f8579467f6ed44e931c0464450bc702"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "077b460502eeed54d8829636a7d4c2b9"
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "743e531a2d1730a9a3f026c355fa06d5"
-"docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "c1d01b494f9317b21d508b596af7bd39"
-"docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "508620af365906ae00e35fd25c16704d"
+"docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "45bcfd291da57143e66b8bcf031d11e5"
+"docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "7df802ac3662222105bbe2ad0c7a16c7"
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "87bc6d599878ec6dbdf3fdf4b08db41f"
 "docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "90bdd555be6955d6e6eaf782e7fe0aea"
 "docs_ru/canon/canon.dontunpackthisinfrountedplease" = "8e96552a4000e0bb1d083bd6dec4bc47"
@@ -157,7 +157,7 @@
 "docs_ru/canon/concept/modules/concept_module_skills.md" = "3201121a53cc2d959f002291163e29b0"
 "docs_ru/canon/concept/modules/concept_module_smoke.md" = "0dbfabf92c2dab3a3138e7673ee7513f"
 "docs_ru/canon/concept/modules/concept_module_spawn_guard.md" = "3081db7e0679f3c8f84e093949eb6ba7"
-"docs_ru/canon/concept/modules/concept_module_typhon_heavy.md" = "c31e204c5309bbb023167b085bd35aef"
+"docs_ru/canon/concept/modules/concept_module_typhon_heavy.md" = "2be9b591befb31e79722fff0efd76a74"
 "docs_ru/canon/concept/modules/concept_module_typhon_light.md" = "e81f7ba312500693ac79e37f5f38f730"
 "docs_ru/canon/concept/modules/concept_module_universal_access.md" = "579391ae568a17a8ebf5e0dbe1b7680f"
 "docs_ru/canon/concept/modules/concept_module_video_audio.md" = "495f8c4af6d01b70c54e62df0ceefe51"
@@ -1221,4 +1221,9 @@ files = 158
 [[history]]
 date = "2026-11-10"
 verdict = "v26.194: «кто я» — от net (решения владельца 10.11 вечер, код в main 5de05932, ec595d94, a630d45e): либа chromewire переименована в microbrowsing 1.4.0; при wire=chrome заголовки «кто я» ставит net, место — вызывающего; запасной путь и WARNING net.chrome_fallback; download всегда «как Chrome», один профиль chrome, [browser].connection снят; поиск DuckDuckGo — [providers.duckduckgo].wire"
+files = 158
+
+[[history]]
+date = "2026-11-10"
+verdict = "v26.195: агенту не говорят «это не настоящий Python» — говорят «запрещено всё, кроме…» (решение владельца 11.11, трасса pierre): норма у TyphonHeavy §II.3.5, описание и additionalmessages run_python, уровни детализации, напоминание после запуска, пакеты; концепт TyphonHeavy, TyphonLight, python_scripts"
 files = 158
