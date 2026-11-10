@@ -128,7 +128,8 @@
     ['thick', Float32Array, 1], ['thickScr', Uint8Array, 1], ['kMinI', Float32Array, 1], ['minLenI', Float32Array, 1], ['farOn', Uint8Array, 1], ['farA', Float32Array, 2], ['farB', Float32Array, 2], ['farC', Uint8Array, 1], ['farK', Float64Array, 10], ['kMaxI', Float32Array, 1],
     ['prioOp', Float32Array, 1], ['prioM', Float32Array, 1],
     ['heightMul', Float32Array, 1],
-    ['headA', Int16Array, 1], ['headB', Int16Array, 1],   // наконечник у from / у to: −1 нет, 0 — стрелка стиля, ≥ 1 — свой (defineHead)   // 3D-пунктир: коэффициент высоты арки к стилевой (1 — как у стиля)   // над приоритетной нодой: коэффициент (NaN — из cfg) и текущий множитель
+    ['headA', Int16Array, 1], ['headB', Int16Array, 1],
+    ['lgN', Int16Array, 1], ['lgE', Int32Array, 16], ['lgUp', Uint8Array, 1],   // Д-43: путь связи по родословной (0 — дуга); lgUp 1 — from предок   // наконечник у from / у to: −1 нет, 0 — стрелка стиля, ≥ 1 — свой (defineHead)   // 3D-пунктир: коэффициент высоты арки к стилевой (1 — как у стиля)   // над приоритетной нодой: коэффициент (NaN — из cfg) и текущий множитель
     ['op', Float32Array, 1], ['opFrom', Float32Array, 1], ['opTo', Float32Array, 1], ['opT0', Float64Array, 1], ['opDur', Float32Array, 1],
     ['animT0', Float64Array, 1], ['fps', Float32Array, 1], ['loop', Uint8Array, 1], ['life', Float32Array, 1],
     ['ancU', Float32Array, 1], ['ancV', Float32Array, 1], ['offX', Float32Array, 1], ['offY', Float32Array, 1],
@@ -293,7 +294,9 @@
     if (!this._ref(o.from, ra)) { console.warn('[R26] оверлей.addLink: нет ноды from', o.from); return -1; }
     const ia = ra[0], ga = ra[1];
     // to: { at: [x, y] } — КОНЕЦ-ТОЧКА в мире (режим рисования стрелок: хвост за курсором); перецепить — setLinkTo
-    const toPt = o.to && o.to.at;
+    // конец-точка — только объект { at } (у СТРОКИ id «i.gen» тоже есть .at — метод String.prototype.at: строка принималась
+    // за точку, линия к ноде по id-строке становилась линией в мировой ноль; найдено 10.11.2026 на стенде Д-43)
+    const toPt = o.to && typeof o.to === 'object' && o.to.at;
     if (!toPt && !this._ref(o.to, rb)) { console.warn('[R26] оверлей.addLink: нет ноды to', o.to); return -1; }
     const s = this._alloc();
     this.kind[s] = KIND.LINK;
@@ -310,7 +313,7 @@
   // ПЕРЕЦЕПИТЬ КОНЕЦ ЛИНИИ: to — нода (индекс | «i.gen») или { at: [x, y] } (мировая точка). → true | false
   Overlay.prototype.setLinkTo = function (h, to) {
     const s = this._slot(h); if (s < 0 || this.kind[s] !== KIND.LINK) return false;
-    if (to && to.at) { this.bB[s] = -1; this.gB[s] = 0; this.wx[s] = +to.at[0]; this.wy[s] = +to.at[1]; }
+    if (to && typeof to === 'object' && to.at) { this.bB[s] = -1; this.gB[s] = 0; this.wx[s] = +to.at[0]; this.wy[s] = +to.at[1]; }
     else { const rb = this._s2b; if (!this._ref(to, rb)) return false; if (this.bB[s] !== rb[0]) this.farOn[s] = 0; this.bB[s] = rb[0]; this.gB[s] = rb[1]; }
     if (this.e.wakeUpDude) this.e.wakeUpDude();
     return true;
@@ -549,6 +552,9 @@
     this._budgetBegin();
     for (const T of TYPE_LIST) if (T.prepare) T.prepare(this, ctx);
     for (const T of TYPE_LIST) if (T.begin) T.begin(this, ctx);
+    // Д-43: наконечники на родословной — пути связей и пометки рёбрам (до кадра экземпляров: дуга решает по lgN)
+    if (this.cfg.lineageHeads && this._lineagePrep) this._lineagePrep(u, dom, cam);
+    else if (this._lgWasOn && this._lineageOff) this._lineageOff(dom);
     for (let n = this.liveN - 1; n >= 0; n--) {
       const s = this.live[n];
       // 1. прозрачность экземпляра: твин, огибающая импульса
@@ -587,6 +593,7 @@
     for (const T of TYPE_LIST) if (T.end) T.end(this, ctx);
     if (this._prioStep(pr, now)) anim = true;
     this._budgetEnd();
+    if (this._lgPulses && this._lgPulses.length) anim = true;   // Д-43: блик бежит по родословной
     this._anim = anim || ctx.anim;
     // НАВЕДЕНИЕ БЕЗ ДВИЖЕНИЯ КУРСОРА (жалоба автора 09.10.2026): экземпляр под курсором скрылся/уехал (перелёт камеры,
     // гашение, смерть цели), а pointermove не было — «уход курсора» сам не случится. Пока что-то наведено, кадр

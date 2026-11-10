@@ -25,12 +25,12 @@
    } */
 
 import { Theme } from '../core/theme.js';
-import { KIND } from '../world/world.js';
+import { KIND, AF } from '../world/world.js';
 import { pickColor, readStored, screen, hslHue, oklchToHex, L_THEME, L_MID } from './color-pick.js';
 
 export { META_COLOR } from './color-pick.js';
 
-const KIND_TOOL = KIND.TOOL, KIND_ROOM = KIND.ROOM;
+const KIND_TOOL = KIND.TOOL, KIND_ROOM = KIND.ROOM, KIND_AGENT = KIND.AGENT;
 const GHOSTS = 4096;
 
 export function createActivityColors(mirror) {
@@ -56,16 +56,15 @@ export function createActivityColors(mirror) {
     return e;
   }
   const isGui = (a) => A.kind[a] === KIND_TOOL && A.toolName[a] === 'launch_gui' && A.owner[a] === 'gui';
-  // предок для цвета агента — ближайший живой агент вверх по родословной; тулы между ними (create_agent, обёртки)
-  // пропускаются: агент, созданный кнопкой окна, — верхний (братья ему — другие верхние), созданный агентом — в его
-  // тонах (владелец, 10.11.2026). Родословная — карточками записи активности: живы ли промежуточные тулы, не важно.
+  // предок для цвета агента — ближайший живой агент вверх по цепочке эмиттеров; тулы (create_agent, обёртки, в том
+  // числе уже ушедшие — узелки), комнаты и GUI между ними пропускаются: агент, созданный кнопкой окна, — верхний
+  // (братья ему — другие верхние), созданный агентом — в его тонах (владелец, 10.11.2026). У зеркала родословной
+  // нет — только эмиттеры (узелки ушедших держат свой слот, пока их не отпустит граф).
   function agentParent(a) {
-    const cards = A.lineage[a];
-    if (!Array.isArray(cards)) return -1;
-    for (let k = cards.length - 1; k >= 0; k--) {
-      if (cards[k].kind !== 'agent') continue;
-      const p = mirror.byId.get(cards[k].id);
-      if (p !== undefined && A.present[p] && A.kind[p] !== KIND_TOOL && A.kind[p] !== KIND_ROOM) return p;
+    let e = A.emitter[a];
+    for (let k = 0; k < 64 && e >= 0 && A.present[e]; k++) {
+      if (A.kind[e] === KIND_AGENT && (A.flags[e] & AF.ALIVE) !== 0) return e;
+      e = A.emitter[e];
     }
     return -1;
   }

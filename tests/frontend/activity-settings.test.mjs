@@ -6,7 +6,7 @@ import { buildModel } from '../../modules/gui/frontend/src/files/settings/model.
 import { pickTabs, maskMatch } from '../../modules/gui/frontend/src/activity-settings/catalog.js';
 import { modelWithValues } from '../../modules/gui/frontend/src/activity-settings/values.js';
 import { createMockActivitySettings } from '../../modules/gui/frontend/src/stream/mock/mock-activity-settings.js';
-import { pickColor, readStored, hexToOklch, oklchToHex, screen, COLD, L_THEME, C_AGENT, C_TOOL, RAINBOW } from '../../modules/gui/frontend/src/views/color-pick.js';
+import { pickColor, readStored, hexToOklch, oklchToHex, screen, COLD, L_THEME, C_AGENT, C_TOOL, RAINBOW, AGENT_HUES, AGENT_EXCLUDED } from '../../modules/gui/frontend/src/views/color-pick.js';
 
 let failed = 0;
 const check = (c, what, d) => { if (!c) { failed++; console.log('FAIL', what, d ?? ''); } };
@@ -109,7 +109,11 @@ for (let i = 0; i < 200; i++) {
   if (!inRange(tl.h, COLD)) okCold = false;
   if (!(tl.c < ag.c && Math.abs(ag.c - C_AGENT) <= 0.011 && Math.abs(tl.c - C_TOOL) <= 0.011)) okPale = false;
 }
-check(hues.size === 8 && okCold && okPale, 'агентам — весь круг, тулам — холодные и бледнее', [...hues].join());
+const outside = hueList.every((h) => !(h > AGENT_EXCLUDED[0] && h < AGENT_EXCLUDED[1]));
+check(hues.size >= 5 && outside && okCold && okPale, 'агентам — круг без циана и синего, тулам — холодные и бледнее', [...hues].join());
+// края исключённой дуги — замер RGB(0, 255, 128) и RGB(128, 0, 255) (владелец, 10.11.2026)
+check(Math.abs(hexToOklch('#00ff80').h - AGENT_EXCLUDED[0]) < 0.1 && Math.abs(hexToOklch('#8000ff').h - AGENT_EXCLUDED[1]) < 0.1,
+      'исключённая дуга агентов — от RGB(0,255,128) до RGB(128,0,255)');
 // тул от агента: оттенок предка, сдвинутый в ближайшую точку холодного ряда
 const toolOfRed = pickColor('tool_r', 'tool', { h: 20, nature: 'agent' }, []), toolOfBlue = pickColor('tool_b', 'tool', { h: 250, nature: 'agent' }, []);
 check(Math.abs(toolOfRed.h - COLD[1]) <= 9 && Math.abs(toolOfBlue.h - 250) <= 9, 'тул — оттенок предка в холодном ряду', JSON.stringify([toolOfRed.h, toolOfBlue.h]));
@@ -117,15 +121,15 @@ const circ = (x, y) => { const d = Math.abs(x - y) % 360; return Math.min(d, 360
 // братья-агенты — по ряду: семь цветов радуги, затем середины (владелец, 10.11.2026)
 const tops = [];
 for (let i = 0; i < 9; i++) tops.push(pickColor('agent_t' + i, 'agent', null, tops.map((x) => x.h)));
-check(tops.slice(0, 7).every((x, i) => Math.abs(x.h - RAINBOW[i]) < 1e-9) && Math.abs(tops[7].h - 40) < 1e-9,
-      'верхние агенты — по ряду радуги, потом середины', JSON.stringify(tops.map((x) => Math.round(x.h))));
+check(tops.every((x, i) => Math.abs(x.h - AGENT_HUES[i]) < 1e-9) && AGENT_HUES.slice(0, 5).join() === '25,55,100,145,305',
+      'верхние агенты — по ряду радуги без циана и синего, потом середины', JSON.stringify(tops.map((x) => Math.round(x.h))));
 // дети агента — тот же ряд, повёрнутый к родителю: первый в его тонах, дальше разные
-const parent = { h: 200, nature: 'agent' };
+const parent = { h: 40, nature: 'agent' };
 const kids = [];
 for (let i = 0; i < 5; i++) kids.push(pickColor('agent_k' + i, 'agent', parent, kids.map((x) => x.h)));
 let minGap = 360;
 for (let i = 0; i < kids.length; i++) for (let j = i + 1; j < kids.length; j++) minGap = Math.min(minGap, circ(kids[i].h, kids[j].h));
-check(circ(kids[0].h, 200) <= 20 && minGap >= 25, 'дети — от цвета предка и заметно разные', JSON.stringify(kids.map((x) => Math.round(x.h))));
+check(circ(kids[0].h, 40) <= 20 && minGap >= 15, 'дети — от цвета предка и заметно разные', JSON.stringify(kids.map((x) => Math.round(x.h))));
 check(pickColor('x', 'agent', parent, []).h === pickColor('x', 'agent', parent, []).h, 'подбор детерминирован');
 check(readStored([['semilocal', 'gui.color', 'gui', '#ff0000']]).raw === '#FF0000' && readStored([['semilocal', 'gui.color', 'other', '#ff0000']]) === null && readStored([['global', 'gui.color', 'gui', 120]]).h === 120, 'мета: hex, чужой владелец, число-оттенок');
 const dk = hexToOklch(screen({ h: 30, c: 0.1 }, L_THEME.dark)), lt = hexToOklch(screen({ h: 30, c: 0.1 }, L_THEME.light));

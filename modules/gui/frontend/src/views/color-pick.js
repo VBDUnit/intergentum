@@ -22,7 +22,12 @@ const TOOL_STEP = 13, TOOL_GAP = 10;
    следующие — дальше по ряду. */
 export const RAINBOW = [25, 55, 100, 145, 200, 260, 305];
 const AGENT_GAP = 6;
-export const AGENT_HUES = (() => {
+/* Агентам не раздаются циан и синий (владелец, 10.11.2026): дуга оттенков OKLCH от RGB(0, 255, 128) до RGB(128, 0, 255)
+   — 151.2° … 293.9° (замер hexToOklch; проверяет тест). Их отдают тулам — холодный ряд целиком внутри дуги. Выбранный
+   оператором цвет не ограничен. */
+export const AGENT_EXCLUDED = [151.2, 293.9];
+const excluded = (h) => h > AGENT_EXCLUDED[0] && h < AGENT_EXCLUDED[1];
+const RING = (() => {
   const out = [...RAINBOW];
   let ring = [...RAINBOW];
   for (let level = 0; level < 3; level++) {
@@ -37,11 +42,14 @@ export const AGENT_HUES = (() => {
   }
   return out;
 })();
+// ряд агентов без исключённой дуги: красный, оранжевый, жёлтый, зелёный, фиолетовый, затем середины…
+export const AGENT_HUES = RING.filter((h) => !excluded(h));
 // поворот ряда к родителю: первый ребёнок — на этом отступе от оттенка родителя (не сливается с ним)
 const CHILD_SHIFT = 18;
 export const L_THEME = { dark: 0.72, light: 0.6 }, L_MID = 0.66;
-// насыщенность раздачи: агент — на 10 % выше прежнего потолка показа (0.13), тул — около 60 % агента
-export const C_AGENT = 0.143, C_TOOL = 0.086;
+// насыщенность раздачи: агент — прежний потолок показа (0.13) +10 %, затем ещё +30 % (владелец, 10.11.2026); тул — около
+// 60 % агента. Вне охвата экрана на светлоте темы — к краю охвата (oklchToHex).
+export const C_AGENT = 0.186, C_TOOL = 0.112;
 
 export const META_COLOR = 'gui.color';
 
@@ -118,14 +126,18 @@ export function pickColor(id, nature, parent, taken) {
   return { h: nature === 'tool' ? toolHue(hh, parent, taken) : agentHue(hh, parent, taken), c };
 }
 
-// агент: первый свободный оттенок ряда (у ребёнка — ряд, повёрнутый к родителю)
+// агент: первый свободный оттенок ряда (у ребёнка — ряд, повёрнутый к родителю; попавший в исключённую дугу — к её
+// ближнему краю, чтобы первый ребёнок остался в тонах родителя)
 function agentHue(hh, parent, taken) {
   const turn = parent ? parent.h + CHILD_SHIFT - RAINBOW[0] : 0;
-  for (const base of AGENT_HUES) {
-    const cand = into(base + turn, 'agent');
+  for (const base of parent ? RING : AGENT_HUES) {
+    let cand = into(base + turn, 'agent');
+    if (excluded(cand)) cand = gap(cand, AGENT_EXCLUDED[0]) <= gap(cand, AGENT_EXCLUDED[1]) ? AGENT_EXCLUDED[0] : AGENT_EXCLUDED[1];
     if (taken.every((x) => gap(x, cand) >= AGENT_GAP)) return cand;
   }
-  return into(AGENT_HUES[0] + turn + frac(hh, 3) * 360, 'agent');
+  // ряд кончился — случайный оттенок разрешённой дуги
+  const width = 360 - (AGENT_EXCLUDED[1] - AGENT_EXCLUDED[0]);
+  return into(AGENT_EXCLUDED[1] + frac(hh, 3) * width, 'agent');
 }
 
 // тул: холодный ряд; от предка — оттенок предка в холодном ряду; соседи — с отступом
