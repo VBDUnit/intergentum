@@ -217,7 +217,7 @@ class HonestTransportTest(InlineCase):
         self.assert_no_warnings(self.kernel)
 
     async def test_brotli_body_is_unpacked_whole_even_from_one_big_piece(self):
-        """`br` — копией распаковщика `lib/chromewire`; тело пришло одной порцией, распакованное больше порции
+        """`br` — копией распаковщика `lib/microbrowsing`; тело пришло одной порцией, распакованное больше порции
         распаковки (1 МиБ) — остаток выдаётся из распаковщика без новых байт сети."""
         page = ('<!doctype html><title>t</title>' + 'слово ' * 300000).encode('utf-8')
         packed = brotli_stored(page)
