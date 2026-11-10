@@ -56,13 +56,26 @@ export function createActivityColors(mirror) {
     return e;
   }
   const isGui = (a) => A.kind[a] === KIND_TOOL && A.toolName[a] === 'launch_gui' && A.owner[a] === 'gui';
+  // предок для цвета агента — ближайший живой агент вверх по родословной; тулы между ними (create_agent, обёртки)
+  // пропускаются: агент, созданный кнопкой окна, — верхний (братья ему — другие верхние), созданный агентом — в его
+  // тонах (владелец, 10.11.2026). Родословная — карточками записи активности: живы ли промежуточные тулы, не важно.
+  function agentParent(a) {
+    const cards = A.lineage[a];
+    if (!Array.isArray(cards)) return -1;
+    for (let k = cards.length - 1; k >= 0; k--) {
+      if (cards[k].kind !== 'agent') continue;
+      const p = mirror.byId.get(cards[k].id);
+      if (p !== undefined && A.present[p] && A.kind[p] !== KIND_TOOL && A.kind[p] !== KIND_ROOM) return p;
+    }
+    return -1;
+  }
 
   function compute(a, depth) {
     const id = A.id[a];
     const have = cols.get(id);
     if (have) return have;
     const nature = natureOf(a);
-    const p = depth < 64 ? parentSlot(a) : -1;
+    const p = depth < 64 ? (nature === 'agent' ? agentParent(a) : parentSlot(a)) : -1;
     const pc = p >= 0 ? compute(p, depth + 1) : null;
     const pid = p >= 0 ? A.id[p] : '';
     // подобранный — всегда (и при мете: «вернуть общее» вернёт тот же цвет); держится, пока предок не сменил цвет

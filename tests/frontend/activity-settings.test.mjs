@@ -6,7 +6,7 @@ import { buildModel } from '../../modules/gui/frontend/src/files/settings/model.
 import { pickTabs, maskMatch } from '../../modules/gui/frontend/src/activity-settings/catalog.js';
 import { modelWithValues } from '../../modules/gui/frontend/src/activity-settings/values.js';
 import { createMockActivitySettings } from '../../modules/gui/frontend/src/stream/mock/mock-activity-settings.js';
-import { pickColor, readStored, hexToOklch, oklchToHex, screen, COLD, L_THEME, C_AGENT, C_TOOL } from '../../modules/gui/frontend/src/views/color-pick.js';
+import { pickColor, readStored, hexToOklch, oklchToHex, screen, COLD, L_THEME, C_AGENT, C_TOOL, RAINBOW } from '../../modules/gui/frontend/src/views/color-pick.js';
 
 let failed = 0;
 const check = (c, what, d) => { if (!c) { failed++; console.log('FAIL', what, d ?? ''); } };
@@ -100,9 +100,10 @@ const o = hexToOklch('#2E86C1');
 check(o && Math.abs(oklchToHex(o.l, o.c, o.h).toLowerCase() === '#2e86c1' ? 0 : 1) === 0, 'hex → OKLCH → hex', oklchToHex(o.l, o.c, o.h));
 // агенты — весь круг, тулы — холодный ряд и бледнее (владелец, 10.11.2026)
 let okCold = true, okPale = true;
-const hues = new Set();
+const hues = new Set(), hueList = [];
 for (let i = 0; i < 200; i++) {
-  const ag = pickColor('agent_' + i, 'agent', null, []);
+  const ag = pickColor('agent_' + i, 'agent', null, [...hueList]);
+  hueList.push(ag.h);
   const tl = pickColor('tool_' + i, 'tool', { h: 50, nature: 'agent' }, []);
   hues.add(Math.floor(ag.h / 45));
   if (!inRange(tl.h, COLD)) okCold = false;
@@ -113,12 +114,18 @@ check(hues.size === 8 && okCold && okPale, 'агентам — весь круг
 const toolOfRed = pickColor('tool_r', 'tool', { h: 20, nature: 'agent' }, []), toolOfBlue = pickColor('tool_b', 'tool', { h: 250, nature: 'agent' }, []);
 check(Math.abs(toolOfRed.h - COLD[1]) <= 9 && Math.abs(toolOfBlue.h - 250) <= 9, 'тул — оттенок предка в холодном ряду', JSON.stringify([toolOfRed.h, toolOfBlue.h]));
 const circ = (x, y) => { const d = Math.abs(x - y) % 360; return Math.min(d, 360 - d); };
-const parent = { h: 40, nature: 'agent' };
+// братья-агенты — по ряду: семь цветов радуги, затем середины (владелец, 10.11.2026)
+const tops = [];
+for (let i = 0; i < 9; i++) tops.push(pickColor('agent_t' + i, 'agent', null, tops.map((x) => x.h)));
+check(tops.slice(0, 7).every((x, i) => Math.abs(x.h - RAINBOW[i]) < 1e-9) && Math.abs(tops[7].h - 40) < 1e-9,
+      'верхние агенты — по ряду радуги, потом середины', JSON.stringify(tops.map((x) => Math.round(x.h))));
+// дети агента — тот же ряд, повёрнутый к родителю: первый в его тонах, дальше разные
+const parent = { h: 200, nature: 'agent' };
 const kids = [];
 for (let i = 0; i < 5; i++) kids.push(pickColor('agent_k' + i, 'agent', parent, kids.map((x) => x.h)));
 let minGap = 360;
 for (let i = 0; i < kids.length; i++) for (let j = i + 1; j < kids.length; j++) minGap = Math.min(minGap, circ(kids[i].h, kids[j].h));
-check(circ(kids[0].h, 40) <= 20 && minGap >= 25.9, 'дети — от цвета предка и заметно разные', JSON.stringify(kids.map((x) => Math.round(x.h))));
+check(circ(kids[0].h, 200) <= 20 && minGap >= 25, 'дети — от цвета предка и заметно разные', JSON.stringify(kids.map((x) => Math.round(x.h))));
 check(pickColor('x', 'agent', parent, []).h === pickColor('x', 'agent', parent, []).h, 'подбор детерминирован');
 check(readStored([['semilocal', 'gui.color', 'gui', '#ff0000']]).raw === '#FF0000' && readStored([['semilocal', 'gui.color', 'other', '#ff0000']]) === null && readStored([['global', 'gui.color', 'gui', 120]]).h === 120, 'мета: hex, чужой владелец, число-оттенок');
 const dk = hexToOklch(screen({ h: 30, c: 0.1 }, L_THEME.dark)), lt = hexToOklch(screen({ h: 30, c: 0.1 }, L_THEME.light));
