@@ -10,7 +10,7 @@ from kernel.notifications import SEVERITY_WARNING
 from kernel.snapshots import (FRAME_I, FRAME_P, CaptureContextDeadError, CaptureSettings, CaptureSettingsError,
                               MUTABLE_SETTINGS)
 from tests.contract.kernel.snapshots._support import (DEADLINE, SnapshotsAsyncContractCase, SnapshotsContractCase,
-                                                      frame_records, module_state)
+                                                      as_module, frame_records, module_state)
 
 
 class IndependentContextsTest(SnapshotsContractCase):
@@ -130,6 +130,65 @@ class IndependentContextsTest(SnapshotsContractCase):
         delta = context.try_capture_p_frame()
         added = self.records(delta, frame_records.LABEL_MESSAGE_ADDED)
         self.assertEqual([r.fields[1] for r in added], [mine_root.value])
+
+
+class NestedRoomTeardownTest(SnapshotsContractCase):
+    """Письмо сессии GUI 09.11: снос вложенной комнаты в контексте с выборкой — в P-кадр едут смерти её жильцов и
+    всё, что было с ними в том же окне. Принадлежность выборке решается по цепочке комнат на момент события: при
+    сборке кадра вложенной комнаты в реестре уже нет."""
+
+    def _world(self, depth=1):
+        kernel = self.make_snapshot_kernel()
+        outer, outer_root = self.room(kernel)
+        emitter, chain = outer_root, []
+        for _ in range(depth):
+            inner, inner_root = self.room(kernel, emitter=emitter)
+            chain.append((inner, inner_root))
+            emitter = inner_root
+        agent = self.agent(kernel, chain[-1][0])
+        context = self.context(kernel, rooms=(outer,))
+        context.capture_frame()
+        return kernel, chain, agent, context
+
+    def removed(self, frame):
+        return {r.fields[1] for r in self.records(frame, frame_records.LABEL_ACTIVITY_REMOVED)}
+
+    def test_deaths_of_the_inhabitants_ride_with_the_room(self):
+        kernel, [(inner, inner_root)], agent, context = self._world()
+        with as_module('tester'):
+            kernel.activities.kernel_delete_room_long_atomic(inner)
+        frame = context.try_capture_p_frame()
+        self.assertEqual(self.removed(frame), {inner.value, inner_root.value, agent.value})
+
+    def test_two_levels_deep(self):
+        kernel, chain, agent, context = self._world(depth=2)
+        with as_module('tester'):
+            kernel.activities.kernel_delete_room_long_atomic(chain[0][0])
+        frame = context.try_capture_p_frame()
+        expected = {agent.value} | {item.value for pair in chain for item in pair}
+        self.assertEqual(self.removed(frame), expected)
+
+    def test_a_message_to_an_inhabitant_right_before_the_teardown_rides_too(self):
+        kernel, [(inner, inner_root)], agent, context = self._world()
+        self.add(kernel, agent, 'последнее слово')
+        with as_module('tester'):
+            kernel.activities.kernel_delete_room_long_atomic(inner)
+        frame = context.try_capture_p_frame()
+        added = self.records(frame, frame_records.LABEL_MESSAGE_ADDED)
+        self.assertIn(agent.value, [r.fields[1] for r in added])
+
+    def test_another_room_is_still_left_out(self):
+        kernel = self.make_snapshot_kernel()
+        mine, _mine_root = self.room(kernel)
+        other, other_root = self.room(kernel)
+        inner, _inner_root = self.room(kernel, emitter=other_root)
+        stranger = self.agent(kernel, inner)
+        context = self.context(kernel, rooms=(mine,))
+        context.capture_frame()
+        with as_module('tester'):
+            kernel.activities.kernel_delete_room_long_atomic(inner)
+        frame = context.try_capture_p_frame()
+        self.assertEqual(self.removed(frame) & {inner.value, stranger.value}, set(), 'чужая комната — вне выборки')
 
 
 class AutoReleaseTest(SnapshotsAsyncContractCase):

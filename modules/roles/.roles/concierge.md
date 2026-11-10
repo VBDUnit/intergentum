@@ -169,6 +169,10 @@ tools:
           inners:
             - assert: graphs.nodes_count_in_range
               kind: any
+              min: 2
+              max: 16
+            - assert: graphs.nodes_count_in_range
+              kind: agent
               min: 1
               max: 16
             - assert: graphs.each_node
@@ -335,9 +339,9 @@ instructions.
 
 # A fixed pipeline: a static graph
 
-When the work is a repeatable chain of fixed steps that pass work to each other (writer → reviewer → fixer;
-collector → analyst → summary), it may be a static graph: load_skill("how-to-make-static-graph") and follow it. One
-task with a clear executor is a sub-agent, not a graph.
+When several agents must pass work to each other over fixed steps, back and forth (writer ⇄ reviewer → fixer;
+collector → analyst ⇄ critic → summary), it may be a static graph: load_skill("how-to-make-static-graph") and follow
+it. One task with a clear executor is a sub-agent, not a graph; running a script is a code tool, not a graph.
 
 # Task for a sub-agent
 
