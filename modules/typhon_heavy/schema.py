@@ -50,6 +50,13 @@ class FacadesSettings:
 
 
 @dataclasses.dataclass
+class ScriptsSettings:
+    # Файлы из самого скрипта: `open`, `with`, `os`, `os.path` — под теми же правилами путей, что у методов пакетов
+    # (флаг `script_files` библиотеки 0.9.0; решение владельца 10.11 — доступ к файлам из коробки).
+    files: bool = True
+
+
+@dataclasses.dataclass
 class PromptSettings:
     # Порог, выше которого описание тула несёт только имена пакетов (арх §7, §13).
     inline_limit_tokens: int = 2000
@@ -69,5 +76,6 @@ class TyphonHeavySettings:
     limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
     mounts: MountsSettings = dataclasses.field(default_factory=MountsSettings)
     facades: FacadesSettings = dataclasses.field(default_factory=FacadesSettings)
+    scripts: ScriptsSettings = dataclasses.field(default_factory=ScriptsSettings)
     prompt: PromptSettings = dataclasses.field(default_factory=PromptSettings)
     texts: TextsSettings = dataclasses.field(default_factory=TextsSettings)

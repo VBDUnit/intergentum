@@ -1773,6 +1773,9 @@ def lookup(value, name):
     from . import DANGER_math as _math     # модуль math — свои функции
     if _math.is_math_module(value):
         return _math.lookup(value, name)
+    from . import DANGER_files as _files   # файл скрипта, модули os / os.path — свои таблицы
+    if _files.is_file_value(value):
+        return _files.lookup(value, name)
     if isinstance(value, str):
         table = _STR_METHODS
     elif isinstance(value, bytes):
@@ -1819,6 +1822,9 @@ def member_read_lookup(value, name):
     from . import DANGER_math as _math
     if _math.is_math_module(value):
         return _math.member_read_lookup(value, name)
+    from . import DANGER_files as _files
+    if _files.is_file_value(value):
+        return _files.member_read_lookup(value, name)
     from . import DANGER_probe as _probe       # пробник для тестов; в работе выключен флагом
     if _probe.is_probe(value):
         return _probe.member_read_lookup(value, name)

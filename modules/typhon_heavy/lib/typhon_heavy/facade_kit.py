@@ -418,10 +418,11 @@ class Facade:
     объект, который создался, зарегистрируется без сюрпризов.
     """
 
-    __slots__ = ("name", "description", "objects", "groups", "unpaid", "entries")
+    __slots__ = ("name", "description", "objects", "groups", "unpaid", "entries",
+                 "python_modules")
 
     def __init__(self, name, description, objects, groups=(), DANGER_unpaid=False,
-                 entries=None):
+                 entries=None, python_modules=None):
         if not isinstance(name, str) or not name.strip():
             raise FacadeError(
                 "имя фасада должно быть непустой строкой")
@@ -441,8 +442,63 @@ class Facade:
                 "фасад %s объявляет две группы с одним именем" % self.name)
         self.unpaid = bool(DANGER_unpaid)
         self.entries = self._проверить_точки_входа(entries)
+        self.python_modules = self._проверить_модули_python(python_modules)
 
         self._сверить_группы()
+
+    # Встроенные модули ЯЗЫКА: фасад не вправе заявить их своими — `import math` перестал бы
+    # значить одно и то же в разных прогонах.
+    _МОДУЛИ_ЯЗЫКА = frozenset(("math", "tre", "os", "os.path"))
+
+    def _проверить_модули_python(self, python_modules):
+        """Какие модули Python заменяет фасад (0.9.0): `import` в скрипте находит их здесь.
+
+            python_modules={"PIL": ["Image", "ImageDraw"]}   `from PIL import Image`
+            python_modules={"docx": "docx"}                  `import docx` → точка входа
+
+        Ключ — имя модуля через точку; значение — список точек входа этого фасада либо одна
+        точка входа, которая и есть модуль. Всё проверяется здесь, до регистрации: имена —
+        идентификаторы, точки — из `entries`, встроенные модули языка не заявляются.
+        """
+        if python_modules is None:
+            return {}
+        if not isinstance(python_modules, dict):
+            raise FacadeError(
+                "python_modules фасада %s — словарь «имя модуля Python → точки входа», "
+                "получено %s" % (self.name, type(python_modules).__name__))
+        import keyword
+        итог = {}
+        for модуль, точки in python_modules.items():
+            if (not isinstance(модуль, str) or not модуль
+                    or not all(ч.isidentifier() and not keyword.iskeyword(ч)
+                               and not ч.startswith("_") for ч in модуль.split("."))):
+                raise FacadeError(
+                    "модуль %r фасада %s — не имя модуля: нужны идентификаторы через точку, "
+                    "без ключевых слов и подчёркивания в начале" % (модуль, self.name))
+            if модуль in self._МОДУЛИ_ЯЗЫКА or модуль.split(".", 1)[0] in self._МОДУЛИ_ЯЗЫКА:
+                raise FacadeError(
+                    "фасад %s заявляет модуль %r, а он встроен в язык. Встроенные модули "
+                    "(%s) фасаду не принадлежат"
+                    % (self.name, модуль, ", ".join(sorted(self._МОДУЛИ_ЯЗЫКА))))
+            if isinstance(точки, str):
+                список = [точки]
+            elif isinstance(точки, (list, tuple)) and точки:
+                список = list(точки)
+            else:
+                raise FacadeError(
+                    "модуль %s фасада %s: значение — имя точки входа или непустой список "
+                    "имён, получено %r" % (модуль, self.name, точки))
+            for точка in список:
+                if not isinstance(точка, str) or точка not in self.entries:
+                    raise FacadeError(
+                        "модуль %s фасада %s ссылается на %r, которого нет в entries. "
+                        "Импортировать можно только точки входа самого фасада"
+                        % (модуль, self.name, точка))
+            if len(set(список)) != len(список):
+                raise FacadeError(
+                    "модуль %s фасада %s перечисляет точку входа дважды" % (модуль, self.name))
+            итог[модуль] = точки if isinstance(точки, str) else tuple(список)
+        return итог
 
     def _проверить_точки_входа(self, entries):
         """Точки входа: имя в скрипте → тип из `objects`. Объявляет их сам фасад.

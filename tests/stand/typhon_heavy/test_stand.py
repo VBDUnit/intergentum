@@ -10,6 +10,7 @@
 import asyncio
 import dataclasses
 import importlib
+import os
 import unittest
 
 from kernel.render import TEMPLATE_ONLY
@@ -182,24 +183,83 @@ class CatalogTest(HeavyStandCase):
 
     async def test_description_carries_the_language_by_detail(self):
         """Описание `run_python` (решение владельца 10.11; трассы `obsidian`/`shepherd` 09.11 — агент не знал языка и
-        искал `import`, `open`, `dir()`): полная подробность — языковой текст библиотеки целиком, остальные — выжимка
-        «импорта нет, модули здесь; open() нет — файлы через методы пакетов»."""
+        искал `import`, `open`, `dir()`): полная подробность — языковой текст библиотеки целиком, остальные — выжимка.
+        TyphonHeavy 0.9.0: текст языка и ветки описания — по флагу файлов скрипта (`[scripts].files`)."""
         await self.catalog_ready()
         api = importlib.import_module(f'modules.{MODULE}.public.api')
         tool = importlib.import_module(f'modules.{MODULE}.tools.run_python')
-        language = self.module_state.LANGUAGE_PROMPT
-        self.assertIn('There is no `import`', language)
-        rendered = {}
-        for lod in (1.0, 0.0):
-            options = dataclasses.replace(TEMPLATE_ONLY, lod=lod)
-            template = self.kernel.kernel_parse_text_template_non_atomic(tool.DESCRIPTION['en'], options)
-            keys = self.kernel.kernel_get_template_data_names_non_atomic(template)
-            values = api.get_tool_description_variable_value(keys, TOOL, None, None)
-            rendered[lod] = await self.kernel.kernel_render_text_async(template, dict(values), options)
-        self.assertIn(language.strip()[:200], rendered[1.0])
-        self.assertNotIn(language.strip()[:200], rendered[0.0])
-        self.assertIn('No `import`', rendered[0.0])
-        self.assertIn('No open()', rendered[0.0])
+        settings = self.module_state.SETTINGS.scripts
+        self.addCleanup(setattr, settings, 'files', settings.files)
+        for files in (True, False):
+            settings.files = files
+            language = self.module_state.LANGUAGE_PROMPTS[files]
+            self.assertIn('import', language)
+            self.assertEqual('no open()' in language, not files, files)
+            rendered = {}
+            for lod in (1.0, 0.0):
+                options = dataclasses.replace(TEMPLATE_ONLY, lod=lod)
+                template = self.kernel.kernel_parse_text_template_non_atomic(tool.DESCRIPTION['en'], options)
+                keys = self.kernel.kernel_get_template_data_names_non_atomic(template)
+                values = api.get_tool_description_variable_value(keys, TOOL, None, None)
+                rendered[lod] = await self.kernel.kernel_render_text_async(template, dict(values), options)
+            self.assertIn(language.strip()[:200], rendered[1.0])
+            self.assertNotIn(language.strip()[:200], rendered[0.0])
+            self.assertIn('No `import` needed', rendered[0.0])
+            self.assertEqual('Files: open(), with, os, os.path' in rendered[0.0], files, files)
+            self.assertEqual('No open()' in rendered[0.0], not files, files)
+            self.assertNotIn('There is no `import`', rendered[1.0])
+
+
+class ScriptFilesTest(HeavyStandCase):
+    """TyphonHeavy 0.9.0, решение владельца 10.11: скрипт сам работает с файлами (`open`, `with`, `os`) в разрешённых
+    ему папках; `import` того, что есть, принимается с заметкой."""
+
+    async def test_open_with_and_os_inside_the_run_folders(self):
+        """Файл, записанный скриптом в объявленную папку, лежит на диске; чтение, `os.makedirs`, `os.path` — там же.
+        (На стенде модуля файлов нет — папок /mnt/* тоже: папка скрипта — аргументом paths.)"""
+        root = self.work.replace('\\', '/')
+        script = (f'with open("{root}/a.txt", "w") as f:\n'
+                  '    f.write("строка один\\n")\n'
+                  f'os.makedirs("{root}/d/e", exist_ok=True)\n'
+                  f'with open("{root}/a.txt") as f:\n'
+                  '    text = f.read()\n'
+                  f'[text, os.path.exists("{root}/a.txt"), os.path.isdir("{root}/d/e"), sorted(os.listdir("{root}"))]')
+        _, answer = await self.call(script=script, paths=f'{self.work} rw')
+        said = self.text_of(answer)
+        self.assertIn('строка один', said)
+        self.assertIn("True, True, ['a.txt', 'd']", said)
+        with open(os.path.join(self.work, 'a.txt'), encoding='utf-8') as stream:
+            self.assertEqual(stream.read(), 'строка один\n')
+
+    async def test_missing_file_is_a_python_error_with_the_script_path(self):
+        missing = self.work.replace('\\', '/') + '/нет.txt'
+        _, answer = await self.call(script=f'open("{missing}").read()', paths=f'{self.work} r')
+        said = self.text_of(answer)
+        self.assertIn('No such file or directory', said)
+        self.assertIn(f"'{missing}'", said)                 # путь — как написал скрипт
+
+    async def test_writing_outside_the_declared_folder_is_refused(self):
+        _, answer = await self.call(script='open("/etc/x.txt", "w")', paths=f'{self.work} rw')
+        self.assertIn('Error', self.text_of(answer))
+        self.assertFalse(os.path.exists('/etc/x.txt'))
+
+    async def test_files_off_keeps_open_blocked(self):
+        settings = self.module_state.SETTINGS.scripts
+        self.addCleanup(setattr, settings, 'files', settings.files)
+        settings.files = False
+        target = self.work.replace('\\', '/') + '/x.txt'
+        _, answer = await self.call(script=f'open("{target}", "w")', paths=f'{self.work} rw')
+        self.assertNotIn('No such file', self.text_of(answer))
+        self.assertIn('open', self.text_of(answer))
+        self.assertFalse(os.path.exists(os.path.join(self.work, 'x.txt')))
+
+    async def test_import_of_what_is_here_is_accepted_and_of_the_rest_is_explained(self):
+        _, answer = await self.call(script='import math\nmath.floor(2.5)')
+        said = self.text_of(answer)
+        self.assertIn('2', said)
+        self.assertIn('import is not needed', said)
+        _, answer = await self.call(script='import json\n1')
+        self.assertIn("module 'json' is not available here", self.text_of(answer))
 
 
 class ArgumentsTest(HeavyStandCase):

@@ -101,12 +101,16 @@ _ABSENT_CONSTRUCTS = {
         "`class`: classes and user-defined types are blocked here. Use a dict for named "
         "fields and a tuple for a fixed set."), "class"),
 
+    # ⚠ С 0.9.0 `import` и `from ... import` — инструкции (`_parse_import`, `_parse_from`).
+    # Сюда попадает только слово `import`/`from` ВНУТРИ выражения (`x = import math`): это
+    # не импорт, а обрубок, и рецепт — записать инструкцию отдельной строкой.
     "import": (_отказ(
-        "`import`: import is blocked here: outside code cannot be loaded. The `math` and "
-        "`tre` modules are already available -- write `math.sin(x)` directly."), "import"),
+        "`import` is a statement here, not part of an expression: write it on its own line "
+        "at the top level of the script, e.g. `import math`. It is not needed for `math` and "
+        "`tre` -- they are already available."), "import"),
     "from": (_отказ(
-        "`from ... import` is blocked here: loading outside code is not possible at "
-        "design. The `math` and `tre` modules are available immediately."), "import"),
+        "`from ... import` is a statement here, not part of an expression: write it on its "
+        "own line at the top level of the script, e.g. `from math import sqrt`."), "import"),
 
     "try": (_отказ(
         "`try`: exception handling is blocked here: any error ends the run immediately and "
@@ -126,10 +130,6 @@ _ABSENT_CONSTRUCTS = {
     "raise": (_отказ(
         "`raise` is blocked here: you cannot raise errors yourself. To stop the run early with a value, use "
         "`exit(value)`."), "raise"),
-
-    "with": (_отказ(
-        "`with`: context managers are blocked here: there is nothing to manage -- no files, "
-        "no connections, no external resources of any kind."), "with"),
 
     "yield": (_отказ(
         "`yield`: generators are blocked here: a function cannot be suspended and resumed. "
@@ -366,6 +366,8 @@ class _Parser:
             out.append(self._parse_while()); return
         if self._at_name("for"):
             out.append(self._parse_for()); return
+        if self._at_name("with"):
+            out.append(self._parse_with()); return
         if self._at_name("elif") or self._at_name("else"):
             # Если непосредственно перед этим разобран цикл — это `for...else` / `while...else`,
             # а не потерянный `elif`. Прежнее сообщение уводило в сторону: говорило про `if`,
@@ -414,7 +416,156 @@ class _Parser:
             p = self._advance().position; return self._new(ast.Continue, pos=p)
         if self._at_name("pass"):
             p = self._advance().position; return self._new(ast.Pass, pos=p)
+        # ⚠ `import`/`from` — инструкция, только когда за словом идёт имя (`import math`,
+        # `from . import x` — ещё точка). Иначе слово остаётся обычным именем, как было:
+        # `from_ = 1` лексер отдаёт одним именем, а `import = 5` — присваивание (в Python
+        # нельзя, но и прежде здесь можно было, и ломать это незачем).
+        if self._at_name("import") and self._peek(1).type == Tok.NAME:
+            return self._parse_import()
+        if self._at_name("from") and (self._peek(1).type == Tok.NAME
+                                      or (self._peek(1).type == Tok.OP
+                                          and self._peek(1).value in (".", "..."))):
+            return self._parse_from()
         return self._parse_expr_or_assign()
+
+    # ───────── import ─────────
+
+    def _только_верхний_уровень(self, позиция):
+        """`import` — только на верхнем уровне скрипта (или текста `exec`).
+
+        ⚠ Проверка в РАЗБОРЕ, а не в исполнении: импорт внутри `if` или `def` — ошибка формы,
+        и ловить её надо до того, как скрипт начнёт тратить запас. `self.depth` растёт в
+        каждом теле блока (`_parse_suite`), включая однострочное `if x: import m`.
+        """
+        if self.depth or self._уровень_функции:
+            self._error(_отказ(
+                "import works only at the top level of the script here: not inside `def`, "
+                "`if`, `for`, `while` or `with`. Move it to the top."),
+                позиция, mismatch="import-nested")
+
+    def _имя_модуля(self):
+        """`a.b.c` → строка. Каждый компонент — имя, не ключевое слово."""
+        части = [self._имя_после("import")]
+        while self._at_op("."):
+            self._advance()
+            части.append(self._имя_после("."))
+        return ".".join(части)
+
+    def _имя_после(self, что):
+        t = self._cur()
+        if t.type != Tok.NAME or t.value in KEYWORDS:
+            self._error("expected a name after '%s'" % что)
+        self._advance()
+        self.serotonin.stress(1)
+        self.serotonin.stress(len(t.value))
+        return t.value
+
+    def _прозвище(self):
+        if not self._at_name("as"):
+            return None
+        self._advance()
+        return self._имя_после("as")
+
+    def _parse_import(self):
+        p = self._advance().position                      # 'import'
+        self._только_верхний_уровень(p)
+        имена = []
+        while True:
+            полное = self._имя_модуля()
+            имена.append((полное, self._прозвище()))
+            if not self._at_op(","):
+                break
+            self._advance()
+        return self._new(ast.Import, имена, pos=p)
+
+    def _parse_from(self):
+        p = self._advance().position                      # 'from'
+        self._только_верхний_уровень(p)
+        уровень = 0
+        while self._at_op(".") or self._at_op("..."):
+            уровень += len(self._advance().value)
+        модуль = ""
+        if not (уровень and self._at_name("import")):
+            модуль = self._имя_модуля()
+        self._expect_name("import")
+        if self._at_op("*"):
+            self._advance()
+            return self._new(ast.ImportFrom, модуль, [("*", None)], уровень, pos=p)
+        скобки = self._at_op("(")
+        if скобки:
+            self._advance()
+        имена = []
+        while True:
+            имя = self._имя_после("import")
+            имена.append((имя, self._прозвище()))
+            if not self._at_op(","):
+                break
+            self._advance()
+            if скобки and self._at_op(")"):
+                break                                      # висячая запятая — только в скобках
+        if скобки:
+            self._expect_op(")")
+        return self._new(ast.ImportFrom, модуль, имена, уровень, pos=p)
+
+    # ───────── with ─────────
+
+    def _parse_with(self):
+        """`with A as a, B:` и скобочная форма `with (A as a, B as b):`.
+
+        ⚠ Скобка после `with` двусмысленна: `with (A as a, B):` — список элементов, а
+        `with (f) as x:` или `with (a).b:` — выражение в скобках. Сначала пробуем список; не
+        вышло — откатываемся и разбираем выражение. Откат один и неглубокий (внутри элементов
+        `with` не бывает), значит цена разбора не больше двойной — бомбы нет.
+        """
+        p = self._advance().position                      # 'with'
+        элементы = None
+        if self._at_op("("):
+            место = self.i
+            try:
+                элементы = self._элементы_with_в_скобках()
+            except TyphonError as e:
+                if e.kind not in (ErrorKind.SYNTAX, ErrorKind.PYTHON_MISMATCH):
+                    raise                                  # выгорание не глотается
+                self.i = место
+                элементы = None
+        if элементы is None:
+            элементы = [self._элемент_with()]
+            while self._at_op(","):
+                self._advance()
+                элементы.append(self._элемент_with())
+        self._expect_op(":")
+        тело = self._parse_suite()
+        return self._new(ast.With, элементы, тело, pos=p)
+
+    def _элементы_with_в_скобках(self):
+        self._advance()                                    # '('
+        элементы = []
+        while True:
+            элементы.append(self._элемент_with())
+            if not self._at_op(","):
+                break
+            self._advance()
+            if self._at_op(")"):
+                break
+        self._expect_op(")")
+        if not self._at_op(":"):
+            self._error("invalid syntax")
+        return элементы
+
+    def _элемент_with(self):
+        p = self._cur().position
+        выражение = self.parse_expr()
+        цель = None
+        if self._at_name("as"):
+            self._advance()
+            t = self._cur()
+            if t.type != Tok.NAME or t.value in KEYWORDS:
+                self._error(_отказ(
+                    "only a plain name can follow `as` here: `with open(p) as f:`"),
+                    mismatch="with-target")
+            self._advance()
+            цель = self._new(ast.Name, t.value, pos=t.position)
+        return self._new(ast.WithItem, выражение, цель, pos=p)
 
     def _parse_expr_or_assign(self):
         p = self._cur().position

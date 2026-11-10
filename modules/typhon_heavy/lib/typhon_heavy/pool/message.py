@@ -83,7 +83,7 @@ def unpack_task(serotonin, body):
 # идёт с умолчаниями. Тихое расхождение ожидания с фактом — худший вид отказа.
 _ИЗВЕСТНЫЕ_ПАРАМЕТРЫ = frozenset(("multiplier", "cortisol_cap", "facade_module",
                                   "core_module", "fs_rules", "fs_base",
-                                  "deny_symlinks", "deny_multilink"))
+                                  "deny_symlinks", "deny_multilink", "script_files"))
 
 
 def _проверить_создания(creates):
@@ -165,6 +165,11 @@ def _проверить_параметры(options):
         elif ключ in ("deny_symlinks", "deny_multilink"):
             if not isinstance(значение, bool):
                 raise protocol_violation("флаг ссылок — не логическое значение")
+        elif ключ == "script_files":
+            # Флаг доступа к файлам: только логическое. Согласованность с ядром и правилами
+            # проверил хозяин; без них исполнитель флаг не применит (`_собрать_fs`).
+            if not isinstance(значение, bool):
+                raise protocol_violation("флаг файлов скрипта — не логическое значение")
         elif isinstance(значение, bool) or not isinstance(значение, (int, float)):
             raise protocol_violation("параметр прогона — не число")
 

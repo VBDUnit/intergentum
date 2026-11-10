@@ -91,20 +91,27 @@ would show; plain `float` is far cheaper."""
 # цепочка «импорта нет → значит модулей нет» выглядит безупречно, пока кто-нибудь не скажет
 # обратное прямым текстом. Поэтому здесь не «модули доступны», а «естественный вывод
 # НЕВЕРЕН» — удар по самой цепочке рассуждения.
-_ВРЕЗКА_ПРО_МОДУЛИ = """> **This is the single most common thing people miss.** There is no `import` in this
-> language, and the natural conclusion — "so there are no modules" — is WRONG. The modules
-> listed above are always present, fully working, and need no import."""
+# ⚠ 0.9.0: `import` появился (только для модулей прогона), и прежнее «There is no `import`»
+# стало бы ложью. Удар по цепочке рассуждения сохранён: модули ЕСТЬ без импорта.
+_ВРЕЗКА_ПРО_МОДУЛИ = """> **This is the single most common thing people miss.** Without an `import` line the
+> natural conclusion — "so there are no modules" — is WRONG. The modules listed above are
+> always present, fully working: write `math.sin(x)` directly. It is not needed to import
+> them; `import math` is accepted and changes nothing. Modules not listed here do not exist."""
 
+
+# ⚠ Строка `files` — ОТДЕЛЬНОЙ константой: при файлах скрипта (`script_files`) её нет, а
+# вместо неё появляется раздел FILES. Описание языка обязано совпадать с тем, что есть у
+# прогона: модель, прочитавшая «no open()», не станет открывать файл, который ей дали.
+_СТРОКА_БЕЗ_ФАЙЛОВ = "files         no open(), no paths, no file system of any kind\n"
 
 _ЧЕГО_НЕТ = """## WHAT IS NOT THERE
 
 ```
-import        does not exist. It is not needed: the modules above are already here
+import        of the modules above works but is not needed; other modules do not exist
 class         no classes
 lambda        blocked: a function is not a value here
 try / except  blocked: any error ends the run at once, so check the condition first
-files         no open(), no paths, no file system of any kind
-network       none
+{FILES}network       none
 time          no clock, no date, no sleep
 randomness    no random module and no seed — see below
 ```
@@ -293,6 +300,52 @@ more than twice as much as the same loop without it. Print at phase boundaries, 
 step."""
 
 
+# ⚠ РАЗДЕЛ WITH — всегда: `with` работает с объектами пакетов при любом флаге. Файлы в нём
+# упомянуты только при `script_files` (метка {FILES_WITH}).
+_WITH = """## WITH
+
+`with obj as name:` closes `obj` when the block is left — at its end or by `break`,
+`continue`, `return`, `exit(...)` — like `using` in C#. Several (`with a as x, b as y:`) close
+right to left. Works for package objects that have a closing method{FILES_WITH}. It catches no
+errors: an error ends the run, and whatever is open gets closed for you."""
+
+
+_FILES = """## FILES
+
+The script can read and write files in its working folder. Relative paths start there.
+
+```
+with open("data.csv") as f:          read text (utf-8)
+    for line in f:
+        ...
+with open("out.txt", "w") as f:      write text; "a" appends, "x" creates a new file only
+    f.write("total: " + str(n) + "\\n")
+with open("pic.png", "rb") as f:     bytes: "rb", "wb", "ab", "xb"
+    data = f.read()
+```
+
+```
+f.read()  f.read(n)  f.readline()  f.readlines()  for line in f
+f.write(s)  f.writelines(list)  f.close()  f.name  f.mode  f.closed
+open(path, mode="r", encoding="utf-8")      also encoding="utf-8-sig" for reading
+
+os.listdir(path=".")    os.mkdir(path)    os.makedirs(path, exist_ok=False)
+os.remove(path)         os.rename(src, dst)          os.getcwd()
+os.path.exists  os.path.isfile  os.path.isdir  os.path.getsize
+os.path.join  os.path.basename  os.path.dirname  os.path.splitext
+```
+
+`os` is already here, no import needed.
+
+⚠ **An error ends the run** — there is no `try`. A missing file is an error, so check first:
+`if os.path.exists(p):`. The error text is Python's: `FileNotFoundError: [Errno 2] No such
+file or directory: 'data.csv'`. Some places can be read but not written, or not seen at all:
+that is the folder's rule, not something to work around.
+
+Not here: `pathlib`, `shutil`, `os.walk`, `glob`, `seek`/`tell`, modes with `+`, encodings
+other than utf-8, `print(..., file=f)` — use `f.write(...)`."""
+
+
 _ЦЕНА = """## THE AMOUNT OF WORK IS LIMITED
 
 A run cannot go on forever: an infinite loop does not hang the machine, it is stopped.
@@ -440,8 +493,8 @@ eval("2 + 2")              -> 4       evaluates code IN THIS LANGUAGE, not Pytho
 eval("x * 2")              -> uses your variables
 exec("x = 5")              -> assigns to your x
 exec("def f(): return 7")  -> declares f; f() then gives 7
-eval("import os")          -> ERROR   blocked inside eval too
-eval("open('/etc/pw')")    -> ERROR   `open` is blocked inside eval too
+eval("import json")        -> ERROR   modules not listed here do not exist inside eval either
+eval("getattr(x, 'y')")    -> ERROR   what is blocked outside is blocked inside too
 ```
 
 They are NOT an escape hatch. Whatever is blocked outside is blocked inside.
@@ -517,14 +570,40 @@ def _раздел_модулей():
     return "\n".join(строки)
 
 
-def build():
+def файлы_в_параметрах(params):
+    """`script_files` из параметров запуска: `TyphonHeavyRunParameters`, словарь тех же полей
+    или None. Описание принимает ТЕ ЖЕ параметры, что запуск, и потому не может с ним
+    разойтись: флаг прогона и флаг описания — одно поле одного объекта.
+    """
+    if params is None:
+        return False
+    if isinstance(params, dict):
+        флаг = params.get("script_files", False)
+    else:
+        from .run_params import TyphonHeavyRunParameters
+        if not isinstance(params, TyphonHeavyRunParameters):
+            raise ValueError(
+                "params — TyphonHeavyRunParameters, словарь тех же полей или None; получено %s"
+                % type(params).__name__)
+        флаг = params.script_files
+    if not isinstance(флаг, bool):
+        raise ValueError("script_files — True или False, получено %r" % (флаг,))
+    return флаг
+
+
+def build(params=None):
     """Собрать промпт языка целиком.
 
     Порядок разделов не случаен: сначала что ЕСТЬ (включая модули — раньше, чем читатель
     успеет сделать вывод «модулей нет»), потом чего нет, потом цена и ошибки. Врезка про
     модули стоит сразу после их списка, а не в конце: в конце длинного текста она
     проскальзывает — это уже проверено на хвосте промпта фасада.
+
+    `params` — параметры запуска (0.9.0). Из них берётся `script_files`: с ним строка «no
+    open()» уходит, появляется раздел FILES, а WITH называет файлы. Без параметров — как
+    прогон без флага.
     """
+    файлы = файлы_в_параметрах(params)
     from .config import DECIMAL_MAX_DIGITS
     # ⚠ Число берётся из конфига, а не вписано в текст: оно может измениться, и тогда промпт
     # соврёт. Это ровно та ошибка, от которой сборка из белых списков и защищает.
@@ -532,11 +611,18 @@ def build():
     # от кванторов, и форматная строка на них ломается.
     шапка = _ШАПКА_ШАБЛОН.replace("{DIGITS}", str(DECIMAL_MAX_DIGITS))
 
+    чего_нет = _ЧЕГО_НЕТ.replace("{FILES}", "" if файлы else _СТРОКА_БЕЗ_ФАЙЛОВ)
+    with_ = _WITH.replace("{FILES_WITH}", " and files from `open`" if файлы else "")
     части = [
         шапка,
         _раздел_встроенных(),
         _раздел_модулей(),
-        _ЧЕГО_НЕТ,
+        with_,
+    ]
+    if файлы:
+        части.append(_FILES)
+    части += [
+        чего_нет,
         _ЦЕНА,
         _ОШИБКИ,
     ]
