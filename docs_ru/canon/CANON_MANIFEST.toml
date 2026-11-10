@@ -85,7 +85,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "781f491d6425ff590da2f17a89968f67"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "077b460502eeed54d8829636a7d4c2b9"
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "743e531a2d1730a9a3f026c355fa06d5"
-"docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "f7a1e866893d865fd07fbfbfaef3a877"
+"docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "c1d01b494f9317b21d508b596af7bd39"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "508620af365906ae00e35fd25c16704d"
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "7850ebd77f7d60238a10fbe9545bbd6d"
 "docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "90bdd555be6955d6e6eaf782e7fe0aea"
@@ -1196,4 +1196,9 @@ files = 158
 [[history]]
 date = "2026-11-09"
 verdict = "v26.189: graphs — static_graph запускает граф в фоне сам (решения владельца 09.11, трасса raleigh, код в main d0690a36): сразу ответ «граф запущен», ответ графа — эскалацией вызвавшему (110 §7.1); снапшот-контракт и таймауты"
+files = 158
+
+[[history]]
+date = "2026-11-10"
+verdict = "v26.190: TyphonHeavy — текст ошибки библиотеки идёт агенту (решение владельца 10.11, трасса shepherd, код в main 63025fe9), кроме «скрипт остановлен»; оповещение typhon_heavy.script_error; языковой текст библиотеки в описании run_python ключом language_prompt"
 files = 158

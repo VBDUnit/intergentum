@@ -101,10 +101,13 @@ max_redirects = 5
 #@ help = { ru = "Имя профиля из списка ниже; auto — Chrome для ОС этой машины.", en = "A profile name from the list below; auto — Chrome for this machine's OS." }
 #@ default = "auto"
 profile = "auto"
-#@ title = { ru = "Версия Chrome", en = "Chrome version" }
-#@ help = { ru = "Главный номер версии Chrome в заголовках. Держите близким к текущей версии Chrome (chrome://version): слишком старая версия — тоже признак робота.", en = "The major Chrome version in the headers. Keep it close to the current Chrome version (chrome://version): a too old version is a robot sign too." }
-#@ default = 142
-chrome_version = 142
+#@ title = { ru = "Соединение", en = "Connection" }
+#@ help = { ru = "chrome — соединение, неотличимое от браузера Chrome (TLS и HTTP/2 с его отпечатком; версия Chrome в заголовках — та же, что у соединения): сайты с защитой от роботов пропускают. stdlib — обычное соединение Python: запасной путь, если с chrome что-то не так.", en = "chrome — a connection indistinguishable from the Chrome browser (TLS and HTTP/2 with its fingerprint; the Chrome version in the headers is the connection's one): sites protected against robots let it through. stdlib — a plain Python connection: the fallback if something is wrong with chrome." }
+#@ values = ["chrome", "stdlib"]
+#@ labels.chrome = { ru = "Как Chrome", en = "Like Chrome" }
+#@ labels.stdlib = { ru = "Обычное (stdlib)", en = "Plain (stdlib)" }
+#@ default = "chrome"
+connection = "chrome"
 #@ title = { ru = "Язык", en = "Language" }
 #@ help = { ru = "Язык, на котором просить страницы (Accept-Language): system — язык системы; иначе тег языка (en, en-GB, de) или готовое значение заголовка. Агент может попросить другой язык аргументом language.", en = "The language to ask pages in (Accept-Language): system — the system language; otherwise a language tag (en, en-GB, de) or a ready header value. The agent can ask for another language with the language argument." }
 #@ default = "system"

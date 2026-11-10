@@ -21,7 +21,7 @@ from tests.base import ROOT
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase
 from tests.stand.roles._support import _FAKE_INFERENCE
 
-__all__ = ('DownloadStandCase', 'Outcome', 'URL')
+__all__ = ('DownloadStandCase', 'Outcome', 'URL', 'brotli_stored')
 
 MODULE = 'download'
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -31,6 +31,40 @@ CLOCK_PERIOD_MS = 50
 URL = 'https://example.test/files/report.bin'
 Outcome = collections.namedtuple('Outcome', 'outcome text message feed')
 _SET = []
+
+
+def brotli_stored(data, block=65536):
+    """Поток brotli из несжатых мета-блоков (RFC 7932 §9.2: `ISUNCOMPRESSED`) — кодировщика brotli в stdlib нет, а
+    распаковщику модуля такой поток законен целиком: заголовки блоков, выравнивание, пустой последний блок."""
+    out = bytearray()
+    state = [0, 0]                          # накопленные биты и их число (младшие — первыми)
+
+    def bits(value, count):
+        state[0] |= value << state[1]
+        state[1] += count
+        while state[1] >= 8:
+            out.append(state[0] & 0xFF)
+            state[0] >>= 8
+            state[1] -= 8
+
+    def align():
+        if state[1]:
+            out.append(state[0] & 0xFF)
+            state[0] = state[1] = 0
+
+    bits(0, 1)                              # WBITS = 16
+    for start in range(0, len(data), block):
+        part = data[start:start + block]
+        bits(0, 1)                          # ISLAST = 0
+        bits(0, 2)                          # MNIBBLES = 4
+        bits(len(part) - 1, 16)             # MLEN - 1
+        bits(1, 1)                          # ISUNCOMPRESSED
+        align()
+        out.extend(part)
+    bits(1, 1)                              # ISLAST
+    bits(1, 1)                              # ISLASTEMPTY
+    align()
+    return bytes(out)
 
 
 def module_set():

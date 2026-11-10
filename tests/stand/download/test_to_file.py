@@ -13,7 +13,7 @@ import os
 
 from kernel.entities.meta import AREA_SEMILOCAL
 from tests._support.frames import as_module
-from tests.stand.download._support import URL, DownloadStandCase
+from tests.stand.download._support import URL, DownloadStandCase, brotli_stored
 
 DATA = bytes(range(256)) * 4         # 1024 байт
 RESUMED = 'download.resumed'
@@ -33,7 +33,7 @@ class FreshTest(DownloadStandCase):
         self.assertIn('downloaded', outcome.text, outcome.text)
         self.assertEqual(self.read('out', 'x.bin'), DATA)
         self.assertFalse(os.path.exists(self.path('out', 'x.bin.download')))
-        self.assertEqual(self.requests('GET')[0][2].get('Accept-Encoding'), 'gzip, deflate')
+        self.assertEqual(self.requests('GET')[0][2].get('Accept-Encoding'), 'gzip, deflate, br')
         source = [value for key, value in outcome.message.meta.pairs() if key.name == 'source']
         self.assertEqual(source, [URL])
         self.assert_no_warnings(self.kernel)
@@ -57,10 +57,16 @@ class FreshTest(DownloadStandCase):
         self.assertIn('compressed (gzip)', outcome.text, outcome.text)
 
     async def test_unrequested_encoding_is_saved_as_sent(self):
-        self.serve(data=b'\x0b\x02\x80brotli-ish', type='text/html', headers={'content-encoding': 'br'}, piece=100)
+        self.serve(data=b'\x01\x02\x03zstd-ish', type='text/html', headers={'content-encoding': 'zstd'}, piece=100)
         outcome = await self.call('download', url=URL, path='page.html')
-        self.assertEqual(self.read('page.html'), b'\x0b\x02\x80brotli-ish')
-        self.assertIn('compressed (br)', outcome.text, outcome.text)
+        self.assertEqual(self.read('page.html'), b'\x01\x02\x03zstd-ish')
+        self.assertIn('compressed (zstd)', outcome.text, outcome.text)
+
+    async def test_brotli_page_is_saved_unpacked(self):
+        page = b'<!doctype html><title>br</title>' + b'word ' * 50000
+        self.serve(data=brotli_stored(page), type='text/html', headers={'content-encoding': 'br'}, piece=7000)
+        await self.call('download', url=URL, path='page.html')
+        self.assertEqual(self.read('page.html'), page)
 
     async def test_name_from_content_disposition_or_the_link(self):
         self.serve(data=b'abc', headers={'content-disposition': 'attachment; filename="good name.txt"'})
