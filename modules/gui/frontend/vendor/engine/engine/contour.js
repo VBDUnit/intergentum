@@ -172,6 +172,10 @@
     function runIsland(islandRoot) {
       if (!(flags[islandRoot] & 1)) return;
       s.poolN = 0;
+      // Д-42 · ТАКТ 1: порядок сиблингов по связям (linkforce.order). Нет связей в комнате — ord = null, обход как был.
+      const ord = R26.LinkForce ? R26.LinkForce.order(u, islandRoot, kidFirst, kidNext) : null;
+      const KF = ord ? function (v) { return ord.stamp[v] === ord.cur ? ord.head[v] : kidFirst(v); } : kidFirst;
+      const KN = ord ? function (v, c) { return ord.stamp[v] === ord.cur ? ord.next[c] : kidNext(c); } : function (v, c) { return kidNext(c); };
       const stV = s.stV, stPh = s.stPh, stCur = s.stCur;
       let sp = 0;
       stV[0] = islandRoot; stPh[0] = 0; stCur[0] = -1; sp = 1;
@@ -222,7 +226,7 @@
           let tmpY = s.tmpY || (s.tmpY = new Float64Array(s.cap * 2));
 
           let kn = 0, firstKid = -1, lastKid = -1;
-          for (let c = kidFirst(v); c >= 0; c = kidNext(c)) {
+          for (let c = KF(v); c >= 0; c = KN(v, c)) {
             if (!(flags[c] & 1)) continue;
             const dx = vw + hGap(v, c);
             s.lx[c] = dx;
@@ -321,7 +325,8 @@
     return { runIsland: runIsland };
   }
 
-  function relayoutIsland(u, r) { makeEnv(u).runIsland(r); }
+  // Д-42 · ТАКТ 2: пружины по связям — сразу после дерева острова, тот же скоуп целей и такт; без связей — выход на входе
+  function relayoutIsland(u, r) { makeEnv(u).runIsland(r); if (R26.LinkForce) R26.LinkForce.island(u, r); }
   function relayout(u) {
     const CLSR = R26.Universe.CLS.ROOM;
     const env = makeEnv(u);

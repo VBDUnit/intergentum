@@ -303,6 +303,7 @@
     const LO = R26.Contour;   // единственное сердце укладки (уровневый layout.js — в obsolete/, 13.10.2026)
     if (!LO) return;
     this._refreshPads();
+    if (R26.LinkForce) R26.LinkForce.prepare(this.u, this);   // Д-42: связи → индексы на такт
     const u = this.u, N = u.count, CLSR = CLS.ROOM, self = this;
     const list = this._fList || (this._fList = []);
     list.length = 0;
@@ -1591,7 +1592,7 @@
     // файл перенесён в obsolete/ и никем не грузится (решение автора — «в мавзолей», не удалять и не править).
     const L = function () { return R26.Contour; };
     return {
-      prepare: function () { self._refreshPads(); },
+      prepare: function () { self._refreshPads(); if (R26.LinkForce) R26.LinkForce.prepare(self.u, self); },   // Д-42
       island: function (r) { L().relayoutIsland(self.u, r); },
       forest: function () { self.relayoutForest(); },
       place:  function () { self._stackRootRooms(); },

@@ -101,6 +101,8 @@
     // сублои: комнаты (сзади) → рёбра → карточки
     this.roomsLayer = mkLayer(world);
     this.edgesLayer = mkLayer(world);
+    // Д-43: рёбра на пути связи и их наконечники — свой слой БЕЗ общей альфы рёбер (edgeOp), их непрозрачность — lineageLinkOpacity
+    this.edgesLinkLayer = mkLayer(world);
     this.cardsLayer = mkLayer(world);
     // тоггл пина: один слушатель на слой (карточки переиспользуются пулом — слушатели на элементах
     // либо копились бы дублями, либо требовали снятия при освобождении)
@@ -495,6 +497,11 @@
         const sync = () => { b.textContent = CFG.layoutOrientation === 'v' ? 'укладка: ↓ верт.' : 'укладка: → гориз.'; };
         b.addEventListener('click', () => { const e = self.engine; if (e && e.setLayoutOrientation) e.setLayoutOrientation(CFG.layoutOrientation === 'v' ? 'h' : 'v'); sync(); });
         self._syncOrientBtn = sync; sync(); }
+      // Д-43: связи вдоль родословной — наконечниками на линии
+      { const b = document.createElement('button'); b.style.cssText = bstyle; row.appendChild(b);
+        const sync = () => { b.textContent = CFG.lineageHeads ? 'родословная: наконечники' : 'родословная: дуги'; };
+        b.addEventListener('click', () => { const e = self.engine; if (e && e.setLineageHeads) e.setLineageHeads(!CFG.lineageHeads); sync(); });
+        sync(); }
       mkB('упорядочить видимое', () => self.engine && self.engine.arrange(true));
       mkB('упорядочить всё, кроме оторванных', () => self.engine && self.engine.arrange(false, { detached: false }));
       // ОТОРВАННЫЕ: переключить отрыв у приоритетной ноды (последней тронутой / выбранной перелётом).
@@ -575,6 +582,26 @@
       s.addEventListener('input', () => { const x = parseFloat(s.value); v.textContent = fmt(x); CFG[key] = x; });
       row.appendChild(l); row.appendChild(s); row.appendChild(v); p.appendChild(row);
     });
+    // Д-43 · вид наконечников родословной — через ручку engine.setLineageHeadStyle (угол острия полный, длина штриха,
+    // толщина × ребра, непрозрачность рёбер на пути связи; кнопка «непрозр. связи» включает/выключает свою непрозрачность)
+    { const hs = () => this.engine && this.engine.getLineageHeadStyle ? this.engine.getLineageHeadStyle() : null;
+      const b = document.createElement('button'); b.style.cssText = bstyle;
+      const sync = () => { const st = hs(); b.textContent = st && st.linkOpacity != null ? 'непрозр. связи: своя' : 'непрозр. связи: как у рёбер'; };
+      b.addEventListener('click', () => { const e = this.engine, st = hs(); if (e && st) e.setLineageHeadStyle({ linkOpacity: st.linkOpacity != null ? null : 1 }); sync(); });
+      sync(); p.appendChild(b);
+      [['остриё°', 'angleDeg', 10, 150, 1], ['длина', 'lenPx', 2, 80, 1], ['толщина', 'thick', 0.25, 4, 0.05], ['непрозр.', 'linkOpacity', 0, 1, 0.01]].forEach(([lab, key, mn, mx, stp]) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;gap:6px;margin-top:4px;pointer-events:auto;';
+        const l = document.createElement('span'); l.textContent = lab; l.style.cssText = 'color:#8c8069;width:60px;flex:none;';
+        const s = document.createElement('input'); s.type = 'range'; s.min = String(mn); s.max = String(mx); s.step = String(stp);
+        s.style.cssText = 'flex:1;accent-color:#e6a763;cursor:pointer;';
+        const v = document.createElement('span');
+        v.style.cssText = 'color:#e6a763;font-variant-numeric:tabular-nums;width:36px;text-align:right;flex:none;';
+        const fmt = (x) => (x == null ? '—' : (stp >= 1 ? String(Math.round(x)) : Number(x).toFixed(2)));
+        const st0 = hs(); const x0 = st0 ? st0[key] : null; s.value = String(x0 == null ? 1 : x0); v.textContent = fmt(x0);
+        s.addEventListener('input', () => { const e = this.engine; if (!e) return; const x = parseFloat(s.value); const o = {}; o[key] = x; e.setLineageHeadStyle(o); v.textContent = fmt(x); if (key === 'linkOpacity') sync(); });
+        row.appendChild(l); row.appendChild(s); row.appendChild(v); p.appendChild(row);
+      }); }
     // КОМПАКТНОСТЬ (запрос автора 15.10.2026): ряды кнопок переносятся в ширину панели (раньше панель растягивалась
     // по самому длинному ряду до ~60 % экрана); подряд идущие ползунки — сеткой в две колонки (каждый вдвое короче).
     p.style.maxWidth = '520px';
@@ -2244,6 +2271,42 @@
     const trs = 'translate(' + x1.toFixed(2) + 'px,' + (y1 - th / 2).toFixed(2) + 'px) rotate(' + (Math.atan2(dy, dx) * 180 / Math.PI).toFixed(3) + 'deg) scaleX(' + (len * 0.0033333).toFixed(5) + ') scaleY(' + (th * 0.02).toFixed(4) + ')';
     if (el._tr !== trs) { el.style.transform = trs; el._tr = trs; }
   };
+  // Д-43 · НАКОНЕЧНИК НА РЕБРЕ РОДОСЛОВНОЙ — ДВА ШТРИХА той же толщины и цвета, что и ребро (решение автора 07.11.2026:
+  // растр с атласа не держал пропорций). Остриё — ровно в концевую точку ребра (середина грани с морфом, посчитана этим же
+  // циклом), остриём В получателя: бит 2 — у приёмника (по ребру), бит 1 — у источника (против ребра). Штрих — div 300×50
+  // через transform, как само ребро; длина штриха — lineageHeadLenPx (экранные px) × min(1, толщина/edgeMaxPx·…) — не больше
+  // 45 % ребра; угол раскрытия — lineageHeadDeg. Кэш строк: осевшая сцена — ноль записей.
+  DomBackend.prototype._edgeHeads = function (e, bits, x1, y1, x2, y2, dx, dy, len, effTh, al, tone, fr, kind) {
+    const CFG = this.cfg, ux = dx / len, uy = dy / len;
+    const hl = Math.min((+CFG.lineageHeadLenPx || 20) * Math.max(1, effTh / 1.5) * 0.5 + effTh, len * 0.45);
+    const hth = effTh * (CFG.lineageHeadThick > 0 ? +CFG.lineageHeadThick : 1);
+    const half = (+CFG.lineageHeadDeg || 28) * Math.PI / 180, ca = Math.cos(half), sa = Math.sin(half);
+    const bg = kind ? 'var(--eng-elo)' : 'var(--eng-ehi)', ops = al.toFixed(3);
+    const E = this._ehEls || (this._ehEls = []), U = this._ehUsed || (this._ehUsed = []);
+    const layer = (CFG.lineageLinkOpacity != null && this.edgesLinkLayer) ? this.edgesLinkLayer : this.edgesLayer;   // Д-43: как ребро связи
+    for (let side = 0; side < 2; side++) {
+      if (!(bits & (side ? 2 : 1))) continue;
+      const key = 2 * e + side;
+      let r = E[key];
+      if (!r) {
+        const mk = () => { const el = document.createElement('div'); el.style.cssText = 'position:absolute;left:0;top:0;transform-origin:0 50%;width:300px;height:50px;pointer-events:none;'; return el; };
+        r = E[key] = { el: mk(), el2: mk(), tr: '', tr2: '', bg: '', op: '', fr: -1, used: false };
+      }
+      if (r.el.parentNode !== layer) { layer.appendChild(r.el); layer.appendChild(r.el2); }
+      if (r.bg !== bg) { r.el.style.background = bg; r.el2.style.background = bg; r.bg = bg; }
+      if (r.op !== ops) { r.el.style.opacity = ops; r.el2.style.opacity = ops; r.op = ops; }
+      // остриё и направление ОТ острия назад, вдоль ребра: у приёмника — против ребра, у источника — по ребру
+      const tx = side ? x2 : x1, ty = side ? y2 : y1, bx = side ? -ux : ux, by = side ? -uy : uy;
+      // два штриха: направление назад, повёрнутое на ±half
+      const d1x = bx * ca - by * sa, d1y = bx * sa + by * ca, d2x = bx * ca + by * sa, d2y = -bx * sa + by * ca;
+      // штрих: левая середина div (transform-origin 0 50%) — в остриё, дальше назад под углом
+      const p = (dxx, dyy) => 'translate(' + tx.toFixed(2) + 'px,' + (ty - 25).toFixed(2) + 'px) rotate(' + (Math.atan2(dyy, dxx) * 180 / Math.PI).toFixed(3) + 'deg) scaleX(' + (hl * 0.0033333).toFixed(5) + ') scaleY(' + (hth * 0.02).toFixed(4) + ')';
+      const t1 = p(d1x, d1y), t2 = p(d2x, d2y);
+      if (r.tr !== t1) { r.el.style.transform = t1; r.tr = t1; }
+      if (r.tr2 !== t2) { r.el2.style.transform = t2; r.tr2 = t2; }
+      r.fr = fr; if (!r.used) { r.used = true; U.push(key); }
+    }
+  };
   DomBackend.prototype._edges = function (u, cam) {
     const CFG = this.cfg;
     const k = cam.scale, cx = cam.x, cy = cam.y, vw = cam.vw, vh = cam.vh, M = CFG.frustumMargin;
@@ -2262,6 +2325,11 @@
     const fr = this._frameNo;
     const TH = CFG.edgeThick, EAX = this._eAx, EAY = this._eAy;
     const emAny = this._emAny(), hb = this._hoverBody == null ? -1 : this._hoverBody;
+    // Д-43: пометки «наконечник на ребре» (ставит оверлей); null — режим выкл, в цикле одна проверка байта
+    const EHB = this.cfg.lineageHeads && this._ehN > 0 ? this._ehBits : null, ehTone = this.theme === 'light' ? 'b' : 'w';
+    // Д-43: рёбра на пути связи (пометка оверлея) — своя непрозрачность lineageLinkOpacity; null/не число — как у остальных
+    const EHO = this.cfg.lineageHeads && this._ehN > 0 && this.cfg.lineageLinkOpacity != null && this.cfg.lineageLinkOpacity === this.cfg.lineageLinkOpacity ? Math.max(0, Math.min(1, +this.cfg.lineageLinkOpacity)) : -1;
+    const EHL = EHO >= 0 ? this._ehBits : null, linkLayer = this.edgesLinkLayer || this.edgesLayer;
     // ПОПАДАНИЕ ПО РЁБРАМ (Д-32, стёрка линии к родителю): экранные концы и толщина НАРИСОВАННЫХ в этом кадре рёбер —
     // для engine.emitterLinkAt и горячего ребра. Только запись в типизированные ленты, без ветвлений; рост — до цикла.
     if (!this._eHX1 || this._eHX1.length < u.edgeCount) this._growEdgeHit(u.edgeCount);
@@ -2318,17 +2386,23 @@
       // бинарного порога (прежний порог = точка zoomFade≤0 — скрытие сохранено).
       const zf = effTh / CFG.edgeMinThick - 1;
       const zoomFade = zf <= 0 ? 0 : (zf >= 1 ? 1 : zf);
-      const al = zoomFade * (u.get_fact_opacity(a) < u.get_fact_opacity(b) ? u.get_fact_opacity(a) : u.get_fact_opacity(b));
+      let al = zoomFade * (u.get_fact_opacity(a) < u.get_fact_opacity(b) ? u.get_fact_opacity(a) : u.get_fact_opacity(b));
+      if (EHL !== null && (EHL[e] & 4)) al *= EHO;   // Д-43: ребро родословной, по которому идёт связь — своя непрозрачность
       if (al <= 0.01) { hide(el); continue; }
-      if (el.parentNode !== layer) { layer.appendChild(el); writes++; }   // attach только видимого
+      const lay = (EHL !== null && (EHL[e] & 4)) ? linkLayer : layer;   // Д-43: ребро связи — в слой без общей альфы
+      if (el.parentNode !== lay) { lay.appendChild(el); writes++; }   // attach только видимого
       if (el._al === undefined || Math.abs(el._al - al) > 0.002) { el.style.opacity = al.toFixed(3); el._al = al; writes++; }
       const ang = Math.atan2(dy, dx) * 180 / Math.PI;
       const trs = 'translate(' + x1.toFixed(2) + 'px,' + (y1 - effTh / 2).toFixed(2) + 'px) rotate(' + ang.toFixed(3) + 'deg) scaleX(' + (len * 0.0033333).toFixed(5) + ') scaleY(' + (effTh * 0.02).toFixed(4) + ')';
       if (el._tr2 !== trs) { el.style.transform = trs; el._tr2 = trs; writes++; }   // осевшая сцена → ноль мутаций
       HX1[e] = x1; HY1[e] = y1; HX2[e] = x2; HY2[e] = y2; HTH[e] = effTh; HST[e] = fr; HDL[drawn] = e;
       drawn++;
+      if (EHB !== null && (EHB[e] & 3)) this._edgeHeads(e, EHB[e], x1, y1, x2, y2, dx, dy, len, effTh, al, ehTone, fr, u.edgeKind[e]);
     }
     this._edgeDrawn = drawn; this._edgeWrites = writes; this._eHN = drawn; this._eHFrame = fr;
+    // Д-43: наконечники, не тронутые в этом кадре (ребро скрыто, пометка снята), — из DOM; блики по родословной
+    if (this._ehUsed && this._ehUsed.length) { const U = this._ehUsed; let w = 0; for (let q = 0; q < U.length; q++) { const r = this._ehEls[U[q]]; if (r.fr === fr) U[w++] = U[q]; else { if (r.el.parentNode) r.el.parentNode.removeChild(r.el); if (r.el2 && r.el2.parentNode) r.el2.parentNode.removeChild(r.el2); r.used = false; } } U.length = w; }
+    if (this.engine && this.engine.overlay && this.engine.overlay._lgPulseDraw) this.engine.overlay._lgPulseDraw(this, fr, ehTone);
     if (this._hotEdge || this._hotEl) this._hotEdgeFrame(u, fr);
   };
 
@@ -2478,6 +2552,7 @@
     this._focusBody = -1;
     this.cardsLayer.textContent = '';
     this.edgesLayer.textContent = '';
+    if (this.edgesLinkLayer) this.edgesLinkLayer.textContent = '';
     this.roomsLayer.textContent = '';
     this.roomOverlayLayer.textContent = '';
     if (this._aggLayer) this._aggLayer.textContent = '';
@@ -2489,6 +2564,7 @@
     this.roomFrames.clear();
     this.roomOverlays.clear();
     this.edgeEls.length = 0;
+    this._ehEls = []; this._ehUsed = []; this._ehN = 0;
     if (this._em) this._em.clear();
     this._pool = {};
     this._roomAcc = {};
