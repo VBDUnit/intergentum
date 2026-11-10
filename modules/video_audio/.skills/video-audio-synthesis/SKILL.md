@@ -1371,8 +1371,9 @@ Copy this checklist and tick items as you go:
 
 ## Edge cases
 
-- The script language is narrow: inside a `def` write `x = x + 1`, not `x += 1`; no `import`, no `random`, no
-  lambdas, no generator expressions. The rules are at the top of `references/blocks.md`.
+- In a script everything is forbidden except what the `run_python` description lists: no `import`, no `random`, no
+  lambdas, no generator expressions; inside a `def` write `x = x + 1`, not `x += 1`. The rules are at the top of
+  `references/blocks.md`.
 - A sound longer than about 1 s: render it in parts in separate calls and join them with `audio_concat`.
 - Complex songs and instruments (a nightingale, a violin) are out of reach of a sine. Use a recording under CC0,
   public domain or CC BY, or rebuild its pitch and level contour.

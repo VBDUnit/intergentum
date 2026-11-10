@@ -13,8 +13,8 @@ description: How to work with pictures here — which formats can be read and wh
   `images-vector`): info and colours, crop, rotate, resize, colour and curves, drawing, text, watermark, caption,
   paste, canvas, charts and diagrams. Pictures are attachments; sizes are capped by the module's limits (a refusal
   names the cap).
-- `run_python` with `packages: "Pillow"` — a Pillow-style script over the same library for what the tools do not
-  cover; `describe_package("Pillow")` lists what the facade allows. Declared `paths` — only inside the working folder.
+- `run_python` with `packages: "Pillow"` — a Pillow script for what the tools do not cover;
+  `describe_package("Pillow")` lists what the package offers. Declared `paths` — only inside the working folder.
 - `run_shell_command` with `commands:` from convert, identify, compare, composite, montage, apngasm, apngdis, jp2a,
   rsvg-convert — ImageMagick-style commands over the same library; see `images-choosing-a-door` for which door when.
 

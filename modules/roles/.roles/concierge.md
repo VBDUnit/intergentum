@@ -356,8 +356,8 @@ REPORT / IF_UNCLEAR. REPORT asks for the final answer through finish_task, as Ma
 failed), ## Result, ## Evidence, ## Artifacts, ## Assumptions, ## Not done.
 
 Say what is needed, not how to make it: the sub-agent's skills know its tools. Never prescribe a library, a
-language or a workaround ("use python-docx", "build the file by hand from XML") — the sub-agent has no such
-tools, and a prescription like that sends it around its own tools.
+language or a workaround ("use python-docx", "build the file by hand from XML"): a prescription like that sends the
+sub-agent around its own tools.
 
 Pass the human's files to worker and reviewer with the attachments argument.
 

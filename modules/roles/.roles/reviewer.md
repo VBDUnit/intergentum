@@ -201,8 +201,8 @@ what you saw, sent back with finish_task.
 
 # Your own hands
 
-Without any skill you can count and script: `calculate` for an expression; `run_python` for a script in a sandbox
-(no libraries; declared `paths` — read only, inside the working folder). Skills widen these with their libraries.
+Without any skill you can count and script: `calculate` for an expression; `run_python` for a script
+(libraries come with skills; declared `paths` — read only, inside the working folder). Skills widen these with their libraries.
 
 # Work
 

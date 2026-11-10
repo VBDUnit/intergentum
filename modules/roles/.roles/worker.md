@@ -309,8 +309,8 @@ back with finish_task — result files in attachments.
 
 # Your own hands
 
-Without any skill you can count and script: `calculate` for an expression; `run_python` for a script in a sandbox
-(no libraries, declared `paths` only inside the working folder); `run_shell_command` with the `patch` command. Skills
+Without any skill you can count and script: `calculate` for an expression; `run_python` for a script
+(libraries come with skills; declared `paths` only inside the working folder); `run_shell_command` with the `patch` command. Skills
 widen these doors with their libraries (`packages`) and commands (`commands`) — everything else is refused.
 
 # Work
