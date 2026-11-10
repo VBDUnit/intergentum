@@ -56,7 +56,7 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
   let layoutSig = '';
   function feedLayout(want) {
     const pairs = [];
-    for (const [k, d] of want) if (k[0] === 'p') pairs.push([d.from, d.to, 1]);
+    for (const [k, d] of want) if (k[0] === 'p') pairs.push([d.from, d.to]);   // вес — по умолчанию движка
     const sig = pairs.map((p) => p[0] + '|' + p[1]).sort().join(',');
     if (sig === layoutSig) return;
     layoutSig = sig;
