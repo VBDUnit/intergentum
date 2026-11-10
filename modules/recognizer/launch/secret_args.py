@@ -21,15 +21,18 @@ CALLS_SEPARATOR = '\n\n'
 
 
 class Hidden:
-    """Что спрятать у одного вызова: сам вызов, имя тула, аргументы по схеме (пары) и имена секретных из них."""
+    """Что спрятать у одного вызова: сам вызов, имя тула, аргументы по схеме (пары) и имена секретных из них. `whole` —
+    участок вызова заменяется эталоном целиком, без поиска литералов: вызов, на котором распознаватель споткнулся
+    (аргументы не разобрать — где литерал секрета, не узнать)."""
 
-    __slots__ = ('call', 'tool', 'arguments', 'secrets')
+    __slots__ = ('call', 'tool', 'arguments', 'secrets', 'whole')
 
-    def __init__(self, call, tool, arguments, secrets):
+    def __init__(self, call, tool, arguments, secrets, whole=False):
         self.call = call
         self.tool = tool
         self.arguments = tuple(arguments)
         self.secrets = frozenset(secrets)
+        self.whole = whole
 
     def secret_values(self):
         return tuple(_text(value) for name, value in self.arguments if name in self.secrets)
@@ -47,6 +50,15 @@ def collect(call, tool_info, arguments):
     if not present:
         return None
     return Hidden(call, tool_info.name, pairs, present)
+
+
+def whole_call(call, tool_info):
+    """Запись для `hide` у вызова, на котором распознаватель споткнулся: у тула есть секретные аргументы — участок
+    вызова заменяется эталоном без аргументов (секрет не остаётся в ленте, даже если аргументы не разобраны); у тула
+    секретов нет или тул неизвестен — `None` (секретность — свойство аргумента тула)."""
+    if tool_info is None or not any(argument.secret for argument in tool_info.arguments):
+        return None
+    return Hidden(call, tool_info.name, (), (), whole=True)
 
 
 def masked_pairs(hidden, arguments):
@@ -88,7 +100,7 @@ def _edits_by_chunk(ctx, records, chunks, replaced):
     out = {}
     for (segment, span), group in by_span.items():
         region = chunks[segment].text[span[0]:span[1]]
-        edits = None if any(record.call.defects for record in group) else _literal_edits(group, region, span[0], stub)
+        edits = None if any(record.call.defects or record.whole for record in group) else _literal_edits(group, region, span[0], stub)
         if edits is None:
             edits = [(span[0], span[1], CALLS_SEPARATOR.join(_reference(ctx, record, stub) for record in group))]
             replaced.extend(group)
