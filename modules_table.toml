@@ -2233,12 +2233,12 @@ critical = true
 "settings.toml" = "486710b26e0dcbb8d0cd507258b8841f"
 "snapshot.py" = "346fd28e2fc91f759c6920c7ad78694a"
 "state.py" = "f944918981dac301f6b3bae3fc983f61"
-"texts.py" = "137682409e2eeb5da1f7c6da3c443f68"
+"texts.py" = "d1b0dad4720cfbd22004fe9dc719de31"
 "texts/en.toml" = "cd2611b18b7508b2ff65475ba530d8fe"
 "texts/ru.toml" = "04f4d8422ed885bff323900c9eec1d7c"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/packages.py" = "6ff6a7b3d12aa2aa0bcabdc4f924c49b"
-"tools/run_python.py" = "92aca4036cd98a651c32f9acf463075f"
+"tools/run_python.py" = "bfca583de9fbb54211f158579a1f5f9d"
 
 [typhon_light]
 critical = true
