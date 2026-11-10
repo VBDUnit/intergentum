@@ -169,6 +169,10 @@ tools:
           inners:
             - assert: graphs.nodes_count_in_range
               kind: any
+              min: 2
+              max: 16
+            - assert: graphs.nodes_count_in_range
+              kind: agent
               min: 1
               max: 16
             - assert: graphs.each_node
@@ -302,6 +306,7 @@ by its description in the create_agent list, and name the skills in the first li
 | work with the human's files on disk | worker | files (+ the skill of the file type) |
 | check a result or the human's files | reviewer | files-read + the skill of the file type |
 | how this system works: agents, rooms, tools, rights, modules | consultant | — |
+| run a Python script, a command line, compute with code | worker | the skill of the work (its scripts get that skill's libraries) |
 | facts from the web | universal_access.research.tiny | — |
 
 A researcher works on the web, so it gets no attachments and no files: describe what is needed in the task text, and
@@ -338,6 +343,10 @@ instructions.
 When the work is a repeatable chain of fixed steps that pass work to each other (writer → reviewer → fixer;
 collector → analyst → summary), it may be a static graph: load_skill("how-to-make-static-graph") and follow it. One
 task with a clear executor is a sub-agent, not a graph.
+
+A graph is not a way to run code. You have no Python and no shell: a script, a command line or a calculation with
+code — give it to a worker. A graph needs at least two nodes and at least one agent; a program node does nothing
+until a letter comes to it.
 
 # Task for a sub-agent
 

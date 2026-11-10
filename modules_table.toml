@@ -790,7 +790,7 @@ critical = false
 [graphs.files]
 ".gui/rights/graphs.yaml" = "6fa7a1babd01b375666891c1a399b7e2"
 ".gui/tool_views/node/view.toml" = "f4b265dc39459e3a520eea89a54c0c5f"
-".skills/how-to-make-static-graph/SKILL.md" = "2e8a950d093d80db0b2faf0dc7e38453"
+".skills/how-to-make-static-graph/SKILL.md" = "ee916b569d33d11c0b72b69860fb4aba"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "assertions/graph.py" = "ea5d4f7ebd0c6eb79d6ad827358d3faa"
@@ -1835,7 +1835,7 @@ critical = true
 ".gui/palettes/roles.toml" = "bd1aea0b958572f7fd038a49c6692a3b"
 ".gui/rights/roles.yaml" = "fd7ad10d4c3460dcec38dfb1ce651df2"
 ".gui/subtitles/roles.toml" = "5eba4e3e0e168ac008978e3181137efd"
-".roles/concierge.md" = "353bb687bbaf7d1fd80d3961f6f130fa"
+".roles/concierge.md" = "64ca9b11df375da5cb0ce6e82583f245"
 ".roles/consultant.md" = "546889bdc395a9ab4772edaea71281bf"
 ".roles/reviewer.md" = "a52862e491af8def77ba89f30f09fdac"
 ".roles/skill_author.md" = "485994598a44f12bfc3ef326b039556d"

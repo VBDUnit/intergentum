@@ -2,13 +2,22 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: how-to-make-static-graph
-description: How to decide that a task needs a static graph of agents and program nodes, design it and launch it in the background with static_graph. Use before calling static_graph or when a task splits into fixed roles that pass work to each other. Not for one task with a clear executor (create a sub-agent instead).
+description: How to design and launch a static graph — a team of several agents and program nodes that pass work to each other by letters (writer → reviewer → fixer). Use before calling static_graph, when a task splits into fixed steps done by different participants. Not for one task with a clear executor (create a sub-agent) and not for running a script or a command (a worker does that).
 ---
 
 # Designing a static graph
 
-A static graph is a fixed team: agents and program nodes, each allowed to write only to its neighbours. You describe
-it once in YAML, `static_graph` builds it in its own room, sends your task in, and returns the answer.
+A static graph is a team that passes work around by letters: several participants — at least one agent, often a
+few agents and program nodes — each allowed to write only to its neighbours. The task goes in, a node does its part
+and writes the result to the next one, and so on until some node writes the answer back to the graph. You describe
+the team once in YAML, `static_graph` builds it in its own room, sends your task in and returns the answer.
+
+A node does nothing by itself: it wakes only when a letter comes to it. A program node is a reaction to a letter
+(check it, count it, reshape it, pass it on) — not a way to run a script. So:
+- a graph has **at least two nodes and at least one agent**; one node, or only program nodes, is not a graph;
+- one job for one executor — a sub-agent (`create_agent`), not a graph;
+- a one-off script, a command line, a calculation with code — a worker with `run_python` / `run_shell_command`,
+  not a graph.
 
 ## Tools you get and their limits
 
@@ -27,8 +36,8 @@ deny: []
 
 - Yes: the work is a repeatable pipeline with clear hand-offs — writer → reviewer → fixer; collector → analyst →
   summary; code → checker → build. Steps that need no thinking (format, filter, count, validate) are program nodes.
-- No: one agent with a clear task does it (use `create_agent`), or the steps are unknown in advance (then you
-  decide as you go).
+- No: one agent with a clear task does it (use `create_agent`); the steps are unknown in advance (then you decide
+  as you go); a one-off script, one program, one step — a worker runs it.
 
 ## Checklist
 
