@@ -59,7 +59,10 @@ FIXED = {
     'package_line': {'ru': '- {name}: {description}', 'en': '- {name}: {description}'},
     'package_name_line': {'ru': '- {name}', 'en': '- {name}'},
     'package_source': {'ru': '- {name} (модуль {module}): {description}', 'en': '- {name} (module {module}): {description}'},
-    'no_packages': {'ru': 'Пакетов нет: скрипт может только вычислять.', 'en': 'No packages: scripts can only compute.'},
+    'no_packages': {'ru': 'Пакеты ещё не подключены: их может дать навык (load_skill). До тех пор скрипт может только '
+                             'вычислять.',
+                     'en': 'No packages are connected yet: a skill may bring them (load_skill). Until then scripts can only '
+                           'compute.'},
     'catalog_not_ready': {'ru': 'Каталог пакетов ещё собирается — повтори позже.',
                           'en': 'The package catalog is still being built — try again later.'},
     'no_section': {'ru': 'в пакете «{name}» нет раздела «{section}»; разделы: {known}',
