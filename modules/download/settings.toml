@@ -116,7 +116,7 @@ language = "system"
 #@ title = { ru = "Chrome на Windows", en = "Chrome on Windows" }
 [browser.profiles.chrome_windows]
 headers = [
-    ["sec-ch-ua", "\"Chromium\";v=\"{chrome}\", \"Google Chrome\";v=\"{chrome}\", \"Not_A Brand\";v=\"99\""],
+    ["sec-ch-ua", "{sec_ch_ua}"],
     ["sec-ch-ua-mobile", "?0"],
     ["sec-ch-ua-platform", "\"Windows\""],
     ["Upgrade-Insecure-Requests", "1"],
@@ -135,7 +135,7 @@ headers = [
 #@ title = { ru = "Chrome на macOS", en = "Chrome on macOS" }
 [browser.profiles.chrome_macos]
 headers = [
-    ["sec-ch-ua", "\"Chromium\";v=\"{chrome}\", \"Google Chrome\";v=\"{chrome}\", \"Not_A Brand\";v=\"99\""],
+    ["sec-ch-ua", "{sec_ch_ua}"],
     ["sec-ch-ua-mobile", "?0"],
     ["sec-ch-ua-platform", "\"macOS\""],
     ["Upgrade-Insecure-Requests", "1"],
@@ -154,7 +154,7 @@ headers = [
 #@ title = { ru = "Chrome на Linux", en = "Chrome on Linux" }
 [browser.profiles.chrome_linux]
 headers = [
-    ["sec-ch-ua", "\"Chromium\";v=\"{chrome}\", \"Google Chrome\";v=\"{chrome}\", \"Not_A Brand\";v=\"99\""],
+    ["sec-ch-ua", "{sec_ch_ua}"],
     ["sec-ch-ua-mobile", "?0"],
     ["sec-ch-ua-platform", "\"Linux\""],
     ["Upgrade-Insecure-Requests", "1"],

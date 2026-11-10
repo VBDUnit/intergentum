@@ -392,7 +392,7 @@ critical = false
 
 [download.files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
-"browser.py" = "7c5ef92ee1a0f51e225d4f36e58da803"
+"browser.py" = "8e80f894dbfec402957bddf1854b8515"
 "common.py" = "6aa50c87d430941e74623583ccaaa6d7"
 "cookies.py" = "5ecfceb1f785aba9573ae6c3130df4fc"
 "disk.py" = "3f7996b1d1d44222c44b85ef402f266d"
@@ -440,8 +440,8 @@ critical = false
 "main.py" = "9bce409e6aa8471d3496a167f650da54"
 "progress.py" = "0d5a302ec902ce5d5e32126cd1967605"
 "protection.py" = "94a7bc309df379c74c04886da82d3de5"
-"schema.py" = "82015680eaa51d4003a1f5f720eec21b"
-"settings.toml" = "35dc0f925e415d5655d291995b940e58"
+"schema.py" = "11ad821691fbdef6d9fb9fdacdf2bbf5"
+"settings.toml" = "748fca8328eb524889b196c014f82ee7"
 "snapshot.py" = "22176d18a536ea64a6743fd631994416"
 "state.py" = "ccbe14e5a4683ac3ce3313af1f080f9b"
 "texts.py" = "a25799531b83929d3a9e5f20b7c84aac"
@@ -853,13 +853,13 @@ critical = false
 critical = true
 
 [gui.files]
-"[rule]" = "a9033ccc3649b4b16657fbef6f2bcb33"
 ".gui/about.toml" = "d4df98a3a26681d6f7c698b2dee22da0"
 ".gui/activity_menu/finish.toml" = "33ba24230dc7e8a0395c06ac1322d075"
 ".gui/activity_settings/info.toml" = "e6884d1216708709c4bb8aa2e21904c8"
 ".gui/activity_settings/look.toml" = "45284a1240dd6ebe6f76c26c19fa4fcd"
 ".gui/subtitles/system.toml" = "e8573de7dc32f096a57e6c2d969295d9"
 ".gui/tool_views/ask_user/view.toml" = "7f81ff6875e84d06272e5bd0f72a723a"
+"[rule]" = "a9033ccc3649b4b16657fbef6f2bcb33"
 "acts/__init__.py" = "d398323cdcce7a89749370b0e8a1d4c3"
 "acts/browser.py" = "36c20f31d89118603c4d11c7d46acb6a"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"

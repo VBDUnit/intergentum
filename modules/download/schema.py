@@ -148,8 +148,8 @@ def check(settings):
 
 
 #: Подстановки, которые знает профиль браузера (`browser.headers`).
-PROFILE_FIELDS = {'chrome': '', 'accept_language': '', 'sec_fetch_site': '', 'accept_encoding': '', 'referer': '',
-                  'cookie': ''}
+PROFILE_FIELDS = {'chrome': '', 'sec_ch_ua': '', 'accept_language': '', 'sec_fetch_site': '', 'accept_encoding': '',
+                  'referer': '', 'cookie': ''}
 
 
 def _check_browser(settings):

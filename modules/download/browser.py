@@ -9,6 +9,8 @@
 момент запроса:
 - `{chrome}` — версия Chrome — та, которой представляется соединение `net` (публичная функция `net_chrome_version`;
   решение владельца 10.11 В1: одна правда — сайты сличают `User-Agent` и `sec-ch-ua` с отпечатком соединения);
+- `{sec_ch_ua}` — список марок `sec-ch-ua` для этой версии (`sec_ch_ua`: как его строит Chromium — марка-обманка
+  и порядок марок зависят от версии);
 - `{accept_language}` — язык (аргумент `language` тула, иначе `[browser].language`; `system` — язык системы);
 - `{sec_fetch_site}` — `none` у первого запроса (адрес «набран руками»), дальше по цепочке переадресаций —
   `same-origin` / `same-site` / `cross-site` относительно первого адреса (так считает браузер);
@@ -74,6 +76,27 @@ def chrome_version():
     return ctx.kernel_call_module_function_atomic(NET, CHROME_VERSION)
 
 
+#: Марка-обманка `sec-ch-ua` (Chromium, `GetGreasedUserAgentBrandVersion`; решение владельца 10.11): символы имени
+#: `Not?A?Brand`, её версии и порядок трёх марок выбираются по основной версии — у каждой версии Chrome своя строка.
+GREASE_CHARS = (' ', '(', ':', '-', '.', '/', ')', ';', '=', '?', '_')
+GREASE_VERSIONS = ('8', '99', '24')
+#: Перестановки (место обманки, место `Chromium`, место `Google Chrome`) по `версия % 6`.
+BRAND_ORDERS = ((0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0))
+
+
+def sec_ch_ua(version):
+    """Значение `sec-ch-ua` Chrome этой основной версии: `"Not:A-Brand";v="8", "Chromium";v="156", "Google
+    Chrome";v="156"` для 156."""
+    grease = (f'Not{GREASE_CHARS[version % len(GREASE_CHARS)]}A'
+              f'{GREASE_CHARS[(version + 1) % len(GREASE_CHARS)]}Brand')
+    brands = ((grease, GREASE_VERSIONS[version % len(GREASE_VERSIONS)]), ('Chromium', str(version)),
+              ('Google Chrome', str(version)))
+    places = [None] * len(brands)
+    for brand, place in zip(brands, BRAND_ORDERS[version % len(BRAND_ORDERS)]):
+        places[place] = brand
+    return ', '.join(f'"{name}";v="{value}"' for name, value in places)
+
+
 def _system_language():
     found, value = state.CTX.kernel_global_try_get_atomic(LANGUAGE_VARIABLE)
     return value if found and isinstance(value, str) and value.strip() else 'en'
@@ -116,7 +139,8 @@ def headers(url, first_url, hop, browsing, cookie='', ranged=False):
     """Заголовки запроса по профилю → словарь в порядке профиля (клиент `net` сохраняет порядок; `Host` ставит он).
     Пустое после подстановки — не ставится."""
     profile = state.SETTINGS.browser.profiles[_profile_name()]
-    values = {'chrome': str(chrome_version()),
+    version = chrome_version()
+    values = {'chrome': str(version), 'sec_ch_ua': sec_ch_ua(version),
               'accept_language': accept_language(browsing.language),
               'sec_fetch_site': fetch_site(first_url, url, hop),
               'accept_encoding': IDENTITY if ranged else COMPRESSED,
