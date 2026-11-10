@@ -517,6 +517,38 @@
   // Ручка пишет конфиг и флаги, скоупов не открывает: переукладку делает путь «упорядочить всё» (стабилизация молчит, пока
   // факт не доедет — иначе пины держали бы старые места), парящие места не меняют (оно в осях укладки — сами
   // окажутся под родителем), камера — общий план по новым целям сразу после скоупа целей этого такта.
+  // ── Д-42 · СВЯЗИ ДЛЯ УКЛАДКИ (TZ_D42_v3_gibridnaya_ukladka.md) ──
+  // pairs — [[refA, refB, вес], …] на весь мир, заменяет прежний набор. Ref — индекс, «i.gen» или activityId.
+  // Хранение — по activityId, если он есть (нода, которой ещё нет, подождёт), иначе по «i.gen». Без направления;
+  // дубликаты пары сливаются, веса складываются (потолок linkWeightCap). Учитываются только связи внутри одной комнаты.
+  Engine.prototype._linkKey = function (ref) {
+    if (typeof ref === 'number' || (typeof ref === 'string' && /^\d+\.\d+$/.test(ref))) {
+      const i = this._resolve(ref); if (i < 0) return null;
+      const a = this._actOf(i); return a != null ? 'a:' + a : 'b:' + i + '.' + (this.universe.gen[i] | 0);
+    }
+    return ref == null ? null : 'a:' + ref;
+  };
+  Engine.prototype.setLinks = function (pairs) {
+    const CFG = this.cfg, cap = +CFG.linkWeightCap > 0 ? +CFG.linkWeightCap : 3, m = new Map();
+    if (Array.isArray(pairs)) for (const p of pairs) {
+      if (!Array.isArray(p)) continue;
+      const ka = this._linkKey(p[0]), kb = this._linkKey(p[1]); if (!ka || !kb || ka === kb) continue;
+      const w = p[2] == null ? 1 : +p[2]; if (!(w > 0)) continue;
+      const k = ka < kb ? ka + '|' + kb : kb + '|' + ka;
+      const e = m.get(k); if (e) e[2] = Math.min(cap, e[2] + w); else m.set(k, ka < kb ? [ka, kb, Math.min(cap, w)] : [kb, ka, Math.min(cap, w)]);
+    }
+    const L = Array.from(m.values()); L.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)));
+    this._links = L;
+    if (R26.LinkForce) R26.LinkForce.setKeys(this.universe, L);
+    if (CFG.linkLayoutEnabled) { this.demiurge.aligner.invalidateAll(); this.wakeUpDude(); }
+    return L.length;
+  };
+  Engine.prototype.getLinks = function () { return (this._links || []).map((e) => [e[0].slice(2), e[1].slice(2), e[2]]); };
+  // вкл/выкл механики: весь лес — к пересчёту (выкл — укладка снова деревом, бит в бит)
+  Engine.prototype.setLinkLayoutEnabled = function (on) {
+    on = !!on; if (!!this.cfg.linkLayoutEnabled === on) return false;
+    this.cfg.linkLayoutEnabled = on; this.demiurge.aligner.invalidateAll(); this.wakeUpDude(); return true;
+  };
   Engine.prototype.setLayoutOrientation = function (o) {
     o = o === 'v' ? 'v' : 'h';
     const CFG = this.cfg;
@@ -550,6 +582,24 @@
       if (l < x0) x0 = l; if (t < y0) y0 = t; if (l + w > x1) x1 = l + w; if (t + h > y1) y1 = t + h; has = true;
     }
     return has ? this._flyToRect(x0, y0, x1, y1, durSec) : false;
+  };
+  // Д-43 · связь вдоль родословной: наконечники на линии родословной вместо 3D-дуги (TZ_D43_nakonechniki_na_rodoslovnoy.md)
+  Engine.prototype.setLineageHeads = function (on) { this.cfg.lineageHeads = !!on; this.wakeUpDude(); return this.cfg.lineageHeads; };
+  // Д-43 · ВИД НАКОНЕЧНИКОВ РОДОСЛОВНОЙ. o = { angleDeg, lenPx, thick, linkOpacity }: любое поле можно опустить.
+  // angleDeg — ПОЛНЫЙ угол острия (между двумя штрихами), lenPx — длина штриха в экранных px, thick — толщина штриха ×
+  // толщины ребра, linkOpacity — непрозрачность рёбер на пути связи 0…1 или null (как у остальных рёбер). → текущие значения.
+  Engine.prototype.setLineageHeadStyle = function (o) {
+    const C = this.cfg; o = o || {};
+    if (o.angleDeg != null && +o.angleDeg > 0 && +o.angleDeg < 180) C.lineageHeadDeg = +o.angleDeg / 2;
+    if (o.lenPx != null && +o.lenPx > 0) C.lineageHeadLenPx = +o.lenPx;
+    if (o.thick != null && +o.thick > 0) C.lineageHeadThick = +o.thick;
+    if ('linkOpacity' in o) C.lineageLinkOpacity = o.linkOpacity == null ? null : Math.max(0, Math.min(1, +o.linkOpacity));
+    this.wakeUpDude();
+    return this.getLineageHeadStyle();
+  };
+  Engine.prototype.getLineageHeadStyle = function () {
+    const C = this.cfg;
+    return { angleDeg: (+C.lineageHeadDeg || 28) * 2, lenPx: +C.lineageHeadLenPx || 20, thick: C.lineageHeadThick > 0 ? +C.lineageHeadThick : 1, linkOpacity: C.lineageLinkOpacity == null ? null : +C.lineageLinkOpacity };
   };
   Engine.prototype.getLayoutOrientation = function () { return this.cfg.layoutOrientation === 'v' ? 'v' : 'h'; };
   Engine.prototype.arrange = function (visibleOnly, opts) { this._arrangeOnce = { visible: !!visibleOnly, detached: !(opts && opts.detached === false) }; this.wakeUpDude(); };

@@ -24,6 +24,7 @@
 """
 import collections
 
+from kernel.entities.activity import RoomActivity
 from sync.atomic import Atomic
 from sync.collections_concurrent import ConcurrentQueue
 
@@ -40,6 +41,19 @@ ENTRY_NOTIFICATION = 'notification'
 ENTRY_PROCESS_APPEARED = 'process_appeared'
 ENTRY_PROCESS_DISAPPEARED = 'process_disappeared'
 ENTRY_CHILD_FRAME = 'child_frame'
+
+
+def is_shell(activity):
+    """Активность — оболочка процессной (удалённой) комнаты: её лента — зеркало ленты ребёнка."""
+    return isinstance(activity, RoomActivity) and activity.shell_state is not None
+
+
+class Departure(collections.namedtuple('Departure', ('activity_id', 'kind', 'room_id', 'shell'))):
+    """Данные записи `ENTRY_ACTIVITY_REMOVED` — факты об активности на момент её ухода: при сборке кадра её в реестре
+    уже нет, а сборке нужно знать, в какой комнате она жила (принадлежность выборке по цепочке комнат) и была ли она
+    оболочкой процессной комнаты (лента-зеркало едет вложенным кадром ребёнка). Письмо сессии GUI 09.11."""
+
+    __slots__ = ()
 
 #: Исходы `append`: уложено; журнал выключен (читателей нет — запись никому не нужна); тяжелее потолка — уронена одна.
 APPEND_OK = 'ok'
@@ -207,7 +221,7 @@ class ChangeJournal:
                             self._weight + self._inbox_weight.get(), self._overflows)
 
 
-__all__ = ['ChangeJournal', 'Entry', 'JournalState', 'APPEND_OK', 'APPEND_INACTIVE', 'APPEND_OVERSIZED', 'ENTRY_ACTIVITY_CREATED', 'ENTRY_ACTIVITY_REMOVED',
+__all__ = ['ChangeJournal', 'Departure', 'is_shell', 'Entry', 'JournalState', 'APPEND_OK', 'APPEND_INACTIVE', 'APPEND_OVERSIZED', 'ENTRY_ACTIVITY_CREATED', 'ENTRY_ACTIVITY_REMOVED',
            'ENTRY_MESSAGE_ADDED', 'ENTRY_MESSAGE_INSERTED', 'ENTRY_MESSAGE_REMOVED', 'ENTRY_MESSAGE_CHANGED',
            'ENTRY_META', 'ENTRY_GLOBAL', 'ENTRY_NOTIFICATION', 'ENTRY_PROCESS_APPEARED', 'ENTRY_PROCESS_DISAPPEARED',
            'ENTRY_CHILD_FRAME']

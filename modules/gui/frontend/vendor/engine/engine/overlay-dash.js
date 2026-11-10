@@ -149,6 +149,14 @@
   // Волны не заменяют друг друга — добавляются в список линии и складываются.
   P.glow = function (h, o) {
     const s = this._slot(h); if (s < 0) return false;
+    // Д-43: связь нарисована наконечниками на родословной — блик бежит по рёбрам пути (вместо волны по штрихам)
+    if (this.cfg.lineageHeads && this.lgN[s] > 0) {
+      if (this.cfg.lineageGlow === false) return false;
+      const A0 = this.assets[this.asset[s]], ms = num(o && o.ms, num(A0 && A0.glow && A0.glow.ms, 900));
+      (this._lgPulses || (this._lgPulses = [])).push({ s, g: this.slotGen[s], t0: this._now(), dur: Math.max(0.05, ms / 1000), dir: o && (o.dir === 'back' || o.dir === -1) ? -1 : 1, rec: null });
+      if (this.e.wakeUpDude) this.e.wakeUpDude();
+      return true;
+    }
     const A = this.assets[this.asset[s]], G0 = A && A.glow ? A.glow : {}, st = this._dst(s);
     o = o || {};
     const dir = o.dir === 'back' || o.dir === -1 ? -1 : 1;
@@ -586,12 +594,143 @@
     const Tt = Math.max(T, A.minThickPx || 0), across = Tt * A.fsize[1] / A.core.thick, along = A.pxPerDash * k;
     return A.bleedPx + 6 * across + 4 * along;
   }
+  // ══ Д-43 · НАКОНЕЧНИКИ НА ЛИНИИ РОДОСЛОВНОЙ (TZ_D43_nakonechniki_na_rodoslovnoy.md) ══
+  // Связь между предком и потомком одной комнаты, на пути между ними только узелки (или никого), — дуга не рисуется,
+  // наконечники ставит цикл рёбер (dom._edges) на концах рёбер пути. Здесь: путь каждой связи и пометки рёбрам —
+  // каждый кадр оверлея при включённом режиме: O(рёбер) на индекс «ребро в тело» + ≤ 16 шагов на связь, без аллокаций.
+  P._lineagePrep = function (u, dom, cam) {
+    const CFG = this.cfg, N = u.count, E = u.edgeCount, CLSR = R26.Universe.CLS.ROOM;
+    this._lgWasOn = true;
+    let ein = this._lgIn; if (!ein || ein.length < N) ein = this._lgIn = new Int32Array(Math.max(N, 1024));
+    ein.fill(-1, 0, N);
+    for (let e = 0; e < E; e++) { const a = u.edgeSrc[e], b = u.edgeDst[e]; if (a >= 0 && b >= 0) ein[b] = e; }
+    if (!dom._ehBits || dom._ehBits.length < E) { const c = Math.max(E * 2, 256); const nb = new Uint8Array(c); if (dom._ehBits) nb.set(dom._ehBits); dom._ehBits = nb; dom._ehH = dom._ehH || []; dom._ehList = dom._ehList || new Int32Array(64); }
+    const EB = dom._ehBits, EH = dom._ehH;
+    for (let k = 0; k < (dom._ehN | 0); k++) { const e = dom._ehList[k]; EB[e] = 0; EH[2 * e] = EH[2 * e + 1] = null; }
+    dom._ehN = 0;
+    const hideThin = CFG.edgeThick * cam.scale < CFG.edgeMinThick, emAny = dom._emAny();
+    const lgE = this.lgE;
+    // от потомка вверх по входящим рёбрам до предка; промежуточные — только узелки; путь — в lgE[s·16 …] (от потомка)
+    const walk = (s, desc, anc) => {
+      let v = desc, k = 0;
+      while (k < 16) {
+        const e = ein[v]; if (e < 0) return 0;
+        if (emAny && dom._emModeOf(u, v) !== 0) return 0;   // ребро скрыто режимом линии к эмиттеру — дуга
+        lgE[s * 16 + k++] = e;
+        const p = u.edgeSrc[e];
+        if (p === anc) return k;
+        if (!(u.flags[p] & 1) || u.cls[p] === CLSR || !u.is_bead(p)) return 0;   // живая нода или комната посередине — дуга
+        v = p;
+      }
+      return 0;
+    };
+    const mark = (e, side, H) => { if (!EB[e]) { if (dom._ehN >= dom._ehList.length) { const l = new Int32Array(dom._ehList.length * 2); l.set(dom._ehList); dom._ehList = l; } dom._ehList[dom._ehN++] = e; } EB[e] |= side ? 2 : 1; EH[2 * e + side] = H; };
+    for (let n = 0; n < this.liveN; n++) {
+      const s = this.live[n]; this.lgN[s] = 0;
+      if (this.kind[s] !== 1 || hideThin || !this.arrow[s]) continue;
+      const a = this.bA[s], b = this.bB[s];
+      if (a < 0 || b < 0 || !(u.flags[a] & 1) || !(u.flags[b] & 1) || (u.gen[a] | 0) !== this.gA[s] || (u.gen[b] | 0) !== this.gB[s]) continue;
+      if (u.roomIdx[a] !== u.roomIdx[b] || u.cls[a] === CLSR || u.cls[b] === CLSR) continue;   // межкомнатные и комнаты — дуга
+      const A = this.assets[this.asset[s]]; if (!A || !A.ready || A.type !== 'dash') continue;
+      const hA = this._headOf(A, this.headA[s]), hB = this._headOf(A, this.headB[s]);
+      if ((this.headA[s] >= 0 && !hA) || (this.headB[s] >= 0 && !hB)) continue;   // наконечник ещё не загружен — дуга
+      let k = walk(s, b, a), up = 1;
+      if (!k) { k = walk(s, a, b); up = 0; }
+      if (!k) continue;
+      this.lgN[s] = k; this.lgUp[s] = up;
+      // бит 4 — ребро на пути связи (своя непрозрачность lineageLinkOpacity); наконечники — биты 1/2
+      for (let q = 0; q < k; q++) { const e = lgE[s * 16 + q]; if (!EB[e]) { if (dom._ehN >= dom._ehList.length) { const l = new Int32Array(dom._ehList.length * 2); l.set(dom._ehList); dom._ehList = l; } dom._ehList[dom._ehN++] = e; } EB[e] |= 4; }
+      // получатель — конец с наконечником. Потомок: бит 2 его входящего ребра; предок: бит 1 выходящего ребра пути
+      const desc = up ? b : a;
+      for (let side = 0; side < 2; side++) {
+        const H = side ? hB : hA; if (!H) continue;
+        const end = side ? b : a;
+        if (end === desc) mark(lgE[s * 16], 1, H); else mark(lgE[s * 16 + k - 1], 0, H);
+        if (H !== A.arrow) this._dashWarm(H);
+      }
+      this._dashWarm(A);
+    }
+  };
+  P._lineageOff = function (dom) {
+    this._lgWasOn = false;
+    if (dom._ehBits) for (let k = 0; k < (dom._ehN | 0); k++) { const e = dom._ehList[k]; dom._ehBits[e] = 0; dom._ehH[2 * e] = dom._ehH[2 * e + 1] = null; }
+    dom._ehN = 0;
+    for (let n = 0; n < this.liveN; n++) this.lgN[this.live[n]] = 0;
+    if (this._lgPulses) { for (const P0 of this._lgPulses) if (P0.rec && P0.rec.el.parentNode) P0.rec.el.parentNode.removeChild(P0.rec.el); this._lgPulses.length = 0; }
+  };
+  // наконечник ребра: остриё (tx, ty) — ровно на грани получателя, хвост (lx, ly); T — экранная толщина. Атлас, уровень и
+  // запись — тот же _dashPut, что у стрелок дуги (одна логика).
+  P._lgHeadPut = function (rec, H, tx, ty, lx, ly, T, op, tone) {
+    const AF = H.frame, c = AF.core, mat = this._lgM || (this._lgM = new Float32Array(6));
+    if (!R26.OverlayGeom.pinMatrix(c.p0[0], c.p0[1], c.p1[0], c.p1[1], tx, ty, lx, ly, T / c.thick, mat)) return false;
+    const st = this._lgSt || (this._lgSt = { ar: [null], gl: [null] }); st.ar[0] = rec;
+    this._dashPut(st, 'ar', 0, H, 0, mat, op, tone, AF.size[0], AF.size[1]);
+    return true;
+  };
+  // длина наконечника на экране при толщине T
+  P._lgHeadLen = function (H, T) { const c = H.frame.core; return Math.hypot(c.p1[0] - c.p0[0], c.p1[1] - c.p0[1]) / c.thick * T; };
+  // блики по родословной: зовёт dom._edges после цикла рёбер (концы рёбер этого кадра). Один спрайт на импульс.
+  P._lgPulseDraw = function (dom, fr, tone) {
+    const L = this._lgPulses; if (!L || !L.length) return;
+    const now = this._now(), HX1 = dom._eHX1, HY1 = dom._eHY1, HX2 = dom._eHX2, HY2 = dom._eHY2, HST = dom._eHSt, HTH = dom._eHTh;
+    const mat = this._lgM2 || (this._lgM2 = new Float32Array(6)), st = this._lgSt || (this._lgSt = { ar: [null], gl: [null] });
+    for (let q = L.length - 1; q >= 0; q--) {
+      const P0 = L[q], s = P0.s, t = (now - P0.t0) / P0.dur;
+      const dead = t >= 1 || !(this.flags[s] & 1) || this.slotGen[s] !== P0.g || !(this.lgN[s] > 0);
+      if (dead) { if (P0.rec && P0.rec.el.parentNode) P0.rec.el.parentNode.removeChild(P0.rec.el); L.splice(q, 1); continue; }
+      const k = this.lgN[s], A = this.assets[this.asset[s]];
+      let all = true, tot = 0, T = 0;
+      for (let j = 0; j < k; j++) { const e = this.lgE[s * 16 + j]; if (HST[e] !== fr) { all = false; break; } tot += Math.hypot(HX2[e] - HX1[e], HY2[e] - HY1[e]); if (HTH[e] > T) T = HTH[e]; }
+      if (!all || !(tot > 1) || !A || !A.glow) { if (P0.rec && P0.rec.el.parentNode) P0.rec.el.parentNode.removeChild(P0.rec.el); continue; }
+      // от отправителя к получателю: путь в lgE — от потомка к предку; рёбра идут предок → потомок
+      const fromAnc = (P0.dir > 0) === (this.lgUp[s] === 1);
+      let want = (fromAnc ? t : 1 - t) * tot, px = 0, py = 0, dx = 1, dy = 0;
+      for (let j = k - 1; j >= 0; j--) {
+        const e = this.lgE[s * 16 + j], l = Math.hypot(HX2[e] - HX1[e], HY2[e] - HY1[e]);
+        if (want <= l || j === 0) { const f = l > 0 ? Math.min(1, want / l) : 0; px = HX1[e] + (HX2[e] - HX1[e]) * f; py = HY1[e] + (HY2[e] - HY1[e]) * f; dx = (HX2[e] - HX1[e]) / (l || 1); dy = (HY2[e] - HY1[e]) / (l || 1); break; }
+        want -= l;
+      }
+      if (!P0.rec) { const el = document.createElement('div'); el.style.cssText = 'position:absolute;left:0;top:0;transform-origin:0 0;background-repeat:no-repeat;pointer-events:none;'; P0.rec = { el, tr: '', bg: '', sz: '', ps: '', op: '' }; }
+      if (P0.rec.el.parentNode !== dom.edgesLayer) dom.edgesLayer.appendChild(P0.rec.el);
+      const core = A.core, Tg = Math.max(T, 1.5) * (A.glow.arrowThick || 1) * (+this.cfg.lineageHeadMul || 3), w = Math.max(10, Tg * 4);
+      if (!R26.OverlayGeom.pinMatrix(core.p0[0], core.p0[1], core.p1[0], core.p1[1], px - dx * w / 2, py - dy * w / 2, px + dx * w / 2, py + dy * w / 2, Tg / core.thick, mat)) continue;
+      const env = Math.min(1, 6 * t, 6 * (1 - t));
+      st.gl[0] = P0.rec;
+      this._dashPut(st, 'gl', 0, A, A.glow.frame, glowMat(mat, A.glow.scale, A.fsize[0], A.fsize[1]), env, 'w', A.fsize[0], A.fsize[1]);
+    }
+  };
+  // попадание по связи в режиме наконечников: отрезки рёбер пути, нарисованные в последнем кадре
+  P._lgHit = function (s, sx, sy) {
+    const dom = this.e.dom; if (!dom || !dom._eHX1) return Infinity;
+    const fr = dom._eHFrame, k = this.lgN[s];
+    let best = Infinity;
+    for (let j = 0; j < k; j++) {
+      const e = this.lgE[s * 16 + j]; if (dom._eHSt[e] !== fr) continue;
+      const ax = dom._eHX1[e], ay = dom._eHY1[e], dx = dom._eHX2[e] - ax, dy = dom._eHY2[e] - ay, l2 = dx * dx + dy * dy;
+      let t = l2 > 0 ? ((sx - ax) * dx + (sy - ay) * dy) / l2 : 0; t = t < 0 ? 0 : (t > 1 ? 1 : t);
+      const d = Math.hypot(sx - ax - dx * t, sy - ay - dy * t) - dom._eHTh[e] / 2; if (d < best) best = d;
+    }
+    return best;
+  };
+  // AABB экземпляра в режиме наконечников — по рёбрам пути прошлого кадра (для отсева попадания)
+  P._lgAabb = function (s, dom) {
+    const bb = this.aabb, o4 = s * 4; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    if (dom && dom._eHX1) for (let j = 0; j < this.lgN[s]; j++) { const e = this.lgE[s * 16 + j]; if (dom._eHSt[e] !== dom._eHFrame) continue;
+      x0 = Math.min(x0, dom._eHX1[e], dom._eHX2[e]); y0 = Math.min(y0, dom._eHY1[e], dom._eHY2[e]); x1 = Math.max(x1, dom._eHX1[e], dom._eHX2[e]); y1 = Math.max(y1, dom._eHY1[e], dom._eHY2[e]); }
+    if (x0 === Infinity) { bb[o4] = bb[o4 + 1] = 1e9; bb[o4 + 2] = bb[o4 + 3] = -1e9; return; }
+    const pad = 12; bb[o4] = x0 - pad; bb[o4 + 1] = y0 - pad; bb[o4 + 2] = x1 + pad; bb[o4 + 3] = y1 + pad;
+  };
   // ── ТИП 'dash' В РЕЕСТРЕ ЯДРА ──
   O.defineType('dash', {
-    frame: (ov, s, A, ctx, op) => (ov.kind[s] === O.KIND.LINK ? ov._dashFrame(s, A, ctx, op) : 0),
+    frame: (ov, s, A, ctx, op) => {
+      if (ov.kind[s] !== O.KIND.LINK) return 0;
+      // Д-43: связь на родословной — дуга не рисуется (элементы в пул), экземпляр видим для попадания
+      if (ov.lgN[s] > 0 && ov.cfg.lineageHeads) { ov._dashRelease(s); ov._lgAabb(s, ctx.dom); return 1; }
+      return ov._dashFrame(s, A, ctx, op);
+    },
     hit: (ov, s, A, sx, sy, best, m) => {
       if (ov.kind[s] !== O.KIND.LINK) return best;
-      const d = ov._dashHit(s, A, sx, sy);
+      const d = ov.lgN[s] > 0 && ov.cfg.lineageHeads ? ov._lgHit(s, sx, sy) : ov._dashHit(s, A, sx, sy);
       return d <= m && (!best || d < best.dist) ? { h: ov._handle(s), part: 0, dist: d } : best;
     },
     // над приоритетной: спроецированная ломаная линии (как нарисована), концы, выходящие из самой приоритетной, — не в счёт

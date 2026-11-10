@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+name = "chromewire"
+version = "1.4.0"
+source_repo = "поставка chromewire 2026-11-10 r9"
+source_commit = ""
+status = "ready"
+mirrors = ["modules/download/lib/chromewire"]
+binary_paths = []

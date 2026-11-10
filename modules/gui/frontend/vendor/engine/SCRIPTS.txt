@@ -6,6 +6,7 @@ engine/telemetry.js
 engine/camera.js
 engine/resize-hit.js
 engine/universe.js
+engine/linkforce.js
 engine/contour.js
 engine/aligner.js
 engine/stabilizer.js

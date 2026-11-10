@@ -11,7 +11,7 @@
 from kernel.activities.manager import APPEND_CHUNK
 from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.entities.meta import AREA_SEMILOCAL
-from tests.stand.download._support import URL, DownloadStandCase
+from tests.stand.download._support import URL, DownloadStandCase, brotli_stored
 
 TEXT = 'Привет, мир! Hello, world!\n' * 40
 BINARY = bytes(range(256)) * 8          # 2048 байт
@@ -200,8 +200,9 @@ class LimitsAndCompressionTest(InlineCase):
 
 
 class HonestTransportTest(InlineCase):
-    """Сжатие передачи, которое модуль просил (`gzip`, `deflate`), он снимает сам (решения владельца 09.11: как браузер);
-    непрошенное (`br`) — как есть со сведениями сервера в мете (06.11); двоичное под видом текста — не текст."""
+    """Сжатие передачи, которое модуль просил (`gzip`, `deflate`, `br`), он снимает сам (решения владельца 09.11 и
+    10.11: как браузер); непрошенное (`zstd`) — как есть со сведениями сервера в мете (06.11); двоичное под видом
+    текста — не текст."""
 
     async def test_gzip_body_is_unpacked_like_a_browser(self):
         import gzip
@@ -212,7 +213,28 @@ class HonestTransportTest(InlineCase):
         _, result = await self.inline(compress='false')
         self.assertEqual(_texts(result)[1], page.decode('utf-8'), 'страница распакована и раскодирована')
         self.assertEqual(result.chunks[1].type_hint, 'text/html')
-        self.assertEqual(self.requests('GET')[0][2]['Accept-Encoding'], 'gzip, deflate')
+        self.assertEqual(self.requests('GET')[0][2]['Accept-Encoding'], 'gzip, deflate, br')
+        self.assert_no_warnings(self.kernel)
+
+    async def test_brotli_body_is_unpacked_whole_even_from_one_big_piece(self):
+        """`br` — копией распаковщика `lib/chromewire`; тело пришло одной порцией, распакованное больше порции
+        распаковки (1 МиБ) — остаток выдаётся из распаковщика без новых байт сети."""
+        page = ('<!doctype html><title>t</title>' + 'слово ' * 300000).encode('utf-8')
+        packed = brotli_stored(page)
+        self.serve(data=packed, type='text/html; charset=utf-8', headers={'content-encoding': 'br'},
+                   piece=len(packed))
+        self.state.SETTINGS.inline.max_bytes_no_compress = 8 << 20
+        _, result = await self.inline(compress='false', max_bytes=str(8 << 20))
+        self.assertEqual(_texts(result)[1], page.decode('utf-8'))
+        self.assert_no_warnings(self.kernel)
+
+    async def test_broken_brotli_is_a_network_answer(self):
+        for name, data in (('cut', brotli_stored(TEXT.encode('utf-8'))[:-40]),
+                           ('garbage', b'\xff\xff\xff\xff\xff\xff garbage')):
+            with self.subTest(brotli=name):
+                self.serve(data=data, type='text/plain', headers={'content-encoding': 'br'}, piece=100)
+                _, result = await self.inline(compress='false')
+                self.assertTrue(any('сжатое тело' in text for text in _texts(result)), _texts(result))
         self.assert_no_warnings(self.kernel)
 
     async def test_deflate_with_and_without_the_zlib_header(self):
@@ -244,11 +266,12 @@ class HonestTransportTest(InlineCase):
         self.assertTrue(any('content is cut' in text for text in _texts(result)), _texts(result))
 
     async def test_unknown_encoding_is_given_as_is(self):
-        self.serve(data=b'\x0b\x02\x80brotli-ish', type='text/html', headers={'content-encoding': 'br'}, piece=100)
+        self.serve(data=b'\x01\x02\x03zstd-ish', type='text/html', headers={'content-encoding': 'zstd'},
+                   piece=100)
         _, result = await self.inline(compress='false')
         binary = [chunk for chunk in result.chunks if isinstance(chunk, BinaryChunk)]
-        self.assertEqual(binary[0].type_hint, 'application/octet-stream')
-        self.assertEqual(_meta(binary[0], 'content_encoding'), 'br')
+        self.assertEqual(binary[0].type_hint, 'application/zstd', 'тип — по сжатию, как прислано')
+        self.assertEqual(_meta(binary[0], 'content_encoding'), 'zstd')
 
     async def test_identity_is_not_compression(self):
         self.serve(data=TEXT.encode('utf-8'), type='text/plain', headers={'content-encoding': 'identity'}, piece=100)

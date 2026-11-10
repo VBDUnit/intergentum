@@ -152,9 +152,9 @@ def tls_context(numbers):
     return context
 
 
-def connect(target, numbers):
-    """Новое соединение к поставщику: напрямую или через прокси; HTTPS через прокси — туннель `CONNECT`, TLS — до
-    самого поставщика (прокси видит только хост и порт)."""
+def open_socket(target, numbers):
+    """Сокет до поставщика без TLS: напрямую или туннелем `CONNECT` через прокси (HTTPS и `tunnel`) → `Wire`. Общий
+    для TLS stdlib (`connect`) и TLS «как Chrome» (`chrome.py`): прокси видит только хост и порт."""
     address = (target.proxy[0], target.proxy[1]) if target.proxy else (target.host, target.port)
     sock = socket.create_connection(address, timeout=numbers['connect_timeout'])
     wire = Wire(sock, target.key)
@@ -170,8 +170,19 @@ def connect(target, numbers):
             if wire.buffer:
                 raise httpwire.ProtocolError('прокси прислал данные до начала туннеля')
             wire.received = False
+    except BaseException:
+        wire.close()
+        raise
+    return wire
+
+
+def connect(target, numbers):
+    """Новое соединение к поставщику: напрямую или через прокси; HTTPS через прокси — туннель `CONNECT`, TLS — до
+    самого поставщика (прокси видит только хост и порт)."""
+    wire = open_socket(target, numbers)
+    try:
         if target.scheme == 'https':
-            wire.sock = tls_context(numbers).wrap_socket(sock, server_hostname=target.host)
+            wire.sock = tls_context(numbers).wrap_socket(wire.sock, server_hostname=target.host)
     except BaseException:
         wire.close()
         raise

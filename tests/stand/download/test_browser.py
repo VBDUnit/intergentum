@@ -34,12 +34,13 @@ class HeadersTest(BrowserCase):
         self.assertEqual(names, [name for name in PROFILE_ORDER if name in headers], 'порядок профиля')
         self.assertNotIn('Cookie', headers, 'кук нет — заголовка нет')
         self.assertNotIn('Referer', headers, 'адрес «набран руками» — без Referer')
-        self.assertIn('Chrome/142.0.0.0', headers['User-Agent'])
+        self.assertIn('Chrome/156.0.0.0', headers['User-Agent'], 'версия — от соединения net')
         self.assertNotIn('download', headers['User-Agent'].lower(), 'клиент себя не называет')
-        self.assertIn('"Google Chrome";v="142"', headers['sec-ch-ua'])
+        self.assertEqual(headers['sec-ch-ua'], '"Not:A-Brand";v="8", "Chromium";v="156", "Google Chrome";v="156"')
         self.assertEqual(headers['Sec-Fetch-Site'], 'none')
         self.assertEqual((headers['Sec-Fetch-Mode'], headers['Sec-Fetch-Dest']), ('navigate', 'document'))
-        self.assertEqual(headers['Accept-Encoding'], 'gzip, deflate')
+        self.assertEqual(headers['Accept-Encoding'], 'gzip, deflate, br')
+        self.assertEqual(self.net.WIRES, ['chrome'], 'скачивание ходит соединением «как Chrome» (настройка)')
         self.assert_no_warnings(self.kernel)
 
     async def test_profile_follows_the_machine_and_the_setting(self):
@@ -48,9 +49,21 @@ class HeadersTest(BrowserCase):
         await self.inline()
         self.assertEqual(self.gets()[0]['sec-ch-ua-platform'], '"macOS"')
         self.assertIn('Macintosh', self.gets()[0]['User-Agent'])
-        self.state.SETTINGS.browser.chrome_version = 150
+        self.net.CHROME_VERSION[0] = 157                  # net обновил профиль соединения — заголовки следом
+        self.state.SETTINGS.browser.connection = 'stdlib'
         await self.inline()
-        self.assertIn('Chrome/150.0.0.0', self.gets()[1]['User-Agent'])
+        self.assertIn('Chrome/157.0.0.0', self.gets()[1]['User-Agent'])
+        self.assertEqual(self.gets()[1]['sec-ch-ua'],
+                         '"Not-A.Brand";v="99", "Google Chrome";v="157", "Chromium";v="157"', 'марки — по версии')
+        self.assertEqual(self.net.WIRES[-1], 'stdlib')
+
+    def test_sec_ch_ua_is_built_like_chromium_for_any_version(self):
+        """Марка-обманка и порядок марок — по основной версии (сверено с заголовками настоящего Chrome)."""
+        from modules.download.browser import sec_ch_ua
+        self.assertEqual(sec_ch_ua(120), '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"')
+        self.assertEqual(sec_ch_ua(124), '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"')
+        self.assertEqual(sec_ch_ua(131), '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"')
+        self.assertEqual(sec_ch_ua(156), '"Not:A-Brand";v="8", "Chromium";v="156", "Google Chrome";v="156"')
 
     async def test_sec_fetch_site_along_redirects_and_referer_stays(self):
         self.serve('https://example.test/a', redirect='https://example.test/b')

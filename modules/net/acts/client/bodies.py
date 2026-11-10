@@ -12,7 +12,13 @@
 Прокси: аргумент акта сильнее настройки `[client].proxy`; оба пусты (`None` / `""` в настройке) — окружение процесса
 (`HTTPS_PROXY` / `HTTP_PROXY`, исключения `NO_PROXY`); аргумент `""` — без прокси. HTTP идёт к прокси полным адресом в
 строке запроса, HTTPS — туннелем `CONNECT`, TLS — до самого поставщика. Пользователь и пароль в адресе прокси — поле
-`Proxy-Authorization: Basic`."""
+`Proxy-Authorization: Basic`.
+
+Соединение (`wire`; ТЗ встройки chromewire 10.11 §2.3): `"stdlib"` — TLS и HTTP/1.1 стандартной библиотеки, как было;
+`"chrome"` — соединение «как Chrome» (`chrome.py`: TLS и HTTP/2 с отпечатком Chrome). Аргумент `None` — настройка
+`[client].wire`. Отпечаток бывает только у TLS: адрес `http://` идёт обычным путём при любом `wire`. Заголовки запроса
+— как дал вызывающий, в его порядке: что говорить сайту, решает потребитель (`download`), `net` — только как."""
+import functools
 import os
 import time
 import urllib.parse
@@ -20,6 +26,7 @@ import urllib.parse
 from kernel.acts.errors import ActRefusedTypeError, ActRefusedValueError
 from modules.net.acts import resources
 from modules.net.acts.resource import IDLE_QUANTUM
+from modules.net.acts.client import chrome
 from modules.net.acts.client.core import Exchange, ResponseTooLargeError, Target
 from modules.net.lib import httpwire
 from sync.base import deadline_sanity
@@ -33,6 +40,8 @@ RESERVED_HEADERS = frozenset(('transfer-encoding', 'connection'))
 _DEFAULT_PORTS = {'http': 80, 'https': 443}
 #: Секунды сверх срока сокета на шаг в пуле: сначала срабатывает сам сокет, дедлайн шага — страховка.
 STEP_MARGIN = 9
+#: Способы соединения (аргумент `wire`, настройка `[client].wire`).
+WIRES = ('stdlib', 'chrome')
 
 
 def seconds(value, name):
@@ -97,6 +106,14 @@ def _target(url, proxy_argument, proxy_setting):
     return Target(parts.scheme, host, port, path, authority, proxy)
 
 
+def wire_of(argument, numbers):
+    """Способ соединения: аргумент сильнее настройки."""
+    chosen = numbers['wire'] if argument is None else argument
+    if chosen not in WIRES:
+        raise ActRefusedValueError(f'wire — одно из {WIRES}, получено {chosen!r}')
+    return chosen
+
+
 def _prepare(method, url, headers, body, timeout, connect_timeout, proxy, numbers, proxy_setting):
     if not isinstance(method, str) or method.upper() not in METHODS:
         raise ActRefusedValueError(f'метод HTTP — одно из {METHODS}, получено {method!r}')
@@ -136,7 +153,7 @@ def _prepare(method, url, headers, body, timeout, connect_timeout, proxy, number
         head = httpwire.build_request_head(method, target.target, pairs)
     except ValueError as error:
         raise ActRefusedValueError(str(error)) from None
-    return method, target, head, bytes(body), numbers
+    return method, target, head, bytes(body), numbers, list(fields.values())
 
 
 def _perform_sanity(numbers):
@@ -150,8 +167,19 @@ def _read_sanity(numbers):
     return deadline_sanity(numbers['timeout'] + STEP_MARGIN, time.monotonic)
 
 
-async def _open(hub, method, target, head, body, numbers, owner_module=None, owner_activity=None):
-    exchange = hub.add(Exchange(hub, method, target, numbers, owner_module, owner_activity))
+def _exchange_for(quarantine, hub, wire, method, target, numbers, pairs, proxy, proxy_setting, owner_module=None,
+                  owner_activity=None):
+    """Обмен нужного способа; «как Chrome» — только для `https://` (у открытого HTTP отпечатка нет)."""
+    if wire == 'chrome' and target.scheme == 'https':
+        doors = chrome.ChromeDoors(hub, target, numbers, chrome.roots(quarantine),
+                                   functools.partial(_target, proxy_argument=proxy, proxy_setting=proxy_setting))
+        return chrome.ChromeExchange(hub, method, target, numbers, pairs, doors, chrome.tickets(quarantine),
+                                     owner_module, owner_activity)
+    return Exchange(hub, method, target, numbers, owner_module, owner_activity)
+
+
+async def _open(hub, exchange, head, body, numbers):
+    hub.add(exchange)
     try:
         await run_blocking(exchange.perform, head, body, hub.pool, sanity=_perform_sanity(numbers),
                            quantum=IDLE_QUANTUM)
@@ -166,13 +194,15 @@ def _headers_of(response):
     return dict(response.headers)
 
 
-async def request(method, url, headers=None, body=b'', timeout=None, connect_timeout=None, proxy=None, numbers=None,
-                  proxy_setting='', *, quarantine):
+async def request(method, url, headers=None, body=b'', timeout=None, connect_timeout=None, proxy=None, wire=None,
+                  numbers=None, proxy_setting='', *, quarantine):
     """Запрос-ответ → `{status, headers, body}` (тело — байты, целиком)."""
-    method, target, head, body, numbers = _prepare(method, url, headers, body, timeout, connect_timeout, proxy,
-                                                   numbers, proxy_setting)
+    method, target, head, body, numbers, pairs = _prepare(method, url, headers, body, timeout, connect_timeout, proxy,
+                                                          numbers, proxy_setting)
+    wire = wire_of(wire, numbers)
     hub = resources.hub(quarantine)
-    exchange = await _open(hub, method, target, head, body, numbers)
+    exchange = await _open(hub, _exchange_for(quarantine, hub, wire, method, target, numbers, pairs, proxy,
+                                              proxy_setting), head, body, numbers)
     try:
         data = b''
         while not exchange.done:
@@ -192,12 +222,15 @@ async def request(method, url, headers=None, body=b'', timeout=None, connect_tim
 
 
 async def stream_begin(method, url, headers=None, body=b'', timeout=None, connect_timeout=None, proxy=None,
-                       numbers=None, proxy_setting='', owner_module=None, owner_activity=None, *, quarantine):
+                       wire=None, numbers=None, proxy_setting='', owner_module=None, owner_activity=None, *,
+                       quarantine):
     """Открыть ответ для чтения порциями → `{talon, status, headers}`."""
-    method, target, head, body, numbers = _prepare(method, url, headers, body, timeout, connect_timeout, proxy,
-                                                   numbers, proxy_setting)
+    method, target, head, body, numbers, pairs = _prepare(method, url, headers, body, timeout, connect_timeout, proxy,
+                                                          numbers, proxy_setting)
+    wire = wire_of(wire, numbers)
     hub = resources.hub(quarantine)
-    exchange = await _open(hub, method, target, head, body, numbers, owner_module, owner_activity)
+    exchange = await _open(hub, _exchange_for(quarantine, hub, wire, method, target, numbers, pairs, proxy,
+                                              proxy_setting, owner_module, owner_activity), head, body, numbers)
     try:
         talon = quarantine.issue_talon(exchange)
     except BaseException:

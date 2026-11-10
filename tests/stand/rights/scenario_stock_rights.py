@@ -59,7 +59,7 @@ def _link(first, second, direction='both'):
 
 SELF = '{{self}}'
 GRAPHS_OK = [
-    _graph([_agent('writer', 'worker')], [_link(SELF, 'writer')]),
+    _graph([_agent('writer', 'worker'), _agent('check', 'reviewer')], [_link(SELF, 'writer'), _link('writer', 'check')]),
     _graph([_agent('writer'), _program('length')], [_link(SELF, 'writer'), _link('writer', 'length')]),
     _graph([_agent('a', 'reviewer', 'worker'), _program('p', 'script_node_python')],
            [_link(SELF, 'a'), _link('a', 'p')]),
@@ -68,6 +68,10 @@ GRAPHS_OK = [
            [_link(SELF, 'w', 'forward'), _link('w', 'r'), _link('r', SELF, 'forward')]),
 ]
 GRAPHS_BAD = [
+    # Граф — не способ запустить код (трасса obsidian 09.11, владелец): не меньше двух узлов и хотя бы один агент.
+    _graph([_agent('writer', 'worker')], [_link(SELF, 'writer')]),
+    _graph([_program('pydoc', 'script_node_python')], [_link(SELF, 'pydoc')]),
+    _graph([_program('p'), _program('q')], [_link(SELF, 'p'), _link(SELF, 'q')]),
     _graph([_agent('w'), _program('p', 'script_node_python_full')], [_link(SELF, 'w'), _link('w', 'p')]),
     _graph([_agent('w', 'concierge')], [_link(SELF, 'w')]),
     _graph([_agent('w', 'Concierge')], [_link(SELF, 'w')]),
