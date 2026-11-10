@@ -9,6 +9,10 @@ DEFAULT_LANGUAGE = 'en'
 
 BANK = {
     'refused': {'ru': 'отказ: {reason}', 'en': 'refused: {reason}'},
+    'graph_started': {'ru': 'граф запущен в своей комнате {room}; его ответ придёт отдельным сообщением, когда граф '
+                            'закончит работу — ждать и опрашивать не нужно',
+                      'en': 'the graph is started in its own room {room}; its answer will come as a separate message when '
+                            'the graph finishes — no need to wait or poll'},
     'bad_id': {'ru': '«{text}» — не id активности ({error})', 'en': '«{text}» is not an activity id ({error})'},
     'not_alive': {'ru': 'активности {id} нет среди живых', 'en': 'activity {id} is not among the living'},
     'is_room': {'ru': '{id} — комната, а не активность внутри неё', 'en': '{id} is a room, not an activity inside it'},
@@ -57,6 +61,18 @@ BANK = {
     # --- граф ---
     'graph_bad_yaml': {'ru': 'описание графа — не YAML: {error}', 'en': 'the graph description is not YAML: {error}'},
     'graph_no_nodes': {'ru': 'в описании нет списка nodes', 'en': 'the description has no nodes list'},
+    'graph_too_few_nodes': {'ru': 'в графе меньше {minimum} узлов. Граф — это несколько участников, которые передают '
+                                  'работу друг другу по связям (пишущий → проверяющий → правящий). Одна задача — '
+                                  'подагент (create_agent); один скрипт — тул исполнения кода (run_python), а не граф',
+                            'en': 'the graph has fewer than {minimum} nodes. A graph is several participants passing work '
+                                  'to each other over links (writer → reviewer → fixer). One task is a sub-agent '
+                                  '(create_agent); one script is a code tool (run_python), not a graph'},
+    'graph_no_agents': {'ru': 'в графе нет ни одного агента. Граф нужен, чтобы агенты обменивались работой (узлы-'
+                              'программы им помогают: считают, фильтруют, проверяют); цепочку одних скриптов запускай '
+                              'тулом исполнения кода (run_python), а не графом',
+                        'en': 'the graph has no agent. A graph is for agents exchanging work (program nodes help them: '
+                              'count, filter, check); run a chain of scripts alone with a code tool (run_python), not a '
+                              'graph'},
     'graph_bad_links': {'ru': 'links — список связей', 'en': 'links is a list of links'},
     'graph_too_many_nodes': {'ru': 'узлов больше {limit}', 'en': 'more than {limit} nodes'},
     'graph_too_many_links': {'ru': 'связей больше {limit}', 'en': 'more than {limit} links'},

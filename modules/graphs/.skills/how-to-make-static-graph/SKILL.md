@@ -2,37 +2,51 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: how-to-make-static-graph
-description: How to decide that a task needs a static graph of agents and program nodes, design it and launch it in the background with static_graph. Use before calling static_graph or when a task splits into fixed roles that pass work to each other. Not for one task with a clear executor (create a sub-agent instead).
+description: How to decide that a task needs a static graph — a team of agents exchanging work over fixed links, with program nodes helping them — design it and launch it with static_graph (it runs in the background by itself). Use before calling static_graph or when a task splits into fixed roles that pass work to each other. Not for one task with a clear executor (create a sub-agent) and not for running a script (use a code tool).
 ---
 
 # Designing a static graph
 
-A static graph is a fixed team: agents and program nodes, each allowed to write only to its neighbours. You describe
-it once in YAML, `static_graph` builds it in its own room, sends your task in, and returns the answer.
+A static graph is a **team of agents that exchange work with each other** over fixed links: a writer sends a draft
+to a reviewer, the reviewer sends remarks back, a fixer polishes the result, and the last one answers the graph.
+Every node may write only to the neighbours you linked it with. Program nodes (small scripts) can sit between the
+agents to count, filter or check, but they only help: **a graph always has agents, and at least two nodes**.
+
+What a graph is NOT:
+- not a way to run a script — one script, or a chain of scripts, is a code tool (`run_python`), not a graph;
+- not a way to give one task to one helper — that is a sub-agent (`create_agent`);
+- not for steps you do not know in advance — then decide as you go.
+
+A graph is worth it when the same hand-offs repeat and the participants must talk to each other several times
+(drafts and reviews go back and forth, several specialists each add their part). You describe it once in YAML,
+`static_graph` builds it in its own room, sends your task in and runs it in the background; the graph's answer comes
+to you later by itself.
 
 ## Tools you get and their limits
 
-- `run_in_background` — runs the call written right after it in the same message in the background: you get
-  "started" at once and stay free to talk; the graph's answer comes to you later by itself.
+- `static_graph` runs the graph in the background by itself: it answers "the graph is started" at once, you stay
+  free to talk, and the graph's answer comes to you later as a separate message. Do not wrap it in
+  `run_in_background`.
 - `static_graph` is not given by this skill: it needs a direct right of your role. Without it you can design a
   graph but not launch it — say so to whoever asked.
 
 ```tool-grants
-tools:
-  - tool: run_in_background
+tools: []
 deny: []
 ```
 
 ## When a graph is worth it
 
-- Yes: the work is a repeatable pipeline with clear hand-offs — writer → reviewer → fixer; collector → analyst →
-  summary; code → checker → build. Steps that need no thinking (format, filter, count, validate) are program nodes.
-- No: one agent with a clear task does it (use `create_agent`), or the steps are unknown in advance (then you
-  decide as you go).
+- Yes: several agents pass work to each other and back — writer ⇄ reviewer → fixer; collector → analyst ⇄ critic →
+  summary; players of a game who talk to each other. Steps that need no thinking (format, filter, count, validate)
+  are program nodes between them.
+- No: one agent with a clear task does it (`create_agent`); you only need to run code (`run_python`); the steps are
+  unknown in advance. `static_graph` refuses a graph of one node or without agents.
 
 ## Checklist
 
 1. Write the steps as a list. For each: does it need judgement? → agent. Is it a fixed rule? → program node.
+   At least two nodes, at least one of them an agent.
 2. Name every node with a short word: `writer`, `review`, `count`.
 3. Draw who writes to whom. The graph itself is `{{self}}`: it receives your task and gets the final answer.
    Every graph needs a link from `{{self}}` to the first node and a link from the last node back to `{{self}}`.
@@ -40,10 +54,11 @@ deny: []
 5. Pick directions: `forward` (first writes to second), `backward`, `both`.
 6. Make sure the work ends: some node must eventually write to `{{self}}` — that letter is the answer and stops the
    graph.
-7. Launch it in the background — two flat calls in one message, `run_in_background` first, then
-   `static_graph(graph=…, task=…)`. A graph works for minutes; without `run_in_background` you are frozen until it
-   ends and cannot answer anyone.
-8. When the answer comes, check it against the task before passing it on.
+7. Launch it: one call `static_graph(graph=…, task=…)`. It answers "started" at once; the graph works for minutes
+   and its answer comes later by itself — do not wait for it or poll.
+8. YAML inside `graph`: a text with a colon (`Rules: …`), a quote or `#` goes in quotes or as a block (`prompt: |`
+   and the text on the next lines, indented); otherwise the description does not parse and the call is refused.
+9. When the answer comes, check it against the task before passing it on.
 
 ## Nodes
 

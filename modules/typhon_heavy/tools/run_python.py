@@ -15,9 +15,9 @@
 **Сроки — механика ядра** (вердикт архитектора 20.10): таймаут тула (по умолчанию 3600 с, оператор переопределяет в
 `[tool_timeouts]`); библиотеке — `timeout=None`, а её собственные пределы в `init` — метка «без предела» (`host.NO_LIMIT`).
 
-**В ленту — ни одного текста библиотеки** (арх II.3.5): остановка защитой и падение исполнителя — одна нейтральная
-формулировка на все причины (агент не должен вывести, что за ними разные счётчики); ошибка скрипта — своими словами
-по-английски, с лексемой скрипта на месте ошибки (`texts.script_error`); оператору — точная причина оповещением, текст
+**Остановка защитой и падение исполнителя — одна нейтральная формулировка** (арх II.3.5): агент не должен вывести,
+что за ними разные счётчики. Ошибка скрипта — текстом самой библиотеки (её тексты нейтральны, решение владельца
+10.11), с лексемой скрипта на месте ошибки (`texts.script_error`); оператору — точная причина оповещением, текст
 скрипта в оповещение не идёт (только длина и хеш, арх §14а Redaction). Остаток запаса и трасса в ленту не идут.
 
 Вывод `print` пишется в ленту тула по мере поступления сообщениями с меткой `import` и дублируется в конец ответа с
@@ -63,6 +63,19 @@ DESCRIPTION = {
           'name, the built-in functions, `math` and `tre` (regular expressions) ready without import, `print` and '
           '`exit(value)`. The value of the last expression is returned; `print` output is returned too. Input data — '
           'the inputs argument (a YAML mapping): its keys arrive as variables.\n'
+          '{{#lod}}{{language_prompt}}\n'
+          'There is no `import`, and the conclusion "so there are no modules" is wrong: `math`, `tre` and every '
+          'declared package are already here under their usual names — write `Image.new(...)`, not '
+          '`from PIL import Image`. No try/except (check the condition first), no classes, no lambda, no dir() or '
+          'globals(). The script itself has no file functions (no open()): files are read and written by package '
+          'methods that take a path, e.g. Image.open(path), img.save(path).\n'
+          '{{#or}}There is no `import`, and the conclusion "so there are no modules" is wrong: `math`, `tre` and every '
+          'declared package are already here under their usual names — write `Image.new(...)`, not '
+          '`from PIL import Image`. No try/except (check the condition first), no classes, no lambda, no dir() or '
+          'globals(). The script itself has no file functions (no open()): files are read and written by package '
+          'methods that take a path, e.g. Image.open(path), img.save(path).\n'
+          '{{#or}}No `import`: `math`, `tre` and declared packages are already here. No try/except. No open(): files '
+          'go through package methods that take a path.\n{{/lod}}'
           'Libraries: everything is forbidden except the packages declared in the packages argument, under their '
           'usual names; in a package everything is forbidden except what its description lists.\n'
           '{{#if package_count}}Available packages ({{package_count}}):\n{{package_list}}\n'
@@ -70,7 +83,7 @@ DESCRIPTION = {
           'package does not exist for the script. describe_package shows everything a package allows.'
           '{{#or}}Declare used packages in packages, `;`-separated; details via describe_package.{{/lod}}\n'
           '{{else}}No packages are installed: scripts can only compute.\n{{/if}}'
-          'Files: every path is forbidden except /mnt/feed — attachments of the caller\'s feed, read only, yours '
+          'Files (for package methods that take a path): every path is forbidden except /mnt/feed — attachments of the caller\'s feed, read only, yours '
           'alone (other agents, including ones you spawned, do not see them, and you do not see theirs); /mnt/temp — '
           'scratch space for this run only; /mnt/results — what you put there returns to the caller; the font '
           'folder of the operating system — font files (.ttf, .otf, .ttc, .otc), read only; and the paths listed in '
@@ -85,6 +98,19 @@ DESCRIPTION = {
           'имени, встроенных функций, `math` и `tre` (регулярные выражения) без импорта, `print` и `exit(значение)`. '
           'Возвращается значение последнего выражения и вывод `print`. Входные данные — аргументом inputs '
           '(YAML-словарь): ключи приходят переменными.\n'
+          '{{#lod}}{{language_prompt}}\n'
+          'Импорта нет, и вывод «значит, модулей нет» неверен: `math`, `tre` и каждый объявленный пакет уже '
+          'здесь под привычными именами — пиши `Image.new(...)`, а не `from PIL import Image`. Нет try/except '
+          '(сначала проверь условие), классов, lambda, dir() и globals(). У самого скрипта нет функций для файлов '
+          '(нет open()): файлы читают и пишут методы пакетов, принимающие путь, например Image.open(path), '
+          'img.save(path).\n'
+          '{{#or}}Импорта нет, и вывод «значит, модулей нет» неверен: `math`, `tre` и каждый объявленный пакет уже '
+          'здесь под привычными именами — пиши `Image.new(...)`, а не `from PIL import Image`. Нет try/except '
+          '(сначала проверь условие), классов, lambda, dir() и globals(). У самого скрипта нет функций для файлов '
+          '(нет open()): файлы читают и пишут методы пакетов, принимающие путь, например Image.open(path), '
+          'img.save(path).\n'
+          '{{#or}}Импорта нет: `math`, `tre` и объявленные пакеты уже здесь. Нет try/except. Нет open(): файлы — через '
+          'методы пакетов, принимающие путь.\n{{/lod}}'
           'Библиотеки: запрещено всё, кроме пакетов, объявленных в аргументе packages, под их привычными именами; в '
           'пакете запрещено всё, кроме перечисленного в его описании.\n'
           '{{#if package_count}}Доступные пакеты ({{package_count}}):\n{{package_list}}\n'
@@ -92,7 +118,7 @@ DESCRIPTION = {
           'Необъявленного пакета для скрипта не существует. Всё, что разрешает пакет, — describe_package.'
           '{{#or}}Используемые пакеты — в packages через `;`; подробности — describe_package.{{/lod}}\n'
           '{{else}}Пакетов нет: скрипт может только вычислять.\n{{/if}}'
-          'Файлы: запрещены все пути, кроме /mnt/feed — вложения ленты вызвавшего, только чтение, только твои (другие '
+          'Файлы (для методов пакетов, принимающих путь): запрещены все пути, кроме /mnt/feed — вложения ленты вызвавшего, только чтение, только твои (другие '
           'агенты, включая порождённых тобой, их не видят, и ты не видишь их файлов); /mnt/temp — черновики только на '
           'этот запуск; /mnt/results — что положишь, вернётся вызвавшему; папки шрифтов операционной системы — файлы '
           'шрифтов (.ttf, .otf, .ttc, .otc), только чтение; и путей, перечисленных в аргументе paths.\n'
@@ -308,6 +334,9 @@ def _report(script, result):
                                        dict(source, kind=error.kind, detail=error.message))
     elif error.kind == lib.ErrorKind.HOST_SETUP:
         _report_host_setup(source, error)
+    else:
+        state.CTX.kernel_notify_atomic(SEVERITY_INFO, 'typhon_heavy.script_error',
+                                       dict(source, kind=error.kind, detail=error.message))
 
 
 def _report_host_setup(source, error):
@@ -336,7 +365,7 @@ def _answer_segments(script, result):
         return [texts.variant('internal')], False
     if error.kind == lib.ErrorKind.HOST_SETUP:
         return [texts.host_setup_error(error.position)], False
-    return [texts.script_error(script, error.kind, error.position, error.mismatch)], False
+    return [texts.script_error(script, error.kind, error.position, error.mismatch, error.message)], False
 
 
 def _name_taken(values, declared):

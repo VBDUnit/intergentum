@@ -63,6 +63,7 @@ from typing import Any, Protocol
 from .fs_match import _wildcard_match
 from .fs_rules import Access as Режим
 from .fs_rules import RuleError, RuleSet
+from .paths import Style
 
 
 #: ⚠ МЕТКА законного вызова (требование модуля оболочки в системе).
@@ -121,28 +122,17 @@ class Journal:
         self.records.append((действие, путь, итог))
 
 
-def normalize(путь: str, место: str) -> str | None:
+def normalize(путь: str, место: str, style: Style | None = None) -> str | None:
     """Путь агента в абсолютный нормализованный. None - путь заведомо мусор.
 
-    ⚠ ЕДИНСТВЕННАЯ нормализация во всей цепочке. Слой правил сам её не
-    делает и отвергает сырой путь громкой ошибкой; две нормализации разошлись
-    бы в мелочах вроде `/../`.
+    ⚠ ЕДИНСТВЕННАЯ нормализация во всей цепочке - `paths.Style.normalize`.
+    Слой правил сам её не делает и отвергает сырой путь громкой ошибкой; две
+    нормализации разошлись бы в мелочах вроде `/../`.
 
     Выше корня подняться нельзя: `/../etc` это `/etc`, как в обычной системе.
+    Стиль по умолчанию - по ОС (Windows: `C:/…`, `//сервер/ресурс/…`, `/…`).
     """
-    if "\x00" in путь:
-        return None
-    полный = путь if путь.startswith("/") else f"{место.rstrip('/')}/{путь}"
-    звенья: list[str] = []
-    for звено in полный.split("/"):
-        if звено in ("", "."):
-            continue
-        if звено == "..":
-            if звенья:
-                звенья.pop()
-            continue
-        звенья.append(звено)
-    return "/" + "/".join(звенья)
+    return (style or Style()).normalize(путь, место)
 
 
 def _нет() -> FileNotFoundError:
@@ -194,7 +184,8 @@ class _КакНаписал:
 
 
 def _склеить(каталог: str, имя: str) -> str:
-    return f"{каталог.rstrip('/')}/{имя}" if каталог != "/" else f"/{имя}"
+    """Склеить каталог и имя: корни (`/`, `C:/`, `//с/р/`) уже кончаются чертой."""
+    return каталог + имя if каталог.endswith("/") else f"{каталог}/{имя}"
 
 
 class Guarded:
@@ -215,8 +206,11 @@ class Guarded:
         deny_multilink: bool = True,
         journal: Journal | None = None,
         base: str | None = None,
+        style: Style | None = None,
     ) -> None:
-        if not location.startswith("/"):
+        #: Стиль путей: POSIX или Windows (по умолчанию - по ОС).
+        self._стиль = style or Style()
+        if not self._стиль.is_absolute(location):
             raise GuardSetupError(
                 f"место прогона должно быть абсолютным путём, а не {location!r}"
             )
@@ -224,9 +218,12 @@ class Guarded:
         # забыть пометить отдельный вызов негде.
         self._inner = _Помеченный(inner)
         self._rules = rules
-        self._место = normalize(location, "/") or "/"
+        self._место = self._стиль.normalize(location, location, trusted=True)
+        if self._место is None:
+            raise GuardSetupError(f"место прогона - не путь: {location!r}")
         #: Стартовое место - туда ведёт `cd` без аргумента.
-        self._база = normalize(base, "/") if base else self._место
+        self._база = (self._стиль.normalize(base, self._место, trusted=True)
+                      if base else None) or self._место
         self._deny_symlinks = deny_symlinks
         self._deny_multilink = deny_multilink
         self.journal = journal if journal is not None else Journal()
@@ -244,7 +241,7 @@ class Guarded:
     # -- пути и режимы -----------------------------------------------------
 
     def _путь(self, путь: str) -> str:
-        полный = normalize(путь, self._место)
+        полный = self._стиль.normalize(путь, self._место)
         if полный is None:
             raise _нет()
         return полный
@@ -266,9 +263,9 @@ class Guarded:
         равно скрыт правилами, и сюда мы не дойдём.
         """
         for корень in self._rules.корни:
-            if полный == корень or полный.startswith(корень.rstrip("/") + "/"):
+            if self._стиль.inside(полный, корень):
                 return корень
-        return "/"
+        return self._стиль.prefixes(полный)[0]
 
     def _ссылки(self, полный: str) -> None:
         """Ни одно звено пути не должно быть ссылкой.
@@ -283,11 +280,10 @@ class Guarded:
         # ⚠ Начинаем ГЛУБЖЕ корня области: звенья выше поставил хост. Агент
         # ссылку поставить там не мог - он туда не пишет.
         корень = self._корень_области(полный)
-        звенья = [з for з in полный.split("/") if з]
-        уже = len([з for з in корень.split("/") if з])
-        префикс = корень.rstrip("/")
-        for номер in range(уже, len(звенья)):
-            префикс = f"{префикс}/{звенья[номер]}"
+        префиксы = self._стиль.prefixes(полный)
+        уже = len(self._стиль.prefixes(корень))
+        for номер in range(уже, len(префиксы)):
+            префикс = префиксы[номер]
             сведения = self._inner.lstat(префикс)
             if сведения is None:
                 return      # звена нет - дальше путь всё равно не существует
@@ -300,7 +296,7 @@ class Guarded:
                 # бесконечное чтение, сокет - выход наружу.
                 self.journal.note("link", префикс, "denied: not a regular file")
                 raise _отказ()
-            последнее = номер == len(звенья) - 1
+            последнее = номер == len(префиксы) - 1
             if последнее and self._deny_multilink and сведения.get("kind") == "file":
                 # ⚠ ТОЛЬКО ДЛЯ ФАЙЛОВ. У каталога имён больше одного всегда,
                 # по устройству файловой системы.
@@ -354,7 +350,7 @@ class Guarded:
         туда, где правила не спрашивали. И в bash `echo x > a/b/f` при
         отсутствии `a/b` тоже ошибка, а не создание.
         """
-        родитель = полный.rsplit("/", 1)[0] or "/"
+        родитель = self._стиль.parent(полный)
         # ⚠ Скрытый родитель - отказ ПО ПРАВИЛАМ, до всякого взгляда на диск.
         #
         # Разрешённый путь законно лежит под скрытым (`/w/x hide`,
@@ -476,7 +472,7 @@ class Guarded:
                 if сведения is None:
                     return None
                 return {
-                    "name": полный.rsplit("/", 1)[-1],
+                    "name": self._стиль.name(полный),
                     "directory": сведения.get("kind") == "directory",
                 }
             self._ссылки(полный)
@@ -492,11 +488,8 @@ class Guarded:
                 if self._режим(полный) == Режим.HIDE:
                     raise _нет()
                 # Каждый недостающий предок - тоже создание, и тоже под
-                # правилами.
-                звенья = [з for з in полный.split("/") if з]
-                префикс = ""
-                for звено in звенья:
-                    префикс = f"{префикс}/{звено}"
+                # правилами. Корень (`/`, `C:/`) не создаётся.
+                for префикс in self._стиль.prefixes(полный)[1:]:
                     # ⚠ Скрытое звено НЕ ТРОГАЕМ И НА ДИСК НЕ СМОТРИМ.
                     #
                     # Прежде «есть ли звено» спрашивалось у диска и для
@@ -626,25 +619,38 @@ class Rules:
 _МЕТА = set("*?[")
 
 
-def _корень(путь: str) -> str:
+def _корень(путь: str, стиль: Style) -> str:
     """Часть пути правила до первого звена с шаблоном."""
-    звенья = []
-    for звено in путь.split("/"):
+    корень, звенья = стиль.split(путь) or ("/", [])
+    до_шаблона = []
+    for звено in звенья:
         if _МЕТА & set(звено):
             break
-        звенья.append(звено)
-    return "/".join(звенья) or "/"
+        до_шаблона.append(звено)
+    return корень + "/".join(до_шаблона)
 
 
-def build_rules(правила: list[tuple[str, str]], *, fold: bool = False) -> Rules:
+def build_rules(
+    правила: list[tuple[str, str]], *, fold: bool | None = None,
+    style: Style | None = None,
+) -> Rules:
     """Собрать набор правил с нашим матчером.
 
     ⚠ Матчер - КОПИЯ из TyphonHeavy, а не свой: запасной уже был и оказался
     ловушкой, `log[0-9]` работал по-разному в зависимости от окружения.
+
+    `fold=None` - по стилю: на Windows регистр не различается.
     """
+    стиль = style or Style()
+    if fold is None:
+        fold = стиль.windows
     try:
-        набор = RuleSet(правила, fold=fold, matcher=_wildcard_match)
+        набор = RuleSet(правила, fold=fold, matcher=_wildcard_match,
+                        windows=стиль.windows)
     except RuleError as ошибка:
         raise GuardSetupError(str(ошибка)) from ошибка
-    корни = tuple(sorted({_корень(normalize(путь, "/") or "/") for путь, _ in правила}))
+    # ⚠ Корни - из ШАБЛОНОВ правил, а не через normalize: в шаблоне бывают `*`
+    # и `?`, а на Windows normalize их как имена отвергает.
+    корни = tuple(sorted({_корень(набор_правило.pattern, стиль)
+                          for набор_правило in набор._правила}))
     return Rules(набор, корни)

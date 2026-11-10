@@ -241,14 +241,14 @@ def descriptor(name, description, arguments, *, group, timeout):
                 meta=META, required=False, default_timeout=timeout)
 
 
-# --- вход и выход: вложение или файл (решение владельца 02.11) ---
+# --- вход и выход: вложение или файл (решение владельца 02.11; дверь к файлам — модуль файлов, решение 09.11) ---
 
 def _given(value):
     return bool(value) if not isinstance(value, str) else bool(value.strip())
 
 
 async def source(chunks, path, argument):
-    """Вход тула: вложение в `argument` или файл `path` (ровно одно); файл берёт тул модуля файлов."""
+    """Вход тула: вложение в `argument` или файл `path` (ровно одно); файл читает модуль файлов (`files.read`)."""
     from modules.video_audio.tools import files
     if _given(chunks) == _given(path):
         raise Refusal(texts.text('path_or_attachment', argument=argument))
@@ -278,13 +278,13 @@ async def sources(chunks, path, argument):
 
 
 async def deliver(chunk, dest):
-    """Выход тула: без `dest` — вложение; с `dest` — файл тулом модуля файлов, в ответ — что записано."""
+    """Выход тула: без `dest` — вложение; с `dest` — файл модулем файлов (`files.write`), в ответ — что записано."""
     from modules.video_audio.tools import files
     if not _given(dest):
         return chunk
     try:
-        refusal = await files.write(chunk, dest.strip())
+        await files.write(chunk, dest.strip())
     except files.FileRefusal as error:
         raise Refusal(str(error)) from None
-    return refusal or texts.text('written', path=dest.strip(), size=chunk.size)
+    return texts.text('written', path=dest.strip(), size=chunk.size)
 

@@ -27,7 +27,7 @@ from kernel.serialization.structural.kinds import (FILE_FOREIGN, FileReference, 
                                                    pack_message_captured_async, pack_meta_pairs)
 from kernel.serialization.structural.modes import BODY_BYTES, BODY_FILE_REF, META_ALL, RECIPIENT_DURABLE_STORAGE, PackModes
 from kernel.snapshots import records as fr
-from kernel.snapshots.journal import (ENTRY_ACTIVITY_CREATED, ENTRY_ACTIVITY_REMOVED, ENTRY_CHILD_FRAME, ENTRY_GLOBAL, ENTRY_META,
+from kernel.snapshots.journal import (is_shell, ENTRY_ACTIVITY_CREATED, ENTRY_ACTIVITY_REMOVED, ENTRY_CHILD_FRAME, ENTRY_GLOBAL, ENTRY_META,
                                       ENTRY_MESSAGE_ADDED, ENTRY_MESSAGE_CHANGED, ENTRY_MESSAGE_INSERTED,
                                       ENTRY_MESSAGE_REMOVED, ENTRY_NOTIFICATION, ENTRY_PROCESS_APPEARED,
                                       ENTRY_PROCESS_DISAPPEARED)
@@ -107,7 +107,7 @@ def capture_activity(activity, activities, nested_feed=False):
 
 def feed_is_nested(settings, activity):
     """Лента процессной комнаты едет вложенным кадром ребёнка: контекст сквозной (выборку проверил вызывающий)."""
-    return bool(settings.through) and isinstance(activity, RoomActivity) and activity.shell_state is not None
+    return bool(settings.through) and is_shell(activity)
 
 
 def child_frame_record(data, context_id):
@@ -253,8 +253,10 @@ class Selection:
         """Живая активность по идентификатору или `None` (ушла)."""
         return self._activities.kernel_find_activity_atomic(activity_id)
 
-    def contains(self, activity_id, room_id):
-        """Активность в выборке: сама комната выборки, её жилец или жилец вложенной комнаты (по цепочке комнат)."""
+    def contains(self, activity_id, room_id, departed=None):
+        """Активность в выборке: сама комната выборки, её жилец или жилец вложенной комнаты (по цепочке комнат).
+        `departed` — «ушедшая активность → её комната» из записей об уходе того же окна журнала: комната, снесённая
+        между кадрами, из реестра уже ушла, и подъём по цепочке идёт через её запись (письмо сессии GUI 09.11)."""
         rooms = self._rooms
         if rooms is None:
             return True
@@ -267,7 +269,10 @@ class Selection:
                 return True
             seen.add(current)
             room = self._activities.kernel_find_activity_atomic(current)
-            current = room.room_id if room is not None else None
+            if room is not None:
+                current = room.room_id
+            else:
+                current = departed.get(current) if departed else None
         return False
 
 
@@ -435,34 +440,48 @@ def coalesce(entries, selection, settings, context_id=None):
     metas = {}                  # (носитель, область, имя, владелец) → [seq, had, old, keep, new]
     globals_ = {}               # имя → [seq, has_previous, previous, deleted, value]
     nested_mirrors = {}         # id оболочки → её лента едет вложенным кадром ребёнка (записи о зеркале — лишние)
+    # Ушедшие в этом окне — в реестре их уже нет: факты о них (комната, оболочка ли) — из записей об уходе, снятых в
+    # момент ухода (`Departure`). Без них снос вложенной комнаты терял записи её жильцов, а записи зеркала снесённой
+    # оболочки уезжали в P родителя (письмо сессии GUI 09.11).
+    departed = {entry.data.activity_id: entry.data for entry in entries if entry.kind == ENTRY_ACTIVITY_REMOVED}
+    departed_rooms = {activity_id: departure.room_id for activity_id, departure in departed.items()}
 
     def mirror_is_nested(activity_id):
         """Сквозной контекст с комнатой в выборке: копия ленты оболочки одна — во вложенном кадре ребёнка (ТЗ 1.15
         §1 п.33), записи журнала о зеркале у родителя в P не идут (ТЗ 1.15ж, пакет 1.6: snap-01)."""
         nested = nested_mirrors.get(activity_id)
         if nested is None:
-            activity = selection.lookup(activity_id) if settings.through else None
-            nested = nested_mirrors[activity_id] = activity is not None and feed_is_nested(settings, activity)
+            nested = False
+            if settings.through:
+                activity = selection.lookup(activity_id)
+                if activity is not None:
+                    nested = feed_is_nested(settings, activity)
+                elif activity_id in departed:
+                    nested = departed[activity_id].shell     # ушла в этом окне: факт на момент ухода
+            nested_mirrors[activity_id] = nested
         return nested
+
+    def contains(activity_id, room_id):
+        return selection.contains(activity_id, room_id, departed_rooms)
 
     for entry in entries:
         kind, data = entry.kind, entry.data
         if kind == ENTRY_ACTIVITY_CREATED:
             activity = data
-            if not selection.contains(activity.id, activity.room_id):
+            if not contains(activity.id, activity.room_id):
                 continue
             born_activities.add(activity.id)
             out.append((entry.seq, Planned(fr.LABEL_ACTIVITY_CREATED,
                                            capture_activity(activity, selection.activities,
                                                             feed_is_nested(settings, activity)))))
         elif kind == ENTRY_ACTIVITY_REMOVED:
-            activity_id, activity_kind, room_id = data
-            if not selection.contains(activity_id, room_id):
+            activity_id, activity_kind, room_id = data.activity_id, data.kind, data.room_id
+            if not contains(activity_id, room_id):
                 continue
             out.append((entry.seq, Planned(None, fr.activity_removed(activity_id.value, activity_kind, _id_text(room_id)))))
         elif kind in (ENTRY_MESSAGE_ADDED, ENTRY_MESSAGE_INSERTED):
             activity_id, room_id, message, index = data
-            if activity_id in born_activities or not selection.contains(activity_id, room_id) or mirror_is_nested(activity_id):
+            if activity_id in born_activities or not contains(activity_id, room_id) or mirror_is_nested(activity_id):
                 continue
             key = (activity_id, message.id)
             state = messages.get(key)
@@ -471,7 +490,7 @@ def coalesce(entries, selection, settings, context_id=None):
             state.born, state.position, state.message, state.removed_seq = kind, index, message, None
         elif kind == ENTRY_MESSAGE_REMOVED:
             activity_id, room_id, message_id = data
-            if activity_id in born_activities or not selection.contains(activity_id, room_id) or mirror_is_nested(activity_id):
+            if activity_id in born_activities or not contains(activity_id, room_id) or mirror_is_nested(activity_id):
                 continue
             key = (activity_id, message_id)
             state = messages.get(key)
@@ -480,7 +499,7 @@ def coalesce(entries, selection, settings, context_id=None):
             state.removed_seq = entry.seq
         elif kind == ENTRY_MESSAGE_CHANGED:
             activity_id, room_id, message, append_from, meta_changed, extended = data
-            if activity_id in born_activities or not selection.contains(activity_id, room_id) or mirror_is_nested(activity_id):
+            if activity_id in born_activities or not contains(activity_id, room_id) or mirror_is_nested(activity_id):
                 continue
             key = (activity_id, message.id)
             state = messages.get(key)

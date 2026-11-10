@@ -6,7 +6,7 @@
 
 Права:
 - чтение (`list_dir`, `get_file_info`, `read_file`, `read_binary_file`, `search_files`) — рабочая папка, носители и
-  документация установки: `{{global.system_dir}}/docs_ru`, `{{global.system_dir}}/docs_eng`; деревья — из блока навыка
+  документация установки: `{{global.kernel_local_launch_dir}}/docs_ru`, `{{global.kernel_local_launch_dir}}/docs_eng`; деревья — из блока навыка
   `files-read`, заменена только граница пути;
 - запись (`write_file`) — только рабочая папка и носители (дерево навыка `files`);
 - двери: `run_python` (TyphonHeavy, фасады документов) и `run_shell_command` (safe_shell, только читающие команды):
@@ -33,7 +33,7 @@ FILES_READ = os.path.join(ROOT, 'modules', 'files', '.skills', 'files-read', 'SK
 FILES = os.path.join(ROOT, 'modules', 'files', '.skills', 'files', 'SKILL.md')
 
 #: Документация установки — только чтение.
-DOCS = ('{{global.system_dir}}/docs_ru', '{{global.system_dir}}/docs_eng')
+DOCS = ('{{global.kernel_local_launch_dir}}/docs_ru', '{{global.kernel_local_launch_dir}}/docs_eng')
 READ_TOOLS = ('list_dir', 'get_file_info', 'read_file', 'read_binary_file', 'search_files')
 WRITE_TOOLS = ('write_file',)
 #: Читающие команды safe_shell (`modules/safe_shell/lib/safeshell/commands/`): пишущих (`sed -i`, `mv`, `cp`, `rm`,

@@ -26,9 +26,6 @@ FIXED = {
     'os_error': {'ru': '{path}: {reason}', 'en': '{path}: {reason}'},
     'not_found': {'ru': '«{path}» не найден', 'en': '«{path}» not found'},
     'not_found_similar': {'ru': '«{path}» не найден; похожие: {names}', 'en': '«{path}» not found; similar: {names}'},
-    'no_parent': {'ru': 'папки «{path}» нет', 'en': 'the folder «{path}» does not exist'},
-    'no_parent_similar': {'ru': 'папки «{path}» нет; похожие: {names}',
-                          'en': 'the folder «{path}» does not exist; similar: {names}'},
     'case_twin': {'ru': '«{path}»: рядом с «{part}» лежит «{twin}» — имена различаются только регистром; такой путь '
                         'отклоняется (на регистронезависимом диске это был бы один файл)',
                   'en': '«{path}»: «{twin}» lies next to «{part}» — the names differ only in case; such a path is '
@@ -127,8 +124,6 @@ FIXED = {
     'written': {'ru': '{path}: записано {lines} строк, {size} байт ({codec})',
                 'en': '{path}: {lines} lines, {size} bytes written ({codec})'},
     'written_binary': {'ru': '{path}: записано {size} байт', 'en': '{path}: {size} bytes written'},
-    'parent_created': {'ru': 'создана папка {path}', 'en': 'folder {path} created'},
-    'parents_created': {'ru': 'созданы папки от {first} до {last}', 'en': 'folders from {first} to {last} created'},
     'appended': {'ru': '{path}: дописана строка {line}', 'en': '{path}: line {line} appended'},
     'appended_big': {'ru': '{path}: дописано {size} байт, в файле {total} байт',
                      'en': '{path}: {size} bytes appended, the file has {total} bytes'},
@@ -169,6 +164,13 @@ FIXED = {
                           'en': 'the regex mode is not available now — search in the text or glob mode'},
     'regex_error': {'ru': 'регулярное выражение «{pattern}»: {reason}', 'en': 'the regular expression «{pattern}»: {reason}'},
     'search_nothing': {'ru': 'ничего не найдено', 'en': 'nothing found'},
+    'search_names_in_file': {'ru': '«{path}» — файл, а не папка: по именам ищут в папке; в этом файле — scope=content',
+                             'en': '«{path}» is a file, not a folder: names are searched in a folder; inside this file '
+                                   '— scope=content'},
+    'search_binary_file': {'ru': '«{path}» — двоичный файл: по содержимому строками не ищется',
+                           'en': '«{path}» is a binary file: its content is not searched by lines'},
+    'search_file_cut': {'ru': '… в «{path}» просмотрены первые {size} байт; дальше — read_file с offset',
+                        'en': '… only the first {size} bytes of «{path}» were searched; further — read_file with offset'},
     'search_similar': {'ru': 'ничего не найдено; похожие имена: {names}', 'en': 'nothing found; similar names: {names}'},
     'search_cut_results': {'ru': '… показаны первые {results} найденных; больше — max_results',
                            'en': '… the first {results} found are shown; for more — max_results'},

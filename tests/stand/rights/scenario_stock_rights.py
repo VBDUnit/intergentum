@@ -357,22 +357,21 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         return found[0]
 
     async def test_consultant_reads_docs_and_writes_only_the_working_folder(self):
-        """Консультант (решение владельца 09.11): документация установки — только чтение, запись — рабочая папка;
+        """Консультант (решение владельца 09.11): документация системы — только чтение, запись — рабочая папка;
         двери — тот же раздел. Деревья тулов файлов целиком проверяет стенд навыков (`files-read`, `files`), здесь —
-        то, что у консультанта своё: граница путей, строка `paths`, команды, фасады. Глобальной `system_dir` в ядре пока
-        нет (письмо головной 09.11) — стенд кладёт её сам."""
-        system = os.path.join(self.tmp_dir('install-'), 'fmaos')
-        for folder in ('docs_ru/canon', 'docs_eng', 'modules'):
-            os.makedirs(os.path.join(system, folder))
+        то, что у консультанта своё: граница путей, строка `paths`, команды, фасады. Папку системы ставит ядро —
+        глобальная `kernel_local_launch_dir` (письмо головной 09.11); примеры строятся от неё, включая склейку
+        с другими разделителями и `..`."""
         with as_module('tester'):
-            self.kernel.globals.kernel_global_set_atomic('system_dir', system)
+            system = self.kernel.globals.kernel_global_get_atomic('kernel_local_launch_dir')
+        self.assertTrue(os.path.isdir(os.path.join(system, 'docs_ru')), system)
         with open(os.path.join(ROOT, 'modules', 'roles', '.roles', 'consultant.md'), encoding='utf-8') as stream:
             rights = {right['tool']: right['arguments']
                       for right in loads(stream.read().split('\n---', 1)[0][3:])[0]['tools']}
         work = self.workdir
         cases = {
             ('read_file', 'path'): ([f'{work}/a.txt', 'notes', f'{system}/docs_ru/canon/x.md', f'{system}/docs_eng/a.md',
-                                     f'{system}/docs_ru'],
+                                     f'{system}/docs_ru/./canon//x.md'],
                                     [f'{system}/modules/x.py', f'{system}/docs_ru/../modules/x.py', '/etc/passwd',
                                      f'{system}/docs_rux/a.md', '']),
             ('search_files', 'path'): ([work, f'{system}/docs_ru', f'{system}/docs_ru/canon', 'notes', f'{system}/docs_eng'],
