@@ -64,6 +64,11 @@ const HEAT = { agentBorn: 6, toolBorn: 1.2, toolBornParent: 0.8, childBornParent
   // не меняться (размышление приходит целиком в конце), — и пашущий агент для режиссёра остывал до «спящего»
   // (владелец 06.11). Установившийся жар ≈ generating · HALF_MS / ln 2 ≈ 10.
   generating: 0.8 };
+
+/* Агент пишет — идёт генерация: полулокальная мета модуля инференса inference.phase — любая фаза, кроме queued (стоит
+   в очереди к провайдеру, модель не генерирует; письмо головной 10.11); нет ключа — не пишет. */
+export const isGenerating = (meta) => !!meta && meta.some((e) => e[2] === 'inference' && e[1] === 'inference.phase'
+  && typeof e[3] === 'string' && e[3] !== 'queued');
 const BROOD_MS = 30000;               // «только что родились» — окно для brood
 const P3_MS = 10000, P3_BURST = 3;    // внезапное: ≥ P3_BURST рождений у одного родителя за P3_MS
 // ── области ──
@@ -247,8 +252,7 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
   let autoArm = true;                // новый мир: включиться самому, если он из одной GUI (решается один раз)
   let pulseSeen = null;              // { from, to, t } последний импульс — для склейки на действии
 
-  // агент пишет — идёт генерация: полулокальная мета модуля инференса inference.phase (любая фаза; нет ключа — не пишет)
-  const generating = (meta) => !!meta && meta.some((e) => e[2] === 'inference' && e[1] === 'inference.phase' && typeof e[3] === 'string');
+  const generating = isGenerating;
   const idOf = (slot) => (slot >= 0 && A.present[slot] ? A.id[slot] : null);
   const alive = (slot) => A.present[slot] && mirror.alive(slot);
   const nodeOf = (id) => binding.nodeOfActivity(id);

@@ -353,6 +353,9 @@ body { background: var(--app-bg); }
 @keyframes fv-writing-pulse { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .fv .ctrl-msg-svc[data-msgid^='svc:writing:'] .ctrl-msg-svc__text { animation: none; } }
 .ctrl-msg[data-nature='unsent'] { opacity: 0.55; }
+/* «Генерация не удалась» — след провала генерации у агента (views/feed/generation-failure.js): тон ошибки темы */
+.ctrl-msg[data-nature='gen_failed'] .ctrl-msg__bubble { background: color-mix(in oklab, var(--danger, #c0392b) 14%, var(--bg-elev));
+  box-shadow: inset 3px 0 0 var(--danger, #c0392b); }
 /* Ширина пузыря — одна плавная функция от ширины строки ленты C (100% — строка без полей), без режимов и скачков
    (владелец, 13.10.2026):
      C до 680 px     — пузырь во всю строку;
