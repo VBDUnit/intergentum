@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # graphs: static_graph фоновый сам, описание без (not available)
+area = "kernel"
 tz = "graphs"
