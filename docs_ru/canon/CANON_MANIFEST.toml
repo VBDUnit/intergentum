@@ -77,7 +77,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "a9427cabcd2d262bcbe6748f05b3c256"
-"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "eb41b51711942326c4dcb9df896fb949"
+"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "f2ef978f37bc2b1f52c53f395623bd25"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "dc5250e93e86a05377e0031606c35968"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "50f43d07e30099962d1fe7782a7fc017"
@@ -1206,4 +1206,9 @@ files = 158
 [[history]]
 date = "2026-11-10"
 verdict = "v26.191: скачивание как браузер (решения владельца 07.11, 09.11, 10.11; код в main): net — шифры и ALPN клиента TLS, аргумент wire и соединение «как Chrome» либой chromewire, настройки [client].tls_ciphers/tls_alpn/wire; download — профиль заголовков, язык, referer, куки, страница проверки на робота, распаковка gzip/deflate/br, соединение [browser].connection; universal_access — аргумент language. Публичная функция net_chrome_version не внесена — на обсуждении"
+files = 158
+
+[[history]]
+date = "2026-11-10"
+verdict = "v26.192: распознаватель — изоляция сбоя (решение владельца 10.11, трасса shepherd, код в main): исключение губит только свой вызов или цепочку; граница сообщения — отметка и замечание автору; доклад ядру event_handler_error"
 files = 158

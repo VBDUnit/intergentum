@@ -75,6 +75,9 @@ class _Возврат(Exception):
 # Виды ошибок, которым исполнитель инструкции НЕ ставит номер строки (см. `Evaluator._exec`).
 _БЕЗ_СТРОКИ = frozenset((ErrorKind.BURNOUT, ErrorKind.INTERNAL))
 
+# Модули, имя которых язык разрешает сам, без `import` (`os` — при файлах скрипта).
+_ВСТРОЕННЫЕ_МОДУЛИ = frozenset(("math", "tre", "os"))
+
 
 def _присваиваемые_имена(тело):
     """Имена, которым присваивает тело функции, включая вложенные циклы и условия.
@@ -102,6 +105,12 @@ def _присваиваемые_имена(тело):
             elif isinstance(узел, ast.If):
                 обойти(узел.body)
                 обойти(узел.orelse or ())
+            elif isinstance(узел, ast.With):
+                # `with f() as x:` внутри функции делает `x` локальной — как в Python.
+                for элемент in узел.items:
+                    if элемент.target is not None:
+                        найденные.add(элемент.target.id)
+                обойти(узел.body)
     обойти(тело)
     return frozenset(найденные)
 
@@ -267,6 +276,16 @@ class Evaluator:
         self.предел_вывода = _вывод_модуль.БЕЗ_ПРЕДЕЛА
         # Куда лить по ходу. Ставит воркер; None — только копим (внутрипроцессный прогон).
         self.output_sink = None
+        # Файлы скрипта (флаг `script_files`): `DANGER_files.ФайлыПрогона` или None. Ставит
+        # `__run_internal`; None — `open` и `os` у скрипта не существуют.
+        self.script_fs = None
+        # Прозвища `import` (`from math import sqrt`, `import math as m`): имя → (модуль, член
+        # или None). Живут прогон, наружу не уезжают.
+        self._прозвища = {}
+        # Строка «import не нужен» — одна на прогон (ТЗ 4.5).
+        self._импорт_замечен = False
+        # Объекты, созданные хозяином на прогон, по имени типа (для модулей фасадов).
+        self._созданные_объекты = {}
         # Milieu — контекст, который получает каждый фасад: серотонин прогона и кортизол.
         # ТОТ ЖЕ объект для всех фасадов, иначе общий предел перестанет быть общим.
         self.milieu = milieu if milieu is not None else _milieu.Milieu(serotonin)
@@ -290,6 +309,8 @@ class Evaluator:
             ast.Assign: self._exec_assign, ast.AugAssign: self._exec_augassign,
             ast.If: self._exec_if, ast.While: self._exec_while, ast.For: self._exec_for,
             ast.Break: self._exec_break, ast.Continue: self._exec_continue, ast.Pass: self._exec_pass,
+            ast.With: self._exec_with,
+            ast.Import: self._exec_import, ast.ImportFrom: self._exec_import_from,
         }
 
     # ───────── вход ─────────
@@ -687,6 +708,18 @@ class Evaluator:
         if self.output_sink is not None:
             self.output_sink(данные)
 
+    def emit_library_note(self, текст):
+        """Строка в вывод скрипта ОТ БИБЛИОТЕКИ (ТЗ 4.5: «import не нужен»).
+
+        ⚠ Скрипт её не оплачивает и в его объём вывода она не входит: цена печати
+        прогрессивна по накопленному объёму (`оплатить_печать`), и строка, которую скрипт не
+        писал, удорожала бы ему каждую следующую печать. Короткая и одна на прогон — поэтому
+        и бесплатна, и вне предела вывода.
+        """
+        self.output.append(текст)
+        if self.output_sink is not None:
+            self.output_sink(текст.encode("utf-8", "replace"))
+
     def _кастомный_тип_виден(self, имя):
         """Объявлен ли фасад с таким типом НА ЭТОМ ПРОГОНЕ.
 
@@ -745,6 +778,166 @@ class Evaluator:
     def _exec_return(self, node):
         значение = self.eval_node(node.value) if node.value is not None else None
         raise _Возврат(значение)
+
+    # ───────── with (0.9.0) ─────────
+
+    def _закрыватель(self, значение, pos):
+        """Как закрыть значение на выходе из `with`, или отказ — значение не закрывается.
+
+        ⚠ Механизм НЕ ЗНАЕТ типы поимённо. Закрываемость объявляется в одном месте у каждого
+        вида значений:
+
+            файл скрипта      `DANGER_files.закрываемый` / `закрыть` — тот же путь, что
+                              `f.close()` из скрипта
+            объект фасада     освобождающий метод типа (`@typhon_release`) — тот же путь,
+                              что его вызов из скрипта (`DANGER_calls.вызвать_метод`),
+                              освобождение идемпотентно
+
+        Новый закрываемый вид встаёт сюда одной веткой, без правки остального `with`.
+
+        Вход проверяет и живость: `with f:` на закрытом файле в Python — `ValueError`, на
+        освобождённом объекте — тот же отказ, что любое обращение к нему.
+        """
+        from .values import DANGER_files as _файлы
+        from .values import DANGER_handles as _хэндлы
+        from .values import DANGER_calls as _вызовы
+        if _файлы.закрываемый(значение):
+            значение._открыт()
+            return lambda: _файлы.закрыть(self.serotonin, значение)
+        if _хэндлы.is_handle(значение) and self.type_registry is not None:
+            метод = self.type_registry.release_name_of(значение._type_name)
+            if метод is not None:
+                ops.truthiness(self.serotonin, значение, self.registry)   # мёртвый — отказ
+                return lambda: _вызовы.вызвать_метод(
+                    self.serotonin, self.registry, self.type_registry, значение, метод, [], {})
+        raise TyphonError(
+            ErrorKind.TYPE,
+            "'%s' object does not support the context manager protocol"
+            % ops.type_name(значение), pos)
+
+    def _exec_with(self, stmt):
+        """`with A as a, B:` — как `using` в C#: выход из блока закрывает объекты.
+
+        Входят слева направо, выходят справа налево. Выход — при обычном конце блока, при
+        `break`/`continue`/`return` изнутри и при `exit(...)`.
+
+        ⚠ НА ОШИБКЕ `with` НЕ ЗАКРЫВАЕТ. Ошибка заканчивает прогон (перехвата в языке нет), и
+        объекты закрывает снос прогона — реестр и файлы. Закрой мы здесь, закрытие могло бы
+        само упасть (выгорание: серотонин кончился ровно на этой ошибке) и подменить исходную
+        ошибку своей — автор увидел бы не ту причину. Снос закрывает без платы и без
+        исключений наружу.
+
+        Учёт: вход — единица и проверка закрываемости; выход — цена закрывающего метода.
+        """
+        вошедшие = []
+        ошибка = True
+        try:
+            for элемент in stmt.items:
+                значение = self.eval_node(элемент.expr)
+                закрыть = self._закрыватель(значение, элемент.pos)
+                self.serotonin.stress(1)                      # вход
+                вошедшие.append(закрыть)
+                if элемент.target is not None:
+                    self._assign_to(элемент.target, значение)
+            self._exec_block(stmt.body)
+            ошибка = False
+        except (_Break, _Continue, _Exit, _Возврат):
+            ошибка = False                                    # уход из блока — не ошибка
+            raise
+        finally:
+            if not ошибка:
+                for закрыть in reversed(вошедшие):
+                    закрыть()
+        return None
+
+    # ───────── import (0.9.0) ─────────
+
+    def _модули_прогона(self):
+        """Модули, доступные ЭТОМУ прогону: имя → значение (или пространство фасада).
+
+        Встроенные (`math`, `tre`), `os` и `os.path` при файлах скрипта, модули фасадов,
+        выданных прогону (`python_modules`). Фасад, не выданный прогону, сюда не попадает —
+        и неотличим от несуществующего модуля.
+        """
+        модули = {"math": builtins.get_module("math"), "tre": builtins.get_module("tre")}
+        if self.script_fs is not None:
+            модули["os"] = self.script_fs.os
+            модули["os.path"] = self.script_fs.os_path
+        for имя, пространство in self._модули_фасадов().items():
+            модули[имя] = пространство
+        return модули
+
+    def _модули_фасадов(self):
+        """Модули Python, которые заменяют фасады этого прогона: имя → `ПространствоФасада`."""
+        from .values import DANGER_imports as _импорт
+        return _импорт.модули_фасадов(self)
+
+    def _отметить_импорт(self, имя):
+        """Одна строка «import не нужен» в вывод скрипта на прогон (ТЗ 4.5). Не оплачивается
+        скриптом: её пишет библиотека."""
+        if self._импорт_замечен:
+            return
+        self._импорт_замечен = True
+        if len(имя) > 64:
+            имя = имя[:64] + "..."
+        self.emit_library_note(
+            "note: import is not needed here; %s is already available\n" % имя)
+
+    def _exec_import(self, node):
+        from .values import DANGER_imports as _импорт
+        модули = self._модули_прогона()
+        for полное, прозвище in node.names:
+            значение = _импорт.найти_модуль(self, модули, полное, node.pos)
+            self._отметить_импорт(полное)
+            if прозвище is not None:
+                self._связать_имя(прозвище, значение)
+                continue
+            # `import os.path` — как в Python, связывает ПЕРВЫЙ компонент.
+            голова = полное.split(".", 1)[0]
+            if голова in _ВСТРОЕННЫЕ_МОДУЛИ:
+                # Имя встроенного модуля уже доступно — связывать нечего. Но импорт, как в
+                # Python, ПЕРЕВЯЗЫВАЕТ имя: переменная `math = 5` до него уходит, и `math`
+                # снова модуль.
+                self._прозвища.pop(голова, None)
+                self.names.pop(голова, None)
+            elif голова in модули:
+                # Модуль фасада (`import docx`): имени в языке нет, его связывает импорт.
+                self._связать_имя(голова, модули[голова])
+            else:
+                # `import a.b`, где есть только `a.b`: в Python голова — пакет. Здесь пакета
+                # как значения нет, и честнее сказать это, чем связать что-то не то.
+                _импорт.нет_модуля(self, модули, голова, node.pos)
+        return None
+
+    def _exec_import_from(self, node):
+        from .values import DANGER_imports as _импорт
+        if node.level:
+            # Относительный импорт — как модуль, которого нет (ТЗ 4.2).
+            _импорт.нет_модуля(self, self._модули_прогона(), "." * node.level + node.module,
+                               node.pos)
+        модули = self._модули_прогона()
+        модуль = _импорт.найти_модуль(self, модули, node.module, node.pos)
+        if node.names and node.names[0][0] == "*":
+            _импорт.отказ_звёздочке(self, модуль, node.module, node.pos)
+        self._отметить_импорт(node.module)
+        for имя, прозвище in node.names:
+            вид, что = _импорт.член_модуля(self, модуль, node.module, имя, node.pos)
+            куда = прозвище if прозвище is not None else имя
+            if вид == "функция":
+                self._прозвища[куда] = (модуль, имя)
+                # Переменная с тем же именем выиграла бы у прозвища (порядок в `_name`):
+                # импорт, как в Python, ПЕРЕВЯЗЫВАЕТ имя — прежняя переменная уходит.
+                self.names.pop(куда, None)
+            else:
+                self._связать_имя(куда, что)
+        return None
+
+    def _связать_имя(self, имя, значение):
+        """Связать имя на верхнем уровне. Прозвище функции с тем же именем снимается."""
+        self.serotonin.stress(1)
+        self.serotonin.stress(len(имя))
+        self._прозвища.pop(имя, None)
+        self.names[имя] = значение
 
     def _exec_global(self, node):
         if self._frame is None:
@@ -841,6 +1034,23 @@ class Evaluator:
             if node.id in self.input_reads:
                 self.input_reads[node.id] += 1      # обращение к входной переменной (учёт доступа)
             return self.names[node.id]
+        # ⚠ ФАЙЛЫ СКРИПТА (флаг `script_files`). Без флага — ни одной из этих веток, и `os` с
+        # `open` дают прежние отказы, побайтно как в 0.8.1.
+        if self.script_fs is not None:
+            if node.id == "os":
+                self.serotonin.stress(1)
+                return self.script_fs.os
+            if node.id == "open":
+                raise TyphonError(
+                    ErrorKind.PYTHON_MISMATCH,
+                    "`open` is a built-in function, not a value: it can only be called, "
+                    "`open(...)`. %s" % _ПРИПИСКА, node.pos, mismatch="func-as-value")
+        # ⚠ ПРОЗВИЩЕ ФУНКЦИИ (`from math import sqrt`) без вызова — тот же отказ, что у
+        # `math.sqrt` без вызова: функция не значение. Переменная с тем же именем выше по
+        # порядку уже выиграла — как в Python, присваивание делает имя переменной.
+        прозвище = self._прозвища.get(node.id)
+        if прозвище is not None:
+            ops._член_как_значение(прозвище[0], прозвище[1])
         module = builtins.get_module(node.id)       # модули-пространства (re) доступны без import
         if module is not None:
             return module
@@ -1127,6 +1337,29 @@ class Evaluator:
                 "`%s` is a type, not a constructor: scripts do not create package objects. "
                 "Objects of this type are provided ready-made -- use the one you were "
                 "given. %s" % (name, _ПРИПИСКА), name_node.pos)
+        # ⚠ ПРОЗВИЩЕ ФУНКЦИИ МОДУЛЯ: `sqrt(2)` после `from math import sqrt` значит ровно
+        # `math.sqrt(2)` — тот же путь разрешения метода, та же цена.
+        прозвище = self._прозвища.get(name)
+        if прозвище is not None:
+            модуль, член = прозвище
+            method = ops.resolve_method(self.serotonin, модуль, член,
+                                        self.registry, self.type_registry)
+            args = [self.eval_node(a) for a in arg_nodes]
+            kwargs = {}
+            for kw in kw_nodes:
+                kwargs[kw.arg] = self.eval_node(kw.value)
+            self.serotonin.stress(len(args))
+            self.serotonin.stress(len(kwargs))
+            return method(self.serotonin, args, kwargs)
+        if name == "open" and self.script_fs is not None:
+            from .values import DANGER_files as _файлы
+            args = [self.eval_node(a) for a in arg_nodes]
+            kwargs = {}
+            for kw in kw_nodes:
+                kwargs[kw.arg] = self.eval_node(kw.value)
+            self.serotonin.stress(len(args))
+            self.serotonin.stress(len(kwargs))
+            return _файлы.открыть(self.script_fs, self.serotonin, args, kwargs)
         if not builtins.is_builtin(name):
             _имя_не_найдено(name, name_node.pos)
         args = [self.eval_node(a) for a in arg_nodes]
@@ -1375,7 +1608,7 @@ def _собрать_fs(serotonin, options):
     путь_ядра = options.get("core_module")
     правила = options.get("fs_rules")
     if not путь_ядра or not правила:
-        return None
+        return None, None
 
     # Загрузчик — воркерный файл (`external-environment`): загружается лениво, только когда
     # прогону действительно нужна файловая система.
@@ -1411,7 +1644,21 @@ def _собрать_fs(serotonin, options):
                         deny_symlinks=options.get("deny_symlinks", True),
                         deny_multilink=options.get("deny_multilink", True))
         собрать_milieu = _loader.взять_milieu_fs(путь_ядра)
-        return собрать_milieu(core=слой).sfs
+        sfs_фасадов = собрать_milieu(core=слой).sfs
+        sfs_скрипта = None
+        if options.get("script_files"):
+            # ⚠ ФАЙЛЫ СКРИПТА — через ТОТ ЖЕ слой правил, что у фасадов: своей нормализации,
+            # своих прав и своего доступа к диску у скрипта нет, обхода не появляется.
+            #
+            # Своя оболочка (`SafeFileSystem`) — ради организма: работа скрипта с файлами
+            # обязана тратить СЕРОТОНИН ПРОГОНА, а не отдельный счётчик оболочки (иначе
+            # чтение файлов шло бы мимо запаса скрипта — та самая «забыл протянуть
+            # существо»). Кортизола у этой оболочки нет: прочитанное сразу становится
+            # строкой языка, и его объём оплачен серотонином побайтно ДО чтения.
+            from .values import DANGER_files as _файлы
+            sfs_скрипта = собрать_milieu(core=слой,
+                                         organism=_файлы.ОрганизмСкрипта(serotonin)).sfs
+        return sfs_фасадов, sfs_скрипта
     except TyphonError:
         raise
     except Exception as e:                                       # noqa: BLE001
@@ -1473,9 +1720,10 @@ def __run_internal(source, serotonin, inputs=None, creates=None, options=None,
     options = options or {}
     множитель = options.get("multiplier", 1.0)
     потолок = options.get("cortisol_cap")
+    sfs_фасадов, sfs_скрипта = _собрать_fs(serotonin, options)
     milieu = _milieu.Milieu(serotonin,
                             cortisol_cap=_потолок_кортизола(потолок, множитель),
-                            sfs=_собрать_fs(serotonin, options))
+                            sfs=sfs_фасадов)
 
     # ⚠ ВИДИМОСТЬ ТИПОВ: разворачиваем объявленные пакеты в множество их типов.
     #
@@ -1489,13 +1737,36 @@ def __run_internal(source, serotonin, inputs=None, creates=None, options=None,
     # ⚠ Куда лить печать по ходу. Ставит воркер (у него есть stderr); при внутрипроцессном
     # прогоне None — тогда вывод только копится в результате.
     ev.output_sink = output_sink
+    # ⚠ Файлы скрипта: None, когда флаг `script_files` выключен или файловой системы у
+    # прогона нет. Тогда `open` и `os` для скрипта не существуют (прежний отказ).
+    if sfs_скрипта is not None:
+        from .values import DANGER_files as _файлы
+        ev.script_fs = _файлы.ФайлыПрогона(sfs_скрипта, options.get("fs_base"))
+    else:
+        ev.script_fs = None
     try:
+        # ⚠ Два выданных прогону фасада, заявивших один модуль Python, — ошибка настройки
+        # хоста: неясно, чей `Image` найдёт `from PIL import Image`. До старта скрипта.
+        from .values import DANGER_imports as _импорт
+        конфликт = _импорт.конфликт_модулей(ev.type_registry, allowed)
+        if конфликт is not None:
+            raise TyphonError(
+                ErrorKind.HOST_SETUP, _factory.ПАКЕТ_НЕ_ЗАГРУЖЕН, None,
+                debug="модуль Python %r заявлен двумя фасадами этого прогона: %s и %s. "
+                      "Выдайте прогону один из них" % конфликт)
         if creates:
             # ФАБРИКА РАБОТАЕТ ДО ЗАПУСКА КОДА и до импорта входов: если хоть один тип не
             # зарегистрирован, скрипт не должен стартовать вовсе. Лучше не начать, чем
             # упасть на середине с половиной обещанных возможностей.
-            ev.names.update(_factory.create_instances(
-                serotonin, creates, ev.type_registry, ev.registry, milieu))
+            созданные = _factory.create_instances(
+                serotonin, creates, ev.type_registry, ev.registry, milieu)
+            ev.names.update(созданные)
+            # Объекты точек входа ПО ИМЕНИ ТИПА — для `import` модулей фасадов: хозяин
+            # вправе назвать объект как угодно, а тип у него один.
+            from .values import DANGER_handles as _хэндлы
+            for объект in созданные.values():
+                if _хэндлы.is_handle(объект):
+                    ev._созданные_объекты.setdefault(объект._type_name, объект)
         if inputs is not None:
             memo = {}                                  # ОДНА память тождеств на все входы: общий объект,
             for name, value in inputs.items():         # пришедший в нескольких входах, остаётся общим (как и на выходе)
@@ -1561,5 +1832,10 @@ def __run_internal(source, serotonin, inputs=None, creates=None, options=None,
         except Exception as e:
             # Всё прочее — уборка не удалась, и воркер обязан узнать.
             _отметить_грязный_снос("%s: %s" % (type(e).__name__, e))
+        # ⚠ ФАЙЛЫ СКРИПТА — после реестра и при ЛЮБОМ исходе. Незакрытый файл держал бы
+        # дескриптор ОС в долгоживущем воркере до чужого прогона. Без платы: закрыть обязаны
+        # даже на выгоревшем серотонине, и закрытие само исключений наружу не бросает.
+        if ev.script_fs is not None:
+            ev.script_fs.закрыть_всё()
         # Соль — поле реестра прогона и уходит вместе с ним: забывать её отдельно не нужно,
         # унаследовать её следующему прогону не от кого.

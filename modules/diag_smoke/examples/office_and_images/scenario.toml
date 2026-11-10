@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Смоук: агент сам пишет скрипты run_python (Word, Excel, PowerPoint, картинка, текстовый файл — пакеты Documents и
+# Pillow, файлы из скрипта) и строки run_shell_command (convert, qrencode), как это делает модель; файлы ложатся в
+# рабочую папку копии. Решение владельца 10.11: проверить TyphonHeavy, SafeShell и картинки сквозным прогоном.
+name = "office_and_images"
+title = "Office documents and pictures through run_python and run_shell_command"
+timeout_sec = 600
+
+[root]
+kind = "agent"
+role = "worker"
+
+[expect]
+files = ["smoke.docx", "smoke.xlsx", "smoke.pptx", "smoke_py.png", "notes.txt", "smoke_shell.png", "qr.png"]
+last_answer_contains = "SMOKE DONE"

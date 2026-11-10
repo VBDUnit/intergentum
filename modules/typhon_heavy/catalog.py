@@ -131,5 +131,5 @@ async def rebuild():
     for _module, folder, _files in folders:
         lib.allow_facade_directory(folder)
     records = await lib.catalog_async(paths) if paths else {}
-    state.LANGUAGE_PROMPT = lib.get_language_prompt()
+    state.LANGUAGE_PROMPTS = {files: lib.get_language_prompt({'script_files': files}) for files in (False, True)}
     state.CATALOG = compose(folders, records)

@@ -59,7 +59,10 @@ FIXED = {
     'package_line': {'ru': '- {name}: {description}', 'en': '- {name}: {description}'},
     'package_name_line': {'ru': '- {name}', 'en': '- {name}'},
     'package_source': {'ru': '- {name} (модуль {module}): {description}', 'en': '- {name} (module {module}): {description}'},
-    'no_packages': {'ru': 'Пакетов нет: скрипт может только вычислять.', 'en': 'No packages: scripts can only compute.'},
+    'no_packages': {'ru': 'Пакеты ещё не подключены: их может дать навык (load_skill). До тех пор скрипт может только '
+                             'вычислять.',
+                     'en': 'No packages are connected yet: a skill may bring them (load_skill). Until then scripts can only '
+                           'compute.'},
     'catalog_not_ready': {'ru': 'Каталог пакетов ещё собирается — повтори позже.',
                           'en': 'The package catalog is still being built — try again later.'},
     'no_section': {'ru': 'в пакете «{name}» нет раздела «{section}»; разделы: {known}',
@@ -84,6 +87,7 @@ KIND_TEXTS = {
     'key': 'a missing dictionary key',
     'zero_division': 'division by zero',
     'python_mismatch': 'a Python construct that is forbidden here',
+    'file': 'a file operation failed (no such file, a folder, or no access) — check the path, e.g. with os.path.exists',
 }
 GENERIC_KIND = 'a runtime error'
 
@@ -91,10 +95,10 @@ GENERIC_KIND = 'a runtime error'
 MISMATCH_TEXTS = {
     'lambda': 'there is no `lambda` — declare a top-level `def` and call it by name',
     'class': 'there are no classes — use a dict for fields or a tuple',
-    'import': 'there is no `import`: `math` and `tre` are already there, libraries come through packages',
+    'import': 'this module is not available here: `math`, `tre` and the declared packages are already there without import',
     'try': 'there is no exception handling — check the condition first (`if k in d:`)',
     'raise': 'there is no `raise` — `exit(value)` stops with a message',
-    'with': 'there is no `with` — there are no resources to close in a block here',
+    'with': 'this object does not support `with` — use it without the block',
     'yield': 'there are no generators — build a list or a comprehension',
     'genexpr': 'there are no generator expressions — use a list comprehension `[...]`',
     'async': 'there is no `async`/`await` — write plain sequential code',

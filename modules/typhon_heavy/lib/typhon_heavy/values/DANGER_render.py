@@ -729,6 +729,10 @@ def to_text(serotonin, value, level=0):
     rm = _math.render(value)
     if rm is not None:
         return _stress(serotonin, rm)
+    from . import DANGER_files as _files
+    rf = _files.render(value)
+    if rf is not None:
+        return _stress(serotonin, rf)
     from . import DANGER_handles as _handles
     rh = _handles.render(value)   # ⚠ ОТСЮДА В РЕЕСТР НЕ ЛЕЗТЬ: МЁРТВЫЙ хэндл обязан печататься.
     if rh is not None:            # Проверка живости здесь сломала бы диагностику ровно тогда, когда
