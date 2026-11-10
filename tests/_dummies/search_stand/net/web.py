@@ -9,11 +9,14 @@
 PAGES = {}
 #: Запросы по порядку: `(метод, адрес, заголовки)`.
 REQUESTS = []
+#: Аргумент `wire` каждого запроса по порядку.
+WIRES = []
 
 
 def reset():
     PAGES.clear()
     REQUESTS.clear()
+    WIRES.clear()
 
 
 def page(url, body, status=200, headers=None):

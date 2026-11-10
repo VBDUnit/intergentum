@@ -24,7 +24,7 @@ from modules.inference.build import request as request_builder
 from modules.inference.build import sampling
 from modules.inference.conversion import prepare
 from modules.inference.metrics import bank
-from modules.inference.pipeline import gate, phase, reasoning_tags, retry, sources
+from modules.inference.pipeline import gate, phase, reasoning_tags, retry, slots, sources
 from modules.inference.pipeline.answer import AnswerWriter
 from modules.inference.providers import manager, selection
 from modules.inference.providers.families import base as families
@@ -111,7 +111,14 @@ async def _generate(ctx, agent_id, failed_at):
     attempt = 0
     while True:
         provider, model = candidates[position]
-        failure = await _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at if attempt == 0 else None)
+        slot = await slots.take(ctx, agent_id, provider)
+        if slot is slots.GONE:
+            return None
+        try:
+            failure = await _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at if attempt == 0 else None)
+        finally:
+            if slot is not None:
+                slot.release()                           # место — на попытку: пауза перед повтором его не держит
         if failure is None:
             return None
         kind, error, message_id, anchor = failure
@@ -121,6 +128,7 @@ async def _generate(ctx, agent_id, failed_at):
             continue                                     # пара помечена: следующая попытка — тулы текстом
         if kind in retry.FINAL:
             _refused(ctx, agent_id, provider, model, kind, error)
+            phase.set_failure(ctx, agent_id, kind, provider.name, model, attempt + 1, _detail(error))
             return anchor
         if generation.retry_policy == POLICY_LEAVE:
             return anchor
@@ -128,6 +136,7 @@ async def _generate(ctx, agent_id, failed_at):
                                                    and position + 1 >= len(candidates))
         if last:
             _exhausted(ctx, agent_id, provider, kind, attempt + 1)
+            phase.set_failure(ctx, agent_id, kind, provider.name, model, attempt + 1, _detail(error))
             return anchor
         if message_id is not None and generation.half_answer_on_retry == HALF_DROP \
                 and generation.retry_policy != POLICY_CONTINUATION and ctx.kernel_activity_exists_atomic(agent_id):
@@ -148,31 +157,41 @@ def _backoff(ctx, base, attempt):
     return base * (2 ** attempt) * spread
 
 
+def _detail(error):
+    """Ответ мира для следа провала: тело ошибки провайдера, иначе текст исключения."""
+    return getattr(error, 'body', '') or f'{type(error).__name__}: {error}'
+
+
 def _refused(ctx, agent_id, provider, model, kind, error):
-    """Запрос отвергнут окончательно: оповещение по виду; сведения поставщика о моделях устарели — переспросить
-    перед следующей генерацией (окно могли сменить перезагрузкой модели, ТЗ 2.2д §7 п.2)."""
+    """Запрос отвергнут окончательно: оповещение по виду — ERROR с id агента (генерация оставлена, решение владельца
+    10.11); сведения поставщика о моделях устарели — переспросить перед следующей генерацией (окно могли сменить
+    перезагрузкой модели, ТЗ 2.2д §7 п.2)."""
     selection.forget(provider)
     body = getattr(error, 'body', '')
+    who = f'агент {agent_id.value}'
     if kind == retry.KIND_TEMPLATE:
-        ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.template_error',
-                                 f'ошибка рендера шаблона на стороне движка: {provider.name}/{model}; {body}')
+        ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.template_error',
+                                 f'ошибка рендера шаблона на стороне движка: {provider.name}/{model}; {body} ({who})')
     elif kind == retry.KIND_BODY:
-        ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.stream_body_error',
-                                 f'событие ошибки в теле потока: {provider.name}/{model}; {body}')
+        ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.stream_body_error',
+                                 f'событие ошибки в теле потока: {provider.name}/{model}; {body} ({who})')
     else:
-        ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.request_rejected',
-                                 f'запрос отвергнут: {provider.name}/{model}, HTTP {getattr(error, "status", "?")}; {body}')
+        ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.request_rejected',
+                                 f'запрос отвергнут: {provider.name}/{model}, HTTP {getattr(error, "status", "?")}; '
+                                 f'{body} ({who})')
 
 
 def _exhausted(ctx, agent_id, provider, kind, attempts):
     if kind == retry.KIND_UNREACHABLE:
         ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.provider_unreachable',
                                  f'инференс не настроен: провайдер «{provider.name}» не отвечает ({provider.base_url}) '
-                                 f'после {attempts} попыток; запустите LM Studio или выберите провайдера')
+                                 f'после {attempts} попыток; запустите LM Studio или выберите провайдера '
+                                 f'(агент {agent_id.value})')
     elif kind == retry.KIND_THROTTLED:
         bank.cool(ctx, provider.name, state.SETTINGS.generation.cooling_sec)
         ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.provider_cooling',
-                                 f'провайдер «{provider.name}» остывает после {attempts} ответов 429')
+                                 f'провайдер «{provider.name}» остывает после {attempts} ответов 429 '
+                                 f'(агент {agent_id.value})')
     else:
         ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.retry_exhausted',
                                  f'генерация оставлена с ошибкой: провайдер «{provider.name}», попыток {attempts} '
@@ -302,7 +321,10 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
         _closed(ctx, agent_id, stamp, passport, context_tokens, interrupted=False)
         events.publish(ctx, events.AFTER_RECEIVE_COMPLETED, {**common, 'message_id': writer.message_id,
                                                              'usage': passport})
-        return None if received else (KIND_EMPTY, None, None, anchor)
+        if received:
+            phase.clear_failure(ctx, agent_id)           # удалась — следа прошлого провала нет
+            return None
+        return KIND_EMPTY, None, None, anchor
     except OSError as error:
         kind = retry.classify(error, quirks)
         if writer.received:

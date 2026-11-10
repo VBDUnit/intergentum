@@ -63,6 +63,12 @@ inline_threshold_bytes = 1048576
 #@ default = []
 extra_dirs = []
 
+[scripts]
+#@ title = { ru = "Файлы из скрипта", en = "Files from the script" }
+#@ help = { ru = "Скрипт сам открывает файлы (open, with, os, os.path) — только в папках, которые ему разрешены: /mnt/feed, /mnt/temp, /mnt/results, папки шрифтов и пути аргумента paths. Выключено — файлы только через методы пакетов.", en = "The script opens files itself (open, with, os, os.path) — only in the folders it is allowed: /mnt/feed, /mnt/temp, /mnt/results, the font folders and the paths argument. Off — files only through package methods." }
+#@ default = true
+files = true
+
 [prompt]
 #@ title = { ru = "Порог сворачивания описаний пакетов, токенов", en = "Package description folding threshold, tokens" }
 #@ help = { ru = "Больше порога — в описание тула идут только имена пакетов, подробности через describe_package.", en = "Above the threshold the tool description carries package names only; details through describe_package." }

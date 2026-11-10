@@ -11,6 +11,7 @@
     multiplier, cortisol_cap               гормоны
     facade_module, core_module             что подгрузить
     fs_rules, fs_base, deny_*              файловый доступ
+    script_files                           файловые операции из самого скрипта
     DANGER_run_in_current_process          режим
 
 **Список растёт.** Обработчик запросов ядра — четырнадцатый. Каждый новый — правка в трёх
@@ -50,7 +51,7 @@ def проверить_параметры(source=None, serotonin=None, inputs=No
                         multiplier=None, cortisol_cap=None, facade_module=None,
                         core_module=None, fs_rules=None, fs_base=None,
                         on_core_request=None, run_in_current_process=False, timeout=None,
-                        on_output=None, без_исходника=False):
+                        on_output=None, без_исходника=False, script_files=False):
     """Проверить параметры прогона. ОДНА функция для `run`, `run_async` и объекта.
 
     Было: объект и `run` проверяли каждый своё. `serotonin=0` и `multiplier=0` `run`
@@ -181,6 +182,15 @@ def проверить_параметры(source=None, serotonin=None, inputs=No
                 "ЯДРА, и без ядра спрашивать некому")
         if not callable(on_core_request):
             raise ValueError("on_core_request — функция или корутина bytes -> bytes")
+    if not isinstance(script_files, bool):
+        raise ValueError("script_files — True или False, получено %r" % (script_files,))
+    if script_files and core_module is None:
+        # ⚠ Флаг не создаёт файловую систему, а только открывает скрипту ту, что задана.
+        # Без неё молча выключить флаг значило бы оставить хоста в уверенности, что файлы
+        # у скрипта есть, а агента — с описанием языка, обещающим `open`, который откажет.
+        raise ValueError(
+            "script_files=True, а файловой системы прогона нет: скрипту нечего открывать. "
+            "Флаг работает вместе с core_module, fs_rules и fs_base")
     return пути
 
 
@@ -205,17 +215,18 @@ class TyphonHeavyRunParameters(object):
     __slots__ = ("source", "serotonin", "inputs", "values", "multiplier", "cortisol_cap",
                  "facade_module", "core_module", "fs_rules", "fs_base",
                  "deny_symlinks", "deny_multilink", "on_core_request",
-                 "run_in_current_process", "timeout")
+                 "run_in_current_process", "timeout", "script_files")
 
     _ПОЛЯ = ("source", "serotonin", "inputs", "values", "multiplier", "cortisol_cap",
              "facade_module", "core_module", "fs_rules", "fs_base",
              "deny_symlinks", "deny_multilink", "on_core_request",
-             "run_in_current_process", "timeout")
+             "run_in_current_process", "timeout", "script_files")
 
     def __init__(self, source=None, serotonin=None, inputs=None, values=None,
                  multiplier=None, cortisol_cap=None, facade_module=None, core_module=None,
                  fs_rules=None, fs_base=None, deny_symlinks=True, deny_multilink=True,
-                 on_core_request=None, run_in_current_process=False, timeout=None):
+                 on_core_request=None, run_in_current_process=False, timeout=None,
+                 script_files=False):
         object.__setattr__(self, "source", source)
         object.__setattr__(self, "serotonin", serotonin)
         object.__setattr__(self, "inputs", inputs)
@@ -236,6 +247,9 @@ class TyphonHeavyRunParameters(object):
         # которому нужен быстрый отказ (интерактивный запрос) или наоборот долгая обработка
         # (пачка файлов), не мог сказать этого вовсе.
         object.__setattr__(self, "timeout", timeout)
+        # Скрипту можно работать с файлами (`open`, `os`) — в пределах правил прогона. Без
+        # приведения к bool: проверка ниже отвергнет не-bool, а не поймёт его по-своему.
+        object.__setattr__(self, "script_files", script_files)
         self._проверить()
 
     # ───────────────────────── неизменяемость ─────────────────────────
@@ -292,7 +306,7 @@ class TyphonHeavyRunParameters(object):
             fs_rules=self.fs_rules, fs_base=self.fs_base,
             on_core_request=self.on_core_request,
             run_in_current_process=self.run_in_current_process, timeout=self.timeout,
-            без_исходника=True)
+            без_исходника=True, script_files=self.script_files)
         # ⚠ Порядок путей СОХРАНЯЕТСЯ: он определяет порядок в промпте, а модель читает
         # сверху вниз и первой должна видеть точку входа.
         object.__setattr__(self, "facade_module", пути)

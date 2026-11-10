@@ -35,6 +35,8 @@ class Provider:
     default_model: str
     streaming: bool
     economy: int | None             # не задан — умолчание по размещению (`[metrics].economy_default_*`)
+    #: Сколько генераций разом к провайдеру; `0` — без предела (`pipeline/slots.py`).
+    max_parallel: int
     sampling: dict
     extra: dict
 
@@ -72,6 +74,21 @@ async def token_async(ctx, provider):
     return value if found and isinstance(value, str) else ''
 
 
+#: Предел одновременных генераций, когда оператор его не задал (решение владельца 10.11, трасса `stable`): локальный
+#: движок считает на железе этой машины, и разом пущенные генерации делят его память — четыре запроса к модели 27B
+#: уронили LM Studio; облачному провайдеру железо не наше — без предела (`0`).
+PARALLEL_BY_PLACEMENT = {'local': 1, PLACEMENT_CLOUD: 0}
+
+
+def _max_parallel(name, section):
+    value = section.max_parallel
+    if value is None:
+        return PARALLEL_BY_PLACEMENT.get(section.placement, 0)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f'провайдер «{name}»: max_parallel — целое ≥ 0 (0 — без предела), получено {value!r}')
+    return value
+
+
 class ProviderManager:
     def __init__(self, settings, ctx):
         self._providers = {}
@@ -84,7 +101,8 @@ class ProviderManager:
                 base_url=section.base_url, section=name, plain_token=section.token,
                 token_set=token_set(ctx, name, section.token), enabled=section.enabled, advertise=section.advertise,
                 models=tuple(section.models), default_model=section.default_model, streaming=section.streaming,
-                economy=section.economy, sampling=dict(section.sampling), extra=dict(section.extra))
+                economy=section.economy, max_parallel=_max_parallel(name, section),
+                sampling=dict(section.sampling), extra=dict(section.extra))
         self.default = settings.default_provider.casefold() if settings.default_provider else ''
 
     def get(self, name):

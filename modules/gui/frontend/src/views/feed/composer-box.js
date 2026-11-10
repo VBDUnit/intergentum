@@ -38,7 +38,7 @@ function reasonRef(r) {
 const SEND_INSET = 24;                    // полоса справа под стрелку «отправить» (с отступом поля — те же 34 px, что раньше)
 const DELIVERED_MS = 2500;
 // фаза генерации агента → текст строки ожидания (receiving не нужен: пошли токены — ожидание кончилось)
-const WAIT_TEXTS = { preparing: 'phasePreparing', sending: 'phaseSendingModel', prefill: 'phasePrefill', waiting_retry: 'phaseRetry' };   // «Доставлено» без ожидания ответа (адресат — не агент) — столько висит строка
+const WAIT_TEXTS = { queued: 'phaseQueued', preparing: 'phasePreparing', sending: 'phaseSendingModel', prefill: 'phasePrefill', waiting_retry: 'phaseRetry' };   // «Доставлено» без ожидания ответа (адресат — не агент) — столько висит строка
 
 /* host — куда встать; send(чанки) → Promise<{status, reason, text}>; uploads — мешок (uploads.js);
    onState() — сменилось «занято ли поле» (busy(): фокус, черновик, отправка, надпись) — место показа решает, прятать ли;

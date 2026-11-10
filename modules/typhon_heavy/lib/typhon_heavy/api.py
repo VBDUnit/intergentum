@@ -636,6 +636,7 @@ _УМОЛЧАНИЯ = {
     "cortisol_cap": None, "facade_module": None, "core_module": None, "fs_rules": None,
     "fs_base": None, "deny_symlinks": True, "deny_multilink": True,
     "on_core_request": None, "timeout": None, "run_in_current_process": False,
+    "script_files": False,
 }
 
 
@@ -674,13 +675,16 @@ def _подготовить(поля, on_output=None):
         core_module=поля["core_module"], fs_rules=поля["fs_rules"],
         fs_base=поля["fs_base"], on_core_request=поля["on_core_request"],
         run_in_current_process=поля["run_in_current_process"], timeout=поля["timeout"],
-        on_output=on_output)
+        on_output=on_output, script_files=поля["script_files"])
     входы, создания = _разобрать_значения(поля["values"], поля["inputs"])
     параметры = _собрать_параметры(поля["multiplier"], поля["cortisol_cap"], пути,
                                    поля["run_in_current_process"])
     параметры.update(_собрать_параметры_фс(поля["core_module"], поля["fs_rules"],
                                            поля["fs_base"], поля["deny_symlinks"],
                                            поля["deny_multilink"]))
+    if поля["script_files"]:
+        # Едет в кадре только включённым: выключенный флаг — прежний кадр байт в байт.
+        параметры["script_files"] = True
     запас = _умножить_запас(поля["serotonin"], поля["multiplier"])
     check_serotonin_transportable(запас)
     return запас, входы, создания, параметры
@@ -714,7 +718,8 @@ def _прогнать_в_текущем(source, запас, входы, созд
 def run(source, serotonin=None, inputs=None, DANGER_run_in_current_process=False,
         values=None, multiplier=None, cortisol_cap=None, facade_module=None,
         core_module=None, fs_rules=None, fs_base=None,
-        deny_symlinks=True, deny_multilink=True, on_core_request=None, timeout=None):
+        deny_symlinks=True, deny_multilink=True, on_core_request=None, timeout=None,
+        script_files=False):
     """Запустить исходник Typhon. По умолчанию — в ОТДЕЛЬНОМ процессе (рубеж изоляции).
 
     `serotonin` — запас (целое от 0 до 2³²−1); `inputs` — словарь входных данных;
@@ -722,6 +727,8 @@ def run(source, serotonin=None, inputs=None, DANGER_run_in_current_process=False
     `multiplier` — рычаг вызывающего: поднимает И запас серотонина, И потолок кортизола;
     `cortisol_cap` — потолок памяти прогона в байтах;
     `facade_module` — путь к файлу с фасадами (воркер загрузит его сам);
+    `script_files=True` — у скрипта есть `open` и модуль `os`, в пределах правил прогона;
+    только вместе с `core_module`, `fs_rules`, `fs_base`;
     `DANGER_run_in_current_process=True` — гнать в текущем процессе, без изоляции.
 
     Вместо россыпи можно передать один `TyphonHeavyRunParameters`. Проверка у обоих путей
@@ -732,7 +739,7 @@ def run(source, serotonin=None, inputs=None, DANGER_run_in_current_process=False
         cortisol_cap=cortisol_cap, facade_module=facade_module, core_module=core_module,
         fs_rules=fs_rules, fs_base=fs_base, deny_symlinks=deny_symlinks,
         deny_multilink=deny_multilink, on_core_request=on_core_request, timeout=timeout,
-        run_in_current_process=DANGER_run_in_current_process))
+        run_in_current_process=DANGER_run_in_current_process, script_files=script_files))
     запас, входы, создания, параметры = _подготовить(поля)
     if поля["run_in_current_process"]:
         # Внутрипроцессный путь цикла не трогает — сторож здесь не нужен.
@@ -747,7 +754,7 @@ def run(source, serotonin=None, inputs=None, DANGER_run_in_current_process=False
 async def run_async(source, serotonin=None, inputs=None, values=None, multiplier=None,
                     cortisol_cap=None, facade_module=None, core_module=None,
                     fs_rules=None, fs_base=None, deny_symlinks=True, deny_multilink=True,
-                    on_core_request=None, timeout=None, on_output=None):
+                    on_core_request=None, timeout=None, on_output=None, script_files=False):
     """Асинхронный запуск в отдельном процессе. Принимает те же параметры, что `run`, и
     объект `TyphonHeavyRunParameters`.
 
@@ -773,7 +780,7 @@ async def run_async(source, serotonin=None, inputs=None, values=None, multiplier
         cortisol_cap=cortisol_cap, facade_module=facade_module, core_module=core_module,
         fs_rules=fs_rules, fs_base=fs_base, deny_symlinks=deny_symlinks,
         deny_multilink=deny_multilink, on_core_request=on_core_request, timeout=timeout,
-        run_in_current_process=False))
+        run_in_current_process=False, script_files=script_files))
     if поля["run_in_current_process"]:
         raise ValueError(
             "run_async: запуск в текущем процессе не имеет смысла в асинхронном вызове — "
@@ -827,8 +834,13 @@ async def analyze_async(source, serotonin):
 _TYPE_REGISTRY = _facade.TypeRegistry()
 
 
-def get_language_prompt():
+def get_language_prompt(params=None):
     """Описание ЯЗЫКА для языковой модели: что вообще можно вызвать.
+
+    `params` (0.9.0) — ТЕ ЖЕ параметры, что у запуска: `TyphonHeavyRunParameters` или словарь
+    тех же полей. Из них берётся `script_files`: описание прогона с файлами говорит про
+    `open`, `os` и раздел FILES, без них — «no open()». Одно поле одного объекта, поэтому
+    описание и прогон разойтись не могут. Без параметров — как прогон без файлов.
 
     ⚠ **Списки собираются из тех же белых списков, по которым язык решает, что существует**
     (`builtins._REGISTRY`, `builtins._MODULES`, диспетчеры модулей). Поэтому промпт не может
@@ -840,12 +852,18 @@ def get_language_prompt():
     получается вчетверо длиннее.
     """
     from . import language_prompt as _lang
-    return _lang.build()
+    return _lang.build(params)
 
 
-def get_language_and_facades_prompt(only=None, budget=None, groups=None,
+def get_language_and_facades_prompt(params=None, only=None, budget=None, groups=None,
                                     comparisons=False):
     """Язык, потом фасады — основной сценарий для хоста.
+
+    `params` (0.9.0) — параметры запуска, как у `get_language_prompt`.
+
+    ⚠ СОВМЕСТИМОСТЬ: до 0.9.0 первым позиционным был `only` (`..._prompt("Pillow")`). Строка
+    или список первым аргументом по-прежнему значат `only`: параметры запуска — это
+    `TyphonHeavyRunParameters` или словарь, перепутать их со списком имён нельзя.
 
     `only` — те же имена библиотек или типов, что у `get_facades_prompt`.
 
@@ -853,11 +871,16 @@ def get_language_and_facades_prompt(only=None, budget=None, groups=None,
     среде пользуются. Обратный порядок повторил бы исходную ошибку — читатель успевает
     составить представление о языке по описанию библиотеки прежде, чем доберётся до правды.
     """
+    if isinstance(params, (str, list, tuple)):
+        if only is not None:
+            raise ValueError("only передан дважды: первым аргументом и по имени")
+        params, only = None, params
+    язык = get_language_prompt(params)
     фасады = get_facades_prompt(only, budget=budget, groups=groups, comparisons=comparisons)
     # Фасадов нет — только язык, без разделителя, за которым ничего не стоит.
     if not фасады:
-        return get_language_prompt()
-    return get_language_prompt() + "\n\n---\n\n" + фасады
+        return язык
+    return язык + "\n\n---\n\n" + фасады
 
 
 def get_facades_prompt(only=None, budget=None, groups=None, comparisons=False):

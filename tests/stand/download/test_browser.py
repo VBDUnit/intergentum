@@ -34,23 +34,22 @@ class HeadersTest(BrowserCase):
         self.assertEqual(names, [name for name in PROFILE_ORDER if name in headers], 'порядок профиля')
         self.assertNotIn('Cookie', headers, 'кук нет — заголовка нет')
         self.assertNotIn('Referer', headers, 'адрес «набран руками» — без Referer')
-        self.assertIn('Chrome/142.0.0.0', headers['User-Agent'])
-        self.assertNotIn('download', headers['User-Agent'].lower(), 'клиент себя не называет')
-        self.assertIn('"Google Chrome";v="142"', headers['sec-ch-ua'])
+        for name in ('sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform', 'User-Agent'):
+            self.assertEqual(headers[name], '', f'{name}: место заголовка «кто я» — значение ставит net')
         self.assertEqual(headers['Sec-Fetch-Site'], 'none')
         self.assertEqual((headers['Sec-Fetch-Mode'], headers['Sec-Fetch-Dest']), ('navigate', 'document'))
-        self.assertEqual(headers['Accept-Encoding'], 'gzip, deflate')
+        self.assertEqual(headers['Accept-Encoding'], 'gzip, deflate, br')
+        self.assertEqual(self.net.WIRES, ['chrome'], 'скачивание ходит соединением «как Chrome»')
         self.assert_no_warnings(self.kernel)
 
-    async def test_profile_follows_the_machine_and_the_setting(self):
+    async def test_profile_is_the_setting(self):
         self.serve(data=b'x', type='text/plain')
-        self.state.SETTINGS.browser.profile = 'chrome_macos'
+        self.state.SETTINGS.browser.profiles['mine'] = type(self.state.SETTINGS.browser.profiles['chrome'])(
+            headers=[['User-Agent', ''], ['Accept', '*/*'], ['X-Mine', '1']])
+        self.state.SETTINGS.browser.profile = 'mine'
         await self.inline()
-        self.assertEqual(self.gets()[0]['sec-ch-ua-platform'], '"macOS"')
-        self.assertIn('Macintosh', self.gets()[0]['User-Agent'])
-        self.state.SETTINGS.browser.chrome_version = 150
-        await self.inline()
-        self.assertIn('Chrome/150.0.0.0', self.gets()[1]['User-Agent'])
+        self.assertEqual(list(self.gets()[0]), ['User-Agent', 'Accept', 'X-Mine'])
+        self.assertEqual(self.net.WIRES, ['chrome'])
 
     async def test_sec_fetch_site_along_redirects_and_referer_stays(self):
         self.serve('https://example.test/a', redirect='https://example.test/b')

@@ -67,8 +67,16 @@ HTML-выдача без JavaScript (`https://html.duckduckgo.com/html/?q=…`),
 (`result--ad`, ссылки `y.js`) пропускаем. Пустая выдача — `div.no-results`. Подозрение на робота — страница-заглушка
 с формой проверки (`anomaly-modal`, `challenge-form`, фраза «bots use DuckDuckGo too») или ответ 202/403/429:
 это отказ, не пустой список. Переадресации HTTP (301/302/303/307/308) HTTP-акт не проходит — проходим сами, не больше
-`ctx.http.max_redirects`; переход не на http(s) — отказ."""
+`ctx.http.max_redirects`; переход не на http(s) — отказ.
+
+Соединение (решение владельца 10.11, трасса warbler: страница выдачи отдавала капчу клиенту с самоназванием
+программы, а тот же адрес, открытый соединением «как Chrome», — выдачу): по умолчанию `[providers.duckduckgo].wire =
+"chrome"` — акт `net` идёт соединением с отпечатком Chrome и сам ставит заголовки «кто я» (`User-Agent`, `sec-ch-ua*`);
+провайдер отмечает только их места (пустые значения) и говорит остальное, как браузер, открывший страницу. Тело
+сжатием `gzip`/`deflate` просим, как браузер, и распаковываем сами (`zlib` stdlib: наружу не ходит). `stdlib` —
+прежний путь: обычное соединение и самоназвание `[http].user_agent`."""
 import html.parser
+import zlib
 
 #: Принимает только текст (картинку DuckDuckGo в запросе не понимает) — так и объявлено.
 accepts = ('text/plain',)
@@ -88,6 +96,18 @@ SAFE_LEVELS = {'strict': '1', 'moderate': '-1', 'off': '-2'}
 #: Символы, которые в адресе формы идут как есть (RFC 3986 «unreserved»); пробел — `+` (application/x-www-form-urlencoded).
 _UNRESERVED = frozenset('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~')
 _HEX = '0123456789abcdefABCDEF'
+#: Соединение «как Chrome» (аргумент `wire` HTTP-акта `net`): «кто я» ставит `net`, здесь — только места.
+CHROME = 'chrome'
+WIRES = ('chrome', 'stdlib')
+#: Заголовки перехода Chrome на страницу выдачи — в его порядке; пустое значение — место заголовка «кто я».
+CHROME_HEADERS = (('sec-ch-ua', ''), ('sec-ch-ua-mobile', ''), ('sec-ch-ua-platform', ''),
+                  ('Upgrade-Insecure-Requests', '1'), ('User-Agent', ''),
+                  ('Accept', 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,'
+                             '*/*;q=0.8,application/signed-exchange;v=b3;q=0.7'),
+                  ('Sec-Fetch-Site', 'none'), ('Sec-Fetch-Mode', 'navigate'), ('Sec-Fetch-User', '?1'),
+                  ('Sec-Fetch-Dest', 'document'), ('Accept-Encoding', 'gzip, deflate'))
+#: Потолок распакованной страницы выдачи, байт: выдача — сотни килобайт; больше — не выдача, а бомба.
+MAX_PAGE = 8 << 20
 
 
 async def search(ctx, query):
@@ -110,9 +130,18 @@ async def search(ctx, query):
     url = endpoint + ('&' if '?' in endpoint else '?') + _form(fields)
 
     # Шаг 3. Запрос актом. Заголовки — секретный аргумент акта (здесь секретов нет, но у провайдера с ключом API
-    # ключ шёл бы именно сюда). Сжатие тела не просим: HTTP-акт тело не распаковывает.
-    headers = {'User-Agent': ctx.http.user_agent, 'Accept': 'text/html', 'Accept-Encoding': 'identity'}
-    response = await _get(ctx, url, headers)
+    # ключ шёл бы именно сюда). Соединение — `wire` своей секции: «как Chrome» — заголовки браузера (места «кто я»
+    # пустые: их ставит `net`), обычное — самоназвание программы и тело без сжатия.
+    wire = ctx.settings.get('wire') or CHROME
+    if wire not in WIRES:
+        raise ctx.refused(f'[providers.duckduckgo].wire is one of {WIRES}, got {wire!r}')
+    if wire == CHROME:
+        headers = dict(CHROME_HEADERS)
+        headers['Accept-Language'] = _accept_language(query.params.get('lang'))
+    else:
+        headers = {'User-Agent': ctx.http.user_agent, 'Accept': 'text/html', 'Accept-Encoding': 'identity'}
+    response = await _get(ctx, url, headers, wire)
+    response['body'] = _unpacked(ctx, response)
 
     # Шаг 4. Ответ: заглушка «робот» — отказ; иной не-200 — отказ с кодом; 200 — разбор.
     page = _decode(response)
@@ -146,10 +175,44 @@ async def search(ctx, query):
     return items
 
 
-async def _get(ctx, url, headers):
+def _accept_language(lang):
+    """`Accept-Language` браузера: язык запроса (`ru`, `de-ch`) первым, затем язык без региона и английский, веса по
+    убыванию; нет языка — английский."""
+    if not isinstance(lang, str) or not lang.strip() or not all(ch.isalnum() or ch in '-_' for ch in lang.strip()):
+        lang = 'en-US'
+    tag = lang.strip().replace('_', '-')
+    tags = [tag]
+    for extra in (tag.split('-')[0].lower(), 'en-US', 'en'):
+        if extra.lower() not in (known.lower() for known in tags):
+            tags.append(extra)
+    return ','.join([tags[0]] + [f'{name};q={max(1, 9 - index) / 10:.1f}' for index, name in enumerate(tags[1:])])
+
+
+def _unpacked(ctx, response):
+    """Тело без сжатия передачи (`gzip`/`deflate` — просили сами; HTTP-акт тело не распаковывает). Битое — отказ."""
+    encoding = response['headers'].get('content-encoding', '').strip().lower()
+    body = response['body']
+    if encoding in ('', 'identity'):
+        return body
+    if encoding not in ('gzip', 'x-gzip', 'deflate'):
+        raise ctx.refused(f'DuckDuckGo sent the page compressed with {encoding!r}, which was not asked for')
+    engines = (16 + zlib.MAX_WBITS,) if encoding != 'deflate' else (zlib.MAX_WBITS, -zlib.MAX_WBITS)
+    for wbits in engines:
+        engine = zlib.decompressobj(wbits)
+        try:
+            out = engine.decompress(body, MAX_PAGE)
+        except zlib.error:
+            continue
+        if engine.unconsumed_tail:
+            raise ctx.refused(f'the DuckDuckGo page unpacks to more than {MAX_PAGE} bytes')
+        return out
+    raise ctx.refused('the DuckDuckGo page is compressed but does not unpack')
+
+
+async def _get(ctx, url, headers, wire):
     """GET с переадресациями: HTTP-акт их не проходит (арх net §10), проходим сами, не больше `max_redirects`."""
     for _hop in range(ctx.http.max_redirects + 1):
-        response = await ctx.run_act_async(HTTP_REQUEST, 'GET', url, headers)
+        response = await ctx.run_act_async(HTTP_REQUEST, 'GET', url, headers, b'', None, None, None, wire)
         if response['status'] not in REDIRECTS:
             return response
         location = response['headers'].get('location')

@@ -193,3 +193,16 @@ class DefaultHost(HostMethods):
 
     def make_lock(self):
         return asyncio.Lock()
+
+    # ── машина ──
+
+    def path_style(self):
+        # Дверь по умолчанию — внешняя среда: ей ОС спрашивать можно.
+        return os.name == "nt"
+
+    def os_text_encodings(self):
+        import locale
+
+        кодировки = ["mbcs", "oem"] if os.name == "nt" else []
+        кодировки.append(locale.getpreferredencoding(False))
+        return tuple(кодировки)

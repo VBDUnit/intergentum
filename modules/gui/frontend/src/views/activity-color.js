@@ -25,12 +25,12 @@
    } */
 
 import { Theme } from '../core/theme.js';
-import { KIND } from '../world/world.js';
+import { KIND, AF } from '../world/world.js';
 import { pickColor, readStored, screen, hslHue, oklchToHex, L_THEME, L_MID } from './color-pick.js';
 
 export { META_COLOR } from './color-pick.js';
 
-const KIND_TOOL = KIND.TOOL, KIND_ROOM = KIND.ROOM;
+const KIND_TOOL = KIND.TOOL, KIND_ROOM = KIND.ROOM, KIND_AGENT = KIND.AGENT;
 const GHOSTS = 4096;
 
 export function createActivityColors(mirror) {
@@ -56,13 +56,25 @@ export function createActivityColors(mirror) {
     return e;
   }
   const isGui = (a) => A.kind[a] === KIND_TOOL && A.toolName[a] === 'launch_gui' && A.owner[a] === 'gui';
+  // предок для цвета агента — ближайший живой агент вверх по цепочке эмиттеров; тулы (create_agent, обёртки, в том
+  // числе уже ушедшие — узелки), комнаты и GUI между ними пропускаются: агент, созданный кнопкой окна, — верхний
+  // (братья ему — другие верхние), созданный агентом — в его тонах (владелец, 10.11.2026). У зеркала родословной
+  // нет — только эмиттеры (узелки ушедших держат свой слот, пока их не отпустит граф).
+  function agentParent(a) {
+    let e = A.emitter[a];
+    for (let k = 0; k < 64 && e >= 0 && A.present[e]; k++) {
+      if (A.kind[e] === KIND_AGENT && (A.flags[e] & AF.ALIVE) !== 0) return e;
+      e = A.emitter[e];
+    }
+    return -1;
+  }
 
   function compute(a, depth) {
     const id = A.id[a];
     const have = cols.get(id);
     if (have) return have;
     const nature = natureOf(a);
-    const p = depth < 64 ? parentSlot(a) : -1;
+    const p = depth < 64 ? (nature === 'agent' ? agentParent(a) : parentSlot(a)) : -1;
     const pc = p >= 0 ? compute(p, depth + 1) : null;
     const pid = p >= 0 ? A.id[p] : '';
     // подобранный — всегда (и при мете: «вернуть общее» вернёт тот же цвет); держится, пока предок не сменил цвет

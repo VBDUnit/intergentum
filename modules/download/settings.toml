@@ -98,64 +98,23 @@ max_redirects = 5
 #@ help = { ru = "Модуль говорит с сайтами, как обычный Chrome на компьютере: те же заголовки в том же порядке, куки, сжатие. Сайты с защитой от роботов реже режут такой запрос.", en = "The module talks to sites like an ordinary Chrome on a computer: the same headers in the same order, cookies, compression. Sites protected against robots cut such a request less often." }
 [browser]
 #@ title = { ru = "Профиль", en = "Profile" }
-#@ help = { ru = "Имя профиля из списка ниже; auto — Chrome для ОС этой машины.", en = "A profile name from the list below; auto — Chrome for this machine's OS." }
-#@ default = "auto"
-profile = "auto"
-#@ title = { ru = "Версия Chrome", en = "Chrome version" }
-#@ help = { ru = "Главный номер версии Chrome в заголовках. Держите близким к текущей версии Chrome (chrome://version): слишком старая версия — тоже признак робота.", en = "The major Chrome version in the headers. Keep it close to the current Chrome version (chrome://version): a too old version is a robot sign too." }
-#@ default = 142
-chrome_version = 142
+#@ help = { ru = "Имя профиля заголовков из списка ниже.", en = "A header profile name from the list below." }
+#@ default = "chrome"
+profile = "chrome"
 #@ title = { ru = "Язык", en = "Language" }
 #@ help = { ru = "Язык, на котором просить страницы (Accept-Language): system — язык системы; иначе тег языка (en, en-GB, de) или готовое значение заголовка. Агент может попросить другой язык аргументом language.", en = "The language to ask pages in (Accept-Language): system — the system language; otherwise a language tag (en, en-GB, de) or a ready header value. The agent can ask for another language with the language argument." }
 #@ default = "system"
 language = "system"
 
-#@ title = { ru = "Chrome на Windows", en = "Chrome on Windows" }
-[browser.profiles.chrome_windows]
+#@ title = { ru = "Chrome", en = "Chrome" }
+#@ help = { ru = "Заголовки перехода Chrome в его порядке. Пустое значение у User-Agent и sec-ch-ua* — место заголовка: значение ставит соединение net из профиля Chrome, которым оно представляется (версия и платформа — одна правда с отпечатком).", en = "Chrome's navigation headers in its order. An empty value at User-Agent and sec-ch-ua* marks the header's place: the value is set by the net connection from the Chrome profile it presents (version and platform are one truth with the fingerprint)." }
+[browser.profiles.chrome]
 headers = [
-    ["sec-ch-ua", "\"Chromium\";v=\"{chrome}\", \"Google Chrome\";v=\"{chrome}\", \"Not_A Brand\";v=\"99\""],
-    ["sec-ch-ua-mobile", "?0"],
-    ["sec-ch-ua-platform", "\"Windows\""],
+    ["sec-ch-ua", ""],
+    ["sec-ch-ua-mobile", ""],
+    ["sec-ch-ua-platform", ""],
     ["Upgrade-Insecure-Requests", "1"],
-    ["User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{chrome}.0.0.0 Safari/537.36"],
-    ["Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"],
-    ["Sec-Fetch-Site", "{sec_fetch_site}"],
-    ["Sec-Fetch-Mode", "navigate"],
-    ["Sec-Fetch-User", "?1"],
-    ["Sec-Fetch-Dest", "document"],
-    ["Referer", "{referer}"],
-    ["Accept-Encoding", "{accept_encoding}"],
-    ["Accept-Language", "{accept_language}"],
-    ["Cookie", "{cookie}"],
-]
-
-#@ title = { ru = "Chrome на macOS", en = "Chrome on macOS" }
-[browser.profiles.chrome_macos]
-headers = [
-    ["sec-ch-ua", "\"Chromium\";v=\"{chrome}\", \"Google Chrome\";v=\"{chrome}\", \"Not_A Brand\";v=\"99\""],
-    ["sec-ch-ua-mobile", "?0"],
-    ["sec-ch-ua-platform", "\"macOS\""],
-    ["Upgrade-Insecure-Requests", "1"],
-    ["User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{chrome}.0.0.0 Safari/537.36"],
-    ["Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"],
-    ["Sec-Fetch-Site", "{sec_fetch_site}"],
-    ["Sec-Fetch-Mode", "navigate"],
-    ["Sec-Fetch-User", "?1"],
-    ["Sec-Fetch-Dest", "document"],
-    ["Referer", "{referer}"],
-    ["Accept-Encoding", "{accept_encoding}"],
-    ["Accept-Language", "{accept_language}"],
-    ["Cookie", "{cookie}"],
-]
-
-#@ title = { ru = "Chrome на Linux", en = "Chrome on Linux" }
-[browser.profiles.chrome_linux]
-headers = [
-    ["sec-ch-ua", "\"Chromium\";v=\"{chrome}\", \"Google Chrome\";v=\"{chrome}\", \"Not_A Brand\";v=\"99\""],
-    ["sec-ch-ua-mobile", "?0"],
-    ["sec-ch-ua-platform", "\"Linux\""],
-    ["Upgrade-Insecure-Requests", "1"],
-    ["User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{chrome}.0.0.0 Safari/537.36"],
+    ["User-Agent", ""],
     ["Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"],
     ["Sec-Fetch-Site", "{sec_fetch_site}"],
     ["Sec-Fetch-Mode", "navigate"],

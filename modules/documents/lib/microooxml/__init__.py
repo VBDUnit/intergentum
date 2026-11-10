@@ -170,6 +170,146 @@ class Limits:
 
 DEFAULT = Limits()
 
+# ---- core_warn ----
+class Warn(object):
+    """Одно предупреждение: код, где (часть пакета, место) и что."""
+
+    __slots__ = ("code", "part", "ref", "message", "count")
+
+    def __init__(self, code, part=None, ref=None, message=""):
+        self.code = code          # см. коды ниже
+        self.part = part          # часть пакета / формат
+        self.ref = ref            # ячейка, фигура, элемент
+        self.message = message
+        self.count = 1            # сколько раз встретилось (объединение)
+
+    def __str__(self):
+        loc = " ".join(x for x in (self.part, self.ref) if x)
+        text = "[%s] %s%s" % (self.code, (loc + ": ") if loc else "",
+                              self.message)
+        if self.count > 1:
+            text += " (повторяется %d раз)" % self.count
+        return text
+
+    def __repr__(self):
+        return "Warn(%s)" % self
+
+
+# Коды — перечисление, а не свободный текст: по ним проверяют, что множество
+# предупреждений документа не выросло, и по ним вызывающий решает, что делать.
+MALFORMED = "MALFORMED"              # фрагмент не разобран / исправлен на ходу
+UNSUPPORTED = "UNSUPPORTED"          # возможность не реализована
+IGNORED = "IGNORED"                  # указанное во входе не подействовало
+                                     # (свойство не выражается в формате)
+APPROXIMATED = "APPROXIMATED"        # сделано приближённо (осознанно)
+FONT_SUBSTITUTED = "FONT_SUBSTITUTED"
+NO_CACHED_VALUE = "NO_CACHED_VALUE"  # формула без сохранённого значения
+BUDGET = "BUDGET"                    # не доделано из-за лимита
+MISSING_PART = "MISSING_PART"        # часть пакета не найдена
+MISSING_LIBRARY = "MISSING_LIBRARY"  # нужна опциональная либа, её нет
+
+#: Режимы объединения ОДИНАКОВЫХ предупреждений (одинаковое = совпадают
+#: код, часть, ссылка и текст; повтор -> счётчик «повторяется N раз»):
+#:   "none"      — не объединять вообще;
+#:   "adjacent"  — объединять одинаковое, идущее ПОДРЯД;
+#:   "unordered" — как adjacent + одинаковое по ВСЕМУ отчёту, если порядок
+#:                 не важен (код из ORDER_FREE_CODES);
+#:   "always"    — одинаковое по всему отчёту всегда.
+MERGE_MODES = ("none", "adjacent", "unordered", "always")
+#: По умолчанию — "unordered": свойства документа (замена шрифта, нет
+#: библиотеки, неподдерживаемое, приближённое, не подействовавшее)
+#: сворачиваются по всему документу, а предупреждения С МЕСТОМ (битый
+#: фрагмент, пропавшая часть) остаются на своих местах и склеиваются лишь
+#: подряд — иначе пропадает, где именно беда.
+MERGE_DEFAULT = "unordered"
+#: Коды, у которых порядок в отчёте не важен: это свойства документа, а не
+#: конкретного места.
+ORDER_FREE_CODES = frozenset((FONT_SUBSTITUTED, MISSING_LIBRARY, UNSUPPORTED,
+                              APPROXIMATED, IGNORED))
+#: Грубая пугливая оценка живой памяти одной записи сверх её текста (§4).
+_WARN_BYTES = 256
+
+
+class Warnings(object):
+    """Сборщик предупреждений.
+
+    НИЧЕГО не отбрасывается: повторы объединяются по режиму merge
+    (MERGE_MODES) со счётчиком. Каждое add — операция существа (пол);
+    каждая НОВАЯ запись — кортизол за свой размер: потоп предупреждений —
+    стена гормонов (различимая паника), не тихая обрезка. parent — сборщик
+    выше (канал документа): каждая запись уходит и туда.
+    """
+
+    __slots__ = ("items", "merge", "parent", "_org", "_index")
+
+    #: Чтение уже оплаченных записей (каждая оплачена в add).
+    _VEG_EXEMPT = {"as_strings": "выдача записей, оплаченных в add",
+                   "codes": "выдача кодов записей, оплаченных в add"}
+
+    def __init__(self, org, merge=None, parent=None):
+        if merge is None:
+            merge = MERGE_DEFAULT
+        if merge not in MERGE_MODES:
+            raise ValueError("warnings merge: %r (expected one of %s)"
+                             % (merge, ", ".join(MERGE_MODES)))
+        self.items = []
+        self.merge = merge
+        self.parent = parent
+        self._org = org
+        self._index = {}                  # ключ -> запись (для глобальных)
+
+    def add(self, code, part=None, ref=None, message=""):
+        org = self._org
+        org.stress(1)
+        if self.parent is not None:
+            self.parent.add(code, part, ref, message)
+        key = (code, part, ref, message)
+        mode = self.merge
+        glob = mode == "always" or (mode == "unordered"
+                                    and code in ORDER_FREE_CODES)
+        if glob:
+            hit = self._index.get(key)
+            if hit is not None:
+                hit.count += 1
+                return
+        elif mode != "none" and self.items:
+            last = self.items[-1]
+            if (last.code, last.part, last.ref, last.message) == key:
+                last.count += 1
+                return
+        # Новая запись — кортизол за её размер ДО создания (§16).
+        org.charge(_WARN_BYTES + len(message or "") + len(str(ref or ""))
+                   + len(str(part or "")))
+        entry = Warn(code, part, ref, message)
+        self.items.append(entry)
+        if glob:
+            self._index[key] = entry
+
+    def failed(self, exc, part=None, ref=None, what=""):
+        """Записать пойманное исключение вместо молчаливого пропуска."""
+        self.add(MALFORMED, part, ref,
+                 "%s: %s: %s" % (what or "разбор", type(exc).__name__, exc))
+
+    def codes(self):
+        return sorted({w.code for w in self.items})
+
+    def __len__(self):
+        return len(self.items)
+
+    def __iter__(self):
+        return iter(self.items)
+
+    def as_strings(self):
+        return [str(w) for w in self.items]
+
+
+def warnings_of(org):
+    """Канал документа по существу: Budget или обёртка с `.budget`
+    (RenderOrg, существо microimg). Одно место, где канал находится."""
+    budget = getattr(org, "budget", org)
+    budget.stress(1)
+    return budget.warnings
+
 # ---- core_budget ----
 _PEN_SCALE = 1000          # масштаб fixed-point для штрафа вложенности
 _PEN_CAP = 10 ** 15        # потолок штрафа, чтобы целое не разрослось
@@ -221,7 +361,7 @@ class Budget:
 
     __slots__ = ("_ticks", "_ceil", "_live", "_peak",
                  "_num", "_den", "_pstack", "_nfloor",
-                 "_opcount", "_pgate", "_ppow", "_pden")
+                 "_opcount", "_pgate", "_ppow", "_pden", "_warnings")
 
     def __init__(self, limits, serotonin_mult=None):
         # серотонин: ПЛОСКАЯ база x множитель. От размера входа НЕ зависит -
@@ -249,6 +389,16 @@ class Budget:
         self._pgate = int(limits.persist_gate)
         self._ppow = int(limits.persist_pow)
         self._pden = self._pgate ** self._ppow   # (N/гейт)^p = N^p // гейт^p
+        self._warnings = None
+
+    @property
+    def warnings(self):
+        """Канал предупреждений документа (core_warn): одно существо — один
+        документ — один канал на все операции с ним. Рождается при первой
+        записи или чтении."""
+        if self._warnings is None:
+            self._warnings = Warnings(self)
+        return self._warnings
 
     # -------------------- серотонин --------------------
     def stress(self, n):
@@ -1932,6 +2082,17 @@ class Document(object):
         return self._content().iter_blocks(self)
 
     @property
+    def warnings(self):
+        """Предупреждения документа (core_warn.Warnings: итерация по Warn с
+        полями code, part, ref, message, count; str(w) — «[КОД] где: что»).
+        ОДИН канал на все операции с документом и все форматы: создание
+        (свойство, не выразимое в формате, — IGNORED), отрисовка (замена
+        шрифта, нет microimg, битый фрагмент), правка. Пополняется по мере
+        работы с документом: страница, которую ещё не рисовали, о себе
+        ещё не сообщила."""
+        return self.organism.warnings
+
+    @property
     def info(self):
         """Дешёвые сведения о документе без полного извлечения (формат,
         примерный объём, есть ли медиа) — если поставщик содержимого умеет."""
@@ -2534,7 +2695,7 @@ _KEYWORDS = {
     "vertical-align": ("top", "middle", "bottom"),
     "border-style": ("none", "solid", "dashed", "dotted", "dashdot"),
     "display": ("block", "inline", "none"),
-    "white-space": ("normal", "nowrap"),
+    "white-space": ("normal", "nowrap", "pre"),
     "-x-shrink-to-fit": ("true", "false"),
     "-x-locked": ("true", "false"),
     "-x-hidden": ("true", "false"),
@@ -2565,7 +2726,7 @@ PROPS = {
     "width":            (_BLOCK, _T_LEN),
     "height":           (_BLOCK, _T_LEN),
     "background":       (_BLOCK, _T_COLOR),
-    "text-indent":      (_BLOCK, _T_LEN),
+    "text-indent":      (_INHERIT, _T_LEN),     # CSS 2.1 §16.1: наследуется
     "position":         (_BLOCK, _T_KW),
     "top":              (_BLOCK, _T_LEN),
     "left":             (_BLOCK, _T_LEN),
@@ -2585,7 +2746,7 @@ PROPS = {
     "transform":        (_BLOCK, _T_RAW),    # "rotate(15deg)"
     "opacity":          (_BLOCK, _T_NUM),
     "display":          (_BLOCK, _T_KW),
-    "white-space":      (_BLOCK, _T_KW),
+    "white-space":      (_INHERIT, _T_KW),      # CSS 2.1 §16.6: наследуется
     # --- только xlsx (-x-): тип ячейки, формат, узор, диагональ, защита.
     # Значения — сырьё, интерпретирует xlsx-бэкенд (этап 7).
     "-x-type":            (_BLOCK, _T_RAW),   # text|number|date|bool
@@ -2744,13 +2905,18 @@ def collapse_white_space(pieces):
     return out
 
 
-def parse_declarations(text, budget, strict=True):
+def parse_declarations(text, budget, strict=True, rejected=None):
     """'prop: value; prop: value' -> dict свойство->разобранное значение.
     Общий разбор для инлайнового style="" и тела правила в <style>.
 
     strict=True (умолчание, как исторически): неизвестное свойство -> паника.
     strict=False: неизвестное молча игнорируется — щадящий режим OOXML-бэкендов
-    для ввода от ЛЛМ (см. §5.5 плана)."""
+    для ввода от ЛЛМ (см. §5.5 плана).
+    rejected — список: объявление, которое не разобралось (неизвестное
+    свойство, неверное значение, нет «:»), не роняет разбор и не теряется
+    молча, а попадает сюда парой (свойство, причина) — как в CSS, где
+    неверное объявление пропускается (CSS 2.1 §4.2), но вызывающий о нём
+    сообщает (канал предупреждений)."""
     budget.stress(1)
     out = {}
     if not text:
@@ -2761,6 +2927,9 @@ def parse_declarations(text, budget, strict=True):
         if not chunk:
             continue
         if ":" not in chunk:
+            if rejected is not None:
+                rejected.append((chunk[:40], "not a declaration"))
+                continue
             raise MalformedError("bad declaration: %r" % chunk)
         name, _, val = chunk.partition(":")
         name = name.strip().lower()
@@ -2768,10 +2937,20 @@ def parse_declarations(text, budget, strict=True):
         targets = _SHORTHAND.get(name, (name,))
         for t in targets:
             if t not in PROPS:
+                if rejected is not None:
+                    rejected.append((name, "unknown property"))
+                    break
                 if strict:
                     raise UnsupportedError("unknown style property: %r" % name)
                 continue
-            out[t] = _parse_value(t, val, budget)
+            if rejected is None:
+                out[t] = _parse_value(t, val, budget)
+                continue
+            try:
+                out[t] = _parse_value(t, val, budget)
+            except (MalformedError, UnsupportedError) as e:
+                rejected.append((name, "bad value: %s" % e))
+                break
     return out
 
 
@@ -2838,10 +3017,16 @@ def inherited_subset(computed):
             if k in PROPS and PROPS[k][0] is _INHERIT}
 
 
-def resolve_node_style(node, parent_inherited, sheet, tag_defaults, budget):
+def resolve_node_style(node, parent_inherited, sheet, tag_defaults, budget,
+                       rejected=None):
     """Вычислить стиль одного элемента по порядку перекрытия (spec §5.2):
     наследованное_от_родителя < дефолт-тега < правило-по-тегу <
-    правило-по-классу < инлайновый style. Возвращает computed dict."""
+    правило-по-классу < инлайновый style. Возвращает computed dict.
+
+    Значения — ВЫЧИСЛЕННЫЕ (CSS 2.1 §6.1.2): font-size в em/% — от кегля
+    родителя, прочие длины в em — от своего кегля; наследник получает
+    абсолютное значение (прежде вниз шло «2em» и пересчитывалось у каждого
+    потомка заново). rejected — см. parse_declarations."""
     budget.stress(1)
     by_tag, by_class = sheet
     computed = dict(parent_inherited)         # старт: что натекло сверху
@@ -2862,14 +3047,46 @@ def resolve_node_style(node, parent_inherited, sheet, tag_defaults, budget):
     # 4) инлайновый style=""
     inline = node.attrs.get("style")
     if inline:
-        computed.update(parse_declarations(inline, budget))
+        computed.update(parse_declarations(inline, budget,
+                                           rejected=rejected))
+    _absolute_lengths(computed, parent_inherited.get("font-size"))
     return computed
 
 
-def resolve_tree(root, sheet, tag_defaults, budget, root_inherited=None):
+#: Длины, которые в em считаются от СВОЕГО кегля (CSS 2.1 §4.3.2).
+_EM_OWN = ("margin-top", "margin-right", "margin-bottom", "margin-left",
+           "padding-top", "padding-right", "padding-bottom", "padding-left",
+           "text-indent", "letter-spacing")
+
+
+def _absolute_lengths(computed, parent_size):
+    """em и % -> pt в вычисленном стиле (на месте). Кегль родителя нет —
+    относительный кегль остаётся как есть (опоры нет)."""
+    size = computed.get("font-size")
+    if size is not None and size.is_relative() and size.unit in ("em", "%"):
+        if parent_size is None or parent_size.is_relative():
+            return
+        base = parent_size.to_pt()
+        computed["font-size"] = Length(
+            size.value * base * (0.01 if size.unit == "%" else 1.0), "pt")
+        size = computed["font-size"]
+    if size is None or size.is_relative():
+        return
+    em = size.to_pt()
+    for key in _EM_OWN:
+        v = computed.get(key)
+        if v is not None and getattr(v, "unit", None) == "em":
+            computed[key] = Length(v.value * em, "pt")
+
+
+def resolve_tree(root, sheet, tag_defaults, budget, root_inherited=None,
+                 report=None):
     """Обойти дерево, проставить каждому element .computed. Наследуемые свойства
     текут вниз; блочные — нет (сбрасываются к дефолту тега на каждом узле).
-    Пишет computed в атрибут узла через словарь styles: {id(node): computed}."""
+    Пишет computed в атрибут узла через словарь styles: {id(node): computed}.
+
+    report(node, свойство, причина) — объявление style="", которое не
+    разобралось: при report разбор мягкий (как CSS), иначе — строгий."""
     budget.stress(1)
     styles = {}
     base = dict(root_inherited or {})
@@ -2878,8 +3095,11 @@ def resolve_tree(root, sheet, tag_defaults, budget, root_inherited=None):
         if node.is_text():
             return
         budget.stress(1)
+        bad = [] if report is not None else None
         computed = resolve_node_style(node, parent_inherited, sheet,
-                                      tag_defaults, budget)
+                                      tag_defaults, budget, bad)
+        for name, why in bad or ():
+            report(node, name, why)
         styles[id(node)] = computed
         child_inherited = inherited_subset(computed)
         for ch in node.children:
@@ -3103,6 +3323,776 @@ def form_table(node, budget):
         former.group(tfoot)
     return grid
 
+# ---- ir_boxes ----
+# --------------------------------------------------------------------------
+# Роли тегов (HTML: WHATWG §15.3 «Rendering», стиль по умолчанию)
+# --------------------------------------------------------------------------
+#: Блочные элементы потока (display: block / list-item).
+BLOCK_TAGS = frozenset((
+    "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li",
+    "blockquote", "pre", "section", "article", "main", "header", "footer",
+    "nav", "aside", "figure", "figcaption", "address", "html", "body",
+    "document", "center", "dl", "dt", "dd", "details", "summary", "form",
+    "fieldset", "hgroup", "search"))
+#: Строчные элементы (display: inline) — их текст идёт в абзац.
+INLINE_TAGS = frozenset((
+    "span", "b", "strong", "i", "em", "u", "ins", "s", "del", "strike",
+    "code", "kbd", "samp", "var", "tt", "a", "abbr", "cite", "q", "dfn",
+    "small", "big", "mark", "sub", "sup", "time", "data", "font", "label",
+    "bdi", "bdo", "wbr", "br", "img", "page", "nobr"))
+#: Метаданные — не содержимое.
+META_TAGS = frozenset(("head", "title", "meta", "link", "script", "style",
+                       "template", "noscript"))
+HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
+
+#: Стиль тегов по умолчанию (WHATWG §15.3.2–15.3.8): то, что в браузере
+#: даёт сам тег. Писатель дополняет своим (профиль ГОСТ, стили заголовков).
+TAG_DEFAULTS = {
+    "b": {"font-weight": "bold"}, "strong": {"font-weight": "bold"},
+    "i": {"font-style": "italic"}, "em": {"font-style": "italic"},
+    "cite": {"font-style": "italic"}, "var": {"font-style": "italic"},
+    "dfn": {"font-style": "italic"},
+    "u": {"text-decoration": "underline"},
+    "ins": {"text-decoration": "underline"},
+    "s": {"text-decoration": "line-through"},
+    "del": {"text-decoration": "line-through"},
+    "strike": {"text-decoration": "line-through"},
+    "code": {"font-family": "monospace"}, "kbd": {"font-family": "monospace"},
+    "samp": {"font-family": "monospace"}, "tt": {"font-family": "monospace"},
+    "pre": {"font-family": "monospace", "white-space": "pre"},
+    "th": {"font-weight": "bold"},
+    "center": {"text-align": "center"},
+    "blockquote": {"margin-left": Length(30, "pt"),        # 40px
+                   "margin-right": Length(30, "pt")},
+}
+
+#: Наследуемые свойства, которые действуют на ТЕКСТ (прогон) и на АБЗАЦ.
+RUN_PROPS = frozenset(("font-family", "font-size", "font-weight",
+                       "font-style", "text-decoration", "color",
+                       "letter-spacing"))
+#: Свойства бокса контейнера, которые переходят на его абзацы.
+DISTRIBUTED = frozenset((
+    "margin-top", "margin-right", "margin-bottom", "margin-left",
+    "padding-top", "padding-right", "padding-bottom", "padding-left",
+    "border", "border-top", "border-right", "border-bottom", "border-left",
+    "background", "background-color", "page-break-before",
+    "page-break-after"))
+_BOX_SIDES = ("top", "right", "bottom", "left")
+#: Длины, проценты которых считаются от ширины контейнера (CSS 2.1 §8.3,
+#: §8.4, §16.1) — опоры у потока абзацев нет.
+_NEEDS_WIDTH = frozenset(("margin-top", "margin-right", "margin-bottom",
+                          "margin-left", "padding-top", "padding-right",
+                          "padding-bottom", "padding-left", "text-indent"))
+
+
+def inherited(prop):
+    spec = PROPS.get(prop)
+    return bool(spec and spec[0])
+
+
+# --------------------------------------------------------------------------
+# Результат
+# --------------------------------------------------------------------------
+class InlineRun(object):
+    """Кусок строки абзаца. kind: "text" | "br" | "img" | "page".
+    style — вычисленный стиль строчного элемента, которому кусок
+    принадлежит (или абзаца); bg — фон строчного предка (не наследуется,
+    но закрашивает всё, что внутри него); node — элемент (img, page)."""
+
+    __slots__ = ("kind", "text", "style", "bg", "node")
+
+    def __init__(self, kind, text, style, bg=None, node=None):
+        self.kind = kind
+        self.text = text
+        self.style = style
+        self.bg = bg
+        self.node = node
+
+    def __repr__(self):
+        return "InlineRun(%s, %r)" % (self.kind, self.text)
+
+
+class Box(object):
+    """Геометрия абзаца от контейнеров: отступы слева/справа (pt),
+    интервалы до/после (pt или None), рамка {сторона: CSS}, фон, разрывы."""
+
+    __slots__ = ("left", "right", "before", "after", "border", "background",
+                 "break_before", "break_after")
+
+    def __init__(self):
+        self.left = 0.0
+        self.right = 0.0
+        self.before = None
+        self.after = None
+        self.border = {}
+        self.background = None
+        self.break_before = False
+        self.break_after = False
+
+
+class ListMark(object):
+    """Принадлежность абзаца списку: уровень, нумерованный ли, номер пункта,
+    marker — абзац несёт маркер (первый абзац пункта); top — внешний список
+    дерева (по нему писатель заводит нумерацию), node — список этого
+    уровня (его атрибут start)."""
+
+    __slots__ = ("level", "ordered", "number", "marker", "top", "node")
+
+    def __init__(self, level, ordered, number, marker, top=None, node=None):
+        self.level = level
+        self.ordered = ordered
+        self.number = number
+        self.marker = marker
+        self.top = top
+        self.node = node
+
+
+class Para(object):
+    """Абзац. role: "p" | "h1".."h6" | "li" | "anon" (анонимный) | "pre";
+    node — элемент абзаца (None у анонимного); style — его вычисленный
+    стиль (свои и унаследованные свойства); runs — прогоны (пробелы уже
+    схлопнуты по CSS white-space); list — ListMark | None; box — Box."""
+
+    __slots__ = ("role", "node", "style", "runs", "list", "box")
+
+    def __init__(self, role, node, style, runs):
+        self.role = role
+        self.node = node
+        self.style = style
+        self.runs = runs
+        self.list = None
+        self.box = Box()
+
+    def text(self):
+        return "".join(r.text for r in self.runs if r.kind == "text")
+
+    def __repr__(self):
+        return "Para(%s, %r)" % (self.role, self.text()[:30])
+
+
+class Atom(object):
+    """Неделимый блок писателя (таблица, фигура, картинка-блок, диаграмма,
+    линия, разрыв страницы…): узел, вычисленный стиль, геометрия от
+    контейнеров. Таблицу писатель разворачивает сам (ir_table), ячейку —
+    снова потоком (Flow.cell)."""
+
+    __slots__ = ("tag", "node", "style", "box", "list")
+
+    def __init__(self, node, style):
+        self.tag = node.tag
+        self.node = node
+        self.style = style
+        self.box = Box()
+        self.list = None
+
+    def __repr__(self):
+        return "Atom(%s)" % self.tag
+
+
+class Frame(Atom):
+    """Контейнер с рамкой или фоном вокруг НЕСКОЛЬКИХ блоков (CSS: рамка
+    охватывает весь бокс). Писатель, который это умеет (frames=True), рисует
+    его одним боксом (DOCX — таблица из одной ячейки, как делает сам Word:
+    рамка абзацев объединяется только при одинаковых отступах); прочим поток
+    раздаёт рамку и фон абзацам. box — поля снаружи рамки; padding —
+    отступы внутри (pt); border — {сторона: CSS}; items — поток внутри."""
+
+    __slots__ = ("items", "padding", "border", "background")
+
+    def __init__(self, node, style, items):
+        Atom.__init__(self, node, style)
+        self.tag = "frame"
+        self.items = items
+        self.padding = {}
+        self.border = {}
+        self.background = None
+
+
+# --------------------------------------------------------------------------
+# Поток
+# --------------------------------------------------------------------------
+class Flow(object):
+    """Разметка писателя -> поток Para/Atom по правилам CSS.
+
+    fmt — имя формата для предупреждений ("docx", "pptx"…);
+    caps — что формат выражает: {"run", "para", "cell", "row", "table",
+      "inline"} -> множество свойств; "inline" — свойства бокса строчного
+      элемента (фон прогона); роль без записи — ничего;
+    atoms — теги, которые писатель рисует сам (неделимые блоки);
+    atom_caps — {тег: множество свойств} для проверки неделимых;
+    skip — теги, которые поток пропускает (их обрабатывает писатель
+      отдельно или они не содержимое): колонтитулы, тема, блобы…;
+    tag_defaults — стиль тегов писателя ПОВЕРХ TAG_DEFAULTS;
+    base — наследуемое у корня (кегль документа и т. п.).
+    """
+
+    def __init__(self, root, budget, fmt, caps, atoms=(), atom_caps=None,
+                 skip=(), tag_defaults=None, base=None, sheet=None,
+                 atom_of=None, frames=False):
+        budget.stress(1)
+        self.budget = budget
+        self.fmt = fmt
+        self.caps = caps
+        self.atoms = frozenset(atoms)
+        #: atom_of(узел, стиль) -> вид неделимого | None: неделимое по
+        #: стилю (position:absolute у div — плавающая фигура)
+        self.atom_of = atom_of
+        #: frames — писатель рисует рамку вокруг нескольких блоков (Frame)
+        self.frames = frames
+        self.atom_caps = atom_caps or {}
+        self.skip = frozenset(skip) | META_TAGS
+        defaults = dict(TAG_DEFAULTS)
+        for tag, decl in (tag_defaults or {}).items():
+            merged = dict(defaults.get(tag, {}))
+            merged.update(decl)
+            defaults[tag] = merged
+        self._checked = set()
+        self._defaults = defaults
+        if sheet is None:
+            sheet = self._sheet(root)
+        self.styles = resolve_tree(root, sheet, defaults, budget,
+                                   root_inherited=base, report=self._bad)
+        self.root_style = dict(base or {})
+
+    def _sheet(self, root):
+        """<style> документа (правила по тегу и классу) — в каскад. Не
+        разобралось — правила не действуют, предупреждение."""
+        self.budget.stress(1)
+        by_tag, by_class = {}, {}
+        stack = [root]
+        while stack:
+            n = stack.pop()
+            self.budget.stress(1)
+            if not n.is_element():
+                continue
+            if n.tag == "style":
+                text = "".join(c.text or "" for c in n.children
+                               if not c.is_element())
+                try:
+                    tags, classes = parse_style_sheet(text, self.budget)
+                except (MalformedError, UnsupportedError) as e:
+                    self.ignored(n, "style sheet: %s" % e)
+                    continue
+                for src, dst in ((tags, by_tag), (classes, by_class)):
+                    for k, v in src.items():
+                        dst.setdefault(k, {}).update(v)
+                continue
+            stack.extend(n.children)
+        return by_tag, by_class
+
+    # --- предупреждения ---------------------------------------------------
+    def _bad(self, node, name, why):
+        self.budget.stress(1)
+        self.ignored(node, "style %s: %s" % (name, why))
+
+    def ignored(self, node, message):
+        """Указанное во входе не подействовало — в канал документа."""
+        self.budget.stress(1)
+        tag = "<%s>" % node.tag if node is not None else None
+        warnings_of(self.budget).add(IGNORED, self.fmt, tag, message)
+
+    def style(self, node):
+        self.budget.stress(1)
+        return self.styles.get(id(node), self.root_style)
+
+    def declared(self, node):
+        """Свойства, объявленные у самого узла (style=""), — разобранные."""
+        self.budget.stress(1)
+        raw = node.attrs.get("style") if node is not None else None
+        return parse_declarations(raw, self.budget, rejected=[]) if raw else {}
+
+    def check(self, node, role):
+        """Каждое объявленное у node свойство должно где-то подействовать в
+        этом формате; иначе — IGNORED с причиной. role: "para", "container",
+        "run" (строчный элемент), "cell", "row", "table", "atom"."""
+        self.budget.stress(1)
+        key = id(node)
+        if key in self._checked:
+            return
+        self._checked.add(key)
+        caps = self.caps
+        declared = self.declared(node)
+        for prop in sorted(declared):
+            self.budget.stress(1)
+            why = self._why_not(node, role, prop, caps)
+            if why is None and prop in _NEEDS_WIDTH and getattr(
+                    declared[prop], "unit", None) == "%":
+                why = "percent needs the containing block width"
+            if why:
+                self.ignored(node, "style %s: %s" % (prop, why))
+        # оформление, которое даёт сам тег (<u> — подчёркивание, <pre> —
+        # моноширинный), — так же: не выразилось — сказать
+        if role in ("run", "para", "container"):
+            for prop in sorted(self._defaults.get(node.tag, ())):
+                if prop in declared:
+                    continue
+                self.budget.stress(1)
+                why = self._why_not(node, role, prop, caps)
+                if why:
+                    self.ignored(node, "%s (from the tag): %s" % (prop, why))
+
+    def _why_not(self, node, role, prop, caps):
+        self.budget.stress(1)
+        if role == "atom":
+            kind = self.atom_kind(node) or node.tag
+            if prop not in self.atom_caps.get(kind, ()):
+                return "not supported on <%s> in %s" % (node.tag, self.fmt)
+            return None
+        if inherited(prop):
+            family = "run" if prop in RUN_PROPS else "para"
+            if role == "run" and family == "para":
+                return "applies to paragraphs, <%s> is inline" % node.tag
+            if prop not in caps.get(family, ()):
+                return "not expressible in %s" % self.fmt
+            return None
+        if role == "container":
+            if prop not in DISTRIBUTED:
+                return "no effect on a container in %s" % self.fmt
+            base = "border" if prop.startswith("border") else prop
+            if base not in caps.get("para", ()) and prop not in caps.get(
+                    "para", ()):
+                return "not expressible in %s" % self.fmt
+            return None
+        group = "inline" if role == "run" else role
+        if prop not in caps.get(group, ()):
+            return "not supported on <%s> in %s" % (node.tag, self.fmt)
+        return None
+
+    # --- классификация ----------------------------------------------------
+    def atom_kind(self, node):
+        """Вид неделимого блока писателя для узла или None."""
+        self.budget.stress(1)
+        if self.atom_of is not None:
+            kind = self.atom_of(node, self.style(node))
+            if kind:
+                return kind
+        return node.tag if node.tag in self.atoms else None
+
+    def is_block(self, node):
+        self.budget.stress(1)
+        if not node.is_element():
+            return False
+        if self.atom_kind(node) or node.tag in BLOCK_TAGS:
+            return True
+        if node.tag in ("table", "hr"):
+            return True
+        display = self.style(node).get("display")
+        return display == "block"
+
+    def _has_block(self, node):
+        """Есть ли среди детей (и внутри строчных детей) блочные."""
+        self.budget.stress(1)
+        for ch in node.children:
+            if not ch.is_element() or ch.tag in self.skip:
+                continue
+            if self.is_block(ch):
+                return True
+            if ch.tag in INLINE_TAGS or ch.tag not in BLOCK_TAGS:
+                if ch.children and self._has_block(ch):
+                    return True
+        return False
+
+    # --- поток ------------------------------------------------------------
+    def blocks(self, container):
+        """Дети контейнера -> [Para | Atom] по порядку (сам контейнер своих
+        свойств бокса не применяет — это делает вызывающий)."""
+        self.budget.stress(1)
+        out = []
+        pending = []
+
+        def flush():
+            if pending:
+                para = self._anon(container, pending)
+                if para is not None:
+                    out.append(para)
+                del pending[:]
+
+        for child in container.children:
+            if not child.is_element():
+                pending.append(child)
+                continue
+            tag = child.tag
+            if tag in self.skip:
+                continue
+            if self.atom_kind(child):
+                flush()
+                out.append(self._atom(child))
+            elif tag in ("ul", "ol"):
+                flush()
+                out.extend(self._list(child, 0, child))
+            elif self.is_block(child):
+                flush()
+                out.extend(self._block(child))
+            else:
+                if tag not in INLINE_TAGS:
+                    warnings_of(self.budget).add(
+                        UNSUPPORTED, self.fmt, "<%s>" % tag,
+                        "unknown tag: its content is kept as text")
+                if self._has_block(child):
+                    flush()
+                    out.extend(self._container(child, child.children))
+                else:
+                    pending.append(child)
+        flush()
+        return out
+
+    def _atom(self, node):
+        self.budget.stress(1)
+        self.check(node, "atom")
+        atom = Atom(node, self.style(node))
+        atom.tag = self.atom_kind(node)
+        return atom
+
+    def apply_container(self, node, items):
+        """Свойства бокса внешнего контейнера (body, document…), чей поток
+        писатель собирал сам, — на его абзацы."""
+        self.budget.stress(1)
+        self.check(node, "container")
+        self._distribute(node, items)
+
+    def cell(self, node):
+        """Содержимое ячейки таблицы -> поток (ячейка — контейнер абзацев)."""
+        self.budget.stress(1)
+        return self.blocks(node)
+
+    def _anon(self, container, nodes):
+        """Анонимный абзац из строчного содержимого (CSS 2.1 §9.2.1.1):
+        наследует от контейнера; из одних пробелов — не абзац."""
+        self.budget.stress(1)
+        if not any(n.is_element() or (n.text and n.text.strip())
+                   for n in nodes):
+            return None
+        holder = type(container)("element", tag="p", children=list(nodes))
+        style = {k: v for k, v in self.style(container).items()
+                 if inherited(k)}
+        runs = self.runs(holder, style)
+        return Para("anon", None, style, runs) if runs else None
+
+    def _block(self, node):
+        """Блочный элемент: строчное содержимое — абзац; блочное —
+        контейнер."""
+        self.budget.stress(1)
+        if self._has_block(node):
+            return self._container(node, node.children)
+        self.check(node, "para")
+        role = node.tag if node.tag in HEADINGS + ("pre",) else "p"
+        style = self.style(node)
+        runs = self.runs(node, style)
+        para = Para(role, node, style, runs)
+        self._own_box(para, node)
+        return [para]
+
+    def _container(self, node, _children):
+        """Контейнер: поток детей + свойства его бокса на их абзацы."""
+        self.budget.stress(1)
+        self.check(node, "container")
+        items = self.blocks(node)
+        return self._box_of(node, items)
+
+    def _list(self, node, level, top):
+        """ul/ol -> абзацы пунктов (CSS Lists 3): маркер у первого абзаца
+        пункта, прочие — продолжение; вложенный список — level + 1; блок
+        прямо в списке — абзац списка без маркера."""
+        self.budget.stress(1)
+        self.budget.descend()
+        try:
+            self.check(node, "container")
+            ordered = node.tag == "ol"
+            out = []
+            number = 0
+            pending = []
+
+            def flush_loose():
+                if pending:
+                    para = self._anon(node, pending)
+                    if para is not None:
+                        para.list = ListMark(level, ordered, number, False,
+                                             top, node)
+                        out.append(para)
+                    del pending[:]
+
+            for child in node.children:
+                if not child.is_element():
+                    pending.append(child)
+                    continue
+                if child.tag in self.skip:
+                    continue
+                if child.tag == "li":
+                    flush_loose()
+                    number += 1
+                    out.extend(self._item(child, level, ordered, number,
+                                          top, node))
+                elif child.tag in ("ul", "ol"):
+                    flush_loose()
+                    out.extend(self._list(child, level + 1, top))
+                elif self.is_block(child):
+                    flush_loose()
+                    sub = ([self._atom(child)] if self.atom_kind(child)
+                           else self._block(child))
+                    for item in sub:
+                        if item.list is None:
+                            item.list = ListMark(level, ordered, number, False,
+                                                 top, node)
+                    out.extend(sub)
+                else:
+                    pending.append(child)
+            flush_loose()
+            return self._box_of(node, out)
+        finally:
+            self.budget.ascend()
+
+    def _item(self, li, level, ordered, number, top, owner):
+        """Пункт списка -> абзацы: строчное — абзац с маркером; с блоками —
+        поток пункта, маркер у первого абзаца."""
+        self.budget.stress(1)
+        if not self._has_block(li):
+            self.check(li, "para")
+            style = self.style(li)
+            para = Para("li", li, style, self.runs(li, style))
+            para.list = ListMark(level, ordered, number, True, top, owner)
+            self._own_box(para, li)
+            return [para]
+        self.check(li, "container")
+        out = []
+        pending = []
+
+        def flush():
+            if pending:
+                para = self._anon(li, pending)
+                if para is not None:
+                    out.append(para)
+                del pending[:]
+
+        for child in li.children:
+            if not child.is_element():
+                pending.append(child)
+            elif child.tag in self.skip:
+                continue
+            elif child.tag in ("ul", "ol"):
+                flush()
+                out.extend(self._list(child, level + 1, top))
+            elif self.atom_kind(child):
+                flush()
+                out.append(self._atom(child))
+            elif self.is_block(child):
+                flush()
+                out.extend(self._block(child))
+            else:
+                pending.append(child)
+        flush()
+        first = True
+        for item in out:
+            if item.list is None:
+                item.list = ListMark(level, ordered, number, first, top, owner)
+                first = False
+        if first:                      # пункт без своего текста: пустой маркер
+            para = Para("li", li, self.style(li), [])
+            para.list = ListMark(level, ordered, number, True, top, owner)
+            out.insert(0, para)
+        return self._box_of(li, out)
+
+    # --- геометрия --------------------------------------------------------
+    def _own_box(self, para, node):
+        """Свои свойства бокса абзаца — в его Box (писатель берёт оттуда
+        вместе с полученными от контейнеров)."""
+        self.budget.stress(1)
+        st = self.style(node)
+        box = para.box
+        em = _box_em(st)
+        for side in ("left", "right"):
+            box_val = _box_pt(st.get("margin-" + side), em) + _box_pt(
+                st.get("padding-" + side), em)
+            setattr(box, side, getattr(box, side) + box_val)
+        top = _box_sum_pt(st.get("margin-top"), st.get("padding-top"), em)
+        bottom = _box_sum_pt(st.get("margin-bottom"), st.get("padding-bottom"), em)
+        if top is not None:
+            box.before = top
+        if bottom is not None:
+            box.after = bottom
+        for side in _BOX_SIDES:
+            raw = st.get("border-" + side, st.get("border"))
+            if raw is not None:
+                box.border[side] = raw
+        bg = st.get("background", st.get("background-color"))
+        if bg is not None:
+            box.background = bg
+        if st.get("page-break-before") == "always":
+            box.break_before = True
+        if st.get("page-break-after") == "always":
+            box.break_after = True
+
+    def _box_of(self, node, items):
+        """Свойства бокса контейнера: рамка/фон вокруг нескольких блоков —
+        Frame (если писатель умеет), иначе — раздать абзацам."""
+        self.budget.stress(1)
+        st = self.style(node)
+        framed = (st.get("background", st.get("background-color")) is not None
+                  or any(st.get(k) is not None for k in (
+                      "border", "border-top", "border-right", "border-bottom",
+                      "border-left")))
+        if not (self.frames and framed and (
+                len(items) > 1 or any(not isinstance(it, Para)
+                                      or it.list is not None
+                                      for it in items))):
+            self._distribute(node, items)
+            return items
+        frame = Frame(node, st, items)
+        em = _box_em(st)
+        for side in _BOX_SIDES:
+            raw = st.get("border-" + side, st.get("border"))
+            if raw is not None:
+                frame.border[side] = raw
+            pad = st.get("padding-" + side)
+            if pad is not None:
+                frame.padding[side] = _box_pt(pad, em)
+        frame.background = st.get("background", st.get("background-color"))
+        box = frame.box
+        box.left = _box_pt(st.get("margin-left"), em)
+        box.right = _box_pt(st.get("margin-right"), em)
+        if st.get("margin-top") is not None:
+            box.before = _box_pt(st.get("margin-top"), em)
+        if st.get("margin-bottom") is not None:
+            box.after = _box_pt(st.get("margin-bottom"), em)
+        box.break_before = st.get("page-break-before") == "always"
+        box.break_after = st.get("page-break-after") == "always"
+        frame.list = items[0].list if items else None
+        return [frame]
+
+    def _distribute(self, node, items):
+        """Свойства бокса контейнера node -> его абзацы (и рамки)."""
+        self.budget.stress(1)
+        st = self.style(node)
+        em = _box_em(st)
+        left = _box_pt(st.get("margin-left"), em) + _box_pt(st.get("padding-left"), em)
+        right = (_box_pt(st.get("margin-right"), em)
+                 + _box_pt(st.get("padding-right"), em))
+        top = _box_sum_pt(st.get("margin-top"), st.get("padding-top"), em)
+        bottom = _box_sum_pt(st.get("margin-bottom"), st.get("padding-bottom"), em)
+        border = {side: st.get("border-" + side, st.get("border"))
+                  for side in _BOX_SIDES}
+        border = {k: v for k, v in border.items() if v is not None}
+        bg = st.get("background", st.get("background-color"))
+        brk_b = st.get("page-break-before") == "always"
+        brk_a = st.get("page-break-after") == "always"
+        has_box = (left or right or top is not None or bottom is not None
+                   or border or bg is not None or brk_b or brk_a)
+        if not has_box:
+            return
+        paras = [it for it in items if isinstance(it, (Para, Frame))]
+        if not paras:
+            self.ignored(node, "box properties: the container has no "
+                               "paragraphs to carry them")
+            return
+        for it in paras:
+            it.box.left += left
+            it.box.right += right
+            for side, raw in border.items():
+                it.box.border.setdefault(side, raw)
+            if bg is not None and it.box.background is None:
+                it.box.background = bg
+        first, last = paras[0], paras[-1]
+        if top is not None:
+            # схлопывание полей (CSS 2.1 §8.3.1): смежные — больший
+            first.box.before = max(top, first.box.before or 0.0)
+        if bottom is not None:
+            last.box.after = max(bottom, last.box.after or 0.0)
+        if brk_b:
+            first.box.break_before = True
+        if brk_a:
+            last.box.break_after = True
+
+    # --- строка -----------------------------------------------------------
+    def runs(self, node, style):
+        """Строчное содержимое node -> [InlineRun]; пробелы — по CSS white-space
+        (normal — схлопнуть, pre — как есть, перевод строки — разрыв)."""
+        self.budget.stress(1)
+        self.budget.stress(1)
+        raw = []
+
+        def walk(n, st, bg):
+            if not n.is_element():
+                if n.text:
+                    self.budget.stress(1 + (len(n.text) >> 6))
+                    raw.append(InlineRun("text", n.text, st, bg))
+                return
+            tag = n.tag
+            if tag in self.skip:
+                return
+            own = self.style(n)
+            if tag == "br":
+                self.check(n, "run")
+                raw.append(InlineRun("br", "\n", st, bg, n))
+                return
+            if tag in ("img", "page"):
+                self.check(n, "atom")
+                raw.append(InlineRun(tag, "", own, bg, n))
+                return
+            if tag in ("ul", "ol") or self.is_block(n):
+                return                       # блоки — потоком, не строкой
+            self.check(n, "run")
+            mine = own.get("background", own.get("background-color"))
+            for c in n.children:
+                walk(c, own, mine if mine is not None else bg)
+
+        for c in node.children:
+            walk(c, style, None)
+        pre = style.get("white-space") == "pre"
+        if pre:
+            out = []
+            for r in raw:
+                if r.kind != "text":
+                    out.append(r)
+                    continue
+                parts = r.text.split("\n")
+                for i, part in enumerate(parts):
+                    if i:
+                        out.append(InlineRun("br", "\n", r.style, r.bg))
+                    if part:
+                        out.append(InlineRun("text", part, r.style, r.bg))
+            while out and out[-1].kind == "br":
+                out.pop()
+            return out
+        pieces = [r.text if r.kind == "text" else None for r in raw]
+        texts = collapse_white_space(pieces)
+        out = []
+        after_br = False
+        for r, t in zip(raw, texts):
+            if t is None:
+                out.append(r)
+                after_br = r.kind == "br"
+                continue
+            if after_br:
+                t = t.lstrip(" ")
+            if t:
+                after_br = False
+                r.text = t
+                out.append(r)
+        while out and out[-1].kind == "br":
+            out.pop()                        # разрыв в конце строки — пустой
+        return out
+
+
+def _box_em(style):
+    size = style.get("font-size")
+    if size is not None and not size.is_relative():
+        return size.to_pt()
+    return 12.0
+
+
+def _box_pt(value, em):
+    """Длина -> pt; % (опоры — ширины контейнера — здесь нет) -> 0."""
+    if value is None or not hasattr(value, "to_pt"):
+        return 0.0
+    if value.unit == "%":
+        return 0.0
+    return value.to_pt({"em": em})
+
+
+def _box_sum_pt(a, b, em):
+    if a is None and b is None:
+        return None
+    return _box_pt(a, em) + _box_pt(b, em)
+
 # ---- ir_layout ----
 # блочные теги, дающие отдельный блок вёрстки
 # Маркер img-run: run = (IMG_MARK, ref, w_pt, h_pt, valign). Текстовый run —
@@ -3149,116 +4139,28 @@ def _img_size_pt(attrs, spec):
     return (nat_w_px * 0.75, nat_h_px * 0.75)
 
 
-#: Структурные обёртки документа: прозрачные блоки — их содержимое (и блоки,
-#: и текст прямо внутри) раскладывается как есть. Прежде их не было ни в
-#: блочных, ни в строчных тегах, и `<html><body>…</body></html>` давал
-#: ПУСТОЙ документ — молча.
-_WRAPPER_TAGS = frozenset(("html", "body", "main", "section", "article",
-                           "header", "footer", "nav", "aside"))
-#: Метаданные документа — не содержимое.
-_META_TAGS = frozenset(("head",))
-
-_BLOCK_TAGS = frozenset(("p", "div", "h1", "h2", "h3", "h4", "h5", "h6",
-                         "ul", "ol", "li", "table", "tr", "td", "th",
-                         "hr", "thead", "tbody")) | _WRAPPER_TAGS
-# img НЕ в _BLOCK_TAGS: по умолчанию картинка inline (в строке). Одинокая
-# картинка в абзаце обрабатывается как блок отдельно (см. _lone_img_in).
-
-
-def _key_from_style(computed):
-    """font-weight/font-style из вычисленного стиля -> ключ прогона r/b/i/bi."""
-    bold = computed.get("font-weight") == "bold"
-    ital = computed.get("font-style") == "italic"
-    return "bi" if bold and ital else "b" if bold else "i" if ital else "r"
+#: Что выражают бэкенды ГОСТ (microdocx, micropdf): оформление задаёт
+#: профиль; из разметки берутся жирный и курсив (ключ прогона), моноширинный
+#: (code), выравнивание по центру и вправо, разрыв страницы, абсолютный
+#: бокс. Прочее — IGNORED в канале документа (core_warn): прежде цвет,
+#: кегль, подчёркивание, отступы молча пропадали.
+_GOST_CAPS = {
+    "run": frozenset(("font-weight", "font-style", "font-family")),
+    "inline": frozenset(),
+    "para": frozenset(("text-align", "page-break-before", "white-space")),
+    "cell": frozenset(),
+    "row": frozenset(),
+    "table": frozenset(),
+}
+_GOST_ATOM_CAPS = {
+    "table": frozenset(), "hr": frozenset(),
+    "abs": frozenset(("position", "left", "top", "width", "height")),
+}
 
 
-def inline_runs(node, styles, budget, images=None):
-    """Обойти ИНЛАЙН-поддерево блока -> список (text, key). Стиль каждого куска
-    берётся из computed (styles[id(node)]); code-тег даёт ключ 'code'."""
-    budget.stress(1)
-    runs = []
-
-    def visit(n, in_code):
-        if n.is_text():
-            if not n.text:
-                return
-            runs.append((n.text, "code" if in_code else visit.key))
-            return
-        if not n.is_element():
-            return
-        # не заходим в блочные потомки (вложенный список/абзац) — их разложит
-        # отдельная ветка адаптера; здесь только инлайн-часть блока
-        if n.tag == "img":
-            ref = n.attrs.get("src", "")
-            spec = (images or {}).get(ref)
-            w, h = _img_size_pt(n.attrs, spec)
-            va = n.attrs.get("valign") or "baseline"
-            runs.append((IMG_MARK, ref, w, h, va))
-            return
-        if n.tag in ("ul", "ol", "li", "table", "tr", "td", "th",
-                     "p", "div", "hr", "thead", "tbody"):
-            return
-        if n.tag == "br":
-            runs.append(("\n", "r"))
-            return
-        budget.stress(1)
-        computed = styles.get(id(n), {})
-        prev_key = visit.key
-        code = in_code or (n.tag == "code")
-        visit.key = _key_from_style(computed)
-        for ch in n.children:
-            visit(ch, code)
-        visit.key = prev_key
-
-    visit.key = "r"
-    # верхний узел (блок) сам задаёт базовый стиль своего текста
-    base = styles.get(id(node), {})
-    visit.key = _key_from_style(base)
-    for ch in node.children:
-        visit(ch, False)
-    # склеить соседние одинаковые ключи. img-run атомарный — не склеиваем.
-    merged = []
-    for run in runs:
-        if _is_img_run(run):
-            merged.append(run)
-            continue
-        text, key = run
-        if merged and (not _is_img_run(merged[-1])) and merged[-1][1] == key:
-            merged[-1] = (merged[-1][0] + text, key)
-        else:
-            merged.append((text, key))
-    return [r for r in merged if _is_img_run(r) or r[0]]
-
-
-def _ir_text_of(node):
-    """Собрать чистый текст поддерева (для ячеек таблицы, где инлайн упрощаем).
-
-    Своё имя (не _text_of): в собранном microviz _text_of(para, target) из
-    docx_styleref перекрывала эту — export_html(fmt="pdf") падал на любой
-    таблице TypeError."""
-    out = []
-
-    def walk(n):
-        if n.is_text():
-            out.append(n.text)
-        elif n.is_element():
-            for ch in n.children:
-                walk(ch)
-    walk(node)
-    return "".join(out)
-
-
-def _block_style(node, styles):
-    """Извлечь блочные дельты (выравнивание, разрыв страницы) из вычисленного
-    стиля узла -> dict для блока вёрстки, либо None."""
-    computed = styles.get(id(node), {})
-    out = {}
-    align = computed.get("text-align")
-    if align in ("center", "right"):
-        out["align"] = align
-    if computed.get("page-break-before") == "always":
-        out["page_break"] = True
-    return out or None
+def _gost_atom_of(node, style):
+    """position:absolute — бокс с координатами (spec §6.2)."""
+    return "abs" if style.get("position") == "absolute" else None
 
 
 def _ir_len_pt(computed, key, default=None):
@@ -3267,212 +4169,196 @@ def _ir_len_pt(computed, key, default=None):
     Своё имя (не _len_pt): в собранной либе одноимённая _len_pt(value,
     default) из ooxml_pml перекрывала эту — вызовы молча шли не туда."""
     v = computed.get(key)
-    return v.to_pt() if v is not None else default
+    return v.to_pt() if v is not None and not v.is_relative() else default
 
 
-def _is_absolute(node, styles):
-    return styles.get(id(node), {}).get("position") == "absolute"
+def _gost_key(style):
+    """Вычисленный стиль прогона -> ключ r/b/i/bi/code."""
+    family = str(style.get("font-family") or "").split(",")[0].strip().lower()
+    if family == "monospace":
+        return "code"
+    bold = style.get("font-weight") == "bold"
+    ital = style.get("font-style") == "italic"
+    return "bi" if bold and ital else "b" if bold else "i" if ital else "r"
 
 
-def tree_to_blocks(root, styles, budget, images=None):
-    """Верхний уровень дерева -> список блоков вёрстки для _export_pdf.
+def _gost_runs(runs, flow, images):
+    """InlineRun (ir_boxes) -> прогоны бэкенда: (текст, ключ) | img-run;
+    соседние с одним ключом склеены."""
+    out = []
+    for r in runs:
+        flow.budget.stress(1)
+        if r.kind == "img":
+            ref = r.node.attrs.get("src", "")
+            w, h = _img_size_pt(r.node.attrs, (images or {}).get(ref))
+            out.append((IMG_MARK, ref, w, h,
+                        r.node.attrs.get("valign") or "baseline"))
+            continue
+        if r.kind == "page":
+            flow.ignored(r.node, "<page/> inside text is not supported here")
+            continue
+        if r.kind == "br":
+            text, key = "\n", "r"
+        else:
+            text, key = r.text, _gost_key(r.style)
+            if r.style.get("font-family") and key != "code":
+                flow.ignored(None, "style font-family: the profile sets "
+                                   "the font")
+        if out and not _is_img_run(out[-1]) and out[-1][1] == key:
+            out[-1] = (out[-1][0] + text, key)
+        else:
+            out.append((text, key))
+    return [r for r in out if _is_img_run(r) or r[0]]
 
-    Режимы (spec §6): flow (по умолчанию, авто-поток) и явные <page> (страницы
-    фикс. размера). Элемент position:absolute изымается из потока в бокс с
-    координатами (внутри бокса — снова flow)."""
-    budget.stress(1)
-    top_blocks = []
 
-    def emit_block(node, sink):
-        budget.stress(1)
-        # absolute: изъять из потока в бокс с координатами (spec §6.2)
-        if node.is_element() and _is_absolute(node, styles):
-            comp = styles.get(id(node), {})
-            inner = []
-            _emit_children(node, inner)
-            sink.append(("abs", _ir_len_pt(comp, "left", 0.0),
-                         _ir_len_pt(comp, "top", 0.0),
-                         _ir_len_pt(comp, "width"),
-                         _ir_len_pt(comp, "height"),
-                         inner))
-            return
-        tag = node.tag
-        if tag in _META_TAGS:
-            return                          # метаданные — не содержимое
-        if tag in _WRAPPER_TAGS:
-            # прозрачная обёртка: блоки и текст внутри — как есть, по порядку
-            _emit_mixed(node, sink)
-            return
-        if tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
-            lvl = int(tag[1])
-            bs = _block_style(node, styles)
-            blk = ("h", lvl, inline_runs(node, styles, budget, images))
-            sink.append(blk + (bs,) if bs else blk)
-        elif tag == "p":
-            lone = _lone_img_in(node)
-            if lone is not None:
-                sink.append(("img", lone.attrs.get("src", ""),
-                             lone.attrs.get("alt", "")))   # одна картинка -> блок
-            elif _has_block_child(node):
-                _emit_mixed(node, sink)      # список/блок внутри p -> вынести
-            else:
-                bs = _block_style(node, styles)
-                blk = ("p", inline_runs(node, styles, budget, images))
-                sink.append(blk + (bs,) if bs else blk)
-        elif tag == "div":
-            if _has_block_child(node):
-                # И блоки, и текст рядом с ними — по порядку.
-                # Прежде _emit_children брал только блоки: «Текст<p>…</p>»
-                # терял «Текст» молча. Пробельные узлы (переносы строк
-                # между тегами) пустых абзацев не дают — inline_runs их
-                # отбрасывает.
-                _emit_mixed(node, sink)
-            else:
-                sink.append(("p", inline_runs(node, styles, budget, images)))
-        elif tag in ("ul", "ol"):
-            _emit_list(node, 0, sink)
-        elif tag == "table":
-            _emit_table(node, sink)
-        elif tag == "hr":
-            sink.append(("hr",))
-        elif tag == "img":
-            sink.append(("img", node.attrs.get("src", ""),
-                         node.attrs.get("alt", "")))
+def _gost_block_style(para):
+    """Выравнивание (центр, вправо) и разрыв страницы -> dict блока | None."""
+    out = {}
+    align = para.style.get("text-align")
+    if align in ("center", "right"):
+        out["align"] = align
+    if para.box.break_before:
+        out["page_break"] = True
+    return out or None
 
-    def _emit_children(node, sink):
-        for ch in node.children:
-            if ch.is_element() and (ch.tag in _BLOCK_TAGS
-                                    or _is_absolute(ch, styles)):
-                emit_block(ch, sink)
 
-    def _emit_mixed(node, sink):
-        """Абзац со смешанным содержимым (инлайн-текст + блочные потомки, напр.
-        <p>текст<img/>ещё</p>): инлайн-куски -> p-блоки, блочные -> свои блоки,
-        по порядку. img в нашей модели блочный, теряться не должен."""
-        inline_buf = []
+def _gost_blocks(items, flow, images, sink):
+    """Поток (ir_boxes) -> блоки вёрстки бэкенда (spec §9)."""
+    for item in items:
+        flow.budget.stress(1)
+        if not hasattr(item, "runs"):
+            _gost_atom(item, flow, images, sink)
+            continue
+        para = item
+        only = [r for r in para.runs if r.kind != "text" or r.text.strip()]
+        if len(only) == 1 and only[0].kind == "img":
+            img = only[0].node                    # одна картинка -> блок
+            sink.append(("img", img.attrs.get("src", ""),
+                         img.attrs.get("alt", "")))
+            continue
+        runs = _gost_runs(para.runs, flow, images)
+        bs = _gost_block_style(para)
+        mark = para.list
+        if para.role in ("h1", "h2", "h3", "h4", "h5", "h6"):
+            blk = ("h", int(para.role[1]), runs)
+        elif mark is not None and mark.marker:
+            marker = ("%d." % mark.number) if mark.ordered else "-"
+            sink.append(("li", mark.level, marker, runs))
+            continue
+        else:
+            if mark is not None:
+                warnings_of(flow.budget).add(
+                    APPROXIMATED, flow.fmt, "<li>",
+                    "a second paragraph of a list item is set as a plain "
+                    "paragraph (no list indent)")
+            blk = ("p", runs)
+        sink.append(blk + (bs,) if bs else blk)
 
-        def flush_inline():
-            if not inline_buf:
-                return
-            holder = Node.element("p", {}, list(inline_buf))
-            runs = inline_runs(holder, styles, budget, images)
-            if runs:
-                sink.append(("p", runs))
-            inline_buf.clear()
 
-        for ch in node.children:
-            if ch.is_element() and (ch.tag in _BLOCK_TAGS
-                                    or _is_absolute(ch, styles)):
-                flush_inline()
-                emit_block(ch, sink)
-            else:
-                inline_buf.append(ch)
-        flush_inline()
+def _gost_atom(atom, flow, images, sink):
+    node = atom.node
+    if atom.tag == "hr":
+        sink.append(("hr",))
+    elif atom.tag == "table":
+        _gost_table(node, flow, sink)
+    elif atom.tag == "abs":
+        comp = flow.style(node)
+        inner = []
+        _gost_blocks(flow.blocks(node), flow, images, inner)
+        sink.append(("abs", _ir_len_pt(comp, "left", 0.0),
+                     _ir_len_pt(comp, "top", 0.0), _ir_len_pt(comp, "width"),
+                     _ir_len_pt(comp, "height"), inner))
 
-    def _has_block_child(node):
-        return any(ch.is_element() and ch.tag in _BLOCK_TAGS
-                   for ch in node.children)
 
-    def _lone_img_in(node):
-        """Узел содержит ЕДИНСТВЕННУЮ значимую <img> (вокруг только пробелы)?
-        Тогда картинка — блок (отдельной строкой). Иначе None (inline-поток)."""
-        img = None
-        for ch in node.children:
-            if ch.is_element() and ch.tag == "img":
-                if img is not None:
-                    return None           # несколько картинок -> не одинокая
-                img = ch
-            elif ch.is_element():
-                return None               # есть другой элемент -> не одинокая
-            elif ch.is_text() and ch.text and ch.text.strip():
-                return None               # есть текст -> картинка inline
-        return img
+def _gost_table(node, flow, sink):
+    """Таблица: текст ячеек — абзацы потока ячейки через пробел (бэкенд
+    держит в ячейке одну строку текста; прежде абзацы слипались «ab», а
+    пункт списка в ячейке пропадал)."""
+    rows, aligns = [], []
+    for tr in _iter_rows(node):
+        flow.check(tr, "row")
+        cells = [c for c in tr.children
+                 if c.is_element() and c.tag in ("td", "th")]
+        texts = []
+        for c in cells:
+            flow.check(c, "cell")
+            paras = [p for p in flow.cell(c) if hasattr(p, "runs")]
+            if len(paras) > 1:
+                warnings_of(flow.budget).add(
+                    APPROXIMATED, flow.fmt, "<%s>" % c.tag,
+                    "several paragraphs in a table cell are joined into "
+                    "one line")
+            texts.append(" ".join(p.text() for p in paras))
+        rows.append(texts)
+        if not aligns:
+            aligns = [c.attrs.get("align", "l")[:1].lower() for c in cells]
+    if not rows:
+        return
+    aligns = ([(a if a in ("l", "c", "r") else "l") for a in aligns]
+              or ["l"] * len(rows[0]))
+    sink.append(("table", aligns, rows[0], rows[1:]))
 
-    def _emit_list(node, indent, sink):
-        marker_ol = node.tag == "ol"
-        idx = 0
-        for ch in node.children:
-            if not ch.is_element() or ch.tag != "li":
-                continue
-            budget.stress(1)
-            idx += 1
-            marker = ("%d." % idx) if marker_ol else "-"
-            # текст пункта = инлайн-часть li (вложенные списки — рекурсией)
-            runs = inline_runs(ch, styles, budget, images)
-            sink.append(("li", indent, marker, runs))
+
+def _iter_rows(node):
+    for ch in node.children:
+        if not ch.is_element():
+            continue
+        if ch.tag == "tr":
+            yield ch
+        elif ch.tag in ("thead", "tbody", "tfoot"):
             for sub in ch.children:
-                if sub.is_element() and sub.tag in ("ul", "ol"):
-                    _emit_list(sub, indent + 1, sink)
+                if sub.is_element() and sub.tag == "tr":
+                    yield sub
 
-    def _emit_table(node, sink):
-        rows = []
-        aligns = []
-        for tr in _iter_rows(node):
-            cells = [c for c in tr.children
-                     if c.is_element() and c.tag in ("td", "th")]
-            rows.append([_ir_text_of(c) for c in cells])
-            if not aligns:
-                aligns = [c.attrs.get("align", "l")[:1].lower()
-                          for c in cells]
-        if not rows:
-            return
-        header = rows[0]
-        body = rows[1:]
-        aligns = [(a if a in ("l", "c", "r") else "l") for a in aligns] or \
-                 ["l"] * len(header)
-        sink.append(("table", aligns, header, body))
 
-    def _iter_rows(node):
-        for ch in node.children:
-            if not ch.is_element():
-                continue
-            if ch.tag == "tr":
-                yield ch
-            elif ch.tag in ("thead", "tbody"):
-                for sub in ch.children:
-                    if sub.is_element() and sub.tag == "tr":
-                        yield sub
+def tree_to_blocks(root, budget, fmt, tag_defaults=None, images=None):
+    """Дерево разметки -> список блоков вёрстки бэкенда ГОСТ (spec §9).
 
-    # --- верхний уровень: режим явных <page> или авто-поток ---
-    # Документ, обёрнутый в <html><body>, — тот же документ: страницы и
-    # поток ищутся внутри обёрток (прежде обёртка давала пустой документ).
+    Роли, наследование и геометрия — общий поток ir_boxes (правила CSS, те
+    же, что у писателей microooxml); здесь — только перевод в блоки
+    бэкенда. Режимы (spec §6): flow (по умолчанию) и явные <page>;
+    position:absolute — бокс с координатами (внутри — снова поток)."""
+    budget.stress(1)
+    flow = Flow(root, budget, fmt, _GOST_CAPS, atoms=("table", "hr"),
+                atom_caps=_GOST_ATOM_CAPS, tag_defaults=tag_defaults,
+                atom_of=_gost_atom_of)
+    top_blocks = []
+    # Документ в <html><body> — тот же документ: страницы ищутся внутри
+    # обёрток (прежде обёртка давала пустой документ).
     for wrapper in ("html", "body"):
         inner = next((c for c in root.children
                       if c.is_element() and c.tag == wrapper), None)
         if inner is not None:
             root = inner
-    pages = [ch for ch in root.children
-             if ch.is_element() and ch.tag == "page"]
-    if pages:
-        # Явные страницы — ПО ПОРЯДКУ: <page> открывает новую страницу (свои
-        # размер/поля/номера) и выкладывает своё содержимое; блок ВНЕ <page>
-        # продолжает текущую страницу. Пустой <page/> — разрыв страницы.
-        # Прежде при наличии хоть одной <page> всё содержимое вне <page>
-        # МОЛЧА отбрасывалось: «<p>1</p><page/><p>2</p>» давало пустой PDF.
-        for ch in root.children:
-            if not ch.is_element():
-                continue
-            if ch.tag != "page":
-                emit_block(ch, top_blocks)
-                continue
-            comp = styles.get(id(ch), {})
-            w = _ir_len_pt(comp, "width")
-            h = _ir_len_pt(comp, "height")
-            size = ch.attrs.get("size")
-            numbers = ch.attrs.get("numbers")     # "top"|"bottom"|None (выкл)
-            if numbers not in ("top", "bottom"):
-                numbers = None
-            top_blocks.append(("page_new", w, h, size,
-                               ch.attrs.get("margin"), numbers))
-            _emit_children(ch, top_blocks)
-    elif root.is_element() and root.tag in _WRAPPER_TAGS:
-        # корень — развёрнутая обёртка (body): её собственный текст — тоже
-        # содержимое, не только элементы
-        _emit_mixed(root, top_blocks)
-    else:
-        for ch in root.children:
-            if ch.is_element():
-                emit_block(ch, top_blocks)
+    if not any(ch.is_element() and ch.tag == "page" for ch in root.children):
+        _gost_blocks(flow.blocks(root), flow, images, top_blocks)
+        return top_blocks
+    # Явные страницы — ПО ПОРЯДКУ: <page> открывает новую страницу (свои
+    # размер/поля/номера) и выкладывает своё содержимое; содержимое ВНЕ
+    # <page> продолжает текущую страницу. Пустой <page/> — разрыв страницы.
+    pending = []
+
+    def flush():
+        if pending:
+            holder = type(root)("element", tag="div", children=list(pending))
+            flow.styles[id(holder)] = flow.style(root)
+            _gost_blocks(flow.blocks(holder), flow, images, top_blocks)
+            del pending[:]
+
+    for ch in root.children:
+        if not (ch.is_element() and ch.tag == "page"):
+            pending.append(ch)
+            continue
+        flush()
+        comp = flow.style(ch)
+        numbers = ch.attrs.get("numbers")         # "top"|"bottom"|None (выкл)
+        if numbers not in ("top", "bottom"):
+            numbers = None
+        top_blocks.append(("page_new", _ir_len_pt(comp, "width"),
+                           _ir_len_pt(comp, "height"), ch.attrs.get("size"),
+                           ch.attrs.get("margin"), numbers))
+        _gost_blocks(flow.blocks(ch), flow, images, top_blocks)
+    flush()
     return top_blocks
 
 # ---- ir_autoformat ----
@@ -3602,13 +4488,9 @@ class TranslationProfile:
 
     # семантические дефолты тегов (spec §5.2): наследуемые свойства-дельты.
     # Инлайновые b/i/u/s/code и заголовки h1..h6 — универсальны, живут в базе.
+    # Стиль тегов HTML (b, i, u, code…) — общий слой ir_boxes.TAG_DEFAULTS;
+    # здесь — только своё профиля поверх него.
     _BASE_TAG_DEFAULTS = {
-        "b":      {"font-weight": "bold"},
-        "strong": {"font-weight": "bold"},
-        "i":      {"font-style": "italic"},
-        "em":     {"font-style": "italic"},
-        "u":      {"text-decoration": "underline"},
-        "s":      {"text-decoration": "line-through"},
         # заголовки: полужирные (кегли задаёт пресет страницы через h_sizes)
         "h1": {"font-weight": "bold"}, "h2": {"font-weight": "bold"},
         "h3": {"font-weight": "bold"}, "h4": {"font-weight": "bold"},
@@ -5436,6 +6318,22 @@ _BORDER_STYLES = frozenset(("none", "hidden", "solid", "dashed", "dotted",
 _BORDER_TOKEN = re.compile(r"rgba?\([^)]*\)|\S+")
 
 
+#: Общее семейство CSS -> шрифт Office. monospace — Consolas (как у
+#: Office и прежнего <code>); прочие общие — шрифт темы документа (None).
+_OFFICE_GENERIC = {"monospace": "Consolas"}
+
+
+def css_font_name(value):
+    """CSS font-family -> имя шрифта для OOXML (rFonts, a:latin, font
+    xlsx): первое имя как есть (ir_style.font_family_name); общее
+    семейство — по _OFFICE_GENERIC. ОДНО правило для DOCX, PPTX, XLSX."""
+    name = font_family_name(value)
+    if name or not value:
+        return name
+    first = str(value).split(",")[0].strip().strip("'\"").strip().lower()
+    return _OFFICE_GENERIC.get(first)
+
+
 def css_border(raw, budget):
     """CSS-рамка «1pt solid #ccc» (части в любом порядке, CSS 2.1 §8.5.4)
     -> (толщина pt, стиль, 'RRGGBB' | None) или None — рамки нет (none,
@@ -5842,9 +6740,14 @@ def text_body(paragraphs, anchor="middle", wrap=True, *, budget):
     """Тело текста фигуры. paragraphs: список dict:
 
         {"runs": [{"text":..., "size":18, "bold":False, "italic":False,
-                   "underline":False, "color":"FFFFFF"|("scheme","lt1"),
+                   "underline":False, "strike":False,
+                   "color":"FFFFFF"|("scheme","lt1"),
                    "font":"+mn-lt"|"Georgia", "spacing":0.0}],
-         "align":"center", "line_height":1.5}
+         "align":"center", "line_height":1.5,
+         "margin_left": pt, "margin_right": pt, "indent": pt (первая
+         строка, отрицательный — висячий), "space_before": pt,
+         "space_after": pt, "autonum": номер первого пункта (нумерованный
+         список: a:buAutoNum), "bullet": False (не пункт: a:buNone)}
     """
     budget.stress(1)
     if anchor not in _ANCHOR:
@@ -5862,9 +6765,15 @@ def text_body(paragraphs, anchor="middle", wrap=True, *, budget):
     for para in paragraphs:
         budget.stress(1)
         attrs, inner = "", ""
+        # CT_TextParagraphProperties: атрибуты marL, marR, lvl, indent, algn
+        for key, attr in (("margin_left", "marL"), ("margin_right", "marR")):
+            if para.get(key) is not None:
+                attrs += ' %s="%d"' % (attr, emu(max(0.0, para[key])))
         level = para.get("level")
         if level:
             attrs += ' lvl="%d"' % int(level)      # уровень маркированного списка
+        if para.get("indent") is not None:
+            attrs += ' indent="%d"' % emu(para["indent"])
         align = para.get("align")
         if align:
             if align not in _ALIGN:
@@ -5873,8 +6782,16 @@ def text_body(paragraphs, anchor="middle", wrap=True, *, budget):
         lh = para.get("line_height")
         if lh:
             inner = '<a:lnSpc><a:spcPct val="%d"/></a:lnSpc>' % pct1k(float(lh))
-        # порядок внутри a:pPr задан схемой: lnSpc -> ... -> буллит
-        if para.get("bullet") is False:
+        # порядок внутри a:pPr задан схемой: lnSpc, spcBef, spcAft, … буллит
+        for key, tag in (("space_before", "spcBef"), ("space_after", "spcAft")):
+            if para.get(key) is not None:
+                inner += ('<a:%s><a:spcPts val="%d"/></a:%s>'
+                          % (tag, int(round(max(0.0, para[key]) * 100)), tag))
+        if para.get("autonum") is not None:
+            start = int(para["autonum"])
+            inner += ('<a:buAutoNum type="arabicPeriod"%s/>'
+                      % (' startAt="%d"' % start if start != 1 else ""))
+        elif para.get("bullet") is False:
             inner += "<a:buNone/>"                 # абзац, а не пункт списка
         ppr = ("<a:pPr%s>%s</a:pPr>" % (attrs, inner)) if (attrs or inner) else ""
 
@@ -5897,6 +6814,8 @@ def text_body(paragraphs, anchor="middle", wrap=True, *, budget):
                 rpr.append('i="1"')
             if run.get("underline"):
                 rpr.append('u="sng"')
+            if run.get("strike"):
+                rpr.append('strike="sngStrike"')
             spc = run.get("spacing")
             if spc:
                 rpr.append('spc="%d"' % int(round(float(spc) * 100)))
@@ -6237,9 +7156,13 @@ def resolve_image_ref(src, blobs, images=None, *, budget):
       bytes                 голые байты — формат определяется по сигнатуре
       ('png', bytes)        формат указан явно (страховка для нестандартных)
 
-    Ничего не нашли -> None (вызывающий решает: пропустить или strict-ошибка)."""
+    Ничего не нашли -> None (вызывающий решает: пропустить или strict-ошибка)
+    и запись MISSING_PART в канале документа (core_warn): прежде на месте
+    картинки молча оставалась пустота."""
     budget.stress(1)
     if src is None:
+        warnings_of(budget).add(MISSING_PART, None, "<img>",
+                                "image without src: skipped")
         return None
     s = src.strip()
     if s.startswith("data:"):
@@ -6253,6 +7176,8 @@ def resolve_image_ref(src, blobs, images=None, *, budget):
         return blobs[ref]
     if images and ref in images:
         return _image_spec(images[ref], budget)
+    warnings_of(budget).add(MISSING_PART, None, "<img src=%r>" % s[:60],
+                            "image not found: skipped")
     return None
 
 
@@ -6303,13 +7228,6 @@ rowspan, colspan) либо MERGED (продолжение чужого слия�
 
 
 
-def _inline_style(node, budget):
-    """Встроенный CSS элемента (атрибут style), щадящий разбор; нет — {}."""
-    budget.stress(1)
-    raw = node.attrs.get("style", "") if node.is_element() else ""
-    return parse_declarations(raw, budget, strict=False) if raw else {}
-
-
 # маркер продолжения слияния — ячейка, поглощённая соседом
 MERGED = object()
 
@@ -6318,20 +7236,25 @@ class Cell:
     """Ячейка таблицы. kind: 'text'|'number'|'formula'|'bool'|'auto'."""
 
     __slots__ = ("value", "kind", "align", "rowspan", "colspan", "raw",
-                 "style")
+                 "style", "element", "paras", "row")
 
     def __init__(self, value, kind="auto", align="l", rowspan=1, colspan=1,
-                 raw="", style=None):
+                 raw="", style=None, element=None, paras=None, row=None):
         self.value = value
         self.kind = kind
         self.align = align
         self.rowspan = rowspan
         self.colspan = colspan
         self.raw = raw
-        #: Встроенный CSS ячейки (разобранный parse_declarations): свой у
-        #: <td> + НАСЛЕДУЕМОЕ от <tr> и <table> (как в CSS). Прежде style
-        #: у <td> выбрасывался — в xlsx терялись шрифт, цвет, жирность.
+        #: Стиль ячейки: у HTML-таблицы — ВЫЧИСЛЕННЫЙ (ir_boxes: свой у
+        #: <td> + наследуемое от <tr>, <table> и выше, как в CSS); у <md> —
+        #: встроенный CSS ячейки.
         self.style = style or {}
+        #: HTML-ячейка: её элемент и содержимое потоком (ir_boxes.Para |
+        #: Atom) — абзацы, списки, оформленный текст. У <md> — None.
+        self.element = element
+        self.paras = paras
+        self.row = row                   # <tr> ячейки (фон строки)
 
     def __repr__(self):
         span = ""
@@ -6659,52 +7582,32 @@ def parse_md_element(node, budget, strict=False):
     return parse_md_table(text, budget, strict)
 
 
-def _html_cell_text(node):
-    """Собрать текст ячейки <td>/<th> из дерева (с вложенной разметкой -> markdown,
-    чтобы Cell.runs разобрал bold/italic обратно). Пока просто плоский текст."""
-    parts = []
-    def walk(n):
-        if n.kind == "text":
-            if n.text:
-                parts.append(n.text)
-        elif n.is_element():
-            # markdown-обёртки для разметки, чтобы .runs их поднял
-            wrap = {"b": "**", "strong": "**", "i": "*", "em": "*",
-                    "code": "`"}.get(n.tag, "")
-            parts.append(wrap)
-            for c in n.children:
-                walk(c)
-            parts.append(wrap)
-    for c in node.children:
-        walk(c)
-    return "".join(parts).strip()
-
-
-def parse_html_table(node, budget):
+def parse_html_table(node, budget, flow):
     """HTML <table> -> Table (для office-экспорта) по ОБЩЕЙ модели таблицы
     HTML (ir_table.form_table: свободные места, colspan/rowspan, неявные
     строки, thead/tbody/tfoot). Место, покрытое чужим слиянием, — MERGED;
     место без ячейки — пустая Cell. Заголовок — строки <thead> или первая
     строка из одних <th>. Выравнивание колонок — атрибут `align` якорей
-    первой строки (по всей ширине их colspan).
+    первой строки (по всей ширине их colspan). Содержимое и стиль ячейки —
+    из потока писателя (flow: ir_boxes.Flow): абзацы ячейки, вычисленный
+    стиль; значение — текст абзацев через перевод строки (прежде ячейка
+    перегонялась в markdown и обратно: оформление span терялось, абзацы
+    слипались).
 
     Кортизол сетки отпускается здесь (она умирает), строки Table — в
     table.charged, их отпускает потребитель."""
     budget.stress(1)
     grid = form_table(node, budget)
     try:
-        return _table_of_grid(node, grid, budget)
+        return _table_of_grid(node, grid, budget, flow)
     finally:
         budget.release(grid.charged)
 
 
-def _table_of_grid(node, grid, budget):
+def _table_of_grid(node, grid, budget, flow):
     """TableGrid -> Table: якорь -> Cell со стилем, покрытое -> MERGED."""
     budget.stress(1)
-    # Встроенный CSS: <table> -> <tr> -> <td>, наследуемое сверху вниз, своё
-    # главнее (признак наследуемости — общая таблица свойств ir_style).
-    table_inh = inherited_subset(_inline_style(node, budget))
-    row_inh = {}                 # стиль строки — один раз на элемент <tr>
+    flow.check(node, "table")
     rows, charged, done = [], 0, False
     try:
         for y, line in enumerate(grid.slots):
@@ -6720,20 +7623,19 @@ def _table_of_grid(node, grid, budget):
                 elif not tc.is_anchor(y, x):
                     cells.append(MERGED)
                 else:
-                    inh = row_inh.get(id(tc.tr))
-                    if inh is None:
-                        inh = dict(table_inh)
-                        inh.update(inherited_subset(_inline_style(tc.tr,
-                                                                  budget)))
-                        row_inh[id(tc.tr)] = inh
                     td = tc.element
-                    style = dict(inh)
-                    style.update(_inline_style(td, budget))
-                    cells.append(Cell(_html_cell_text(td), kind="auto",
+                    if tc.tr is not None:
+                        flow.check(tc.tr, "row")
+                    flow.check(td, "cell")
+                    paras = flow.cell(td)
+                    text = "\n".join(p.text() for p in paras
+                                     if hasattr(p, "runs"))
+                    cells.append(Cell(text, kind="auto",
                                       align=td.attrs.get("align", "l")[:1]
                                       or "l",
                                       rowspan=tc.rowspan, colspan=tc.colspan,
-                                      style=style))
+                                      style=flow.style(td), element=td,
+                                      paras=paras, row=tc.tr))
             rows.append(cells)
         done = True
     finally:
@@ -7629,78 +8531,154 @@ def _text_of(node):
     return "".join(out).strip()
 
 
-_INLINE_MARK = {"b": "bold", "strong": "bold", "i": "italic", "em": "italic",
-                "u": "underline", "code": "code"}
+# --------------------------------------------------------------------------
+# CSS -> PPTX: что PPTX умеет выразить (поток — ir_boxes)
+# --------------------------------------------------------------------------
+# Роль элемента, наследование и геометрия контейнеров — общий слой ir_boxes
+# (правила CSS, одни для всех писателей). Здесь — отображение в DrawingML
+# (a:pPr, a:rPr) и перечень выразимого. Невыразимое — IGNORED в канале
+# документа (core_warn): прежде оформление абзацев и прогонов слайда
+# выбрасывалось молча, даже неизвестное свойство.
+_P_FILL = frozenset(("background", "background-color"))
+_P_CAPS = {
+    "run": RUN_PROPS,
+    "inline": frozenset(),
+    "para": frozenset(("text-align", "line-height", "text-indent",
+                       "white-space", "margin-left", "margin-right",
+                       "margin-top", "margin-bottom", "padding-left",
+                       "padding-right", "padding-top", "padding-bottom")),
+    "cell": _P_FILL,
+    "row": _P_FILL,
+    "table": frozenset(),
+}
+_P_SHAPE_CSS = frozenset(("position", "left", "top", "width", "height",
+                          "background", "background-color", "opacity",
+                          "border", "border-radius", "box-shadow",
+                          "transform", "text-align", "vertical-align"))
+_P_ATOM_CAPS = {
+    "shape": _P_SHAPE_CSS | RUN_PROPS,
+    "img": frozenset(("position", "left", "top", "width", "height",
+                      "transform")),
+    "chart": frozenset(),
+    "table": frozenset(),
+    "md": frozenset(),
+}
+#: Кегль по умолчанию: заголовок, абзац, уровни списка (как у мастера),
+#: текст фигуры, ячейка.
+_P_TITLE_SIZE = 40
+_P_PARA_SIZE = 24
+_P_SHAPE_SIZE = 18
+_P_CELL_SIZE = 14
+_P_BASE = Length(18.0, "pt")
 
 
-def _runs(node, size, base=None, *, budget):
-    """Инлайн-разметка узла -> прогоны текста (пробелы схлопнуты)."""
+def _p_atom_of(node, style):
+    """position:absolute у блока или картинки — свободный объект слайда."""
+    if node.tag != "shape" and style.get("position") == "absolute":
+        return "shape" if node.tag != "img" else "img"
+    return None
+
+
+def _p_flow(root, budget):
+    """Поток презентации по правилам CSS (ir_boxes) с возможностями PPTX.
+    Кегль корня — объект _P_BASE: кегль, которого никто не задал, — тот же
+    объект (наследование передаёт значение как есть), и писатель ставит
+    кегль по роли (заголовок, абзац, уровень)."""
     budget.stress(1)
-    out, base = [], dict(base or {})
+    return Flow(root, budget, "pptx", _P_CAPS, atoms=_P_ATOM_CAPS.keys(),
+                atom_caps=_P_ATOM_CAPS,
+                skip=("notes", "theme", "blob"), base={"font-size": _P_BASE},
+                atom_of=_p_atom_of)
 
-    def walk(n, marks, font):
-        if n.kind == "text":
-            # пробельный текст НЕ выбрасывается: между «</b> <i>» это пробел
-            # между словами (правило white-space — ниже, по строкам)
-            if n.text:
-                run = dict(base, text=n.text, size=size)
-                for m in marks:
-                    if m == "code":
-                        run["font"] = "Consolas"
-                    else:
-                        run[m] = True
-                if font:
-                    # явный шрифт главнее моноширинного у code; ЛЮБОЕ имя
-                    run["font"] = font
-                out.append(run)
-            return
-        if n.tag == "br":                        # перенос строки внутри фигуры
-            out.append({"break": True})
-            return
-        mark = _INLINE_MARK.get(n.tag)
-        # font-family наследуется вниз по дереву, как в CSS (общее правило
-        # ir_style.font_family_name — то же, что у docx и xlsx)
-        own = font_family_name(_style_of(n, budget).get("font-family"))
-        # code задаёт своё (моноширинное) семейство НА СЕБЕ — как стиль
-        # браузера: унаследованный шрифт его не перекрывает, свой — да.
-        inherited = own or (None if mark == "code" else font)
-        for c in n.children:
-            walk(c, marks + [mark] if mark else marks, inherited)
 
-    top = font_family_name(_style_of(node, budget).get("font-family"))
-    for child in node.children:
-        if child.is_element() and child.tag in ("ul", "ol", "notes"):
+def _p_run(run, flow, size):
+    """InlineRun (ir_boxes) -> прогон text_body; size — кегль роли, если
+    свой не задан."""
+    if run.kind == "br":
+        return {"break": True}
+    st = run.style
+    own = st.get("font-size")
+    if own is not None and own is not _P_BASE and not own.is_relative():
+        size = own.to_pt()
+    out = {"text": run.text, "size": size,
+           "bold": st.get("font-weight") == "bold",
+           "italic": st.get("font-style") == "italic",
+           "underline": st.get("text-decoration") == "underline",
+           "strike": st.get("text-decoration") == "line-through"}
+    colour = css_hex(st.get("color"))
+    if colour:
+        out["color"] = colour
+    font = css_font_name(st.get("font-family"))
+    if font:
+        out["font"] = font
+    spacing = st.get("letter-spacing")
+    if spacing is not None and not spacing.is_relative() and spacing.to_pt():
+        out["spacing"] = spacing.to_pt()
+    return out
+
+
+def _p_runs(runs, flow, size):
+    """Прогоны потока -> прогоны text_body. Картинка и <page/> внутри
+    текста слайда не выражаются — UNSUPPORTED (прежде пропадали молча)."""
+    out = []
+    for run in runs:
+        flow.budget.stress(1)
+        if run.kind in ("img", "page"):
+            warnings_of(flow.budget).add(
+                UNSUPPORTED, "pptx", "<%s>" % run.kind,
+                "inside slide text: not supported, skipped")
             continue
-        walk(child, [], top)
-    # CSS white-space: normal (ОДНО правило, ir_style) — по КАЖДОЙ строке:
-    # перенос <br> — граница строки, пробелы у него обрезаются, как в CSS.
-    result, line = [], []
+        out.append(_p_run(run, flow, size))
+    return out
 
-    def flush():
-        texts = collapse_white_space([r["text"] for r in line])
-        result.extend(dict(r, text=t) for r, t in zip(line, texts) if t)
-        del line[:]
 
-    for run in out:
-        if run.get("break"):
-            flush()
-            result.append(run)
+def _p_para(para, flow, size, align_default="left"):
+    """Para (ir_boxes) -> абзац text_body: выравнивание, интервал, поля,
+    отступ первой строки, интервалы до/после; пункт списка — уровень и
+    маркер мастера (нумерованный — a:buAutoNum), продолжение пункта и
+    обычный абзац — без маркера."""
+    st, box, mark = para.style, para.box, para.list
+    if mark is not None:
+        size = _BODY_SIZES[min(mark.level, len(_BODY_SIZES) - 1)]
+    out = {"runs": _p_runs(para.runs, flow, size),
+           "align": st.get("text-align") or align_default}
+    lh = st.get("line-height")
+    if lh is not None:
+        if lh > 0:
+            out["line_height"] = lh
         else:
-            line.append(run)
-    flush()
-    return result
+            flow.ignored(para.node, "style line-height: must be positive")
+    if mark is not None:
+        out["level"] = min(mark.level, 8)
+        if mark.marker and mark.ordered:
+            start = mark.node.attrs.get("start") if mark.node is not None else None
+            out["autonum"] = (int(start) if start is not None
+                              and str(start).strip().isdigit() else 1) + (
+                mark.number - 1)
+        elif not mark.marker:
+            out["bullet"] = False
+    else:
+        out["bullet"] = False
+    if box.left:
+        # у пункта — от отступа уровня мастера (lvlNpPr marL)
+        base = (228600 / 12700.0 * (min(mark.level, 4) + 1)
+                if mark is not None else 0.0)
+        out["margin_left"] = base + box.left
+    if box.right:
+        out["margin_right"] = box.right
+    ti = st.get("text-indent")
+    if ti is not None and not ti.is_relative():
+        out["indent"] = ti.to_pt()
+    if box.before is not None:
+        out["space_before"] = box.before
+    if box.after is not None:
+        out["space_after"] = box.after
+    return out
 
 
 # --------------------------------------------------------------------------
 # style="..." -> геометрия и оформление
 # --------------------------------------------------------------------------
-def _style_of(node, budget, strict=False):
-    """style="..." -> словарь. Щадящий режим: неизвестное свойство игнорируется."""
-    budget.stress(1)
-    raw = node.attrs.get("style", "")
-    return parse_declarations(raw, budget, strict) if raw else {}
-
-
 def _len_pt(value, default=None, *, budget):
     budget.stress(1)
     if value is None:
@@ -7910,23 +8888,6 @@ def _ph_text_shape(sid, ph_type, idx, paragraphs, anchor="top", *, budget):
                ' idx="%d"' % idx if idx is not None else "", body))
 
 
-def _list_paragraphs(node, level, out, budget):
-    """<ul>/<ol> -> абзацы с уровнями. Вложенность жжётся эмерджентно (§15)."""
-    budget.stress(1)
-    budget.descend()
-    try:
-        for li in _kids(node, "li"):
-            size = _BODY_SIZES[min(level, len(_BODY_SIZES) - 1)]
-            runs = _runs(li, size, budget=budget)
-            if runs:
-                out.append({"runs": runs, "level": level, "align": "left"})
-            for sub in li.children:
-                if sub.is_element() and sub.tag in ("ul", "ol"):
-                    _list_paragraphs(sub, level + 1, out, budget)
-    finally:
-        budget.ascend()
-
-
 
 
 class SvgInOfficeWarning(UserWarning):
@@ -8048,9 +9009,11 @@ def _svg_pixel_size(data):
 _SVG_RASTER_SCALE = 2.0
 
 
-def _free_shape(node, sid, style, images, blobs, pkg, rels, strict, budget):
-    """Свободный объект слайда: <shape> или <img> с position:absolute."""
+def _free_shape(node, sid, flow, images, blobs, pkg, rels, strict, budget):
+    """Свободный объект слайда: <shape> или <img> с position:absolute.
+    Оформление — вычисленный стиль (ir_boxes), текст — абзацы потока."""
     budget.stress(1)
+    style = flow.style(node)
     box = _abs_box(style, strict, budget=budget)
     if box is None:
         return None
@@ -8086,6 +9049,8 @@ def _free_shape(node, sid, style, images, blobs, pkg, rels, strict, budget):
             # (а) по умолчанию: SVG как есть (svgBlip) + прозрачный PNG-дубль
             # размера SVG — и ПРЕДУПРЕЖДЕНИЕ, что Office рисует SVG криво.
             host_warn(SvgInOfficeWarning(_SVG_IN_OFFICE_TEXT))
+            warnings_of(budget).add(APPROXIMATED, "pptx", None,
+                                    _SVG_IN_OFFICE_TEXT)
             sw, sh = _svg_pixel_size(data)
             png_part = pkg.add_blob(_make_transparent_png(sw, sh, budget=budget),
                                     "png", root="ppt")
@@ -8114,18 +9079,12 @@ def _free_shape(node, sid, style, images, blobs, pkg, rels, strict, budget):
     stroke = _stroke_of(style, strict, budget=budget) or line_none()
     effects = _effects_of(style, budget=budget)
 
-    runs = _runs(node, _len_pt(style.get("font-size"), 18, budget=budget), budget=budget)
-    colour = _color_of(style["color"]) if style.get("color") is not None \
-        else None
-    if colour is not None:
-        for r in runs:
-            r["color"] = colour
-    if style.get("font-weight") == "bold":
-        for r in runs:
-            r["bold"] = True
     align = str(style.get("text-align", "center"))
+    paras = [_p_para(p, flow, _P_SHAPE_SIZE, align)
+             for p in flow.cell(node) if hasattr(p, "runs")]
+    paras = [p for p in paras if p["runs"]]
     anchor = str(style.get("vertical-align", "middle"))
-    body = text_body([{"align": align, "runs": runs}] if runs else [],
+    body = text_body(paras,
                      anchor=anchor if anchor in ("top", "middle", "bottom") else "middle",
                      budget=budget)
     return shape("p", sid, node.attrs.get("name", node.tag),
@@ -8161,7 +9120,7 @@ def _chart_frame(node, sid, pkg, rels, chart_ids, strict, budget,
 
 
 def _slide_xml(slide, images, blobs, pkg, rels, chart_ids, strict, budget,
-               objects=None):
+               objects=None, flow=None):
     budget.stress(1)
     layout = slide.attrs.get("layout", "title-content")
     if layout not in LAYOUTS:
@@ -8175,46 +9134,49 @@ def _slide_xml(slide, images, blobs, pkg, rels, chart_ids, strict, budget,
     if layout in ("title", "title-content") and heading is not None:
         sid += 1
         ph = "ctrTitle" if layout == "title" else "title"
+        flow.check(heading, "para")
+        title = _p_runs(flow.runs(heading, flow.style(heading)), flow,
+                        _P_TITLE_SIZE)
         shapes.append(_ph_text_shape(
             sid, ph, None,
-            [{"align": "left", "runs": _runs(heading, 40, budget=budget)}],
+            [{"align": flow.style(heading).get("text-align") or "left",
+              "runs": title}],
             anchor="middle" if layout == "title" else "top", budget=budget))
+    else:
+        heading = None
 
+    # прочее содержимое слайда — поток (ir_boxes): абзацы и списки — в
+    # плейсхолдер тела, неделимые (фигуры, картинки, таблицы, диаграммы) —
+    # объектами слайда
+    body = type(slide)("element", tag="_slide", children=[
+        c for c in slide.children if c is not heading])
+    flow.styles[id(body)] = flow.style(slide)
+    items = flow.blocks(body)
+    flow.apply_container(slide, items)
     body_paras = []
-    for child in slide.children:
-        if not child.is_element() or child is heading:
+    for item in items:
+        budget.stress(1)
+        if hasattr(item, "runs"):
+            para = _p_para(item, flow, _P_PARA_SIZE)
+            if para["runs"]:
+                body_paras.append(para)
             continue
-        if child.tag in ("notes", "theme", "blob"):
-            continue
-        style = _style_of(child, budget, strict)
-        absolute = style.get("position") == "absolute"
-        if child.tag == "shape" or (absolute and child.tag in ("img", "div", "p")):
+        node, kind = item.node, item.tag
+        if kind in ("shape", "img"):
             sid += 1
-            frag = _free_shape(child, sid, style, images, blobs, pkg, rels,
+            frag = _free_shape(node, sid, flow, images, blobs, pkg, rels,
                                strict, budget)
             if frag:
                 shapes.append(frag)
-        elif child.tag in ("md", "table"):
+        elif kind in ("md", "table"):
             sid += 1
             # таблица занимает основную область слайда
-            shapes.append(_md_table_frame(child, sid, 0, 0, 48, 120, 864, 360, budget))
-        elif child.tag == "chart":
+            shapes.append(_md_table_frame(node, sid, 0, 0, 48, 120, 864, 360,
+                                          budget, flow))
+        elif kind == "chart":
             sid += 1
-            frag = _chart_frame(child, sid, pkg, rels, chart_ids, strict, budget, objects)
-            if frag:
-                shapes.append(frag)
-        elif child.tag in ("ul", "ol"):
-            _list_paragraphs(child, 0, body_paras, budget)
-        elif child.tag in ("p", "div"):
-            runs = _runs(child, 24, budget=budget)
-            if runs:
-                # абзац — не пункт списка: маркер подавляем явно
-                body_paras.append({"runs": runs, "level": 0, "align": "left",
-                                   "bullet": False})
-        elif child.tag == "img":
-            sid += 1
-            frag = _free_shape(child, sid, style, images, blobs, pkg, rels,
-                               strict, budget)
+            frag = _chart_frame(node, sid, pkg, rels, chart_ids, strict,
+                                budget, objects)
             if frag:
                 shapes.append(frag)
 
@@ -8230,7 +9192,8 @@ def _slide_xml(slide, images, blobs, pkg, rels, chart_ids, strict, budget,
 
 
 
-def _md_table_frame(node, sid, w_emu, h_emu, x_pt, y_pt, w_pt, h_pt, budget):
+def _md_table_frame(node, sid, w_emu, h_emu, x_pt, y_pt, w_pt, h_pt, budget,
+                    flow):
     """<md>/<table> -> p:graphicFrame с a:tbl. Слияния -> gridSpan/rowSpan.
 
     Тип продолжения слияния (hMerge/vMerge) определяем геометрически: строим
@@ -8238,16 +9201,16 @@ def _md_table_frame(node, sid, w_emu, h_emu, x_pt, y_pt, w_pt, h_pt, budget):
     строку/столбец с якорем."""
     budget.stress(1)
     if node.tag == "table":
-        table = parse_html_table(node, budget)   # HTML <table><tr><td>
+        table = parse_html_table(node, budget, flow)   # HTML <table><tr><td>
     else:
         table = parse_md_element(node, budget)    # <md> markdown-таблица
     try:
-        return _table_frame(table, sid, x_pt, y_pt, w_pt, h_pt, budget)
+        return _table_frame(table, sid, x_pt, y_pt, w_pt, h_pt, budget, flow)
     finally:
         budget.release(table.charged)            # сетка таблицы умирает
 
 
-def _table_frame(table, sid, x_pt, y_pt, w_pt, h_pt, budget):
+def _table_frame(table, sid, x_pt, y_pt, w_pt, h_pt, budget, flow):
     """Table -> p:graphicFrame с a:tbl (см. _md_table_frame)."""
     budget.stress(1)
     ncols, nrows = table.ncols, table.nrows
@@ -8275,13 +9238,38 @@ def _table_frame(table, sid, x_pt, y_pt, w_pt, h_pt, budget):
                               "hmerge": ci > ac,      # правее якоря в его строках
                               "vmerge": ri > ar and ci == ac})
                 continue
-            runs = cell.runs(size=14, base_bold=(table.has_header and ri == 0))
+            head = table.has_header and ri == 0
+            align = {"l": "left", "r": "right",
+                     "c": "center"}.get(cell.align, "left")
+            fill = "E7E6E6" if head else None
+            if cell.paras is not None:
+                # HTML-ячейка: абзацы потока (оформление span, списки),
+                # абзацы — через перевод строки; фон — ячейки или строки
+                runs = []
+                for p in cell.paras:
+                    if not hasattr(p, "runs"):
+                        flow.ignored(p.node, "a block inside a pptx table "
+                                             "cell is not supported")
+                        continue
+                    if runs:
+                        runs.append({"break": True})
+                    runs.extend(_p_runs(p.runs, flow, _P_CELL_SIZE))
+                    align = p.style.get("text-align") or align
+                if head:
+                    for r in runs:
+                        if "text" in r:
+                            r["bold"] = True
+                own = cell.style.get("background",
+                                     cell.style.get("background-color"))
+                if own is None and cell.row is not None:
+                    rs = flow.style(cell.row)
+                    own = rs.get("background", rs.get("background-color"))
+                fill = css_hex(own) or fill
+            else:
+                runs = cell.runs(size=_P_CELL_SIZE, base_bold=head)
             cells.append({"text": runs, "colspan": cell.colspan,
-                          "rowspan": cell.rowspan,
-                          "align": {"l": "left", "r": "right",
-                                    "c": "center"}.get(cell.align, "left"),
-                          "fill": "E7E6E6" if (table.has_header and ri == 0)
-                          else None})
+                          "rowspan": cell.rowspan, "align": align,
+                          "fill": fill})
         rows.append(cells)
     tbl = table_grid(rows, col_w, row_h, budget)
     return graphic_frame("p", sid, "table", xfrm(x_pt, y_pt, w_pt, h_pt),
@@ -8334,6 +9322,8 @@ def _write_pptx(html, serotonin=None, images=None, strict=False,
     theme = (parse_theme(theme_node.attrs, budget, strict)
              if theme_node is not None else Theme())
 
+    # поток по правилам CSS (ir_boxes): роли, наследование, геометрия
+    flow = _p_flow(root, budget)
     # блобы из разметки (<blob>) + программные images — единый реестр
     blobs = collect_blobs(root, budget, strict)
     chart_ids = [0]  # сквозной счётчик диаграмм по всей презентации
@@ -8364,7 +9354,8 @@ def _write_pptx(html, serotonin=None, images=None, strict=False,
         budget.stress(1)
         sld_part, sld_ct, sld_rt = part_spec("pptx.slide", n=n)
         rels = []
-        xml, layout = _slide_xml(slide, images, blobs, pkg, rels, chart_ids, strict, budget, objects)
+        xml, layout = _slide_xml(slide, images, blobs, pkg, rels, chart_ids,
+                                 strict, budget, objects, flow)
         pkg.add_part(sld_part, sld_ct, xml)
         pkg.add_rel(sld_part, "rId1", "slideLayout",
                     "../slideLayouts/slideLayout%d.xml" % (LAYOUTS.index(layout) + 1))
@@ -8441,6 +9432,11 @@ class SharedStrings:
         self._list = []
         self._budget = budget
 
+    def intern_rich(self, runs):
+        """Форматированная строка (§18.4.4 r/rPr): runs — ((текст, rPr), …)."""
+        self._budget.stress(1)
+        return self.intern(tuple(runs))
+
     def intern(self, text):
         self._budget.stress(1)
         idx = self._index.get(text)
@@ -8449,7 +9445,9 @@ class SharedStrings:
         idx = len(self._list)
         self._index[text] = idx
         self._list.append(text)
-        self._budget.charge(len(text))       # живой объём -> кортизол (§16)
+        size = (sum(len(t) + len(r) for t, r in text)
+                if isinstance(text, tuple) else len(text))
+        self._budget.charge(size)            # живой объём -> кортизол (§16)
         return idx
 
     def xml(self):
@@ -8459,6 +9457,12 @@ class SharedStrings:
         parts = [_DECL, '<sst xmlns="%s" count="%d" uniqueCount="%d">'
                  % (_S, total, total)]
         for s in self._list:
+            if isinstance(s, tuple):
+                parts.append("<si>%s</si>" % "".join(
+                    '<r>%s<t xml:space="preserve">%s</t></r>'
+                    % ("<rPr>%s</rPr>" % rpr if rpr else "", xml_escape(t))
+                    for t, rpr in s))
+                continue
             parts.append('<si><t xml:space="preserve">%s</t></si>' % xml_escape(s))
         parts.append("</sst>")
         return "".join(parts)
@@ -8507,21 +9511,26 @@ class StyleTable:
             table.append(frag)
         return i
 
-    def _font(self, bold, italic, colour, name, size):
+    def _font(self, bold, italic, colour, name, size, deco=None):
         self._budget.stress(1)
         parts = []
         if bold:
             parts.append("<b/>")
         if italic:
             parts.append("<i/>")
+        if deco == "line-through":
+            parts.append("<strike/>")
+        # CT_Font (§18.8.22) — выбор без порядка (choice maxOccurs=unbounded)
         parts.append('<sz val="%s"/>' % (size or "11"))
         if colour:
             parts.append('<color rgb="FF%s"/>' % colour)
+        if deco == "underline":
+            parts.append('<u/>')
         # ЛЮБОЕ имя как есть (общее правило ir_style.font_family_name: первое
         # из списка, общие семейства -> по умолчанию); в атрибут — xml_attr
         # (прежде без экранирования: кавычка в имени ломала XML).
         parts.append('<name val="%s"/>'
-                     % xml_attr(font_family_name(name) or "Calibri"))
+                     % xml_attr(css_font_name(name) or "Calibri"))
         return self._intern(self._fonts, "<font>%s</font>" % "".join(parts))
 
     def _fill(self, colour):
@@ -8533,14 +9542,14 @@ class StyleTable:
 
     def _border(self, sides):
         self._budget.stress(1)
-        # sides: dict сторона->(width_kw, colour). Здесь упрощённо: thin + цвет.
+        # sides: dict сторона -> (вид §18.18.3 ST_BorderStyle, цвет)
         def side(name):
             spec = sides.get(name)
             if not spec:
                 return "<%s/>" % name
-            colour = spec
-            return ('<%s style="thin"><color rgb="FF%s"/></%s>'
-                    % (name, colour, name))
+            kind, colour = spec
+            return ('<%s style="%s"><color rgb="FF%s"/></%s>'
+                    % (name, kind, colour, name))
         frag = ("<border>%s%s%s%s<diagonal/></border>"
                 % (side("left"), side("right"), side("top"), side("bottom")))
         return self._intern(self._borders, frag)
@@ -8563,11 +9572,13 @@ class StyleTable:
         italic = style.get("font-style") == "italic"
         colour = css_hex(style.get("color"))
         name = style.get("font-family")
+        deco = style.get("text-decoration")
         size = None
         if style.get("font-size") is not None:
             size = _pt(style["font-size"])
-        if bold or italic or colour or name or size:
-            font_id = self._font(bold, italic, colour, name, size)
+        if bold or italic or colour or name or size or deco in (
+                "underline", "line-through"):
+            font_id = self._font(bold, italic, colour, name, size, deco)
 
         fill_id = 0
         bg = css_hex(style.get("background") or style.get("background-color"))
@@ -8578,11 +9589,11 @@ class StyleTable:
         sides = {}
         for css_side, xml_side in (("border-top", "top"), ("border-bottom", "bottom"),
                                    ("border-left", "left"), ("border-right", "right")):
-            raw = style.get(css_side)
+            raw = style.get(css_side, style.get("border"))
             if raw:
-                bits = str(raw).split()
-                sides[xml_side] = (css_hex(bits[2]) if len(bits) > 2
-                                   else None) or "000000"
+                spec = _x_border(raw, self._budget)
+                if spec is not None:
+                    sides[xml_side] = spec
         if sides:
             border_id = self._border(sides)
 
@@ -8594,13 +9605,21 @@ class StyleTable:
         align = style.get("text-align")
         valign = style.get("vertical-align")
         wrap = style.get("white-space") == "normal"
+        indent = style.get("-x-indent")
+        try:
+            indent = max(0, min(250, int(float(indent)))) if indent else 0
+        except (TypeError, ValueError):
+            indent = 0
         align_xml = ""
-        if align or valign or wrap:
+        if align or valign or wrap or indent:
+            if indent and align not in ("right",):
+                align = "left"            # §18.8.1: отступ — у left/right
             a = ' horizontal="%s"' % align if align in ("left", "center", "right") else ""
             v = ' vertical="%s"' % {"top": "top", "middle": "center",
                                     "bottom": "bottom"}.get(valign, "") if valign else ""
             w = ' wrapText="1"' if wrap else ""
-            align_xml = "<alignment%s%s%s/>" % (a, v, w)
+            i = ' indent="%d"' % indent if indent else ""
+            align_xml = "<alignment%s%s%s%s/>" % (a, v, w, i)
 
         sig = (font_id, fill_id, border_id, numfmt_id, align_xml)
         if sig in self._xf_index:
@@ -8651,6 +9670,29 @@ class StyleTable:
                    len(self._xfs), "".join(self._xfs)))
 
 
+#: CSS-рамка -> вид рамки Excel (§18.18.3 ST_BorderStyle) по толщине.
+_X_BORDER = {"solid": ("thin", "medium", "thick"),
+             "dashed": ("dashed", "mediumDashed", "mediumDashed"),
+             "dotted": ("dotted", "dotted", "dotted"),
+             "dashdot": ("dashDot", "mediumDashDot", "mediumDashDot"),
+             "double": ("double", "double", "double")}
+
+
+def _x_border(raw, budget):
+    """CSS-рамка -> (вид Excel, 'RRGGBB') | None (нет рамки). Прежде любая
+    рамка писалась тонкой сплошной — толщина и вид терялись молча."""
+    try:
+        spec = css_border(raw, budget)
+    except MalformedError as e:
+        warnings_of(budget).add(IGNORED, "xlsx", None, "style border: %s" % e)
+        return None
+    if spec is None:
+        return None
+    width, kind, colour = spec
+    step = 0 if width < 1.25 else (1 if width < 2.5 else 2)
+    return _X_BORDER.get(kind, _X_BORDER["solid"])[step], colour or "000000"
+
+
 def _pt(value):
     if hasattr(value, "to_pt"):
         try:
@@ -8690,23 +9732,23 @@ def _first(node, *tags):
 
 
 def _place_md(node, origin_col, origin_row, cells, merges, grid, styles,
-              shared, budget):
+              shared, budget, flow):
     """Разложить <md>-таблицу по листу начиная с origin. Возвращает
     габарит (макс col, макс row), заполняет cells/merges."""
     budget.stress(1)
     if node.tag == "table":
-        table = parse_html_table(node, budget)
+        table = parse_html_table(node, budget, flow)
     else:
         table = parse_md_element(node, budget, strict=False)
     try:
         return _place_table(table, origin_col, origin_row, cells, merges,
-                            grid, styles, shared, budget)
+                            grid, styles, shared, budget, flow)
     finally:
         budget.release(table.charged)            # сетка таблицы умирает
 
 
 def _place_table(table, origin_col, origin_row, cells, merges, grid, styles,
-                 shared, budget):
+                 shared, budget, flow):
     """Table -> ячейки и объединения листа (см. _place_md)."""
     budget.stress(1)
     max_c, max_r = origin_col, origin_row
@@ -8720,16 +9762,29 @@ def _place_table(table, origin_col, origin_row, cells, merges, grid, styles,
             budget.stress(1)                 # ячейка — операция (§1)
             # тип: сначала CSS -x-type, затем классификация md
             css = grid.style_for(col, row, budget) if grid else {}
+            rich = None
             if cell.style:
-                # встроенный style ячейки (<td>, наследуемое от <tr>/<table>)
-                # поверх сетки стилей — главнее, как в CSS. Прежде терялся.
+                # вычисленный стиль ячейки (ir_boxes: свой у <td> +
+                # наследуемое от <tr>, <table> и выше) поверх сетки стилей —
+                # главнее, как в CSS; фон строки — у ячейки без своего
                 css = dict(css)
-                css.update(cell.style)
+                css.update(_x_cell_css(cell.style))
+                if (cell.row is not None and "background" not in css
+                        and "background-color" not in css):
+                    rs = flow.style(cell.row)
+                    bg = rs.get("background", rs.get("background-color"))
+                    if bg is not None:
+                        css["background"] = bg
+            if cell.paras is not None:
+                rich = _x_rich(cell.paras, css, flow)
+                if "\n" in cell.value:
+                    css = dict(css, **{"white-space": "normal"})
             kind, value = _resolve_kind(cell, css)
             xf = styles.cell_xf(_merge_align(css, cell.align))
             if value != "" or kind == "formula":
                 if kind == "text":
-                    value = str(shared.intern(value))
+                    value = str(shared.intern_rich(rich) if rich
+                                else shared.intern(value))
             cells[(col, row)] = SheetCell(value, kind, xf,
                                      cell.rowspan, cell.colspan)
             if cell.rowspan > 1 or cell.colspan > 1:
@@ -8738,6 +9793,140 @@ def _place_table(table, origin_col, origin_row, cells, merges, grid, styles,
             max_c = max(max_c, col + cell.colspan - 1)
             max_r = max(max_r, row + cell.rowspan - 1)
     return max_c, max_r
+
+
+# --------------------------------------------------------------------------
+# CSS -> XLSX: что XLSX умеет выразить (поток — ir_boxes)
+# --------------------------------------------------------------------------
+_X_FILL = frozenset(("background", "background-color"))
+_X_BORDERS = frozenset(("border", "border-top", "border-right",
+                        "border-bottom", "border-left"))
+_X_TEXT = frozenset(("font-family", "font-size", "font-weight", "font-style",
+                     "text-decoration", "color"))
+_X_CAPS = {
+    "run": _X_TEXT,
+    "inline": frozenset(),
+    "para": frozenset(("text-align", "white-space")) | _X_FILL | _X_BORDERS,
+    "cell": (_X_FILL | _X_BORDERS
+             | frozenset(("vertical-align", "white-space", "-x-type",
+                          "-x-number-format", "-x-indent"))),
+    "row": _X_FILL,
+    "table": frozenset(),
+}
+_X_ATOM_CAPS = {"table": frozenset(), "md": frozenset(), "chart": frozenset(),
+                "img": frozenset(("width", "height"))}
+#: Заголовки на листе — жирные, кегль по HTML (2em, 1.5em… от 11 pt).
+_X_TAG_DEFAULTS = {
+    "h%d" % n: {"font-weight": "bold", "font-size": Length(em, "em")}
+    for n, em in ((1, 2.0), (2, 1.5), (3, 1.17), (4, 1.0), (5, 0.83),
+                  (6, 0.67))}
+_X_BASE = Length(11.0, "pt")
+
+
+def _x_flow(root, budget):
+    """Поток книги по правилам CSS (ir_boxes) с возможностями XLSX. <style>
+    листа — сетка ячеек (ooxml_grid), в каскад по тегам не идёт."""
+    budget.stress(1)
+    return Flow(root, budget, "xlsx", _X_CAPS, atoms=_X_ATOM_CAPS.keys(),
+                atom_caps=_X_ATOM_CAPS, skip=("theme", "blob"),
+                tag_defaults=_X_TAG_DEFAULTS, base={"font-size": _X_BASE},
+                sheet=({}, {}))
+
+
+def _x_cell_css(style):
+    """Вычисленный стиль -> CSS для cell_xf: кегль корня (никем не заданный)
+    не пишется — у ячейки кегль книги."""
+    out = dict(style)
+    if out.get("font-size") is _X_BASE:
+        del out["font-size"]
+    return out
+
+
+def _x_rpr(style):
+    """Стиль прогона -> CT_RPrElt (§18.4.7): rFont, b, i, strike, color,
+    sz, u. Шрифт и кегль — всегда (как пишет Excel): кусок без них
+    программы рисуют своим шрифтом по умолчанию, а не шрифтом книги."""
+    parts = ['<rFont val="%s"/>'
+             % xml_attr(css_font_name(style.get("font-family")) or "Calibri")]
+    if style.get("font-weight") == "bold":
+        parts.append("<b/>")
+    if style.get("font-style") == "italic":
+        parts.append("<i/>")
+    if style.get("text-decoration") == "line-through":
+        parts.append("<strike/>")
+    colour = css_hex(style.get("color"))
+    if colour:
+        parts.append('<color rgb="FF%s"/>' % colour)
+    size = style.get("font-size")
+    if size is None or size.is_relative():
+        size = _X_BASE
+    parts.append('<sz val="%s"/>' % _pt(size))
+    if style.get("text-decoration") == "underline":
+        parts.append("<u/>")
+    return "".join(parts)
+
+
+def _x_rich(paras, css, flow):
+    """Абзацы ячейки -> куски форматированной строки ((текст, rPr), …) или
+    None: весь текст оформлен как сама ячейка — обычная строка со шрифтом
+    ячейки. Картинка и <page/> в ячейке не выражаются — UNSUPPORTED."""
+    pieces = []
+    for p in paras:
+        flow.budget.stress(1)
+        if not hasattr(p, "runs"):
+            flow.ignored(p.node, "a block inside an xlsx cell is not "
+                                 "supported")
+            continue
+        if pieces:
+            pieces.append(("\n", pieces[-1][1]))
+        for r in p.runs:
+            if r.kind in ("img", "page"):
+                warnings_of(flow.budget).add(
+                    UNSUPPORTED, "xlsx", "<%s>" % r.kind,
+                    "inside a cell: not supported, skipped")
+                continue
+            pieces.append(("\n" if r.kind == "br" else r.text,
+                           _x_rpr(r.style)))
+    own = _x_rpr(css)
+    if all(rpr == own for _t, rpr in pieces):
+        return None
+    return pieces
+
+
+def _place_para(para, row, cells, styles, shared, flow):
+    """Абзац потока -> ячейка A{row}: текст (пункт списка — с маркером и
+    отступом уровня), стиль абзаца, форматированная строка при разном
+    оформлении кусков."""
+    flow.budget.stress(1)
+    css = _x_cell_css(para.style)
+    css = {k: v for k, v in css.items()
+           if k in _X_TEXT or k in ("text-align", "white-space")}
+    box = para.box
+    if box.background is not None:
+        css["background"] = box.background
+    for side, raw in box.border.items():
+        css["border-" + side] = raw
+    prefix = ""
+    mark = para.list
+    if mark is not None:
+        if mark.marker:
+            prefix = ("%d. " % mark.number) if mark.ordered else "\u2022 "
+        css["-x-indent"] = mark.level + 1
+    rich = _x_rich([para], css, flow)
+    text = None
+    if rich is None:
+        text = "".join("\n" if r.kind == "br" else r.text
+                       for r in para.runs if r.kind in ("text", "br"))
+    if "\n" in (text or "") or any(t == "\n" for t, _r in rich or ()):
+        css["white-space"] = "normal"                 # перенос строк ячейки
+    if rich is not None and prefix:
+        rich = [(prefix, rich[0][1])] + list(rich)
+    if rich is None and not (text or prefix):
+        return
+    xf = styles.cell_xf(css)
+    idx = (shared.intern_rich(rich) if rich is not None
+           else shared.intern(prefix + text))
+    cells[(1, row)] = SheetCell(str(idx), "text", xf, 1, 1)
 
 
 _ALIGN_CH = {"l": "left", "r": "right", "c": "center"}
@@ -8921,6 +10110,9 @@ def _write_xlsx(html, serotonin=None, images=None, strict=False,
     chart_nums = []
     sheet_meta = []
 
+    # поток по правилам CSS (ir_boxes): роли, наследование; <style> листа —
+    # сетка ячеек (ooxml_grid), не правила по тегам
+    flow = _x_flow(root, budget)
     # общий <style> на уровне workbook — дефолт для всех листов
     wb_style_node = _first(wb, "style")
     wb_grid_css = _rawtext(wb_style_node) if wb_style_node is not None else ""
@@ -8939,24 +10131,39 @@ def _write_xlsx(html, serotonin=None, images=None, strict=False,
         max_col = max_row = 1
         charts = []               # диаграммы этого листа: (chart_type, title, series)
         imgs = []                 # картинки этого листа: узлы <img>
-        for block in sheet.children:
-            if not block.is_element():
+        # содержимое листа — поток (ir_boxes): таблица без at, абзацы,
+        # заголовки, пункты списков — сверху вниз по строкам (абзац —
+        # строкой в столбце A; прежде пропадали молча); таблица с at — на
+        # своё место
+        items = flow.blocks(sheet)
+        flow.apply_container(sheet, items)
+        cursor = 1
+        for item in items:
+            budget.stress(1)
+            while (1, cursor) in cells:
+                cursor += 1
+            if hasattr(item, "runs"):
+                _place_para(item, cursor, cells, styles, shared, flow)
+                max_row = max(max_row, cursor)
+                cursor += 1
                 continue
-            if block.tag in ("md", "table"):
-                at = block.attrs.get("at", "A1")
-                oc, orow = parse_cell(at)
+            block = item.node
+            if item.tag in ("md", "table"):
+                at = block.attrs.get("at")
+                oc, orow = parse_cell(at) if at else (1, cursor)
                 mc, mr = _place_md(block, oc, orow, cells, merges, grid,
-                                   styles, shared, budget)
+                                   styles, shared, budget, flow)
                 max_col = max(max_col, mc)
                 max_row = max(max_row, mr)
-            elif block.tag == "chart":
+                cursor = max(cursor, mr + 1)
+            elif item.tag == "chart":
                 _ref = block.attrs.get("ref")
                 _obj = (objects or {}).get(_ref) if _ref else None
                 if _obj is not None:
                     charts.append(_obj)            # Chart-объект
                 else:
                     charts.append(parse_chart(block, budget, strict))
-            elif block.tag == "img":
+            elif item.tag == "img":
                 imgs.append(block)
 
         sml_part, sml_ct, sml_rt = part_spec("xlsx.worksheet", n=n)
@@ -9166,268 +10373,147 @@ def _w_first(node, *tags):
 
 
 # --------------------------------------------------------------------------
-# CSS -> DOCX: что принимает каждый вид элемента
+# CSS -> DOCX: что DOCX умеет выразить
 # --------------------------------------------------------------------------
-# Свойство, которое писатель не применяет, — ЯВНЫЙ отказ (UnsupportedError с
-# именем свойства и тега), а не молчаливая потеря: пишущий (часто агент)
-# видит, что не сработало, и выбирает другой путь. Неизвестное CSS-свойство —
-# тот же отказ (разбор строгий).
-_TEXT_CSS = frozenset(("font-family", "font-size", "font-weight", "font-style",
-                       "text-decoration", "color", "letter-spacing"))
-_FILL_CSS = frozenset(("background", "background-color"))
-_BORDER_CSS = frozenset(("border", "border-top", "border-right",
-                         "border-bottom", "border-left"))
-_INLINE_CSS = _TEXT_CSS | _FILL_CSS
-_PARA_CSS = (_TEXT_CSS | _FILL_CSS | _BORDER_CSS
-             | frozenset(("text-align", "margin-top", "margin-bottom",
-                          "margin-left", "margin-right", "text-indent",
-                          "line-height", "page-break-before",
-                          "page-break-after")))
-_CELL_CSS = (_TEXT_CSS | _FILL_CSS | _BORDER_CSS
-             | frozenset(("text-align", "vertical-align", "padding-top",
-                          "padding-right", "padding-bottom", "padding-left")))
-_ROW_CSS = _TEXT_CSS | _FILL_CSS
-_TABLE_CSS = _TEXT_CSS | frozenset(("width", "border"))
-_SHAPE_CSS = frozenset(("position", "left", "top", "width", "height",
-                        "background", "background-color", "border",
-                        "border-radius", "box-shadow", "color", "font-size",
-                        "font-family", "font-weight", "text-align"))
-_IMG_CSS = frozenset(("width", "height"))
-_HR_CSS = frozenset(("border", "border-bottom", "border-top"))
-_HF_CSS = _TEXT_CSS | frozenset(("text-align",))
-_NONE_CSS = frozenset()
+# Роль элемента (абзац, контейнер, пункт, прогон), наследование и геометрия
+# контейнеров — общий слой ir_boxes (правила CSS, одни для всех писателей
+# семейства). Здесь — только отображение в WordprocessingML и перечень того,
+# что DOCX выражает. Свойство, которое нигде не подействовало, — IGNORED в
+# канале предупреждений документа (core_warn); документ создаётся.
+_W_BORDERS = frozenset(("border", "border-top", "border-right",
+                        "border-bottom", "border-left"))
+_W_FILL = frozenset(("background", "background-color"))
+_W_PADDING = frozenset(("padding-top", "padding-right", "padding-bottom",
+                        "padding-left"))
+_W_CAPS = {
+    "run": RUN_PROPS,
+    "inline": _W_FILL,
+    "para": (frozenset(("text-align", "line-height", "text-indent",
+                        "white-space", "margin-top", "margin-right",
+                        "margin-bottom", "margin-left", "page-break-before",
+                        "page-break-after"))
+             | _W_PADDING | _W_BORDERS | _W_FILL),
+    "cell": _W_BORDERS | _W_FILL | _W_PADDING | frozenset(("vertical-align",)),
+    "row": _W_FILL,
+    "table": frozenset(("width", "border")),
+}
+#: Неделимые блоки писателя DOCX и что каждый принимает.
+_W_ATOM_CAPS = {
+    "table": _W_CAPS["table"],
+    "shape": (frozenset(("position", "left", "top", "width", "height",
+                         "border", "border-radius", "box-shadow",
+                         "text-align"))
+              | _W_FILL | RUN_PROPS),
+    "hr": frozenset(("border", "border-bottom", "border-top")),
+    "chart": frozenset(),
+    "md": frozenset(),
+}
+#: Что принимают строчные объекты (картинка, <page/>): отдельно стоящие,
+#: они — анонимный абзац из одного прогона (тот же XML, что прежний блок).
+_W_INLINE_OBJECT_CAPS = {"img": frozenset(("width", "height")),
+                         "page": frozenset()}
+#: Теги, которые поток пропускает: колонтитулы, тема, блобы — писатель
+#: берёт их сам; <section> — разрыв раздела (делится до потока).
+_W_SKIP = ("header", "footer", "theme", "blob")
+#: Стиль тегов DOCX поверх стиля HTML: текст фигуры — 14 pt по центру.
+_W_TAG_DEFAULTS = {"shape": {"text-align": "center",
+                             "font-size": Length(14.0, "pt")},
+                   "header": {"text-align": "center",
+                              "text-indent": Length(0.0, "pt")},
+                   "footer": {"text-align": "center",
+                              "text-indent": Length(0.0, "pt")}}
 
 
-def _w_css(node, allowed, budget, what=None):
-    """style="…" узла -> разобранный словарь; свойство вне allowed —
-    UnsupportedError с названием свойства (что именно не сработало)."""
+def _w_atom_of(node, style):
+    """position:absolute у любого блока — плавающая фигура (как <shape>)."""
+    if node.tag != "shape" and style.get("position") == "absolute":
+        return "shape"
+    return None
+
+
+def _w_flow(root, budget, base_size):
+    """Поток документа по правилам CSS (ir_boxes) с возможностями DOCX."""
     budget.stress(1)
-    raw = node.attrs.get("style", "")
-    if not raw:
-        return {}
-    try:
-        style = parse_declarations(raw, budget, strict=True)
-    except UnsupportedError as e:                # неизвестное свойство
-        raise UnsupportedError("docx: <%s>: %s" % (node.tag, e))
-    extra = sorted(k for k in style if k not in allowed)
-    if extra:
-        raise UnsupportedError(
-            "docx: style %s on <%s> is not supported%s" % (
-                ", ".join(extra), node.tag,
-                " (%s)" % what if what else
-                "; supported here: %s" % (", ".join(sorted(allowed)) or "none")))
-    return style
+    return Flow(root, budget, "docx", _W_CAPS,
+                atoms=_W_ATOM_CAPS.keys(),
+                atom_caps=dict(_W_ATOM_CAPS, **_W_INLINE_OBJECT_CAPS),
+                skip=_W_SKIP, tag_defaults=_W_TAG_DEFAULTS,
+                base={"font-size": Length(base_size, "pt")},
+                atom_of=_w_atom_of, frames=True)
 
 
-def _w_style_of(node, budget, strict=False):
-    """Мягкий разбор (без проверки допустимого) — для узлов, чьё оформление
-    уже проверено строго (_w_css) или не применяется вовсе."""
-    budget.stress(1)
-    raw = node.attrs.get("style", "")
-    return parse_declarations(raw, budget, strict) if raw else {}
-
-
-def _w_pt(length, em, what, budget):
-    """Длина CSS -> pt; em — от кегля, % — отказ (опоры у абзаца нет)."""
-    budget.stress(1)
-    if length.unit == "%":
-        raise UnsupportedError("docx: percent is not supported for %s" % what)
-    return length.to_pt({"em": em})
+def _w_fill_hex(fill, flow, node, what):
+    """Фон -> 'RRGGBB' | None; градиент у текста/абзаца/ячейки DOCX не
+    выражается — IGNORED."""
+    if fill is None:
+        return None
+    if isinstance(fill, str) and fill.startswith("linear-gradient"):
+        flow.ignored(node, "gradient background of %s is not expressible "
+                           "in docx" % what)
+        return None
+    return css_hex(fill)
 
 
 # --------------------------------------------------------------------------
-# Инлайн-прогоны абзаца
+# Прогоны
 # --------------------------------------------------------------------------
-_MARK = {"b": "b", "strong": "b", "i": "i", "em": "i", "u": "u",
-         "s": "strike", "code": "code"}
-
-#: Строчные теги, текст которых идёт в абзац (прочее строчное — тоже, но эти
-#: допустимы и на уровне блоков: собираются в абзац, как анонимный блок HTML).
-_INLINE_TAGS = frozenset(("b", "strong", "i", "em", "u", "s", "code", "span",
-                          "a", "br", "sup", "sub", "small", "mark", "img"))
-
-#: Нетекстовые куски строки: картинка, разрыв строки, <page/> (номер
-#: страницы в колонтитуле, разрыв страницы в теле — как у PDF).
-_MARKERS = frozenset(("\x00img", "\x00br", "\x00page"))
-
-#: Блоки внутри абзаца (div в div): их текст сливается в абзац, свойства
-#: абзаца у вложенного блока не применяются — допустимы только строчные.
-_NESTED_BLOCK = "nested block: only text properties apply"
-
-
-class _RunMarks(set):
-    """Оформление прогона: пометки (b, i, u, strike, code) + свойства —
-    шрифт, цвет, кегль, фон, разрядка; em — кегль-опора для em-единиц
-    (свой кегль, иначе унаследованный, иначе кегль документа; в файл не
-    пишется). Всё наследуется вниз по дереву, как текстовые свойства CSS."""
-
-    __slots__ = ("font", "color", "size", "bg", "spacing", "em")
-
-    def __init__(self, marks=(), font=None, color=None, size=None, bg=None,
-                 spacing=None, em=11.0):
-        set.__init__(self, marks)
-        self.font = font
-        self.color = color
-        self.size = size
-        self.bg = bg
-        self.spacing = spacing
-        self.em = em
-
-    def derive(self, add=(), drop=(), **props):
-        out = _RunMarks((set(self) | set(add)) - set(drop), self.font,
-                        self.color, self.size, self.bg, self.spacing, self.em)
-        for k, v in props.items():
-            setattr(out, k, v)
-        return out
-
-
-def _css_run(style, base, budget, inline_fill=False):
-    """Текстовые свойства CSS (и фон строчного элемента) поверх base."""
-    budget.stress(1)
-    if not style:
-        return base
-    add, drop, props = [], [], {}
-    family = font_family_name(style.get("font-family"))
-    if family:
-        props["font"] = family
-    if style.get("font-size") is not None:
-        size = _w_pt(style["font-size"], base.em, "font-size", budget)
-        if size <= 0:
-            raise MalformedError("font-size must be positive")
-        props["size"] = props["em"] = size
-    weight = style.get("font-weight")
-    if weight == "bold":
-        add.append("b")
-    elif weight == "normal":
-        drop.append("b")
-    italic = style.get("font-style")
-    if italic == "italic":
-        add.append("i")
-    elif italic == "normal":
-        drop.append("i")
-    deco = style.get("text-decoration")
-    if deco == "underline":
-        add.append("u")
-    elif deco == "line-through":
-        add.append("strike")
-    elif deco == "none":
-        drop += ["u", "strike"]
-    if style.get("color") is not None:
-        props["color"] = css_hex(style["color"])
-    if style.get("letter-spacing") is not None:
-        props["spacing"] = _w_pt(style["letter-spacing"], base.em,
-                                 "letter-spacing", budget)
-    if inline_fill:
-        fill = style.get("background", style.get("background-color"))
-        if fill is not None:
-            if isinstance(fill, str) and fill.startswith("linear-gradient"):
-                raise UnsupportedError("docx: gradient background of text")
-            props["bg"] = css_hex(fill)
-    return base.derive(add, drop, **props)
-
-
-def _w_runs(node, theme, budget, base=None):
-    """Прогоны абзаца: [(текст, _RunMarks)]; картинка — ("\\x00img", узел),
-    разрыв строки — ("\\x00br", _RunMarks). base — унаследованное от
-    предков оформление; свойства самого node уже учтены вызывающим."""
-    budget.stress(1)
-    out = []
-
-    def walk(n, marks):
-        if n.kind == "text":
-            # пробельный текст НЕ выбрасывается: между «</b> <i>» это пробел
-            # между словами (правило white-space — ниже, на всю строку)
-            if n.text:
-                budget.stress(1)
-                budget.stress(len(n.text) >> 6)
-                out.append((n.text, marks))
-            return
-        # вложенные списки — отдельные абзацы, их текст сюда не вливаем
-        if n.tag in ("ul", "ol"):
-            return
-        if n.tag == "img":
-            out.append(("\x00img", n))     # маркер inline-картинки + узел
-            return
-        if n.tag in ("br", "page"):
-            _w_css(n, _NONE_CSS, budget)
-            out.append(("\x00" + n.tag, marks))
-            return
-        inline = n.tag in _INLINE_TAGS
-        style = _w_css(n, _INLINE_CSS if inline else _TEXT_CSS, budget,
-                       None if inline else _NESTED_BLOCK)
-        m = _MARK.get(n.tag)
-        own = marks
-        if m:
-            # code задаёт своё (моноширинное) семейство НА СЕБЕ — как стиль
-            # браузера: унаследованный шрифт его не перекрывает, свой — да
-            own = own.derive([m], font=None if m == "code" else own.font)
-        own = _css_run(style, own, budget, inline_fill=inline)
-        for c in n.children:
-            walk(c, own)
-
-    base = base if base is not None else _RunMarks()
-    for c in node.children:
-        walk(c, base)
-    # CSS white-space: normal на всю строку абзаца (ОДНО правило, ir_style):
-    # схлопнуть пробелы, без двойных на стыках, края обрезать; картинка —
-    # нетекстовый кусок, пробелы вокруг неё сохраняются; после разрыва
-    # строки пробел в начале строки убирается.
-    pieces = [None if t in _MARKERS else t for t, _m in out]
-    texts = collapse_white_space(pieces)
-    result = []
-    after_br = False
-    for (orig, m), t in zip(out, texts):
-        if t is None:
-            result.append((orig, m))
-            after_br = orig == "\x00br"
-            continue
-        if after_br and t:
-            t = t.lstrip(" ")
-        if t:
-            after_br = False
-            result.append((t, m))
-    while result and result[-1][0] == "\x00br":
-        result.pop()                       # разрыв в конце строки — пустой
-    return result
-
-
-def _run_xml(text, marks, theme):
-    """Прогон: свойства — в порядке схемы CT_RPr (§17.3.2): rFonts, b, i,
-    strike, color, spacing, sz, szCs, u, shd."""
+def _w_rpr(style, bg, flow, base_size, node=None):
+    """Свойства прогона из ВЫЧИСЛЕННОГО стиля (CT_RPr §17.3.2, порядок
+    схемы: rFonts, b, i, strike, color, spacing, sz, szCs, u, shd). Кегль
+    пишется, только если отличается от кегля документа (иначе он у стиля:
+    заголовки)."""
     rpr = []
-    font = getattr(marks, "font", None)
+    font = css_font_name(style.get("font-family"))
     if font:
-        # §17.3.2.26 rFonts: ЛЮБОЕ имя как есть (явный шрифт главнее
-        # моноширинного по умолчанию у code); шрифт не вшивается.
+        # §17.3.2.26 rFonts: ЛЮБОЕ имя как есть; шрифт не вшивается
         rpr.append(_wml_fonts(font, None))
-    elif "code" in marks:
-        rpr.append('<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/>')
-    if "b" in marks:
+    if style.get("font-weight") == "bold":
         rpr.append("<w:b/>")
-    if "i" in marks:
+    if style.get("font-style") == "italic":
         rpr.append("<w:i/>")
-    if "strike" in marks:
+    deco = style.get("text-decoration")
+    if deco == "line-through":
         rpr.append("<w:strike/>")
-    color = getattr(marks, "color", None)
+    color = css_hex(style.get("color"))
     if color:
         rpr.append('<w:color w:val="%s"/>' % color)
-    spacing = getattr(marks, "spacing", None)
-    if spacing:
-        rpr.append('<w:spacing w:val="%d"/>' % int(round(spacing * 20)))
-    size = getattr(marks, "size", None)
-    if size:
-        half = max(1, int(round(size * 2)))
-        rpr.append('<w:sz w:val="%d"/><w:szCs w:val="%d"/>' % (half, half))
-    if "u" in marks:
+    spacing = style.get("letter-spacing")
+    if spacing is not None and not spacing.is_relative():
+        twips = int(round(spacing.to_pt() * 20))
+        if twips:
+            rpr.append('<w:spacing w:val="%d"/>' % twips)
+    size = style.get("font-size")
+    if size is not None and not size.is_relative():
+        pt = size.to_pt()
+        if pt <= 0:
+            flow.ignored(node, "style font-size: must be positive")
+        elif abs(pt - base_size) > 1e-6:
+            half = max(1, int(round(pt * 2)))
+            rpr.append('<w:sz w:val="%d"/><w:szCs w:val="%d"/>' % (half, half))
+    if deco == "underline":
         rpr.append('<w:u w:val="single"/>')
-    bg = getattr(marks, "bg", None)
-    if bg:
-        rpr.append('<w:shd w:val="clear" w:color="auto" w:fill="%s"/>' % bg)
-    rpr_xml = "<w:rPr>%s</w:rPr>" % "".join(rpr) if rpr else ""
-    if text == "\x00br":
-        return "<w:r>%s<w:br/></w:r>" % rpr_xml
+    fill = _w_fill_hex(bg, flow, node, "text")
+    if fill:
+        rpr.append('<w:shd w:val="clear" w:color="auto" w:fill="%s"/>' % fill)
+    return "<w:rPr>%s</w:rPr>" % "".join(rpr) if rpr else ""
+
+
+def _w_run_xml(run, flow, ctx, page_field=False):
+    """Run (ir_boxes) -> XML прогона: текст, разрыв строки, картинка,
+    <page/> (номер страницы в колонтитуле, иначе разрыв страницы)."""
+    if run.kind == "page":
+        return (wml_page_field() if page_field
+                else '<w:r><w:br w:type="page"/></w:r>')
+    if run.kind == "img":
+        if ctx.get("part") != "body":
+            raise UnsupportedError("docx: <img> in a header or footer is "
+                                   "not supported")
+        return _img_run_xml(run.node, ctx, flow.budget) or ""
+    rpr = _w_rpr(run.style, run.bg, flow, ctx["base_size"], run.node)
+    if run.kind == "br":
+        return "<w:r>%s<w:br/></w:r>" % rpr
     return ('<w:r>%s<w:t xml:space="preserve">%s</w:t></w:r>'
-            % (rpr_xml, _w_esc(text)))
+            % (rpr, _w_esc(run.text)))
 
 
 # --------------------------------------------------------------------------
@@ -9475,7 +10561,7 @@ def _emu(pt):
     return int(round(pt * EMU_PER_PT))
 
 
-def _floating_shape(node, sid, style, theme, budget):
+def _floating_shape(node, sid, flow, ctx):
     """Фигура как плавающий объект (wp:anchor) через mc:AlternateContent.
 
     Привязка: `position:absolute` — к странице (left/top от угла листа),
@@ -9485,13 +10571,22 @@ def _floating_shape(node, sid, style, theme, budget):
 
     Основная ветвь (mc:Choice) — wps:wsp, её понимают Word 2010+ и LibreOffice.
     Запасная (mc:Fallback) — простой прямоугольник VML пропущен ради краткости;
-    современные читатели берут Choice."""
+    современные читатели берут Choice.
+
+    Оформление — вычисленный стиль (ir_boxes): своё у фигуры и
+    унаследованное; текст — прогоны потока (жирный, цвет, шрифт…)."""
+    budget = flow.budget
     budget.stress(1)
+    style = flow.style(node)
     absolute = style.get("position") == "absolute"
     need = ("left", "top", "width", "height") if absolute else ("width", "height")
     missing = [k for k in need if k not in style]
     if missing:
         raise MalformedError("docx: <%s> needs %s" % (node.tag, ", ".join(need)))
+    for key in ("left", "top", "width", "height"):
+        if getattr(style.get(key), "unit", None) == "%":
+            raise UnsupportedError("docx: percent %s of <%s> is not supported"
+                                   % (key, node.tag))
     x = _w_len_pt(style.get("left"), 0.0, budget=budget)
     y = _w_len_pt(style.get("top"), 0.0, budget=budget)
     w = _w_len_pt(style["width"], budget=budget)
@@ -9504,7 +10599,12 @@ def _floating_shape(node, sid, style, theme, budget):
               if radius is not None and geom == "roundRect" else None)
 
     fill = _w_fill_of(style, budget=budget) or fill_solid("FFFFFF")
-    border = css_border(style["border"], budget) if style.get("border") else None
+    border = None
+    if style.get("border"):
+        try:
+            border = css_border(style["border"], budget)
+        except MalformedError as e:
+            flow.ignored(node, "style border: %s" % e)
     stroke = (line(border[0], border[2] or "000000",
                    "solid" if border[1] == "double" else border[1])
               if border else line_none())
@@ -9515,11 +10615,8 @@ def _floating_shape(node, sid, style, theme, budget):
                         _w_len_pt(b[2], budget=budget) if len(b) > 2 else 5,
                         (css_hex(b[3]) if len(b) > 3 else None) or "000000", 0.4)
 
-    # текст фигуры: оформление фигуры — основа её прогонов
-    base = _css_run({k: v for k, v in style.items()
-                     if k in ("color", "font-size", "font-family", "font-weight")},
-                    _RunMarks(size=14.0, em=14.0), budget)
-    runs = _w_runs(node, theme, budget, base)
+    # текст фигуры — прогоны потока (вычисленный стиль, CSS-наследование)
+    runs = flow.runs(node, style)
     align = str(style.get("text-align", "center"))
 
     sp_pr = (prst_geom(geom, adjust) + fill + stroke + (effect or ""))
@@ -9528,7 +10625,8 @@ def _floating_shape(node, sid, style, theme, budget):
            '</wps:spPr><wps:txbx><w:txbxContent>%s</w:txbxContent></wps:txbx>'
            '<wps:bodyPr rot="0" anchor="ctr" lIns="0" tIns="0" rIns="0" '
            'bIns="0" anchorCtr="0"/></wps:wsp>'
-           % (_emu(w), _emu(h), sp_pr, _para_from_body(runs, theme, align)))
+           % (_emu(w), _emu(h), sp_pr,
+              _para_from_body(runs, flow, ctx, node, align)))
 
     if absolute:
         frame_h, frame_v, wrap = "page", "page", "<wp:wrapNone/>"
@@ -9556,7 +10654,7 @@ def _floating_shape(node, sid, style, theme, budget):
             '</mc:AlternateContent></w:r></w:p>' % anchor)
 
 
-def _para_from_body(runs, theme, align="center"):
+def _para_from_body(runs, flow, ctx, node, align="center"):
     """Абзац внутри txbxContent (в фигуре нужен именно w:p, не a:p).
 
     Важно обнулить интервалы: docDefaults задаёт w:after=160 для всех абзацев,
@@ -9568,22 +10666,32 @@ def _para_from_body(runs, theme, align="center"):
     ppr = ('<w:pPr><w:spacing w:before="0" w:after="0" w:line="240" '
            'w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="%s"/></w:pPr>'
            % jc)
-    body = "".join(_run_xml(t, m, theme) for t, m in runs if t != "\x00img")
-    return "<w:p>%s%s</w:p>" % (ppr, body)
+    body = []
+    for run in runs:
+        if run.kind == "img":
+            flow.ignored(run.node, "an image inside a shape is not "
+                                   "supported in docx")
+            continue
+        body.append(_w_run_xml(run, flow, ctx))
+    return "<w:p>%s%s</w:p>" % (ppr, "".join(body))
 
 
 # --------------------------------------------------------------------------
-# Рамки и заливки абзаца и ячейки
+# Рамки абзаца и ячейки
 # --------------------------------------------------------------------------
 _W_BORDER_VAL = {"solid": "single", "dashed": "dashed", "dotted": "dotted",
                  "double": "double", "dashdot": "dotDash"}
 
 
-def _w_border_xml(side, raw, budget):
+def _w_border_xml(side, raw, flow, node):
     """Одна сторона рамки (§17.3.4): CSS-рамка -> <w:side …/>; нет рамки —
-    w:val="nil" (явно снимает рамку стиля)."""
-    budget.stress(1)
-    spec = css_border(raw, budget)
+    w:val="nil" (явно снимает рамку стиля); не разобралась — IGNORED."""
+    flow.budget.stress(1)
+    try:
+        spec = css_border(raw, flow.budget)
+    except MalformedError as e:
+        flow.ignored(node, "style border-%s: %s" % (side, e))
+        return ""
     if spec is None:
         return '<w:%s w:val="nil"/>' % side
     width, kind, colour = spec
@@ -9592,145 +10700,259 @@ def _w_border_xml(side, raw, budget):
             % (side, _W_BORDER_VAL[kind], eighths, colour or "auto"))
 
 
-def _w_borders(style, sides, budget):
-    """border + border-<сторона> -> стороны в порядке схемы (sides)."""
-    budget.stress(1)
-    out = []
-    common = style.get("border")
-    for css_side, xml_side in sides:
-        raw = style.get("border-" + css_side, common)
-        if raw is not None:
-            out.append(_w_border_xml(xml_side, raw, budget))
-    return "".join(out)
-
-
-def _w_shd(style, what):
-    fill = style.get("background", style.get("background-color"))
-    if fill is None:
-        return ""
-    if isinstance(fill, str) and fill.startswith("linear-gradient"):
-        raise UnsupportedError("docx: gradient background of %s" % what)
-    colour = css_hex(fill)
-    return ('<w:shd w:val="clear" w:color="auto" w:fill="%s"/>' % colour
-            if colour else "")
-
-
 # --------------------------------------------------------------------------
-# Абзацы, заголовки, списки
+# Абзацы и списки
 # --------------------------------------------------------------------------
 _HEADING = {"h1": "Heading1", "h2": "Heading2", "h3": "Heading3",
             "h4": "Heading4", "h5": "Heading5", "h6": "Heading6"}
 _JC = {"left": "left", "center": "center", "right": "right", "justify": "both"}
+#: Отступы уровней списка (twip) — те же, что в numbering.xml.
+_W_LIST_STEP = 360
+_W_LIST_HANG = 360
 
 
-def _base_of(ctx):
-    return ctx["base"] if ctx is not None and "base" in ctx else _RunMarks()
+def _w_list_left(level):
+    return 720 + level * _W_LIST_STEP
 
 
-def _paragraph(node, theme, budget, style_id=None, list_level=None,
-               ctx=None, base=None):
+class _WNumbering(object):
+    """Нумерация документа: на каждое дерево списков (внешний ul/ol) —
+    свой abstractNum (вид уровня — от списка этого уровня: ul — маркер,
+    ol — номер «1.», start — атрибут ol) и свой w:num: каждый список
+    нумеруется с начала (прежде все списки, и ol тоже, шли маркерами одной
+    нумерации)."""
+
+    def __init__(self):
+        self.trees = []                  # [(id внешнего, {уровень: (ol, start)})]
+        self._ids = {}
+
+    def num_id(self, mark):
+        key = id(mark.top)
+        if key not in self._ids:
+            self.trees.append({})
+            self._ids[key] = len(self.trees)
+        levels = self.trees[self._ids[key] - 1]
+        if mark.level not in levels:
+            start = 1
+            if mark.ordered and mark.node is not None:
+                raw = mark.node.attrs.get("start")
+                if raw is not None and str(raw).strip().lstrip("-").isdigit():
+                    start = max(0, int(str(raw).strip()))
+            levels[mark.level] = (mark.ordered, start)
+        return self._ids[key]
+
+    def xml(self):
+        """numbering.xml: abstractNum на дерево, w:num на дерево."""
+        bullets = ("•", "o", "▪")
+        abstract, nums = [], []
+        trees = self.trees or [{}]
+        for n, levels in enumerate(trees):
+            lvls = []
+            for i in range(9):
+                ordered, start = levels.get(i, (False, 1))
+                if ordered:
+                    fmt, text = "decimal", "%%%d." % (i + 1)
+                else:
+                    fmt, text = "bullet", bullets[i % 3]
+                lvls.append(
+                    '<w:lvl w:ilvl="%d"><w:start w:val="%d"/>'
+                    '<w:numFmt w:val="%s"/><w:lvlText w:val="%s"/>'
+                    '<w:lvlJc w:val="left"/><w:pPr><w:ind w:left="%d" '
+                    'w:hanging="%d"/></w:pPr></w:lvl>'
+                    % (i, start, fmt, text, _w_list_left(i), _W_LIST_HANG))
+            abstract.append('<w:abstractNum w:abstractNumId="%d">%s'
+                            '</w:abstractNum>' % (n, "".join(lvls)))
+            nums.append('<w:num w:numId="%d"><w:abstractNumId w:val="%d"/>'
+                        '</w:num>' % (n + 1, n))
+        return (_DECL + '<w:numbering xmlns:w="%s">%s%s</w:numbering>'
+                % (_W, "".join(abstract), "".join(nums)))
+
+
+def _w_para_xml(para, flow, ctx, page_field=False, jc_default=None):
+    """Para (ir_boxes) -> <w:p>. CT_PPr (§17.3.1), порядок схемы: pStyle,
+    pageBreakBefore, numPr, pBdr, shd, spacing, ind, jc."""
+    budget = flow.budget
     budget.stress(1)
-    st = _w_css(node, _PARA_CSS, budget)
-    marks = _css_run(st, base if base is not None else _base_of(ctx), budget)
-    body = _runs_xml(_w_runs(node, theme, budget, marks), theme, ctx, budget)
-    em = marks.em
-    # CT_PPr (§17.3.1): pStyle, pageBreakBefore, numPr, pBdr, shd, spacing,
-    # ind, jc — порядок схемы
+    st, box, mark = para.style, para.box, para.list
+    node = para.node
     ppr = []
-    if style_id:
-        ppr.append('<w:pStyle w:val="%s"/>' % style_id)
-    if st.get("page-break-before") == "always":
+    if para.role in _HEADING:
+        ppr.append('<w:pStyle w:val="%s"/>' % _HEADING[para.role])
+    if box.break_before:
         ppr.append("<w:pageBreakBefore/>")
-    if list_level is not None:
-        ppr.append('<w:numPr><w:ilvl w:val="%d"/><w:numId w:val="1"/></w:numPr>'
-                   % list_level)
-    borders = _w_borders(st, (("top", "top"), ("left", "left"),
-                              ("bottom", "bottom"), ("right", "right")), budget)
-    if borders:
-        ppr.append("<w:pBdr>%s</w:pBdr>" % borders)
-    ppr.append(_w_shd(st, "a paragraph"))
+    if mark is not None and mark.marker:
+        ppr.append('<w:numPr><w:ilvl w:val="%d"/><w:numId w:val="%d"/>'
+                   '</w:numPr>' % (min(mark.level, 8),
+                                   ctx["numbering"].num_id(mark)))
+    sides = "".join(_w_border_xml(side, box.border[side], flow, node)
+                    for side in ("top", "left", "bottom", "right")
+                    if side in box.border)
+    if sides:
+        ppr.append("<w:pBdr>%s</w:pBdr>" % sides)
+    fill = _w_fill_hex(box.background, flow, node, "a paragraph")
+    if fill:
+        ppr.append('<w:shd w:val="clear" w:color="auto" w:fill="%s"/>' % fill)
     spacing = []
-    for css, attr in (("margin-top", "before"), ("margin-bottom", "after")):
-        if st.get(css) is not None:
-            spacing.append('w:%s="%d"' % (attr, int(round(
-                max(0.0, _w_pt(st[css], em, css, budget)) * 20))))
-    if st.get("line-height") is not None:
-        if st["line-height"] <= 0:
-            raise MalformedError("line-height must be positive")
-        spacing.append('w:line="%d" w:lineRule="auto"'
-                       % int(round(240 * st["line-height"])))
+    for value, attr in ((box.before, "before"), (box.after, "after")):
+        if value is not None:
+            spacing.append('w:%s="%d"' % (attr, int(round(max(0.0, value)
+                                                           * 20))))
+    lh = st.get("line-height")
+    if lh is not None:
+        if lh <= 0:
+            flow.ignored(node, "style line-height: must be positive")
+        else:
+            spacing.append('w:line="%d" w:lineRule="auto"'
+                           % int(round(240 * lh)))
     if spacing:
         ppr.append("<w:spacing %s/>" % " ".join(spacing))
-    ind = []
-    for css, attr in (("margin-left", "left"), ("margin-right", "right")):
-        if st.get(css) is not None:
-            ind.append('w:%s="%d"' % (attr, int(round(
-                _w_pt(st[css], em, css, budget) * 20))))
-    if st.get("text-indent") is not None:
-        first = _w_pt(st["text-indent"], em, "text-indent", budget)
-        ind.append('w:hanging="%d"' % int(round(-first * 20)) if first < 0
-                   else 'w:firstLine="%d"' % int(round(first * 20)))
+    ind = _w_ind(para)
     if ind:
-        ppr.append("<w:ind %s/>" % " ".join(ind))
-    align = st.get("text-align")
+        ppr.append("<w:ind %s/>" % ind)
+    align = st.get("text-align") or jc_default
     if align in _JC:
         ppr.append('<w:jc w:val="%s"/>' % _JC[align])
-    if st.get("page-break-after") == "always":
+    body = "".join(_w_run_xml(r, flow, ctx, page_field) for r in para.runs)
+    if box.break_after:
         body += '<w:r><w:br w:type="page"/></w:r>'
     ppr_xml = "".join(ppr)
     ppr_xml = "<w:pPr>%s</w:pPr>" % ppr_xml if ppr_xml else ""
     return "<w:p>%s%s</w:p>" % (ppr_xml, body)
 
 
-def _runs_xml(runs, theme, ctx, budget, bold=False, page_field=False):
-    """Прогоны (_w_runs) -> XML прогонов абзаца — ОДНО место для абзаца,
-    ячейки таблицы и колонтитула. Картинка в тексте -> drawing-run (нужен
-    ctx; без него — отказ: картинке негде жить); bold — добавить жирность
-    текстовым прогонам (шапка <th>); <page/> — номер страницы в колонтитуле
-    (page_field), иначе разрыв страницы."""
-    budget.stress(1)
-    budget.stress(len(runs))
+def _w_ind(para):
+    """w:ind абзаца: отступы от контейнеров и своих полей (Box), первая
+    строка — text-indent (наследуется); у списка — от отступа уровня:
+    маркер висит слева (hanging), продолжение пункта — вровень с текстом."""
+    box, mark = para.box, para.list
+    ti = para.style.get("text-indent")
+    ti = None if ti is None or ti.is_relative() else ti.to_pt()
+    extra = int(round(box.left * 20))
+    right = int(round(box.right * 20))
     parts = []
-    for t, m in runs:
-        if t == "\x00page":
-            parts.append(wml_page_field() if page_field
-                         else '<w:r><w:br w:type="page"/></w:r>')
-        elif t == "\x00img":
-            if ctx is None:
-                raise UnsupportedError("docx: <img> is not supported here")
-            r = _img_run_xml(m, ctx, budget)
-            if r:
-                parts.append(r)
+    if mark is not None:
+        if mark.marker and not extra and not right and ti is None:
+            return ""                       # отступ — из нумерации
+        parts.append('w:left="%d"' % (_w_list_left(min(mark.level, 8))
+                                       + extra))
+        if right:
+            parts.append('w:right="%d"' % right)
+        if ti is not None:
+            parts.append('w:hanging="%d"' % int(round(-ti * 20)) if ti < 0
+                         else 'w:firstLine="%d"' % int(round(ti * 20)))
+        elif mark.marker:
+            parts.append('w:hanging="%d"' % _W_LIST_HANG)
         else:
-            parts.append(_run_xml(t, m.derive(["b"]) if bold else m, theme))
-    return "".join(parts)
+            parts.append('w:firstLine="0"')
+        return " ".join(parts)
+    if extra:
+        parts.append('w:left="%d"' % extra)
+    if right:
+        parts.append('w:right="%d"' % right)
+    if ti is not None:
+        parts.append('w:hanging="%d"' % int(round(-ti * 20)) if ti < 0
+                     else 'w:firstLine="%d"' % int(round(ti * 20)))
+    return " ".join(parts)
 
 
-def _list(node, theme, budget, level, out, ctx=None, base=None):
+def _w_blocks_xml(items, flow, ctx, page_field=False, jc_default=None):
+    """Поток (Para | Atom) -> XML блоков по порядку. Две таблицы подряд
+    Word сливает в одну — между ними пустой абзац высотой 1 pt."""
+    out = []
+    for item in items:
+        flow.budget.stress(1)
+        if isinstance(item, Para):
+            frag = _w_para_xml(item, flow, ctx, page_field, jc_default)
+        else:
+            frag = _w_atom_xml(item, flow, ctx)
+        if not frag:
+            continue
+        if out and out[-1].endswith("</w:tbl>") and frag.startswith("<w:tbl>"):
+            out.append(_w_spacer(1.0))
+        out.append(frag)
+    return out
+
+
+def _w_spacer(pt):
+    """Пустой абзац точной высоты (поле снаружи рамки, зазор между
+    таблицами)."""
+    return ('<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="%d" '
+            'w:lineRule="exact"/></w:pPr></w:p>' % max(20, int(round(pt * 20))))
+
+
+def _w_frame_xml(frame, flow, ctx):
+    """Frame (ir_boxes) -> таблица из одной ячейки: рамка и фон бокса —
+    у ячейки, padding — поля ячейки, margin слева/справа — отступ и ширина
+    таблицы, сверху/снизу — абзацы-зазоры; внутри — поток блоков. Так
+    рамку вокруг нескольких абзацев делает сам Word (§17.4)."""
+    budget = flow.budget
     budget.stress(1)
-    budget.descend()
-    try:
-        st = _w_css(node, _TEXT_CSS, budget)
-        marks = _css_run(st, base if base is not None else _base_of(ctx), budget)
-        for li in node.children:
-            if not li.is_element():
-                if li.text and li.text.strip():
-                    raise UnsupportedError("docx: text directly inside <%s>; "
-                                           "wrap it in <li>" % node.tag)
-                continue
-            if li.tag != "li":
-                raise UnsupportedError("docx: <%s> inside <%s>; use <li>"
-                                       % (li.tag, node.tag))
-            out.append(_paragraph(li, theme, budget, list_level=level,
-                                  ctx=ctx, base=marks))
-            for sub in li.children:
-                if sub.is_element() and sub.tag in ("ul", "ol"):
-                    _list(sub, theme, budget, level + 1, out, ctx, marks)
-    finally:
-        budget.ascend()
+    node, box = frame.node, frame.box
+    out = []
+    if box.break_before:
+        out.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
+    if box.before:
+        out.append(_w_spacer(box.before))
+    ind = int(round(box.left * 20))
+    width = max(720, int(round(ctx.get("text_width", 481.9) * 20))
+                - ind - int(round(box.right * 20)))
+    sides = "".join(_w_border_xml(side, frame.border[side], flow, node)
+                    for side in ("top", "left", "bottom", "right")
+                    if side in frame.border)
+    props = ['<w:tcW w:w="%d" w:type="dxa"/>' % width]
+    if sides:
+        props.append("<w:tcBorders>%s</w:tcBorders>" % sides)
+    fill = _w_fill_hex(frame.background, flow, node, "a block")
+    if fill:
+        props.append('<w:shd w:val="clear" w:color="auto" w:fill="%s"/>' % fill)
+    props.append("<w:tcMar>%s</w:tcMar>" % "".join(
+        '<w:%s w:w="%d" w:type="dxa"/>' % (side, int(round(max(
+            0.0, frame.padding.get(side, 0.0)) * 20)))
+        for side in ("top", "left", "bottom", "right")))
+    blocks = _w_blocks_xml(frame.items, flow, ctx)
+    if not blocks or not blocks[-1].startswith("<w:p"):
+        blocks.append(_W_EMPTY_P)
+    out.append('<w:tbl><w:tblPr><w:tblW w:w="%d" w:type="dxa"/>'
+               '<w:tblInd w:w="%d" w:type="dxa"/><w:tblLayout w:type="fixed"/>'
+               '</w:tblPr><w:tblGrid><w:gridCol w:w="%d"/></w:tblGrid>'
+               '<w:tr><w:tc><w:tcPr>%s</w:tcPr>%s</w:tc></w:tr></w:tbl>'
+               % (width, ind, width, "".join(props), "".join(blocks)))
+    if box.after:
+        out.append(_w_spacer(box.after))
+    if box.break_after:
+        out.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
+    return "".join(out)
 
 
-def _table(node, theme, budget, ctx=None):
+def _w_atom_xml(atom, flow, ctx):
+    """Неделимый блок DOCX -> XML."""
+    kind, node, budget = atom.tag, atom.node, flow.budget
+    in_body = ctx.get("part") == "body"
+    if kind == "table":
+        return _table(node, flow, ctx)
+    if kind == "frame":
+        return _w_frame_xml(atom, flow, ctx)
+    if kind == "hr":
+        return _hr_paragraph(node, flow)
+    if kind == "md":
+        raise UnsupportedError("docx: <md> is not supported; use <table>")
+    if not in_body:
+        raise UnsupportedError("docx: <%s> in a header or footer is not "
+                               "supported" % node.tag)
+    if kind == "chart":
+        ctx["sid"][0] += 1
+        return _chart_paragraph(node, ctx["sid"][0], ctx,
+                                strict_=False, budget=budget)
+    if kind == "shape":
+        ctx["sid"][0] += 1
+        return _floating_shape(node, ctx["sid"][0], flow, ctx)
+    raise UnsupportedError("docx: <%s> is not supported" % node.tag)
+
+
+# --------------------------------------------------------------------------
+# Таблицы
+# --------------------------------------------------------------------------
+def _table(node, flow, ctx):
     """<table> -> <w:tbl> по ОБЩЕЙ модели таблицы HTML (ir_table.form_table:
     свободные места, colspan/rowspan, неявные строки, thead/tbody/tfoot).
 
@@ -9738,26 +10960,28 @@ def _table(node, theme, budget, ctx=None):
     ячейкой, по вертикали `w:vMerge` (§17.4.85): restart у якоря, продолжение
     — ячейкой той же ширины в каждой следующей строке. Строки <thead> —
     повторяемая шапка `w:tblHeader` (§17.4.49). Место без ячейки — пустая
-    ячейка. Ширины колонок равные; <th> — жирный; картинки в ячейке — как в
-    абзаце (ctx). Границы — тонкая сетка, если таблице не задана своя."""
+    ячейка. Ширины колонок равные; содержимое ячейки — поток абзацев
+    (ir_boxes: абзацы, списки, вложенные таблицы); текстовые свойства
+    таблицы, строки и ячейки наследуются её абзацами."""
+    budget = flow.budget
     budget.stress(1)
-    style = _w_css(node, _TABLE_CSS, budget)
     tgrid = form_table(node, budget)
     try:
-        return _table_xml(tgrid, theme, budget, ctx, style)
+        return _table_xml(tgrid, node, flow, ctx)
     finally:
         budget.release(tgrid.charged)            # сетка умирает
 
 
 _GRID_SIDES = ("top", "left", "bottom", "right", "insideH", "insideV")
-_CELL_SIDES = (("top", "top"), ("left", "left"), ("bottom", "bottom"),
-               ("right", "right"))
+_CELL_SIDES = ("top", "left", "bottom", "right")
+_W_EMPTY_P = '<w:p><w:r><w:t xml:space="preserve"></w:t></w:r></w:p>'
 
 
-def _table_xml(tgrid, theme, budget, ctx, style=None):
+def _table_xml(tgrid, node, flow, ctx):
     """TableGrid -> XML <w:tbl> (см. _table)."""
+    budget = flow.budget
     budget.stress(1)
-    style = style or {}
+    style = flow.style(node)
     ncols = tgrid.width
     if tgrid.height == 0 or ncols == 0:
         return ""
@@ -9771,8 +10995,7 @@ def _table_xml(tgrid, theme, budget, ctx, style=None):
             total_w = int(round(9638 * pct / 100.0))
             tbl_w = '<w:tblW w:w="%d" w:type="pct"/>' % int(round(pct * 50))
         else:
-            total_w = max(1, int(round(_w_pt(width, 11.0, "table width",
-                                              budget) * 20)))
+            total_w = max(1, int(round(width.to_pt({"em": 11.0}) * 20)))
             tbl_w = '<w:tblW w:w="%d" w:type="dxa"/>' % total_w
     col_w = max(1, total_w // ncols)
     grid = "".join('<w:gridCol w:w="%d"/>' % col_w for _ in range(ncols))
@@ -9780,24 +11003,13 @@ def _table_xml(tgrid, theme, budget, ctx, style=None):
     # свойства таблицы: границы — сетка (своя рамка таблицы — на все линии)
     edge = style.get("border")
     borders = "".join(
-        _w_border_xml(s, edge, budget) if edge is not None else
+        _w_border_xml(s, edge, flow, node) if edge is not None else
         '<w:%s w:val="single" w:sz="4" w:space="0" w:color="auto"/>' % s
         for s in _GRID_SIDES)
     tbl_pr = ('<w:tblPr><w:tblStyle w:val="TableGrid"/>%s'
               '<w:tblBorders>%s</w:tblBorders></w:tblPr>' % (tbl_w, borders))
 
-    table_marks = _css_run(style, _base_of(ctx), budget)
-    rows = {}                                    # id(tr) -> (стиль, оформление)
-
-    def row_of(tr):
-        got = rows.get(id(tr))
-        if got is None:
-            st = _w_css(tr, _ROW_CSS, budget) if tr is not None else {}
-            got = rows[id(tr)] = (st, _css_run(st, table_marks, budget), tr)
-        return got
-
     out = ["<w:tbl>", tbl_pr, "<w:tblGrid>%s</w:tblGrid>" % grid]
-    empty = '<w:r><w:t xml:space="preserve"></w:t></w:r>'
     for y, line in enumerate(tgrid.slots):
         budget.stress(1)
         budget.stress(ncols)
@@ -9813,25 +11025,40 @@ def _table_xml(tgrid, theme, budget, ctx, style=None):
             props = ['<w:tcW w:w="%d" w:type="dxa"/>' % (col_w * span)]
             if span > 1:
                 props.append('<w:gridSpan w:val="%d"/>' % span)
-            body, ppr = "", ""
+            body = _W_EMPTY_P
             if cell is not None and cell.rowspan > 1:
                 props.append('<w:vMerge w:val="restart"/>' if cell.row == y
                              else "<w:vMerge/>")
             if cell is not None:
-                row_style, row_marks, _tr = row_of(cell.tr)
-                st = _w_css(cell.element, _CELL_CSS, budget)
-                marks = _css_run(st, row_marks, budget)
-                borders = _w_borders(st, _CELL_SIDES, budget)
-                if borders:
-                    props.append("<w:tcBorders>%s</w:tcBorders>" % borders)
-                props.append(_w_shd(st, "a cell") or _w_shd(row_style, "a row"))
+                td = cell.element
+                if cell.tr is not None:
+                    flow.check(cell.tr, "row")
+                flow.check(td, "cell")
+                st = flow.style(td)
+                sides = "".join(
+                    _w_border_xml(side, st.get("border-" + side,
+                                               st.get("border")), flow, td)
+                    for side in _CELL_SIDES
+                    if st.get("border-" + side, st.get("border")) is not None)
+                if sides:
+                    props.append("<w:tcBorders>%s</w:tcBorders>" % sides)
+                fill = _w_fill_hex(st.get("background",
+                                          st.get("background-color")),
+                                   flow, td, "a cell")
+                if not fill and cell.tr is not None:
+                    rst = flow.style(cell.tr)
+                    fill = _w_fill_hex(rst.get("background",
+                                               rst.get("background-color")),
+                                       flow, cell.tr, "a row")
+                if fill:
+                    props.append('<w:shd w:val="clear" w:color="auto" '
+                                 'w:fill="%s"/>' % fill)
                 margins = []
                 for side in ("top", "left", "bottom", "right"):
                     pad = st.get("padding-" + side)
-                    if pad is not None:
+                    if pad is not None and not pad.is_relative():
                         margins.append('<w:%s w:w="%d" w:type="dxa"/>' % (
-                            side, int(round(max(0.0, _w_pt(
-                                pad, marks.em, "padding", budget)) * 20))))
+                            side, int(round(max(0.0, pad.to_pt()) * 20))))
                 if margins:
                     props.append("<w:tcMar>%s</w:tcMar>" % "".join(margins))
                 valign = st.get("vertical-align")
@@ -9839,104 +11066,28 @@ def _table_xml(tgrid, theme, budget, ctx, style=None):
                     props.append('<w:vAlign w:val="%s"/>' % {
                         "top": "top", "middle": "center",
                         "bottom": "bottom"}[valign])
-                if st.get("text-align") in _JC:
-                    ppr = '<w:pPr><w:jc w:val="%s"/></w:pPr>' % _JC[st["text-align"]]
                 if cell.row == y:
-                    body = _runs_xml(_w_runs(cell.element, theme, budget, marks),
-                                     theme, ctx, budget, bold=cell.header)
-            out.append("<w:tc><w:tcPr>%s</w:tcPr><w:p>%s%s</w:p></w:tc>"
-                       % ("".join(props), ppr, body or empty))
+                    blocks = _w_blocks_xml(flow.cell(td), flow, ctx)
+                    # ячейка обязана кончаться абзацем (§17.4.66)
+                    if not blocks or not blocks[-1].startswith("<w:p"):
+                        blocks.append(_W_EMPTY_P)
+                    body = "".join(blocks)
+            out.append("<w:tc><w:tcPr>%s</w:tcPr>%s</w:tc>"
+                       % ("".join(props), body))
         out.append("</w:tr>")
     out.append("</w:tbl>")
     return "".join(out)
 
 
-def _hr_paragraph(node, budget):
+def _hr_paragraph(node, flow):
     """<hr> -> пустой абзац с нижней границей (линия во всю ширину)."""
-    budget.stress(1)
-    st = _w_css(node, _HR_CSS, budget)
+    flow.budget.stress(1)
+    st = flow.style(node)
     raw = st.get("border-bottom", st.get("border", st.get("border-top")))
-    line_xml = (_w_border_xml("bottom", raw, budget) if raw is not None else
-                '<w:bottom w:val="single" w:sz="6" w:space="1" w:color="auto"/>')
+    line_xml = (_w_border_xml("bottom", raw, flow, node) if raw is not None
+                else '<w:bottom w:val="single" w:sz="6" w:space="1" '
+                     'w:color="auto"/>')
     return "<w:p><w:pPr><w:pBdr>%s</w:pBdr></w:pPr></w:p>" % line_xml
-
-
-#: Прозрачные обёртки: их дети — блоки документа (<html><body>… прежде давал
-#: пустой документ).
-_WRAPPERS = frozenset(("html", "body", "main", "article", "document"))
-_SKIP = frozenset(("header", "footer", "section", "theme", "blob", "head"))
-
-
-def _body_blocks(container, theme, budget, sid_counter, ctx=None):
-    """Поток абзацев/заголовков/списков/фигур из детей контейнера. Текст и
-    строчные элементы между блоками — абзац (анонимный блок HTML). Блок,
-    который писатель не умеет, — UnsupportedError: его текст иначе пропал бы
-    молча."""
-    budget.stress(1)
-    out = []
-    pending = []
-
-    def flush():
-        if any(n.is_element() or (n.text and n.text.strip()) for n in pending):
-            anon = type(container)("element", tag="p", children=list(pending))
-            out.append(_paragraph(anon, theme, budget, ctx=ctx))
-        del pending[:]
-
-    for child in container.children:
-        if not child.is_element():
-            pending.append(child)
-            continue
-        tag = child.tag
-        style_abs = (tag != "shape" and "position" in child.attrs.get("style", "")
-                     and _w_style_of(child, budget).get("position") == "absolute")
-        if tag in _INLINE_TAGS and tag != "img" and not style_abs:
-            pending.append(child)
-            continue
-        flush()
-        if tag in _SKIP:
-            continue
-        if tag in _WRAPPERS:
-            _w_css(child, _NONE_CSS, budget)
-            out.extend(_body_blocks(child, theme, budget, sid_counter, ctx))
-        elif tag == "shape" or style_abs:
-            sid_counter[0] += 1
-            style = _w_css(child, _SHAPE_CSS, budget)
-            out.append(_floating_shape(child, sid_counter[0], style, theme,
-                                       budget))
-        elif tag in _HEADING:
-            out.append(_paragraph(child, theme, budget, style_id=_HEADING[tag],
-                                  ctx=ctx))
-        elif tag in ("ul", "ol"):
-            _list(child, theme, budget, 0, out, ctx)
-        elif tag in ("p", "div"):
-            out.append(_paragraph(child, theme, budget, ctx=ctx))
-        elif tag == "hr":
-            out.append(_hr_paragraph(child, budget))
-        elif tag == "page":
-            _w_css(child, _NONE_CSS, budget)
-            out.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
-        elif tag == "chart" and ctx is not None:
-            _w_css(child, _NONE_CSS, budget, "the chart is 15 x 9 cm")
-            sid_counter[0] += 1
-            frag = _chart_paragraph(child, sid_counter[0], ctx, strict_=False,
-                                    budget=budget)
-            if frag:
-                out.append(frag)
-        elif tag == "img" and ctx is not None:
-            frag = _img_paragraph(child, ctx, budget)
-            if frag:
-                out.append(frag)
-        elif tag == "table":
-            frag = _table(child, theme, budget, ctx)
-            if frag:
-                out.append(frag)
-        else:
-            raise UnsupportedError(
-                "docx: <%s> is not supported; blocks: p, div, h1-h6, ul, ol, "
-                "table, img, hr, page, chart, shape, header, footer, section"
-                % tag)
-    flush()
-    return out
 
 
 
@@ -10011,13 +11162,6 @@ def _img_run_xml(node, ctx, budget):
             % (cx, cy, n, n, _A, _A, pic))
 
 
-def _img_paragraph(node, ctx, budget):
-    """<img> как БЛОК: run-картинка обёрнута в свой <w:p> (отдельная строка)."""
-    budget.stress(1)
-    r = _img_run_xml(node, ctx, budget)
-    return ("<w:p>%s</w:p>" % r) if r else None
-
-
 def _natural_px(kind, data, budget):
     """Размер картинки в пикселях из заголовка (PNG IHDR, JPEG SOF, SVG
     width/height/viewBox) или None."""
@@ -10042,11 +11186,20 @@ def _w_img_size(node, kind, data, ctx, budget):
     пропорции картинки; не задано ничего — свой размер при 96 dpi, но не шире
     полосы набора; размер неизвестен — 12 × 7,2 см."""
     budget.stress(1)
-    st = _w_css(node, _IMG_CSS, budget)
-    w = st.get("width")
-    h = st.get("height")
-    w = _w_pt(w, 11.0, "img width", budget) if w is not None else None
-    h = _w_pt(h, 11.0, "img height", budget) if h is not None else None
+    flow = ctx["flow"]
+    st = flow.style(node)
+
+    def size(key):
+        v = st.get(key)
+        if v is None:
+            return None
+        if v.unit == "%":
+            flow.ignored(node, "style %s: percent needs the containing "
+                               "block width" % key)
+            return None
+        return v.to_pt({"em": 11.0})
+
+    w, h = size("width"), size("height")
     if w is not None and h is not None:
         return (w, h)
     px = _natural_px(kind, data, budget)
@@ -10097,20 +11250,18 @@ def _chart_paragraph(node, sid, ctx, strict_, budget):
 # --------------------------------------------------------------------------
 # Колонтитулы
 # --------------------------------------------------------------------------
-def _hf_xml(node, tag, theme, budget, base=None):
-    """header/footer часть: строка оформленного текста (как абзац: b, i,
-    span, style…); <page/> -> поле номера страницы. По центру, если не
-    задано text-align."""
-    budget.stress(1)
-    st = _w_css(node, _HF_CSS, budget)
-    marks = _css_run(st, base if base is not None else _RunMarks(), budget)
-    body = _runs_xml(_w_runs(node, theme, budget, marks), theme, None, budget,
-                     page_field=True)
+def _hf_xml(node, tag, flow, ctx):
+    """header/footer часть: поток абзацев (как тело: b, span, style, списки,
+    таблицы); <page/> -> поле номера страницы. По центру и без отступа
+    первой строки, если не задано иное (стиль тега _W_TAG_DEFAULTS)."""
+    flow.budget.stress(1)
+    items = flow.blocks(node)
+    flow.apply_container(node, items)
+    hf_ctx = dict(ctx, part=tag)
+    body = "".join(_w_blocks_xml(items, flow, hf_ctx, page_field=True))
     root = "hdr" if tag == "header" else "ftr"
-    jc = _JC.get(st.get("text-align"), "center")
-    return (_DECL + '<w:%s xmlns:w="%s"><w:p><w:pPr><w:ind w:firstLine="0"/>'
-            '<w:jc w:val="%s"/></w:pPr>%s</w:p></w:%s>'
-            % (root, _W, jc, body, root))
+    return (_DECL + '<w:%s xmlns:w="%s">%s</w:%s>'
+            % (root, _W, body or "<w:p/>", root))
 
 
 # --------------------------------------------------------------------------
@@ -10175,21 +11326,6 @@ def _fonttable_xml():
             '</w:fonts>' % _W)
 
 
-def _numbering_xml():
-    """Простая нумерация: один abstractNum с маркерами по уровням."""
-    lvls = ""
-    for i in range(9):
-        ch = ("\u2022", "o", "\u25aa")[i % 3]
-        lvls += ('<w:lvl w:ilvl="%d"><w:start w:val="1"/><w:numFmt w:val="bullet"/>'
-                 '<w:lvlText w:val="%s"/><w:lvlJc w:val="left"/><w:pPr>'
-                 '<w:ind w:left="%d" w:hanging="360"/></w:pPr></w:lvl>'
-                 % (i, ch, 720 + i * 360))
-    return (_DECL + '<w:numbering xmlns:w="%s">'
-            '<w:abstractNum w:abstractNumId="0">%s</w:abstractNum>'
-            '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>'
-            '</w:numbering>' % (_W, lvls))
-
-
 # --------------------------------------------------------------------------
 # Секции и сборка документа
 # --------------------------------------------------------------------------
@@ -10249,13 +11385,16 @@ def _write_docx(html, serotonin=None, images=None, strict=False,
     root = parse_tree(html, budget)
 
     # корень: document/body/article, в том числе внутри <html> (прежде
-    # <html><body>… давал пустой документ)
+    # <html><body>… давал пустой документ); цепочка обёрток — контейнеры,
+    # их свойства бокса действуют на абзацы (ir_boxes)
     container = root
+    chain = []
     while True:
         inner = _w_first(container, "html", "document", "body", "article")
         if inner is None:
             break
         container = inner
+        chain.append(inner)
 
     theme_node = _w_first(container, "theme") or _w_first(root, "theme")
     theme = (parse_theme(theme_node.attrs, budget, strict)
@@ -10265,9 +11404,11 @@ def _write_docx(html, serotonin=None, images=None, strict=False,
     doc_part, doc_ct, doc_rt = part_spec("docx.document")
     thm_part, thm_rt = add_theme(pkg, theme, root="word", n=1)
 
-    sid = [100]
+    # поток по правилам CSS (ir_boxes): роли, наследование, геометрия
+    flow = _w_flow(root, budget, ds.font_size)
 
-    # разбить на секции по <section>: каждый разрыв фиксирует размер листа
+    # разбить на разделы по <section>: разрыв фиксирует размер листа;
+    # содержимое <section> — в новом разделе (прежде пропадало молча)
     sections = []
     current = []
     cur_size = "A4"
@@ -10275,7 +11416,7 @@ def _write_docx(html, serotonin=None, images=None, strict=False,
         if child.is_element() and child.tag == "section":
             sections.append((cur_size, current))
             cur_size = child.attrs.get("size", "A4")
-            current = []
+            current = list(child.children)
         else:
             current.append(child)
     sections.append((cur_size, current))
@@ -10283,16 +11424,19 @@ def _write_docx(html, serotonin=None, images=None, strict=False,
     # колонтитулы (общие для документа, берём первые встреченные)
     header = _w_first(container, "header")
     footer = _w_first(container, "footer")
+    hf_flow = {"header": flow, "footer": flow}
     # Номера страниц из оформления (профиль ГОСТ и т. п.) — колонтитул ПО
     # УМОЛЧАНИЮ с <page/>, собранный тем же путём, что и колонтитул из
     # разметки. Свой колонтитул в документе главнее: в нём <page/> ставит
     # сам автор.
     if ds.page_numbers == "bottom" and footer is None:
-        footer = _w_first(parse_tree("<footer><page/></footer>", budget),
-                          "footer")
+        made = parse_tree("<footer><page/></footer>", budget)
+        footer = _w_first(made, "footer")
+        hf_flow["footer"] = _w_flow(made, budget, ds.font_size)
     elif ds.page_numbers == "top" and header is None:
-        header = _w_first(parse_tree("<header><page/></header>", budget),
-                          "header")
+        made = parse_tree("<header><page/></header>", budget)
+        header = _w_first(made, "header")
+        hf_flow["header"] = _w_flow(made, budget, ds.font_size)
     header_rid = footer_rid = None
     rid_seq = [1]
 
@@ -10300,41 +11444,49 @@ def _write_docx(html, serotonin=None, images=None, strict=False,
         rid_seq[0] += 1
         return "rId%d" % rid_seq[0]
 
-    # оформление текста документа — основа наследования прогонов (em —
-    # от кегля документа); полоса набора — предел ширины картинок
-    base = _RunMarks(em=ds.font_size)
+    # полоса набора — предел ширины картинок
     page_w = (ds.page[0] if ds.page
               else PAGE_SIZES.get(sections[0][0], PAGE_SIZES["A4"])[0] / 20.0)
     text_width = max(36.0, page_w - ds.margins[1] - ds.margins[3])
+    numbering = _WNumbering()
+    blobs = collect_blobs(root, budget, strict)
+    ctx = {"pkg": pkg, "doc_part": doc_part, "next_rid": next_rid,
+           "chart_seq": [0], "img_seq": [0], "sid": [100],
+           "objects": objects, "blobs": blobs, "images": images,
+           "strict": strict, "text_width": text_width, "flow": flow,
+           "numbering": numbering, "base_size": ds.font_size,
+           "part": "body"}
     if header is not None:
         hp, hct, hrt = part_spec("docx.header", n=1)
-        pkg.add_part(hp, hct, _hf_xml(header, "header", theme, budget, base))
+        pkg.add_part(hp, hct, _hf_xml(header, "header", hf_flow["header"],
+                                      ctx))
         header_rid = next_rid()
         pkg.add_rel(doc_part, header_rid, hrt, "header1.xml")
     if footer is not None:
         fp, fct, frt = part_spec("docx.footer", n=1)
-        pkg.add_part(fp, fct, _hf_xml(footer, "footer", theme, budget, base))
+        pkg.add_part(fp, fct, _hf_xml(footer, "footer", hf_flow["footer"],
+                                      ctx))
         footer_rid = next_rid()
         pkg.add_rel(doc_part, footer_rid, frt, "footer1.xml")
 
-    # тело: блоки секций, между ними sectPr в последнем абзаце секции
-    chart_seq = [0]
-    img_seq = [0]
-    blobs = collect_blobs(root, budget, strict)
-    ctx = {"pkg": pkg, "doc_part": doc_part, "next_rid": next_rid,
-           "chart_seq": chart_seq, "img_seq": img_seq, "objects": objects,
-           "blobs": blobs, "images": images, "strict": strict,
-           "base": base, "text_width": text_width}
-    body = []
-    for si, (size, children) in enumerate(sections):
+    # тело: поток разделов; обёртки документа — контейнеры для всех
+    # абзацев; между разделами sectPr в последнем абзаце раздела
+    flows = []
+    for size, children in sections:
         wrapper = type(container)("element", tag="_sec", children=children)
-        blocks = _body_blocks(wrapper, theme, budget, sid, ctx)
-        body.extend(blocks)
-        if si < len(sections) - 1:
-            # промежуточная секция: sectPr в отдельном абзаце
+        flow.styles[id(wrapper)] = flow.style(container)
+        flows.append((size, flow.blocks(wrapper)))
+    everything = [it for _size, items in flows for it in items]
+    for node in reversed(chain):
+        flow.apply_container(node, everything)
+    body = []
+    for si, (size, items) in enumerate(flows):
+        body.extend(_w_blocks_xml(items, flow, ctx))
+        if si < len(flows) - 1:
+            # промежуточный раздел: sectPr в отдельном абзаце
             body.append('<w:p><w:pPr>%s</w:pPr></w:p>'
                         % _sectpr(size, header_rid, footer_rid, ds))
-    # финальный sectPr — свойства последней секции
+    # финальный sectPr — свойства последнего раздела
     final_size = sections[-1][0]
     body.append(_sectpr(final_size, header_rid, footer_rid, ds))
 
@@ -10358,7 +11510,7 @@ def _write_docx(html, serotonin=None, images=None, strict=False,
     pkg.add_rel(doc_part, next_rid(), ft_rt, "fontTable.xml")
 
     num_p, num_ct, num_rt = part_spec("docx.numbering")
-    pkg.add_part(num_p, num_ct, _numbering_xml())
+    pkg.add_part(num_p, num_ct, numbering.xml())
     pkg.add_rel(doc_part, next_rid(), num_rt, "numbering.xml")
 
     pkg.add_rel(doc_part, next_rid(), thm_rt, "theme/theme1.xml")

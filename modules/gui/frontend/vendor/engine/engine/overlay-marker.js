@@ -105,7 +105,7 @@
     o = o || {};
     let tk, bi = -1, bg = -1;
     if (o.target === 'scene') tk = 'scene';
-    else if (o.target && o.target.at) tk = 'world';
+    else if (o.target && typeof o.target === 'object' && o.target.at) tk = 'world';   // строка-id тоже имеет .at (String.prototype.at)
     else { const r = this._s2; if (!this._ref(o.target, r)) { console.warn('[R26] оверлей.addMarker: нет цели', o.target); return -1; } tk = 'body'; bi = r[0]; bg = r[1]; }
     const s = this._alloc();
     this.kind[s] = KIND.OBJ;

@@ -40,7 +40,7 @@
 import { Feed } from '../../../vendor/controls/l4/feed.js';
 import { Lifecycle } from '../../../vendor/controls/l1/lifecycle.js';
 import { Ticker } from '../../../vendor/controls/l1/ticker.js';
-import { format, bindAttr, bindText, t } from '../../core/lang/index.js';
+import { format, bindAttr, bindText, t, Lang } from '../../core/lang/index.js';
 import { feedTexts } from './texts.js';
 import { isServiceMessage } from './chunks.js';
 
@@ -63,6 +63,7 @@ function feedGroup(lm) {
 import { createComposerBox, discardDraft } from './composer-box.js';
 import { createLocalTail } from './local-tail.js';
 import { createWritingGhost } from './writing-ghost.js';
+import { createFailureNote, failureText } from './generation-failure.js';
 import { roleTitle } from './role-titles.js';
 import { moduleViewers } from '../../viewers/module-viewers.js';
 
@@ -72,6 +73,7 @@ const DOCK_MS = 160;              // выезд поля ввода
 const drafts = new Map();     // ключ места показа → черновик поля ввода (пережил уход ноды с экрана)
 let unsentSeq = 0;
 let writingSeq = 0;
+let failedSeq = 0;
 
 /* Текст черновика: текстовые чанки и вложения по имени («[вложение: …]» — подпись даёт место показа через unsent). */
 function draftText(d) {
@@ -131,9 +133,10 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
     },
   });
 
-  el.__feed = feed;
+  el.__feed = feed;   // для отладки из консоли: document.querySelector('.fv').__feed.debugScroll()
 
-  // Свои сообщения места показа (неотправленный черновик, «Пишет вызов тула…») — после ленты модели (local-tail.js).
+  // Свои сообщения места показа (неотправленный черновик, «Пишет вызов тула…», след провала генерации) — после ленты
+  // модели (local-tail.js).
   const tail = createLocalTail(feed);
   const writing = createWritingGhost({
     tail, phaseOf: (id) => models.phaseOf(id),
@@ -144,7 +147,19 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
       Object.defineProperty(m, 'waitLabel', { get: () => t(feedTexts.writingCall), enumerable: true });
       return m;
     },
-  });   // для отладки из консоли: document.querySelector('.fv').__feed.debugScroll()
+  });
+  // «Генерация не удалась» (generation-failure.js): мета инференса inference.generation_failed у агента
+  const failure = createFailureNote({
+    tail, failureOf: (id) => models.failureOf(id), lang: () => Lang.current(),
+    make: (id, f) => {
+      const text = failureText(f, { title: t(feedTexts.generationFailed), attempts: t(feedTexts.generationAttempts) });
+      const m = { id: `failed:${++failedSeq}`, author: '~failed', nature: 'gen_failed', name: '', editable: false,
+        chunks: [{ type: 'text', id: `failed:${failedSeq}#0`, text }], meta: {} };
+      m.chars = text.length;
+      return m;
+    },
+  });
+  const offFailureLang = Lang.watch(() => failure.sync());
 
   // --- поле ввода: выезжает снизу поверх ленты, лента отодвигается заслонкой (setInsets — та же доля каждый кадр) ---
   const dock = document.createElement('div');
@@ -358,8 +373,9 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
       paintHue();
       model = models.acquire(id);
       detach = model.attach(sink);           // готовая лента придёт сразу (reset)
-      offPhase = models.watchActivity(id, writing.sync);
+      offPhase = models.watchActivity(id, () => { writing.sync(); failure.sync(); });
       writing.bind(id);
+      failure.bind(id);
     },
     unbind() {
       if (!act) return;
@@ -367,6 +383,7 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
       if (shown) this.onHide();
       if (offPhase) { offPhase(); offPhase = null; }
       writing.unbind();
+      failure.unbind();
       detach(); models.release(act);
       act = null; model = null; detach = null;
       el.style.removeProperty('--own-hue');
@@ -469,6 +486,7 @@ export function createFeedView(models, { send = null, inputMode = 'hover' } = {}
 
     destroy() {
       this.unbind();
+      offFailureLang();
       if (offColors) offColors();
       dockRo.disconnect();
       if (box) box.destroy();

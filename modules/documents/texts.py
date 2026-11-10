@@ -20,6 +20,8 @@ TEXTS = {
                  'en': 'argument {argument}: block-style YAML expected ({error}).'},
     'broken': {'ru': 'файл документа повреждён или не поддерживается ({error}).',
                'en': 'the document file is broken or not supported ({error}).'},
+    'bad_markup': {'ru': 'из этой разметки документ не создать: {error}',
+                   'en': 'a document cannot be made from this markup: {error}'},
     'too_heavy': {'ru': 'задача слишком тяжёлая или необычная для обработки: сузьте страницы, уменьшите данные и '
                         'повторите.',
                   'en': 'the task is too heavy or unusual to process: narrow the pages, reduce the data and try '
@@ -79,6 +81,10 @@ TEXTS = {
                    'en': 'Office chart type: bar, line or pie; got {value!r}.'},
     'edit_op': {'ru': 'неизвестная правка {op}.', 'en': 'unknown edit {op}.'},
     'edited': {'ru': 'изменено: {what}.', 'en': 'changed: {what}.'},
+    'created_with_warnings': {'ru': 'документ создан; из разметки не подействовало ({count}) — так писать не нужно:',
+                              'en': 'the document is created; from the markup this did not apply ({count}) — no '
+                                    'need to write it:'},
+    'more_warnings': {'ru': '  …и ещё {count}.', 'en': '  …and {count} more.'},
     'symbology': {'ru': 'неизвестная симвология {value}: qr, code128, ean13, ean8 или upca.',
                   'en': 'unknown symbology {value}: qr, code128, ean13, ean8 or upca.'},
     'bad_color': {'ru': 'цвет «{value}»: white, black, transparent, #rrggbb или #rrggbbaa.',

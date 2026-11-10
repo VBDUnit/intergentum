@@ -10,6 +10,7 @@ import gzip
 
 from kernel.rules import CheckContext
 from tests._support.frames import as_module
+from tests.stand.download._support import brotli_stored
 from tests.stand.universal_access._support import BARE, AccessStandCase
 
 NO_EXTRACTOR = 'universal_access.no_extractor'
@@ -81,12 +82,19 @@ class BigPages(AccessStandCase):
         self.assertFalse(self.notifications(self.kernel, 'errors.reported'), 'вина входа — не доклад оператору')
         self.assert_no_warnings(self.kernel)
 
-    async def test_brotli_page_cannot_be_unpacked_and_says_so(self):
-        self.serve('https://example.test/br', data=b'\x1b\x03\x00\xf8\xa5brotli', type='text/html',
-                   headers={'content-encoding': 'br'})
-        answer = await self.fetch(self.agent(), 'https://example.test/br')
+    async def test_unrequested_zstd_page_cannot_be_unpacked_and_says_so(self):
+        self.serve('https://example.test/zstd', data=b'\x28\xb5\x2f\xfd\x00zstd', type='text/html',
+                   headers={'content-encoding': 'zstd'})
+        answer = await self.fetch(self.agent(), 'https://example.test/zstd')
         self.assertIn('nothing to unpack it with', answer.text)
         self.assertNotIn('�', answer.text)
+
+    async def test_brotli_page_is_unpacked_by_the_download_module(self):
+        """Решение владельца 10.11 В6: `br` просит и снимает модуль скачивания (копия распаковщика либы microbrowsing)."""
+        self.serve('https://example.test/br', data=brotli_stored(_page('Сжато brotli').encode()),
+                   type='text/html; charset=utf-8', headers={'content-encoding': 'br'})
+        answer = await self.fetch(self.agent(), 'https://example.test/br')
+        self.assertIn('Абзац 11: Сжато brotli', answer.text)
 
     async def test_charset_only_in_the_header_reaches_the_extractor(self):
         page = _page('Кириллица в windows-1251', charset='')
@@ -228,9 +236,9 @@ class WithoutArchives(AccessStandCase):
         self.assertIn('Абзац 11: Без архивов', answer.text, 'gzip снял модуль скачивания — архивы не нужны')
 
     async def test_unrequested_encoding_without_the_archives_module(self):
-        self.serve('https://example.test/br', data=b'\x1b\x03\x00\xf8\xa5brotli', type='text/html',
-                   headers={'content-encoding': 'br'})
-        answer = await self.fetch(self.agent(), 'https://example.test/br')
+        self.serve('https://example.test/zstd', data=b'\x28\xb5\x2f\xfd\x00zstd', type='text/html',
+                   headers={'content-encoding': 'zstd'})
+        answer = await self.fetch(self.agent(), 'https://example.test/zstd')
         self.assertIn('nothing to unpack it with', answer.text)
 
 

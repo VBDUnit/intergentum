@@ -530,8 +530,9 @@ class ModuleContext:
         return self._invoke(self._kernel.kernel_dump_strict_yaml_non_atomic, value, documents=documents)
 
     @non_atomic_door
-    def kernel_load_yaml_non_atomic(self, text, *, schema=None, documents=False):
-        return self._invoke(self._kernel.kernel_load_yaml_non_atomic, text, schema=schema, documents=documents)
+    def kernel_load_yaml_non_atomic(self, text, *, schema=None, documents=False, lenient=False):
+        return self._invoke(self._kernel.kernel_load_yaml_non_atomic, text, schema=schema, documents=documents,
+                            lenient=lenient)
 
     @non_atomic_door
     def kernel_dump_yaml_non_atomic(self, value, *, schema=None, documents=False, indent=2, width=100,

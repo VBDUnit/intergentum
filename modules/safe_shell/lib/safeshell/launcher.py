@@ -77,30 +77,30 @@ class DoorWorker:
             )
         except Exception:  # noqa: BLE001 - это лишь подробность к отказу
             return ""
-        return decode_os_text(data)
+        try:
+            кодировки = tuple(self._door.os_text_encodings())
+        except Exception:  # noqa: BLE001 - подробность к отказу, не новый отказ
+            кодировки = ()
+        return decode_os_text(data, кодировки)
 
 
-def decode_os_text(data: bytes) -> str:
+def decode_os_text(data: bytes, encodings=()) -> str:
     """Текст процесса читаемым - в какой бы кодировке он ни пришёл.
 
     ⚠ Рабочий процесс пишет UTF-8 (`PYTHONIOENCODING` в `describe_worker`), но
     дверь системы могла окружение не передать, а до запуска Python пишет сама
-    ОС. На Windows это кодировка ANSI (`mbcs`) или консоли (`oem`): прежде
-    сообщение приходило кракозябрами - `[WinError 6] ��������`.
+    ОС. На Windows это кодировка ANSI или консоли: прежде сообщение приходило
+    кракозябрами - `[WinError 6] ��������`.
 
-    Порядок: UTF-8 строго; на Windows - ANSI, затем консоль; кодировка ОС по
-    умолчанию; и только потом UTF-8 с заменой нечитаемого.
+    Порядок: UTF-8 строго; кодировки ОС, которые назвала ДВЕРЬ
+    (`HostMethods.os_text_encodings`), - по порядку; UTF-8 с заменой. Сама
+    функция ОС не спрашивает: правило системы, где живёт копия.
     """
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError:
         pass
-    import locale
-    import os as _os
-
-    кодировки = ["mbcs", "oem"] if _os.name == "nt" else []
-    кодировки.append(locale.getpreferredencoding(False))
-    for кодировка in кодировки:
+    for кодировка in encodings:
         try:
             return data.decode(кодировка)
         except (UnicodeDecodeError, LookupError):

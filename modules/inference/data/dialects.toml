@@ -49,6 +49,10 @@ reasoning_style = "none"
 tool_choice_mode = "auto"
 template_error_is_client = true
 stream_error_in_body = true
+# Ошибка в теле потока окончательна (повтор не поможет — плох запрос), только если тело содержит один из
+# признаков; иначе — сбой движка (`terminated`, `fetch failed`, выгрузка модели), повтор как у обрыва сети
+# (решение владельца 10.11, трасса `stable`). Признаки — без учёта регистра; пополняются по трассам.
+body_error_final_signs = ["context the overflows", "context length", "jinja", "template"]
 keep_special_tokens = false
 models_sources = ["lmstudio_v1", "lmstudio_v0", "openai"]
 stream_usage_optin = true                 # `stream_options.include_usage` сервер принимает (ТЗ «Порядок 04.11» §4)
@@ -69,6 +73,10 @@ max_tokens_field = "max_tokens"
 reasoning_style = "none"
 template_error_is_client = true
 stream_error_in_body = true
+# Ошибка в теле потока окончательна (повтор не поможет — плох запрос), только если тело содержит один из
+# признаков; иначе — сбой движка (`terminated`, `fetch failed`, выгрузка модели), повтор как у обрыва сети
+# (решение владельца 10.11, трасса `stable`). Признаки — без учёта регистра; пополняются по трассам.
+body_error_final_signs = ["exceeds the available context size", "context size", "jinja", "template"]
 models_sources = ["openai"]
 continuation_style = "continue_final_message"
 stream_usage_optin = true                 # `stream_options.include_usage` llama-server принимает (ТЗ «Порядок 04.11» §4)
@@ -86,6 +94,10 @@ reasoning_style = "none"
 stream_usage_optin = true
 sse_comment_skip = true
 stream_error_in_body = true
+# Ошибка в теле потока окончательна (повтор не поможет — плох запрос), только если тело содержит один из
+# признаков; иначе — сбой движка (`terminated`, `fetch failed`, выгрузка модели), повтор как у обрыва сети
+# (решение владельца 10.11, трасса `stable`). Признаки — без учёта регистра; пополняются по трассам.
+body_error_final_signs = ["maximum context length", "context_length_exceeded", "context length"]
 models_sources = ["openai"]
 
 [openai]
@@ -112,6 +124,10 @@ max_tokens_field = "max_tokens"
 reasoning_style = "none"
 template_error_is_client = true
 stream_error_in_body = true
+# Ошибка в теле потока окончательна (повтор не поможет — плох запрос), только если тело содержит один из
+# признаков; иначе — сбой движка (`terminated`, `fetch failed`, выгрузка модели), повтор как у обрыва сети
+# (решение владельца 10.11, трасса `stable`). Признаки — без учёта регистра; пополняются по трассам.
+body_error_final_signs = ["maximum context length", "context_length_exceeded", "context length", "context size"]
 
 [anthropic]
 # Messages API (семейство ANTHROPIC, ТЗ семейств Э1): тулы — полем; system только полем — посреди ленты к пользователю;

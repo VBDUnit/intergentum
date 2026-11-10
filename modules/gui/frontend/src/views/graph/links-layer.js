@@ -17,6 +17,11 @@
    - Подсказка у курсора над линией (Д-23): «агент X → агент Y», «агент X ↔ агент Y», «X ждёт агента Y»; язык сменился —
      переписываем.
 
+   - Укладка по связям (Д-42): пары сообщений (не ожидания) уходят движку набором `setLinks` — связанные ноды одной
+     комнаты встают ближе; набор передаётся только когда он сменился (движок на каждый набор пересчитывает укладку).
+   - Связь вдоль родословной (Д-43, владелец 07.11): включено `setLineageHeads` — связь предка с потомком одной
+     комнаты движок рисует наконечниками на линии родословной вместо отдельной дуги; слой линию заводит как обычно.
+
    Сверка — по флагу «что-то поменялось», в такте графа после engine.frame (тела уже родились). Нет тела у конца —
    пропускаем и пробуем снова через RETRY_MS. Тело умерло — движок сам снимает линию (onOverlayOrphan не задан),
    здесь это видно как !isLive. Владеем только своими линиями. */
@@ -46,6 +51,17 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
   // allowed(line) — что разрешено стирать (ответ бекенда при входе в стёрку, 2.8): line = { kind: 'pair'|'wait', from, to }
   const click = { mode: 'nav', waits: false, allowed: null };
   const wake = () => { engine.wakeUpDude(); };
+  engine.setLineageHeads(true);
+  // связи для укладки (Д-42): пары сообщений; набор уходит движку, только если сменился
+  let layoutSig = '';
+  function feedLayout(want) {
+    const pairs = [];
+    for (const [k, d] of want) if (k[0] === 'p') pairs.push([d.from, d.to]);   // вес — по умолчанию движка
+    const sig = pairs.map((p) => p[0] + '|' + p[1]).sort().join(',');
+    if (sig === layoutSig) return;
+    layoutSig = sig;
+    engine.setLinks(pairs);
+  }
 
   const slotOf = (id) => { const a = mirror.byId.get(id); return a === undefined ? -1 : a; };
   const aliveAgent = (id) => { const a = slotOf(id); return a >= 0 && A.present[a] && A.kind[a] === KIND.AGENT && (A.flags[a] & AF.ALIVE) !== 0; };
@@ -112,6 +128,7 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
     dirty = false;
     let missing = false;
     const want = desired();
+    feedLayout(want);
     for (const [k, d] of want) {
       const bf = binding.nodeOfActivity(d.from), bt = binding.nodeOfActivity(d.to);
       const cur = lines.get(k);
@@ -253,6 +270,6 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
       for (const [k, c] of lines) { if (k[0] === 'p') by.pairs++; else by.waits++; if (c.arrow === 'both') by.both++; if (c.asset === LINK_CROSS) by.cross++; if (ov.isLive(c.h)) by.live++; }
       return { ...by, pending: pending.size };
     },
-    destroy() { offInView(); for (const off of offs) off(); for (const c of lines.values()) ov.remove(c.h); lines.clear(); },
+    destroy() { offInView(); for (const off of offs) off(); for (const c of lines.values()) ov.remove(c.h); lines.clear(); engine.setLinks([]); },
   };
 }

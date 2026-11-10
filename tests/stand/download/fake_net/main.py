@@ -11,7 +11,8 @@
 `hold_at` (на этой позиции порция ждёт `release()`), `fail_next` (следующий `next` после захода — обрыв
 `ConnectionResetError`), `fail_at` (обрыв, когда позиция дошла до этого места; срабатывает один раз),
 `wrong_start` (206 с чужим началом `Content-Range`), `need_cookie` (без этой подстроки в `Cookie` — 403); у `status`
-и `redirect` — тоже `headers` (и `data` у `status`). `LOG` — запросы (метод, адрес, заголовки); `HELD` — порция ждёт.
+и `redirect` — тоже `headers` (и `data` у `status`). `LOG` — запросы (метод, адрес, заголовки); `WIRES` — аргумент
+`wire` каждого запроса; `HELD` — порция ждёт.
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
@@ -20,6 +21,7 @@ from sync.async_floor import AsyncManualResetEvent
 
 SERVER = {}
 LOG = []
+WIRES = []
 HELD = []
 GATE = []
 #: Квант ожидания удержанной порции, секунды (опрос «отпустили ли»).
@@ -28,13 +30,14 @@ QUANTUM = 0.02
 _REQUEST = (
     ActArgument('method', kind='str'), ActArgument('url', kind='str'), ActArgument('headers', secret=True),
     ActArgument('body'), ActArgument('timeout', kind='float'), ActArgument('connect_timeout', kind='float'),
-    ActArgument('proxy', kind='str'))
+    ActArgument('proxy', kind='str'), ActArgument('wire', kind='str'))
 CATEGORIES = ('network', 'external')
 
 
 def reset():
     SERVER.clear()
     LOG.clear()
+    WIRES.clear()
     HELD.clear()
     GATE[:] = [AsyncManualResetEvent(name='fake_net.hold')]
 
@@ -90,13 +93,15 @@ def _answer(method, url, headers):
     return 200, out, (b'' if method == 'HEAD' else data), found
 
 
-async def request(method, url, headers=None, body=b'', timeout=None, connect_timeout=None, proxy=None):
+async def request(method, url, headers=None, body=b'', timeout=None, connect_timeout=None, proxy=None, wire=None):
+    WIRES.append(wire)
     status, out, data, _ = _answer(method, url, headers)
     return {'status': status, 'headers': out, 'body': data}
 
 
-async def stream_begin(method, url, headers=None, body=b'', timeout=None, connect_timeout=None, proxy=None, *,
-                       quarantine):
+async def stream_begin(method, url, headers=None, body=b'', timeout=None, connect_timeout=None, proxy=None, wire=None,
+                       *, quarantine):
+    WIRES.append(wire)
     status, out, data, found = _answer(method, url, headers)
     start = _range_start(headers) if status == 206 else 0
     talon = quarantine.issue_talon({'data': data, 'pos': 0, 'start': start or 0, 'found': found or {}})

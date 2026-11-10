@@ -60,8 +60,7 @@ class BrowserProfile:
 
 @dataclasses.dataclass
 class BrowserSettings:
-    profile: str = 'auto'
-    chrome_version: int = 142
+    profile: str = 'chrome'
     language: str = 'system'
     #: Профили — данными поставки в `settings.toml` (здесь пусто: схема их не дублирует).
     profiles: dict[str, BrowserProfile] = dataclasses.field(default_factory=dict)
@@ -148,16 +147,13 @@ def check(settings):
 
 
 #: Подстановки, которые знает профиль браузера (`browser.headers`).
-PROFILE_FIELDS = {'chrome': '', 'accept_language': '', 'sec_fetch_site': '', 'accept_encoding': '', 'referer': '',
-                  'cookie': ''}
+PROFILE_FIELDS = {'accept_language': '', 'sec_fetch_site': '', 'accept_encoding': '', 'referer': '', 'cookie': ''}
 
 
 def _check_browser(settings):
-    from modules.download import browser
-    _at_least('browser.chrome_version', settings.browser.chrome_version, 1)
-    for name in browser.profile_names(settings):
-        if name not in settings.browser.profiles:
-            raise ValueError(f'download setting browser.profile: no profile {name!r} in [browser.profiles]')
+    if settings.browser.profile not in settings.browser.profiles:
+        raise ValueError(f'download setting browser.profile: no profile {settings.browser.profile!r} in '
+                         f'[browser.profiles]')
     for name, profile in settings.browser.profiles.items():
         for index, pair in enumerate(profile.headers):
             if len(pair) != 2 or not pair[0].strip():

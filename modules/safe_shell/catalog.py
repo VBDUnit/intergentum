@@ -20,6 +20,7 @@ from kernel.modules.model import STATE_LOADED
 from kernel.notifications import SEVERITY_ERROR
 from modules.safe_shell import state
 from modules.safe_shell.lib import safeshell
+from modules.safe_shell.lib.safeshell.commands import BUILTIN_DIR
 from modules.safe_shell.lib.safeshell.declaration import DeclarationError
 from modules.safe_shell.lib.safeshell.host import HostRegistry
 from modules.safe_shell.lib.safeshell.registry import RegistrationError
@@ -36,8 +37,9 @@ LIB_PASSPORT = 'LIB.toml'
 
 
 def builtin_paths():
-    folder = os.path.join(os.path.dirname(safeshell.__file__), 'commands')
-    return tuple(os.path.join(folder, name) for name in BUILTIN_FILES)
+    """Пути встроенных наборов — от папки, которую называет сама библиотека (`commands.BUILTIN_DIR`): с 0.6.0 она
+    сравнивает путь точно, без поправки на регистр ОС, и путь в другом написании ушёл бы к двери чужим файлом."""
+    return tuple(os.path.join(BUILTIN_DIR, name) for name in BUILTIN_FILES)
 
 
 def _registry():

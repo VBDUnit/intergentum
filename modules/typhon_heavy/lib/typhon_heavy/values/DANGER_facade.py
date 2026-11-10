@@ -398,6 +398,12 @@ class TypeRegistry:
         if описание:
             строки.append(описание)
             строки.append("")
+        # ⚠ 0.9.0: модули Python, которые заменяет фасад. Строка — чтобы модель, привыкшая
+        # писать `from PIL import Image`, знала, что так можно (и что можно без этого).
+        импорт = self._строки_импорта(отобранные)
+        if импорт:
+            строки.extend(импорт)
+            строки.append("")
 
         развернуть = set(groups or ())
         показанные_группы = set()
@@ -758,7 +764,35 @@ class TypeRegistry:
         # Точки входа — по ИМЕНИ типа: так их видит каталог и промпт, а класс не едет никуда.
         self._libraries[фасад.name]["точки_входа"] = {
             имя_входа: класс.__name__ for имя_входа, класс in точки.items()}
+        # Модули Python, которые фасад заменяет (0.9.0): проверены конструктором `Facade`.
+        self._libraries[фасад.name]["модули_python"] = dict(
+            getattr(фасад, "python_modules", None) or {})
         return имена
+
+    def _строки_импорта(self, отобранные):
+        """Строки «import as in Python» для библиотек, чьи типы попали в промпт."""
+        строки = []
+        for имя, библиотека in self._libraries.items():
+            модули = библиотека.get("модули_python") or {}
+            if not модули or not any(т in отобранные for т in библиотека["типы"]):
+                continue
+            примеры = []
+            for модуль, точки in модули.items():
+                if isinstance(точки, str):
+                    примеры.append("`import %s`" % модуль)
+                else:
+                    примеры.append("`from %s import %s`" % (модуль, ", ".join(точки)))
+            строки.append("Import as in Python works: %s. It is not needed — the entry "
+                          "points below are already in the script." % "; ".join(примеры))
+        return строки
+
+    def python_modules_of(self, имя_библиотеки):
+        """Модули Python фасада: имя модуля → точка входа (строка) или кортеж точек."""
+        return dict((self._libraries.get(имя_библиотеки) or {}).get("модули_python") or {})
+
+    def types_of(self, имя_библиотеки):
+        """Имена типов фасада, в порядке регистрации."""
+        return list((self._libraries.get(имя_библиотеки) or {}).get("типы") or ())
 
     def entries_of(self, имя_библиотеки):
         """Точки входа фасада: имя в скрипте → имя типа. Пусто, если фасад их не объявил."""

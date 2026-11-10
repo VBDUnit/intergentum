@@ -74,8 +74,26 @@ def file_info(path):
                     stat.S_ISREG(st.st_mode), st.st_mode)
 
 
+#: Бит «имя-заместитель» в теге точки повторной обработки Windows (`IsReparseTagNameSurrogate`): точка ведёт к другому
+#: имени — символическая ссылка, точка соединения (`mklink /J`, создаётся без прав администратора). У облачных
+#: заглушек (OneDrive «по запросу»), дедупликации и прочих точек его нет: они — сам файл, не ссылка.
+REPARSE_TAG_NAME_SURROGATE = 0x20000000
+
+
+def _is_link(st):
+    """Имя — ссылка: символическая (POSIX и Windows) или точка повторной обработки Windows, ведущая к другому имени.
+    `S_ISLNK` у точки соединения ложно — без второй проверки она видна обычной папкой, и обёртка правил SafeShell, и
+    проверка «внутри ли папки» шли бы через неё наружу (письмо автора SafeShell 0.5.0, решение владельца 10.11)."""
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    attributes = getattr(st, 'st_file_attributes', 0)
+    return bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                and getattr(st, 'st_reparse_tag', 0) & REPARSE_TAG_NAME_SURROGATE)
+
+
 def file_link_info(path):
-    """Имя без разыменования ссылок (`lstat`): вид имени и число имён файла; имени нет — `None`."""
+    """Имя без разыменования ссылок (`lstat`): вид имени и число имён файла; имени нет — `None`. Ссылка — и точка
+    соединения Windows (`_is_link`)."""
     try:
         st = os.lstat(check_path(path))
     except (FileNotFoundError, NotADirectoryError):
@@ -83,7 +101,7 @@ def file_link_info(path):
     except OSError as error:
         raise diag(error, path) from None
     mode = st.st_mode
-    if stat.S_ISLNK(mode):
+    if _is_link(st):
         kind = LINK_KIND_SYMLINK
     elif stat.S_ISREG(mode):
         kind = LINK_KIND_FILE

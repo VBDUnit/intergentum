@@ -20,6 +20,9 @@ KEY_LIST = 'package_list'
 KEY_COUNT = 'package_count'
 #: Языковой текст библиотеки (полная подробность описания; решение владельца 10.11).
 KEY_LANGUAGE = 'language_prompt'
+#: Есть ли у скрипта свои файлы (`[scripts].files`): ветки описания `{{#if script_files}}` — open и os или только
+#: методы пакетов.
+KEY_FILES = 'script_files'
 #: Грубая оценка токенов английского текста: около четырёх символов на токен — для порога сворачивания хватает.
 CHARS_PER_TOKEN = 4
 
@@ -55,12 +58,14 @@ def get_tool_description_variable_value(keys, tool_name, argument_name, argument
         elif key == KEY_COUNT:
             values[key] = len(packages)
         elif key == KEY_LANGUAGE:
-            values[key] = state.LANGUAGE_PROMPT
+            values[key] = state.LANGUAGE_PROMPTS.get(state.SETTINGS.scripts.files, '')
+        elif key == KEY_FILES:
+            values[key] = bool(state.SETTINGS.scripts.files)
     return values
 
 
 FUNCTIONS = (
     ('get_tool_description_variable_value', get_tool_description_variable_value,
-     'значения ключей описания run_python (package_list, package_count) для подготовки описаний ролями; перечень '
+     'значения ключей описания run_python (package_list, package_count, language_prompt, script_files) для подготовки описаний ролями; перечень '
      'пакетов — по дереву ограничения аргумента packages'),
 )

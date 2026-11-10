@@ -8,14 +8,16 @@
 | archivelib | archives | 2.1.1 |  | ready | да |  |
 | fontgate | documents | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | microbarcode | documents | 1.0.0 | поставка microbarcode 1.0.0 (чистка), 27.10 | ready | да |  |
-| microdocx | documents | 1.3.0 | поставка семейства microdoc 1.3.0 (оформление DOCX), 06.11 | ready | да |  |
+| microdocx | documents | 1.4.0 | поставка семейства microdoc 1.4.0 (разметка по CSS, канал предупреждений), 10.11 | ready | да |  |
 | microimg | documents | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |
-| microooxml | documents | 1.3.0 | поставка семейства microdoc 1.3.0 (оформление DOCX), 06.11 | ready | да |  |
-| micropdf | documents | 1.3.0 | поставка семейства microdoc 1.3.0 (оформление DOCX), 06.11 | ready | да |  |
+| microooxml | documents | 1.4.0 | поставка семейства microdoc 1.4.0 (разметка по CSS, канал предупреждений), 10.11 | ready | да |  |
+| micropdf | documents | 1.4.0 | поставка семейства microdoc 1.4.0 (разметка по CSS, канал предупреждений), 10.11 | ready | да |  |
 | microplotlib | documents | 1.0.0 | поставка microplotlib 1.0.0, 27.10 | ready | да |  |
 | microqrdetect | documents | 1.1.0 | поставка microqrdetect 1.1.0, 28.10 | ready | да |  |
-| microread | documents | 1.3.0 | поставка семейства microdoc 1.3.0 (оформление DOCX), 06.11 | ready | да |  |
-| microviz | documents | 1.3.0 | поставка семейства microdoc 1.3.0 (оформление DOCX), 06.11 | ready | да |  |
+| microread | documents | 1.4.0 | поставка семейства microdoc 1.4.0 (разметка по CSS, канал предупреждений), 10.11 | ready | да |  |
+| microviz | documents | 1.4.0 | поставка семейства microdoc 1.4.0 (разметка по CSS, канал предупреждений), 10.11 | ready | да |  |
+| chromewire | download | — | — | — | НЕТ |  |
+| microbrowsing | download | 1.4.0 | поставка chromewire 2026-11-10 r9 (в системе — microbrowsing) | ready | да |  |
 | patchlib | files | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
 | vbdisk | files | 0.14.0 | поставка vbdisk 0.14.0 (23.10.2026) | ready | да |  |
 | fontgate | graphics3d | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
@@ -24,17 +26,19 @@
 | markup | gui | 0.1.0 | оригинал — modules/gui/lib/markup | in_progress | да |  |
 | fontgate | images | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | microimg | images | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |
-| httpwire | inference | 0.4.0 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
+| httpwire | inference | 0.4.1 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
 | mcpwire | mcp_tools | 0.1.0 | оригинал — modules/mcp_tools/lib/mcpwire | in_progress | да |  |
-| httpwire | net | 0.4.0 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
+| chromewire | net | — | — | — | НЕТ |  |
+| httpwire | net | 0.4.1 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
+| microbrowsing | net | 1.4.0 | поставка chromewire 2026-11-10 r9 (в системе — microbrowsing) | ready | да |  |
 | facade_kit | python_scripts | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026), файл typhon_heavy/facade_kit.py | ready | да |  |
 | milieu_fs | python_scripts | 0.8.1 | поставка TyphonHeavy 0.8.1 (06.11.2026), папка facades/ | ready | да |  |
 | fontgate | safe_shell | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | patchlib | safe_shell | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
-| safeshell | safe_shell | 0.5.0 | поставка SafeShell 0.5.0 (10.11.2026) | ready | да |  |
+| safeshell | safe_shell | 0.6.0 | поставка SafeShell 0.6.0 (10.11.2026): о машине либа не спрашивает | ready | да |  |
 | fontgate | typhon_heavy | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | milieu_fs | typhon_heavy | 0.8.1 | поставка TyphonHeavy 0.8.1 (06.11.2026), папка facades/ | ready | да |  |
-| typhon_heavy | typhon_heavy | 0.8.1 | поставка TyphonHeavy 0.8.1 (06.11.2026): пути Windows в правилах, вид host_setup | ready | да |  |
+| typhon_heavy | typhon_heavy | 0.9.0 | поставка TyphonHeavy 0.9.0 (10.11.2026): файлы скрипта по флагу, with, import | ready | да |  |
 | typhon_light | typhon_light | 0.6.6 | поставка TyphonLight 0.6.6 (21.10.2026) | ready | да |  |
 | html_to_md | universal_access | 0.5.0 | поставка html_to_md 0.5.0, 06.11 (Result.redirect_url — адрес переадресации) |  | да |  |
 | microaudio | video_audio | 1.4.0 | поставка microaudio 1.4.0 (одно имя, probe → AudioInfo), 05.11; пометка внешней среды у host_default — хозяин | ready | да |  |

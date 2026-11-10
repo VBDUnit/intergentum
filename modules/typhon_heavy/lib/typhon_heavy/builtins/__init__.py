@@ -144,6 +144,13 @@ def _public_type(v):
         return "tre"
     if t is _math_api.MathModule:
         return "math"
+    # ⚠ Файл скрипта и модули `os`: имя — ВЫЧИСЛЕННОЕ, не литерал. `имена_типов` собирает
+    # литералы `return "..."` этой функции в имена, доступные скрипту как типы; `TextIOWrapper`
+    # и `module` такими именами быть не должны — их нет у Python без `import io`.
+    from ..values import DANGER_files as _files_api
+    имя_файлового = _files_api.type_name(v)
+    if имя_файлового is not None:
+        return имя_файлового
     if t is _regex_api.Pattern:
         return "Pattern"
     if t is _regex_api.Match:
@@ -237,6 +244,13 @@ def _b_print(ev, args, kwargs):
 
     sep = kwargs.pop("sep", " ")
     end = kwargs.pop("end", "\n")
+    # ⚠ `print(..., file=f)` при файлах скрипта — рецепт, а не «неверный аргумент»: файл у
+    # скрипта есть, и автор, знающий Python, напишет именно так. Без флага текст прежний.
+    if "file" in kwargs and getattr(ev, "script_fs", None) is not None:
+        raise _errors.TyphonError(
+            _errors.ErrorKind.PYTHON_MISMATCH,
+            "print(file=...) is not available here; write to the file with "
+            "f.write(text + '\\n')", None, mismatch="print-file")
     if kwargs:
         raise _errors.TyphonError(
             _errors.ErrorKind.TYPE,
