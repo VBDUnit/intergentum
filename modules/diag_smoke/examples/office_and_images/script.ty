@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#
+# «Модель» смоука office_and_images: на каждый ход — следующий шаг по числу уже сделанных (метка SMOKESTEP в своих
+# репликах). Рабочую папку узнаёт первым скриптом: os.getcwd() в run_python — рабочая папка системы.
+
+def cwd_of(request):
+    at = request.find("CWD<")
+    if at < 0:
+        return ""
+    rest = request[at + 4:]
+    return rest[:rest.find(">")]
+
+def python(step, cwd, packages, lines):
+    body = "SMOKESTEP " + str(step) + "\ntool: run_python\n"
+    if packages != "":
+        body = body + "packages: " + packages + "\n"
+    body = body + "paths: " + cwd + " rw\nscript: |\n"
+    for line in lines:
+        body = body + "  " + line + "\n"
+    return body
+
+def shell(step, cwd, commands, line):
+    return ("SMOKESTEP " + str(step) + "\ntool: run_shell_command\ncommands: " + commands + "\npaths: " + cwd +
+            " rw\nline: " + line + "\n")
+
+def agent(request):
+    step = request.count("SMOKESTEP ")
+    cwd = cwd_of(request)
+    if step == 0:
+        return "SMOKESTEP 0\ntool: load_skill\nskill_name: documents-making\n"
+    if step == 1:
+        return "SMOKESTEP 1\ntool: load_skill\nskill_name: images-basics\n"
+    if step == 2:
+        return "SMOKESTEP 2\ntool: run_python\nscript: |\n  print(\"C\" + \"WD<\" + os.getcwd() + \">\")\n"
+    if step == 3:
+        return python(3, cwd, "Documents", ["d = docx.Document()", "d.add_heading(\"Smoke report\", 0)",
+                                            "d.add_paragraph(\"Made by run_python through the Documents package.\")",
+                                            "d.save(\"smoke.docx\")", "print(\"docx ok\")"])
+    if step == 4:
+        return python(4, cwd, "Documents", ["wb = openpyxl.Workbook()", "ws = wb.active",
+                                            "ws.append([\"name\", \"value\"])", "ws.append([\"alpha\", 1])",
+                                            "ws.append([\"beta\", 2])", "wb.save(\"smoke.xlsx\")", "print(\"xlsx ok\")"])
+    if step == 5:
+        return python(5, cwd, "Documents", ["p = pptx.Presentation()",
+                                            "s = p.slides.add_slide(p.slide_layouts[0])",
+                                            "s.shapes.title.text = \"Smoke slide\"", "p.save(\"smoke.pptx\")",
+                                            "print(\"pptx ok\")"])
+    if step == 6:
+        return python(6, cwd, "Pillow", ["img = Image.new(\"RGB\", (200, 100), (30, 144, 255))",
+                                         "draw = ImageDraw.Draw(img)",
+                                         "draw.rectangle((20, 20, 180, 80), outline=(255, 255, 255), width=3)",
+                                         "img.save(\"smoke_py.png\")", "print(\"png ok\")"])
+    if step == 7:
+        return python(7, cwd, "", ["with open(\"notes.txt\", \"w\") as f:", "    f.write(\"made by the script\\n\")",
+                                   "with open(\"notes.txt\") as f:", "    text = f.read()",
+                                   "[text, sorted(os.listdir(\".\"))]"])
+    if step == 8:
+        return shell(8, cwd, "convert",
+                     "convert -size 200x100 xc:orange -fill navy -draw 'circle 100,50 100,90' smoke_shell.png")
+    if step == 9:
+        return shell(9, cwd, "qrencode", "qrencode -o qr.png 'smoke test'")
+    return "SMOKE DONE: steps finished."
+
+def human(conversation):
+    if conversation == "":
+        return "Make the smoke files in the working folder."
+    if "SMOKE DONE" in conversation:
+        return "CLOSE"
+    return "WAIT"
