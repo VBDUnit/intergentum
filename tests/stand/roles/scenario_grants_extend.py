@@ -9,6 +9,7 @@
 import importlib.util
 
 from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
+from kernel.entities.meta import AREA_SEMILOCAL
 from tests.stand.roles._support import RolesStandCase, as_activity, as_module, role_text
 
 TOOL = 'shelf_read'
@@ -255,3 +256,58 @@ class NoTunnelsTest(ExtendCase):
         self.assertFalse(self.kernel.rules.kernel_assertion_exists_atomic('roles.activity_id_is'))
         self.assertIsNone(importlib.util.find_spec('modules.roles.tunnel_gc'))
         self.assertFalse(hasattr(self.code('state').SETTINGS, 'gc'))
+
+
+SCOPE = 'shelf_scope'
+SCOPE_RIGHT = {'tool': SCOPE, 'arguments': {'path': {'constraint': 'assert: str.starts_with\nprefix: /data\n'}}}
+
+
+class DescriptionRefreshTest(ExtendCase):
+    """Письмо сессии модулей 10.11 (решение владельца): после расширения и отзыва права описание тула и описания
+    аргументов пересобираются тем же рендером, что при сборке роли, с новыми деревьями и с той же детализацией —
+    ключи `{{…}}`, зависящие от прав, не застывают на моменте сборки."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        await self.acall('roles_set_tool_grant', self.top, SCOPE, SCOPE_RIGHT, 'add')
+
+    def grant_text(self):
+        with as_module('tester'):
+            for message in self.acts.kernel_get_feed_snapshot_non_atomic(self.top).messages:
+                text = ''.join(chunk.text for chunk in message.chunks if hasattr(chunk, 'text'))
+                if text.startswith(f'tool: {SCOPE}\n'):
+                    return message, text
+        self.fail('права на тул нет')
+
+    def description(self):
+        _message, text = self.grant_text()
+        return self.kernel.kernel_parse_strict_yaml_non_atomic(text)[0]
+
+    async def extend_scope(self):
+        return await self.acall('roles_extend_tool_argument_limit', self.top, SCOPE, 'path', SKILLS, None)
+
+    async def test_extend_rerenders_the_tool_and_argument_descriptions(self):
+        before = self.description()
+        self.assertIn('/data', before['description'])
+        self.assertNotIn('/skills', before['description'])
+        await self.extend_scope()
+        after = self.description()
+        self.assertIn('/skills', after['description'], 'описание тула пересобрано по новому дереву')
+        self.assertIn('/data', after['description'])
+        self.assertIn('/skills', after['arguments']['path']['description'], 'и описание аргумента')
+
+    async def test_retract_rerenders_back(self):
+        await self.extend_scope()
+        self.assertIn('/skills', self.description()['description'])
+        self.call('roles_retract_tool_argument_limit', self.top, SCOPE, 'path', SKILLS)
+        await self.wait_for(lambda: '/skills' not in self.description()['description'], 5)
+        self.assertNotIn('/skills', self.description()['arguments']['path']['description'])
+
+    async def test_the_detail_level_of_the_message_is_kept(self):
+        snapshot, _text = self.grant_text()
+        with as_module('roles'):
+            self.acts.kernel_get_message_atomic(self.top, snapshot.id).meta.set(AREA_SEMILOCAL, 'roles.lod', 0.0)
+        await self.extend_scope()
+        description = self.description()['description']
+        self.assertNotIn('in full', description, 'детализация сообщения — прежняя (наименьшая)')
+        self.assertIn('/skills', description)
