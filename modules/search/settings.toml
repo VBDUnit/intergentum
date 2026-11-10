@@ -57,3 +57,10 @@ endpoint = "https://html.duckduckgo.com/html/"
 #@ help = { ru = "Язык запроса (lang) → регион DuckDuckGo (параметр kl). Язык уже вида «xx-yy» уходит как есть; языка нет в таблице — регион не задаётся.", en = "Query language (lang) → DuckDuckGo region (the kl parameter). A language already in the «xx-yy» form goes as is; a language missing from the table sets no region." }
 #@ default = { ru = "ru-ru", en = "us-en", uk = "ua-uk", de = "de-de", fr = "fr-fr", es = "es-es", it = "it-it", pt = "pt-pt", ja = "jp-jp", zh = "cn-zh" }
 regions = { ru = "ru-ru", en = "us-en", uk = "ua-uk", de = "de-de", fr = "fr-fr", es = "es-es", it = "it-it", pt = "pt-pt", ja = "jp-jp", zh = "cn-zh" }
+#@ title = { ru = "Соединение", en = "Connection" }
+#@ help = { ru = "chrome — соединение, неотличимое от браузера Chrome, и заголовки браузера: DuckDuckGo не подсовывает капчу. stdlib — обычное соединение Python с самоназванием программы ([http].user_agent): капчу DuckDuckGo показывает часто.", en = "chrome — a connection indistinguishable from the Chrome browser, with browser headers: DuckDuckGo does not serve a captcha. stdlib — a plain Python connection naming the program ([http].user_agent): DuckDuckGo often shows a captcha." }
+#@ values = ["chrome", "stdlib"]
+#@ labels.chrome = { ru = "Как Chrome", en = "Like Chrome" }
+#@ labels.stdlib = { ru = "Обычное (stdlib)", en = "Plain (stdlib)" }
+#@ default = "chrome"
+wire = "chrome"

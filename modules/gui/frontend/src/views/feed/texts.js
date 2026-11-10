@@ -35,6 +35,10 @@ export const feedTexts = defineTexts('feed', {
   phaseSendingModel: { en: 'Sending to the model{progress}', ru: 'Отправка модели{progress}' },
   phasePrefill: { en: 'The model is reading the context{progress}', ru: 'Модель читает контекст{progress}' },
   phaseRetry: { en: 'The model did not answer — retrying{progress}', ru: 'Модель не ответила — повтор{progress}' },
+  phaseQueued: { en: 'Waiting for the model{progress}', ru: 'Ждёт очереди к модели{progress}' },
+  // след провала генерации на агенте (generation-failure.js; мета inference.generation_failed); {n} — число попыток
+  generationFailed: { en: 'Generation failed', ru: 'Генерация не удалась' },
+  generationAttempts: { en: 'attempts: {n}', ru: 'попыток: {n}' },
   // агент генерирует, а лента молчит: заголовок временного блока ленты и подпись его крутилки (writing-ghost.js)
   writingCall: { en: 'Writing a tool call…', ru: 'Пишет вызов тула…' },
   // вложение не загрузилось: {name} — имя файла, {reason} — причина

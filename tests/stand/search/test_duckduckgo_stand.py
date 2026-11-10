@@ -2,15 +2,18 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Провайдер DuckDuckGo на записанных страницах выдачи (ТЗ §1.4, §4): разбор пунктов, раскрытие переадресаторов
 `/l/?uddg=`, реклама мимо, пустая выдача — пустой список, заглушка «вы робот» и неузнанная страница — отказ с
-причиной, переадресации HTTP — сами и не больше потолка, User-Agent из настроек, отказ без транспорта.
+причиной, переадресации HTTP — сами и не больше потолка, соединение «как Chrome» с заголовками браузера (решение
+владельца 10.11) и обычное с User-Agent из настроек, сжатая выдача распаковывается, отказ без транспорта.
 
 Живая сеть к DuckDuckGo из среды разработки закрыта прокси; страницы `data/` собраны вручную по структуре настоящей
 HTML-выдачи (блоки `result`, `result__a`, `result__snippet`, `result__url`, реклама `result--ad`).
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+import os
+
 from tests._support.frames import as_module
-from tests.stand.search._support import ENDPOINT, SearchStandCase
+from tests.stand.search._support import DATA, ENDPOINT, SearchStandCase
 
 
 class DuckDuckGoStand(SearchStandCase):
@@ -39,18 +42,54 @@ class DuckDuckGoStand(SearchStandCase):
         self.assertEqual(len(urls), len(set(urls)))
 
     async def test_request_shape(self):
-        """GET на адрес из настроек; запрос — форма UTF-8; регион по языку и безопасный поиск — параметрами; заголовок
-        User-Agent — из `[http].user_agent`."""
+        """GET на адрес из настроек; запрос — форма UTF-8; регион по языку и безопасный поиск — параметрами;
+        соединение «как Chrome»: заголовки перехода Chrome в его порядке, места «кто я» пустые (их ставит net), язык —
+        по запросу."""
         self.page('ddg_empty.html')
         await self.search({'chunks': (self.text_chunk('кот & мышь'),), 'params': {'lang': 'ru', 'safe': 'strict'}})
         method, url, headers = self.web.REQUESTS[-1]
         self.assertEqual(method, 'GET')
         self.assertEqual(url, ENDPOINT + '?q=%D0%BA%D0%BE%D1%82+%26+%D0%BC%D1%8B%D1%88%D1%8C&kl=ru-ru&kp=1')
-        self.assertEqual(headers['User-Agent'], self.state.SETTINGS.http.user_agent)
+        self.assertEqual(self.web.WIRES[-1], 'chrome')
+        self.assertEqual(list(headers), ['sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform',
+                                         'Upgrade-Insecure-Requests', 'User-Agent', 'Accept', 'Sec-Fetch-Site',
+                                         'Sec-Fetch-Mode', 'Sec-Fetch-User', 'Sec-Fetch-Dest', 'Accept-Encoding',
+                                         'Accept-Language'])
+        self.assertEqual(headers['User-Agent'], '', 'место «кто я»: значение ставит net')
+        self.assertEqual(headers['Accept-Language'], 'ru,en-US;q=0.9,en;q=0.8')
+        self.assertEqual(headers['Accept-Encoding'], 'gzip, deflate')
         await self.search({'chunks': (self.text_chunk('q'),), 'params': {'lang': 'de-ch'}})
         self.assertTrue(self.web.REQUESTS[-1][1].endswith('?q=q&kl=de-ch'))
+        self.assertEqual(self.web.REQUESTS[-1][2]['Accept-Language'], 'de-ch,de;q=0.9,en-US;q=0.8,en;q=0.7')
         await self.search({'chunks': (self.text_chunk('q'),), 'params': {'lang': 'xx'}})
         self.assertTrue(self.web.REQUESTS[-1][1].endswith('?q=q'))        # языка нет в таблице — без региона
+
+    async def test_plain_wire_names_the_program(self):
+        """`[providers.duckduckgo].wire = stdlib` — прежний путь: обычное соединение, User-Agent из `[http].user_agent`,
+        тело без сжатия."""
+        self.page('ddg_empty.html')
+        self.state.SETTINGS.providers['duckduckgo']['wire'] = 'stdlib'
+        await self.search('q')
+        _method, _url, headers = self.web.REQUESTS[-1]
+        self.assertEqual(self.web.WIRES[-1], 'stdlib')
+        self.assertEqual(headers, {'User-Agent': self.state.SETTINGS.http.user_agent, 'Accept': 'text/html',
+                                   'Accept-Encoding': 'identity'})
+
+    async def test_compressed_results_are_unpacked(self):
+        import gzip
+        import zlib
+        with open(os.path.join(DATA, 'ddg_results.html'), 'rb') as f:
+            page = f.read()
+        for name, packed in (('gzip', gzip.compress(page)), ('deflate', zlib.compress(page))):
+            with self.subTest(encoding=name):
+                self.web.page(ENDPOINT, packed, 200, {'content-type': 'text/html; charset=utf-8',
+                                                      'content-encoding': name})
+                items = await self.search('python asyncio tutorial')
+                self.assertEqual(len(items), 4)
+        self.web.page(ENDPOINT, b'\x1f\x8b broken', 200, {'content-type': 'text/html', 'content-encoding': 'gzip'})
+        with self.assertRaises(RuntimeError) as caught:
+            await self.search('python')
+        self.assertIn('does not unpack', caught.exception.values['reason'])
 
     async def test_empty_results_are_an_empty_list(self):
         self.page('ddg_empty.html')

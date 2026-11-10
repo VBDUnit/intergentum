@@ -59,7 +59,8 @@ export function createFeedModels(mirror, commands = null, colors = null) {
   });
 
   // Фаза генерации агента (модуль инференса, решение владельца 30.10): полулокальная мета активности агента
-  // inference.phase — preparing | sending | prefill | receiving | waiting_retry, нет ключа — не генерирует;
+  // inference.phase — queued (ждёт места у провайдера, модель не генерирует) | preparing | sending | prefill | receiving |
+  // waiting_retry, нет ключа — не генерирует;
   // inference.phase_progress — доля 0…1, если провайдер её даёт. → { phase, progress } | null
   function phaseOf(id) {
     const a = mirror.byId.get(id);
@@ -73,6 +74,21 @@ export function createFeedModels(mirror, commands = null, colors = null) {
     }
     return phase ? { phase, progress } : null;
   }
+  // След провала генерации (модуль инференса, письмо головной 10.11): полулокальная мета агента
+  // inference.generation_failed — словарь { kind, provider, model, attempts, detail }; снимается удачной генерацией.
+  // → обычный объект | null
+  function failureOf(id) {
+    const a = mirror.byId.get(id);
+    const meta = a === undefined ? null : mirror.A.meta[a];
+    if (!meta) return null;
+    for (const e of meta) {
+      if (e[2] !== 'inference' || e[1] !== 'inference.generation_failed') continue;
+      const v = e[3];
+      if (v instanceof Map) return Object.fromEntries(v);
+      return v && typeof v === 'object' ? v : null;
+    }
+    return null;
+  }
   // fn() — у активности поменялось что-то из записи (мета в том числе), она родилась или мир собран заново
   function watchActivity(id, fn) {
     return mirror.watch((ch) => {
@@ -82,7 +98,7 @@ export function createFeedModels(mirror, commands = null, colors = null) {
   }
 
   return {
-    bodies, uploads, who, phaseOf, watchActivity,
+    bodies, uploads, who, phaseOf, failureOf, watchActivity,
     /* Печать на экране: fn(id активности, символов ответа, символов размышления) — каждый такт допечатки. → снять. */
     onTyping(fn) { typing.add(fn); return () => typing.delete(fn); },
     colors,                      // цвета активностей (activity-color.js): тон ленты — цвет её активности
