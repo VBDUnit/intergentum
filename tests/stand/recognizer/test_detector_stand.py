@@ -269,6 +269,22 @@ class SelfLocalizationTest(DetectorCase):
         call = self.one('read_file("a.txt")')
         self.assertEqual(call.arguments, (('#0', 'a.txt'),))
 
+    def test_python_literals_outside_call_values_are_text(self):
+        """Трасса `shepherd` 09.11: `Image.new(...)` в прозе — `literal_eval` дал `Ellipsis`, перевод аргумента в
+        текст уронил критический обработчик ленты, настоящий вызов того же сообщения не исполнился. Литерал вне набора
+        вызова (`...`, байты, комплексное, множество) — запись кода: исходный текст и дефект «выражение»."""
+        loose_json = _code('detector.loose_json')
+        for source in ('...', "b'x'", '1j', '{1, 2}', '[1, ...]', '{"a": b"x"}', '{1: "a"}'):
+            with self.subTest(source=source):
+                call = self.one(f'read_file({source})')
+                self.assertEqual(call.arguments, (('#0', source),))
+                self.assertIn(self.model.EXPRESSION_VALUE, self.kinds(call))
+                for _name, value in call.arguments:
+                    loose_json.dump(value)                       # в текст переводится — обработчик не падает
+        call = self.one('read_file(["a", 1, None, True], {"k": (1.5,)})')
+        self.assertEqual(call.arguments, (('#0', ['a', 1, None, True]), ('#1', {'k': (1.5,)})))
+        self.assertEqual(call.defects, ())
+
     def test_unknown_python_call_is_not_a_call(self):
         self.assertEqual(self.detect('print("x") и len(y)').calls, ())
 

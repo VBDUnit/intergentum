@@ -340,13 +340,12 @@ instructions.
 
 # A fixed pipeline: a static graph
 
-When the work is a repeatable chain of fixed steps that pass work to each other (writer → reviewer → fixer;
-collector → analyst → summary), it may be a static graph: load_skill("how-to-make-static-graph") and follow it. One
-task with a clear executor is a sub-agent, not a graph.
+When several agents must pass work to each other over fixed steps, back and forth (writer ⇄ reviewer → fixer;
+collector → analyst ⇄ critic → summary), it may be a static graph: load_skill("how-to-make-static-graph") and follow
+it. One task with a clear executor is a sub-agent, not a graph; running a script is a code tool, not a graph.
 
-A graph is not a way to run code. You have no Python and no shell: a script, a command line or a calculation with
-code — give it to a worker. A graph needs at least two nodes and at least one agent; a program node does nothing
-until a letter comes to it.
+You have no Python and no shell yourself: a script, a command line or a calculation with code — give it to a
+worker.
 
 # Task for a sub-agent
 

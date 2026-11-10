@@ -77,7 +77,35 @@ class DoorWorker:
             )
         except Exception:  # noqa: BLE001 - это лишь подробность к отказу
             return ""
-        return data.decode("utf-8", "replace")
+        return decode_os_text(data)
+
+
+def decode_os_text(data: bytes) -> str:
+    """Текст процесса читаемым - в какой бы кодировке он ни пришёл.
+
+    ⚠ Рабочий процесс пишет UTF-8 (`PYTHONIOENCODING` в `describe_worker`), но
+    дверь системы могла окружение не передать, а до запуска Python пишет сама
+    ОС. На Windows это кодировка ANSI (`mbcs`) или консоли (`oem`): прежде
+    сообщение приходило кракозябрами - `[WinError 6] ��������`.
+
+    Порядок: UTF-8 строго; на Windows - ANSI, затем консоль; кодировка ОС по
+    умолчанию; и только потом UTF-8 с заменой нечитаемого.
+    """
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    import locale
+    import os as _os
+
+    кодировки = ["mbcs", "oem"] if _os.name == "nt" else []
+    кодировки.append(locale.getpreferredencoding(False))
+    for кодировка in кодировки:
+        try:
+            return data.decode(кодировка)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return data.decode("utf-8", "replace")
 
 
 async def start_worker(door, argv: list[str]) -> DoorWorker:

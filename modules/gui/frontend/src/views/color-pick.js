@@ -5,11 +5,18 @@
 
 import { seedOf } from '../core/rng.js';
 
-// диапазоны оттенков OKLCH: тёплые — красно-оранжевый … жёлтый, холодные — бирюза … сине-фиолетовый
-export const WARM = [20, 82], COLD = [195, 285];
-const STEP = 13, MIN_GAP = 9;           // шаг отступа от соседа и наименьший зазор между соседями, градусы
+/* Раздача цветов (владелец, 10.11.2026): агентам — весь круг оттенков, насыщенно, но не вырвиглазно; тулам —
+   холодные оттенки и бледнее (около 60 % насыщенности агента). Насыщенность раздаётся сразу «экранная»: на экран
+   цвет идёт как есть — светлота по теме, насыщенность без потолка и сжатия (выбранный оператором вырвиглазный цвет
+   и показывается вырвиглазным). Раздача — OKLCH: оттенки разной природы на одной насыщенности выглядят ровно. */
+// холодные оттенки OKLCH для тулов: бирюза … сине-фиолетовый
+export const COLD = [195, 285];
+export const FULL = [0, 360];
+// шаг отступа от соседа и наименьший зазор между соседями-братьями той же природы, градусы
+const SPREAD = { agent: { step: 30, gap: 26 }, tool: { step: 13, gap: 10 } };
 export const L_THEME = { dark: 0.72, light: 0.6 }, L_MID = 0.66;
-const C_MIN = 0.05, C_MAX = 0.13;       // спокойная насыщенность; серый (C < 0.02) остаётся серым
+// насыщенность раздачи: агент — на 10 % выше прежнего потолка показа (0.13), тул — около 60 % агента
+export const C_AGENT = 0.143, C_TOOL = 0.086;
 
 export const META_COLOR = 'gui.color';
 
@@ -74,27 +81,27 @@ function fold(h, [a, b]) {
   return a + (x <= w ? x : 2 * w - x);
 }
 
+// оттенок в диапазон природы: у агента — весь круг (по кругу), у тула — холодный ряд (отражением от краёв)
+const into = (h, nature) => (nature === 'tool' ? fold(h, COLD) : ((h % 360) + 360) % 360);
+
 /* Подобрать { h, c } для активности: nature — 'agent' | 'tool'; parent — { h, nature } предка или null; taken —
-   оттенки уже раскрашенных соседей той же природы. */
+   оттенки уже раскрашенных соседей той же природы. Предок задаёт место на круге: агент — возле оттенка предка; тул —
+   оттенок предка, сдвинутый в ближайшую точку холодного ряда (у тула от тула — возле оттенка предка). */
 export function pickColor(id, nature, parent, taken) {
   const hh = hash(id);
-  const range = nature === 'tool' ? COLD : WARM;
+  const tool = nature === 'tool';
   let base;
-  if (!parent) base = range[0] + frac(hh, 3) * (range[1] - range[0]);
-  else if (parent.nature === nature || nature !== 'tool') base = clampHue(parent.h, range) + (frac(hh, 5) - 0.5) * 24;
-  else {
-    // тул от агента: то же место в холодном ряду, что у предка в тёплом (мягкая дополнительная пара)
-    const t = (clampHue(parent.h, WARM) - WARM[0]) / (WARM[1] - WARM[0]);
-    base = COLD[0] + t * (COLD[1] - COLD[0]) + (frac(hh, 5) - 0.5) * 16;
-  }
-  base = fold(base, range);
+  if (!parent) base = tool ? COLD[0] + frac(hh, 3) * (COLD[1] - COLD[0]) : frac(hh, 3) * 360;
+  else base = (tool ? clampHue(parent.h, COLD) : parent.h) + (frac(hh, 5) - 0.5) * (tool ? 16 : 40);
+  base = into(base, nature);
+  const { step, gap: minGap } = SPREAD[tool ? 'tool' : 'agent'];
   let h = base;
   for (let k = 0; k < 16; k++) {
-    const off = k === 0 ? 0 : Math.ceil(k / 2) * STEP * (k % 2 ? 1 : -1);
-    const cand = fold(base + off, range);
-    if (taken.every((x) => gap(x, cand) >= MIN_GAP)) { h = cand; break; }
+    const off = k === 0 ? 0 : Math.ceil(k / 2) * step * (k % 2 ? 1 : -1);
+    const cand = into(base + off, nature);
+    if (taken.every((x) => gap(x, cand) >= minGap)) { h = cand; break; }
   }
-  const c = (nature === 'tool' ? 0.09 : 0.11) + (frac(hh, 13) - 0.5) * 0.03;
+  const c = (tool ? C_TOOL : C_AGENT) + (frac(hh, 13) - 0.5) * 0.02;
   return { h, c };
 }
 
@@ -104,16 +111,15 @@ export function readStored(meta) {
   for (const e of meta) {
     if (e[1] !== META_COLOR || e[2] !== 'gui') continue;
     const v = e[3];
-    if (typeof v === 'number' && Number.isFinite(v)) return { h: ((v % 360) + 360) % 360, c: 0.11, raw: oklchToHex(L_MID, 0.11, v) };
+    if (typeof v === 'number' && Number.isFinite(v)) return { h: ((v % 360) + 360) % 360, c: C_AGENT, raw: oklchToHex(L_MID, C_AGENT, v) };
     const o = hexToOklch(v);
     if (o) return { h: o.h, c: o.c, raw: String(v).toUpperCase() };
   }
   return null;
 }
 
-// цвет на экран: светлота — темы, насыщенность — в спокойных пределах
+// цвет на экран: светлота — темы, оттенок и насыщенность — как есть (вне охвата экрана — к краю охвата)
 export function screen(col, L) {
-  const c = col.c < 0.02 ? 0 : Math.min(C_MAX, Math.max(C_MIN, col.c));
-  return oklchToHex(L, c, col.h);
+  return oklchToHex(L, col.c, col.h);
 }
 

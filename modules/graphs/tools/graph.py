@@ -11,8 +11,11 @@
 (решение владельца 03.11: корень — доверенный код, права узлам печатает сам) → маршрутизатор: письмо снаружи — по исходящим связям корня, письмо узла корню — ответ графа (корень
 завершается, узлы сносятся). Ошибка после начала создания — компенсация: созданное сносится.
 
-`static_graph`: комната дверью ядра `kernel_create_tool_room_atomic` с корнем `graph_io`; ответ комнаты пересылка кладёт
-в ленту `static_graph` — он и становится ответом тула.
+`static_graph` — **фоновый сам по себе** (решения владельца 09.11, трасса `raleigh`: формат «`run_in_background` и
+вызов за ним в одном сообщении» модели с нативными вызовами не даётся): комната дверью ядра
+`kernel_create_tool_room_atomic` с корнем `graph_io`, ответ тула — сразу «граф запущен», тело кончается. Комната живёт
+дальше без живого эмиттера; её ответ, когда граф закончит, пересылка эскалирует ближайшему живому предку — вызвавшему
+агенту (концепт 110 §7 и §7.1: тот же путь, что у `run_in_background`, своей механики нет).
 
 Снапшот-контракт — РЕСТАРТ со сверкой: состав графа (имя → id) — сообщением состояния `graphs: graph` в своей ленте
 (`composition.py`); есть — узлы не создаются заново, корень продолжает маршрутизацию."""
@@ -158,14 +161,18 @@ async def _dismantle(created):
 
 
 async def static_graph(graph, task=None):
-    """Граф в своей комнате: корень — `graph_io` с тем же описанием; ответ комнаты — ответ тула."""
+    """Граф в своей комнате: корень — `graph_io` с тем же описанием; ответ тула — сразу «запущен», ответ графа
+    приезжает вызвавшему эскалацией, когда комната умрёт."""
     ctx = state.CTX
     me_activity = common.me()
+    try:
+        description.parse(graph)        # негодное описание — отказ сразу, а не письмом из комнаты потом
+    except GraphError as error:
+        return texts.text('refused', reason=texts.text('graph_failed', reason=error))
     arguments = (('graph', graph),) + ((('task', task),) if task else ())
     room_id = ctx.kernel_create_tool_room_atomic(me_activity.id, ToolLaunchParams(GRAPH_IO, arguments,
                                                                                   id_tail=ROOT_TAIL))
-    await ctx.kernel_wait_activity_gone_async(room_id)
-    return None
+    return texts.text('graph_started', room=room_id.value)
 
 
 GRAPH = argument('graph', 'описание графа YAML: nodes (агенты с role/prompt/task или узлы-программы node: <тул узла> с '
@@ -204,10 +211,18 @@ def _lod(head, nodes, sample):
 
 STATIC_GRAPH_TOOL = dict(
     name=STATIC_GRAPH,
-    description={'ru': _lod('Создать в отдельной комнате граф: агенты и узлы-программы, у каждого строго свои адресаты. '
-                            'Ответ графа — то, что узел напишет самому графу ({{{self}}}).', NODES_RU, FORMAT_RU),
-                 'en': _lod('Create a graph in a separate room: agents and program nodes, each with strictly its own '
-                            'addressees. The answer of the graph is what a node writes to the graph itself ({{self}}).',
+    description={'ru': _lod('Создать в отдельной комнате граф — команду агентов, которые передают работу друг другу по '
+                            'заданным связям (узлы-программы им помогают), — и запустить его в фоне. Не меньше двух '
+                            'узлов, хотя бы один агент; запустить скрипт — run_python, одна задача — create_agent. '
+                            'У каждого узла строго свои адресаты. Тул отвечает сразу «граф запущен» — работай дальше; ответ '
+                            'графа (то, что узел напишет самому графу, {{{self}}}) придёт отдельным сообщением, '
+                            'когда граф закончит. run_in_background не нужен.', NODES_RU, FORMAT_RU),
+                 'en': _lod('Create a graph in a separate room — a team of agents passing work to each other over set '
+                            'links (program nodes help them) — and run it in the background. At least two nodes, at '
+                            'least one agent; to run a script use run_python, for one task create_agent. Each node has '
+                            'strictly its own addressees. The tool answers at once «the graph is started» — '
+                            'keep working; the answer of the graph (what a node writes to the graph itself, {{{self}}}) '
+                            'comes as a separate message when the graph finishes. No run_in_background needed.',
                             NODES_EN, FORMAT_EN)},
     arguments=(GRAPH, TASK), group='graphs', external=True, meta=META, required=False, default_timeout=0)
 GRAPH_IO_TOOL = dict(

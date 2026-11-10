@@ -95,6 +95,26 @@ class MirrorJournalTest(_ShellMixin, SnapshotsContractCase):
         self.assertEqual(outcome.activities, 3)
         self.assertEqual(fresh.activities.kernel_get_activity_atomic(room_id).shell_state, SHELL_ORDERED)
 
+    def test_a_through_context_drops_mirror_records_of_a_shell_torn_down_in_the_same_window(self):
+        """Письмо сессии GUI 09.11, тот же род ошибки: что делать с записью, решается при сборке кадра, а оболочки,
+        снесённой между кадрами, в реестре уже нет — её зеркальные записи не должны уехать в P родителя."""
+        kernel = self.parent()
+        room_id = self.remote_room(kernel)
+        context = self.context(kernel, notifications=False, through=True)
+        i_frame = context.capture_frame()
+        self.add(kernel, room_id, 'уедет вложенным кадром ребёнка')
+        with as_module('tester'):
+            kernel.activities.kernel_delete_room_long_atomic(room_id)
+        p_frame = context.try_capture_p_frame()
+        self.release(kernel, context)
+        self.assertEqual(self.records(p_frame, frame_records.LABEL_MESSAGE_ADDED), (),
+                         'запись о зеркале снесённой оболочки в P родителя не идёт')
+        self.assertEqual([record.fields[1] for record in self.records(p_frame, frame_records.LABEL_ACTIVITY_REMOVED)],
+                         [room_id.value])
+        fresh = self.another(kernel)
+        self.set_snapshot(fresh, self.wait(self.materialize(fresh, i_frame, (p_frame,))))
+        self.assertIsNone(fresh.activities.kernel_find_activity_atomic(room_id), 'I+P грузится: оболочки нет')
+
     def test_meta_of_a_mirror_message_set_in_the_tail_is_applied(self):
         """snap-21: переход меты сообщения зеркала из хвоста находит его поиском «по всему миру»."""
         kernel = self.parent()

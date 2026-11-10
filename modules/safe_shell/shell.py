@@ -49,7 +49,9 @@ class PathsError(ValueError):
 
 def working_dir():
     found, value = state.CTX.kernel_global_try_get_atomic(WORKING_DIR_VARIABLE)
-    return value if found and isinstance(value, str) and value.startswith('/') else None
+    if not found or not isinstance(value, str) or not value:
+        return None
+    return value if state.CTX.kernel_is_absolute_path_atomic(value) else None   # `C:/…` и `//сервер/…` — тоже
 
 
 def font_rule(declared):
@@ -73,11 +75,11 @@ def rules_for(paths_text):
             continue
         path, _, mode = line.rpartition(' ')
         path = path.strip()
-        if not path or mode not in MODES or DOT_SEGMENTS & set(path.split('/')):
+        if not path or mode not in MODES or DOT_SEGMENTS & set(path.replace('\\', '/').split('/')):
             # `.` и `..` — отказ, а не нормализация: роль проверяет строку как написана, и `/tmp/.. rw`, прошедший
             # ограничение «начинается с /tmp», после нормализации открыл бы всю файловую систему (правила TyphonHeavy).
             raise PathsError(line=line)
-        if not path.startswith('/'):
+        if not state.CTX.kernel_is_absolute_path_atomic(path):    # одно определение с ядром: `C:/…` — абсолютный
             if base_dir is None:
                 raise PathsError(line=line)
             path = base_dir.rstrip('/') + '/' + path

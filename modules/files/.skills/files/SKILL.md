@@ -13,7 +13,8 @@ the working folder and on virtual media only; anything outside is refused.
 
 - `list_dir`, `get_file_info` — what is where; up to 16 levels deep, up to 5000 entries per answer.
 - `read_file` — a text file, up to 199205 characters per call; `read_binary_file` — a file as an attachment.
-- `search_files` — by name or by content (text, word, glob, regex); up to 1000 results.
+- `search_files` — by name or by content (text, word, glob, regex); up to 1000 results. A file as `path` — the
+  lines of that file (like grep).
 - `write_file` — a text file; `write_binary_file` — an attachment saved as a file. Writing (and `move_file`,
   `copy_file`) normally makes missing folders of the path itself; if the answer still says the folder does not
   exist, the operator turned that off — create it with `create_directory` and write again.

@@ -6,7 +6,7 @@ import { buildModel } from '../../modules/gui/frontend/src/files/settings/model.
 import { pickTabs, maskMatch } from '../../modules/gui/frontend/src/activity-settings/catalog.js';
 import { modelWithValues } from '../../modules/gui/frontend/src/activity-settings/values.js';
 import { createMockActivitySettings } from '../../modules/gui/frontend/src/stream/mock/mock-activity-settings.js';
-import { pickColor, readStored, hexToOklch, oklchToHex, screen, WARM, COLD, L_THEME } from '../../modules/gui/frontend/src/views/color-pick.js';
+import { pickColor, readStored, hexToOklch, oklchToHex, screen, COLD, L_THEME, C_AGENT, C_TOOL } from '../../modules/gui/frontend/src/views/color-pick.js';
 
 let failed = 0;
 const check = (c, what, d) => { if (!c) { failed++; console.log('FAIL', what, d ?? ''); } };
@@ -98,23 +98,32 @@ check(ms.get({ activity: 'agent_1', module: 'skills', tab: 'skills' }).reason ==
 const inRange = (h, [a, b]) => h >= a - 1e-9 && h <= b + 1e-9;
 const o = hexToOklch('#2E86C1');
 check(o && Math.abs(oklchToHex(o.l, o.c, o.h).toLowerCase() === '#2e86c1' ? 0 : 1) === 0, 'hex → OKLCH → hex', oklchToHex(o.l, o.c, o.h));
-let okWarm = true, okCold = true;
+// агенты — весь круг, тулы — холодный ряд и бледнее (владелец, 10.11.2026)
+let okCold = true, okPale = true;
+const hues = new Set();
 for (let i = 0; i < 200; i++) {
-  if (!inRange(pickColor('agent_' + i, 'agent', null, []).h, WARM)) okWarm = false;
-  if (!inRange(pickColor('tool_' + i, 'tool', { h: 50, nature: 'agent' }, []).h, COLD)) okCold = false;
+  const ag = pickColor('agent_' + i, 'agent', null, []);
+  const tl = pickColor('tool_' + i, 'tool', { h: 50, nature: 'agent' }, []);
+  hues.add(Math.floor(ag.h / 45));
+  if (!inRange(tl.h, COLD)) okCold = false;
+  if (!(tl.c < ag.c && Math.abs(ag.c - C_AGENT) <= 0.011 && Math.abs(tl.c - C_TOOL) <= 0.011)) okPale = false;
 }
-check(okWarm && okCold, 'агентам — тёплые, тулам — холодные');
+check(hues.size === 8 && okCold && okPale, 'агентам — весь круг, тулам — холодные и бледнее', [...hues].join());
+// тул от агента: оттенок предка, сдвинутый в ближайшую точку холодного ряда
+const toolOfRed = pickColor('tool_r', 'tool', { h: 20, nature: 'agent' }, []), toolOfBlue = pickColor('tool_b', 'tool', { h: 250, nature: 'agent' }, []);
+check(Math.abs(toolOfRed.h - COLD[1]) <= 9 && Math.abs(toolOfBlue.h - 250) <= 9, 'тул — оттенок предка в холодном ряду', JSON.stringify([toolOfRed.h, toolOfBlue.h]));
+const circ = (x, y) => { const d = Math.abs(x - y) % 360; return Math.min(d, 360 - d); };
 const parent = { h: 40, nature: 'agent' };
 const kids = [];
 for (let i = 0; i < 5; i++) kids.push(pickColor('agent_k' + i, 'agent', parent, kids.map((x) => x.h)));
-const near = kids.every((x) => Math.abs(x.h - 40) <= 45);
 let minGap = 360;
-for (let i = 0; i < kids.length; i++) for (let j = i + 1; j < kids.length; j++) minGap = Math.min(minGap, Math.abs(kids[i].h - kids[j].h));
-check(near && minGap >= 8.9, 'дети — возле цвета предка и не сливаются', JSON.stringify(kids.map((x) => Math.round(x.h))));
+for (let i = 0; i < kids.length; i++) for (let j = i + 1; j < kids.length; j++) minGap = Math.min(minGap, circ(kids[i].h, kids[j].h));
+check(circ(kids[0].h, 40) <= 20 && minGap >= 25.9, 'дети — от цвета предка и заметно разные', JSON.stringify(kids.map((x) => Math.round(x.h))));
 check(pickColor('x', 'agent', parent, []).h === pickColor('x', 'agent', parent, []).h, 'подбор детерминирован');
 check(readStored([['semilocal', 'gui.color', 'gui', '#ff0000']]).raw === '#FF0000' && readStored([['semilocal', 'gui.color', 'other', '#ff0000']]) === null && readStored([['global', 'gui.color', 'gui', 120]]).h === 120, 'мета: hex, чужой владелец, число-оттенок');
-const dk = hexToOklch(screen({ h: 30, c: 0.3 }, L_THEME.dark)), lt = hexToOklch(screen({ h: 30, c: 0.3 }, L_THEME.light));
-check(Math.abs(dk.l - L_THEME.dark) < 0.02 && Math.abs(lt.l - L_THEME.light) < 0.02 && dk.c <= 0.135 && Math.abs(dk.h - 30) < 3, 'на экран: светлота темы, спокойная насыщенность, тот же оттенок');
-
+const dk = hexToOklch(screen({ h: 30, c: 0.1 }, L_THEME.dark)), lt = hexToOklch(screen({ h: 30, c: 0.1 }, L_THEME.light));
+const vivid = hexToOklch(screen({ h: 130, c: 0.25 }, L_THEME.light));
+check(Math.abs(dk.l - L_THEME.dark) < 0.02 && Math.abs(lt.l - L_THEME.light) < 0.02 && Math.abs(dk.c - 0.1) < 0.005
+      && Math.abs(dk.h - 30) < 3 && vivid.c > 0.14, 'на экран: светлота темы, насыщенность и оттенок как есть');
 console.log(failed ? `activity-settings: ${failed} FAIL` : 'activity-settings: ok');
 process.exit(failed ? 1 : 0);

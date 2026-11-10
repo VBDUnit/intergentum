@@ -205,7 +205,7 @@ def _case_sensitive(query, mode):
 async def search_files(query, path=None, scope=None, mode=None, include=None, max_results=None, context_lines=None,
                        context=None):
     settings = state.SETTINGS.tools
-    chosen_scope = as_choice('scope', scope if scope is not None else 'names', SCOPES)
+    chosen_scope = as_choice('scope', scope if scope is not None else 'names', SCOPES)   # у файла — `_in_file`
     chosen_mode = as_choice('mode', mode if mode is not None else 'text', MODES)
     by_content = chosen_scope in ('content', 'content_files')
     names_dirs = chosen_scope in ('names', 'folders')
@@ -227,6 +227,9 @@ async def search_files(query, path=None, scope=None, mode=None, include=None, ma
         raise refuse('query_empty')
     matcher = _Matcher(str(query), match_mode, sensitive, word)
     located = await pathing.locate_async(path if path is not None else '.', pathing.READ)
+    target = await textfile.info(located.path)
+    if target is not None and not target.is_dir:
+        return await _in_file(located.path, target, scope, chosen_scope, matcher, around, max_results)
     root = located.path.rstrip('/') or '/'
     limits = _Limits(depth, scan if not by_content else settings.search_max_scan_names, scan, seconds,
                      results)
@@ -299,6 +302,31 @@ async def search_files(query, path=None, scope=None, mode=None, include=None, ma
     return joined('\n'.join(found), tail)
 
 
+async def _in_file(path, found, scope, chosen_scope, matcher, around, max_results):
+    """Путь — файл: ищется его содержимое, как у grep (трасса `marrow` 09.11: файл листался как папка, ошибка «не
+    папка» глоталась, агент получал «ничего не найдено»). Без `scope` — строки содержимого; поиск по именам в файле —
+    честный отказ, а не пустой ответ."""
+    if scope is None:
+        chosen_scope = 'content'
+    elif chosen_scope not in ('content', 'content_files'):
+        raise refuse('search_names_in_file', path=path)
+    settings = state.SETTINGS.tools
+    results = as_int('max_results', max_results if max_results is not None else settings.search_content_max_results,
+                     low=1)
+    hits = await _content_hits(path, matcher, 'name' if chosen_scope == 'content_files' else 'line', around)
+    if hits is None:
+        raise refuse('search_binary_file', path=path)
+    tail = None
+    if len(hits) > results:
+        hits = hits[:results]
+        tail = texts.text('search_cut_results', results=results)
+    elif found.size is not None and found.size > settings.search_content_max_size:
+        tail = texts.text('search_file_cut', path=path, size=settings.search_content_max_size)
+    if not hits:
+        return joined(texts.text('search_nothing'), tail)
+    return joined('\n'.join(hits), tail)
+
+
 def descriptors():
     return (
         tool(search_files, GROUP_SEARCH, 'Найти файлы и папки по имени или строки по содержимому: подстрока (text), '
@@ -311,10 +339,12 @@ def descriptors():
               argument('path', 'где искать (по умолчанию — рабочая папка)', 'where to search (the working folder '
                        'by default)', optional=True),
               argument('scope', 'names — имена файлов и папок, files — только файлов, folders — только папок, '
-                       'content — строки содержимого, content_files — файлы, где есть совпадение',
+                       'content — строки содержимого, content_files — файлы, где есть совпадение; по умолчанию: '
+                       'path — папка → names, path — файл → content (строки этого файла, как grep)',
                        'names — file and folder names, files — file names only, folders — folder names only, '
-                       'content — lines of the content, content_files — the files that have a match',
-                       optional=True, default='names'),
+                       'content — lines of the content, content_files — the files that have a match; by default: '
+                       'path is a folder → names, path is a file → content (lines of that file, like grep)',
+                       optional=True),
               argument('mode', 'text, word, glob или regex', 'text, word, glob or regex', optional=True,
                        default='text'),
               argument('include', 'для содержимого — маски файлов через «;» (*text — все текстовые)',

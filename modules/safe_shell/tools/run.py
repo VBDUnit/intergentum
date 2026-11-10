@@ -42,7 +42,8 @@ DESCRIPTION = {
           '{{#lod}} Правила синтаксиса: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
           'Файлы: /mnt/feed — вложения ленты вызвавшего, только чтение; /mnt/temp — своя рабочая папка, пропадёт '
           'вместе с прогоном; /mnt/results — что положишь, вернётся вызвавшему; папка шрифтов операционной системы — '
-          'файлы шрифтов (.ttf, .otf, .ttc, .otc), только чтение.',
+          'файлы шрифтов (.ttf, .otf, .ttc, .otc), только чтение. Пути пиши прямой чертой (C:/data/x.txt) или в кавычках: '
+          'обратная черта без кавычек экранирует следующий знак, как в любой оболочке.',
     'en': 'Run a line in a command shell. Everything is forbidden except the commands listed below, and in each command '
           'everything is forbidden except what its description says. Returns the output, the diagnostics and the exit '
           'code. List the commands you will need in the commands argument.\n'
@@ -50,7 +51,8 @@ DESCRIPTION = {
           '{{#lod}} Syntax rules: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
           'Files: /mnt/feed — attachments of the caller\'s feed, read only; /mnt/temp — your own working folder, gone '
           'with the run; /mnt/results — what you put there returns to the caller; the font folder of the operating '
-          'system — font files (.ttf, .otf, .ttc, .otc), read only.',
+          'system — font files (.ttf, .otf, .ttc, .otc), read only. Write paths with forward slashes (C:/data/x.txt) or in '
+          'quotes: an unquoted backslash escapes the next character, as in any shell.',
 }
 
 
@@ -126,6 +128,14 @@ def _report_failures(outcome):
                                        {'count': len(outcome.failures), 'kinds': kinds})
 
 
+def _report_worker_died(used, error):
+    """Исполнитель строки умер — оператору с причиной (`detail`: текст либы — почему умер и последние слова процесса из
+    его потока ошибок; трасса 09.11 `marrow`: без причины смерть на Windows было не разобрать). Агенту — прежняя фраза:
+    в причине бывают пути машины. Недоверенный текст едет строкой в нагрузке, не разметкой."""
+    state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'safe_shell.worker_died',
+                                   {'commands': list(used), 'detail': str(error)})
+
+
 async def run_shell_command(line, commands, paths=None, context=None):
     used = inspect(line, state.HOST.limits).command_names
     try:
@@ -136,8 +146,8 @@ async def run_shell_command(line, commands, paths=None, context=None):
         return _answer([refusal], None, used)
     try:
         outcome = await shell.run_line(line, _allowed(commands), rules, place)
-    except WorkerDied:
-        state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'safe_shell.worker_died', {'commands': list(used)})
+    except WorkerDied as error:
+        _report_worker_died(used, error)
         return _answer([texts.variant('worker_died')], None, used)
     _report_failures(outcome)
     parts = _output_parts(outcome)

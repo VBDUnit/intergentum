@@ -21,7 +21,9 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from . import serial
@@ -48,6 +50,181 @@ from .lexer import Limits
 from .messages import Counters
 from .registry import Registry
 from .streams import Stream
+
+
+#: Порция чтения канала.
+_ПОРЦИЯ = 65536
+
+#: Переменная окружения: `poll` - канал опросом на ЛЮБОЙ ОС. Нужна, чтобы ветку
+#: Windows прогонять тестами на Linux; в работе её не ставят.
+CHANNEL_ENV = "SAFESHELL_WORKER_CHANNEL"
+
+
+class _КаналЦикла:
+    """POSIX: канал средствами цикла событий (`connect_read_pipe`).
+
+    Проверенный путь до 0.5.0. На POSIX трубы stdio годятся циклу как есть.
+    """
+
+    def __init__(self, вход: int, выход: int) -> None:
+        self._вход = вход
+        self._выход = выход
+        self._reader: asyncio.StreamReader | None = None
+        self._writer: asyncio.StreamWriter | None = None
+
+    async def start(self) -> None:
+        loop = asyncio.get_running_loop()
+        self._reader = asyncio.StreamReader()
+        await loop.connect_read_pipe(
+            lambda: asyncio.StreamReaderProtocol(self._reader),
+            os.fdopen(self._вход, "rb", buffering=0),
+        )
+        transport, protocol = await loop.connect_write_pipe(
+            asyncio.streams.FlowControlMixin, os.fdopen(self._выход, "wb", buffering=0)
+        )
+        self._writer = asyncio.StreamWriter(transport, protocol, None, loop)
+
+    async def read(self, сколько: int) -> bytes:
+        return await self._reader.read(сколько)
+
+    async def write(self, данные: bytes) -> None:
+        self._writer.write(данные)
+        await self._writer.drain()
+
+
+class _КаналОпроса:
+    """Windows: чтение ОПРОСОМ из самого цикла, запись - в своём потоке.
+
+    ⚠ Почему не `connect_read_pipe`. На Windows цикл asyncio - Proactor на портах
+    завершения: он работает только с «перекрытыми» (overlapped) дескрипторами, а
+    анонимные трубы stdio дочернего процесса такими не бывают, кто бы его ни
+    запускал. До 0.5.0 рабочий процесс падал при подъёме на ЛЮБОЙ строке:
+    `OSError: [WinError 6]`. На Linux тот же код работал, и тесты этого не видели.
+
+    ⚠ Почему не поток-читатель с блокирующим `os.read`. Проверено: пока цикл
+    занят командой, которая считает и отдаёт управление `await asyncio.sleep(0)`,
+    другой поток Python НЕ ПОЛУЧАЕТ GIL до конца команды - цикл на каждом шаге
+    отпускает GIL на `select(0)` и сразу берёт обратно, и ожидающий поток так и
+    не дожидается своей очереди. Поток-читатель не вернулся бы из `os.read`, и
+    отмена до считающей команды не дошла бы - ровно там, где она нужнее всего.
+
+    Опрос: `PeekNamedPipe` говорит, сколько байт уже лежит в трубе, и читается
+    ровно столько - чтение никогда не блокирует цикл. Пока ждём ответа хозяина
+    или идёт прогон, опрос частый; в простое - реже, чтобы не жечь процессор.
+
+    Запись блокирует только на заполненной трубе, и в своём потоке: хозяин
+    читает всегда, а поток записи ждёт лишь тогда, когда цикл и так ждёт.
+    """
+
+    #: Шаг опроса: пока есть работа - от и до; в простое - до `_ПРОСТОЙ`.
+    _ЧАСТО = (0.0005, 0.002)
+    _ПРОСТОЙ = 0.05
+
+    def __init__(self, вход: int, выход: int, peek, занят=lambda: True) -> None:
+        self._вход = вход
+        self._выход = выход
+        #: `peek()` -> сколько байт ждёт в трубе; None - труба закрыта.
+        self._peek = peek
+        #: Есть ли работа (прогон, ждущий обмен) - тогда опрос частый.
+        self._занят = занят
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._писарь = ThreadPoolExecutor(1, thread_name_prefix="safeshell-channel-writer")
+
+    async def start(self) -> None:
+        self._loop = asyncio.get_running_loop()
+
+    async def read(self, сколько: int) -> bytes:
+        """От одного до `сколько` байт; `b""` - только у закрытого канала."""
+        шаг = self._ЧАСТО[0]
+        while True:
+            есть = self._peek()
+            if есть is None:
+                return b""
+            if есть > 0:
+                return os.read(self._вход, min(есть, max(сколько, _ПОРЦИЯ)))
+            await asyncio.sleep(шаг)
+            предел = self._ЧАСТО[1] if self._занят() else self._ПРОСТОЙ
+            шаг = min(шаг * 2, предел)
+
+    async def write(self, данные: bytes) -> None:
+        await self._loop.run_in_executor(self._писарь, self._записать, данные)
+
+    def _записать(self, данные: bytes) -> None:
+        вид = memoryview(данные)
+        while вид:
+            записано = os.write(self._выход, вид)
+            вид = вид[записано:]
+
+
+def _peek_windows(fd: int):
+    """`PeekNamedPipe` для дескриптора: сколько байт ждёт; None - труба закрыта."""
+    import _winapi
+    import msvcrt
+
+    handle = msvcrt.get_osfhandle(fd)
+
+    def peek():
+        try:
+            return _winapi.PeekNamedPipe(handle, 0)[0]
+        except (BrokenPipeError, OSError):
+            return None
+
+    return peek
+
+
+def _peek_posix(fd: int):
+    """То же на POSIX (`FIONREAD`) - только чтобы прогонять ветку Windows тестами."""
+    import fcntl
+    import select
+    import struct
+    import termios
+
+    def peek():
+        готово, _, _ = select.select([fd], [], [], 0)
+        if not готово:
+            return 0
+        сколько = struct.unpack("i", fcntl.ioctl(fd, termios.FIONREAD, b"\0\0\0\0"))[0]
+        return сколько if сколько > 0 else None     # готово и пусто - конец потока
+
+    return peek
+
+
+def _канал(вход: int, выход: int, занят=lambda: True):
+    """Канал под эту ОС: POSIX - средствами цикла, Windows - опросом."""
+    if os.name == "nt":
+        return _КаналОпроса(вход, выход, _peek_windows(вход), занят)
+    if os.environ.get(CHANNEL_ENV) == "poll":
+        return _КаналОпроса(вход, выход, _peek_posix(вход), занят)
+    return _КаналЦикла(вход, выход)
+
+
+def _забрать_стандартные_потоки() -> tuple[int, int]:
+    """Канал - на свои копии дескрипторов; stdin/stdout процесса - прочь от него.
+
+    ⚠ Канал идёт по stdin/stdout. Команда, напечатавшая что-нибудь `print`-ом
+    (или библиотека, пишущая в fd 1 из C), вклинилась бы в поток единиц, и хост
+    снял бы процесс как испорченный; команда, читающая `sys.stdin`, съела бы
+    байты канала. Поэтому ДО загрузки команд: канал уходит на копии
+    дескрипторов, fd 1 указывает на stderr, fd 0 - на пустое устройство.
+    Так делает и система со своими процессами (075, §6).
+
+    На Windows оба дескриптора канала - в двоичный режим: иначе среда
+    исполнения C превращала бы `\n` в `\r\n` и портила бы двоичный канал.
+    """
+    вход = os.dup(0)
+    выход = os.dup(1)
+    os.dup2(2, 1)
+    пусто = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(пусто, 0)
+    os.close(пусто)
+    sys.stdout = sys.stderr
+    sys.stdin = open(os.devnull, "r", encoding="utf-8")  # noqa: SIM115 - живёт до конца процесса
+    if os.name == "nt":
+        import msvcrt
+
+        msvcrt.setmode(вход, os.O_BINARY)
+        msvcrt.setmode(выход, os.O_BINARY)
+    return вход, выход
 
 
 def _обязательное(параметры: dict, имя: str):
@@ -159,8 +336,9 @@ class WorkerLoop:
         self._pending_by_run: dict[int, set[int]] = {}
         self._next_exchange = 0
         self._writer_lock = asyncio.Lock()
-        self._out = None
-        self._in = None
+        #: Канал к хосту. Задаёт `main` (свои копии дескрипторов); без него -
+        #: стандартные 0 и 1, как прежде, для запуска рабочего цикла вручную.
+        self._канал = None
         self._cancels: dict[int, CancelFlag] = {}
         self._run_tasks: dict[int, asyncio.Task] = {}
         # Отсрочка между обрывом обменов и жёсткой отменой задачи прогона.
@@ -184,8 +362,7 @@ class WorkerLoop:
     async def _send(self, message: dict) -> None:
         """Отправить единицу канала. Байты внутри записи не кодируются."""
         async with self._writer_lock:
-            self._out.write(encode(message))
-            await self._out.drain()
+            await self._канал.write(encode(message))
 
     async def exchange(
         self,
@@ -243,17 +420,9 @@ class WorkerLoop:
 
     # -- цикл --------------------------------------------------------------
 
-    async def serve(self) -> None:
-        loop = asyncio.get_running_loop()
-        reader = asyncio.StreamReader()
-        await loop.connect_read_pipe(
-            lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer
-        )
-        transport, protocol = await loop.connect_write_pipe(
-            asyncio.streams.FlowControlMixin, sys.stdout.buffer
-        )
-        self._in = reader
-        self._out = asyncio.StreamWriter(transport, protocol, None, loop)
+    async def serve(self, вход: int = 0, выход: int = 1) -> None:
+        self._канал = _канал(вход, выход, self._занят)
+        await self._канал.start()
 
         await self._send({"t": Kind.READY, "commands": self.registry.names()})
 
@@ -261,7 +430,7 @@ class WorkerLoop:
         # процесс падает, хост видит конец потока и снимает его, пул поднимает
         # новый. Читать дальше испорченный поток нечем - границу следующей
         # единицы не найти.
-        источник = ByteSource(self._in.read)
+        источник = ByteSource(self._канал.read)
         while True:
             message = await read_unit(источник)
             if message is None:
@@ -311,6 +480,10 @@ class WorkerLoop:
             self._run_tasks[message["id"]] = task
             return
 
+    def _занят(self) -> bool:
+        """Есть ли работа: идёт прогон или ждёт ответа обмен."""
+        return bool(self._run_tasks or self._pending)
+
     async def _hard_cancel(self, run_id: int) -> None:
         await asyncio.sleep(self.hard_cancel_delay)
         task = self._run_tasks.get(run_id)
@@ -342,6 +515,9 @@ class WorkerLoop:
             # ВНУТРИ блока ответа: негодные пределы дают отказ прогона, а не
             # молча упавшую задачу, ответа от которой хост ждал бы вечно.
             parameters.limits = _пределы(message["params"])
+            # Стиль путей хоста (Windows / POSIX) - для `ctx.resolve`.
+            windows = message["params"].get("windows")
+            parameters.windows = None if windows is None else bool(windows)
         except ChannelError as err:
             self._cancels.pop(run_id, None)
             self._run_tasks.pop(run_id, None)
@@ -468,8 +644,10 @@ def _split_arguments(arguments: list[str]) -> tuple[list[str], dict[str, str]]:
 
 
 def main(argv: list[str]) -> None:
+    # ⚠ ДО загрузки команд: команда может печатать уже при импорте.
+    вход, выход = _забрать_стандартные_потоки()
     loop = WorkerLoop(argv)
-    asyncio.run(loop.serve())
+    asyncio.run(loop.serve(вход, выход))
 
 
 if __name__ == "__main__":
