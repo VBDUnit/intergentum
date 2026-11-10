@@ -35,9 +35,11 @@ def builtin_module_for(path: str):
     берётся из пути, не проверенного таблицей.
     """
     путь = os.path.normpath(str(path))
-    # ⚠ normcase: на Windows `c:\…` и `C:\…` - один каталог. Без него встроенный
-    # файл, переданный с другим регистром, уходил к двери как чужой.
-    if os.path.normcase(os.path.dirname(путь)) != os.path.normcase(BUILTIN_DIR):
+    # ⚠ Сравнение ТОЧНОЕ, без `normcase` (он спрашивал бы ОС процесса - в
+    # системе это запрещено). Путь с другим регистром (`c:\…` вместо `C:\…`)
+    # здесь не опознаётся и уходит к двери - а дверь по настоящему пути
+    # (`realpath`) опознаёт его файлом пакета и грузит модулем пакета так же.
+    if os.path.dirname(путь) != BUILTIN_DIR:
         return None
     имя, расширение = os.path.splitext(os.path.basename(путь))
     if расширение != ".py" or имя not in BUILTIN_NAMES:

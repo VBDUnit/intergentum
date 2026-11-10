@@ -617,8 +617,9 @@ class Host:
         же, как исполнит рабочий процесс.
 
         `windows` - стиль путей (`paths.Style`): Windows (`C:/…`,
-        `//сервер/ресурс/…`, `/…`) или POSIX. None - по ОС. `fold` -
-        сравнение правил без учёта регистра; None - по стилю (на Windows да).
+        `//сервер/ресурс/…`, `/…`) или POSIX. None - спросить дверь
+        (`HostMethods.path_style`). `fold` - сравнение правил без учёта
+        регистра; None - по стилю (на Windows да).
 
         `door` - дверь хоста (`host_door.HostMethods`) для ЭТОГО хоста. Не
         задана - берётся текущая (`host_door.get_host()`): по умолчанию это
@@ -632,8 +633,13 @@ class Host:
         self.services = dict(services or {})
         self.paths = list(paths)
         self.access = access
+        self.door = door if door is not None else get_host()
         #: Стиль путей хоста - один на правила, базу, обёртку и рабочие процессы.
-        self.style = Style(windows)
+        #:
+        #: ⚠ ОС здесь не спрашивается: не задан явно - его говорит ДВЕРЬ
+        #: (`path_style`). В системе всё, что узнаётся о машине, узнаётся через
+        #: акты хоста; дверь по умолчанию отвечает по ОС процесса сама.
+        self.style = Style(windows if windows is not None else bool(self.door.path_style()))
         self.fold = self.style.windows if fold is None else bool(fold)
         self.unrestricted = unrestricted
         self.rules, self.base = _собрать_доступ(
@@ -648,7 +654,6 @@ class Host:
         #: хоть одновременно на разных, правил друг друга не видят. Прогон
         #: закончился - запись снимается.
         self._доступ_прогонов: dict[int, tuple[Any, str | None]] = {}
-        self.door = door if door is not None else get_host()
         self.pool_size = pool_size
         #: Наибольшая отсрочка после отмены, прежде чем снимать процесс.
         #:

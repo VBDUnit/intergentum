@@ -139,7 +139,7 @@ class RunParameters:
     #: Пределы разбора строки. Хост присылает свои - те же, с которыми
     #: вызывающий проверяет строку `inspect`-ом; не задано - умолчания.
     limits: Limits | None = None
-    #: Стиль путей хоста: Windows (`C:/…`) или POSIX. None - по ОС процесса.
+    #: Стиль путей хоста: Windows (`C:/…`) или POSIX. Хост присылает всегда.
     windows: bool | None = None
 
 
@@ -167,8 +167,9 @@ class Context:
         windows: bool | None = None,
     ) -> None:
         self.input = incoming
-        #: Стиль путей хоста - для `resolve`.
-        self._стиль = Style(windows)
+        #: Стиль путей хоста - для `resolve`. Хост присылает его с прогоном; без
+        #: него - POSIX (ОС процесса здесь не спрашивается).
+        self._стиль = Style(bool(windows))
         self.extra = extra
         self._state = state
         self._cancel = cancelled

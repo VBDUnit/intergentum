@@ -63,7 +63,7 @@ from typing import Any, Protocol
 from .fs_match import _wildcard_match
 from .fs_rules import Access as Режим
 from .fs_rules import RuleError, RuleSet
-from .paths import Style
+from .paths import POSIX, Style
 
 
 #: ⚠ МЕТКА законного вызова (требование модуля оболочки в системе).
@@ -130,9 +130,9 @@ def normalize(путь: str, место: str, style: Style | None = None) -> str
     нормализации разошлись бы в мелочах вроде `/../`.
 
     Выше корня подняться нельзя: `/../etc` это `/etc`, как в обычной системе.
-    Стиль по умолчанию - по ОС (Windows: `C:/…`, `//сервер/ресурс/…`, `/…`).
+    Стиль не задан - POSIX: ОС здесь не спрашивается, стиль знает хост.
     """
-    return (style or Style()).normalize(путь, место)
+    return (style or POSIX).normalize(путь, место)
 
 
 def _нет() -> FileNotFoundError:
@@ -208,8 +208,8 @@ class Guarded:
         base: str | None = None,
         style: Style | None = None,
     ) -> None:
-        #: Стиль путей: POSIX или Windows (по умолчанию - по ОС).
-        self._стиль = style or Style()
+        #: Стиль путей: POSIX или Windows. Не задан - POSIX; хост задаёт всегда.
+        self._стиль = style or POSIX
         if not self._стиль.is_absolute(location):
             raise GuardSetupError(
                 f"место прогона должно быть абсолютным путём, а не {location!r}"
@@ -641,7 +641,7 @@ def build_rules(
 
     `fold=None` - по стилю: на Windows регистр не различается.
     """
-    стиль = style or Style()
+    стиль = style or POSIX
     if fold is None:
         fold = стиль.windows
     try:
