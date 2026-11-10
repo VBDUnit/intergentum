@@ -74,6 +74,13 @@ tls_ciphers = "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-E
 #@ type = "list"
 #@ default = ["http/1.1"]
 tls_alpn = ["http/1.1"]
+#@ title = { ru = "Соединение по умолчанию", en = "Default connection" }
+#@ help = { ru = "Каким соединением ходит запрос, если потребитель не сказал сам. stdlib — TLS стандартной библиотеки Python и HTTP/1.1 (проверено годами, для провайдеров моделей и MCP). chrome — соединение, неотличимое от браузера Chrome (TLS, HTTP/2, их отпечатки): нужно сайтам с защитой от роботов. Адрес http:// всегда идёт обычным путём — отпечаток бывает только у TLS.", en = "Which connection a request uses when the consumer does not say. stdlib — Python standard library TLS and HTTP/1.1 (proven over years, for model providers and MCP). chrome — a connection indistinguishable from the Chrome browser (TLS, HTTP/2, their fingerprints): needed by sites protected against robots. An http:// address always goes the plain way — only TLS has a fingerprint." }
+#@ values = ["stdlib", "chrome"]
+#@ labels.stdlib = { ru = "Обычное (stdlib)", en = "Plain (stdlib)" }
+#@ labels.chrome = { ru = "Как Chrome", en = "Like Chrome" }
+#@ default = "stdlib"
+wire = "stdlib"
 
 #@ title = { ru = "Пределы", en = "Limits" }
 [limits]

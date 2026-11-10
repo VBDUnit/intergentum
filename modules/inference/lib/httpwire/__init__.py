@@ -15,15 +15,15 @@
 from . import pool, proxy, ws
 from .body import ChunkedDecoder, LengthDecoder, encode_chunk, last_chunk
 from .errors import ProtocolError, RequestError
-from .head import find_head_end, keep_alive
+from .head import find_head_end, keep_alive, merge_fields
 from .lines import LineSplitter, LineTooLongError
 from .request import Request, build_request_head, parse_request_head, request_body_framing
 from .response import Response, build_response_head, parse_response_head, response_body_framing
 from .status import reason
 
-__version__ = '0.4.0'
+__version__ = '0.4.1'
 
 __all__ = ('pool', 'proxy', 'ws', 'ChunkedDecoder', 'LengthDecoder', 'encode_chunk', 'last_chunk', 'ProtocolError',
-           'RequestError', 'find_head_end', 'keep_alive', 'LineSplitter', 'LineTooLongError', 'Request',
-           'build_request_head', 'parse_request_head', 'request_body_framing', 'Response', 'build_response_head',
+           'RequestError', 'find_head_end', 'keep_alive', 'merge_fields', 'LineSplitter', 'LineTooLongError',
+           'Request', 'build_request_head', 'parse_request_head', 'request_body_framing', 'Response', 'build_response_head',
            'parse_response_head', 'response_body_framing', 'reason')

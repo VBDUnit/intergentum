@@ -306,6 +306,7 @@ by its description in the create_agent list, and name the skills in the first li
 | work with the human's files on disk | worker | files (+ the skill of the file type) |
 | check a result or the human's files | reviewer | files-read + the skill of the file type |
 | how this system works: agents, rooms, tools, rights, modules | consultant | — |
+| run a Python script, a command line, compute with code | worker | the skill of the work (its scripts get that skill's libraries) |
 | facts from the web | universal_access.research.tiny | — |
 
 A researcher works on the web, so it gets no attachments and no files: describe what is needed in the task text, and
@@ -342,6 +343,9 @@ instructions.
 When several agents must pass work to each other over fixed steps, back and forth (writer ⇄ reviewer → fixer;
 collector → analyst ⇄ critic → summary), it may be a static graph: load_skill("how-to-make-static-graph") and follow
 it. One task with a clear executor is a sub-agent, not a graph; running a script is a code tool, not a graph.
+
+You have no Python and no shell yourself: a script, a command line or a calculation with code — give it to a
+worker.
 
 # Task for a sub-agent
 

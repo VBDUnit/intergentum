@@ -22,7 +22,10 @@ from kernel.entities.message import Message
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from kernel.rules import AssertionCheckError, CheckContext, RulesEngineError
+from kernel.activities.errors import ActivityNotFoundError, MessageNotFoundError
+from kernel.notifications import SEVERITY_WARNING
 from modules.roles import grants, state, trees
+from modules.roles.build import assemble, rights
 from modules.roles.build.rights import CONSTRAINT_LABEL
 
 CHAIN = 'recognizer_get_tool_grants_chain'
@@ -268,6 +271,38 @@ def _first_constrainable(plan):
     return next(iter(plan.own), None)
 
 
+async def refresh_async(ctx, activity_id, message_id):
+    """Пересборка описаний сообщения-права после правки его ограничений (письмо сессии модулей 10.11): тем же
+    рендером, что при сборке роли (`rights.rerender_async`), с нынешними деревьями и той же детализацией (мета
+    `roles.lod` сообщения; у права вне ролевой пачки её нет — полная, как при его записи). Рендер — вне замка, запись —
+    «сравнить и заменить» по поколению: правка между снимком и записью — повтор со свежим снимком. Сообщение исчезло —
+    пересобирать нечего. Не легло за все попытки — WARNING: ограничения уже записаны, отстало только описание."""
+    language = state.SETTINGS.descriptions.inference_language
+    for _attempt in range(grants.CAS_ATTEMPTS):
+        try:
+            message = ctx.kernel_get_message_atomic(activity_id, message_id)
+        except (ActivityNotFoundError, MessageNotFoundError):
+            return
+        generation = message.generation_atomic()
+        text = _text(message)
+        documents = ctx.kernel_parse_strict_yaml_non_atomic(text)
+        lod = grants._own_pairs(message).get(assemble.LOD_KEY, 1.0)
+        fresh = []
+        for document in documents:
+            rendered = await rights.rerender_async(ctx, document, language, lod=lod)
+            fresh.append(document if rendered is None else rendered)
+        new_text = (ctx.kernel_dump_strict_yaml_non_atomic(fresh, documents=True) if len(fresh) > 1
+                    else ctx.kernel_dump_strict_yaml_non_atomic(fresh[0]))
+        if new_text == text:
+            return
+        if ctx.kernel_cas_replace_message_content_atomic(generation, activity_id, message_id,
+                                                         Message((TextChunk(new_text),)), MERGE_SILENT).applied:
+            return
+    ctx.kernel_notify_atomic(SEVERITY_WARNING, 'roles.description_refresh_failed',
+                             f'право {message_id.value}: описания после правки ограничений не пересобраны — сообщение '
+                             f'менялось все {grants.CAS_ATTEMPTS} попыток подряд')
+
+
 # --- публичные ---
 
 def check_extend(activity_id, tool, argument_name, additional_allow):
@@ -294,20 +329,26 @@ async def extend(activity_id, tool, argument_name, additional_allow, others):
                     raise
                 continue                                  # конкурент создал право первым — по новой, уже правкой
         else:
+            edited = []
             constrained = [right for right in plan.own if right.tree is not None]
             if constrained:
                 for right in constrained:
                     edit = _own_edit(ctx, plan)
-                    if _needs(ctx, plan, right, edit):
-                        rewrite(ctx, right.activity_id, right.message_id, edit, arguments={plan.argument.casefold()})
+                    if _needs(ctx, plan, right, edit) and rewrite(ctx, right.activity_id, right.message_id, edit,
+                                                                  arguments={plan.argument.casefold()}):
+                        edited.append(right)
             else:
-                _put_constraint(ctx, plan, _first_constrainable(plan))
+                right = _first_constrainable(plan)
+                if _put_constraint(ctx, plan, right):
+                    edited.append(right)
+            for right in edited:
+                await refresh_async(ctx, right.activity_id, right.message_id)
         return None
     raise grants.GrantError(f'право цели на «{tool}» создавалось конкурентами все {grants.CAS_ATTEMPTS} попыток подряд')
 
 
 def _put_constraint(ctx, plan, right):
-    """Право цели без ограничения аргумента: вписать наше ограничение (тем же «сравнить и заменить»)."""
+    """Право цели без ограничения аргумента: вписать наше ограничение (тем же «сравнить и заменить») → вписано ли."""
     text = ctx.kernel_serialize_assertion_tree_non_atomic(_loaded(ctx, plan.ours), 'yaml')
     language = state.SETTINGS.descriptions.inference_language
     for _attempt in range(grants.CAS_ATTEMPTS):
@@ -318,7 +359,7 @@ def _put_constraint(ctx, plan, right):
         name = next((key for key in arguments if key.casefold() == plan.argument.casefold()), plan.argument)
         spec = arguments.setdefault(name, {})
         if spec.get('constraint') is not None:
-            return                                        # конкурент вписал раньше: дальше — обычной правкой
+            return False                                  # конкурент вписал раньше: дальше — обычной правкой
         spec['constraint'] = text
         spec['description'] = _prose(spec.get('description'), _loaded(ctx, plan.ours).prose(language))
         history = tuple(grants._own_pairs(message).get(grants.EDITED_BY_KEY) or ()) + (grants._caller(),)
@@ -326,7 +367,7 @@ def _put_constraint(ctx, plan, right):
         replacement.meta.set_many(AREA_SEMILOCAL, [(grants.EDITED_BY_KEY, list(history))])
         if ctx.kernel_cas_replace_message_content_atomic(generation, right.activity_id, right.message_id, replacement,
                                                          MERGE_SILENT).applied:
-            return
+            return True
     raise grants.GrantError(f'право {right.message_id}: сообщение менялось все {grants.CAS_ATTEMPTS} попыток подряд')
 
 
@@ -348,7 +389,10 @@ def retract(activity_id, tool, argument_name, additional_allow):
         return RetractOutcome(REFUSED, 'разрешение существует, но не в моей форме — реверсить не умею')
     only = {plan.argument.casefold()}
     for right in found:
-        rewrite(ctx, right.activity_id, right.message_id, own_edit, arguments=only)
+        if rewrite(ctx, right.activity_id, right.message_id, own_edit, arguments=only):
+            # Отзыв синхронный (зовут без ожидания), а рендер описаний — асинхронный: пересборка — задачей модуля.
+            ctx.kernel_spawn_task_non_atomic(refresh_async, ctx, right.activity_id, right.message_id,
+                                             name=f'roles: описания права {right.message_id.value}')
     if plan.mode == MODE_CONDITION:
         return RetractOutcome(RETRACTED_NO_GUARANTEE, 'реверс выполнен; гарантий итогового запрета для условий нет')
     name = grants.recognizer_function(ctx, CHECK_CALL, FUNCTION_NON_ATOMIC)
