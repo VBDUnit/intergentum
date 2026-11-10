@@ -8,7 +8,7 @@
 
 __all__ = [
     'ChromewireError', 'TLSAlertError', 'CertificateError', 'ProtocolError',
-    'StreamResetError', 'ConnectionClosedError', 'ALERT_NAMES',
+    'StreamResetError', 'ConnectionClosedError', 'UnsupportedError', 'ALERT_NAMES',
     'VegetativePanic', 'SerotoninExhausted', 'CortisolCeiling',
 ]
 
@@ -58,6 +58,23 @@ class ProtocolError(ChromewireError):
         # alert — код алерта TLS, который библиотека отправила (или отправила бы) серверу.
         self.alert = alert
         super().__init__(message)
+
+
+class UnsupportedError(ChromewireError):
+    """Сервер требует того, чего библиотека не умеет (алгоритм, кривая, тип ключа, шифр, версия…).
+
+    Не отказ проверки: сертификат не «плохой», сервер не «нарушил протокол» — просто это вне умений
+    библиотеки. Повтор другим TLS-стеком здесь законен: он проверит всё сам. Отказы по существу —
+    CertificateError, ProtocolError, TLSAlertError, VegetativePanic — повторять нельзя.
+
+    what — что именно, коротко по-английски (для оповещения оператору): 'ML-DSA-65 signature',
+    'certificate key P-521', 'TLS 1.0', …; alert — алерт, который библиотека отправила серверу (или None).
+    """
+
+    def __init__(self, what: str, message: str = '', alert: int | None = None):
+        self.what = what
+        self.alert = alert
+        super().__init__(f'не поддержано: {what}' + (f' — {message}' if message else ''))
 
 
 class StreamResetError(ChromewireError):

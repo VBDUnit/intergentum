@@ -18,7 +18,7 @@ from ..crypto.ec import P256, P384, decode_der_signature, ecdsa_verify
 from ..crypto.errors import InvalidSignature
 from ..crypto.hkdf import derive_secret, hkdf_expand_label, hkdf_extract
 from ..crypto.rsa import rsa_encrypt_pkcs1, rsa_verify_pkcs1, rsa_verify_pss
-from ..errors import (CertificateError, ConnectionClosedError, ProtocolError, TLSAlertError)
+from ..errors import (CertificateError, ConnectionClosedError, ProtocolError, TLSAlertError, UnsupportedError)
 from ..veg import own_process
 from ..x509.verify import verify_server_chain
 from .constants import (ALERT_BAD_CERTIFICATE, ALERT_CERTIFICATE_EXPIRED, ALERT_CLOSE_NOTIFY, ALERT_DECODE_ERROR,
@@ -120,6 +120,16 @@ _SIG = FrozenMap({
     0x0601: ('rsa-pkcs1', 'sha512', None), 0x0201: ('rsa-pkcs1', 'sha1', None), 0x0203: ('ecdsa', 'sha1', None),
 })
 _SIG_NAMES_UNSUPPORTED = FrozenMap({0x0904: 'ML-DSA-44', 0x0905: 'ML-DSA-65', 0x0906: 'ML-DSA-87', 0x0807: 'Ed25519'})
+
+
+_OLD_VERSIONS = FrozenMap({0x0300: 'SSL 3.0', 0x0301: 'TLS 1.0', 0x0302: 'TLS 1.1'})
+_GROUP_NAMES = FrozenMap({0x0019: 'secp521r1', 0x001E: 'x448', 0x0100: 'ffdhe2048', 0x0101: 'ffdhe3072',
+                          0x0102: 'ffdhe4096', 0x11EB: 'SecP256r1MLKEM768', 0x11ED: 'SecP384r1MLKEM1024',
+                          0x0200: 'MLKEM512', 0x0201: 'MLKEM768', 0x0202: 'MLKEM1024'})
+
+
+def _group_name(g: int) -> str:
+    return _GROUP_NAMES.get(g, f'0x{g:04x}')
 
 
 def _prf12(hash_name, secret, label, seed, n):
@@ -276,7 +286,7 @@ class TLSClient:
     def handshake(self):
         try:
             self._handshake()
-        except (ProtocolError, CertificateError, TLSAlertError, ConnectionClosedError) as e:
+        except (ProtocolError, CertificateError, TLSAlertError, ConnectionClosedError, UnsupportedError) as e:
             self._fail(e)
 
     def _handshake(self):
@@ -377,6 +387,11 @@ class TLSClient:
                 raise ProtocolError('legacy_version ServerHello не 0x0303', alert=ALERT_ILLEGAL_PARAMETER)
             return TLS13
         v = sh['legacy_version']
+        if v in _OLD_VERSIONS:
+            # старый сервер не знает supported_versions и выбрал по legacy_version то, что умеет сам.
+            # Chrome эти версии тоже не умеет (убраны в 2020); у ssl в Python по умолчанию минимум — 1.2.
+            raise UnsupportedError(_OLD_VERSIONS[v], 'сервер умеет только устаревшую версию TLS',
+                                   alert=ALERT_PROTOCOL_VERSION)
         if v != TLS12 or TLS12 not in self.hello.offered_versions():
             raise ProtocolError(f'сервер предложил версию TLS 0x{v:04x}; поддерживаются 1.2 и 1.3',
                                 alert=ALERT_PROTOCOL_VERSION)
@@ -386,9 +401,13 @@ class TLSClient:
         return TLS12
 
     def _set_cipher13(self, suite):
-        if suite not in CIPHERS13 or suite not in self.hello.offered_ciphers():
-            name = CIPHER_NAMES_OTHER.get(suite, f'0x{suite:04x}')
+        name = CIPHER_NAMES_OTHER.get(suite, f'0x{suite:04x}')
+        if suite not in self.hello.offered_ciphers() or suite in CIPHERS12:
             raise ProtocolError(f'сервер выбрал шифр {name}, недопустимый для TLS 1.3', alert=ALERT_ILLEGAL_PARAMETER)
+        if suite not in CIPHERS13:
+            # профиль предложил шифр, которого мы не умеем (у Chrome таких нет — бывает в своих профилях)
+            raise UnsupportedError(f'TLS 1.3 cipher {name}', 'сервер выбрал предложенный профилем шифр',
+                                   alert=ALERT_HANDSHAKE_FAILURE)
         self.cipher_suite = suite
         self.cipher_name, self._aead_kind, self._keylen, self._hash = CIPHERS13[suite]
 
@@ -412,9 +431,12 @@ class TLSClient:
                 raise ProtocolError('key_share в HelloRetryRequest неверной длины', alert=ALERT_DECODE_ERROR)
             group = struct.unpack('>H', ks)[0]
             offered_groups = [g for g in self.profile.tls.groups if g != 'GREASE']
-            if group not in offered_groups or group not in SUPPORTED_GROUPS:
+            if group not in offered_groups:
                 raise ProtocolError(f'сервер просит группу 0x{group:04x}, которую мы не предлагали',
                                     alert=ALERT_ILLEGAL_PARAMETER)
+            if group not in SUPPORTED_GROUPS:
+                raise UnsupportedError(f'key exchange group {_group_name(group)}',
+                                       'сервер просит предложенную профилем группу', alert=ALERT_HANDSHAKE_FAILURE)
             if any(s.group == group for s in self.shares):
                 raise ProtocolError('сервер просит группу, ключ которой уже был прислан',
                                     alert=ALERT_ILLEGAL_PARAMETER)
@@ -617,7 +639,9 @@ class TLSClient:
             raise ProtocolError(f'сертификат сжат алгоритмом {alg}, которого мы не предлагали',
                                 alert=ALERT_ILLEGAL_PARAMETER)
         if alg != 2:
-            raise ProtocolError(f'алгоритм сжатия сертификата {alg} не поддержан', alert=ALERT_BAD_CERTIFICATE)
+            name = {1: 'zlib', 3: 'zstd'}.get(alg, str(alg))
+            raise UnsupportedError(f'certificate compression {name}', 'сервер сжал сертификат предложенным '
+                                   'профилем алгоритмом', alert=ALERT_BAD_CERTIFICATE)
         if size > MAX_CERT_UNCOMPRESSED or size == 0:
             raise ProtocolError(f'объявленный размер сертификата {size} вне допустимого',
                                 alert=ALERT_BAD_CERTIFICATE)
@@ -664,8 +688,10 @@ class TLSClient:
         if alg not in self.hello.offered_sig_algs():
             raise ProtocolError(f'сервер подписал алгоритмом 0x{alg:04x}, которого мы не предлагали',
                                 alert=ALERT_ILLEGAL_PARAMETER)
-        if alg in _SIG_NAMES_UNSUPPORTED:
-            raise ProtocolError(f'подпись {_SIG_NAMES_UNSUPPORTED[alg]} не поддержана', alert=ALERT_HANDSHAKE_FAILURE)
+        if alg in _SIG_NAMES_UNSUPPORTED or alg not in _SIG:
+            name = _SIG_NAMES_UNSUPPORTED.get(alg, f'0x{alg:04x}')
+            raise UnsupportedError(f'{name} signature', 'сервер подписал рукопожатие предложенным, но не '
+                                   'поддержанным алгоритмом', alert=ALERT_HANDSHAKE_FAILURE)
         kind, h, curve = _SIG[alg]
         leaf = self.peer_chain[0]
         cr = self._p().creature
@@ -703,7 +729,8 @@ class TLSClient:
                                 alert=ALERT_ILLEGAL_PARAMETER)
         if suite not in CIPHERS12:
             name = CIPHER_NAMES_OTHER.get(suite) or CIPHERS13.get(suite, (f'0x{suite:04x}',))[0]
-            raise ProtocolError(f'TLS 1.2: шифр {name} не поддержан', alert=ALERT_HANDSHAKE_FAILURE)
+            raise UnsupportedError(f'TLS 1.2 cipher {name}', 'сервер выбрал предложенный профилем шифр',
+                                   alert=ALERT_HANDSHAKE_FAILURE)
         if sh['session_id'] and sh['session_id'] == self.hello.session_id:
             raise ProtocolError('сервер пытается возобновить сессию, которой не было', alert=ALERT_ILLEGAL_PARAMETER)
         self.version = TLS12
@@ -770,8 +797,11 @@ class TLSClient:
         sig = r.vec16()
         r.end()
         offered_groups = [g for g in self.profile.tls.groups if g != 'GREASE' and g != GROUP_X25519MLKEM768]
-        if group not in offered_groups or group not in SUPPORTED_GROUPS:
+        if group not in offered_groups:
             raise ProtocolError(f'TLS 1.2: сервер выбрал группу 0x{group:04x}', alert=ALERT_ILLEGAL_PARAMETER)
+        if group not in SUPPORTED_GROUPS:
+            raise UnsupportedError(f'key exchange group {_group_name(group)}',
+                                   'TLS 1.2: сервер выбрал предложенную профилем группу', alert=ALERT_HANDSHAKE_FAILURE)
         if (auth == 'ecdsa') != (_SIG.get(alg, ('',))[0] == 'ecdsa'):
             raise ProtocolError('TLS 1.2: вид подписи не соответствует шифру', alert=ALERT_ILLEGAL_PARAMETER)
         self._verify_signature(alg, sig, self.hello.client_random + server_random + body[:params_end],

@@ -2455,6 +2455,7 @@ notification = [
     "typhon_heavy.core_request_timeout",
     "typhon_heavy.facade_load_failed",
     "typhon_heavy.rights_mismatch",
+    "typhon_heavy.script_error",
     "typhon_heavy.script_stopped",
     "typhon_heavy.worker_crashed",
     "typhon_light.assertion_failed_by_error",
@@ -2526,6 +2527,6 @@ event_derived = 173
 event_module = 26
 meta_key = 105
 setting = 586
-notification = 243
+notification = 244
 module = 45
 conflicts = 47

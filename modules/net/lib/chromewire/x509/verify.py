@@ -5,9 +5,10 @@
 Выключить проверку нельзя: у функций нет ни флагов, ни «режимов».
 """
 
-from .cert import (Certificate, CertParseError, KU_KEY_CERT_SIGN, OID, parse_certificates_pkcs7, peek_subject)
-from ..crypto.errors import InvalidSignature
-from ..errors import CertificateError
+from .cert import (ALG_NAMES, Certificate, CertParseError, KU_KEY_CERT_SIGN, OID, parse_certificates_pkcs7,
+                   peek_subject)
+from ..crypto.errors import InvalidSignature, UnsupportedAlgorithm
+from ..errors import CertificateError, UnsupportedError
 from ..veg import own_process
 
 __all__ = ['verify_server_chain', 'match_hostname', 'parse_ip']
@@ -208,6 +209,7 @@ class _Builder:
         self.fetches = 0
         self.fetched_urls = set()
         self.errors = []          # (глубина, текст)
+        self.unsupported = []     # UnsupportedAlgorithm: пути, отвергнутые не «по существу», а по нашему неумению
 
     def _issuers(self, cert):
         cands = []
@@ -258,22 +260,32 @@ class _Builder:
         path = self._extend([self.leaf], 0)
         if path is not None:
             return path
+        if self.unsupported:
+            # Проверенного пути нет, но есть путь до доверенного корня, на котором всё прошло, кроме подписи,
+            # которую мы не умеем проверить: это не приговор сертификату — повтор другим стеком проверит сам.
+            u = self.unsupported[0]
+            raise UnsupportedError(u.what, f'цепочка не проверена: {u}', alert=43)
         if self.errors:
             self.errors.sort(key=lambda x: -x[0])
             raise CertificateError(self.errors[0][1])
         raise CertificateError('цепочка не построена')
 
-    def _extend(self, path, nonself_inter):
+    def _extend(self, path, nonself_inter, gap=None):
         self.proc.descend('построение цепочки')
         try:
-            return self._extend_inner(path, nonself_inter)
+            return self._extend_inner(path, nonself_inter, gap)
         finally:
             self.proc.ascend()
 
-    def _extend_inner(self, path, nonself_inter):
+    def _extend_inner(self, path, nonself_inter, gap):
+        # gap — UnsupportedAlgorithm на пройденном участке: путь строим дальше (вдруг он всё равно плох по
+        # существу — тогда это CertificateError), но вернуть его как проверенный нельзя.
         cur = path[-1]
         if len(path) > 1 and cur.der in self.anchor_ders:
-            return path
+            if gap is None:
+                return path
+            self.unsupported.append(gap)
+            return None
         in_path = {p.der for p in path}
         cands = [x for x in self._issuers(cur) if x[0].der not in in_path]
         if not cands and self._try_aia(cur):
@@ -293,10 +305,14 @@ class _Builder:
             self.proc.fear('sigcheck', 'проверка подписи в цепочке')
             try:
                 cur.verify_signed_by(ca, self.proc.creature)
+            except UnsupportedAlgorithm as e:
+                link_gap = e
             except InvalidSignature as e:
                 self.errors.append((len(path), f'подпись сертификата {cur.describe()} не прошла проверку '
                                                f'ключом {ca.describe()}: {e}'))
                 continue
+            else:
+                link_gap = None
             try:
                 _check_common(ca, 'издатель')
                 _check_validity(ca, self.now, 'корневого сертификата' if is_anchor else
@@ -305,9 +321,13 @@ class _Builder:
             except CertificateError as e:
                 self.errors.append((len(path) + 1, e.reason))
                 continue
+            g = gap or link_gap
             if is_anchor:
-                return path + [ca]
-            res = self._extend(path + [ca], nonself_inter + (0 if ca.self_issued else 1))
+                if g is None:
+                    return path + [ca]
+                self.unsupported.append(g)   # дошли до корня, но не всё смогли проверить
+                continue
+            res = self._extend(path + [ca], nonself_inter + (0 if ca.self_issued else 1), g)
             if res is not None:
                 return res
         return None
@@ -353,7 +373,8 @@ def verify_server_chain(cert_ders, host: str, roots, now: float, fetch_intermedi
                         timeout: float = 30.0, proc=None):
     """Проверить цепочку сервера. cert_ders — DER от сервера (лист первым). Возвращает путь [лист, …, корень].
 
-    Любая неудача — CertificateError с понятной причиной; ресурсная тревога — VegetativePanic.
+    Неудача по существу — CertificateError с понятной причиной; то, чего мы не умеем (ключ P-521,
+    подпись Ed448 в цепочке…), — UnsupportedError; ресурсная тревога — VegetativePanic.
     proc — процесс (veg.Process); не задан — свой (самовооружённость).
     """
     proc = own_process(proc, 'проверка цепочки')
@@ -379,7 +400,8 @@ def verify_server_chain(cert_ders, host: str, roots, now: float, fetch_intermedi
             OID['anyExtendedKeyUsage'] not in leaf.ext_key_usage:
         raise CertificateError(f'в extKeyUsage сертификата сервера нет serverAuth: {leaf.describe()}')
     if leaf.key_type not in ('rsa', 'ec', 'ed25519'):
-        raise CertificateError(f'ключ сертификата сервера не поддержан: {leaf.key_type}')
+        name = ALG_NAMES.get(leaf.public_key, leaf.public_key)
+        raise UnsupportedError(f'certificate key {name}', f'ключ сертификата сервера {name} не поддержан', alert=43)
     if leaf.der in anchors.ders:
         return [leaf]
     return _Builder(leaf, pool, anchors, now, fetch_intermediate, timeout, proc).build()

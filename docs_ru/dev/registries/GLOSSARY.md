@@ -16,7 +16,7 @@
 | События модулей | 26 |
 | Ключи меты | 105 |
 | Настройки | 586 |
-| Оповещения | 243 |
+| Оповещения | 244 |
 | Модули | 45 |
 | **Конфликты** | **47** |
 
@@ -2536,6 +2536,7 @@ _коды из §14а арх-доков модулей_
 | `typhon_heavy.core_request_timeout` | docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
 | `typhon_heavy.facade_load_failed` | docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
 | `typhon_heavy.rights_mismatch` | docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
+| `typhon_heavy.script_error` | docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
 | `typhon_heavy.script_stopped` | docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
 | `typhon_heavy.worker_crashed` | docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md | — |  |
 | `typhon_light.assertion_failed_by_error` | docs_ru/canon/architecture/modules/architecture_module_typhon_light.md | — |  |

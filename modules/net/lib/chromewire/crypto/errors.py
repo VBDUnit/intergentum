@@ -4,7 +4,7 @@
 
 from ..errors import ProtocolError
 
-__all__ = ['InvalidTag', 'InvalidSignature', 'InvalidKey']
+__all__ = ['InvalidTag', 'InvalidSignature', 'UnsupportedAlgorithm', 'InvalidKey']
 
 
 class InvalidTag(ProtocolError):
@@ -16,6 +16,18 @@ class InvalidTag(ProtocolError):
 
 class InvalidSignature(ValueError):
     """Подпись не верна. Не OSError: решение «принять/отвергнуть» принимает вызывающий слой."""
+
+
+class UnsupportedAlgorithm(InvalidSignature):
+    """Проверить нельзя: алгоритм или тип ключа нам не по силам (это не «подпись неверна»).
+
+    Наследник InvalidSignature, чтобы старые места, отвергающие путь, вели себя так же; слой выше по
+    типу отличает «не умеем» от «неверно». what — коротко по-английски.
+    """
+
+    def __init__(self, what: str, message: str = ''):
+        self.what = what
+        super().__init__(message or f'не поддержано: {what}')
 
 
 class InvalidKey(ValueError):

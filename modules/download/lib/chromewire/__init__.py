@@ -18,6 +18,7 @@ from typing import Sequence
 
 from .brotli import BrotliDecompressor, BrotliError, brotli_decompress
 from .errors import (CertificateError, ChromewireError, ConnectionClosedError, CortisolCeiling, ProtocolError,
+                     UnsupportedError,
                      SerotoninExhausted, StreamResetError, TLSAlertError, VegetativePanic)
 from .h2.connection import H2Connection
 from .http1 import H1Connection
@@ -32,10 +33,10 @@ __all__ = [
     'Creature', 'Limits', 'TicketStore',
     'brotli_decompress', 'BrotliDecompressor', 'BrotliError',
     'ChromewireError', 'TLSAlertError', 'CertificateError', 'ProtocolError', 'StreamResetError',
-    'ConnectionClosedError', 'VegetativePanic', 'SerotoninExhausted', 'CortisolCeiling', '__version__',
+    'ConnectionClosedError', 'UnsupportedError', 'VegetativePanic', 'SerotoninExhausted', 'CortisolCeiling', '__version__',
 ]
 
-__version__ = '1.3.0'
+__version__ = '1.4.0'
 
 _METHOD = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 _PATH = re.compile(r'^(?:/[\x21-\x7e]*|\*)$')

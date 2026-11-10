@@ -7,10 +7,10 @@ from .der import (CLASS_CONTEXT, DERError, DERReader, TAG_BMP, TAG_IA5, TAG_OID,
 from .._const import FrozenMap
 from ..crypto.ec import CURVES_BY_OID, ecdsa_verify, decode_der_signature
 from ..crypto.ed25519 import ed25519_verify
-from ..crypto.errors import InvalidSignature
+from ..crypto.errors import InvalidSignature, UnsupportedAlgorithm
 from ..crypto.rsa import rsa_verify_pkcs1, rsa_verify_pss
 
-__all__ = ['Certificate', 'CertParseError', 'Name', 'parse_certificates_pkcs7', 'OID', 'KNOWN_EXTENSIONS',
+__all__ = ['ALG_NAMES', 'Certificate', 'CertParseError', 'Name', 'parse_certificates_pkcs7', 'OID', 'KNOWN_EXTENSIONS',
            'verify_signature_with_key', 'KU_KEY_CERT_SIGN', 'KU_DIGITAL_SIGNATURE', 'peek_subject']
 
 OID = FrozenMap({
@@ -76,6 +76,18 @@ _SIG_ALGS = FrozenMap({
     OID['ecdsaSha512']: ('ecdsa', 'sha512'),
     OID['ed25519']: ('ed25519', None),
     OID['rsassaPss']: ('rsa-pss', None),
+})
+# Имена того, что мы знаем, но не умеем (для понятного UnsupportedError; ключи — OID).
+ALG_NAMES = FrozenMap({
+    '1.3.132.0.35': 'P-521', '1.3.132.0.10': 'secp256k1',
+    '1.3.36.3.3.2.8.1.1.7': 'brainpoolP256r1', '1.3.36.3.3.2.8.1.1.11': 'brainpoolP384r1',
+    '1.3.36.3.3.2.8.1.1.13': 'brainpoolP512r1',
+    '1.3.101.113': 'Ed448', '1.3.101.111': 'X448', '1.3.101.110': 'X25519',
+    '1.2.840.10040.4.1': 'DSA', '1.2.840.10040.4.3': 'DSA-SHA1', '2.16.840.1.101.3.4.3.2': 'DSA-SHA256',
+    '2.16.840.1.101.3.4.3.17': 'ML-DSA-44', '2.16.840.1.101.3.4.3.18': 'ML-DSA-65',
+    '2.16.840.1.101.3.4.3.19': 'ML-DSA-87', '1.2.643.7.1.1.1.1': 'GOST R 34.10-2012 256',
+    '1.2.643.7.1.1.3.2': 'GOST R 34.10-2012 256 signature', '1.2.156.10197.1.501': 'SM2 signature',
+    '1.2.840.10045.4.3.1': 'ecdsa-with-SHA224', '1.2.840.113549.1.1.14': 'sha224WithRSA',
 })
 _HASH_OIDS = FrozenMap({OID['sha256']: 'sha256', OID['sha384']: 'sha384', OID['sha512']: 'sha512'})
 
@@ -311,8 +323,10 @@ class Certificate:
         alg = _SIG_ALGS.get(self.sig_alg_oid)
         if alg is None:
             if self.sig_alg_oid == OID['sha1WithRSA']:
-                raise InvalidSignature('подпись SHA-1 не принимается')
-            raise InvalidSignature(f'неизвестный алгоритм подписи сертификата {self.sig_alg_oid}')
+                raise InvalidSignature('подпись SHA-1 не принимается')  # отказ по существу, как у Chrome
+            name = ALG_NAMES.get(self.sig_alg_oid, self.sig_alg_oid)
+            raise UnsupportedAlgorithm(f'certificate signature {name}',
+                                       f'алгоритм подписи сертификата {name} не поддержан')
         kind, h = alg
         if kind == 'rsa':
             if self.sig_alg_params not in (None, b'\x05\x00'):
@@ -333,6 +347,9 @@ class Certificate:
 
 
 def verify_signature_with_key(key_type, key, kind, h, extra, msg, sig, creature=None):
+    if key_type in ('ec-unsupported', 'unsupported'):
+        name = ALG_NAMES.get(key, key)
+        raise UnsupportedAlgorithm(f'certificate key {name}', f'ключ издателя {name} не поддержан')
     if kind in ('rsa', 'rsa-pss'):
         if key_type != 'rsa':
             raise InvalidSignature('подпись RSA, а ключ издателя не RSA')
@@ -353,7 +370,7 @@ def verify_signature_with_key(key_type, key, kind, h, extra, msg, sig, creature=
             raise InvalidSignature('подпись Ed25519, а ключ издателя не Ed25519')
         ed25519_verify(key, msg, sig, creature=creature)
     else:
-        raise InvalidSignature(f'алгоритм подписи {kind} не поддержан')
+        raise UnsupportedAlgorithm(f'certificate signature {kind}', f'алгоритм подписи {kind} не поддержан')
 
 
 def _read_alg_id(rd):

@@ -172,7 +172,13 @@ class H1Connection:
                 return hdrs
             self._p().fear('hline', 'строка головы HTTP/1.1')
             if line[:1] in (b' ', b'\t'):
-                raise ProtocolError('HTTP/1.1: продолжение заголовка (obs-fold) не поддерживается')
+                # obs-fold (RFC 9112 §5.2): агент пользователя обязан заменить перенос пробелом — как Chrome
+                if not hdrs:
+                    raise ProtocolError('HTTP/1.1: пробел перед первым заголовком')
+                name, value = hdrs[-1]
+                more = line.strip(b' \t').decode('latin-1')
+                hdrs[-1] = (name, f'{value} {more}' if value and more else value + more)
+                continue
             name, sep, value = line.partition(b':')
             if not sep or not name or name != name.strip():
                 raise ProtocolError(f'HTTP/1.1: неверная строка заголовка {line[:60]!r}')
