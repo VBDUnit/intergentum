@@ -107,6 +107,10 @@ def type_name(v):
     from . import DANGER_math as _math
     if _math.is_math_module(v):
         return "module"
+    from . import DANGER_files as _files
+    имя_файлового = _files.type_name(v)      # файл скрипта (`TextIOWrapper`…), модули `os`/`os.path`
+    if имя_файлового is not None:
+        return имя_файлового
     if isinstance(v, _re.Pattern):
         return "re.Pattern"
     if isinstance(v, _re.Match):
@@ -156,12 +160,16 @@ def _object_like_types():
         from . import DANGER_probe as _probe
         from . import DANGER_handles as _handles
         from . import DANGER_types as _типы
+        from . import DANGER_files as _files
         # Тип-значение сюда же: сравнивается ТОЖДЕСТВОМ, как и остальные объектоподобные.
         # Для типов это не приближение, а точное поведение — они одиночки, и двух объектов
         # с одним именем не бывает.
         _OBJECT_LIKE_TYPES = (_lazy.LazySeq, _re.ReModule, _re.Pattern, _re.Match,
                               _math.MathModule, _probe.Probe, _типы.TyphonType,
-                              _handles.CustomObjectHandler)   # ⚠ ОТСЮДА В РЕЕСТР НЕ ЛЕЗТЬ: равенство
+                              _handles.CustomObjectHandler) + _files._ТИПЫ
+                              # ⚠ Файл скрипта и модули `os` — объекты без содержательного
+                              # равенства, как в Python: `f == f` истинно, два открытия одного
+                              # пути — два разных объекта.   # ⚠ ОТСЮДА В РЕЕСТР НЕ ЛЕЗТЬ: равенство
                               # сравнивает КАПСУЛЫ, а не живость объекта. Мёртвый хэндл равен сам себе —
                               # так же, как в Python `f.close(); f == f` истинно. Проверка живости здесь
                               # сломала бы `x in [x]` для освобождённого и посадила бы поиск в реестре на
@@ -223,6 +231,9 @@ def truthiness(serotonin, v, registry=None):
         return _lazy.range_nonempty(v) if v.kind == "range" else True
     from . import DANGER_regex as _re
     if _re.is_regex_value(v):       # модуль/шаблон/совпадение — объекты, всегда истинны (no-match = None)
+        return True
+    from . import DANGER_files as _files
+    if _files.is_file_value(v):     # файл (и закрытый — как в Python) и модули `os` — истинны
         return True
     from . import DANGER_handles as _handles
     if _handles.is_handle(v):
@@ -1349,7 +1360,8 @@ def _член_как_значение(value, name):
     elif isinstance(value, _re.ReModule):
         полное = "tre.%s" % name
     else:
-        полное = None
+        from . import DANGER_files as _files
+        полное = _files.полное_имя_члена(value, name)     # `os.listdir`, `os.path.join`
     if полное is not None:
         текст = ("`%s` is a function, not a value: it can only be called, `%s(...)`. "
                  "Functions are not values here, so they cannot be passed as arguments "
@@ -1505,6 +1517,10 @@ def iter_elements(serotonin, value):
         return sv.iter_items(value)
     if isinstance(value, _lazy.LazySeq):
         return list(value.stream(serotonin))     # материализуем поток (нужен снимок: распаковка, list(), sum()…)
+    from . import DANGER_files as _files
+    строки = _files.all_lines(serotonin, value)  # файл скрипта: строки до конца, каждая оплачена чтением
+    if строки is not None:
+        return строки
     _type_error("'%s' object is not iterable" % type_name(value))
 
 
@@ -1519,4 +1535,8 @@ def iter_stream(serotonin, value):
     serotonin.stress(1)                          # самозаряд слоя (≥1 на вход; поэлементный — в потоке)
     if isinstance(value, _lazy.LazySeq):
         return value.stream(serotonin)
+    from . import DANGER_files as _files
+    поток = _files.iter_lines(serotonin, value)  # `for line in f` — лениво, строка за строкой
+    if поток is not None:
+        return поток
     return iter(iter_elements(serotonin, value))

@@ -37,6 +37,9 @@ token = ""
 models = ["*"]
 #@ help = { ru = "Пусто — модель, загруженная в LM Studio.", en = "Empty — the model loaded in LM Studio." }
 default_model = ""
+#@ title = { ru = "Генераций разом", en = "Generations at once" }
+#@ help = { ru = "Сколько агентов генерируют у этого провайдера одновременно; остальные ждут очереди. 0 — без предела. Не задано — у локального 1, у облачного без предела.", en = "How many agents generate at this provider at once; the rest wait in a queue. 0 — no limit. Unset — 1 for a local one, no limit for a cloud one." }
+max_parallel = 1
 
 #@ title = { ru = "OpenRouter (бесплатные модели)", en = "OpenRouter (free models)" }
 #@ help = { ru = "Выключен, пока не задан токен: включает мастер первого запуска.", en = "Off until a token is set: the first-run wizard turns it on." }

@@ -9,7 +9,7 @@
 рассуждений), `tool_call` (`{id, name, arguments}`), `tool_call_raw` (`{name, arguments_text}` — нативный вызов с
 неразбираемыми аргументами), `usage`, `no_usage` (учёта нет вовсе), `finish`, `fail` (на этой порции поток рвётся ответом мира — сеть: `reset`
 — соединение сброшено, `refused` — отказано, `http_<код>` — ответ сервера с этим кодом, `http_500_template` — ошибка
-рендера шаблона, `stream_error` — событие ошибки в теле потока; `attempts` — только первые N попыток генерации),
+рендера шаблона, `stream_error` — событие ошибки в теле потока, его тело — `body`; `attempts` — только первые N попыток генерации),
 `stall` (поток молчит столько секунд — для сторожа; `attempts` — так же); `chatbot` — шаблонная реплика и, с вероятностью
 `tool_call_probability`, вызов случайного объявленного тула; `native_calls` — такой вызов нативный, иначе текстом."""
 import re
@@ -48,7 +48,8 @@ def plan(request, options, rng, chunk_words):
         elif 'stall' in event:
             portions.append([{'kind': 'stall', 'seconds': float(event['stall']), 'attempts': event.get('attempts')}])
         elif 'fail' in event:
-            portions.append([{'kind': 'fail', 'reason': event['fail'], 'attempts': event.get('attempts')}])
+            portions.append([{'kind': 'fail', 'reason': event['fail'], 'attempts': event.get('attempts'),
+                              'body': event.get('body')}])
         elif 'usage' in event:
             usage = dict(event['usage'])
         elif 'no_usage' in event:

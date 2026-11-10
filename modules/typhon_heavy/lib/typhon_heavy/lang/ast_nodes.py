@@ -98,6 +98,30 @@ class ExprStmt(Node):
     _fields = ("value",)           # выражение как инструкция
 
 
+class With(Node):
+    """`with A as a, B: тело` — как `using` в C#: на выходе из блока объекты закрываются.
+
+    `items` — список `WithItem` в порядке записи: входят слева направо, выходят справа налево.
+    """
+    _fields = ("items", "body")
+
+
+class WithItem(Node):
+    _fields = ("expr", "target")    # target — Name или None (`with A:` без имени)
+
+
+class Import(Node):
+    """`import a.b as c, d` — `names`: список (полное имя через точку, прозвище или None)."""
+    _fields = ("names",)
+
+
+class ImportFrom(Node):
+    """`from модуль import a as b, c` — `module`: имя через точку; `names`: список (имя, прозвище
+    или None); `*` — имя `"*"` (отказ при исполнении, с перечнем); `level` — число точек
+    относительного импорта (отказ при исполнении)."""
+    _fields = ("module", "names", "level")
+
+
 # ─────────────────────────── выражения ───────────────────────────
 
 class BinOp(Node):

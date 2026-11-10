@@ -62,7 +62,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "5d69a2a691217ab65faae839e953c90c"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "299ddfb3ff3ca0c4e510088da24037f6"
-"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "baf1cac9e02fe0a2746728bd49f72491"
+"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "c95d06056f7012b509c0da2f80f3ab2e"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "2a367bcb7e9777766ad5a2ab687fee7c"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "a3b97bd32d9142fc370293d312bce89e"
 "docs_ru/canon/architecture/modules/architecture_module_local_db.md" = "6644c7b792c92e8690aac81991b79da2"
@@ -77,7 +77,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "a9427cabcd2d262bcbe6748f05b3c256"
-"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "eb41b51711942326c4dcb9df896fb949"
+"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "f2ef978f37bc2b1f52c53f395623bd25"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "dc5250e93e86a05377e0031606c35968"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "50f43d07e30099962d1fe7782a7fc017"
@@ -110,7 +110,7 @@
 "docs_ru/canon/concept/kernel/concept_085_generation_sync.md" = "5b6b3bf62517cf490ad60c456ffb64a8"
 "docs_ru/canon/concept/kernel/concept_090_snapshots.md" = "992986ccccf9ca40e1f855b7d1869798"
 "docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "1a890da8dfa635ab3a14c49fa41ce946"
-"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "37ef02f0bd8adb7577eae0f7b110fa5b"
+"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "74e628d27ba1ef2cc84e9f71f961ff97"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "ea928cdcb81892655c71685fdd8cf006"
 "docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "adaa6cb30d09c140a623ca1b44b725e1"
@@ -1206,4 +1206,14 @@ files = 158
 [[history]]
 date = "2026-11-10"
 verdict = "v26.191: скачивание как браузер (решения владельца 07.11, 09.11, 10.11; код в main): net — шифры и ALPN клиента TLS, аргумент wire и соединение «как Chrome» либой chromewire, настройки [client].tls_ciphers/tls_alpn/wire; download — профиль заголовков, язык, referer, куки, страница проверки на робота, распаковка gzip/deflate/br, соединение [browser].connection; universal_access — аргумент language. Публичная функция net_chrome_version не внесена — на обсуждении"
+files = 158
+
+[[history]]
+date = "2026-11-10"
+verdict = "v26.192: распознаватель — изоляция сбоя (решение владельца 10.11, трасса shepherd, код в main): исключение губит только свой вызов или цепочку; граница сообщения — отметка и замечание автору; доклад ядру event_handler_error"
+files = 158
+
+[[history]]
+date = "2026-11-10"
+verdict = "v26.193: инференс — устойчивость (решения владельца 10.11, трасса stable, код в main): ошибка в теле потока без признака плохого запроса повторяется (body_error_final_signs), окончательный отказ — ERROR с агентом и мета inference.generation_failed, предел генераций на провайдера max_parallel и фаза queued; 120 — inference.phase, phase_progress, generation_failed"
 files = 158

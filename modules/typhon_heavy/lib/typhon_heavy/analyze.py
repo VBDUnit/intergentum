@@ -31,6 +31,10 @@ def _external_names():
     from . import builtins     # относительно: пакет может лежать под другим именем
     names = set(builtins._REGISTRY.keys())
     names |= {"tre", "math", "probe"}      # модули-пространства (probe и так выключен, но исключаем)
+    # ⚠ 0.9.0: `os` и `open` — имена ЯЗЫКА при файлах скрипта (`script_files`). Анализ про
+    # флаг прогона не знает, но входом они не бывают ни при каком флаге: без него прогон
+    # откажет на самом имени, с ним — имя есть. Предложить хосту дать вход `os` — ложь.
+    names |= {"os", "open"}
     return names
 
 
@@ -150,6 +154,27 @@ class _NameWalker:
             self.walk(node.iter, False, deeper)
             self.walk(node.target, True, deeper)
             self.walk(node.body, False, deeper)
+            return
+
+        if t == "WithItem":                 # with expr as target: цель — запись
+            self.walk(node.expr, False, deeper)
+            self.walk(node.target, True, deeper)
+            return
+
+        if t == "Import":                   # import a.b as c — связывается прозвище или голова
+            for полное, прозвище in node.names:
+                имя = прозвище if прозвище is not None else полное.split(".", 1)[0]
+                if прозвище is not None or имя not in ("math", "tre", "os"):
+                    self.assigns.add(имя)
+            return
+
+        if t == "ImportFrom":               # from m import a as b — связывается b (или a)
+            # Модуль-источник — не имя скрипта, а имя модуля прогона: в чтения не идёт.
+            # Есть ли он у прогона, анализ не знает (фасады прогона назовут при `run`) —
+            # проверка остаётся исполнению.
+            for имя, прозвище in node.names:
+                if имя != "*":
+                    self.assigns.add(прозвище if прозвище is not None else имя)
             return
 
         if t == "Comprehension":            # for target in iter [if ...] — переменная-цель локальная

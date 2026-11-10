@@ -4,12 +4,18 @@
 
 Гейты — дешёвые первыми, выход первой строкой (§2.4); детекция в бюджете шагов (§2.5); дальше — оценка, ответ на
 каждую попытку той же операцией, секреты, права, вложения, создание. Отсканированное сообщение помечается
-`recognizer.scanned` всегда — распознавание одноразово (арх §4 гейт 0)."""
+`recognizer.scanned` всегда — распознавание одноразово (арх §4 гейт 0).
+
+Изоляция сбоя на всё сообщение (письмо сессии модулей 10.11; решение владельца 10.11): исключение детектора или разбора
+вне границы одного вызова (`respond`) — доклад ядру, отметка «отсканировано» и замечание `remark.unparsed` своему
+автору: повторно сообщение не разбирается никогда (разбор — по добавлению и по перещёлкиванию флага стрима), и без
+ответа под ним агент встал бы. Ошибка каскада событий не перехватывается."""
 from kernel.entities.activity import RemoteRoomActivity
 from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_SEMILOCAL
+from kernel.events.errors import EventCascadeError
 from kernel.notifications import SEVERITY_INFO
-from modules.recognizer import state
+from modules.recognizer import state, texts
 from modules.recognizer.detector.model import Segment
 from modules.recognizer.launch.common import (ANSWER_KEY, CALL_ID_KEY, DECLARATION_TYPES, FIELD_KEY, IMPORT_KEY,
                                              SCANNED_KEY, TOKEN_RECEIVING_KEY, TYPE_KEY, WHO_CAN_LAUNCH_KEY,
@@ -42,15 +48,35 @@ def handle(ctx, activity_id, message):
         ctx.kernel_notify_atomic(SEVERITY_INFO, 'recognizer.oversized_message',
                                  f'сообщение {message.id.value} больше предела сканирования — не сканировалось')
         return
+    try:
+        _respond(ctx, activity_id, message, found)
+    except EventCascadeError:
+        raise
+    except Exception as error:                           # граница изоляции — одно сообщение (решение владельца 10.11)
+        from modules.recognizer.launch.respond import ERROR_KIND
+        ctx.kernel_report_error_atomic(error, ERROR_KIND, where=f'распознаватель, разбор сообщения {message.id.value}; '
+                                                                f'активность {activity_id.value}')
+        _mark_scanned(message)
+        if _own(ctx, activity_id, message):
+            from modules.recognizer.remarks import notes
+            notes.put(ctx, activity_id, texts.text('remark.unparsed'))
+
+
+def _respond(ctx, activity_id, message, found):
     report = state.DETECTOR.detect(found, lambda name: known(ctx, name))
     if not report.calls and not report.attempts:
         _mark_scanned(message)
         return
-    if message.author != activity_id and not _extra_author(ctx, activity_id, message.author):
+    if not _own(ctx, activity_id, message):
         _mark_scanned(message)                           # чужой автор — не наш собеседник: без замечаний
         return
     from modules.recognizer.launch import respond
     respond.respond(ctx, activity_id, message, report)
+
+
+def _own(ctx, activity_id, message):
+    """Автор — наш собеседник: сама активность или её доп-автор."""
+    return message.author == activity_id or _extra_author(ctx, activity_id, message.author)
 
 
 def known(ctx, name):

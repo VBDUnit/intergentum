@@ -6,6 +6,13 @@
 идут, `waiting_retry` — сбой, ждём повтора; генерации нет — ключа нет. `inference.phase_progress` — доля фазы от 0 до 1,
 если провайдер её даёт (событие разборщика `{'kind': 'progress', 'fraction'}`); смена фазы его снимает.
 
+`queued` — ждёт места у провайдера: предел одновременных генераций (`max_parallel`, решение владельца 10.11).
+
+`inference.generation_failed` — след провала генерации (решение владельца 10.11, трасса `stable`): словарь `kind` (вид
+сбоя политики ретрая), `provider`, `model`, `attempts`, `detail` (начало ответа мира, до `FAILURE_DETAIL` знаков).
+Ставится, когда генерация оставлена (окончательный отказ или исчерпанные повторы), снимается удачной генерацией.
+В ленту агента след не пишется: новое сообщение снова позвало бы генерацию, и при мёртвом провайдере вышел бы круг.
+
 Пишет только задача генерации агента (одна на агента). Агента нет — писать некуда, молча: его удалили, это не сбой.
 Мета агента едет в снимок — при вливании снимка фазу снимает переоценка (`handlers/lifecycle.py::reassess`)."""
 from kernel.entities.meta import AREA_SEMILOCAL
@@ -17,6 +24,11 @@ SENDING = 'sending'
 PREFILL = 'prefill'
 RECEIVING = 'receiving'
 WAITING_RETRY = 'waiting_retry'
+QUEUED = 'queued'
+FAILURE_KEY = 'inference.generation_failed'
+#: Сколько знаков ответа мира кладётся в след провала: тело ошибки провайдера уже обрезано до `BODY_HEAD` (192)
+#: знаков, текст исключения сети короче; запас — на префикс исключения перед телом.
+FAILURE_DETAIL = 256
 
 
 def _meta(ctx, agent_id):
@@ -44,3 +56,16 @@ def clear(ctx, agent_id):
         return
     meta.try_delete(AREA_SEMILOCAL, PROGRESS_KEY)
     meta.try_delete(AREA_SEMILOCAL, PHASE_KEY)
+
+
+def set_failure(ctx, agent_id, kind, provider, model, attempts, detail):
+    meta = _meta(ctx, agent_id)
+    if meta is not None:
+        meta.set(AREA_SEMILOCAL, FAILURE_KEY, {'kind': kind, 'provider': provider, 'model': model,
+                                                'attempts': attempts, 'detail': str(detail)[:FAILURE_DETAIL]})
+
+
+def clear_failure(ctx, agent_id):
+    meta = _meta(ctx, agent_id)
+    if meta is not None:
+        meta.try_delete(AREA_SEMILOCAL, FAILURE_KEY)

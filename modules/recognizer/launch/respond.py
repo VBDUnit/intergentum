@@ -12,7 +12,15 @@
 вызовом той же операцией; иначе — заполненный отказ на месте ответа. n вызовов — n ответов подряд. Потуга (маркер есть,
 разобрать нельзя) — отказ с просьбой переписать. В конце — секреты: у каждого звена, чей тул известен (исполнен или
 отказан), секретные значения прячутся в ленте до выхода из обработчика (`secret_args`, §2.8); затем сообщение
-помечается отсканированным."""
+помечается отсканированным.
+
+Изоляция сбоя (письмо сессии модулей 10.11, трасса `shepherd`; решение владельца 10.11): исключение при разборе или
+ответе одного вызова (цепочки) губит только его. Граница — один вызов модели: что делать, известно — на месте вызова
+отказ `refused.broken`, соседние исполняются; исключение — ядру дверью доклада (`errors.reported` с виновником, текстом
+и стеком; политика ошибок действует как при падении обработчика целиком), молчания нет. Сбой после создания
+инструментальной активности, но до места под ответ, — откат активности (тула без ответа не бывает); после места —
+вызов запущен, остаётся доклад. Сломанный вызов тула с секретными аргументами прячется эталоном целиком. Ошибка
+каскада событий не перехватывается — её детектор ядра отдаёт эмитенту."""
 import dataclasses
 
 from kernel.entities.activity import PAYLOAD_ARGUMENT, RoomActivity, ToolActivity, ToolLaunchParams
@@ -20,7 +28,7 @@ from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.entities.predicates import MessagePredicate
-from kernel.events.errors import EventVetoedError
+from kernel.events.errors import EventCascadeError, EventVetoedError
 from kernel.notifications import SEVERITY_INFO
 from kernel.tools.errors import ToolArgumentsError, ToolDisabledError, ToolNotFoundError
 from modules.recognizer import state, texts
@@ -47,6 +55,10 @@ ARGS_SEPARATOR = ', '
 REFUSE = 'refuse'
 #: Вопрос или замечание с образцом — сообщение в конец ленты, не ответ на вызов (ТЗ §2.14).
 NOTE = 'note'
+#: Причина отказа звена, на котором распознаватель споткнулся (изоляция сбоя).
+BROKEN = 'broken'
+#: Класс ошибки доклада ядру: сбой — внутри синхронного обработчика распознавателя (арх 080 §3).
+ERROR_KIND = 'event_handler_error'
 
 
 class _Turn:
@@ -60,6 +72,8 @@ class _Turn:
         self._accessible = None
         self.message = message
         self.anchor = message.id
+        self.created = None             # активность звена, созданная, но ещё без места под ответ (откат при сбое)
+        self.placed = False             # место под ответ звена встало: вызов запущен
 
     @property
     def accessible(self):
@@ -98,9 +112,20 @@ def respond(ctx, activity_id, message, report):
                    [(attempt.segment, attempt.span[0], attempt) for attempt in report.attempts],
                    key=lambda item: (item[0], item[1]))
     items = [item[2] for item in items]
-    links = {id(item): _resolve(turn, item, known(ctx, item.name)) for item in items if _is_call(item)}
+    links = {id(item): _resolve(turn, item, known) for item in items if _is_call(item)}
     hidden = [link.hidden for link in links.values() if link.hidden is not None]
     remarks = {}                                         # замечания и вопросы — в конец ленты, после всех ответов
+    try:
+        _answer_all(turn, items, links, remarks)
+    finally:
+        _hide(turn, hidden, remarks)
+        mark_scanned(message)
+    if remarks:
+        notes.put(ctx, activity_id, '\n\n'.join(remarks.values()))
+
+
+def _answer_all(turn, items, links, remarks):
+    ctx, activity_id, message = turn.ctx, turn.activity_id, turn.message
     index = 0
     position = 0
     while position < len(items):
@@ -120,18 +145,36 @@ def respond(ctx, activity_id, message, report):
         if chain[0].kind == NOTE:
             _note(remarks, (chain[0].reason, chain[0].tool.name, chain[0].arguments), chain[0].text)  # не ответ на вызов
             continue
-        if _answer(turn, chain, index):
+        if _answer_guarded(turn, chain, index):
             notes.streak(ctx, activity_id, False)
             remark = _after_execution(turn, chain[0])
             if remark is not None:
                 _note(remarks, ('executed', chain[0].tool.name, chain[0].arguments), remark)
         index += 1
-    for record in secret_args.hide(ctx, activity_id, message, hidden):
+
+
+def _hide(turn, hidden, remarks):
+    """Секреты всех вызовов сообщения — до выхода из обработчика, и при сбое ответов тоже. Сбой самого скрытия — доклад
+    и повтор эталоном целиком у каждого вызова с секретами: секрет не остаётся в ленте ни при какой ошибке разбора."""
+    ctx = turn.ctx
+    try:
+        replaced = secret_args.hide(ctx, turn.activity_id, turn.message, hidden)
+    except EventCascadeError:
+        raise
+    except Exception as error:                           # граница изоляции (решение владельца 10.11)
+        _report(turn, error, 'скрытие секретов')
+        replaced = secret_args.hide(ctx, turn.activity_id, turn.message,
+                                    [secret_args.Hidden(record.call, record.tool, (), (), whole=True)
+                                     for record in hidden])
+    for record in replaced:
         _note(remarks, ('replaced', record.tool, record.arguments),
               notes.remark(ctx, record.call, 0.0, head=texts.text('remark.replaced', tool=record.call.name)))
-    mark_scanned(message)
-    if remarks:
-        notes.put(ctx, activity_id, '\n\n'.join(remarks.values()))
+
+
+def _report(turn, error, where):
+    """Сбой, пойманный на границе вызова, — ядру дверью доклада (виновник — распознаватель)."""
+    turn.ctx.kernel_report_error_atomic(error, ERROR_KIND,
+                                        where=f'распознаватель, {where}; активность {turn.activity_id.value}')
 
 
 def _note(remarks, key, text):
@@ -145,13 +188,24 @@ def _is_call(item):
     return hasattr(item, 'name')
 
 
-def _resolve(turn, call, exact):
+def _resolve(turn, call, known):
     """Исход одного вызова и его тул; запись о секретах — у каждого вызова, чей тул известен. Решение — в трассу
-    (INFO `recognizer.call_decided`, ТЗ контракта вызова §2.6)."""
-    link = _decide(turn, call, exact)
-    if call.zone != ZONE_THINKING_CLOSED:
-        _trace(turn, call, link)
-    return link
+    (INFO `recognizer.call_decided`, ТЗ контракта вызова §2.6). Сбой разбора — отказ звена `broken` с докладом ядру."""
+    exact = None
+    try:
+        exact = known(turn.ctx, call.name)
+        link = _decide(turn, call, exact)
+        if call.zone != ZONE_THINKING_CLOSED:
+            _trace(turn, call, link)
+        return link
+    except EventCascadeError:
+        raise
+    except Exception as error:                           # граница изоляции — один вызов (решение владельца 10.11)
+        _report(turn, error, f'разбор вызова «{call.name}»')
+        found = turn.ctx.kernel_find_tool_atomic(exact, False) if exact is not None else None
+        tool = found[0] if found is not None else None
+        return _Link(call, REFUSE, tool, (), texts.text('refused.broken', tool=call.name), BROKEN,
+                     secret_args.whole_call(call, tool))
 
 
 def _decide(turn, call, exact):
@@ -259,6 +313,27 @@ def _after_execution(turn, head):
     if notes.owe(turn.ctx, turn.activity_id, head.similarity):
         return notes.remark(turn.ctx, call, head.similarity)
     return None
+
+
+def _answer_guarded(turn, chain, index):
+    """`_answer` за границей изоляции: сбой до создания активности — отказ `broken` на месте ответа; после создания, но
+    до места под ответ, — откат активности и тот же отказ; после места — вызов запущен, остаётся доклад."""
+    turn.created, turn.placed = None, False
+    try:
+        return _answer(turn, chain, index)
+    except EventCascadeError:
+        raise
+    except Exception as error:                           # граница изоляции — одна цепочка (решение владельца 10.11)
+        call = chain[0].call
+        _report(turn, error, f'ответ на вызов «{call.name}»')
+        if turn.placed:
+            return True
+        if turn.created is not None:
+            turn.ctx.kernel_delete_activity_atomic(turn.created)
+        _refuse(turn, call.name, index, call.call_id, texts.text('refused.broken', tool=call.name), BROKEN)
+        return False
+    finally:
+        turn.created, turn.placed = None, False
 
 
 def _answer(turn, chain, index):
@@ -376,15 +451,18 @@ def _execute(turn, chain, index, params, links):
         _refuse(turn, call.name, index, call.call_id, texts.text('refused.unavailable', tool=call.name,
                                                                  detail=str(error)), 'unavailable')
         return False
+    turn.created = created
     _write_document(ctx, created, links)
     slot = answers.slot(created, params.tool_name, index, call.call_id, _args_text(chain, params))
     try:
         turn.put(slot)
     except EventVetoedError as error:
+        turn.created = None
         ctx.kernel_delete_activity_atomic(created)       # ответ не встал — запуска нет: откат
         _refuse(turn, call.name, index, call.call_id, texts.text('refused.unavailable', tool=call.name,
                                                                  detail=str(error)), 'unavailable')
         return False
+    turn.created, turn.placed = None, True
     if interrupt.wants(ctx, params.tool_name):
         interrupt.watch(turn.activity_id, slot.id, created)
     _mark_export(turn, params.tool_name)

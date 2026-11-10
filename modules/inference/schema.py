@@ -20,6 +20,9 @@ class ProviderSettings:
     default_model: str = ''
     streaming: bool = True
     economy: int | None = None
+    #: Сколько генераций разом к провайдеру (решение владельца 10.11): `0` — без предела; не задано — по размещению
+    #: (`providers/manager.py::PARALLEL_BY_PLACEMENT`).
+    max_parallel: int | None = None
     sampling: dict[str, typing.Any] = dataclasses.field(default_factory=dict)
     extra: dict[str, typing.Any] = dataclasses.field(default_factory=dict)
     #: Пер-провайдерная политика мультимодальности оператора (арх §7.3, уровень 1): секции по именам политик
