@@ -6,15 +6,17 @@
 
 Клиент `net` переадресации не проходит и тело не распаковывает (арх net §10): переадресации — здесь, до
 `[http].max_redirects`, только на `http(s)`. Модуль скачивания говорит, как браузер (решения владельца 09.11,
-`browser.py`): просит сжатие `gzip, deflate` и **распаковывает сам, потоком** (`zlib` stdlib): распакованное отдаётся
-порциями не больше `DECODED_PIECE` — бомба не раздувает память, а потолки вызывающих (`max_bytes` у ответа) считают
-распакованные байты. Не распаковывается (тело — как прислано, способ сжатия — сведение `Stream.encodings`, решение
-владельца 06.11: распаковывает читающий эффектором):
-- то, чего модуль не просил (`br`, `zstd`, несколько слоёв);
+`browser.py`): просит сжатие `gzip, deflate, br` и **распаковывает сам, потоком** (`zlib` stdlib; `br` — копия
+распаковщика brotli либы `chromewire` в `lib/`, решение владельца 10.11 В6): распакованное отдаётся порциями не больше
+`DECODED_PIECE` — бомба не раздувает память, а потолки вызывающих (`max_bytes` у ответа) считают распакованные байты.
+Не распаковывается (тело — как прислано, способ сжатия — сведение `Stream.encodings`, решение владельца 06.11:
+распаковывает читающий эффектором):
+- то, чего модуль не просил (`zstd`, несколько слоёв);
 - сжатый файл, отданный со сжатием передачи того же рода (`.gz`, `.tgz`, тип `application/gzip`): правило браузеров —
   иначе `.tar.gz` сохранился бы `.tar`.
 Запросы диапазона (докачка) и сведения (`HEAD`) просят тело как есть (`identity`, как Chrome): смещение и размер — в
-байтах самого файла. Модуль файлов знать не нужно: это сеть. Имя файла сервера и сведения — чужие данные, они
+байтах самого файла. Соединение — `[browser].connection` (аргумент `wire` актов `net`: `chrome` — «как Chrome»).
+Модуль файлов знать не нужно: это сеть. Имя файла сервера и сведения — чужие данные, они
 чистятся (`urls.clean_name`)."""
 import dataclasses
 import email.message
@@ -24,6 +26,7 @@ import zlib
 from kernel.acts.errors import TalonError
 from modules.download import browser, state, texts, urls
 from modules.download.common import Refusal, act
+from modules.download.lib.chromewire import BrotliDecompressor, BrotliError
 
 REQUEST = 'net.http_client.request'
 STREAM_BEGIN = 'net.http_client.stream.begin'
@@ -38,6 +41,8 @@ IDENTITY = 'identity'
 #: Сжатие передачи, которое модуль просит и распаковывает сам (`zlib`); `x-gzip` — старое имя `gzip` (RFC 9110 §8.4.1.3).
 GZIP_NAMES = ('gzip', 'x-gzip')
 DEFLATE = 'deflate'
+#: brotli (RFC 7932): Chrome просит его; распаковка — копией распаковщика `lib/chromewire`.
+BROTLI = 'br'
 #: Тело, которое само — сжатый файл: сжатие передачи того же рода не снимается (правило браузеров).
 COMPRESSED_FILE_TYPES = ('application/gzip', 'application/x-gzip', 'application/x-gunzip', 'application/gzip-compressed',
                          'application/x-tgz', 'application/x-compressed-tar')
@@ -257,8 +262,48 @@ class Decoder:
                 raise BrokenEncodingError('распаковка не продвигается')
         return bytes(out)
 
+    holds = False      # весь непереваренный вход — в `pending`: внутри zlib вывода сверх запрошенного не копится
+
     def close(self):
         """Сеть кончилась: сжатый поток обязан быть закончен (пустое тело — законно)."""
+        if self.started and not self.finished:
+            raise BrokenEncodingError('сжатое тело оборвано посреди данных')
+
+
+class BrotliDecoder:
+    """Потоковая распаковка слоя `br` порциями не больше заданной — тот же порядок, что у `Decoder`. Ресурсную защиту
+    распаковщика ведёт своё существо на каждый ответ (одно скачивание — одно существо, решение владельца 10.11 В3):
+    бомба — `VegetativePanic` распаковщика, это `OSError` (ответ мира)."""
+
+    def __init__(self):
+        self.engine = BrotliDecompressor()
+        self.started = False
+        self.finished = False
+        self.pending = b''
+
+    def pull(self, limit):
+        """Распаковать из накопленного не больше `limit` байт; вход отдаётся распаковщику целиком (он держит его в
+        себе), отданное и неотданное он отпускает по мере вывода."""
+        data, self.pending = self.pending, b''
+        try:
+            out = self.engine.decompress(data, limit)
+        except BrotliError as error:
+            raise BrokenEncodingError(f'сжатое тело не распаковывается: {error}') from error
+        if data or out:
+            self.started = True
+        if self.engine.eof:
+            if self.engine.unused_data.strip(b'\0'):
+                raise BrokenEncodingError('после конца потока brotli пришли лишние данные')
+            self.finished = True
+        return out
+
+    @property
+    def holds(self):
+        """Распаковщик держит в себе вход или вывод: следующий `pull` даст байты и без новых из сети."""
+        return not self.finished and not self.engine.needs_input
+
+    def close(self):
+        """Сеть кончилась: поток brotli обязан быть закончен (пустое тело — законно)."""
         if self.started and not self.finished:
             raise BrokenEncodingError('сжатое тело оборвано посреди данных')
 
@@ -266,6 +311,8 @@ class Decoder:
 def _decoder(url, head):
     """Распаковщик для ответа или `None` — отдавать как прислано (не сжато; не просили; сжатый файл)."""
     layers = head.encodings
+    if layers == (BROTLI,):
+        return BrotliDecoder()
     if len(layers) != 1 or layers[0] not in GZIP_NAMES + (DEFLATE,):
         return None
     _, _, path, _ = urls.split(url)
@@ -284,7 +331,7 @@ class Stream:
     head: Head
     url: str
     closed: bool = False
-    decoder: Decoder | None = None
+    decoder: Decoder | BrotliDecoder | None = None
     raw_done: bool = False
 
     @property
@@ -313,15 +360,15 @@ class Stream:
         if decoder is None:
             return await self._raw_next()
         while True:
-            if not decoder.pending and not self.raw_done:
+            if not decoder.pending and not decoder.holds and not self.raw_done:
                 data, self.raw_done = await self._raw_next()
                 decoder.pending = data
             out = decoder.pull(DECODED_PIECE)
-            done = self.raw_done and not decoder.pending
-            if done:
-                decoder.close()
-            if out or done:
-                return out, done
+            if out:
+                return out, self.raw_done and decoder.finished and not decoder.pending
+            if self.raw_done and not decoder.pending:
+                decoder.close()             # сеть кончилась и вывода нет: поток обязан быть закончен
+                return b'', True
 
     async def finish(self):
         """Погасить талон (идемпотентно): ответ уже закрыт или соединение умерло — закрывать нечего."""
@@ -356,7 +403,8 @@ async def open_stream(url, extra_headers=None, browsing=None):
     for hop in range(limit + 1):
         _check_hop(url, hop)
         headers = _headers(url, first, hop, browsing, extra_headers)
-        value = (await act(STREAM_BEGIN).run_async('GET', url, headers, b'', timeout, connect, None)).value
+        value = (await act(STREAM_BEGIN).run_async('GET', url, headers, b'', timeout, connect, None,
+                                                   state.SETTINGS.browser.connection)).value
         stream = Stream(value['talon'], int(value['status']), Head(dict(value['headers'])), url)
         _remember(url, stream.head)
         if stream.status not in REDIRECTS:
@@ -375,7 +423,8 @@ async def _head(url, browsing=None):
     for hop in range(limit + 1):
         _check_hop(url, hop)
         headers = _headers(url, first, hop, browsing, None, as_is=True)
-        value = (await act(REQUEST).run_async('HEAD', url, headers, b'', timeout, connect, None)).value
+        value = (await act(REQUEST).run_async('HEAD', url, headers, b'', timeout, connect, None,
+                                               state.SETTINGS.browser.connection)).value
         status, head = int(value['status']), Head(dict(value['headers']))
         _remember(url, head)
         if status not in REDIRECTS:

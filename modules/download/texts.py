@@ -39,6 +39,10 @@ TEXTS = {
                            'en': 'more than {limit} redirects in a row — stopped.'},
     'redirect_without_location': {'ru': 'сервер ответил переадресацией {status} без адреса.',
                                   'en': 'the server answered with redirect {status} without an address.'},
+    'no_chrome_version': {'ru': 'модуль net не сообщает версию Chrome (нет его публичной функции {function}): '
+                                'обновите модуль net.',
+                          'en': 'the net module does not tell the Chrome version (no public function {function}): '
+                                'update the net module.'},
     'redirect_scheme': {'ru': 'переадресация ведёт не на http(s): {url}',
                         'en': 'the redirect leads not to http(s): {url}'},
     'no_files': {'ru': 'путь не установить: {error}', 'en': 'the path cannot be resolved: {error}'},
