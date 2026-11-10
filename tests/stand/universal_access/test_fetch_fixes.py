@@ -90,7 +90,7 @@ class BigPages(AccessStandCase):
         self.assertNotIn('�', answer.text)
 
     async def test_brotli_page_is_unpacked_by_the_download_module(self):
-        """Решение владельца 10.11 В6: `br` просит и снимает модуль скачивания (копия распаковщика либы chromewire)."""
+        """Решение владельца 10.11 В6: `br` просит и снимает модуль скачивания (копия распаковщика либы microbrowsing)."""
         self.serve('https://example.test/br', data=brotli_stored(_page('Сжато brotli').encode()),
                    type='text/html; charset=utf-8', headers={'content-encoding': 'br'})
         answer = await self.fetch(self.agent(), 'https://example.test/br')

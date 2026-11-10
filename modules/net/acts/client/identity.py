@@ -2,14 +2,14 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Заголовки «кто я» соединения «как Chrome» (решение владельца 10.11 по письму сессии канона): `User-Agent`,
 `sec-ch-ua`, `sec-ch-ua-mobile`, `sec-ch-ua-platform` обязаны совпадать с отпечатком соединения, поэтому их значения
-ставит `net` — из профиля либы `chromewire`, который реально уходит в сеть (версия и платформа). Потребитель
+ставит `net` — из профиля либы `microbrowsing`, который реально уходит в сеть (версия и платформа). Потребитель
 (`download`) владеет смыслом запроса и порядком заголовков: заголовок «кто я» стоит там, где его поставил
 вызывающий, — значение заменяется; не поставил — `net` ставит его в начало, в порядке Chrome.
 
 Чистые функции: ни мира, ни состояния."""
 import re
 
-from modules.net.lib import chromewire
+from modules.net.lib import microbrowsing
 
 #: Заголовки «кто я» в порядке Chrome (имена — в нижнем регистре).
 NAMES = ('sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform', 'user-agent')
@@ -34,10 +34,10 @@ _PROFILE = re.compile(r'chrome-(\d+)-([a-z]+)$')
 
 def profile_identity(name=None):
     """`(основная версия, платформа)` профиля либы (`chrome-156-windows` → `(156, 'windows')`)."""
-    name = chromewire.PROFILE_CHROME.name if name is None else name
+    name = microbrowsing.PROFILE_CHROME.name if name is None else name
     found = _PROFILE.match(name)
     if found is None or found.group(2) not in PLATFORMS:
-        raise ValueError(f'имя профиля chromewire не «chrome-<версия>-<платформа>»: {name!r}')
+        raise ValueError(f'имя профиля microbrowsing не «chrome-<версия>-<платформа>»: {name!r}')
     return int(found.group(1)), found.group(2)
 
 

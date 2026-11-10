@@ -7,7 +7,7 @@
 Клиент `net` переадресации не проходит и тело не распаковывает (арх net §10): переадресации — здесь, до
 `[http].max_redirects`, только на `http(s)`. Модуль скачивания говорит, как браузер (решения владельца 09.11,
 `browser.py`): просит сжатие `gzip, deflate, br` и **распаковывает сам, потоком** (`zlib` stdlib; `br` — копия
-распаковщика brotli либы `chromewire` в `lib/`, решение владельца 10.11 В6): распакованное отдаётся порциями не больше
+распаковщика brotli либы `microbrowsing` в `lib/`, решение владельца 10.11 В6): распакованное отдаётся порциями не больше
 `DECODED_PIECE` — бомба не раздувает память, а потолки вызывающих (`max_bytes` у ответа) считают распакованные байты.
 Не распаковывается (тело — как прислано, способ сжатия — сведение `Stream.encodings`, решение владельца 06.11:
 распаковывает читающий эффектором):
@@ -26,7 +26,7 @@ import zlib
 from kernel.acts.errors import TalonError
 from modules.download import browser, state, texts, urls
 from modules.download.common import Refusal, act
-from modules.download.lib.chromewire import BrotliDecompressor, BrotliError
+from modules.download.lib.microbrowsing import BrotliDecompressor, BrotliError
 
 REQUEST = 'net.http_client.request'
 STREAM_BEGIN = 'net.http_client.stream.begin'
@@ -41,7 +41,7 @@ IDENTITY = 'identity'
 #: Сжатие передачи, которое модуль просит и распаковывает сам (`zlib`); `x-gzip` — старое имя `gzip` (RFC 9110 §8.4.1.3).
 GZIP_NAMES = ('gzip', 'x-gzip')
 DEFLATE = 'deflate'
-#: brotli (RFC 7932): Chrome просит его; распаковка — копией распаковщика `lib/chromewire`.
+#: brotli (RFC 7932): Chrome просит его; распаковка — копией распаковщика `lib/microbrowsing`.
 BROTLI = 'br'
 #: Тело, которое само — сжатый файл: сжатие передачи того же рода не снимается (правило браузеров).
 COMPRESSED_FILE_TYPES = ('application/gzip', 'application/x-gzip', 'application/x-gunzip', 'application/gzip-compressed',
