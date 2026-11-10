@@ -35,7 +35,9 @@ def builtin_module_for(path: str):
     берётся из пути, не проверенного таблицей.
     """
     путь = os.path.normpath(str(path))
-    if os.path.dirname(путь) != BUILTIN_DIR:
+    # ⚠ normcase: на Windows `c:\…` и `C:\…` - один каталог. Без него встроенный
+    # файл, переданный с другим регистром, уходил к двери как чужой.
+    if os.path.normcase(os.path.dirname(путь)) != os.path.normcase(BUILTIN_DIR):
         return None
     имя, расширение = os.path.splitext(os.path.basename(путь))
     if расширение != ".py" or имя not in BUILTIN_NAMES:
