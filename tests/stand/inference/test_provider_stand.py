@@ -345,7 +345,8 @@ class RejectedTest(ProviderStandCase):
         await self.quiet()
         self.assertEqual(len(self.requests), 1)
         self.assertEqual(self.answers(agent), [])
-        self.assertEqual(self.notifications(self.kernel, 'inference.request_rejected')[0].severity, SEVERITY_WARNING)
+        # Генерация оставлена — громко (решение владельца 10.11, трасса `stable`): ERROR и след на агенте.
+        self.assertEqual(self.notifications(self.kernel, 'inference.request_rejected')[0].severity, SEVERITY_ERROR)
 
 
 class TemplateErrorTest(ProviderStandCase):

@@ -149,7 +149,7 @@ async def next_portion(talon, *, quarantine):
     for event in events:
         active = event.get('attempts') is None or stream['attempt'] < event['attempts']
         if event.get('kind') == 'fail' and active:
-            raise _failure(event.get('reason'))
+            raise _failure(event.get('reason'), event.get('body'))
         if event.get('kind') == 'stall' and active:
             await asyncio.sleep(event['seconds'])
     events = [event for event in events if event.get('kind') not in ('fail', 'stall')]
@@ -160,12 +160,12 @@ async def next_portion(talon, *, quarantine):
 TEMPLATE_BODY = 'Error rendering prompt with jinja template: Jinja Exception: roles must alternate'
 
 
-def _failure(reason):
-    """Обрыв дамми — тем же исключением, каким его даст сеть или сервер."""
+def _failure(reason, body=None):
+    """Обрыв дамми — тем же исключением, каким его даст сеть или сервер; `body` — тело события ошибки в потоке."""
     if reason == 'refused':
         return ConnectionRefusedError('dummy: соединение отказано')
     if reason == 'stream_error':
-        return StreamBodyError('{"error": {"message": "dummy: model crashed"}}')
+        return StreamBodyError(body or '{"error": {"message": "dummy: model crashed"}}')
     if isinstance(reason, str) and reason.startswith('http_'):
         code, _, kind = reason[len('http_'):].partition('_')
         return ProviderHTTPError(int(code), TEMPLATE_BODY if kind == 'template' else f'dummy: HTTP {code}')

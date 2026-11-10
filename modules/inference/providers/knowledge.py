@@ -36,6 +36,8 @@ class DialectQuirks:
     tool_choice_mode: str = ''
     template_error_is_client: bool = False
     stream_error_in_body: bool = False
+    #: Признаки плохого запроса в теле события ошибки потока: есть — отказ окончательный, нет — сбой движка, повтор.
+    body_error_final_signs: tuple = ()
     keep_special_tokens: bool = False
     stream_usage_optin: bool = False
     sse_comment_skip: bool = False
