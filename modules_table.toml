@@ -853,13 +853,13 @@ critical = false
 critical = true
 
 [gui.files]
+"[rule]" = "a9033ccc3649b4b16657fbef6f2bcb33"
 ".gui/about.toml" = "d4df98a3a26681d6f7c698b2dee22da0"
 ".gui/activity_menu/finish.toml" = "33ba24230dc7e8a0395c06ac1322d075"
 ".gui/activity_settings/info.toml" = "e6884d1216708709c4bb8aa2e21904c8"
 ".gui/activity_settings/look.toml" = "45284a1240dd6ebe6f76c26c19fa4fcd"
 ".gui/subtitles/system.toml" = "e8573de7dc32f096a57e6c2d969295d9"
 ".gui/tool_views/ask_user/view.toml" = "7f81ff6875e84d06272e5bd0f72a723a"
-"[rule]" = "a9033ccc3649b4b16657fbef6f2bcb33"
 "acts/__init__.py" = "d398323cdcce7a89749370b0e8a1d4c3"
 "acts/browser.py" = "36c20f31d89118603c4d11c7d46acb6a"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
@@ -1038,9 +1038,9 @@ critical = true
 "frontend/src/views/activities/activity-tree-view.js" = "544c35e9a8250a8615004562ca1fc9c7"
 "frontend/src/views/activities/last-message-tip.js" = "79b2d55c638c7fc969d3fea72348cb0c"
 "frontend/src/views/activities/texts.js" = "896f0f6f4192d564eb1cc96f589c16bf"
-"frontend/src/views/activity-color.js" = "54ab6d4bbc04cf22b6a9c2a5cb3e60de"
+"frontend/src/views/activity-color.js" = "05b19940da1f1d0f158df1ec29fe0d33"
 "frontend/src/views/activity-look.js" = "326f5f4a238d567da689e6945c7c7988"
-"frontend/src/views/color-pick.js" = "d0e94956e773ffbc59e441d971f2e11b"
+"frontend/src/views/color-pick.js" = "31b6440ec991073e5c0e896dfc4705fa"
 "frontend/src/views/console/inspector-view.js" = "1f54d8269020b23adc9fe0579bfa435f"
 "frontend/src/views/console/instrument.js" = "85ef1cc995bb21e77741091ab1942447"
 "frontend/src/views/console/journal-view.js" = "05b707c3e2dff08adac824c638168785"

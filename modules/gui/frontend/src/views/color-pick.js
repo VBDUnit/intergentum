@@ -12,8 +12,33 @@ import { seedOf } from '../core/rng.js';
 // холодные оттенки OKLCH для тулов: бирюза … сине-фиолетовый
 export const COLD = [195, 285];
 export const FULL = [0, 360];
-// шаг отступа от соседа и наименьший зазор между соседями-братьями той же природы, градусы
-const SPREAD = { agent: { step: 30, gap: 26 }, tool: { step: 13, gap: 10 } };
+// тулы: шаг отступа от соседа и наименьший зазор между братьями, градусы
+const TOOL_STEP = 13, TOOL_GAP = 10;
+
+/* Ряд оттенков агентов (владелец, 10.11.2026): братья берут по очереди первый свободный — сперва семь цветов радуги,
+   затем середины между соседними, затем середины середин… Оттенки OKLCH: красный, оранжевый, жёлтый, зелёный, циан,
+   синий, фиолетовый. «Свободный» — не ближе AGENT_GAP к оттенку живого брата; ряд кончился — первый же по кругу с
+   отступом от хеша. Дети агента идут по тому же ряду, повёрнутому к оттенку родителя: первый — в тонах родителя,
+   следующие — дальше по ряду. */
+export const RAINBOW = [25, 55, 100, 145, 200, 260, 305];
+const AGENT_GAP = 6;
+export const AGENT_HUES = (() => {
+  const out = [...RAINBOW];
+  let ring = [...RAINBOW];
+  for (let level = 0; level < 3; level++) {
+    const next = [];
+    for (let i = 0; i < ring.length; i++) {
+      const x = ring[i], y = ring[(i + 1) % ring.length];
+      const mid = ((x + ((((y - x) % 360) + 360) % 360) / 2) % 360);
+      out.push(mid);
+      next.push(x, mid);
+    }
+    ring = next;
+  }
+  return out;
+})();
+// поворот ряда к родителю: первый ребёнок — на этом отступе от оттенка родителя (не сливается с ним)
+const CHILD_SHIFT = 18;
 export const L_THEME = { dark: 0.72, light: 0.6 }, L_MID = 0.66;
 // насыщенность раздачи: агент — на 10 % выше прежнего потолка показа (0.13), тул — около 60 % агента
 export const C_AGENT = 0.143, C_TOOL = 0.086;
@@ -89,20 +114,30 @@ const into = (h, nature) => (nature === 'tool' ? fold(h, COLD) : ((h % 360) + 36
    оттенок предка, сдвинутый в ближайшую точку холодного ряда (у тула от тула — возле оттенка предка). */
 export function pickColor(id, nature, parent, taken) {
   const hh = hash(id);
-  const tool = nature === 'tool';
-  let base;
-  if (!parent) base = tool ? COLD[0] + frac(hh, 3) * (COLD[1] - COLD[0]) : frac(hh, 3) * 360;
-  else base = (tool ? clampHue(parent.h, COLD) : parent.h) + (frac(hh, 5) - 0.5) * (tool ? 16 : 40);
-  base = into(base, nature);
-  const { step, gap: minGap } = SPREAD[tool ? 'tool' : 'agent'];
-  let h = base;
-  for (let k = 0; k < 16; k++) {
-    const off = k === 0 ? 0 : Math.ceil(k / 2) * step * (k % 2 ? 1 : -1);
-    const cand = into(base + off, nature);
-    if (taken.every((x) => gap(x, cand) >= minGap)) { h = cand; break; }
+  const c = (nature === 'tool' ? C_TOOL : C_AGENT) + (frac(hh, 13) - 0.5) * 0.02;
+  return { h: nature === 'tool' ? toolHue(hh, parent, taken) : agentHue(hh, parent, taken), c };
+}
+
+// агент: первый свободный оттенок ряда (у ребёнка — ряд, повёрнутый к родителю)
+function agentHue(hh, parent, taken) {
+  const turn = parent ? parent.h + CHILD_SHIFT - RAINBOW[0] : 0;
+  for (const base of AGENT_HUES) {
+    const cand = into(base + turn, 'agent');
+    if (taken.every((x) => gap(x, cand) >= AGENT_GAP)) return cand;
   }
-  const c = (tool ? C_TOOL : C_AGENT) + (frac(hh, 13) - 0.5) * 0.02;
-  return { h, c };
+  return into(AGENT_HUES[0] + turn + frac(hh, 3) * 360, 'agent');
+}
+
+// тул: холодный ряд; от предка — оттенок предка в холодном ряду; соседи — с отступом
+function toolHue(hh, parent, taken) {
+  let base = parent ? clampHue(parent.h, COLD) + (frac(hh, 5) - 0.5) * 16 : COLD[0] + frac(hh, 3) * (COLD[1] - COLD[0]);
+  base = into(base, 'tool');
+  for (let k = 0; k < 16; k++) {
+    const off = k === 0 ? 0 : Math.ceil(k / 2) * TOOL_STEP * (k % 2 ? 1 : -1);
+    const cand = into(base + off, 'tool');
+    if (taken.every((x) => gap(x, cand) >= TOOL_GAP)) return cand;
+  }
+  return base;
 }
 
 // мета → { h, c } | null
