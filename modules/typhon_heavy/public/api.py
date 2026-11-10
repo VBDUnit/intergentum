@@ -4,7 +4,7 @@
 готового каталога и не идёт его собирать.
 
 `get_tool_description_variable_value(keys, tool_name, argument_name, argument_constraints)` — значения ключей
-`package_list` и `package_count`. Перечень — только пакеты, проходящие дерево ограничения аргумента `packages` этого
+`package_list`, `package_count` и `language_prompt` (языковой текст библиотеки). Перечень — только пакеты, проходящие дерево ограничения аргумента `packages` этого
 агента (арх §8в «Фильтрация»): нет дерева (или вызов вне установки роли) — всё; в дереве асинхронные узлы — всё
 (канонизированное поведение); иначе каждое имя — синхронным входом движка правил. Сумма описаний длиннее порога
 `[prompt].inline_limit_tokens` — только имена (подробности — `describe_package`).
@@ -18,6 +18,8 @@ from modules.typhon_heavy import state, texts
 PACKAGES_ARGUMENT = 'packages'
 KEY_LIST = 'package_list'
 KEY_COUNT = 'package_count'
+#: Языковой текст библиотеки (полная подробность описания; решение владельца 10.11).
+KEY_LANGUAGE = 'language_prompt'
 #: Грубая оценка токенов английского текста: около четырёх символов на токен — для порога сворачивания хватает.
 CHARS_PER_TOKEN = 4
 
@@ -52,6 +54,8 @@ def get_tool_description_variable_value(keys, tool_name, argument_name, argument
             values[key] = _listing(packages)
         elif key == KEY_COUNT:
             values[key] = len(packages)
+        elif key == KEY_LANGUAGE:
+            values[key] = state.LANGUAGE_PROMPT
     return values
 
 

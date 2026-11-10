@@ -8,9 +8,11 @@
 по объявленному пакету (фасад сам находит свою либу); отказы по аргументам; файловый путь «ядро ФС песочницы →
 канал → обработчик модуля → акты» под правилами доступа; обрыв и рестарт по снимку."""
 import asyncio
+import dataclasses
 import importlib
 import unittest
 
+from kernel.render import TEMPLATE_ONLY
 from tests._support.frames import as_module
 
 from tests.stand.typhon_heavy._support import HAS_IMAGES, MODULE, TOOL, HeavyStandCase
@@ -93,20 +95,23 @@ class RunTest(HeavyStandCase):
             self.assertIn(marker, text)
             self.assertNotIn('ran', text, 'при отказе скрипт не запускается')
 
-    async def test_errors_are_our_own_words(self):
+    async def test_errors_carry_the_library_reason(self):
+        """Ошибка скрипта — с текстом самой библиотеки (решение владельца 10.11: её тексты нейтральны и пишутся для
+        модели; трасса `shepherd` 09.11 — общая фраза «an invalid value» не давала агенту ничего). Лексема и позиция —
+        наши; оператору — та же причина оповещением."""
         _, answer = await self.call(script='x = 1\ny = (')
         text = self.text_of(answer)
         self.assertIn('Error while running `(` (line 2, column 5)', text)
-        self.assertIn('does not parse', text)
-        self.assertNotIn('never closed', text, 'текст библиотеки в ленту не идёт')
+        self.assertIn('never closed', text)
         _, answer = await self.call(script='f = lambda x: x')
         self.assertIn('Error while running `lambda` (line 1, column 5)', self.text_of(answer))
-        self.assertIn('there is no `lambda`', self.text_of(answer))
         _, answer = await self.call(script='x = 1\ny = undefined_name + 1')
         text = self.text_of(answer)
         self.assertIn('Error while running `undefined_name` (line 2, column 5): could not execute', text)
-        self.assertIn('a name that does not exist', text)
-        self.assertNotIn('is not defined', text, 'имя — из текста скрипта, не из текста библиотеки')
+        self.assertIn("name 'undefined_name' is not defined", text)
+        self.assertNotIn('line 2: name', text, 'приставка позиции библиотеки срезана: позицию называем сами')
+        notes = self.notifications(self.kernel, code='typhon_heavy.script_error')
+        self.assertTrue(any('undefined_name' in note.payload['detail'] for note in notes))
 
     async def test_runaway_is_stopped_with_a_neutral_text(self):
         _, answer = await self.call(script='while True:\n    pass')
@@ -174,6 +179,27 @@ class CatalogTest(HeavyStandCase):
         values = api.get_tool_description_variable_value(('package_list', 'package_count'), TOOL, None, None)
         self.assertEqual(values['package_count'], 2)          # Pillow модуля images и щуп стенда
         self.assertIn('Pillow', values['package_list'])
+
+    async def test_description_carries_the_language_by_detail(self):
+        """Описание `run_python` (решение владельца 10.11; трассы `obsidian`/`shepherd` 09.11 — агент не знал языка и
+        искал `import`, `open`, `dir()`): полная подробность — языковой текст библиотеки целиком, остальные — выжимка
+        «импорта нет, модули здесь; open() нет — файлы через методы пакетов»."""
+        await self.catalog_ready()
+        api = importlib.import_module(f'modules.{MODULE}.public.api')
+        tool = importlib.import_module(f'modules.{MODULE}.tools.run_python')
+        language = self.module_state.LANGUAGE_PROMPT
+        self.assertIn('There is no `import`', language)
+        rendered = {}
+        for lod in (1.0, 0.0):
+            options = dataclasses.replace(TEMPLATE_ONLY, lod=lod)
+            template = self.kernel.kernel_parse_text_template_non_atomic(tool.DESCRIPTION['en'], options)
+            keys = self.kernel.kernel_get_template_data_names_non_atomic(template)
+            values = api.get_tool_description_variable_value(keys, TOOL, None, None)
+            rendered[lod] = await self.kernel.kernel_render_text_async(template, dict(values), options)
+        self.assertIn(language.strip()[:200], rendered[1.0])
+        self.assertNotIn(language.strip()[:200], rendered[0.0])
+        self.assertIn('No `import`', rendered[0.0])
+        self.assertIn('No open()', rendered[0.0])
 
 
 class ArgumentsTest(HeavyStandCase):

@@ -18,6 +18,9 @@ TEXT_INDEX = Atomic(0)
 HOST = None
 #: Каталог пакетов (`catalog.Catalog`, неизменяемый); `None` — ещё не собран (до «все модули загружены»).
 CATALOG = None
+#: Языковой текст библиотеки для модели (`lib.get_language_prompt`: что есть в языке, чего нет — «import нет, но модули
+#: здесь»); собирается с каталогом, в описание `run_python` идёт при полной подробности. `''` — ещё не собран.
+LANGUAGE_PROMPT = ''
 #: Путь к ядру файловой системы песочницы (`external_environment/chunk_core.py`).
 CORE_PATH = None
 #: Дверь шрифтов ОС (`fonts.build`: `fontgate.Gate` над актами) либо `None` — папка шрифтов этой ОС неизвестна.
@@ -34,13 +37,14 @@ SUBSCRIPTIONS = ()
 
 def reset():
     global CTX, SETTINGS, TEXTS, TEXT_INDEX, HOST, CATALOG, CORE_PATH, FONTS, PUBLIC_FUNCTIONS, TOOLS, SUBSCRIPTIONS
-    global PROVIDER_SETTINGS, PROVIDER_JOBS
+    global PROVIDER_SETTINGS, PROVIDER_JOBS, LANGUAGE_PROMPT
     CTX = None
     SETTINGS = None
     TEXTS = {}
     TEXT_INDEX = Atomic(0)
     HOST = None
     CATALOG = None
+    LANGUAGE_PROMPT = ''
     CORE_PATH = None
     FONTS = None
     PROVIDER_SETTINGS = {}
