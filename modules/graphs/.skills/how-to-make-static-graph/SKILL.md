@@ -2,14 +2,25 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: how-to-make-static-graph
-description: How to decide that a task needs a static graph of agents and program nodes, design it and launch it with static_graph (it runs in the background by itself). Use before calling static_graph or when a task splits into fixed roles that pass work to each other. Not for one task with a clear executor (create a sub-agent instead).
+description: How to decide that a task needs a static graph — a team of agents exchanging work over fixed links, with program nodes helping them — design it and launch it with static_graph (it runs in the background by itself). Use before calling static_graph or when a task splits into fixed roles that pass work to each other. Not for one task with a clear executor (create a sub-agent) and not for running a script (use a code tool).
 ---
 
 # Designing a static graph
 
-A static graph is a fixed team: agents and program nodes, each allowed to write only to its neighbours. You describe
-it once in YAML, `static_graph` builds it in its own room, sends your task in and runs it in the background; the
-graph's answer comes to you later by itself.
+A static graph is a **team of agents that exchange work with each other** over fixed links: a writer sends a draft
+to a reviewer, the reviewer sends remarks back, a fixer polishes the result, and the last one answers the graph.
+Every node may write only to the neighbours you linked it with. Program nodes (small scripts) can sit between the
+agents to count, filter or check, but they only help: **a graph always has agents, and at least two nodes**.
+
+What a graph is NOT:
+- not a way to run a script — one script, or a chain of scripts, is a code tool (`run_python`), not a graph;
+- not a way to give one task to one helper — that is a sub-agent (`create_agent`);
+- not for steps you do not know in advance — then decide as you go.
+
+A graph is worth it when the same hand-offs repeat and the participants must talk to each other several times
+(drafts and reviews go back and forth, several specialists each add their part). You describe it once in YAML,
+`static_graph` builds it in its own room, sends your task in and runs it in the background; the graph's answer comes
+to you later by itself.
 
 ## Tools you get and their limits
 
@@ -26,14 +37,16 @@ deny: []
 
 ## When a graph is worth it
 
-- Yes: the work is a repeatable pipeline with clear hand-offs — writer → reviewer → fixer; collector → analyst →
-  summary; code → checker → build. Steps that need no thinking (format, filter, count, validate) are program nodes.
-- No: one agent with a clear task does it (use `create_agent`), or the steps are unknown in advance (then you
-  decide as you go).
+- Yes: several agents pass work to each other and back — writer ⇄ reviewer → fixer; collector → analyst ⇄ critic →
+  summary; players of a game who talk to each other. Steps that need no thinking (format, filter, count, validate)
+  are program nodes between them.
+- No: one agent with a clear task does it (`create_agent`); you only need to run code (`run_python`); the steps are
+  unknown in advance. `static_graph` refuses a graph of one node or without agents.
 
 ## Checklist
 
 1. Write the steps as a list. For each: does it need judgement? → agent. Is it a fixed rule? → program node.
+   At least two nodes, at least one of them an agent.
 2. Name every node with a short word: `writer`, `review`, `count`.
 3. Draw who writes to whom. The graph itself is `{{self}}`: it receives your task and gets the final answer.
    Every graph needs a link from `{{self}}` to the first node and a link from the last node back to `{{self}}`.

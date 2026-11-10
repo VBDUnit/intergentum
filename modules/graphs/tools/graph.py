@@ -165,6 +165,10 @@ async def static_graph(graph, task=None):
     приезжает вызвавшему эскалацией, когда комната умрёт."""
     ctx = state.CTX
     me_activity = common.me()
+    try:
+        description.parse(graph)        # негодное описание — отказ сразу, а не письмом из комнаты потом
+    except GraphError as error:
+        return texts.text('refused', reason=texts.text('graph_failed', reason=error))
     arguments = (('graph', graph),) + ((('task', task),) if task else ())
     room_id = ctx.kernel_create_tool_room_atomic(me_activity.id, ToolLaunchParams(GRAPH_IO, arguments,
                                                                                   id_tail=ROOT_TAIL))
@@ -207,12 +211,16 @@ def _lod(head, nodes, sample):
 
 STATIC_GRAPH_TOOL = dict(
     name=STATIC_GRAPH,
-    description={'ru': _lod('Создать в отдельной комнате граф и запустить его в фоне: агенты и узлы-программы, у '
-                            'каждого строго свои адресаты. Тул отвечает сразу «граф запущен» — работай дальше; ответ '
+    description={'ru': _lod('Создать в отдельной комнате граф — команду агентов, которые передают работу друг другу по '
+                            'заданным связям (узлы-программы им помогают), — и запустить его в фоне. Не меньше двух '
+                            'узлов, хотя бы один агент; запустить скрипт — run_python, одна задача — create_agent. '
+                            'У каждого узла строго свои адресаты. Тул отвечает сразу «граф запущен» — работай дальше; ответ '
                             'графа (то, что узел напишет самому графу, {{{self}}}) придёт отдельным сообщением, '
                             'когда граф закончит. run_in_background не нужен.', NODES_RU, FORMAT_RU),
-                 'en': _lod('Create a graph in a separate room and run it in the background: agents and program nodes, '
-                            'each with strictly its own addressees. The tool answers at once «the graph is started» — '
+                 'en': _lod('Create a graph in a separate room — a team of agents passing work to each other over set '
+                            'links (program nodes help them) — and run it in the background. At least two nodes, at '
+                            'least one agent; to run a script use run_python, for one task create_agent. Each node has '
+                            'strictly its own addressees. The tool answers at once «the graph is started» — '
                             'keep working; the answer of the graph (what a node writes to the graph itself, {{{self}}}) '
                             'comes as a separate message when the graph finishes. No run_in_background needed.',
                             NODES_EN, FORMAT_EN)},

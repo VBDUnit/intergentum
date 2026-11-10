@@ -9,6 +9,10 @@
 `{{self}}` — сам корень графа; узнаётся только как конец связи, целиком (`"{{self}}"`), заменой, без шаблонизатора:
 тексты задач, промптов и программ не трогаются. Разбор синхронный и чистый: текст YAML дверью ядра → проверки → `Graph`.
 
+**Что такое граф** (решение владельца 10.11): несколько участников, которые передают работу друг другу по заданным
+связям, и среди них хотя бы один агент. Поэтому узлов не меньше двух и агентов не меньше одного: «граф» из одного
+скрипта — это запуск скрипта, для него есть тулы исполнения кода, а не граф.
+
 **Разобранный вид** (`view`) — словарь для авторов ролей, ключи — стабильный контракт:
 - `nodes` — узлы: `name`, `kind` (`agent` | `program`); агент — `role`, `additional_roles`, `prompt`, `task` (пустые —
   `""` / `[]`); программа — `tool`, `script`, `description` и прочие аргументы тула узла; у всех — `out`, `in` (число
@@ -26,6 +30,8 @@ SELF = '{{self}}'
 FORWARD, BACKWARD, BOTH = 'forward', 'backward', 'both'
 DIRECTIONS = (FORWARD, BACKWARD, BOTH)
 AGENT, PROGRAM, GRAPH = 'agent', 'program', 'graph'
+#: Меньше узлов — не граф (решение владельца 10.11): граф нужен, когда несколько участников передают работу друг другу.
+MIN_NODES = 2
 #: Закрытый перечень видов узлов-программ — тулы узлов модуля, из их же дескрипторов (новый вид сразу попадает в разбор
 #: и в разобранный вид).
 NODE_TOOLS = tuple(descriptor['name'] for descriptor, _body in node.TOOLS)
@@ -88,6 +94,13 @@ def parse(text):
         if kind is None and (not isinstance(roles, list) or not all(isinstance(role, str) for role in roles)):
             raise GraphError(texts.text('graph_bad_additional_roles', name=name))
         names[name] = dict(item, name=name)
+    # Граф — это несколько агентов, которые обмениваются письмами по заданным связям (решение владельца 10.11, трасса
+    # `obsidian`: агент запускал граф из одного узла-программы, чтобы прогнать скрипт). Один узел — не граф; граф без
+    # агентов — конвейер программ без того, кто думает.
+    if len(names) < MIN_NODES:
+        raise GraphError(texts.text('graph_too_few_nodes', minimum=MIN_NODES))
+    if not any(item.get('node') is None for item in names.values()):
+        raise GraphError(texts.text('graph_no_agents'))
     pairs = []
     for link in links:
         if not isinstance(link, dict) or not isinstance(link.get('between'), list) or len(link['between']) != 2:

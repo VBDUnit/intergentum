@@ -61,6 +61,18 @@ BANK = {
     # --- граф ---
     'graph_bad_yaml': {'ru': 'описание графа — не YAML: {error}', 'en': 'the graph description is not YAML: {error}'},
     'graph_no_nodes': {'ru': 'в описании нет списка nodes', 'en': 'the description has no nodes list'},
+    'graph_too_few_nodes': {'ru': 'в графе меньше {minimum} узлов. Граф — это несколько участников, которые передают '
+                                  'работу друг другу по связям (пишущий → проверяющий → правящий). Одна задача — '
+                                  'подагент (create_agent); один скрипт — тул исполнения кода (run_python), а не граф',
+                            'en': 'the graph has fewer than {minimum} nodes. A graph is several participants passing work '
+                                  'to each other over links (writer → reviewer → fixer). One task is a sub-agent '
+                                  '(create_agent); one script is a code tool (run_python), not a graph'},
+    'graph_no_agents': {'ru': 'в графе нет ни одного агента. Граф нужен, чтобы агенты обменивались работой (узлы-'
+                              'программы им помогают: считают, фильтруют, проверяют); цепочку одних скриптов запускай '
+                              'тулом исполнения кода (run_python), а не графом',
+                        'en': 'the graph has no agent. A graph is for agents exchanging work (program nodes help them: '
+                              'count, filter, check); run a chain of scripts alone with a code tool (run_python), not a '
+                              'graph'},
     'graph_bad_links': {'ru': 'links — список связей', 'en': 'links is a list of links'},
     'graph_too_many_nodes': {'ru': 'узлов больше {limit}', 'en': 'more than {limit} nodes'},
     'graph_too_many_links': {'ru': 'связей больше {limit}', 'en': 'more than {limit} links'},
