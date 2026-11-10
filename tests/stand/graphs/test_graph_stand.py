@@ -5,12 +5,15 @@
 отказ, ничего не создано; битое описание — отказ."""
 from tests.stand.graphs._support import GraphsStandCase
 
+#: Наблюдатель — агент без связей и задачи (молчит): граф обязан содержать агента и не меньше двух узлов (решение
+#: владельца 10.11); работу здесь делают узлы-программы на поддельном `calculate`.
+WATCHER = '  - name: watcher\n    prompt: "Ты наблюдатель: молчи."\n'
 GRAPH = '''
 nodes:
   - name: up
     node: script_node_python_simple
     script: "{message}!"
-links:
+''' + WATCHER + '''links:
   - between: ["{{self}}", up]
     direction: both
     description: задача и ответ
@@ -41,6 +44,7 @@ class GraphTest(GraphsStandCase):
             'nodes:\n'
             '  - name: first\n    node: script_node_python_simple\n    script: "{addresses[second]}\\n{message}+1"\n'
             '  - name: second\n    node: script_node_python_simple\n    script: "{addresses[self]}\\n{message}+2"\n'
+            + WATCHER +
             'links:\n'
             '  - between: ["{{self}}", first]\n    direction: forward\n    description: задача\n'
             '  - between: [first, second]\n    direction: forward\n    description: дальше\n'
@@ -81,6 +85,20 @@ class GraphTest(GraphsStandCase):
         node_id = self.code('tools.graph').common.parse_id(created['up'])[0]
         self.assertEqual(custom_tail(node_id), 'up')
 
+    async def test_one_node_or_no_agent_is_not_a_graph(self):
+        """Решение владельца 10.11 (трасса `obsidian`: граф из одного узла-скрипта вместо запуска скрипта): узлов не
+        меньше двух, агентов — хотя бы один; отказ объясняет, зачем граф и чем заменить."""
+        await self.grant_root('script_node_python_simple')
+        one = ('nodes:\n  - name: run\n    node: script_node_python_simple\n    script: "1"\n'
+               'links:\n  - between: ["{{self}}", run]\n    direction: both\n    description: задача\n')
+        two = one.replace('links:', '  - name: more\n    node: script_node_python_simple\n    script: "2"\nlinks:')
+        for text, word in ((one, 'run_python'), (two, 'run_python')):
+            with self.subTest(nodes=text.count('- name:')):
+                outcome = await self.tool(self.root, 'static_graph', (('graph', text),))
+                self.assertIn(word, outcome.text, outcome)
+                self.assertNotIn('room_', outcome.text, 'комната не создана')
+        self.assertFalse(self.notifications(self.kernel, code='graphs.created'))
+
     async def test_bad_description_is_refused(self):
         await self.grant_root('script_node_python_simple')
         outcome = await self.tool(self.root, 'graph_io', (('graph', 'nodes: [{name: a}, {name: a, role: x}]'),))
@@ -92,7 +110,7 @@ class GraphTest(GraphsStandCase):
         await self.call_module_async('roles', 'roles_set_tool_grant', self.root, 'create_agent',
                                      {'tool': 'create_agent', 'arguments': {'role': {'constraint': 'assert: const.true'}}},
                                      'add')
-        graph = ('nodes:\n  - name: helper\n    prompt: "Ты помощник."\n    task: "Собери факты."\n'
+        graph = ('nodes:\n  - name: helper\n    prompt: "Ты помощник."\n    task: "Собери факты."\n' + WATCHER +
                  'links:\n  - between: ["{{self}}", helper]\n    direction: both\n    description: задача и ответ\n')
         root = self.launch(self.kernel, self.root, 'graph_io', (('graph', graph),))
         ok = await self.wait_for(lambda: bool(self.notifications(self.kernel, code='graphs.created')), 10)
