@@ -290,6 +290,12 @@ body { background: var(--app-bg); }
   --own-tone-mut: hsl(var(--own-hue) 60% 88%); --own-tone: hsl(var(--own-hue) 60% 75%); --own-tone-strong: hsl(var(--own-hue) 60% 48%);
   --own-sunk: hsl(var(--own-hue) 26% 90%); --own-ink: hsl(var(--own-hue) 40% 22%); --own-ink-inv: hsl(var(--own-hue) 30% 98%);
   --focus-ring: hsl(var(--own-hue) 70% 55%); }
+/* тул — бледнее агента (владелец, 10.11.2026: агентам — насыщенный круг оттенков, тулам — холодные и слабые): те же
+   формулы с насыщенностью ~0.6 от агентной */
+[data-theme='dark'] .fv[data-nature='tool'], [data-theme='dark'] [data-tone-scope][data-nature='tool'] {
+  --own-tone-mut: hsl(var(--own-hue) 18% 20%); --own-tone: hsl(var(--own-hue) 24% 40%); --own-tone-strong: hsl(var(--own-hue) 36% 62%); }
+[data-theme='light'] .fv[data-nature='tool'], [data-theme='light'] [data-tone-scope][data-nature='tool'] {
+  --own-tone-mut: hsl(var(--own-hue) 36% 88%); --own-tone: hsl(var(--own-hue) 36% 75%); --own-tone-strong: hsl(var(--own-hue) 36% 48%); }
 [data-theme='dark'] .fv[data-nature='tool'], [data-theme='dark'] [data-tone-scope][data-nature='tool'] {
   --bg-elev: hsl(var(--own-hue) 10% 20%); --line: hsl(var(--own-hue) 8% 28%); --ink: hsl(var(--own-hue) 10% 92%);
   --ink-mut: hsl(var(--own-hue) 8% 68%); --ink-dim: hsl(var(--own-hue) 8% 50%); }
