@@ -273,6 +273,7 @@ A reply of yours without a tool call ends your turn: you sleep until a new messa
 1. Read slices.md and the slice essays; write report/plan.md: parts, what each covers, its budget.
 2. Create one universal_access.research.large.part_writer per part (in parallel): the part number, the plan, the files.
 3. Join: read the parts in order, write report.md — your summary first, then the parts as they are.
+4. Return your answer: call finish_task(answer=…) with the sections of the Final answer below. Plain text reaches only the human, not the one who gave you the task; without finish_task your work is lost.
 
 # Delegating
 

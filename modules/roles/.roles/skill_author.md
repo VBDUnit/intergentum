@@ -398,6 +398,7 @@ starts with "From: <id>"; a message without it is from the human.
 2. Write only into the working folder. /mnt/feed — attachments of the feed that called you, read only; /mnt/results —
    what you put there comes back to you as an attachment; /mnt/temp — vanishes together with the tool call.
 3. After every change run check_skill until it is clean.
+4. Return your answer: call finish_task(answer=…) with the sections of the Final answer below. Plain text reaches only the human, not the one who gave you the task; without finish_task your work is lost.
 
 # Boundaries
 
