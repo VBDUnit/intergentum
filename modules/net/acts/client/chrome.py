@@ -1,20 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Соединение «как Chrome» для HTTP-клиента: обмен на либе `chromewire` (TLS 1.3/1.2, h2 и HTTP/1.1 с отпечатком
-Chrome) в теле акта `net.http_client.*` с аргументом `wire = "chrome"` (ТЗ встройки chromewire 10.11 §2.2–2.4).
+"""Соединение «как Chrome» для HTTP-клиента: обмен на либе `microbrowsing` (TLS 1.3/1.2, h2 и HTTP/1.1 с отпечатком
+Chrome) в теле акта `net.http_client.*` с аргументом `wire = "chrome"` (ТЗ встройки microbrowsing 10.11 §2.2–2.4).
 
 Библиотека синхронная и в мир сама не ходит: всё внешнее — через двери (`ChromeDoors`), и двери — код тела акта:
 сокет и туннель прокси — общие с обычным клиентом (`core.open_socket`), случайность — `os.urandom`, часы — ОС,
 доверенные корни — ОС, докачка недостающего сертификата цепочки (AIA) — обычным клиентом `net` (решение владельца
 10.11 В4).
 
-Существо и билеты (решение владельца 10.11 В3; поставка chromewire 1.3.0): одно скачивание — одна сессия
-`chromewire` и своё новое существо вегетативной защиты; билеты возобновления TLS 1.3 — общее хранилище модуля на всю
+Существо и билеты (решение владельца 10.11 В3; поставка microbrowsing 1.3.0): одно скачивание — одна сессия
+`microbrowsing` и своё новое существо вегетативной защиты; билеты возобновления TLS 1.3 — общее хранилище модуля на всю
 жизнь процесса, поэтому повторный заход на сайт идёт по билету, как у Chrome. Соединение «как Chrome» не кладётся в
 пул простаивающих: соединение из пула несло бы существо прошлого скачивания; повторный заход дёшев и так — по
 билету.
 
-Потоки: соединение `chromewire` — «один поток за раз» (замков в либе нет). Работает с ним только поток, держащий
+Потоки: соединение `microbrowsing` — «один поток за раз» (замков в либе нет). Работает с ним только поток, держащий
 обмен (`perform`, затем `read_piece` по одному — второй `next` отвергнут, как у обычного обмена). Закрыть из другого
 потока (сторож утечек, `finish` при висящем `next`) — только сокеты дверей (`shutdown` будит читающего); саму сессию
 либы чужой поток не трогает."""
@@ -23,7 +23,7 @@ import re
 import ssl
 import time
 
-import modules.net.lib.chromewire as chromewire
+import modules.net.lib.microbrowsing as microbrowsing
 from modules.net.acts.client.core import Exchange, open_socket
 from modules.net.lib import httpwire
 from sync.base import holders_alive_sanity
@@ -80,7 +80,7 @@ class _StoreLock:
 
 def tickets(quarantine):
     """Хранилище билетов TLS 1.3 модуля (одно на процесс; живёт до выгрузки модуля)."""
-    return quarantine.get_or_add(TICKETS_KEY, lambda: chromewire.TicketStore(lock=_StoreLock()))
+    return quarantine.get_or_add(TICKETS_KEY, lambda: microbrowsing.TicketStore(lock=_StoreLock()))
 
 
 def roots(quarantine):
@@ -93,7 +93,7 @@ def roots(quarantine):
 
 
 class ChromeDoors:
-    """Двери `chromewire` в теле акта. Всё открытое — в `_open` под замком: `abort()` из любого потока закрывает его
+    """Двери `microbrowsing` в теле акта. Всё открытое — в `_open` под замком: `abort()` из любого потока закрывает его
     разом (будит читающего), открыть новое после `abort()` нельзя."""
 
     def __init__(self, hub, target, numbers, trusted, aia_target):
@@ -132,7 +132,7 @@ class ChromeDoors:
         for item in items:
             item.close()
 
-    # --- двери chromewire ---
+    # --- двери microbrowsing ---
 
     def connect(self, host, port, timeout):
         """TCP до поставщика (напрямую или туннелем `CONNECT` через прокси) — тот же путь, что у обычного клиента."""
@@ -194,7 +194,12 @@ class ChromeExchange(Exchange):
     `finish`, `close`, `response`, `done`, `numbers`), — тела актов и `stream.*` не различают их иначе как классом.
 
     `response` — голова ответа в виде `httpwire.Response` (заголовки — словарь в нижнем регистре, повторы склеены по
-    правилу `httpwire`); тело — как пришло (сжатое — сжатым: распаковка — дело потребителя)."""
+    правилу `httpwire`); тело — как пришло (сжатое — сжатым: распаковка — дело потребителя).
+
+    Запасной путь (решение владельца 10.11 В7): рукопожатие упёрлось в пробел либы (`UnsupportedError` — ключ или
+    подпись сертификата, которых она не умеет, …) — тот же запрос обычным соединением (`Exchange` целиком, с пулом);
+    `fallback` — что именно не поддержано (для оповещения оператору). Отказ по существу (сертификат не прошёл, алерт
+    сервера, обрыв, вегетативная паника) не повторяется: повтор другим TLS был бы обходом проверки."""
 
     def __init__(self, hub, method, target, numbers, pairs, doors, store, owner_module=None, owner_activity=None):
         super().__init__(hub, method, target, numbers, owner_module, owner_activity)
@@ -203,6 +208,7 @@ class ChromeExchange(Exchange):
         self.store = store
         self.session = None
         self.chrome_response = None
+        self.fallback = None
 
     def perform(self, head, body, pool):
         """Подключиться (рукопожатие «как Chrome», по билету — если есть), отправить запрос, получить голову ответа.
@@ -211,10 +217,17 @@ class ChromeExchange(Exchange):
         with self._held():
             if self.closed:
                 raise ConnectionAbortedError('обмен закрыт до отправки запроса')
-            self.session = chromewire.Session(self.doors, tickets=self.store)
+            self.session = microbrowsing.Session(self.doors, tickets=self.store)
         try:
-            connection = self.session.connect(self.target.host, self.target.port,
-                                              timeout=numbers['connect_timeout'])
+            try:
+                connection = self.session.connect(self.target.host, self.target.port,
+                                                  timeout=numbers['connect_timeout'])
+            except microbrowsing.UnsupportedError as error:
+                if self.closed:
+                    raise
+                self.fallback = error.what
+                self.session.close()                 # сокет рукопожатия либа уже закрыла
+                return Exchange.perform(self, head, body, pool)
             response = connection.request(self.method, self.target.target, self.pairs, body,
                                           timeout=numbers['timeout'])
         except OSError:
@@ -231,6 +244,8 @@ class ChromeExchange(Exchange):
         return self.response
 
     def _read_piece(self):
+        if self.fallback is not None:
+            return Exchange._read_piece(self)
         if self.done:
             return b'', True
         data = self.chrome_response.read(PIECE)
@@ -241,7 +256,9 @@ class ChromeExchange(Exchange):
 
     def finish(self, pool):
         """Конец обмена: сокеты закрываются, сессия либы — тоже (билеты остаются в хранилище модуля). → `False`:
-        в пул соединение «как Chrome» не возвращается."""
+        в пул соединение «как Chrome» не возвращается (на запасном пути — как у обычного обмена)."""
+        if self.fallback is not None:
+            return Exchange.finish(self, pool)
         with self._held():
             if self.closed:
                 return False
@@ -253,9 +270,9 @@ class ChromeExchange(Exchange):
         return False
 
     def close(self):
-        """Закрыть из любого потока: только сокеты дверей (будит читающего); сессию либы чужой поток не трогает."""
-        with self._held():
-            self.closed = True
+        """Закрыть из любого потока: только сокеты (дверей и запасного пути; будит читающего); сессию либы чужой
+        поток не трогает."""
+        Exchange.close(self)
         self.doors.abort()
 
     force_close = close

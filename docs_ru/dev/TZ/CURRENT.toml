@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # net: chromewire 1.4.0 (r9)
+area = "modules"                                  # net/download: либа chromewire → microbrowsing
 tz = "plan/TZ_chromewire_integration_2026-11-10.md"

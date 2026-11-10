@@ -12,18 +12,16 @@
 `ConnectionResetError`), `fail_at` (обрыв, когда позиция дошла до этого места; срабатывает один раз),
 `wrong_start` (206 с чужим началом `Content-Range`), `need_cookie` (без этой подстроки в `Cookie` — 403); у `status`
 и `redirect` — тоже `headers` (и `data` у `status`). `LOG` — запросы (метод, адрес, заголовки); `WIRES` — аргумент
-`wire` каждого запроса; `HELD` — порция ждёт. Публичная `net_chrome_version` — `CHROME_VERSION`.
+`wire` каждого запроса; `HELD` — порция ждёт.
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 from kernel.acts import ActArgument
-from kernel.modules import FUNCTION_ATOMIC
 from sync.async_floor import AsyncManualResetEvent
 
 SERVER = {}
 LOG = []
 WIRES = []
-CHROME_VERSION = [156]
 HELD = []
 GATE = []
 #: Квант ожидания удержанной порции, секунды (опрос «отпустили ли»).
@@ -40,7 +38,6 @@ def reset():
     SERVER.clear()
     LOG.clear()
     WIRES.clear()
-    CHROME_VERSION[:] = [156]
     HELD.clear()
     GATE[:] = [AsyncManualResetEvent(name='fake_net.hold')]
 
@@ -146,20 +143,13 @@ ACTS = (
 )
 
 
-def net_chrome_version():
-    return CHROME_VERSION[0]
-
-
 def init(ctx):
     reset()
     for name, body, arguments in ACTS:
         ctx.kernel_register_act_atomic(name, body, CATEGORIES, arguments, 'async', 'fake: ' + name)
-    ctx.kernel_register_public_function_atomic('net_chrome_version', net_chrome_version, 'fake: версия Chrome',
-                                               FUNCTION_ATOMIC)
 
 
 def unload(ctx):
-    ctx.kernel_unregister_public_function_atomic('net_chrome_version')
     for name, _, _ in reversed(ACTS):
         ctx.kernel_delete_act_atomic(name)
 

@@ -7,7 +7,7 @@
 Клиент `net` переадресации не проходит и тело не распаковывает (арх net §10): переадресации — здесь, до
 `[http].max_redirects`, только на `http(s)`. Модуль скачивания говорит, как браузер (решения владельца 09.11,
 `browser.py`): просит сжатие `gzip, deflate, br` и **распаковывает сам, потоком** (`zlib` stdlib; `br` — копия
-распаковщика brotli либы `chromewire` в `lib/`, решение владельца 10.11 В6): распакованное отдаётся порциями не больше
+распаковщика brotli либы `microbrowsing` в `lib/`, решение владельца 10.11 В6): распакованное отдаётся порциями не больше
 `DECODED_PIECE` — бомба не раздувает память, а потолки вызывающих (`max_bytes` у ответа) считают распакованные байты.
 Не распаковывается (тело — как прислано, способ сжатия — сведение `Stream.encodings`, решение владельца 06.11:
 распаковывает читающий эффектором):
@@ -15,7 +15,7 @@
 - сжатый файл, отданный со сжатием передачи того же рода (`.gz`, `.tgz`, тип `application/gzip`): правило браузеров —
   иначе `.tar.gz` сохранился бы `.tar`.
 Запросы диапазона (докачка) и сведения (`HEAD`) просят тело как есть (`identity`, как Chrome): смещение и размер — в
-байтах самого файла. Соединение — `[browser].connection` (аргумент `wire` актов `net`: `chrome` — «как Chrome»).
+байтах самого файла. Соединение — всегда «как Chrome» (аргумент `wire = chrome` актов `net`; `browser.WIRE`).
 Модуль файлов знать не нужно: это сеть. Имя файла сервера и сведения — чужие данные, они
 чистятся (`urls.clean_name`)."""
 import dataclasses
@@ -26,7 +26,7 @@ import zlib
 from kernel.acts.errors import TalonError
 from modules.download import browser, state, texts, urls
 from modules.download.common import Refusal, act
-from modules.download.lib.chromewire import BrotliDecompressor, BrotliError
+from modules.download.lib.microbrowsing import BrotliDecompressor, BrotliError
 
 REQUEST = 'net.http_client.request'
 STREAM_BEGIN = 'net.http_client.stream.begin'
@@ -41,7 +41,7 @@ IDENTITY = 'identity'
 #: Сжатие передачи, которое модуль просит и распаковывает сам (`zlib`); `x-gzip` — старое имя `gzip` (RFC 9110 §8.4.1.3).
 GZIP_NAMES = ('gzip', 'x-gzip')
 DEFLATE = 'deflate'
-#: brotli (RFC 7932): Chrome просит его; распаковка — копией распаковщика `lib/chromewire`.
+#: brotli (RFC 7932): Chrome просит его; распаковка — копией распаковщика `lib/microbrowsing`.
 BROTLI = 'br'
 #: Тело, которое само — сжатый файл: сжатие передачи того же рода не снимается (правило браузеров).
 COMPRESSED_FILE_TYPES = ('application/gzip', 'application/x-gzip', 'application/x-gunzip', 'application/gzip-compressed',
@@ -404,7 +404,7 @@ async def open_stream(url, extra_headers=None, browsing=None):
         _check_hop(url, hop)
         headers = _headers(url, first, hop, browsing, extra_headers)
         value = (await act(STREAM_BEGIN).run_async('GET', url, headers, b'', timeout, connect, None,
-                                                   state.SETTINGS.browser.connection)).value
+                                                   browser.WIRE)).value
         stream = Stream(value['talon'], int(value['status']), Head(dict(value['headers'])), url)
         _remember(url, stream.head)
         if stream.status not in REDIRECTS:
@@ -424,7 +424,7 @@ async def _head(url, browsing=None):
         _check_hop(url, hop)
         headers = _headers(url, first, hop, browsing, None, as_is=True)
         value = (await act(REQUEST).run_async('HEAD', url, headers, b'', timeout, connect, None,
-                                               state.SETTINGS.browser.connection)).value
+                                               browser.WIRE)).value
         status, head = int(value['status']), Head(dict(value['headers']))
         _remember(url, head)
         if status not in REDIRECTS:
