@@ -8,6 +8,7 @@ from sync.collections_concurrent import ConcurrentDict
 CTX = None
 SETTINGS = None
 ACTS = ()
+FUNCTIONS = ()
 TOOLS = ()
 SUBSCRIPTIONS = ()
 #: Когда последний раз оповещали о давлении на потолок слушателя: (адрес, порт) → грубые монотонные секунды.
@@ -15,10 +16,11 @@ LIMIT_NOTICES = ConcurrentDict('net.limit_notices')
 
 
 def reset():
-    global CTX, SETTINGS, ACTS, TOOLS, SUBSCRIPTIONS, LIMIT_NOTICES
+    global CTX, SETTINGS, ACTS, FUNCTIONS, TOOLS, SUBSCRIPTIONS, LIMIT_NOTICES
     CTX = None
     SETTINGS = None
     ACTS = ()
+    FUNCTIONS = ()
     TOOLS = ()
     SUBSCRIPTIONS = ()
     LIMIT_NOTICES = ConcurrentDict('net.limit_notices')

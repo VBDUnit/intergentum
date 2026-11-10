@@ -47,15 +47,21 @@ def parse_fields(lines):
         value = value.strip(b' \t')
         if set(value) & (CONTROL - {9}):
             raise FieldError('управляющий символ в значении заголовка')
-        text_name = name.decode('ascii').lower()
-        text_value = value.decode('latin-1')
-        raw.append((name.decode('ascii'), text_value))
-        if text_name in headers:
-            separator = '\n' if text_name == 'set-cookie' else ', '
-            headers[text_name] = headers[text_name] + separator + text_value
+        raw.append((name.decode('ascii'), value.decode('latin-1')))
+    return merge_fields(raw), tuple(raw)
+
+
+def merge_fields(pairs):
+    """Пары «имя → значение» → словарь: имена в нижнем регистре, повторы склеены через «, », `set-cookie` — через
+    перевод строки (правило — в шапке модуля). Общий для разбора головы и для ответов, пришедших парами (h2)."""
+    headers = {}
+    for name, value in pairs:
+        name = name.lower()
+        if name in headers:
+            headers[name] = headers[name] + ('\n' if name == 'set-cookie' else ', ') + value
         else:
-            headers[text_name] = text_value
-    return headers, tuple(raw)
+            headers[name] = value
+    return headers
 
 
 def build_fields(headers):

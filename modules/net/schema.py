@@ -34,6 +34,7 @@ class ClientSettings:
     stale_retries: int = 1
     tls_ciphers: str = CHROME_CIPHERS
     tls_alpn: list[str] = dataclasses.field(default_factory=lambda: ['http/1.1'])
+    wire: str = 'stdlib'
 
 
 @dataclasses.dataclass
@@ -71,7 +72,8 @@ class NetSettings:
                 'stale_retries': int(client.stale_retries), 'max_body': int(limits.max_body_mb) * 1024 * 1024,
                 'max_line': int(limits.max_request_line_kb) * 1024, 'max_header': int(limits.max_header_kb) * 1024,
                 'max_ws_message': int(limits.max_ws_message_mb) * 1024 * 1024,
-                'tls_ciphers': str(client.tls_ciphers), 'tls_alpn': tuple(str(item) for item in client.tls_alpn)}
+                'tls_ciphers': str(client.tls_ciphers), 'tls_alpn': tuple(str(item) for item in client.tls_alpn),
+                'wire': str(client.wire)}
 
 
 def check(settings):
