@@ -1181,6 +1181,54 @@ def set_item(serotonin, container, key, value):
     _type_error("'%s' object does not support item assignment" % type_name(container))
 
 
+def _нет_удаления(container):
+    # текст общий с TyphonHeavy
+    _type_error("'%s' object doesn't support item deletion" % type_name(container))
+
+
+def _плата_за_хвост(serotonin, хвост):
+    """Удаление из середины списка сдвигает хвост: работа ∝ его длине, платим до сдвига."""
+    serotonin.stress(1)
+    serotonin.stress_magnitude(хвост, _ЭЛЕМЕНТЫ_БИТ)
+    serotonin.stress(хвост)
+
+
+def del_item(serotonin, container, key):
+    """`del container[key]`. Список — по индексу (ошибки те же, что у чтения), с платой за
+    сдвиг хвоста; словарь — как `pop` (нет ключа — `key not found`); прочее не удаляется."""
+    serotonin.stress(1)                        # пол: плата за сам шаг — до разбора индекса
+    if isinstance(container, list):
+        idx = _norm_index(key, len(container))
+        _плата_за_хвост(serotonin, len(container) - idx)    # вынутый и хвост за ним
+        del container[idx]
+        return
+    if isinstance(container, ddict.TyphonDict):
+        check_dict_key(serotonin, key)
+        found, _ = ddict.pop(container, key)  # сдвиг пар оплачивает сам словарь
+        if not found:
+            raise _err(ErrorKind.KEY, "key not found")
+        return
+    _нет_удаления(container)
+
+
+def del_slice(serotonin, seq, start, stop, step):
+    """`del seq[start:stop:step]` — только список. Границы проверяются как у чтения среза;
+    оплачиваются вырезаемое и хвост от нижней позиции — до удаления."""
+    serotonin.stress(1)
+    if not isinstance(seq, list):
+        _нет_удаления(seq)
+    for val in (start, stop, step):
+        if val is not None and (isinstance(val, bool) or not isinstance(val, int)):
+            _type_error("slice indices must be integers or None, not '%s'" % type_name(val))
+    if step == 0:
+        _err_value("slice step cannot be zero")
+    sl = slice(start, stop, step)
+    позиции = range(*sl.indices(len(seq)))
+    if len(позиции):
+        _плата_за_хвост(serotonin, len(seq) - min(позиции[0], позиции[-1]))
+    del seq[sl]
+
+
 def get_slice(serotonin, seq, start, stop, step):
     if not isinstance(seq, (list, tuple, str, bytes)):
         _type_error("'%s' object is not subscriptable" % type_name(seq))

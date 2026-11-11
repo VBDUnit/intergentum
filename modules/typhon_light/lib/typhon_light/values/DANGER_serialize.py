@@ -110,8 +110,8 @@ def pack(serotonin, value):
 
     Сохраняет топологию: списки/словари/кортежи/множества запоминаем по тождеству объекта (это тот же самый
     объект, а не просто равный) и второй раз не записываем — ставим ссылку на уже выданный номер.
-    Скаляры (число, строка и т.п.) пишем каждый раз заново: они неизменяемы, и «тот же или равный»
-    для них неразличимо. Чужой тип (функция, frozenset, bytearray и пр.) → отказ.
+    Строки и байты — так же, по тождеству: одна строка-источник у многих совпадений едет один раз.
+    Прочие скаляры (числа и т.п.) пишем каждый раз заново: они короткие. Чужой тип (функция, frozenset, bytearray и пр.) → отказ.
 
     Сборка таблицы — циклом со своим списком работы: глубокая вложенность не переполнит стек.
     """
@@ -133,8 +133,21 @@ def pack(serotonin, value):
             order.append(obj)
             worklist.append(num)               # детей обойдём позже, не рекурсией
             return num
+        if t is str or t is bytes:
+            # Строку и байты тоже пишем ОДИН раз на объект: сто совпадений `finditer` несут одну
+            # и ту же строку-источник, и без этого кадр вырастал в сто её копий (письмо модуля
+            # поиска по файлам). Тождество объекта — как у контейнеров; распаковка отдаёт один
+            # объект на все ссылки, а неизменяемому это ничего не меняет.
+            key = id(obj)
+            existing = container_index.get(key)
+            if existing is not None:
+                return existing
+            num = len(order)
+            container_index[key] = num
+            order.append(obj)
+            return num
         # скаляр: проверяем допустимость типа и заводим новый номер
-        if obj is None or t is bool or t is int or t is float or t is str or t is bytes or t is decimal.Decimal:
+        if obj is None or t is bool or t is int or t is float or t is decimal.Decimal:
             num = len(order)
             order.append(obj)
             return num

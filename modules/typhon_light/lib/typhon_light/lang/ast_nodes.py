@@ -87,6 +87,11 @@ class Global(Node):
     присваивание внутри процедуры пишет в модульную переменную."""
     _fields = ("names",)
 
+class Delete(Node):
+    """`del a, b[i], c[1:2]` — удалить имена, элементы и срезы. Цели — список узлов
+    (Name / Subscript / Attribute / Tuple / List), по порядку слева направо."""
+    _fields = ("targets",)
+
 class Break(Node):
     _fields = ()
 

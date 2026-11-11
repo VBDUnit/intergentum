@@ -184,13 +184,15 @@ def from_typhon(serotonin, value, level=0, memo=None):
     if t is float:
         serotonin.stress(depth_cost(level))
         return value
-    if t is str:
+    if t is str or t is bytes:
+        # Неизменяемый лист отдаётся как есть. Тот же объект второй раз — ребро, а не новая
+        # плата за длину: `[s] * 1000` не копирует строку ни здесь, ни при перевозке.
         serotonin.stress(depth_cost(level))
-        if value:
-            serotonin.stress(len(value))
-        return value
-    if t is bytes:                                     # неизменяемый лист-значение, как строка (без memo)
-        serotonin.stress(depth_cost(level))
+        key = id(value)
+        if key in memo:
+            serotonin.stress(1)                        # ребро к уже выданной строке
+            return value
+        memo[key] = value
         if value:
             serotonin.stress(len(value))
         return value

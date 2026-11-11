@@ -4,7 +4,7 @@
 # No wording names the protection mechanism, its counters or ceilings (arch II.3.3).
 
 [templates]
-reminder = "{Reminder|Keep in mind|Note}: {everything is forbidden here except|here everything is forbidden except} values, if/for/while, comprehensions, f-strings, top-level `def` called by name, built-in functions, `math`, `tre`, `print`, `exit(value)`."
+reminder = "{Reminder|Keep in mind|Note}: {everything is forbidden here except|here everything is forbidden except} values, if/for/while, comprehensions, f-strings, top-level `def` called by name, `del`, built-in functions, `math`, `tre`, `print`, `exit(value)`."
 stopped = "{The script was stopped|Execution was interrupted}: too much work, too much data or too long a run. {Simplify the algorithm or reduce the input data|Cut the number of steps or the amount of data}."
 internal = "{Internal execution error|The executor failed}: no result was produced. The script itself is not at fault."
 regex_syntax_hint = "{The pattern itself seems to be wrong|The pattern is malformed}: it can be checked on its own with the re_check_syntax tool."

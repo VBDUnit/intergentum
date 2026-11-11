@@ -139,6 +139,7 @@ operators       + - * / // % **, comparisons, and / or / not, in / not in
                 chained comparisons:  0 < x < 10
                 walrus:  if (n := len(xs)) > 3:
                 slicing:  s[1:5], s[::-1], s[::2]
+del             del x, del xs[i], del xs[i:j], del d[k]
 comprehensions  [f(x) for x in xs if cond], and the dict/set forms, nested
 f-strings       f"{x}", f"{x:>10}", f"{x!r}", f"{x:05d}", f"{x:,}"
 methods         every method of the built-in types, as in Python
@@ -358,6 +359,10 @@ loops are far cheaper than nested ones.
 **Size costs too.** Long strings, big collections and huge integers cost in proportion to
 their size \u2014 sometimes more. `10 ** 100000` stops while its size is being estimated, before
 any memory is allocated.
+
+**Taking from the front of a list.** `xs.pop(0)` and `xs.insert(0, x)` move every element
+after that place and pay for each one, so draining a long list from the front costs the
+square of its length. Walk it with an index, or take from the end with `xs.pop()`.
 
 **An error ends the run, and nothing spent comes back.** Trying a method to see whether it
 exists costs you the whole run up to that point. Read the lists above instead of probing.

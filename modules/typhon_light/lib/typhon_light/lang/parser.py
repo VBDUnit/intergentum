@@ -141,9 +141,6 @@ _ABSENT_CONSTRUCTS = {
     "assert": ("assert",
                "`assert` is blocked here: it exists to raise an exception, and exceptions are "
                "blocked too. Check the condition with `if`"),
-    "del": ("del",
-            "deleting names is blocked here. Use `pop` to remove a dict entry or a list "
-            "item; the name itself stays alive until the run ends"),
 }
 
 # Конструкции, которые ловятся не по ключевому слову, а по форме записи.
@@ -377,7 +374,58 @@ class _Parser:
             return self._parse_return()
         if self._at_name("global"):
             return self._parse_global()
+        if self._at_name("del") and self._начинает_del():
+            return self._parse_del()
         return self._parse_expr_or_assign()
+
+    def _начинает_del(self):
+        """`del` — оператор, если за ним идёт что-то, что может начинать цель (имя, литерал,
+        скобка, `*`, унарный знак). Обычным именем `del` остаётся там, где за ним присваивание,
+        точка или конец выражения (`del = 7`, `del`), — как было до появления оператора."""
+        nxt = self._peek(1)
+        if nxt.type == Tok.NAME:
+            return nxt.value not in _CONTINUES_EXPRESSION
+        if nxt.type in (Tok.NUMBER, Tok.STRING, Tok.BYTES, Tok.FSTRING):
+            return True                                  # `del 1` — отказ разбора с текстом Python
+        if nxt.type == Tok.OP:
+            return not (nxt.value in _AUG_OPS
+                        or nxt.value in ("=", ".", ")", "]", "}", ",", ";", ":"))
+        return False
+
+    def _parse_del(self):
+        """`del цель, цель, …` — как в Python: висячая запятая, `del (a, b)`, `del [a, b]`."""
+        p = self._advance().position                     # 'del'
+        if self._at_type(Tok.NEWLINE) or self._at_type(Tok.ENDMARKER) or self._at_op(";"):
+            self._error("invalid syntax", p)
+        цели = self._parse_testlist()
+        # `del a, b` — список целей. Кортеж в скобках (`del (a, b)`) удаляет то же самое в том
+        # же порядке, поэтому разворачивается так же.
+        if isinstance(цели, ast.Tuple):
+            список = list(цели.elts)
+        else:
+            список = [цели]
+        for цель in список:
+            self._check_del_target(цель)
+        return self._new(ast.Delete, список, pos=p)
+
+    def _check_del_target(self, node):
+        """Цель `del`: имя, элемент, срез, атрибут или кортеж/список из них. Тексты отказов —
+        питоновские."""
+        if isinstance(node, (ast.Name, ast.Subscript, ast.Attribute)):
+            return
+        if isinstance(node, (ast.Tuple, ast.List)):
+            for e in node.elts:
+                self._check_del_target(e)
+            return
+        if isinstance(node, ast.Starred):
+            self._error("cannot delete starred", node.pos)
+        if isinstance(node, ast.Const):
+            self._error("cannot delete %r" % (node.value,), node.pos)    # None / True / False
+        if isinstance(node, (ast.Num, ast.Str, ast.Bytes, ast.FString)):
+            self._error("cannot delete literal", node.pos)
+        if isinstance(node, ast.Call):
+            self._error("cannot delete function call", node.pos)
+        self._error("cannot delete expression", node.pos)
 
     def _parse_return(self):
         """`return` с выражением или без.
