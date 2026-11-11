@@ -39,7 +39,7 @@
 | fontgate | typhon_heavy | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | milieu_fs | typhon_heavy | 0.8.1 | поставка TyphonHeavy 0.8.1 (06.11.2026), папка facades/ | ready | да |  |
 | typhon_heavy | typhon_heavy | 0.9.0 | поставка TyphonHeavy 0.9.0 (10.11.2026): файлы скрипта по флагу, with, import | ready | да |  |
-| typhon_light | typhon_light | 0.6.6 | поставка TyphonLight 0.6.6 (21.10.2026) | ready | да |  |
+| typhon_light | typhon_light | 0.6.8 | поставка TyphonLight 0.6.8 (11.11.2026): del | ready | да |  |
 | html_to_md | universal_access | 0.5.0 | поставка html_to_md 0.5.0, 06.11 (Result.redirect_url — адрес переадресации) |  | да |  |
 | microaudio | video_audio | 1.4.0 | поставка microaudio 1.4.0 (одно имя, probe → AudioInfo), 05.11; пометка внешней среды у host_default — хозяин | ready | да |  |
 | microimg | video_audio | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |
