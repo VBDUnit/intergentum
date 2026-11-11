@@ -446,24 +446,34 @@ class Create:
         return "create(%r, as_=%r)" % (self.type_name, self.alias)
 
 
-def create(type_name, as_=None):
+def create(type_name, as_=None, facade=None):
     """Инструкция создать экземпляр типа и отдать скрипту под именем `as_`.
 
         typhon_heavy.run(code, serotonin, values=[
             create("PillowFacade", as_="Image"),
             create("PillowFacade", as_="PIL"),     # несколько псевдонимов — норма
+            create("Font", as_="f", facade="docs"),   # тип одного имени у двух фасадов
         ])
 
     Без `as_` именем становится само имя типа.
+
+    `facade` (0.11.0) — имя фасада, чей это тип. Нужно, только когда тип с таким именем класса
+    есть у нескольких фасадов, выданных прогону: без него это ошибка настройки (`host_setup`).
+    Едет ключом «фасад/тип» — тем же, по которому тип записан в реестре.
 
     ⚠ «Не назвали» и «назвали мусором» — разные вещи. `as_=None` и `as_=""` означают первое
     и дают имя типа; любое другое не-строковое значение отвергается. Раньше здесь стояло
     `as_ or type_name`, и пустой список молча превращался в имя типа — то есть явная ошибка
     вызывающего проходила незамеченной.
     """
+    if facade is not None and (not isinstance(facade, str) or not facade or "/" in facade):
+        raise ValueError("facade — имя фасада, непустая строка без '/'")
+    if not isinstance(type_name, str) or not type_name or "/" in type_name:
+        raise ValueError("имя типа должно быть непустой строкой без '/'")
     if as_ is not None and not isinstance(as_, str):
         raise ValueError("псевдоним должен быть строкой")
-    return Create(type_name, as_ or type_name)
+    ключ = type_name if facade is None else "%s/%s" % (facade, type_name)
+    return Create(ключ, as_ or type_name)
 
 
 def _разобрать_значения(values, inputs):
@@ -636,7 +646,7 @@ _УМОЛЧАНИЯ = {
     "cortisol_cap": None, "facade_module": None, "core_module": None, "fs_rules": None,
     "fs_base": None, "deny_symlinks": True, "deny_multilink": True,
     "on_core_request": None, "timeout": None, "run_in_current_process": False,
-    "script_files": False,
+    "script_files": False, "allow_del": True,
 }
 
 
@@ -675,7 +685,8 @@ def _подготовить(поля, on_output=None):
         core_module=поля["core_module"], fs_rules=поля["fs_rules"],
         fs_base=поля["fs_base"], on_core_request=поля["on_core_request"],
         run_in_current_process=поля["run_in_current_process"], timeout=поля["timeout"],
-        on_output=on_output, script_files=поля["script_files"])
+        on_output=on_output, script_files=поля["script_files"],
+        allow_del=поля["allow_del"])
     входы, создания = _разобрать_значения(поля["values"], поля["inputs"])
     параметры = _собрать_параметры(поля["multiplier"], поля["cortisol_cap"], пути,
                                    поля["run_in_current_process"])
@@ -685,7 +696,10 @@ def _подготовить(поля, on_output=None):
     if поля["script_files"]:
         # Едет в кадре только включённым: выключенный флаг — прежний кадр байт в байт.
         параметры["script_files"] = True
-    запас = _умножить_запас(поля["serotonin"], поля["multiplier"])
+    if not поля["allow_del"]:
+        # Едет только ВЫКЛЮЧЕННЫМ: по умолчанию `del` есть, и кадр по умолчанию — прежний.
+        параметры["allow_del"] = False
+    запас =_умножить_запас(поля["serotonin"], поля["multiplier"])
     check_serotonin_transportable(запас)
     return запас, входы, создания, параметры
 
@@ -719,7 +733,7 @@ def run(source, serotonin=None, inputs=None, DANGER_run_in_current_process=False
         values=None, multiplier=None, cortisol_cap=None, facade_module=None,
         core_module=None, fs_rules=None, fs_base=None,
         deny_symlinks=True, deny_multilink=True, on_core_request=None, timeout=None,
-        script_files=False):
+        script_files=False, allow_del=True):
     """Запустить исходник Typhon. По умолчанию — в ОТДЕЛЬНОМ процессе (рубеж изоляции).
 
     `serotonin` — запас (целое от 0 до 2³²−1); `inputs` — словарь входных данных;
@@ -729,6 +743,7 @@ def run(source, serotonin=None, inputs=None, DANGER_run_in_current_process=False
     `facade_module` — путь к файлу с фасадами (воркер загрузит его сам);
     `script_files=True` — у скрипта есть `open` и модуль `os`, в пределах правил прогона;
     только вместе с `core_module`, `fs_rules`, `fs_base`;
+    `allow_del=False` — убрать у скрипта инструкцию `del` (по умолчанию она есть);
     `DANGER_run_in_current_process=True` — гнать в текущем процессе, без изоляции.
 
     Вместо россыпи можно передать один `TyphonHeavyRunParameters`. Проверка у обоих путей
@@ -739,7 +754,8 @@ def run(source, serotonin=None, inputs=None, DANGER_run_in_current_process=False
         cortisol_cap=cortisol_cap, facade_module=facade_module, core_module=core_module,
         fs_rules=fs_rules, fs_base=fs_base, deny_symlinks=deny_symlinks,
         deny_multilink=deny_multilink, on_core_request=on_core_request, timeout=timeout,
-        run_in_current_process=DANGER_run_in_current_process, script_files=script_files))
+        run_in_current_process=DANGER_run_in_current_process, script_files=script_files,
+        allow_del=allow_del))
     запас, входы, создания, параметры = _подготовить(поля)
     if поля["run_in_current_process"]:
         # Внутрипроцессный путь цикла не трогает — сторож здесь не нужен.
@@ -754,7 +770,8 @@ def run(source, serotonin=None, inputs=None, DANGER_run_in_current_process=False
 async def run_async(source, serotonin=None, inputs=None, values=None, multiplier=None,
                     cortisol_cap=None, facade_module=None, core_module=None,
                     fs_rules=None, fs_base=None, deny_symlinks=True, deny_multilink=True,
-                    on_core_request=None, timeout=None, on_output=None, script_files=False):
+                    on_core_request=None, timeout=None, on_output=None, script_files=False,
+                    allow_del=True):
     """Асинхронный запуск в отдельном процессе. Принимает те же параметры, что `run`, и
     объект `TyphonHeavyRunParameters`.
 
@@ -780,7 +797,7 @@ async def run_async(source, serotonin=None, inputs=None, values=None, multiplier
         cortisol_cap=cortisol_cap, facade_module=facade_module, core_module=core_module,
         fs_rules=fs_rules, fs_base=fs_base, deny_symlinks=deny_symlinks,
         deny_multilink=deny_multilink, on_core_request=on_core_request, timeout=timeout,
-        run_in_current_process=False, script_files=script_files))
+        run_in_current_process=False, script_files=script_files, allow_del=allow_del))
     if поля["run_in_current_process"]:
         raise ValueError(
             "run_async: запуск в текущем процессе не имеет смысла в асинхронном вызове — "
@@ -839,7 +856,8 @@ def get_language_prompt(params=None):
 
     `params` (0.9.0) — ТЕ ЖЕ параметры, что у запуска: `TyphonHeavyRunParameters` или словарь
     тех же полей. Из них берётся `script_files`: описание прогона с файлами говорит про
-    `open`, `os` и раздел FILES, без них — «no open()». Одно поле одного объекта, поэтому
+    `open`, `os` и раздел FILES, без них — «no open()». И `allow_del` (0.10.0): строка `del`
+    в «WHAT IS THERE» есть, только если `del` у прогона есть. Одно поле одного объекта, поэтому
     описание и прогон разойтись не могут. Без параметров — как прогон без файлов.
 
     ⚠ **Списки собираются из тех же белых списков, по которым язык решает, что существует**

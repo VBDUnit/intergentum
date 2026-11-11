@@ -150,6 +150,21 @@ class _NameWalker:
                 self.walk(tgt, True, deeper)        # a[i] += / a.b += : value/index — чтения (ниже)
             return
 
+        if t == "Delete":                   # del x, a[i], o.attr (0.10.0)
+            # `del x` требует, чтобы x был, — чтение; и делает x локальной в функции — запись.
+            # Как у `x += ...`. Цели-индексы и атрибуты — как цели присваивания.
+            цели = list(node.targets)
+            while цели:
+                tgt = цели.pop()
+                if isinstance(tgt, ast.Name):
+                    self.reads.add(tgt.id)
+                    self.assigns.add(tgt.id)
+                elif isinstance(tgt, (ast.Tuple, ast.List)):
+                    цели.extend(tgt.elts)
+                else:
+                    self.walk(tgt, True, deeper)
+            return
+
         if t == "For":                      # for target in iter: ...
             self.walk(node.iter, False, deeper)
             self.walk(node.target, True, deeper)
@@ -281,7 +296,8 @@ class _NameWalker:
             arg = call.args[0]
             if isinstance(arg, ast.Str):
                 try:
-                    sub = parse(self.serotonin, tokenize(self.serotonin, arg.value))
+                    sub = parse(self.serotonin, tokenize(self.serotonin, arg.value),
+                                allow_del=True)
                 except TyphonError as e:
                     # Ловим ТОЛЬКО то, ради чего блок написан: кривой код внутри строки.
                     # Всё остальное обязано лететь вверх — прежде всего ВЫГОРАНИЕ: оно
@@ -384,7 +400,9 @@ def _analyze_to_runresult(source, serotonin_amount):
     from .evaluator import RunResult
     serotonin = Serotonin(serotonin_amount)
     try:
-        module = parse(serotonin, tokenize(serotonin, source))
+        # ⚠ Анализ разбирает с `del` (0.10.0): он не знает параметров запуска, а с флагом по
+        # умолчанию включённым скрипт с `del` законен. Выключенный флаг отвергнет его `run`.
+        module = parse(serotonin, tokenize(serotonin, source), allow_del=True)
         (reads, assigns, free, dyn, члены, дин_члены,
          функции, локальные) = analyze_names(serotonin, module)
         value = {"reads": sorted(reads), "assigns": sorted(assigns),

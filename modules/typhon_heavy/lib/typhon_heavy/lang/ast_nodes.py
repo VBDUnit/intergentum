@@ -94,6 +94,17 @@ class Global(Node):
     присваивание внутри процедуры пишет в модульную переменную."""
     _fields = ("names",)
 
+
+class Delete(Node):
+    """`del цель, цель2` (0.10.0, флаг запуска `allow_del`).
+
+    `targets` — список целей в порядке записи: Name, Subscript (индекс или срез), Attribute,
+    либо Tuple/List из таких же (`del (a, b)`, `del [a, b]` — как в Python). Удаляются слева
+    направо; ошибка на второй цели оставляет первую удалённой — как в Python.
+    """
+    _fields = ("targets",)
+
+
 class ExprStmt(Node):
     _fields = ("value",)           # выражение как инструкция
 

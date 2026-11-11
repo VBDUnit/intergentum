@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-# Смоук: агент сам пишет скрипты run_python (Word, Excel, PowerPoint, картинка, текстовый файл — пакеты Documents и
-# Pillow, файлы из скрипта) и строки run_shell_command (convert, qrencode), как это делает модель; файлы ложатся в
-# рабочую папку копии. Решение владельца 10.11: проверить TyphonHeavy, SafeShell и картинки сквозным прогоном.
+# Смоук: агент сам пишет скрипты run_python (Word из markdown, Excel с правкой, PowerPoint, pdf с чтением, картинка с
+# кириллицей, анимация, файлы из скрипта — пакеты Documents и Pillow) и строки run_shell_command (convert, identify,
+# qrencode, zbarimg), как это делает модель (трассы obsidian и shepherd 09.11); файлы ложатся в рабочую папку копии.
+# Решения владельца 10.11 и 11.11: проверить TyphonHeavy, SafeShell, документы и картинки сквозным прогоном.
 name = "office_and_images"
 title = "Office documents and pictures through run_python and run_shell_command"
 timeout_sec = 600
@@ -12,5 +13,6 @@ kind = "agent"
 role = "worker"
 
 [expect]
-files = ["smoke.docx", "smoke.xlsx", "smoke.pptx", "smoke_py.png", "notes.txt", "smoke_shell.png", "qr.png"]
+files = ["readme.md", "readme_py.docx", "smoke.xlsx", "smoke.pptx", "smoke.pdf", "label.png", "orbit.gif",
+         "thumb.jpg", "smoke_shell.png", "qr.png"]
 last_answer_contains = "SMOKE DONE"

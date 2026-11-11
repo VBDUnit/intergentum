@@ -13,8 +13,8 @@ description: How to work with audio and video here — facts first, then a story
   `video-audio-synthesis`): facts, storyboard, frames, subtitles, sound extraction, spectrogram, cutting, gain,
   filters, silence, measuring and comparing. Inputs — attachments or a `path`; results — attachments or a `dest` file;
   paths — the working folder or virtual media. Lengths and sizes are capped by the module's limits.
-- `run_python` with `packages:` from PyAV, OpenCV, Pydub — scripts over the same libraries (imitations: read
-  `describe_package` first).
+- `run_python` with `packages:` from PyAV, OpenCV, Pydub — scripts over the same libraries; in a package everything
+  is forbidden except what its description lists (`describe_package`).
 - `run_shell_command` with `commands:` from ffmpeg, ffprobe, sox, soxi — facts, frames, sound, subtitles; re-encoding
   video is refused.
 
@@ -7656,8 +7656,12 @@ deny: []
   so before you start and offer what is possible — frames, a storyboard, the sound, the subtitles.
 - **Commands:** ffmpeg, ffprobe, sox and soxi work for facts, frames, sound and subtitles; `ffmpeg -i in.mp4 out.mp4`
   with re-encoding is refused.
-- **Scripts:** PyAV (`av`) and OpenCV (`cv2`) read video, pydub edits audio — the same libraries as the tools. They
-  are imitations: read the package description before writing code.
+- **Scripts:** PyAV and OpenCV read video, pydub edits audio — the same libraries as the tools. In a package
+  everything is forbidden except what its description lists: read it (`describe_package`) before writing code.
+  Frames by script: `import av`, `with av.open(path) as container:`, `for frame in container.decode(video=0):`,
+  `frame.to_png("/mnt/results/f.png")`; or `cap = cv2.VideoCapture(path)`, `cap.set(cv2.CAP_PROP_POS_FRAMES, n)`,
+  `ok, frame = cap.read()`, `cv2.imwrite(...)`. Sound: `from pydub import AudioSegment`, `seg[:1000]`, `a + b`,
+  `seg.export(path, format="wav")`. For a storyboard the `video_storyboard` tool is shorter.
 - Every tool takes its input as an attachment or as a file (path), returns a new attachment or writes a file
   (dest), and leaves its input as it was.
 

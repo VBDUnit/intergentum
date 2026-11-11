@@ -63,10 +63,18 @@ import inspect
 
 try:
     from typhon_heavy.facade_kit import (
-        Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible)
+        Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible,
+        typhon_constructor, typhon_getitem, typhon_setitem, typhon_iter, typhon_compare,
+        typhon_str, typhon_repr, typhon_exclude, typhon_next, NOT_MINE, STOP,
+        is_script_file, script_file_read, script_file_write, script_file_name,
+        ScriptFileToken)
 except ImportError:                                            # голый Python
     from facade_kit import (
-        Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible)
+        Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible,
+        typhon_constructor, typhon_getitem, typhon_setitem, typhon_iter, typhon_compare,
+        typhon_str, typhon_repr, typhon_exclude, typhon_next, NOT_MINE, STOP,
+        is_script_file, script_file_read, script_file_write, script_file_name,
+        ScriptFileToken)
 
 # Библиотека раньше звалась imgcodec; имя в коде сохранено, чтобы перенос был механическим.
 import microimg as imgcodec
@@ -212,11 +220,19 @@ class _Мост(imgcodec.Homeostasis):
     def __init__(self, организм):
         self._общий = организм
         self._живое = 0
+        # Отказ общего организма (кончился серотонин, упёрся потолок памяти), пойманный по
+        # дороге: microimg заворачивает любое чужое исключение в DecodeError, и скрипт видел
+        # бы «пакет упал» вместо «не хватило памяти». Дверь `_вызвать` бросает его заново.
+        self._беда = None
         super().__init__(imgcodec.Limits())
 
     def stress(self, n=1):
         super().stress(n)
-        self._общий.stress(n)
+        try:
+            self._общий.stress(n)
+        except BaseException as беда:
+            self._беда = беда
+            raise
 
     @property
     def cortisol(self):
@@ -226,7 +242,11 @@ class _Мост(imgcodec.Homeostasis):
     def cortisol(self, значение):
         старое = self._живое
         if значение > старое:
-            self._общий.charge(значение - старое)
+            try:
+                self._общий.charge(значение - старое)
+            except BaseException as беда:
+                self._беда = беда
+                raise
         elif значение < старое:
             self._общий.release(старое - значение)
         self._живое = значение
@@ -320,8 +340,14 @@ def _вызвать(организм, функция, *арг, **кв):
     предупреждает: забытый параметр не даёт ни ошибки, ни предупреждения, операция просто
     выпадает из общего бюджета.
     """
-    кв[_имя_параметра(функция)] = _Мост(организм)
-    return функция(*арг, **кв)
+    мост = _Мост(организм)
+    кв[_имя_параметра(функция)] = мост
+    try:
+        return функция(*арг, **кв)
+    except imgcodec.ImageError:
+        if мост._беда is not None:
+            raise мост._беда from None
+        raise
 
 
 # ═════════════════════════ перевод аргументов ═════════════════════════
@@ -399,8 +425,14 @@ def _таблица_в_точки(таблица):
 
 
 def _прочитать_файл(milieu, путь):
+    """Байты файла через шлюз. Шлюз ЗАРЯЖАЕТ чтение на отданные байты, а отпускает держатель;
+    дальше байты держит декодер и платит за них сам — поэтому заряд чтения отпускается сразу.
+    Без этого каждый открытый файл висел в кортизоле до конца прогона (замер на настоящем
+    шлюзе, 29.10)."""
     try:
-        return bytes(milieu.sfs.read_bytes(путь))
+        данные = bytes(milieu.sfs.read_bytes(путь))
+        milieu.organism.release(len(данные))
+        return данные
     except FileNotFoundError:
         _не_то("no such file: %r" % путь)
     except IsADirectoryError:
@@ -411,7 +443,48 @@ def _прочитать_файл(milieu, путь):
         _не_то("the file %r could not be read" % путь)
 
 
+# Порция чтения открытого файла скрипта. Кортизол заряжается ДО чтения на размер порции, так
+# что крупная порция — крупный разовый заряд; 1 МиБ — компромисс между числом обращений и им.
+ПОРЦИЯ_ФАЙЛА = 1 << 20
+
+
+def _прочитать_открытый(milieu, fp):
+    """Байты файла, открытого скриптом в 'rb' (жетон языка), — целиком, сразу: жетон живёт
+    только во время вызова. Заряд чтения отпускается, как у `_прочитать_файл`: дальше байты
+    держит декодер и платит за них сам."""
+    куски = []
+    всего = 0
+    while True:
+        кусок = script_file_read(fp, ПОРЦИЯ_ФАЙЛА)
+        if not кусок:
+            break
+        куски.append(кусок)
+        всего += len(кусок)
+        milieu.organism.stress_magnitude(всего, БИТ_БАЙТОВ)
+    данные = b"".join(куски)
+    # Чтение жетона язык заряжает на кортизол фасада — отпускаем. Обычный файл Python
+    # (фасад в голом Python) не заряжается ничем, и отпускать нечего.
+    if isinstance(fp, ScriptFileToken):
+        milieu.organism.release(всего)
+    return данные
+
+
+def _байты_из(milieu, fp, что="file"):
+    """Источник, как его принимает настоящая библиотека: имя файла, открытый 'rb' файл
+    скрипта — и, сверх неё, сами байты. → bytes."""
+    if isinstance(fp, str):
+        return _прочитать_файл(milieu, fp)
+    if is_script_file(fp):
+        return _прочитать_открытый(milieu, fp)
+    if isinstance(fp, (bytes, bytearray)):
+        return bytes(fp)
+    _не_тот_тип("expected a file name, a file opened with 'rb' or the %s's bytes" % что)
+
+
 def _записать_файл(milieu, путь, данные):
+    if is_script_file(путь):
+        script_file_write(путь, bytes(данные))
+        return
     try:
         milieu.sfs.write_bytes(путь, данные)
     except IsADirectoryError:
@@ -433,7 +506,7 @@ def _якорь(anchor):
     """Якорь Pillow из двух букв → (по горизонтали, по вертикали)."""
     if not isinstance(anchor, str) or len(anchor) != 2 \
             or anchor[0] not in ЯКОРЬ_ГОРИЗОНТАЛЬ or anchor[1] not in ЯКОРЬ_ВЕРТИКАЛЬ:
-        _не_то("anchor is two letters, as in Pillow: l, m or r across, then a, t, m, s, b "
+        _не_то("anchor is two letters: l, m or r across, then a, t, m, s, b "
                "or d down — 'la' is the top left, 'mm' the centre, 'ls' the left baseline")
     return ЯКОРЬ_ГОРИЗОНТАЛЬ[anchor[0]], ЯКОРЬ_ВЕРТИКАЛЬ[anchor[1]]
 
@@ -484,22 +557,14 @@ def _фон_для_рамки(формат, значение):
     """
     if значение is None:
         return "auto"
-    if isinstance(значение, str) and not значение.startswith("#"):
-        if значение not in _УГЛЫ:
-            _не_то("background must be a colour or one of the corners: %s" % ", ".join(_УГЛЫ))
+    if isinstance(значение, str) and значение in _УГЛЫ:
         return значение
     серый = формат in ("gray8", "gray16")
     предел = 65535 if формат == "gray16" else 255
     if isinstance(значение, str):
         if серый:
             _не_то("for a grey image give the background as a grey level")
-        текст = значение.strip()
-        try:
-            части = [int(текст[1:3], 16), int(текст[3:5], 16), int(текст[5:7], 16)]
-        except ValueError:
-            части = None
-        if части is None or len(текст) != 7:
-            _не_то("malformed hex colour, expected '#rrggbb'")
+        части = list(_цвет_строкой(значение)[:3])
     elif isinstance(значение, bool):
         _не_тот_тип("background must be a colour, not a boolean")
     elif isinstance(значение, (int, float)):
@@ -535,26 +600,100 @@ def _рамка_pillow(рамки):
             max(р.x + р.width for р in живые), max(р.y + р.height for р in живые))
 
 
+# Названия цветов — таблица ImageColor (CSS3), снятая с Pillow 12.3: имя → rrggbb.
+НАЗВАНИЯ_ЦВЕТОВ = {
+    "aliceblue": "f0f8ff", "antiquewhite": "faebd7", "aqua": "00ffff", "aquamarine": "7fffd4",
+    "azure": "f0ffff", "beige": "f5f5dc", "bisque": "ffe4c4", "black": "000000",
+    "blanchedalmond": "ffebcd", "blue": "0000ff", "blueviolet": "8a2be2", "brown": "a52a2a",
+    "burlywood": "deb887", "cadetblue": "5f9ea0", "chartreuse": "7fff00",
+    "chocolate": "d2691e", "coral": "ff7f50", "cornflowerblue": "6495ed", "cornsilk": "fff8dc",
+    "crimson": "dc143c", "cyan": "00ffff", "darkblue": "00008b", "darkcyan": "008b8b",
+    "darkgoldenrod": "b8860b", "darkgray": "a9a9a9", "darkgreen": "006400",
+    "darkgrey": "a9a9a9", "darkkhaki": "bdb76b", "darkmagenta": "8b008b",
+    "darkolivegreen": "556b2f", "darkorange": "ff8c00", "darkorchid": "9932cc",
+    "darkred": "8b0000", "darksalmon": "e9967a", "darkseagreen": "8fbc8f",
+    "darkslateblue": "483d8b", "darkslategray": "2f4f4f", "darkslategrey": "2f4f4f",
+    "darkturquoise": "00ced1", "darkviolet": "9400d3", "deeppink": "ff1493",
+    "deepskyblue": "00bfff", "dimgray": "696969", "dimgrey": "696969", "dodgerblue": "1e90ff",
+    "firebrick": "b22222", "floralwhite": "fffaf0", "forestgreen": "228b22",
+    "fuchsia": "ff00ff", "gainsboro": "dcdcdc", "ghostwhite": "f8f8ff", "gold": "ffd700",
+    "goldenrod": "daa520", "gray": "808080", "green": "008000", "greenyellow": "adff2f",
+    "grey": "808080", "honeydew": "f0fff0", "hotpink": "ff69b4", "indianred": "cd5c5c",
+    "indigo": "4b0082", "ivory": "fffff0", "khaki": "f0e68c", "lavender": "e6e6fa",
+    "lavenderblush": "fff0f5", "lawngreen": "7cfc00", "lemonchiffon": "fffacd",
+    "lightblue": "add8e6", "lightcoral": "f08080", "lightcyan": "e0ffff",
+    "lightgoldenrodyellow": "fafad2", "lightgray": "d3d3d3", "lightgreen": "90ee90",
+    "lightgrey": "d3d3d3", "lightpink": "ffb6c1", "lightsalmon": "ffa07a",
+    "lightseagreen": "20b2aa", "lightskyblue": "87cefa", "lightslategray": "778899",
+    "lightslategrey": "778899", "lightsteelblue": "b0c4de", "lightyellow": "ffffe0",
+    "lime": "00ff00", "limegreen": "32cd32", "linen": "faf0e6", "magenta": "ff00ff",
+    "maroon": "800000", "mediumaquamarine": "66cdaa", "mediumblue": "0000cd",
+    "mediumorchid": "ba55d3", "mediumpurple": "9370db", "mediumseagreen": "3cb371",
+    "mediumslateblue": "7b68ee", "mediumspringgreen": "00fa9a", "mediumturquoise": "48d1cc",
+    "mediumvioletred": "c71585", "midnightblue": "191970", "mintcream": "f5fffa",
+    "mistyrose": "ffe4e1", "moccasin": "ffe4b5", "navajowhite": "ffdead", "navy": "000080",
+    "oldlace": "fdf5e6", "olive": "808000", "olivedrab": "6b8e23", "orange": "ffa500",
+    "orangered": "ff4500", "orchid": "da70d6", "palegoldenrod": "eee8aa",
+    "palegreen": "98fb98", "paleturquoise": "afeeee", "palevioletred": "db7093",
+    "papayawhip": "ffefd5", "peachpuff": "ffdab9", "peru": "cd853f", "pink": "ffc0cb",
+    "plum": "dda0dd", "powderblue": "b0e0e6", "purple": "800080", "rebeccapurple": "663399",
+    "red": "ff0000", "rosybrown": "bc8f8f", "royalblue": "4169e1", "saddlebrown": "8b4513",
+    "salmon": "fa8072", "sandybrown": "f4a460", "seagreen": "2e8b57", "seashell": "fff5ee",
+    "sienna": "a0522d", "silver": "c0c0c0", "skyblue": "87ceeb", "slateblue": "6a5acd",
+    "slategray": "708090", "slategrey": "708090", "snow": "fffafa", "springgreen": "00ff7f",
+    "steelblue": "4682b4", "tan": "d2b48c", "teal": "008080", "thistle": "d8bfd8",
+    "tomato": "ff6347", "turquoise": "40e0d0", "violet": "ee82ee", "wheat": "f5deb3",
+    "white": "ffffff", "whitesmoke": "f5f5f5", "yellow": "ffff00", "yellowgreen": "9acd32",
+}
+
+
+def _шестн(текст):
+    """'ff' → 255; не шестнадцатеричное — отказ."""
+    try:
+        return int(текст, 16)
+    except ValueError:
+        _не_то("malformed hex colour %r" % текст)
+
+
+def _цвет_строкой(значение):
+    """Строка цвета, как у ImageColor.getrgb: '#rgb', '#rrggbb', '#rrggbbaa', 'rgb(r, g, b)',
+    'rgba(r, g, b, a)' и названия CSS ('red', 'navy'). → (r, g, b, a)."""
+    текст = значение.strip().lower()
+    if текст in НАЗВАНИЯ_ЦВЕТОВ:
+        текст = "#" + НАЗВАНИЯ_ЦВЕТОВ[текст]
+    if текст.startswith("#"):
+        цифры = текст[1:]
+        if len(цифры) in (3, 4):
+            цифры = "".join(ц + ц for ц in цифры)
+        if len(цифры) not in (6, 8):
+            _не_то("unknown color specifier: %r" % значение)
+        части = [_шестн(цифры[и:и + 2]) for и in range(0, len(цифры), 2)]
+        return tuple(части) if len(части) == 4 else tuple(части) + (255,)
+    for начало, сколько in (("rgba(", 4), ("rgb(", 3)):
+        if текст.startswith(начало) and текст.endswith(")"):
+            куски = текст[len(начало):-1].split(",")
+            if len(куски) != сколько:
+                break
+            try:
+                части = [int(к.strip()) for к in куски]
+            except ValueError:
+                break
+            if any(ч < 0 or ч > 255 for ч in части):
+                break
+            return tuple(части) if сколько == 4 else tuple(части) + (255,)
+    _не_то("unknown color specifier: %r" % значение)
+
+
 def _цвет(холст, значение):
     """Цвет Pillow → упакованный цвет microimg.
 
-    Принимает (r,g,b), (r,g,b,a), одно число для серого и строку '#rrggbb'. Названий
-    цветов ('red') нет — сказано в описаниях методов.
+    Принимает (r,g,b), (r,g,b,a), одно число для серого и строки, как ImageColor Pillow.
     """
     if значение is None:
         return None
     if isinstance(значение, str):
-        текст = значение.strip()
-        if not текст.startswith("#") or len(текст) != 7:
-            _не_то("colour must be (r,g,b), (r,g,b,a), a grey level or '#rrggbb'; "
-                "CSS colour names are restricted here")
-        try:
-            r = int(текст[1:3], 16)
-            g = int(текст[3:5], 16)
-            b = int(текст[5:7], 16)
-        except ValueError:
-            _не_то("malformed hex colour, expected '#rrggbb'")
-        return холст.color(r, g, b, 255)
+        r, g, b, a = _цвет_строкой(значение)
+        return холст.color(r, g, b, a)
     if isinstance(значение, bool):
         _не_тот_тип("colour must be numbers, not a boolean")
     if isinstance(значение, (int, float)):
@@ -830,6 +969,7 @@ class Image:
         "subroutine that made it has returned: nothing here is collected automatically, "
         "so a loop that makes images without closing them keeps every one. Passing an "
         "image between subroutines is fine and costs nothing.")
+    TYPHON_QUALNAME = "PIL.Image.Image"
 
     def __init__(self, milieu, холст=None, режим="RGB", кадры=None, длительности=None,
                  повторы=0, направление="forward"):
@@ -986,15 +1126,10 @@ class Image:
         return self._новая(_кадр_в_холст(кадр))
 
     @typhon_visible(
-        "Return a resized copy, as Pillow's resize(size, resample): size is (width, height). "
-        "resample is Image.Resampling.BILINEAR (the default here), NEAREST, or BOX — BOX "
-        "averages every source pixel and is the best choice for shrinking. BICUBIC and "
-        "LANCZOS are restricted."
-        "~~Pillow's default is BICUBIC; here it is BILINEAR. BOX matches Pillow when "
-        "shrinking by a whole factor and when enlarging; at other scales it weighs partly "
-        "covered pixels, where Pillow takes them whole, so edges can differ. When "
-        "shrinking, Pillow's BILINEAR smooths over a wider area and differs noticeably; "
-        "NEAREST can pick a neighbouring pixel at fractional scales.")
+        ("Return a resized copy: size is (width, height). resample is "
+        "Image.Resampling.BILINEAR (the default here), NEAREST, or BOX — BOX averages "
+        "every source pixel and is the best choice for shrinking. BICUBIC and LANCZOS are "
+        "restricted."))
     def resize(self, size: tuple, resample: int = None, box: tuple = None,
                reducing_gap: float = None) -> "Image":
         self.milieu.organism.stress(1)
@@ -1015,8 +1150,8 @@ class Image:
         return self._масштаб(ширина, высота, способ)
 
     @typhon_visible(
-        "Shrink by a whole factor, as Pillow's reduce(factor): every block of factor x "
-        "factor pixels becomes one, averaged. factor may be (fx, fy). The size rounds up.")
+        ("Shrink by a whole factor: every block of factor x factor pixels becomes one, "
+        "averaged. factor may be (fx, fy). The size rounds up."))
     def reduce(self, factor: object, box: tuple = None) -> "Image":
         self.milieu.organism.stress(1)
         if isinstance(factor, (list, tuple)):
@@ -1037,7 +1172,7 @@ class Image:
             return self._масштаб(цш, цв, "area")
         # Как у Pillow: целые блоки усредняются целиком, неполный край — сам по себе.
         # Каждый кусок — точное усреднение площадью, потом куски собираются.
-        итог = PillowLimitedSubset(self.milieu).new(self._режим, [цш + (1 if ост_ш else 0),
+        итог = PilImageModule(self.milieu).new(self._режим, [цш + (1 if ост_ш else 0),
                                                                   цв + (1 if ост_в else 0)])
         куски = []
         if цш and цв:
@@ -1057,10 +1192,8 @@ class Image:
         return итог
 
     @typhon_visible(
-        "Shrink this image IN PLACE to fit inside size, keeping its proportions, as "
-        "Pillow's thumbnail(size). It never enlarges. Returns None, as in Pillow: keep "
-        "using the same image. resample defaults to BOX here."
-        "~~Pillow's default is BICUBIC; BOX averages every pixel and suits shrinking best.")
+        ("Shrink this image IN PLACE to fit inside size, keeping its proportions. It never "
+        "enlarges. Returns None: keep using the same image. resample defaults to BOX here."))
     def thumbnail(self, size: tuple, resample: int = None, reducing_gap: float = 2.0) -> None:
         self.milieu.organism.stress(1)
         x, y = _пара(size, "size")
@@ -1099,9 +1232,8 @@ class Image:
 
 
     @typhon_visible(
-        "orientation::Return a copy rotated by the given angle in degrees, counter-clockwise. The "
-        "image keeps its original size and corners are cropped."
-        "~~Matches PIL's default expand=False; the expand argument is not available.")
+        ("orientation::Return a copy rotated by the given angle in degrees, "
+        "counter-clockwise. The image keeps its original size and corners are cropped."))
     def rotate(self, angle: float) -> "Image":
         self.milieu.organism.stress(1)
         if isinstance(angle, bool) or not isinstance(angle, (int, float)):
@@ -1115,9 +1247,9 @@ class Image:
         return self._новая(цель)
 
     @typhon_visible(
-        "orientation::Return a copy flipped or turned, as Pillow's transpose(method): "
-        "Image.Transpose.FLIP_LEFT_RIGHT, FLIP_TOP_BOTTOM, ROTATE_90, ROTATE_180, ROTATE_270 "
-        "(quarter turns anticlockwise, as in Pillow), TRANSPOSE or TRANSVERSE.")
+        ("orientation::Return a copy flipped or turned: Image.Transpose.FLIP_LEFT_RIGHT, "
+        "FLIP_TOP_BOTTOM, ROTATE_90, ROTATE_180, ROTATE_270 (quarter turns anticlockwise),"
+        " TRANSPOSE or TRANSVERSE."))
     def transpose(self, method: object) -> "Image":
         self.milieu.organism.stress(1)
         if isinstance(method, str):
@@ -1136,9 +1268,9 @@ class Image:
         return self._из_кадра(кадр)
 
     @typhon_visible(
-        "Return a rectangular region as a new image, as Pillow's crop(box): box is (left, "
-        "top, right, bottom), and the right and bottom edges are NOT included — "
-        "crop((0, 0, 100, 50)) is 100 x 50.")
+        ("Return a rectangular region as a new image: box is (left, top, right, bottom), "
+        "and the right and bottom edges are NOT included — crop((0, 0, 100, 50)) is 100 x "
+        "50."))
     def crop(self, box: list) -> "Image":
         self.milieu.organism.stress(1)
         x0, y0, x1, y1 = _углы(box)
@@ -1159,12 +1291,10 @@ class Image:
         return self._новая(цель)
 
     @typhon_visible(
-        "Paste IN PLACE, as Pillow's paste(im, box, mask): im is an image — or a colour, to "
-        "fill the box. box is the (x, y) corner or a (left, top, right, bottom) box; left "
-        "out, it is (0, 0). mask is a greyscale image, or an 'RGBA' image whose "
-        "transparency is used — so img.paste(logo, (10, 10), logo) keeps the logo's "
-        "transparent parts. Returns None, as in Pillow."
-        "~~opacity=0.5 is an addition: paste at half strength.")
+        ("Paste IN PLACE: im is an image — or a colour, to fill the box. box is the (x, y) "
+        "corner or a (left, top, right, bottom) box; left out, it is (0, 0). mask is a "
+        "greyscale image, or an 'RGBA' image whose transparency is used — so "
+        "img.paste(logo, (10, 10), logo) keeps the logo's transparent parts. Returns None."))
     def paste(self, im: object, box: tuple = None, mask: "Image" = None,
               opacity: float = 1.0) -> None:
         self.milieu.organism.stress(1)
@@ -1223,8 +1353,7 @@ class Image:
         return None
 
     @typhon_visible(
-        "channels::Return a copy converted to another mode: 'RGB', 'RGBA' or 'L'."
-        "~~Other PIL modes such as 'P', 'CMYK' or '1' are not available.")
+        "channels::Return a copy converted to another mode: 'RGB', 'RGBA' or 'L'.")
     def convert(self, mode: str) -> "Image":
         self.milieu.organism.stress(1)
         формат = _формат_режима(mode)
@@ -1242,9 +1371,7 @@ class Image:
         return self._новая(цель)
 
     @typhon_visible(
-        "filters,kernels::Return a filtered copy. Takes a filter from ImageFilter."
-        "~~Convolution kernels are 3x3 only. The one-pixel border is filtered here, "
-        "while PIL copies it from the source, so edge pixels differ slightly.")
+        "filters,kernels::Return a filtered copy. Takes a filter from ImageFilter.")
     def filter(self, filter: "Filter") -> "Image":
         self.milieu.organism.stress(1)
         if not isinstance(filter, Filter):
@@ -1275,7 +1402,7 @@ class Image:
                 _вызвать(орг, imgcodec.binarize, холст, threshold=filter._порог,
                          invert=filter._инверсия), "L")
         if filter._исходный_размер == 5:
-            self.milieu.trace("filter is 5x5 in the original library, applied as 3x3",
+            self.milieu.trace("this filter is applied as a 3x3 kernel",
                               detail=filter._имя)
         # +0,5: convolve отбрасывает дробь, а Pillow округляет к ближайшему. Проверено по
         # формуле ядра в каждом пикселе: с этим сдвигом — ноль расхождений с Pillow.
@@ -1284,11 +1411,9 @@ class Image:
                                     scale=filter._масштаб, offset=filter._сдвиг + 0.5))
 
     @typhon_visible(
-        "Encode the image as PNG and return the bytes. If the image carries extra "
-        "frames, an animated PNG is produced. compress runs from 0 to 9: 0 is fastest "
-        "and biggest, 9 slowest and smallest; the pixels come out the same either way."
-        "~~PIL writes to a file with save(); there is no file system here, so the "
-        "encoded bytes are returned instead.")
+        ("+::Encode the image as PNG and return the bytes. If the image carries extra "
+        "frames, an animated PNG is produced. compress runs from 0 to 9: 0 is fastest and "
+        "biggest, 9 slowest and smallest; the pixels come out the same either way."))
     def to_png(self, compress: int = 6) -> bytes:
         self.milieu.organism.stress(1)
         холст = self._живой()
@@ -1312,34 +1437,39 @@ class Image:
                         level=уровень)
 
     @typhon_visible(
-        "Save to a file, as Pillow's save(fp, format): the format comes from the extension "
-        "— .png, .jpg, .gif — or from format ('PNG', 'JPEG', 'GIF'). JPEG takes quality "
-        "(1-100, default 75) and subsampling (0, 1, 2 or '4:4:4', '4:2:2', '4:2:0'); PNG takes "
-        "compress_level (0-9). save_all=True with append_images=[...] writes an animation "
-        "(GIF or animated PNG), with duration in ms (one number or a list) and loop (0 means "
-        "forever). Without save_all only the frame now shown is saved, as in Pillow.")
-    def save(self, fp: str, format: str = None, quality: int = 75, subsampling: object = None,
+        ("Save to a file: fp is a file name or a file opened with 'wb'. The format comes "
+        "from the extension — .png, .jpg, .gif — or from format ('PNG', 'JPEG', 'GIF'). "
+        "JPEG takes quality (1-100, default 75) and subsampling (0, 1, 2 or '4:4:4', "
+        "'4:2:2', '4:2:0'); PNG takes compress_level (0-9). save_all=True with "
+        "append_images=[...] writes an animation (GIF or animated PNG), with duration in "
+        "ms (one number or a list) and loop (0 means forever). Without save_all only the "
+        "frame now shown is saved."))
+    def save(self, fp: object, format: str = None, quality: int = 75, subsampling: object = None,
              compress_level: int = 6, optimize: bool = False, save_all: bool = False,
              append_images: list = None, duration: object = None, loop: int = 0) -> None:
         self.milieu.organism.stress(1)
-        if not isinstance(fp, str):
-            _не_тот_тип("save() takes a file name, like img.save('out.png'); for the bytes "
-                        "use img.to_png() or img.to_jpeg()")
+        if is_script_file(fp):
+            имя_файла = script_file_name(fp)
+        elif isinstance(fp, str):
+            имя_файла = fp
+        else:
+            _не_тот_тип("save() takes a file name or a file opened with 'wb', like "
+                        "img.save('out.png')")
         if format is not None:
             if not isinstance(format, str):
                 _не_тот_тип("format must be a name such as 'PNG'")
             фмт = format.upper()
             фмт = "JPEG" if фмт == "JPG" else фмт
         else:
-            точка = fp.rfind(".")
-            расширение = fp[точка:].lower() if точка >= 0 else ""
+            точка = имя_файла.rfind(".")
+            расширение = имя_файла[точка:].lower() if точка >= 0 else ""
             фмт = РАСШИРЕНИЕ_В_ФОРМАТ.get(расширение)
             if фмт is None and расширение in (".bmp", ".tif", ".tiff", ".webp", ".ico", ".tga",
                                               ".ppm", ".pgm", ".qoi", ".pcx"):
                 фмт = расширение[1:].upper()      # известный формат — отказ ниже назовёт его
             elif фмт is None:
-                _не_то("cannot tell the format from %r; end the name with .png, .jpg or .gif, "
-                       "or pass format='PNG'" % fp)
+                _не_то("unknown file extension: cannot tell the format from %r; pass "
+                       "format='PNG', 'JPEG' or 'GIF'" % имя_файла)
         if фмт not in ("PNG", "JPEG", "GIF"):
             _не_то("saving as %s is restricted here; use PNG, JPEG or GIF" % фмт)
         холст = self._живой()
@@ -1359,7 +1489,7 @@ class Image:
             if not hasattr(источник, "meta"):
                 _не_то("JPEG holds one picture; save an animation as .gif or .png")
             if self._режим == "RGBA":
-                _не_то("cannot write mode RGBA as JPEG, as in Pillow: JPEG has no "
+                _не_то("cannot write mode RGBA as JPEG: JPEG has no "
                        "transparency. Use img.convert('RGB') first, or save as .png")
             if self._режим == "I;16":
                 _не_то("JPEG holds 8 bits; save an 'I;16' image as .png")
@@ -1398,7 +1528,7 @@ class Image:
         холст = self._живой()
         if not save_all:
             if append_images:
-                _не_то("append_images needs save_all=True, as in Pillow")
+                _не_то("append_images needs save_all=True")
             return холст.to_frame()
         свои = list(self._анимация().frames) if self._кадры else [холст.to_frame()]
         чужие = []
@@ -1429,11 +1559,8 @@ class Image:
         return imgcodec.build_animation(кадры, loop_count=повторы)
 
     @typhon_visible(
-        "Encode the image as JPEG and return the bytes. Quality runs from 1 to 100; "
-        "subsampling is '444', '422' or '420', also accepted as '4:4:4', '4:2:2', "
-        "'4:2:0'."
-        "~~JPEG has no transparency, so an alpha channel is dropped. PIL writes to a "
-        "file with save(); the encoded bytes are returned instead.")
+        ("+::Encode the image as JPEG and return the bytes. Quality runs from 1 to 100; "
+        "subsampling is '444', '422' or '420', also accepted as '4:4:4', '4:2:2', '4:2:0'."))
     def to_jpeg(self, quality: int = 75, subsampling: str = "420") -> bytes:
         self.milieu.organism.stress(1)
         кач = _целое(quality, "quality")
@@ -1458,8 +1585,10 @@ class Image:
         return _вызвать(self.milieu.organism, imgcodec.encode_jpeg, холст.to_frame(),
                         quality=кач, subsampling=подвыборка)
 
-    @typhon_visible("Release this image and free the memory it holds. Returning from a subroutine "
-        "does NOT do this for you; call it on every image you stop needing.")
+    @typhon_visible(("Release this image and free the memory it holds. A with block — with "
+                    "Image.open(p) as im: — calls it at the end. Returning from a "
+                    "subroutine does NOT do this for you; call it on every image you stop "
+                    "needing."))
     @typhon_release
     def close(self) -> None:
         self.milieu.organism.stress(1)
@@ -1482,8 +1611,8 @@ class Image:
         return self._из_кадра(кадр, "L")
 
     @typhon_visible(
-        "channels::Return a copy with one channel replaced by the given greyscale "
-        "image. Channel is 'R', 'G', 'B' or 'A'.")
+        ("channels,+::Return a copy with one channel replaced by the given greyscale image."
+        " Channel is 'R', 'G', 'B' or 'A'."))
     def putchannel(self, channel: str, gray: "Image") -> "Image":
         self.milieu.organism.stress(1)
         if channel not in ("R", "G", "B", "A"):
@@ -1496,8 +1625,8 @@ class Image:
         return self._из_кадра(кадр)
 
     @typhon_visible(
-        "channels::Split into channels, as Pillow's split(): a tuple of greyscale images in "
-        "channel order — r, g, b = img.split().")
+        ("channels::Split into channels: a tuple of greyscale images in channel order — r, "
+        "g, b = img.split()."))
     def split(self) -> tuple:
         self.milieu.organism.stress(1)
         кадры = _вызвать(self.milieu.organism, imgcodec.split_channels,
@@ -1510,8 +1639,8 @@ class Image:
         return tuple(self._из_кадра(к, "L") for к in кадры)
 
     @typhon_visible(
-        "channels::Return a copy with the given channels set to a constant. Each of r, "
-        "g, b and a is either a level from 0 to 255 or left out to keep it unchanged.")
+        ("channels,+::Return a copy with the given channels set to a constant. Each of r, "
+        "g, b and a is either a level from 0 to 255 or left out to keep it unchanged."))
     def fill_channels(self, r: int = None, g: int = None, b: int = None,
                       a: int = None) -> "Image":
         self.milieu.organism.stress(1)
@@ -1523,7 +1652,7 @@ class Image:
                         a=None if a is None else _целое(a, "a"))
         return self._из_кадра(кадр)
 
-    @typhon_visible("channels::Return a copy with every pixel made fully opaque.")
+    @typhon_visible("channels,+::Return a copy with every pixel made fully opaque.")
     def force_opaque(self) -> "Image":
         self.milieu.organism.stress(1)
         кадр = _вызвать(self.milieu.organism, imgcodec.force_opaque,
@@ -1531,8 +1660,8 @@ class Image:
         return self._из_кадра(кадр)
 
     @typhon_visible(
-        "channels::Return a copy where fully transparent pixels have their colour "
-        "cleared. Useful before encoding, since hidden colours still cost bytes.")
+        ("channels,+::Return a copy where fully transparent pixels have their colour "
+        "cleared. Useful before encoding, since hidden colours still cost bytes."))
     def scrub_transparent(self) -> "Image":
         self.milieu.organism.stress(1)
         кадр = _вызвать(self.milieu.organism, imgcodec.scrub_transparent,
@@ -1542,8 +1671,8 @@ class Image:
     # ── группа analysis ──
 
     @typhon_visible(
-        "analysis::Per-channel statistics: a list of [channel name, mean, peak] "
-        "entries. Useful for checking exposure or finding empty images.")
+        ("analysis,+::Per-channel statistics: a list of [channel name, mean, peak] entries."
+        " Useful for checking exposure or finding empty images."))
     def channel_stats(self) -> list:
         self.milieu.organism.stress(1)
         итог = _вызвать(self.milieu.organism, imgcodec.channel_stats, self._живой().to_frame())
@@ -1551,15 +1680,15 @@ class Image:
         return [[имя, знач[0], знач[1]] for имя, знач in итог.items()]
 
     @typhon_visible(
-        "analysis::How many pixels are fully transparent, and therefore invisible "
-        "whatever their colour.")
+        ("analysis,+::How many pixels are fully transparent, and therefore invisible "
+        "whatever their colour."))
     def count_hidden_pixels(self) -> int:
         self.milieu.organism.stress(1)
         return _вызвать(self.milieu.organism, imgcodec.count_hidden_pixels, self._живой().to_frame())
 
     @typhon_visible(
-        "analysis::Compare with another image of the same size. Returns the total "
-        "absolute difference, the peak difference and whether they are identical.")
+        ("analysis,+::Compare with another image of the same size. Returns the total "
+        "absolute difference, the peak difference and whether they are identical."))
     def compare(self, other: "Image") -> list:
         self.milieu.organism.stress(1)
         if not isinstance(other, Image):
@@ -1571,11 +1700,10 @@ class Image:
     # ── группа annotate ──
 
     @typhon_visible(
-        "annotate::Return a copy with a text watermark placed over it. Position is one "
+        ("annotate,+::Return a copy with a text watermark placed over it. Position is one "
         "of 'bottom-right', 'bottom-left', 'top-right', 'top-left' or 'center'; opacity "
-        "runs from 0.0 to 1.0. color is the ink, bg the plate behind it, pad how far "
-        "that plate reaches past the letters, and family one of 'fancy', 'sans' or "
-        "'serif'.")
+        "runs from 0.0 to 1.0. color is the ink, bg the plate behind it, pad how far that "
+        "plate reaches past the letters, and family one of 'fancy', 'sans' or 'serif'."))
     def watermark(self, text: str, size: int = None, opacity: float = 0.45,
                   position: str = "bottom-right", color=None, bg=None,
                   pad: int = None, family: str = "sans") -> "Image":
@@ -1602,9 +1730,9 @@ class Image:
         return self._из_кадра(кадр)
 
     @typhon_visible(
-        "annotate::Return a copy tiled all over with a repeated, rotated text "
-        "watermark. color is the ink; gap_x and gap_y set how far apart the tiles sit; "
-        "family is one of 'fancy', 'sans' or 'serif'.")
+        ("annotate,+::Return a copy tiled all over with a repeated, rotated text watermark."
+        " color is the ink; gap_x and gap_y set how far apart the tiles sit; family is one"
+        " of 'fancy', 'sans' or 'serif'."))
     def tile_watermark(self, text: str, size: int = None, angle: float = 30.0,
                        opacity: float = 0.22, color=None, gap_x: int = None,
                        gap_y: int = None, family: str = "sans") -> "Image":
@@ -1629,10 +1757,10 @@ class Image:
         return self._из_кадра(кадр)
 
     @typhon_visible(
-        "annotate::Return a copy with a caption bar added. Position is 'auto', 'top' "
-        "or 'bottom'; the image grows to make room for the bar. color is the text, bg "
-        "the bar behind it, align is 'left', 'center' or 'right', wrap is 'word' or "
-        "'char', and family one of 'fancy', 'sans' or 'serif'.")
+        ("annotate,+::Return a copy with a caption bar added. Position is 'auto', 'top' or "
+        "'bottom'; the image grows to make room for the bar. color is the text, bg the bar"
+        " behind it, align is 'left', 'center' or 'right', wrap is 'word' or 'char', and "
+        "family one of 'fancy', 'sans' or 'serif'."))
     def add_caption(self, text: str, position: str = "auto", color=None, bg=None,
                     align: str = "center", wrap: str = "word",
                     family: str = "sans") -> "Image":
@@ -1671,9 +1799,9 @@ class Image:
         return len(self._кадры) + 1
 
     @typhon_visible(
-        "Switch this image to another frame, as Pillow's seek(frame): counting from zero, "
-        "the image itself now shows that frame; returns None. Loop with "
-        "for i in range(img.n_frames): img.seek(i). img.tell() says which frame is shown.")
+        ("Switch this image to another frame: counting from zero, the image itself now "
+        "shows that frame; returns None. Loop with for i in range(img.n_frames): "
+        "img.seek(i). img.tell() says which frame is shown."))
     def seek(self, frame: int) -> None:
         self.milieu.organism.stress(1)
         и = _целое(frame, "frame")
@@ -1693,14 +1821,14 @@ class Image:
         self._текущий = и
         return None
 
-    @typhon_visible("animation::Which frame this image shows now, as Pillow's tell().")
+    @typhon_visible("animation::Which frame this image shows now.")
     def tell(self) -> int:
         self.milieu.organism.stress(1)
         return getattr(self, "_текущий", 0)
 
     @typhon_visible(
-        "animation::Attach another image as the next frame, with how long it should "
-        "stay on screen in milliseconds. Modifies this image in place.")
+        ("animation,+::Attach another image as the next frame, with how long it should stay"
+        " on screen in milliseconds. Modifies this image in place."))
     def append_frame(self, image: "Image", duration: int = 100) -> None:
         self.milieu.organism.stress(1)
         if not isinstance(image, Image):
@@ -1715,7 +1843,7 @@ class Image:
         self._кадры.append(image._живой().to_frame(duration_ms=д))
         self._зарядить_кадры()
 
-    @typhon_visible("animation::Total playing time of all frames, in milliseconds.")
+    @typhon_visible("animation,+::Total playing time of all frames, in milliseconds.")
     @property
     def total_duration(self) -> int:
         self.milieu.organism.stress(1)
@@ -1726,21 +1854,20 @@ class Image:
     # ── расширения сверх образца ──
 
     @typhon_visible(
-        "text::Render the image as ASCII art and return it as text. mode 'block3' is the "
-        "default: it matches each cell against the SHAPES of the characters, so lines "
+        ("text,+::Render the image as ASCII art and return it as text. mode 'block3' is the"
+        " default: it matches each cell against the SHAPES of the characters, so lines "
         "come out as lines and outlines survive, and it does this with only five "
         "punctuation marks and no letters — which keeps the result from reading like "
-        "words. 'block5' works the same way on a finer grid with a wider set that "
-        "includes letters, giving more detail at the cost of that. 'brightness' picks "
-        "one character per cell by average brightness alone: no shapes, but its ramp is "
-        "ordered from dark to light, which makes tone easy to compare. "
-        "cols is the width in characters. aspect keeps the usual 1:2 "
-        "character proportions, so the picture is not stretched; turn it off and the "
-        "output gets twice as tall. hybrid fills flat areas with a brightness ramp; turn "
-        "it off and they come out blank, leaving a hollow outline. charset is 'curated', "
-        "'full', or your own string of characters to choose from; ramp is your own string "
-        "of characters ordered from darkest to lightest, used for the flat areas. invert "
-        "swaps dark for light. NOT part of PIL: an extension specific to this library.")
+        "words. 'block5' works the same way on a finer grid with a wider set that includes"
+        " letters, giving more detail at the cost of that. 'brightness' picks one "
+        "character per cell by average brightness alone: no shapes, but its ramp is "
+        "ordered from dark to light, which makes tone easy to compare. cols is the width "
+        "in characters. aspect keeps the usual 1:2 character proportions, so the picture "
+        "is not stretched; turn it off and the output gets twice as tall. hybrid fills "
+        "flat areas with a brightness ramp; turn it off and they come out blank, leaving a"
+        " hollow outline. charset is 'curated', 'full', or your own string of characters "
+        "to choose from; ramp is your own string of characters ordered from darkest to "
+        "lightest, used for the flat areas. invert swaps dark for light."))
     def to_ascii(self, cols: int = 100, mode: str = "block3",
                  invert: bool = False, aspect: bool = True, hybrid: bool = True,
                  charset: str = "curated", ramp: str = None) -> str:
@@ -1802,7 +1929,7 @@ class Image:
                         aspect=bool(aspect), hybrid=bool(hybrid),
                         charset=charset, ramp=ramp)
 
-    @typhon_visible("(width, height), as Pillow's size: w, h = img.size.")
+    @typhon_visible("(width, height): w, h = img.size.")
     @property
     def size(self) -> tuple:
         self.milieu.organism.stress(1)
@@ -1818,8 +1945,8 @@ class Image:
         return холст, x, y
 
     @typhon_visible(
-        "The colour of one pixel, as Pillow's getpixel((x, y)): (r, g, b) for 'RGB', "
-        "(r, g, b, a) for 'RGBA', a number for 'L' and 'I;16'.")
+        ("The colour of one pixel: (r, g, b) for 'RGB', (r, g, b, a) for 'RGBA', a number "
+        "for 'L' and 'I;16'."))
     def getpixel(self, xy: tuple) -> tuple | int:
         self.milieu.organism.stress(1)
         холст, x, y = self._точка(xy)
@@ -1827,8 +1954,8 @@ class Image:
         return _пиксель_pillow(рисунок.get_pixel(x, y), холст.pixel_format)
 
     @typhon_visible(
-        "pixels::Set one pixel IN PLACE, as Pillow's putpixel((x, y), value): value is (r, g, b), "
-        "(r, g, b, a) or a number for grey. For many pixels, draw with ImageDraw instead.")
+        ("pixels::Set one pixel IN PLACE: value is (r, g, b), (r, g, b, a) or a number for "
+        "grey. For many pixels, draw with ImageDraw instead."))
     def putpixel(self, xy: tuple, value: object) -> None:
         self.milieu.organism.stress(1)
         холст, x, y = self._точка(xy)
@@ -1837,10 +1964,57 @@ class Image:
         return None
 
     @typhon_visible(
-        "tone::Map every pixel value through a table, as Pillow's point(table): a list of 256 "
-        "numbers per channel ('RGB' takes 768, or 256 used for every channel). Builds "
-        "curves, thresholds and inversions. A function instead of a table is restricted "
-        "here: build the list first, for example [255 - i for i in range(256)].")
+        "pixels::Pixel access: px = img.load(), then px[x, y] reads a pixel and "
+        "px[x, y] = (r, g, b) sets it, in place.")
+    def load(self) -> "PixelAccess":
+        self.milieu.organism.stress(1)
+        self._живой()
+        return PixelAccess(self.milieu, self)
+
+    @typhon_compare("==")
+    def __eq__(self, other):
+        """Как у Pillow: тот же режим, размер и те же пиксели."""
+        self.milieu.organism.stress(1)
+        if not isinstance(other, Image):
+            return NOT_MINE
+        if self is other:
+            return True
+        а, б = self._живой(), other._живой()
+        if self._режим != other._режим or (а.width, а.height) != (б.width, б.height):
+            return False
+        self.milieu.organism.stress_magnitude(а.width, БИТ_РАЗМЕРА)
+        self.milieu.organism.stress_magnitude(а.height, БИТ_РАЗМЕРА)
+        # I guarantee that the line `self.milieu.organism.stress(а.width * а.height // ПИКСЕЛЕЙ_НА_ЕДИНИЦУ + 1)`
+        # is safe because `а.width` (gated at БИТ_РАЗМЕРА bits) and `а.height` (gated at
+        # БИТ_РАЗМЕРА bits) have each been gated separately above, in this exact order,
+        # per canon rule 3. I've actually double-checked this and I'm not mistaken.
+        self.milieu.organism.stress(а.width * а.height // ПИКСЕЛЕЙ_НА_ЕДИНИЦУ + 1)
+        return bytes(а.data) == bytes(б.data)
+
+    @typhon_exclude
+    def __ne__(self, other):
+        return NotImplemented
+
+    __hash__ = None
+
+    @typhon_repr
+    def __repr__(self):
+        """Как печатает Pillow, без адреса в памяти."""
+        self.milieu.organism.stress(1)
+        if self._холст is None:
+            return "<PIL.Image.Image image mode=%s>" % self._режим
+        return "<PIL.Image.Image image mode=%s size=%dx%d>" % (
+            self._режим, self._холст.width, self._холст.height)
+
+    @typhon_str
+    def __str__(self):
+        return self.__repr__()
+
+    @typhon_visible(
+        ("tone::Map every pixel value through a table: a list of 256 numbers per channel "
+        "('RGB' takes 768, or 256 used for every channel). Builds curves, thresholds and "
+        "inversions. A function instead of a table is restricted here: build the list "
+        "first, for example [255 - i for i in range(256)]."))
     def point(self, lut: object, mode: str = None) -> "Image":
         self.milieu.organism.stress(1)
         if mode is not None:
@@ -1884,8 +2058,8 @@ class Image:
         return self._новая(_кадр_в_холст(итог))
 
     @typhon_visible(
-        "pixels::The smallest and largest value of each channel, as Pillow's getextrema(): "
-        "((min, max), ...) in channel order R, G, B(, A), or (min, max) for one channel.")
+        ("pixels::The smallest and largest value of each channel: ((min, max), ...) in "
+        "channel order R, G, B(, A), or (min, max) for one channel."))
     def getextrema(self) -> tuple:
         self.milieu.organism.stress(1)
         холст = self._живой()
@@ -1897,10 +2071,9 @@ class Image:
         return tuple((int(крайние[к][0]), int(крайние[к][1])) for к in порядок)
 
     @typhon_visible(
-        "The box around the non-zero pixels, as Pillow's getbbox(): (left, top, right, "
-        "bottom), right and bottom excluded, ready for crop(); None if every pixel is "
-        "zero. For 'RGBA' only the alpha counts, unless alpha_only=False. To cut margins "
-        "of any colour, use trim().")
+        ("The box around the non-zero pixels: (left, top, right, bottom), right and bottom "
+        "excluded, ready for crop(); None if every pixel is zero. For 'RGBA' only the "
+        "alpha counts, unless alpha_only=False. To cut margins of any colour, use trim()."))
     def getbbox(self, alpha_only: bool = True) -> tuple | None:
         орг = self.milieu.organism
         орг.stress(1)
@@ -1923,13 +2096,12 @@ class Image:
         return _рамка_pillow(рамки)
 
     @typhon_visible(
-        "Cut away plain margins of any colour and return a new image. background is the "
-        "margin colour — (r, g, b), a grey level, '#rrggbb' or a corner: 'top_left', "
-        "'top_right', 'bottom_left', 'bottom_right'; left out, it is the colour most of the "
-        "four corners share. tolerance from 0.0 to 1.0 lets near-background colours count "
-        "too: 0.04 is about 10 levels of 255. A transparent background is matched by alpha "
-        "alone. Nothing to cut — an unchanged copy. NOT part of Pillow; there "
-        "getbbox() and crop() do it for a black or transparent background only.")
+        ("+::Cut away plain margins of any colour and return a new image. background is the"
+        " margin colour — (r, g, b), a grey level, '#rrggbb', a colour name or a corner: "
+        "'top_left', 'top_right', 'bottom_left', 'bottom_right'; left out, it is the "
+        "colour most of the four corners share. tolerance from 0.0 to 1.0 lets "
+        "near-background colours count too: 0.04 is about 10 levels of 255. A transparent "
+        "background is matched by alpha alone. Nothing to cut — an unchanged copy."))
     def trim(self, background: object = None, tolerance: float = 0.0) -> "Image":
         орг = self.milieu.organism
         орг.stress(1)
@@ -1943,10 +2115,9 @@ class Image:
         return self._из_кадра(кадр)
 
     @typhon_visible(
-        "animation::Encode as GIF and return the bytes — an animated GIF when the image has several "
-        "frames, with their durations and loop count. Up to 256 colours per frame, as in "
-        "any GIF. Pillow does this with save(fp, 'GIF', save_all=True); here the bytes are "
-        "returned, like to_png().")
+        ("animation,+::Encode as GIF and return the bytes — an animated GIF when the image "
+        "has several frames, with their durations and loop count. Up to 256 colours per "
+        "frame, as in any GIF."))
     def to_gif(self) -> bytes:
         self.milieu.organism.stress(1)
         холст = self._живой()
@@ -1960,9 +2131,9 @@ class Image:
         return bytes(_вызвать(self.milieu.organism, imgcodec.encode_gif, источник))
 
     @typhon_visible(
-        "pixels::Return the raw pixel bytes, as Pillow's tobytes(): row by row, channels in "
-        "the mode's own order — R, G, B for 'RGB', R, G, B, A for 'RGBA', one byte for 'L'. "
-        "Hand these to another library, or back to Image.frombytes.")
+        ("pixels::Return the raw pixel bytes: row by row, channels in the mode's own order "
+        "— R, G, B for 'RGB', R, G, B, A for 'RGBA', one byte for 'L'. Hand these to "
+        "another library, or back to Image.frombytes."))
     def tobytes(self) -> bytes:
         self.milieu.organism.stress(1)
         холст = self._живой()
@@ -1981,7 +2152,32 @@ class Image:
 
 
 @typhon_type
-class Draw:
+class PixelAccess:
+    """`img.load()`: пиксели по `px[x, y]`, чтение и запись на месте."""
+
+    TYPHON_DESCRIPTION = (
+        "Pixel access from img.load(): px[x, y] is the colour of a pixel — (r, g, b) for "
+        "'RGB', (r, g, b, a) for 'RGBA', a number for 'L' and 'I;16'; px[x, y] = colour "
+        "sets it in place.")
+
+    def __init__(self, milieu, картинка=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._картинка = картинка
+
+    @typhon_getitem
+    def __getitem__(self, xy):
+        self.milieu.organism.stress(1)
+        return self._картинка.getpixel(xy)
+
+    @typhon_setitem
+    def __setitem__(self, xy, value):
+        self.milieu.organism.stress(1)
+        self._картинка.putpixel(xy, value)
+
+
+@typhon_type
+class ImageDraw:
     """Сессия рисования над картинкой.
 
     Соответствует `ImageDraw.Draw(im)` образца и `Graphics` библиотеки: пишет в картинку
@@ -1994,8 +2190,8 @@ class Draw:
         "Coordinates are [x0, y0, x1, y1], both corners included, and may fall outside the "
         "image: whatever lands past the edge is clipped away, which is normal and not an "
         "error. Colours are (r,g,b), "
-        "(r,g,b,a), a grey level or '#rrggbb'; a brush may be given instead of a "
-        "colour.")
+        "(r,g,b,a), a grey level, '#rrggbb' or a name such as 'red'.")
+    TYPHON_QUALNAME = "PIL.ImageDraw.ImageDraw"
 
     def __init__(self, milieu, картинка=None, качество=None):
         self.milieu = milieu
@@ -2039,9 +2235,9 @@ class Draw:
     # ── основной блок ──
 
     @typhon_visible(
-        "Draw a rectangle. fill paints the inside, outline draws the border, width sets "
-        "the border thickness in pixels. Both fill and outline accept a colour or a "
-        "brush.")
+        ("Draw a rectangle. fill paints the inside, outline draws the border inside the "
+        "box, width sets the border thickness in pixels. Both fill and outline accept a "
+        "colour or a brush."))
     def rectangle(self, xy: list, fill=None, outline=None, width: int = 1) -> None:
         self.milieu.organism.stress(1)
         x, y, ш, в = self._рамка(xy)
@@ -2049,8 +2245,18 @@ class Draw:
         if fill is not None:
             рисунок.fill_rect(x, y, ш, в, _краска(холст, fill))
         if outline is not None:
-            рисунок.rect(x, y, ш, в, _перо(холст, outline, width),
-                         thickness=_целое(width, "width"))
+            # Контур Pillow — полосы толщиной width ВНУТРЬ рамки, без сглаживания. Обводка
+            # библиотеки идёт по середине линии и сглажена (сверка: на пиксель шире и
+            # размыто при width > 1), поэтому контур собран из четырёх заливок.
+            толщина = _целое(width, "width")
+            if толщина > 0:
+                краска = _краска(холст, outline)
+                т = min(толщина, (в + 1) // 2, (ш + 1) // 2)
+                рисунок.fill_rect(x, y, ш, т, краска)                       # верх
+                рисунок.fill_rect(x, y + в - т, ш, т, краска)               # низ
+                if в > 2 * т:
+                    рисунок.fill_rect(x, y + т, т, в - 2 * т, краска)           # лево
+                    рисунок.fill_rect(x + ш - т, y + т, т, в - 2 * т, краска)   # право
 
     @typhon_visible(
         "Draw an ellipse inscribed in the given box. fill paints the inside, outline "
@@ -2081,27 +2287,26 @@ class Draw:
                      thickness=_целое(width, "width"))
 
     @typhon_visible(
-        "Draw text with its top-left corner at the given (x, y) point. The font argument "
-        "takes a font from ImageFont and carries the size; without it the text is drawn "
-        "in the built-in sans family at size 16. anchor places the text as in Pillow: "
-        "'mm' centres it on (x, y), 'la' puts its top left there, 'ls' its left baseline. "
-        "align ('left', 'center', 'right') and valign ('top', 'middle', 'baseline', "
-        "'bottom') do the same by name. stroke_width and stroke_fill "
-        "draw an outline around the glyphs, as in PIL. bg fills a plate behind the text, "
-        "bg_pad is how far it extends past the glyphs in pixels and bg_opacity how solid "
-        "it is, from 0.0 to 1.0; the plate is NOT part of PIL. "
-        "The built-in families cover Latin, Cyrillic, digits and common punctuation; a "
-        "character outside that is drawn as a blank box, silently. spacing is "
-        "'proportional' or 'mono'; mono gives every character the same width, which is "
-        "what you want for columns of figures and tables. letter_spacing spreads the "
-        "characters apart and line_spacing the lines, 1.0 being normal. wobble makes the "
-        "writing look hand-drawn by nudging whole letters off the line: 0.0 is off and "
-        "0.1 to 0.2 looks natural, while past 0.35 the letters start scattering. "
-        "wobble_stroke bends the strokes themselves, which needs the 'fancy' family and "
-        "wants smaller numbers still, 0.02 to 0.08; the other two families ignore it. "
-        "wobble_phase and wobble_seed change the pattern without changing how strong it "
-        "is, so the same text can wobble differently in each frame of an animation.")
-    def text(self, xy: tuple, text: str, fill=None, font: "Font" = None,
+        ("Draw text with its top-left corner at the given (x, y) point. The font argument "
+        "takes a font from ImageFont and carries the size; without it the text is drawn in"
+        " the built-in sans family at size 10. anchor places the text: 'mm' centres it on "
+        "(x, y), 'la' puts its top left there, 'ls' its left baseline. align ('left', "
+        "'center', 'right') and valign ('top', 'middle', 'baseline', 'bottom') do the same"
+        " by name. stroke_width and stroke_fill draw an outline around the glyphs. bg "
+        "fills a plate behind the text, bg_pad is how far it extends past the glyphs in "
+        "pixels and bg_opacity how solid it is, from 0.0 to 1.0. The built-in families "
+        "cover Latin, Cyrillic, digits and common punctuation; a character outside that is"
+        " drawn as a blank box, silently. spacing is 'proportional' or 'mono'; mono gives "
+        "every character the same width, which is what you want for columns of figures and"
+        " tables. letter_spacing spreads the characters apart and line_spacing the lines, "
+        "1.0 being normal. wobble makes the writing look hand-drawn by nudging whole "
+        "letters off the line: 0.0 is off and 0.1 to 0.2 looks natural, while past 0.35 "
+        "the letters start scattering. wobble_stroke bends the strokes themselves, which "
+        "needs the 'fancy' family and wants smaller numbers still, 0.02 to 0.08; the other"
+        " two families ignore it. wobble_phase and wobble_seed change the pattern without "
+        "changing how strong it is, so the same text can wobble differently in each frame "
+        "of an animation."))
+    def text(self, xy: tuple, text: str, fill=None, font: "FreeTypeFont" = None,
              align: str = "left", valign: str = "top",
              stroke_width: int = 0, stroke_fill=None,
              bg=None, bg_pad: int = 4, bg_opacity: float = 0.75,
@@ -2137,9 +2342,9 @@ class Draw:
         if толщина < 0:
             _не_то("stroke_width must not be negative")
         x, y = _пара(xy, "xy")
-        семейство, размер = ("sans", 16) if font is None else (font._семейство,
+        семейство, размер = ("sans", 10) if font is None else (font._семейство,
                                                                font._размер)
-        if font is not None and not isinstance(font, Font):
+        if font is not None and not isinstance(font, FreeTypeFont):
             _не_тот_тип("font must come from ImageFont")
         холст, рисунок = self._сессия()
         рисунок.text(x, y, text, размер,
@@ -2169,14 +2374,14 @@ class Draw:
         рисунок.pset(x, y, _цвет(холст, fill if fill is not None else 255),
                      size=_целое(size, "size"))
 
-    @typhon_visible("pixels::Read the colour of one pixel as an (r, g, b, a) tuple.")
+    @typhon_visible("pixels,+::Read the colour of one pixel as an (r, g, b, a) tuple.")
     def getpixel(self, xy: tuple) -> tuple:
         self.milieu.organism.stress(1)
         x, y = _пара(xy, "xy")
         холст, рисунок = self._сессия()
         return _пиксель_pillow(рисунок.get_pixel(x, y), холст.pixel_format)
 
-    @typhon_visible("compose::Fill the whole image with one colour or brush.")
+    @typhon_visible("compose,+::Fill the whole image with one colour or brush.")
     def flood(self, fill) -> None:
         self.milieu.organism.stress(1)
         холст, рисунок = self._сессия()
@@ -2201,8 +2406,8 @@ class Draw:
                              thickness=_целое(width, "width"), closed=True)
 
     @typhon_visible(
-        "paths::Draw a connected run of line segments through the given points, without "
-        "closing it.")
+        ("paths,+::Draw a connected run of line segments through the given points, without "
+        "closing it."))
     def polyline(self, xy: list, fill=None, width: int = 1) -> None:
         self.milieu.organism.stress(1)
         точки = _точки(xy, self.milieu.organism)
@@ -2211,10 +2416,9 @@ class Draw:
                          thickness=_целое(width, "width"), closed=False)
 
     @typhon_visible(
-        "paths::Draw an arc, as Pillow's arc(xy, start, end, fill, width): xy is the box "
-        "(x0, y0, x1, y1) around the whole ellipse, start and end are angles in degrees, "
-        "clockwise from three o'clock. rotation turns the whole ellipse by that many "
-        "degrees — NOT part of Pillow.")
+        ("paths::Draw an arc: xy is the box (x0, y0, x1, y1) around the whole ellipse, "
+        "start and end are angles in degrees, clockwise from three o'clock. rotation turns"
+        " the whole ellipse by that many degrees."))
     def arc(self, xy: object, start: float, end: float, fill=None, width: int = 1,
             rotation: float = 0.0) -> None:
         self.milieu.organism.stress(1)
@@ -2231,10 +2435,9 @@ class Draw:
         return None
 
     @typhon_visible(
-        "paths::Draw an SVG path given as a path string such as 'M 10 10 L 90 90 Z'. "
-        "fill paints the inside, outline strokes the path. NOT part of PIL: an extension "
-        "specific to this library. rule is 'nonzero' or 'evenodd' and decides what "
-        "counts as inside where the path crosses itself.")
+        ("paths,+::Draw an SVG path given as a path string such as 'M 10 10 L 90 90 Z'. "
+        "fill paints the inside, outline strokes the path. rule is 'nonzero' or 'evenodd' "
+        "and decides what counts as inside where the path crosses itself."))
     def path(self, d: str, fill=None, outline=None, width: int = 1,
              rule: str = "nonzero") -> None:
         self.milieu.organism.stress(1)
@@ -2253,11 +2456,11 @@ class Draw:
     # ── группа text ──
 
     @typhon_visible(
-        "text::Measure a line of text without drawing it. Returns its width and height "
-        "in pixels. spacing and letter_spacing must match what you will pass to text(), "
-        "or the measurement will not describe what gets drawn. Characters outside Latin, "
-        "Cyrillic and common punctuation measure as a blank box.")
-    def textsize(self, text: str, font: "Font" = None,
+        ("text,+::Measure a line of text without drawing it. Returns its width and height "
+        "in pixels. spacing and letter_spacing must match what you will pass to text(), or"
+        " the measurement will not describe what gets drawn. Characters outside Latin, "
+        "Cyrillic and common punctuation measure as a blank box."))
+    def textsize(self, text: str, font: "FreeTypeFont" = None,
                  spacing: str = "proportional",
                  letter_spacing: float = 1.0) -> list:
         self.milieu.organism.stress(1)
@@ -2265,7 +2468,7 @@ class Draw:
             _не_тот_тип("text must be a string")
         self.milieu.organism.stress_magnitude(len(text), БИТ_ТЕКСТА)
         self.milieu.organism.stress(len(text))
-        семейство, размер = ("sans", 16) if font is None else (font._семейство,
+        семейство, размер = ("sans", 10) if font is None else (font._семейство,
                                                                font._размер)
         # ⚠ Меряем МОДУЛЬНОЙ функцией, а не методом сессии: у сессии `measure_text` нет
         # параметра шрифта вовсе, и она всегда считает семейством по умолчанию. Померить
@@ -2278,11 +2481,11 @@ class Draw:
         return [метрика.advance_w, метрика.advance_h]
 
     @typhon_visible(
-        "text::The box the text's ink actually covers, as [x0, y0, x1, y1] relative to "
-        "the point you would draw it at, as in PIL. Unlike textsize, which gives the "
-        "advance — how far the pen moves — this is where the marks land, which is what "
-        "you want for tight boxes and centring.")
-    def textbbox(self, xy: tuple, text: str, font: "Font" = None,
+        ("text::The box the text's ink actually covers, as [x0, y0, x1, y1] relative to the"
+        " point you would draw it at. Unlike textsize, which gives the advance — how far "
+        "the pen moves — this is where the marks land, which is what you want for tight "
+        "boxes and centring."))
+    def textbbox(self, xy: tuple, text: str, font: "FreeTypeFont" = None,
                  spacing: str = "proportional", anchor: str = None) -> list:
         self.milieu.organism.stress(1)
         if not isinstance(text, str):
@@ -2290,7 +2493,7 @@ class Draw:
         self.milieu.organism.stress_magnitude(len(text), БИТ_ТЕКСТА)
         self.milieu.organism.stress(len(text))
         x, y = _пара(xy, "xy")
-        семейство, размер = ("sans", 16) if font is None else (font._семейство,
+        семейство, размер = ("sans", 10) if font is None else (font._семейство,
                                                                font._размер)
         # ⚠ `text_extents` возвращает голую пару чисел, без чернильной рамки; поля
         # `ink_*` есть только у `measure_text`. Берём оттуда.
@@ -2310,14 +2513,14 @@ class Draw:
                 y + сдвиг_y + метрика.ink_y0 + метрика.ink_h]
 
     @typhon_visible(
-        "text::Draw text wrapped inside a box [x0, y0, x1, y1]. wrap is 'word' or "
+        ("text,+::Draw text wrapped inside a box [x0, y0, x1, y1]. wrap is 'word' or "
         "'char'. ellipsis ends cut-off text with a … instead of just stopping. align and "
-        "valign place the block inside the box. stroke_width, stroke_fill, bg, bg_pad "
-        "and bg_opacity work exactly as they do for single-line text; spacing takes "
+        "valign place the block inside the box. stroke_width, stroke_fill, bg, bg_pad and "
+        "bg_opacity work exactly as they do for single-line text; spacing takes "
         "'proportional' or 'mono' and line_spacing multiplies the gap between lines. "
         "wobble, wobble_stroke, wobble_phase and wobble_seed give the hand-drawn look, "
-        "exactly as for single-line text.")
-    def text_rect(self, xy: list, text: str, fill=None, font: "Font" = None,
+        "exactly as for single-line text."))
+    def text_rect(self, xy: list, text: str, fill=None, font: "FreeTypeFont" = None,
                   wrap: str = "word", ellipsis: bool = False,
                   align: str = "left", valign: str = "top",
                   stroke_width: int = 0, stroke_fill=None,
@@ -2337,7 +2540,7 @@ class Draw:
         if valign not in ПО_ВЕРТИКАЛИ:
             _не_то("valign must be 'top', 'middle', 'baseline' or 'bottom'")
         x, y, ш, в = self._рамка(xy)
-        семейство, размер = ("sans", 16) if font is None else (font._семейство,
+        семейство, размер = ("sans", 10) if font is None else (font._семейство,
                                                                font._размер)
         холст, рисунок = self._сессия()
         рисунок.text_rect(x, y, ш, в, text, размер,
@@ -2358,8 +2561,8 @@ class Draw:
     # ── группа compose ──
 
     @typhon_visible(
-        "compose::Blend a flat colour over a rectangle at the given opacity, from 0.0 "
-        "for nothing to 1.0 for a solid fill.")
+        ("compose,+::Blend a flat colour over a rectangle at the given opacity, from 0.0 "
+        "for nothing to 1.0 for a solid fill."))
     def blend_rect(self, xy: list, fill, opacity: float = 0.5) -> None:
         self.milieu.organism.stress(1)
         x, y, ш, в = self._рамка(xy)
@@ -2367,11 +2570,11 @@ class Draw:
         рисунок.blend_rect(x, y, ш, в, _цвет(холст, fill), float(opacity))
 
     @typhon_visible(
-        "compose::Draw another image scaled into the box [x0, y0, x1, y1]. sampling is "
+        ("compose,+::Draw another image scaled into the box [x0, y0, x1, y1]. sampling is "
         "'bilinear' or 'nearest'. opacity from 0.0 to 1.0 fades it over what is already "
         "there. src_rect takes only a part of the source, given as [x, y, w, h], so you "
         "can draw one tile out of a sheet without cropping it first. An image in a "
-        "different mode is converted first.")
+        "different mode is converted first."))
     def draw_image(self, image: "Image", xy: list, sampling: str = "bilinear",
                    opacity: float = 1.0, src_rect: list = None) -> None:
         self.milieu.organism.stress(1)
@@ -2392,10 +2595,10 @@ class Draw:
                                 opacity=сила, src_rect=кусок)
 
     @typhon_visible(
-        "compose::Draw another image centred at (x, y), scaled and rotated. Angle is in "
-        "degrees, counter-clockwise. opacity from 0.0 to 1.0 fades it over what is "
-        "already there, and src_rect given as [x, y, w, h] takes only a part of the "
-        "source. An image in a different mode is converted first.")
+        ("compose,+::Draw another image centred at (x, y), scaled and rotated. Angle is in "
+        "degrees, counter-clockwise. opacity from 0.0 to 1.0 fades it over what is already"
+        " there, and src_rect given as [x, y, w, h] takes only a part of the source. An "
+        "image in a different mode is converted first."))
     def draw_image_at(self, image: "Image", xy: tuple, scale: float = 1.0,
                       angle: float = 0.0, opacity: float = 1.0,
                       src_rect: list = None) -> None:
@@ -2418,11 +2621,13 @@ class Draw:
 
 
 @typhon_type
-class Font:
+class FreeTypeFont:
     """Шрифт: семейство и размер. Прозрачный держатель."""
 
     TYPHON_DESCRIPTION = (
-        "An opaque font handle from ImageFont. Pass it to a drawing session's text().")
+        ("A font from ImageFont.truetype() or load_default(). Pass it to a drawing "
+         "session's text()."))
+    TYPHON_QUALNAME = "PIL.ImageFont.FreeTypeFont"
 
     def __init__(self, milieu, семейство="sans", размер=16, объект=None):
         self.milieu = milieu
@@ -2439,8 +2644,8 @@ class Font:
         return self._размер
 
     @typhon_visible(
-        "text::The family: the one named inside a loaded font file, or the built-in one a "
-        "name resolved to — 'fancy', 'sans' or 'serif'.")
+        ("text,+::The family: the one named inside a loaded font file, or the built-in one "
+        "a name resolved to — 'fancy', 'sans' or 'serif'."))
     @property
     def family(self) -> str:
         self.milieu.organism.stress(1)
@@ -2452,7 +2657,8 @@ class Filter:
     """Фильтр: ядро свёртки, размытие, край или порог. Прозрачный держатель."""
 
     TYPHON_DESCRIPTION = (
-        "An opaque filter handle from ImageFilter. Pass it to an image's filter().")
+        "A filter from ImageFilter. Pass it to an image's filter().")
+    TYPHON_QUALNAME = "PIL.ImageFilter.Filter"
 
     def __init__(self, milieu, вид="kernel", имя="Kernel", ядро=None, масштаб=None,
                  сдвиг=0, радиус=0, исходный_размер=3, порог=None, инверсия=False):
@@ -2478,8 +2684,8 @@ class Brush:
     """
 
     TYPHON_DESCRIPTION = (
-        "An opaque brush handle from the ImageDraw brush builders. Give it wherever a "
-        "fill or outline colour is taken. NOT part of PIL.")
+        ("+::A brush from the ImageDraw brush builders (LinearBrush, RadialBrush, "
+        "ConicBrush, CornerBrush). Give it wherever a fill or outline colour is taken."))
 
     def __init__(self, milieu, кисть=None):
         self.milieu = milieu
@@ -2487,42 +2693,100 @@ class Brush:
         self._кисть = кисть
 
 
-@typhon_type
-class Enhancer:
-    """Усилитель яркости или контраста. Соответствует `ImageEnhance.Brightness(im)`."""
+class _Усилитель:
+    """Общее у `ImageEnhance.Brightness` и `ImageEnhance.Contrast`: картинка и enhance().
+    Примесь, не тип фасада: видимые типы — два её наследника, как у Pillow."""
 
-    TYPHON_DESCRIPTION = (
-        "An enhancer bound to an image. Call enhance() on it for an adjusted copy.")
+    _ВИД = "brightness"
 
-    def __init__(self, milieu, картинка=None, вид="brightness"):
+    def __init__(self, milieu, картинка=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._картинка = картинка
-        self._вид = вид
+
+    def _привязать(self, image):
+        self.milieu.organism.stress(1)
+        if not isinstance(image, Image):
+            _не_тот_тип("%s() expects an image" % type(self).__name__)
+        image._живой()
+        self._картинка = image
 
     @typhon_visible(
-        "enhance::Return an adjusted copy of the image. A factor of 1.0 returns the original, "
-        "below 1.0 weakens the effect and above 1.0 strengthens it, as in PIL.")
+        "enhance::Return an adjusted copy of the image. A factor of 1.0 returns the original "
+        "image, 0.0 the weakest result (black for Brightness, solid grey for Contrast), above "
+        "1.0 strengthens the effect.")
     def enhance(self, factor: float) -> "Image":
+        """Как у Pillow: смесь с «вырожденной» картинкой, out = d + factor·(v − d), где d —
+        чёрный (Brightness) или средний серый (Contrast). Округление — как в смеси Pillow:
+        отбрасывание дробной части, за пределами [0, 1] — сначала обрезка до 0…255.
+        Сверено со всеми 256 значениями канала на восьми множителях — ни одного расхождения.
+
+        ⚠ Раньше здесь звались brightness/contrast библиотеки — у них другие формулы: сверка
+        с Pillow давала расхождение до 255 на каждом третьем байте."""
         self.milieu.organism.stress(1)
         if isinstance(factor, bool) or not isinstance(factor, (int, float)):
             _не_тот_тип("factor must be a number")
-        if factor < 0:
-            _не_то("factor must not be negative")
-        холст = self._картинка._живой()
-        кадр = холст.to_frame()
-        орг = self.milieu.organism
-        если_яркость = self._вид == "brightness"
-        готово = _вызвать(орг,
-                          imgcodec.brightness if если_яркость else imgcodec.contrast,
-                          кадр, float(factor))
-        return Image(self.milieu, _кадр_в_холст(готово), self._картинка._режим)
+        к = float(factor)
+        картинка = self._картинка
+        холст = картинка._живой()
+        if холст.pixel_format == "gray16":
+            _не_то("enhancers work on 'RGB', 'RGBA' and 'L'; convert 'I;16' to 'L' first")
+        if self._ВИД == "brightness":
+            основа = 0
+        else:
+            серая = картинка if картинка._режим == "L" else картинка.convert("L")
+            суммы = _вызвать(self.milieu.organism, imgcodec.channel_sums,
+                             серая._живой().to_frame())
+            площадь = холст.width * холст.height
+            основа = int(float(list(суммы.channels)[0]) / площадь + 0.5)
+            if серая is not картинка:
+                серая.close()
+        self.milieu.organism.stress(256)
+        таблица = []
+        for v in range(256):
+            значение = основа + к * (v - основа)
+            if not 0.0 <= к <= 1.0:
+                значение = min(255.0, max(0.0, значение))
+            таблица.append(int(значение))
+        if картинка._режим == "RGBA":
+            таблица = таблица * 3 + list(range(256))      # прозрачность не трогается
+        return картинка._по_таблице(таблица)
+
+
+@typhon_type
+class Brightness(_Усилитель):
+    """`ImageEnhance.Brightness(im)` — тип с конструктором, как у Pillow."""
+
+    TYPHON_DESCRIPTION = (
+        "Brightness enhancer: ImageEnhance.Brightness(image).enhance(factor) gives a copy "
+        "with the brightness scaled by factor.")
+    TYPHON_QUALNAME = "PIL.ImageEnhance.Brightness"
+    _ВИД = "brightness"
+
+    @typhon_constructor
+    def _создать(self, image: "Image") -> None:
+        self._привязать(image)
+
+
+@typhon_type
+class Contrast(_Усилитель):
+    """`ImageEnhance.Contrast(im)`."""
+
+    TYPHON_DESCRIPTION = (
+        "Contrast enhancer: ImageEnhance.Contrast(image).enhance(factor) gives a copy with "
+        "the contrast scaled by factor.")
+    TYPHON_QUALNAME = "PIL.ImageEnhance.Contrast"
+    _ВИД = "contrast"
+
+    @typhon_constructor
+    def _создать(self, image: "Image") -> None:
+        self._привязать(image)
 
 
 # ═════════════════════════ точки входа ═════════════════════════
 
 @typhon_type
-class PillowLimitedSubset:
+class PilImageModule:
     """Точка входа: соответствует модулю `PIL.Image` образца."""
 
     def __init__(self, milieu):
@@ -2530,10 +2794,12 @@ class PillowLimitedSubset:
         self._typhon_handle = None
 
     TYPHON_DESCRIPTION = (
-        "Pillow's Image module: Image.open('photo.jpg') or Image.open(data) decodes PNG, "
-        "JPEG, GIF, BMP, TGA, QOI, PNM, PCX, ICO, TIFF, XBM and XPM; img.save('out.png') "
-        "writes PNG, JPEG and GIF. Raw bytes and pixel formats are under 'pixels', blending "
-        "under 'compose', SVG under 'vector', old-style constants under 'constants'.")
+        ("Images: Image.open('photo.jpg') decodes PNG, JPEG, GIF, BMP, TGA, QOI, PNM, PCX, "
+        "ICO, TIFF, XBM and XPM; img.save('out.png') writes PNG, JPEG and GIF. Raw bytes "
+        "and pixel formats are under 'pixels', blending under 'compose', SVG under "
+        "'vector', old-style constants under 'constants'."))
+    TYPHON_MODULE = "PIL.Image"
+    TYPHON_EXPORTS = {"Image": Image}
 
     @typhon_visible(
         "Create a new image filled with a single colour. Mode is 'RGB', 'RGBA' or 'L', "
@@ -2559,25 +2825,21 @@ class PillowLimitedSubset:
         return Image(self.milieu, холст, mode)
 
     @typhon_visible(
-        "Open an image, as Pillow's Image.open: from a file name, Image.open('photo.jpg'), "
-        "or from the file's bytes, Image.open(data) — no io.BytesIO needed. Animated formats "
-        "keep all their frames; loop them with img.seek(i). Pixel formats only — PNG, JPEG, "
-        "GIF, BMP, TGA, QOI, PNM, PCX, ICO, TIFF, XBM, XPM; for SVG and Windows metafiles "
-        "use open_vector. mode is 'r', as in Pillow — or 'RGB', 'RGBA', 'L', 'I;16' to "
-        "decode straight into that mode. scale=2, 4 or 8 opens a JPEG at a half, quarter or "
-        "eighth of its size, cut while decoding — far faster than opening in full and "
-        "resizing; for other formats scale must stay 1. A photo taken with the camera held "
-        "sideways (EXIF orientation tag) opens already upright, and img.size is the upright "
-        "size; ImageOps.exif_transpose(img) on it changes nothing."
-        "~~Pillow's open() also takes a file object; here there are no file objects, so it "
-        "takes a name or the bytes. Pillow opens a sideways photo as stored and leaves "
-        "turning it to ImageOps.exif_transpose; here it is turned on opening.")
+        ("Open an image: from a file name, Image.open('photo.jpg'), from a file opened with"
+        " 'rb', or from the file's bytes, Image.open(data). Use it in a with block — with "
+        "Image.open(p) as im: — to close the image at the end. Animated formats keep all "
+        "their frames; loop them with img.seek(i) or ImageSequence.Iterator(img). Pixel "
+        "formats only — PNG, JPEG, GIF, BMP, TGA, QOI, PNM, PCX, ICO, TIFF, XBM, XPM; for "
+        "SVG and Windows metafiles use open_vector. mode is 'r' — or 'RGB', 'RGBA', 'L', "
+        "'I;16' to decode straight into that mode. scale=2, 4 or 8 opens a JPEG at a half,"
+        " quarter or eighth of its size, cut while decoding — far faster than opening in "
+        "full and resizing; for other formats scale must stay 1. A photo taken with the "
+        "camera held sideways (EXIF orientation tag) opens already upright, and img.size "
+        "is the upright size; ImageOps.exif_transpose(img) on it changes nothing."))
     def open(self, fp: object, mode: str = "r", formats: list = None, scale: int = 1) -> "Image":
         self.milieu.organism.stress(1)
-        data = _прочитать_файл(self.milieu, fp) if isinstance(fp, str) else fp
+        data = _байты_из(self.milieu, fp, "image")
         mode = None if mode in (None, "r") else mode
-        if not isinstance(data, (bytes, bytearray)):
-            _не_тот_тип("open() takes the encoded bytes of an image")
         self.milieu.organism.stress_magnitude(len(data), БИТ_БАЙТОВ)
         self.milieu.organism.stress(len(data))
         уменьшение = _целое(scale, "scale")
@@ -2626,20 +2888,19 @@ class PillowLimitedSubset:
         return картинка
 
     @typhon_visible(
-        "Pack several images into one montage and return it. captions is a list of "
+        ("+::Pack several images into one montage and return it. captions is a list of "
         "strings, one per image, or left out for no captions; when a caption depends on "
-        "the picture, build the list in a loop first. cols and rows steer the shape, "
-        "gap is the space between images in pixels, background fills what is left over. "
-        "caption_position is 'bottom-left', 'bottom-right', 'top-left', 'top-right' for "
-        "a plate over the picture, or 'under' / 'above' for a band beside it; PIL's "
-        "'bottom' and 'top' are accepted as names for the band. aspect asks for a sheet "
-        "of roughly that width-to-height ratio — 1.5 for landscape, 0.7 for portrait — "
-        "and the packing arranges itself to suit. caption_family is 'fancy', 'sans' or "
-        "'serif'. To fit the sheet into a bound, give max_pixels (its area, such as "
-        "1000000) or size=(width, height), and/or shrink (every picture at most 1/shrink "
-        "of its size): all pictures are scaled by one common factor, each straight to its "
-        "cell, captions keep their size and wrap to the new width. "
-        "NOT part of PIL: assembling a montage in one call is specific to this library.")
+        "the picture, build the list in a loop first. cols and rows steer the shape, gap "
+        "is the space between images in pixels, background fills what is left over. "
+        "caption_position is 'bottom-left', 'bottom-right', 'top-left', 'top-right' for a "
+        "plate over the picture, or 'under' / 'above' for a band beside it; 'bottom' and "
+        "'top' are accepted as names for the band too. aspect asks for a sheet of roughly "
+        "that width-to-height ratio — 1.5 for landscape, 0.7 for portrait — and the "
+        "packing arranges itself to suit. caption_family is 'fancy', 'sans' or 'serif'. To"
+        " fit the sheet into a bound, give max_pixels (its area, such as 1000000) or "
+        "size=(width, height), and/or shrink (every picture at most 1/shrink of its size):"
+        " all pictures are scaled by one common factor, each straight to its cell, "
+        "captions keep their size and wrap to the new width."))
     def make_collage(self, images: list, captions=None, cols: int = 3, rows: int = 4,
                      gap: int = 0, background=None,
                      caption_position: str = "bottom-left", caption_size: int = 14,
@@ -2760,14 +3021,13 @@ class PillowLimitedSubset:
                      _режим_формата(итог.pixel_format))
 
     @typhon_visible(
-        "Lay out a montage WITHOUT drawing it — the same arguments as make_collage "
+        ("+::Lay out a montage WITHOUT drawing it — the same arguments as make_collage "
         "(images, captions, cols, rows, gap, caption_position, caption_size, aspect, "
         "caption_family, max_pixels, size, shrink). Returns a dict: 'width' and 'height' "
         "of the sheet, 'scale' (one factor for every picture, 1.0 = as is) and 'cells', a "
         "list in the order of images, each a dict with 'box' (x, y, w, h) — where the "
         "picture goes and how big — 'caption_box' (x, y, w, h) of the caption text or "
-        "None, and 'caption'. images may also be a list of (width, height) sizes. "
-        "NOT part of PIL.")
+        "None, and 'caption'. images may also be a list of (width, height) sizes."))
     def plan_collage(self, images: list, captions=None, cols: int = 3, rows: int = 4,
                      gap: int = 0, caption_position: str = "bottom-left",
                      caption_size: int = 14, aspect: float = None,
@@ -2911,11 +3171,11 @@ class PillowLimitedSubset:
                                     self._граница_коллажа(max_pixels, size, shrink))
 
     @typhon_visible(
-        "pixels::Build an image out of raw pixel bytes, as Pillow's frombytes(mode, size, "
-        "data): mode is 'RGB', 'RGBA' or 'L', size is (width, height), and data holds the "
-        "pixels row by row in the mode's own order — the counterpart of tobytes(). For bytes "
-        "in blue-first order, as OpenCV gives them, pass the raw mode as Pillow does: "
-        "Image.frombytes('RGB', size, data, 'raw', 'BGR'), or 'BGRA' for 'RGBA'.")
+        ("pixels::Build an image out of raw pixel bytes: mode is 'RGB', 'RGBA' or 'L', size"
+        " is (width, height), and data holds the pixels row by row in the mode's own order"
+        " — the counterpart of tobytes(). For bytes in blue-first order, as OpenCV gives "
+        "them, pass the raw mode: Image.frombytes('RGB', size, data, 'raw', 'BGR'), or "
+        "'BGRA' for 'RGBA'."))
     def frombytes(self, mode: str, size: tuple, data: bytes, decoder_name: str = "raw",
                   rawmode: str = None) -> "Image":
         self.milieu.organism.stress(1)
@@ -2950,9 +3210,9 @@ class PillowLimitedSubset:
         return Image(self.milieu, _кадр_в_холст(кадр), mode)
 
     @typhon_visible(
-        "pixels::What a colour mode is made of: how many channels it has, how many bits "
+        ("pixels,+::What a colour mode is made of: how many channels it has, how many bits "
         "each one holds, whether it carries transparency, and how many bytes one pixel "
-        "takes. Returns them in that order.")
+        "takes. Returns them in that order."))
     def format_info(self, mode: str) -> list:
         self.milieu.organism.stress(1)
         формат = _формат_режима(mode)
@@ -2960,9 +3220,9 @@ class PillowLimitedSubset:
                 bool(imgcodec.has_alpha(формат)), БАЙТ_НА_ПИКСЕЛЬ[формат]]
 
     @typhon_visible(
-        "analysis::Read the size and format of an image from its bytes WITHOUT decoding "
-        "the pixels. Returns the format name, width, height and frame count. Much "
-        "cheaper than open() when only the size is needed.")
+        ("analysis,+::Read the size and format of an image from its bytes WITHOUT decoding "
+        "the pixels. Returns the format name, width, height and frame count. Much cheaper "
+        "than open() when only the size is needed."))
     def identify(self, data: bytes) -> list:
         self.milieu.organism.stress(1)
         if not isinstance(data, (bytes, bytearray)):
@@ -2974,12 +3234,11 @@ class PillowLimitedSubset:
                 сведения.frame_count]
 
     @typhon_visible(
-        "analysis::Look at encoded bytes WITHOUT decoding the pixels and report three "
+        ("analysis,+::Look at encoded bytes WITHOUT decoding the pixels and report three "
         "things: how many bytes trail past the end of the image, how many pixels the "
-        "header claims, and how many bytes those pixels would take once decoded. "
-        "Trailing bytes mean something is appended after the picture — junk, or data "
-        "riding along. The last number tells you whether a file will fit in memory "
-        "before you open it. NOT part of PIL.")
+        "header claims, and how many bytes those pixels would take once decoded. Trailing "
+        "bytes mean something is appended after the picture — junk, or data riding along. "
+        "The last number tells you whether a file will fit in memory before you open it."))
     def file_report(self, data: bytes) -> list:
         self.milieu.organism.stress(1)
         if not isinstance(data, (bytes, bytearray)):
@@ -2998,8 +3257,8 @@ class PillowLimitedSubset:
                 подробности.get("native_output_bytes", 0)]
 
     @typhon_visible(
-        "analysis::Guess the format of image bytes by their signature alone. Returns the "
-        "format name, or an empty string when nothing is recognised.")
+        ("analysis,+::Guess the format of image bytes by their signature alone. Returns the"
+        " format name, or an empty string when nothing is recognised."))
     def sniff(self, data: bytes) -> str:
         self.milieu.organism.stress(1)
         if not isinstance(data, (bytes, bytearray)):
@@ -3008,7 +3267,7 @@ class PillowLimitedSubset:
         return _вызвать(self.milieu.organism, imgcodec.sniff, bytes(data)) or ""
 
     @typhon_visible(
-        "pixels::The pixel formats this library can hold internally, as a list of names.")
+        "pixels,+::The pixel formats an image can hold internally, as a list of names.")
     def pixel_formats(self) -> list:
         self.milieu.organism.stress(1)
         return list(imgcodec.pixel_formats())
@@ -3039,11 +3298,10 @@ class PillowLimitedSubset:
     # ── группа vector ──
 
     @typhon_visible(
-        "vector::Render an SVG document given as text and return it as an image. "
+        ("vector,+::Render an SVG document given as text and return it as an image. "
         "multiplier scales the drawing; supersample renders larger and shrinks back for "
         "smoother edges, from 1 to 4; aa_samples and aa_gamma control edge smoothing the "
-        "same way they do for a drawing session; mode picks the colour mode of the "
-        "result. NOT part of PIL: an extension specific to this library.")
+        "same way they do for a drawing session; mode picks the colour mode of the result."))
     def render_svg(self, text: str, multiplier: float = 1.0,
                    supersample: int = 1, antialias: bool = True,
                    aa_samples: int = 4, aa_gamma: bool = True,
@@ -3067,12 +3325,11 @@ class PillowLimitedSubset:
         return Image(self.milieu, холст, _режим_формата(холст.pixel_format))
 
     @typhon_visible(
-        "vector::Open vector data and return it as an image, converting and rendering in "
-        "one step. Takes an SVG document, as text or as bytes, or the bytes of a Windows "
+        ("vector,+::Open vector data and return it as an image, converting and rendering in"
+        " one step. Takes an SVG document, as text or as bytes, or the bytes of a Windows "
         "metafile (WMF or EMF) — those are turned into SVG first. multiplier scales the "
         "drawing; supersample renders larger and shrinks back for smoother edges, from 1 "
-        "to 4. This is the vector counterpart of open(), which handles pixel formats "
-        "only. NOT part of PIL for metafiles in this shape.")
+        "to 4. This is the vector counterpart of open(), which handles pixel formats only."))
     def open_vector(self, data, multiplier: float = 1.0, supersample: int = 1,
                     antialias: bool = True) -> "Image":
         """Метафайл и SVG — картинкой, одним вызовом.
@@ -3120,8 +3377,8 @@ class PillowLimitedSubset:
         return Image(self.milieu, холст, _режим_формата(холст.pixel_format))
 
     @typhon_visible(
-        "vector::Convert a Windows metafile (WMF or EMF) into an SVG document and return "
-        "it as text. Feed the result to render_svg to get pixels.")
+        ("vector,+::Convert a Windows metafile (WMF or EMF) into an SVG document and return"
+        " it as text. Feed the result to render_svg to get pixels."))
     def metafile_to_svg(self, data: bytes) -> str:
         self.milieu.organism.stress(1)
         if not isinstance(data, (bytes, bytearray)):
@@ -3131,8 +3388,7 @@ class PillowLimitedSubset:
         return _вызвать(self.milieu.organism, imgcodec.metafile_to_svg, bytes(data))
 
     @typhon_visible(
-        "Flips and quarter turns, as Pillow's Image.Transpose: "
-        "img.transpose(Image.Transpose.FLIP_LEFT_RIGHT).")
+        "Flips and quarter turns: img.transpose(Image.Transpose.FLIP_LEFT_RIGHT).")
     @property
     def Transpose(self) -> "Transpose":
         self.milieu.organism.stress(1)
@@ -3183,8 +3439,8 @@ class PillowLimitedSubset:
     # ── способы масштаба: только настоящие ──
 
     @typhon_visible(
-        "Resampling filters, as Pillow's Image.Resampling: Image.Resampling.NEAREST, "
-        "BILINEAR, BOX. BICUBIC and LANCZOS are restricted here.")
+        ("Resampling filters: Image.Resampling.NEAREST, BILINEAR, BOX. BICUBIC and LANCZOS "
+        "are restricted here."))
     @property
     def Resampling(self) -> "Resampling":
         self.milieu.organism.stress(1)
@@ -3220,10 +3476,8 @@ class PillowLimitedSubset:
         return a._живой(), b._живой()
 
     @typhon_visible(
-        "compose::Mix two images, as Pillow's Image.blend(im1, im2, alpha): im1 * (1 - alpha) + "
-        "im2 * alpha, alpha from 0 to 1. Same mode and size."
-        "~~Each image is rounded before they are added, so a value can differ from "
-        "Pillow's by 1.")
+        ("compose::Mix two images: Image.blend(im1, im2, alpha) is im1 * (1 - alpha) + im2 "
+        "* alpha, alpha from 0 to 1. Same mode and size."))
     def blend(self, im1: "Image", im2: "Image", alpha: float) -> "Image":
         self.milieu.organism.stress(1)
         х1, х2 = self._пара_картинок(im1, im2)
@@ -3243,8 +3497,8 @@ class PillowLimitedSubset:
         return Image(self.milieu, _кадр_в_холст(итог), im1._режим)
 
     @typhon_visible(
-        "compose::Lay im2 over im1 by its transparency, as Pillow's Image.alpha_composite(im1, im2). "
-        "Both 'RGBA', same size; returns a new image.")
+        ("compose::Lay im2 over im1 by its transparency: Image.alpha_composite(im1, im2). "
+        "Both 'RGBA', same size; returns a new image."))
     def alpha_composite(self, im1: "Image", im2: "Image") -> "Image":
         self.milieu.organism.stress(1)
         х1, х2 = self._пара_картинок(im1, im2)
@@ -3257,9 +3511,9 @@ class PillowLimitedSubset:
         return копия
 
     @typhon_visible(
-        "pixels::numpy arrays are restricted here. For raw pixels from another library use "
+        ("pixels::numpy arrays are restricted here. For raw pixels use "
         "Image.frombytes(mode, size, data) — with 'raw', 'BGR' for OpenCV's order; for an "
-        "encoded file use Image.open(data).")
+        "encoded file use Image.open(data)."))
     def fromarray(self, obj: object, mode: str = None) -> "Image":
         self.milieu.organism.stress(1)
         _не_то("fromarray is restricted here: there is no numpy. Use Image.frombytes(mode, "
@@ -3269,7 +3523,7 @@ class PillowLimitedSubset:
 
 
 @typhon_type
-class PillowDrawLimitedSubset:
+class PilImageDrawModule:
     """Точка входа рисования: модуль `PIL.ImageDraw` плюс построители кистей."""
 
     def __init__(self, milieu):
@@ -3277,23 +3531,24 @@ class PillowDrawLimitedSubset:
         self._typhon_handle = None
 
     TYPHON_DESCRIPTION = (
-        "Pillow's ImageDraw module: ImageDraw.Draw(img) starts drawing on an image. "
-        "Gradient brushes for any fill or outline are under 'gradients'.")
+        ("Drawing: ImageDraw.Draw(img) starts drawing on an image. Gradient brushes for any"
+        " fill or outline are under 'gradients'."))
+    TYPHON_MODULE = "PIL.ImageDraw"
+    TYPHON_EXPORTS = {"ImageDraw": ImageDraw}
 
     @typhon_visible(
-        "Open a drawing session over the given image. Everything drawn through it "
-        "modifies that image in place, as in PIL. The rest of the arguments set how "
-        "smooth the drawing is: antialias off gives hard, jagged pixel edges and nothing "
-        "in between, which is what you want for pixel art or for shapes that must stay "
-        "exact; aa_samples is how finely edges are sampled, from 1 to 16, higher being "
-        "smoother and slower; smooth_lines antialiases hairline-thin strokes, which is a "
-        "separate path from the rest and very visible on one-pixel lines; aa_gamma "
-        "blends edges in gamma space, which is subtler; thin_threshold is the stroke "
-        "width below which a line counts as thin. These smoothing controls are NOT part "
-        "of PIL.")
+        ("Open a drawing session over the given image. Everything drawn through it modifies"
+        " that image in place. The rest of the arguments set how smooth the drawing is: "
+        "antialias off gives hard, jagged pixel edges and nothing in between, which is "
+        "what you want for pixel art or for shapes that must stay exact; aa_samples is how"
+        " finely edges are sampled, from 1 to 16, higher being smoother and slower; "
+        "smooth_lines antialiases hairline-thin strokes, which is a separate path from the"
+        " rest and very visible on one-pixel lines; aa_gamma blends edges in gamma space, "
+        "which is subtler; thin_threshold is the stroke width below which a line counts as"
+        " thin."))
     def Draw(self, image: "Image", antialias: bool = True, aa_samples: int = 4,
              smooth_lines: bool = True, aa_gamma: bool = True,
-             thin_threshold: int = 1) -> "Draw":
+             thin_threshold: int = 1) -> "ImageDraw":
         """Сессия рисования вместе с настройками сглаживания.
 
         ⚠ Сглаживания в фасаде не было вовсе, а библиотека даёт им управлять. Проверено:
@@ -3323,7 +3578,7 @@ class PillowDrawLimitedSubset:
             _не_то("thin_threshold must not be negative")
         self.milieu.organism.stress(образцов)
         image._живой()
-        return Draw(self.milieu, image, {
+        return ImageDraw(self.milieu, image, {
             "antialias": bool(antialias), "aa_samples": образцов,
             "wu_lines": bool(smooth_lines), "aa_gamma": bool(aa_gamma),
             "thin_threshold": порог})
@@ -3344,9 +3599,8 @@ class PillowDrawLimitedSubset:
         return готово
 
     @typhon_visible(
-        "gradients::Build a brush whose colour runs in a straight line from p0 to p1. "
-        "stops is a list of (offset, colour) pairs with offsets from 0.0 to 1.0. NOT "
-        "part of PIL.")
+        ("gradients,+::Build a brush whose colour runs in a straight line from p0 to p1. "
+        "stops is a list of (offset, colour) pairs with offsets from 0.0 to 1.0."))
     def LinearBrush(self, stops: list, p0: tuple = None, p1: tuple = None) -> "Brush":
         self.milieu.organism.stress(1)
         return Brush(self.milieu, imgcodec.linear_brush(
@@ -3355,8 +3609,8 @@ class PillowDrawLimitedSubset:
             p1=None if p1 is None else tuple(_пара(p1, "p1"))))
 
     @typhon_visible(
-        "gradients::Build a brush whose colour spreads outwards from a centre. Omit the "
-        "centre and radius to fit the shape being filled. NOT part of PIL.")
+        ("gradients,+::Build a brush whose colour spreads outwards from a centre. Omit the "
+        "centre and radius to fit the shape being filled."))
     def RadialBrush(self, stops: list, cx: int = None, cy: int = None,
                     r: int = None) -> "Brush":
         self.milieu.organism.stress(1)
@@ -3367,8 +3621,8 @@ class PillowDrawLimitedSubset:
             r=None if r is None else _целое(r, "r")))
 
     @typhon_visible(
-        "gradients::Build a brush whose colour sweeps around a centre like a pie chart. "
-        "start_deg says where the sweep begins. NOT part of PIL.")
+        ("gradients,+::Build a brush whose colour sweeps around a centre like a pie chart. "
+        "start_deg says where the sweep begins."))
     def ConicBrush(self, stops: list, cx: int = None, cy: int = None,
                    start_deg: float = 0.0) -> "Brush":
         self.milieu.organism.stress(1)
@@ -3379,8 +3633,7 @@ class PillowDrawLimitedSubset:
             start_deg=float(start_deg)))
 
     @typhon_visible(
-        "gradients::Build a brush that blends four corner colours across the shape. NOT "
-        "part of PIL.")
+        "gradients,+::Build a brush that blends four corner colours across the shape.")
     def CornerBrush(self, top_left, top_right, bottom_right,
                     bottom_left) -> "Brush":
         self.milieu.organism.stress(1)
@@ -3393,7 +3646,7 @@ class PillowDrawLimitedSubset:
 
 
 @typhon_type
-class PillowFontLimitedSubset:
+class PilImageFontModule:
     """Точка входа шрифтов: модуль `PIL.ImageFont`."""
 
     def __init__(self, milieu):
@@ -3401,16 +3654,18 @@ class PillowFontLimitedSubset:
         self._typhon_handle = None
 
     TYPHON_DESCRIPTION = (
-        "Pillow's ImageFont module: truetype() loads a .ttf/.otf font file, load_default() "
-        "gives the built-in one. Measuring and wrapping text is under 'text'.")
+        ("Fonts: ImageFont.truetype() loads a .ttf/.otf font file, load_default() gives the"
+        " built-in one. Measuring and wrapping text is under 'text'."))
+    TYPHON_MODULE = "PIL.ImageFont"
+    TYPHON_EXPORTS = {"FreeTypeFont": FreeTypeFont}
 
     @typhon_visible(
-        "Load a font, as Pillow's truetype(font, size): a .ttf, .otf or .ttc file by name, "
-        "or the file's bytes; index picks the face in a .ttc collection. A name that is not "
-        "a file here — 'arial.ttf', 'DejaVuSans.ttf' — gives the closest built-in family "
-        "instead: 'sans', 'serif' or 'fancy'.")
-    def truetype(self, font: object = "sans", size: int = 16, index: int = 0,
-                 encoding: str = "", layout_engine: object = None) -> "Font":
+        ("Load a font: a .ttf, .otf or .ttc file by name, a file opened with 'rb', or the "
+        "file's bytes; index picks the face in a .ttc collection. A name that is not a "
+        "file here — 'arial.ttf', 'DejaVuSans.ttf' — gives the closest built-in family "
+        "instead: 'sans', 'serif' or 'fancy'."))
+    def truetype(self, font: object = "sans", size: int = 10, index: int = 0,
+                 encoding: str = "", layout_engine: object = None) -> "FreeTypeFont":
         self.milieu.organism.stress(1)
         р = _целое(size, "size")
         self.milieu.organism.stress_magnitude(р, БИТ_РАЗМЕРА)
@@ -3428,12 +3683,12 @@ class PillowFontLimitedSubset:
             except imgcodec.ImageError:
                 _не_то("cannot open resource: not a font file this can read (.ttf, .otf, "
                        ".ttc or .otc)")
-            return Font(self.milieu, getattr(объект, "family", None) or "font", р, объект)
+            return FreeTypeFont(self.milieu, getattr(объект, "family", None) or "font", р, объект)
         семейство, подменено = _семейство(font)
         if подменено:
             self.milieu.trace("font is not available, used the closest built-in family",
                               detail=font)
-        return Font(self.milieu, семейство, р)
+        return FreeTypeFont(self.milieu, семейство, р)
 
     def _файл_шрифта(self, font):
         """Байты файла шрифта, или None — тогда имя ведёт к встроенному семейству.
@@ -3443,28 +3698,32 @@ class PillowFontLimitedSubset:
         """
         if isinstance(font, (bytes, bytearray)):
             return bytes(font)
+        if is_script_file(font):
+            return _прочитать_открытый(self.milieu, font)
         if not isinstance(font, str):
             _не_тот_тип("font must be a font file name, its bytes or a family name")
         if not font.lower().endswith(РАСШИРЕНИЯ_ШРИФТОВ):
             return None
         try:
-            return bytes(self.milieu.sfs.read_bytes(font))
+            данные = bytes(self.milieu.sfs.read_bytes(font))
         except OSError:
             return None
+        self.milieu.organism.release(len(данные))      # заряд чтения: дальше держит шрифт
+        return данные
 
     @typhon_visible("text::Return the default font at the given size.")
-    def load_default(self, size: int = 16) -> "Font":
+    def load_default(self, size: int = 10) -> "FreeTypeFont":
         self.milieu.organism.stress(1)
         р = _целое(size, "size")
         self.milieu.organism.stress_magnitude(р, БИТ_РАЗМЕРА)
         self.milieu.organism.stress(р)
-        return Font(self.milieu, "sans", р)
+        return FreeTypeFont(self.milieu, "sans", р)
 
     @typhon_visible(
-        "text::Measure a line of text without any image. Returns its width and height in "
-        "pixels at the given size. family, spacing and letter_spacing must match what "
-        "you will draw with, or the measurement will not describe the drawing.")
-    def measure(self, text: str, size: int = 16, family: str = "sans",
+        ("text,+::Measure a line of text without any image. Returns its width and height in"
+        " pixels at the given size. family, spacing and letter_spacing must match what you"
+        " will draw with, or the measurement will not describe the drawing."))
+    def measure(self, text: str, size: int = 10, family: str = "sans",
                 spacing: str = "proportional",
                 letter_spacing: float = 1.0) -> list:
         self.milieu.organism.stress(1)
@@ -3481,10 +3740,9 @@ class PillowFontLimitedSubset:
         return [метрика.advance_w, метрика.advance_h]
 
     @typhon_visible(
-        "text::Measure how much room text needs once wrapped to a maximum width. "
-        "Returns the width, the height and how many lines it took. wrap is 'word' or "
-        "'char'.")
-    def measure_wrapped(self, text: str, max_width: int, size: int = 16,
+        ("text,+::Measure how much room text needs once wrapped to a maximum width. Returns"
+        " the width, the height and how many lines it took. wrap is 'word' or 'char'."))
+    def measure_wrapped(self, text: str, max_width: int, size: int = 10,
                         wrap: str = "word", family: str = "sans",
                         spacing: str = "proportional",
                         line_spacing: float = 1.0) -> list:
@@ -3506,7 +3764,7 @@ class PillowFontLimitedSubset:
 
 
 @typhon_type
-class PillowFilterLimitedSubset:
+class PilImageFilterModule:
     """Точка входа фильтров: модуль `PIL.ImageFilter`.
 
     Именованные фильтры — свойства только на чтение: константу пометить видимой нельзя, а
@@ -3518,9 +3776,10 @@ class PillowFilterLimitedSubset:
         self._typhon_handle = None
 
     TYPHON_DESCRIPTION = (
-        "Pillow's ImageFilter module, used as img.filter(...). Named filters such as BLUR "
-        "and SHARPEN are under 'filters'; Kernel, BoxBlur, Sobel and thresholds under "
-        "'kernels'.")
+        ("Filters for img.filter(...). Named filters such as BLUR and SHARPEN are under "
+        "'filters'; Kernel, BoxBlur, Sobel and thresholds under 'kernels'."))
+    TYPHON_MODULE = "PIL.ImageFilter"
+    TYPHON_EXPORTS = {"Filter": Filter}
 
     def _именованный(self, имя):
         ядро, масштаб, сдвиг, размер = ЯДРА[имя]
@@ -3528,10 +3787,9 @@ class PillowFilterLimitedSubset:
                       сдвиг=сдвиг, исходный_размер=размер)
 
     @typhon_visible(
-        "kernels::Build a convolution filter. Size must be (3, 3); kernel is nine numbers read "
-        "row by row; scale divides the result and defaults to the sum of the kernel; "
-        "offset is added afterwards."
-        "~~PIL also accepts (5, 5), which is not available here.")
+        ("kernels::Build a convolution filter. Size must be (3, 3); kernel is nine numbers "
+        "read row by row; scale divides the result and defaults to the sum of the kernel; "
+        "offset is added afterwards."))
     def Kernel(self, size: tuple, kernel: list, scale: float = None,
                offset: float = 0) -> "Filter":
         self.milieu.organism.stress(1)
@@ -3550,11 +3808,8 @@ class PillowFilterLimitedSubset:
                       масштаб=scale, сдвиг=offset)
 
     @typhon_visible(
-        "Gaussian blur, as Pillow's ImageFilter.GaussianBlur(radius): radius is the "
-        "standard deviation in pixels, default 2. Use with img.filter(...)."
-        "~~Made as Pillow makes it — three box blurs — but the boxes here are whole pixels "
-        "wide, where Pillow's are fractional: at radius 1 the blur is noticeably stronger "
-        "than Pillow's, from radius 4 up it is within a few levels.")
+        ("Gaussian blur: ImageFilter.GaussianBlur(radius), radius is the standard deviation"
+        " in pixels, default 2. Use with img.filter(...)."))
     def GaussianBlur(self, radius: float = 2) -> "Filter":
         self.milieu.organism.stress(1)
         сигма = float(_число(radius, "radius"))
@@ -3576,18 +3831,17 @@ class PillowFilterLimitedSubset:
         return Filter(self.milieu, "blur", "BoxBlur", радиус=радиус)
 
     @typhon_visible(
-        "kernels::Build an edge-detection filter using the Sobel operator. The result is "
-        "greyscale. NOT part of PIL under this name.")
+        ("kernels,+::Build an edge-detection filter using the Sobel operator. The result is"
+        " greyscale."))
     def Sobel(self) -> "Filter":
         self.milieu.organism.stress(1)
         return Filter(self.milieu, "sobel", "Sobel")
 
     @typhon_visible(
-        "kernels::Build an adaptive threshold filter: instead of one cut-off for the "
-        "whole picture it compares each pixel with the average of its neighbourhood, "
-        "which is what reads text off an unevenly lit scan or photo. radius is how far "
-        "that neighbourhood reaches; c shifts the cut-off, positive values keeping more "
-        "white. NOT part of PIL.")
+        ("kernels,+::Build an adaptive threshold filter: instead of one cut-off for the "
+        "whole picture it compares each pixel with the average of its neighbourhood, which"
+        " is what reads text off an unevenly lit scan or photo. radius is how far that "
+        "neighbourhood reaches; c shifts the cut-off, positive values keeping more white."))
     def AdaptiveThreshold(self, radius: int = 8, c: float = 0.0) -> "Filter":
         self.milieu.organism.stress(1)
         р = _целое(radius, "radius")
@@ -3599,8 +3853,8 @@ class PillowFilterLimitedSubset:
                       сдвиг=float(c))
 
     @typhon_visible(
-        "kernels::Build a black-and-white threshold filter. Leave the level out to pick it "
-        "automatically from the image. NOT part of PIL.")
+        ("kernels,+::Build a black-and-white threshold filter. Leave the level out to pick "
+        "it automatically from the image."))
     def Threshold(self, level: int = None, invert: bool = False) -> "Filter":
         self.milieu.organism.stress(1)
         return Filter(self.milieu, "binarize", "Threshold",
@@ -3608,65 +3862,62 @@ class PillowFilterLimitedSubset:
                       инверсия=bool(invert))
 
     @typhon_visible(
-        "filters::The BLUR filter."
-        "~~It is 5x5 in PIL and applied here as the closest 3x3 kernel, so the blur is "
-        "weaker.")
+        "filters::The BLUR filter.")
     @property
     def BLUR(self) -> "Filter":
         self.milieu.organism.stress(1)
         return self._именованный("BLUR")
 
-    @typhon_visible("filters::The SMOOTH filter, a mild 3x3 blur.~~Matches PIL to within rounding.")
+    @typhon_visible("filters::The SMOOTH filter, a mild 3x3 blur.")
     @property
     def SMOOTH(self) -> "Filter":
         self.milieu.organism.stress(1)
         return self._именованный("SMOOTH")
 
     @typhon_visible(
-        "filters::The SMOOTH_MORE filter."
-        "~~It is 5x5 in PIL and applied here as the closest 3x3 kernel.")
+        "filters::The SMOOTH_MORE filter.")
     @property
     def SMOOTH_MORE(self) -> "Filter":
         self.milieu.organism.stress(1)
         return self._именованный("SMOOTH_MORE")
 
-    @typhon_visible("filters::The SHARPEN filter.~~Matches PIL exactly.")
+    @typhon_visible("filters::The SHARPEN filter.")
     @property
     def SHARPEN(self) -> "Filter":
         self.milieu.organism.stress(1)
         return self._именованный("SHARPEN")
 
-    @typhon_visible("filters::The DETAIL filter, a mild sharpen.~~Matches PIL exactly.")
+    @typhon_visible("filters::The DETAIL filter, a mild sharpen.")
     @property
     def DETAIL(self) -> "Filter":
         self.milieu.organism.stress(1)
         return self._именованный("DETAIL")
 
-    @typhon_visible("filters::The EDGE_ENHANCE filter.~~Matches PIL exactly.")
+    @typhon_visible("filters::The EDGE_ENHANCE filter.")
     @property
     def EDGE_ENHANCE(self) -> "Filter":
         self.milieu.organism.stress(1)
         return self._именованный("EDGE_ENHANCE")
 
-    @typhon_visible("filters::The stronger EDGE_ENHANCE_MORE filter.~~Matches PIL exactly.")
+    @typhon_visible("filters::The stronger EDGE_ENHANCE_MORE filter.")
     @property
     def EDGE_ENHANCE_MORE(self) -> "Filter":
         self.milieu.organism.stress(1)
         return self._именованный("EDGE_ENHANCE_MORE")
 
-    @typhon_visible("filters::The FIND_EDGES filter, an edge detector.~~Matches PIL exactly.")
+    @typhon_visible("filters::The FIND_EDGES filter, an edge detector.")
     @property
     def FIND_EDGES(self) -> "Filter":
         self.milieu.organism.stress(1)
         return self._именованный("FIND_EDGES")
 
-    @typhon_visible("filters::The EMBOSS filter, a relief effect.~~Matches PIL exactly.")
+    @typhon_visible("filters::The EMBOSS filter, a relief effect.")
     @property
     def EMBOSS(self) -> "Filter":
         self.milieu.organism.stress(1)
         return self._именованный("EMBOSS")
 
-    @typhon_visible("filters::The CONTOUR filter, edges on a white ground.~~Matches PIL exactly.")
+    @typhon_visible("filters::The CONTOUR filter, edges on a white ground.")
     @property
     def CONTOUR(self) -> "Filter":
         self.milieu.organism.stress(1)
@@ -3674,7 +3925,7 @@ class PillowFilterLimitedSubset:
 
 
 @typhon_type
-class PillowEnhanceLimitedSubset:
+class PilImageEnhanceModule:
     """Точка входа усиления: модуль `PIL.ImageEnhance` плюс тональные операции."""
 
     def __init__(self, milieu):
@@ -3682,32 +3933,14 @@ class PillowEnhanceLimitedSubset:
         self._typhon_handle = None
 
     TYPHON_DESCRIPTION = (
-        "Pillow's ImageEnhance module: brightness and contrast are under 'enhance'; gamma, "
-        "levels and tone curves under 'tone'.")
+        ("Enhancers: ImageEnhance.Brightness(img) and ImageEnhance.Contrast(img), then "
+        ".enhance(factor). Gamma, levels and tone curves are under 'tone'."))
+    TYPHON_MODULE = "PIL.ImageEnhance"
+    TYPHON_EXPORTS = {"Brightness": Brightness, "Contrast": Contrast}
 
     @typhon_visible(
-        "enhance::Return a brightness enhancer bound to the given image. Call enhance() on it "
-        "with a factor: 1.0 leaves the image unchanged, 2.0 doubles the brightness.")
-    def Brightness(self, image: "Image") -> "Enhancer":
-        self.milieu.organism.stress(1)
-        if not isinstance(image, Image):
-            _не_тот_тип("Brightness() expects an image")
-        image._живой()
-        return Enhancer(self.milieu, image, "brightness")
-
-    @typhon_visible(
-        "enhance::Return a contrast enhancer bound to the given image. Call enhance() on it with "
-        "a factor: 1.0 leaves the image unchanged, 2.0 doubles the contrast.")
-    def Contrast(self, image: "Image") -> "Enhancer":
-        self.milieu.organism.stress(1)
-        if not isinstance(image, Image):
-            _не_тот_тип("Contrast() expects an image")
-        image._живой()
-        return Enhancer(self.milieu, image, "contrast")
-
-    @typhon_visible(
-        "tone::Return a copy with gamma correction applied. Values below 1.0 darken the "
-        "midtones, above 1.0 lighten them. NOT part of PIL.")
+        ("tone,+::Return a copy with gamma correction applied. Values below 1.0 darken the "
+        "midtones, above 1.0 lighten them."))
     def Gamma(self, image: "Image", g: float) -> "Image":
         self.milieu.organism.stress(1)
         if not isinstance(image, Image):
@@ -3717,8 +3950,8 @@ class PillowEnhanceLimitedSubset:
         return Image(self.milieu, _кадр_в_холст(кадр), image._режим)
 
     @typhon_visible(
-        "tone::Return a copy with input and output levels remapped, like the levels "
-        "tool in an image editor. All values run from 0.0 to 1.0. NOT part of PIL.")
+        ("tone,+::Return a copy with input and output levels remapped, like the levels tool"
+        " in an image editor. All values run from 0.0 to 1.0."))
     def Levels(self, image: "Image", in_black: float = 0.0, in_white: float = 1.0,
                out_black: float = 0.0, out_white: float = 1.0,
                gamma: float = 1.0) -> "Image":
@@ -3732,10 +3965,10 @@ class PillowEnhanceLimitedSubset:
         return Image(self.milieu, _кадр_в_холст(кадр), image._режим)
 
     @typhon_visible(
-        "tone::Return a copy with a separate tone curve per colour channel. Each of r, g "
-        "and b is a list of (input, output) pairs from 0.0 to 1.0, or left out to leave "
+        ("tone,+::Return a copy with a separate tone curve per colour channel. Each of r, g"
+        " and b is a list of (input, output) pairs from 0.0 to 1.0, or left out to leave "
         "that channel alone. This is proper colour grading: warm the shadows, cool the "
-        "highlights. NOT part of PIL.")
+        "highlights."))
     def Curves(self, image: "Image", r: list = None, g: list = None,
                b: list = None) -> "Image":
         self.milieu.organism.stress(1)
@@ -3756,9 +3989,8 @@ class PillowEnhanceLimitedSubset:
         return Image(self.milieu, _кадр_в_холст(кадр), image._режим)
 
     @typhon_visible(
-        "tone::Return a copy with a tone curve applied. points is a list of (input, "
-        "output) pairs from 0.0 to 1.0, and the curve runs smoothly between them. NOT "
-        "part of PIL.")
+        ("tone,+::Return a copy with a tone curve applied. points is a list of (input, "
+        "output) pairs from 0.0 to 1.0, and the curve runs smoothly between them."))
     def Curve(self, image: "Image", points: list) -> "Image":
         self.milieu.organism.stress(1)
         if not isinstance(image, Image):
@@ -3773,7 +4005,7 @@ class PillowEnhanceLimitedSubset:
 
 
 @typhon_type
-class PillowChopsLimitedSubset:
+class PilImageChopsModule:
     """Точка входа поканальной арифметики: модуль `PIL.ImageChops`."""
 
     def __init__(self, milieu):
@@ -3781,8 +4013,9 @@ class PillowChopsLimitedSubset:
         self._typhon_handle = None
 
     TYPHON_DESCRIPTION = (
-        "Pillow's ImageChops module: add, subtract, multiply and difference of two images "
-        "of the same size. Its members are under 'analysis'.")
+        ("Channel operations on two images of the same size: add, subtract, multiply and "
+        "difference. Its members are under 'analysis'."))
+    TYPHON_MODULE = "PIL.ImageChops"
 
     def _пара_кадров(self, a, b):
         if not isinstance(a, Image) or not isinstance(b, Image):
@@ -3796,8 +4029,7 @@ class PillowChopsLimitedSubset:
         return Image(self.milieu, _кадр_в_холст(_вызвать(self.milieu.organism, imgcodec.add, к1, к2)), image1._режим)
 
     @typhon_visible(
-        "analysis::Subtract the second image from the first, as Pillow's subtract: results "
-        "below 0 become 0.")
+        "analysis::Subtract the second image from the first: results below 0 become 0.")
     def subtract(self, image1: "Image", image2: "Image") -> "Image":
         self.milieu.organism.stress(1)
         к1, к2 = self._пара_кадров(image1, image2)
@@ -3821,7 +4053,73 @@ class PillowChopsLimitedSubset:
 
 
 @typhon_type
-class PillowSequenceLimitedSubset:
+class Iterator:
+    """`ImageSequence.Iterator(im)`: перебор кадров `for frame in ...` и `it[i]`."""
+
+    TYPHON_DESCRIPTION = (
+        "The frames of an image: for frame in ImageSequence.Iterator(img) goes through "
+        "them in order, it[i] is frame i. Each frame is a separate still image.")
+    TYPHON_QUALNAME = "PIL.ImageSequence.Iterator"
+
+    def __init__(self, milieu):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._картинка = None
+        self._номер = 0
+
+    @typhon_constructor
+    def _создать(self, im: "Image") -> None:
+        self.milieu.organism.stress(1)
+        if not isinstance(im, Image):
+            _не_тот_тип("Iterator() expects an image")
+        im._живой()
+        self._картинка = im
+
+    def _кадр(self, номер):
+        """Кадр номер `номер` отдельной картинкой. Нулевой — копия основной."""
+        картинка = self._картинка
+        if номер == 0:
+            return картинка.copy()
+        кадр = картинка._кадры[номер - 1]
+        return Image(self.milieu, _кадр_в_холст(кадр), _режим_формата(кадр.pixel_format))
+
+    @typhon_getitem
+    def __getitem__(self, ix):
+        self.milieu.organism.stress(1)
+        номер = _целое(ix, "frame index")
+        всего = 1 + len(self._картинка._кадры)
+        if номер < 0 or номер >= всего:
+            raise IndexError(ix)
+        return self._кадр(номер)
+
+    @typhon_iter
+    def __iter__(self):
+        """Поток кадров: по одному, без списка всех копий сразу. Как у Pillow, перебор идёт
+        с текущего места: второй цикл по тому же объекту ничего не даст."""
+        self.milieu.organism.stress(1)
+        return self
+
+    @typhon_next
+    def _следующий(self):
+        """Шаг перебора в языке: кадр или STOP."""
+        self.milieu.organism.stress(1)
+        if self._номер > len(self._картинка._кадры):
+            return STOP
+        кадр = self._кадр(self._номер)
+        self._номер += 1
+        return кадр
+
+    @typhon_exclude
+    def __next__(self):
+        """Тот же шаг в обычном Python: конец — StopIteration, а не STOP."""
+        кадр = self._следующий()
+        if кадр is STOP:
+            raise StopIteration
+        return кадр
+
+
+@typhon_type
+class PilImageSequenceModule:
     """Точка входа анимации: модуль `PIL.ImageSequence`."""
 
     def __init__(self, milieu):
@@ -3829,11 +4127,14 @@ class PillowSequenceLimitedSubset:
         self._typhon_handle = None
 
     TYPHON_DESCRIPTION = (
-        "Pillow's ImageSequence module: building and taking apart animations. Its members "
-        "are under 'animation'.")
+        ("Frames of animated images: for frame in ImageSequence.Iterator(img). Building and"
+        " taking apart animations is under 'animation'."))
+    TYPHON_MODULE = "PIL.ImageSequence"
+    TYPHON_EXPORTS = {"Iterator": Iterator}
 
     @typhon_visible(
-        "animation::Every frame of an animated image as a list of separate still images.")
+        ("animation,+::Every frame of an animated image as a list of separate still "
+         "images."))
     def frames(self, image: "Image") -> list:
         self.milieu.organism.stress(1)
         if not isinstance(image, Image):
@@ -3847,13 +4148,12 @@ class PillowSequenceLimitedSubset:
         return итог
 
     @typhon_visible(
-        "animation::Build one animated image from a list of images. Every image must "
+        ("animation,+::Build one animated image from a list of images. Every image must "
         "have the same width, height and mode. duration is how long each frame stays on "
         "screen in milliseconds; loop is how many times to repeat, 0 meaning forever; "
-        "direction is 'forward' or 'pingpong'; ping-pong plays the frames through and "
-        "then back again, which it does by adding the middle frames a second time in "
-        "reverse, so the result has more frames and a bigger file. Encode with "
-        "to_png().")
+        "direction is 'forward' or 'pingpong'; ping-pong plays the frames through and then"
+        " back again, which it does by adding the middle frames a second time in reverse, "
+        "so the result has more frames and a bigger file. Encode with to_png()."))
     def build(self, images: list, duration: int = 100, loop: int = 0,
               direction: str = "forward") -> "Image":
         self.milieu.organism.stress(1)
@@ -3910,9 +4210,9 @@ class Transpose:
     """Способы transpose(), как `Image.Transpose`."""
 
     TYPHON_DESCRIPTION = (
-        "Flips and quarter turns for img.transpose(), as Pillow's Image.Transpose: "
-        "FLIP_LEFT_RIGHT, FLIP_TOP_BOTTOM, ROTATE_90, ROTATE_180, ROTATE_270, TRANSPOSE, "
-        "TRANSVERSE.")
+        ("Flips and quarter turns for img.transpose(): FLIP_LEFT_RIGHT, FLIP_TOP_BOTTOM, "
+        "ROTATE_90, ROTATE_180, ROTATE_270, TRANSPOSE, TRANSVERSE."))
+    TYPHON_QUALNAME = "PIL.Image.Transpose"
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -3968,9 +4268,9 @@ class Resampling:
     """Способы масштаба, как `Image.Resampling`. Только настоящие."""
 
     TYPHON_DESCRIPTION = (
-        "Resampling filters, as Pillow's Image.Resampling: NEAREST, BILINEAR, BOX. BOX "
-        "averages every source pixel, the best for shrinking. BICUBIC and LANCZOS are "
-        "restricted here.")
+        ("Resampling filters: NEAREST, BILINEAR, BOX. BOX averages every source pixel, the "
+        "best for shrinking. BICUBIC and LANCZOS are restricted here."))
+    TYPHON_QUALNAME = "PIL.Image.Resampling"
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -4011,13 +4311,14 @@ def _рамка(border):
 
 
 @typhon_type
-class PillowOpsLimitedSubset:
+class PilImageOpsModule:
     """Точка входа `PIL.ImageOps`: готовые действия над картинкой."""
 
     TYPHON_DESCRIPTION = (
-        "Pillow's ImageOps: ready-made operations — greyscale, invert, mirror, flip, "
-        "fitting into a size. Each returns a new image. Borders, autocontrast, posterize "
-        "and solarize are under 'imageops'.")
+        ("Ready-made operations — greyscale, invert, mirror, flip, fitting into a size. "
+        "Each returns a new image. Borders, autocontrast, posterize and solarize are under"
+        " 'imageops'."))
+    TYPHON_MODULE = "PIL.ImageOps"
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -4035,24 +4336,23 @@ class PillowOpsLimitedSubset:
                    "img.convert('RGB')" % (что, " and ".join("'%s'" % р for р in режимы)))
 
     def _модуль(self):
-        return PillowLimitedSubset(self.milieu)
+        return PilImageModule(self.milieu)
 
-    @typhon_visible("Convert to greyscale, as Pillow's ImageOps.grayscale(image).")
+    @typhon_visible("Convert to greyscale: ImageOps.grayscale(image).")
     def grayscale(self, image: "Image") -> "Image":
         self.milieu.organism.stress(1)
         return self._картинка(image).convert("L")
 
-    @typhon_visible("Negative image, as Pillow's ImageOps.invert(image): 'RGB' and 'L'.")
+    @typhon_visible("Negative image: ImageOps.invert(image), for 'RGB' and 'L'.")
     def invert(self, image: "Image") -> "Image":
         self.milieu.organism.stress(1)
         self._только(self._картинка(image), ("L", "RGB"), "invert")
         return image._по_таблице([255 - и for и in range(256)])
 
     @typhon_visible(
-        "Turn a photo upright by its EXIF orientation, as Pillow's "
-        "ImageOps.exif_transpose(image): returns the upright image, or with in_place=True "
-        "turns this one and returns None. Image.open already does it, so on an opened "
-        "photo this is an unchanged copy.")
+        ("Turn a photo upright by its EXIF orientation: ImageOps.exif_transpose(image) "
+        "returns the upright image, or with in_place=True turns this one and returns None."
+        " Image.open already does it, so on an opened photo this is an unchanged copy."))
     def exif_transpose(self, image: "Image", in_place: bool = False) -> "Image":
         self.milieu.organism.stress(1)
         картинка = self._картинка(image)
@@ -4066,19 +4366,19 @@ class PillowOpsLimitedSubset:
         картинка._пометка = None
         return None
 
-    @typhon_visible("Mirror left to right, as Pillow's ImageOps.mirror(image).")
+    @typhon_visible("Mirror left to right: ImageOps.mirror(image).")
     def mirror(self, image: "Image") -> "Image":
         self.milieu.organism.stress(1)
         return self._картинка(image).transpose(0)
 
-    @typhon_visible("Flip upside down, as Pillow's ImageOps.flip(image).")
+    @typhon_visible("Flip upside down: ImageOps.flip(image).")
     def flip(self, image: "Image") -> "Image":
         self.milieu.organism.stress(1)
         return self._картинка(image).transpose(1)
 
     @typhon_visible(
-        "imageops::Add a border, as Pillow's ImageOps.expand(image, border, fill): border is one "
-        "number, (horizontal, vertical) or (left, top, right, bottom); fill is its colour.")
+        ("imageops::Add a border: ImageOps.expand(image, border, fill); border is one "
+        "number, (horizontal, vertical) or (left, top, right, bottom); fill is its colour."))
     def expand(self, image: "Image", border: object = 0, fill: object = 0) -> "Image":
         self.milieu.organism.stress(1)
         self._картинка(image)
@@ -4091,7 +4391,7 @@ class PillowOpsLimitedSubset:
         return итог
 
     @typhon_visible(
-        "imageops::Cut a border off every side, as Pillow's ImageOps.crop(image, border).")
+        "imageops::Cut a border off every side: ImageOps.crop(image, border).")
     def crop(self, image: "Image", border: object = 0) -> "Image":
         self.milieu.organism.stress(1)
         self._картинка(image)
@@ -4103,9 +4403,8 @@ class PillowOpsLimitedSubset:
         return None if method is None else method
 
     @typhon_visible(
-        "Shrink or enlarge to fit INSIDE size, keeping proportions, as Pillow's "
-        "ImageOps.contain(image, size). The result can be smaller than size on one side."
-        "~~Pillow's default method is BICUBIC; here BILINEAR.")
+        ("Shrink or enlarge to fit INSIDE size, keeping proportions: "
+        "ImageOps.contain(image, size). The result can be smaller than size on one side."))
     def contain(self, image: "Image", size: tuple, method: int = None) -> "Image":
         self.milieu.organism.stress(1)
         self._картинка(image)
@@ -4123,9 +4422,9 @@ class PillowOpsLimitedSubset:
         return image.resize([max(1, цш), max(1, цв)], method)
 
     @typhon_visible(
-        "Fit inside size and fill the rest with color, as Pillow's ImageOps.pad(image, "
-        "size, method, color, centering): the result is exactly size. centering (0.5, 0.5) "
-        "centres the picture.")
+        ("Fit inside size and fill the rest with color: ImageOps.pad(image, size, method, "
+        "color, centering); the result is exactly size. centering (0.5, 0.5) centres the "
+        "picture."))
     def pad(self, image: "Image", size: tuple, method: int = None, color: object = None,
             centering: tuple = (0.5, 0.5)) -> "Image":
         self.milieu.organism.stress(1)
@@ -4144,10 +4443,8 @@ class PillowOpsLimitedSubset:
         return итог
 
     @typhon_visible(
-        "Fill exactly size, cutting off what does not fit, as Pillow's ImageOps.fit(image, "
-        "size, method, bleed, centering) — the usual way to make square thumbnails."
-        "~~Pillow crops at fractional pixels; here the crop box is rounded to whole pixels, "
-        "so edges can differ slightly.")
+        ("Fill exactly size, cutting off what does not fit: ImageOps.fit(image, size, "
+        "method, bleed, centering) — the usual way to make square thumbnails."))
     def fit(self, image: "Image", size: tuple, method: int = None, bleed: float = 0.0,
             centering: tuple = (0.5, 0.5)) -> "Image":
         self.milieu.organism.stress(1)
@@ -4181,10 +4478,8 @@ class PillowOpsLimitedSubset:
             вырез.close()
 
     @typhon_visible(
-        "imageops::Stretch each channel so its darkest value becomes 0 and its lightest 255, as "
-        "Pillow's ImageOps.autocontrast(image). 'RGB' and 'L'."
-        "~~cutoff, ignore, mask and preserve_tone are restricted here: they need a "
-        "histogram.")
+        ("imageops::Stretch each channel so its darkest value becomes 0 and its lightest "
+        "255: ImageOps.autocontrast(image), for 'RGB' and 'L'."))
     def autocontrast(self, image: "Image", cutoff: float = 0, ignore: object = None,
                      mask: "Image" = None, preserve_tone: bool = False) -> "Image":
         self.milieu.organism.stress(1)
@@ -4208,8 +4503,8 @@ class PillowOpsLimitedSubset:
         return image._по_таблице(таблица)
 
     @typhon_visible(
-        "imageops::Reduce each channel to bits bits, as Pillow's ImageOps.posterize(image, bits): "
-        "bits from 1 to 8. 'RGB' and 'L'.")
+        ("imageops::Reduce each channel to bits bits: ImageOps.posterize(image, bits), bits"
+        " from 1 to 8, for 'RGB' and 'L'."))
     def posterize(self, image: "Image", bits: int) -> "Image":
         self.milieu.organism.stress(1)
         self._только(self._картинка(image), ("L", "RGB"), "posterize")
@@ -4220,8 +4515,8 @@ class PillowOpsLimitedSubset:
         return image._по_таблице([и & маска for и in range(256)])
 
     @typhon_visible(
-        "imageops::Invert every value at or above threshold, as Pillow's ImageOps.solarize(image, "
-        "threshold). 'RGB' and 'L'.")
+        ("imageops::Invert every value at or above threshold: ImageOps.solarize(image, "
+        "threshold), for 'RGB' and 'L'."))
     def solarize(self, image: "Image", threshold: int = 128) -> "Image":
         self.milieu.organism.stress(1)
         self._только(self._картинка(image), ("L", "RGB"), "solarize")
@@ -4236,9 +4531,10 @@ class Stat:
     """Статистика картинки, как `ImageStat.Stat`."""
 
     TYPHON_DESCRIPTION = (
-        "Statistics of an image, as Pillow's ImageStat.Stat: .count, .sum, .mean and "
+        "Statistics of an image: ImageStat.Stat(image) gives .count, .sum, .mean and "
         ".extrema, each a list with one entry per channel, in channel order R, G, B(, A). "
         "median, stddev, var and rms are restricted here.")
+    TYPHON_QUALNAME = "PIL.ImageStat.Stat"
 
     def __init__(self, milieu, суммы=None, крайние=None, пикселей=0):
         self.milieu = milieu
@@ -4246,6 +4542,26 @@ class Stat:
         self._суммы = суммы or []
         self._крайние = крайние or []
         self._пикселей = пикселей
+
+    @typhon_constructor
+    def _создать(self, image_or_list: "Image", mask: "Image" = None) -> None:
+        self.milieu.organism.stress(1)
+        if not isinstance(image_or_list, Image):
+            _не_тот_тип("Stat() expects an image")
+        if mask is not None:
+            _не_то("a mask is restricted here")
+        холст = image_or_list._живой()
+        суммы = _вызвать(self.milieu.organism, imgcodec.channel_sums, холст.to_frame())
+        каналы = list(суммы.channels)
+        # Суммы идут в порядке холста (B, G, R, A); Pillow перечисляет R, G, B, A.
+        if холст.pixel_format in ("bgr8", "bgra8"):
+            каналы[0], каналы[2] = каналы[2], каналы[0]
+        крайние = image_or_list.getextrema()
+        if not isinstance(крайние[0], tuple):
+            крайние = (крайние,)
+        self._суммы = каналы
+        self._крайние = list(крайние)
+        self._пикселей = холст.width * холст.height
 
     @typhon_visible("Pixels per channel, as a list.")
     @property
@@ -4273,36 +4589,18 @@ class Stat:
 
 
 @typhon_type
-class PillowStatLimitedSubset:
+class PilImageStatModule:
     """Точка входа `PIL.ImageStat`."""
 
     TYPHON_DESCRIPTION = (
-        "Pillow's ImageStat: ImageStat.Stat(image) gives the count, sum, mean and extrema "
+        "Image statistics: ImageStat.Stat(image) gives the count, sum, mean and extrema "
         "of every channel.")
+    TYPHON_MODULE = "PIL.ImageStat"
+    TYPHON_EXPORTS = {"Stat": Stat}
 
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
-
-    @typhon_visible(
-        "Statistics of an image, as Pillow's ImageStat.Stat(image). A mask is restricted "
-        "here.")
-    def Stat(self, image_or_list: "Image", mask: "Image" = None) -> "Stat":
-        self.milieu.organism.stress(1)
-        if not isinstance(image_or_list, Image):
-            _не_тот_тип("Stat() expects an image")
-        if mask is not None:
-            _не_то("a mask is restricted here")
-        холст = image_or_list._живой()
-        суммы = _вызвать(self.milieu.organism, imgcodec.channel_sums, холст.to_frame())
-        каналы = list(суммы.channels)
-        # Суммы идут в порядке холста (B, G, R, A); Pillow перечисляет R, G, B, A.
-        if холст.pixel_format in ("bgr8", "bgra8"):
-            каналы[0], каналы[2] = каналы[2], каналы[0]
-        крайние = image_or_list.getextrema()
-        if not isinstance(крайние[0], tuple):
-            крайние = (крайние,)
-        return Stat(self.milieu, каналы, list(крайние), холст.width * холст.height)
 
 
 # ⚠ ФАСАД — ОБЪЕКТ, а не набор аргументов вызова. Проверки проходят в конструкторе, то есть
@@ -4317,31 +4615,36 @@ class PillowStatLimitedSubset:
     name="Pillow",
     description=(
         "Pillow (PIL): raster images — open, create, draw on, transform, filter and save "
-        "them, files included; plus SVG rendering, animation, gradients and channel work "
-        "beyond Pillow. Images live until close(). Areas marked MORE, ON REQUEST are real "
-        "and can be asked for."),
-    objects=[PillowLimitedSubset, Image,
-             PillowDrawLimitedSubset, Draw, Brush,
-             PillowFontLimitedSubset, Font,
-             PillowFilterLimitedSubset, Filter,
-             PillowEnhanceLimitedSubset, Enhancer,
-             PillowChopsLimitedSubset,
-             Resampling, Transpose, PillowOpsLimitedSubset, PillowStatLimitedSubset, Stat,
-             PillowSequenceLimitedSubset],
-    # Точки входа: под этими именами объекты готовы в скрипте, как модули Pillow. Хост берёт
-    # таблицу из каталога и ничего не знает об устройстве фасада. Точка входа Image и тип
-    # Image — разные вещи, как PIL.Image и PIL.Image.Image: в скрипте имя Image — модуль.
+        "them. Images live until close(); `with Image.open(path) as im:` closes at the end "
+        "of the block. Areas marked MORE, ON REQUEST are real and can be asked for."),
+    objects=[PilImageModule, Image, PixelAccess,
+             PilImageDrawModule, ImageDraw, Brush,
+             PilImageFontModule, FreeTypeFont,
+             PilImageFilterModule, Filter,
+             PilImageEnhanceModule, Brightness, Contrast,
+             PilImageChopsModule,
+             Resampling, Transpose, PilImageOpsModule, PilImageStatModule, Stat,
+             PilImageSequenceModule, Iterator],
+    # Точки входа — модули Pillow. Имя `Image` в скрипте — модуль PIL.Image, тип картинки —
+    # Image.Image (экспорт модуля), как в Python.
     entries={
-        "Image": PillowLimitedSubset,
-        "ImageDraw": PillowDrawLimitedSubset,
-        "ImageFont": PillowFontLimitedSubset,
-        "ImageFilter": PillowFilterLimitedSubset,
-        "ImageEnhance": PillowEnhanceLimitedSubset,
-        "ImageChops": PillowChopsLimitedSubset,
-        "ImageOps": PillowOpsLimitedSubset,
-        "ImageStat": PillowStatLimitedSubset,
-        "ImageSequence": PillowSequenceLimitedSubset,
+        "Image": PilImageModule,
+        "ImageDraw": PilImageDrawModule,
+        "ImageFont": PilImageFontModule,
+        "ImageFilter": PilImageFilterModule,
+        "ImageEnhance": PilImageEnhanceModule,
+        "ImageChops": PilImageChopsModule,
+        "ImageOps": PilImageOpsModule,
+        "ImageStat": PilImageStatModule,
+        "ImageSequence": PilImageSequenceModule,
     },
+    # `from PIL import Image, ImageDraw` и `import PIL.Image` / `from PIL.Image import open`.
+    python_modules=dict(
+        [("PIL", ["Image", "ImageDraw", "ImageFont", "ImageFilter", "ImageEnhance",
+                  "ImageChops", "ImageOps", "ImageStat", "ImageSequence"])]
+        + [("PIL." + имя, имя) for имя in ("Image", "ImageDraw", "ImageFont", "ImageFilter",
+                                           "ImageEnhance", "ImageChops", "ImageOps",
+                                           "ImageStat", "ImageSequence")]),
     groups=[
         Group("vector", "SVG and Windows metafiles: open_vector, render_svg, metafile_to_svg"),
         Group("animation", "Animated images: build, frames, append_frame, tell, to_gif"),

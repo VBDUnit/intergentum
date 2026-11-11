@@ -171,7 +171,7 @@ def _public_type(v):
     # `тип_пакета`.
     # ⚠ ТИП ТИПА. `type(int)` в Python возвращает `<class 'type'>`, и скрипт вправе это
     # написать. Не вписав сюда, мы отдавали ему «ошибка библиотеки, а не входных данных» —
-    # то есть внутреннюю ошибку на законную форму. Та же яма, что была с объектами пакетов.
+    # то есть внутреннюю ошибку на законную форму. Та же ошибка, что была с объектами пакетов.
     from ..values import DANGER_types as _типы
     if _типы.это_тип(v):
         return "type"
@@ -183,7 +183,7 @@ def _public_type(v):
     # Имя типа хранит сам хэндл: реестр записал его при выдаче.
     from ..values import DANGER_handles as _handles
     if _handles.is_handle(v):
-        return v._type_name
+        return v._видимое          # 0.11.0: видимое имя; тип-значение — `_тип_значения`
 
     # Громкий структурный сигнал о такой ошибке даёт не вид ошибки, а тест сверки наборов
     # типов между `_public_type` и `ops.type_name`: дисциплину держит структура, а не память.
@@ -221,6 +221,8 @@ def _b_len(ev, args, kwargs):
         return sv.length(v)
     if type(v) is _lazy.LazySeq and v.kind == "range":
         return _lazy.range_len(v)               # формула, без материализации
+    if type(v) is ops._ХЭНДЛ:
+        return ops._протокол().длина(ev.serotonin, v)   # `@typhon_len` (0.10.0)
     _type_err("object of type '%s' has no len()" % ops.type_name(v))
 
 
@@ -354,6 +356,10 @@ def _b_int(ev, args, kwargs):
         # питоновской и уверяла, что так нельзя. Усечение к нулю, цена — в `to_int`.
         ev.serotonin.stress(1)
         return dv.to_int(v)
+    if type(v) is ops._ХЭНДЛ:
+        r = ops._протокол().число(ev.serotonin, v, "int")    # `@typhon_int` (0.10.0)
+        if r is not None:
+            return r
     _type_err("int() argument must be a string, a bytes-like object or a real number, not '%s'" % ops.type_name(v))
 
 
@@ -379,6 +385,10 @@ def _b_float(ev, args, kwargs):
     if type(v) is Dec:
         ev.serotonin.stress(1)
         return dv.to_float(v)                      # как у Python; было — ложное «not 'Decimal'»
+    if type(v) is ops._ХЭНДЛ:
+        r = ops._протокол().число(ev.serotonin, v, "float")  # `@typhon_float` (0.10.0)
+        if r is not None:
+            return r
     _type_err("float() argument must be a string or a real number, not '%s'" % ops.type_name(v))
 
 
@@ -507,6 +517,8 @@ def _b_abs(ev, args, kwargs):
         # sNaN в ней сигналит. Прежний путь возвращал sNaN как есть, молча.
         ev.serotonin.stress(1)
         return dv.abs_(v)
+    if type(v) is ops._ХЭНДЛ:
+        return ops._протокол().унарный(ev.serotonin, "abs", v)   # `@typhon_unary("abs")`
     _type_err("bad operand type for abs(): '%s'" % ops.type_name(v))
 
 
@@ -558,7 +570,9 @@ def _b_sum(ev, args, kwargs):
     _arity("sum", args, 1, 2); _no_kwargs("sum", kwargs)
     total = args[1] if len(args) == 2 else 0
     for x in ops.iter_elements(ev.serotonin, args[0]):
-        total = ops.add(ev.serotonin, total, x)
+        # Через общий `+` (`ops.binary`), а не быстрый путь чисел: `sum(объектов)` идёт через
+        # отражённый `+` объекта пакета — ноль слева обрабатывает фасад (0.10.0).
+        total = ops.binary(ev.serotonin, "+", total, x)
     return total
 
 
@@ -666,12 +680,28 @@ def _b_type(ev, args, kwargs):
     # то есть внутренней ошибкой интерпретатора наружу. Поймал перебор, который
     # зовёт встройки с неверным числом аргументов; глазами это не увиделось бы.
     _arity("type", args, 1, 1); _no_kwargs("type", kwargs)
+    тип = _тип_значения(ev, args[0])
     from ..values import DANGER_types as _типы
-    name = _public_type(args[0])
+    name = _типы.имя_типа(тип)
     ev.serotonin.stress(1)
     ev.serotonin.stress_magnitude(len(name), _ИМЯ_БИТ)
     ev.serotonin.stress(len(name))
-    return _типы.тип_по_имени(name)
+    return тип
+
+
+def _тип_значения(ev, v):
+    """Тип-значение для `type(v)` и `isinstance(v, …)`.
+
+    ⚠ 0.11.0: объект пакета — тип по КЛЮЧУ реестра («фасад/класс»), с видимым текстом
+    (`PIL.Image.Image`, `Font`, у модуля `module`). Два фасада с `Font` — два разных типа."""
+    from ..values import DANGER_types as _типы
+    from ..values import DANGER_handles as _handles
+    if _handles.is_handle(v):
+        реестр = getattr(ev, "type_registry", None)
+        текст = (реестр.полное_имя(v._type_name) if реестр is not None
+                 else v._видимое)
+        return _типы.тип_пакета(v._type_name, текст)
+    return _типы.тип_по_имени(_public_type(v))
 
 
 def _b_id(ev, args, kwargs):
@@ -733,8 +763,7 @@ def _isinstance_check(ev, тип_значения, spec):
 
 def _b_isinstance(ev, args, kwargs):
     _arity("isinstance", args, 2, 2); _no_kwargs("isinstance", kwargs)
-    from ..values import DANGER_types as _типы
-    return _isinstance_check(ev, _типы.тип_по_имени(_public_type(args[0])), args[1])
+    return _isinstance_check(ev, _тип_значения(ev, args[0]), args[1])
 
 
 # ───────── хэш: СВОЙ детерминированный, серотонин-безопасный ─────────
@@ -923,7 +952,8 @@ def _run_nested(ev, code, name):
     if not isinstance(code, str):
         _type_err("%s() arg 1 must be a string" % name)
     try:
-        module = parse(ev.serotonin, tokenize(ev.serotonin, code))    # стресс за каждый символ кода — в лексере/парсере
+        module = parse(ev.serotonin, tokenize(ev.serotonin, code),
+                       allow_del=ev.allow_del)    # стресс за каждый символ кода — в лексере/парсере
     except TyphonError as ошибка:
         # ⚠ Строка ошибки разбора здесь — строка АРГУМЕНТА, а не скрипта: «line 1:» при
         # `eval` на пятой строке скрипта уводит искать не там. Называем, чья это строка, а

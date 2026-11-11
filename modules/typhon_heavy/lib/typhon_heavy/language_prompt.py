@@ -67,6 +67,7 @@ values          int, float, str, bytes, bool, none, Decimal
                 list, dict, set, tuple
 control         if / elif / else, for, while, break, continue, pass
                 ternary:  a if cond else b
+{DEL}
 operators       + - * / // % **, comparisons, and / or / not, in / not in
                 bitwise:  & | ^ ~ << >>
                 chained comparisons:  0 < x < 10
@@ -259,13 +260,12 @@ decimal      the name of the decimal TYPE. A number is `Decimal("1.5")` (capital
 Both are valid values -- `x = none` assigns the type -- but if you wanted the empty value or
 an exact number, you wanted the capitalised name.
 
-**Objects from packages have types too.** `type(img)` gives the type named by the package,
-and `isinstance(img, type(other))` compares them. The name comes from the package itself, so
-it is whatever that package calls it.
+**Package types come from their modules, as in Python:** `isinstance(img, Image.Image)`,
+`from PIL.Image import Image`. Not imported -- not defined.
 
-**Returned as the script's result, a type becomes a string with a prefix:** returning `int`
-gives `"typhon_int"`, and a package object type gives `"typhon_Image"`. The prefix keeps it
-apart from a plain `"int"` string you might have returned on purpose.
+**Returned as the script's result, a type becomes a string with a prefix:** `int` gives
+`"typhon_int"`, a package type `"typhon_PIL.Image.Image"`. The prefix keeps it apart from a
+plain `"int"` string you might have returned on purpose.
 
 ### The value of a script
 
@@ -342,6 +342,9 @@ os.path.join  os.path.basename  os.path.dirname  os.path.splitext
 file or directory: 'data.csv'`. Some places can be read but not written, or not seen at all:
 that is the folder's rule, not something to work around.
 
+Package methods that accept files take a file opened in binary mode (`"rb"`, `"wb"`), and
+use it only during that call.
+
 Not here: `pathlib`, `shutil`, `os.walk`, `glob`, `seek`/`tell`, modes with `+`, encodings
 other than utf-8, `print(..., file=f)` — use `f.write(...)`."""
 
@@ -359,6 +362,10 @@ linearly. A flat loop is far cheaper than the same work nested five deep.
 ten, and the difference is charged.
 
 **Stubborn repetition.** Doing the same thing over and over gets more expensive as you go.
+
+**Taking from the front of a list.** `xs.pop(0)` and `xs.insert(0, x)` move every element
+after that place and pay for each one, so draining a long list from the front costs
+the square of its length. Walk it with an index, or take from the end with `xs.pop()`.
 
 **An error ends the run, and what was already spent is not returned.** Trying a method to see
 whether it exists costs you everything up to that point. Read the available list instead of
@@ -591,6 +598,33 @@ def файлы_в_параметрах(params):
     return флаг
 
 
+def del_в_параметрах(params):
+    """`allow_del` из параметров запуска (0.10.0); по умолчанию — True, как у запуска.
+
+    ⚠ Умолчание то же, что у `run`: описание без параметров говорит о прогоне без параметров,
+    а у такого прогона `del` есть."""
+    if params is None:
+        return True
+    if isinstance(params, dict):
+        флаг = params.get("allow_del", True)
+    else:
+        from .run_params import TyphonHeavyRunParameters
+        if not isinstance(params, TyphonHeavyRunParameters):
+            raise ValueError(
+                "params — TyphonHeavyRunParameters, словарь тех же полей или None; получено %s"
+                % type(params).__name__)
+        флаг = params.allow_del
+    if not isinstance(флаг, bool):
+        raise ValueError("allow_del — True или False, получено %r" % (флаг,))
+    return флаг
+
+
+# Строка `del` в «WHAT IS THERE» — при включённом флаге.
+_СТРОКА_DEL = ("delete          del x, del xs[i], del xs[i:j], del d[k] -- as in Python, but\n"
+               "                costs far more than an assignment. del removes the name only;\n"
+               "                release package objects with their closing method or `with`\n")
+
+
 def build(params=None):
     """Собрать промпт языка целиком.
 
@@ -610,6 +644,8 @@ def build(params=None):
     # Подстановка по метке, а не через `%`: в тексте есть `%` от оператора остатка и `*`
     # от кванторов, и форматная строка на них ломается.
     шапка = _ШАПКА_ШАБЛОН.replace("{DIGITS}", str(DECIMAL_MAX_DIGITS))
+    # `del` (0.10.0) — строка есть, только если флаг включён; выключен — шапка как в 0.9.x.
+    шапка = шапка.replace("{DEL}\n", _СТРОКА_DEL if del_в_параметрах(params) else "")
 
     чего_нет = _ЧЕГО_НЕТ.replace("{FILES}", "" if файлы else _СТРОКА_БЕЗ_ФАЙЛОВ)
     with_ = _WITH.replace("{FILES_WITH}", " and files from `open`" if файлы else "")

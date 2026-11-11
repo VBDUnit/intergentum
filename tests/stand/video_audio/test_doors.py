@@ -82,17 +82,53 @@ class FacadeDoorTest(HeavyStandCase):
         self.work = os.path.realpath(self.tmp_dir())
 
     async def test_facades_read_video_and_audio(self):
+        """Скрипты так, как их пишет модель (фасады под TyphonHeavy 0.11): `import`, `with`, цикл по кадрам,
+        срезы и склейка звука; раскадровка — кадры в файлы и лист кадров."""
         await self.catalog_ready()
         golden(self.work, 'video.mkv')
         golden(self.work, 'voice.flac')
-        script = (f'cap = cv2.VideoCapture("{self.work}/video.mkv")\nok, frame = cap.read()\n'
-                  f'w = cap.get(cv2.CAP_PROP_FRAME_WIDTH)\ncap.release()\n[ok, w]')
-        _, answer = await self.call(script=script, packages='OpenCV', paths=f'{self.work} r')
-        self.assertIn('True, 320', self.text_of(answer))
-        script = f'seg = AudioSegment.from_file("{self.work}/voice.flac")\nseg.frame_rate'
-        _, answer = await self.call(script=script, packages='Pydub', paths=f'{self.work} r')
-        self.assertIn('44100', self.text_of(answer))
-        container = (f'c = av.open("{self.work}/video.mkv")\nf = c.decode_next(video=0)\nc.close()\n'
-                     f'[f.width, f.height]')
-        _, answer = await self.call(script=container, packages='PyAV', paths=f'{self.work} r')
-        self.assertIn('320, 240', self.text_of(answer))
+        script = ('import av\n'
+                  f'with av.open("{self.work}/video.mkv") as container:\n'
+                  '    n = 0\n'
+                  '    saved = []\n'
+                  '    for frame in container.decode(video=0):\n'
+                  '        if n % 10 == 0:\n'
+                  f'            name = "{self.work}/av_" + str(n) + ".png"\n'
+                  '            frame.to_png(name)\n'
+                  '            saved.append([name, frame.width, frame.height])\n'
+                  '        n += 1\n'
+                  '        if len(saved) == 3:\n'
+                  '            break\n'
+                  'saved[0][1:] + [len(saved)]')
+        _, answer = await self.call(script=script, packages='PyAV', paths=f'{self.work} rw')
+        self.assertIn('320, 240, 3', self.text_of(answer))
+        for name in ('av_0.png', 'av_10.png', 'av_20.png'):
+            self.assert_png(name)
+        script = ('import cv2\n'
+                  f'cap = cv2.VideoCapture("{self.work}/video.mkv")\n'
+                  'total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))\n'
+                  'shots = []\n'
+                  'for i in range(4):\n'
+                  '    cap.set(cv2.CAP_PROP_POS_FRAMES, i * total // 4)\n'
+                  '    ok, frame = cap.read()\n'
+                  '    if ok:\n'
+                  '        shots.append(cv2.resize(frame, (160, 120)))\n'
+                  'cap.release()\n'
+                  f'cv2.imwrite("{self.work}/sheet.png", cv2.hconcat(shots))\n'
+                  '[total > 0, len(shots)]')
+        _, answer = await self.call(script=script, packages='OpenCV', paths=f'{self.work} rw')
+        self.assertIn('True, 4', self.text_of(answer))
+        self.assert_png('sheet.png')
+        script = ('from pydub import AudioSegment\n'
+                  f'seg = AudioSegment.from_file("{self.work}/voice.flac")\n'
+                  'part = (seg[:500] + seg[1000:1500]).fade_in(50)\n'
+                  f'part.export("{self.work}/cut.wav", format="wav")\n'
+                  '[seg.frame_rate, len(part)]')
+        _, answer = await self.call(script=script, packages='Pydub', paths=f'{self.work} rw')
+        self.assertIn('44100, 1000', self.text_of(answer))
+        with open(os.path.join(self.work, 'cut.wav'), 'rb') as stream:
+            self.assertEqual(stream.read(4), b'RIFF')
+
+    def assert_png(self, name):
+        with open(os.path.join(self.work, name), 'rb') as stream:
+            self.assertEqual(stream.read(8), b'\x89PNG\r\n\x1a\n', name)

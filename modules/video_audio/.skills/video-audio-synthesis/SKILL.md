@@ -1371,9 +1371,9 @@ Copy this checklist and tick items as you go:
 
 ## Edge cases
 
-- In a script everything is forbidden except what the `run_python` description lists: no `import`, no `random`, no
-  lambdas, no generator expressions; inside a `def` write `x = x + 1`, not `x += 1`. The rules are at the top of
-  `references/blocks.md`.
+- In a script everything is forbidden except what the `run_python` description lists: no `random`, no lambdas, no
+  try/except, no generator expressions; `import` only of `math` and the package's own modules
+  (`from pydub import AudioSegment`). The rules are at the top of `references/blocks.md`.
 - A sound longer than about 1 s: render it in parts in separate calls and join them with `audio_concat`.
 - Complex songs and instruments (a nightingale, a violin) are out of reach of a sine. Use a recording under CC0,
   public domain or CC BY, or rebuild its pitch and level contour.

@@ -70,6 +70,30 @@ def развернуть_цель(serotonin, registry, handle):
     return registry.resolve(serotonin, registry.номер_своего(handle))
 
 
+def _имя(type_registry, ключ):
+    """Имя типа в текстах вида `Image.resize …`: имя класса, у модуля — имя модуля.
+
+    ⚠ 0.11.0: внутри механики тип — КЛЮЧ («фасад/класс»); в текст скрипту ключ не попадает
+    никогда. Все тексты берут имя здесь или в `_объект`."""
+    if type_registry is None:
+        return ключ
+    return type_registry.модуль_типа(ключ) or type_registry.видимое_имя(ключ)
+
+
+def _объект(type_registry, ключ):
+    """Имя типа в текстах вида `'Image' object …`: у модуля — `module`, как в Python."""
+    if type_registry is None:
+        return ключ
+    return type_registry.видимое_имя(ключ)
+
+
+def _нет_атрибута(type_registry, ключ, имя_члена):
+    модуль = type_registry.модуль_типа(ключ) if type_registry is not None else None
+    if модуль is not None:
+        return "module '%s' has no attribute '%s'" % (модуль, имя_члена)
+    return "'%s' object has no attribute '%s'" % (_объект(type_registry, ключ), имя_члена)
+
+
 def _пачка_типа(type_registry, имя_типа):
     """Пачка, объявившая тип цели, или None. Одна точка для всех путей входа и выхода."""
     if type_registry is None:
@@ -112,7 +136,8 @@ def _проверить_свою_пачку(type_registry, своя_пачка, 
             ErrorKind.TYPE,
             "an object of type %s belongs to another package and cannot be passed here. "
             "Packages exchange only bytes and plain values: take the data out of it "
-            "(for example as bytes) and pass that instead" % имя_типа, None)
+            "(for example as bytes) and pass that instead" % _объект(type_registry, имя_типа),
+            None)
 
 
 def развернуть_значение(serotonin, registry, значение, level=0, type_registry=None,
@@ -150,14 +175,50 @@ def развернуть_значение(serotonin, registry, значение,
                                          своя_пачка) for э in значение)
     if isinstance(значение, ddict.TyphonDict):
         # Ключом хэндл быть не может — хэширование ему запрещено (шаг 1), и словарь с таким
-        # ключом просто не построится. Поэтому разворачиваются только значения.
-        return {к: развернуть_значение(serotonin, registry, з, глубже, type_registry,
-                                        своя_пачка)
+        # ключом просто не построится. Но ключ — значение языка (`Decimal`, кортеж с ним),
+        # и разворачивается тем же белым списком, что и значение.
+        return {развернуть_значение(serotonin, registry, к, глубже, type_registry, своя_пачка):
+                развернуть_значение(serotonin, registry, з, глубже, type_registry, своя_пачка)
                 for к, з in _пары_словаря(значение)}
     if isinstance(значение, sv.TyphonSet):
-        # То же: элементом множества хэндл быть не может.
-        return set(sv.iter_items(значение))
-    return значение                            # простое значение уходит как есть
+        # Элементом множества хэндл быть не может, но элемент — значение языка.
+        return {развернуть_значение(serotonin, registry, э, глубже, type_registry, своя_пачка)
+                for э in sv.iter_items(значение)}
+    return _простое_для_фасада(serotonin, значение)
+
+
+# ⚠ БЕЛЫЙ СПИСОК ПРОСТЫХ ЗНАЧЕНИЙ, уходящих в фасад (0.9.1).
+#
+# До 0.9.1 последняя строка разворота была `return значение` — «простое значение уходит как
+# есть». Простым считалось ВСЁ, что не хэндл и не контейнер, и в фасад как есть уходили
+# внутренние объекты языка: файл скрипта (`ScriptFile`, с оболочкой файловой системы
+# прогона внутри), модули `os`/`os.path`/пространство фасада, тип-значение, ленивые
+# `range`/`zip`, модуль `tre`, шаблон и совпадение, наш `Dec` вместо `decimal.Decimal`.
+# Найдено автором фасадов: `doctools.read(f)` с открытым файлом приходил в фасад.
+#
+# Хвост теперь ОТКАЗЫВАЕТ: значение, которого нет в списке, фасаду не передаётся вовсе.
+_ПРОСТЫЕ = (str, bytes, int, float)
+
+
+def _простое_для_фасада(serotonin, значение):
+    if значение is None or isinstance(значение, _ПРОСТЫЕ):
+        return значение                         # bool — подкласс int, тоже здесь
+    from .DANGER_decimal import Dec
+    if isinstance(значение, Dec):
+        # Наш `Dec` — внутренний тип с привязкой к серотонину прогона; фасад получает
+        # питоновский `decimal.Decimal`, как и обещано («простые значения — в питоновские»).
+        # Цена и гейты — те же, что у выдачи наружу (`DANGER_convert`).
+        from . import DANGER_convert as _convert
+        return _convert.from_typhon(serotonin, значение)
+    from . import DANGER_ops as _ops
+    from . import DANGER_files as _files
+    if isinstance(значение, _files.ScriptFile):
+        # 0.10.0: файл уходит ЖЕТОНОМ (`facade_kit.ScriptFileToken`) — только на время
+        # вызова и только двоичный (текстовый — отказ с рецептом «'rb' / 'wb'»).
+        return _files.выдать_жетон(serotonin, значение)
+    raise TyphonError(
+        ErrorKind.TYPE,
+        "'%s' object cannot be passed to a package method" % _ops.type_name(значение), None)
 
 
 def _пары_словаря(d):
@@ -203,19 +264,31 @@ def завернуть_возврат(serotonin, registry, type_registry, зна
     #
     # Каждая часть — отдельным списанием с проверкой: единица за узел уже взята
     # выше, длина берётся отдельно.
-    if isinstance(значение, bool):
+    #
+    # ⚠ 0.10.0, ЗАКАЛКА. Тип проверяется по `type(...)`, а не `isinstance` (тот читает
+    # `__class__` объекта — то есть может позвать его код), и НАСЛЕДНИК простого типа
+    # приводится к самому типу несвязанным методом базового класса (`str.__str__(v)` —
+    # копия на уровне C, без перегрузок наследника). Иначе в язык уезжал бы, скажем,
+    # наследник `str` из библиотеки, и операции языка над ним звали бы его перегруженные
+    # методы — код библиотеки мимо учёта.
+    вид = type(значение)
+    if вид is bool:
         return значение
-    if isinstance(значение, (str, bytes)):
-        serotonin.stress(len(значение))
-        return значение
-    if isinstance(значение, int):
+    if issubclass(вид, str):
+        serotonin.stress(str.__len__(значение))          # несвязанный: перегрузка не зовётся
+        return значение if вид is str else str.__str__(значение)
+    if issubclass(вид, bytes):
+        serotonin.stress(bytes.__len__(значение))
+        return значение if вид is bytes else b"".join((значение,))
+    if issubclass(вид, int):
+        значение = значение if вид is int else int.__int__(значение)
         # Длинное целое: та же цена по битам, что платит язык за такое число.
         serotonin.stress_magnitude(значение, _БИТ_ЦЕЛОГО_БЕСПЛАТНО)
         return значение
-    if isinstance(значение, float):
-        return значение
+    if issubclass(вид, float):
+        return значение if вид is float else float.__float__(значение)
     from .DANGER_decimal import Dec
-    if isinstance(значение, Dec):
+    if вид is Dec:
         serotonin.stress(len(значение.coeff))
         return значение
 
@@ -226,7 +299,11 @@ def завернуть_возврат(serotonin, registry, type_registry, зна
     from .. import facade_kit as _kit
     if _kit.это_тип_фасада(type(значение)):
         serotonin.stress(1)                   # за заворачивание объекта
-        имя_типа = type(значение).__name__
+        # ⚠ 0.11.0: тип опознаётся по ТОЖДЕСТВУ класса → ключ «фасад/класс». Имя класса —
+        # только для текстов: два фасада могут держать по своему `Font`.
+        ключ = (type_registry.ключ_класса(type(значение))
+                if type_registry is not None else None)
+        имя_типа = ключ if ключ is not None else type(значение).__name__
         # ⚠ ВТОРОЙ ПОЯС: метод объявленного пакета может вернуть объект типа из
         # НЕОБЪЯВЛЕННОГО. Архитектурно такой фасад невалиден — библиотеки автономны и друг
         # про друга не знают, — но недисциплинированный фасад должен упереться в отказ, а не
@@ -235,8 +312,9 @@ def завернуть_возврат(serotonin, registry, type_registry, зна
         # здесь. Отдельный параметр пришлось бы тащить через всю рекурсию, а забыть его в
         # одной ветке — оставить дыру на вложенных структурах.
         разрешённые = getattr(registry, "allowed_types", None) if registry else None
-        зарегистрирован = (type_registry is not None
-                           and type_registry.is_registered(имя_типа))
+        зарегистрирован = ключ is not None
+        одноимённый = (not зарегистрирован and type_registry is not None
+                       and type_registry.is_registered(имя_типа))
         # ⚠ ДВЕ РАЗНЫЕ СИТУАЦИИ, и раньше они давали один текст.
         #
         #   не зарегистрирован  — ХОЗЯИН забыл объявить тип. Это ошибка настройки, и совет
@@ -251,13 +329,33 @@ def завернуть_возврат(serotonin, registry, type_registry, зна
         #
         # Правило то же, что записано у `TypeRegistry.member`: разница между «нет» и «нельзя»
         # скрипту не показывается.
+        #
+        # ⚠ 0.10.0: зарегистрирован ИМЕННО ЭТОТ класс, а не одноимённый: иначе объект чужого
+        # класса с тем же именем прошёл бы как свой и получил бы чужой белый список.
+        # Чаще всего это класс, импортированный фасадом у соседа (копия модуля), — то есть
+        # чужой объект: отказ тем же текстом, что у чужой пачки.
+        #
+        # ⚠ 0.11.0: класс ищется по тождеству, поэтому одноимённый незарегистрированный класс
+        # просто «не найден». Отличаем его от «никто так не называется» — по имени: тогда это
+        # копия чужого класса, и текст тот же, что у чужой пачки.
+        if одноимённый:
+            raise TyphonError(
+                ErrorKind.TYPE,
+                "an object of type %s belongs to another package and cannot be passed here. "
+                "Packages exchange only bytes and plain values: take the data out of it "
+                "(for example as bytes) and pass that instead"
+                # У класса-модуля имя внутреннее: в тексте — `module`.
+                % ("module" if type(значение).__dict__.get(_kit.MODULE_ATTR) is not None
+                   else type(значение).__name__), None,
+                debug="класс объекта не тот, что зарегистрирован под этим именем")
         if not зарегистрирован:
             raise UnsupportedDangerType(
                 "метод вернул объект типа %s, который не зарегистрирован. "
                 "Зарегистрируйте тип через register_facade — иначе Typhon++ не "
                 "может передать его в язык" % имя_типа)
         if разрешённые is not None and имя_типа not in разрешённые:
-            raise UnsupportedDangerType("name %r is not defined" % имя_типа)
+            raise UnsupportedDangerType(
+                "name %r is not defined" % type_registry.видимое_имя(имя_типа))
         if registry is None:
             raise TyphonError(ErrorKind.INTERNAL, "internal error: no instance registry", None)
         # ⚠ Фасад возвращает только СВОИ объекты. Иначе фасад, импортировавший класс соседа
@@ -265,18 +363,20 @@ def завернуть_возврат(serotonin, registry, type_registry, зна
         # в чужие методы как свой. Вход закрыт проверкой аргументов, выход — здесь.
         _проверить_свою_пачку(type_registry, своя_пачка, имя_типа)
         номер = registry.get_or_add(serotonin, значение, имя_типа)
-        return handles.CustomObjectHandler(номер, имя_типа, registry.метка)
+        return type_registry.капсула(номер, имя_типа, registry.метка)
 
     глубже = level + 1
-    if isinstance(значение, list):
+    # Контейнеры обходятся НЕСВЯЗАННЫМИ методами базового класса: у наследника `list`/`dict`
+    # перегруженный `__iter__`/`items` — код библиотеки, и звать его неявно нельзя.
+    if issubclass(вид, list):
         return [завернуть_возврат(serotonin, registry, type_registry, э, глубже, своя_пачка)
-                for э in значение]
-    if isinstance(значение, tuple):
+                for э in list.__iter__(значение)]
+    if issubclass(вид, tuple):
         return tuple(завернуть_возврат(serotonin, registry, type_registry, э, глубже, своя_пачка)
-                     for э in значение)
-    if isinstance(значение, dict):
+                     for э in tuple.__iter__(значение))
+    if issubclass(вид, dict):
         пары = []
-        for к, з in значение.items():
+        for к, з in dict.items(значение):
             завёрнутый_ключ = завернуть_возврат(serotonin, registry, type_registry, к, глубже, своя_пачка)
             if handles.is_handle(завёрнутый_ключ):
                 # Симметрия с отказом: запрет хэндла-ключа держится и здесь. Иначе фасад
@@ -290,9 +390,10 @@ def завернуть_возврат(serotonin, registry, type_registry, зна
             пары.append((завёрнутый_ключ,
                          завернуть_возврат(serotonin, registry, type_registry, з, глубже, своя_пачка)))
         return ddict.new(serotonin, пары)
-    if isinstance(значение, (set, frozenset)):
+    if issubclass(вид, (set, frozenset)):
         элементы = []
-        for э in значение:
+        for э in (set.__iter__(значение) if issubclass(вид, set)
+                  else frozenset.__iter__(значение)):
             завёрнутый = завернуть_возврат(serotonin, registry, type_registry, э, глубже, своя_пачка)
             if handles.is_handle(завёрнутый):
                 raise TyphonError(
@@ -445,9 +546,10 @@ def _проверить_возврат(serotonin, имя_типа, имя_чле
     if простой is not None:
         # ⚠ bool проверяется ПЕРВЫМ и отдельно: в Python `True` является целым, и метод,
         # объявивший `-> int` и вернувший `True`, прошёл бы молча.
-        if ожидается != "bool" and isinstance(значение, bool):
+        # По `type(...)`, не `isinstance`: тот читает `__class__` сырого объекта (0.10.0).
+        if ожидается != "bool" and type(значение) is bool:
             _не_то_вернули(имя_типа, имя_члена, ожидается, значение)
-        if not isinstance(значение, простой):
+        if not issubclass(type(значение), простой):
             _не_то_вернули(имя_типа, имя_члена, ожидается, значение)
         return
 
@@ -501,10 +603,10 @@ def _нет_такого_члена(type_registry, имя_типа, имя_чл�
     """
     # ⚠ Форма — питоновская, та же, что у встроенных типов: `'str' object has no attribute
     # 'nothing'`. Раньше здесь был русский текст, и объект пакета отвечал не так, как строка.
+    основа = _нет_атрибута(type_registry, имя_типа, имя_члена)
     if type_registry is None:
-        return "'%s' object has no attribute '%s'" % (имя_типа, имя_члена)
+        return основа
 
-    основа = "'%s' object has no attribute '%s'" % (имя_типа, имя_члена)
     все_члены = type_registry.members_of(имя_типа)
     if not все_члены:
         return основа
@@ -600,12 +702,16 @@ def вызвать_метод(serotonin, registry, type_registry, handle, имя
 
     член = _найти_член(serotonin, type_registry, имя_типа, имя_члена)   # 3. белый список
     if член is None:
+        экспорт = _экспорт(type_registry, имя_типа, имя_члена)
+        if экспорт is not None:                    # `Image.Image(...)`: вызов типа модуля
+            return вызвать_тип(serotonin, registry, type_registry, экспорт, args, kwargs)
         raise TyphonError(ErrorKind.TYPE,
                           _нет_такого_члена(type_registry, имя_типа, имя_члена), None)
     if член["вид"] == "свойство":
         raise TyphonError(
             ErrorKind.TYPE,
-            "%s.%s is a property, not a method: read it without ()" % (имя_типа, имя_члена), None)
+            "%s.%s is a property, not a method: read it without ()"
+            % (_имя(type_registry, имя_типа), имя_члена), None)
 
     # ⚠ ОСВОБОЖДАЮЩИЙ МЕТОД ИДЁТ ДРУГИМ ПУТЁМ, и это требование п. 7.8 спеки:
     # «освобождает всегда Typhon++, никогда не сам метод». Если бы `close` вызывался как
@@ -625,6 +731,18 @@ def вызвать_метод(serotonin, registry, type_registry, handle, имя
     # ⚠ Пачка ЦЕЛИ: объекты в аргументах обязаны быть из неё же.
     своя_пачка = _пачка_типа(type_registry, имя_типа)
 
+    # Жетоны файлов, выданные с аргументами, гаснут, когда вызов закончится (0.10.0).
+    from . import DANGER_files as _files
+    отметка = _files.отметка_жетонов()
+    try:
+        return _вызов_метода(serotonin, registry, type_registry, объект, имя_типа, имя_члена,
+                             член, args, kwargs, своя_пачка)
+    finally:
+        _files.погасить_жетоны(отметка)
+
+
+def _вызов_метода(serotonin, registry, type_registry, объект, имя_типа, имя_члена, член, args,
+                  kwargs, своя_пачка):
     развёрнутые = []                                               # 5. аргументы, по одному
     for а in args:
         serotonin.stress(1)                                        # за то, что аргумент есть
@@ -637,11 +755,12 @@ def вызвать_метод(serotonin, registry, type_registry, handle, имя
                                                      type_registry, своя_пачка)
 
     функция = член["функция"]                                      # 6-8. замер, вызов, проверка
+    видимое = _имя(type_registry, имя_типа)                         # для текстов, не ключ
     результат = _вызвать_и_проверить(
-        serotonin, имя_типа, имя_члена, _неоплачиваемый(type_registry, имя_типа),
+        serotonin, видимое, имя_члена, _неоплачиваемый(type_registry, имя_типа),
         lambda: функция(объект, *развёрнутые, **развёрнутые_имена))
 
-    _проверить_возврат(serotonin, имя_типа, имя_члена, член["возврат"], результат)
+    _проверить_возврат(serotonin, видимое, имя_члена, член["возврат"], результат)
     serotonin.stress(1)                                            # 9. за сам возврат
     return завернуть_возврат(serotonin, registry, type_registry, результат, 0,
                              _пачка_типа(type_registry, имя_типа))
@@ -661,25 +780,28 @@ def прочитать_свойство(serotonin, registry, type_registry, hand
 
     член = _найти_член(serotonin, type_registry, имя_типа, имя_члена)
     if член is None:
+        экспорт = _экспорт(type_registry, имя_типа, имя_члена)
+        if экспорт is not None:
+            return значение_типа(serotonin, type_registry, экспорт)
         raise TyphonError(ErrorKind.TYPE,
-                          "'%s' object has no attribute '%s'" % (имя_типа, имя_члена),
-                          None)
+                          _нет_атрибута(type_registry, имя_типа, имя_члена), None)
+    видимое = _имя(type_registry, имя_типа)
     if член["вид"] != "свойство":
         # Метод без скобок — не значение. Иначе скрипт получил бы в переменную питоновскую
         # функцию, то есть кусок внутреннего устройства.
         raise TyphonError(
             ErrorKind.TYPE,
-            "%s.%s is a method, not a property: call it with ()" % (имя_типа, имя_члена),
+            "%s.%s is a method, not a property: call it with ()" % (видимое, имя_члена),
             None)
 
     serotonin.stress(ЦЕНА_ГРАНИЦЫ)
 
     функция = член["функция"]
     результат = _вызвать_и_проверить(
-        serotonin, имя_типа, имя_члена, _неоплачиваемый(type_registry, имя_типа),
+        serotonin, видимое, имя_члена, _неоплачиваемый(type_registry, имя_типа),
         lambda: функция(объект))
 
-    _проверить_возврат(serotonin, имя_типа, имя_члена, член["возврат"], результат)
+    _проверить_возврат(serotonin, видимое, имя_члена, член["возврат"], результат)
     serotonin.stress(1)
     return завернуть_возврат(serotonin, registry, type_registry, результат, 0,
                              _пачка_типа(type_registry, имя_типа))
@@ -693,25 +815,101 @@ def записать_свойство(serotonin, registry, type_registry, handle
     член = _найти_член(serotonin, type_registry, имя_типа, имя_члена)
     if член is None:
         raise TyphonError(ErrorKind.TYPE,
-                          "'%s' object attribute '%s' is read-only" % (имя_типа, имя_члена),
-                          None)
+                          "'%s' object attribute '%s' is read-only"
+                          % (_объект(type_registry, имя_типа), имя_члена), None)
+    видимое = _имя(type_registry, имя_типа)
     if член["вид"] != "свойство" or not член["запись"]:
         raise TyphonError(
             ErrorKind.TYPE,
-            "%s.%s is read-only" % (имя_типа, имя_члена), None)
+            "%s.%s is read-only" % (видимое, имя_члена), None)
 
     serotonin.stress(ЦЕНА_ГРАНИЦЫ)
     serotonin.stress(1)                       # за присваиваемое значение
-    # ⚠ Присваивание свойства — такой же вход в фасад, как аргумент метода. Без этой проверки
-    # `картинка.кадр = чужой_кадр` проходил мимо запрета, закрытого для аргументов.
-    развёрнутое = развернуть_значение(serotonin, registry, значение, 0, type_registry,
-                                      _пачка_типа(type_registry, имя_типа))
+    from . import DANGER_files as _files
+    отметка = _files.отметка_жетонов()
+    try:
+        # ⚠ Присваивание свойства — такой же вход в фасад, как аргумент метода. Без этой
+        # проверки `картинка.кадр = чужой_кадр` проходил мимо запрета, закрытого для аргументов.
+        развёрнутое = развернуть_значение(serotonin, registry, значение, 0, type_registry,
+                                          _пачка_типа(type_registry, имя_типа))
 
-    сеттер = член["сеттер"]
-    _вызвать_и_проверить(
-        serotonin, имя_типа, имя_члена, _неоплачиваемый(type_registry, имя_типа),
-        lambda: сеттер(объект, развёрнутое))
+        сеттер = член["сеттер"]
+        _вызвать_и_проверить(
+            serotonin, видимое, имя_члена, _неоплачиваемый(type_registry, имя_типа),
+            lambda: сеттер(объект, развёрнутое))
+    finally:
+        _files.погасить_жетоны(отметка)
     return None
+
+
+# ───────────────────────── вызов типа: `Font(bold=True)` (0.11.0) ─────────────────────────
+
+def _экспорт(type_registry, ключ, имя):
+    """Ключ типа, который модуль `ключ` отдаёт под именем `имя` (`TYPHON_EXPORTS`), или None.
+    Экспорт — не член фасада: язык отдаёт значение-тип сам, в код фасада не заходит."""
+    if type_registry is None:
+        return None
+    return type_registry.экспорт(ключ, имя)
+
+
+def значение_типа(serotonin, type_registry, ключ):
+    """Значение-тип объекта пакета: `Image.Image`, `from openpyxl.styles import Font`.
+    Платит как обращение к имени типа: единица плюс длина текста."""
+    from . import DANGER_types as _типы
+    текст = type_registry.полное_имя(ключ)
+    serotonin.stress(1)
+    serotonin.stress(len(текст))
+    return _типы.тип_пакета(ключ, текст)
+
+
+def вызвать_тип(serotonin, registry, type_registry, ключ, args, kwargs):
+    """Тип пакета, вызванный как класс в Python. Два шага, оба — штатными путями:
+
+      1. объект — как `create` хоста: `Класс(milieu)` + цена нового номера (N-й стоит N);
+      2. метод с пометкой `@typhon_constructor` — путём явного вызова метода: граница,
+         аргументы белым списком (чужой фасад — отказ до вызова), жетоны файлов, проверка
+         платежа, возврат — ничего.
+
+    Без конструктора — `cannot create 'Font' instances` (текст Python), ДО создания: объект,
+    который нельзя донастроить, скрипту не выдаётся."""
+    serotonin.stress(1)                                            # начали
+    if type_registry is None or registry is None:
+        raise TyphonError(ErrorKind.INTERNAL, "internal error: no instance registry", None)
+    видимое = _имя(type_registry, ключ)
+    конструктор = type_registry.конструктор(ключ)
+    if конструктор is None:
+        raise TyphonError(ErrorKind.TYPE, "cannot create '%s' instances"
+                          % _объект(type_registry, ключ), None)      # у модуля — `module`
+    разрешённые = getattr(registry, "allowed_types", None)
+    if разрешённые is not None and ключ not in разрешённые:
+        raise TyphonError(ErrorKind.NAME, "name %r is not defined" % видимое, None)
+    from . import DANGER_factory as _factory
+    from . import DANGER_protocol as _протокол
+    milieu = _протокол.milieu_прогона()
+    if milieu is None:
+        raise TyphonError(ErrorKind.INTERNAL, "internal error: no milieu", None,
+                          debug="вызов типа вне прогона: среды фасадов нет")
+    капсула = _factory.создать_объект(serotonin, type_registry, registry, milieu, ключ)
+    serotonin.stress(ЦЕНА_ГРАНИЦЫ)                                 # граница, как у метода
+    объект, _ = развернуть_цель(serotonin, registry, капсула)
+    из_пачки = _пачка_типа(type_registry, ключ)
+    from . import DANGER_files as _files
+    отметка = _files.отметка_жетонов()
+    try:
+        # В текстах скрипту — `Font.__init__`, как в Python: имя помеченного метода — внутреннее
+        # устройство фасада.
+        возврат = _вызов_метода(serotonin, registry, type_registry, объект, ключ,
+                                "__init__", конструктор, args, kwargs, из_пачки)
+        if возврат is not None:
+            raise _фасад_сломан(видимое, "__init__",
+                                "@typhon_constructor %s.%s вернул значение, а обязан — "
+                                "ничего: результат вызова типа — сам объект"
+                                % (видимое, конструктор["имя"]))
+    finally:
+        _files.погасить_жетоны(отметка)
+    # Упавший конструктор обрывает прогон (`try` в языке нет): недостроенный объект скрипт не
+    # получает, а освобождает его снос — тем же путём, что всё живое.
+    return капсула
 
 
 # ───────────────────────── освобождение (п. 7.8)─────────────────────────
@@ -748,7 +946,8 @@ def освободить(serotonin, registry, type_registry, handle):
     # Освобождение платит по тем же правилам, что вызов метода: `close` может делать
     # настоящую работу (дописать файл, отдать буфер), и бесплатным быть не должен.
     имя_метода = _имя_освобождения(type_registry, имя_типа) or "release"
+    видимое = _имя(type_registry, имя_типа)
     обёртка = lambda о: _вызвать_и_проверить(
-        serotonin, имя_типа, имя_метода, неоплачиваемый, lambda: освободитель(о))
+        serotonin, видимое, имя_метода, неоплачиваемый, lambda: освободитель(о))
     registry.release(serotonin, номер, обёртка)
     return None

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: images-choosing-a-door
-description: Three ways to reach the same image library — flat image_* tools, ImageMagick-style shell commands, and a Pillow-style script — and when to use which. Use when you have more than one of them and are unsure which to pick.
+description: Three ways to reach the same image library — flat image_* tools, ImageMagick shell commands, and a Pillow script — and when to use which. Use when you have more than one of them and are unsure which to pick.
 ---
 
 # Choosing a way to work with images
@@ -20,10 +20,12 @@ Use for a short pipeline in one line, the way you would write ImageMagick 6:
 `convert in.png -resize 50% -rotate 90 out.png`, `identify photo.jpg`, `montage a.png b.png -tile 2x out.png`.
 Unknown flags get a clear message; if a flag is not supported, do that step with a tool instead.
 
-## Script (`run_python` with the Pillow-style package)
+## Script (`run_python` with `packages: "Pillow"`)
 
 Use for loops and logic: "for each picture…", "if wider than…", drawing many shapes from data, pixel-level work.
-Write it as you would with Pillow: `Image.open`, `img.resize`, `ImageDraw.Draw(img)`, `img.save`.
+Write it as you would with Pillow: `from PIL import Image, ImageDraw`, `with Image.open(path) as img:`,
+`img.resize`, `ImageDraw.Draw(img)`, `img.save(path)`. Everything is forbidden except what the package description
+lists (`describe_package("Pillow")`).
 
 ## Rules of thumb
 

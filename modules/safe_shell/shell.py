@@ -39,12 +39,17 @@ KILL_WAIT = 20.0
 
 
 class PathsError(ValueError):
-    """Аргумент `paths` не разобран или перечень не собрался; `line` — строка агента, `reason` — причина."""
+    """Аргумент `paths` не разобран или перечень не собрался; `line` — строка агента, `reason` — причина; `builtin` —
+    ленточная точка (`/mnt/…`), которую агент перечислил сам, а она открыта всегда, со своим доступом `builtin_mode`;
+    `twice` — путь, перечисленный дважды."""
 
-    def __init__(self, line=None, reason=None):
-        super().__init__(line or reason)
+    def __init__(self, line=None, reason=None, builtin=None, builtin_mode=None, twice=None):
+        super().__init__(line or reason or builtin or twice)
         self.line = line
         self.reason = reason
+        self.builtin = builtin
+        self.builtin_mode = builtin_mode
+        self.twice = twice
 
 
 def working_dir():
@@ -63,6 +68,19 @@ def font_rule(declared):
     if root is None or any(path == root for path, _mode in declared):
         return []
     return [(root, FONTS_MODE)]
+
+
+def check_declared(declared, builtin):
+    """Объявленные пути против ленточных точек и друг друга: точку агент не объявляет (она открыта всегда, имя
+    общесистемное и не переопределяется), путь — один раз. Отказ своим текстом, до сборки набора: иначе агенту ушёл
+    бы текст библиотеки о «двух правилах на один путь» (трасса sandal 09.11, `paths: /mnt/temp w`)."""
+    seen = set()
+    for path, _mode in declared:
+        if path in builtin:
+            raise PathsError(builtin=path, builtin_mode=builtin[path])
+        if path in seen:
+            raise PathsError(twice=path)
+        seen.add(path)
 
 
 def rules_for(paths_text):
@@ -87,6 +105,7 @@ def rules_for(paths_text):
         if normalized is None:
             raise PathsError(line=line)     # не сводится к пути: «/» на его месте открыл бы всю файловую систему
         declared.append((normalized, MODES[mode]))
+    check_declared(declared, dict(VIRTUAL_RULES))
     rules = list(VIRTUAL_RULES) + font_rule(declared) + declared
     try:
         built = build_rules(rules)

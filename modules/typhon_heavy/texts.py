@@ -37,6 +37,10 @@ FIXED = {
     'bad_paths': {'ru': 'аргумент paths — строки «путь режим»: путь без «.» и «..», режим r, w или rw; ошибка в «{line}»',
                   'en': 'argument paths is lines «path mode»: a path without «.» and «..», mode r, w or rw; '
                         'error in «{line}»'},
+    'paths_builtin_ro': {'ru': 'путь {path} скрипту открыт всегда, только для чтения: в paths его не перечисляй',
+                         'en': '{path} is always open, read only: do not list it in paths'},
+    'paths_builtin_rw': {'ru': 'путь {path} скрипту открыт всегда, для чтения и записи: в paths его не перечисляй',
+                         'en': '{path} is always open for reading and writing: do not list it in paths'},
     'paths_rejected': {'ru': 'перечень путей не принят: путь {reason} указан дважды', 'en': 'the path list was not accepted: path {reason} is listed twice'},
     'too_many_attachments': {'ru': 'вложений больше, чем можно за один запуск: {count} из {limit}',
                              'en': 'more attachments than one run allows: {count} of {limit}'},
@@ -95,7 +99,7 @@ GENERIC_KIND = 'a runtime error'
 MISMATCH_TEXTS = {
     'lambda': 'there is no `lambda` — declare a top-level `def` and call it by name',
     'class': 'there are no classes — use a dict for fields or a tuple',
-    'import': 'this module is not available here: `math`, `tre` and the declared packages are already there without import',
+    'import': 'this module is not available here: only `math`, `tre`, `os` and the modules of the declared packages exist',
     'try': 'there is no exception handling — check the condition first (`if k in d:`)',
     'raise': 'there is no `raise` — `exit(value)` stops with a message',
     'with': 'this object does not support `with` — use it without the block',

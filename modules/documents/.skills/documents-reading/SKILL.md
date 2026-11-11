@@ -15,6 +15,11 @@ You find what the task asks for in documents and quote it with its place. You ch
 - `extract_tables` — table data; `extract_images` — the pictures inside.
 - `render_page`, `render_pages`, `render_pages_overview` — pages as pictures, to see the layout.
 - `read_qr` — read QR codes and barcodes on a page or a picture.
+- `run_python` with `packages:` from Documents, Codes — reading in a script, written as with pypdf, python-docx,
+  openpyxl: `import pypdf`, `pypdf.PdfReader(path).pages[0].extract_text()`; `[p.text for p in
+  docx.Document(path).paragraphs]`; `load_workbook(path).active.iter_rows(values_only=True)`. In a package everything
+  is forbidden except what its description lists (`describe_package`).
+- `run_shell_command` with `commands: zbarimg` — read QR codes and barcodes from a picture.
 
 ```tool-grants
 tools:

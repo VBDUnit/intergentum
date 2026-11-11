@@ -28,7 +28,7 @@ cv2.CAP_PROP_FPS)` — у четырёх. Регламент §1-бис: мод�
 **Кадр — не numpy.** В языке нет numpy, а вложенные списки раздувают кадр 1080p в 29 раз
 (183 МБ против 6). Кадр — лёгкий объект на байтах с `shape` и `tobytes()`. Срезы, `len()`
 и арифметика над ним невозможны — язык не зовёт операторы у объектов. Замена среза —
-расширение `cv2.crop(frame, (x, y, w, h))`, прямоугольник в конвенции самого OpenCV
+вырезка — `img[y0:y1, x0:x1]`, как у numpy
 (`boundingRect`, `selectROI`, `cv::Rect`).
 
 **Раскадровка** — `cv2.contactSheet(...)`, расширение в стиле OpenCV (горбатый регистр, как
@@ -45,12 +45,16 @@ cv2.CAP_PROP_FPS)` — у четырёх. Регламент §1-бис: мод�
 **Стыки с другими фасадами — только байты:** `frame.tobytes()`, `cv2.imencode(...)`.
 """
 
+_ИМЕНА_КИТА = ("Facade", "FacadeRefusal", "Group", "typhon_release", "typhon_type",
+               "typhon_visible", "typhon_constructor", "typhon_getitem", "typhon_setitem",
+               "typhon_len", "typhon_repr", "typhon_str")
 try:
-    from typhon_heavy.facade_kit import (
-        Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible)
+    from typhon_heavy import facade_kit as _кит
 except ImportError:                                            # голый Python
-    from facade_kit import (
-        Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible)
+    import facade_kit as _кит
+(Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible, typhon_constructor,
+ typhon_getitem, typhon_setitem, typhon_len, typhon_repr, typhon_str) = (
+    getattr(_кит, _и) for _и in _ИМЕНА_КИТА)
 
 import microvideo as _mv
 
@@ -524,15 +528,17 @@ def _картинка(milieu, функция, *арг, **кв):
 # ═════════════════════════ кадр ═════════════════════════
 
 @typhon_type
-class Mat:
+class ndarray:
     """Кадр или картинка, как массив numpy у OpenCV. Держит байты и заряд за них."""
 
+    TYPHON_QUALNAME = "numpy.ndarray"
     TYPHON_DESCRIPTION = (
-        "An image, as OpenCV's numpy array — but NOT a numpy array: slicing, len() and "
-        "arithmetic do not work on it. Crop with cv2.crop(img, (x, y, w, h)), convert "
-        "colours with cv2.cvtColor, join images with cv2.hconcat / cv2.vconcat, and get the "
-        "raw bytes with img.tobytes(). Colours are in BGR order, as in OpenCV; a grey image "
-        "has one channel. img.shape works as in numpy: (h, w, 3) or (h, w) for grey.")
+        "An image: rows of pixels, colours in BGR order; a grey image has one channel. "
+        "img.shape is (h, w, 3), or (h, w) for grey; len(img) is h. img[y0:y1, x0:x1] cuts "
+        "out a part (a copy), img[y, x] is one pixel as [b, g, r] (a number for grey), "
+        "img[y, x, c] one channel; img[y, x] = (0, 0, 255) and img[y0:y1, x0:x1] = (b, g, r) "
+        "or another image of that size write into it. Element-wise arithmetic is restricted "
+        "— use cv2.add, cv2.subtract, cv2.addWeighted.")
 
     def __init__(self, milieu, данные=None, ширина=0, высота=0, каналы=3, байт=1):
         self.milieu = milieu
@@ -562,6 +568,150 @@ class Mat:
     def _шаг(self):
         """Байт на пиксель."""
         return self._к * self._б
+
+    # ── индексы, как у numpy ──
+
+    def _оси(self, key):
+        """key → (строки, столбцы, канал): range строк и столбцов, номер канала или None.
+        Целый индекс оси — range из одного и признак «ось снята»."""
+        if self._к not in (1, 3):
+            _отказ("encoded file bytes cannot be indexed as an image; decode them with "
+                   "cv2.imdecode")
+        части = key if isinstance(key, tuple) else (key,)
+        if len(части) > (3 if self._к == 3 else 2):
+            _отказ("too many indices for the image: it has %d dimensions"
+                   % (3 if self._к == 3 else 2))
+        while len(части) < 2:
+            части = части + (slice(None),)
+        оси = []
+        for часть, n in zip(части[:2], (self._в, self._ш)):
+            if isinstance(часть, slice):
+                оси.append((range(n)[часть], False))
+            elif isinstance(часть, int) and not isinstance(часть, bool):
+                if not -n <= часть < n:
+                    _отказ("index is out of bounds for the image")
+                оси.append((range(n)[часть:часть + 1 or None] if часть >= 0
+                            else range(n)[часть:часть + 1 or None], True))
+            else:
+                _не_тот_тип("only integers and slices can index an image")
+        канал = None
+        if len(части) == 3:
+            к = части[2]
+            if isinstance(к, bool) or not isinstance(к, int) or not -3 <= к < 3:
+                _отказ("the channel index is 0, 1 or 2 (blue, green, red)")
+            канал = к % 3
+        return оси[0], оси[1], канал
+
+    def _пиксель(self, данные, y, x):
+        шаг = self._шаг()
+        н = (y * self._ш + x) * шаг
+        if self._б == 1:
+            return list(данные[н:н + шаг])
+        return [данные[н + 2 * i] | (данные[н + 2 * i + 1] << 8) for i in range(self._к)]
+
+    @typhon_getitem
+    def __getitem__(self, key):
+        self.milieu.organism.stress(1)
+        данные = self._живой()
+        (ряды, ряд_снят), (столбцы, столбец_снят), канал = self._оси(key)
+        if ряд_снят and столбец_снят:
+            значение = self._пиксель(данные, ряды[0], столбцы[0])
+            if канал is not None:
+                return значение[канал]
+            return значение[0] if self._к == 1 else значение
+        if ряд_снят != столбец_снят or канал is not None:
+            _отказ("a single row, column or channel plane is restricted here: cut a part "
+                   "with img[y0:y1, x0:x1] (a one-pixel-high part for a row), or split the "
+                   "channels with cv2.split")
+        шаг = self._шаг()
+        self.milieu.organism.stress(len(ряды))
+        self.milieu.organism.stress(len(ряды) * len(столбцы) * шаг)
+        выход = bytearray()
+        сплошь = столбцы.step == 1
+        for y in ряды:
+            начало = y * self._ш * шаг
+            if сплошь:
+                if len(столбцы):
+                    выход += данные[начало + столбцы[0] * шаг:
+                                    начало + (столбцы[-1] + 1) * шаг]
+            else:
+                for x in столбцы:
+                    выход += данные[начало + x * шаг:начало + (x + 1) * шаг]
+        return ndarray(self.milieu, выход, len(столбцы), len(ряды), self._к, self._б)
+
+    def _байты_значения(self, value):
+        """Значение одного пикселя → байты пикселя (число на все каналы или по каналу)."""
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            значения = [value] * self._к
+        elif isinstance(value, (list, tuple)) and len(value) == self._к:
+            значения = list(value)
+        else:
+            _не_тот_тип("a pixel is %s" % ("(b, g, r)" if self._к == 3 else "a number"))
+        предел = 255 if self._б == 1 else 65535
+        out = bytearray()
+        for з in значения:
+            if isinstance(з, bool) or not isinstance(з, (int, float)):
+                _не_тот_тип("pixel values are numbers")
+            з = max(0, min(предел, int(з)))
+            out += bytes([з]) if self._б == 1 else bytes([з & 255, з >> 8])
+        return bytes(out)
+
+    @typhon_setitem
+    def __setitem__(self, key, value):
+        self.milieu.organism.stress(1)
+        данные = self._живой()
+        if not isinstance(данные, bytearray):
+            данные = self._данные = bytearray(данные)
+        (ряды, _р), (столбцы, _с), канал = self._оси(key)
+        шаг = self._шаг()
+        self.milieu.organism.stress(len(ряды) * len(столбцы) * шаг)
+        if isinstance(value, ndarray):
+            if (value._в, value._ш, value._к, value._б) != (len(ряды), len(столбцы), self._к,
+                                                          self._б) or канал is not None:
+                _отказ("could not broadcast: the image put in must have the shape of the "
+                       "part, %s" % ((len(ряды), len(столбцы)) + ((self._к,)
+                                                                  if self._к == 3 else ())))
+            источник = value._живой()
+            for i, y in enumerate(ряды):
+                for j, x in enumerate(столбцы):
+                    н = (y * self._ш + x) * шаг
+                    м = (i * value._ш + j) * шаг
+                    данные[н:н + шаг] = источник[м:м + шаг]
+            return
+        if канал is not None:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                _не_тот_тип("one channel takes a number")
+            байт = self._байты_значения([value] * self._к)[:self._б]
+            for y in ряды:
+                for x in столбцы:
+                    н = (y * self._ш + x) * шаг + канал * self._б
+                    данные[н:н + self._б] = байт
+            return
+        пиксель = self._байты_значения(value)
+        for y in ряды:
+            начало = y * self._ш * шаг
+            if столбцы.step == 1 and len(столбцы):
+                данные[начало + столбцы[0] * шаг:начало + (столбцы[-1] + 1) * шаг] = \
+                    пиксель * len(столбцы)
+            else:
+                for x in столбцы:
+                    данные[начало + x * шаг:начало + (x + 1) * шаг] = пиксель
+
+    @typhon_len
+    def __len__(self):
+        self.milieu.organism.stress(1)
+        self._живой()
+        return len(self._данные) if self._к == 0 else self._в
+
+    @typhon_repr
+    def __repr__(self):
+        self.milieu.organism.stress(1)
+        форма = self.shape
+        return "array(<image %s>, dtype=%s)" % ("x".join(str(ч) for ч in форма), self.dtype)
+
+    @typhon_str
+    def __str__(self):
+        return self.__repr__()
 
     def _цветной(self, что):
         if self._к != 3:
@@ -606,13 +756,14 @@ class Mat:
     @typhon_visible(
         "An independent copy, as numpy's copy(). Draw on the copy to keep the original "
         "untouched: cv2.putText and cv2.rectangle change the image they are given.")
-    def copy(self) -> "Mat":
+    def copy(self) -> "ndarray":
         self.milieu.organism.stress(1)
         данные = self._живой()
         self.milieu.organism.stress(len(данные))
-        return Mat(self.milieu, bytearray(данные), self._ш, self._в, self._к, self._б)
+        return ndarray(self.milieu, bytearray(данные), self._ш, self._в, self._к, self._б)
 
-    @typhon_visible("Free the image's memory, as release() on a Mat in OpenCV's C++ API. It cannot be used afterwards.")
+    @typhon_visible(("+::Free the image's memory at once instead of at the end of the "
+                     "script. It cannot be used afterwards."))
     @typhon_release
     def release(self) -> None:
         self.milieu.organism.stress(1)
@@ -633,14 +784,15 @@ FRAME_WIDTH, FRAME_HEIGHT, FPS, FOURCC, FRAME_COUNT = 3, 4, 5, 6, 7
 class VideoCapture:
     """Открытое видео, как `cv2.VideoCapture`."""
 
+    TYPHON_QUALNAME = "cv2.VideoCapture"
     TYPHON_DESCRIPTION = (
-        "An open video, as OpenCV's VideoCapture. Read frames with ret, frame = cap.read(); "
-        "at the end ret is False and frame is None. Seeking with "
-        "cap.set(cv2.CAP_PROP_POS_FRAMES, n) or CAP_PROP_POS_MSEC lands exactly on the "
-        "frame asked for, and CAP_PROP_FRAME_COUNT is exact. To step one frame back, set "
-        "POS_FRAMES to the current value minus 2, as in OpenCV: it counts the NEXT frame."
-        "~~In OpenCV seeking can land a few frames off and FRAME_COUNT is an estimate from "
-        "the file header.")
+        ("An open video: cap = cv2.VideoCapture('clip.mp4') — mp4, mkv and ts with H.264. A"
+        " file that cannot be read does not raise: cap.isOpened() is False and cap.read() "
+        "gives (False, None). Read frames with ret, frame = cap.read(); at the end ret is "
+        "False and frame is None. Seeking with cap.set(cv2.CAP_PROP_POS_FRAMES, n) or "
+        "CAP_PROP_POS_MSEC lands exactly on the frame asked for, and CAP_PROP_FRAME_COUNT "
+        "is exact. To step one frame back, set POS_FRAMES to the current value minus 2: it"
+        " counts the NEXT frame."))
 
     def __init__(self, milieu, сессия=None, заряжено=0, мост=None):
         self.milieu = milieu
@@ -650,6 +802,13 @@ class VideoCapture:
         self._заряжено = заряжено
         self._взятый = None        # кадр, захваченный grab(), ещё не отданный retrieve()
         self._последний_pts = None
+
+    @typhon_constructor
+    def _создать(self, filename: object, apiPreference: int = 0) -> None:
+        готовый = Cv2Module(self.milieu)._VideoCapture(filename)
+        for к, з in готовый.__dict__.items():
+            if к not in ("milieu", "_typhon_handle"):
+                self.__dict__[к] = з
 
     def _дорожка(self):
         return self._с.info.video_tracks[0]
@@ -666,7 +825,7 @@ class VideoCapture:
 
     def _в_мат(self, видео):
         данные = _видео(видео.to_bgr)
-        return Mat(self.milieu, данные, видео.width, видео.height, 3)
+        return ndarray(self.milieu, данные, видео.width, видео.height, 3)
 
     @typhon_visible("Whether the video opened. A file that could not be read gives False.")
     def isOpened(self) -> bool:
@@ -674,8 +833,8 @@ class VideoCapture:
         return self._с is not None
 
     @typhon_visible(
-        "Read the next frame: returns (True, frame), or (False, None) at the end — as "
-        "OpenCV's read. The frame is BGR.")
+        ("Read the next frame: returns (True, frame), or (False, None) at the end. The "
+        "frame is BGR."))
     def read(self) -> tuple:
         self.milieu.organism.stress(1)
         if self._с is None:
@@ -686,8 +845,8 @@ class VideoCapture:
         return (True, self._в_мат(видео))
 
     @typhon_visible(
-        "grabbing::Move to the next frame without decoding it into an image, as OpenCV's "
-        "grab. Returns True, or False at the end.")
+        ("grabbing::Move to the next frame without decoding it into an image. Returns True,"
+        " or False at the end."))
     def grab(self) -> bool:
         self.milieu.organism.stress(1)
         if self._с is None:
@@ -696,8 +855,8 @@ class VideoCapture:
         return self._взятый is not None
 
     @typhon_visible(
-        "grabbing::Turn the frame taken by grab() into an image: (True, frame) or (False, "
-        "None), as OpenCV's retrieve.")
+        ("grabbing::Turn the frame taken by grab() into an image: (True, frame) or (False, "
+        "None)"))
     def retrieve(self) -> tuple:
         self.milieu.organism.stress(1)
         if self._взятый is None:
@@ -707,10 +866,10 @@ class VideoCapture:
         return (True, self._в_мат(видео))
 
     @typhon_visible(
-        "A property of the video, always as a float, as OpenCV's get: cv2.CAP_PROP_FPS, "
+        ("A property of the video, always as a float: cv2.CAP_PROP_FPS, "
         "CAP_PROP_FRAME_COUNT, CAP_PROP_FRAME_WIDTH, CAP_PROP_FRAME_HEIGHT, "
         "CAP_PROP_POS_FRAMES (the NEXT frame's number), CAP_PROP_POS_MSEC (time of the "
-        "last frame read), CAP_PROP_FOURCC. Anything else gives 0.0, as in OpenCV.")
+        "last frame read), CAP_PROP_FOURCC. Anything else gives 0.0"))
     def get(self, propId: int) -> float:
         self.milieu.organism.stress(1)
         номер = _целое(propId, "propId")
@@ -740,10 +899,9 @@ class VideoCapture:
         return 0.0
 
     @typhon_visible(
-        "Set a property, as OpenCV's set: cv2.CAP_PROP_POS_FRAMES to jump to a frame "
-        "number, CAP_PROP_POS_MSEC to a time in milliseconds, CAP_PROP_POS_AVI_RATIO to a "
-        "fraction of the length. The jump is exact. Returns True."
-        "~~OpenCV's jump can land a few frames off.")
+        ("Set a property: cv2.CAP_PROP_POS_FRAMES to jump to a frame number, "
+        "CAP_PROP_POS_MSEC to a time in milliseconds, CAP_PROP_POS_AVI_RATIO to a fraction"
+        " of the length. The jump is exact. Returns True."))
     def set(self, propId: int, value: float) -> bool:
         self.milieu.organism.stress(1)
         номер = _целое(propId, "propId")
@@ -766,7 +924,7 @@ class VideoCapture:
             return True
         return False
 
-    @typhon_visible("Close the video and free its memory, as OpenCV's release.")
+    @typhon_visible("Close the video and free its memory.")
     @typhon_release
     def release(self) -> None:
         self.milieu.organism.stress(1)
@@ -802,14 +960,15 @@ def _константа(значение, описание):
 # ═════════════════════════ cv2 ═════════════════════════
 
 @typhon_type
-class Cv2LimitedSubset:
+class Cv2Module:
     """Точка входа `cv2`."""
 
+    TYPHON_MODULE = "cv2"
     TYPHON_DESCRIPTION = (
-        "OpenCV's cv2 for video and images: open a video with cv2.VideoCapture, save frames "
-        "with cv2.imwrite, draw with cv2.putText and cv2.rectangle, join with cv2.hconcat. "
-        "Frames are BGR, as in OpenCV. There is no numpy here: images are cv2 image "
-        "objects, see their description.")
+        "Video and images: open a video with cv2.VideoCapture, save frames with "
+        "cv2.imwrite, draw with cv2.putText and cv2.rectangle, join with cv2.hconcat. Frames "
+        "are BGR. Images are arrays: img.shape, img[y0:y1, x0:x1], img[y, x] — see their "
+        "description.")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -876,11 +1035,7 @@ class Cv2LimitedSubset:
 
     # ── видео ──
 
-    @typhon_visible(
-        "Open a video file, as OpenCV's VideoCapture. Reads mp4, mkv and ts with H.264. As "
-        "in OpenCV, a file that cannot be read does not raise: cap.isOpened() is False and "
-        "cap.read() gives (False, None) — check isOpened() when in doubt.")
-    def VideoCapture(self, filename: object) -> "VideoCapture":
+    def _VideoCapture(self, filename: object) -> "VideoCapture":
         self.milieu.organism.stress(1)
         # Файл либа читает сама, кусками, через дверь фасада над шлюзом: целиком в память он
         # не ложится. Байты из памяти (скрипт их уже держит) — заряд на объект, пока открыто.
@@ -921,7 +1076,7 @@ class Cv2LimitedSubset:
 
     def _закодировать(self, img, расширение, params):
         _нужна_картинка()
-        if not isinstance(img, Mat):
+        if not isinstance(img, ndarray):
             _не_тот_тип("img must be an image from cv2")
         рас = расширение.lower()
         if img._к not in (1, 3):
@@ -945,10 +1100,9 @@ class Cv2LimitedSubset:
         _отказ("only .png, .jpg and .gif files are allowed here")
 
     @typhon_visible(
-        "Save an image to a file, as OpenCV's imwrite: the extension picks the format, .png, "
-        ".jpg or .gif. Returns True. The image is taken as BGR, as in OpenCV; a 16-bit image "
-        "saves only as .png.")
-    def imwrite(self, filename: str, img: "Mat", params: list = None) -> bool:
+        ("Save an image to a file: the extension picks the format, .png, .jpg or .gif. "
+        "Returns True. The image is taken as BGR; a 16-bit image saves only as .png."))
+    def imwrite(self, filename: str, img: "ndarray", params: list = None) -> bool:
         self.milieu.organism.stress(1)
         if not isinstance(filename, str) or "." not in filename:
             _не_тот_тип("filename must be a file name ending in .png or .jpg")
@@ -962,14 +1116,14 @@ class Cv2LimitedSubset:
         return True
 
     @typhon_visible(
-        "Encode an image into a file in memory, as OpenCV's imencode: returns (True, buf); "
-        "buf.tobytes() gives the file's bytes. ext is '.png' or '.jpg'.")
-    def imencode(self, ext: str, img: "Mat", params: list = None) -> tuple:
+        ("Encode an image into a file in memory: returns (True, buf); buf.tobytes() gives "
+        "the file's bytes. ext is '.png' or '.jpg'."))
+    def imencode(self, ext: str, img: "ndarray", params: list = None) -> tuple:
         self.milieu.organism.stress(1)
         if not isinstance(ext, str):
             _не_тот_тип("ext must be '.png' or '.jpg'")
         данные = self._закодировать(img, ext, params)
-        return (True, Mat(self.milieu, bytearray(данные), 0, 0, 0))
+        return (True, ndarray(self.milieu, bytearray(данные), 0, 0, 0))
 
     def _разобрать(self, данные, flags):
         """Байты картинки → кадр BGR. Как OpenCV: при неудаче None, а не исключение."""
@@ -1002,7 +1156,7 @@ class Cv2LimitedSubset:
         return _картинка(self.milieu, _mi.decode, данные).frames[0]
 
     def _в_мат(self, кадр, шестнадцать=False, серый=None):
-        """Кадр microimg → Mat. 16 бит — только если просили и файл такой.
+        """Кадр microimg → ndarray. 16 бит — только если просили и файл такой.
 
         `серый`: True — в серый, False — в BGR, None — как есть (серый остаётся серым)."""
         формат = кадр.meta.pixel_format
@@ -1011,19 +1165,18 @@ class Cv2LimitedSubset:
         цель = ("gray" if серый else "bgr") + ("16" if (шестнадцать and "16" in формат) else "8")
         if формат != цель:
             кадр = _картинка(self.milieu, _mi.convert, кадр, цель)
-        return Mat(self.milieu, bytearray(кадр.data), кадр.meta.width, кадр.meta.height,
+        return ndarray(self.milieu, bytearray(кадр.data), кадр.meta.width, кадр.meta.height,
                    1 if серый else 3, 2 if цель.endswith("16") else 1)
 
     @typhon_visible(
-        "Read an image file, as OpenCV's imread: png, jpg, gif, bmp, tiff, tga, qoi, pnm, "
-        "ico, svg and more. Returns a BGR image, or None if the file cannot be read — as in "
-        "OpenCV, no exception, so check for None. An animated file gives its first frame. "
-        "flags cv2.IMREAD_GRAYSCALE reads it grey; IMREAD_UNCHANGED or IMREAD_ANYDEPTH keep a "
-        "16-bit file 16-bit. For a big photo you only need small, IMREAD_REDUCED_COLOR_2, _4 "
-        "or _8 reads it at a half, quarter or eighth size — for JPEG far faster than reading "
-        "in full and resizing."
-        "~~OpenCV cannot read svg at all; here it is drawn to pixels.")
-    def imread(self, filename: str, flags: int = 1) -> "Mat":
+        ("Read an image file: png, jpg, gif, bmp, tiff, tga, qoi, pnm, ico, svg and more. "
+        "Returns a BGR image, or None if the file cannot be read — no exception, so check "
+        "for None. An animated file gives its first frame. flags cv2.IMREAD_GRAYSCALE "
+        "reads it grey; IMREAD_UNCHANGED or IMREAD_ANYDEPTH keep a 16-bit file 16-bit. For"
+        " a big photo you only need small, IMREAD_REDUCED_COLOR_2, _4 or _8 reads it at a "
+        "half, quarter or eighth size — for JPEG far faster than reading in full and "
+        "resizing."))
+    def imread(self, filename: str, flags: int = 1) -> "ndarray":
         self.milieu.organism.stress(1)
         if not isinstance(filename, str):
             _не_тот_тип("filename must be a file name")
@@ -1033,13 +1186,12 @@ class Cv2LimitedSubset:
         return self._разобрать(данные, flags)
 
     @typhon_visible(
-        "Decode an image from bytes in memory, as OpenCV's imdecode: png, jpg and the rest. "
-        "buf is the file's bytes — for instance frame.to_png() from the av library, or "
-        "what cv2.imencode gave. Returns a BGR image, or None if the bytes are not a "
-        "picture.")
-    def imdecode(self, buf: object, flags: int = 1) -> "Mat":
+        ("Decode an image from bytes in memory: png, jpg and the rest. buf is the file's "
+        "bytes — for instance frame.to_png() from the av library, or what cv2.imencode "
+        "gave. Returns a BGR image, or None if the bytes are not a picture."))
+    def imdecode(self, buf: object, flags: int = 1) -> "ndarray":
         self.milieu.organism.stress(1)
-        if isinstance(buf, Mat):
+        if isinstance(buf, ndarray):
             данные = buf._живой()
         elif isinstance(buf, (bytes, bytearray)):
             данные = buf
@@ -1050,13 +1202,13 @@ class Cv2LimitedSubset:
     # ── цвет и размер ──
 
     @typhon_visible(
-        "Convert colours, as OpenCV's cvtColor: cv2.COLOR_BGR2RGB (same as COLOR_RGB2BGR) "
-        "swaps red and blue, for libraries that expect RGB; COLOR_BGR2GRAY and "
-        "COLOR_RGB2GRAY make a one-channel grey image; COLOR_GRAY2BGR turns grey back into "
-        "three channels. Grey values match OpenCV exactly.")
-    def cvtColor(self, src: "Mat", code: int) -> "Mat":
+        ("Convert colours: cv2.COLOR_BGR2RGB (same as COLOR_RGB2BGR) swaps red and blue, "
+        "for libraries that expect RGB; COLOR_BGR2GRAY and COLOR_RGB2GRAY make a "
+        "one-channel grey image; COLOR_GRAY2BGR turns grey back into three channels. Grey "
+        "values match OpenCV exactly."))
+    def cvtColor(self, src: "ndarray", code: int) -> "ndarray":
         self.milieu.organism.stress(1)
-        if not isinstance(src, Mat):
+        if not isinstance(src, ndarray):
             _не_тот_тип("src must be an image from cv2")
         код = _целое(code, "code")
         if код in (6, 7, 8):
@@ -1089,22 +1241,18 @@ class Cv2LimitedSubset:
         else:
             выход[0::6], выход[1::6] = данные[4::6], данные[5::6]
             выход[4::6], выход[5::6] = данные[0::6], данные[1::6]
-        return Mat(self.milieu, выход, src._ш, src._в, 3, src._б)
+        return ndarray(self.milieu, выход, src._ш, src._в, 3, src._б)
 
     @typhon_visible(
-        "Resize to any size, as OpenCV's resize(src, (width, height)) — width first — or "
-        "with fx, fy factors and dsize None. interpolation: cv2.INTER_LINEAR (default), "
-        "INTER_NEAREST, INTER_AREA (best for shrinking: averages every pixel). INTER_CUBIC "
-        "and INTER_LANCZOS4 are restricted."
-        "~~INTER_NEAREST here is OpenCV's INTER_NEAREST_EXACT, without OpenCV's half-pixel "
-        "shift; INTER_LINEAR can differ from OpenCV by 1; INTER_AREA matches OpenCV when "
-        "shrinking and differs by up to 1 when enlarging, and when one side grows while the "
-        "other shrinks it still averages the shrinking side, where OpenCV does not.")
-    def resize(self, src: "Mat", dsize: tuple = None, fx: float = 0, fy: float = 0,
-               interpolation: int = 1) -> "Mat":
+        ("Resize to any size: resize(src, (width, height)) — width first — or with fx, fy "
+        "factors and dsize None. interpolation: cv2.INTER_LINEAR (default), INTER_NEAREST,"
+        " INTER_AREA (best for shrinking: averages every pixel). INTER_CUBIC and "
+        "INTER_LANCZOS4 are restricted."))
+    def resize(self, src: "ndarray", dsize: tuple = None, fx: float = 0, fy: float = 0,
+               interpolation: int = 1) -> "ndarray":
         self.milieu.organism.stress(1)
         _нужна_картинка()
-        if not isinstance(src, Mat) or src._к not in (1, 3):
+        if not isinstance(src, ndarray) or src._к not in (1, 3):
             _не_тот_тип("src must be an image from cv2")
         if dsize is not None:
             if not isinstance(dsize, (list, tuple)) or len(dsize) != 2:
@@ -1123,7 +1271,7 @@ class Cv2LimitedSubset:
             _отказ("interpolation must be cv2.INTER_LINEAR, INTER_NEAREST or INTER_AREA; "
                    "INTER_CUBIC and INTER_LANCZOS4 are restricted here")
         новый = _картинка(self.milieu, _mi.resize, src._кадр(), ш, в, методы[код])
-        return Mat(self.milieu, bytearray(новый.data), новый.meta.width, новый.meta.height,
+        return ndarray(self.milieu, bytearray(новый.data), новый.meta.width, новый.meta.height,
                    src._к, src._б)
 
     # ── рисование на месте ──
@@ -1144,9 +1292,9 @@ class Cv2LimitedSubset:
     # ── склейка и обрезка ──
 
     @typhon_visible(
-        "Join images side by side, as OpenCV's hconcat. All must have the same height. "
-        "The replacement for numpy's hstack.")
-    def hconcat(self, src: list) -> "Mat":
+        ("Join images side by side. All must have the same height. The replacement for "
+        "numpy's hstack."))
+    def hconcat(self, src: list) -> "ndarray":
         self.milieu.organism.stress(1)
         кадры = self._список(src)
         в = кадры[0]._в
@@ -1159,12 +1307,12 @@ class Cv2LimitedSubset:
             for к in кадры:
                 шаг = к._ш * к._шаг()
                 выход += к._данные[строка * шаг:(строка + 1) * шаг]
-        return Mat(self.milieu, выход, ш, в, кадры[0]._к, кадры[0]._б)
+        return ndarray(self.milieu, выход, ш, в, кадры[0]._к, кадры[0]._б)
 
     @typhon_visible(
-        "Stack images one above the other, as OpenCV's vconcat. All must have the same "
-        "width. The replacement for numpy's vstack.")
-    def vconcat(self, src: list) -> "Mat":
+        ("Stack images one above the other. All must have the same width. The replacement "
+        "for numpy's vstack."))
+    def vconcat(self, src: list) -> "ndarray":
         self.milieu.organism.stress(1)
         кадры = self._список(src)
         ш = кадры[0]._ш
@@ -1173,14 +1321,14 @@ class Cv2LimitedSubset:
         выход = bytearray()
         for к in кадры:
             выход += к._данные
-        return Mat(self.milieu, выход, ш, sum(к._в for к in кадры), кадры[0]._к, кадры[0]._б)
+        return ndarray(self.milieu, выход, ш, sum(к._в for к in кадры), кадры[0]._к, кадры[0]._б)
 
     def _список(self, src):
         if not isinstance(src, (list, tuple)) or not src:
             _не_тот_тип("src must be a non-empty list of images")
         self.milieu.organism.stress(len(src))
         for к in src:
-            if not isinstance(к, Mat) or к._к not in (1, 3):
+            if not isinstance(к, ndarray) or к._к not in (1, 3):
                 _не_тот_тип("every item must be an image from cv2")
             к._живой()
             self.milieu.organism.stress(len(к._данные))
@@ -1188,35 +1336,11 @@ class Cv2LimitedSubset:
             _отказ("all images must have the same depth and channels")
         return list(src)
 
-    @typhon_visible(
-        "Cut out a rectangle and return it as a new image — the replacement for numpy "
-        "slicing img[y:y+h, x:x+w]. rect is (x, y, w, h), OpenCV's own rectangle order "
-        "as from cv2.boundingRect: x first, unlike the slice. NOT part of OpenCV.")
-    def crop(self, img: "Mat", rect: tuple) -> "Mat":
-        self.milieu.organism.stress(1)
-        if not isinstance(img, Mat) or img._к not in (1, 3):
-            _не_тот_тип("img must be an image from cv2")
-        if not isinstance(rect, (list, tuple)) or len(rect) != 4:
-            _не_тот_тип("rect must be (x, y, w, h)")
-        x, y, ш, в = (_целое(з, "rect") for з in rect)
-        if x < 0 or y < 0 or ш < 1 or в < 1 or x + ш > img._ш or y + в > img._в:
-            _отказ("the rectangle (%d, %d, %d, %d) does not fit inside the %d x %d image"
-                   % (x, y, ш, в, img._ш, img._в))
-        данные = img._живой()
-        self.milieu.organism.stress(в)
-        пиксель = img._шаг()
-        шаг = img._ш * пиксель
-        выход = bytearray()
-        for строка in range(y, y + в):
-            начало = строка * шаг + x * пиксель
-            выход += данные[начало:начало + ш * пиксель]
-        return Mat(self.milieu, выход, ш, в, img._к, img._б)
-
     # ── чтение анимации ──
 
     @typhon_visible(
-        "extras::Read every frame of an animated image (gif, apng), as OpenCV's "
-        "imreadmulti: returns (True, [frames]) or (False, []).")
+        ("extras::Read every frame of an animated image (gif, apng): returns (True, "
+        "[frames]) or (False, [])."))
     def imreadmulti(self, filename: str, flags: int = 1) -> tuple:
         self.milieu.organism.stress(1)
         _нужна_картинка()
@@ -1264,7 +1388,7 @@ class Cv2LimitedSubset:
         перекладываются обратно, иначе «на месте» не выйдет.
         """
         _нужна_картинка()
-        if not isinstance(img, Mat) or img._к not in (1, 3):
+        if not isinstance(img, ndarray) or img._к not in (1, 3):
             _не_тот_тип("img must be an image from cv2")
         данные = img._живой()
         мост = _МостКартинки(self.milieu.organism)
@@ -1310,14 +1434,12 @@ class Cv2LimitedSubset:
         return _mi.as_brush(self._rgb(img, color))
 
     @typhon_visible(
-        "Write text on the image IN PLACE, as OpenCV's putText: org is the bottom-left "
-        "corner of the text, color is (B, G, R). Returns the same image. Cyrillic and other "
-        "scripts are drawn. lineType=cv2.LINE_AA smooths the letters."
-        "~~OpenCV's Hershey fonts show non-Latin letters as '???'. On 16-bit images colours "
-        "are drawn in 256 steps per channel.")
-    def putText(self, img: "Mat", text: str, org: tuple, fontFace: int, fontScale: float,
+        ("Write text on the image IN PLACE: org is the bottom-left corner of the text, "
+        "color is (B, G, R). Returns the same image. Cyrillic and other scripts are drawn."
+        " lineType=cv2.LINE_AA smooths the letters."))
+    def putText(self, img: "ndarray", text: str, org: tuple, fontFace: int, fontScale: float,
                 color: tuple, thickness: int = 1, lineType: int = 8,
-                bottomLeftOrigin: bool = False) -> "Mat":
+                bottomLeftOrigin: bool = False) -> "ndarray":
         self.milieu.organism.stress(1)
         if not isinstance(text, str):
             _не_тот_тип("text must be a string")
@@ -1330,11 +1452,11 @@ class Cv2LimitedSubset:
                                                               v_align="bottom"))
 
     @typhon_visible(
-        "Draw a rectangle IN PLACE, as OpenCV's rectangle: pt1 and pt2 are opposite "
-        "corners, color is (B, G, R), thickness -1 (cv2.FILLED) fills it. lineType="
-        "cv2.LINE_AA smooths it. Returns the same image.")
-    def rectangle(self, img: "Mat", pt1: tuple, pt2: tuple, color: tuple,
-                  thickness: int = 1, lineType: int = 8) -> "Mat":
+        ("Draw a rectangle IN PLACE: pt1 and pt2 are opposite corners, color is (B, G, R), "
+        "thickness -1 (cv2.FILLED) fills it. lineType=cv2.LINE_AA smooths it. Returns the "
+        "same image."))
+    def rectangle(self, img: "ndarray", pt1: tuple, pt2: tuple, color: tuple,
+                  thickness: int = 1, lineType: int = 8) -> "ndarray":
         self.milieu.organism.stress(1)
         x1, y1 = self._точка(pt1)
         x2, y2 = self._точка(pt2)
@@ -1349,10 +1471,10 @@ class Cv2LimitedSubset:
                               lambda г: г.rect(x, y, ш, в, перо, thickness=max(1, толщина)))
 
     @typhon_visible(
-        "Draw a line IN PLACE, as OpenCV's line: color is (B, G, R). lineType=cv2.LINE_AA "
-        "smooths it, at any thickness. Returns the same image.")
-    def line(self, img: "Mat", pt1: tuple, pt2: tuple, color: tuple, thickness: int = 1,
-             lineType: int = 8) -> "Mat":
+        ("Draw a line IN PLACE: color is (B, G, R). lineType=cv2.LINE_AA smooths it, at any"
+        " thickness. Returns the same image."))
+    def line(self, img: "ndarray", pt1: tuple, pt2: tuple, color: tuple, thickness: int = 1,
+             lineType: int = 8) -> "ndarray":
         self.milieu.organism.stress(1)
         x1, y1 = self._точка(pt1)
         x2, y2 = self._точка(pt2)
@@ -1362,10 +1484,10 @@ class Cv2LimitedSubset:
                               lambda г: г.line(x1, y1, x2, y2, перо, thickness=толщина))
 
     @typhon_visible(
-        "Draw a circle IN PLACE, as OpenCV's circle: thickness -1 (cv2.FILLED) fills it, "
-        "lineType=cv2.LINE_AA smooths the edge. Returns the same image.")
-    def circle(self, img: "Mat", center: tuple, radius: int, color: tuple, thickness: int = 1,
-               lineType: int = 8) -> "Mat":
+        ("Draw a circle IN PLACE: thickness -1 (cv2.FILLED) fills it, lineType=cv2.LINE_AA "
+        "smooths the edge. Returns the same image."))
+    def circle(self, img: "ndarray", center: tuple, radius: int, color: tuple, thickness: int = 1,
+               lineType: int = 8) -> "ndarray":
         self.milieu.organism.stress(1)
         cx, cy = self._точка(center)
         р = _целое(radius, "radius")
@@ -1382,14 +1504,12 @@ class Cv2LimitedSubset:
             x, y, д, д, перо, thickness=max(1, толщина)))
 
     @typhon_visible(
-        "drawing::Draw an ellipse or an arc IN PLACE, as OpenCV's ellipse: axes are the "
-        "half-widths (rx, ry), angle turns it, startAngle and endAngle cut an arc in "
-        "degrees. thickness -1 fills a whole unrotated ellipse."
-        "~~A filled part-ellipse (a pie slice) or a filled rotated ellipse is restricted "
-        "here.")
-    def ellipse(self, img: "Mat", center: tuple, axes: tuple, angle: float,
+        ("drawing::Draw an ellipse or an arc IN PLACE: axes are the half-widths (rx, ry), "
+        "angle turns it, startAngle and endAngle cut an arc in degrees. thickness -1 fills"
+        " a whole unrotated ellipse."))
+    def ellipse(self, img: "ndarray", center: tuple, axes: tuple, angle: float,
                 startAngle: float, endAngle: float, color: tuple, thickness: int = 1,
-                lineType: int = 8) -> "Mat":
+                lineType: int = 8) -> "ndarray":
         self.milieu.organism.stress(1)
         cx, cy = self._точка(center)
         rx, ry = self._точка(axes)
@@ -1409,11 +1529,11 @@ class Cv2LimitedSubset:
             thickness=max(1, толщина)))
 
     @typhon_visible(
-        "drawing::Draw connected lines IN PLACE, as OpenCV's polylines: pts is a list of "
-        "polygons, each a list of (x, y); isClosed joins the last point to the first. "
-        "lineType=cv2.LINE_AA smooths them.")
-    def polylines(self, img: "Mat", pts: list, isClosed: bool, color: tuple,
-                  thickness: int = 1, lineType: int = 8) -> "Mat":
+        ("drawing::Draw connected lines IN PLACE: pts is a list of polygons, each a list of"
+        " (x, y); isClosed joins the last point to the first. lineType=cv2.LINE_AA smooths"
+        " them."))
+    def polylines(self, img: "ndarray", pts: list, isClosed: bool, color: tuple,
+                  thickness: int = 1, lineType: int = 8) -> "ndarray":
         self.milieu.organism.stress(1)
         контуры = self._многоугольники(pts)
         толщина = max(1, _целое(thickness, "thickness"))
@@ -1425,24 +1545,23 @@ class Cv2LimitedSubset:
         return self._рисовать(img, lineType, дело)
 
     @typhon_visible(
-        "drawing::Fill polygons IN PLACE, as OpenCV's fillPoly: pts is a list of polygons, "
-        "each a list of (x, y). lineType=cv2.LINE_AA smooths the edges.")
-    def fillPoly(self, img: "Mat", pts: list, color: tuple, lineType: int = 8) -> "Mat":
+        ("drawing::Fill polygons IN PLACE: pts is a list of polygons, each a list of (x, "
+        "y). lineType=cv2.LINE_AA smooths the edges."))
+    def fillPoly(self, img: "ndarray", pts: list, color: tuple, lineType: int = 8) -> "ndarray":
         self.milieu.organism.stress(1)
         контуры = self._многоугольники(pts)
         кисть = self._кисть(img, color)
         return self._рисовать(img, lineType, lambda г: г.fill_polygons(контуры, кисть))
 
     @typhon_visible(
-        "drawing::Fill one polygon IN PLACE, as OpenCV's fillConvexPoly: points is a list "
-        "of (x, y).")
-    def fillConvexPoly(self, img: "Mat", points: list, color: tuple,
-                       lineType: int = 8) -> "Mat":
+        "drawing::Fill one polygon IN PLACE: points is a list of (x, y).")
+    def fillConvexPoly(self, img: "ndarray", points: list, color: tuple,
+                       lineType: int = 8) -> "ndarray":
         return self.fillPoly(img, [points], color, lineType)
 
     @typhon_visible(
-        "drawing::How big a text would be, as OpenCV's getTextSize: returns ((width, "
-        "height), baseline) for the same font, fontScale and thickness as putText.")
+        ("drawing::How big a text would be: returns ((width, height), baseline) for the "
+        "same font, fontScale and thickness as putText."))
     def getTextSize(self, text: str, fontFace: int, fontScale: float,
                     thickness: int) -> tuple:
         self.milieu.organism.stress(1)
@@ -1457,10 +1576,10 @@ class Cv2LimitedSubset:
     # ── фильтры ──
 
     def _из_результата(self, итог, образец):
-        """Результат microimg (кадр или холст) → Mat той же формы, что образец."""
+        """Результат microimg (кадр или холст) → ndarray той же формы, что образец."""
         кадр = итог if hasattr(итог, "meta") else итог.to_frame()
         формат = кадр.meta.pixel_format
-        return Mat(self.milieu, bytearray(кадр.data), кадр.meta.width, кадр.meta.height,
+        return ndarray(self.milieu, bytearray(кадр.data), кадр.meta.width, кадр.meta.height,
                    1 if формат.startswith("gray") else 3, 2 if "16" in формат else 1)
 
     def _ядро(self, kernel):
@@ -1478,12 +1597,9 @@ class Cv2LimitedSubset:
         return [float(_число(к, "a kernel value")) for к in плоское]
 
     @typhon_visible(
-        "filters::Box blur, as OpenCV's blur(src, (k, k)): every pixel becomes the average of "
-        "a k x k square; k odd."
-        "~~(3, 3) matches OpenCV exactly inside the image; larger kernels can differ by up "
-        "to 3. At the edges pixels are repeated (BORDER_REPLICATE); OpenCV's default "
-        "reflects them, so the outermost pixels differ unless borderType=cv2.BORDER_REPLICATE.")
-    def blur(self, src: "Mat", ksize: tuple, borderType: int = 4) -> "Mat":
+        ("filters::Box blur: blur(src, (k, k)) — every pixel becomes the average of a k x k"
+        " square; k odd. Edges repeat pixels (BORDER_REPLICATE)."))
+    def blur(self, src: "ndarray", ksize: tuple, borderType: int = 4) -> "ndarray":
         self.milieu.organism.stress(1)
         _нужна_картинка()
         кадр = self._исходный(src)
@@ -1501,16 +1617,12 @@ class Cv2LimitedSubset:
         return self._из_результата(_картинка(self.milieu, _mi.blur, кадр, kx // 2), src)
 
     @typhon_visible(
-        "filters::Gaussian blur, as OpenCV's GaussianBlur(src, (k, k), sigmaX): k odd, or "
-        "(0, 0) with sigmaX > 0 to take the size from sigma. sigmaX 0 takes sigma from k, as "
-        "in OpenCV — GaussianBlur(f, (21, 21), 0) is the usual way to smooth frames before "
-        "comparing them."
-        "~~(3, 3) matches OpenCV exactly inside the image and (5, 5) within 1. Larger "
-        "kernels are made from three box blurs of the same sigma — the same smoothness, "
-        "values within a few levels of OpenCV's. Edges repeat pixels (BORDER_REPLICATE); "
-        "OpenCV reflects them. sigmaY other than sigmaX is not used.")
-    def GaussianBlur(self, src: "Mat", ksize: tuple, sigmaX: float, sigmaY: float = 0,
-                     borderType: int = 4) -> "Mat":
+        ("filters::Gaussian blur: GaussianBlur(src, (k, k), sigmaX), k odd, or (0, 0) with "
+        "sigmaX > 0 to take the size from sigma. sigmaX 0 takes sigma from k — "
+        "GaussianBlur(f, (21, 21), 0) is the usual way to smooth frames before comparing "
+        "them. Edges repeat pixels (BORDER_REPLICATE)."))
+    def GaussianBlur(self, src: "ndarray", ksize: tuple, sigmaX: float, sigmaY: float = 0,
+                     borderType: int = 4) -> "ndarray":
         self.milieu.organism.stress(1)
         _нужна_картинка()
         кадр = self._исходный(src)
@@ -1557,14 +1669,10 @@ class Cv2LimitedSubset:
         return self._из_результата(текущий, src)
 
     @typhon_visible(
-        "filters::Convolve with your own 3 x 3 kernel, as OpenCV's filter2D(src, -1, "
-        "kernel): sharpen, emboss, edge detect. The kernel is used as given, not "
-        "normalised; delta is added. ddepth must be -1."
-        "~~Only 3 x 3 kernels here. Matches OpenCV exactly inside the image; edges repeat "
-        "pixels (BORDER_REPLICATE) whatever borderType says, so they match OpenCV only with "
-        "borderType=cv2.BORDER_REPLICATE.")
-    def filter2D(self, src: "Mat", ddepth: int, kernel: list, anchor: tuple = None,
-                 delta: float = 0, borderType: int = 4) -> "Mat":
+        ("filters::Convolve with your own 3 x 3 kernel: sharpen, emboss, edge detect. The "
+        "kernel is used as given, not normalised; delta is added. ddepth must be -1."))
+    def filter2D(self, src: "ndarray", ddepth: int, kernel: list, anchor: tuple = None,
+                 delta: float = 0, borderType: int = 4) -> "ndarray":
         self.milieu.organism.stress(1)
         _нужна_картинка()
         кадр = self._исходный(src)
@@ -1576,14 +1684,11 @@ class Cv2LimitedSubset:
             offset=float(_число(delta, "delta")) + 0.5), src)
 
     @typhon_visible(
-        "filters::Edges along one axis, as OpenCV's Sobel(src, cv2.CV_8U, dx, dy, ksize=3): "
-        "dx=1, dy=0 finds vertical edges, dx=0, dy=1 horizontal ones. Negative slopes "
-        "become 0, as OpenCV does for CV_8U. ddepth must be -1 or cv2.CV_8U here."
-        "~~Matches OpenCV exactly with borderType=cv2.BORDER_REPLICATE; with the default the "
-        "outermost pixels differ. OpenCV also gives signed or float results with CV_16S or "
-        "CV_64F; here only the 8-bit result, so combine directions with cv2.add.")
-    def Sobel(self, src: "Mat", ddepth: int, dx: int, dy: int, ksize: int = 3,
-              borderType: int = 4) -> "Mat":
+        ("filters::Edges along one axis: dx=1, dy=0 finds vertical edges, dx=0, dy=1 "
+        "horizontal ones. Negative slopes become 0, as OpenCV does for CV_8U. ddepth must "
+        "be -1 or cv2.CV_8U here."))
+    def Sobel(self, src: "ndarray", ddepth: int, dx: int, dy: int, ksize: int = 3,
+              borderType: int = 4) -> "ndarray":
         self.milieu.organism.stress(1)
         _нужна_картинка()
         кадр = self._исходный(src)
@@ -1600,13 +1705,10 @@ class Cv2LimitedSubset:
             self.milieu, _mi.convolve, кадр, ядра[направление], scale=1, offset=0.5), src)
 
     @typhon_visible(
-        "filters::Threshold a grey image, as OpenCV's threshold(src, thresh, 255, type): "
-        "returns (thresh, result). type cv2.THRESH_BINARY makes pixels above thresh white "
-        "and the rest black; THRESH_BINARY_INV the opposite. maxval must be 255. Convert "
-        "colour to grey first with cv2.cvtColor."
-        "~~OpenCV also thresholds colour images channel by channel and has THRESH_OTSU, "
-        "TRUNC and TOZERO; they are restricted here.")
-    def threshold(self, src: "Mat", thresh: float, maxval: float, type: int) -> tuple:
+        ("filters::Threshold a grey image: returns (thresh, result). type cv2.THRESH_BINARY"
+        " makes pixels above thresh white and the rest black; THRESH_BINARY_INV the "
+        "opposite. maxval must be 255. Convert colour to grey first with cv2.cvtColor."))
+    def threshold(self, src: "ndarray", thresh: float, maxval: float, type: int) -> tuple:
         self.milieu.organism.stress(1)
         _нужна_картинка()
         кадр = self._исходный(src)
@@ -1624,14 +1726,11 @@ class Cv2LimitedSubset:
         return (порог, self._из_результата(итог, src))
 
     @typhon_visible(
-        "filters::Threshold by the neighbourhood, as OpenCV's adaptiveThreshold(src, 255, "
-        "cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY, blockSize, C): a pixel turns white "
-        "when brighter than the mean of its blockSize x blockSize square minus C. Good for "
-        "uneven lighting. 8-bit grey images only."
-        "~~ADAPTIVE_THRESH_GAUSSIAN_C and THRESH_BINARY_INV are restricted here. A few "
-        "pixels lying exactly on the threshold can come out differently from OpenCV.")
-    def adaptiveThreshold(self, src: "Mat", maxValue: float, adaptiveMethod: int,
-                          thresholdType: int, blockSize: int, C: float) -> "Mat":
+        ("filters::Threshold by the neighbourhood: a pixel turns white when brighter than "
+        "the mean of its blockSize x blockSize square minus C. Good for uneven lighting. "
+        "8-bit grey images only."))
+    def adaptiveThreshold(self, src: "ndarray", maxValue: float, adaptiveMethod: int,
+                          thresholdType: int, blockSize: int, C: float) -> "ndarray":
         self.milieu.organism.stress(1)
         _нужна_картинка()
         кадр = self._исходный(src)
@@ -1657,9 +1756,9 @@ class Cv2LimitedSubset:
     # ── каналы ──
 
     @typhon_visible(
-        "channels::Split a colour image into its channels, as OpenCV's split: returns (b, "
-        "g, r), three grey images.")
-    def split(self, m: "Mat") -> tuple:
+        ("channels::Split a colour image into its channels: returns (b, g, r), three grey "
+        "images."))
+    def split(self, m: "ndarray") -> tuple:
         self.milieu.organism.stress(1)
         _нужна_картинка()
         кадр = self._исходный(m)
@@ -1668,9 +1767,8 @@ class Cv2LimitedSubset:
                      for к in _картинка(self.milieu, _mi.split_channels, кадр))
 
     @typhon_visible(
-        "channels::Join three grey images into one colour image, as OpenCV's merge: "
-        "merge([b, g, r]).")
-    def merge(self, mv: list) -> "Mat":
+        "channels::Join three grey images into one colour image: merge([b, g, r]).")
+    def merge(self, mv: list) -> "ndarray":
         self.milieu.organism.stress(1)
         _нужна_картинка()
         каналы = self._список(mv)
@@ -1683,9 +1781,9 @@ class Cv2LimitedSubset:
     # ── геометрия ──
 
     @typhon_visible(
-        "Mirror the image, as OpenCV's flip: flipCode 1 left-right, 0 upside down, -1 "
-        "both. Returns a new image.")
-    def flip(self, src: "Mat", flipCode: int) -> "Mat":
+        ("Mirror the image: flipCode 1 left-right, 0 upside down, -1 both. Returns a new "
+        "image."))
+    def flip(self, src: "ndarray", flipCode: int) -> "ndarray":
         self.milieu.organism.stress(1)
         _нужна_картинка()
         код = _целое(flipCode, "flipCode")
@@ -1695,13 +1793,13 @@ class Cv2LimitedSubset:
         else:
             кадр = _картинка(self.milieu, _mi.flip_h, кадр)
             кадр = _картинка(self.milieu, _mi.flip_v, кадр)
-        return Mat(self.milieu, bytearray(кадр.data), кадр.meta.width, кадр.meta.height,
+        return ndarray(self.milieu, bytearray(кадр.data), кадр.meta.width, кадр.meta.height,
                    src._к, src._б)
 
     @typhon_visible(
-        "Turn the image by a quarter, as OpenCV's rotate: cv2.ROTATE_90_CLOCKWISE, "
-        "ROTATE_180 or ROTATE_90_COUNTERCLOCKWISE. Returns a new image.")
-    def rotate(self, src: "Mat", rotateCode: int) -> "Mat":
+        ("Turn the image by a quarter: cv2.ROTATE_90_CLOCKWISE, ROTATE_180 or "
+        "ROTATE_90_COUNTERCLOCKWISE. Returns a new image."))
+    def rotate(self, src: "ndarray", rotateCode: int) -> "ndarray":
         self.milieu.organism.stress(1)
         _нужна_картинка()
         код = _целое(rotateCode, "rotateCode")
@@ -1710,15 +1808,15 @@ class Cv2LimitedSubset:
                    "ROTATE_90_COUNTERCLOCKWISE")
         кадр = _картинка(self.milieu, _mi.rotate90,
                               self._исходный(src), times=код + 1)
-        return Mat(self.milieu, bytearray(кадр.data), кадр.meta.width, кадр.meta.height,
+        return ndarray(self.milieu, bytearray(кадр.data), кадр.meta.width, кадр.meta.height,
                    src._к, src._б)
 
     @typhon_visible(
-        "imageops::Add a solid border around the image, as OpenCV's copyMakeBorder: top, "
-        "bottom, left, right in pixels, borderType cv2.BORDER_CONSTANT, value the colour "
-        "(B, G, R). Returns a new image. Only constant borders are allowed here.")
-    def copyMakeBorder(self, src: "Mat", top: int, bottom: int, left: int, right: int,
-                       borderType: int, value: tuple = None) -> "Mat":
+        ("imageops::Add a solid border around the image: top, bottom, left, right in "
+        "pixels, borderType cv2.BORDER_CONSTANT, value the colour (B, G, R). Returns a new"
+        " image. Only constant borders are allowed here."))
+    def copyMakeBorder(self, src: "ndarray", top: int, bottom: int, left: int, right: int,
+                       borderType: int, value: tuple = None) -> "ndarray":
         self.milieu.organism.stress(1)
         self._исходный(src)
         if _целое(borderType, "borderType") != 0:
@@ -1741,10 +1839,10 @@ class Cv2LimitedSubset:
             выход += пиксель * лево + данные[строка * шаг:(строка + 1) * шаг] + пиксель * право
         выход += строка_поля * низ
         self.milieu.organism.stress(len(выход))
-        return Mat(self.milieu, выход, ш, верх + src._в + низ, src._к, src._б)
+        return ndarray(self.milieu, выход, ш, верх + src._в + низ, src._к, src._б)
 
     def _исходный(self, src):
-        if not isinstance(src, Mat) or src._к not in (1, 3):
+        if not isinstance(src, ndarray) or src._к not in (1, 3):
             _не_тот_тип("the image must be an image from cv2")
         src._живой()
         return src._кадр()
@@ -1758,39 +1856,39 @@ class Cv2LimitedSubset:
             _отказ("both images must have the same size, depth and channels")
 
     @typhon_visible(
-        "imageops::Add two images pixel by pixel, as OpenCV's add: values saturate at the "
-        "top (255, or 65535 for 16-bit) instead of wrapping.")
-    def add(self, src1: "Mat", src2: "Mat") -> "Mat":
+        ("imageops::Add two images pixel by pixel: values saturate at the top (255, or "
+        "65535 for 16-bit) instead of wrapping."))
+    def add(self, src1: "ndarray", src2: "ndarray") -> "ndarray":
         self.milieu.organism.stress(1)
         _нужна_картинка()
         self._пара(src1, src2)
         кадр = _картинка(self.milieu, _mi.add, src1._кадр(), src2._кадр())
-        return Mat(self.milieu, bytearray(кадр.data), src1._ш, src1._в, src1._к, src1._б)
+        return ndarray(self.milieu, bytearray(кадр.data), src1._ш, src1._в, src1._к, src1._б)
 
     @typhon_visible(
-        "imageops::Subtract one image from another, as OpenCV's subtract: a - b pixel by "
-        "pixel, saturating at 0 instead of wrapping.")
-    def subtract(self, src1: "Mat", src2: "Mat") -> "Mat":
+        ("imageops::Subtract one image from another: a - b pixel by pixel, saturating at 0 "
+        "instead of wrapping."))
+    def subtract(self, src1: "ndarray", src2: "ndarray") -> "ndarray":
         self.milieu.organism.stress(1)
         _нужна_картинка()
         self._пара(src1, src2)
         кадр = _картинка(self.milieu, _mi.subtract, src1._кадр(), src2._кадр(), absolute=False)
-        return Mat(self.milieu, bytearray(кадр.data), src1._ш, src1._в, src1._к, src1._б)
+        return ndarray(self.milieu, bytearray(кадр.data), src1._ш, src1._в, src1._к, src1._б)
 
     @typhon_visible(
-        "imageops::The difference between two images, |a - b| pixel by pixel, as OpenCV's "
-        "absdiff — the usual way to find what changed between two frames.")
-    def absdiff(self, src1: "Mat", src2: "Mat") -> "Mat":
+        ("imageops::The difference between two images, |a - b| pixel by pixel — the usual "
+        "way to find what changed between two frames."))
+    def absdiff(self, src1: "ndarray", src2: "ndarray") -> "ndarray":
         self.milieu.organism.stress(1)
         _нужна_картинка()
         self._пара(src1, src2)
         кадр = _картинка(self.milieu, _mi.difference, src1._кадр(), src2._кадр())
-        return Mat(self.milieu, bytearray(кадр.data), src1._ш, src1._в, src1._к, src1._б)
+        return ndarray(self.milieu, bytearray(кадр.data), src1._ш, src1._в, src1._к, src1._б)
 
     @typhon_visible(
-        "imageops::Multiply two images, as OpenCV's multiply(a, b, scale=1/255) — the blend "
-        "that darkens. Only scale=1/255 is allowed here; 8-bit images only.")
-    def multiply(self, src1: "Mat", src2: "Mat", scale: float = 1.0) -> "Mat":
+        ("imageops::Multiply two images — the blend that darkens. Only scale=1/255 is "
+        "allowed here; 8-bit images only."))
+    def multiply(self, src1: "ndarray", src2: "ndarray", scale: float = 1.0) -> "ndarray":
         self.milieu.organism.stress(1)
         _нужна_картинка()
         self._пара(src1, src2)
@@ -1798,15 +1896,13 @@ class Cv2LimitedSubset:
         if abs(float(_число(scale, "scale")) - 1.0 / 255) > 1e-6:
             _отказ("only scale=1/255 is allowed here: cv2.multiply(a, b, scale=1/255)")
         кадр = _картинка(self.milieu, _mi.multiply, src1._кадр(), src2._кадр())
-        return Mat(self.milieu, bytearray(кадр.data), src1._ш, src1._в, 3, 1)
+        return ndarray(self.milieu, bytearray(кадр.data), src1._ш, src1._в, 3, 1)
 
     @typhon_visible(
-        "imageops::Blend two images, as OpenCV's addWeighted: alpha * a + beta * b + gamma, "
-        "saturating at 255. alpha and beta must not be negative here; 8-bit images only."
-        "~~OpenCV rounds once at the end; here each image is rounded before adding, so a "
-        "value can differ by 1.")
-    def addWeighted(self, src1: "Mat", alpha: float, src2: "Mat", beta: float,
-                    gamma: float) -> "Mat":
+        ("imageops::Blend two images: alpha * a + beta * b + gamma, saturating at 255. "
+        "alpha and beta must not be negative here; 8-bit images only."))
+    def addWeighted(self, src1: "ndarray", alpha: float, src2: "ndarray", beta: float,
+                    gamma: float) -> "ndarray":
         self.milieu.organism.stress(1)
         _нужна_картинка()
         self._пара(src1, src2)
@@ -1820,7 +1916,7 @@ class Cv2LimitedSubset:
         второе = _картинка(self.milieu, _mi.convolve, src2._кадр(), [0, 0, 0, 0, б, 0, 0, 0, 0],
                            scale=1, offset=0.5)
         кадр = _картинка(self.milieu, _mi.add, первое, второе)
-        return Mat(self.milieu, bytearray(кадр.data), src1._ш, src1._в, 3, 1)
+        return ndarray(self.milieu, bytearray(кадр.data), src1._ш, src1._в, 3, 1)
 
     def _суммы(self, src):
         кадр = self._исходный(src)
@@ -1829,8 +1925,8 @@ class Cv2LimitedSubset:
         return [float(к) for к in суммы.channels[:src._к]] + [0.0] * (3 - src._к)
 
     @typhon_visible(
-        "imageops::Average of each channel, as OpenCV's mean: returns (b, g, r, 0.0).")
-    def mean(self, src: "Mat") -> tuple:
+        "imageops::Average of each channel: returns (b, g, r, 0.0).")
+    def mean(self, src: "ndarray") -> tuple:
         self.milieu.organism.stress(1)
         _нужна_картинка()
         b, g, r = self._суммы(src)
@@ -1838,8 +1934,8 @@ class Cv2LimitedSubset:
         return (b / пикселей, g / пикселей, r / пикселей, 0.0)
 
     @typhon_visible(
-        "imageops::Sum of each channel, as OpenCV's sumElems: returns (b, g, r, 0.0).")
-    def sumElems(self, src: "Mat") -> tuple:
+        "imageops::Sum of each channel: returns (b, g, r, 0.0).")
+    def sumElems(self, src: "ndarray") -> tuple:
         self.milieu.organism.stress(1)
         _нужна_картинка()
         b, g, r = self._суммы(src)
@@ -1848,9 +1944,9 @@ class Cv2LimitedSubset:
     # ── расширения ──
 
     @typhon_visible(
-        "extras::Lay several images out in a grid, one picture, with gap pixels between "
-        "them. NOT part of OpenCV.")
-    def collage(self, images: list, cols: int = 3, rows: int = None, gap: int = 0) -> "Mat":
+        ("extras,+::Lay several images out in a grid, one picture, with gap pixels between "
+        "them."))
+    def collage(self, images: list, cols: int = 3, rows: int = None, gap: int = 0) -> "ndarray":
         self.milieu.organism.stress(1)
         _нужна_картинка()
         кадры = [self._исходный(к) for к in self._список(images)]
@@ -1866,10 +1962,10 @@ class Cv2LimitedSubset:
         return self._в_мат(итог)
 
     @typhon_visible(
-        "extras::Put a semi-transparent text band on the image — a watermark or a "
-        "caption. position is 'top' or 'bottom'. Returns a new image. NOT part of OpenCV.")
-    def watermark(self, img: "Mat", text: str, opacity: float = 0.45,
-                  position: str = "bottom") -> "Mat":
+        ("extras,+::Put a semi-transparent text band on the image — a watermark or a "
+        "caption. position is 'top' or 'bottom'. Returns a new image."))
+    def watermark(self, img: "ndarray", text: str, opacity: float = 0.45,
+                  position: str = "bottom") -> "ndarray":
         self.milieu.organism.stress(1)
         _нужна_картинка()
         кадр = self._исходный(img)
@@ -1884,9 +1980,9 @@ class Cv2LimitedSubset:
         return self._в_мат(итог)
 
     @typhon_visible(
-        "extras::The image as text art, cols characters wide — a rough way to see a picture "
-        "as text. Returns a string. NOT part of OpenCV.")
-    def toAscii(self, img: "Mat", cols: int = 100) -> str:
+        ("extras,+::The image as text art, cols characters wide — a rough way to see a "
+        "picture as text. Returns a string."))
+    def toAscii(self, img: "ndarray", cols: int = 100) -> str:
         self.milieu.organism.stress(1)
         _нужна_картинка()
         кадр = self._исходный(img)
@@ -1898,16 +1994,16 @@ class Cv2LimitedSubset:
     # ── раскадровка ──
 
     @typhon_visible(
-        "Make a contact sheet: a grid of frames from a video with the time under each, as "
-        "one image — the way to show a video to someone who can only see pictures. source "
-        "is a file name or an open VideoCapture. By default cols x rows frames are taken "
-        "evenly over the video, or over start..end seconds; pass times, a list of seconds, "
-        "to pick them yourself. exact=False is faster: it takes the nearest keyframe. The "
-        "time printed is the time of the frame actually taken. width is the sheet's width "
-        "in pixels. NOT part of OpenCV.")
+        ("+::Make a contact sheet: a grid of frames from a video with the time under each, "
+        "as one image — the way to show a video to someone who can only see pictures. "
+        "source is a file name or an open VideoCapture. By default cols x rows frames are "
+        "taken evenly over the video, or over start..end seconds; pass times, a list of "
+        "seconds, to pick them yourself. exact=False is faster: it takes the nearest "
+        "keyframe. The time printed is the time of the frame actually taken. width is the "
+        "sheet's width in pixels."))
     def contactSheet(self, source: object, cols: int = 3, rows: int = 3, width: int = 1280,
                      times: list = None, start: float = None, end: float = None,
-                     exact: bool = True, labels: bool = True) -> "Mat":
+                     exact: bool = True, labels: bool = True) -> "ndarray":
         self.milieu.organism.stress(1)
         _нужна_картинка()
         столбцов, строк = _целое(cols, "cols"), _целое(rows, "rows")
@@ -1922,7 +2018,7 @@ class Cv2LimitedSubset:
         if isinstance(source, VideoCapture):
             захват = source
         elif isinstance(source, str):
-            захват = self.VideoCapture(source)
+            захват = self._VideoCapture(source)
             своё = True
         else:
             _не_тот_тип("source must be a file name or a VideoCapture")
@@ -1990,7 +2086,7 @@ class Cv2LimitedSubset:
         полоса = мв + подпись
         лист_ш, лист_в = столбцов * ячейка, строк * полоса
         self.milieu.organism.stress_magnitude(лист_в, БИТ_СТОРОНЫ)
-        лист = Mat(self.milieu, bytearray(bytes([24]) * (лист_ш * лист_в * 3)), лист_ш, лист_в, 3)
+        лист = ndarray(self.milieu, bytearray(bytes([24]) * (лист_ш * лист_в * 3)), лист_ш, лист_в, 3)
         for номер, (малый, момент) in enumerate(миниатюры):
             ряд, столб = divmod(номер, столбцов)
             x = столб * ячейка + (ячейка - малый.meta.width) // 2
@@ -2009,14 +2105,16 @@ class Cv2LimitedSubset:
 
 # ═════════════════════════ объявление ═════════════════════════
 
+Cv2Module.TYPHON_EXPORTS = {"VideoCapture": VideoCapture}
+
 ФАСАД = Facade(
     name="OpenCV",
     description=(
-        "OpenCV: reading video frames and working with images in the style of cv2 — open, "
-        "read, seek, save, draw, join, crop, and make contact sheets of videos. Areas "
-        "marked MORE, ON REQUEST are real and can be asked for."),
-    objects=[Cv2LimitedSubset, VideoCapture, Mat],
-    entries={"cv2": Cv2LimitedSubset},
+        "OpenCV (`cv2`): reading video frames and working with images — open, read, seek, "
+        "save, draw, join, cut out parts, and make contact sheets of videos."),
+    objects=[Cv2Module, VideoCapture, ndarray],
+    entries={"cv2": Cv2Module},
+    python_modules={"cv2": "cv2"},
     groups=[
         Group("constants", "More ids: CAP_PROP_POS_AVI_RATIO, CAP_PROP_FOURCC, COLOR_RGB2BGR, "
                            "FONT_HERSHEY_*, LINE_8, FILLED, INTER_*, IMWRITE_JPEG_QUALITY"),
@@ -2027,7 +2125,7 @@ class Cv2LimitedSubset:
         Group("filters", "Blur, edges and thresholds: blur, GaussianBlur, filter2D, Sobel, "
                          "threshold, adaptiveThreshold"),
         Group("channels", "Split and join colour channels: split, merge"),
-        Group("extras", "Beyond OpenCV and animated files: collage, watermark, toAscii, "
-                        "imreadmulti"),
+        Group("extras", "Collages, watermarks, text pictures and animated files: collage, "
+                        "watermark, toAscii, imreadmulti"),
     ],
 )

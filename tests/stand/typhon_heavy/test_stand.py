@@ -131,11 +131,30 @@ class CatalogTest(HeavyStandCase):
         package = catalog.find('pillow')
         self.assertIsNotNone(package)
         self.assertEqual(package.module, 'images')
-        self.assertIn('PillowLimitedSubset', package.types)
+        # Видимые имена — как у настоящей библиотеки (библиотека 0.11, канон v26.195): ни «subset», ни имён устройства.
+        self.assertIn('Image', package.types)
+        self.assertIn(('Image', 'PilImageModule'), package.entries)
         _, answer = await self.call('list_packages')
         self.assertIn('Pillow (module images)', self.text_of(answer))
         _, answer = await self.call('describe_package', package='Pillow')
-        self.assertIn('PillowLimitedSubset', self.text_of(answer))
+        described = self.text_of(answer)
+        self.assertIn('new(mode: str', described)
+        for word in ('subset', 'facade', 'typhon', 'sandbox'):
+            self.assertNotIn(word, described.lower())
+        self.assert_no_warnings(self.kernel)
+
+    async def test_two_packages_with_a_class_of_the_same_name_run_together(self):
+        """Класс `Image` есть у Pillow и у щупа стенда. Тело тула называет тип парой «пакет/класс» (библиотека 0.11):
+        с голым именем класса прогон с обоими пакетами — ошибка настройки до старта (так Pillow и Documents не
+        работали вместе из-за `Font`)."""
+        await self.catalog_ready()
+        script = ('from PIL import Image\n'
+                  'picture = Image.new("RGB", (4, 3), "white")\n'
+                  'f"{stamp.word()} {picture.size[0]}x{picture.size[1]}"')
+        _, answer = await self.call(script=script, packages='FileProbe;Pillow')
+        text = self.text_of(answer)
+        self.assertIn('stamp 4x3', text)
+        self.assertFalse(self.notifications(self.kernel, code='typhon_heavy.host_setup'), text)
         self.assert_no_warnings(self.kernel)
 
     async def test_sections_of_a_package(self):
@@ -204,7 +223,7 @@ class CatalogTest(HeavyStandCase):
                 rendered[lod] = await self.kernel.kernel_render_text_async(template, dict(values), options)
             self.assertIn(language.strip()[:200], rendered[1.0])
             self.assertNotIn(language.strip()[:200], rendered[0.0])
-            self.assertIn('No `import` needed', rendered[0.0])
+            self.assertIn("`import` works for `math`, `tre` and the declared packages' modules", rendered[0.0])
             self.assertEqual('Files: open(), with, os, os.path' in rendered[0.0], files, files)
             self.assertEqual('No open()' in rendered[0.0], not files, files)
             self.assertNotIn('There is no `import`', rendered[1.0])

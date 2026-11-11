@@ -297,9 +297,11 @@ def from_typhon(serotonin, value, level=0, memo=None, registry=None):
                 #
                 # Совет про `TYPHON_RETURNABLE` оставлен: он адресован автору ФАСАДА, а тот
                 # читает те же отказы, когда отлаживает свой пакет.
+                # ⚠ 0.11.0: имя — ВИДИМОЕ из капсулы (у модуля — `module`), не имя класса:
+                # класс модуля внутренний и скрипту не показывается.
                 "an object of type %s cannot be returned here: it lives only while the "
                 "run lasts. Return its data instead -- bytes, numbers, or text."
-                % type(объект).__name__,
+                % value._видимое,
                 debug="объект пакета не возвращается: автор фасада может объявить "
                       "TYPHON_RETURNABLE на типе, чтобы отдавать снимок")
         serotonin.stress(depth_cost(level))

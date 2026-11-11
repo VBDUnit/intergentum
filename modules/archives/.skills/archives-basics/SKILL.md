@@ -15,7 +15,9 @@ The archive tools are named archive_* — they are not in common agent toolkits,
   or to `dest` on disk); `archive_create` — pack attachments or paths. `password` is a secret argument. Paths — the
   working folder or virtual media.
 - `run_python` with `packages: "Python archive modules"` — zipfile, tarfile, rarfile, py7zr, gzip, bz2, lzma in a
-  script, for what the tools do not cover.
+  script, for what the tools do not cover: `import zipfile`, `with zipfile.ZipFile(path) as z: z.namelist()`,
+  `z.extractall("out")`; `with tarfile.open(path, "w:gz") as t: t.add(name)`. In the package everything is forbidden
+  except what its description lists (`describe_package`).
 - `run_shell_command` with `commands:` from zip, unzip, tar, 7z, unrar.
 
 ```tool-grants

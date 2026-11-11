@@ -276,11 +276,37 @@ def _виден(type_registry, allowed_types, имя_типа):
     `allowed_types is None` — ограничения нет: внутрипроцессный прогон и старые вызовы, где
     пакеты не объявляются. Пустое множество — объявлено ничего, и тогда не видно НИЧЕГО.
     """
-    if type_registry is None or not type_registry.is_registered(имя_типа):
-        return False
-    if allowed_types is None:
-        return True
-    return имя_типа in allowed_types
+    return _ключ_видимого(type_registry, allowed_types, имя_типа) is not None
+
+
+def _ключ_видимого(type_registry, allowed_types, имя_типа):
+    """Ключ типа («фасад/класс»), видимого на прогоне, по ключу или голому имени класса.
+
+    ⚠ 0.11.0: голое имя, которое есть у двух выданных фасадов (`Font`), — ошибка настройки
+    хоста (`host_setup`, перечень — в debug): хост уточняет `create(..., facade=)`."""
+    if type_registry is None:
+        return None
+    return type_registry.найти_ключ(имя_типа, allowed_types)
+
+
+def создать_объект(serotonin, type_registry, registry, milieu, ключ):
+    """Создать объект типа `ключ`: `Класс(milieu)`, завести в реестре (цена нового номера —
+    N-й объект стоит N), вернуть капсулу. Общее для `create` хоста и вызова типа скриптом."""
+    serotonin.stress(1)                    # за создание экземпляра
+    класс = type_registry.class_of(ключ)
+    try:
+        объект = класс(milieu)
+    except TyphonError:
+        raise                               # своя ошибка (в т.ч. кортизол) идёт как есть
+    except Exception as e:
+        raise TyphonError(
+            ErrorKind.VALUE,
+            "%s() failed inside the package; the package has a bug"
+            % type_registry.видимое_имя(ключ), None,
+            debug="конструктор типа %s упал: %s: %s" % (ключ, type(e).__name__, e))
+    # get_or_add берёт цену нового номера сам: N-й объект прогона стоит N.
+    номер = registry.get_or_add(serotonin, объект, ключ)
+    return type_registry.капсула(номер, ключ, registry.метка)
 
 
 def create_instances(serotonin, creates, type_registry, registry, milieu):
@@ -299,8 +325,6 @@ def create_instances(serotonin, creates, type_registry, registry, milieu):
     Псевдоним задаётся ПРИ ПЕРЕДАЧЕ, а не в классе. Иначе несколько фасадов над одной
     реализацией невозможны: `Image` и `PIL` над одним `PillowFacade` — норма, а не экзотика.
     """
-    from ..values.DANGER_handles import CustomObjectHandler
-
     имена = {}
     for имя_типа, псевдоним in creates:
         serotonin.stress(1)                    # за саму инструкцию: нас попросили
@@ -310,7 +334,8 @@ def create_instances(serotonin, creates, type_registry, registry, milieu):
         # `allowed_types` — множество типов пакетов, объявленных этим прогоном. `None`
         # означает «видимость не ограничена» (внутрипроцессный путь, старые вызовы);
         # ПУСТОЕ множество означает «не объявлено ничего», и это не то же самое.
-        if not _виден(type_registry, getattr(registry, "allowed_types", None), имя_типа):
+        ключ = _ключ_видимого(type_registry, getattr(registry, "allowed_types", None), имя_типа)
+        if ключ is None:
             # Отказ ДО запуска кода: скрипт не должен стартовать с половиной обещанных
             # возможностей. Лучше не начать, чем упасть на середине.
             #
@@ -319,27 +344,14 @@ def create_instances(serotonin, creates, type_registry, registry, milieu):
             # которых ему знать незачем. То же обоснование, что у `TypeRegistry.member`.
             raise TyphonError(
                 ErrorKind.NAME,
-                "name %r is not defined" % имя_типа, None)
+                "name %r is not defined" % str(имя_типа).rsplit("/", 1)[-1], None)
         if псевдоним in имена:
             raise TyphonError(
                 ErrorKind.HOST_SETUP, ПАКЕТ_НЕ_ЗАГРУЖЕН, None,
                 debug="псевдоним %s указан дважды: под одним именем не может быть двух объектов"
                       % псевдоним)
 
-        serotonin.stress(1)                    # за создание экземпляра
-        класс = type_registry.class_of(имя_типа)
-        try:
-            объект = класс(milieu)
-        except TyphonError:
-            raise                               # своя ошибка (в т.ч. кортизол) идёт как есть
-        except Exception as e:
-            raise TyphonError(
-                ErrorKind.VALUE,
-                "%s() failed inside the package; the package has a bug" % имя_типа, None,
-                debug="конструктор типа %s упал: %s: %s" % (имя_типа, type(e).__name__, e))
-
-        # get_or_add берёт цену нового номера сам: N-й объект прогона стоит N.
-        номер = registry.get_or_add(serotonin, объект, имя_типа)
+        капсула = создать_объект(serotonin, type_registry, registry, milieu, ключ)
         serotonin.stress(1)                    # за выдачу под псевдонимом
-        имена[псевдоним] = CustomObjectHandler(номер, имя_типа, registry.метка)
+        имена[псевдоним] = капсула
     return имена

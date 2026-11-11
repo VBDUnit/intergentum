@@ -225,9 +225,15 @@ _SIMPLE_ESCAPES = {
 }
 
 
-def parse(serotonin, tokens):
-    """Разобрать список токенов в дерево (Module). При запредельной вложенности — чистая ошибка."""
+def parse(serotonin, tokens, allow_del=False):
+    """Разобрать список токенов в дерево (Module). При запредельной вложенности — чистая ошибка.
+
+    `allow_del` (0.10.0) — флаг запуска: с ним `del` разбирается в `ast.Delete`, без него —
+    прежний отказ, побайтно как в 0.9.x. По умолчанию ВЫКЛЮЧЕН именно здесь: разбор не знает
+    параметров прогона, и вызывающий, забывший флаг, получит старое поведение, а не новое.
+    """
     p = _Parser(serotonin, tokens)
+    p._allow_del = allow_del
     try:
         return p.parse_module()
     except RecursionError:
@@ -246,6 +252,8 @@ class _Parser:
         self.depth = 0
         # Уровень вложенности объявлений: `def` разрешён только когда он ноль.
         self._уровень_функции = 0
+        # `del` разрешён флагом запуска (ставит `parse`); по умолчанию — прежний отказ.
+        self._allow_del = False
 
     # ───────── навигация по токенам ─────────
 
@@ -410,6 +418,10 @@ class _Parser:
                     break
                 self._advance()
             return self._new(ast.Global, имена, pos=p)
+        # ⚠ `del` — только с флагом запуска `allow_del`. Без него слово остаётся обычным
+        # именем, и отказ даёт словарь отсутствующих конструкций — побайтно как в 0.9.x.
+        if self._allow_del and self._at_name("del"):
+            return self._parse_del()
         if self._at_name("break"):
             p = self._advance().position; return self._new(ast.Break, pos=p)
         if self._at_name("continue"):
@@ -427,6 +439,46 @@ class _Parser:
                                           and self._peek(1).value in (".", "..."))):
             return self._parse_from()
         return self._parse_expr_or_assign()
+
+    # ───────── del ─────────
+
+    def _parse_del(self):
+        """`del цель, цель2[,]` — грамматика Python: имя, `x[i]`, `x[a:b]`, `x.attr`, и они же в
+        скобках `(a, b)` / `[a, b]`. Прочее — тексты Python: «cannot delete function call»,
+        «cannot delete literal», «cannot delete expression», «cannot delete starred»."""
+        p = self._advance().position
+        if (self._at_type(Tok.NEWLINE) or self._at_type(Tok.ENDMARKER)
+                or self._at_op(";") or self._at_op("=")):
+            self._error("invalid syntax: `del` needs a target, e.g. `del x` or `del d[k]`", p)
+        цели = []
+        while True:
+            цель = self._parse_star_or_expr()
+            self._check_del_target(цель)
+            цели.append(цель)
+            if not self._at_op(","):
+                break
+            self._advance()
+            if (self._at_type(Tok.NEWLINE) or self._at_type(Tok.ENDMARKER)
+                    or self._at_op(";")):
+                break                                    # `del a, b,` — висячая запятая законна
+        return self._new(ast.Delete, цели, pos=p)
+
+    def _check_del_target(self, node):
+        if isinstance(node, (ast.Name, ast.Subscript, ast.Attribute)):
+            return
+        if isinstance(node, (ast.Tuple, ast.List)):
+            for e in node.elts:
+                self._check_del_target(e)
+            return
+        if isinstance(node, ast.Starred):
+            что = "starred"
+        elif isinstance(node, ast.Call):
+            что = "function call"
+        elif isinstance(node, (ast.Num, ast.Str, ast.Bytes, ast.Const, ast.FString)):
+            что = "literal"
+        else:
+            что = "expression"
+        self._error("cannot delete %s" % что, node.pos)
 
     # ───────── import ─────────
 
@@ -990,27 +1042,38 @@ class _Parser:
         return self._new(ast.Subscript, value, index, pos=value.pos)
 
     def _parse_subscript_content(self):
+        """Индекс: выражение, срез, или кортеж из них — `a[1, 2]`, `img[0:10, 5:20]`.
+
+        ⚠ 0.10.0: срезы ВНУТРИ кортежа — только здесь, в скобках индекса (как в Python). Для
+        значений языка такой кортеж — отказ при исполнении; объект пакета получает кортеж
+        питоновских `slice` (протокол объекта)."""
+        p = self._cur().position
+        первый = self._parse_subscript_element()
+        if not self._at_op(","):
+            return первый
+        elts = [первый]                              # кортеж-индекс: a[1, 2]
+        while self._at_op(","):
+            self._advance()
+            if self._at_op("]"):
+                break
+            elts.append(self._parse_subscript_element())
+        return self._new(ast.Tuple, elts, pos=p)
+
+    def _parse_subscript_element(self):
+        """Одно звено индекса: выражение или срез `a:b:c`."""
         p = self._cur().position
         lower = None
         if not self._at_op(":"):
             lower = self.parse_expr()
-            if self._at_op(","):                     # кортеж-индекс: a[1, 2]
-                elts = [lower]
-                while self._at_op(","):
-                    self._advance()
-                    if self._at_op("]"):
-                        break
-                    elts.append(self.parse_expr())
-                return self._new(ast.Tuple, elts, pos=p)
         if self._at_op(":"):                         # срез
             self._advance()
             upper = None
-            if not self._at_op(":") and not self._at_op("]"):
+            if not self._at_op(":") and not self._at_op("]") and not self._at_op(","):
                 upper = self.parse_expr()
             step = None
             if self._at_op(":"):
                 self._advance()
-                if not self._at_op("]"):
+                if not self._at_op("]") and not self._at_op(","):
                     step = self.parse_expr()
             return self._new(ast.Slice, lower, upper, step, pos=p)
         return lower
@@ -1047,6 +1110,10 @@ class _Parser:
                 self._advance(); return self._new(ast.Const, None, pos=t.position)
             if t.value in KEYWORDS:
                 self._error("invalid syntax: unexpected keyword '%s'" % t.value, t.position)
+            if t.value == "del" and self._allow_del:
+                # С флагом `del` есть — но как инструкция, не как часть выражения.
+                self._error("invalid syntax: `del` is a statement, as in Python: write it on "
+                            "its own line, e.g. `del d[k]`", t.position)
             запись = _ABSENT_CONSTRUCTS.get(t.value)
             if запись is not None and self._looks_like_construct():
                 текст, ключ = запись
@@ -1348,6 +1415,7 @@ class _Parser:
         sub_tokens = tokenize(self.serotonin, text)
         sub = _Parser(self.serotonin, sub_tokens)
         sub.depth = self.depth                       # глубину продолжаем, не обнуляем
+        sub._allow_del = self._allow_del             # и флаг `del` — тот же
         return sub.parse_single_expression()
 
     def _decode_escapes(self, s, pos):

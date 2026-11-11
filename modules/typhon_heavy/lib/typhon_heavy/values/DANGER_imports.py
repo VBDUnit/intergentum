@@ -197,6 +197,10 @@ def член_модуля(ev, модуль, имя_модуля, имя, pos):
         член = (ev.type_registry.member(модуль._type_name, имя)
                 if ev.type_registry is not None else None)
         if член is None:
+            # 0.11.0: тип, который модуль отдаёт (`from PIL.Image import Image`), — значение.
+            if _calls._экспорт(ev.type_registry, модуль._type_name, имя) is not None:
+                return "значение", _calls.прочитать_свойство(
+                    serotonin, ev.registry, ev.type_registry, модуль, имя)
             raise _нет_имени(имя, имя_модуля, pos)
         if член.get("вид") == "свойство":
             return "значение", _calls.прочитать_свойство(

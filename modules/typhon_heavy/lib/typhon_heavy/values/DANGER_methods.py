@@ -311,6 +311,20 @@ def _l_append(serotonin, lst, *a):
     ops.stress_traverse(serotonin, a[0], 0)   # стресс за вставляемое значение
     lst.append(a[0]); return None
 
+def _сдвиг_хвоста(serotonin, lst, i):
+    """Сдвиг хвоста списка с позиции `i` (уже приведённой к `[0, len]`): каждый сдвигаемый
+    элемент — единица, ДО сдвига.
+
+    ⚠ 0.10.0. До этого `pop(i)`, `insert(i, x)` и `remove(x)` сдвигали хвост бесплатно:
+    `while a: a.pop(0)` на 300 тысячах — 14 с работы за 14 млн серотонина (линейно при
+    квадратичной работе), на 3 млн — двадцать минут, и упиралось это в таймаут, а не в
+    серотонин. Словарь и множество так уже платили; список был исключением. Цена та же, что
+    у `del a[i]` (`DANGER_ops.del_item`). Честная очередь на 100 тысяч через `pop(0)` теперь
+    выгорает — это объявлено в описании языка вместе с рецептом (идти по списку индексом).
+    Хвост — длина диапазона, без арифметики в нашем коде: она ограничена длиной списка."""
+    serotonin.stress_magnitude(len(lst), _ДЛИНА_БИТ)              # гейт по величине
+    serotonin.stress(len(range(i, len(lst))))                    # сдвигаемые элементы
+
 def _l_pop(serotonin, lst, *a):
     if len(a) > 1:
         _type_error("pop expected at most 1 argument")
@@ -323,13 +337,20 @@ def _l_pop(serotonin, lst, *a):
             i += len(lst)
         if i < 0 or i >= len(lst):
             raise TyphonError(ErrorKind.INDEX, "index out of range")
+        _сдвиг_хвоста(serotonin, lst, i)          # вынутый и хвост за ним — как у `del a[i]`
         return lst.pop(i)
-    return lst.pop()
+    return lst.pop()                              # с конца: сдвигать нечего
 
 def _l_insert(serotonin, lst, *a):
     _need_args("insert", a, 2)
+    serotonin.stress(1)                           # пол: тебя попросили
     i = _need_int("insert", a[0])
+    # Позиция — как у Python: отрицательная от конца, за пределами — к краю.
+    if i < 0:
+        i = max(0, i + len(lst))
+    i = min(i, len(lst))
     ops.stress_traverse(serotonin, a[1], 0)
+    _сдвиг_хвоста(serotonin, lst, i)
     lst.insert(i, a[1]); return None
 
 def _l_extend(serotonin, lst, *a):
@@ -378,6 +399,7 @@ def _l_remove(serotonin, lst, *a):
     serotonin.stress(1)
     for i, el in enumerate(lst):
         if ops._deep_equal(serotonin, a[0], el, 0):
+            _сдвиг_хвоста(serotonin, lst, i)      # найденный и хвост за ним
             lst.pop(i); return None
     _value_error("x not in list")
 
