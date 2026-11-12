@@ -35,7 +35,7 @@ from modules.recognizer import state, texts
 from modules.recognizer.detector import loose_json
 from modules.recognizer.detector.model import (FAIL_TRUNCATED, ZONE_FENCE, ZONE_QUOTE, ZONE_THINKING_CLOSED,
                                                ZONE_THINKING_OPEN)
-from modules.recognizer.launch import answers, attachments, check, interrupt, secret_args
+from modules.recognizer.launch import answers, attachments, check, guid, interrupt, secret_args
 from modules.recognizer.launch.common import (AUTO_EXPORT_MARK_KEY, EXPORT_KEY, EXTENDED_KEY, HIDDEN_KEY,
                                              MALFORMED_KEY, SCANNED_KEY, TYPE_KEY, TYPE_TOOL, mark_scanned)
 from modules.recognizer.remarks import notes
@@ -359,6 +359,8 @@ def _answer(turn, chain, index):
         key, reason = _ATTACHMENT_REFUSALS[type(missing)]
         _refuse(turn, call.name, index, call.call_id, texts.text(key, tool=call.name, name=missing.name), reason)
         return False
+    if guid.asks(turn, params.tool_name, index, call.call_id, _args_text(chain, params)):
+        return False                                     # повтор того же вызова — переспрос с кодом вместо запуска
     links = check.links_of(turn.ctx, params, lambda name: _right_refs(turn, name))
     return _execute(turn, chain, index, dataclasses.replace(params, launch_check=check.make(turn.ctx, links)), links)
 
