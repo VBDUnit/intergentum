@@ -24,7 +24,7 @@ from modules.inference.build import request as request_builder
 from modules.inference.build import sampling
 from modules.inference.conversion import prepare
 from modules.inference.metrics import bank
-from modules.inference.pipeline import gate, phase, reasoning_tags, retry, slots, sources
+from modules.inference.pipeline import gate, phase, reasoning_tags, retry, slots, sources, stop
 from modules.inference.pipeline.answer import AnswerWriter
 from modules.inference.providers import manager, selection
 from modules.inference.providers.families import base as families
@@ -62,6 +62,8 @@ async def run(ctx, agent_id, token):
         while True:
             try:
                 failed_at = await _generate(ctx, agent_id, failed_at)
+            except stop.GenerationStopped:
+                break                                    # остановили при подключении: как отмена — без перепроверки
             finally:
                 if state.EPOCH.get() == epoch:
                     phase.clear(ctx, agent_id)          # генерации нет — ключа фазы нет
@@ -94,6 +96,7 @@ async def _generate(ctx, agent_id, failed_at):
         return None
     if not gate.wants_generation(ctx, agent_id):
         return None
+    phase.set_phase(ctx, agent_id, phase.PREPARING)      # генерация решена: с этого момента её можно остановить
     regs = regulations.of(ctx, agent_id)
     now = bank.now(ctx)
     fresh = await selection.discover(ctx, selection.lists_to_refresh(ctx, regs, now), now)
@@ -256,14 +259,13 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
                'headers': dict(provider.extra.get('headers') or {}), 'transport': state.SETTINGS.transport.options()}
     source = sources.source_of(ctx, family, agent_id)
     phase.set_phase(ctx, agent_id, phase.SENDING)
-    try:
-        talon = await source.begin(provider, model, family.serialize(request, quirks), options,
-                                   await manager.token_async(ctx, provider))
-    except OSError as error:
-        kind = retry.classify(error, quirks)
-        if kind == retry.KIND_REJECTED and request.get('tools') and _tools_refused(ctx, provider, model, error):
-            return KIND_TOOLS_REFUSED, error, None, anchor
-        return kind, error, None, anchor
+    body = family.serialize(request, quirks)
+    talon, failure = await _open(ctx, agent_id, provider, model, source, body, options)
+    if failure is not None:
+        kind = retry.classify(failure, quirks)
+        if kind == retry.KIND_REJECTED and request.get('tools') and _tools_refused(ctx, provider, model, failure):
+            return KIND_TOOLS_REFUSED, failure, None, anchor
+        return kind, failure, None, anchor
     phase.set_phase(ctx, agent_id, phase.PREFILL)
     epoch = state.EPOCH.get()
     record = state.StreamRecord(talon, ctx.kernel_create_stopwatch_atomic(state.SETTINGS.generation.watchdog_timeout_sec))
@@ -356,6 +358,29 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
                                        else (found, value))
         if not closed and state.CTX is ctx:               # модуль выгружен — актов его уже нет
             await source.finish(talon, mode)
+
+
+async def _open(ctx, agent_id, provider, model, source, body, options):
+    """Открыть поток → `(талон, None)` либо `(None, ответ мира)`. Пока ждём акт открытия, остановка задачу не
+    отменяет (открытый поток закрыть было бы некому), а помечает: поток открылся — закрываем сами и выходим
+    (`pipeline/stop.py`)."""
+    try:
+        secret = await manager.token_async(ctx, provider)
+    except OSError as error:
+        return None, error
+    talon = failure = None
+    stop.connecting(agent_id)                            # без ожиданий до входа в акт
+    try:
+        talon = await source.begin(provider, model, body, options, secret)
+    except OSError as error:
+        failure = error
+    finally:
+        stopped = stop.connected(agent_id)
+    if stopped:
+        if failure is None:
+            await source.finish(talon, MODE_ABORT)
+        raise stop.GenerationStopped(f'генерация агента {agent_id.value} остановлена при подключении')
+    return talon, failure
 
 
 async def _forms_async(ctx, messages, regs, provider, info):

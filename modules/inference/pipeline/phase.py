@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Фаза генерации агента (ТЗ 2.2д §6; решение владельца 29.10: признак — в мете агента). Полулокальный ключ меты
-активности агента `inference.phase`: `preparing` — сборка запроса и политика конвертации (эффекторы), `sending` —
+активности агента `inference.phase`: `preparing` — выбор провайдера, сборка запроса и политика конвертации
+(эффекторы; ставится, как только задача решила, что генерация нужна — с этого момента её можно остановить), `sending` —
 соединение и отправка, `prefill` — запрос принят, первого токена нет (модель читает контекст), `receiving` — токены
 идут, `waiting_retry` — сбой, ждём повтора; генерации нет — ключа нет. `inference.phase_progress` — доля фазы от 0 до 1,
 если провайдер её даёт (событие разборщика `{'kind': 'progress', 'fraction'}`); смена фазы его снимает.
@@ -42,6 +43,12 @@ def set_phase(ctx, agent_id, value):
         return
     meta.try_delete(AREA_SEMILOCAL, PROGRESS_KEY)
     meta.set(AREA_SEMILOCAL, PHASE_KEY, value)
+
+
+def current(ctx, agent_id):
+    """Фаза генерации агента или `None` — генерации нет (агента нет — тоже `None`)."""
+    meta = _meta(ctx, agent_id)
+    return meta.try_get(AREA_SEMILOCAL, PHASE_KEY)[1] if meta is not None else None
 
 
 def set_progress(ctx, agent_id, fraction):
