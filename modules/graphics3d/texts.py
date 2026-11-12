@@ -55,10 +55,10 @@ TEXTS = {
     'warnings': {'ru': 'Предупреждения:', 'en': 'Warnings:'},
     'imported': {'ru': 'Прочитано: {file} → объект {object} в сцене {scene}.',
                  'en': 'Read: {file} → object {object} in the scene {scene}.'},
-    'm3d_import': {'ru': 'это уже сцена .m3d: передавайте её в scene других тулов как есть; слить две сцены .m3d '
-                         'пока нельзя — экспортируйте одну в glb и импортируйте её в другую.',
-                   'en': 'this is already a .m3d scene: pass it in scene of other tools as is; merging two .m3d scenes '
-                         'is not available yet — export one to glb and import it into the other.'},
+    'm3d_import': {'ru': 'это уже сцена .m3d: передавайте её в scene других тулов как есть; влить её в другую сцену '
+                         '— import_model со scene или merge_scenes.',
+                   'en': 'this is already a .m3d scene: pass it in scene of other tools as is; to merge it into another '
+                         'scene — import_model with scene, or merge_scenes.'},
     'm3d_part': {'ru': 'один объект в .m3d не записывается: возьмите glb (без потерь для мешей и материалов) или '
                        'запишите сцену целиком.',
                  'en': 'one object is not written to .m3d: take glb (lossless for meshes and materials) or write the '

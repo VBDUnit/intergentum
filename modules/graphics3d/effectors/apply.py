@@ -419,6 +419,188 @@ def step_camera(scene, cont, step):
     return '\n'.join(lines)
 
 
+def step_merge(scene, cont, step):
+    """Влить другую сцену `.m3d` (байты `data`) под контейнер масок этой (`micro3d_masks.import_file`, как импорт
+    файла): её объекты — под узлом `name`; поза узла — `location` / `rotation`."""
+    data = step.get('data')
+    if not isinstance(data, (bytes, bytearray)) or not data:
+        raise EffectorInputError('data: the bytes of the .m3d scene to merge')
+    taken = {node.name for node in scene.iter_nodes(cont)}
+    root, report = masks.import_file(scene, bytes(data), 'm3d', name=str(step.get('name') or '') or None,
+                                     container=cont)
+    if root is not None:
+        # имена влитых объектов, занятые здесь, — как у Blender при Append: «box» → «box.001»
+        with scene.edit():
+            for node in scene.iter_nodes(root):
+                if node is not root and node.name in taken:
+                    node.name = masks.unique_name(scene, node.name, cont)
+                taken.add(node.name)
+    if root is None:
+        return 'merged: the other scene is empty'
+    if step.get('name'):
+        # корень `.m3d` приходит под своим именем (контейнер другой сцены): имя узла — то, что просили
+        with scene.edit():
+            root.name = masks.unique_name(scene, str(step['name']), cont)
+    pose = _pose(step)
+    if pose:
+        masks.blender.set_pose(scene, root, **pose)
+    return f'merged the other scene as {root.name}'
+
+
+#: Вид вершины сплайна (как у Blender / 3ds Max) → вид либы.
+VERTEX_KINDS = ('corner', 'bezier_corner', 'smooth', 'bezier')
+#: Вершин в сплайне одного шага, не больше.
+MAX_CURVE_POINTS = 4096
+
+
+def _spline(rows, closed, steps, what):
+    """Строки вершин `[x, y, z, вид?, ручка_вход?, ручка_выход?]` → `Spline` либы (координаты — в осях масок)."""
+    if not isinstance(rows, (list, tuple)) or len(rows) < 2 or len(rows) > MAX_CURVE_POINTS:
+        raise EffectorInputError(f'{what}: from 2 to {MAX_CURVE_POINTS} points')
+    verts = []
+    for number, row in enumerate(rows, 1):
+        if not isinstance(row, (list, tuple)) or len(row) < 3:
+            raise EffectorInputError(f'{what}, point {number}: x y z [kind] [in handle] [out handle]')
+        kind = str(row[3]) if len(row) > 3 else 'corner'
+        if kind not in VERTEX_KINDS:
+            raise EffectorInputError(f'{what}, point {number}: kind is one of {", ".join(VERTEX_KINDS)}, got {kind!r}')
+        handles = [tuple(float(v) for v in item) if item is not None else None for item in list(row[4:6]) + [None] * 2]
+        verts.append(micro3d.SplineVertex(tuple(float(v) for v in row[:3]), kind, handles[0], handles[1]))
+    return micro3d.Spline(verts, closed=closed, steps=steps)
+
+
+def step_curve(scene, cont, step):
+    """Сплайн или форма с дырами (арх §7.1 `create_curve`): узел-кривая под контейнером масок."""
+    closed = bool(step.get('closed'))
+    steps = int(step.get('steps') or 8)
+    outer = _spline(step.get('points'), closed, steps, 'points')
+    holes = [_spline(rows, True, steps, f'hole {n}') for n, rows in enumerate(step.get('holes') or (), 1)]
+    if holes and not closed:
+        raise EffectorInputError('holes need a closed outline: closed = true')
+    payload = micro3d.Shape([outer, *holes]) if holes else outer
+    with scene.edit():
+        node = scene.add(payload, parent=cont, name=masks.unique_name(scene, str(step.get('name') or 'Curve'), cont))
+    pose = _pose(step)
+    if pose:
+        masks.blender.set_pose(scene, node, **pose)
+    return f'created {node.name} ({"shape with " + str(len(holes)) + " holes" if holes else "curve"}, ' \
+           f'{len(outer.verts) if hasattr(outer, "verts") else len(step["points"])} points)'
+
+
+def _contours(node):
+    payload = node.payload
+    if isinstance(payload, micro3d.Shape):
+        splines = list(payload.splines)
+    elif isinstance(payload, micro3d.Spline):
+        splines = [payload]
+    else:
+        raise EffectorInputError(f'{node.name!r} is not a curve (create one with create_curve)')
+    flat = [spline.flatten()[0] for spline in splines]
+    return [[tuple(p) for p in points] for points in flat], splines[0]
+
+
+#: Ось вращения словом → направление в осях масок.
+AXES = {'X': (1.0, 0.0, 0.0), 'Y': (0.0, 1.0, 0.0), 'Z': (0.0, 0.0, 1.0)}
+CURVE_OPERATIONS = ('EXTRUDE', 'REVOLVE', 'SWEEP', 'LOFT', 'APEX')
+
+
+def step_curve_to_mesh(scene, cont, step):
+    """Сетка из сплайна или формы (арх §7.1 `curve_to_mesh`): новый объект на месте кривой, без живых параметров."""
+    from modules.graphics3d.lib.micro3d.mesh import builders
+    node = find_node(scene, cont, step.get('object'))
+    operation = str(step.get('operation') or '').upper()
+    if operation not in CURVE_OPERATIONS:
+        raise EffectorInputError(f'operation is one of {", ".join(CURVE_OPERATIONS)}, got {step.get("operation")!r}')
+    contours, first = _contours(node)
+    outer, holes = contours[0], contours[1:]
+    params = _params(step)
+    caps = bool(params.get('caps', True))
+    segments = int(params.get('segments', 1 if operation == 'EXTRUDE' else 32))
+    if operation == 'EXTRUDE':
+        mesh = builders.extrude(outer, height=float(params.get('height', 1.0)), segments=segments,
+                                top_scale=float(params.get('top_scale', 1.0)), cap_bottom=caps, cap_top=caps,
+                                holes=holes or None)
+    elif operation == 'REVOLVE':
+        axis = str(params.get('axis', 'Z')).upper()
+        if axis not in AXES:
+            raise EffectorInputError(f'axis is X, Y or Z, got {params.get("axis")!r}')
+        mesh = builders.revolve(outer, axis_dir=AXES[axis], segments=segments,
+                                sector_deg=float(params.get('sector', 360.0)), profile_closed=first.closed, cap=caps)
+    elif operation == 'SWEEP':
+        path_node = find_node(scene, cont, step.get('path'))
+        path, path_first = _contours(path_node)
+        # сечение протяжки — плоское: берётся в плоскости XY кривой (Z отбрасывается), путь — 3D
+        mesh = builders.sweep(path[0], [(p[0], p[1]) for p in outer], path_closed=path_first.closed,
+                              twist_deg=float(params.get('twist', 0.0)), scale=float(params.get('scale', 1.0)),
+                              cap=caps)
+    elif operation == 'LOFT':
+        second, _ = _contours(find_node(scene, cont, step.get('second')))
+        if len(second[0]) != len(outer):
+            raise EffectorInputError(f'loft needs rings with equal point counts: {len(outer)} and {len(second[0])}')
+        points, tris = builders.loft_strip(outer, second[0], closed=first.closed)
+        mesh = ([value for point in points for value in point], list(tris))
+    else:
+        apex = params.get('apex')
+        if apex is None:
+            centre = [sum(p[i] for p in outer) / len(outer) for i in range(3)]
+            apex = (centre[0], centre[1], centre[2] + float(params.get('height', 1.0)))
+        positions, indices = micro3d.to_apex(outer, apex=tuple(float(v) for v in apex), cap=caps)[:2]
+        mesh = (positions, indices)
+    name = masks.unique_name(scene, str(step.get('name') or f'{node.name}_mesh'), cont)
+    place = dict(parent=node.parent, name=name, translation=node.translation, rotation=node.rotation, scale=node.scale)
+    with scene.edit():
+        # построители отдают PolyMesh, лофт и сведение в точку — треугольники (точки, индексы)
+        made = scene.add_mesh(*mesh, **place) if isinstance(mesh, tuple) else scene.add(mesh, **place)
+    return f'created {made.name} from {node.name} ({operation.lower()})'
+
+
+#: Текстуры `set_texture`, входы материала и проекции (имена Blender / 3ds Max).
+TEXTURES = ('CHECKER', 'NOISE', 'IMAGE')
+TEXTURE_INPUTS = ('base_color', 'roughness', 'metallic', 'emission_color', 'normal')
+MAPPINGS = {'UV': 'UVMap', 'XYZ': 'XYZMap', 'PLANAR': 'PlanarMap', 'BOX': 'BoxMap', 'CYLINDRICAL': 'CylindricalMap',
+            'SPHERICAL': 'SphericalMap', 'SCREEN': 'ScreenMap', 'DIRECTION': 'DirectionMap'}
+
+
+def step_texture(scene, cont, step):
+    """Текстура во вход материала объекта (арх §7.4 `set_texture`): прочие числа материала — как были."""
+    node = find_node(scene, cont, step.get('object'))
+    kind = str(step.get('texture') or '').upper()
+    if kind not in TEXTURES:
+        raise EffectorInputError(f'texture_type is one of {", ".join(TEXTURES)}, got {step.get("texture")!r}')
+    target = str(step.get('input') or 'base_color')
+    if target not in TEXTURE_INPUTS:
+        raise EffectorInputError(f'input is one of {", ".join(TEXTURE_INPUTS)}, got {target!r}')
+    params = _params(step)
+    mapping_name = str(step.get('mapping') or 'UV').upper()
+    if mapping_name not in MAPPINGS:
+        raise EffectorInputError(f'mapping is one of {", ".join(MAPPINGS)}, got {step.get("mapping")!r}')
+    if kind == 'CHECKER':
+        texture = micro3d.CheckerTexture(**params)
+    elif kind == 'NOISE':
+        texture = micro3d.NoiseTexture(**params)
+    else:
+        data = step.get('data')
+        if not isinstance(data, (bytes, bytearray)) or not data:
+            raise EffectorInputError('image: an attachment or a file with a png, jpeg, hdr or exr picture')
+        texture = micro3d.ImageTexture.from_bytes(bytes(data), mapping=getattr(micro3d, MAPPINGS[mapping_name])(),
+                                                  **params)
+    if target == 'normal':
+        texture = micro3d.NormalMap(texture)
+    settings = masks.blender.material_settings(node.material) if node.material is not None else {}
+    lost = [key for key, value in settings.items() if value == 'texture' and key != target]
+    kept = {key: value for key, value in settings.items()
+            if key not in ('kind', 'texture') and value != 'texture' and key in MATERIAL_KEYS}
+    kept[target] = texture
+    masks.blender.assign_materials(scene, node, masks.blender.principled_material(**kept))
+    note = f'{node.name}: {kind.lower()} texture in {target} ({mapping_name.lower()} mapping)'
+    return note + (f'; textures dropped from: {", ".join(lost)}' if lost else '')
+
+
+#: Ключи Principled, которые переносятся при замене одного входа.
+MATERIAL_KEYS = ('name', 'base_color', 'metallic', 'roughness', 'ior', 'alpha', 'transmission', 'emission_color',
+                 'emission_strength', 'normal', 'alpha_mode')
+
+
 #: Копий одним шагом, не больше.
 MAX_COPIES = 256
 
@@ -427,7 +609,9 @@ STEPS = {'extrude': step_extrude, 'inset': step_inset, 'bevel': step_bevel, 'bri
          'move': step_move, 'boolean': step_boolean, 'delete': step_delete, 'cleanup': step_cleanup,
          'check_settings': step_check_settings, 'create': step_create, 'modify': step_modify,
          'duplicate': step_duplicate, 'group': step_group, 'join': step_join, 'separate': step_separate,
-         'modifier': step_modifier, 'material': step_material, 'world': step_world, 'camera': step_camera}
+         'modifier': step_modifier, 'material': step_material, 'world': step_world, 'camera': step_camera,
+         'merge': step_merge, 'curve': step_curve, 'curve_to_mesh': step_curve_to_mesh,
+         'texture': step_texture}
 
 
 def _settle(scene, poses):

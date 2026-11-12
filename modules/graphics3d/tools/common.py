@@ -108,6 +108,14 @@ async def scene_chunk(scene):
     return typed(chunk, fmt), fmt
 
 
+async def file_or_attachment(text):
+    """Не сцена — файл или вложение как есть (картинка текстуры): `(чанк, None)`; не нашлось — отказ словами."""
+    text = (text or '').strip()
+    if is_path(text):
+        return _with_name(await file_chunk(text), text), None
+    return await _attachment(text), None
+
+
 async def _attachment(name):
     """Вложение по видимому имени — восходящим поиском ядра от ленты тула (ближайшее и свежее — первым)."""
     ctx = state.CTX

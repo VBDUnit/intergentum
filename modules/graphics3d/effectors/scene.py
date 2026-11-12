@@ -88,7 +88,13 @@ class NewSceneSession(Micro3dSession):
         if not math.isfinite(unit) or unit <= 0:
             raise EffectorInputError(f'unit is metres per scene unit, a number above zero; got {input["unit"]!r}')
         scene = micro3d.Scene()
+        table = {key: str(value) for key, value in dict(parameters['axes']).items()}
+        try:
+            masks.check_axes(table)
+        except ValueError as error:
+            raise EffectorInputError(f'axes: {error}') from error
         masks.container(scene)
+        masks.set_scene_axes(scene, table)
         scene.unit = unit
         return DetachedBinaryChunk(encode_m3d(scene), type_hint=formats.M3D.hint, extension=formats.M3D.extensions[0])
 
@@ -262,7 +268,9 @@ def effectors(settings):
     side = settings.viewport.max_size
     return [
         Generator(name='generator_model_scene', session=NewSceneSession, execution=EXECUTION_POOL_ONLY,
-                  output_types=(formats.M3D.hint,), parameters=(multiplier,),
+                  output_types=(formats.M3D.hint,),
+                  parameters=(Field('axes', 'dict', default={'x': settings.axes.x, 'y': settings.axes.y,
+                                                            'z': settings.axes.z}), multiplier),
                   input_schema=Schema((Field('unit', 'float', default=float(settings.scene.unit)),)),
                   routable=False, cost=CODEC_COST, max_duration=HEAD_DURATION),
         Converter(name='converter_model_render', session=ViewportSession, execution=EXECUTION_POOL_ONLY,

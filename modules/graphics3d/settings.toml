@@ -12,6 +12,24 @@ name = "graphics3d"
 #@ default = 1.0
 unit = 1.0
 
+[axes]
+#@ title = { ru = "Ось X Blender — какая ось 3D-ядра", en = "Blender X axis — which axis of the 3D core" }
+#@ help = { ru = "Таблица осей новых сцен: какой оси ядра (Y вверх) соответствует каждая ось Blender (Z вверх). Свободен только поворот вокруг вертикали; сцена хранит свою таблицу, старые сцены не меняются.", en = "The axes table of new scenes: which core axis (Y up) each Blender axis (Z up) is. Only a turn around the vertical is free; a scene keeps its own table, old scenes do not change." }
+#@ type = "choice"
+#@ options = ["+x", "-x", "+z", "-z"]
+#@ default = "+x"
+x = "+x"
+#@ title = { ru = "Ось Y Blender — какая ось 3D-ядра", en = "Blender Y axis — which axis of the 3D core" }
+#@ type = "choice"
+#@ options = ["+x", "-x", "+z", "-z"]
+#@ default = "-z"
+y = "-z"
+#@ title = { ru = "Ось Z Blender (вверх) — какая ось 3D-ядра", en = "Blender Z axis (up) — which axis of the 3D core" }
+#@ type = "choice"
+#@ options = ["+y"]
+#@ default = "+y"
+z = "+y"
+
 [info]
 #@ title = { ru = "Перечислять грани в сведениях о сцене", en = "List faces in scene info" }
 #@ default = true

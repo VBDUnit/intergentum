@@ -104,3 +104,55 @@ class ObjectsToolsStand(_ToolCalls):
                 self.assertEqual(chunks, ())
                 self.assertIn(words, text)
         self.assert_no_warnings(self.kernel)
+
+    async def test_merge_scenes_and_import_of_m3d_into_a_scene(self):
+        self.two_boxes()
+        self.two_boxes('shelf')
+        text, (scene,) = await self.answer('merge_scenes', scene='desk.m3d', other='shelf.m3d', name='shelf',
+                                           location='[5, 0, 0]')
+        self.assertIn('merged the other scene as shelf', text, text)
+        names = await self.names(scene)
+        self.assertIn('shelf', names)
+        self.assertGreaterEqual(len([name for name in names if name.startswith('box')]), 2, names)
+        text, (scene,) = await self.answer('import_model', filepath='shelf.m3d', scene='desk.m3d', name='copy')
+        self.assertIn('merged the other scene as copy', text, text)
+
+    async def test_curves_into_meshes(self):
+        self.two_boxes()
+        text, (scene,) = await self.answer('create_curve', scene='desk.m3d', name='frame', closed='true',
+                                           points='0 0 0\n2 0 0\n2 2 0\n0 2 0',
+                                           holes='0.5 0.5 0\n1.5 0.5 0\n1.5 1.5 0\n0.5 1.5 0')
+        self.assertIn('created frame (shape with 1 holes', text, text)
+        text, (scene,) = await self.answer('curve_to_mesh', scene=await self.keep(scene), object_name='frame',
+                                           operation='extrude', parameters='height: 0.3')
+        self.assertIn('created frame_mesh from frame (extrude)', text, text)
+        decoded = await self.decoded(scene)
+        made = next(node for node in decoded.iter_nodes() if node.name == 'frame_mesh')
+        self.assertAlmostEqual(decoded.measure(made).volume, 0.9, places=3)
+        text, chunks = await self.answer('create_curve', scene='desk.m3d', points='0 0\n1 1')
+        self.assertEqual(chunks, ())
+        self.assertIn('x y z', text)
+
+    async def test_textures_keep_the_material_numbers(self):
+        self.two_boxes()
+        text, (scene,) = await self.answer('set_material', scene='desk.m3d', object_name='box', material_name='tiles',
+                                           parameters='roughness: 0.2')
+        text, (scene,) = await self.answer('set_texture', scene=await self.keep(scene), object_name='box',
+                                           texture_type='checker', parameters='scale: 4')
+        self.assertIn('box: checker texture in base_color', text, text)
+        decoded = await self.decoded(scene)
+        box = next(node for node in decoded.iter_nodes() if node.name == 'box')
+        masks = __import__('modules.graphics3d.lib.micro3d_masks', fromlist=['blender'])
+        settings = masks.blender.material_settings(box.material)
+        self.assertEqual((settings['base_color'], settings['roughness'], settings['name']), ('texture', 0.2, 'tiles'))
+        text, chunks = await self.answer('set_texture', scene='desk.m3d', object_name='box', texture_type='image')
+        self.assertEqual(chunks, ())
+        self.assertIn('image:', text)
+
+    async def test_new_scene_carries_the_axes_table(self):
+        masks = __import__('modules.graphics3d.lib.micro3d_masks', fromlist=['scene_axes'])
+        made = await self.effector('generator_model_scene').invoke_async(
+            {'unit': 1.0}, {'axes': {'x': '-x', 'y': '+z', 'z': '+y'}})
+        self.assertEqual(masks.scene_axes(await self.decoded(made)), {'x': '-x', 'y': '+z', 'z': '+y'})
+        _, (scene,) = await self.answer('scene_new', name='plain')
+        self.assertEqual(masks.scene_axes(await self.decoded(scene)), masks.DEFAULT_AXES)

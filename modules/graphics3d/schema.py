@@ -104,8 +104,18 @@ class TokensSettings:
 
 
 @dataclasses.dataclass
+class AxesSettings:
+    # Таблица осей новых сцен (маски `micro3d_masks.axes`): ось Blender → ось ядра со знаком; свободен поворот вокруг
+    # вертикали, сцена хранит свою таблицу в контейнере.
+    x: str = '+x'
+    y: str = '-z'
+    z: str = '+y'
+
+
+@dataclasses.dataclass
 class Graphics3dSettings:
     scene: SceneSettings = dataclasses.field(default_factory=SceneSettings)
+    axes: AxesSettings = dataclasses.field(default_factory=AxesSettings)
     info: InfoSettings = dataclasses.field(default_factory=InfoSettings)
     create: CreateSettings = dataclasses.field(default_factory=CreateSettings)
     mesh: MeshSettings = dataclasses.field(default_factory=MeshSettings)

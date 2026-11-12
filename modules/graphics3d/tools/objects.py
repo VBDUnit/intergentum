@@ -11,7 +11,8 @@
 from kernel.tools import ToolArgument
 from modules.graphics3d import texts
 from modules.graphics3d.lib import micro3d_masks as masks
-from modules.graphics3d.tools.common import GROUP_OBJECTS, Refusal, choice, descriptor, refusing, vector
+from modules.graphics3d.tools.common import (GROUP_OBJECTS, Refusal, choice, descriptor, file_or_attachment,
+                                             refusing, vector)
 from modules.graphics3d.tools.common import parameters as read_parameters
 from modules.graphics3d.tools.mesh import apply_steps
 
@@ -204,6 +205,107 @@ async def set_active_camera(scene, camera=None, objects=None, frame=None, fit=No
     return await apply_steps(scene, [step])
 
 
+CURVE = {
+    'ru': 'Сплайн или форма (как Curve в Blender): вершины по строке «x y z [вид] [ручка_вход hx hy hz] [ручка_выход '
+          'ox oy oz]», вид — corner (умолч.), bezier_corner, smooth, bezier; ручки — смещения от вершины. closed — '
+          'замкнуть; holes — дыры формы теми же строками, контуры через пустую строку (только у замкнутой). Кривая — '
+          'не тело: на картинке линия, в сетку — curve_to_mesh.',
+    'en': 'A spline or a shape (as Curve in Blender): vertices one per line «x y z [kind] [in handle hx hy hz] [out '
+          'handle ox oy oz]», kind — corner (default), bezier_corner, smooth, bezier; handles are offsets from the '
+          'vertex. closed — close it; holes — the shape holes in the same lines, outlines separated by an empty line '
+          '(closed only). A curve is not a body: a line on the picture, into a mesh — curve_to_mesh.'}
+CURVE_TO_MESH = {
+    'ru': 'Сетка из кривой — новый объект на её месте, без живых параметров. EXTRUDE (height, segments, top_scale, '
+          'caps; дыры формы — насквозь), REVOLVE (axis X / Y / Z, segments, sector в градусах, caps), SWEEP (сечение '
+          '— эта кривая в плоскости XY, путь — кривая path; twist в градусах, scale), LOFT (до кольца second с тем '
+          'же числом вершин), APEX (свести в точку apex [x, y, z] или на height над центром). Параметры — строками '
+          '«ключ: значение».',
+    'en': 'A mesh from a curve — a new object in its place, with no live parameters. EXTRUDE (height, segments, '
+          'top_scale, caps; shape holes go through), REVOLVE (axis X / Y / Z, segments, sector in degrees, caps), '
+          'SWEEP (the section is this curve in the XY plane, the path is the curve path; twist in degrees, scale), '
+          'LOFT (to the ring second with the same vertex count), APEX (pull into the point apex [x, y, z] or height '
+          'above the centre). Parameters — «key: value» lines.'}
+
+
+def _points(text, what):
+    rows = []
+    for line in str(text or '').splitlines():
+        words = line.replace(',', ' ').replace('[', ' ').replace(']', ' ').split()
+        if not words:
+            continue
+        kind = None
+        numbers = []
+        for word in words:
+            try:
+                numbers.append(float(word))
+            except ValueError:
+                if kind is not None or len(numbers) != 3:
+                    raise Refusal(texts.text('bad_argument', error=f'{what}: «x y z [kind] [hx hy hz] [ox oy oz]», '
+                                                                   f'got {line.strip()!r}')) from None
+                kind = word.lower()
+        if len(numbers) not in (3, 6, 9):
+            raise Refusal(texts.text('bad_argument', error=f'{what}: «x y z [kind] [hx hy hz] [ox oy oz]», got '
+                                                           f'{line.strip()!r}'))
+        handles = [numbers[3:6] or None, numbers[6:9] or None]
+        rows.append(numbers[:3] + [kind or 'corner'] + handles)
+    return rows
+
+
+def _outlines(text):
+    blocks, current = [], []
+    for line in str(text or '').splitlines() + ['']:
+        if line.strip():
+            current.append(line)
+        elif current:
+            blocks.append(_points('\n'.join(current), 'holes'))
+            current = []
+    return blocks
+
+
+@refusing
+async def create_curve(scene, points, closed=None, holes=None, steps=None, name=None, location=None, rotation=None):
+    step = {'op': 'curve', 'points': _points(points, 'points'), 'closed': bool(_flag(closed, 'closed')),
+            'holes': _outlines(holes), 'name': (name or '').strip(), **_vectors(location, rotation, None)}
+    if steps is not None and str(steps).strip():
+        step['steps'] = read_parameters(f'steps: {steps}', 'steps')['steps']
+    return await apply_steps(scene, [step])
+
+
+@refusing
+async def curve_to_mesh(scene, object_name, operation, path=None, second=None, parameters=None, name=None):
+    return await apply_steps(scene, [{'op': 'curve_to_mesh', 'object': object_name,
+                                      'operation': choice(operation, ('EXTRUDE', 'REVOLVE', 'SWEEP', 'LOFT', 'APEX'),
+                                                          'operation'),
+                                      'path': (path or '').strip(), 'second': (second or '').strip(),
+                                      'params': read_parameters(parameters, 'parameters'),
+                                      'name': (name or '').strip()}])
+
+
+TEXTURE = {
+    'ru': 'Текстура во вход материала объекта: texture_type CHECKER (color_a, color_b, scale — клеток на единицу), '
+          'NOISE (scale, seed, color_a, color_b), IMAGE (image — вложение или путь png / jpeg / hdr / exr; wrap '
+          'repeat / clamp / mirror; filter); input — base_color (умолч.), roughness, metallic, emission_color, normal '
+          '(карта нормалей); mapping у IMAGE — UV (умолч.), XYZ, PLANAR, BOX, CYLINDRICAL, SPHERICAL, SCREEN, '
+          'DIRECTION. Остальные числа материала остаются. Градиента пока нет — шахматка или картинка.',
+    'en': 'A texture into a material input of the object: texture_type CHECKER (color_a, color_b, scale — squares '
+          'per unit), NOISE (scale, seed, color_a, color_b), IMAGE (image — an attachment or a path to png / jpeg / '
+          'hdr / exr; wrap repeat / clamp / mirror; filter); input — base_color (default), roughness, metallic, '
+          'emission_color, normal (a normal map); mapping for IMAGE — UV (default), XYZ, PLANAR, BOX, CYLINDRICAL, '
+          'SPHERICAL, SCREEN, DIRECTION. The other material numbers stay. No gradient yet — a checker or a picture.'}
+
+
+@refusing
+async def set_texture(scene, object_name, texture_type, input=None, image=None, mapping=None, parameters=None):
+    step = {'op': 'texture', 'object': object_name,
+            'texture': choice(texture_type, ('CHECKER', 'NOISE', 'IMAGE'), 'texture_type'),
+            'input': (input or 'base_color').strip(), 'mapping': (mapping or 'UV').strip(),
+            'params': read_parameters(parameters, 'parameters')}
+    if image is not None and str(image).strip():
+        chunk, _ = await file_or_attachment(image)
+        step['data'] = bytes(await chunk.read_all_async())
+    return await apply_steps(scene, [step])
+
+
 def _pose_arguments():
     return [ToolArgument('location', 'text', LOCATION_HELP, optional=True),
             ToolArgument('rotation', 'text', ROTATION_HELP, optional=True),
@@ -252,6 +354,28 @@ def tools(settings):
                     group=GROUP_OBJECTS), join_objects),
         (descriptor('separate_object', SEPARATE, [scene, ToolArgument('object_name', 'text', OBJECT_HELP)],
                     group=GROUP_OBJECTS), separate_object),
+        (descriptor('create_curve', CURVE,
+                    [scene, ToolArgument('points', 'text', {'ru': 'вершины по строке', 'en': 'vertices, one per line'}),
+                     ToolArgument('closed', 'text', flag, optional=True, default='false'),
+                     ToolArgument('holes', 'text', {'ru': 'дыры формы: контуры через пустую строку',
+                                                    'en': 'shape holes: outlines separated by an empty line'},
+                                  optional=True),
+                     ToolArgument('steps', 'text', {'ru': 'точек на кривой сегмент', 'en': 'points per curved segment'},
+                                  optional=True, default='8'),
+                     ToolArgument('name', 'text', NAME_HELP, optional=True),
+                     ToolArgument('location', 'text', LOCATION_HELP, optional=True),
+                     ToolArgument('rotation', 'text', ROTATION_HELP, optional=True)],
+                    group=GROUP_OBJECTS), create_curve),
+        (descriptor('curve_to_mesh', CURVE_TO_MESH,
+                    [scene, ToolArgument('object_name', 'text', {'ru': 'кривая', 'en': 'the curve'}),
+                     ToolArgument('operation', 'text', {'ru': 'EXTRUDE, REVOLVE, SWEEP, LOFT или APEX',
+                                                        'en': 'EXTRUDE, REVOLVE, SWEEP, LOFT or APEX'}),
+                     ToolArgument('path', 'text', {'ru': 'путь протяжки (SWEEP)', 'en': 'the sweep path (SWEEP)'},
+                                  optional=True),
+                     ToolArgument('second', 'text', {'ru': 'второе кольцо (LOFT)', 'en': 'the second ring (LOFT)'},
+                                  optional=True),
+                     _parameters(), ToolArgument('name', 'text', NAME_HELP, optional=True)],
+                    group=GROUP_OBJECTS), curve_to_mesh),
         (descriptor('set_material', MATERIAL,
                     [scene, ToolArgument('object_name', 'text', OBJECT_HELP),
                      ToolArgument('material_name', 'text', {'ru': 'имя материала', 'en': 'the material name'},
@@ -261,6 +385,18 @@ def tools(settings):
                                   default='STANDARD'),
                      _parameters()],
                     group=GROUP_LOOK), set_material),
+        (descriptor('set_texture', TEXTURE,
+                    [scene, ToolArgument('object_name', 'text', OBJECT_HELP),
+                     ToolArgument('texture_type', 'text', {'ru': 'CHECKER, NOISE или IMAGE',
+                                                           'en': 'CHECKER, NOISE or IMAGE'}),
+                     ToolArgument('input', 'text', {'ru': 'вход материала', 'en': 'the material input'},
+                                  optional=True, default='base_color'),
+                     ToolArgument('image', 'text', {'ru': 'картинка: вложение или путь',
+                                                    'en': 'the picture: an attachment or a path'}, optional=True),
+                     ToolArgument('mapping', 'text', {'ru': 'проекция картинки', 'en': 'the picture projection'},
+                                  optional=True, default='UV'),
+                     _parameters()],
+                    group=GROUP_LOOK), set_texture),
         (descriptor('set_world', WORLD,
                     [scene, ToolArgument('color', 'text', {'ru': 'цвет [r, g, b]', 'en': 'the colour [r, g, b]'},
                                          optional=True),
