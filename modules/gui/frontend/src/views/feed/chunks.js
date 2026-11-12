@@ -123,14 +123,18 @@ export function toLibMessage(m, who, calls = null) {
   const nativeCall = m.chunks.some((c) => c.kind === 'text' && c.field === 'tool_calls');
   const textCall = !whole && !nativeCall && !!(calls && calls.length);
   const callChunks = [];
+  // правка (message-edit.js): откуда наследовать мету текстам и какие чанки вызова вернуть на место
+  const edit = { count: m.chunks.length, thinkingFrom: null, textFrom: null, calls: [] };
   for (let i = 0; i < m.chunks.length; i++) {
     const c = m.chunks[i];
     if (!(c.kind === 'text' && c.thinking)) {
       const lc = toLibChunk(c, m, i);
       if (lc.type === 'text' && lc.text && !whole && (c.field === 'tool_calls' || textCall)) {
         callChunks.push({ ...lc, raw: true });     // вызов — буквально: разметкой его не читаем
+        edit.calls.push({ index: i, id: c.id || null });
         continue;
       }
+      if (c.kind === 'text' && edit.textFrom === null) edit.textFrom = i;
       if (lc.type === 'text' && lc.text) {
         const fold = whole;
         // складка закрыта всегда: служебное не «пишется» (вызов модели допишется — сообщение заменится целиком)
@@ -139,6 +143,7 @@ export function toLibMessage(m, who, calls = null) {
       chunks.push(lc);
       continue;
     }
+    if (edit.thinkingFrom === null) edit.thinkingFrom = i;
     let j = i, text = THINK_OPEN;
     while (j < m.chunks.length && m.chunks[j].kind === 'text' && m.chunks[j].thinking) text += m.chunks[j++].text || '';
     if (j < m.chunks.length || !receiving) text += THINK_CLOSE;
@@ -154,8 +159,9 @@ export function toLibMessage(m, who, calls = null) {
     nature = w.nature; name = w.name;
   } else author = m.authorKind === AUTHOR.SERVICE ? '~service' : '~none';
   return {
-    id: messageKey(m), author, nature, name, chunks, chars, editable: false,
-    meta: { slot: m.slot, sgen: m.sgen, authorKind: m.authorKind, timeUs: m.timeUs, answerTool, calls,
+    // правка — у сообщения с id ядра, которое уже дописано (пишущееся заменяется целиком — правка потерялась бы)
+    id: messageKey(m), author, nature, name, chunks, chars, editable: !!m.id && !receiving,
+    meta: { slot: m.slot, sgen: m.sgen, authorKind: m.authorKind, timeUs: m.timeUs, answerTool, calls, edit,
       group: answerTool === null ? messageGroup(m) : null, callChunks: callChunks.length ? callChunks : null },
   };
 }

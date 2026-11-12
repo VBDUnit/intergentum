@@ -43,9 +43,13 @@ export const feedTexts = defineTexts('feed', {
   writingCall: { en: 'Writing a tool call…', ru: 'Пишет вызов тула…' },
   // вложение не загрузилось: {name} — имя файла, {reason} — причина
   uploadFailed: { en: '{name} was not uploaded: {reason}.', ru: '{name} не загрузился: {reason}.' },
+  // правка сообщения не прошла (feed-view.js); {reason} — причина
+  editFailed: { en: 'The edit did not go through: {reason}.', ru: 'Правка не прошла: {reason}.' },
   // причины отказа (коды бекенда и канала команд); незнакомый код — 'reason.other' с текстом бекенда или кодом
   'reason.empty_message': { en: 'the message is empty', ru: 'сообщение пустое' },
   'reason.activity_gone': { en: 'the activity has finished', ru: 'активность уже завершилась' },
+  'reason.message_gone': { en: 'the message is no longer there', ru: 'сообщения уже нет' },
+  'reason.message_changed': { en: 'the message changed while you were editing — open it again', ru: 'сообщение изменилось, пока вы правили, — откройте заново' },
   'reason.forbidden': { en: 'not allowed for this session', ru: 'этой сессии нельзя' },
   'reason.timeout': { en: 'the backend did not answer', ru: 'бекенд не ответил' },
   'reason.upload_failed': { en: 'an attachment was not uploaded — remove it and attach again', ru: 'вложение не загрузилось — уберите его и прикрепите заново' },
