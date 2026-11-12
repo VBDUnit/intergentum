@@ -148,8 +148,9 @@ def VARIANTS(n, size):
 
 
 #: Путь без места: длина, без невидимых и управляющих, без пробела по краям (тело делает `strip()`, право — нет).
-PATH_FORM = (length(1, PATH_MAX), none_of(NS1), not_('assert: str.starts_with\nprefix: " "\n'),
-             not_('assert: str.ends_with\nsuffix: " "\n'))
+#: Одно утверждение модуля файлов `path.is_plain_text` (тот же набор символов NS1 — в коде утверждения, а не копией в
+#: каждом праве; трасса coral 12.11).
+PATH_FORM = (f'assert: path.is_plain_text\nmax_length: {PATH_MAX}\n',)
 #: Место пути — рабочая папка или виртуальный диск (асинхронные узлы модуля файлов — последними).
 PLACE = any_of('assert: path.inside\ndir: "{{global.working_dir}}"\n', 'assert: path.on_virtual\n')
 PATH = all_of(*PATH_FORM, PLACE)

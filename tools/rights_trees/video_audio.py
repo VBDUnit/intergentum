@@ -182,9 +182,11 @@ INVISIBLE = (''.join(chr(code) for code in range(0x20)) + '\x7f\x85\xa0 ' + ''
 WHERE = any_(node('path.inside', dir='{{global.working_dir}}'), node('path.on_virtual'))
 
 
-def path_form(invisible=INVISIBLE):
-    return [length(1, L.PATH_LENGTH), node('str.contains_none_of_chars', chars=invisible),
-            not_(node('str.starts_with', prefix=' ')), not_(node('str.ends_with', suffix=' '))]
+def path_form():
+    """Форма строки пути — одно утверждение модуля файлов `path.is_plain_text` (длина, без управляющих и невидимых
+    символов того же набора `INVISIBLE`, без пробела по краям; набор — в коде утверждения, а не копией в каждом праве:
+    трасса coral 12.11)."""
+    return [node('path.is_plain_text', max_length=L.PATH_LENGTH)]
 
 
 #: Путь входного файла: рабочая папка или виртуальный носитель (точки лент `/mnt/feed`, `/mnt/temp`, `/mnt/results`).
