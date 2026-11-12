@@ -28,33 +28,11 @@ tools:
           min: 1
           max: 1
           inner:
-            assert: bool.all
-            inners:
-              - assert: chunk.is_binary_with_size_in_range
-                min: 1
-                max: 1073741824
-              - assert: audio.is_content
-              - assert: bool.at_least_n
-                n: 1
-                inners:
-                  - assert: audio.duration
-                    inner:
-                      assert: num.is_finite_in_range
-                      min: 0
-                      max: 3600000
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_flac
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 402653184
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_encoded
-                        lossy: lossy
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 144000000
+            assert: audio.within_limits
+            max_seconds: 3600
+            max_bytes: 1073741824
+            max_flac_bytes: 402653184
+            max_lossy_bytes: 144000000
       path:
         constraint: |
           assert: bool.at_least_n
@@ -81,33 +59,11 @@ tools:
           min: 1
           max: 1
           inner:
-            assert: bool.all
-            inners:
-              - assert: chunk.is_binary_with_size_in_range
-                min: 1
-                max: 1073741824
-              - assert: audio.is_content
-              - assert: bool.at_least_n
-                n: 1
-                inners:
-                  - assert: audio.duration
-                    inner:
-                      assert: num.is_finite_in_range
-                      min: 0
-                      max: 3600000
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_flac
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 402653184
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_encoded
-                        lossy: lossy
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 144000000
+            assert: audio.within_limits
+            max_seconds: 3600
+            max_bytes: 1073741824
+            max_flac_bytes: 402653184
+            max_lossy_bytes: 144000000
       path:
         constraint: |
           assert: bool.at_least_n
@@ -176,33 +132,11 @@ tools:
           min: 1
           max: 1
           inner:
-            assert: bool.all
-            inners:
-              - assert: chunk.is_binary_with_size_in_range
-                min: 1
-                max: 1073741824
-              - assert: audio.is_content
-              - assert: bool.at_least_n
-                n: 1
-                inners:
-                  - assert: audio.duration
-                    inner:
-                      assert: num.is_finite_in_range
-                      min: 0
-                      max: 3600000
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_flac
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 402653184
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_encoded
-                        lossy: lossy
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 144000000
+            assert: audio.within_limits
+            max_seconds: 3600
+            max_bytes: 1073741824
+            max_flac_bytes: 402653184
+            max_lossy_bytes: 144000000
       path:
         constraint: |
           assert: bool.at_least_n
@@ -276,33 +210,11 @@ tools:
           min: 1
           max: 1
           inner:
-            assert: bool.all
-            inners:
-              - assert: chunk.is_binary_with_size_in_range
-                min: 1
-                max: 1073741824
-              - assert: audio.is_content
-              - assert: bool.at_least_n
-                n: 1
-                inners:
-                  - assert: audio.duration
-                    inner:
-                      assert: num.is_finite_in_range
-                      min: 0
-                      max: 3600000
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_flac
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 402653184
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_encoded
-                        lossy: lossy
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 144000000
+            assert: audio.within_limits
+            max_seconds: 3600
+            max_bytes: 1073741824
+            max_flac_bytes: 402653184
+            max_lossy_bytes: 144000000
       path:
         constraint: |
           assert: bool.at_least_n
@@ -387,33 +299,11 @@ tools:
           min: 2
           max: 8
           inner:
-            assert: bool.all
-            inners:
-              - assert: chunk.is_binary_with_size_in_range
-                min: 1
-                max: 268435456
-              - assert: audio.is_content
-              - assert: bool.at_least_n
-                n: 1
-                inners:
-                  - assert: audio.duration
-                    inner:
-                      assert: num.is_finite_in_range
-                      min: 0
-                      max: 600000
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_flac
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 67108864
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_encoded
-                        lossy: lossy
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 24000000
+            assert: audio.within_limits
+            max_seconds: 600
+            max_bytes: 268435456
+            max_flac_bytes: 67108864
+            max_lossy_bytes: 24000000
       path:
         constraint: |
           assert: bool.at_least_n
@@ -497,33 +387,11 @@ tools:
           min: 2
           max: 8
           inner:
-            assert: bool.all
-            inners:
-              - assert: chunk.is_binary_with_size_in_range
-                min: 1
-                max: 268435456
-              - assert: audio.is_content
-              - assert: bool.at_least_n
-                n: 1
-                inners:
-                  - assert: audio.duration
-                    inner:
-                      assert: num.is_finite_in_range
-                      min: 0
-                      max: 600000
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_flac
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 67108864
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_encoded
-                        lossy: lossy
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 24000000
+            assert: audio.within_limits
+            max_seconds: 600
+            max_bytes: 268435456
+            max_flac_bytes: 67108864
+            max_lossy_bytes: 24000000
       path:
         constraint: |
           assert: bool.at_least_n
@@ -602,33 +470,11 @@ tools:
           min: 1
           max: 1
           inner:
-            assert: bool.all
-            inners:
-              - assert: chunk.is_binary_with_size_in_range
-                min: 1
-                max: 1073741824
-              - assert: audio.is_content
-              - assert: bool.at_least_n
-                n: 1
-                inners:
-                  - assert: audio.duration
-                    inner:
-                      assert: num.is_finite_in_range
-                      min: 0
-                      max: 3600000
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_flac
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 402653184
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_encoded
-                        lossy: lossy
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 144000000
+            assert: audio.within_limits
+            max_seconds: 3600
+            max_bytes: 1073741824
+            max_flac_bytes: 402653184
+            max_lossy_bytes: 144000000
       path:
         constraint: |
           assert: bool.at_least_n
@@ -689,33 +535,11 @@ tools:
           min: 1
           max: 1
           inner:
-            assert: bool.all
-            inners:
-              - assert: chunk.is_binary_with_size_in_range
-                min: 1
-                max: 1073741824
-              - assert: audio.is_content
-              - assert: bool.at_least_n
-                n: 1
-                inners:
-                  - assert: audio.duration
-                    inner:
-                      assert: num.is_finite_in_range
-                      min: 0
-                      max: 3600000
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_flac
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 402653184
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_encoded
-                        lossy: lossy
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 144000000
+            assert: audio.within_limits
+            max_seconds: 3600
+            max_bytes: 1073741824
+            max_flac_bytes: 402653184
+            max_lossy_bytes: 144000000
       path:
         constraint: |
           assert: bool.at_least_n
@@ -895,33 +719,11 @@ tools:
           min: 1
           max: 1
           inner:
-            assert: bool.all
-            inners:
-              - assert: chunk.is_binary_with_size_in_range
-                min: 1
-                max: 1073741824
-              - assert: audio.is_content
-              - assert: bool.at_least_n
-                n: 1
-                inners:
-                  - assert: audio.duration
-                    inner:
-                      assert: num.is_finite_in_range
-                      min: 0
-                      max: 3600000
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_flac
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 402653184
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_encoded
-                        lossy: lossy
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 144000000
+            assert: audio.within_limits
+            max_seconds: 3600
+            max_bytes: 1073741824
+            max_flac_bytes: 402653184
+            max_lossy_bytes: 144000000
       path:
         constraint: |
           assert: bool.at_least_n
@@ -996,33 +798,11 @@ tools:
           min: 1
           max: 1
           inner:
-            assert: bool.all
-            inners:
-              - assert: chunk.is_binary_with_size_in_range
-                min: 1
-                max: 1073741824
-              - assert: audio.is_content
-              - assert: bool.at_least_n
-                n: 1
-                inners:
-                  - assert: audio.duration
-                    inner:
-                      assert: num.is_finite_in_range
-                      min: 0
-                      max: 3600000
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_flac
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 402653184
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_encoded
-                        lossy: lossy
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 144000000
+            assert: audio.within_limits
+            max_seconds: 3600
+            max_bytes: 1073741824
+            max_flac_bytes: 402653184
+            max_lossy_bytes: 144000000
       path:
         constraint: |
           assert: bool.at_least_n
@@ -1077,33 +857,11 @@ tools:
           min: 1
           max: 1
           inner:
-            assert: bool.all
-            inners:
-              - assert: chunk.is_binary_with_size_in_range
-                min: 1
-                max: 1073741824
-              - assert: audio.is_content
-              - assert: bool.at_least_n
-                n: 1
-                inners:
-                  - assert: audio.duration
-                    inner:
-                      assert: num.is_finite_in_range
-                      min: 0
-                      max: 3600000
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_flac
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 402653184
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_encoded
-                        lossy: lossy
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 144000000
+            assert: audio.within_limits
+            max_seconds: 3600
+            max_bytes: 1073741824
+            max_flac_bytes: 402653184
+            max_lossy_bytes: 144000000
       path:
         constraint: |
           assert: bool.at_least_n
@@ -1152,33 +910,11 @@ tools:
           min: 1
           max: 1
           inner:
-            assert: bool.all
-            inners:
-              - assert: chunk.is_binary_with_size_in_range
-                min: 1
-                max: 1073741824
-              - assert: audio.is_content
-              - assert: bool.at_least_n
-                n: 1
-                inners:
-                  - assert: audio.duration
-                    inner:
-                      assert: num.is_finite_in_range
-                      min: 0
-                      max: 3600000
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_flac
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 402653184
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_encoded
-                        lossy: lossy
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 144000000
+            assert: audio.within_limits
+            max_seconds: 3600
+            max_bytes: 1073741824
+            max_flac_bytes: 402653184
+            max_lossy_bytes: 144000000
       path:
         constraint: |
           assert: bool.at_least_n
@@ -1287,33 +1023,11 @@ tools:
           min: 1
           max: 1
           inner:
-            assert: bool.all
-            inners:
-              - assert: chunk.is_binary_with_size_in_range
-                min: 1
-                max: 1073741824
-              - assert: audio.is_content
-              - assert: bool.at_least_n
-                n: 1
-                inners:
-                  - assert: audio.duration
-                    inner:
-                      assert: num.is_finite_in_range
-                      min: 0
-                      max: 3600000
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_flac
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 402653184
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_encoded
-                        lossy: lossy
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 144000000
+            assert: audio.within_limits
+            max_seconds: 3600
+            max_bytes: 1073741824
+            max_flac_bytes: 402653184
+            max_lossy_bytes: 144000000
       path:
         constraint: |
           assert: bool.at_least_n
@@ -1340,33 +1054,11 @@ tools:
           min: 1
           max: 1
           inner:
-            assert: bool.all
-            inners:
-              - assert: chunk.is_binary_with_size_in_range
-                min: 1
-                max: 1073741824
-              - assert: audio.is_content
-              - assert: bool.at_least_n
-                n: 1
-                inners:
-                  - assert: audio.duration
-                    inner:
-                      assert: num.is_finite_in_range
-                      min: 0
-                      max: 3600000
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_flac
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 402653184
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_encoded
-                        lossy: lossy
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 144000000
+            assert: audio.within_limits
+            max_seconds: 3600
+            max_bytes: 1073741824
+            max_flac_bytes: 402653184
+            max_lossy_bytes: 144000000
       path:
         constraint: |
           assert: bool.at_least_n
@@ -1533,33 +1225,11 @@ tools:
           min: 2
           max: 2
           inner:
-            assert: bool.all
-            inners:
-              - assert: chunk.is_binary_with_size_in_range
-                min: 1
-                max: 67108864
-              - assert: audio.is_content
-              - assert: bool.at_least_n
-                n: 1
-                inners:
-                  - assert: audio.duration
-                    inner:
-                      assert: num.is_finite_in_range
-                      min: 0
-                      max: 10000
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_flac
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 67108864
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_encoded
-                        lossy: lossy
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 400000
+            assert: audio.within_limits
+            max_seconds: 10
+            max_bytes: 67108864
+            max_flac_bytes: 67108864
+            max_lossy_bytes: 400000
       path:
         constraint: |
           assert: bool.at_least_n
@@ -1660,33 +1330,11 @@ tools:
           min: 2
           max: 16
           inner:
-            assert: bool.all
-            inners:
-              - assert: chunk.is_binary_with_size_in_range
-                min: 1
-                max: 67108864
-              - assert: audio.is_content
-              - assert: bool.at_least_n
-                n: 1
-                inners:
-                  - assert: audio.duration
-                    inner:
-                      assert: num.is_finite_in_range
-                      min: 0
-                      max: 10000
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_flac
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 67108864
-                  - assert: bool.all
-                    inners:
-                      - assert: audio.is_encoded
-                        lossy: lossy
-                      - assert: chunk.size_in_range
-                        min: 1
-                        max: 400000
+            assert: audio.within_limits
+            max_seconds: 10
+            max_bytes: 67108864
+            max_flac_bytes: 67108864
+            max_lossy_bytes: 400000
       path:
         constraint: |
           assert: bool.at_least_n
