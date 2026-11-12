@@ -9,7 +9,7 @@
 камеры, материала, мира — строками `ключ: значение`. Ответ — что сделано, отчёт масок, касания изменённых тел и
 новая версия сцены. Снапшот-контракт — РЕСТАРТ."""
 from kernel.tools import ToolArgument
-from modules.graphics3d import texts
+from modules.graphics3d import state, texts
 from modules.graphics3d.lib import micro3d_masks as masks
 from modules.graphics3d.tools.common import (GROUP_OBJECTS, Refusal, choice, descriptor, file_or_attachment,
                                              refusing, vector)
@@ -74,11 +74,13 @@ MATERIAL = {
     'ru': 'Материал объекту (как Principled BSDF в Blender). type: STANDARD (base_color, metallic, roughness, ior, '
           'alpha, transmission ≥ 0.5 — стекло, emission_color, emission_strength, alpha_mode BLEND / CLIP / OPAQUE), '
           'GLASS (color, ior, roughness), SHADOW_CATCHER (только тень). Цвета — [r, g, b] или [r, g, b, a] 0–1, '
-          'линейные. Одинаковое имя материала — один цвет на разметке материалов.',
+          'линейные. Одинаковое имя материала — один цвет на разметке материалов. faces — только этим граням '
+          '(короткие имена с картинки): у объекта станет несколько материалов по граням.',
     'en': 'A material for an object (as Principled BSDF in Blender). type: STANDARD (base_color, metallic, '
           'roughness, ior, alpha, transmission ≥ 0.5 — glass, emission_color, emission_strength, alpha_mode BLEND / '
           'CLIP / OPAQUE), GLASS (color, ior, roughness), SHADOW_CATCHER (shadow only). Colours — [r, g, b] or '
-          '[r, g, b, a] 0–1, linear. The same material name — one colour on the material markup.'}
+          '[r, g, b, a] 0–1, linear. The same material name — one colour on the material markup. faces — only these '
+          'faces (short names from the picture): the object gets several materials by faces.'}
 WORLD = {
     'ru': 'Мир сцены (как World в Blender): color [r, g, b], strength, visible (виден ли фоном). Мир светит сам; '
           'без ламп рендер берёт стандартный свет.',
@@ -176,8 +178,8 @@ async def separate_object(scene, object_name):
 
 
 @refusing
-async def set_material(scene, object_name, material_name=None, type=None, parameters=None):
-    return await apply_steps(scene, [{'op': 'material', 'object': object_name,
+async def set_material(scene, object_name, material_name=None, type=None, parameters=None, faces=None):
+    return await apply_steps(scene, [{'op': 'material', 'object': object_name, 'faces': _words(faces),
                                       'material_name': (material_name or '').strip(),
                                       'type': choice(type or 'STANDARD', ('STANDARD', 'GLASS', 'SHADOW_CATCHER'),
                                                      'type'),
@@ -283,27 +285,58 @@ async def curve_to_mesh(scene, object_name, operation, path=None, second=None, p
 
 TEXTURE = {
     'ru': 'Текстура во вход материала объекта: texture_type CHECKER (color_a, color_b, scale — клеток на единицу), '
-          'NOISE (scale, seed, color_a, color_b), IMAGE (image — вложение или путь png / jpeg / hdr / exr; wrap '
-          'repeat / clamp / mirror; filter); input — base_color (умолч.), roughness, metallic, emission_color, normal '
-          '(карта нормалей); mapping у IMAGE — UV (умолч.), XYZ, PLANAR, BOX, CYLINDRICAL, SPHERICAL, SCREEN, '
-          'DIRECTION. Остальные числа материала остаются. Градиента пока нет — шахматка или картинка.',
+          'NOISE (scale, seed, color_a, color_b), GRADIENT (kind linear / radial, color_a, color_b, scale), IMAGE '
+          '(image — вложение или путь png / jpeg / hdr / exr; wrap repeat / clamp / mirror; filter); input — '
+          'base_color (умолч.), roughness, metallic, emission_color, normal (карта нормалей); mapping у IMAGE и '
+          'GRADIENT — UV (умолч.), XYZ, PLANAR, BOX, CYLINDRICAL, SPHERICAL, SCREEN, DIRECTION. Остальные числа '
+          'материала остаются.',
     'en': 'A texture into a material input of the object: texture_type CHECKER (color_a, color_b, scale — squares '
-          'per unit), NOISE (scale, seed, color_a, color_b), IMAGE (image — an attachment or a path to png / jpeg / '
-          'hdr / exr; wrap repeat / clamp / mirror; filter); input — base_color (default), roughness, metallic, '
-          'emission_color, normal (a normal map); mapping for IMAGE — UV (default), XYZ, PLANAR, BOX, CYLINDRICAL, '
-          'SPHERICAL, SCREEN, DIRECTION. The other material numbers stay. No gradient yet — a checker or a picture.'}
+          'per unit), NOISE (scale, seed, color_a, color_b), GRADIENT (kind linear / radial, color_a, color_b, '
+          'scale), IMAGE (image — an attachment or a path to png / jpeg / hdr / exr; wrap repeat / clamp / mirror; '
+          'filter); input — base_color (default), roughness, metallic, emission_color, normal (a normal map); '
+          'mapping for IMAGE and GRADIENT — UV (default), XYZ, PLANAR, BOX, CYLINDRICAL, SPHERICAL, SCREEN, '
+          'DIRECTION. The other material numbers stay.'}
 
 
 @refusing
 async def set_texture(scene, object_name, texture_type, input=None, image=None, mapping=None, parameters=None):
     step = {'op': 'texture', 'object': object_name,
-            'texture': choice(texture_type, ('CHECKER', 'NOISE', 'IMAGE'), 'texture_type'),
+            'texture': choice(texture_type, ('CHECKER', 'NOISE', 'GRADIENT', 'IMAGE'), 'texture_type'),
             'input': (input or 'base_color').strip(), 'mapping': (mapping or 'UV').strip(),
             'params': read_parameters(parameters, 'parameters')}
     if image is not None and str(image).strip():
         chunk, _ = await file_or_attachment(image)
         step['data'] = bytes(await chunk.read_all_async())
     return await apply_steps(scene, [step])
+
+
+NODES = {
+    'ru': 'Материал графом узлов (YAML) — когда пресета set_material мало. nodes: имя → {type, входы}; outputs: '
+          'surface (обязательно), emission, opacity, normal, medium → имя узла или значение. Узлы: const (value), '
+          'attr (key, table vertex / face / object, default), tex (texture: {type: checker / noise / gradient, …}), '
+          'normal_map (texture, strength), lerp (a, b, t), mul (a, b), add (a, b), component (value, index), diffuse '
+          '(color), ggx (f0, roughness), mix (a, b, w), layer (top, bottom), standard_stack (base_color, metallic, '
+          'roughness, transmission, ior), dielectric (ior, roughness, tint), medium (ior, absorption). Вход — имя '
+          'другого узла или число / [r, g, b].',
+    'en': 'A material as a node graph (YAML) — when the set_material preset is not enough. nodes: name → {type, '
+          'inputs}; outputs: surface (required), emission, opacity, normal, medium → a node name or a value. Nodes: '
+          'const (value), attr (key, table vertex / face / object, default), tex (texture: {type: checker / noise / '
+          'gradient, …}), normal_map (texture, strength), lerp (a, b, t), mul (a, b), add (a, b), component (value, '
+          'index), diffuse (color), ggx (f0, roughness), mix (a, b, w), layer (top, bottom), standard_stack '
+          '(base_color, metallic, roughness, transmission, ior), dielectric (ior, roughness, tint), medium (ior, '
+          'absorption). An input is another node name or a number / [r, g, b].'}
+
+
+@refusing
+async def set_material_nodes(scene, object_name, material_name, nodes):
+    try:
+        graph = state.CTX.kernel_load_yaml_non_atomic(nodes or '', schema='core')
+    except ValueError as error:                      # YamlError — ValueError: строка и позиция в тексте ошибки
+        raise Refusal(texts.text('bad_argument', error=f'nodes: {error}')) from None
+    if not isinstance(graph, dict):
+        raise Refusal(texts.text('bad_argument', error='nodes: a YAML mapping with nodes and outputs'))
+    return await apply_steps(scene, [{'op': 'material_nodes', 'object': object_name,
+                                      'material_name': (material_name or '').strip(), 'graph': graph}])
 
 
 def _pose_arguments():
@@ -383,12 +416,20 @@ def tools(settings):
                      ToolArgument('type', 'text', {'ru': 'STANDARD, GLASS или SHADOW_CATCHER',
                                                    'en': 'STANDARD, GLASS or SHADOW_CATCHER'}, optional=True,
                                   default='STANDARD'),
-                     _parameters()],
+                     _parameters(),
+                     ToolArgument('faces', 'text', {'ru': 'только этим граням: короткие имена через запятую',
+                                                    'en': 'only these faces: short names through commas'},
+                                  optional=True)],
                     group=GROUP_LOOK), set_material),
+        (descriptor('set_material_nodes', NODES,
+                    [scene, ToolArgument('object_name', 'text', OBJECT_HELP),
+                     ToolArgument('material_name', 'text', {'ru': 'имя материала', 'en': 'the material name'}),
+                     ToolArgument('nodes', 'text', {'ru': 'граф узлов — YAML', 'en': 'the node graph — YAML'})],
+                    group=GROUP_LOOK), set_material_nodes),
         (descriptor('set_texture', TEXTURE,
                     [scene, ToolArgument('object_name', 'text', OBJECT_HELP),
-                     ToolArgument('texture_type', 'text', {'ru': 'CHECKER, NOISE или IMAGE',
-                                                           'en': 'CHECKER, NOISE or IMAGE'}),
+                     ToolArgument('texture_type', 'text', {'ru': 'CHECKER, NOISE, GRADIENT или IMAGE',
+                                                           'en': 'CHECKER, NOISE, GRADIENT or IMAGE'}),
                      ToolArgument('input', 'text', {'ru': 'вход материала', 'en': 'the material input'},
                                   optional=True, default='base_color'),
                      ToolArgument('image', 'text', {'ru': 'картинка: вложение или путь',
