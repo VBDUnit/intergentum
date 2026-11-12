@@ -129,41 +129,54 @@ def renderer(hardware, engine=''):
     return micro3d.FastNativeAcceleratedRenderer() if hardware else micro3d.ProjectionRenderer()
 
 
+def draw(scene, parameters, observer=None):
+    """Кадр по параметрам рендера → `(картинка, кадры либы)`: камерой (по имени, иначе активной) или коллажом видов.
+    `observer(главный элемент кадра)` → наблюдатель хода либы `on_progress(доля, ход)` (у коллажа — на каждый вид по
+    очереди)."""
+    level = str(parameters['level']).upper()
+    if level not in LEVELS:
+        raise EffectorInputError(f'level is one of {", ".join(LEVELS)}; got {parameters["level"]!r}')
+    width, height = int(parameters['width']), int(parameters['height'])
+    views, camera = str(parameters['views'] or ''), str(parameters['camera'] or '')
+    markup = bool(parameters['markup'])
+    engine_name = str(parameters['engine'] or '').upper()
+    if engine_name and engine_name not in ENGINES:
+        raise EffectorInputError(f'engine is one of {", ".join(ENGINES)}; got {parameters["engine"]!r}')
+    mode = _mode(level) if markup else micro3d.RenderMode('shaded')
+    light = {'lighting': 'default'} if markup or engine_name == 'WORKBENCH' else {}
+    samples = int(parameters['samples'])
+    if samples > 1 and engine_name in ('CYCLES', 'RAYTRACE'):
+        light['samples'] = samples
+    if observer is not None:
+        light['on_progress'] = observer(mode.main)
+        light['progress_every'] = float(parameters.get('progress_every') or 0.05)
+    engine = renderer(bool(parameters['hardware']), engine_name)
+    with lib_axes(scene):
+        node = find_camera(scene, camera) if camera else (None if views else scene.active_camera())
+        if node is not None:
+            frame = engine.render(scene, node, width, height, mode=mode, **light)
+            return frame[mode.main], (frame,), 1
+        names = view_names(views, parameters['default_views'])
+        columns = 1 if len(names) == 1 else (2 if len(names) <= 4 else (3 if len(names) <= 9 else 4))
+        rows = -(-len(names) // columns)
+        side = max(64, min(width // columns, height // rows))
+        result = micro3d.render_views(scene, views=masks.view_set(names), mode=mode, width=side, height=side,
+                                      renderer=engine, columns=columns, **light)
+        return result.collage, tuple(result.frames.values()), len(names)
+
+
+def picture_bgra8(picture):
+    return picture.to_bgra8() if hasattr(picture, 'to_bgra8') else bgra_of(picture)
+
+
 class ViewportSession(Micro3dSession):
     """Сцена → тестовый рендер (`image/bgra8`): кадр камерой или коллаж видов; манифест разметки — в мете."""
 
     async def run(self, input, parameters, caught):
-        level = str(parameters['level']).upper()
-        if level not in LEVELS:
-            raise EffectorInputError(f'level is one of {", ".join(LEVELS)}; got {parameters["level"]!r}')
         scene = scene_of(await body(input), input.type_hint, parameters)
-        width, height = int(parameters['width']), int(parameters['height'])
-        views, camera = str(parameters['views'] or ''), str(parameters['camera'] or '')
-        markup = bool(parameters['markup'])
-        engine_name = str(parameters['engine'] or '').upper()
-        if engine_name and engine_name not in ENGINES:
-            raise EffectorInputError(f'engine is one of {", ".join(ENGINES)}; got {parameters["engine"]!r}')
-        mode = _mode(level) if markup else micro3d.RenderMode('shaded')
-        light = {'lighting': 'default'} if markup or engine_name == 'WORKBENCH' else {}
-        samples = int(parameters['samples'])
-        if samples > 1 and engine_name in ('CYCLES', 'RAYTRACE'):
-            light['samples'] = samples
-        engine = renderer(bool(parameters['hardware']), engine_name)
-        with lib_axes(scene):
-            node = find_camera(scene, camera) if camera else (None if views else scene.active_camera())
-            if node is not None:
-                frame = engine.render(scene, node, width, height, mode=mode, **light)
-                picture, frames = frame[mode.main], (frame,)
-            else:
-                names = view_names(views, parameters['default_views'])
-                columns = 1 if len(names) == 1 else (2 if len(names) <= 4 else (3 if len(names) <= 9 else 4))
-                rows = -(-len(names) // columns)
-                side = max(64, min(width // columns, height // rows))
-                result = micro3d.render_views(scene, views=masks.view_set(names), mode=mode, width=side,
-                                              height=side, renderer=engine, columns=columns, **light)
-                picture, frames = result.collage, tuple(result.frames.values())
-        rgba = picture.to_bgra8() if hasattr(picture, 'to_bgra8') else bgra_of(picture)
-        chunk = rawimage.bgra8_chunk(picture.width, picture.height, rgba, source_format=SOURCE_FORMAT)
+        picture, frames, _ = draw(scene, parameters)
+        chunk = rawimage.bgra8_chunk(picture.width, picture.height, picture_bgra8(picture),
+                                     source_format=SOURCE_FORMAT)
         chunk.meta.set(AREA_SEMILOCAL, MANIFEST_KEY, manifest_entries(frames))
         warnings = caught.texts()
         if warnings:

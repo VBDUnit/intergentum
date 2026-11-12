@@ -6,10 +6,11 @@
 закодированного — по шапке (длительность сжатого по кадрам — оценка по доле шапки в весе файла). Показатели по
 отсчётам (пик, частоты, тишина, дорожки) — асинхронно, анализаторами модуля в пуле (те же, что у тулов, — одна
 реализация); закодированный звук для них декодируется сам, если это разрешает `[assertions].auto_decode`."""
+from kernel.entities.chunks import TextChunk
 from kernel.rules import AssertionParameter
 from kernel.rules.kit import NOT_READY, fail, fetch
 from modules.video_audio import formats, pcm, state
-from modules.video_audio.assertions.common import RAW, chunks_of, not_a_chunk, prose, recognized
+from modules.video_audio.assertions.common import RAW, chunks_of, not_a_chunk, per_chunk, prose, recognized
 from modules.video_audio.effectors.common import head_of
 from modules.video_audio.lib import microaudio
 
@@ -189,6 +190,41 @@ def within_model_limits(argument, ctx=None):
     return True
 
 
+def within_limits(argument, max_seconds, max_bytes, max_flac_bytes, max_lossy_bytes, ctx=None):
+    """Звук в пределах тула (одно утверждение вместо дерева примитивов в каждом праве; трасса coral 12.11): бинарный,
+    от 1 до `max_bytes` байт, звук (сигнатура или сырьё с метой), и хотя бы одно из трёх: длительность по шапке — до
+    `max_seconds`; FLAC весом до `max_flac_bytes`; сжатый с потерями весом до `max_lossy_bytes`. Ветки веса нужны там,
+    где длительность синхронно по шапке не узнать (обложка в ID3 у mp3, длинные метаданные FLAC), но, как и в прежнем
+    дереве, действуют всегда: смысл — ровно дерева генератора прав (`tools/rights_trees/video_audio.py::_audio_one`,
+    `bool.at_least_n` из трёх веток), сведения — те же (`details`, `recognized`)."""
+    def test(chunk):
+        name = chunk.visible_name
+        if isinstance(chunk, TextChunk) or not 1 <= chunk.size <= max_bytes:
+            size = 0 if isinstance(chunk, TextChunk) else chunk.size
+            return fail(ctx, f'{name}: нужен бинарный чанк от 1 до {max_bytes} байт, а не {size}',
+                        f'{name}: a binary chunk of 1 to {max_bytes} bytes is needed, not {size}')
+        fmt = recognized(chunk)
+        if not (fmt == RAW or fmt is not None and fmt.hint.startswith('audio/')):
+            return fail(ctx, f'{name} — не звук', f'{name} is not audio')
+        try:
+            duration_ms = details(chunk)['duration_ms']
+        except (AudioAssertionError, microaudio.AudioError):
+            duration_ms = None                          # по шапке не узнать — решают ветки веса
+        if duration_ms is not None and duration_ms <= max_seconds * 1000:
+            return True
+        if fmt != RAW and fmt.name == 'flac' and chunk.size <= max_flac_bytes:
+            return True
+        if fmt != RAW and fmt.lossy and chunk.size <= max_lossy_bytes:
+            return True
+        if duration_ms is None:
+            return fail(ctx, f'{name}: длительность по шапке не узнать, а вес {chunk.size} байт больше предела формата',
+                        f'{name}: the length is not in the header and the weight {chunk.size} bytes is over the '
+                        f'format limit')
+        return fail(ctx, f'{name}: длительность {duration_ms / 1000:g} с больше {max_seconds} с',
+                    f'{name}: the length {duration_ms / 1000:g} s is over {max_seconds} s')
+    return per_chunk(argument, ctx, test)
+
+
 def _composite(name, body, schema, ru, en, description, awaits):
     return dict(name=name, body=body, schema=schema, sync_allowed=not awaits, awaits=awaits, description=description,
                 prose=prose(ru, en))
@@ -243,6 +279,15 @@ def assertions():
                    (P('threshold_db', 'number', -45.0), INNER),
                    'для тишины в звуке (с) верно: {inner}', 'for the silence in the audio (s): {inner}',
                    'для суммарной тишины (секунды, тише порога) верно вложенное', awaits=True),
+        dict(name='audio.within_limits', body=within_limits,
+             schema=(P('max_seconds', 'number'), P('max_bytes', 'int'), P('max_flac_bytes', 'int'),
+                     P('max_lossy_bytes', 'int')), sync_allowed=True,
+             description='звук в пределах тула: вес от 1 до max_bytes, длительность по шапке до max_seconds; не узнать '
+                         'длительность — вес FLAC до max_flac_bytes, сжатого с потерями до max_lossy_bytes',
+             prose=prose('звук: до {max_bytes} байт и до {max_seconds} с (если длительность не в шапке — FLAC до '
+                         '{max_flac_bytes} байт, с потерями до {max_lossy_bytes} байт)',
+                         'audio: up to {max_bytes} bytes and {max_seconds} s long (if the length is not in the header: '
+                         'FLAC up to {max_flac_bytes} bytes, lossy up to {max_lossy_bytes} bytes)')),
         dict(name='audio.within_model_limits', body=within_model_limits, schema=(), sync_allowed=True,
              description='над словарём политики инференса: длительность, частота, каналы и вес (у сырья — вес сырья) '
                          'в пределах model.limits.audio (пусто — умолчания [limits_audio])',

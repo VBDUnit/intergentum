@@ -182,9 +182,11 @@ INVISIBLE = (''.join(chr(code) for code in range(0x20)) + '\x7f\x85\xa0 ' + ''
 WHERE = any_(node('path.inside', dir='{{global.working_dir}}'), node('path.on_virtual'))
 
 
-def path_form(invisible=INVISIBLE):
-    return [length(1, L.PATH_LENGTH), node('str.contains_none_of_chars', chars=invisible),
-            not_(node('str.starts_with', prefix=' ')), not_(node('str.ends_with', suffix=' '))]
+def path_form():
+    """Форма строки пути — одно утверждение модуля файлов `path.is_plain_text` (длина, без управляющих и невидимых
+    символов того же набора `INVISIBLE`, без пробела по краям; набор — в коде утверждения, а не копией в каждом праве:
+    трасса coral 12.11)."""
+    return [node('path.is_plain_text', max_length=L.PATH_LENGTH)]
 
 
 #: Путь входного файла: рабочая папка или виртуальный носитель (точки лент `/mnt/feed`, `/mnt/temp`, `/mnt/results`).
@@ -211,14 +213,11 @@ def dest(extensions):
 
 
 def _audio_one(seconds, total, flac, lossy):
-    """Один звук: бинарный, звук по байтам; длительность по шапке до `seconds`. Где длительность синхронно по шапке
-    4 КиБ не узнать (обложка в ID3 у mp3, отступ и картинка в метаданных FLAC длиннее шапки — утверждение падает, и
-    узел `bool.at_least_n` решает другими ветками), — вес: FLAC — до `flac`, сжатый с потерями — до `lossy` байт. У WAV
-    шапка с размером данных — в первых байтах: его длительность узнаётся всегда."""
-    return all_(node('chunk.is_binary_with_size_in_range', min=1, max=total), node('audio.is_content'),
-                any_(node('audio.duration', inner=node('num.is_finite_in_range', min=0, max=seconds * 1000)),
-                     all_(node('audio.is_flac'), node('chunk.size_in_range', min=1, max=flac)),
-                     all_(node('audio.is_encoded', lossy='lossy'), node('chunk.size_in_range', min=1, max=lossy))))
+    """Один звук в пределах тула — одно утверждение модуля `audio.within_limits` (бинарный, звук по байтам, вес до
+    `total`; длительность по шапке до `seconds`, а где её синхронно по шапке не узнать — вес FLAC до `flac`, сжатого с
+    потерями до `lossy`). Прежде здесь было дерево из восьми узлов в каждом аудио-аргументе (трасса coral 12.11)."""
+    return node('audio.within_limits', max_seconds=seconds, max_bytes=total, max_flac_bytes=flac,
+                max_lossy_bytes=lossy)
 
 
 AUDIO = node('chunk.each_asserts', min=1, max=1,

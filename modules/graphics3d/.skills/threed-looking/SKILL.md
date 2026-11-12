@@ -26,19 +26,8 @@ tools:
         constraint: |
           assert: bool.all
           inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4096
-            - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
-            - assert: bool.not
-              inner:
-                assert: str.starts_with
-                prefix: " "
-            - assert: bool.not
-              inner:
-                assert: str.ends_with
-                suffix: " "
+            - assert: path.is_plain_text
+              max_length: 4096
             - assert: bool.at_least_n
               n: 1
               inners:
@@ -56,19 +45,8 @@ tools:
         constraint: |
           assert: bool.all
           inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4096
-            - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
-            - assert: bool.not
-              inner:
-                assert: str.starts_with
-                prefix: " "
-            - assert: bool.not
-              inner:
-                assert: str.ends_with
-                suffix: " "
+            - assert: path.is_plain_text
+              max_length: 4096
             - assert: bool.at_least_n
               n: 1
               inners:

@@ -122,8 +122,9 @@ def inside():
 
 
 def path_text():
-    return all_(length(1, PATH_CHARS), no_ctrl(),
-                not_('assert: str.starts_with\nprefix: " "'), not_('assert: str.ends_with\nsuffix: " "'), inside())
+    """Путь: форма строки — утверждение модуля файлов `path.is_plain_text` (полный набор управляющих и невидимых
+    символов; прежде здесь — только управляющие), место — рабочая папка или виртуальный носитель."""
+    return all_(f'assert: path.is_plain_text\nmax_length: {PATH_CHARS}', inside())
 
 
 def integer(lo, hi, digits):
