@@ -62,13 +62,13 @@
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "5d69a2a691217ab65faae839e953c90c"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "299ddfb3ff3ca0c4e510088da24037f6"
-"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "1987fbca4f2b6312a7f5e3da3ab3a8ae"
+"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "30d4ee1c40ab649e033d68e264848b38"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "2a367bcb7e9777766ad5a2ab687fee7c"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "a3b97bd32d9142fc370293d312bce89e"
 "docs_ru/canon/architecture/modules/architecture_module_local_db.md" = "6644c7b792c92e8690aac81991b79da2"
 "docs_ru/canon/architecture/modules/architecture_module_local_engines.md" = "5924e87caf41f285c73b2b612b3f0413"
 "docs_ru/canon/architecture/modules/architecture_module_local_models.md" = "cc13315fb51f2613bec35307439c4f05"
-"docs_ru/canon/architecture/modules/architecture_module_loop_guard.md" = "07b80328b67040eeab9769f3597e8765"
+"docs_ru/canon/architecture/modules/architecture_module_loop_guard.md" = "5deb39e6cb291c3f4b06f4d13e9e0b9d"
 "docs_ru/canon/architecture/modules/architecture_module_mail.md" = "163f5d9473d24bbf8cd888243b256cf5"
 "docs_ru/canon/architecture/modules/architecture_module_mcp_server.md" = "6c70c67bb91404aacf3d69c8ca0c70f6"
 "docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md" = "503e1ca160f23e60e77c93554a567dd2"
@@ -1231,4 +1231,9 @@ files = 158
 [[history]]
 date = "2026-11-12"
 verdict = "v26.196: инференс — остановка генерации в любой фазе (письмо GUI, решение владельца 12.11, код в main 404786c)"
+files = 158
+
+[[history]]
+date = "2026-11-12"
+verdict = "v26.197: loop_guard этап 2 (решения владельца 12.11, код в main 0a09fd49): ABORT_RETRY через inference_request_generation без NEW_SEED, потолок сверла max_drill_level, реакция situational, правило chronic, лестницы профилей по коду, устройство длинной пломбы; инференс — публичная функция inference_request_generation"
 files = 158
