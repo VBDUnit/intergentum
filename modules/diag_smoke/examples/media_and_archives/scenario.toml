@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Смоук: агент работает с видео, звуком и архивами сам — раскадровка скриптом (PyAV, OpenCV) и тулом video_storyboard,
+# кадр командой ffmpeg, монтаж звука скриптом (Pydub) и командами sox/soxi, архивы скриптом (zipfile, tarfile) и
+# командами unzip/tar. Входы — clip.mp4 и voice.flac в workdir/ сценария (кладёт тот, кто запускает: файлы двоичные).
+# Решение владельца 11.11: «чтобы видео можно было раскадровки получать» — проверить сквозным прогоном.
+name = "media_and_archives"
+title = "Video storyboards, sound editing and archives through run_python, run_shell_command and tools"
+timeout_sec = 600
+
+[root]
+kind = "agent"
+role = "worker"
+
+[expect]
+files = ["frames/f0.png", "sheet.png", "storyboard.png", "frame1.png", "cut.wav", "cut.mp3", "short.wav",
+         "media.zip", "media.tar.gz", "unpacked/cut.wav"]
+last_answer_contains = "SMOKE DONE"

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "typhon_light"
-version = "0.6.6"
-source_repo = "поставка TyphonLight 0.6.6 (21.10.2026)"
+version = "0.6.10"
+source_repo = "поставка TyphonLight 0.6.10 (12.11.2026): подача «это Python, запрещено всё, кроме»"
 source_commit = ""
 status = "ready"
 mirrors = []

@@ -55,10 +55,15 @@
 # править его будут именно как текст — читая целиком, а не выковыривая строки из функции.
 # ─────────────────────────────────────────────────────────────────────────────
 
-_ШАПКА_ШАБЛОН = """# THE LANGUAGE
+# ⚠ ПОДАЧА: агент пишет на PYTHON, и в этой среде запрещено всё,
+# кроме перечисленного. Не «небольшой язык, похожий на Python», не «в этом языке», не «в
+# отличие от Python»: из текста нельзя вывести, что перед агентом не Python. Отличия
+# подаются как ПРАВИЛА СРЕДЫ («here», «in this environment»), а не как свойства другого языка.
+_ШАПКА_ШАБЛОН = """# PYTHON IN THIS ENVIRONMENT
 
-You are writing a script in a small language. It looks like a subset of Python and behaves
-like Python where it exists at all.
+You are writing a Python script. In this environment everything is forbidden except what is
+listed below. What is listed works as you know it; where this environment has its own rule,
+the rule is stated.
 
 ## WHAT IS THERE
 
@@ -67,22 +72,25 @@ values          int, float, str, bytes, bool, none, Decimal
                 list, dict, set, tuple
 control         if / elif / else, for, while, break, continue, pass
                 ternary:  a if cond else b
+{DEL}
 operators       + - * / // % **, comparisons, and / or / not, in / not in
                 bitwise:  & | ^ ~ << >>
                 chained comparisons:  0 < x < 10
                 walrus:  if (n := len(xs)) > 3:
                 slicing:  s[1:5], s[::-1], s[::2]
 comprehensions  [f(x) for x in xs if cond], and the dict/set forms, nested
+                generator expressions too -- sum(x * x for x in xs) -- computed at once,
+                like a list
 f-strings       f"{x}", f"{x:>10}", f"{x!r}", f"{x:05d}", f"{x:,}"
-methods         every method of the built-in types, as in Python
+methods         every method of the built-in types
 ```
 
 Identifiers may be in any language, including Cyrillic.
 
 `Decimal` is exact decimal arithmetic, up to {DIGITS} significant digits: `Decimal(1) /
-Decimal(3)` gives {DIGITS} threes. Past that the last digit is rounded half to even, as in
-Python's `decimal`, so do not rely on more precision than this. Use it where float rounding
-would show; plain `float` is far cheaper."""
+Decimal(3)` gives {DIGITS} threes. Past that the last digit is rounded half to even, so do
+not rely on more precision than this. Use it where float rounding
+would show; plain `float` is far faster."""
 
 
 # ⚠ Врезка про модули стоит СРАЗУ ПОСЛЕ их перечисления и написана заметно.
@@ -96,7 +104,8 @@ would show; plain `float` is far cheaper."""
 _ВРЕЗКА_ПРО_МОДУЛИ = """> **This is the single most common thing people miss.** Without an `import` line the
 > natural conclusion — "so there are no modules" — is WRONG. The modules listed above are
 > always present, fully working: write `math.sin(x)` directly. It is not needed to import
-> them; `import math` is accepted and changes nothing. Modules not listed here do not exist."""
+> them; `import math` is accepted and changes nothing. Modules not listed here are not
+> available in this environment."""
 
 
 # ⚠ Строка `files` — ОТДЕЛЬНОЙ константой: при файлах скрипта (`script_files`) её нет, а
@@ -104,19 +113,19 @@ _ВРЕЗКА_ПРО_МОДУЛИ = """> **This is the single most common thing 
 # прогона: модель, прочитавшая «no open()», не станет открывать файл, который ей дали.
 _СТРОКА_БЕЗ_ФАЙЛОВ = "files         no open(), no paths, no file system of any kind\n"
 
-_ЧЕГО_НЕТ = """## WHAT IS NOT THERE
+_ЧЕГО_НЕТ = """## WHAT IS FORBIDDEN HERE
 
 ```
-import        of the modules above works but is not needed; other modules do not exist
-class         no classes
-lambda        blocked: a function is not a value here
+import        of the modules above works but is not needed; other modules are not available
+class         blocked
+lambda        blocked: a function cannot be passed or stored here
 try / except  blocked: any error ends the run at once, so check the condition first
 {FILES}network       none
 time          no clock, no date, no sleep
 randomness    no random module and no seed — see below
 ```
 
-### Subroutines: `def` works, with limits
+### Subroutines: `def` works, with rules
 
 ```
 def area(w, h):
@@ -129,7 +138,7 @@ def draw_row(y, count):
 area(3, 4)
 ```
 
-Think of these as **VB6 procedures, not Python functions**. What is there:
+**Functions here are plain procedures.** What is allowed:
 
 ```
 def name(a, b):    positional parameters only
@@ -149,7 +158,7 @@ x, y = size(3, 4)
 **Order does not matter: a function may call one defined below it.** Names are resolved before
 the script runs, so mutual recursion works and you never need to sort functions by call order.
 
-What is NOT there, and asking «but Python has it» does not help:
+What is forbidden in functions here:
 
 ```
 nested def         functions live only at the top level
@@ -164,17 +173,16 @@ closures           none
 **`exit(value)` ends the WHOLE script**, even from inside a function. `return` leaves only the
 current call. The difference matters.
 
-⚠ **EVERY LEVEL OF RECURSION ROUGHLY DOUBLES THE COST, even for a linear algorithm.** In
-practice this hits the ceiling around twenty levels, sooner if the body is heavy.
+⚠ **DEEP RECURSION DOES NOT WORK HERE, even for a linear algorithm.**
+Calls go only around twenty levels deep, fewer if the body is heavy:
+20 levels with a plain body, 15 with heavy nested arithmetic.
+Each further level is heavier than the one before.
 
-This is not a configured limit — it follows from the doubling. Measured here:
-20 levels with a plain body, 15 with heavy nested arithmetic in the body.
-
-When it stops, the message names the nesting depth, not the amount of work: do not go
-optimising the loops inside. **Reduce the depth.**
+When it stops, the message names the nesting depth: do not go rewriting the loops inside.
+**Reduce the depth.**
 
 **Write deep traversals as a loop with an explicit stack in a list.** Not elegant, but it
-runs; the recursive version dies before it finishes:
+runs; the recursive version stops before it finishes:
 
 ```
 stack = [root]
@@ -187,9 +195,9 @@ while stack:
 
 ### No randomness: use a sine hash
 
-⚠ **`hash()` will NOT do.** In this language `hash(5)` is `5`, and `hash("a1")`, `hash("a2")`
-come out adjacent too — the hash is deterministic and order-preserving, so consecutive inputs
-give consecutive outputs. Used as noise it produces straight rows.
+⚠ **`hash()` will NOT do.** Here `hash(5)` is `5`, and `hash("a1")`, `hash("a2")` come out
+adjacent too — in this environment the hash is deterministic and order-preserving, so
+consecutive inputs give consecutive outputs. Used as noise it produces straight rows.
 
 **Use the sine trick instead** — the classic shader one-liner, and `math` is right here:
 
@@ -224,8 +232,8 @@ for x in items:
     result.append(abs(x))
 ```
 
-⚠ This is the single most common Python habit that fails here, and the one that costs the
-most to work around. Plan for it before writing a script that sorts or transforms lists.
+⚠ This is the single most common habit that is forbidden here, and the one that takes the
+most rewriting. Plan for it before writing a script that sorts or transforms lists.
 
 ## TYPES ARE VALUES
 
@@ -233,14 +241,14 @@ most to work around. Plan for it before writing a script that sorts or transform
 type(x)                     returns a TYPE, not a string
 type(x) == int              works
 isinstance(x, int)          works
-isinstance(x, (int, str))   works -- a tuple of types, as in Python
+isinstance(x, (int, str))   works -- a tuple of types
 str(int)                    "<class 'int'>"
 int("5")                    same name, called: type and conversion are one thing
 ```
 
-Types are ordinary values: compare them, print them, put them in a variable or a list. What
-they cannot do is anything class-like -- there is no inheritance, no attributes, no way to
-make your own. `isinstance` here means exactly "the type matches", nothing more.
+Types are ordinary values: compare them, print them, put them in a variable or a list.
+Anything class-like is forbidden here -- no inheritance, no attributes, no way to make your
+own. `isinstance` here means exactly "the type matches", nothing more.
 
 **The full set of type names:**
 
@@ -259,13 +267,8 @@ decimal      the name of the decimal TYPE. A number is `Decimal("1.5")` (capital
 Both are valid values -- `x = none` assigns the type -- but if you wanted the empty value or
 an exact number, you wanted the capitalised name.
 
-**Objects from packages have types too.** `type(img)` gives the type named by the package,
-and `isinstance(img, type(other))` compares them. The name comes from the package itself, so
-it is whatever that package calls it.
-
-**Returned as the script's result, a type becomes a string with a prefix:** returning `int`
-gives `"typhon_int"`, and a package object type gives `"typhon_Image"`. The prefix keeps it
-apart from a plain `"int"` string you might have returned on purpose.
+**Package types come from their modules:** `isinstance(obj, somemodule.SomeType)`,
+`from somemodule import SomeType`. Not imported -- not defined.
 
 ### The value of a script
 
@@ -291,13 +294,13 @@ print("a", "b", sep="-", end="")
 Output appears live, while the script runs, and all of it also comes back with the result.
 `print` takes only `sep` and `end`.
 
-⚠ **PRINT SPARINGLY — the price grows with the total volume printed.** Not per call: every
-further kilobyte costs more than the previous one, so a print inside a tight loop is expensive
-in a way a print at the end of a phase is not.
+⚠ **PRINT SPARINGLY — a large total volume of output slows the whole run down.** It is the
+total that matters, not the number of calls: a print inside a tight loop weighs on the run in
+a way a print at the end of a phase does not.
 
-Measured here: printing a short line on every iteration of a 20 000-step loop makes it cost
-more than twice as much as the same loop without it. Print at phase boundaries, not on every
-step."""
+Measured here: printing a short line on every iteration of a 20 000-step loop makes the run
+more than twice as heavy as the same loop without it. Print at phase boundaries, not on
+every step."""
 
 
 # ⚠ РАЗДЕЛ WITH — всегда: `with` работает с объектами пакетов при любом флаге. Файлы в нём
@@ -305,8 +308,7 @@ step."""
 _WITH = """## WITH
 
 `with obj as name:` closes `obj` when the block is left — at its end or by `break`,
-`continue`, `return`, `exit(...)` — like `using` in C#. Several (`with a as x, b as y:`) close
-right to left. Works for package objects that have a closing method{FILES_WITH}. It catches no
+`continue`, `return`, `exit(...)`. Several (`with a as x, b as y:`) close right to left. Works for package objects that have a closing method{FILES_WITH}. It catches no
 errors: an error ends the run, and whatever is open gets closed for you."""
 
 
@@ -338,36 +340,44 @@ os.path.join  os.path.basename  os.path.dirname  os.path.splitext
 `os` is already here, no import needed.
 
 ⚠ **An error ends the run** — there is no `try`. A missing file is an error, so check first:
-`if os.path.exists(p):`. The error text is Python's: `FileNotFoundError: [Errno 2] No such
+`if os.path.exists(p):`. The error is the usual one: `FileNotFoundError: [Errno 2] No such
 file or directory: 'data.csv'`. Some places can be read but not written, or not seen at all:
 that is the folder's rule, not something to work around.
 
-Not here: `pathlib`, `shutil`, `os.walk`, `glob`, `seek`/`tell`, modes with `+`, encodings
-other than utf-8, `print(..., file=f)` — use `f.write(...)`."""
+Package methods that accept files take a file opened in binary mode (`"rb"`, `"wb"`), and
+use it only during that call.
+
+Forbidden here: `pathlib`, `shutil`, `os.walk`, `glob`, `seek`/`tell`, modes with `+`,
+encodings other than utf-8, `print(..., file=f)` — use `f.write(...)`."""
 
 
-_ЦЕНА = """## THE AMOUNT OF WORK IS LIMITED
+# 0.11.1: о пределе — то, что верно для любого размещённого запуска: время и память прогона
+# ограничены. Рецепты — как обычные советы по эффективности и правила среды.
+_ЦЕНА = """## KEEP RUNS LIGHT
 
-A run cannot go on forever: an infinite loop does not hang the machine, it is stopped.
+As on any shared server, a run here has limited time and memory: an endless loop does not
+hang anything, it is stopped. Ordinary scripts finish with plenty of room to spare.
 
-**What runs into the limit first:**
+**What makes a run heavy:**
 
-**Deep nesting.** Each level of nesting makes an operation cost more, and it grows faster than
-linearly. A flat loop is far cheaper than the same work nested five deep.
+**Deep nesting.** Work nested several levels deep grows much faster than the same work done
+flat. A flat loop is far lighter than the same work nested five deep.
 
-**Large data.** Size counts: a string of a million characters is not the same as a string of
-ten, and the difference is charged.
+**Large data.** Size matters: a string of a million characters is not a string of ten.
 
-**Stubborn repetition.** Doing the same thing over and over gets more expensive as you go.
+**Stubborn repetition.** Doing the same thing over and over gets heavier as it goes.
 
-**An error ends the run, and what was already spent is not returned.** Trying a method to see
-whether it exists costs you everything up to that point. Read the available list instead of
+**Taking from the front of a list.** `xs.pop(0)` and `xs.insert(0, x)` shift every element
+after that place, so draining a long list from the front takes time proportional to the
+square of its length. Walk it with an index, or take from the end with `xs.pop()`.
+
+**An error ends the run, and the work done before it is lost.** Trying a method to see whether
+it exists throws away everything up to that point. Read the available list instead of
 probing.
 
-⚠ **Ordinary work has room: straightforward scripts finish with plenty to spare. Do not
-micro-optimise** — what runs into the limit is depth, size and stubborn repetition, not the
-number of plain steps. Clear code with named intermediate values is cheaper than one clever
-deeply nested expression."""
+⚠ **Do not micro-optimise.** What makes a run heavy is depth, size and stubborn repetition,
+not the number of plain steps. Clear code with named intermediate values is lighter than one
+clever deeply nested expression."""
 
 
 _ОШИБКИ = """## ERRORS TELL YOU WHAT TO DO
@@ -384,7 +394,7 @@ Read them: they are written to be acted on, not just to refuse."""
 # членами, просто без пояснения. Так новый модуль виден сразу, а описание к нему можно
 # дописать потом.
 _ПОЯСНЕНИЯ_МОДУЛЕЙ = {
-    "math": "works exactly as in Python",
+    "math": "the full module",
     # ⚠ Раньше здесь стояло «behaves like Python's `re`» — преуменьшение того же рода, что было
     # с `math`: сказали меньше, чем есть. И это преуменьшение ПРО БЕЗОПАСНОСТЬ, а не про
     # полноту: атомарные группы и притяжательные кванторы — защита от катастрофического
@@ -395,13 +405,13 @@ _ПОЯСНЕНИЯ_МОДУЛЕЙ = {
     # Список ниже собран из парсера и ПРОВЕРЕН ЗАПУСКОМ, все 21 конструкция. Обещать в
     # промпте то, чего нет, хуже, чем промолчать: первое даёт потерянный прогон, второе —
     # просто менее эффективный код.
-    "tre": ("regular expressions: everything Python's `re` has, PLUS PCRE features "
-            "(see below)"),
+    "tre": ("regular expressions, used instead of `re`: everything `re` has, PLUS PCRE "
+            "features (see below)"),
 }
 
 # Раздел про PCRE — рукописный, потому что это не список имён, а рассказ о возможностях.
 # Ставится сразу после членов `tre`.
-_PCRE = """**`tre` is stronger than Python's `re`.** These all work and are worth using:
+_PCRE = """**`tre` is stronger than `re`.** These all work and are worth using:
 
 ```
 (?>...)          atomic group: no backtracking into it
@@ -410,20 +420,20 @@ a{1,3}+          possessive counted repeat
 (?(1)yes|no)     conditional: branch on whether group 1 matched
 (?R)             recurse the whole pattern
 (?1)  (?&name)   call group by number or by name
-(?P>name)        same, Python-style spelling
+(?P>name)        same, `(?P...)` spelling
 (?(DEFINE)...)   define subpatterns without matching them
 \\K              reset match start: everything before it is not part of the result
 (?i:...)         flags scoped to a group; (?-i:...) turns them off
 ```
 
 ⚠ **The first two lines are about SAFETY, not convenience.** Atomic groups and possessive
-quantifiers are the standard defence against catastrophic backtracking. This engine charges a
-GROWING price per step, so a pattern that backtracks exponentially does not merely run slow —
-it COSTS THE WHOLE RUN and the run dies.
+quantifiers are the standard defence against catastrophic backtracking. Here each further step
+of a match is heavier than the one before, so a pattern that backtracks exponentially does
+not merely run slow — it STOPS THE WHOLE RUN.
 
 If a quantifier does not need to give characters back, make it possessive. If a group does not
-need to be re-entered, make it atomic. `(?>\\w+)@` instead of `\\w+@` costs nothing extra and
-removes a whole class of failure."""
+need to be re-entered, make it atomic. `(?>\\w+)@` instead of `\\w+@` is no harder to write
+and removes a whole class of failure."""
 
 # Сколько имён в строке при перечислении. Читателю-модели удобнее плотные строки, но слишком
 # длинные ломают перенос в чужих просмотрщиках.
@@ -486,14 +496,14 @@ def _модули():
 #     exec("def f(): ...")   → объявляет f   (было «ERROR» — неправда: def есть и внутри)
 #     exit(7)                → 7          значение прогона; остаток скрипта не выполняется
 #     quit(3)                → 3          то же самое
-_НЕОЧЕВИДНЫЕ = """### `eval`, `exec` — code in this same language
+_НЕОЧЕВИДНЫЕ = """### `eval`, `exec` — under the same rules as the script
 
 ```
-eval("2 + 2")              -> 4       evaluates code IN THIS LANGUAGE, not Python
+eval("2 + 2")              -> 4       evaluates code under the same rules as the script
 eval("x * 2")              -> uses your variables
 exec("x = 5")              -> assigns to your x
 exec("def f(): return 7")  -> declares f; f() then gives 7
-eval("import json")        -> ERROR   modules not listed here do not exist inside eval either
+eval("import json")        -> ERROR   modules not listed here are not available inside eval either
 eval("getattr(x, 'y')")    -> ERROR   what is blocked outside is blocked inside too
 ```
 
@@ -502,8 +512,7 @@ They are NOT an escape hatch. Whatever is blocked outside is blocked inside.
 ### `exit(value)` — end the whole script early
 
 `return` leaves only the current call; `exit(value)` ends the WHOLE script, even from inside a
-function, and its argument becomes the script's value. In Python `exit()` terminates the
-process, so you would not reach for it — here it is the way to stop early.
+function, and its argument becomes the script's value. Here it is the way to stop early.
 
 ```
 exit(7)                       the script's value becomes 7; nothing after it runs
@@ -591,6 +600,33 @@ def файлы_в_параметрах(params):
     return флаг
 
 
+def del_в_параметрах(params):
+    """`allow_del` из параметров запуска (0.10.0); по умолчанию — True, как у запуска.
+
+    ⚠ Умолчание то же, что у `run`: описание без параметров говорит о прогоне без параметров,
+    а у такого прогона `del` есть."""
+    if params is None:
+        return True
+    if isinstance(params, dict):
+        флаг = params.get("allow_del", True)
+    else:
+        from .run_params import TyphonHeavyRunParameters
+        if not isinstance(params, TyphonHeavyRunParameters):
+            raise ValueError(
+                "params — TyphonHeavyRunParameters, словарь тех же полей или None; получено %s"
+                % type(params).__name__)
+        флаг = params.allow_del
+    if not isinstance(флаг, bool):
+        raise ValueError("allow_del — True или False, получено %r" % (флаг,))
+    return флаг
+
+
+# Строка `del` в «WHAT IS THERE» — при включённом флаге.
+_СТРОКА_DEL = ("delete          del x, del xs[i], del xs[i:j], del d[k] -- far heavier\n"
+               "                than an assignment. del removes the name only;\n"
+               "                release package objects with their closing method or `with`\n")
+
+
 def build(params=None):
     """Собрать промпт языка целиком.
 
@@ -610,6 +646,8 @@ def build(params=None):
     # Подстановка по метке, а не через `%`: в тексте есть `%` от оператора остатка и `*`
     # от кванторов, и форматная строка на них ломается.
     шапка = _ШАПКА_ШАБЛОН.replace("{DIGITS}", str(DECIMAL_MAX_DIGITS))
+    # `del` (0.10.0) — строка есть, только если флаг включён; выключен — шапка как в 0.9.x.
+    шапка = шапка.replace("{DEL}\n", _СТРОКА_DEL if del_в_параметрах(params) else "")
 
     чего_нет = _ЧЕГО_НЕТ.replace("{FILES}", "" if файлы else _СТРОКА_БЕЗ_ФАЙЛОВ)
     with_ = _WITH.replace("{FILES_WITH}", " and files from `open`" if файлы else "")

@@ -14,7 +14,7 @@ from kernel.entities.chunks import TextChunk
 from kernel.multimodal import EXECUTION_POOL_ONLY, Analyzer, Converter, Field, Schema
 from modules.documents import formats
 from modules.documents.effectors.common import (IMAGE_HINTS, OTHER_HINT, PARSE_DURATION, DocumentSession, binary,
-                                                body)
+                                                body, fonts_field)
 
 PARTS = ('content', 'tables', 'images')
 TEXT_OUTPUTS = ('text/markdown', 'text/html', 'text/csv')
@@ -59,11 +59,15 @@ class InfoSession(DocumentSession):
 def effectors(settings, normalize):
     """Паспорта: разбор по формату → анализаторы сведений."""
     common = dict(execution=EXECUTION_POOL_ONLY, max_duration=PARSE_DURATION, routable=False)
+    # Раскладка страниц зависит от шрифтов (другие метрики — другой перенос строк): число страниц и чтение по страницам
+    # обязаны раскладывать теми же шрифтами, что рисование (`[render].system_fonts`), иначе две правды о страницах —
+    # просмотрщик спрашивал третью страницу документа, которую рендер не рисовал (12.11, отчёт NVIDIA: 3 против 2).
+    fonts = fonts_field(settings.render.system_fonts)
     read = settings.read
     parameters = (Field('part', 'str', default='content'), Field('format', 'str', default=read.default_format),
                   Field('pages', 'str', default=''), Field('hidden', 'str', default=read.hidden_mode),
                   Field('with_images', 'bool', default=False), Field('table_format', 'str', default='markdown'),
-                  Field('max_images', 'int', default=settings.search.max_images))
+                  Field('max_images', 'int', default=settings.search.max_images), fonts)
     outputs = TEXT_OUTPUTS + IMAGE_HINTS + (OTHER_HINT,)
     made = [Converter(name=f'converter_{normalize(fmt.hint)}_extract', session=ExtractSession,
                       pairs=tuple((fmt.hint, output) for output in outputs), parameters=parameters, lossy=False,
@@ -71,6 +75,6 @@ def effectors(settings, normalize):
             for fmt in formats.ALL]
     for what, schema in (('info', INFO), ('pages', INT), ('format', STR), ('encrypted', BOOL)):
         made.append(Analyzer(name=f'analyzer_document_{what}', session=InfoSession, input_types=formats.ALL_HINTS,
-                             parameters=(Field('measure', 'str', default=what),), output_schema=schema, cost=100,
+                             parameters=(Field('measure', 'str', default=what), fonts), output_schema=schema, cost=100,
                              **common))
     return made

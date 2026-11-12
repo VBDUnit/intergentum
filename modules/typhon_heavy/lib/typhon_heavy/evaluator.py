@@ -96,6 +96,16 @@ def _присваиваемые_имена(тело):
             elif isinstance(узел, ast.AugAssign):
                 if isinstance(узел.target, ast.Name):
                     найденные.add(узел.target.id)
+            elif isinstance(узел, ast.Delete):
+                # `del x` в теле делает `x` локальной — как в Python: чтение после удаления —
+                # «referenced before assignment», а не тихое чтение внешней.
+                цели = list(узел.targets)
+                while цели:
+                    цель = цели.pop()
+                    if isinstance(цель, ast.Name):
+                        найденные.add(цель.id)
+                    elif isinstance(цель, (ast.Tuple, ast.List)):
+                        цели.extend(цель.elts)
             elif isinstance(узел, ast.For):
                 if isinstance(узел.target, ast.Name):
                     найденные.add(узел.target.id)
@@ -118,7 +128,7 @@ def _присваиваемые_имена(тело):
 # Имена типов, которые пишут по питоновской привычке без кавычек. Для них отказ даёт рецепт.
 # Имена типов, похожие на питоновский литерал: почти всегда имеют в виду значение, а не тип.
 _ЗНАЧЕНИЕ_ВМЕСТО_ТИПА = {
-    "none": "the empty value itself is written `None` (capital N), as in Python",
+    "none": "the empty value itself is written `None` (capital N)",
     # ⚠ «(capital D)» — не украшение, а суть рецепта.
     #
     # Без него пример `Decimal("1.5")` показывает регистр, но не НАЗЫВАЕТ его, и модель может
@@ -282,10 +292,13 @@ class Evaluator:
         # Прозвища `import` (`from math import sqrt`, `import math as m`): имя → (модуль, член
         # или None). Живут прогон, наружу не уезжают.
         self._прозвища = {}
-        # Строка «import не нужен» — одна на прогон (ТЗ 4.5).
-        self._импорт_замечен = False
+        # ⚠ 0.11.1: строки «note: import is not needed here» больше нет. Модель написала
+        # правильный `import` — заметка её сбивала.
         # Объекты, созданные хозяином на прогон, по имени типа (для модулей фасадов).
         self._созданные_объекты = {}
+        # Флаг запуска `allow_del` (0.10.0). Ставит `__run_internal`; здесь — выключен, как у
+        # разбора: вызывающий, забывший флаг, получает прежнее поведение. Нужен и `exec`/`eval`.
+        self.allow_del = False
         # Milieu — контекст, который получает каждый фасад: серотонин прогона и кортизол.
         # ТОТ ЖЕ объект для всех фасадов, иначе общий предел перестанет быть общим.
         self.milieu = milieu if milieu is not None else _milieu.Milieu(serotonin)
@@ -311,6 +324,7 @@ class Evaluator:
             ast.Break: self._exec_break, ast.Continue: self._exec_continue, ast.Pass: self._exec_pass,
             ast.With: self._exec_with,
             ast.Import: self._exec_import, ast.ImportFrom: self._exec_import_from,
+            ast.Delete: self._exec_delete,
         }
 
     # ───────── вход ─────────
@@ -378,7 +392,7 @@ class Evaluator:
                         #
                         # По-английски, как и базовое.
                         "Analysis of the run reports: nesting depth %d was reached. Each level of "
-                        "nesting roughly doubles the cost, so this is depth, not volume: "
+                        "nesting makes the work grow quickly, so this is depth, not volume: "
                         "reduce the depth — replace deep recursion with a loop and an "
                         "explicit stack" % self.depth, выгорание.position)
                 raise
@@ -461,14 +475,21 @@ class Evaluator:
         target = stmt.target
         if isinstance(target, ast.Name):           # цель вычисляется ОДИН раз
             cur = self._name(target)
-            self.names[target.id] = self._augment(base, cur, value)
+            # ⚠ 0.10.0: запись — тем же путём, что у присваивания (кадр функции или `global`).
+            # Было `self.names[...] = ...`: `x += 1` внутри функции писал во ВНЕШНЮЮ
+            # переменную, а локальная оставалась прежней — `def f(): x = 1; x += 1; return x`
+            # возвращала 1 и портила глобальный `x`.
+            self._assign_to(target, self._augment(base, cur, value))
             return None
         if isinstance(target, ast.Subscript):
             container = self.eval_node(target.value)
             if isinstance(target.index, ast.Slice):
-                raise TyphonError(ErrorKind.TYPE,
-                                  "augmented slice assignment is restricted", target.pos)
-            key = self.eval_node(target.index)     # индекс — тоже один раз (читаем и пишем по нему)
+                if type(container) is not ops._ХЭНДЛ:
+                    raise TyphonError(ErrorKind.TYPE,
+                                      "augmented slice assignment is restricted", target.pos)
+                key = ops._срез_для_объекта(*self._границы_среза(target.index))
+            else:
+                key = self._ключ_индекса(container, target.index)   # индекс — один раз
             cur = ops.get_item(self.serotonin, container, key)
             ops.set_item(self.serotonin, container, key, self._augment(base, cur, value))
             return None
@@ -485,6 +506,9 @@ class Evaluator:
 
     def _augment(self, base, cur, value):
         # выбор по СТРОКЕ оператора, не по типу значения; список-vs-нет решается внутри ops
+        if type(cur) is ops._ХЭНДЛ or type(value) is ops._ХЭНДЛ:
+            # Объект пакета: `a += b` — это `a = a + b` через протокол (0.10.0), как у чисел.
+            return ops.binary(self.serotonin, base, cur, value)
         if base == "+":
             return ops.in_place_add(self.serotonin, cur, value)
         if base == "*":
@@ -510,8 +534,13 @@ class Evaluator:
         if isinstance(target, ast.Subscript):
             container = self.eval_node(target.value)
             if isinstance(target.index, ast.Slice):
-                raise TyphonError(ErrorKind.TYPE, "slice assignment is restricted", target.pos)
-            key = self.eval_node(target.index)
+                # Объект пакета с `@typhon_setitem` получает срез (0.10.0); у списков — как было.
+                if type(container) is not ops._ХЭНДЛ:
+                    raise TyphonError(ErrorKind.TYPE, "slice assignment is restricted",
+                                      target.pos)
+                key = ops._срез_для_объекта(*self._границы_среза(target.index))
+            else:
+                key = self._ключ_индекса(container, target.index)
             ops.set_item(self.serotonin, container, key, value)
             return
         if isinstance(target, ast.Attribute):
@@ -601,7 +630,7 @@ class Evaluator:
                         #
                         # По-английски, как и базовое.
                         "Analysis of the run reports: nesting depth %d was reached. Each level of "
-                        "nesting roughly doubles the cost, so this is depth, not volume: "
+                        "nesting makes the work grow quickly, so this is depth, not volume: "
                         "reduce the depth — replace deep recursion with a loop and an "
                         "explicit stack" % self.depth, выгорание.position)
                 raise
@@ -708,50 +737,6 @@ class Evaluator:
         if self.output_sink is not None:
             self.output_sink(данные)
 
-    def emit_library_note(self, текст):
-        """Строка в вывод скрипта ОТ БИБЛИОТЕКИ (ТЗ 4.5: «import не нужен»).
-
-        ⚠ Скрипт её не оплачивает и в его объём вывода она не входит: цена печати
-        прогрессивна по накопленному объёму (`оплатить_печать`), и строка, которую скрипт не
-        писал, удорожала бы ему каждую следующую печать. Короткая и одна на прогон — поэтому
-        и бесплатна, и вне предела вывода.
-        """
-        self.output.append(текст)
-        if self.output_sink is not None:
-            self.output_sink(текст.encode("utf-8", "replace"))
-
-    def _кастомный_тип_виден(self, имя):
-        """Объявлен ли фасад с таким типом НА ЭТОМ ПРОГОНЕ.
-
-        ⚠ Источник имён ОДИН и тот же, что у промпта: `type_names_as_registered`. Заведи мы
-        второе перечисление — оно разъехалось бы, и скрипт увидел бы в промпте тип, которого
-        в языке нет, или наоборот. Ровно та болезнь, на которой я уже споткнулся при сборе
-        списка встроенных типов.
-
-        ⚠ **`allowed_types is None` здесь означает «НЕ ВИДНО НИЧЕГО», а не «видно всё».**
-
-        Это отличие от проверки при создании объектов, и оно осознанное. Там `None` — «пакеты
-        не объявлены, ограничения нет», и оно верно: старый вызов без `facade_module` должен
-        работать как раньше.
-
-        Здесь наоборот. Имя кастомного типа берётся из ГЛОБАЛЬНОГО реестра, который не
-        сбрасывается между задачами: фасад, загруженный вчерашним прогоном, остаётся
-        зарегистрированным. Верни мы «видно всё» — воркер со временем сошёлся бы к состоянию
-        «видны имена всех типов, какие когда-либо запрашивали», и правило «имя видно, если
-        фасад подключён» перестало бы что-либо значить.
-
-        Поймано тестом: после прогона с `tablefacade` имя `Таблица` было видно прогону БЕЗ
-        `facade_module` вовсе.
-        """
-        if self.type_registry is None:
-            return False
-        разрешённые = getattr(self.registry, "allowed_types", None)
-        if разрешённые is None:
-            return False
-        if имя not in разрешённые:
-            return False
-        return имя in self.type_registry.type_names_as_registered()
-
     def _собрать_функции(self, тело):
         """Разложить объявления по таблице ДО первого исполненного оператора.
 
@@ -807,7 +792,12 @@ class Evaluator:
         if _хэндлы.is_handle(значение) and self.type_registry is not None:
             метод = self.type_registry.release_name_of(значение._type_name)
             if метод is not None:
-                ops.truthiness(self.serotonin, значение, self.registry)   # мёртвый — отказ
+                # Мёртвый — отказ. Живость спрашиваем у РЕЕСТРА, не через истинность: с 0.10.0
+                # истинность объекта зовёт `@typhon_bool` фасада, а `with` его не просил.
+                if not self.registry.is_live(self.serotonin,
+                                             self.registry.номер_своего(значение)):
+                    raise TyphonError(ErrorKind.TYPE, "stale reference", None,
+                                      debug="недействительный хэндл (нет в реестре прогона)")
                 return lambda: _вызовы.вызвать_метод(
                     self.serotonin, self.registry, self.type_registry, значение, метод, [], {})
         raise TyphonError(
@@ -872,23 +862,11 @@ class Evaluator:
         from .values import DANGER_imports as _импорт
         return _импорт.модули_фасадов(self)
 
-    def _отметить_импорт(self, имя):
-        """Одна строка «import не нужен» в вывод скрипта на прогон (ТЗ 4.5). Не оплачивается
-        скриптом: её пишет библиотека."""
-        if self._импорт_замечен:
-            return
-        self._импорт_замечен = True
-        if len(имя) > 64:
-            имя = имя[:64] + "..."
-        self.emit_library_note(
-            "note: import is not needed here; %s is already available\n" % имя)
-
     def _exec_import(self, node):
         from .values import DANGER_imports as _импорт
         модули = self._модули_прогона()
         for полное, прозвище in node.names:
             значение = _импорт.найти_модуль(self, модули, полное, node.pos)
-            self._отметить_импорт(полное)
             if прозвище is not None:
                 self._связать_имя(прозвище, значение)
                 continue
@@ -919,7 +897,6 @@ class Evaluator:
         модуль = _импорт.найти_модуль(self, модули, node.module, node.pos)
         if node.names and node.names[0][0] == "*":
             _импорт.отказ_звёздочке(self, модуль, node.module, node.pos)
-        self._отметить_импорт(node.module)
         for имя, прозвище in node.names:
             вид, что = _импорт.член_модуля(self, модуль, node.module, имя, node.pos)
             куда = прозвище if прозвище is not None else имя
@@ -949,6 +926,69 @@ class Evaluator:
         for имя in node.names:
             self._globals.add(имя)
         return None
+
+    # ───────── del (0.10.0, флаг `allow_del`) ─────────
+
+    def _exec_delete(self, node):
+        """`del a, b[i], c.x` — слева направо, как в Python. Цена — `ops.ЦЕНА_DEL` за каждую
+        цель плюс работа (см. `DANGER_ops`). Без флага сюда не попасть: разбор даёт отказ."""
+        for цель in node.targets:
+            self._удалить(цель)
+        return None
+
+    def _удалить(self, цель):
+        if isinstance(цель, ast.Name):
+            self._удалить_имя(цель)
+            return
+        if isinstance(цель, ast.Subscript):
+            контейнер = self.eval_node(цель.value)               # сначала контейнер, как в Python
+            индекс = цель.index
+            if isinstance(индекс, ast.Slice):
+                начало = None if индекс.lower is None else self.eval_node(индекс.lower)
+                конец = None if индекс.upper is None else self.eval_node(индекс.upper)
+                шаг = None if индекс.step is None else self.eval_node(индекс.step)
+                ops.del_slice(self.serotonin, контейнер, начало, конец, шаг)
+                return
+            ops.del_item(self.serotonin, контейнер, self._ключ_индекса(контейнер, индекс))
+            return
+        if isinstance(цель, ast.Attribute):
+            ops.delete_member(self.serotonin, self.eval_node(цель.value), цель.attr,
+                              self.registry, self.type_registry)
+            return
+        if isinstance(цель, (ast.Tuple, ast.List)):
+            for элемент in цель.elts:                            # `del (a, b)` — по одной
+                self._удалить(элемент)
+            return
+        raise TyphonError(ErrorKind.INTERNAL,
+                          "internal error: cannot delete %s" % type(цель).__name__, цель.pos)
+
+    def _удалить_имя(self, узел):
+        """`del имя`. Как в Python: внутри функции имя ЛОКАЛЬНОЕ (если не `global`), даже когда
+        снаружи есть такое же; удаляется привязка, а не объект — объект пакета остаётся жить
+        до конца прогона (его освобождает `release`/`with`, а не `del`)."""
+        имя = узел.id
+        self.serotonin.stress(ops.ЦЕНА_DEL)                       # пол: удаление
+        self.serotonin.stress(len(имя))                           # имя — из исходника
+        if self._frame is not None and имя not in self._globals:
+            if имя in self._frame:
+                del self._frame[имя]
+                return
+            raise TyphonError(
+                ErrorKind.NAME,
+                "local variable %r referenced before assignment; declare 'global %s' "
+                "to delete the outer one" % (имя, имя), узел.pos)
+        # ⚠ Порядок — как у чтения (`_name`): функция первой. Иначе `del f` при переменной и
+        # функции с одним именем снял бы не то, что видит чтение.
+        if имя in self.functions:
+            del self.functions[имя]
+            return
+        if имя in self.names:
+            del self.names[имя]
+            return
+        if имя in self._прозвища:                                 # `from math import sqrt`
+            del self._прозвища[имя]
+            return
+        _имя_не_найдено(имя, узел.pos)
 
     def _вызвать_функцию(self, объявление, аргументы, pos):
         """Вызвать подпрограмму. Возвращает её значение.
@@ -1070,24 +1110,9 @@ class Evaluator:
             self.serotonin.stress(len(node.id))
             return _типы.тип_по_имени(node.id)
 
-        # ⚠ ИМЯ КАСТОМНОГО ТИПА — тоже значение, если фасад подключён НА ЭТОТ ПРОГОН.
-        #
-        # Правило: «если `Таблица` — это тип, то есть фасад, который его объявил, подключён, —
-        # такая штука должна работать по определению. А если фасада с таким типом нет — не
-        # должна».
-        #
-        # Это ровно та же видимость, что уже сделана для СОЗДАНИЯ объектов: тип виден, если
-        # объявлен на прогоне. Механизм был, я не распространил его на имена — и в языке,
-        # ради кастомных типов созданном, при задаче «сделать тип значением» их пропустил.
-        #
-        # ⚠ Проверяется по `allowed_types` на реестре экземпляров, а не по глобальному реестру
-        # типов: иначе имя, однажды загруженное в воркер, осталось бы видимым навсегда, и
-        # видимость перестала бы быть видимостью.
-        if self._кастомный_тип_виден(node.id):
-            from .values import DANGER_types as _типы
-            self.serotonin.stress(1)
-            self.serotonin.stress(len(node.id))
-            return _типы.тип_пакета(node.id)
+        # ⚠ 0.11.0: ГОЛОГО ИМЕНИ ТИПА ПАКЕТА НЕТ. Тип пакета берётся оттуда, откуда в Python:
+        # `Image.Image`, `from openpyxl.styles import Font` (`TYPHON_EXPORTS` модуля фасада).
+        # `Font` без импорта — `name 'Font' is not defined`, как в Python.
 
         # ⚠ ВСТРОЙКА БЕЗ СКОБОК: имя существует, но значением не является.
         #
@@ -1137,7 +1162,7 @@ class Evaluator:
                 ErrorKind.PYTHON_MISMATCH,
                 # ⚠ Текст взят у соседей ЦЕЛИКОМ, не усреднён: кто-то должен быть
                 # источником, иначе при каждой правке будем сводить заново.
-                "`%s` is not a name here: Python spells it `%s` (capital letter). %s"
+                "name '%s' is not defined: the constant is spelled `%s` (capital letter). %s"
                 % (node.id, замена, _ПРИПИСКА), node.pos, mismatch="literal-case")
         _имя_не_найдено(node.id, node.pos)
 
@@ -1149,7 +1174,8 @@ class Evaluator:
         func = _BINOPS.get(node.op)
         if func is None:
             raise TyphonError(ErrorKind.INTERNAL, "internal error: unknown operator %r" % node.op, node.pos)
-        return func(self.serotonin, left, right)
+        # Через `ops.binary`: объект пакета с любой стороны — протокол объекта (0.10.0).
+        return ops.binary(self.serotonin, node.op, left, right)
 
     def _unaryop(self, node):
         x = self.eval_node(node.operand)
@@ -1235,12 +1261,42 @@ class Evaluator:
         container = self.eval_node(node.value)
         index = node.index
         if isinstance(index, ast.Slice):
-            start = self.eval_node(index.lower) if index.lower is not None else None
-            stop = self.eval_node(index.upper) if index.upper is not None else None
-            step = self.eval_node(index.step) if index.step is not None else None
+            start, stop, step = self._границы_среза(index)
             return ops.get_slice(self.serotonin, container, start, stop, step)
-        key = self.eval_node(index)
+        key = self._ключ_индекса(container, index)
         return ops.get_item(self.serotonin, container, key)
+
+    def _границы_среза(self, index):
+        start = self.eval_node(index.lower) if index.lower is not None else None
+        stop = self.eval_node(index.upper) if index.upper is not None else None
+        step = self.eval_node(index.step) if index.step is not None else None
+        return start, stop, step
+
+    def _ключ_индекса(self, container, index):
+        """Ключ индекса — кроме одиночного среза (у того свой путь).
+
+        ⚠ 0.10.0: кортеж со срезами (`img[0:10, 5:20]`) законен только у объекта пакета — он
+        получает кортеж питоновских `slice`. У значений языка — тексты Python: список не
+        индексируется кортежем, словарю срез не ключ."""
+        if not (isinstance(index, ast.Tuple)
+                and any(isinstance(э, ast.Slice) for э in index.elts)):
+            return self.eval_node(index)
+        части = []
+        for э in index.elts:
+            if isinstance(э, ast.Slice):
+                части.append(ops._срез_для_объекта(*self._границы_среза(э)))
+            else:
+                части.append(self.eval_node(э))
+        if type(container) is ops._ХЭНДЛ:
+            self.serotonin.stress(1)
+            return tuple(части)
+        if isinstance(container, (list, tuple, str, bytes)):
+            raise TyphonError(ErrorKind.TYPE, "%s indices must be integers or slices, not "
+                              "tuple" % ops.type_name(container), index.pos)
+        if ops.type_name(container) == "dict":
+            raise TyphonError(ErrorKind.TYPE, "unhashable type: 'slice'", index.pos)
+        raise TyphonError(ErrorKind.TYPE, "'%s' object is not subscriptable"
+                          % ops.type_name(container), index.pos)
 
     def _attribute(self, node):
         # чтение члена value.attr — по белому списку типа (см. resolve_member_read). Значение слева
@@ -1261,8 +1317,26 @@ class Evaluator:
             return self._call_named(func, node.args, node.keywords)
         # любой другой вызываемый (например, (выражение)(...)) — вычислим и сообщим, что не зовётся
         value = self.eval_node(func)
-        raise TyphonError(ErrorKind.TYPE,
-                          "'%s' object is not callable" % ops.type_name(value), node.pos)
+        return self._вызвать_значение(value, node.args, node.keywords, node.pos)
+
+    def _вызвать_значение(self, value, arg_nodes, kw_nodes, pos):
+        """Вызов ЗНАЧЕНИЯ. Зовётся только тип пакета (0.11.0): `Font(bold=True)` после
+        `from openpyxl.styles import Font` — как класс в Python (`@typhon_constructor`). Всё
+        прочее — `'X' object is not callable`."""
+        from .values import DANGER_types as _типы
+        ключ = _типы.ключ_пакета(value) if _типы.это_тип(value) else None
+        if ключ is None:
+            raise TyphonError(ErrorKind.TYPE,
+                              "'%s' object is not callable" % ops.type_name(value), pos)
+        args = [self.eval_node(a) for a in arg_nodes]
+        kwargs = {}
+        for kw in kw_nodes:
+            kwargs[kw.arg] = self.eval_node(kw.value)
+        self.serotonin.stress(len(args))                # два слагаемых — два списания
+        self.serotonin.stress(len(kwargs))
+        from .values import DANGER_calls as _вызовы
+        return _вызовы.вызвать_тип(self.serotonin, self.registry, self.type_registry, ключ,
+                                   args, kwargs)
 
     def _call_method(self, attr_node, arg_nodes, kw_nodes):
         # x.метод(...) — порядок как в Python: объект, разрешение метода, потом аргументы (позиционные,
@@ -1315,28 +1389,10 @@ class Evaluator:
             return self._вызвать_функцию(self.functions[name], аргументы, name_node.pos)
         if self._frame is not None and name in self._frame:
             значение = self._frame[name]
-            raise TyphonError(ErrorKind.TYPE,
-                              "'%s' object is not callable" % ops.type_name(значение),
-                              name_node.pos)
+            return self._вызвать_значение(значение, arg_nodes, kw_nodes, name_node.pos)
         if name in self.names:
-            value = self.names[name]
-            raise TyphonError(ErrorKind.TYPE,
-                              "'%s' object is not callable" % ops.type_name(value), name_node.pos)
-        # ⚠ КАСТОМНЫЙ ТИП — НЕ КОНСТРУКТОР, и отказ обязан это объяснить.
-        #
-        # Отличие от встроенных: `int("5")` работает, потому что `int` — и тип, и
-        # преобразование. `Таблица(...)` создавать экземпляр не должна — объекты пакетов
-        # создаёт ХОСТ через `create`, а не скрипт: за ними живые ресурсы воркера, и плодить
-        # их скрипт не вправе.
-        #
-        # Прежний текст говорил «функция 'Таблица' не определена» — неверно вдвойне: имя
-        # определено, просто не вызывается, и автор не узнаёт, откуда берутся экземпляры.
-        if self._кастомный_тип_виден(name):
-            raise TyphonError(
-                ErrorKind.TYPE,
-                "`%s` is a type, not a constructor: scripts do not create package objects. "
-                "Objects of this type are provided ready-made -- use the one you were "
-                "given. %s" % (name, _ПРИПИСКА), name_node.pos)
+            return self._вызвать_значение(self.names[name], arg_nodes, kw_nodes,
+                                          name_node.pos)
         # ⚠ ПРОЗВИЩЕ ФУНКЦИИ МОДУЛЯ: `sqrt(2)` после `from math import sqrt` значит ровно
         # `math.sqrt(2)` — тот же путь разрешения метода, та же цена.
         прозвище = self._прозвища.get(name)
@@ -1737,6 +1793,8 @@ def __run_internal(source, serotonin, inputs=None, creates=None, options=None,
     # ⚠ Куда лить печать по ходу. Ставит воркер (у него есть stderr); при внутрипроцессном
     # прогоне None — тогда вывод только копится в результате.
     ev.output_sink = output_sink
+    # `del` (0.10.0): по умолчанию ВКЛЮЧЁН — решение пользователя; выключается флагом запуска.
+    ev.allow_del = options.get("allow_del", True)
     # ⚠ Файлы скрипта: None, когда флаг `script_files` выключен или файловой системы у
     # прогона нет. Тогда `open` и `os` для скрипта не существуют (прежний отказ).
     if sfs_скрипта is not None:
@@ -1744,6 +1802,10 @@ def __run_internal(source, serotonin, inputs=None, creates=None, options=None,
         ev.script_fs = _файлы.ФайлыПрогона(sfs_скрипта, options.get("fs_base"))
     else:
         ev.script_fs = None
+    # Протокол объекта (0.10.0): операциям языка нужны реестры прогона, когда операнд —
+    # объект пакета. Кладутся в контекст ВПЛОТНУЮ к `try`, снимаются в его `finally`.
+    from .values import DANGER_protocol as _протокол
+    жетон_протокола = _протокол.установить(ev.registry, ev.type_registry, milieu)
     try:
         # ⚠ Два выданных прогону фасада, заявивших один модуль Python, — ошибка настройки
         # хоста: неясно, чей `Image` найдёт `from PIL import Image`. До старта скрипта.
@@ -1780,7 +1842,7 @@ def __run_internal(source, serotonin, inputs=None, creates=None, options=None,
         # Повторный вызов внутри прогона игнорируется самим `set_run_salt` — здесь только
         # точка входа.
         ev.registry.set_run_salt(source)
-        module = parse(serotonin, tokenize(serotonin, source))
+        module = parse(serotonin, tokenize(serotonin, source), allow_del=ev.allow_del)
         value = ev.run(module)
         # ⚠ Реестр экземпляров передаётся ЯВНО: в языке объект пакета представлен ХЭНДЛОМ, а
         # не самим объектом, и без реестра развернуть его не во что. Первая версия проверяла
@@ -1837,5 +1899,8 @@ def __run_internal(source, serotonin, inputs=None, creates=None, options=None,
         # даже на выгоревшем серотонине, и закрытие само исключений наружу не бросает.
         if ev.script_fs is not None:
             ev.script_fs.закрыть_всё()
+        # Реестры прогона уходят из контекста протокола — последними: снос выше ещё мог
+        # печатать или сравнивать объекты.
+        _протокол.снять(жетон_протокола)
         # Соль — поле реестра прогона и уходит вместе с ним: забывать её отдельно не нужно,
         # унаследовать её следующему прогону не от кого.

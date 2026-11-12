@@ -34,12 +34,15 @@ ROOT = '/'
 
 
 class PathsError(ValueError):
-    """Аргумент `paths` не разобран или набор не собрался; `line` — строка агента, `reason` — причина."""
+    """Аргумент `paths` не разобран или набор не собрался; `line` — строка агента, `reason` — причина; `builtin` —
+    ленточная точка (`/mnt/…`), которую агент перечислил сам, а она открыта всегда, со своим доступом `builtin_mode`."""
 
-    def __init__(self, line=None, reason=None):
-        super().__init__(line or reason)
+    def __init__(self, line=None, reason=None, builtin=None, builtin_mode=None):
+        super().__init__(line or reason or builtin)
         self.line = line
         self.reason = reason
+        self.builtin = builtin
+        self.builtin_mode = builtin_mode
 
 
 def working_dir():
@@ -89,7 +92,15 @@ def rules_for(paths_text):
     правил нет: ядро ФС скрипту не подключается."""
     base_dir = working_dir()
     declared = _declared(paths_text, base_dir)
-    rules = (list(MOUNT_RULES) if mounts_available() else []) + font_rule(declared) + declared
+    mounts = mounts_available()
+    if mounts:
+        builtin = dict(MOUNT_RULES)
+        for path, _mode in declared:
+            if path in builtin:
+                # Точка открыта всегда, её имя общесистемное и не переопределяется (арх §7, `additionalmessages` п. 2):
+                # агенту — «не перечисляй её», а не «путь указан дважды» (он указал его один раз).
+                raise PathsError(builtin=path, builtin_mode=builtin[path])
+    rules = (list(MOUNT_RULES) if mounts else []) + font_rule(declared) + declared
     if not rules:
         return None, base_dir or ROOT
     seen = set()

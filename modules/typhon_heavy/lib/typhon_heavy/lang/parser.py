@@ -77,8 +77,10 @@ _ИМЯ_БИТ = 12
 #
 # Перечисления того, чего нет, здесь НЕТ намеренно: оно раздуло бы приписку и утопило
 # частность, ради которой отказ пришёл.
-ПРИПИСКА = ("Only what is listed in the language prompt is allowed here. Everything else is "
-            "blocked, including Python features you may remember.")
+# ⚠ Правило среды, а не признание «это не Python»: агент пишет
+# на Python, и здесь разрешено только перечисленное.
+ПРИПИСКА = ("Only what is listed in your instructions is allowed here; everything else is "
+            "blocked in this environment.")
 
 
 def _отказ(текст):
@@ -178,10 +180,6 @@ _ДЕКОРАТОР = _отказ(
     "instead. There is also no matrix multiplication operator -- `@` between values does "
     "not work either.")
 
-_ELSE_У_ЦИКЛА = ("у циклов нет ветки else: в Python она срабатывает, когда цикл дошёл до "
-                 "конца без break, и здесь такой формы нет. Заведите признак: поставьте "
-                 "перед циклом `дошли = True`, в ветке с break — `дошли = False`, а после "
-                 "цикла проверьте его через `if`")
 
 # Имена-ключевые слова, которые могут ЗАКОННО стоять сразу после имени внутри выражения
 # (`x if c else y`, `k in d`, `a and b`). Если следом идёт одно из них — перед нами обычное имя,
@@ -225,9 +223,15 @@ _SIMPLE_ESCAPES = {
 }
 
 
-def parse(serotonin, tokens):
-    """Разобрать список токенов в дерево (Module). При запредельной вложенности — чистая ошибка."""
+def parse(serotonin, tokens, allow_del=False):
+    """Разобрать список токенов в дерево (Module). При запредельной вложенности — чистая ошибка.
+
+    `allow_del` (0.10.0) — флаг запуска: с ним `del` разбирается в `ast.Delete`, без него —
+    прежний отказ, побайтно как в 0.9.x. По умолчанию ВЫКЛЮЧЕН именно здесь: разбор не знает
+    параметров прогона, и вызывающий, забывший флаг, получит старое поведение, а не новое.
+    """
     p = _Parser(serotonin, tokens)
+    p._allow_del = allow_del
     try:
         return p.parse_module()
     except RecursionError:
@@ -246,6 +250,8 @@ class _Parser:
         self.depth = 0
         # Уровень вложенности объявлений: `def` разрешён только когда он ноль.
         self._уровень_функции = 0
+        # `del` разрешён флагом запуска (ставит `parse`); по умолчанию — прежний отказ.
+        self._allow_del = False
 
     # ───────── навигация по токенам ─────────
 
@@ -374,7 +380,7 @@ class _Parser:
             # которого пишущий не писал.
             if out and isinstance(out[-1], (ast.While, ast.For)) and self._at_name("else"):
                 self._error(_отказ(
-                    "The `else` branch of a loop is blocked here. In Python it runs when the loop ends "
+                    "The `else` branch of a loop is blocked here. It runs when the loop ends "
                     "without `break` — write the same thing with a flag variable set before "
                     "the loop and cleared inside it."), mismatch="loop-else")
             self._error("'%s' without a matching 'if'" % self._cur().value)
@@ -410,6 +416,10 @@ class _Parser:
                     break
                 self._advance()
             return self._new(ast.Global, имена, pos=p)
+        # ⚠ `del` — только с флагом запуска `allow_del`. Без него слово остаётся обычным
+        # именем, и отказ даёт словарь отсутствующих конструкций — побайтно как в 0.9.x.
+        if self._allow_del and self._at_name("del"):
+            return self._parse_del()
         if self._at_name("break"):
             p = self._advance().position; return self._new(ast.Break, pos=p)
         if self._at_name("continue"):
@@ -427,6 +437,46 @@ class _Parser:
                                           and self._peek(1).value in (".", "..."))):
             return self._parse_from()
         return self._parse_expr_or_assign()
+
+    # ───────── del ─────────
+
+    def _parse_del(self):
+        """`del цель, цель2[,]` — грамматика Python: имя, `x[i]`, `x[a:b]`, `x.attr`, и они же в
+        скобках `(a, b)` / `[a, b]`. Прочее — тексты Python: «cannot delete function call»,
+        «cannot delete literal», «cannot delete expression», «cannot delete starred»."""
+        p = self._advance().position
+        if (self._at_type(Tok.NEWLINE) or self._at_type(Tok.ENDMARKER)
+                or self._at_op(";") or self._at_op("=")):
+            self._error("invalid syntax: `del` needs a target, e.g. `del x` or `del d[k]`", p)
+        цели = []
+        while True:
+            цель = self._parse_star_or_expr()
+            self._check_del_target(цель)
+            цели.append(цель)
+            if not self._at_op(","):
+                break
+            self._advance()
+            if (self._at_type(Tok.NEWLINE) or self._at_type(Tok.ENDMARKER)
+                    or self._at_op(";")):
+                break                                    # `del a, b,` — висячая запятая законна
+        return self._new(ast.Delete, цели, pos=p)
+
+    def _check_del_target(self, node):
+        if isinstance(node, (ast.Name, ast.Subscript, ast.Attribute)):
+            return
+        if isinstance(node, (ast.Tuple, ast.List)):
+            for e in node.elts:
+                self._check_del_target(e)
+            return
+        if isinstance(node, ast.Starred):
+            что = "starred"
+        elif isinstance(node, ast.Call):
+            что = "function call"
+        elif isinstance(node, (ast.Num, ast.Str, ast.Bytes, ast.Const, ast.FString)):
+            что = "literal"
+        else:
+            что = "expression"
+        self._error("cannot delete %s" % что, node.pos)
 
     # ───────── import ─────────
 
@@ -944,16 +994,16 @@ class _Parser:
         seen = set()
         if not self._at_op(")"):
             self._parse_call_arg(args, keywords, seen)
-            # ⚠ ГЕНЕРАТОРНОЕ ВЫРАЖЕНИЕ ловится ЗДЕСЬ, отдельно.
+            # ⚠ ГЕНЕРАТОРНОЕ ВЫРАЖЕНИЕ — `sum(x*x for x in xs)` (0.11.1).
             #
-            # Иначе отказ звучит «ожидалось `)`» — верно по букве и бесполезно по смыслу:
-            # автор идёт искать пропущенную скобку, которой нет. Соседи назвали это худшим из
-            # четырёх своих случаев, и на моём дереве было ровно то же.
-            if self._генератор_ли():
-                self._error(_отказ(
-                    "Generator expressions are blocked here: `f(x for x in xs)` has no "
-                    "equivalent here. Build a list first -- `f([x for x in xs])` -- list "
-                    "comprehensions do work."), mismatch="genexpr")
+            # Модели пишут его постоянно (`sum`, `any`, `all`, `max`, `"".join`). Вычисляется
+            # СРАЗУ, как список: цена та же, что у `[x for x in xs]`, ленивости нет. Как в
+            # Python, без своих скобок оно — единственный аргумент вызова.
+            if self._генератор_ли() and args and not keywords:
+                gens = self._parse_comp_clauses()
+                args[-1] = self._new(ast.ListComp, args[-1], gens, pos=args[-1].pos)
+                if self._at_op(",") or len(args) > 1:
+                    self._error("Generator expression must be parenthesized")
             while self._at_op(","):
                 self._advance()
                 if self._at_op(")"):
@@ -990,27 +1040,38 @@ class _Parser:
         return self._new(ast.Subscript, value, index, pos=value.pos)
 
     def _parse_subscript_content(self):
+        """Индекс: выражение, срез, или кортеж из них — `a[1, 2]`, `img[0:10, 5:20]`.
+
+        ⚠ 0.10.0: срезы ВНУТРИ кортежа — только здесь, в скобках индекса (как в Python). Для
+        значений языка такой кортеж — отказ при исполнении; объект пакета получает кортеж
+        питоновских `slice` (протокол объекта)."""
+        p = self._cur().position
+        первый = self._parse_subscript_element()
+        if not self._at_op(","):
+            return первый
+        elts = [первый]                              # кортеж-индекс: a[1, 2]
+        while self._at_op(","):
+            self._advance()
+            if self._at_op("]"):
+                break
+            elts.append(self._parse_subscript_element())
+        return self._new(ast.Tuple, elts, pos=p)
+
+    def _parse_subscript_element(self):
+        """Одно звено индекса: выражение или срез `a:b:c`."""
         p = self._cur().position
         lower = None
         if not self._at_op(":"):
             lower = self.parse_expr()
-            if self._at_op(","):                     # кортеж-индекс: a[1, 2]
-                elts = [lower]
-                while self._at_op(","):
-                    self._advance()
-                    if self._at_op("]"):
-                        break
-                    elts.append(self.parse_expr())
-                return self._new(ast.Tuple, elts, pos=p)
         if self._at_op(":"):                         # срез
             self._advance()
             upper = None
-            if not self._at_op(":") and not self._at_op("]"):
+            if not self._at_op(":") and not self._at_op("]") and not self._at_op(","):
                 upper = self.parse_expr()
             step = None
             if self._at_op(":"):
                 self._advance()
-                if not self._at_op("]"):
+                if not self._at_op("]") and not self._at_op(","):
                     step = self.parse_expr()
             return self._new(ast.Slice, lower, upper, step, pos=p)
         return lower
@@ -1047,6 +1108,10 @@ class _Parser:
                 self._advance(); return self._new(ast.Const, None, pos=t.position)
             if t.value in KEYWORDS:
                 self._error("invalid syntax: unexpected keyword '%s'" % t.value, t.position)
+            if t.value == "del" and self._allow_del:
+                # С флагом `del` есть — но как инструкция, не как часть выражения.
+                self._error("invalid syntax: `del` is a statement: write it on its own line, "
+                            "e.g. `del d[k]`", t.position)
             запись = _ABSENT_CONSTRUCTS.get(t.value)
             if запись is not None and self._looks_like_construct():
                 текст, ключ = запись
@@ -1084,6 +1149,12 @@ class _Parser:
         if self._at_op(")"):
             self._advance(); return self._new(ast.Tuple, [], pos=p)
         first = self.parse_expr()
+        if self._генератор_ли():
+            # 0.11.1: `(x for x in xs)` — генераторное выражение, вычисляется СРАЗУ, как
+            # список: цена та же, что у `[x for x in xs]`, ленивости нет.
+            gens = self._parse_comp_clauses()
+            self._expect_op(")")
+            return self._new(ast.ListComp, first, gens, pos=p)
         if self._at_op(","):
             elts = [first]
             while self._at_op(","):
@@ -1348,6 +1419,7 @@ class _Parser:
         sub_tokens = tokenize(self.serotonin, text)
         sub = _Parser(self.serotonin, sub_tokens)
         sub.depth = self.depth                       # глубину продолжаем, не обнуляем
+        sub._allow_del = self._allow_del             # и флаг `del` — тот же
         return sub.parse_single_expression()
 
     def _decode_escapes(self, s, pos):

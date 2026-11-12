@@ -734,6 +734,13 @@ def to_text(serotonin, value, level=0):
     if rf is not None:
         return _stress(serotonin, rf)
     from . import DANGER_handles as _handles
+    if _handles.is_handle(value):
+        # 0.10.0: `@typhon_str`, иначе `@typhon_repr` — у живого объекта. Мёртвый и объект без
+        # пометок печатается капсулой ниже: печать к фасаду мёртвого не лезет.
+        from . import DANGER_protocol as _протокол
+        текст = _протокол.текст(serotonin, value, False)
+        if текст is not None:
+            return текст
     rh = _handles.render(value)   # ⚠ ОТСЮДА В РЕЕСТР НЕ ЛЕЗТЬ: МЁРТВЫЙ хэндл обязан печататься.
     if rh is not None:            # Проверка живости здесь сломала бы диагностику ровно тогда, когда
                                   # она нужнее всего: разбираешь, почему объект недействителен, и не
@@ -779,6 +786,15 @@ def to_repr(serotonin, value, level=0):
         # ⚠ repr у Decimal — `Decimal('1.5')`, как у Python, а не `1.5`. Раньше `[Decimal('1.5')]`
         # печатался как `[1.5]`, неотличимо от списка float: скрипт молча видел другой текст.
         return _stress(serotonin, "Decimal('" + to_text(serotonin, value, level) + "')")
+    from . import DANGER_handles as _handles
+    if _handles.is_handle(value):
+        # 0.10.0: `repr(obj)`, `{obj!r}`, объект внутри печатаемого списка — `@typhon_repr`
+        # (не `@typhon_str`: как у Python). Нет пометки или мёртвый — капсула.
+        from . import DANGER_protocol as _протокол
+        текст = _протокол.текст(serotonin, value, True)
+        if текст is not None:
+            return текст
+        return _stress(serotonin, _handles.render(value))
     return to_text(serotonin, value, level)
 
 
@@ -871,8 +887,7 @@ def format_value(serotonin, value, spec):
             raise TyphonError(ErrorKind.TYPE,
                               "unsupported format string passed to this object", None,
                           debug="указатель формата неприменим к хэндлу пакета")
-        return _stress(serotonin, _handles.render(value))   # ⚠ ОТСЮДА В РЕЕСТР НЕ ЛЕЗТЬ: см. to_text —
-        #                                                    мёртвый хэндл обязан печататься, иначе
-        #                                                    ломается диагностика недействительного.
+        # 0.10.0: тот же текст, что у `str(obj)` (`@typhon_str` у живого); мёртвый — капсула.
+        return to_text(serotonin, value)
     # ХВОСТ форматирования — тот же случай, см. to_text.
     _reject_render(value, "не выводится по указателю формата")

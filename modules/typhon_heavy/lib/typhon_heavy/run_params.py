@@ -12,6 +12,7 @@
     facade_module, core_module             что подгрузить
     fs_rules, fs_base, deny_*              файловый доступ
     script_files                           файловые операции из самого скрипта
+    allow_del                              инструкция `del` (по умолчанию есть)
     DANGER_run_in_current_process          режим
 
 **Список растёт.** Обработчик запросов ядра — четырнадцатый. Каждый новый — правка в трёх
@@ -51,7 +52,8 @@ def проверить_параметры(source=None, serotonin=None, inputs=No
                         multiplier=None, cortisol_cap=None, facade_module=None,
                         core_module=None, fs_rules=None, fs_base=None,
                         on_core_request=None, run_in_current_process=False, timeout=None,
-                        on_output=None, без_исходника=False, script_files=False):
+                        on_output=None, без_исходника=False, script_files=False,
+                        allow_del=True):
     """Проверить параметры прогона. ОДНА функция для `run`, `run_async` и объекта.
 
     Было: объект и `run` проверяли каждый своё. `serotonin=0` и `multiplier=0` `run`
@@ -191,6 +193,8 @@ def проверить_параметры(source=None, serotonin=None, inputs=No
         raise ValueError(
             "script_files=True, а файловой системы прогона нет: скрипту нечего открывать. "
             "Флаг работает вместе с core_module, fs_rules и fs_base")
+    if not isinstance(allow_del, bool):
+        raise ValueError("allow_del — True или False, получено %r" % (allow_del,))
     return пути
 
 
@@ -215,18 +219,18 @@ class TyphonHeavyRunParameters(object):
     __slots__ = ("source", "serotonin", "inputs", "values", "multiplier", "cortisol_cap",
                  "facade_module", "core_module", "fs_rules", "fs_base",
                  "deny_symlinks", "deny_multilink", "on_core_request",
-                 "run_in_current_process", "timeout", "script_files")
+                 "run_in_current_process", "timeout", "script_files", "allow_del")
 
     _ПОЛЯ = ("source", "serotonin", "inputs", "values", "multiplier", "cortisol_cap",
              "facade_module", "core_module", "fs_rules", "fs_base",
              "deny_symlinks", "deny_multilink", "on_core_request",
-             "run_in_current_process", "timeout", "script_files")
+             "run_in_current_process", "timeout", "script_files", "allow_del")
 
     def __init__(self, source=None, serotonin=None, inputs=None, values=None,
                  multiplier=None, cortisol_cap=None, facade_module=None, core_module=None,
                  fs_rules=None, fs_base=None, deny_symlinks=True, deny_multilink=True,
                  on_core_request=None, run_in_current_process=False, timeout=None,
-                 script_files=False):
+                 script_files=False, allow_del=True):
         object.__setattr__(self, "source", source)
         object.__setattr__(self, "serotonin", serotonin)
         object.__setattr__(self, "inputs", inputs)
@@ -250,6 +254,8 @@ class TyphonHeavyRunParameters(object):
         # Скрипту можно работать с файлами (`open`, `os`) — в пределах правил прогона. Без
         # приведения к bool: проверка ниже отвергнет не-bool, а не поймёт его по-своему.
         object.__setattr__(self, "script_files", script_files)
+        # `del` у скрипта (0.10.0). По умолчанию есть; False — прежний отказ, побайтно.
+        object.__setattr__(self, "allow_del", allow_del)
         self._проверить()
 
     # ───────────────────────── неизменяемость ─────────────────────────
@@ -306,7 +312,7 @@ class TyphonHeavyRunParameters(object):
             fs_rules=self.fs_rules, fs_base=self.fs_base,
             on_core_request=self.on_core_request,
             run_in_current_process=self.run_in_current_process, timeout=self.timeout,
-            без_исходника=True, script_files=self.script_files)
+            без_исходника=True, script_files=self.script_files, allow_del=self.allow_del)
         # ⚠ Порядок путей СОХРАНЯЕТСЯ: он определяет порядок в промпте, а модель читает
         # сверху вниз и первой должна видеть точку входа.
         object.__setattr__(self, "facade_module", пути)

@@ -29,6 +29,12 @@ FIXED = {
     'bad_paths': {'ru': 'аргумент paths — строки «путь режим»: путь без «.» и «..», режим r, w или rw; ошибка в «{line}»',
                   'en': 'argument paths is lines «path mode»: a path without «.» and «..», mode r, w or rw; '
                         'error in «{line}»'},
+    'paths_builtin_ro': {'ru': 'путь {path} скрипту открыт всегда, только для чтения: в paths его не перечисляй',
+                         'en': '{path} is always open, read only: do not list it in paths'},
+    'paths_builtin_rw': {'ru': 'путь {path} скрипту открыт всегда, для чтения и записи: в paths его не перечисляй',
+                         'en': '{path} is always open for reading and writing: do not list it in paths'},
+    'paths_twice': {'ru': 'перечень путей не принят: путь {path} указан дважды',
+                    'en': 'the path list was not accepted: path {path} is listed twice'},
     'paths_rejected': {'ru': 'перечень путей не принят: {reason}', 'en': 'the path list was not accepted: {reason}'},
     'syntax_notes': {'ru': 'запрещено всё, кроме: конвейера `|`, связок `&&`, `||`, `;` и перевода строки, '
                            'перенаправлений `>`, `>>`, `<`, `2>`, `2>>`, `2>&1`, `&>`, переменных `$ИМЯ`, подстановки '

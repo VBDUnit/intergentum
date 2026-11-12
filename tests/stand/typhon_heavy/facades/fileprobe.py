@@ -39,5 +39,21 @@ class FileProbe:
         return sorted(self.milieu.sfs.listdir(path))
 
 
+@typhon_type
+class Image:
+    """Класс с тем же именем, что у класса пакета Pillow: прогон с обоими пакетами проверяет, что тело тула называет
+    тип парой «пакет/класс» (библиотека 0.11), а не голым именем класса."""
+    TYPHON_DESCRIPTION = 'Test stamp whose class name repeats a class of another package.'
+
+    def __init__(self, milieu):
+        self.milieu = milieu
+        self._typhon_handle = None
+
+    @typhon_visible('Return a fixed word.')
+    def word(self) -> str:
+        self.milieu.organism.stress(1)
+        return 'stamp'
+
+
 FACADE = Facade(name='FileProbe', description='FileProbe: a test probe for the sandbox file system.',
-                objects=[FileProbe], entries={'probe': FileProbe})
+                objects=[FileProbe, Image], entries={'probe': FileProbe, 'stamp': Image})

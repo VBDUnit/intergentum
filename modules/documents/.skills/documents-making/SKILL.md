@@ -21,6 +21,12 @@ attachment; the source stays as it was.
   Office chart or shape whose data can be edited in Word, Excel or PowerPoint.
 - `render_formula` — a TeX formula as a picture; `generate_qr`, `generate_barcode`.
 - `render_pages_overview` — all pages small, to check what you made.
+- `run_python` with `packages:` from Documents, Matplotlib, Codes — a script for what the tools do not cover, written
+  as with python-docx, openpyxl, python-pptx, pypdf, matplotlib, qrcode: `import docx`, `doc = docx.Document()`,
+  `doc.add_heading("Title", level=1)`, `doc.save("/mnt/results/report.docx")`; `from openpyxl import load_workbook`,
+  `ws["B2"] = 15`. In a package everything is forbidden except what its description lists (`describe_package`).
+  Declared `paths` — the working folder or virtual media.
+- `run_shell_command` with `commands: qrencode` — a QR code in one line.
 
 ```tool-grants
 tools:

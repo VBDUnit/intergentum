@@ -752,6 +752,83 @@ class ScriptFile:
             _путь_для_текста(self._имя), self._режим, self._кодировка)
 
 
+# ═══════════════════════ ЖЕТОН ФАЙЛА ДЛЯ ФАСАДА (0.10.0) ═══════════════════════
+#
+# Файл скрипта, переданный методу пакета, приходит фасаду ЖЕТОНОМ (`facade_kit.ScriptFileToken`),
+# а не самим объектом: внутри файла — файловая система прогона. Жетон живёт ровно вызов.
+#
+# Каждый слой платит сам (ТЗ 5.3):
+#   серотонин прогона — обращение и каждый байт ДО чтения/записи, как у скрипта (это делает
+#                       сам файл: `_налить`, `записать`);
+#   кортизол фасада   — `n` байт ДО чтения: прочитанное ложится в память фасада. Лишнее
+#                       (прочитано меньше `n`) сразу отпускается; остальное отпускает фасад.
+
+_ЖЕТОНЫ = []        # выданные в идущем вызове фасада (вызовы фасада не вкладываются)
+
+
+class _ДоступЖетона(object):
+    __slots__ = ("_файл", "_serotonin", "_организм", "_жив")
+
+    def __init__(self, файл, serotonin, организм):
+        self._файл = файл
+        self._serotonin = serotonin
+        self._организм = организм
+        self._жив = True
+
+    def _проверить(self):
+        if not self._жив:
+            raise TyphonError(ErrorKind.FACADE, "the file can be used only during the call",
+                              None, debug="фасад держит жетон файла после возврата из вызова")
+
+    def прочитать(self, n):
+        self._проверить()
+        с = self._serotonin
+        с.stress(_ЦЕНА_ВЫЗОВА)                                  # обращение
+        с.stress_magnitude(n, 32)                              # гейт по разрядности n
+        if self._организм is not None:
+            self._организм.charge(n)                           # кортизол фасада ДО чтения
+        данные = self._файл.прочитать(с, n)
+        if self._организм is not None and len(данные) < n:
+            self._организм.release(n - len(данные))            # заряжено с запасом — лишнее назад
+        return данные
+
+    def записать(self, данные):
+        self._проверить()
+        self._serotonin.stress(_ЦЕНА_ВЫЗОВА)
+        return self._файл.записать(self._serotonin, данные)
+
+    def имя(self):
+        self._проверить()
+        return self._файл._имя
+
+
+def выдать_жетон(serotonin, файл):
+    """Файл скрипта → жетон для фасада. Только двоичный и открытый."""
+    serotonin.stress(1)
+    if not файл._двоичный:
+        raise TyphonError(
+            ErrorKind.TYPE,
+            "a package method takes a file opened in binary mode: open it with 'rb' or 'wb'",
+            None)
+    файл._открыт()
+    from .. import facade_kit as _kit
+    from . import DANGER_protocol as _протокол
+    milieu = _протокол.milieu_прогона()
+    доступ = _ДоступЖетона(файл, serotonin, milieu.organism if milieu is not None else None)
+    _ЖЕТОНЫ.append(доступ)
+    return _kit.ScriptFileToken(доступ)
+
+
+def отметка_жетонов():
+    return len(_ЖЕТОНЫ)
+
+
+def погасить_жетоны(отметка):
+    """После вызова фасада: выданные в нём жетоны мертвы."""
+    while len(_ЖЕТОНЫ) > отметка:
+        _ЖЕТОНЫ.pop()._жив = False
+
+
 def ошибка_файла_операции(что):
     """`io.UnsupportedOperation` — в Python наследник и `OSError`, и `ValueError`."""
     return TyphonError(ErrorKind.FILE, "UnsupportedOperation: %s" % что)

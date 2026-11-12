@@ -7,11 +7,10 @@ it. Every function is plain Python that the run_python language accepts. A signa
 at 48 kHz; a stereo sound is two such lists of the same length.
 
 Language rules that bite here:
-- Inside a `def`, write `x = x + 1`, never `x += 1`: there `+=` does not change the local variable. `out[i] += v` on
-  a list item works, but the blocks avoid it too.
-- Everything is forbidden except what the `run_python` description lists — so no `import`, no `random`, no classes,
-  no lambdas, no generator expressions (`(... for ...)`): use list comprehensions. `math` is ready without import. Noise comes from `noise(n, seed)`: the same seed gives the same
-  sound.
+- Everything is forbidden except what the `run_python` description lists — so no `random`, no classes, no lambdas,
+  no try/except, no generator expressions (`(... for ...)`): use list comprehensions. `import` works only for what is
+  here: `math` and the modules of the declared package (`from pydub import AudioSegment`). Noise comes from
+  `noise(n, seed)`: the same seed gives the same sound.
 - A function is called by its name; it cannot be passed as a value.
 - Scripts are slow: render each sound short (up to about 1 s; reverb is the slowest block).
 

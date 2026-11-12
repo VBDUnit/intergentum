@@ -120,11 +120,11 @@ async def calculate(expression, inputs=None, context=None):
 
 DESCRIPTION_HEAD = {
     'ru': 'Посчитать выражение или выполнить короткий алгоритм на Python. Запрещено всё, кроме: значений, if/for/'
-          'while, включений, f-строк, `def` верхнего уровня с вызовом по имени, встроенных функций, `math` и `tre` '
+          'while, включений, f-строк, `def` верхнего уровня с вызовом по имени, `del`, встроенных функций, `math` и `tre` '
           'без импорта, `print` и `exit(значение)`. Результат — значение последнего выражения или exit(значение); '
           'печать print видна в ответе. Входные данные — аргументом inputs: ключи приходят переменными.',
     'en': 'Calculate an expression or run a short algorithm in Python. Everything is forbidden except: values, if/for/'
-          'while, comprehensions, f-strings, top-level `def` called by name, the built-in functions, `math` and `tre` '
+          'while, comprehensions, f-strings, top-level `def` called by name, `del`, the built-in functions, `math` and `tre` '
           'without import, `print` and `exit(value)`. The result is the value of the last expression or exit(value); '
           'print output is shown in the answer. Input data — the inputs argument: its keys arrive as variables.',
 }

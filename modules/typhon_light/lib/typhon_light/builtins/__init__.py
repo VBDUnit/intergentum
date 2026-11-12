@@ -728,7 +728,7 @@ def _isinstance_check(ev, тип_значения, spec):
         raise TyphonError(
             ErrorKind.PYTHON_MISMATCH,
             "isinstance takes a TYPE, not a string: write `isinstance(x, %s)` instead of "
-            "`isinstance(x, %r)`. Types are ordinary values here, as in Python. %s"
+            "`isinstance(x, %r)`. Types are ordinary values here. %s"
             % (spec if spec.isidentifier() else "int", spec, _ЭТО_НЕ_PYTHON),
             None, mismatch="type-as-string")
     _type_err("isinstance() arg 2 must be a type or tuple of types")

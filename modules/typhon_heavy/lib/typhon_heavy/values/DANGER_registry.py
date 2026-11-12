@@ -228,7 +228,14 @@ class InstanceRegistry:
         вечно. Создал и удалил тысячу объектов — следующий всё равно стоит 1001.
         """
         serotonin.stress(1)                      # сам факт обращения платит
-        h = getattr(obj, "_typhon_handle", None)
+        # ⚠ 0.10.0, закалка: поле читается и пишется МИНУЯ механизм доступа класса
+        # (`object.__getattribute__`/`object.__setattr__`). Тип фасада их переопределять не
+        # вправе (регистрация отказывает), но реестр не полагается на чужую дисциплину: ни
+        # одна строка Typhon не дёргает код объекта неявно.
+        try:
+            h = object.__getattribute__(obj, "_typhon_handle")
+        except AttributeError:
+            h = None
         serotonin.stress(1)                      # за поиск в реестре
         запись = self._map.get(h) if h is not None else None
         if запись is not None and запись[0] is obj:
@@ -254,7 +261,7 @@ class InstanceRegistry:
                 debug="столкновение номеров хэндлов: номер уже занят — генератор "
                       "обязан выдавать неповторяющиеся номера")
         self._map[h] = (obj, type_name)
-        obj._typhon_handle = h
+        object.__setattr__(obj, "_typhon_handle", h)
         return h
 
     # ───────────────────────── чтение ─────────────────────────

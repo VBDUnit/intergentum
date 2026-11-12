@@ -36,12 +36,18 @@ matplotlib закрывает ФИГУРУ, а освобождающий мет
 import inspect
 import re
 
+_ИМЕНА_КИТА = ("Facade", "FacadeRefusal", "Group", "typhon_release", "typhon_type",
+               "typhon_visible", "typhon_getitem", "typhon_setitem", "typhon_iter",
+               "typhon_len", "typhon_contains", "typhon_repr", "typhon_str", "typhon_exclude",
+               "is_script_file", "script_file_write", "script_file_name")
 try:
-    from typhon_heavy.facade_kit import (
-        Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible)
+    from typhon_heavy import facade_kit as _кит
 except ImportError:                                            # голый Python
-    from facade_kit import (
-        Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible)
+    import facade_kit as _кит
+(Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible, typhon_getitem,
+ typhon_setitem, typhon_iter, typhon_len, typhon_contains, typhon_repr, typhon_str,
+ typhon_exclude, is_script_file, script_file_write, script_file_name) = (
+    getattr(_кит, _и) for _и in _ИМЕНА_КИТА)
 
 import microplotlib as _plot
 
@@ -183,6 +189,26 @@ class _Прогон:
         # Оси, где скрипт сам попросил подписи столбцов (bar_label). Либа подписывает
         # столбцы и без просьбы (до 15 штук); matplotlib — только по bar_label().
         self.подписи = set()
+        self.категории = {}       # id(осей либы) → подписи категориальной оси x
+        self.тема = "clean"       # текущий стиль — чтобы plt.style.context вернул прежний
+        self.rc = dict(_RC_УМОЛЧАНИЯ)
+
+    def размер(self, figsize, dpi):
+        """figsize и dpi новой фигуры: заданные в вызове, иначе из rcParams."""
+        return (self.rc["figure.figsize"] if figsize is None else figsize,
+                self.rc["figure.dpi"] if dpi is None else dpi)
+
+    def неявная(self):
+        """plt.plot(...) без фигуры: фигура заводится с размером из rcParams, как в
+        matplotlib (иначе либа взяла бы свой)."""
+        if getattr(self.сессия, "_figure", 1) is None:
+            figsize, dpi = self.размер(None, None)
+            родная = _метод(self.milieu.organism, self.сессия.figure, figsize=figsize, dpi=dpi)
+            self.dpi[id(родная)] = dpi
+
+    def стиль(self, имя_matplotlib):
+        _метод(self.milieu.organism, self.сессия.set_style_profile, Style.ТЕМЫ[имя_matplotlib])
+        self.тема = имя_matplotlib
 
     def фигура(self, родная, dpi=None):
         запись = self.фигуры.get(id(родная))
@@ -252,10 +278,16 @@ def _в_масштабе(svg, множитель):
 def _записать(прогон, родная, fname, dpi, format, transparent, кв):
     """savefig: формат — по format= или расширению; растр — через microimg."""
     организм = прогон.milieu.organism
-    if not isinstance(fname, str) or not fname:
-        raise FacadeRefusal("type", "savefig needs a file name, such as 'plot.png'")
+    файл = fname if is_script_file(fname) else None
+    if файл is not None:
+        fname = script_file_name(файл) or ""
+    elif not isinstance(fname, str) or not fname:
+        raise FacadeRefusal("type", "savefig needs a file name, such as 'plot.png', or a file "
+                                    "opened with 'wb'")
     if format is not None and not isinstance(format, str):
         raise FacadeRefusal("type", "format must be text, such as 'png'")
+    if dpi is None:
+        dpi = прогон.rc["savefig.dpi"]
     расш = fname.rsplit(".", 1)[-1].lower() if "." in fname.rsplit("/", 1)[-1] else ""
     вид = _ФОРМАТЫ.get((format or расш).lower())
     if вид is None:
@@ -268,12 +300,12 @@ def _записать(прогон, родная, fname, dpi, format, transparen
         качество = pil["quality"]
     if not isinstance(качество, int) or isinstance(качество, bool) or not 1 <= качество <= 100:
         raise FacadeRefusal("value", "JPEG quality must be a whole number from 1 to 100")
-    svg = _метод(организм, родная.savefig, fname, **кв)
+    svg = _метод(организм, родная.savefig, fname or "figure.svg", **кв)
     _оплатить_текст(организм, svg)
     if transparent:
         svg = _ФОН.sub(r"\1none\3", svg, count=1)
     if вид == "svg":
-        прогон.milieu.sfs.write_bytes(fname, svg.encode("utf-8"))
+        _в_файл(прогон.milieu, файл or fname, svg.encode("utf-8"))
         return None
     if not _РАСТР:
         raise FacadeRefusal("value", "raster output is not available here; save to a "
@@ -301,18 +333,28 @@ def _записать(прогон, родная, fname, dpi, format, transparen
         _растр(организм, основа.graphics).alpha_blit(_img.Canvas.from_frame(кадр), 0, 0)
         сплошной = _растр(организм, _img.convert, основа.to_frame(), "bgr8")
         данные = _растр(организм, _img.encode_jpeg, сплошной, quality=качество)
-    прогон.milieu.sfs.write_bytes(fname, bytes(данные))
+    _в_файл(прогон.milieu, файл or fname, bytes(данные))
     return None
 
 
+def _в_файл(milieu, куда, данные):
+    if is_script_file(куда):
+        script_file_write(куда, данные)
+    else:
+        milieu.sfs.write_bytes(куда, данные)
+
+
 def _сетка(прогон, оси):
-    """Оси либы из subplots → значения языка: Axes, список или список строк."""
+    """Оси либы из subplots → как у matplotlib (squeeze): Axes при 1×1, одномерный массив
+    при 1×N и N×1, двумерный при N×M."""
     if hasattr(оси, "shape"):
         форма = оси.shape() if callable(оси.shape) else оси.shape
         строки, столбцы = форма
-        return [[прогон.ось(оси[i, j]) for j in range(столбцы)] for i in range(строки)]
+        ячейки = [прогон.ось(оси[i, j]) for i in range(строки) for j in range(столбцы)]
+        return ndarray(прогон.milieu, ячейки, (строки, столбцы))
     if hasattr(оси, "flatten"):
-        return [прогон.ось(о) for о in оси.flatten()]
+        ячейки = [прогон.ось(о) for о in оси.flatten()]
+        return ndarray(прогон.milieu, ячейки, (len(ячейки),))
     return прогон.ось(оси)
 
 
@@ -367,7 +409,30 @@ def _цвета_списком(значение, n):
     return all(_один_цвет(ч) for ч in значение)
 
 
+_ПО_КАТЕГОРИЯМ = ("plot", "scatter", "step", "fill_between", "errorbar")
+
+
+def _категории(организм, оси, имя, args, прогон):
+    """plot(['Jan', 'Feb'], [3, 5]): у matplotlib ось x — категориальная (места 0, 1, …,
+    подписи — сами строки). Либа берёт только числа: строки → места, подписи — тиками. Места
+    общие на оси: вторая серия с теми же месяцами встаёт на те же места."""
+    if имя not in _ПО_КАТЕГОРИЯМ or len(args) < 2 or прогон is None:
+        return args
+    x = args[0]
+    if not isinstance(x, (list, tuple)) or not x or not all(isinstance(з, str) for з in x):
+        return args
+    организм.stress(len(x))
+    места = прогон.категории.setdefault(id(оси), [])
+    for з in x:
+        if з not in места:
+            места.append(з)
+    позиции = [места.index(з) for з in x]
+    _метод(организм, оси.set_xticks, list(range(len(места))), list(места))
+    return (позиции,) + tuple(args[1:])
+
+
 def _рисовать(организм, оси, имя, args, kwargs, прогон=None):
+    args = _категории(организм, оси, имя, tuple(args), прогон)
     _рисовать_как_есть(организм, оси, имя, args, kwargs)
     if имя in ("bar", "barh") and прогон is not None and id(оси) not in прогон.подписи:
         # Как matplotlib: значения над столбцами — только по bar_label().
@@ -473,8 +538,9 @@ def _на_осях(имя):
 class Style:
     """`plt.style`: темы оформления либы под именами matplotlib."""
 
-    TYPHON_DESCRIPTION = ("plt.style: choose the look of figures made from now on, as "
-                          "plt.style.use('ggplot').")
+    TYPHON_MODULE = "matplotlib.style"
+    TYPHON_DESCRIPTION = ("The look of figures: plt.style.use('ggplot') from now on, or "
+                          "with plt.style.context('ggplot'): for one block.")
 
     # matplotlib → тема либы. Прочие имена matplotlib (seaborn-v0_8-…, bmh, dark_background)
     # — отказ со списком, а не тихий откат.
@@ -492,9 +558,20 @@ class Style:
         if not isinstance(style, str) or style not in Style.ТЕМЫ:
             raise FacadeRefusal("value", "style must be one of 'default', 'ggplot', "
                                          "'fivethirtyeight', 'clean'")
-        прогон = _прогон(self.milieu)
-        _метод(self.milieu.organism, прогон.сессия.set_style_profile, Style.ТЕМЫ[style])
+        _прогон(self.milieu).стиль(style)
         return None
+
+    @typhon_visible("Use a style only inside a with block: with plt.style.context('ggplot'): "
+                    "... — the style before it comes back at the end of the block.")
+    def context(self, style: str, after_reset: bool = False) -> "StyleContext":
+        self.milieu.organism.stress(1)
+        if not isinstance(style, str) or style not in Style.ТЕМЫ:
+            raise FacadeRefusal("value", "style must be one of 'default', 'ggplot', "
+                                         "'fivethirtyeight', 'clean'")
+        прогон = _прогон(self.milieu)
+        прежний = прогон.тема
+        прогон.стиль(style)
+        return StyleContext(self.milieu, прежний)
 
     @typhon_visible("The style names available here.")
     def available(self) -> list:
@@ -503,18 +580,242 @@ class Style:
 
 
 @typhon_type
-class Pyplot:
-    """`plt` — matplotlib.pyplot над Session либы."""
+class StyleContext:
+    """`with plt.style.context(...)`: стиль применён при создании, release возвращает прежний.
+    Без with стиль остаётся до конца прогона (снос зовёт release — вернёт)."""
 
+    TYPHON_DESCRIPTION = "A style for the duration of a with block."
+
+    def __init__(self, milieu, прежний="clean"):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._прежний = прежний
+        self._закрыт = False
+
+    @typhon_visible("End the block: the style before it comes back.")
+    @typhon_release
+    def close(self) -> None:
+        self.milieu.organism.stress(1)
+        if not self._закрыт:
+            self._закрыт = True
+            _прогон(self.milieu).стиль(self._прежний)
+
+
+# Настройки rcParams, которые здесь действуют; прочие — отказ с рецептом, а не тихо мимо.
+_RC_УМОЛЧАНИЯ = {"figure.figsize": (6.4, 4.8), "figure.dpi": 100, "savefig.dpi": "figure"}
+
+
+@typhon_type
+class RcParams:
+    TYPHON_QUALNAME = "matplotlib.RcParams"
     TYPHON_DESCRIPTION = (
-        "matplotlib.pyplot, ready as plt (no import needed). Draw with plt.plot(...) on the "
-        "current axes, or get objects with fig, ax = plt.subplots() and draw with ax.plot(...). "
-        "Save with plt.savefig('chart.png'). Figures stay in memory until closed: "
-        "plt.close() after saving, plt.close('all') at the end of a loop.")
+        "Defaults for new figures: plt.rcParams['figure.figsize'] = (10, 6), "
+        "plt.rcParams['figure.dpi'] = 120, plt.rcParams['savefig.dpi'] = 200. Fonts, colors "
+        "and lines are set by plt.style.use(...) or by the arguments of each call.")
 
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
+
+    def _ключ(self, key):
+        if not isinstance(key, str):
+            raise FacadeRefusal("type", "rcParams keys are text such as 'figure.figsize'")
+        if key not in _RC_УМОЛЧАНИЯ:
+            raise FacadeRefusal("value", "this rcParams setting is restricted here: "
+                                         "'figure.figsize', 'figure.dpi' and 'savefig.dpi' "
+                                         "work; for fonts and colors use plt.style.use(...) "
+                                         "or fontsize=, color= in the call")
+        return key
+
+    @typhon_getitem
+    def __getitem__(self, key):
+        self.milieu.organism.stress(1)
+        return _прогон(self.milieu).rc[self._ключ(key)]
+
+    @typhon_setitem
+    def __setitem__(self, key, value):
+        self.milieu.organism.stress(1)
+        ключ = self._ключ(key)
+        if ключ == "figure.figsize":
+            if not isinstance(value, (list, tuple)) or len(value) != 2:
+                raise FacadeRefusal("type", "figure.figsize is (width, height) in inches")
+            value = tuple(value)
+        elif not (ключ == "savefig.dpi" and value == "figure"):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+                raise FacadeRefusal("type", "dpi is a positive number")
+        _прогон(self.milieu).rc[ключ] = value
+
+    @typhon_contains
+    def __contains__(self, key):
+        self.milieu.organism.stress(1)
+        return key in _RC_УМОЛЧАНИЯ
+
+    @typhon_visible("Set several at once: update({'figure.figsize': (8, 4)}).")
+    def update(self, values: dict) -> None:
+        self.milieu.organism.stress(1)
+        if not isinstance(values, dict):
+            raise FacadeRefusal("type", "update takes a dict")
+        for к, з in values.items():
+            self[к] = з
+
+
+@typhon_type
+class ndarray:
+    """Сетка осей из subplots — как массив numpy объектов Axes: axes[i, j], axes[i][j],
+    axes.flat, axes.flatten(), axes.shape, for ax in axes."""
+
+    TYPHON_QUALNAME = "numpy.ndarray"
+    TYPHON_DESCRIPTION = (
+        "The grid of axes from plt.subplots(rows, cols): axes[0, 1] or axes[0][1], axes[-1], "
+        "axes.shape, axes.flat and axes.flatten() for all of them in order, "
+        "for ax in axes.")
+
+    def __init__(self, milieu, ячейки=None, форма=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._я = list(ячейки or [])          # в порядке строк
+        self._ф = tuple(форма or (len(self._я),))
+
+    def _строка(self, i):
+        строк, столбцов = self._ф
+        return ndarray(self.milieu, self._я[i * столбцов:(i + 1) * столбцов], (столбцов,))
+
+    @staticmethod
+    def _номер(i, n):
+        if isinstance(i, bool) or not isinstance(i, int):
+            raise FacadeRefusal("type", "only integers can index the axes")
+        if not -n <= i < n:
+            raise FacadeRefusal("value", "index is out of bounds for the axes grid")
+        return i % n
+
+    @typhon_getitem
+    def __getitem__(self, key):
+        self.milieu.organism.stress(1)
+        if len(self._ф) == 1:
+            if isinstance(key, slice):
+                return ndarray(self.milieu, self._я[key], (len(self._я[key]),))
+            return self._я[self._номер(key, self._ф[0])]
+        строк, столбцов = self._ф
+        if isinstance(key, tuple):
+            if len(key) != 2:
+                raise FacadeRefusal("value", "the grid has two dimensions: axes[row, col]")
+            i, j = key
+            if isinstance(i, slice) or isinstance(j, slice):
+                ряды = range(строк)[i] if isinstance(i, slice) else [self._номер(i, строк)]
+                столб = range(столбцов)[j] if isinstance(j, slice) else [self._номер(j, столбцов)]
+                я = [self._я[r * столбцов + c] for r in ряды for c in столб]
+                if isinstance(i, slice) and isinstance(j, slice):
+                    return ndarray(self.milieu, я, (len(ряды), len(столб)))
+                return ndarray(self.milieu, я, (len(я),))
+            return self._я[self._номер(i, строк) * столбцов + self._номер(j, столбцов)]
+        if isinstance(key, slice):
+            ряды = range(строк)[key]
+            return ndarray(self.milieu, [self._я[r * столбцов + c] for r in ряды
+                                         for c in range(столбцов)], (len(ряды), столбцов))
+        return self._строка(self._номер(key, строк))
+
+    @typhon_len
+    def __len__(self):
+        self.milieu.organism.stress(1)
+        return self._ф[0]
+
+    @typhon_iter
+    def _перебор(self):
+        self.milieu.organism.stress(1)
+        if len(self._ф) == 1:
+            return list(self._я)
+        return [self._строка(i) for i in range(self._ф[0])]
+
+    @typhon_exclude
+    def __iter__(self):
+        return iter(self._перебор())
+
+    @typhon_visible("The shape of the grid: (rows, cols), or (n,) for one row or column.")
+    @property
+    def shape(self) -> tuple:
+        self.milieu.organism.stress(1)
+        return self._ф
+
+    @typhon_visible("How many axes there are.")
+    @property
+    def size(self) -> int:
+        self.milieu.organism.stress(1)
+        return len(self._я)
+
+    @typhon_visible("Number of dimensions: 1 or 2.")
+    @property
+    def ndim(self) -> int:
+        self.milieu.organism.stress(1)
+        return len(self._ф)
+
+    @typhon_visible("All the axes in order, row by row: for ax in axes.flat.")
+    @property
+    def flat(self) -> list:
+        self.milieu.organism.stress(1)
+        return list(self._я)
+
+    @typhon_visible("All the axes in order, row by row, as one row.")
+    def flatten(self) -> "ndarray":
+        self.milieu.organism.stress(1)
+        return ndarray(self.milieu, self._я, (len(self._я),))
+
+    @typhon_visible("Same as flatten().")
+    def ravel(self) -> "ndarray":
+        return self.flatten()
+
+    @typhon_visible("The axes as nested lists.")
+    def tolist(self) -> list:
+        self.milieu.organism.stress(1)
+        if len(self._ф) == 1:
+            return list(self._я)
+        return [list(self._строка(i)._я) for i in range(self._ф[0])]
+
+    @typhon_repr
+    def __repr__(self):
+        self.milieu.organism.stress(1)
+        return "array(%s, dtype=object)" % ("[<Axes>, ...]" if self._я else "[]")
+
+    @typhon_str
+    def __str__(self):
+        return self.__repr__()
+
+
+@typhon_type
+class Pyplot:
+    """`plt` — matplotlib.pyplot над Session либы."""
+
+    TYPHON_MODULE = "matplotlib.pyplot"
+    TYPHON_DESCRIPTION = (
+        "Charts: draw with plt.plot(...) on the current axes, or get objects with fig, ax = "
+        "plt.subplots() and draw with ax.plot(...). Save with plt.savefig('chart.png'). "
+        "Figures stay in memory until closed: plt.close() after saving, plt.close('all') at "
+        "the end of a loop. `import matplotlib`, matplotlib.use('Agg') and `from "
+        "mpl_toolkits.mplot3d import Axes3D` work as well.")
+
+    def __init__(self, milieu):
+        self.milieu = milieu
+        self._typhon_handle = None
+
+    @typhon_visible("matplotlib.use('Agg'): choose the backend. Figures are always drawn "
+                    "off-screen and saved with savefig, so any backend name is accepted.")
+    def use(self, backend: str, force: bool = True) -> None:
+        self.milieu.organism.stress(1)
+        if not isinstance(backend, str):
+            raise FacadeRefusal("type", "the backend is a name such as 'Agg'")
+        return None
+
+    @typhon_visible("matplotlib.pyplot, for `import matplotlib` then matplotlib.pyplot.plot().")
+    @property
+    def pyplot(self) -> "Pyplot":
+        self.milieu.organism.stress(1)
+        return self
+
+    @typhon_visible("Defaults for new figures: plt.rcParams['figure.figsize'] = (10, 6), "
+                    "'figure.dpi', 'savefig.dpi'.")
+    @property
+    def rcParams(self) -> "RcParams":
+        self.milieu.organism.stress(1)
+        return RcParams(self.milieu)
 
     # ── внутреннее ──
 
@@ -522,33 +823,39 @@ class Pyplot:
         return _прогон(self.milieu)
 
     def _оси_для_рисования(self):
-        return _метод(self.milieu.organism, self._прогон().сессия.gca)
+        прогон = self._прогон()
+        прогон.неявная()
+        return _метод(self.milieu.organism, прогон.сессия.gca)
 
     def _текущая(self):
-        return _метод(self.milieu.organism, self._прогон().сессия.gcf)
+        прогон = self._прогон()
+        прогон.неявная()
+        return _метод(self.milieu.organism, прогон.сессия.gcf)
 
     # ── фигуры ──
 
     @typhon_visible(
         "Create a new figure and make it current: figure(figsize=(8, 5), dpi=100, "
         "facecolor='white'). Size is in inches. Returns the Figure.")
-    def figure(self, num: object = None, figsize: object = None, dpi: object = 100,
+    def figure(self, num: object = None, figsize: object = None, dpi: object = None,
                facecolor: object = None, **kwargs) -> "Figure":
         self.milieu.organism.stress(1)
         прогон = self._прогон()
+        figsize, dpi = прогон.размер(figsize, dpi)
         родная = _метод(self.milieu.organism, прогон.сессия.figure, figsize=_родное(figsize),
                         dpi=dpi, facecolor=facecolor, **_родные_кв(kwargs))
         return прогон.фигура(родная, dpi)
 
     @typhon_visible(
-        "Create a figure and a grid of axes, like matplotlib: fig, ax = plt.subplots() gives "
-        "one Axes; fig, axes = plt.subplots(1, 3) a list; fig, axes = plt.subplots(2, 2) a "
-        "list of rows — write axes[i][j] (NOT axes[i, j]); for all of them in order use "
-        "fig.get_axes(). figsize=(w, h) in inches, dpi, projection='3d'.")
+        "Create a figure and a grid of axes: fig, ax = plt.subplots() gives one Axes; fig, "
+        "axes = plt.subplots(1, 3) a row — axes[0]; fig, axes = plt.subplots(2, 2) a grid — "
+        "axes[0, 1]; for ax in axes.flat goes through all. figsize=(w, h) in inches, dpi, "
+        "projection='3d'.")
     def subplots(self, nrows: int = 1, ncols: int = 1, figsize: object = None,
-                 dpi: object = 100, **kwargs) -> tuple:
+                 dpi: object = None, **kwargs) -> tuple:
         self.milieu.organism.stress(1)
         прогон = self._прогон()
+        figsize, dpi = прогон.размер(figsize, dpi)
         if "subplot_kw" in kwargs and isinstance(kwargs["subplot_kw"], dict):
             kwargs = dict(kwargs)
             kwargs.update(kwargs.pop("subplot_kw"))
@@ -616,8 +923,8 @@ class Pyplot:
         прогон = self._прогон()
         return _записать(прогон, self._текущая(), fname, dpi, format, transparent, kwargs)
 
-    @typhon_visible("Nothing to display here: there is no screen. Save with savefig instead. "
-                    "Returns None, as matplotlib does with a non-interactive backend.")
+    @typhon_visible(("Figures are drawn off-screen, so show() does nothing, as with a "
+                    "non-interactive backend; save with savefig."))
     def show(self, **kwargs) -> None:
         self.milieu.organism.stress(1)
         return None
@@ -723,33 +1030,32 @@ class Pyplot:
     # ── оформление и вспомогательное ──
 
     @property
-    @typhon_visible("Styles, as in matplotlib: plt.style.use('ggplot').")
+    @typhon_visible("Styles: plt.style.use('ggplot'), with plt.style.context('ggplot'):.")
     def style(self) -> "Style":
         self.milieu.organism.stress(1)
         return Style(self.milieu)
 
-    @typhon_visible("style::Evenly spaced numbers, a stand-in for numpy.linspace: "
-                    "linspace(0, 10, 50). Returns a list.")
+    @typhon_visible("style,+::Evenly spaced numbers, as numpy.linspace: linspace(0, 10, 50). "
+                    "Returns a list.")
     def linspace(self, start: float, stop: float, num: int = 50, endpoint: bool = True) -> list:
         self.milieu.organism.stress(1)
         return _метод(self.milieu.organism, self._прогон().сессия.linspace, start, stop, num,
                       endpoint)
 
-    @typhon_visible("style::Numbers from start up to stop by step, a stand-in for "
-                    "numpy.arange. Returns a list.")
+    @typhon_visible("style,+::Numbers from start up to stop by step, as numpy.arange. Returns "
+                    "a list.")
     def arange(self, start: float, stop: float = None, step: float = 1) -> list:
         self.milieu.organism.stress(1)
         return _метод(self.milieu.organism, self._прогон().сессия.arange, start, stop, step)
 
-    @typhon_visible("style::How numbers on the axes are written: set_number_format('plain' "
-                    "| 'thousands' | 'percent' | 'sci' | 'eng', axis='both'). NOT part of "
-                    "matplotlib.")
+    @typhon_visible("style,+::How numbers on the axes are written: set_number_format('plain' "
+                    "| 'thousands' | 'percent' | 'sci' | 'eng', axis='both').")
     def set_number_format(self, fmt: str, axis: str = "both") -> None:
         self.milieu.organism.stress(1)
         _метод(self.milieu.organism, self._прогон().сессия.set_number_format, fmt, axis)
 
-    @typhon_visible("formula::Render a LaTeX formula to a standalone SVG document: "
-                    "math_to_svg(r'\\frac{a}{b}', size=16). NOT part of matplotlib.")
+    @typhon_visible("formula,+::Render a LaTeX formula to a standalone SVG document: "
+                    "math_to_svg(r'\\frac{a}{b}', size=16).")
     def math_to_svg(self, src: str, size: float = 16, color: str = "#000000",
                     display: bool = False) -> str:
         self.milieu.organism.stress(1)
@@ -759,8 +1065,8 @@ class Pyplot:
         return _либа(self.milieu.organism, _plot.math_to_svg, src, size=size, color=color,
                      display=display)
 
-    @typhon_visible("formula::Width, height and depth of a formula in pixels, without "
-                    "drawing it. NOT part of matplotlib.")
+    @typhon_visible("formula,+::Width, height and depth of a formula in pixels, without "
+                    "drawing it.")
     def math_metrics(self, src: str, size: float = 16) -> tuple:
         self.milieu.organism.stress(1)
         if not isinstance(src, str):
@@ -787,6 +1093,7 @@ class Figure:
     """Фигура либы. Живёт до закрытия: её дерево SVG занимает память, и это заряжено либой
     в организм прогона; `close` — освобождение."""
 
+    TYPHON_QUALNAME = "matplotlib.figure.Figure"
     TYPHON_DESCRIPTION = ("A figure: the drawing surface that holds axes. Save it with "
                           "fig.savefig('x.png'); close it with fig.close() or plt.close(fig) "
                           "when done, or it stays in memory to the end of the script.")
@@ -848,15 +1155,14 @@ class Figure:
         self.milieu.organism.stress(1)
         return None
 
-    @typhon_visible("This figure as SVG text, without writing a file. NOT part of matplotlib.")
+    @typhon_visible("+::This figure as SVG text, without writing a file.")
     def to_svg(self) -> str:
         self.milieu.organism.stress(1)
         svg = _метод(self.milieu.organism, self._живая().to_svg)
         _оплатить_текст(self.milieu.organism, svg)
         return svg
 
-    @typhon_visible("Lines the library wrote about this figure — keywords it ignored, "
-                    "formula slips. NOT part of matplotlib.")
+    @typhon_visible("+::Notes about this figure — keywords that had no effect, formula slips.")
     def warnings(self) -> list:
         self.milieu.organism.stress(1)
         return list(self._живая().warnings)
@@ -880,7 +1186,8 @@ class Figure:
 class Axes:
     """Оси либы: рисование и подписи, как у matplotlib Axes."""
 
-    TYPHON_DESCRIPTION = ("One plotting area inside a figure, as matplotlib Axes: "
+    TYPHON_QUALNAME = "matplotlib.axes.Axes"
+    TYPHON_DESCRIPTION = ("One plotting area inside a figure: "
                           "ax.plot(...), ax.set_title(...), ax.set_xlabel(...), ax.legend().")
 
     def __init__(self, milieu, родная=None, прогон=None):
@@ -958,9 +1265,8 @@ class Axes:
         self.milieu.organism.stress(1)
         _метод(self.milieu.organism, self._родное.set_xticks, ticks, labels, **kwargs)
 
-    @typhon_visible("Set several properties at once, as matplotlib ax.set(): "
-                    "set(title=..., xlabel=..., ylabel=..., xlim=(a, b), ylim=(a, b), "
-                    "xscale=..., yscale=...).")
+    @typhon_visible(("Set several properties at once: set(title=..., xlabel=..., "
+                    "ylabel=..., xlim=(a, b), ylim=(a, b), xscale=..., yscale=...)."))
     def set(self, **kwargs) -> None:
         self.milieu.organism.stress(1)
         что = {"title": "set_title", "xlabel": "set_xlabel", "ylabel": "set_ylabel",
@@ -1037,15 +1343,14 @@ class Axes:
 
     # ── расширения либы ──
 
-    @typhon_visible("fields::A heatmap of a 2D grid of numbers with the colour scale: "
-                    "heatmap(data, cmap='viridis'). NOT part of matplotlib (seaborn has one).")
+    @typhon_visible("fields,+::A heatmap of a 2D grid of numbers with the colour scale: "
+                    "heatmap(data, cmap='viridis').")
     def heatmap(self, data: list, **kwargs) -> None:
         self.milieu.organism.stress(1)
         _метод(self.milieu.organism, self._родное.heatmap, _родное(data), **kwargs)
 
-    @typhon_visible("style::How numbers on these axes are written: set_number_format("
-                    "'thousands' | 'percent' | 'sci' | 'eng' | 'plain', axis='both'). NOT part "
-                    "of matplotlib.")
+    @typhon_visible("style,+::How numbers on these axes are written: set_number_format("
+                    "'thousands' | 'percent' | 'sci' | 'eng' | 'plain', axis='both').")
     def set_number_format(self, fmt: str, axis: str = "both") -> None:
         self.milieu.organism.stress(1)
         _метод(self.milieu.organism, self._родное.set_number_format, fmt, axis)
@@ -1115,10 +1420,11 @@ def _одна_группа(args, kwargs):
 class Seaborn:
     """`sns` — seaborn поверх той же сессии, что и plt."""
 
+    TYPHON_MODULE = "seaborn"
     TYPHON_DESCRIPTION = (
-        "seaborn, ready as sns (no import needed). Statistical plots on the same figures as "
-        "plt: sns.histplot(values, kde=True); plt.title('...'); plt.savefig('x.png'). data= "
-        "takes a dict of columns, with x= and y= naming them.")
+        "Statistical plots on the same figures as plt: sns.histplot(values, kde=True); "
+        "plt.title('...'); plt.savefig('x.png'). data= takes a dict of columns, with x= and "
+        "y= naming them.")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -1147,21 +1453,25 @@ class Seaborn:
 
 # ═════════════════════════ регистрация ═════════════════════════
 
+# Типы, которые модули отдают как в Python: plt.Figure, plt.Axes, Axes3D из mpl_toolkits.
+Pyplot.TYPHON_EXPORTS = {"Figure": Figure, "Axes": Axes, "Axes3D": Axes}
+
 ФАСАД = Facade(
     name="Matplotlib",
-    description=("matplotlib.pyplot as plt and seaborn as sns, ready without import: line, "
-                 "scatter, bar, pie charts, histograms, 3D, statistics; save as PNG, JPEG or "
-                 "vector SVG. Mathematics in any label with $...$. More methods live in the "
-                 "areas listed below; request an area by name to see them."),
-    objects=[Pyplot, Figure, Axes, Style, Seaborn],
+    description=("matplotlib.pyplot (`plt`) and seaborn (`sns`): line, scatter, bar, pie "
+                 "charts, histograms, 3D, statistics; save as PNG, JPEG or vector SVG. "
+                 "Mathematics in any label with $...$. More methods live in the areas listed "
+                 "below; request an area by name to see them."),
+    objects=[Pyplot, Figure, Axes, Style, StyleContext, RcParams, ndarray, Seaborn],
     entries={"plt": Pyplot, "sns": Seaborn},
+    python_modules={"matplotlib": "plt", "matplotlib.pyplot": "plt", "matplotlib.style": "plt",
+                    "mpl_toolkits.mplot3d": "plt", "seaborn": "sns"},
     groups=[
         Group("fields", "2D fields and images: imshow, contour, contourf, hexbin, quiver, "
                         "heatmap"),
         Group("mpl3d", "3D: plot_surface, plot_wireframe, plot3D, scatter3D, bar3d, "
                        "view_init — on axes made with projection='3d'"),
         Group("style", "Numbers and helpers: set_number_format, linspace, arange"),
-        Group("formula", "LaTeX formulas as standalone SVG: math_to_svg, math_metrics. An "
-                         "extension, not part of matplotlib"),
+        Group("formula", "LaTeX formulas as standalone SVG: math_to_svg, math_metrics"),
     ],
 )

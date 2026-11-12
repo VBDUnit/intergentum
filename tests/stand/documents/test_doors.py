@@ -81,6 +81,50 @@ class FacadeDoorTest(HeavyStandCase):
         self.assertIn('Срок договора — год', text, text)
         self.assertEqual(self.read('note.docx')[:2], b'PK')
 
+    async def test_documents_read_and_edit_the_way_a_model_writes(self):
+        """Скрипт так, как его пишет модель (фасад под TyphonHeavy 0.11, трасса `obsidian` 09.11): `from … import`,
+        ячейки по адресу, правка открытого файла, docx → pdf и чтение pdf, сборка и чтение pptx."""
+        work = self.work
+        script = ('from openpyxl import Workbook, load_workbook\n'
+                  'from openpyxl.styles import Font\n'
+                  'import docx\n'
+                  'from docx.shared import Pt\n'
+                  'import pypdf\n'
+                  'from pptx import Presentation\n'
+                  'wb = Workbook()\n'
+                  'ws = wb.active\n'
+                  'ws["A1"] = "name"\n'
+                  'ws["A1"].font = Font(bold=True)\n'
+                  'ws["B1"] = 10\n'
+                  f'wb.save("{work}/t.xlsx")\n'
+                  f'wb = load_workbook("{work}/t.xlsx")\n'
+                  'ws = wb.active\n'
+                  'ws["B1"] = ws["B1"].value + 5\n'
+                  f'wb.save("{work}/t.xlsx")\n'
+                  f'rows = [list(row) for row in load_workbook("{work}/t.xlsx").active.iter_rows(values_only=True)]\n'
+                  'd = docx.Document()\n'
+                  'd.add_heading("Договор", level=1)\n'
+                  'run = d.add_paragraph().add_run("Срок договора — год")\n'
+                  'run.font.size = Pt(12)\n'
+                  f'd.save("{work}/t.docx")\n'
+                  f'd = docx.Document("{work}/t.docx")\n'
+                  'd.add_paragraph("Добавлено правкой")\n'
+                  f'd.save("{work}/t.docx")\n'
+                  f'doctools.to_pdf("{work}/t.docx", "{work}/t.pdf")\n'
+                  f'reader = pypdf.PdfReader("{work}/t.pdf")\n'
+                  'pdf_text = reader.pages[0].extract_text()\n'
+                  'p = Presentation()\n'
+                  'slide = p.slides.add_slide(p.slide_layouts[0])\n'
+                  'slide.shapes.title.text = "Итоги"\n'
+                  f'p.save("{work}/t.pptx")\n'
+                  f'titles = [s.shapes.title.text for s in Presentation("{work}/t.pptx").slides]\n'
+                  '[rows, "Добавлено правкой" in pdf_text, len(reader.pages), titles]')
+        text = await self.run_script(script, 'Documents')
+        self.assertIn("[['name', 15]], True, 1, ['Итоги']", text, text)
+        for name in ('t.xlsx', 't.docx', 't.pptx'):
+            self.assertEqual(self.read(name)[:2], b'PK', name)
+        self.assertEqual(self.read('t.pdf')[:5], b'%PDF-')
+
     async def test_matplotlib_facade_saves_png(self):
         path = f'{self.work}/plot.png'
         text = await self.run_script(f'plt.plot([1, 2, 3], [3, 1, 2])\nplt.savefig("{path}")\n"ok"', 'Matplotlib')

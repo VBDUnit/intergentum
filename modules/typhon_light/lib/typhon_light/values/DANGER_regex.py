@@ -184,12 +184,14 @@ def _span_text(serotonin, subject, caps, k):
     if s is None or e is None:
         serotonin.stress(1)
         return None
-    # Платим по ВЕРХНЕЙ границе — длине всего текста, а не по разности позиций. Так нет
-    # арифметики в аргументе, а округлять положено в сторону опасности: кусок
-    # заведомо не длиннее целого.
+    # Платим за длину КУСКА, а не всего текста. Плата по длине целого текста (прежняя «верхняя
+    # граница») бралась с каждой группы каждого совпадения и делала `findall`/`finditer` по
+    # большому файлу квадратичными по цене при линейной работе: тысяча совпадений в тексте на
+    # 800 КБ стоила 800 млн. Длина куска считается функцией — без арифметики в аргументе.
+    длина = _длина_отрезка(s, e)
     serotonin.stress(1)
-    serotonin.stress_magnitude(len(subject), _ТЕКСТ_БИТ)
-    serotonin.stress(len(subject))
+    serotonin.stress_magnitude(длина, _ТЕКСТ_БИТ)
+    serotonin.stress(длина)
     return subject[s:e]
 
 
@@ -214,7 +216,11 @@ def match_export(serotonin, m):
     serotonin.stress_magnitude(ng, _ГРУППЫ_БИТ)
     serotonin.stress_magnitude(len(m.subject), _ТЕКСТ_БИТ)
     serotonin.stress(ng)                                            # структура снимка
-    serotonin.stress(len(m.subject))                                # копия строки subject
+    # Строка-источник в снимок кладётся ССЫЛКОЙ, не копией: у всех совпадений одного поиска
+    # это один объект, и через границу процесса он едет один раз (сериализация пишет строку
+    # один раз на объект и платит за неё сама). Плата за длину здесь бралась с каждого
+    # совпадения и сжигала поиск по большому файлу от одной длины текста × числа совпадений.
+    serotonin.stress(1)                                             # ссылка на subject
     whole = _span_text(serotonin, m.subject, m.caps, 0)             # группа 0 — весь match
     groups = [_span_text(serotonin, m.subject, m.caps, k) for k in range(1, ng + 1)]
     groupdict = {}

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Смоук: строки run_shell_command ровно те, что писал агент в трассе sandal 09.11 (тогда исполнитель строки падал на
+# каждой): convert -version с «2>&1; echo $?», convert -list format, gradient: и xc:, identify -help, montage -help,
+# echo без команд, paths «/mnt/temp w» (и то же у run_python). Плюс то, что агент делал бы дальше: identify и montage над
+# своими файлами.
+name = "shell_lines"
+title = "Picture command lines an agent writes from memory"
+timeout_sec = 600
+
+[root]
+kind = "agent"
+role = "worker"
+
+[expect]
+files = ["grad.png", "white.png", "pair.png"]
+last_answer_contains = "SMOKE DONE"
