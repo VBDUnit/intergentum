@@ -159,48 +159,11 @@ def decimal(low, high, signed=False):
                 node('str.as_number', inner=node('num.is_finite_in_range', min=low, max=high)))
 
 
-def _number(low, high):
-    return node('str.as_number', inner=node('num.is_finite_in_range', min=low, max=high))
-
-
-def _within(max_seconds):
-    """Время часами-минутами-секундами не позже `max_seconds`: сравнение по частям, как у слов в словаре (часы, потом
-    минуты, потом секунды); нет части часов — часы ноль."""
-    top_h, rest = divmod(max_seconds, 3600)
-    top_m, top_s = divmod(rest, 60)
-
-    def hours(low, high):
-        branches = [parts_at_most(':', 2)] if low <= 0 <= high else []
-        return any_(*branches, nth(':', 3, _number(low, high), from_end=True))
-
-    def minutes(low, high):
-        return nth(':', 2, _number(low, high), from_end=True)
-
-    last = [minutes(0, top_m - 1)] if top_m >= 1 else []
-    last.append(all_(minutes(top_m, top_m), nth(':', 1, _number(0, top_s), from_end=True)))
-    options = [hours(0, top_h - 1)] if top_h >= 1 else []
-    options.append(all_(hours(top_h, top_h), any_(*last)))
-    return any_(*options)
-
-
-def clock(max_seconds):
-    """`мм:сс[.доли]` или `ч:мм:сс[.доли]` — как разбирает тело (`tools/common.py::seconds`, `_CLOCK`): минуты и
-    секунды — одна-две цифры до 59, доли — цифры после точки, часы — одна-две цифры; всё время — не позже
-    `max_seconds`."""
-    seconds_part = all_(length(1, 9), chars(DIGITS + '.'), parts_at_most('.', 2),
-                        nth('.', 1, all_(length(1, 2), chars(DIGITS))),
-                        any_(node('str.contains_none_of_chars', chars='.'), nth('.', 2, all_(length(1, 6), chars(DIGITS)))),
-                        _number(0, 59.999999))
-    two_digits = all_(length(1, 2), chars(DIGITS), _number(0, 59))
-    hours = all_(length(1, 2), chars(DIGITS))
-    return all_(length(3, 16), chars(DIGITS + '.:'), parts_at_least(':', 2), parts_at_most(':', 3),
-                nth(':', 1, seconds_part, from_end=True), nth(':', 2, two_digits, from_end=True),
-                any_(parts_at_most(':', 2), nth(':', 3, hours, from_end=True)), _within(max_seconds))
-
-
 def time(max_seconds):
-    """Время: секунды числом или часами-минутами-секундами (тело принимает обе формы)."""
-    return any_(decimal(0, max_seconds), clock(max_seconds))
+    """Время: секунды числом или часами-минутами-секундами — утверждением модуля `video_audio.time_in_range` (его разбор —
+    тот же, что у тела тула). Прежде здесь разбор строки расписывался примитивами — ~200 строк YAML на поле, две трети
+    блока прав навыка `video-audio-basics` (трасса coral 12.11)."""
+    return node('video_audio.time_in_range', min=0, max=max_seconds)
 
 
 def times_list(max_seconds, count):
