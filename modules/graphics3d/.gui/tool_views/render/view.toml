@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Вид ноды тула render_scene: кадр по мере готовности, рамки тайлов в работе, полоса и процент готового.
+tools = ["render_scene"]
+title = { ru = "Рендер", en = "Render" }
