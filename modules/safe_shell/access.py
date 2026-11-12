@@ -14,9 +14,12 @@
 
 Протокол библиотеки синхронный, акты — синхронные двойники. Ответ ОС (`OSError` и наследники) летит как есть:
 обёртка и команда сами скажут агенту «нет такого файла» тем же текстом, что настоящая утилита."""
+import errno
 import os
 
 from kernel.acts import names as act_names
+from kernel.acts.errors import ActNotRegisteredError
+from modules.safe_shell.fonts import LINK_READ_ACT_NAME
 
 
 #: Вид имени у акта ядра → вид у слоя правил либы (остальные совпадают: `file`, `link`, `other`).
@@ -106,6 +109,23 @@ class FsAccess:
         if found is None:
             return None
         return {'kind': LINK_KINDS.get(found.kind, found.kind), 'names': found.links}
+
+    def readlink(self, path):
+        """Цель символической ссылки, как она записана (нужна обёртке правил при режиме ссылок `deny_except`: по
+        ссылке в папке-исключении идут и пускают, только если цель разрешена) — актом `fs.link.read` модуля работы с
+        файлами (арх files §10; у ядра цели ссылки нет — `fs.file.link_info` говорит только «это ссылка»). Модуля нет
+        или имя не ссылка — `OSError`: обёртка такую ссылку отвергает. В папке шрифтов ссылок для команд нет: дверь
+        показывает разыменованный вид."""
+        if self._font(path):
+            raise OSError(errno.EINVAL, 'Invalid argument', path)
+        try:
+            act = self._ctx.kernel_get_act_atomic(LINK_READ_ACT_NAME)
+        except ActNotRegisteredError:
+            raise OSError(errno.ENOSYS, 'symbolic link targets cannot be read here', path) from None
+        target = act.run(path).value
+        if target is None:
+            raise OSError(errno.EINVAL, 'Invalid argument', path)
+        return target
 
     def make_directory(self, path, parents=False):
         self._no_font_write(path)

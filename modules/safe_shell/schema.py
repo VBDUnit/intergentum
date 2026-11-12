@@ -48,6 +48,28 @@ class LimitsSettings:
         _in_range('limits', 'copy_window_bytes', self.copy_window_bytes, 65536, 67108864)
 
 
+#: Режимы ссылок библиотеки (SafeShell 0.7.0, `Host(links=)`; решение владельца 12.11).
+LINK_MODES = ('deny', 'deny_except', 'allow')
+#: Запись списка исключений «папка системных шрифтов этой ОС» — её путь знает дверь шрифтов (`fonts.build`).
+SYSTEM_FONTS = 'system_fonts'
+
+
+@dataclasses.dataclass
+class LinksSettings:
+    # Режим ссылок в путях команд (решение владельца 12.11): запрещены везде / везде, кроме папок-исключений (там —
+    # только чтение) / разрешены.
+    mode: str = 'deny_except'
+    # Папки-исключения: абсолютные пути либо `system_fonts`; абсолютность и нормализацию проверяет библиотека при
+    # создании хоста — громким отказом.
+    exceptions: list[str] = dataclasses.field(default_factory=lambda: [SYSTEM_FONTS])
+
+    def __post_init__(self):
+        if self.mode not in LINK_MODES:
+            raise ValueError(f'[links].mode must be one of {", ".join(LINK_MODES)}, got {self.mode!r}')
+        if not all(self.exceptions):
+            raise ValueError(f'[links].exceptions: an empty path in {self.exceptions!r}')
+
+
 @dataclasses.dataclass
 class CommandsSettings:
     # Имя служебной подпапки с файлами команд у модулей (арх §0.5, §13).
@@ -66,5 +88,6 @@ class TextsSettings:
 class SafeShellSettings:
     pool: PoolSettings = dataclasses.field(default_factory=PoolSettings)
     limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
+    links: LinksSettings = dataclasses.field(default_factory=LinksSettings)
     commands: CommandsSettings = dataclasses.field(default_factory=CommandsSettings)
     texts: TextsSettings = dataclasses.field(default_factory=TextsSettings)
