@@ -223,9 +223,211 @@ def step_check_settings(scene, cont, step):
     return '\n'.join(lines)
 
 
+# --- объекты, модификаторы, внешний вид (заход 2б): шаги — функции масок `blender` (та же правда, что у фасада `bpy`) ---
+
+def _pose(step):
+    return {key: tuple(step[key]) if isinstance(step[key], (list, tuple)) else step[key]
+            for key in ('location', 'rotation', 'scale') if step.get(key) is not None}
+
+
+def _params(step):
+    params = step.get('params') or {}
+    if not isinstance(params, dict):
+        raise EffectorInputError(f'params: a dictionary of parameters, got {params!r}')
+    return {str(key): tuple(value) if isinstance(value, list) else value for key, value in params.items()}
+
+
+def _aim(scene, cont, node, target):
+    """Навести объект: имя узла или точка `[x, y, z]`; пусто — снять наведение."""
+    if target in ('', None):
+        scene.clear_constraint(node)
+        return f'{node.name}: no longer aimed'
+    goal = find_node(scene, cont, target) if isinstance(target, str) else tuple(float(v) for v in target)
+    masks.blender.look_at(scene, node, goal, live=not isinstance(goal, tuple))
+    return f'{node.name}: aimed at {target}'
+
+
+def step_create(scene, cont, step):
+    kind = str(step.get('type') or '').upper()
+    if kind not in masks.blender.OBJECT_TYPES:
+        raise EffectorInputError(f'type is one of {", ".join(masks.blender.OBJECT_TYPES)}, got {step.get("type")!r}')
+    parent = find_node(scene, cont, step['parent']) if step.get('parent') else None
+    node = masks.blender.create_object(scene, kind, name=step.get('name') or None, parent=parent, **_pose(step),
+                                       **_params(step))
+    lines = [f'created {node.name} ({kind})']
+    if step.get('target') not in (None, ''):
+        lines.append(_aim(scene, cont, node, step['target']))
+    return '\n'.join(lines)
+
+
+def step_modify(scene, cont, step):
+    node = find_node(scene, cont, step.get('object'))
+    lines = []
+    pose = _pose(step)
+    if pose:
+        masks.blender.set_pose(scene, node, **pose)
+        lines.append(f'{node.name}: pose set')
+    if 'parent' in step:
+        parent = find_node(scene, cont, step['parent']) if step['parent'] else None
+        masks.blender.set_parent(scene, node, parent, keep_world=True)
+        lines.append(f'{node.name}: parent {parent.name if parent is not None else "none"} (stays in place)')
+    if 'target' in step:
+        lines.append(_aim(scene, cont, node, step['target']))
+    params = _params(step)
+    if params:
+        kind = masks.blender.object_type(node)
+        setter = {'LIGHT': masks.blender.set_light, 'CAMERA': masks.blender.set_camera}.get(kind,
+                                                                                            masks.blender.set_params)
+        setter(scene, node, **params)
+        lines.append(f'{node.name}: parameters set ({", ".join(params)})')
+    if step.get('cast_shadows') is not None or step.get('receive_shadows') is not None:
+        masks.blender.set_shadows(scene, node, cast=step.get('cast_shadows'), receive=step.get('receive_shadows'))
+        lines.append(f'{node.name}: shadows set')
+    if step.get('name'):
+        new = str(step['name'])
+        if any(other.name == new for other in scene.iter_nodes(cont) if other is not node):
+            raise EffectorInputError(f'the name {new!r} is taken by another object')
+        old = node.name
+        with scene.edit():
+            node.name = new
+        lines.append(f'{old} renamed to {new}')
+    if not lines:
+        raise EffectorInputError('nothing to change: give a pose, parent, target, parameters, shadows or a name')
+    return '\n'.join(lines)
+
+
+def step_duplicate(scene, cont, step):
+    node = find_node(scene, cont, step.get('object'))
+    count = int(step.get('count') or 1)
+    if not 1 <= count <= MAX_COPIES:
+        raise EffectorInputError(f'count: from 1 to {MAX_COPIES}, got {count}')
+    offset = tuple(float(v) for v in (step.get('offset') or (0.0, 0.0, 0.0)))
+    made = []
+    for index in range(1, count + 1):
+        (copy,) = masks.blender.duplicate(scene, [node], offset=tuple(v * index for v in offset), children=True)
+        made.append(copy)
+    if step.get('name'):
+        with scene.edit():
+            made[0].name = masks.unique_name(scene, str(step['name']), cont)
+    pose = _pose(step)
+    if pose and count == 1:
+        masks.blender.set_pose(scene, made[0], **pose)
+    return f'copies of {node.name}: {", ".join(copy.name for copy in made)}'
+
+
+def step_group(scene, cont, step):
+    nodes = [find_node(scene, cont, name) for name in _names(step, 'objects')]
+    group = masks.blender.group(scene, nodes, name=str(step.get('name') or 'Group'))
+    return f'group {group.name}: {", ".join(node.name for node in nodes)}'
+
+
+def step_join(scene, cont, step):
+    nodes = [find_node(scene, cont, name) for name in _names(step, 'objects')]
+    if len(nodes) < 2:
+        raise EffectorInputError('objects: at least two objects to join; the first one takes the others')
+    target = masks.blender.join(scene, nodes[0], nodes[1:])
+    if step.get('name'):
+        with scene.edit():
+            target.name = masks.unique_name(scene, str(step['name']), cont)
+    return f'joined into {target.name}: {", ".join(node.name for node in nodes[1:])}'
+
+
+def step_separate(scene, cont, step):
+    node = find_node(scene, cont, step.get('object'))
+    made = masks.blender.separate(scene, node)
+    return f'{node.name} separated: {", ".join(item.name for item in made) or "nothing to split"}'
+
+
+def step_modifier(scene, cont, step):
+    node = find_node(scene, cont, step.get('object'))
+    action = str(step.get('action') or '')
+    which = step.get('modifier')
+    if isinstance(which, str) and which.strip().isdigit():
+        which = int(which)
+    if action == 'add':
+        kind = str(step.get('type') or '').upper()
+        if kind not in masks.blender.MODIFIER_TYPES:
+            recipe = masks.blender.MODIFIER_RECIPES.get(kind)
+            raise EffectorInputError(f'type is one of {", ".join(masks.blender.MODIFIER_TYPES)}, got {kind!r}'
+                                     + (f'; instead: {recipe}' if recipe else ''))
+        made = masks.blender.add_modifier(scene, node, kind, **_params(step))
+        return f'{node.name}: modifier {made.get("index")} {made.get("name")} added'
+    if action == 'set':
+        masks.blender.set_modifier(scene, node, which, **_params(step))
+        return f'{node.name}: modifier {which} set'
+    if action == 'remove':
+        masks.blender.remove_modifier(scene, node, which)
+        return f'{node.name}: modifier {which} removed'
+    if action == 'apply':
+        masks.blender.apply_modifiers(scene, node)
+        return f'{node.name}: modifiers applied, it is a mesh now'
+    raise EffectorInputError(f'action is add, set, remove or apply, got {action!r}')
+
+
+#: Материалы `set_material` → функция масок.
+MATERIALS = ('STANDARD', 'GLASS', 'SHADOW_CATCHER')
+
+
+def step_material(scene, cont, step):
+    node = find_node(scene, cont, step.get('object'))
+    kind = str(step.get('type') or 'STANDARD').upper()
+    params = _params(step)
+    name = str(step.get('material_name') or '') or None
+    if kind == 'STANDARD':
+        material = masks.blender.principled_material(**({'name': name} if name else {}), **params)
+    elif kind == 'GLASS':
+        material = masks.blender.glass_material(**({'name': name} if name else {}), **params)
+    elif kind == 'SHADOW_CATCHER':
+        material = masks.blender.shadow_catcher_material(**({'name': name} if name else {}))
+    else:
+        raise EffectorInputError(f'type is one of {", ".join(MATERIALS)}, got {step.get("type")!r}')
+    masks.blender.assign_materials(scene, node, material)
+    return f'{node.name}: material {getattr(material, "name", kind)} ({kind})'
+
+
+def step_world(scene, cont, step):
+    params = _params(step)
+    masks.blender.set_world(scene, **params)
+    return 'world set: ' + ', '.join(f'{key}' for key in params) if params else 'world set to defaults'
+
+
+def step_camera(scene, cont, step):
+    """Активная камера и (или) кадрирование объектов камерой (без камеры — добавится перспективная)."""
+    lines = []
+    camera = find_node(scene, cont, step['camera']) if step.get('camera') else scene.active_camera()
+    if step.get('camera'):
+        if not isinstance(camera.payload, micro3d.Camera):
+            raise EffectorInputError(f'{camera.name!r} is not a camera')
+        scene.set_active_camera(camera)
+        lines.append(f'active camera: {camera.name}')
+    if step.get('frame'):
+        if camera is None:
+            camera = masks.blender.create_object(scene, 'CAMERA')
+            scene.set_active_camera(camera)
+            lines.append(f'added camera {camera.name}')
+        names = _names(step, 'objects') if step.get('objects') else []
+        if len(names) > 1:
+            raise EffectorInputError('objects: one object to frame, or none for the whole scene (or group them first)')
+        target = find_node(scene, cont, names[0]) if names else None
+        fit = str(step.get('fit') or 'tight').lower()
+        if fit not in ('tight', 'box', 'sphere'):
+            raise EffectorInputError(f'fit is tight, box or sphere, got {step.get("fit")!r}')
+        scene.frame_object(target, camera, margin=float(step.get('margin') or 1.15), fit=fit)
+        lines.append(f'{camera.name} frames {target.name if target is not None else "the whole scene"}')
+    if not lines:
+        raise EffectorInputError('give a camera to make active, or objects to frame')
+    return '\n'.join(lines)
+
+
+#: Копий одним шагом, не больше.
+MAX_COPIES = 256
+
+
 STEPS = {'extrude': step_extrude, 'inset': step_inset, 'bevel': step_bevel, 'bridge': step_bridge,
          'move': step_move, 'boolean': step_boolean, 'delete': step_delete, 'cleanup': step_cleanup,
-         'check_settings': step_check_settings}
+         'check_settings': step_check_settings, 'create': step_create, 'modify': step_modify,
+         'duplicate': step_duplicate, 'group': step_group, 'join': step_join, 'separate': step_separate,
+         'modifier': step_modifier, 'material': step_material, 'world': step_world, 'camera': step_camera}
 
 
 def _settle(scene, poses):

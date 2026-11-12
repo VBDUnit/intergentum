@@ -12,6 +12,7 @@ from modules.graphics3d import limits, state, texts
 from modules.graphics3d.tools.common import (GROUP_OBJECTS, GROUP_VIEW, Refusal, choice, descriptor, effector,
                                              m3d_of, named, refusing, report_text, scene_chunk, stem, vector,
                                              visible)
+from modules.graphics3d.tools.common import parameters as read_parameters
 
 GROUP_MESH = 'scene_mesh'
 BOOLEAN_OPERATIONS = ('UNION', 'DIFFERENCE', 'INTERSECT')
@@ -242,12 +243,68 @@ async def scene_check_settings(scene, rule=None, enabled=None, threshold=None, i
     return await apply_steps(scene, [step])
 
 
+MODIFIERS = {
+    'add_modifier': {
+        'ru': 'Модификатор наверх стека объекта (как modifiers.new в Blender): BEVEL (width, segments, angle_limit), '
+              'SIMPLE_DEFORM (deform_method BEND / TWIST / TAPER, angle или factor, deform_axis), SMOOTH_BY_ANGLE '
+              '(angle), EDGE_SPLIT (split_angle). Параметры — строками «ключ: значение». Генератор под стеком остаётся '
+              'живым. Отвечает стеком: что применилось, что пропущено и почему.',
+        'en': 'A modifier on top of the object stack (as modifiers.new in Blender): BEVEL (width, segments, '
+              'angle_limit), SIMPLE_DEFORM (deform_method BEND / TWIST / TAPER, angle or factor, deform_axis), '
+              'SMOOTH_BY_ANGLE (angle), EDGE_SPLIT (split_angle). Parameters — «key: value» lines. The generator '
+              'under the stack stays live. Answers with the stack: what applied, what was skipped and why.'},
+    'set_modifier': {
+        'ru': 'Изменить модификатор (номер в стеке или имя): параметры строками «ключ: значение», show_viewport: '
+              'false — выключить.',
+        'en': 'Change a modifier (its number in the stack or its name): parameters as «key: value» lines, '
+              'show_viewport: false — switch it off.'},
+    'remove_modifier': {
+        'ru': 'Снять модификатор (номер в стеке или имя).',
+        'en': 'Remove a modifier (its number in the stack or its name).'},
+    'apply_modifiers': {
+        'ru': 'Применить стек: объект становится мешем со всеми включёнными модификаторами; параметры генератора '
+              'теряются.',
+        'en': 'Apply the stack: the object becomes a mesh with all switched-on modifiers; the generator parameters '
+              'are lost.'},
+}
+
+
+@refusing
+async def add_modifier(scene, object_name, type, parameters=None):
+    return await apply_steps(scene, [{'op': 'modifier', 'action': 'add', 'object': object_name,
+                                      'type': str(type or '').strip().upper(),
+                                      'params': read_parameters(parameters, 'parameters')}])
+
+
+@refusing
+async def set_modifier(scene, object_name, modifier, parameters=None):
+    return await apply_steps(scene, [{'op': 'modifier', 'action': 'set', 'object': object_name,
+                                      'modifier': str(modifier or '').strip(),
+                                      'params': read_parameters(parameters, 'parameters')}])
+
+
+@refusing
+async def remove_modifier(scene, object_name, modifier):
+    return await apply_steps(scene, [{'op': 'modifier', 'action': 'remove', 'object': object_name,
+                                      'modifier': str(modifier or '').strip()}])
+
+
+@refusing
+async def apply_modifiers(scene, object_name):
+    return await apply_steps(scene, [{'op': 'modifier', 'action': 'apply', 'object': object_name}])
+
+
 def _scene(*rest):
     return [ToolArgument('scene', 'text', SCENE_HELP), ToolArgument('object_name', 'text', OBJECT_HELP), *rest]
 
 
 def tools(settings):
     amount = ToolArgument('amount', 'text', AMOUNT_HELP, optional=True, default=str(settings.mesh.amount))
+    params = ToolArgument('parameters', 'text', {'ru': 'параметры по строке «ключ: значение», имена Blender',
+                                                 'en': 'parameters, one «key: value» per line, Blender names'},
+                          optional=True)
+    which = ToolArgument('modifier', 'text', {'ru': 'номер в стеке (с 0) или имя', 'en': 'the stack number (from 0) or '
+                                                                                       'the name'})
     return [
         (descriptor('extrude_faces', EXTRUDE, _scene(ToolArgument('faces', 'text', FACES_HELP), amount),
                     group=GROUP_MESH), extrude_faces),
@@ -281,6 +338,15 @@ def tools(settings):
                                                               'en': 'a tolerance, an area or an angle — by operation'},
                                         optional=True)),
                     group=GROUP_MESH), mesh_cleanup),
+        (descriptor('add_modifier', MODIFIERS['add_modifier'],
+                    _scene(ToolArgument('type', 'text', {'ru': 'BEVEL, SIMPLE_DEFORM, SMOOTH_BY_ANGLE или EDGE_SPLIT',
+                                                         'en': 'BEVEL, SIMPLE_DEFORM, SMOOTH_BY_ANGLE or EDGE_SPLIT'}),
+                           params), group=GROUP_MESH), add_modifier),
+        (descriptor('set_modifier', MODIFIERS['set_modifier'], _scene(which, params), group=GROUP_MESH),
+         set_modifier),
+        (descriptor('remove_modifier', MODIFIERS['remove_modifier'], _scene(which), group=GROUP_MESH),
+         remove_modifier),
+        (descriptor('apply_modifiers', MODIFIERS['apply_modifiers'], _scene(), group=GROUP_MESH), apply_modifiers),
         (descriptor('boolean_operation', BOOLEAN,
                     _scene(ToolArgument('target', 'text', {'ru': 'второе тело (удаляется)',
                                                            'en': 'the second body (it is removed)'}),

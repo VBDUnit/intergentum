@@ -225,6 +225,47 @@ def key_values(text, allowed, argument):
     return out
 
 
+def _loose(word):
+    """Значение параметра словами: true/false, число, список `[a, b, c]` чисел или слов, иначе строка (кавычки
+    снимаются). Разбор свой, без JSON (плашка п.5)."""
+    raw = word.strip()
+    low = raw.lower()
+    if low in ('true', 'false'):
+        return low == 'true'
+    if low in ('none', 'null', ''):
+        return None
+    if raw.startswith('[') and raw.endswith(']'):
+        return [_loose(part) for part in raw[1:-1].split(',') if part.strip()]
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in '"\'':
+        return raw[1:-1]
+    try:
+        return int(raw)
+    except ValueError:
+        pass
+    try:
+        value = float(raw)
+    except ValueError:
+        return raw
+    if value != value or abs(value) == float('inf'):
+        raise Refusal(texts.text('bad_argument', error=f'not a finite number: {word!r}'))
+    return value
+
+
+def parameters(text, argument):
+    """Строки `ключ: значение` (ключи — как у Blender) → словарь с типами значений; строка без двоеточия — отказ."""
+    out = {}
+    for line in str(text or '').splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        key, mark, value = line.partition(':')
+        key = key.strip()
+        if not mark or not key.replace('_', '').isalnum():
+            raise Refusal(texts.text('bad_argument', error=f'{argument}: lines «key: value», got {line!r}'))
+        out[key] = _loose(value)
+    return out
+
+
 async def m3d_of(chunk, fmt):
     """Сцена-чанк любого 3D-формата → чанк `.m3d` (свой формат — как есть, чужой — декодером модуля в осях масок)."""
     if fmt is formats.M3D:
