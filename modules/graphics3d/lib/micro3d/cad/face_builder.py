@@ -77,9 +77,9 @@ def _assign_curve(edge, entity, rev, plane):
             a0, a1 = (entity.a1, entity.a0) if rev else (entity.a0, entity.a1)
             edge.t0, edge.t1 = a0, a1
         return
-    raise UnsupportedError("сущность %s не строится в ребро" % type(entity).__name__,
+    raise UnsupportedError("entity %s does not become an edge" % type(entity).__name__,
                            code="SKETCH_UNSUPPORTED_ENTITY",
-                           hint="допустимы Seg2, Arc2, Circle2")
+                           hint="allowed: Seg2, Arc2, Circle2")
 
 
 @armed(size_of=lambda c, *a, **k: (len(getattr(c, 'entities', ())) + sum(len(getattr(x, 'entities', ())) for x in getattr(c, 'holes', ()))))
@@ -92,8 +92,8 @@ def build_face(contour, plane):
     ents = contour.entities
     flags = contour.reversed_flags
     if not ents:
-        raise UnsupportedError("контур пуст", code="CONTOURS_EMPTY",
-                               hint="в контуре нет сущностей")
+        raise UnsupportedError("the contour is empty", code="CONTOURS_EMPTY",
+                               hint="the contour has no entities")
 
     # ── частный случай: полная окружность → замкнутое ребро (как торец цилиндра) ──
     if len(ents) == 1 and isinstance(ents[0], Circle2):
@@ -112,9 +112,9 @@ def build_face(contour, plane):
     pts = _world_pts(contour, plane)
     if len(pts) < 2:
         raise UnsupportedError(
-            "контур из %d вершин — грань не построить" % len(pts),
+            "a contour of %d vertices — no face can be built" % len(pts),
             code="CONTOURS_EMPTY",
-            hint="нужно не менее двух вершин (линза из двух дуг) или одна полная окружность")
+            hint="needs at least two vertices (a lens of two arcs) or one full circle")
     solid, v1, face = mvfs((pts[0].x, pts[0].y, pts[0].z))
     brep = BRep([solid])
     lp = face.loops[0]
@@ -208,13 +208,13 @@ def imprint_contour_ring(brep, host, contour, plane):
     flags = list(contour.reversed_flags)
     n = len(ents)
     if n < 2:
-        raise UnsupportedError("imprint контура: нужен контур из ≥2 сегментов",
+        raise UnsupportedError("contour imprint: needs a contour of ≥2 segments",
                                code="IMPRINT_UNSUPPORTED_CONTOUR",
-                               hint="одиночная окружность — Circle2; иначе ≥2 сущностей")
+                               hint="a single circle is Circle2; otherwise ≥2 entities")
     pts = _world_pts(contour, plane)
     outer = host.outer_loop()
     if outer is None or not outer.coedges:
-        raise UnsupportedError("imprint контура: у грани нет внешней петли", code="IMPRINT_FAILED")
+        raise UnsupportedError("contour imprint: the face has no outer loop", code="IMPRINT_FAILED")
     he_h = outer.coedges[0]
     v_h = he_h.start_vertex()
     p0 = pts[0]
@@ -226,7 +226,7 @@ def imprint_contour_ring(brep, host, contour, plane):
     for k in range(1, n):
         he = _ce_from(lp, verts[-1])
         if he is None:
-            raise UnsupportedError("imprint контура: цепочка спуров оборвалась", code="IMPRINT_FAILED")
+            raise UnsupportedError("contour imprint: the spur chain broke off", code="IMPRINT_FAILED")
         p = pts[k]
         e, v = lmev(he, he, (p.x, p.y, p.z))
         chain_edges.append(e)
@@ -239,7 +239,7 @@ def imprint_contour_ring(brep, host, contour, plane):
             he2 = ce
             break
     if he1 is None or he2 is None:
-        raise UnsupportedError("imprint контура: не найдены коэджи замыкания", code="IMPRINT_FAILED")
+        raise UnsupportedError("contour imprint: closing coedges not found", code="IMPRINT_FAILED")
     nf, e_close = lmef(he1, he2)
     # кольцо: убить мост; кольцом становится сегмент ПОСЛЕ he — берём коэдж моста v_h→P0
     he_bridge = None
@@ -248,7 +248,7 @@ def imprint_contour_ring(brep, host, contour, plane):
             he_bridge = ce
             break
     if he_bridge is None:
-        raise UnsupportedError("imprint контура: мост не найден", code="IMPRINT_FAILED")
+        raise UnsupportedError("contour imprint: bridge not found", code="IMPRINT_FAILED")
     kemr(he_bridge)
     # геометрия: сегмент k ↔ ребро P_k→P_{k+1}; замыкающее ↔ сегмент n−1
     for k, e in enumerate(chain_edges):

@@ -52,7 +52,7 @@ class _PolyPersist:
     def persist_build(cls, args, h, report):
         sizes, verts = args.pop("face_sizes", None), args.pop("face_verts", None)
         if not isinstance(sizes, _array.array) or not isinstance(verts, _array.array) or sum(sizes) != len(verts):
-            raise MalformedError("PolyMesh: face_sizes/face_verts — массивы, сумма размеров = числу вершин граней")
+            raise MalformedError("PolyMesh: face_sizes/face_verts — arrays, sum of sizes = number of face vertices")
         if not len(sizes):
             return cls.empty()                     # законно пустой (булеан «A − A»): письмо канона К9
         faces, i = [], 0

@@ -28,6 +28,13 @@ class BaseHost:
     def platform(self):
         return self._platform
 
+    def gpu_allowed(self):
+        """Видеокарту либе НЕ открывать (поставка 12.11, слой «GPU ОС»): либа ходит к ней своим процессом
+        (`gpu/process.py`, `subprocess`) — из воркера пула и из песочницы; пока архитектор не решил, как это ложится на
+        «процессы — только актами», рендерер видеокарты сам уходит на сканлайн (`GpuFallbackWarning`)."""
+        # CANON-QUESTION: процесс GPU либы micro3d (subprocess из воркера пула / песочницы) — разрешить ли и как.
+        return False
+
 
 def install(host_module, fontgate):
     """Поставить дверь шрифтов процесса без ядра в либу (`host_module` — её `core.host`, `fontgate` — либа двери

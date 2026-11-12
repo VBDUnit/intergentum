@@ -28,13 +28,13 @@ class Image:
 
     def __init__(self, width, height, channels, data, colorspace="srgb"):
         if not isinstance(width, int) or not isinstance(height, int) or width <= 0 or height <= 0:
-            raise MalformedError("Image: ширина и высота — целые > 0")
+            raise MalformedError("Image: width and height — integers > 0")
         if channels not in (1, 2, 3, 4):
-            raise MalformedError("Image: каналов 1–4")
+            raise MalformedError("Image: 1–4 channels")
         if type(data) is not _array.array or data.typecode not in MAXVAL:
-            raise MalformedError("Image: данные — array 'B' | 'H' | 'f'")
+            raise MalformedError("Image: data — array 'B' | 'H' | 'f'")
         if len(data) != width * height * channels:
-            raise MalformedError("Image: длина данных %d ≠ %d×%d×%d"
+            raise MalformedError("Image: data length %d ≠ %d×%d×%d"
                                  % (len(data), width, height, channels))
         if colorspace not in COLORSPACES:
             raise MalformedError("Image: colorspace srgb|linear")
@@ -60,5 +60,5 @@ class Image:
         return tuple(self.data[b:b + c])
 
     def __repr__(self):
-        return "Image(%d×%d, каналов %d, %s, %s)" % (self.width, self.height, self.channels,
+        return "Image(%d×%d, %d channels, %s, %s)" % (self.width, self.height, self.channels,
                                                     self.depth, self.colorspace)

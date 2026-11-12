@@ -19,7 +19,7 @@ import xml.etree.ElementTree as _ET
 from ..core.colorspace import linear_to_srgb8
 from ..core.errors import DecodeError, MalformedError, UnsupportedError
 from ..core.linalg import Mat4, Quat, Vec3, _mat3_to_quat
-from .common import Format, ImportResult, Report, as_bytes, register, unchecked_groups
+from .common import Format, ImportResult, Report, as_bytes, file_frame, register, unchecked_groups
 from .zipc import read_zip, unpack, write_zip
 from ..materials.material import MultiMaterial, StandardMaterial
 from ..mesh.geometry import PolyMesh
@@ -41,7 +41,7 @@ def _xml(raw, h, who):
     h.charge(len(raw) * 4)
     low = raw[:4096].lower() + raw[-4096:].lower() if len(raw) > 8192 else raw.lower()
     if b"<!doctype" in low or b"<!entity" in raw.lower():
-        raise UnsupportedError("%s: DOCTYPE/ENTITY в XML не допускается" % who)
+        raise UnsupportedError("%s: DOCTYPE/ENTITY is not allowed in XML" % who)
     depth = 0
     for m in _TAG.finditer(raw):
         if m.group(1):
@@ -52,16 +52,16 @@ def _xml(raw, h, who):
     try:
         return _ET.fromstring(raw)
     except _ET.ParseError as e:
-        raise DecodeError("%s: битый XML (%s)" % (who, e)) from None
+        raise DecodeError("%s: broken XML (%s)" % (who, e)) from None
 
 
 def _num(s, what):
     try:
         v = float(s)
     except (TypeError, ValueError):
-        raise MalformedError("3MF: %s — не число (%r)" % (what, s)) from None
+        raise MalformedError("3MF: %s — not a number (%r)" % (what, s)) from None
     if not math.isfinite(v):
-        raise MalformedError("3MF: %s — не конечное" % what)
+        raise MalformedError("3MF: %s — not finite" % what)
     return v
 
 
@@ -71,7 +71,7 @@ def _matrix(s):
         return None
     v = [_num(x, "transform") for x in s.split()]
     if len(v) != 12:
-        raise MalformedError("3MF: transform — 12 чисел")
+        raise MalformedError("3MF: transform — 12 numbers")
     m00, m01, m02, m10, m11, m12, m20, m21, m22, m30, m31, m32 = v
     return Mat4((m00, m10, m20, m30, m01, m11, m21, m31, m02, m12, m22, m32, 0, 0, 0, 1))
 
@@ -93,11 +93,11 @@ def _trs(m):
 
 def _color(s):
     if not s or s[0] != "#" or len(s) not in (7, 9):
-        raise MalformedError("3MF: цвет %r" % (s,))
+        raise MalformedError("3MF: color %r" % (s,))
     try:
         v = [int(s[i:i + 2], 16) / 255.0 for i in range(1, len(s), 2)]
     except ValueError:
-        raise MalformedError("3MF: цвет %r" % (s,)) from None
+        raise MalformedError("3MF: color %r" % (s,)) from None
     from_srgb = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in v[:3]]
     return tuple(from_srgb) + ((v[3],) if len(v) == 4 else (1.0,))
 
@@ -124,23 +124,23 @@ def decode_3mf(data, scene=None, name="3mf", limits=None, parent=None):
         if mpath is None:
             mpath = "3D/3dmodel.model"
         if mpath not in z:
-            raise MalformedError("3MF: нет модели %r" % mpath)
-        root = _xml(unpack(data, z[mpath], h, mpath), h, "3MF модель")
+            raise MalformedError("3MF: no model %r" % mpath)
+        root = _xml(unpack(data, z[mpath], h, mpath), h, "3MF model")
         if root.tag != _Q + "model":
-            raise MalformedError("3MF: корень — не model (%s)" % root.tag)
+            raise MalformedError("3MF: the root is not model (%s)" % root.tag)
         req = root.get("requiredextensions")
         if req:
-            raise UnsupportedError("3MF: обязательные расширения не поддержаны: %s" % req)
+            raise UnsupportedError("3MF: required extensions are not supported: %s" % req)
         unit = root.get("unit", "millimeter")
         if unit not in _UNITS:
-            raise MalformedError("3MF: единицы %r" % unit)
+            raise MalformedError("3MF: units %r" % unit)
         if fresh:
             scene.unit = _UNITS[unit]
         else:
-            rep.note("единицы файла %s — сцена своих единиц (масштаб не применён)" % unit)
+            rep.note("file units %s — the scene keeps its own units (scale not applied)" % unit)
         res = root.find(_Q + "resources")
         if res is None:
-            raise MalformedError("3MF: нет resources")
+            raise MalformedError("3MF: no resources")
         mats = {}
         objs = {}
         for el in res:
@@ -153,11 +153,12 @@ def decode_3mf(data, scene=None, name="3mf", limits=None, parent=None):
             elif el.tag == _Q + "object":
                 objs[el.get("id")] = el
             else:
-                rep.skip("ресурс %s" % el.tag.replace(_Q, ""), "расширение 3MF не поддержано")
-        top = scene.add(Empty(name), parent, name, rotation=Quat.from_axis_angle(Vec3(1, 0, 0), -math.pi / 2))
+                rep.skip("resource %s" % el.tag.replace(_Q, ""), "3MF extension is not supported")
+        f = file_frame(rep, "3MF", "Z", scene.axes)           # 3MF — Z вверх по спецификации (АРХ_ОСИ §5)
+        top = scene.add(Empty(name), parent, name, rotation=None if f.identity else f.quat)
         build = root.find(_Q + "build")
         if build is None:
-            raise MalformedError("3MF: нет build")
+            raise MalformedError("3MF: no build")
         made = []
         seen = []
 
@@ -165,9 +166,9 @@ def decode_3mf(data, scene=None, name="3mf", limits=None, parent=None):
             h.stress()
             ob = objs.get(oid)
             if ob is None:
-                raise MalformedError("3MF: ссылка на объект %r, которого нет" % oid)
+                raise MalformedError("3MF: reference to object %r, which does not exist" % oid)
             if oid in seen:
-                raise MalformedError("3MF: объект %r — сам себе компонент (кольцо)" % oid)
+                raise MalformedError("3MF: object %r is its own component (ring)" % oid)
             seen.append(oid)
             nm = ob.get("name") or "object_%s" % oid
             mesh = ob.find(_Q + "mesh")
@@ -178,7 +179,7 @@ def decode_3mf(data, scene=None, name="3mf", limits=None, parent=None):
                 nd = scene.add(Empty(nm), par, nm)
                 comps = ob.find(_Q + "components")
                 if comps is None:
-                    raise MalformedError("3MF: объект %r без меша и компонентов" % oid)
+                    raise MalformedError("3MF: object %r without a mesh and components" % oid)
                 with h.descend():
                     for c in comps.findall(_Q + "component"):
                         cn = place(c.get("objectid"), nd)
@@ -189,7 +190,7 @@ def decode_3mf(data, scene=None, name="3mf", limits=None, parent=None):
         for it in build.findall(_Q + "item"):
             nd = place(it.get("objectid"), top)
             _pose(scene, nd, it.get("transform"))
-        rep.note("узлы", len(made))
+        rep.note("nodes", len(made))
         unchecked_groups(scene, top)        # группы файла — без FLOATING (детали врозь — замысел)
         return ImportResult(scene, top, rep)
 
@@ -205,7 +206,7 @@ def _mesh(mesh, ob, mats, h, rep, nm):
     vs = mesh.find(_Q + "vertices")
     ts = mesh.find(_Q + "triangles")
     if vs is None or ts is None:
-        raise MalformedError("3MF: «%s» — нет vertices/triangles" % nm)
+        raise MalformedError('3MF: "%s" — no vertices/triangles' % nm)
     vl, tl = list(vs), list(ts)
     h.strangeness(len(vl), _P_ITEMS)
     h.strangeness(len(tl), _P_ITEMS)
@@ -221,13 +222,13 @@ def _mesh(mesh, ob, mats, h, rep, nm):
         try:
             f = [int(t.get("v1")), int(t.get("v2")), int(t.get("v3"))]
         except (TypeError, ValueError):
-            raise MalformedError("3MF: треугольник без v1/v2/v3") from None
+            raise MalformedError("3MF: triangle without v1/v2/v3") from None
         if min(f) < 0 or max(f) >= nv:
-            raise MalformedError("3MF: индекс вершины за %d" % nv)
+            raise MalformedError("3MF: vertex index past %d" % nv)
         faces.append(f)
         keys.append((t.get("pid", dpid), t.get("p1", dp1 if t.get("pid") is None else "0")))
     if not faces:
-        raise MalformedError("3MF: «%s» — нет треугольников" % nm)
+        raise MalformedError('3MF: "%s" — no triangles' % nm)
     order = []
     for k in keys:
         if k not in order:
@@ -243,7 +244,7 @@ def _mesh(mesh, ob, mats, h, rep, nm):
         except (TypeError, ValueError):
             raise MalformedError("3MF: p1 %r" % (p1,)) from None
         if lst is None or not (0 <= idx < len(lst)):
-            rep.skip("материал %s[%s] «%s»" % (pid, p1, nm), "нет в basematerials (или расширение)")
+            rep.skip('material %s[%s] "%s"' % (pid, p1, nm), "not in basematerials (or an extension)")
             subs.append(None)
         else:
             subs.append(lst[idx])
@@ -304,13 +305,14 @@ def encode_3mf(scene, node=None, unit=None):
                 bc = (0.8, 0.8, 0.8, 1.0)
             out.append('<base name="%s" displaycolor="%s"/>' % (_esc(mm.name), _hex(bc)))
         out.append("</basematerials>")
+    f = file_frame(Report(), "3MF", "Z", scene.axes, export=True)     # сцена → Z вверх (3MF); отчёта у кодека нет
     for i, (nd, tm, W, tri_mat) in enumerate(objs):
         out.append('<object id="%d" name="%s" type="model"><mesh><vertices>' % (i + 2, _esc(nd.name)))
         P = tm.positions
         h.stress_amount((tm.vertex_count + tm.triangle_count) / 256.0)
         for v in range(tm.vertex_count):
-            x, y, z = W.transform_point(P[3 * v], P[3 * v + 1], P[3 * v + 2])
-            out.append('<vertex x="%r" y="%r" z="%r"/>' % (x * k, -z * k, y * k))     # Y вверх → Z вверх
+            x, y, z = f.vector(W.transform_point(P[3 * v], P[3 * v + 1], P[3 * v + 2]))
+            out.append('<vertex x="%r" y="%r" z="%r"/>' % (x * k, y * k, z * k))       # оси сцены → Z вверх
         out.append("</vertices><triangles>")
         I = tm.indices
         for t in range(tm.triangle_count):

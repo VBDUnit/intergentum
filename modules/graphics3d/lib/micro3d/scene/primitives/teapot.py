@@ -83,7 +83,7 @@ def _teapot_control(h):
     txt = _zlib.decompress(_b64.b85decode(_TEAPOT_B85))
     vals = [float(t) for t in txt.split()]
     if len(vals) != 32 * 16 * 3:
-        raise DecodeError("чайник: битые контрольные точки")
+        raise DecodeError("teapot: broken control points")
     out = []
     for p in range(32):
         b = p * 48
@@ -130,6 +130,7 @@ class Teapot(GeneratedObject):
     persist = ("radius", "segments", "body", "lid", "spout", "handle")  # m3d: аргументы конструктора (АРХ_IO §2)
     __slots__ = ("radius", "segments", "body", "lid", "spout", "handle")
     type_name = "teapot"
+    upright = True                 # стоит по вертикали сцены (АРХ_ОСИ §4.1)
     auto_normals = False
 
     def __init__(self, radius=1.0, segments=8,
@@ -143,7 +144,7 @@ class Teapot(GeneratedObject):
         N = _chk_seg(h, "segments", self.segments, 1)
         parts = [p for p in TEAPOT_PARTS if getattr(self, p)]
         if not parts:
-            raise MalformedError("Teapot: включите хотя бы одну часть")
+            raise MalformedError("Teapot: enable at least one part")
         idxs = sorted(set(i for p in parts for i in _TEAPOT_GROUPS[p]))
         npatch = len(idxs)
         nv = npatch * (N + 1) * (N + 1)

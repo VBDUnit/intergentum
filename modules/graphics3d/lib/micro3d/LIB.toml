@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "micro3d"
 version = "1.0.0"
-source_repo = "поставка micro3d 06.11 (просмотрщик: encode_view, viewer_html, view_image)"
+source_repo = "поставка micro3d 12.11 (micro3d_release_2026-11-12_1, «3D: micro3d и фасад»)"
 source_commit = ""
 status = "ready"
 mirrors = []

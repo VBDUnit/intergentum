@@ -38,6 +38,19 @@ class Surface(_abc.ABC):
     """
     __slots__ = ()
 
+    def axes_rotated(self, axes):
+        """Копия, повёрнутая знаковой перестановкой осей сцены (АРХ_ОСИ §3): каждое Vec3-поле (точка или
+        направление — поворот без сдвига одинаков) → `axes.vector`. Точно во float; прочие поля — как есть."""
+        if axes is None or axes.identity:
+            return self
+        cp = object.__new__(type(self))
+        for cls in type(self).__mro__:
+            for k in getattr(cls, "__slots__", ()):
+                if hasattr(self, k):
+                    v = getattr(self, k)
+                    object.__setattr__(cp, k, axes.vector(v) if isinstance(v, Vec3) else v)
+        return cp
+
     @_abc.abstractmethod
     def project(self, p3d):
         """3D-точка (x,y,z) → параметрические координаты (u,v) на поверхности."""
@@ -106,7 +119,7 @@ class PlaneSurface(Surface):
         n = normal if isinstance(normal, Vec3) else Vec3(*normal)
         nl = n.length()
         if nl < 1e-12:
-            raise MalformedError("Plane: вырожденная нормаль (нулевая длина)")
+            raise MalformedError("Plane: degenerate normal (zero length)")
         self.normal = n * (1.0 / nl)
         # базис в плоскости: u ⊥ normal, v = normal × u
         if u_axis is not None:
@@ -115,7 +128,7 @@ class PlaneSurface(Surface):
             u = u - self.normal * self.normal.dot(u)
             ul = u.length()
             if ul < 1e-12:
-                raise MalformedError("Plane: u_axis коллинеарен нормали")
+                raise MalformedError("Plane: u_axis is collinear with the normal")
             self.u_axis = u * (1.0 / ul)
         else:
             # авто: любой вектор не параллельный нормали → крест
@@ -132,7 +145,7 @@ class PlaneSurface(Surface):
         c = c if isinstance(c, Vec3) else Vec3(*c)
         n = (b - a).cross(c - a)
         if n.length() < 1e-12:
-            raise MalformedError("Plane.from_points: точки коллинеарны")
+            raise MalformedError("Plane.from_points: points are collinear")
         return cls(a, n, u_axis=(b - a))
 
     def project(self, p3d):
@@ -187,14 +200,14 @@ class Quadric(Surface):
 
     def project(self, p3d):
         raise CoreGapError(
-            "проекция на квадрику (цилиндр/сфера/конус) — не реализована; пока тесселируй "
-            "тело в плоскости (CAD_ЭПИК §19, дверь открыта)")
+            ("projection onto a quadric (cylinder/sphere/cone) is not implemented; tessellate the body into "
+             "planes for now"))
 
     def unproject(self, u, v):
-        raise CoreGapError("unproject квадрики — не реализована (CAD_ЭПИК §19)")
+        raise CoreGapError("unproject of a quadric is not implemented")
 
     def normal_at(self, u, v):
-        raise CoreGapError("normal_at квадрики — не реализована (CAD_ЭПИК §19)")
+        raise CoreGapError("normal_at of a quadric is not implemented")
 
 
 class CylinderSurface(Quadric):
@@ -347,7 +360,7 @@ class ConeSurface(Quadric):
         return self.radius1 + (self.radius2 - self.radius1) * t
 
     def normal_at(self, u, v):
-        raise CoreGapError("normal_at конуса — C-4 (наклон образующей)")
+        raise CoreGapError("normal_at of a cone — C-4 (generatrix slope)")
 
     def frame(self):
         """Ортонормированный базис (e1,e2) ⟂ оси (для параметризации θ, C-4.B)."""
@@ -458,14 +471,13 @@ class FreeSurface(Surface):
 
     def project(self, p3d):
         raise CoreGapError(
-            "проекция на свободную поверхность (NURBS) — не реализована; тесселируй "
-            "(CAD_ЭПИК §19)")
+            "projection onto a free-form surface (NURBS) is not implemented; tessellate")
 
     def unproject(self, u, v):
-        raise CoreGapError("unproject свободной поверхности — не реализована")
+        raise CoreGapError("unproject of a free-form surface is not implemented")
 
     def normal_at(self, u, v):
-        raise CoreGapError("normal_at свободной поверхности — не реализована")
+        raise CoreGapError("normal_at of a free-form surface is not implemented")
 
 
 def _surface_key(s):
@@ -505,7 +517,7 @@ def _same_surface(s1, s2, tol=1e-6):
         if abs(d.dot(n1)) > max(tol, 1e-7):
             return None
         o = _vec3c(s1.origin)
-        return "плоскость через (%.4g,%.4g,%.4g)" % (o.x, o.y, o.z)
+        return "plane through (%.4g,%.4g,%.4g)" % (o.x, o.y, o.z)
     if t1 == "CylinderSurface":
         a1 = _vec3c(s1.axis); a2 = _vec3c(s2.axis)
         l1, l2 = a1.length(), a2.length()
@@ -519,13 +531,13 @@ def _same_surface(s1, s2, tol=1e-6):
         d = _vec3c(s2.origin) - _vec3c(s1.origin)
         if (d - a1 * d.dot(a1)).length() > max(tol, 1e-7):
             return None
-        return "соосные цилиндры R=%.4g" % (s1.radius,)
+        return "coaxial cylinders R=%.4g" % (s1.radius,)
     if t1 == "SphereSurface":
         if abs(getattr(s1, "radius", 0) - getattr(s2, "radius", 0)) > tol:
             return None
         if (_vec3c(s1.center) - _vec3c(s2.center)).length() > max(tol, 1e-7):
             return None
-        return "сферы R=%.4g" % (s1.radius,)
+        return "spheres R=%.4g" % (s1.radius,)
     return None
 
 

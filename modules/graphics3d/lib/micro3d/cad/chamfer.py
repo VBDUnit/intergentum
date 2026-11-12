@@ -80,18 +80,18 @@ def chamfer_closed_edge(brep, e, d):
     """Фаска d на ЗАМКНУТОМ ребре-окружности между плоскостью и цилиндром. Возвращает грань фаски."""
     c = e.curve
     if not isinstance(c, Circle) or e.v_start is not e.v_end:
-        raise UnsupportedError("chamfer: ожидалось замкнутое ребро-окружность",
+        raise UnsupportedError("chamfer: expected a closed circular edge",
                                code="CHAMFER_EDGE_UNSUPPORTED")
     if len(e.coedges) != 2:
-        raise MalformedError("chamfer: у ребра должно быть ровно два коэджа")
+        raise MalformedError("chamfer: the edge must have exactly two coedges")
     ceA, ceB = e.coedges
     fA, fB = ceA.loop.face, ceB.loop.face
     tA, tB = type(fA.surface).__name__, type(fB.surface).__name__
     if {tA, tB} != {"PlaneSurface", "CylinderSurface"}:
         raise UnsupportedError(
-            "chamfer: кромка между %s и %s — пока только плоскость+цилиндр" % (tA, tB),
+            "chamfer: the edge between %s and %s — only plane+cylinder for now" % (tA, tB),
             code="CHAMFER_EDGE_UNSUPPORTED",
-            hint="конус/сфера у кромки — следующая ячейка матрицы")
+            hint="cone/sphere at the edge — the next cell of the matrix")
     ceP, ceC = (ceA, ceB) if tA == "PlaneSurface" else (ceB, ceA)
     P, C = ceP.loop.face, ceC.loop.face
     cs = C.surface
@@ -108,26 +108,26 @@ def chamfer_closed_edge(brep, e, d):
     LC, pC, nC = _left_normal(ceC)
     sC = 1.0 if LC.dot(axis) > 0 else -1.0            # +1: вглубь C вдоль оси
     if sP < 0 and d >= r - 1e-9:
-        raise UnsupportedError("chamfer: d ≥ радиуса кромки вала", code="CHAMFER_TOO_DEEP",
-                               hint="уменьшите d (< r)")
+        raise UnsupportedError("chamfer: d ≥ the shaft edge radius", code="CHAMFER_TOO_DEEP",
+                               hint="make d smaller (< r)")
     r_P = r + sP * d
     z_C = sC * d                                      # смещение вдоль оси от плоскости e
     # ── 1'а: окружность на C — split шва + lmef ──
     seam = _seam_of(C)
     if seam is None:
-        raise UnsupportedError("chamfer: у цилиндрической грани нет шва", code="CHAMFER_EDGE_UNSUPPORTED")
+        raise UnsupportedError("chamfer: the cylindrical face has no seam", code="CHAMFER_EDGE_UNSUPPORTED")
     # точка шва на высоте z_C от плоскости кромки: шов — образующая через вершину e
     p_seam = Ve.point + axis * z_C
     # кусок шва должен содержать p_seam
     a0, a1 = _v(seam.v_start.point), _v(seam.v_end.point)
     tproj = (p_seam - a0).dot(a1 - a0) / max(1e-18, (a1 - a0).dot(a1 - a0))
     if not (1e-9 < tproj < 1.0 - 1e-9):
-        raise UnsupportedError("chamfer: d выходит за пределы цилиндрической грани",
-                               code="CHAMFER_TOO_DEEP", hint="уменьшите d")
+        raise UnsupportedError("chamfer: d goes beyond the cylindrical face",
+                               code="CHAMFER_TOO_DEEP", hint="make d smaller")
     w = brep_split_edge(seam, (p_seam.x, p_seam.y, p_seam.z))
     hes = [ce for lp in C.loops for ce in lp.coedges if ce.start_vertex() is w]
     if len(hes) != 2:
-        raise MalformedError("chamfer: у вершины шва ожидалось 2 коэджа в C")
+        raise MalformedError("chamfer: expected 2 coedges at the seam vertex in C")
     # lmef(he_a, he_b): в новую грань уходит дуга [he_a..he_b) — та, где e; нам всё равно, кто
     # «новый», полоску найдём по принадлежности e
     _nf, e_C = lmef(hes[0], hes[1])
@@ -150,12 +150,12 @@ def chamfer_closed_edge(brep, e, d):
         p_P = center + rad * r_P
         tq = (p_P - a0).dot(a1 - a0) / max(1e-18, (a1 - a0).dot(a1 - a0))
         if not (1e-9 < tq < 1.0 - 1e-9) or ((a0 + (a1 - a0) * tq) - p_P).length() > 1e-6 * max(1.0, r_P):
-            raise UnsupportedError("chamfer: d выходит за пределы плоской грани",
-                                   code="CHAMFER_TOO_DEEP", hint="уменьшите d")
+            raise UnsupportedError("chamfer: d goes beyond the planar face",
+                                   code="CHAMFER_TOO_DEEP", hint="make d smaller")
         VP = brep_split_edge(seamP, (p_P.x, p_P.y, p_P.z))
         hes = [ce for lp in P.loops for ce in lp.coedges if ce.start_vertex() is VP]
         if len(hes) != 2:
-            raise MalformedError("chamfer: у вершины шва плоскости ожидалось 2 коэджа")
+            raise MalformedError("chamfer: expected 2 coedges at the plane seam vertex")
         nfP, circle_P_edge = lmef(hes[0], hes[1])
         circle_P_edge.curve = Circle(center, r_P, axis, u_ref, v_ref)
         circle_P_edge.t0 = circle_P_edge.t1 = None
@@ -172,8 +172,8 @@ def chamfer_closed_edge(brep, e, d):
         circ_P = Circle(center, r_P, axis, u_ref, v_ref)
         nf_P, arcs = _imprint_closed_curve_as_ring(brep, P, circ_P, split_params=(phase, phase + math.pi))
         if not arcs:
-            raise UnsupportedError("chamfer: смещённая окружность не вшилась в плоскую грань",
-                                   code="CHAMFER_TOO_DEEP", hint="d слишком велик для грани")
+            raise UnsupportedError("chamfer: the offset circle was not sewn into the planar face",
+                                   code="CHAMFER_TOO_DEEP", hint="d is too large for the face")
         # ПЕРЕРАСПРЕДЕЛЕНИЕ КОЛЕЦ ПО ВЛОЖЕННОСТИ (S6): кольца внутри окружности_P — диску nf_P
         for lp_ in list(P.loops):
             if lp_.is_outer or not lp_.coedges:
@@ -191,7 +191,7 @@ def chamfer_closed_edge(brep, e, d):
         else:
             ce_e = _coedge_of(P, e)
             if ce_e is None or ce_e.loop.is_outer:
-                raise MalformedError("chamfer: у отверстия кромка должна быть кольцом плоской грани")
+                raise MalformedError("chamfer: at a hole the edge must be a ring of a planar face")
             lp_e = ce_e.loop
             P.loops.remove(lp_e); lp_e.face = nf_P; nf_P.loops.append(lp_e)
             for ce in lp_e.coedges:
@@ -212,7 +212,7 @@ def chamfer_closed_edge(brep, e, d):
             if he_P is not None:
                 break
         if he_P is None:
-            raise MalformedError("chamfer: не найден коэдж окружности_P в другой петле")
+            raise MalformedError("chamfer: coedge of circle_P not found in the other loop")
         outer_first = he_e if he_e.loop.is_outer else he_P
         other = he_P if outer_first is he_e else he_e
         bridge = lmekr(outer_first, other)
@@ -234,7 +234,7 @@ def chamfer_closed_edge(brep, e, d):
             seam_piece = ce
             break
     if seam_piece is None:
-        raise MalformedError("chamfer: кусок шва у вершины кромки не найден")
+        raise MalformedError("chamfer: seam piece at the edge vertex not found")
     gen = None
     for ce in lines_at_Ve:
         if ce.edge is not seam_piece.edge:
@@ -308,7 +308,7 @@ def _offset_curve(e, ce, d):
             radm = _unit(pm - cen)
             sgn = 1.0 if u.dot(radm) > 0 else -1.0
             if sgn < 0 and d >= r - 1e-9:
-                raise UnsupportedError("chamfer: d ≥ радиуса дуги", code="CHAMFER_TOO_DEEP")
+                raise UnsupportedError("chamfer: d ≥ the arc radius", code="CHAMFER_TOO_DEEP")
             return Circle(cen, r + sgn * d, c.axis, c.u_dir, c.v_dir), "circle"
         if type(s).__name__ == "CylinderSurface":
             sgn = 1.0 if u.dot(ax) > 0 else -1.0
@@ -392,14 +392,14 @@ def chamfer_open_edge(brep, e, d):
     геометрия (плоскость для прямой, конус для дуги; торцевые рёбра = поверхность фаски ∩ третья
     грань). Возвращает грань фаски."""
     if e.v_start is e.v_end:
-        raise UnsupportedError("chamfer_open_edge: ребро замкнуто", code="CHAMFER_EDGE_UNSUPPORTED")
+        raise UnsupportedError("chamfer_open_edge: the edge is closed", code="CHAMFER_EDGE_UNSUPPORTED")
     if len(e.coedges) != 2:
-        raise UnsupportedError("chamfer: у ребра %d коэджей вместо двух" % len(e.coedges),
+        raise UnsupportedError("chamfer: the edge has %d coedges instead of two" % len(e.coedges),
                                code="CHAMFER_EDGE_UNSUPPORTED")
     c = e.curve
     if not isinstance(c, (Line, Circle)):
-        raise UnsupportedError("chamfer: ребро типа %s не поддержано" % type(c).__name__,
-                               code="CHAMFER_EDGE_UNSUPPORTED", hint="прямая или дуга окружности")
+        raise UnsupportedError("chamfer: edge of type %s is not supported" % type(c).__name__,
+                               code="CHAMFER_EDGE_UNSUPPORTED", hint="a line or a circular arc")
     ce1, ce2 = e.coedges
     f1, f2 = ce1.loop.face, ce2.loop.face
     A, B = e.v_start, e.v_end
@@ -408,21 +408,21 @@ def chamfer_open_edge(brep, e, d):
     C2, k2 = _offset_curve(e, ce2, d)
     if C1 is None or C2 is None:
         raise UnsupportedError(
-            "chamfer: пара «%s + %s» для ребра %s не поддержана" % (type(f1.surface).__name__,
+            'chamfer: pair "%s + %s" for edge %s is not supported' % (type(f1.surface).__name__,
             type(f2.surface).__name__, type(c).__name__), code="CHAMFER_EDGE_UNSUPPORTED",
-            hint="плоскость/цилиндр у прямой и дуги; конус/сфера — следующая ячейка")
+            hint="plane/cylinder at a line and an arc; cone/sphere — the next cell")
     nb = {}
     for tag, (f, Cf, v) in {"A1": (f1, C1, A), "B1": (f1, C1, B), "A2": (f2, C2, A), "B2": (f2, C2, B)}.items():
         ed = _neighbor(v, f, e)
         if ed is None:
-            raise UnsupportedError("chamfer: не найден сосед у вершины", code="CHAMFER_EDGE_UNSUPPORTED")
+            raise UnsupportedError("chamfer: no neighbor at the vertex", code="CHAMFER_EDGE_UNSUPPORTED")
         p = _nearest_crossing(Cf, ed, v.point, v.point)
         if p is None:
             raise UnsupportedError(
-                "chamfer: линия фаски не пересекает соседнее ребро у вершины %s — вогнутый угол "
-                "грани (фаска потребовала бы продления за вершину)" % (tuple(round(x, 2) for x in
+                "chamfer: the chamfer line does not cross the neighbor edge at vertex %s — a concave face corner "
+                "(the chamfer would need to extend past the vertex)" % (tuple(round(x, 2) for x in
                 (v.point.x, v.point.y, v.point.z)),), code="CHAMFER_REFLEX_CORNER",
-                hint="уменьшите d или выберите другое ребро")
+                hint="make d smaller or pick another edge")
         nb[tag] = (ed, p)
     # ── 1. split ×4 ──
     V = {}
@@ -552,8 +552,8 @@ def chamfer_open_edge(brep, e, d):
                             crv = None
                         if crv is None or not hasattr(crv, "param_of_point"):
                             raise UnsupportedError(
-                                "chamfer дуги: сечение конуса торцевой плоскостью не построилось",
-                                code="CHAMFER_EDGE_UNSUPPORTED", hint="другое ребро или меньший d")
+                                "arc chamfer: the cone section by the end plane was not built",
+                                code="CHAMFER_EDGE_UNSUPPORTED", hint="another edge or a smaller d")
             except UnsupportedError:
                 raise
             except Exception:

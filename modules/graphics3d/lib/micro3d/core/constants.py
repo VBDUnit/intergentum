@@ -82,7 +82,7 @@ class Payload:
 
     def __init__(self, kind, data):
         if kind not in _KINDS:
-            raise MalformedError("Payload: неизвестный kind %r (ожидается один из %s)"
+            raise MalformedError("Payload: unknown kind %r (expected one of %s)"
                                  % (kind, ", ".join(_KINDS)))
         self.kind = kind
         self.data = data
@@ -113,5 +113,5 @@ class StackItem:
         return "%s«%s»" % (type(self).__name__, nm) if nm else type(self).__name__
 
     def apply(self, h, payload):
-        raise UnsupportedError("%s не реализует apply()" % type(self).__name__,
+        raise UnsupportedError("%s does not implement apply()" % type(self).__name__,
                                code=CODE_NOT_IMPLEMENTED)

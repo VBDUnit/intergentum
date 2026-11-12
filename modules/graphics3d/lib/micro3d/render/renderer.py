@@ -3,6 +3,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """render.renderer — модуль пакета micro3d (см. ARCHITECTURE.md)."""
 import math
+_INF = float("inf")
 import array as _array
 import contextlib as _contextlib
 import warnings as _warnings
@@ -15,6 +16,7 @@ import base64 as _b64
 import lzma as _lzma
 
 from ..core.errors import (MalformedError, UnsupportedError, AbstractMethodError)
+from ..core.limits import _builder_h
 from .elements import (Element, ElementBuffer, raster_support)
 from .modes import (mode as resolve_mode)
 from .ids import (RenderResult, build_manifest)
@@ -40,10 +42,19 @@ class Renderer:
     name = "base"
     #: затеняет ли рендерер поверхности (физика кадра — гейт Э5 для каждого затеняющего)
     shades = False
+    #: отражают ли поверхности окружение (ТЗ_ОКРУЖЕНИЕ E0; класс — умолчание для наследников без __init__)
+    reflect_environment = True
+
+    def __init__(self, reflect_environment=True):
+        """`reflect_environment` — блестящие поверхности отражают окружение сцены с учётом матовости
+        (АРХ_ОКРУЖЕНИЕ §0 п.5); False — зеркальной части окружения нет, кадр как до неё."""
+        if not isinstance(reflect_environment, bool):
+            raise MalformedError("%s: reflect_environment — True or False" % type(self).__name__)
+        self.reflect_environment = reflect_environment
 
     def element_support(self, name):
         """(статус, причина): "exact" | "approx" | "unsupported" (АРХ §10.5)."""
-        return "unsupported", "рендерер %r не выдаёт элементы рендера" % self.name
+        return "unsupported", "renderer %r does not produce render elements" % self.name
 
     def render(self, scene, camera_node=None, width=400, height=300, channels=None, elements=None,
                mode=None, **kw):
@@ -75,8 +86,19 @@ class Renderer:
         — не здесь, а `with scene.track() as rep:` вокруг правки.
         Неподдержанный элемент — исключение ДО работы (`element_support`)."""
         if elements is not None and channels is not None:
-            raise MalformedError("render: либо elements=, либо прежний channels=")
+            raise MalformedError("render: either elements= or the old channels=")
+        # канон §1, §14: пол-в-единицу до всего, разрядность размеров — до любой арифметики над ними
+        # (int(inf), w / float(ht) у гигантского int — не наши исключения; кадр 2⁴⁰⁰⁰ — бомба учёта)
+        g = _builder_h(None)
+        g.stress()
+        for v in (width, height):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (_INF, -_INF):
+                raise MalformedError("render: width, height — finite numbers")
+            if isinstance(v, int):
+                g.bits_cost(v, 24)
         w = max(1, int(width)); ht = max(1, int(height))
+        g.bits_cost(w, 24)
+        g.bits_cost(ht, 24)
         # механическая проверка сцены перед кадром (ТЗ_MVP М2): раз на ревизию, вне процесса кадра;
         # находки — предупреждениями (агент видит их вместе с кадром); `scene.check.on_render=False`
         scene._render_check(camera_node if camera_node is not None else scene.active_camera(), w / float(ht))
@@ -97,16 +119,17 @@ class Renderer:
         if on_progress is None and every is not None:
             check_every(every)
         if keep and elements is None:
-            raise MalformedError("keep=: только вместе с elements=")
+            raise MalformedError("keep=: only together with elements=")
         if elements is not None:
             names = list(dict.fromkeys(elements))
             bad = ["%s — %s" % (n, why) for n in names
                    for st, why in (self.element_support(n),) if st == "unsupported"]
             if bad:
-                raise UnsupportedError("рендерер %r: элементы не поддержаны: %s"
+                raise UnsupportedError("renderer %r: elements not supported: %s"
                                        % (self.name, "; ".join(bad)))
             if on_progress is not None:
                 kw["progress"] = ProgressWatch(on_progress, every, names)
+            kw.setdefault("reflect_environment", self.reflect_environment)
             with scene._process(log_px=w * ht), surfacing():
                 fb = self._render_frame(scene, camera_node, w, ht, elements=tuple(names), **kw)
                 # запрошенные элементы + выходы цепочки постпроцессоров (их объявления без источника)
@@ -122,7 +145,7 @@ class Renderer:
                 for k in keep:
                     el = vers.get(k)
                     if el is None or k not in fb.planes:
-                        raise MalformedError("keep=: версии %r в графе нет (есть: %s)"
+                        raise MalformedError("keep=: version %r is not in the graph (there are: %s)"
                                              % (k, ", ".join(sorted(v for v in vers if v in fb.planes)) or "—"))
                     ve = Element(k, el.typecode, el.comps, el.filter, el.clear, el.referred, None)
                     res[k] = ElementBuffer(ve, w, ht, fb.planes)
@@ -136,12 +159,13 @@ class Renderer:
         req = ("color",) if channels is None else tuple(channels)
         for ch in req:
             if ch not in _GBUFFER_CHANNELS:
-                raise UnsupportedError("канал G-buffer: %r (есть: %s)"
+                raise UnsupportedError("G-buffer channel: %r (there are: %s)"
                                        % (ch, ", ".join(_GBUFFER_CHANNELS)))
         want_normal = "normal" in req
         if on_progress is not None:
             kw["progress"] = ProgressWatch(on_progress, every,      # кадр G-buffer: цвет и глубина
                                            ["color", "depth"] + (["normal"] if want_normal else []))
+        kw.setdefault("reflect_environment", self.reflect_environment)
         with scene._process(log_px=w * ht), surfacing():
             fb = self._render_frame(scene, camera_node, w, ht, want_normal=want_normal, **kw)
             out = {}
@@ -155,7 +179,7 @@ class Renderer:
                 elif ch == "normal":
                     nrm = getattr(fb, "normal", None)
                     if nrm is None:
-                        raise UnsupportedError("рендерер %r не отдаёт normal-канал" % self.name)
+                        raise UnsupportedError("renderer %r does not give a normal channel" % self.name)
                     out["normal"] = nrm
             return out
 
@@ -217,7 +241,8 @@ class PathtraceRenderer(RasterRenderer):
     native_nonlinear = True
     native_dof = True
 
-    def __init__(self, max_depth=8, rr_depth=3, clamp=None, strategy="mis"):
+    def __init__(self, max_depth=8, rr_depth=3, clamp=None, strategy="mis", reflect_environment=True):
+        Renderer.__init__(self, reflect_environment)
         check_path_params(max_depth, rr_depth, clamp, strategy)
         self.max_depth = max_depth; self.rr_depth = rr_depth; self.clamp = clamp; self.strategy = strategy
 
@@ -237,13 +262,14 @@ class RaytraceRenderer(PathtraceRenderer):
     умолчанию 1. Непрямого диффуза не даёт."""
     name = "raytrace"
 
-    def __init__(self, max_depth=8):
+    def __init__(self, max_depth=8, reflect_environment=True):
+        Renderer.__init__(self, reflect_environment)
         check_path_params(max_depth, 1, None, "mis")
         self.max_depth = max_depth
 
     def element_support(self, name):
         if name == "diffuse.indirect":
-            return "unsupported", "Уиттед непрямой диффуз не считает — паттрейс (PathtraceRenderer)"
+            return "unsupported", "Whitted does not compute indirect diffuse — use path tracing (PathtraceRenderer)"
         return raster_support(name, path=True)
 
     def _impl(self, scene, cam_node, width, height, **kw):

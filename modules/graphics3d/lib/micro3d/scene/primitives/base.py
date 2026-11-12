@@ -47,25 +47,30 @@ class GeneratedObject(MeshFacade, SceneObject):
     """
     persist_set = ("representation",)       # m3d: лицо генератора (POLY/MESH)
     dimensions = ()                         # размеры-длины наследника (АРХ_СЦЕНА_API §4)
-    __slots__ = ("_mesh", "_geom_dirty", "_rev", "representation")
+    __slots__ = ("_mesh", "_geom_dirty", "_rev", "representation", "_axes", "_users")
     type_name = "generated"
     #: считать нормали сразу при построении (в Максе примитив всегда с нормалями;
     #: группы уже расставлены, поэтому VNormal даст гладкое там, где гладко)
     auto_normals = True
+    #: «стоит» ли генератор (АРХ_ОСИ §4.1): True — строит в канонической рамке («Y вверх») и поворачивается осями
+    #: сцены; False — строит из координат пользователя, без поворота. Каждый лист объявляет СВОЁ (гейт test_axes_gen).
+    upright = True
 
     def __init__(self):
         object.__setattr__(self, "_mesh", None)
         object.__setattr__(self, "_geom_dirty", True)
         object.__setattr__(self, "_rev", 0)
         object.__setattr__(self, "representation", Representation.POLY)   # дефолт POLY
+        object.__setattr__(self, "_axes", None)          # оси сцены (АРХ_ОСИ §4.1): None — вне сцены, канон
+        object.__setattr__(self, "_users", 0)            # сколько узлов держат объект (общий на две рамки — отказ)
 
     # ——— параметры: смена → кэш протух ————————————————————————————————————————
     def __setattr__(self, name, value):
         if name in type(self).dimensions and isinstance(value, (int, float)) and not isinstance(value, bool) \
                 and value < 0:
             _warnings.warn(GeometryWarning(
-                "%s.%s = %r: отрицательный размер — геометрия зеркальна, ориентация граней у "
-                "генераторов разная (проверьте нормали)" % (type(self).__name__, name, value)), stacklevel=3)
+                "%s.%s = %r: negative size — the geometry is mirrored, generators orient faces differently (check "
+                "the normals)" % (type(self).__name__, name, value)), stacklevel=3)
         object.__setattr__(self, name, value)
         if not name.startswith("_"):
             object.__setattr__(self, "_mesh", None)
@@ -81,7 +86,7 @@ class GeneratedObject(MeshFacade, SceneObject):
     def _build(self, h):
         """Наследник обязан построить (positions, indices) или (positions, indices,
         smoothing) из своих параметров."""
-        raise UnsupportedError("%s не реализует _build()" % type(self).__name__)
+        raise UnsupportedError("%s does not implement _build()" % type(self).__name__)
 
     @property
     def mesh(self):
@@ -114,10 +119,38 @@ class GeneratedObject(MeshFacade, SceneObject):
             # Централизовано здесь — примитивы строят своё родное, база приводит к repr.
             if self.representation == Representation.MESH and isinstance(mesh, PolyMesh):
                 mesh = _poly_to_mesh(mesh, h)          # Mesh = частный случай Poly
+            ax = self._axes
+            if ax is not None and not ax.identity and self.upright:
+                mesh = _oriented(mesh, ax, h)          # канон → оси сцены (АРХ_ОСИ §4.1), точно
             ensure_face_ids(mesh)                      # точка рождения идентичности (АРХ §23.2)
             object.__setattr__(self, "_mesh", mesh)
             object.__setattr__(self, "_geom_dirty", False)
         return self._mesh
+
+    # ——— оси сцены (АРХ_ОСИ §4.1) ————————————————————————————————————————————
+    def on_added(self, scene, node):
+        super().on_added(scene, node)
+        self.on_axes(scene.axes)
+        object.__setattr__(self, "_users", self._users + 1)
+
+    def on_removed(self, scene, node):
+        super().on_removed(scene, node)
+        object.__setattr__(self, "_users", max(0, self._users - 1))
+
+    def on_axes(self, axes, owner=False):
+        """Оси сцены сменились (добавление в сцену, замена начинки узла, `Scene.set_up` — `owner=True`): кэш протух,
+        если поворот другой. Объект уже стоит в сцене с другими осями и это не смена осей самой сценой — отказ
+        (общий объект на две рамки)."""
+        cur = self._axes if self._axes is not None else axes.Y
+        if self._users > 0 and cur != axes and not owner:
+            raise UnsupportedError("%s already stands in a scene with axes %s — it cannot be added to a scene with axes %s (a shared "
+                                   "object on two frames): remove it from the first one or take a copy" % (type(self).__name__, cur.name,
+                                                                                            axes.name))
+        if axes.identity and self._axes is None:
+            return                                     # режим Y: ничего не трогаем (бит-в-бит прежний)
+        if axes != self._axes:
+            object.__setattr__(self, "_axes", axes)
+            self.invalidate()
 
     # ——— объектная модель: делегируем кэш-мешу ————————————————————————————————
     def provides(self):
@@ -134,13 +167,22 @@ class GeneratedObject(MeshFacade, SceneObject):
         Квадрик-примитивы (Box/Cylinder/Sphere/Cone) переопределяют → True."""
         return False
 
+    def _canon_quadrics(self, h=None):
+        """Точные поверхности тела в КАНОНИЧЕСКОЙ рамке («Y вверх») или None (точных нет). Квадрик-примитивы
+        переопределяют; поворот осями сцены — в `to_quadrics` (одно место)."""
+        return None
+
     def to_quadrics(self, h=None):
         """
         Отдать поверхности тела для точного булеана (CAD_ЭПИК §11, capability). НЕ режим
-        хранения — способ ОТДАТЬ точные поверхности. База: ЧЕСТНАЯ ДЕГРАДАЦИЯ (C-3.4) —
-        тесселяция в PlaneSurface по граням poly (не-квадрика: чайник/текст/TorusKnot). Всегда
-        работает, качество зависит от тела. Квадрик-примитивы переопределяют точными квадриками.
+        хранения — способ ОТДАТЬ точные поверхности. Квадрик-примитивы дают точные (`_canon_quadrics`,
+        повёрнутые осями сцены); иначе ЧЕСТНАЯ ДЕГРАДАЦИЯ (C-3.4) — тесселяция в PlaneSurface по граням
+        poly (не-квадрика: чайник/текст/TorusKnot; меш уже в осях сцены). Всегда работает.
         """
+        q = self._canon_quadrics(h)
+        if q is not None:
+            ax = self._axes if self.upright else None
+            return [s.axes_rotated(ax) for s in q]
         hh = _builder_h(h)
         pm = self.mesh
         if isinstance(pm, Mesh):
@@ -164,4 +206,21 @@ class GeneratedObject(MeshFacade, SceneObject):
 
     def __repr__(self):
         return "%s(%s)" % (type(self).__name__,
-                           "кэш готов" if not self._geom_dirty else "кэш протух")
+                           "cache ready" if not self._geom_dirty else "cache stale")
+
+
+def _oriented(mesh, ax, h):
+    """Копия меша, повёрнутая осями сцены (АРХ_ОСИ §4.1): позиции и направленные каналы (`normal` — 3,
+    `tangent` — xyz из 4, знак w — тот же). Знаковая перестановка — точно; топология, грани, углы, uv — те же."""
+    pos = _array.array(mesh.positions.typecode, mesh.positions)
+    ax.apply_flat(pos)
+    out = mesh.with_positions(pos, h)
+    for name in ("normal", "tangent"):
+        c = mesh.channels.get(name)
+        if c is None:
+            continue
+        comp, arr = c
+        a = _array.array(arr.typecode, arr)
+        ax.apply_flat(a, comp)
+        out.channels[name] = (comp, a)
+    return out

@@ -64,8 +64,8 @@ def _classify_face_vs_body(face, other_body, tol=1e-6):
     p = _face_representative_point(face)
     if p is None:
         raise CoreGapError(
-            "brep_boolean: представительная точка грани не найдена (кандидаты не проходят "
-            "trimmed-тест) — честный отказ вместо ложной классификации")
+            "brep_boolean: no representative point of the face found (candidates fail the trimmed test) — "
+            "refusing honestly instead of a false classification")
     return _point_in_brep_solid(p, other_body, tol)
 
 
@@ -92,9 +92,8 @@ def _check_degenerate_pairs(faces_a, faces_b, tol=1e-6):
                     break
             if overlap:
                 raise UnsupportedError(
-                    "brep_boolean: грани лежат на одной поверхности (%s) и перекрываются — "
-                    "совпадающие грани не поддерживаются. Сдвиньте одно из тел на >=0.01 "
-                    "или измените размер, чтобы получить перекрытие." % (desc,))
+                    "brep_boolean: the faces lie on the same surface (%s) and overlap — coincident faces are not "
+                    "supported. Move one of the bodies by >=0.01 or change a size to get an overlap." % (desc,))
     # касание: ищем точку, где нормали коллинеарны, на кривой пересечения
     for fa in faces_a:
         for fb in faces_b:
@@ -132,9 +131,8 @@ def _check_degenerate_pairs(faces_a, faces_b, tol=1e-6):
                         continue
                     if _surfaces_tangent_at(fa.surface, fb.surface, p, tol):
                         raise UnsupportedError(
-                            "brep_boolean: поверхности КАСАЮТСЯ в точке (%.4g,%.4g,%.4g) — "
-                            "касание не поддерживается (нет манифолдного результата). "
-                            "Сдвиньте одно из тел на >=0.01 или измените радиус."
+                            "brep_boolean: the surfaces TOUCH at point (%.4g,%.4g,%.4g) — touching is not supported (no manifold "
+                            "result). Move one of the bodies by >=0.01 or change the radius."
                             % (p.x, p.y, p.z))
 
 
@@ -181,12 +179,10 @@ def _check_seam_conflict(body_a, body_b, tol=1e-6):
                         continue
                     if min(min(ts, 1.0 - ts), abs(ts - 0.5)) > 1e-4:
                         raise UnsupportedError(
-                            "brep_boolean: шов цилиндра приходит в кривую пересечения в точке "
-                            "t=%.3f, а разбиение кривой на другом теле идёт по t=0/0.5 — куски "
-                            "рёбер разойдутся и результат будет неманифолдным. Поверните это "
-                            "тело вокруг СВОЕЙ оси так, чтобы шов смотрел вдоль линии центров "
-                            "(для трубы вдоль X, пересекающей трубу вдоль Z, — шов в плоскости "
-                            "XZ)." % (ts,))
+                            "brep_boolean: the cylinder seam meets the intersection curve at t=%.3f, while the curve is split on "
+                            "the other body at t=0/0.5 — edge pieces will not match and the result will be non-manifold. Rotate "
+                            "this body about ITS OWN axis so that the seam faces along the line of centers (for a tube along X "
+                            "crossing a tube along Z — seam in the XZ plane)." % (ts,))
 
 
 def _check_curve_crosses_rim(body_a, body_b, tol=1e-6):
@@ -252,8 +248,6 @@ def _check_curve_crosses_rim(body_a, body_b, tol=1e-6):
                     crosses_hi = (umin < hi - rim) and (umax > hi + rim)
                     if (crosses_lo or crosses_hi) and not ALLOW_RIM_CROSSING:
                         raise UnsupportedError(
-                            "brep_boolean: кривая пересечения задевает ОБОД цилиндра "
-                            "(осевой диапазон кривой [%.4g..%.4g] при ободах %.4g/%.4g) — "
-                            "переход кривой с боковины на крышку не поддерживается. "
-                            "Сдвиньте тело вдоль оси так, чтобы пересечение целиком легло "
-                            "на боковину, или удлините цилиндр." % (umin, umax, lo, hi))
+                            "brep_boolean: the intersection curve touches the cylinder RIM (curve axial range [%.4g..%.4g] with "
+                            "rims %.4g/%.4g) — a curve passing from the side to the cap is not supported. Move the body along "
+                            "the axis so that the intersection lies entirely on the side, or make the cylinder longer." % (umin, umax, lo, hi))

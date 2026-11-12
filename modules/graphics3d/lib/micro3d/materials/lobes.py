@@ -349,12 +349,12 @@ def _check_rgb(name, v):
     try:
         t = tuple(float(c) for c in tuple(v)[:3])
     except (TypeError, ValueError, OverflowError):
-        raise MalformedError("%s: три числа" % name)
+        raise MalformedError("%s: three numbers" % name)
     if len(t) != 3:
-        raise MalformedError("%s: три компоненты" % name)
+        raise MalformedError("%s: three components" % name)
     for x in t:
         if x != x or x in (float("inf"), float("-inf")) or x < 0.0:
-            raise MalformedError("%s: конечные неотрицательные числа" % name)
+            raise MalformedError("%s: finite non-negative numbers" % name)
     return t
 
 
@@ -410,6 +410,13 @@ class Lobe:
     def transmit_mu(self, mu):
         """RGB-доля ПОТОКА, ушедшего насквозь при падении μ (АРХ_РЕНДЕРЕРЫ §5.1). Непрозрачный — 0."""
         return _Z3
+
+    def env_parts(self, mu):
+        """Альбедо при μ, разложенное по тому, КАК лепесток видит окружение (АРХ_ОКРУЖЕНИЕ §4):
+        [(шероховатость или None, RGB)]: число — отражение по отражённому взгляду из цепочки этой
+        шероховатости; None — рассеянно (средняя окружения). Сумма частей = `albedo_mu(μ)` (энергия
+        растра прежняя). Лист без своего отражения — рассеянный целиком."""
+        return [(None, self.albedo_mu(mu))]
 
     def mirror_mu(self, mu):
         """RGB-вес ДЕЛЬТА-отражения в зеркальном направлении при μ (АРХ_РЕНДЕРЕРЫ §5.2): растр
@@ -487,11 +494,11 @@ class GGXReflect(Lobe):
         try:
             r = float(roughness)
         except (TypeError, ValueError, OverflowError):
-            raise MalformedError("GGXReflect.roughness: число в [0, 1]")
+            raise MalformedError("GGXReflect.roughness: a number in [0, 1]")
         if not (0.0 <= r <= 1.0):
-            raise MalformedError("GGXReflect.roughness: число в [0, 1]")
+            raise MalformedError("GGXReflect.roughness: a number in [0, 1]")
         if max(self.f0) > 1.0:
-            raise MalformedError("GGXReflect.f0: компоненты в [0, 1]")
+            raise MalformedError("GGXReflect.f0: components in [0, 1]")
         self.roughness = r
         alpha = r * r
         self.a2 = alpha * alpha
@@ -606,6 +613,9 @@ class GGXReflect(Lobe):
     def hemi_albedo(self):
         return self._hemi
 
+    def env_parts(self, mu):
+        return [(self.roughness, self.albedo_mu(mu))]
+
     def key(self):
         return ("ggx", self.f0, self.a2)
 
@@ -652,16 +662,16 @@ class Dielectric(Lobe):
         try:
             ior = float(ior); r = float(roughness)
         except (TypeError, ValueError, OverflowError):
-            raise MalformedError("Dielectric: ior и roughness — числа")
+            raise MalformedError("Dielectric: ior and roughness are numbers")
         if not (ior > 0.0) or ior == float("inf"):
-            raise MalformedError("Dielectric.ior: положительное конечное число")
+            raise MalformedError("Dielectric.ior: a positive finite number")
         if not (0.0 <= r <= 1.0):
-            raise MalformedError("Dielectric.roughness: число в [0, 1]")
+            raise MalformedError("Dielectric.roughness: a number in [0, 1]")
         self.ior = ior
         self.roughness = r
         self.tint = _check_rgb("Dielectric.tint", tint)
         if max(self.tint) > 1.0:
-            raise MalformedError("Dielectric.tint: компоненты в [0, 1]")
+            raise MalformedError("Dielectric.tint: components in [0, 1]")
         alpha = r * r
         self.a2 = alpha * alpha
         self.ag = alpha
@@ -859,6 +869,9 @@ class Dielectric(Lobe):
             self._hemi = (a, a, a)
         return self._hemi
 
+    def env_parts(self, mu):
+        return [(self.roughness, self.albedo_mu(mu))]   # отражённая часть границы; пропускание — не здесь
+
     def mirror_mu(self, mu):
         if self.a2 > 0.0 or mu <= 0.0:
             return _Z3
@@ -907,13 +920,13 @@ class Mix(_Composite):
 
     def __init__(self, a, b, w):
         if not isinstance(a, Lobe) or not isinstance(b, Lobe):
-            raise MalformedError("Mix: оба слагаемых — лепестки")
+            raise MalformedError("Mix: both terms are lobes")
         try:
             w = float(w)
         except (TypeError, ValueError, OverflowError):
-            raise MalformedError("Mix.w: число в [0, 1]")
+            raise MalformedError("Mix.w: a number in [0, 1]")
         if not (0.0 <= w <= 1.0):
-            raise MalformedError("Mix.w: число в [0, 1]")
+            raise MalformedError("Mix.w: a number in [0, 1]")
         self.a = a; self.b = b; self.w = w
 
     @property
@@ -951,6 +964,11 @@ class Mix(_Composite):
         x = self.a.hemi_albedo(); y = self.b.hemi_albedo()
         return ((1 - w) * x[0] + w * y[0], (1 - w) * x[1] + w * y[1], (1 - w) * x[2] + w * y[2])
 
+    def env_parts(self, mu):
+        w = self.w; u = 1.0 - w
+        return ([(r, (u * p[0], u * p[1], u * p[2])) for r, p in self.a.env_parts(mu)]
+                + [(r, (w * p[0], w * p[1], w * p[2])) for r, p in self.b.env_parts(mu)])
+
     def key(self):
         return ("mix", self.a.key(), self.b.key(), self.w)
 
@@ -983,7 +1001,7 @@ class Layer(_Composite):
 
     def __init__(self, top, bottom, h=None, tables=None):
         if not isinstance(top, Lobe) or not isinstance(bottom, Lobe):
-            raise MalformedError("Layer: верх и низ — лепестки")
+            raise MalformedError("Layer: top and bottom are lobes")
         # без пола-за-операцию (как GGXReflect): ядро слоя из кеша процесса — O(узлов); новое ядро
         # боится само (EnvTables.layer_core), ТЗ Э18а
         h = _builder_h(h)
@@ -1076,6 +1094,23 @@ class Layer(_Composite):
             self._hemi = tuple(_cos_avg([t[c] for t in tabs]) for c in range(3))
         return self._hemi
 
+    def env_parts(self, mu):
+        """Верх — своими частями; доля низа (альбедо слоя − альбедо верха: прошло верх, отразилось
+        низом, вышло обратно) — делится между частями низа пропорционально их альбедо."""
+        if mu <= 0.0:
+            return [(None, _Z3)]
+        top = self.top.env_parts(mu)
+        e = self.top.albedo_mu(mu)
+        a = self.albedo_mu(mu)
+        bot = self.bottom.env_parts(mu)
+        tot = [sum(p[k] for _r, p in bot) for k in range(3)]
+        k_ = [(a[c] - e[c]) / tot[c] if tot[c] > 0.0 else 0.0 for c in range(3)]
+        out = top + [(r, (p[0] * k_[0], p[1] * k_[1], p[2] * k_[2])) for r, p in bot]
+        rest = [a[c] - e[c] if tot[c] <= 0.0 else 0.0 for c in range(3)]
+        if rest[0] or rest[1] or rest[2]:                # низ без альбедо по каналу — рассеянно
+            out.append((None, tuple(rest)))
+        return out
+
     def key(self):
         return ("layer", self.top.key(), self.bottom.key())
 
@@ -1119,9 +1154,9 @@ def standard_stack(base_color, metallic, roughness, h=None, tables=None, transmi
     try:
         tr = float(transmission)
     except (TypeError, ValueError, OverflowError):
-        raise MalformedError("transmission: число в [0, 1]")
+        raise MalformedError("transmission: a number in [0, 1]")
     if not (0.0 <= tr <= 1.0):
-        raise MalformedError("transmission: число в [0, 1]")
+        raise MalformedError("transmission: a number in [0, 1]")
     if tr > 0.0:
         glass = Dielectric(ior, roughness, _check_rgb("base_color", base_color), h=h, tables=tables)
         if tr >= 1.0:
@@ -1132,11 +1167,11 @@ def standard_stack(base_color, metallic, roughness, h=None, tables=None, transmi
     try:
         met = float(metallic)
     except (TypeError, ValueError, OverflowError):
-        raise MalformedError("metallic: число в [0, 1]")
+        raise MalformedError("metallic: a number in [0, 1]")
     if not (0.0 <= met <= 1.0):
-        raise MalformedError("metallic: число в [0, 1]")
+        raise MalformedError("metallic: a number in [0, 1]")
     if max(base) > 1.0:
-        raise MalformedError("base_color: компоненты в [0, 1]")
+        raise MalformedError("base_color: components in [0, 1]")
     tb = tables if tables is not None else EnvTables()
     f0d = (_F0_DIELECTRIC,) * 3
     dielectric = Layer(GGXReflect(f0d, roughness, h=h, tables=tb), Diffuse(base), h=h, tables=tb)
@@ -1158,11 +1193,11 @@ class Medium:
         try:
             ior = float(ior); g = float(g)
         except (TypeError, ValueError, OverflowError):
-            raise MalformedError("Medium: ior и g — числа")
+            raise MalformedError("Medium: ior and g are numbers")
         if not (ior > 0.0) or ior == float("inf"):
-            raise MalformedError("Medium.ior: положительное конечное число")
+            raise MalformedError("Medium.ior: a positive finite number")
         if not (-1.0 < g < 1.0):
-            raise MalformedError("Medium.g: число в (−1, 1)")
+            raise MalformedError("Medium.g: a number in (−1, 1)")
         self.ior = ior
         self.g = g
         self.sigma_a = _check_rgb("Medium.sigma_a", sigma_a)

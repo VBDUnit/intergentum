@@ -23,37 +23,37 @@ def read_zip(data, h):
     lo = max(0, n - 65557)
     p = data.rfind(_EOCD, lo)
     if p < 0 or p + 22 > n:
-        raise MalformedError("ZIP: нет конца центрального каталога")
+        raise MalformedError("ZIP: no end of central directory")
     (_sig, disk, cdisk, cnt_d, cnt, csize, coff, clen) = struct.unpack_from("<4sHHHHIIH", data, p)
     if disk or cdisk or cnt_d != cnt:
-        raise UnsupportedError("ZIP: многотомный архив")
+        raise UnsupportedError("ZIP: multi-volume archive")
     if cnt == 0xFFFF or coff == 0xFFFFFFFF:
-        raise UnsupportedError("ZIP64 не поддержан")
+        raise UnsupportedError("ZIP64 is not supported")
     h.strangeness(cnt, _P_ENTRIES)
     if coff + csize > p:
-        raise MalformedError("ZIP: центральный каталог за концом")
+        raise MalformedError("ZIP: central directory past the end")
     out = {}
     q = coff
     for _i in range(cnt):
         h.stress()
         if q + 46 > n or data[q:q + 4] != _CEN:
-            raise MalformedError("ZIP: битая запись каталога")
+            raise MalformedError("ZIP: broken directory record")
         (flags, method, _t, _d, crc, comp, size, ln, le, lc, _dn, _ia, _ea, loff) = \
             struct.unpack_from("<8xHHHHIIIHHHHHII", data, q)
         name = data[q + 46:q + 46 + ln]
         q += 46 + ln + le + lc
         if q > n:
-            raise MalformedError("ZIP: запись каталога за концом")
+            raise MalformedError("ZIP: directory record past the end")
         if flags & 1:
-            raise UnsupportedError("ZIP: зашифрованная запись")
+            raise UnsupportedError("ZIP: encrypted record")
         if comp == 0xFFFFFFFF or size == 0xFFFFFFFF:
-            raise UnsupportedError("ZIP64 не поддержан")
+            raise UnsupportedError("ZIP64 is not supported")
         if loff + 30 > n or data[loff:loff + 4] != _LOC:
-            raise MalformedError("ZIP: нет локального заголовка")
+            raise MalformedError("ZIP: no local header")
         lnl, lel = struct.unpack_from("<HH", data, loff + 26)
         dstart = loff + 30 + lnl + lel
         if dstart + comp > n:
-            raise MalformedError("ZIP: данные записи за концом")
+            raise MalformedError("ZIP: record data past the end")
         nm = name.decode("utf-8" if flags & 0x800 else "cp437", "replace")
         out[nm] = (method, comp, size, crc, dstart)
     return out
@@ -67,25 +67,25 @@ def unpack(data, entry, h, who):
     if comp:
         h.strangeness(size // comp, _P_RATIO)
     elif size:
-        raise MalformedError("ZIP: %s — пустые сжатые данные при размере %d" % (who, size))
+        raise MalformedError("ZIP: %s — empty compressed data with size %d" % (who, size))
     h.charge(size)
     raw = data[off:off + comp]
     if method == 0:
         if comp != size:
-            raise MalformedError("ZIP: %s — store: размеры не равны" % who)
+            raise MalformedError("ZIP: %s — store: sizes differ" % who)
         out = bytes(raw)
     elif method == 8:
         d = zlib.decompressobj(-15)
         try:
             out = d.decompress(raw, size + 1)
         except zlib.error as e:
-            raise MalformedError("ZIP: %s — битый deflate (%s)" % (who, e)) from None
+            raise MalformedError("ZIP: %s — broken deflate (%s)" % (who, e)) from None
         if len(out) != size:
-            raise MalformedError("ZIP: %s — распаковано %d ≠ заявленным %d" % (who, len(out), size))
+            raise MalformedError("ZIP: %s — unpacked %d ≠ declared %d" % (who, len(out), size))
     else:
-        raise UnsupportedError("ZIP: %s — метод сжатия %d" % (who, method))
+        raise UnsupportedError("ZIP: %s — compression method %d" % (who, method))
     if zlib.crc32(out) & 0xFFFFFFFF != crc:
-        raise MalformedError("ZIP: %s — CRC не сходится" % who)
+        raise MalformedError("ZIP: %s — CRC mismatch" % who)
     return out
 
 

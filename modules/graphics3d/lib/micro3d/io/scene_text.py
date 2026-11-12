@@ -56,7 +56,7 @@ def _node_line(scene, nd, d):
             size = " size %sx%sx%s" % (_fmt(bb[1][0] - bb[0][0]),
                                        _fmt(bb[1][1] - bb[0][1]),
                                        _fmt(bb[1][2] - bb[0][2]))
-        rgb = "rgb(%s,%s,%s)" % (_fmt(c[0]), _fmt(c[1]), _fmt(c[2])) if c is not None else "граф"
+        rgb = "rgb(%s,%s,%s)" % (_fmt(c[0]), _fmt(c[1]), _fmt(c[2])) if c is not None else "graph"
         return "%s mat=%s %s%s%s" % (named, mat.name, rgb, at, size)
     return "%s%s" % (named, at)
 
@@ -74,7 +74,7 @@ def _surface_lines(scene, nd, d, h):
             bits.append(str(s["surface"]))
         if s["tags"]:
             bits.append("[%s]" % ", ".join(s["tags"]))
-        bits.append("граней %d: %s%s" % (len(fs), " ".join(fs[:12]), more))
+        bits.append("faces %d: %s%s" % (len(fs), " ".join(fs[:12]), more))
         out.append(" ".join(bits))
     return out
 

@@ -78,7 +78,7 @@ def lmev(he1, he2, point):
     while he is not he2 and guard < 100000:
         he.vertex = newv
         if he.mate is None or he.mate.next is None:
-            raise GeometryCoreError("lmev: обрыв веера вершины (mate/next отсутствует) — битая топология")
+            raise GeometryCoreError("lmev: vertex fan breaks (mate/next missing) — broken topology")
         he = he.mate.next
         guard += 1
     ce_old = _euler_addhe(newe, old_start, he1, False)
@@ -119,7 +119,7 @@ def lmef(he1, he2, surface=None):
         he = he.next
         guard += 1
         if guard > 200000:
-            raise GeometryCoreError("lmef: he2 недостижим из he1 (коэджи разных петель?) — битый вызов")
+            raise GeometryCoreError("lmef: he2 unreachable from he1 (coedges of different loops?) — bad call")
     # ПАРА КОЭДЖЕЙ ОДНОГО РЕБРА ВСЕГДА РАЗНОНАПРАВЛЕНА — это инвариант B-rep, а не соглашение:
     # ребро между двумя гранями обходится ими в противоположные стороны, иначе оболочка не
     # замкнётся. Для ЗАМКНУТЫХ рёбер (ободы тел вращения) это единственный источник
@@ -167,9 +167,9 @@ def kemr(he):
     face = loop.face
     edge = he.edge
     if mate is None or mate.loop is not loop:
-        raise GeometryCoreError("kemr: coedge-пара должна быть в одной петле")
+        raise GeometryCoreError("kemr: the coedge pair must be in one loop")
     if he.next is mate or mate.next is he:
-        raise GeometryCoreError("kemr: пустой сегмент (кольцо-вершина/спайк) — отдельный случай")
+        raise GeometryCoreError("kemr: empty segment (ring vertex/spike) — a separate case")
     seg_start, seg_end = he.next, mate.prev       # будущее кольцо
     out_start, out_end = mate.next, he.prev       # остаётся во внешней петле
     seg_end.next = seg_start; seg_start.prev = seg_end     # замкнуть кольцо
@@ -195,7 +195,7 @@ def brep_split_edge(edge, point):
     на глаз чаще всего»). V+1,E+1. Возвращает новую вершину vm.
     """
     if len(edge.coedges) < 2:
-        raise GeometryCoreError("split_edge: ребро не манифолдно (нужно 2 coedge)")
+        raise GeometryCoreError("split_edge: the edge is not manifold (needs 2 coedges)")
     # Фикс 1 (Fable): точка должна лежать СТРОГО ВНУТРИ ребра (между концами), иначе split
     # молча портит геометрию (экстраполяция кривой). Ловим неправильный кусок сразу.
     p = point if isinstance(point, Vec3) else Vec3(*point)
@@ -215,7 +215,7 @@ def brep_split_edge(edge, point):
         _tp = math.atan2(_dp.dot(_vec3c(_c.v_dir)), _dp.dot(_vec3c(_c.u_dir)))
         if _lift_phase(_tp, _ta + 1e-9, _tb - 1e-9) is None:
             raise GeometryCoreError(
-                "split_edge: точка вне дуги (фаза %.4g вне [%.4g..%.4g]) — нужен другой кусок"
+                "split_edge: point outside the arc (phase %.4g outside [%.4g..%.4g]) — another piece is needed"
                 % (_tp, _ta, _tb))
     else:
         _seg = _b - _a
@@ -224,7 +224,7 @@ def brep_split_edge(edge, point):
             _t = (p - _a).dot(_seg) / _L2          # параметр вдоль хорды [0..1]
             if not (1e-6 < _t < 1.0 - 1e-6):
                 raise GeometryCoreError(
-                    "split_edge: точка вне ребра (t=%.4g, ребро [%s..%s]) — нужен другой кусок"
+                    "split_edge: point outside the edge (t=%.4g, edge [%s..%s]) — another piece is needed"
                     % (_t, _a, _b))
     vm = BVertex(point)
     # Фикс ролей (Fable): рецепт перевязки — ПО ФЛАГУ КАЖДОГО coedge индивидуально. Пара может
@@ -379,7 +379,7 @@ def kfmrh(f_keep, f_kill):
     Геометрии не трогает. Возвращает перенесённую петлю.
     """
     if f_keep is f_kill or not f_kill.loops:
-        raise GeometryCoreError("kfmrh: нужны две разные грани, у убиваемой — петля")
+        raise GeometryCoreError("kfmrh: needs two different faces, the killed one must have a loop")
     lp = f_kill.outer_loop() if hasattr(f_kill, "outer_loop") else f_kill.loops[0]
     f_kill.loops.remove(lp)
     lp.is_outer = False
@@ -403,7 +403,7 @@ def lmekr(he1, he2):
     la = he1.loop
     lb = he2.loop
     if la is lb:
-        raise GeometryCoreError("lmekr: коэджи одной петли — это lmef")
+        raise GeometryCoreError("lmekr: coedges of one loop — that is lmef")
     face = la.face
     newedge = BEdge(None, he1.start_vertex(), he2.start_vertex())
     nh1 = _euler_addhe(newedge, he2.start_vertex(), he1, False)
@@ -433,11 +433,11 @@ def lkef(he, brep):
     """
     mate = he.mate
     if mate is None:
-        raise GeometryCoreError("lkef: у ребра нет mate")
+        raise GeometryCoreError("lkef: the edge has no mate")
     l1 = he.loop
     l2 = mate.loop
     if l1 is l2:
-        raise GeometryCoreError("lkef: оба коэджа в одной петле — это kemr, не lkef")
+        raise GeometryCoreError("lkef: both coedges in one loop — that is kemr, not lkef")
     f1 = l1.face
     f2 = l2.face
     # сшить: в петле l1 коэдж he заменяется цепочкой петли l2 от mate.next до mate.prev
@@ -476,11 +476,11 @@ def lkev(he, brep):
     edge = he.edge
     mate = he.mate
     if mate is None:
-        raise GeometryCoreError("lkev: у ребра нет mate")
+        raise GeometryCoreError("lkev: the edge has no mate")
     v = he.start_vertex()          # УБИВАЕМ
     w = mate.start_vertex()        # ОСТАЁТСЯ
     if v is w:
-        raise GeometryCoreError("lkev: ребро замкнуто (v is w)")
+        raise GeometryCoreError("lkev: the edge is closed (v is w)")
     # перецепить: у всех коэджей тела, стартующих в v, ЯВНО проставить start-вершину w.
     # Плюс концы самих рёбер: ребро (v, x) становится (w, x).
     for sol in brep.solids:

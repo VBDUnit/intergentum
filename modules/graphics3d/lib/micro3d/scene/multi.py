@@ -39,14 +39,22 @@ class MultiObject(MeshFacade, SceneObject):
 
     def on_added(self, scene, node):
         """Тела контейнера вычисляются при входе в сцену (запасом сцены)."""
+        self.on_axes(scene.axes)
         self._mesh_in(scene._active_h)
+
+    def on_axes(self, axes, owner=False):
+        """Оси сцены (АРХ_ОСИ) — телам контейнера (генератор «стоит» по вертикали, стек — умолчания)."""
+        for b in self.bodies:
+            hook = getattr(b, "on_axes", None)
+            if hook is not None:
+                hook(axes, owner)
 
     def __init__(self, bodies=None):
         super().__init__()
         bs = list(bodies) if bodies else []
         for b in bs:
             if not is_geometry(b):
-                raise MalformedError("MultiObject: тело не отдаёт треугольников")
+                raise MalformedError("MultiObject: a body does not provide triangles")
         object.__setattr__(self, "bodies", bs)
         object.__setattr__(self, "_mesh", None)
         object.__setattr__(self, "_key", None)
@@ -55,7 +63,7 @@ class MultiObject(MeshFacade, SceneObject):
     def add_body(self, body):
         """Добавить тело (элемент) в контейнер."""
         if not is_geometry(body):
-            raise MalformedError("MultiObject: тело не отдаёт треугольников")
+            raise MalformedError("MultiObject: a body does not provide triangles")
         self.bodies.append(body)
         object.__setattr__(self, "_key", None)
         return self
@@ -105,13 +113,13 @@ class MultiObject(MeshFacade, SceneObject):
         def body_key(b):
             rev = getattr(b, "_rev", None)
             gen = getattr(b, "_geom_dirty", None)
-            return (id(b), rev, gen)
+            return (id(b), rev, gen, getattr(b, "_axes", None))
         key = tuple(body_key(b) for b in self.bodies)
         if self._key == key and self._mesh is not None:
             return self._mesh
         parts = [self._body_mesh(b, h) for b in self.bodies]
         if not parts:
-            raise MalformedError("MultiObject: нет тел")
+            raise MalformedError("MultiObject: no bodies")
 
         h.stress()                                     # §1 пол + §2 упорство
         h.bits_cost(len(parts), 16)                    # число тел: норма единицы-сотни
@@ -203,7 +211,7 @@ class MultiObject(MeshFacade, SceneObject):
             len(self.bodies), self.triangle_count, self.vertex_count)
 
     def __repr__(self):
-        return "MultiObject(%d тел)" % len(self.bodies)
+        return "MultiObject(%d bodies)" % len(self.bodies)
 
 
 def _scene_add_multi(self, bodies, parent=None, name="multi", material=None, **trs):
@@ -229,5 +237,5 @@ def _scene_attach_to_multi(self, node, body):
             p.add_body(body)
             return node
         if not is_geometry(p):
-            raise MalformedError("attach: в узле не геометрия")
+            raise MalformedError("attach: the node holds no geometry")
         return _op_replace_payload(self, node, MultiObject([p, body]))

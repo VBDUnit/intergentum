@@ -75,7 +75,7 @@ class SceneObject(Entity):
     def provide(self, what, context=None):
         """Выдать запрошенные виды данных. По умолчанию объект не даёт ничего."""
         raise UnsupportedError(
-            "%s не предоставляет геометрию (запрошено: %s)" % (self.type_name, list(what)))
+            "%s does not provide geometry (requested: %s)" % (self.type_name, list(what)))
 
     def provides(self):
         """Какие виды данных объект в принципе умеет отдавать (множество имён)."""
@@ -262,17 +262,18 @@ class LookAtConstraint(Constraint):
     −Z (взгляд камеры) указывал на target-узел; +Y тянется к up. Даёт Target Camera
     и Target Spot без ручного подбора поворота.
 
-    up_node (необязательно) — узел, задающий «верх» динамически; иначе мировой up.
+    up_node (необязательно) — узел, задающий «верх» динамически; иначе `up`; `up=None` — вертикаль сцены
+    узла (АРХ_ОСИ).
     """
     persist = ("target", "up", "up_node")  # m3d: аргументы конструктора (АРХ_IO §2)
     __slots__ = ("target", "up", "up_node")
     type_name = "look_at"
 
-    def __init__(self, target, up=(0.0, 1.0, 0.0), up_node=None):
+    def __init__(self, target, up=None, up_node=None):
         if not isinstance(target, Node):
-            raise MalformedError("LookAtConstraint: цель — узел (Node)")
+            raise MalformedError("LookAtConstraint: the target is a node (Node)")
         self.target = target
-        self.up = Vec3(*up)
+        self.up = Vec3(*up) if up is not None else None
         self.up_node = up_node
 
     def solve_rotation(self, node, parent_world):
@@ -288,7 +289,7 @@ class LookAtConstraint(Constraint):
         fwd = Vec3(tx - ox, ty - oy, tz - oz)
         if fwd.length() < 1e-9:
             return None                              # цель в точке наблюдателя — не крутим
-        up = self.up
+        up = self.up if self.up is not None else node._scene.axes.up
         if self.up_node is not None:
             uw = self.up_node.world_matrix()
             up = Vec3(uw.m[3] - ox, uw.m[7] - oy, uw.m[11] - oz)
@@ -325,7 +326,7 @@ def _node_kw(kw):
     должна молча пропадать). Одно место для генераторов (`factory`) и контейнеров (`multi`)."""
     bad = [k for k in kw if k not in _NODE_KEYS]
     if bad:
-        raise MalformedError("add_*: неизвестные ключи %s (узел: %s)" % (", ".join(sorted(bad)),
+        raise MalformedError("add_*: unknown keys %s (node: %s)" % (", ".join(sorted(bad)),
                                                                         ", ".join(_NODE_KEYS)))
     return kw
 
@@ -337,7 +338,7 @@ class Node:
     __slots__ = ("id", "name", "_t", "_r", "_s",
                  "_local", "_local_dirty", "_local_version",
                  "_world", "_world_src", "_world_version",
-                 "_geom_dirty", "parent", "children", "payload", "material",
+                 "_geom_dirty", "parent", "children", "_payload", "material",
                  "_scene", "_constraint", "cast_shadows", "receive_shadows", "color_salt")
 
     def __init__(self, scene, node_id, name, payload=None,
@@ -363,6 +364,20 @@ class Node:
         self._constraint = None        # решатель ориентации (TD-4.6), None = нет
         self.cast_shadows = True       # отбрасывает тень (АРХ_СВЕТ_КАМЕРЫ §3)
         self.receive_shadows = True    # принимает тень
+
+    @property
+    def payload(self):
+        return self._payload
+
+    @payload.setter
+    def payload(self, obj):
+        """Начинка узла. Любая замена (стек модификаторов, операции, загрузка) сообщает объекту оси сцены
+        (`on_axes`, АРХ_ОСИ §4.1) — одно место вместо каждой операции."""
+        self._payload = obj
+        hook = getattr(obj, "on_axes", None)
+        sc = self._scene
+        if hook is not None and sc is not None and getattr(sc, "_axes", None) is not None:
+            hook(sc._axes)
 
     # ——— трансформ (внутреннее; правки идут через Scene API) ———————————————————
 
@@ -493,7 +508,7 @@ def _proc_fn(fn):
 def _op_replace_payload(self, node, newobj):
     """Заменить начинку узла произвольным объектом (не обязательно мешем)."""
     if not is_geometry(newobj):
-        raise MalformedError("начинка должна отдавать треугольники")
+        raise MalformedError("the payload must provide triangles")
     node.payload = newobj
     return node
 

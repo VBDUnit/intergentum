@@ -21,9 +21,9 @@ def _pos(name, v, allow_zero=False):
     try:
         f = float(v)
     except (TypeError, ValueError, OverflowError):
-        raise MalformedError("%s: положительное число" % name)
+        raise MalformedError("%s: a positive number" % name)
     if not (f > 0.0 or (allow_zero and f == 0.0)) or f == float("inf"):
-        raise MalformedError("%s: положительное число" % name)
+        raise MalformedError("%s: a positive number" % name)
     return f
 
 
@@ -36,9 +36,9 @@ class SSAO(PostProcessor):
                  output="ssao"):
         self.radius = _pos("SSAO.radius", radius)
         if isinstance(radius_px, bool) or not isinstance(radius_px, int) or not (1 <= radius_px <= 64):
-            raise MalformedError("SSAO.radius_px: целое в [1, 64]")
+            raise MalformedError("SSAO.radius_px: an integer in [1, 64]")
         if isinstance(samples, bool) or not isinstance(samples, int) or not (1 <= samples <= 256):
-            raise MalformedError("SSAO.samples: целое в [1, 256]")
+            raise MalformedError("SSAO.samples: an integer in [1, 256]")
         self.radius_px = radius_px; self.samples = samples
         self.bias = float(bias); self.position = position; self.normal = normal; self.output = output
         self.locality = Halo(radius_px)
@@ -116,7 +116,7 @@ class ApplyAO(PostProcessor):
     def check(self, els):
         for n in (self.source, self.environment):
             if els[n].referred != "scene" or els[n].comps < 3:
-                raise MalformedError("ApplyAO: %r — не сценовый цветовой буфер" % n)
+                raise MalformedError("ApplyAO: %r is not a scene color buffer" % n)
 
     def declare(self, els):
         return [_out(self.output, els[self.source].comps, "scene")]
@@ -148,7 +148,7 @@ _KR, _KG, _KB = 0.2126, 0.7152, 0.0722
 def _scene3(els, n, who):
     e = els[n]
     if e.referred != "scene" or e.comps < 3:
-        raise MalformedError("%s: %r — не сценовый цветовой буфер (%s)" % (who, n, e.referred))
+        raise MalformedError("%s: %r is not a scene color buffer (%s)" % (who, n, e.referred))
 
 
 class BrightPass(PostProcessor):
@@ -201,13 +201,13 @@ class BlurStep(PostProcessor):
 
     def __init__(self, source, level, direction=None, output=None):
         if isinstance(level, bool) or not isinstance(level, int) or not (0 <= level <= 12):
-            raise MalformedError("BlurStep.level: целое в [0, 12]")
+            raise MalformedError("BlurStep.level: an integer in [0, 12]")
         self.source = source; self.level = level; self.output = output or source
         if direction is not None:
             dx, dy = float(direction[0]), float(direction[1])
             n = math.hypot(dx, dy)
             if n == 0.0:
-                raise MalformedError("BlurStep.direction: ненулевой вектор")
+                raise MalformedError("BlurStep.direction: a non-zero vector")
             direction = (dx / n, dy / n)
         self.direction = direction
         self.locality = Halo(2 << level)
@@ -306,7 +306,7 @@ class Bloom(PostMacro):
         if not (self.intensity >= 0.0):
             raise MalformedError("Bloom.intensity: ≥ 0")
         if isinstance(radius, bool) or not isinstance(radius, int) or not (1 <= radius <= 4096):
-            raise MalformedError("Bloom.radius: целое в [1, 4096]")
+            raise MalformedError("Bloom.radius: an integer in [1, 4096]")
         self.radius = radius; self.source = source; self.display = bool(display)
 
     def expand(self):
@@ -328,9 +328,9 @@ class GlareRays(PostProcessor):
 
     def __init__(self, source, streaks, length, angle=0.0, output="glare.rays"):
         if isinstance(streaks, bool) or not isinstance(streaks, int) or not (2 <= streaks <= 16):
-            raise MalformedError("Glare.streaks: целое в [2, 16]")
+            raise MalformedError("Glare.streaks: an integer in [2, 16]")
         if isinstance(length, bool) or not isinstance(length, int) or not (1 <= length <= 4096):
-            raise MalformedError("Glare.length: целое в [1, 4096]")
+            raise MalformedError("Glare.length: an integer in [1, 4096]")
         self.source = source; self.streaks = streaks; self.length = length
         self.angle = float(angle); self.output = output
         self.locality = Halo(length + 1)
@@ -494,11 +494,11 @@ class Fog(PostMacro):
         except (TypeError, ValueError):
             raise MalformedError("Fog.density: ≥ 0")
         if not (self.density >= 0.0) or self.density == float("inf"):
-            raise MalformedError("Fog.density: конечное ≥ 0")
+            raise MalformedError("Fog.density: finite ≥ 0")
         self.color = tuple(float(v) for v in color)[:3]
         if height is not None:
             if eye is None:
-                raise MalformedError("Fog: высотному туману нужна позиция глаза (eye=(x, y, z) камеры)")
+                raise MalformedError("Fog: height fog needs the eye position (eye=(x, y, z) of the camera)")
             self.falloff = _pos("Fog.falloff", falloff)
             self.height = float(height)
             self.eye = tuple(float(v) for v in eye)[:3]

@@ -20,7 +20,7 @@ import array as _array
 from ..core.errors import DecodeError, MalformedError, UnsupportedError
 from ..image.decode import decode_image
 from ..image.png import encode_png
-from .common import ExportResult, Format, ImportResult, Report, Resolver, as_bytes, register, unchecked_groups
+from .common import ExportResult, Format, ImportResult, Report, Resolver, as_bytes, file_frame, register, unchecked_groups
 from .gltf import _bake_png, _const3, _is_field, _safe
 from ..materials import graph as _graph
 from ..materials.mapping import UVMap
@@ -44,21 +44,21 @@ def _obj_ref(tok, nv, nt, nn):
         try:
             i = int(s)                            # CPython режет >4300 цифр → ValueError (§14)
         except ValueError:
-            raise MalformedError("OBJ: битый индекс")
+            raise MalformedError("OBJ: broken index")
         if i > 0:
             i -= 1
         elif i < 0:
             i = count + i                         # отрицательный = относительный
         else:
-            raise MalformedError("OBJ: индекс 0")
+            raise MalformedError("OBJ: index 0")
         if i < 0 or i >= count:
-            raise MalformedError("OBJ: индекс вне диапазона")
+            raise MalformedError("OBJ: index out of range")
         return i
     vi = resolve(parts[0], nv)
     ti = resolve(parts[1], nt) if len(parts) > 1 else None
     ni = resolve(parts[2], nn) if len(parts) > 2 else None
     if vi is None:
-        raise MalformedError("OBJ: грань без позиции")
+        raise MalformedError("OBJ: face without a position")
     return vi, ti, ni
 
 
@@ -69,9 +69,9 @@ def _smooth_mask(tok, mode):
     try:
         n = int(tok)
     except ValueError:
-        raise MalformedError("OBJ: s %r — не число" % tok) from None
+        raise MalformedError("OBJ: s %r is not a number" % tok) from None
     if n < 0 or n.bit_length() > 32:
-        raise MalformedError("OBJ: s %r вне 32 бит" % tok)
+        raise MalformedError("OBJ: s %r beyond 32 bits" % tok)
     if mode == "mask":
         return n
     return 1 << ((n - 1) % 32)
@@ -89,9 +89,9 @@ def _floats(t, n, what):
     try:
         v = [float(x) for x in t[1:1 + n]]
     except ValueError:
-        raise MalformedError("MTL: битое %s" % what) from None
+        raise MalformedError("MTL: broken %s" % what) from None
     if len(v) < n or not all(math.isfinite(x) for x in v):
-        raise MalformedError("MTL: %s — %d конечных чисел" % (what, n))
+        raise MalformedError("MTL: %s — %d finite numbers" % (what, n))
     return v
 
 
@@ -112,7 +112,7 @@ def _map_args(t):
                     break
                 j += 1
             if len(vals) < 2:
-                raise MalformedError("MTL: %s без чисел" % opt)
+                raise MalformedError("MTL: %s without numbers" % opt)
             if opt == "-s":
                 s = (vals[0], vals[1])
             else:
@@ -124,7 +124,7 @@ def _map_args(t):
         else:                                     # прочие опции — с одним аргументом (-blendu on …)
             i += 2
     if i >= len(t):
-        raise MalformedError("MTL: %s без имени файла" % t[0])
+        raise MalformedError("MTL: %s without a file name" % t[0])
     return " ".join(t[i:]), s, o, bm
 
 
@@ -154,7 +154,7 @@ def _parse_mtl(text, h, rep, res):
             cur[k] = _map_args(t)
         elif k not in skipped:
             skipped.add(k)
-            rep.skip("MTL %s" % k, "не переносится")
+            rep.skip("MTL %s" % k, "not transferred")
     out = {}
     tex_cache = {}
 
@@ -166,7 +166,7 @@ def _parse_mtl(text, h, rep, res):
         try:
             img = decode_image(res(fn), h=h)
         except (MalformedError, UnsupportedError, DecodeError) as e:
-            rep.skip("карта %s" % fn, str(e)[:120])
+            rep.skip("map %s" % fn, str(e)[:120])
             tex_cache[key] = None
             return None
         mp = UVMap(tiling=s, offset=o) if (s is not None or o is not None) else None
@@ -200,12 +200,12 @@ def _parse_mtl(text, h, rep, res):
                     kw["normal"] = _graph.NormalMap(t_, strength=d[mk][3])
                 break
         if "Ks" in d:
-            rep.skip("MTL Ks «%s»" % nm, "блик — из шероховатости/металла (PBR)")
+            rep.skip("MTL Ks «%s»" % nm, "specular — from roughness/metal (PBR)")
         am = "BLEND" if alpha < 1.0 else "OPAQUE"
         if "map_d" in d:
-            rep.skip("map_d «%s»" % nm, "альфа-карта не переносится (альфа — из d)")
+            rep.skip("map_d «%s»" % nm, "alpha map is not transferred (alpha — from d)")
         out[nm] = StandardMaterial(name=nm, alpha_mode=am, **kw)
-    rep.note("материалы MTL", len(out))
+    rep.note("MTL materials", len(out))
     return out
 
 
@@ -242,6 +242,7 @@ def decode_obj(data, scene=None, name="obj", limits=None, parent=None, materials
 def _decode(data, scene, name, parent, materials, resources, smode, merge):
     h = scene.h
     rep = Report()
+    file_frame(rep, 'OBJ', None, scene.axes)               # осей формат не несёт (АРХ_ОСИ §5)
     res = resources if isinstance(resources, Resolver) else Resolver(resources, h)
     text = bytes(data).decode("utf-8", "replace")
     h.stress()
@@ -268,7 +269,7 @@ def _decode(data, scene, name, parent, materials, resources, smode, merge):
             elif tag == "f":
                 k = len(parts) - 1
                 if k < 3:
-                    raise MalformedError("OBJ: грань < 3 вершин")
+                    raise MalformedError("OBJ: face with < 3 vertices")
                 h.strangeness(k, _P_FACE)
                 h.stress()
                 h.stress_amount(k / 64.0)
@@ -301,15 +302,15 @@ def _decode(data, scene, name, parent, materials, resources, smode, merge):
             elif tag in ("l", "p"):
                 if tag not in skipped:
                     skipped.add(tag)
-                    rep.skip("директива %s" % tag, "линии/точки в OBJ-импорт не входят")
+                    rep.skip("directive %s" % tag, "lines/points are not part of the OBJ import")
             elif tag not in skipped:
                 skipped.add(tag)
-                rep.skip("директива %s" % tag, "не читается OBJ-импортом")
+                rep.skip("directive %s" % tag, "not read by the OBJ import")
     except (IndexError, ValueError):
-        raise MalformedError("OBJ: битый токен") from None
+        raise MalformedError("OBJ: broken token") from None
     groups = [g for g in groups if g.faces]
     if not groups:
-        raise MalformedError("OBJ: нет граней")
+        raise MalformedError("OBJ: no faces")
     made = []
     top = None
     if len(groups) > 1:
@@ -318,7 +319,7 @@ def _decode(data, scene, name, parent, materials, resources, smode, merge):
         pm, mat = _group_mesh(scene, g, verts, uvs, norms, materials, mtl_mats, rep, h)
         nd = scene.add_body(pm, parent=top if top is not None else parent, name=g.name, material=mat)
         made.append(nd)
-        rep.note("грани «%s»" % g.name, len(g.faces))
+        rep.note('faces "%s"' % g.name, len(g.faces))
     unchecked_groups(scene, top)        # группы файла — без FLOATING (детали врозь — замысел)
     return ImportResult(scene, top if top is not None else made[0], rep)
 
@@ -329,7 +330,7 @@ def _group_mesh(scene, g, verts, uvs, norms, materials, mtl_mats, rep, h):
     ребро) — вершина режется по нормали (так нормаль и задана)."""
     full = all(n is not None for fn in g.nf for n in fn) and norms
     if not full and any(n is not None for fn in g.nf for n in fn):
-        rep.skip("vn «%s»" % g.name, "не у всех углов — нормали из групп сглаживания")
+        rep.skip("vn «%s»" % g.name, "not on all corners — normals from smoothing groups")
     by_pos = {}
     if full:
         for f, fn in zip(g.faces, g.nf):
@@ -357,7 +358,7 @@ def _group_mesh(scene, g, verts, uvs, norms, materials, mtl_mats, rep, h):
             loop.append(k)
         faces.append(loop)
     if full:
-        rep.note("нормали vn «%s» (вершин разрезано по нормали: %d)" % (g.name, split))
+        rep.note('vn normals "%s" (vertices split by normal: %d)' % (g.name, split))
     corners = None
     have_uv = any(t is not None for fu in g.uvf for t in fu)
     if have_uv:
@@ -371,7 +372,7 @@ def _group_mesh(scene, g, verts, uvs, norms, materials, mtl_mats, rep, h):
                 else:
                     uvc.extend(uvs[t])
         if miss:
-            rep.skip("uv у %d углов «%s»" % (miss, g.name), "нет vt — (0, 0)")
+            rep.skip('uv on %d corners "%s"' % (miss, g.name), "no vt — (0, 0)")
         corners = {"uv": (2, uvc)}
     names = []
     for mn in g.mtl:
@@ -392,7 +393,7 @@ def _group_mesh(scene, g, verts, uvs, norms, materials, mtl_mats, rep, h):
             return materials[mn]
         if mn in mtl_mats:
             return mtl_mats[mn]
-        rep.skip("материал %s" % mn, "нет в MTL — серый по умолчанию")
+        rep.skip("material %s" % mn, "not in MTL — default gray")
         mtl_mats[mn] = StandardMaterial(name=mn)
         return mtl_mats[mn]
     if len(names) > 1:
@@ -453,7 +454,7 @@ def _mtl_block(mat, rep, files, bake, h):
     nm = mat.name
     lines = ["newmtl %s" % nm]
     if not isinstance(mat, StandardMaterial):
-        rep.skip("материал %r (%s)" % (nm, type(mat).__name__), "в MTL — только PBR-приближение StandardMaterial; серый")
+        rep.skip("material %r (%s)" % (nm, type(mat).__name__), "MTL has only a PBR approximation of StandardMaterial; gray")
         lines.append("Kd 0.8 0.8 0.8")
         return lines
     p = mat.effective_params(h)
@@ -461,7 +462,7 @@ def _mtl_block(mat, rep, files, bake, h):
     if _is_field(bc):
         fn = "%s_%d_Kd.png" % (_safe(nm), len(files))       # имя файла — ASCII и уникальное
         if isinstance(bc, ImageTexture) and (bc.filter != "trilinear" or bc.wrap != ("repeat", "repeat")):
-            rep.skip("фильтр/повтор карты «%s»" % nm, "MTL их не хранит (у читателя — умолчания)")
+            rep.skip('map filter/repeat "%s"' % nm, "MTL does not store them (the reader has defaults)")
         if isinstance(bc, ImageTexture) and bc.mapping is None and bc.image.depth == "B" and bc.image.colorspace == "srgb":
             files[fn] = encode_png(bc.image.width, bc.image.height, bc.image.channels, bc.image.data, h)
         else:
@@ -477,7 +478,7 @@ def _mtl_block(mat, rep, files, bake, h):
         if v is not None and not _is_field(v):
             lines.append("%s %r" % (tag, float(v)))
         elif v is not None:
-            rep.skip("%s «%s» полем" % (key, nm), "в MTL — константой не выражается")
+            rep.skip('%s "%s" as a field' % (key, nm), "cannot be expressed as a constant in MTL")
     em = p.get("emissive")
     if em is not None and not _is_field(em) and any(_const3(em, (0, 0, 0))):
         e = _const3(em, (0.0, 0.0, 0.0))
@@ -486,7 +487,7 @@ def _mtl_block(mat, rep, files, bake, h):
     if ior is not None and not _is_field(ior):
         lines.append("Ni %r" % float(ior))
     if p.get("normal") is not None:
-        rep.skip("карта нормалей «%s»" % nm, "в MTL-экспорт не переносится")
+        rep.skip('normal map "%s"' % nm, "not transferred to the MTL export")
     return lines
 
 
@@ -576,8 +577,8 @@ def _write(scene, node, name, smoothing, bake, rep):
         if nv is not None:
             noff += vc
     if multi:
-        rep.skip("маски сглаживания из нескольких групп ×%d" % multi,
-                 "номер OBJ — одна группа (младшая); без потерь — smoothing=\"mask\" (Макс)")
+        rep.skip("smoothing masks of several groups ×%d" % multi,
+                 'the OBJ number is one group (the lowest); lossless — smoothing="mask" (Max)')
     files = {}
     mtl = None
     if mats:
@@ -589,7 +590,7 @@ def _write(scene, node, name, smoothing, bake, rep):
         mtl = "\n".join(mlines).encode("utf-8")
         lines.append("mtllib %s.mtl" % name)
     lines += body
-    rep.note("узлы", len(nodes))
+    rep.note("nodes", len(nodes))
     return "\n".join(lines).encode("utf-8") + b"\n", mtl, files
 
 

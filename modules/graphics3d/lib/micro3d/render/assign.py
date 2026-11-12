@@ -117,13 +117,13 @@ class Rule:
 
     def __init__(self, selector, action, keep=()):
         if not isinstance(selector, Selector):
-            raise MalformedError("Rule: selector — Selector (см. Select.*)")
+            raise MalformedError("Rule: selector — a Selector (see Select.*)")
         if action is not EXCLUDE and not isinstance(action, Material):
-            raise MalformedError("Rule: действие — материал или EXCLUDE")
+            raise MalformedError("Rule: the action is a material or EXCLUDE")
         keep = tuple(keep)
         for k in keep:
             if k not in _graph.OUTPUTS:
-                raise MalformedError("Rule.keep: выход %r не существует (есть: %s)"
+                raise MalformedError("Rule.keep: output %r does not exist (there are: %s)"
                                      % (k, ", ".join(_graph.OUTPUTS)))
         self.selector = selector
         self.action = action
@@ -202,7 +202,7 @@ class Assigner:
         rules = list(overrides) if overrides else []
         for r in rules:
             if not isinstance(r, Rule):
-                raise MalformedError("overrides: список Rule")
+                raise MalformedError("overrides: a list of Rule")
         self.rules = rules
         self.h = _builder_h(h)
         self.materials = []

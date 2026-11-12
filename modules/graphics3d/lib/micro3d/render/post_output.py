@@ -156,21 +156,21 @@ class Resample(PostProcessor):
         if method not in METHODS:
             raise MalformedError("Resample.method: %s" % " | ".join(METHODS))
         if (scale is None) == (size is None):
-            raise MalformedError("Resample: scale= ИЛИ size=(w, h)")
+            raise MalformedError("Resample: scale= OR size=(w, h)")
         if scale is not None:
             try:
                 scale = float(scale)
             except (TypeError, ValueError, OverflowError):
-                raise MalformedError("Resample.scale: положительное число")
+                raise MalformedError("Resample.scale: a positive number")
             if not (scale > 0.0) or scale == float("inf"):
-                raise MalformedError("Resample.scale: положительное число")
+                raise MalformedError("Resample.scale: a positive number")
         else:
             try:
                 size = (int(size[0]), int(size[1]))
             except (TypeError, ValueError, IndexError, OverflowError):
-                raise MalformedError("Resample.size: (ширина, высота)")
+                raise MalformedError("Resample.size: (width, height)")
             if size[0] < 1 or size[1] < 1:
-                raise MalformedError("Resample.size: стороны ≥ 1")
+                raise MalformedError("Resample.size: sides ≥ 1")
         self.scale = scale; self.size = size; self.method = method
 
     def size_for(self, w, h):
@@ -188,7 +188,7 @@ class Resample(PostProcessor):
         return []
 
     def run(self, bufs, rect, params, h):
-        raise MalformedError("Resample — ступень графа: исполняет конвейер (render.post_output.run_stage)")
+        raise MalformedError("Resample is a graph step: executed by the pipeline (render.post_output.run_stage)")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -238,8 +238,8 @@ def gray8_of(data, w, ht, comps, referred, invert=False, exposure=1.0, tonemap="
     `tonemap`), отображение — как есть; sRGB-кодирование, яркость Rec.601 (целочисленно, как
     microimg), альфа — наложение на белое (на чёрное при `invert`): незакрашенное — пробел."""
     if referred == "data" or comps < 3:
-        raise MalformedError("ASCII: буфер данных (%s, %d компонент) — не картинка; нужен цветовой "
-                             "(color, beauty, слой…)" % (referred, comps))
+        raise MalformedError("ASCII: a data buffer (%s, %d components) is not a picture; a color one is needed (color, beauty, "
+                             "layer…)" % (referred, comps))
     hh = _builder_h(h)
     hh.stress()
     hh.stress_amount(w * ht / 512.0)
@@ -270,12 +270,12 @@ def to_ascii(src, cols=100, mode="brightness", aspect=True, ramp=None, invert=Fa
         comps, ref = el.comps, el.referred
     elif isinstance(src, dict):                                       # RenderResult
         if "color" not in src:
-            raise MalformedError("ASCII: в результате нет color — передайте буфер явно")
+            raise MalformedError("ASCII: the result has no color — pass the buffer explicitly")
         return to_ascii(src["color"], cols, mode, aspect, ramp, invert, hybrid, charset, exposure, tonemap, h=hh)
     elif hasattr(src, "color") and hasattr(src, "width"):            # Framebuffer
         data = src.color; w = src.width; ht = src.height; comps, ref = 4, "display"
     else:
-        raise MalformedError("ASCII: вход — RenderResult, ElementBuffer или Framebuffer")
+        raise MalformedError("ASCII: input — RenderResult, ElementBuffer or Framebuffer")
     g = gray8_of(data, w, ht, comps, ref, invert, exposure, tonemap, h=hh)
     return gray_to_ascii(g, w, ht, cols, mode, aspect, ramp, invert, hybrid, charset, h=hh)
 
@@ -301,7 +301,7 @@ class Ascii(PostProcessor):
     def check(self, els):
         e = els[self.source]
         if e.referred == "data" or e.comps < 3:
-            raise MalformedError("Ascii: %r — буфер данных, не картинка" % self.source)
+            raise MalformedError("Ascii: %r is a data buffer, not a picture" % self.source)
 
     def declare(self, els):
         return []

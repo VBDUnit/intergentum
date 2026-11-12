@@ -61,8 +61,8 @@ class CadBody:
         pl = self.planes.get(ref)
         if pl is None:
             raise UnsupportedError(
-                "плоскость %r не найдена" % ref, code="SELECTOR_EMPTY",
-                hint="имеющиеся плоскости: %s" % ", ".join(sorted(self.planes)))
+                "plane %r not found" % ref, code="SELECTOR_EMPTY",
+                hint="available planes: %s" % ", ".join(sorted(self.planes)))
         return pl
 
     def resolve_edge(self, sel):
@@ -76,11 +76,11 @@ class CadBody:
             if 0 <= sel < len(es):
                 return es[sel]
             raise UnsupportedError(
-                "ребра #%d нет (всего %d)" % (sel, len(es)),
-                code="SELECTOR_EMPTY", hint="индекс от 0 до %d" % max(len(es) - 1, 0))
+                "edge #%d does not exist (%d in total)" % (sel, len(es)),
+                code="SELECTOR_EMPTY", hint="index from 0 to %d" % max(len(es) - 1, 0))
         raise UnsupportedError(
-            "селектор ребра %r не поддержан" % (sel,), code="SELECTOR_EMPTY",
-            hint="передайте edges(...) из cad.select, объект ребра или индекс")
+            "edge selector %r is not supported" % (sel,), code="SELECTOR_EMPTY",
+            hint="pass edges(...) from cad.select, an edge object or an index")
 
     def resolve_axis(self, ref):
         if not isinstance(ref, str):
@@ -88,8 +88,8 @@ class CadBody:
         ax = self.axes.get(ref)
         if ax is None:
             raise UnsupportedError(
-                "ось %r не найдена" % ref, code="SELECTOR_EMPTY",
-                hint="имеющиеся оси: %s" % (", ".join(sorted(self.axes)) or "нет"))
+                "axis %r not found" % ref, code="SELECTOR_EMPTY",
+                hint="available axes: %s" % (", ".join(sorted(self.axes)) or "none"))
         return ax
 
     def resolve_face(self, sel):
@@ -107,19 +107,18 @@ class CadBody:
             if 0 <= sel < len(faces):
                 return faces[sel]
             raise UnsupportedError(
-                "грань #%d не найдена (всего граней: %d)" % (sel, len(faces)),
-                code="SELECTOR_EMPTY", hint="индекс от 0 до %d" % max(len(faces) - 1, 0))
+                "face #%d not found (%d faces in total)" % (sel, len(faces)),
+                code="SELECTOR_EMPTY", hint="index from 0 to %d" % max(len(faces) - 1, 0))
         raise UnsupportedError(
-            "селектор грани %r не поддержан" % (sel,), code="SELECTOR_EMPTY",
-            hint="передайте индекс грани или объект грани; "
-                 "селекторы-запросы появятся в cad.select")
+            "face selector %r is not supported" % (sel,), code="SELECTOR_EMPTY",
+            hint="pass a face index or a face object; query selectors will come in cad.select")
 
     def face_identities(self):
         """Идентичность граней этого тела — см. `brep_face_identities` (теги — из тела)."""
         return brep_face_identities(self._brep, self.tags)
 
     def __repr__(self):
-        return ("CadBody(граней=%d, точек=%d, осей=%d, плоскостей=%d, эскизов=%d)"
+        return ("CadBody(faces=%d, points=%d, axes=%d, planes=%d, sketches=%d)"
                 % (sum(1 for _ in self.brep.faces()), len(self.points), len(self.axes),
                    len(self.planes), len(self.sketches)))
 

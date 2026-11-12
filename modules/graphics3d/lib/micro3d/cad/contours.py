@@ -75,7 +75,7 @@ class Contour:
         return len(self.entities) == 1 and isinstance(self.entities[0], Circle2)
 
     def __repr__(self):
-        return "Contour(%d сущн., площадь=%.4g, дырок=%d)" % (
+        return "Contour(%d entities, area=%.4g, holes=%d)" % (
             len(self.entities), self.area(), len(self.holes))
 
 
@@ -123,9 +123,9 @@ def build_contours(sketch, h=None):
     _fear_contours(h, ents)                            # §5: ДО сборки
     if not ents:
         raise UnsupportedError(
-            "эскиз «%s» пуст: нет ни одной сущности вне construction" % sketch.name,
+            'sketch "%s" is empty: no entity outside construction' % sketch.name,
             code="CONTOURS_EMPTY",
-            hint="добавьте Seg2/Arc2/Circle2 или снимите флаг construction")
+            hint="add Seg2/Arc2/Circle2 or clear the construction flag")
 
     contours = []
     used = [False] * len(ents)
@@ -159,10 +159,10 @@ def build_contours(sketch, h=None):
                     break
             if nxt is None:
                 raise UnsupportedError(
-                    "эскиз «%s»: контур не замкнут — зазор между (%.6g, %.6g) и (%.6g, %.6g)"
+                    'sketch "%s": the contour is not closed — gap between (%.6g, %.6g) and (%.6g, %.6g)'
                     % (sketch.name, cur[0], cur[1], start[0], start[1]),
                     code="SKETCH_OPEN",
-                    hint="сомкните концы или увеличьте tol_sketch (сейчас %g)" % tol)
+                    hint="join the ends or increase tol_sketch (now %g)" % tol)
             j, c, rev, newend = nxt
             used[j] = True
             chain.append(c)
@@ -206,10 +206,10 @@ def _check_self_intersections(contours, sketch):
                 p = _seg_cross(segs[i], segs[j])
                 if p is not None:
                     raise UnsupportedError(
-                        "эскиз «%s»: контур пересекает сам себя в (%.6g, %.6g)"
+                        'sketch "%s": the contour crosses itself at (%.6g, %.6g)'
                         % (sketch.name, p[0], p[1]),
                         code="SKETCH_SELF_INTERSECT",
-                        hint="разведите сущности; самопересечённый профиль не выдавливается")
+                        hint="separate the entities; a self-intersecting profile cannot be extruded")
         for cj in range(ci + 1, len(contours)):
             other = _segments_of(contours[cj])
             for s1 in segs:
@@ -217,10 +217,10 @@ def _check_self_intersections(contours, sketch):
                     p = _seg_cross(s1, s2)
                     if p is not None:
                         raise UnsupportedError(
-                            "эскиз «%s»: контуры пересекаются в (%.6g, %.6g)"
+                            'sketch "%s": contours intersect at (%.6g, %.6g)'
                             % (sketch.name, p[0], p[1]),
                             code="SKETCH_SELF_INTERSECT",
-                            hint="контуры должны быть либо вложены, либо разделены")
+                            hint="contours must be either nested or separate")
 
 
 def _build_tree(contours, sketch):

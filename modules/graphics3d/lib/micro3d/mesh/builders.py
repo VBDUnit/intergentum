@@ -40,9 +40,9 @@ def loft_strip(ring_a, ring_b, closed=True, normal_mode="auto", h=None):
     hh.stress()
     n = len(ring_a)
     if n != len(ring_b):
-        raise MalformedError("loft_strip: контуры разной длины (%d != %d)" % (n, len(ring_b)))
+        raise MalformedError("loft_strip: contours of different length (%d != %d)" % (n, len(ring_b)))
     if n < 2:
-        raise MalformedError("loft_strip: контур < 2 точек")
+        raise MalformedError("loft_strip: contour has < 2 points")
     hh.bits_cost(n, 30)
     hh.stress()
     hh.stress_amount(n / 8.0)                               # атом (вершина) дёшев
@@ -74,7 +74,7 @@ def _cap(contour3d, want_dir, h, holes3d=None):
     plane = _fit_plane(contour3d, h=hh)
     if plane is None:
         raise UnsupportedError(
-            "крышку не сделать: контур не плоский (техдолг: «мыльная плёнка»)")
+            'cannot make a cap: the contour is not planar (tech debt: "soap film")')
     flat = _project_to_plane(contour3d, plane)
     fholes = None
     if holes3d:
@@ -120,7 +120,7 @@ def _rmf_frames(path, closed, h):
             a = path[max(i - 1, 0)]; b = path[min(i + 1, n - 1)]
         t = unit((b[0]-a[0], b[1]-a[1], b[2]-a[2]))
         if t is None:
-            raise MalformedError("sweep: путь имеет совпадающие точки")
+            raise MalformedError("sweep: the path has coincident points")
         T.append(t)
 
     ref = (0.0, 0.0, 1.0) if abs(T[0][2]) < 0.9 else (1.0, 0.0, 0.0)
@@ -188,15 +188,15 @@ def sweep(path, section, path_closed=False, section_smooth=None, path_smooth=Non
         path = pp
     npath = len(path); nsec = len(section)
     if npath < 2:
-        raise MalformedError("sweep: путь < 2 точек")
+        raise MalformedError("sweep: path has < 2 points")
     if nsec < 3:
-        raise MalformedError("sweep: сечение < 3 точек")
+        raise MalformedError("sweep: section has < 3 points")
     if isinstance(scale, (int, float)):
         scales = [float(scale)] * npath
     else:
         scales = [float(s) for s in scale]
         if len(scales) != npath:
-            raise MalformedError("sweep: масштабов %d, а точек пути %d"
+            raise MalformedError("sweep: %d scales but %d path points"
                                  % (len(scales), npath))
     hh.bits_cost(npath, 30); hh.bits_cost(nsec, 30)
     hh.stress_amount((npath * nsec) / 64.0)
@@ -271,7 +271,7 @@ def _profile_runs(n, closed, smooth_flags):
         return [], 0
     flags = smooth_flags if smooth_flags is not None else [False] * n
     if len(flags) != n:
-        raise MalformedError("флагов гладкости %d, а точек %d" % (len(flags), n))
+        raise MalformedError("%d smoothness flags but %d points" % (len(flags), n))
     run = [0] * segs
     cur = 0
     for k in range(1, segs):
@@ -311,7 +311,7 @@ class _Faces:
 
     def add(self, face, bit, uv=None, key=None):
         if uv is not None and len(uv) != len(face):
-            raise MalformedError("развёртка грани: значение на каждый угол")
+            raise MalformedError("face unwrap: one value per corner")
         self.faces.append(list(face)); self.smoothing.append(bit); self.uv.append(uv)
         self.keys.append(key)
 
@@ -433,11 +433,11 @@ def extrude(contour, height=1.0, segments=1, direction=(0.0, 0.0, 0.0),
                 holes_smooth = shflags
     n = len(contour)
     if n < 3:
-        raise MalformedError("extrude: контур < 3 точек")
+        raise MalformedError("extrude: contour has < 3 points")
     if height <= 1e-9:
         raise MalformedError("extrude: height > 0")
     if not isinstance(segments, int) or segments < 1:
-        raise MalformedError("extrude: segments >= 1 (целое)")
+        raise MalformedError("extrude: segments >= 1 (integer)")
     holes = list(holes) if holes else []
 
     # кольца: внешний контур + дыры. nring — вершин в ОДНОМ слое.
@@ -484,8 +484,8 @@ def extrude(contour, height=1.0, segments=1, direction=(0.0, 0.0, 0.0),
     if dl < 1e-12:
         # АВТО: перпендикуляр к плоскости контура
         if not auto_ok:
-            raise MalformedError("extrude: direction=(0,0,0) требует ПЛОСКОГО контура "
-                                 "(нормаль не определена) — задайте direction явно")
+            raise MalformedError("extrude: direction=(0,0,0) needs a PLANAR contour (the normal is undefined) — set direction "
+                                 "explicitly")
         dx, dy, dz = cnormal[0], cnormal[1], cnormal[2]
     else:
         dx, dy, dz = direction[0]/dl, direction[1]/dl, direction[2]/dl
@@ -535,7 +535,7 @@ def extrude(contour, height=1.0, segments=1, direction=(0.0, 0.0, 0.0),
     ring_flags = [contour_smooth] + list(holes_smooth) if holes_smooth else \
                  [contour_smooth] + [None] * len(holes)
     if holes_smooth is not None and len(holes_smooth) != len(holes):
-        raise MalformedError("extrude: флагов дыр %d, а дыр %d"
+        raise MalformedError("extrude: %d hole flags but %d holes"
                              % (len(holes_smooth), len(holes)))
     ring_run = []                                # (run_of_seg, bit_offset) на кольцо
     bit_off = 0
@@ -588,7 +588,7 @@ def extrude(contour, height=1.0, segments=1, direction=(0.0, 0.0, 0.0),
         # крышка с дырами: проецируем 3D-контур и дыры на плоскость контура → ear_clip в 2D
         # → отображаем обратно на индексы вершин слоя по 3D-ПОЗИЦИИ.
         if plane is None:
-            raise MalformedError("extrude: дыры требуют плоского контура (проекция крышки)")
+            raise MalformedError("extrude: holes need a planar contour (cap projection)")
         def pos_key3(x, y, z):
             return (round(float(x), 6), round(float(y), 6), round(float(z), 6))
         base_map = {}
@@ -685,7 +685,7 @@ def _merge_polymeshes(h, pms):
         ftabs.append(ft)
         voff += nv
     if not faces:
-        raise MalformedError("_merge_polymeshes: нет граней")
+        raise MalformedError("_merge_polymeshes: no faces")
     hh.stress_amount(len(faces) / 16.0)
     corners = concat_tables(ctabs)
     return PolyMesh.from_faces(hh, positions, voff, faces,
@@ -760,16 +760,16 @@ def revolve(profile, axis_point=(0.0, 0.0, 0.0), axis_dir=(0.0, 1.0, 0.0),
         profile = pts
     n = len(profile)
     if n < 2:
-        raise MalformedError("revolve: профиль < 2 точек")
+        raise MalformedError("revolve: profile has < 2 points")
     if not isinstance(segments, int) or segments < 3:
-        raise MalformedError("revolve: segments >= 3 (целое)")
+        raise MalformedError("revolve: segments >= 3 (integer)")
     hh.bits_cost(n, 30); hh.bits_cost(segments, 30)
     hh.stress_amount((n * segments) / 64.0)
 
     ax, ay, az = axis_dir
     L = math.sqrt(ax*ax + ay*ay + az*az)
     if L < 1e-12:
-        raise MalformedError("revolve: нулевая ось")
+        raise MalformedError("revolve: zero axis")
     ad = (ax/L, ay/L, az/L)
     sector_deg = float(sector_deg)
     full = abs(sector_deg - 360.0) < 1e-9
@@ -962,7 +962,7 @@ def to_apex(contour, apex=(0.0, 1.0, 0.0), cap=True, contour_smooth=None,
     hh.stress()
     n = len(contour)
     if n < 3:
-        raise MalformedError("to_apex: контур < 3 точек")
+        raise MalformedError("to_apex: contour has < 3 points")
     hh.bits_cost(n, 30)
     hh.stress()
     hh.stress_amount(n / 8.0)   # треугольник на сегмент — дёшево

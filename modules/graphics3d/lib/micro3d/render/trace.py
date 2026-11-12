@@ -185,6 +185,10 @@ class ShadowTest:
                                  self.cut, seed)
 
 
+#: номер «лампы» сдвига R2 лучей AO (`r2_shift`) — общий с рендерером GPU
+AO_SALT = 0x5A0
+
+
 class AOTest:
     """Доля открытой полусферы точки (элемент `ao`, АРХ_ПОСТПРОЦЕСС §5): косинусные лучи длины
     `radius` вокруг нормали к зрителю, последовательность R2 со сдвигом от зерна сэмпла; заслон —
@@ -205,7 +209,7 @@ class AOTest:
         """Доля незаслонённых лучей (геометрическая и затеняющая нормали — к зрителю). Луч под
         поверхностью (g·l ≤ 0) — заслонён."""
         (tx, ty, tz), (bx, by, bz) = _basis(nx, ny, nz)
-        r1, r2 = r2_shift(seed, 0x5A0)
+        r1, r2 = r2_shift(seed, AO_SALT)
         ox = px + gx * self.eps; oy = py + gy * self.eps; oz = pz + gz * self.eps
         n = self.samples
         free = 0
@@ -228,10 +232,10 @@ def check_ao(radius, samples):
         try:
             r = float(radius)
         except (TypeError, ValueError, OverflowError):
-            raise MalformedError("ao_radius: положительное число (единицы сцены) или None")
+            raise MalformedError("ao_radius: a positive number (scene units) or None")
         if not (r > 0.0) or r == _INF:
-            raise MalformedError("ao_radius: положительное число (единицы сцены) или None")
+            raise MalformedError("ao_radius: a positive number (scene units) or None")
         radius = r
     if isinstance(samples, bool) or not isinstance(samples, int) or samples < 1:
-        raise MalformedError("ao_samples: целое ≥ 1")
+        raise MalformedError("ao_samples: an integer ≥ 1")
     return radius, samples

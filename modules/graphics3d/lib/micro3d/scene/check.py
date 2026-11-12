@@ -20,6 +20,9 @@ import warnings as _warnings
 
 from ..core.errors import MalformedError, Micro3DWarning
 from .entity import is_geometry
+from .messages import Wording
+from .names import body_ref, frame_names
+from .proximity import _dot, _sub, band_width, box_gap, distance, inside, relate, scene_size, world_parts
 
 
 class CheckWarning(Micro3DWarning):
@@ -51,21 +54,28 @@ class TinyNodeWarning(CheckWarning):
 
 
 class Finding:
-    """Находка: код правила, узлы (имена), число (смысл — у правила), точка (мировая или None),
-    важность (`warning` — предупреждение, `info` — строка отчёта), текст."""
-    __slots__ = ("code", "nodes", "value", "point", "severity", "message")
+    """Находка — ДАННЫЕ: код правила, участники (ссылки на тела — `names.body_ref`), число (смысл — у
+    правила), поля для текста (`params`: числа и ссылки), важность (`warning` — предупреждение, `info` —
+    строка отчёта), точка (мировая или None), `unit` — метров в единице сцены. Текст — только конвертер
+    (`messages.Wording.finding`, таблица по коду); `str(finding)` — им же."""
+    __slots__ = ("code", "nodes", "value", "params", "point", "severity", "unit")
 
-    def __init__(self, code, nodes, value, message, severity="warning", point=None):
+    def __init__(self, code, nodes, value, params=None, severity="warning", point=None, unit=1.0):
         self.code = code
         self.nodes = tuple(nodes)
         self.value = value
-        self.message = message
+        self.params = dict(params or {})
         self.severity = severity
         self.point = point
+        self.unit = unit
+
+    @property
+    def names(self):
+        """Имена участников (в кадре)."""
+        return tuple(r.get("node") for r in self.nodes)
 
     def __str__(self):
-        mark = "" if self.severity == "warning" else " (к сведению)"
-        return "%s%s %s: %s" % (self.code, mark, ", ".join("«%s»" % n for n in self.nodes), self.message)
+        return Wording().finding(self)
 
     __repr__ = __str__
 
@@ -84,10 +94,18 @@ class RuleSettings:
 
     def __setattr__(self, k, v):
         if k != "enabled" and k not in self._params:
-            raise MalformedError("правило %s: нет настройки %r (есть: enabled, %s)" % (self.code, k, ", ".join(self._params)))
+            raise MalformedError("rule %s: no setting %r (there are: enabled, %s)" % (self.code, k, ", ".join(self._params)))
         if k != "enabled" and not (isinstance(v, (int, float)) and math.isfinite(v) and v >= 0):
-            raise MalformedError("правило %s: %s — неотрицательное конечное число" % (self.code, k))
-        object.__setattr__(self, k, bool(v) if k == "enabled" else float(v))
+            raise MalformedError("rule %s: %s — a non-negative finite number" % (self.code, k))
+        if k == "enabled":
+            v = bool(v)
+        elif isinstance(self._params[k], int) and not isinstance(self._params[k], bool):
+            if v != int(v):                            # счётная настройка (max_bodies) — целое
+                raise MalformedError("rule %s: %s — an integer" % (self.code, k))
+            v = int(v)
+        else:
+            v = float(v)
+        object.__setattr__(self, k, v)
 
     def as_dict(self):
         d = {"enabled": self.enabled}
@@ -103,12 +121,14 @@ class CheckSettings:
         self.on_render = True
         self.tol_rel = 1e-3                    # касание: зазор ≤ tol_rel · габарит сцены
         self._rules = {code: RuleSettings(code, **cls.DEFAULTS) for code, cls in CHECK_RULES.items()}
+        for code, cls in CHECK_RULES.items():
+            self._rules[code].enabled = cls.ENABLED
         self._ignored = set()                  # (соль узла, код) — соль постоянна и в .m3d
 
     def rule(self, code):
         r = self._rules.get(code)
         if r is None:
-            raise MalformedError("проверка: нет правила %r (есть: %s)" % (code, ", ".join(sorted(self._rules))))
+            raise MalformedError("check: no rule %r (there are: %s)" % (code, ", ".join(sorted(self._rules))))
         return r
 
     def ignore(self, node, code):
@@ -132,7 +152,7 @@ class CheckSettings:
     def load(self, d):
         """Из `.m3d` (неизвестное правило/настройка — отказ правилом)."""
         if not isinstance(d, dict):
-            raise MalformedError("проверка: настройки — объект")
+            raise MalformedError("check: settings — an object")
         self.enabled = bool(d.get("enabled", True))
         self.on_render = bool(d.get("on_render", True))
         self.tol_rel = float(d.get("tol_rel", 1e-3))
@@ -144,260 +164,23 @@ class CheckSettings:
         return self
 
 
-# ——— вид мира ——————————————————————————————————————————————————————————————————————
-
-def _expected_closed(payload):
-    """Ждём ли замкнутую поверхность: генератор объявил `closed`; CAD-тело — да; стек — по базе;
-    сырой меш — неизвестно (None: «почти замкнут» решает правило)."""
-    if hasattr(payload, "stack") and hasattr(payload, "base"):
-        if type(payload).__name__ == "CADBody":
-            return True
-        return _expected_closed(payload.base)
-    return getattr(type(payload), "closed", None)
-
-
-class _Part:
-    """Узел в мире: треугольники (тройки точек), габарит, рёбра по позициям."""
-    __slots__ = ("node", "name", "tris", "box", "diag", "closed", "boundary", "edges", "volume", "_grid", "closed_ok")
-
-    def __init__(self, node, tris, closed):
-        self.node = node
-        self.name = node.name
-        self.tris = tris
-        xs = [p[0] for t in tris for p in t]; ys = [p[1] for t in tris for p in t]; zs = [p[2] for t in tris for p in t]
-        self.box = (min(xs), min(ys), min(zs), max(xs), max(ys), max(zs))
-        self.diag = math.sqrt(sum((self.box[i + 3] - self.box[i]) ** 2 for i in range(3)))
-        self.closed = closed
-        q = 1e7 / (self.diag or 1.0)
-        cnt = {}
-        vol = 0.0
-        for a, b, c in tris:
-            ka = (round(a[0] * q), round(a[1] * q), round(a[2] * q))
-            kb = (round(b[0] * q), round(b[1] * q), round(b[2] * q))
-            kc = (round(c[0] * q), round(c[1] * q), round(c[2] * q))
-            for u, v in ((ka, kb), (kb, kc), (kc, ka)):
-                if u != v:
-                    k = (u, v) if u < v else (v, u)
-                    cnt[k] = cnt.get(k, 0) + 1
-            vol += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
-                    + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6.0
-        self.edges = len(cnt)
-        self.boundary = sum(1 for n in cnt.values() if n == 1)
-        self.volume = vol
-        self._grid = None
-
-    def grid(self):
-        if self._grid is None:
-            self._grid = _Grid(self.tris, self.box)
-        return self._grid
-
-
-def _world_parts(scene, h):
-    """Мировые треугольники узлов с геометрией (те же источники, что у пакета рендера)."""
-    parts = []
-    for nd in scene.iter_nodes():
-        pl = nd.payload
-        if pl is None or not is_geometry(pl):
-            continue
-        rm = pl.render_mesh(h)
-        W = nd.world_matrix()
-        P = rm.positions; I = rm.indices
-        n = rm.triangle_count
-        h.stress()
-        h.stress_amount(n / 32.0)
-        h.charge(n * 400)
-        wp = [W.transform_point(P[3 * i], P[3 * i + 1], P[3 * i + 2]) for i in range(len(P) // 3)]
-        tris = [(wp[I[3 * t]], wp[I[3 * t + 1]], wp[I[3 * t + 2]]) for t in range(n)]
-        if tris:
-            parts.append(_Part(nd, tris, _expected_closed(pl)))
-    return parts
-
-
-# ——— геометрия ———————————————————————————————————————————————————————————————————————
-
-def _sub(a, b):
-    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
-
-
-def _dot(a, b):
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-
-
-def _cross(a, b):
-    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
-
-
-def _closest_on_tri(p, a, b, c):
-    """Ближайшая к p точка треугольника (области Вороного вершин, рёбер, грани)."""
-    ab = _sub(b, a); ac = _sub(c, a); ap = _sub(p, a)
-    d1 = _dot(ab, ap); d2 = _dot(ac, ap)
-    if d1 <= 0 and d2 <= 0:
-        return a
-    bp = _sub(p, b); d3 = _dot(ab, bp); d4 = _dot(ac, bp)
-    if d3 >= 0 and d4 <= d3:
-        return b
-    vc = d1 * d4 - d3 * d2
-    if vc <= 0 and d1 >= 0 and d3 <= 0:
-        v = d1 / (d1 - d3)
-        return (a[0] + v * ab[0], a[1] + v * ab[1], a[2] + v * ab[2])
-    cp = _sub(p, c); d5 = _dot(ab, cp); d6 = _dot(ac, cp)
-    if d6 >= 0 and d5 <= d6:
-        return c
-    vb = d5 * d2 - d1 * d6
-    if vb <= 0 and d2 >= 0 and d6 <= 0:
-        w = d2 / (d2 - d6)
-        return (a[0] + w * ac[0], a[1] + w * ac[1], a[2] + w * ac[2])
-    va = d3 * d6 - d5 * d4
-    if va <= 0 and (d4 - d3) >= 0 and (d5 - d6) >= 0:
-        bc = _sub(c, b)
-        w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
-        return (b[0] + w * bc[0], b[1] + w * bc[1], b[2] + w * bc[2])
-    den = 1.0 / (va + vb + vc)
-    v = vb * den; w = vc * den
-    return (a[0] + ab[0] * v + ac[0] * w, a[1] + ab[1] * v + ac[1] * w, a[2] + ab[2] * v + ac[2] * w)
-
-
-def _seg_tri(p, q, a, b, c):
-    """Пересекает ли отрезок p→q треугольник (Möller–Trumbore для отрезка)."""
-    d = _sub(q, p)
-    e1 = _sub(b, a); e2 = _sub(c, a)
-    s = _cross(d, e2)
-    det = _dot(e1, s)
-    if abs(det) < 1e-18:
-        return False
-    inv = 1.0 / det
-    t0 = _sub(p, a)
-    u = _dot(t0, s) * inv
-    if u < 0.0 or u > 1.0:
-        return False
-    qv = _cross(t0, e1)
-    v = _dot(d, qv) * inv
-    if v < 0.0 or u + v > 1.0:
-        return False
-    t = _dot(e2, qv) * inv
-    return 0.0 <= t <= 1.0
-
-
-def _box_gap(a, b):
-    dx = max(0.0, max(a[0], b[0]) - min(a[3], b[3]))
-    dy = max(0.0, max(a[1], b[1]) - min(a[4], b[4]))
-    dz = max(0.0, max(a[2], b[2]) - min(a[5], b[5]))
-    return math.sqrt(dx * dx + dy * dy + dz * dz)
-
-
-class _Grid:
-    """Равномерная сетка треугольников части: запрос по габариту → номера кандидатов."""
-    __slots__ = ("lo", "cell", "cells")
-
-    def __init__(self, tris, box):
-        n = max(1, len(tris))
-        ext = max(box[3] - box[0], box[4] - box[1], box[5] - box[2]) or 1.0
-        self.lo = box[:3]
-        self.cell = ext / max(1, int(round(n ** (1.0 / 3.0))))
-        self.cells = {}
-        for i, (a, b, c) in enumerate(tris):
-            for key in self._keys((min(a[0], b[0], c[0]), min(a[1], b[1], c[1]), min(a[2], b[2], c[2]),
-                                   max(a[0], b[0], c[0]), max(a[1], b[1], c[1]), max(a[2], b[2], c[2]))):
-                self.cells.setdefault(key, []).append(i)
-
-    def _keys(self, bx):
-        lo = self.lo; cs = self.cell
-        i0 = [int(math.floor((bx[k] - lo[k]) / cs)) for k in range(3)]
-        i1 = [int(math.floor((bx[k + 3] - lo[k]) / cs)) for k in range(3)]
-        for x in range(i0[0], i1[0] + 1):
-            for y in range(i0[1], i1[1] + 1):
-                for z in range(i0[2], i1[2] + 1):
-                    yield (x, y, z)
-
-    def query(self, bx):
-        out = set()
-        for key in self._keys(bx):
-            out.update(self.cells.get(key, ()))
-        return out
-
-
-def _tri_box(t, pad=0.0):
-    a, b, c = t
-    return (min(a[0], b[0], c[0]) - pad, min(a[1], b[1], c[1]) - pad, min(a[2], b[2], c[2]) - pad,
-            max(a[0], b[0], c[0]) + pad, max(a[1], b[1], c[1]) + pad, max(a[2], b[2], c[2]) + pad)
-
-
-def _intersects(A, B, h):
-    """Пересекаются ли поверхности частей (рёбра одной пронзают треугольники другой)."""
-    for X, Y in ((A, B), (B, A)):
-        g = Y.grid()
-        for t in X.tris:
-            h.stress()
-            cand = g.query(_tri_box(t))
-            if not cand:
-                continue
-            for (p, q) in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
-                for j in cand:
-                    a, b, c = Y.tris[j]
-                    if _seg_tri(p, q, a, b, c):
-                        return True
-    return False
-
-
-def _gap(A, B, tol, h):
-    """Зазор между поверхностями частей: 0 — пересекаются; иначе наименьшее расстояние вершина →
-    треугольник в обе стороны (сеткой в пределах `tol`, иначе — оценка снизу по габаритам)."""
-    g0 = _box_gap(A.box, B.box)
-    if g0 > tol:
-        return g0
-    if _intersects(A, B, h):
-        return 0.0
-    best = float("inf")
-    for X, Y in ((A, B), (B, A)):
-        g = Y.grid()
-        seen = set()
-        for t in X.tris:
-            for p in t:
-                if p in seen:
-                    continue
-                seen.add(p)
-                h.stress()
-                r = tol if best == float("inf") else min(tol, best)
-                for j in g.query((p[0] - r, p[1] - r, p[2] - r, p[0] + r, p[1] + r, p[2] + r)):
-                    a, b, c = Y.tris[j]
-                    q = _closest_on_tri(p, a, b, c)
-                    d = math.sqrt(_dot(_sub(p, q), _sub(p, q)))
-                    if d < best:
-                        best = d
-                        if best <= tol:
-                            return best
-    return best if best != float("inf") else max(g0, tol * 1.0000001)
-
-
-_RAY = (1.0, 0.0003127, 0.0007219)                     # «некруглое» направление луча чётности
-
-
-def _inside(p, part):
-    """Точка В ВЕЩЕСТВЕ замкнутой части: чётность пересечений луча (грубо отобранные треугольники),
-    обращённая у вывернутой (объём < 0): вещество — по ориентации, у интерьера оно снаружи (S3).
-    Сама вывернутость — своя находка INSIDE_OUT."""
-    far = (p[0] + _RAY[0] * (part.diag * 4 + abs(part.box[3] - p[0]) + 1.0), p[1] + _RAY[1], p[2] + _RAY[2])
-    bx = (min(p[0], far[0]), min(p[1], far[1]), min(p[2], far[2]), max(p[0], far[0]), max(p[1], far[1]), max(p[2], far[2]))
-    n = 0
-    for j in part.grid().query(bx):
-        a, b, c = part.tris[j]
-        if _seg_tri(p, far, a, b, c):
-            n += 1
-    return (n % 2 == 1) != (part.volume < 0)
-
-
 # ——— правила ———————————————————————————————————————————————————————————————————————————
 
 class _Rule:
     code = ""
     warning = CheckWarning
     DEFAULTS = {}
+    #: правило включено по умолчанию (решение Дмитрия 2026-11-02: всё вкл; `TOUCHING` — по настройке, 11.11)
+    ENABLED = True
+    #: "scene" — проверка состояния всей сцены (`SceneCheck`); "change" — находка действия (сверка реестра,
+    #: `scene.sense`): у правила здесь только выключатель и пороги
+    scope = "scene"
     #: правило вида (зависит от камеры, не от геометрии): при смене одной камеры перед кадром
     #: перепроверяются только такие — по габаритам узлов `ctx.view_boxes`, без мировых треугольников
     view = False
 
     def run(self, ctx):
-        raise MalformedError("правило без run")
+        raise MalformedError("rule without run")
 
 
 class FloatingRule(_Rule):
@@ -422,7 +205,7 @@ class FloatingRule(_Rule):
             gap = {}
             for i in range(n):
                 for j in range(i + 1, n):
-                    gap[(i, j)] = gap[(j, i)] = _gap(members[i], members[j], ctx.tol, ctx.h)
+                    gap[(i, j)] = gap[(j, i)] = distance(members[i], members[j], ctx.h).distance
             comp = list(range(n))
 
             def root(i):
@@ -446,9 +229,8 @@ class FloatingRule(_Rule):
                     if ctx.skip(p, self.code):
                         continue
                     g, k = min((gap[(i, j)], j) for j in main)
-                    yield Finding(self.code, (p.name,), g,
-                                  "не касается остальной группы «%s»: зазор %.4g до «%s»"
-                                  % (p.node.parent.name, g, members[k].name))
+                    yield ctx.finding(self.code, (p.node,), g, gap=g, group=p.node.parent.name,
+                                      other=ctx.ref(members[k].node))
 
 
 class InterpenetrationRule(_Rule):
@@ -463,7 +245,7 @@ class InterpenetrationRule(_Rule):
         for i in range(len(ps)):
             for j in range(i + 1, len(ps)):
                 A, B = ps[i], ps[j]
-                if _box_gap(A.box, B.box) > 0.0 or not (A.closed_ok and B.closed_ok):
+                if box_gap(A.box, B.box) > 0.0 or not (A.closed_ok and B.closed_ok):
                     continue
                 if ctx.skip(A, self.code) or ctx.skip(B, self.code):
                     continue
@@ -477,18 +259,17 @@ class InterpenetrationRule(_Rule):
                             p = (bx[0] + (a + 0.5) * (bx[3] - bx[0]) / self.N,
                                  bx[1] + (b + 0.5) * (bx[4] - bx[1]) / self.N,
                                  bx[2] + (c + 0.5) * (bx[5] - bx[2]) / self.N)
-                            if _inside(p, small):
+                            if inside(p, small):
                                 inside_small += 1
-                                if _inside(p, big):
+                                if inside(p, big):
                                     both += 1
                 if not both:
                     continue
                 frac = both / float(inside_small or 1)
                 sev = "warning" if frac > ctx.settings.rule(self.code).ratio else "info"
-                yield Finding(self.code, (small.name, big.name), frac,
-                              "«%s» внутри «%s» на %.0f %% объёма (порог %.0f %%)"
-                              % (small.name, big.name, frac * 100, ctx.settings.rule(self.code).ratio * 100),
-                              severity=sev)
+                yield ctx.finding(self.code, (small.node, big.node), frac, severity=sev, small=ctx.ref(small.node),
+                                  big=ctx.ref(big.node), share="%.0f" % (frac * 100),
+                                  threshold="%.0f" % (ctx.settings.rule(self.code).ratio * 100))
 
 
 class InsideOutRule(_Rule):
@@ -499,8 +280,7 @@ class InsideOutRule(_Rule):
     def run(self, ctx):
         for p in ctx.parts:
             if p.boundary == 0 and p.volume < 0 and not ctx.skip(p, self.code):
-                yield Finding(self.code, (p.name,), p.volume,
-                              "замкнутый меш вывернут (объём %.4g < 0): нормали смотрят внутрь" % p.volume)
+                yield ctx.finding(self.code, (p.node,), p.volume, volume=p.volume)
 
 
 class OpenRule(_Rule):
@@ -515,8 +295,7 @@ class OpenRule(_Rule):
                 continue
             share = p.boundary / float(p.edges or 1)
             if p.closed is True or (p.closed is None and share < ctx.settings.rule(self.code).ratio):
-                yield Finding(self.code, (p.name,), p.boundary,
-                              "в меше дыры: %d открытых рёбер из %d" % (p.boundary, p.edges))
+                yield ctx.finding(self.code, (p.node,), p.boundary, open=p.boundary, edges=p.edges)
 
 
 class OffFrameRule(_Rule):
@@ -558,7 +337,7 @@ class OffFrameRule(_Rule):
                         for k in range(5):
                             outs[k] += flags[k]
             if any(c == 8 for c in outs):
-                yield Finding(self.code, (nd.name,), None, "узел целиком вне кадра камеры «%s»" % cam.name)
+                yield ctx.finding(self.code, (nd,), None, camera=cam.name)
 
 
 class TinyRule(_Rule):
@@ -573,20 +352,72 @@ class TinyRule(_Rule):
         r = ctx.settings.rule(self.code).ratio
         for p in ctx.parts:
             if p.diag < r * ctx.size and not ctx.skip(p, self.code):
-                yield Finding(self.code, (p.name,), p.diag,
-                              "габарит %.3g — меньше %.3g доли сцены (%.4g)" % (p.diag, r, ctx.size))
+                yield ctx.finding(self.code, (p.node,), p.diag, size=p.diag, ratio=r, scene=ctx.size)
+
+
+class TouchingRule(_Rule):
+    """Касание пар тел (к сведению; по умолчанию ВЫКЛ — решение Дмитрия 11.11). Настройки правила — и полоса
+    касания для всех потребителей (`Scene.gap`, `contacts`, отношения): `rel` — доля размера сцены,
+    `min_abs` / `max_abs` — пределы в метрах (через `Scene.unit`), АРХ_МЕРЫ_И_СМЫСЛ §4а."""
+    code = "TOUCHING"
+    DEFAULTS = {"rel": 1e-3, "min_abs": 1e-6, "max_abs": 1e-3}
+    ENABLED = False
+
+    def run(self, ctx):
+        band = band_width(ctx.size, ctx.unit, ctx.settings.rule(self.code))
+        ps = ctx.parts
+        for i in range(len(ps)):
+            for j in range(i + 1, len(ps)):
+                A, B = ps[i], ps[j]
+                if box_gap(A.box, B.box) > band + A.error + B.error or ctx.skip(A, self.code) or ctx.skip(B, self.code):
+                    continue
+                r = relate(A, B, band, ctx.h, volume=None)
+                if r.kind == "touching":
+                    yield ctx.finding(self.code, (A.node, B.node), r.near.distance, severity="info",
+                                      other=ctx.ref(B.node), touch=r.touch)
+
+
+def _change_rule(code_, doc, defaults=None):
+    """Правило находки ДЕЙСТВИЯ (АРХ_МЕРЫ_И_СМЫСЛ §6): считает сверка реестра или `scene.sense`; здесь —
+    выключатель и пороги в той же `scene.check`."""
+    return type(code_.title().replace("_", "") + "Rule", (_Rule,), {
+        "code": code_, "scope": "change", "DEFAULTS": dict(defaults or {}), "__doc__": doc,
+        "run": lambda self, ctx: iter(())})
+
+
+_CHANGE_RULES = (
+    _change_rule("NO_EFFECT", "an operation that must change the geometry changed no face"),
+    _change_rule("EMPTY_RESULT", "after the operation the body has no geometry left"),
+    _change_rule("DEGENERATE", "the geometry broke: zero-area faces, new open or non-manifold edges, turned inside out, zero volume"),
+    _change_rule("NOT_TOUCHING", "the boolean operands did not meet: the gap and the nearest places"),
+    _change_rule("TOUCH_ONLY", "difference or intersection where the bodies only touch"),
+    _change_rule("SELF_INTERSECT", "the surface intersects itself after a polygon edit"),
+    _change_rule("INTERSECTS", "an added or moved body intersects another one: depth, volume"),
+    _change_rule("INSIDE_ANOTHER", "the body is entirely inside another one (or the other is inside it)"),
+    _change_rule("NEAREST", "the body touches nothing: distance to the nearest; max_bodies — how many changed bodies to list one "
+                            "per line (more — a single line)", {"max_bodies": 32}),
+)
 
 
 #: реестр правил (наблюдатель — `tests/test_scene_check.py`)
 CHECK_RULES = _types.MappingProxyType({c.code: c for c in (FloatingRule, InterpenetrationRule, InsideOutRule,
-                                                         OpenRule, OffFrameRule, TinyRule)})
+                                                         OpenRule, OffFrameRule, TinyRule, TouchingRule) + _CHANGE_RULES})
 
 
 class _Ctx:
-    __slots__ = ("scene", "parts", "settings", "tol", "size", "h", "camera", "aspect", "view_boxes")
+    __slots__ = ("scene", "parts", "settings", "tol", "size", "h", "camera", "aspect", "view_boxes", "frames",
+                 "closed", "unit")
 
     def skip(self, part, code):
         return self.settings.ignored(part.node, code)
+
+    def ref(self, node):
+        """Ссылка на тело узла (`names.body_ref`: имя в кадре, цвет детали, существительное)."""
+        return body_ref(node, self.frames.get(node.id, node.name), self.closed.get(node.id, False))
+
+    def finding(self, code, nodes, value, severity="warning", point=None, **params):
+        return Finding(code, [self.ref(n) for n in nodes], value, params, severity=severity, point=point,
+                       unit=self.unit)
 
 
 class SceneCheck:
@@ -615,22 +446,20 @@ class SceneCheck:
         ctx.view_boxes = [(nd, bb) for nd in self.scene.iter_nodes()
                           if nd.payload is not None and is_geometry(nd.payload)
                           for bb in (self.scene.world_aabb(nd, include_children=False),) if bb is not None]
-        ctx.parts = _world_parts(self.scene, h) if scope != "view" else []
+        ctx.parts = world_parts(self.scene, h) if scope != "view" else []
         for p in ctx.parts:
             p.closed_ok = p.boundary == 0
         if not ctx.view_boxes:
             return []
-        if ctx.parts:
-            lo = [min(p.box[i] for p in ctx.parts) for i in range(3)]
-            hi = [max(p.box[i + 3] for p in ctx.parts) for i in range(3)]
-            ctx.size = math.sqrt(sum((hi[i] - lo[i]) ** 2 for i in range(3))) or 1.0
-        else:
-            ctx.size = 1.0
+        ctx.frames = frame_names(self.scene)
+        ctx.closed = {p.node.id: p.dg.closed for p in ctx.parts}
+        ctx.unit = getattr(self.scene, "unit", 1.0) or 1.0
+        ctx.size = scene_size(ctx.parts) or 1.0
         ctx.tol = st.tol_rel * ctx.size
         h.bits_cost(len(ctx.parts) * len(ctx.parts), 20)     # пары узлов — вегетативный гейт работы
         out = []
         for code, cls in CHECK_RULES.items():
-            if st.rule(code).enabled and (scope == "all" or (scope == "view") == cls.view):
+            if cls.scope == "scene" and st.rule(code).enabled and (scope == "all" or (scope == "view") == cls.view):
                 out.extend(cls().run(ctx))
         return out
 

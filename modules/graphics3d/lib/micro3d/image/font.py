@@ -55,13 +55,13 @@ _CS_OPS_BATCH = 1024        # как часто страх операций гл
 
 def _rd(fmt, size, d, o):
     if o < 0 or o + size > len(d):
-        raise DecodeError("шрифт: чтение за концом данных (смещение %d)" % o)
+        raise DecodeError("font: read past the end of data (offset %d)" % o)
     return _struct.unpack_from(fmt, d, o)[0]
 
 
 def _u8(d, o):
     if o < 0 or o >= len(d):
-        raise DecodeError("шрифт: чтение за концом данных (смещение %d)" % o)
+        raise DecodeError("font: read past the end of data (offset %d)" % o)
     return d[o]
 
 
@@ -90,7 +90,7 @@ def _unpack_family(family, h):
         try:
             raw = _lzma.decompress(_b64.b85decode(dict(_BLOBS)[family]))
         except (ValueError, _lzma.LZMAError) as e:
-            raise DecodeError("шрифт %s: бандл повреждён (%s)" % (family, e)) from None
+            raise DecodeError("font %s: the bundle is damaged (%s)" % (family, e)) from None
     n = _u16(raw, 0)
     pos = 2
     metas = []
@@ -100,13 +100,13 @@ def _unpack_family(family, h):
         blen = _u32(raw, pos + 1)
         pos += 5
         if pos + klen > len(raw):
-            raise DecodeError("шрифт %s: оглавление контейнера обрублено" % family)
+            raise DecodeError("font %s: the container table of contents is truncated" % family)
         metas.append((raw[pos:pos + klen].decode("ascii", "replace"), blen))
         pos += klen
     out = {}
     for k, blen in metas:
         if pos + blen > len(raw):
-            raise DecodeError("шрифт %s: начертание %s обрублено" % (family, k))
+            raise DecodeError("font %s: style %s is truncated" % (family, k))
         out[k] = raw[pos:pos + blen]
         pos += blen
     h.charge(len(raw))                                 # живут байты начертаний
@@ -127,9 +127,9 @@ def _read_index(d, o, h):
     osz = _u8(d, o)
     o += 1
     if osz < 1 or osz > 4:
-        raise DecodeError("шрифт: INDEX с размером смещения %d" % osz)
+        raise DecodeError("font: INDEX with offset size %d" % osz)
     if o + (count + 1) * osz > len(d):
-        raise DecodeError("шрифт: таблица смещений INDEX за концом данных")
+        raise DecodeError("font: INDEX offset table past the end of data")
     h.stress()
     h.stress_amount(count / 16.0)
     h.charge(count * 64)                               # список смещений + кусков (заголовки bytes)
@@ -143,12 +143,12 @@ def _read_index(d, o, h):
     o += (count + 1) * osz
     base = o - 1
     if offs[0] != 1 or base + offs[-1] > len(d):
-        raise DecodeError("шрифт: данные INDEX за концом")
+        raise DecodeError("font: INDEX data past the end")
     items = []
     for i in range(count):
         a, b = offs[i], offs[i + 1]
         if b < a:
-            raise DecodeError("шрифт: INDEX со смещениями не по порядку")
+            raise DecodeError("font: INDEX with offsets out of order")
         items.append(d[base + a:base + b])
     return items, base + offs[-1]
 
@@ -196,11 +196,11 @@ def _parse_dict(b, h):
                         done = True
                         break
                 if len(s) > 64:                         # число длиннее 64 знаков — порча (§14)
-                    raise DecodeError("шрифт: вещественное в DICT длиннее 64 знаков")
+                    raise DecodeError("font: a real in DICT longer than 64 characters")
             try:
                 st.append(float(s) if s else 0.0)
             except ValueError:
-                raise DecodeError("шрифт: вещественное в DICT нечитаемо (%r)" % s) from None
+                raise DecodeError("font: a real in DICT is unreadable (%r)" % s) from None
         elif 32 <= c <= 246:
             st.append(c - 139); i += 1
         elif 247 <= c <= 250:
@@ -208,7 +208,7 @@ def _parse_dict(b, h):
         elif 251 <= c <= 254:
             st.append(-(c - 251) * 256 - _u8(b, i + 1) - 108); i += 2
         else:
-            raise DecodeError("шрифт: зарезервированный байт %d в DICT" % c)
+            raise DecodeError("font: reserved byte %d in DICT" % c)
     return ops
 
 
@@ -218,10 +218,10 @@ def _int_operand(ops, op, k=0):
     if v is None:
         return None
     if len(v) <= k:
-        raise DecodeError("шрифт: у оператора DICT %d нет операнда %d" % (op, k))
+        raise DecodeError("font: DICT operator %d has no operand %d" % (op, k))
     x = v[k]
     if not isinstance(x, int) and not (isinstance(x, float) and x.is_integer()):
-        raise DecodeError("шрифт: смещение в DICT нецелое (%r)" % (x,))
+        raise DecodeError("font: offset in DICT is not an integer (%r)" % (x,))
     return int(x)
 
 
@@ -278,7 +278,7 @@ class CffFace(SfntFace):
         reader = reader if reader is not None else SfntReader(data, h, index)
         SfntFace.__init__(self, reader, h, path, index, builtin)
         if "CFF " not in reader.tables:
-            raise UnsupportedError("шрифт без таблицы 'CFF '")
+            raise UnsupportedError("font without a 'CFF ' table")
         o, ln = reader.need("CFF ")
         self._read_cff(bytes(data[o:o + ln]), h)
         self._finish(h)
@@ -286,7 +286,7 @@ class CffFace(SfntFace):
     # ——— CFF —————————————————————————————————————————————————————————————————
     def _read_cff(self, c, h):
         if len(c) < 4:
-            raise DecodeError("шрифт: таблица CFF обрублена")
+            raise DecodeError("font: the CFF table is truncated")
         p = c[2]                                       # hdrSize
         _names, p = _read_index(c, p, h)
         tops, p = _read_index(c, p, h)
@@ -294,13 +294,13 @@ class CffFace(SfntFace):
         self._gsubrs, p = _read_index(c, p, h)
         self._gbias = _subr_bias(len(self._gsubrs))
         if not tops:
-            raise DecodeError("шрифт: пустой Top DICT INDEX")
+            raise DecodeError("font: empty Top DICT INDEX")
         top = _parse_dict(tops[0], h)
         if _int_operand(top, 1206) not in (None, 2):
-            raise UnsupportedError("шрифт: CharstringType ≠ 2")
+            raise UnsupportedError("font: CharstringType ≠ 2")
         cs_off = _int_operand(top, 17)
         if cs_off is None:
-            raise DecodeError("шрифт: нет смещения CharStrings")
+            raise DecodeError("font: no CharStrings offset")
         self._charstrings, _ = _read_index(c, cs_off, h)
         if 1230 in top:                                 # ROS → CID-шрифт (Noto)
             self._read_fdarray(c, top, h)
@@ -320,7 +320,7 @@ class CffFace(SfntFace):
         size, off = operand[0], operand[1]
         if not isinstance(size, int) or not isinstance(off, int) or size < 0 or off < 0 \
                 or off + size > len(c):
-            raise DecodeError("шрифт: Private DICT за концом данных")
+            raise DecodeError("font: Private DICT past the end of data")
         pdict = _parse_dict(c[off:off + size], h)
         lsubrs = []
         so = _int_operand(pdict, 19)                    # Subrs — смещение от начала Private
@@ -331,7 +331,7 @@ class CffFace(SfntFace):
     def _read_fdarray(self, c, top, h):
         fdao = _int_operand(top, 1236)
         if fdao is None:
-            raise DecodeError("шрифт: CID без FDArray")
+            raise DecodeError("font: CID without FDArray")
         fddicts, _ = _read_index(c, fdao, h)
         local, bias, blues = [], [], []
         for fdb in fddicts:
@@ -341,7 +341,7 @@ class CffFace(SfntFace):
             bias.append(_subr_bias(len(ls)))
             blues.append(bl)
         if not local:
-            raise DecodeError("шрифт: пустой FDArray")
+            raise DecodeError("font: empty FDArray")
         self._fd_local = tuple(local)
         self._fd_bias = tuple(bias)
         self._fd_blues = tuple(blues)
@@ -349,7 +349,7 @@ class CffFace(SfntFace):
     def _read_fdselect(self, c, top, nglyphs, h):
         o = _int_operand(top, 1237)
         if o is None:
-            raise DecodeError("шрифт: CID без FDSelect")
+            raise DecodeError("font: CID without FDSelect")
         fmt = _u8(c, o)
         h.stress()
         h.stress_amount(nglyphs / 64.0)
@@ -357,13 +357,13 @@ class CffFace(SfntFace):
         sel = bytearray(nglyphs)
         if fmt == 0:
             if o + 1 + nglyphs > len(c):
-                raise DecodeError("шрифт: FDSelect 0 за концом данных")
+                raise DecodeError("font: FDSelect 0 past the end of data")
             sel[:] = c[o + 1:o + 1 + nglyphs]
         elif fmt == 3:
             nr = _u16(c, o + 1)
             base = o + 3
             if base + nr * 3 + 2 > len(c):
-                raise DecodeError("шрифт: FDSelect 3 за концом данных")
+                raise DecodeError("font: FDSelect 3 past the end of data")
             h.stress_amount(nr / 16.0)
             prev = -1
             for r in range(nr):
@@ -373,14 +373,14 @@ class CffFace(SfntFace):
                 # спецификация: диапазоны с 0 и строго по возрастанию — суммарный охват ≤ числа
                 # глифов (оплачен выше); пересекающиеся крутили бы миллиарды шагов даром
                 if (r == 0 and first != 0) or first <= prev or nxt <= first:
-                    raise DecodeError("шрифт: диапазоны FDSelect не по возрастанию")
+                    raise DecodeError("font: FDSelect ranges not ascending")
                 prev = first
                 for g in range(first, min(nxt, nglyphs)):
                     sel[g] = fd
         else:
-            raise UnsupportedError("шрифт: FDSelect формата %d" % fmt)
+            raise UnsupportedError("font: FDSelect format %d" % fmt)
         if max(sel, default=0) >= len(self._fd_local):
-            raise DecodeError("шрифт: FDSelect ссылается за FDArray")
+            raise DecodeError("font: FDSelect refers past FDArray")
         self._fdselect = bytes(sel)
 
     # ——— контуры ———————————————————————————————————————————————————————————
@@ -420,7 +420,7 @@ class CffFace(SfntFace):
 
         def need(k, what):
             if len(st) < k:
-                raise DecodeError("charstring: %s — на стеке %d операндов из %d" % (what, len(st), k))
+                raise DecodeError("charstring: %s — %d operands on the stack out of %d" % (what, len(st), k))
 
         def moveto(dx, dy):
             if state[2]:
@@ -561,7 +561,7 @@ class CffFace(SfntFace):
                     v = st.pop()
                     idx = int(v) + bias
                     if v != int(v) or not (0 <= idx < len(subs)):
-                        raise DecodeError("charstring: субрутина %r вне диапазона" % (v,))
+                        raise DecodeError("charstring: subroutine %r out of range" % (v,))
                     with h.descend():
                         if run(subs[idx]):
                             return True
@@ -600,7 +600,7 @@ def open_face(data, h=None, index=0, path=None):
         return CffFace(data, h, index, path, reader=reader)
     if reader.outline_kind == "truetype":
         return TrueTypeFace(data, h, index, path, reader=reader)
-    raise UnsupportedError("шрифт: нет рисуемых контуров (%s)" % (reader.outline_kind or "нет"))
+    raise UnsupportedError("font: no drawable contours (%s)" % (reader.outline_kind or "none"))
 
 
 @font_backstop
@@ -694,7 +694,7 @@ class FontLibrary:
         lib = cls(bool(args.get("system_fonts")))
         for src in args.get("sources") or ():
             if not isinstance(src, tuple) or len(src) != 4 or src[1] not in ("bytes", "file"):
-                raise MalformedError("FontLibrary: источник — (имя, bytes|file, данные, номер)")
+                raise MalformedError("FontLibrary: source — (name, bytes|file, data, index)")
             nm, kind, a, idx = src
             try:
                 if kind == "bytes":
@@ -702,7 +702,7 @@ class FontLibrary:
                 else:
                     cands = _trusted_font_paths(a, h)
                     if not cands:
-                        report.skip("шрифт %r" % (nm,), "путь вне папок шрифтов (из .m3d читаются только они)")
+                        report.skip("font %r" % (nm,), "path outside the font folders (only those are read from .m3d)")
                         continue
                     got = err = None
                     for p in cands:
@@ -714,10 +714,10 @@ class FontLibrary:
                     if got is None:
                         raise err
             except (MalformedError, UnsupportedError) as e:
-                report.skip("шрифт %r" % (nm,), str(e)[:120])
+                report.skip("font %r" % (nm,), str(e)[:120])
                 continue
             if got != nm:
-                report.skip("шрифт %r" % (nm,), "после загрузки — имя %r" % (got,))
+                report.skip("font %r" % (nm,), "after loading — name %r" % (got,))
         return lib
 
     __slots__ = ("_blobs", "_faces", "_masks", "mask_bytes", "masks_built", "_system", "_index",
@@ -770,12 +770,12 @@ class FontLibrary:
     @staticmethod
     def _check_variant(variant):
         if variant not in VARIANTS:
-            raise MalformedError("шрифт: начертание ∈ %s, получено %r" % (list(VARIANTS), variant))
+            raise MalformedError("font: style ∈ %s, got %r" % (list(VARIANTS), variant))
 
     @staticmethod
     def _check_family(family, h):
         if not isinstance(family, str) or not family.strip():
-            raise MalformedError("шрифт: семейство — непустая строка, получено %r" % (family,))
+            raise MalformedError("font: the family is a non-empty string, got %r" % (family,))
         h.strangeness(len(family), 10_000)
         h.stress_amount(len(family) / 64.0)
 
@@ -783,7 +783,7 @@ class FontLibrary:
     def face_bytes(self, family, variant, h=None):
         """Байты встроенного начертания (OTF) — как в бандле."""
         if family not in FAMILIES:
-            raise MalformedError("шрифт: встроенные семейства ∈ %s, получено %r" % (list(FAMILIES), family))
+            raise MalformedError("font: built-in families ∈ %s, got %r" % (list(FAMILIES), family))
         self._check_variant(variant)
         h = _builder_h(h)
         h.stress()
@@ -793,7 +793,7 @@ class FontLibrary:
             self._blobs[family] = blobs
         data = blobs.get(variant)
         if data is None:
-            raise DecodeError("шрифт %s: в бандле нет начертания %s" % (family, variant))
+            raise DecodeError("font %s: the bundle has no style %s" % (family, variant))
         return data
 
     # ——— выбор начертания ————————————————————————————————————————————————————
@@ -847,7 +847,7 @@ class FontLibrary:
         h = _builder_h(h)
         h.stress()
         if not isinstance(path, str):
-            raise MalformedError("add_file: путь — строка")
+            raise MalformedError("add_file: the path is a string")
         h.strangeness(len(path), _P_PATH_CHARS)
         index = self._check_index(index, h)
         face = _load_file(path, index, h)
@@ -858,7 +858,7 @@ class FontLibrary:
         h = _builder_h(h)
         h.stress()
         if not isinstance(data, (bytes, bytearray, memoryview)):
-            raise MalformedError("add_bytes: байты шрифта")
+            raise MalformedError("add_bytes: font bytes")
         index = self._check_index(index, h)
         h.stress_amount(len(data) / 4096.0)
         if not isinstance(data, bytes):
@@ -870,15 +870,15 @@ class FontLibrary:
     @staticmethod
     def _check_index(index, h):
         if isinstance(index, bool) or not isinstance(index, int):
-            raise MalformedError("шрифт: номер члена коллекции — целое")
+            raise MalformedError("font: collection member index — an integer")
         h.bits_cost(index, 16)
         h.strangeness(abs(index), _P_FONT_INDEX)
         if index < 0:
-            raise MalformedError("шрифт: номер члена коллекции ≥ 0")
+            raise MalformedError("font: collection member index ≥ 0")
         return index
 
     def _register(self, src, face, h):
-        base = face.info_with(h).family or "шрифт"
+        base = face.info_with(h).family or "font"
         name = base
         k = 2
         while name in FAMILIES or name in self._sources:
@@ -901,17 +901,16 @@ class FontLibrary:
 
     def _system_face(self, family, variant, h):
         if not self._system:
-            raise UnsupportedError("шрифт %r: системные шрифты выключены (FontLibrary.system_fonts); "
-                                   "явный файл — add_file" % family)
+            raise UnsupportedError("font %r: system fonts are disabled (FontLibrary.system_fonts); an explicit file — add_file" % family)
         res = self._sysres.get((family, variant))
         if res is None:
             info = self._index.find(family, "b" in variant, "i" in variant, h)
             if info is None:
                 why = ""
                 sk = self._index.skipped
-                if sk and sk[0][0] == "<папки шрифтов>":
-                    why = " (индекс системных шрифтов не собран: %s)" % sk[0][1]
-                raise UnsupportedError("шрифт: семейство %r не установлено%s" % (family, why))
+                if sk and sk[0][0] == "<font folders>":
+                    why = " (the system font index was not built: %s)" % sk[0][1]
+                raise UnsupportedError("font: family %r is not installed%s" % (family, why))
             res = (("file", info.path, info.index), info)
             self._sysres[(family, variant)] = res
         key, info = res
@@ -945,14 +944,14 @@ def _load_file(path, index, h):
     with f:
         size = int(f.size)
         if size < 12:
-            raise DecodeError("шрифт %r: файл короче заголовка" % (path,))
+            raise DecodeError("font %r: the file is shorter than the header" % (path,))
         h.bits_cost(size, 26)
         h.stress_amount(1 + size / 65536.0)
         h.charge(size)
         try:
             data = f.read_at(0, size)
         except OSError as e:
-            raise MalformedError("шрифт %r не читается: %s" % (path, e.strerror or e)) from None
+            raise MalformedError("font %r is not readable: %s" % (path, e.strerror or e)) from None
     if len(data) != size:
-        raise DecodeError("шрифт %r изменился во время чтения" % (path,))
+        raise DecodeError("font %r changed while being read" % (path,))
     return open_face(data, h, index, path)

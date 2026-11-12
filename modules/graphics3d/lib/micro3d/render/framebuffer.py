@@ -52,7 +52,7 @@ class Framebuffer(Planes):
         рендера, АРХ §10); color (RGBA) и depth есть всегда, normal — по `want_normal` или если
         он среди `planes`. Плоскость с тем же именем объявляется один раз."""
         if width <= 0 or height <= 0:
-            raise MalformedError("размеры кадра должны быть > 0")
+            raise MalformedError("frame sizes must be > 0")
         h.bits_cost(width, 30); h.bits_cost(height, 30)
         n = width * height
         h.bits_cost(n, 30)
@@ -82,7 +82,7 @@ class Framebuffer(Planes):
     def shm_names(self):
         """(имя блока, раскладка плоскостей, width, height) — чтобы воркер присоединился."""
         if self._backend != "shm":
-            raise Micro3DError("кадр не на shared_memory")
+            raise Micro3DError("the frame is not in shared_memory")
         name, lay = self._arena.descriptor()
         return (name, lay, self.width, self.height)
 
@@ -212,9 +212,9 @@ def write_png(path, width, height=None, rgba8=None):
         buf = width
         width, height, rgba8 = buf.width, buf.height, buf.to_rgba8()
     if height is None or rgba8 is None:
-        raise MalformedError("write_png: (путь, ширина, высота, rgba8) или (путь, буфер)")
+        raise MalformedError("write_png: (path, width, height, rgba8) or (path, buffer)")
     if len(rgba8) != 4 * width * height:
-        raise MalformedError("rgba8: размер не совпадает с width*height*4")
+        raise MalformedError("rgba8: size does not match width*height*4")
     data = encode_png(width, height, 4, rgba8, _builder_h(None))
     return _host.write_file(path, data)                # через дверь хоста (письмо канона К12)
 

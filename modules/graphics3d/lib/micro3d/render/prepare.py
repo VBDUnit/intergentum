@@ -73,7 +73,7 @@ def _translate_impl(scene, camera_node, want, aspect, pkg, h, had_lights=True):
             direction = Vec3(*Wl.transform_dir(0.0, 0.0, -1.0)).normalized()
             pkg.lights.append((lg, pos, direction))
     else:
-        for (lg, d) in default_lights():         # дефолтный свет — забота транслятора
+        for (lg, d) in default_lights(scene.axes):   # дефолтный свет — забота транслятора
             pkg.lights.append((lg, cam_pos, d))
 
     # ── геометрия: спрашиваем у каждого объекта РАЗОМ всё, что нужно ─────────
@@ -104,7 +104,7 @@ def _translate_impl(scene, camera_node, want, aspect, pkg, h, had_lights=True):
 # ПАКЕТ РЕНДЕРА (АРХ_РЕНДЕР_МАТЕРИАЛЫ.md §1 [2], ТЗ Э5): ЕДИНСТВЕННЫЙ для сканлайна и рейкаста.
 # ─────────────────────────────────────────────────────────────────────────────
 
-_NO_CUT = "не посчитано"     # метка-строка: пакет уходит воркерам, тождество object() не переживёт pickle
+_NO_CUT = "not computed"     # метка-строка: пакет уходит воркерам, тождество object() не переживёт pickle
 
 
 class RenderPackage:
@@ -126,10 +126,12 @@ class RenderPackage:
     __slots__ = ("pv", "cam_pos", "cam_vec", "lights", "light_names", "env", "wp", "wn",
                  "tri_node", "tri_local", "tri_mat", "tri_face", "face_base", "face_counts",
                  "columns", "nodes", "node_names", "materials", "count", "bbox", "miss", "no_cast",
-                 "no_receive", "_cut", "_toward", "path", "glass", "pass_index", "ao", "color_salts")
+                 "no_receive", "_cut", "_toward", "path", "glass", "pass_index", "ao", "color_salts", "envchain", "axes")
 
     def __init__(self):
         self.miss = None                   # программа промахов кладётся рендером после пакета
+        self.envchain = None               # цепочка отражения окружения (ТЗ_ОКРУЖЕНИЕ E3): ставит растр после пакета
+        self.axes = None                   # оси сцены (АРХ_ОСИ): небо, лампы по умолчанию, умолчания проекций
         self.path = False                  # интегратор пути (АРХ_РЕНДЕРЕРЫ §2.1): ставит рендерер до `cut`
         self.glass = "presence"            # режим стекла (`render.cutout.GLASS_MODES`) — до `cut`
         self.pass_index = 0                # номер прохода прогрессивного режима (АРХ_РЕНДЕРЕРЫ §4.1)
@@ -175,7 +177,7 @@ def attach_color_salts(pkg, scene):
     сверяется по числу узлов. O(узлов сцены) — обход оплачивает `iter_nodes`."""
     salts = tuple(nd.color_salt for nd in scene.iter_nodes() if is_geometry(nd.payload))
     if len(salts) != len(pkg.node_names):
-        raise MalformedError("пакет рендера: узлы сцены разошлись с пакетом (%d ≠ %d)" % (len(salts), len(pkg.node_names)))
+        raise MalformedError("render package: scene nodes diverged from the package (%d ≠ %d)" % (len(salts), len(pkg.node_names)))
     pkg.color_salts = salts
     return pkg
 
@@ -273,6 +275,7 @@ def build_render_package(scene, camera_node, aspect, ambient, overrides, h, runn
     Без раннера — один процесс тем же кодом, массивы остаются у пакета."""
     camera_node = resolve_camera(scene, camera_node, aspect)   # умолчания неявны, сцену не пачкаем
     pkg = RenderPackage()
+    pkg.axes = scene.axes                           # оси сцены (АРХ_ОСИ): данные — 6 чисел, уходят воркерам
     pkg.pv = camera_pv(camera_node, aspect)         # None — нелинейная камера (АРХ_СВЕТ_КАМЕРЫ §4.1)
     cx, cy, cz = camera_node.world_matrix().transform_point(0.0, 0.0, 0.0)
     pkg.cam_pos = (cx, cy, cz)

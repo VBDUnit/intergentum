@@ -11,24 +11,26 @@
     print(ChangesText().format(scene.changes(mark)))
 """
 from ..core.limits import _builder_h
+from .messages import Wording
 
-#: значок вида события в строке (порядок вывода групп — тот же)
-MARKS = (("collapsed", "⇩схлопнут"), ("node_created", "＋узел"), ("created", "+"), ("split", "÷"), ("modified", "~"), ("merged", "∪"),
-         ("deleted", "−"), ("node_deleted", "−узел"), ("node_moved", "↦поза"), ("material_assigned", "материал"))
-_ORDER = {k: i for i, (k, _m) in enumerate(MARKS)}
-_MARK = dict(MARKS)
+#: порядок групп событий в узле (вид → место)
+_ORDER = {k: i for i, k in enumerate(("collapsed", "node_created", "stack_item_added", "stack_item_removed",
+                                     "param_changed", "created", "split", "modified", "merged", "deleted",
+                                     "node_deleted", "node_moved", "material_assigned", "finding", "relation"))}
 
 
-class ChangesText:
-    """Текст дельты для агента: заголовок со счётом, затем по узлам — строка на событие.
+class ChangesText(Wording):
+    """Текст дельты для агента (по-английски, таблица `messages`): заголовок со счётом, затем по телам —
+    заголовок тела (вид, имя, цвет — как на картинке разметки уровня «деталь») и строка на событие.
 
-    Строка грани: значок, короткое имя, название цвета, вид поверхности, теги, соседи —
-    ровно те же имя и цвет, что подпись и палитра на картинке разметки (одна `face_info`)."""
+    Строка грани: значок, короткое имя, название цвета, вид поверхности, теги, соседи — ровно те же имя и
+    цвет, что подпись и палитра на картинке разметки (одна `face_info`)."""
 
     def format(self, events, h=None):
         h = _builder_h(h)
         h.stress()
         h.stress_amount(len(events) / 256.0)
+        events = [e for e in events if e.get("kind") != "operation"]   # записи дверей — данные, не строки
         if not events:
             return self.header(events)
         out = [self.header(events)]
@@ -46,16 +48,18 @@ class ChangesText:
 
     def header(self, events):
         if not events:
-            return "изменений нет"
+            return self.say("no_changes")
         count = {}
         for e in events:
             count[e["kind"]] = count.get(e["kind"], 0) + 1
         parts = ["%s %d" % (k, count[k]) for k in sorted(count, key=lambda k: (_ORDER.get(k, 99), k))]
-        return "изменения: " + ", ".join(parts)
+        return self.say("changes", counts=", ".join(parts))
 
     def group(self, node, events):
         rows = sorted(events, key=lambda e: (_ORDER.get(e["kind"], 99), str(e.get("name"))))
-        return ["узел «%s»:" % node] + ["  " + self.line(e) for e in rows]
+        body = next((e["body"] for e in reversed(events) if e.get("body")), None)   # последнее — после правки
+        head = self.say("group", body=self.ref(body)) if body else self.say("group_plain", node=node)
+        return [head] + ["  " + ln for ln in (self.line(e) for e in rows) if ln]
 
     def face(self, d):
         """Описание одной грани (события или ребёнка split)."""
@@ -65,23 +69,34 @@ class ChangesText:
         if d.get("tags"):
             bits.append("[%s]" % ", ".join(d["tags"]))
         if d.get("adjacent"):
-            bits.append("примыкает: %s" % ", ".join(d["adjacent"]))
+            bits.append(self.say("adjacent", names=", ".join(d["adjacent"])))
         return " ".join(b for b in bits if b)
 
     def line(self, e):
         kind = e["kind"]
-        mark = _MARK.get(kind, kind)
+        if kind == "operation":                          # запись двери — данные для проверки, не строка
+            return None
         if kind in ("node_created", "node_deleted"):
-            return mark
+            return self.say(kind)
+        if kind == "finding":
+            return self.event_finding(e)
+        if kind == "relation":
+            return self.event_relation(e)
+        if kind == "param_changed":
+            return self.say(kind, item=(e.get("item") + " ") if e.get("item") else "", param=e.get("param"),
+                            a=self.number(e.get("from")), b=self.number(e.get("to")))
+        if kind in ("stack_item_added", "stack_item_removed"):
+            return self.say(kind, item=e.get("item"))
         if kind == "collapsed":
-            return "%s в PolyMesh (был %s; параметры генератора потеряны)" % (mark, e.get("source"))
+            return self.say(kind, source=e.get("source"))
         if kind == "node_moved":
-            f = ", ".join("%.4g" % c for c in e.get("from", ()))
-            t = ", ".join("%.4g" % c for c in e.get("to", ()))
-            return "%s (%s) → (%s)%s" % (mark, f, t, "; поворот/масштаб сменились" if e.get("turned") else "")
+            return self.say(kind, a=", ".join("%.4g" % c for c in e.get("from", ())),
+                            b=", ".join("%.4g" % c for c in e.get("to", ())),
+                            turned=self.say("node_turned") if e.get("turned") else "")
         if kind == "material_assigned":
-            return "%s «%s» (%s)" % (mark, e.get("material"), e.get("short"))
+            return self.say(kind, material=e.get("material"), short=e.get("short"))
         if kind == "split":
-            kids = "; ".join(self.face(c) for c in e.get("children", ()))
-            return "%s %s → %s" % (mark, self.face(e), kids)
-        return "%s %s" % (mark, self.face(e))
+            return self.say(kind, face=self.face(e), children="; ".join(self.face(c) for c in e.get("children", ())))
+        if kind in self.messages and "{face}" in self.messages[kind]:
+            return self.say(kind, face=self.face(e))
+        return "%s %s" % (kind, self.face(e) if "face" in e else "")

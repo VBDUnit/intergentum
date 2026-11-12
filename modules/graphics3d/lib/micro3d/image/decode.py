@@ -34,10 +34,10 @@ def decode_image(data, limits=None, h=None):
     if isinstance(data, str):
         data = _host.read_file(data, h)                # через дверь хоста (письмо канона К12)
     elif not isinstance(data, (bytes, bytearray, memoryview)):
-        raise MalformedError("decode_image: ожидаются байты или путь")
+        raise MalformedError("decode_image: expected bytes or a path")
     data = bytes(data)
     for _name, sniff, dec in _CODECS:
         if sniff(data):
             return dec(data, h)
-    raise UnsupportedError("картинка: формат не распознан (есть: %s)"
+    raise UnsupportedError("image: format not recognized (there are: %s)"
                            % ", ".join(n for n, _s, _d in _CODECS))

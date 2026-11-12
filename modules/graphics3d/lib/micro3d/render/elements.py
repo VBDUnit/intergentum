@@ -23,11 +23,11 @@ import bisect as _bisect
 import math
 
 from ..core.errors import MalformedError, UnsupportedError, AbstractMethodError
-from ..core.ident import frame_face_id, stable_id
+from ..core.ident import frame_face_id
 from ..core.colorspace import linear_to_srgb8, unit_to_byte
 from ..core.limits import _builder_h, armed
 from ..core.palette import id_color
-from ..mesh.faceid import face_color_id
+from ..mesh.faceid import face_color_id, frame_node_id, node_color_id
 from ..mesh.surfaces import FOUNDER_COLUMN
 from .display import display_rgb, luminance
 
@@ -662,7 +662,7 @@ class _AO(Source):
         pkg = ctx.pkg
         test = pkg.ao
         if test is None:
-            raise UnsupportedError("ao: рендерер не подготовил лучи AO (pkg.ao)")
+            raise UnsupportedError("ao: the renderer did not prepare AO rays (pkg.ao)")
 
         def put(store, b, sc):
             hit = sc.hit
@@ -799,42 +799,40 @@ def element(name, columns=None, lights=None):
         key = name[5:]
         t = _column_type("face", key, columns)
         if t is None:
-            raise UnsupportedError("%s: у граней нет ключа %r" % (name, key))
+            raise UnsupportedError("%s: faces have no key %r" % (name, key))
         comps, tc = t
         if tc is None:
-            raise UnsupportedError("%s: ключ — не число (строки не кладутся в буфер — они в "
-                                   "манифесте граней)" % name)
+            raise UnsupportedError("%s: the key is not a number (strings do not go into the buffer — they are in the face manifest)" % name)
         if tc in _INT_TC:
             if comps != 1:
-                raise UnsupportedError("%s: целый ключ из %d компонент — не id" % (name, comps))
+                raise UnsupportedError("%s: an integer key of %d components — not an id" % (name, comps))
             return Element(name, "q", 1, TOP, (ID_NONE,), "data", _FaceKey(key))
         return Element(name, "f", comps, MEAN, (0.0,) * comps, "data", _FaceKey(key))
     if name.startswith("vertex."):
         key = name[7:]
         t = _column_type("vertex", key, columns)
         if t is None:
-            raise UnsupportedError("%s: у вершин нет ключа %r" % (name, key))
+            raise UnsupportedError("%s: vertices have no key %r" % (name, key))
         comps, tc = t
         if tc is None:
-            raise UnsupportedError("%s: ключ — не число" % name)
+            raise UnsupportedError("%s: the key is not a number" % name)
         return Element(name, "f", comps, NEAREST, (0.0,) * comps, "data", _VertexKey(key))
     if name.startswith("overlay."):
         return Element(name, "f", 4, MEAN, (0.0, 0.0, 0.0, 0.0), "display", _Passive())
     if name.startswith("light."):
         lname = name[6:]
         if lights is not None and lname not in lights:
-            raise UnsupportedError("%s: в сцене нет источника %r (есть: %s)"
+            raise UnsupportedError("%s: the scene has no light %r (there are: %s)"
                                    % (name, lname, ", ".join(lights) or "—"))
         return Element(name, "f", 3, MEAN, _Z3, "scene", _Slot(name, light_kind="light"))
-    raise UnsupportedError("элемент %r неизвестен (фиксированные: %s; семейства: face.<ключ>, "
-                           "vertex.<ключ>, light.<имя>, overlay.<слой>)" % (name, ", ".join(_FIXED)))
+    raise UnsupportedError("element %r is unknown (fixed: %s; families: face.<key>, vertex.<key>, light.<name>, overlay.<layer>)" % (name, ", ".join(_FIXED)))
 
 
 #: элементы, которых растровый интегратор (сканлайн, рейкаст) не даёт, и почему (АРХ §10.3)
 RASTER_UNSUPPORTED = {
-    "diffuse.indirect": "непрямой свет считают трассировщики путей (подсистема «рендереры»)",
-    "specular.indirect": "непрямой свет считают трассировщики путей (подсистема «рендереры»)",
-    "transmission": "пропускание и преломление — трассировщики со средами (подсистема «рендереры»)",
+    "diffuse.indirect": "indirect light is computed by path tracers (the renderers subsystem)",
+    "specular.indirect": "indirect light is computed by path tracers (the renderers subsystem)",
+    "transmission": "transmission and refraction — tracers with media (the renderers subsystem)",
 }
 
 
@@ -859,7 +857,7 @@ def check_request(names, columns=None, lights=None, path=False):
         if st == "unsupported":
             bad.append("%s — %s" % (n, why))
     if bad:
-        raise UnsupportedError("элементы не поддержаны растровым рендером: " + "; ".join(bad))
+        raise UnsupportedError("elements not supported by the raster renderer: " + "; ".join(bad))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1169,14 +1167,13 @@ def _surface_color(pkg, ni, lf, cache):
 
 
 def _frame_node_id(pkg, ni, lf, cache):
-    """Узел в кадре (уровень «деталь»): id по уникальному имени узла пакета."""
-    return stable_id("узел:%s" % pkg.node_names[ni])
+    """Узел в кадре (уровень «деталь»): id по уникальному имени узла пакета (`mesh.faceid.frame_node_id`)."""
+    return frame_node_id(pkg.node_names[ni])
 
 
 def _node_color(pkg, ni, lf, cache):
-    """Цвет детали: по постоянной соли узла (ТЗ_ДИАГНОСТИКА Д4); вне сцены — по имени узла."""
-    s = _salt(pkg, ni)
-    return id_color(stable_id("цвет узла:%d" % s if s else "цвет узла:%s" % pkg.node_names[ni]))
+    """Цвет детали — `mesh.faceid.node_color_id`: по постоянной соли узла (Д4); вне сцены — по имени."""
+    return id_color(node_color_id(pkg.node_names[ni], _salt(pkg, ni)))
 
 
 #: умолчания ключей граней (АРХ §14.5 п.2): явная колонка выигрывает — кроме id кадра (`debug_id`,
@@ -1275,7 +1272,7 @@ class ElementBuffer:
     @property
     def data(self):
         if self.element.filter is TOP:
-            raise MalformedError("%s — top-N: плоскости ids и weights" % self.name)
+            raise MalformedError("%s — top-N: planes ids and weights" % self.name)
         return self._planes[self.element.name]
 
     @property

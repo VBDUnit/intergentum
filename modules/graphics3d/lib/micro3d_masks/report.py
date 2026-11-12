@@ -3,8 +3,9 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Отчёт действия по-английски — тот же, что видит агент в скриптах масок.
 
-Тексты либы (отчёт действия, предупреждения, находки проверки, отчёт кодека) — по-русски и с
-внутренними понятиями. Здесь — наследники `ChangesText` / `ReportText` и таблицы перевода:
+С micro3d 11.11 тексты либы (исключения, предупреждения, находки, отчёт кодека) — по-английски
+у самой либы. Здесь — наследники `ChangesText` / `ReportText` (знаки и порядок разделов), записи
+стека словами модели и имена цветов:
 
     ReportTextEN().format(rep)          отчёт `scene.track()` целиком (дельта граней,
                                         предупреждения, находки, ошибка)
@@ -18,6 +19,7 @@
 Разбор текстов — без `re`: в них бывают имена из скрипта агента.
 """
 
+from ._lib import Wording as _Wording
 from ._lib import micro3d as _m
 from . import scene as _scene
 
@@ -61,7 +63,13 @@ def _цвет(имя):
     "NO_SKETCH": "there is no sketch to extrude or revolve",
     "CONTOURS_EMPTY": "the sketch has no closed outline to use",
     "EXTRUDE_ZERO_DEPTH": "the extrude distance is zero",
-    "EXTRUDE_NOT_ON_FACE": "the cut does not reach the body",
+    "EXTRUDE_NOT_ON_FACE": "the cut through does not reach the body: there is no material "
+                           "behind the sketch",
+    "EXTRUDE_BOOLEAN_REFUSED": "the extruded solid cannot be joined to or cut from the body "
+                               "here: it goes the wrong way from the face (flip the "
+                               "direction), shares a face plane with the body (an outline "
+                               "past the edge of a face, solids side by side or flush), or "
+                               "would leave a hollow inside",
     "EXTRUDE_NO_SURFACE": "the extrude does not meet a surface to stop at",
     "EXTRUDE_MODE_UNSUPPORTED": "this extrude mode cannot be used here",
     "OBLIQUE_UNSUPPORTED": "only extrusion straight along the sketch normal is possible",
@@ -183,42 +191,27 @@ def _числа(текст):
     return out
 
 
+class _СловаМасок(_Wording):
+    """Тексты либы (micro3d 11.11 — по-английски, таблица по коду) со ссылками на тела так,
+    как их видит модель: имя объекта и цвет, без внутреннего вида тела («Box body», «CAD
+    body») и без служебных узлов данных меша маски bpy."""
+
+    def ref(self, r):
+        if isinstance(r, dict) and r.get("ref") == "node":
+            имя = str(r.get("node"))
+            if имя.startswith("__mesh_data__"):
+                имя = имя[len("__mesh_data__"):]
+            return self.say("ref_node_plain", node=имя, color=self.color(r))
+        return super().ref(r)
+
+
+def _слова():
+    return _СловаМасок()
+
+
 def _находка(f):
-    """Находка проверки → строка по-английски (данные — из полей находки, имена — из её
-    текста, где правило их туда положило)."""
-    имена = list(f.nodes)
-    кавычки = _в_кавычках(f.message or "")
-    числа = _числа(f.message or "")
-    кто = ", ".join('"%s"' % n for n in имена)
-    код = f.code
-    if код == "FLOATING":
-        группа = кавычки[0] if кавычки else "?"
-        сосед = кавычки[1] if len(кавычки) > 1 else "?"
-        текст = 'does not touch the rest of group "%s": gap %.4g to "%s"' % (
-            группа, float(f.value or 0), сосед)
-        return "FLOATING %s: %s" % (кто, текст)
-    if код == "INTERPENETRATION":
-        порог = числа[-1] if числа else "?"
-        a = имена[0] if имена else "?"
-        b = имена[1] if len(имена) > 1 else "?"
-        return 'INTERPENETRATION "%s" is %.0f%% inside "%s" (threshold %s%%)' % (
-            a, float(f.value or 0) * 100.0, b, порог)
-    if код == "INSIDE_OUT":
-        return ("INSIDE_OUT %s: the closed mesh is inside out (volume %.4g < 0): normals point "
-                "inwards" % (кто, float(f.value or 0)))
-    if код == "OPEN":
-        всего = числа[1] if len(числа) > 1 else "?"
-        return "OPEN %s: the mesh has holes: %s open edges of %s" % (
-            кто, int(f.value or 0), всего)
-    if код == "OFF_FRAME":
-        камера = кавычки[0] if кавычки else "?"
-        return 'OFF_FRAME %s: entirely outside the frame of camera "%s"' % (кто, камера)
-    if код == "TINY":
-        доля = числа[1] if len(числа) > 1 else "?"
-        размер = числа[2] if len(числа) > 2 else "?"
-        return ("TINY %s: size %.3g is below %s of the scene size (%s) — check the scale"
-                % (кто, float(f.value or 0), доля, размер))
-    return "%s %s" % (код, кто)
+    """Находка проверки одной строкой: код, участники, текст по таблице либы."""
+    return _слова().finding(f)
 
 
 _КАТЕГОРИИ = {
@@ -259,29 +252,12 @@ def _стек_пред(текст):
 
 
 def _предупреждение(категория, текст):
-    """Предупреждение либы → строка по-английски."""
-    if категория == "StackWarning":
-        м = _стек_пред(текст)
-        if м:
-            вид, имя, статус, код = м
-            if код == "CONVERTED_DOWN":
-                статус = "converted"
-            кто = _ИМЯ_ЭЛЕМЕНТА.get(вид, вид) + (' "%s"' % имя if имя else "")
-            return "%s: %s — %s" % (кто, статус, СТЕК.get(код, код or ""))
-        return "stack: an operation did not do what was asked"
-    if категория == "GeometryWarning":
-        return ("geometry: a negative size mirrors the shape (faces of generated shapes turn "
-                "the other way)")
-    if категория == "CubeFallbackWarning":
-        return ("camera: a panorama or fisheye frame was assembled from six regular views "
-                "(slower, slightly resampled)")
-    if категория == "DofAccumulationWarning":
-        return "depth of field: the frame was accumulated from several passes (slower)"
-    if категория == "ParallelFallbackWarning":
-        return "render: done in one process"
-    if категория == "CheckWarning" or категория.endswith("Warning") and категория[:-7].upper():
-        return "check: " + категория
-    return категория
+    """Предупреждение либы одной строкой. С micro3d 11.11 тексты либы по-английски —
+    впереди только вид предупреждения словом."""
+    вид = _КАТЕГОРИИ.get(категория)
+    if вид is None:
+        вид = категория[:-7].lower() if категория.endswith("Warning") else категория
+    return "%s: %s" % (вид, текст)
 
 
 class _ИзмененияТекстом(_m.ChangesText):
@@ -406,15 +382,9 @@ def _отчёт_кодека(report, что, путь):
     if report is None:
         return строки[0]
     if report.skipped:
+        # С micro3d 11.11 отчёт кодека по-английски у самой либы.
         for предмет, _почему in report.skipped:
-            предмет = str(предмет)
-            слово = "item"
-            for ру, en in _СЛОВА_ОТЧЁТА:
-                if ру.lower() in предмет.lower():
-                    слово = en
-                    break
-            имена = _в_кавычках(предмет)
-            строки.append("  skipped: %s%s" % (слово, (' "%s"' % имена[0]) if имена else ""))
+            строки.append("  skipped: %s" % str(предмет))
     return "\n".join(строки)
 
 

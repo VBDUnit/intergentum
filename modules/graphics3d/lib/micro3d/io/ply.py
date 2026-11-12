@@ -10,7 +10,7 @@ from ..core.colorspace import unit_to_byte
 from ..core.errors import (MalformedError, UnsupportedError)
 from ..mesh.geometry import PolyMesh
 from ..mesh.sets import (PointSet)
-from .common import Format, ImportResult, Report, as_bytes, register
+from .common import Format, ImportResult, Report, as_bytes, file_frame, register
 from .obj import _faces_of
 from ..scene.entity import (_geom_nodes, _proc_fn)
 from ..scene.scene import (Scene)
@@ -39,7 +39,7 @@ def _index_prop(props):
     """Номер свойства-списка индексов грани (vertex_indices / vertex_index, иначе первый список)."""
     lists = [k for k, p in enumerate(props) if p[0] == "list"]
     if not lists:
-        raise MalformedError("PLY: у face нет списка индексов")
+        raise MalformedError("PLY: face has no index list")
     for k in lists:
         if props[k][-1] in ("vertex_indices", "vertex_index"):
             return k
@@ -74,10 +74,10 @@ def _ply_body_binary(elements, buf, endian, h):
             layout = []
             for p in props:
                 if p[0] == "list":
-                    raise MalformedError("PLY: list-свойство у vertex не поддержано")
+                    raise MalformedError("PLY: a list property on vertex is not supported")
                 tc = _PLY_TYPE.get(p[1])
                 if tc is None:
-                    raise UnsupportedError("PLY тип %r" % (p[1],))
+                    raise UnsupportedError("PLY type %r" % (p[1],))
                 layout.append((endian + tc[0], tc[1]))
             ix = names.index("x"); iy = names.index("y"); iz = names.index("z")
             inx = names.index("nx") if "nx" in names else -1
@@ -91,7 +91,7 @@ def _ply_body_binary(elements, buf, endian, h):
                 vals = []
                 for (fc, sz) in layout:
                     if off + sz > n:
-                        raise MalformedError("PLY binary: нехватка данных (vertex)")
+                        raise MalformedError("PLY binary: not enough data (vertex)")
                     vals.append(unpack(fc, buf, off)[0]); off += sz
                 positions.extend((float(vals[ix]), float(vals[iy]), float(vals[iz])))
                 if inx >= 0:
@@ -112,29 +112,29 @@ def _ply_body_binary(elements, buf, endian, h):
                     if p[0] == "list":
                         ct = _PLY_TYPE.get(p[1]); it_ = _PLY_TYPE.get(p[2])
                         if ct is None or it_ is None:
-                            raise UnsupportedError("PLY face: тип списка")
+                            raise UnsupportedError("PLY face: list type")
                         if off + ct[1] > n:
-                            raise MalformedError("PLY binary: нехватка (face count)")
+                            raise MalformedError("PLY binary: not enough (face count)")
                         cnt = unpack(endian + ct[0], buf, off)[0]; off += ct[1]
                         if cnt < 0:
-                            raise MalformedError("PLY: отрицательная длина списка")
+                            raise MalformedError("PLY: negative list length")
                         h.strangeness(cnt, _P_FACE)
                         isz = it_[1]
                         if off + cnt * isz > n:
-                            raise MalformedError("PLY binary: нехватка (face idx)")
+                            raise MalformedError("PLY binary: not enough (face idx)")
                         if k == ii:
                             fidx = list(_struct.unpack_from(endian + it_[0] * cnt, buf, off))
                         off += cnt * isz
                     else:
                         tc = _PLY_TYPE.get(p[1])
                         if tc is None or off + tc[1] > n:
-                            raise MalformedError("PLY binary: нехватка (face scalar)")
+                            raise MalformedError("PLY binary: not enough (face scalar)")
                         off += tc[1]
                 for x in fidx:
                     if x < 0 or x >= nv:
-                        raise MalformedError("PLY: индекс грани вне диапазона")
+                        raise MalformedError("PLY: face index out of range")
                 if len(fidx) < 3:
-                    raise MalformedError("PLY: грань < 3 вершин")
+                    raise MalformedError("PLY: face with < 3 vertices")
                 indices.append(fidx)
                 h.stress()
         else:
@@ -143,16 +143,16 @@ def _ply_body_binary(elements, buf, endian, h):
                     if p[0] == "list":
                         ct = _PLY_TYPE.get(p[1]); it_ = _PLY_TYPE.get(p[2])
                         if ct is None or it_ is None or off + ct[1] > n:
-                            raise MalformedError("PLY binary: битый список")
+                            raise MalformedError("PLY binary: broken list")
                         cnt = unpack(endian + ct[0], buf, off)[0]; off += ct[1]
                         off += cnt * it_[1]
                     else:
                         tc = _PLY_TYPE.get(p[1])
                         if tc is None:
-                            raise UnsupportedError("PLY тип %r" % (p[1],))
+                            raise UnsupportedError("PLY type %r" % (p[1],))
                         off += tc[1]
                 if off > n:
-                    raise MalformedError("PLY binary: нехватка данных")
+                    raise MalformedError("PLY binary: not enough data")
     return positions, normals, colors, indices, have_n, have_c
 
 
@@ -163,6 +163,7 @@ def decode_ply(data, scene=None, name="ply", limits=None, parent=None):
         scene = Scene(limits)
     with scene._process():
         rep = Report()
+        file_frame(rep, 'PLY', None, scene.axes)               # осей формат не несёт (АРХ_ОСИ §5)
         nd = _decode_ply_impl(data, scene, name, parent, rep)
         return ImportResult(scene, nd, rep)
 
@@ -171,10 +172,10 @@ def _decode_ply_impl(data, scene, name, parent, rep):
     h = scene.h
     data = bytes(data)
     if data[:3] != b"ply":
-        raise MalformedError("не PLY")
+        raise MalformedError("not PLY")
     epos = data.find(b"end_header")
     if epos < 0:
-        raise MalformedError("PLY: нет end_header")
+        raise MalformedError("PLY: no end_header")
     header = data[:epos].decode("latin-1", "replace")
     nl = data.find(b"\n", epos)
     body = data[nl + 1:] if nl >= 0 else b""
@@ -190,14 +191,14 @@ def _decode_ply_impl(data, scene, name, parent, rep):
             fmt = t[1]
         elif t[0] == "element":
             if len(t) < 3:
-                raise MalformedError("PLY: element без числа")
+                raise MalformedError("PLY: element without a count")
             h.charge_str_to_int(t[2])
             try:
                 cnt = int(t[2])
             except ValueError:
-                raise MalformedError("PLY: число элементов %r" % t[2]) from None
+                raise MalformedError("PLY: element count %r" % t[2]) from None
             if cnt < 0:
-                raise MalformedError("PLY: отрицательное число элементов")
+                raise MalformedError("PLY: negative element count")
             cur = {"name": t[1], "count": cnt, "props": []}
             elements.append(cur)
         elif t[0] == "property" and cur is not None:
@@ -206,9 +207,9 @@ def _decode_ply_impl(data, scene, name, parent, rep):
             else:
                 cur["props"].append(("scalar", t[1], t[2]))       # type, имя
     if fmt is None:
-        raise MalformedError("PLY: нет format")
+        raise MalformedError("PLY: no format")
     if fmt not in ("ascii", "binary_little_endian", "binary_big_endian"):
-        raise UnsupportedError("PLY format %r не поддержан" % fmt)
+        raise UnsupportedError("PLY format %r is not supported" % fmt)
     for el in elements:                                    # §25: заряд по заявленному
         h.strangeness(el["count"], _P_COUNT)             # страх ДО постройки (верь худшему)
         h.bits_cost(el["count"], 30)     # заявленное число (§25 верь худшему); >1млрд абсурд
@@ -260,15 +261,15 @@ def _decode_ply_impl(data, scene, name, parent, rep):
                 nv = len(positions) // 3
                 ii = _index_prop(props)
                 if len(props) > 1:
-                    rep.skip("свойства граней %s" % [p[-1] for k, p in enumerate(props) if k != ii],
-                             "у нас — только индексы")
+                    rep.skip("face properties %s" % [p[-1] for k, p in enumerate(props) if k != ii],
+                             "we have indices only")
                 for _f in range(el["count"]):
                     fidx = None
                     for k, p in enumerate(props):
                         if p[0] == "list":
                             cnt = int(next(it))
                             if cnt < 0:
-                                raise MalformedError("PLY: отрицательная длина списка")
+                                raise MalformedError("PLY: negative list length")
                             h.strangeness(cnt, _P_FACE)
                             vals = [int(next(it)) if k == ii else next(it) for _ in range(cnt)]
                             if k == ii:
@@ -278,13 +279,13 @@ def _decode_ply_impl(data, scene, name, parent, rep):
                     cnt = len(fidx)
                     for x in fidx:
                         if x < 0 or x >= nv:
-                            raise MalformedError("PLY: индекс грани вне диапазона")
+                            raise MalformedError("PLY: face index out of range")
                     if cnt < 3:
-                        raise MalformedError("PLY: грань < 3 вершин")
+                        raise MalformedError("PLY: face with < 3 vertices")
                     indices.append(fidx)
                     h.stress()
             else:
-                rep.skip("элемент %s" % el["name"], "не вершины и не грани")
+                rep.skip("element %s" % el["name"], "neither vertices nor faces")
                 for _r in range(el["count"]):              # пропустить чужой элемент
                     for p in props:
                         if p[0] == "list":
@@ -294,7 +295,7 @@ def _decode_ply_impl(data, scene, name, parent, rep):
                         else:
                             next(it)
     except (StopIteration, ValueError, IndexError):
-        raise MalformedError("PLY: битое тело / нехватка данных")
+        raise MalformedError("PLY: broken body / not enough data")
 
     return _build(scene, name, parent, positions, normals, colors, indices, have_n, have_c, h)
 

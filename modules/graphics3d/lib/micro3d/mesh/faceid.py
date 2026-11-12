@@ -39,7 +39,7 @@ def tags_of_name(name):
 def face_color_id(salt, local_id):
     """id палитры грани (ТЗ_ДИАГНОСТИКА Д4): соль узла `salt` (`Node.color_salt`, постоянная) и
     локальный id. 0 — «без узла» (CAD-текст тела вне сцены): прежняя формула, id = локальный."""
-    return local_id if not salt else stable_id("цвет:%d#%d" % (salt, local_id))
+    return local_id if not salt else stable_id("цвет:%d#%d" % (salt, local_id))   # data: cyrillic (зерно палитры — смена меняет цвета)
 
 
 def face_info(faces, f, node_name, salt=0):
@@ -62,6 +62,46 @@ def face_info(faces, f, node_name, salt=0):
            else id_color(face_color_id(salt, lid)))
     return {"name": name, "node": node_name, "face": f, "local_id": lid, "debug_id": frame_face_id(node_name, lid),
             "surface": surface, "tags": tags, "color": col, "color_name": color_name(col), "salt": salt}
+
+
+def frame_node_id(node_name):
+    """Id тела в КАДРЕ (уровень разметки «деталь»): по уникальному имени узла в кадре."""
+    return stable_id("узел:%s" % node_name)   # data: cyrillic (зерно палитры — смена меняет цвета)
+
+
+def node_color_id(node_name, salt=0):
+    """id палитры тела: по постоянной соли узла (Д4); вне сцены (соль 0) — по имени узла."""
+    return stable_id("цвет узла:%d" % salt if salt else "цвет узла:%s" % node_name)   # data: cyrillic (зерно палитры — смена меняет цвета)
+
+
+#: вид начинки → слово отчёта (АРХ_МЕРЫ_И_СМЫСЛ §3а); генераторы — именем класса
+_KIND_WORDS = {"CADBody": "CAD", "PolyMesh": "poly", "Mesh": "mesh", "MultiObject": "multi"}
+
+
+def node_kind(payload, closed):
+    """Существительное тела в тексте (АРХ_МЕРЫ_И_СМЫСЛ §3а, решение Дмитрия 11.11): вид начинки и
+    замкнутость — `CAD body`, `poly body` / `poly object`, `mesh body` / `mesh object`, генератор именем
+    класса (`Box body`), стек модификаторов — по базе, `lines`, `points`."""
+    seen = 0
+    while hasattr(payload, "stack") and hasattr(payload, "base") and type(payload).__name__ != "CADBody" and seen < 64:
+        payload = payload.base                       # стек модификаторов — по базе (глубина — защита от кольца)
+        seen += 1
+    cls = type(payload).__name__
+    if cls == "LineSet":
+        return "lines"
+    if cls == "PointSet":
+        return "points"
+    word = _KIND_WORDS.get(cls, cls)
+    return "%s %s" % (word, "body" if closed or cls == "CADBody" else "object")
+
+
+def node_info(node_name, salt=0, kind=None):
+    """Сведения о ТЕЛЕ (узле с геометрией) — как `face_info` для грани: ОДНО определение для манифеста кадра
+    уровня «деталь» (`render.elements`, `render.ids`) и для событий и находок (`scene.names`, `scene.check`)
+    — закон когерентности для тел. `kind` — существительное (`node_kind`)."""
+    col = id_color(node_color_id(node_name, salt))
+    return {"ref": "node", "node": node_name, "frame_id": frame_node_id(node_name), "salt": salt,
+            "color": col, "color_name": color_name(col), "kind": kind}
 
 
 def ensure_face_ids(geom):

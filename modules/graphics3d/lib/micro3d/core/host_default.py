@@ -113,7 +113,7 @@ class DefaultHost:
         try:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode):
-                raise OSError("не обычный файл: %r" % (path,))
+                raise OSError("not a regular file: %r" % (path,))
             if nonblock:
                 os.set_blocking(fd, True)
             f = os.fdopen(fd, "rb")

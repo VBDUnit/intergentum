@@ -18,6 +18,7 @@ import warnings as _warnings
 from ..core.errors import Micro3DWarning
 from ..core.limits import _builder_h
 from .changes_text import ChangesText
+from .messages import Wording
 
 
 class ActionReport:
@@ -36,9 +37,9 @@ class ActionReport:
         return (converter or ReportText()).format(self)
 
 
-class ReportText:
-    """Отчёт действия → текст: дельта (`ChangesText`), предупреждения, находки, ошибка.
-    Перекрываемые части: `changes`, `warnings_section`, `findings_section`, `error_section`."""
+class ReportText(Wording):
+    """Отчёт действия → текст (по-английски, таблица `messages`): дельта (`ChangesText`), предупреждения,
+    находки, ошибка. Перекрываемые части: `changes`, `warnings_section`, `findings_section`, `error_section`."""
 
     def __init__(self, changes_text=None):
         self.changes_text = changes_text or ChangesText()
@@ -56,25 +57,45 @@ class ReportText:
     def changes(self, rep, h):
         return self.changes_text.format(rep.events, h)
 
+    #: находка проверки сцены → код события действия, которое уже говорит о той же паре (свёртка, АРХ §6.2)
+    COVERED = {"INTERPENETRATION": ("INTERSECTS", "INSIDE_ANOTHER"), "FLOATING": ("NEAREST",),
+               "TOUCHING": ("TOUCHING",), "INSIDE_OUT": ("DEGENERATE",), "OPEN": ("DEGENERATE",)}
+
+    def shown_findings(self, rep):
+        """Находки проверки без тех, о которых уже сказало событие действия (та же пара тел)."""
+        said = {}
+        for e in rep.events:
+            if e.get("kind") in ("relation", "finding"):
+                other = ((e.get("params") or {}).get("other") or {}).get("node")
+                said.setdefault(e.get("code"), set()).add(frozenset(x for x in (e.get("node"), other) if x))
+        out = []
+        for f in rep.findings:
+            names = frozenset(f.names)
+            covered = any(names == pair or (len(names) == 1 and names <= pair)
+                          for code in self.COVERED.get(f.code, ()) for pair in said.get(code, ()))
+            if not covered:
+                out.append(f)
+        return out
+
     def warnings_section(self, rep):
-        if not rep.warnings:
+        texts = {str(f) for f in rep.findings}           # предупреждение находки — уже в находках или в событии
+        ws = [w for w in rep.warnings if w["message"] not in texts]
+        if not ws:
             return ""
-        return "предупреждения (%d):\n" % len(rep.warnings) + "\n".join(
-            "  ! %s: %s" % (w["category"], w["message"]) for w in rep.warnings)
+        return "\n".join([self.say("warnings", n=len(ws))] + [
+            self.say("warning", category=w["category"], message=w["message"]) for w in ws])
 
     def findings_section(self, rep):
-        if not rep.findings:
+        fs = self.shown_findings(rep)
+        if not fs:
             return ""
-        return "находки проверки (%d):\n" % len(rep.findings) + "\n".join("  ? %s" % self.finding(f) for f in rep.findings)
-
-    def finding(self, f):
-        """Строка находки (`scene.check.Finding` — у неё свой `__str__`)."""
-        return str(f)
+        return "\n".join([self.say("findings", n=len(fs))] + [
+            self.say("finding_item", text=self.finding(f)) for f in fs])
 
     def error_section(self, rep):
         if rep.error is None:
             return ""
-        return "ошибка: %s: %s" % (type(rep.error).__name__, rep.error)
+        return self.say("error", type=type(rep.error).__name__, message=rep.error)
 
 
 @_contextlib.contextmanager

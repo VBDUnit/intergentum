@@ -24,7 +24,8 @@ from ..core.linalg import Mat4, Quat, Vec3, _mat3_to_quat, _mat4_inverse, _mat4_
 from ..image.decode import decode_image
 from ..image.model import Image
 from ..image.png import encode_png
-from .common import ExportResult, Format, ImportResult, Report, Resolver, as_bytes, json_guarded, register, unchecked_groups
+from .common import (ExportResult, Format, ImportResult, Report, Resolver, as_bytes, file_frame, json_guarded, register,
+                     reframe_trs, unchecked_groups)
 from ..materials.mapping import UVMap
 from ..mesh.geometry import Mesh
 from ..scene.entity import Empty
@@ -45,6 +46,24 @@ _FILTER = {"nearest": (9728, 9728), "bilinear": (9729, 9729), "trilinear": (9729
 GLB_MAGIC = 0x46546C67
 _BIG = not LITTLE_ENDIAN
 _CH_JSON, _CH_BIN = 0x4E4F534A, 0x004E4942
+
+
+def _reframe(g, f):
+    """Узел-корень glTF (словарь) в другой рамке: поворот f слева."""
+    if "matrix" in g:
+        M = _row_major(g["matrix"])
+        F = f.matrix.m
+        g["matrix"] = _col_major(_mat4_mul(F, M))
+        return
+    t = Vec3(*g.get("translation", [0.0, 0.0, 0.0]))
+    r = Quat(*g.get("rotation", [0.0, 0.0, 0.0, 1.0]))
+    t, r = reframe_trs(f, t, r)
+    g["translation"] = [t.x, t.y, t.z]
+    g["rotation"] = [r.x, r.y, r.z, r.w]
+
+
+def _row_major(c16):
+    return tuple(float(c16[c * 4 + r]) for r in range(4) for c in range(4))
 
 
 def _col_major(m16):
@@ -162,7 +181,7 @@ def _bake_png(out, value, what, srgb, channels):
                 f = float(t[c] if c < len(t) else (t[-1] if c < 3 else 1.0))
                 px[i] = linear_to_srgb8(f) if (srgb and c < 3) else unit_to_byte(f)
                 i += 1
-    out.rep.note("запечено: %s %d²" % (what, n))
+    out.rep.note("baked: %s %d²" % (what, n))
     return encode_png(n, n, channels, px, h)
 
 
@@ -178,12 +197,12 @@ def _tex_ref(out, value, what, srgb, channels):
     if isinstance(value, ImageTexture):
         png = _image_png(out, value)
         if png is not None:
-            out.rep.note("картинка: %s" % what)
+            out.rep.note("image: %s" % what)
             return {"index": out.texture(png, what, value.wrap, value.filter)}
     try:
         png = _bake_png(out, value, what, srgb, channels)
     except (MalformedError, UnsupportedError, TypeError, ValueError, KeyError) as e:
-        out.rep.skip("текстура %s" % what, "не запекается в UV (%s) — константа по умолчанию" % (str(e)[:80],))
+        out.rep.skip("texture %s" % what, "not baked into UV (%s) — default constant" % (str(e)[:80],))
         return None
     return {"index": out.texture(png, what)}
 
@@ -266,13 +285,13 @@ def _material(out, mat):
         gm["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": 1.0},
                             "KHR_materials_ior": {"ior": float(p.get("ior")) if not _is_field(p.get("ior")) else 1.5}}
         out.used.update(("KHR_materials_transmission", "KHR_materials_ior"))
-        out.rep.note("стекло → transmission + ior: %s" % nm)
+        out.rep.note("glass → transmission + ior: %s" % nm)
         if mat.double_sided:
             gm["doubleSided"] = True
     else:
-        why = ("matte/shadow — в glTF нет" if isinstance(mat, MatteShadowMaterial)
-               else "граф узлов — нет PBR-соответствия")
-        out.rep.skip("материал %r" % nm, why + "; серый по умолчанию")
+        why = ("matte/shadow — not in glTF" if isinstance(mat, MatteShadowMaterial)
+               else "node graph — no PBR equivalent")
+        out.rep.skip("material %r" % nm, why + "; default gray")
         pbr["baseColorFactor"] = [0.8, 0.8, 0.8, 1.0]
     out.doc["materials"].append(gm)
     out.keep.append(mat)
@@ -301,7 +320,7 @@ def _mesh(out, nd):
     if not is_geometry(p):
         return None
     if type(p).__name__ not in ("Mesh",):
-        out.rep.note("в меш: %s «%s»" % (type(p).__name__, nd.name))
+        out.rep.note('into the mesh: %s "%s"' % (type(p).__name__, nd.name))
     rm = p.render_mesh(h)
     subs = mat.submaterials if isinstance(mat, MultiMaterial) else [mat]
     attrs = mesh_attributes(out, rm, subs, nd.name)
@@ -357,7 +376,7 @@ def mesh_attributes(out, rm, subs, name):
         attrs["COLOR_0"] = out.accessor(ch["color"][1], comp, _FLOAT, "VEC%d" % comp, _ARRAY_BUFFER)
     for cn in ch:
         if cn not in ("normal", "uv", "tangent", "color"):
-            out.rep.skip("канал вершин %r «%s»" % (cn, name), "в glTF нет соответствия")
+            out.rep.skip('vertex channel %r "%s"' % (cn, name), "no glTF equivalent")
     return attrs
 
 
@@ -383,9 +402,9 @@ def _camera(out, cam, name):
     elif isinstance(cam, OrthographicCamera):
         hh = cam.height / 2.0
         c = {"type": "orthographic", "orthographic": {"xmag": hh, "ymag": hh, "znear": cam.near, "zfar": cam.far}}
-        out.rep.note("орто-камера: xmag = ymag (аспект — кадра)")
+        out.rep.note("ortho camera: xmag = ymag (aspect — of the frame)")
     else:
-        out.rep.skip("камера «%s» (%s)" % (name, type(cam).__name__), "в glTF только перспектива и орто")
+        out.rep.skip('camera "%s" (%s)' % (name, type(cam).__name__), "glTF has only perspective and ortho")
         return None
     c["name"] = name
     out.doc["cameras"].append(c)
@@ -400,12 +419,12 @@ def _light(out, lt, name):
     elif isinstance(lt, DirectionalLight):
         d = {"type": "directional"}
         if math.isfinite(lt.beam_radius) or lt.angular_diameter:
-            out.rep.skip("солнце «%s»: радиус пучка/угловой размер" % name, "в glTF нет")
+            out.rep.skip('sun "%s": beam radius/angular size' % name, "not in glTF")
     else:
-        out.rep.skip("лампа «%s» (%s)" % (name, type(lt).__name__), "в glTF только точка, прожектор, солнце")
+        out.rep.skip('light "%s" (%s)' % (name, type(lt).__name__), "glTF has only point, spot, sun")
         return None
     if lt.include is not None or lt.exclude is not None:
-        out.rep.skip("связи лампы «%s» (include/exclude)" % name, "в glTF нет")
+        out.rep.skip('light links "%s" (include/exclude)' % name, "not in glTF")
     d["name"] = name
     d["color"] = list(lt.color)
     d["intensity"] = float(lt.intensity if lt.intensity is not None else 0.0) if lt.enabled else 0.0
@@ -422,7 +441,7 @@ def _node(out, nd):
         par = nd.parent.world_matrix().m if nd.parent is not None else Mat4.identity().m
         local = _mat4_mul(_mat4_inverse(par), nd.world_matrix().m)
         g["matrix"] = _col_major(local)
-        out.rep.note("связь запечена в матрицу: «%s»" % nd.name)
+        out.rep.note('link baked into the matrix: "%s"' % nd.name)
     else:
         t, r, s = nd.translation, nd.rotation, nd.scale
         if (t.x, t.y, t.z) != (0.0, 0.0, 0.0):
@@ -445,7 +464,7 @@ def _node(out, nd):
         if k is not None:
             g["mesh"] = k
     elif p is not None and type(p).__name__ != "Empty":
-        out.rep.skip("«%s» (%s)" % (nd.name, type(p).__name__), "в glTF нет соответствия")
+        out.rep.skip("«%s» (%s)" % (nd.name, type(p).__name__), "no glTF equivalent")
     out.doc["nodes"].append(g)
     me = len(out.doc["nodes"]) - 1
     kids = [_node(out, c) for c in nd.children]
@@ -461,16 +480,20 @@ def encode_gltf(scene, node=None, binary=False, name="scene", bake_size=1024, re
         h = scene.h
         rep = report if report is not None else Report()
         if not isinstance(bake_size, int) or bake_size < 1:
-            raise MalformedError("encode_gltf: bake_size — целое ≥ 1")
+            raise MalformedError("encode_gltf: bake_size — an integer ≥ 1")
         out = _Out(h, rep, bake_size, binary)
         out.files = {}
         out.names = scene.names
         start = node if node is not None else scene.root
         tops = [_node(out, c) for c in (start.children if start is scene.root else [start])]
+        f = file_frame(rep, "glTF", "Y", scene.axes, export=True)    # glTF — Y вверх по спецификации (АРХ_ОСИ §5)
+        if not f.identity:
+            for k in tops:
+                _reframe(out.doc["nodes"][k], f)
         if scene.unit != 1.0:
             out.doc["nodes"].append({"name": "<unit>", "scale": [scene.unit] * 3, "children": tops})
             tops = [len(out.doc["nodes"]) - 1]
-            rep.note("единицы сцены → корень с масштабом %g (glTF — метры)" % scene.unit)
+            rep.note("scene units → root with scale %g (glTF is in meters)" % scene.unit)
         doc = out.doc
         doc["scenes"] = [{"name": name, "nodes": tops}]
         doc["scene"] = 0
@@ -526,19 +549,19 @@ def _need(cond, what):
 
 
 def _int(v, what, lo=0, hi=None):
-    _need(type(v) is int and v >= lo and (hi is None or v < hi), "%s — целое в диапазоне" % what)
+    _need(type(v) is int and v >= lo and (hi is None or v < hi), "%s — an integer in range" % what)
     return v
 
 
 def _num(v, what):
     """Одно конечное число поля glTF (int/float, не bool) → float; иное — DecodeError (письмо канона К5)."""
-    _need(type(v) in (int, float) and math.isfinite(v), "%s — конечное число" % what)
+    _need(type(v) in (int, float) and math.isfinite(v), "%s — a finite number" % what)
     return float(v)
 
 
 def _nums(v, n, what):
     _need(isinstance(v, list) and len(v) == n and all(type(x) in (int, float) and math.isfinite(x) for x in v),
-          "%s — %d конечных чисел" % (what, n))
+          "%s — %d finite numbers" % (what, n))
     return [float(x) for x in v]
 
 
@@ -559,7 +582,7 @@ class _In:
 
     def table(self, key):
         t = self.doc.get(key, [])
-        _need(isinstance(t, list), "%s — массив" % key)
+        _need(isinstance(t, list), "%s — an array" % key)
         self.h.strangeness(len(t), _P_JSON_ITEMS)
         return t
 
@@ -567,7 +590,7 @@ class _In:
         t = self.table(key)
         _int(i, "%s[%r]" % (key, i), 0, len(t))
         it = t[i]
-        _need(isinstance(it, dict), "%s[%d] — объект" % (key, i))
+        _need(isinstance(it, dict), "%s[%d] — an object" % (key, i))
         return it
 
     def buffer(self, i):
@@ -578,14 +601,14 @@ class _In:
         n = _int(it.get("byteLength"), "buffers[%d].byteLength" % i, 0)
         uri = it.get("uri")
         if uri is None:
-            _need(i == 0 and self.bin is not None, "буфер %d без uri вне GLB" % i)
+            _need(i == 0 and self.bin is not None, "buffer %d without uri outside GLB" % i)
             data = self.bin
         else:
-            _need(isinstance(uri, str), "buffers[%d].uri — строка" % i)
+            _need(isinstance(uri, str), "buffers[%d].uri — a string" % i)
             if self.res is None and not uri.startswith("data:"):
-                raise DecodeError("glTF: внешний буфер %r — ресурсов не дано (resources=)" % uri)
+                raise DecodeError("glTF: external buffer %r — no resources given (resources=)" % uri)
             data = (self.res if self.res is not None else Resolver())(uri)
-        _need(len(data) >= n, "буфер %d короче byteLength (%d < %d)" % (i, len(data), n))
+        _need(len(data) >= n, "buffer %d shorter than byteLength (%d < %d)" % (i, len(data), n))
         b = self.buffers[i] = memoryview(data)[:n]
         return b
 
@@ -594,7 +617,7 @@ class _In:
         buf = self.buffer(_int(it.get("buffer"), "bufferView.buffer"))
         off = _int(it.get("byteOffset", 0), "bufferView.byteOffset")
         ln = _int(it.get("byteLength"), "bufferView.byteLength", 1)
-        _need(off + ln <= len(buf), "bufferView %d за буфером" % i)
+        _need(off + ln <= len(buf), "bufferView %d past the buffer" % i)
         st = it.get("byteStride")
         if st is not None:
             _int(st, "byteStride", 4, 253)
@@ -624,8 +647,8 @@ class _In:
             off = _int(a.get("byteOffset", 0), "accessor.byteOffset")
             el = size * nc
             stride = st or el
-            _need(off % size == 0, "accessor %d: byteOffset не кратен размеру компоненты" % i)
-            _need(off + stride * (count - 1) + el <= len(raw), "accessor %d за bufferView" % i)
+            _need(off % size == 0, "accessor %d: byteOffset is not a multiple of the component size" % i)
+            _need(off + stride * (count - 1) + el <= len(raw), "accessor %d past the bufferView" % i)
             if stride == el:
                 arr = _array.array(tc)
                 arr.frombytes(bytes(raw[off:off + el * count]))
@@ -640,7 +663,7 @@ class _In:
             vals = [0] * (count * nc)
         sp = a.get("sparse")
         if sp is not None:
-            _need(isinstance(sp, dict), "sparse — объект")
+            _need(isinstance(sp, dict), "sparse — an object")
             n = _int(sp.get("count"), "sparse.count", 1, count + 1)
             ix, va = sp.get("indices"), sp.get("values")
             _need(isinstance(ix, dict) and isinstance(va, dict), "sparse.indices/values")
@@ -649,12 +672,12 @@ class _In:
             itc, isz = _CTYPE[ict]
             rawi, _s = self.view(_int(ix.get("bufferView"), "sparse.indices.bufferView"))
             io = _int(ix.get("byteOffset", 0), "sparse.indices.byteOffset")
-            _need(io + isz * n <= len(rawi), "sparse.indices за bufferView")
+            _need(io + isz * n <= len(rawi), "sparse.indices past the bufferView")
             ia = _array.array(itc)
             ia.frombytes(bytes(rawi[io:io + isz * n]))
             rawv, _s = self.view(_int(va.get("bufferView"), "sparse.values.bufferView"))
             vo = _int(va.get("byteOffset", 0), "sparse.values.byteOffset")
-            _need(vo + size * nc * n <= len(rawv), "sparse.values за bufferView")
+            _need(vo + size * nc * n <= len(rawv), "sparse.values past the bufferView")
             vv = _array.array(tc)
             vv.frombytes(bytes(rawv[vo:vo + size * nc * n]))
             if _BIG:
@@ -664,10 +687,10 @@ class _In:
                     vv.byteswap()
             for k in range(n):
                 j = ia[k]
-                _need(j < count, "sparse: индекс %d за count" % j)
+                _need(j < count, "sparse: index %d past count" % j)
                 vals[j * nc:(j + 1) * nc] = vv[k * nc:(k + 1) * nc]
         if norm:
-            _need(tc in _NORM, "accessor %d: normalized у float/u32" % i)
+            _need(tc in _NORM, "accessor %d: normalized on float/u32" % i)
             d = _NORM[tc]
             vals = [max(x / d, -1.0) for x in vals]
         got = self.acc_cache[i] = (vals, nc)
@@ -675,27 +698,27 @@ class _In:
 
     # — текстуры и материалы —
     def texture(self, ref, colorspace):
-        _need(isinstance(ref, dict), "ссылка на текстуру — объект")
+        _need(isinstance(ref, dict), "texture reference — an object")
         ti = _int(ref.get("index"), "textureInfo.index")
         key = (ti, colorspace)
         got = self.tex_cache.get(key)
         if got is not None:
             return got
         if ref.get("texCoord", 0) != 0:
-            self.rep.skip("текстура %d: texCoord %r" % (ti, ref.get("texCoord")), "у нас один набор UV — взят 0")
+            self.rep.skip("texture %d: texCoord %r" % (ti, ref.get("texCoord")), "we have one UV set — 0 taken")
         t = self.item("textures", ti)
         src = t.get("source")
         if src is None:
-            raise UnsupportedError("glTF: текстура %d без source (расширения картинок не поддержаны)" % ti)
+            raise UnsupportedError("glTF: texture %d without source (image extensions are not supported)" % ti)
         im = self.item("images", _int(src, "texture.source"))
         if "bufferView" in im:
             raw, _s = self.view(_int(im["bufferView"], "image.bufferView"))
             data = bytes(raw)
         else:
             uri = im.get("uri")
-            _need(isinstance(uri, str), "image без uri и bufferView")
+            _need(isinstance(uri, str), "image without uri and bufferView")
             if self.res is None and not uri.startswith("data:"):
-                raise DecodeError("glTF: картинка %r — ресурсов не дано (resources=)" % uri)
+                raise DecodeError("glTF: image %r — no resources given (resources=)" % uri)
             data = (self.res if self.res is not None else Resolver())(uri)
         img = decode_image(data, h=self.h)
         if colorspace == "linear" and img.colorspace != "linear":
@@ -713,7 +736,7 @@ class _In:
             sc = _nums(ext.get("scale", [1, 1]), 2, "texture_transform.scale")
             of = _nums(ext.get("offset", [0, 0]), 2, "texture_transform.offset")
             if ext.get("rotation", 0):
-                self.rep.skip("поворот KHR_texture_transform", "не переведён (v вверх у нас)")
+                self.rep.skip("KHR_texture_transform rotation", "not converted (v up here)")
             mapping = UVMap(tiling=sc, offset=(of[0], 1.0 - sc[1] - of[1]))
         tex = ImageTexture(img, wrap=wrap, filter=filt, colorspace=colorspace, mapping=mapping, h=self.h)
         self.tex_cache[key] = tex
@@ -725,7 +748,7 @@ class _In:
             return got
         g = self.item("materials", i)
         pbr = g.get("pbrMetallicRoughness") or {}
-        _need(isinstance(pbr, dict), "pbrMetallicRoughness — объект")
+        _need(isinstance(pbr, dict), "pbrMetallicRoughness — an object")
         ext = g.get("extensions") or {}
         kw = {}
         bc = _nums(pbr.get("baseColorFactor", [1, 1, 1, 1]), 4, "baseColorFactor")
@@ -754,7 +777,7 @@ class _In:
             nt = g["normalTexture"]
             kw["normal"] = _graph.NormalMap(self.texture(nt, "linear"), strength=_num(nt.get("scale", 1.0), "normalTexture.scale"))
         if "occlusionTexture" in g:
-            self.rep.skip("occlusionTexture материала %d" % i, "АО у нас — элемент рендера, не материал")
+            self.rep.skip("occlusionTexture of material %d" % i, "AO here is a render element, not a material")
         tr = ext.get("KHR_materials_transmission")
         if isinstance(tr, dict):
             kw["transmission"] = _num(tr.get("transmissionFactor", 0.0), "transmissionFactor")
@@ -771,23 +794,23 @@ class _In:
 
 
 def _read_glb(data):
-    _need(len(data) >= 20, "GLB: обрубок заголовка")
+    _need(len(data) >= 20, "GLB: truncated header")
     magic, ver, length = struct.unpack_from("<III", data, 0)
-    _need(ver == 2, "GLB: версия %d (нужна 2)" % ver)
-    _need(length <= len(data) and length >= 20, "GLB: длина %d ≠ файлу %d" % (length, len(data)))
+    _need(ver == 2, "GLB: version %d (2 needed)" % ver)
+    _need(length <= len(data) and length >= 20, "GLB: length %d ≠ file %d" % (length, len(data)))
     off = 12
     js = binc = None
     while off + 8 <= length:
         cl, ct = struct.unpack_from("<II", data, off)
-        _need(off + 8 + cl <= length, "GLB: кусок за концом файла")
+        _need(off + 8 + cl <= length, "GLB: chunk past the end of the file")
         body = data[off + 8:off + 8 + cl]
         if ct == _CH_JSON and js is None:
             js = body
         elif ct == _CH_BIN and binc is None:
-            _need(js is not None, "GLB: BIN раньше JSON")
+            _need(js is not None, "GLB: BIN before JSON")
             binc = body
         off += 8 + cl + (-cl % 4)
-    _need(js is not None, "GLB: нет куска JSON")
+    _need(js is not None, "GLB: no JSON chunk")
     return js, binc
 
 
@@ -825,23 +848,23 @@ def decode_gltf(data, scene=None, name="gltf", limits=None, parent=None, resourc
         else:
             js, binc = data, None
         doc = json_guarded(bytes(js), h, "glTF")
-        _need(isinstance(doc, dict), "корень — объект")
+        _need(isinstance(doc, dict), "the root is an object")
         asset = doc.get("asset")
-        _need(isinstance(asset, dict) and isinstance(asset.get("version"), str), "нет asset.version")
+        _need(isinstance(asset, dict) and isinstance(asset.get("version"), str), "no asset.version")
         major = asset["version"].split(".")[0]
         if major != "2":
-            raise UnsupportedError("glTF: версия %r (читается 2.x)" % asset["version"])
+            raise UnsupportedError("glTF: version %r (2.x is read)" % asset["version"])
         req = doc.get("extensionsRequired") or []
-        _need(isinstance(req, list), "extensionsRequired — массив")
+        _need(isinstance(req, list), "extensionsRequired — an array")
         unknown = [e for e in req if e not in SUPPORTED]
         if unknown:
-            raise UnsupportedError("glTF: обязательные расширения не поддержаны: %s" % ", ".join(map(str, unknown)))
+            raise UnsupportedError("glTF: required extensions are not supported: %s" % ", ".join(map(str, unknown)))
         for e in doc.get("extensionsUsed") or []:
             if e not in SUPPORTED:
-                rep.skip("расширение %s" % e, "не поддержано (не обязательно)")
+                rep.skip("extension %s" % e, "not supported (not required)")
         res = resources if isinstance(resources, Resolver) or resources is None else Resolver(resources, h)
         rd = _In(doc, binc, res, h, rep, limits)
-        for key, why in (("animations", "анимация — после АРХ_АНИМАЦИЯ"), ("skins", "скины — после АРХ_АНИМАЦИЯ")):
+        for key, why in (("animations", "animation — after the animation subsystem"), ("skins", "skins — after the animation subsystem")):
             if doc.get(key):
                 rep.skip("%s ×%d" % (key, len(doc[key])), why)
         lights = ((doc.get("extensions") or {}).get("KHR_lights_punctual") or {}).get("lights") or []
@@ -849,21 +872,22 @@ def decode_gltf(data, scene=None, name="gltf", limits=None, parent=None, resourc
         si = doc.get("scene", 0 if scenes else None)
         if si is None:
             roots = list(range(len(rd.table("nodes"))))
-            rep.note("сцены нет — все узлы корнями")
+            rep.note("no scene — all nodes are roots")
         else:
             sc_ = rd.item("scenes", _int(si, "scene"))
             roots = sc_.get("nodes") or []
-            _need(isinstance(roots, list), "scene.nodes — массив")
+            _need(isinstance(roots, list), "scene.nodes — an array")
             if len(scenes) > 1:
-                rep.skip("сцены glTF кроме #%d (%d)" % (si, len(scenes) - 1), "читается сцена по умолчанию")
+                rep.skip("glTF scenes other than #%d (%d)" % (si, len(scenes) - 1), "the default scene is read")
         top = scene.add(Empty(name), parent, name) if len(roots) != 1 else None
+        frame = file_frame(rep, "glTF", "Y", scene.axes)          # glTF — Y вверх; корни — в оси сцены
         seen = set()
         made = []
 
         def build(ni, par):
-            _int(ni, "узел", 0, len(rd.table("nodes")))
+            _int(ni, "knot", 0, len(rd.table("nodes")))
             if ni in seen:
-                raise DecodeError("glTF: узел %d встречается дважды (кольцо или общий ребёнок)" % ni)
+                raise DecodeError("glTF: node %d appears twice (a ring or a shared child)" % ni)
             seen.add(ni)
             g = rd.item("nodes", ni)
             nm = str(g.get("name", "node_%d" % ni))
@@ -877,7 +901,7 @@ def decode_gltf(data, scene=None, name="gltf", limits=None, parent=None, resourc
             if "mesh" in g:
                 payloads.append(_mesh_in(rd, _int(g["mesh"], "node.mesh"), nm))
                 if "skin" in g or "weights" in g:
-                    rep.skip("скин/веса узла «%s»" % nm, "после АРХ_АНИМАЦИЯ")
+                    rep.skip('skin/weights of node "%s"' % nm, "after the animation subsystem")
             if "camera" in g:
                 payloads.append((_camera_in(rd, _int(g["camera"], "node.camera")), None))
             le = (g.get("extensions") or {}).get("KHR_lights_punctual")
@@ -885,20 +909,23 @@ def decode_gltf(data, scene=None, name="gltf", limits=None, parent=None, resourc
                 li = _int(le.get("light"), "light", 0, len(lights))
                 payloads.append((_light_in(lights[li], rep), None))
             first = payloads[0] if payloads else (Empty(nm), None)
+            if ni in root_set:
+                t, r = reframe_trs(frame, t, r)
             nd = scene.add(first[0], par, nm, first[1], translation=t, rotation=r, scale=s)
             made.append(nd)
             for k, (pl, mat) in enumerate(payloads[1:]):
                 made.append(scene.add(pl, nd, "%s.%d" % (nm, k + 1), mat))
             kids = g.get("children") or []
-            _need(isinstance(kids, list), "children — массив")
+            _need(isinstance(kids, list), "children — an array")
             with h.descend():
                 for c in kids:
                     build(c, nd)
 
+        root_set = set(roots)
         for ri in roots:
             build(ri, top if top is not None else parent)
         root = top if top is not None else (made[0] if made else scene.root)
-        rep.note("узлы", len(made))
+        rep.note("nodes", len(made))
         unchecked_groups(scene, root)        # группы файла — без FLOATING (детали врозь — замысел)
         return ImportResult(scene, root, rep)
 
@@ -909,21 +936,21 @@ def _mesh_in(rd, mi, nm):
     h = rd.h
     g = rd.item("meshes", mi)
     prims = g.get("primitives")
-    _need(isinstance(prims, list) and prims, "mesh.primitives — непустой массив")
+    _need(isinstance(prims, list) and prims, "mesh.primitives — a non-empty array")
     pos, idx, mids = _array.array("f"), _array.array("I"), _array.array("I")
     chans = {}
     mats, mat_ix = [], {}
     base = 0
     for pi, p in enumerate(prims):
-        _need(isinstance(p, dict), "primitive — объект")
+        _need(isinstance(p, dict), "primitive — an object")
         mode = p.get("mode", 4)
         if mode not in (4, 5, 6):
-            rd.rep.skip("примитив %d «%s» (mode %r)" % (pi, nm, mode), "точки/линии в меш не входят")
+            rd.rep.skip('primitive %d "%s" (mode %r)' % (pi, nm, mode), "points/lines do not go into the mesh")
             continue
         at = p.get("attributes")
-        _need(isinstance(at, dict) and "POSITION" in at, "primitive без POSITION")
+        _need(isinstance(at, dict) and "POSITION" in at, "primitive without POSITION")
         if p.get("targets"):
-            rd.rep.skip("морфы примитива %d «%s»" % (pi, nm), "после АРХ_АНИМАЦИЯ")
+            rd.rep.skip('morphs of primitive %d "%s"' % (pi, nm), "after the animation subsystem")
         P, nc = rd.accessor(_int(at["POSITION"], "POSITION"))
         _need(nc == 3, "POSITION — VEC3")
         vc = len(P) // 3
@@ -932,7 +959,7 @@ def _mesh_in(rd, mi, nm):
                               ("COLOR_0", "color", None)):
             if key in at:
                 vals, c = rd.accessor(_int(at[key], key))
-                _need(len(vals) // c == vc and (want is None or c == want), "%s: число/ширина ≠ POSITION" % key)
+                _need(len(vals) // c == vc and (want is None or c == want), "%s: count/width ≠ POSITION" % key)
                 if ch == "uv":
                     vals = list(vals)
                     for i in range(1, len(vals), 2):
@@ -940,7 +967,7 @@ def _mesh_in(rd, mi, nm):
                 local[ch] = (c, vals)
         for key in at:
             if key not in ("POSITION", "NORMAL", "TEXCOORD_0", "TANGENT", "COLOR_0"):
-                rd.rep.skip("атрибут %s «%s»" % (key, nm), "не поддержан")
+                rd.rep.skip('attribute %s "%s"' % (key, nm), "not supported")
         if "indices" in p:
             ii, c = rd.accessor(_int(p["indices"], "indices"))
             _need(c == 1, "indices — SCALAR")
@@ -948,9 +975,9 @@ def _mesh_in(rd, mi, nm):
             ii = list(range(vc))
         tri = _triangles(ii, mode)
         for v in tri:
-            _need(type(v) is int and 0 <= v < vc, "индекс вершины за POSITION")
+            _need(type(v) is int and 0 <= v < vc, "vertex index past POSITION")
         if pi and set(local) != set(chans):
-            rd.rep.skip("колонки примитива %d «%s»" % (pi, nm), "разные у примитивов — общие оставлены")
+            rd.rep.skip('columns of primitive %d "%s"' % (pi, nm), "differ between primitives — the common ones kept")
         for ch in list(chans):
             if ch not in local:
                 del chans[ch]
@@ -968,7 +995,7 @@ def _mesh_in(rd, mi, nm):
         mids.extend([mat_ix[key]] * (len(tri) // 3))
         base += vc
         h.stress()
-    _need(base > 0, "меш «%s» без треугольников" % nm)
+    _need(base > 0, 'mesh "%s" without triangles' % nm)
     vcount = base
     chans = {k: v for k, v in chans.items() if len(v[1]) == v[0] * vcount}
     mesh = Mesh(pos, vcount, idx, len(idx) // 3, channels=chans or None,
@@ -984,7 +1011,7 @@ def _mesh_in(rd, mi, nm):
 def _triangles(ii, mode):
     ii = [int(x) for x in ii]
     if mode == 4:
-        _need(len(ii) % 3 == 0, "TRIANGLES: индексов не кратно 3")
+        _need(len(ii) % 3 == 0, "TRIANGLES: index count is not a multiple of 3")
         return ii
     out = []
     for k in range(len(ii) - 2):
@@ -1008,15 +1035,15 @@ def _camera_in(rd, ci):
         o = c.get("orthographic") or {}
         return OrthographicCamera(height=2.0 * _num(o.get("ymag"), "ymag"), near=_num(o.get("znear", 0.01), "znear"),
                                   far=_num(o.get("zfar", 10000.0), "zfar"))
-    raise DecodeError("glTF: камера %d — тип %r" % (ci, t))
+    raise DecodeError("glTF: camera %d — type %r" % (ci, t))
 
 
 def _light_in(d, rep):
-    _need(isinstance(d, dict), "лампа — объект")
+    _need(isinstance(d, dict), "light — an object")
     col = tuple(_nums(d.get("color", [1, 1, 1]), 3, "light.color"))
     inten = _num(d.get("intensity", 1.0), "light.intensity")
     if "range" in d:
-        rep.skip("range лампы %r" % d.get("name"), "у нас физическое затухание без обрезки")
+        rep.skip("light range %r" % d.get("name"), "we have physical falloff without a cutoff")
     t = d.get("type")
     if t == "point":
         return PointLight(intensity=inten, color=col)
@@ -1026,7 +1053,7 @@ def _light_in(d, rep):
                          cone_outer=_num(sp.get("outerConeAngle", math.pi / 4), "outerConeAngle"))
     if t == "directional":
         return DirectionalLight(intensity=inten, color=col)
-    raise DecodeError("glTF: лампа — тип %r" % (t,))
+    raise DecodeError("glTF: light — type %r" % (t,))
 
 
 def _encode_glb(scene, node=None, **kw):

@@ -134,7 +134,7 @@ class SurfaceSettings:
 
     def __setattr__(self, k, v):
         if k == "angle" and not (isinstance(v, (int, float)) and 0.0 <= v <= 180.0):
-            raise MalformedError("surfaces.angle: градусы 0…180")
+            raise MalformedError("surfaces.angle: degrees 0…180")
         object.__setattr__(self, k, float(v) if k == "angle" else (bool(v) if k == "enabled" else v))
 
     def set(self, node, enabled=None, angle=None):
@@ -144,7 +144,7 @@ class SurfaceSettings:
             d["enabled"] = bool(enabled)
         if angle is not None:
             if not (isinstance(angle, (int, float)) and 0.0 <= angle <= 180.0):
-                raise MalformedError("surfaces.set: angle — градусы 0…180")
+                raise MalformedError("surfaces.set: angle — degrees 0…180")
             d["angle"] = float(angle)
         return self
 
@@ -160,13 +160,13 @@ class SurfaceSettings:
 
     def load(self, d):
         if not isinstance(d, dict):
-            raise MalformedError("surfaces: объект")
+            raise MalformedError("surfaces: an object")
         self.enabled = d.get("enabled", True)
         self.angle = d.get("angle", 30.0)
         self._per = {}
         for s, dd in d.get("per_node") or []:
             if not isinstance(dd, dict):
-                raise MalformedError("surfaces: настройка узла — объект")
+                raise MalformedError("surfaces: a node setting is an object")
             self._per[int(s)] = {k: (bool(v) if k == "enabled" else float(v)) for k, v in dd.items()
                                  if k in ("enabled", "angle")}
         return self

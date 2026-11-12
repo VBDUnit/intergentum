@@ -14,7 +14,7 @@ from ..core.ident import UniqueNames, stable_id
 from ..core.names import number_of
 from ..core.palette import color_name, id_color
 from ..image.font import FontLibrary
-from ..mesh.faceid import face_info
+from ..mesh.faceid import face_info, frame_node_id, node_info
 from .elements import TOPN, face_value, local_face_id
 from ..scene.entity import is_geometry
 
@@ -49,7 +49,7 @@ class MarkupContext:
             if len(nodes) != len(self.pkg.node_names) or any(
                     uniq.take(getattr(nd, "name", None) or "node")[0] != nm
                     for nd, nm in zip(nodes, self.pkg.node_names)):
-                raise MalformedError("контекст разметки: узлы сцены разошлись с пакетом рендера")
+                raise MalformedError("markup context: scene nodes diverged from the render package")
             self._nodes = nodes
         return self._nodes
 
@@ -66,15 +66,15 @@ class MarkupContext:
     def node_info(self, did):
         """Сведения об узле по id кадра уровня «деталь» (`face.node_id`): короткое имя — имя узла."""
         if self._nodes_by_id is None:
-            self._nodes_by_id = {stable_id("узел:%s" % nm): ni for ni, nm in enumerate(self.pkg.node_names)}
+            self._nodes_by_id = {frame_node_id(nm): ni for ni, nm in enumerate(self.pkg.node_names)}
         ni = self._nodes_by_id.get(did)
         if ni is None:
             return None
         nm = self.pkg.node_names[ni]
         salts = getattr(self.pkg, "color_salts", None)
-        s = salts[ni] if salts else 0
-        col = id_color(stable_id("цвет узла:%d" % s if s else "цвет узла:%s" % nm))
-        return {"short": nm, "name": nm, "node": nm, "salt": s, "color": col, "color_name": color_name(col)}
+        inf = node_info(nm, salts[ni] if salts else 0)
+        return {"short": nm, "name": nm, "node": nm, "salt": inf["salt"], "color": inf["color"],
+                "color_name": inf["color_name"]}
 
     def material_info(self, mi):
         """Сведения о материале пакета по номеру (`material`): имя, короткое имя, цвет палитры."""
@@ -188,13 +188,13 @@ def format_manifest(manifest):
         sh = v.get("short")
         num = number_of(sh) if sh else None
         if lab.get("status") == "placed":
-            where = "подписана"
+            where = "labeled"
         elif lab.get("status") == "skipped":
-            where = "без подписи: %s" % lab.get("reason")
+            where = "not labeled: %s" % lab.get("reason")
         else:
-            where = "подписи не было"
+            where = "no label"
         rows.append((num if num is not None else 1 << 30,
-                     "%s: %s — %s, %d пикс., %s, id %d"
+                     "%s: %s — %s, %d px, %s, id %d"
                      % (sh if sh else "—", v.get("name"), v.get("color_name"),
                         v.get("pixels", 0), where, did)))
     return "\n".join(r for _k, r in sorted(rows))

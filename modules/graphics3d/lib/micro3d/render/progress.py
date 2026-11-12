@@ -38,12 +38,12 @@ def check_every(every):
     if every is None:
         return None
     if isinstance(every, bool) or not isinstance(every, (int, float)):
-        raise MalformedError("progress_every: целое ≥ 1 или доля 0 < f ≤ 1")
+        raise MalformedError("progress_every: an integer ≥ 1 or a fraction 0 < f ≤ 1")
     if isinstance(every, int):
         if every < 1:
-            raise MalformedError("progress_every: целое ≥ 1 или доля 0 < f ≤ 1")
+            raise MalformedError("progress_every: an integer ≥ 1 or a fraction 0 < f ≤ 1")
     elif not (0.0 < every <= 1.0):
-        raise MalformedError("progress_every: целое ≥ 1 или доля 0 < f ≤ 1")
+        raise MalformedError("progress_every: an integer ≥ 1 or a fraction 0 < f ≤ 1")
     return every
 
 
@@ -61,8 +61,8 @@ def _step(every, total):
 class RenderProgress:
     """Ход рендера для наблюдателя `on_progress(доля, ход)`: `done` из `total` единиц `unit`
     ("tiles" — тайлы кадра, "passes" — проходы прогрессивного, "views" — ракурсы куба / проходы
-    глубины резкости, "stages" — этапы SVG); `pass_index` — номер прохода (прогрессивный);
-    `fraction` — доля готового (None, если всего не знает никто). У тайлов — координаты
+    глубины резкости, "stages" — этапы SVG и проходы рендера на видеокарте); `pass_index` — номер
+    прохода (прогрессивный); `fraction` — доля готового (None, если всего не знает никто). У тайлов — координаты
     `(x0, y0, x1, y1)` в пикселях кадра (x1, y1 — не включая): `tiles` — готовые в порядке готовности,
     `new_tiles` — готовые с прошлого вызова, `active` — в работе сейчас (у пула — посланные воркерам,
     в одном процессе — следующий). `frame()` — промежуточный кадр `RenderResult` по запросу (лениво;
@@ -96,7 +96,7 @@ class RenderProgress:
         процесса рендера (копия плоскостей). `brackets=True` — копия с уголками вокруг `active` на
         элементе color (цвет — `bracket_color`, RGBA в единицах элемента)."""
         if not self._live:
-            raise MalformedError("RenderProgress.frame: ход живёт только во время вызова наблюдателя")
+            raise MalformedError("RenderProgress.frame: progress lives only during the observer call")
         if self._frame is None and self._make is not None:
             self._frame = self._make()
             self._make = None
@@ -160,7 +160,7 @@ class ProgressWatch:
 
     def __init__(self, observer, every=None, names=("color",)):
         if not callable(observer):
-            raise MalformedError("on_progress: функция (доля, ход)")
+            raise MalformedError("on_progress: a function (fraction, progress)")
         self.observer = observer
         self.every = check_every(every)
         self.names = tuple(names)
