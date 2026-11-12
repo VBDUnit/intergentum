@@ -19,7 +19,7 @@
    Поля lod и theme рантайм переносит ещё и на data-lod корня и data-theme документа.
    Поле кадров состояния (frames) рантайм складывает сам: { i, p } с последнего I — хозяин шлёт только новое.
 
-   Сообщения: хозяин → кадр  sb:init { fields } · sb:set { name, value, event, payload } · sb:reply { id, result }
+   Сообщения: хозяин → кадр  sb:init { fields } · sb:set { name, value, event, payload } · sb:reply { id, result } | { id, error: { reason, message } }
                               · sb:frames { name, event, reset, i, p } — новый I (reset) или новые P поля кадров
               кадр → хозяин  sb:ready · sb:rpc { id, name, args } · sb:state { state } · sb:key { … } · sb:error { message }
 
@@ -53,7 +53,7 @@ const api={
   el(t,c,p){const e=document.createElement(t);if(c)e.className=c;if(p)p.append(e);return e;},
 };
 for(const n of FIELDS)Object.defineProperty(api,n,{get(){return S[n];},enumerable:true});
-for(const n of RPC){const k=n.split('.');let o=api;for(let j=0;j<k.length-1;j++)o=o[k[j]]||(o[k[j]]={});o[k[k.length-1]]=(...args)=>{const id=++seq;return new Promise((r)=>{wait.set(id,r);P.postMessage({type:'sb:rpc',id,name:n,args},'*');});};}
+for(const n of RPC){const k=n.split('.');let o=api;for(let j=0;j<k.length-1;j++)o=o[k[j]]||(o[k[j]]={});o[k[k.length-1]]=(...args)=>{const id=++seq;return new Promise((r,j)=>{wait.set(id,[r,j]);P.postMessage({type:'sb:rpc',id,name:n,args},'*');});};}
 const mirror=(n,v)=>{if(n==='lod')root.dataset.lod=String(v);else if(n==='theme')document.documentElement.dataset.theme=v;};
 addEventListener('keydown',(e)=>{const t=e.target&&e.target.tagName;if(e.defaultPrevented||t==='INPUT'||t==='TEXTAREA'||(e.target&&e.target.isContentEditable))return;
   P.postMessage({type:'sb:key',key:e.key,code:e.code,ctrlKey:e.ctrlKey,metaKey:e.metaKey,altKey:e.altKey,shiftKey:e.shiftKey},'*');
@@ -70,7 +70,7 @@ addEventListener('message',async(e)=>{if(e.source!==P)return;const d=e.data||{};
   if(d.type==='sb:set'){S[d.name]=d.value;mirror(d.name,d.value);if(d.event)fire(d.event,d.payload!==undefined?d.payload:d.value);}
   else if(d.type==='sb:frames'){const was=S[d.name];if(d.reset||!was)S[d.name]={i:d.i,p:d.p.slice()};else was.p.push(...d.p);
     const v=S[d.name];fire(d.event,{i:v.i,p:v.p,reset:!!d.reset,fresh:d.p});}
-  else if(d.type==='sb:reply'){const r=wait.get(d.id);if(r){wait.delete(d.id);r(d.result);}}
+  else if(d.type==='sb:reply'){const w=wait.get(d.id);if(w){wait.delete(d.id);if(d.error)w[1](Object.assign(new Error(d.error.message||'rpc'),{reason:d.error.reason}));else w[0](d.result);}}
 });
 addEventListener('error',(e)=>P.postMessage({type:'sb:error',message:String(e.message||e)},'*'));
 P.postMessage({type:'sb:ready'},'*');`;
@@ -98,11 +98,14 @@ export function createSandboxView({ host, src, title, controls, styles, fields, 
     const d = e.data || {};
     if (d.type === 'sb:ready') { ready = true; send({ type: 'sb:init', fields: current }); return; }
     if (d.type === 'sb:rpc') {
+      // ответ — результат; метод хозяина отказал (исключение, отклонённый промис) — в кадре промис отклоняется
       const fn = rpc[d.name];
-      let result;
-      try { result = fn ? await fn(...(Array.isArray(d.args) ? d.args : [])) : { status: 'refused', reason: 'unknown', text: null }; }
-      catch (err) { result = { status: 'error', reason: (err && err.reason) || 'other', text: null }; }
-      send({ type: 'sb:reply', id: d.id, result });
+      try {
+        const result = fn ? await fn(...(Array.isArray(d.args) ? d.args : [])) : { status: 'refused', reason: 'unknown', text: null };
+        send({ type: 'sb:reply', id: d.id, result });
+      } catch (err) {
+        send({ type: 'sb:reply', id: d.id, error: { reason: (err && err.reason) || 'other', message: String((err && err.message) || err) } });
+      }
       return;
     }
     if (d.type === 'sb:state') { current.state = d.state; if (onState) onState(d.state); return; }

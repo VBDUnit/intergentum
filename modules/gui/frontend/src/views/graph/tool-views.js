@@ -15,6 +15,8 @@
                                                     meta: [{ area, name, owner, value }] }] — сообщения по порядку
      lod (2 полный, 1 сжатый, 0 силуэт), lang, theme — сейчас; on('feed' | 'lod' | 'lang' | 'theme', fn) → снять
      post(text) → Promise<{ status, reason, text }>  — сообщение в ленту своего тула
+     body(message, index) → Promise<Uint8Array> — тело бинарного чанка index сообщения своей ленты (письмо graphics3d
+                                            12.11: кадр рендера в ноде); сообщения уже нет, чанк не бинарный — reject
      state / setState(v)                  — мелкое состояние вида (прокрутка, раскрытое): переживает скрытие ноды
      meta(message, owner, name)           — значение меты сообщения (глобальная: owner = null) или undefined
      pick({ ru, en } | строка)            — текст на языке окна
@@ -122,6 +124,14 @@ export function createToolViewControl({ view, activityId, toolName, mirror, comm
       if (!s) return Promise.resolve({ status: 'refused', reason: 'empty_message', text: null });
       return commands.send(INTENT.SEND_MESSAGE, { activity: activityId, chunks: [{ kind: 'text', text: s }] });
     },
+    // Тело чанка — тем же путём, что у чата (mirror.fetchBody): сообщение ищется по id в ленте ЭТОГО тула — чужого вид
+    // не достанет; переписанное сообщение с тем же id отдаёт тело на сейчас (кадр рендера — последний).
+    body(message, index) {
+      const m = message && message.id ? findMessage(message.id) : null;
+      const c = m && Number.isInteger(index) ? m.chunks[index] : null;
+      if (!c || c.kind !== 'binary') return Promise.reject(Object.assign(new Error('no such binary chunk'), { reason: 'message_gone' }));
+      return mirror.fetchBody(m.slot, m.sgen, index);
+    },
     get state() { return savedStates.get(activityId); },
     setState(v) { savedStates.set(activityId, v); },
     meta: metaOf,
@@ -131,7 +141,14 @@ export function createToolViewControl({ view, activityId, toolName, mirror, comm
   };
 
   // лента своего тула
+  let feedState = null;
+  const findMessage = (id) => {
+    if (!feedState || !feedState.order) return null;
+    for (const slot of feedState.order) { const m = feedState.msgs.get(slot); if (m && m.id === id) return m; }
+    return null;
+  };
   const closeFeed = mirror.openFeed(activityId, (state) => {
+    feedState = state;
     feed = viewMessages(state, activityId);
     fire('feed', feed);
     if (sandbox) sandbox.set('feed', feed);
@@ -177,7 +194,7 @@ export function createToolViewControl({ view, activityId, toolName, mirror, comm
       if (my !== generation || !alive || mode !== 'view') return;
       sandbox = createSandboxView({ host, src, title: view.id, controls: SANDBOX_CONTROLS, styles: SANDBOX_STYLES,
         fields: { activity: { ...activity }, feed, lod, lang: Lang.current(), theme: theme(), state: api.state },
-        events: ['feed', 'lod', 'lang', 'theme'], rpc: { post: (text) => api.post(text) },
+        events: ['feed', 'lod', 'lang', 'theme'], rpc: { post: (text) => api.post(text).catch((e) => ({ status: 'error', reason: (e && e.reason) || 'other', text: null })), body: (m, i) => api.body(m, i) },
         onState: (v) => api.setState(v), onError: (e) => failed(e) });
     } catch (err) { if (my === generation) failed(err); }
   }
