@@ -40,6 +40,8 @@ class CadSettings:
 @dataclasses.dataclass
 class ViewportSettings:
     max_size: int = 800
+    views: list[str] = dataclasses.field(default_factory=lambda: ['front', 'right', 'top', 'iso'])
+    hardware: bool = True
 
 
 @dataclasses.dataclass

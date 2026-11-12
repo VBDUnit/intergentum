@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Тексты модуля защиты от зацикливаний. Шаблон — варианты рендерера `{a|b|c}`: однотипный текст в ленте сам затягивает
+# модель в повтор, поэтому формулировок много (П2 канона, антидубль). Языки — по kernel_language; нет языка — en.
+# Пломбы — только внешний факт и прямая инструкция (банк спеки §4), без «ты сломался».
+
+# Короткая пломба (FILL_TEXT_S, ~40–80 токенов).
+[heal_short]
+en = [
+  "{Your last answer|The previous reply} {started repeating the same text|got stuck repeating one passage} {over and over|again and again}. {The repeated part was removed|The repetition has been cut out}. {Do not write it again|Do not repeat that passage}: {take the next concrete step|move on to the next step} {of the task|toward the goal}, {or call finish_task if the work is done|or finish the task with finish_task if it is complete}.",
+  "{A loop was detected|Repetition was detected} in your output: {the same text kept coming back|one passage was being written again and again}. {It has been removed|That part is gone}. {Continue from where the useful part ended|Pick up right after the last useful sentence}, {say something new|write something different}, {and keep it short|briefly}.",
+  "{Stop|Hold on}: you {were writing|kept producing} the same {words|passage} {in a loop|repeatedly}. {The duplicates were cut|The copies were removed}. {Decide on one next action|Choose a single next action} and {do it now|do it}, {without repeating earlier text|in fresh words}.",
+]
+ru = [
+  "{Твой прошлый ответ|Прошлый ответ} {начал повторять один и тот же текст|застрял на одном куске текста} {снова и снова|раз за разом}. {Повтор вырезан|Повторяющаяся часть убрана}. {Не пиши его снова|Не повторяй этот кусок}: {сделай следующий конкретный шаг|переходи к следующему шагу} {задачи|к цели}, {а если работа сделана — вызови finish_task|или заверши задачу через finish_task, если всё готово}.",
+  "{В ответе обнаружено зацикливание|Обнаружен повтор}: {один и тот же текст возвращался|один кусок писался снова и снова}. {Он убран|Эта часть удалена}. {Продолжай с места, где кончилась полезная часть|Продолжи сразу после последнего полезного предложения}, {скажи что-то новое|напиши другое}, {коротко|кратко}.",
+  "{Стоп|Остановись}: ты {писал|выдавал} одни и те же {слова|куски} {по кругу|раз за разом}. {Копии вырезаны|Повторы убраны}. {Выбери одно следующее действие|Реши, какое действие следующее} и {сделай его|выполни его}, {не повторяя прежний текст|новыми словами}.",
+]
+
+# Подпись говорящего для инференса (inference.from): кто положил пломбу.
+[from]
+en = "loop guard"
+ru = "страж зацикливаний"
+
+# Подписи стадий для окна (loop_guard.stage.caption) — мемные строки дописываются сюда, без правки кода.
+[caption_looping]
+en = ["{The agent is stuck in a loop|The agent caught a loop|Looping detected}"]
+ru = ["{Агент зациклился|Агент поймал петлю|Агента переклинило}"]
+
+[caption_treating]
+en = ["{Treating the agent|Doctor is on the way|Prescribed: anti-loop pills}"]
+ru = ["{Лечим агента|Доктор выписал антишиз|Держи, тебе нужнее}"]
+
+[caption_healed]
+en = ["{The agent is fine again|Discharged healthy|Back to work}"]
+ru = ["{Агент пришёл в себя|Выписан здоровым|Снова в строю}"]
+
+[caption_stopped]
+en = ["{The agent was taken away|Ambulance took the agent|Off to ward No. 47}"]
+ru = ["{Агента увезли|Скорая забрала агента|В палату №47}"]

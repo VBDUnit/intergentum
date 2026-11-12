@@ -260,6 +260,11 @@ def _предупреждение(категория, текст):
     return "%s: %s" % (вид, текст)
 
 
+#: События, которые маски пишут своими словами; прочие — словами либы (`ChangesText.line`).
+_СВОИ_СОБЫТИЯ = frozenset(("node_created", "node_deleted", "collapsed", "node_moved", "material_assigned", "split",
+                           "created", "deleted", "modified"))
+
+
 class _ИзмененияТекстом(_m.ChangesText):
     """Дельта граней по-английски: те же имя и цвет, что подпись и заливка разметки."""
 
@@ -311,6 +316,8 @@ class _ИзмененияТекстом(_m.ChangesText):
 
     def line(self, e):
         вид = e["kind"]
+        if вид not in _СВОИ_СОБЫТИЯ:                      # прочие события либы (находки, отношения, параметры,
+            return super().line(e)                       # стек) — её словами (`Wording`)
         знак = self.ЗНАКИ.get(вид, вид)
         if вид in ("node_created", "node_deleted"):
             return знак

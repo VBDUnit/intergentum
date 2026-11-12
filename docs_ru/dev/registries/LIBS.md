@@ -16,7 +16,6 @@
 | microqrdetect | documents | 1.1.0 | поставка microqrdetect 1.1.0, 28.10 | ready | да |  |
 | microread | documents | 1.4.0 | поставка семейства microdoc 1.4.0 (разметка по CSS, канал предупреждений), 10.11 | ready | да |  |
 | microviz | documents | 1.4.0 | поставка семейства microdoc 1.4.0 (разметка по CSS, канал предупреждений), 10.11 | ready | да |  |
-| chromewire | download | — | — | — | НЕТ |  |
 | microbrowsing | download | 1.4.0 | поставка chromewire 2026-11-10 r9 (в системе — microbrowsing) | ready | да |  |
 | patchlib | files | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
 | vbdisk | files | 0.14.0 | поставка vbdisk 0.14.0 (23.10.2026) | ready | да |  |
@@ -27,8 +26,8 @@
 | fontgate | images | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | microimg | images | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |
 | httpwire | inference | 0.4.1 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
+| guardkit | loop_guard | 0.1.0 | оригинал — modules/loop_guard/lib/guardkit | in_progress | да |  |
 | mcpwire | mcp_tools | 0.1.0 | оригинал — modules/mcp_tools/lib/mcpwire | in_progress | да |  |
-| chromewire | net | — | — | — | НЕТ |  |
 | httpwire | net | 0.4.1 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
 | microbrowsing | net | 1.4.0 | поставка chromewire 2026-11-10 r9 (в системе — microbrowsing) | ready | да |  |
 | facade_kit | python_scripts | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026), файл typhon_heavy/facade_kit.py | ready | да |  |
