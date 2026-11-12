@@ -19,8 +19,8 @@
 Разбор текстов — без `re`: в них бывают имена из скрипта агента.
 """
 
-from ._lib import Wording as _Wording
 from ._lib import micro3d as _m
+from ._lib import Wording as _Wording
 from . import scene as _scene
 
 

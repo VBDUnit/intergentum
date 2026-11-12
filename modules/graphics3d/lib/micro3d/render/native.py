@@ -126,8 +126,13 @@ def env_sample(rd, rough, lv, scale, fetch, rot):
         float3 rdn_ = float3(dot(%(rot)s0.xyz, rdw_), dot(%(rot)s1.xyz, rdw_), dot(%(rot)s2.xyz, rdw_));
         float rl_ = length(rdn_);
         if (rl_ > 0.0) { rdn_ = rdn_ / rl_; }
-        float eu = atan2(rdn_.x, -rdn_.z) / 6.283185307179586 + 0.5;
-        float ev = atan2(rdn_.y, sqrt(rdn_.x * rdn_.x + rdn_.z * rdn_.z)) / 3.14159265358979 + 0.5;
+        // atan2(0, 0) is undefined (NaN on a D3D11 GPU; a floor normal is exactly the pole): at the pole any u
+        // (the pole value, `EnvLevel.poles`), a zero direction -> the equator
+        float rh_ = sqrt(rdn_.x * rdn_.x + rdn_.z * rdn_.z);
+        float eu = 0.5;
+        if (rh_ > 0.0) { eu = atan2(rdn_.x, -rdn_.z) / 6.283185307179586 + 0.5; }
+        float ev = 0.5;
+        if (rh_ > 0.0 || rdn_.y != 0.0) { ev = atan2(rdn_.y, rh_) / 3.14159265358979 + 0.5; }
         float er = clamp(%(r)s, 0.0, 1.0);
         float4 la = %(lv)s0;
         float4 lb = %(lv)s1;

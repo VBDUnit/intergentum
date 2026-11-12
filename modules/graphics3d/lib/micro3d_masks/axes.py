@@ -31,11 +31,27 @@ Cone, Teapot…), пол и свет по умолчанию стоят по +Y 
 пишет Blender (`FILE_AXES`: X → X, Y → −Z, Z → Y). Поэтому glb, записанный здесь, открывается в
 Blender так же, как его собственный, при любой верной таблице (`file_rotation`, `file_fix`).
 
-Таблица — модульное состояние: `set_axes(таблица)` до работы (или при настройке модуля),
-`get_axes()` — текущая, `set_axes(None)` — вернуть умолчание. Менять её посреди сессии со
-сценой, собранной по старой таблице, нельзя: позы узлов уже записаны в старых осях.
+**Таблица — свойство сцены** (с 1.2.0). Она записана в контейнере масок сцены (начинка узла
+"world" — `Empty`, её имя `world axes=x:+x,y:-z,z:+y` уходит в `.m3d` средствами либы) и
+читается оттуда: сцена, собранная с таблицей оператора, остаётся в ней и в тулах, и в скриптах,
+и в файлах. Задаёт её `scene.set_scene_axes(scene, таблица)` до первого объекта.
+
+Какая таблица действует сейчас — **контекст** (`contextvars`: свой у каждого потока и каждой
+задачи asyncio, гонки между сеансами одного процесса нет):
+
+    with axes.using(scene):          # таблица этой сцены на время блока
+        ...
+    axes.activate(scene)             # без блока — до следующего activate (фасад: на входе в мир)
+
+Функции `micro3d_masks.blender` включают таблицу своей сцены сами. Без контекста действует
+умолчание процесса: `set_axes(таблица)` — оно же таблица новых сцен; `set_axes(None)` —
+вернуть `DEFAULT_AXES`. `get_axes()` / `matrix()` — таблица и матрица текущего контекста.
+
+Менять таблицу сцены, где уже есть объекты масок, нельзя: позы узлов записаны в её осях.
 """
 
+import contextlib
+import contextvars
 import math
 
 from ._lib import micro3d as _m
@@ -45,7 +61,9 @@ LIB_UP = "+y"                                            # верх micro3d
 FILE_AXES = {"x": "+x", "y": "-z", "z": "+y"}            # glTF/3MF ↔ Blender, не настраивается
 
 _ОСИ = ("x", "y", "z")
-_состояние = {"таблица": dict(DEFAULT_AXES), "R": None}
+_состояние = {"таблица": dict(DEFAULT_AXES), "R": None}     # умолчание процесса
+# Таблица текущего контекста: (таблица, R) или None — тогда умолчание процесса.
+_контекст = contextvars.ContextVar("micro3d_masks_axes", default=None)
 
 
 def _матрица(таблица, проверить_верх=True):
@@ -78,25 +96,88 @@ def _матрица(таблица, проверить_верх=True):
     return tuple(tuple(r) for r in R)
 
 
+def check_axes(table):
+    """Проверенная копия таблицы (нижний регистр). Ошибка — ValueError с текстом."""
+    таблица = {str(k).lower(): str(v).lower() for k, v in dict(table).items()}
+    _матрица(таблица)
+    return таблица
+
+
 def set_axes(table=None):
-    """Задать таблицу осей (None — умолчание). Проверяет её; ошибка — ValueError."""
-    таблица = dict(DEFAULT_AXES) if table is None else {str(k).lower(): str(v).lower()
-                                                        for k, v in dict(table).items()}
+    """Умолчание процесса — таблица новых сцен и вызовов без контекста (None — DEFAULT_AXES).
+    Проверяет её; ошибка — ValueError."""
+    таблица = dict(DEFAULT_AXES) if table is None else check_axes(table)
     R = _матрица(таблица)
     _состояние["таблица"] = таблица
     _состояние["R"] = R
 
 
-def get_axes():
-    """Текущая таблица осей (копия)."""
+def default_axes():
+    """Умолчание процесса (копия) — его получит новая сцена."""
     return dict(_состояние["таблица"])
 
 
-def matrix():
-    """R — матрица 3×3 (кортеж строк): вектор масок → вектор либы."""
+def _текущие():
+    пара = _контекст.get()
+    if пара is not None:
+        return пара
     if _состояние["R"] is None:
         _состояние["R"] = _матрица(_состояние["таблица"])
-    return _состояние["R"]
+    return _состояние["таблица"], _состояние["R"]
+
+
+def get_axes():
+    """Таблица осей текущего контекста (копия): сцены из `using`/`activate` или умолчание."""
+    return dict(_текущие()[0])
+
+
+def matrix():
+    """R — матрица 3×3 (кортеж строк) текущего контекста: вектор масок → вектор либы."""
+    return _текущие()[1]
+
+
+def _пара(scene_or_table):
+    """Сцена (её таблица), таблица-словарь или None (умолчание процесса) → (таблица, R)."""
+    if scene_or_table is None:
+        таблица = dict(_состояние["таблица"])
+    elif isinstance(scene_or_table, dict):
+        таблица = check_axes(scene_or_table)
+    else:
+        from .scene import scene_axes          # сцена → таблица из её контейнера
+        таблица = scene_axes(scene_or_table)
+    return таблица, _матрица(таблица)
+
+
+def prepare(scene_or_table):
+    """Готовая пара (таблица, матрица) сцены — чтобы включать её часто и дёшево
+    (`activate(пара)`)."""
+    return _пара(scene_or_table)
+
+
+def activate(scene_or_table):
+    """Включить таблицу сцены, таблицу-словарь или готовую пару `prepare()` в текущем
+    контексте до следующего `activate`. → токен для `deactivate`."""
+    if isinstance(scene_or_table, tuple) and len(scene_or_table) == 2:
+        if _контекст.get() is scene_or_table:
+            return None
+        return _контекст.set(scene_or_table)
+    return _контекст.set(_пара(scene_or_table))
+
+
+def deactivate(token):
+    """Вернуть контекст, каким он был до `activate`."""
+    if token is not None:
+        _контекст.reset(token)
+
+
+@contextlib.contextmanager
+def using(scene_or_table):
+    """Таблица сцены (или таблица-словарь) на время блока: `with axes.using(scene): …`."""
+    токен = _контекст.set(_пара(scene_or_table))
+    try:
+        yield get_axes()
+    finally:
+        _контекст.reset(токен)
 
 
 def _умножить(M, v):

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "micro3d_masks"
 version = "1.2.0"
-source_repo = "поставка фасада 3D 12.11 (заход 7а)"
+source_repo = "поставка 3D 12.11 вечер (раздел blender, оси — свойство сцены)"
 source_commit = ""
 status = "ready"
 mirrors = []
