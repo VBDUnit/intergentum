@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # external-environment
 """
 Единый файловый интерфейс для либ семейства (microimg, microread, micro3d,

@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """`'%s and %d' % (a, b)` — старое форматирование строк, как в Python (0.11.1).
 
 Модели пишут `%` постоянно; отказ с подсказкой f-строки стоил лишних запусков.
