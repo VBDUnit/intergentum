@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Управляющие лечения (П2 канона): оборвать генерацию, остановить агента, только записать в журнал."""
-from kernel.modules.model import FUNCTION_ASYNC
+from kernel.activities import MessageNotFoundError
+from kernel.modules.model import FUNCTION_ASYNC, FUNCTION_NON_ATOMIC
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
+from modules.loop_guard.detectors.base import StreamTarget
 from modules.loop_guard.treatments.base import INFERENCE, Treatment
 
 ABORT_FUNCTION = 'inference_abort_generation'
+REQUEST_FUNCTION = 'inference_request_generation'
 
 
 class Abort(Treatment):
@@ -23,6 +26,34 @@ class Abort(Treatment):
         if info is None or info.function_class != FUNCTION_ASYNC:
             return                                       # договор инференса другой: оборвать нечем, лечим ленту
         await ctx.kernel_call_module_function_async(INFERENCE, ABORT_FUNCTION, cure.agent_id)
+
+
+class AbortRetry(Treatment):
+    """Перезапуск шага (П2 канона, `ABORT_RETRY`): сорвавшийся ответ убирается целиком, генерация ставится заново
+    (`inference_request_generation`) — с той выборкой, что уже сдвинута шагами такта. Отдельного нового seed нет: seed
+    агентам не задаётся, и каждая генерация и так новая. Вердикт не про поток (ответ уже закончен) — убирать нечего,
+    генерация всё равно ставится: если лента кончается ответом самого агента, инференс сам решит, что генерировать
+    нечего, — для таких такт держит пломбу."""
+    name = 'abort_retry'
+    needs = (INFERENCE,)
+    fallback = 'fill_text_s'
+    badge = 'restart'
+
+    async def apply(self, cure, step):
+        ctx = cure.ctx
+        if not ctx.kernel_module_exists_atomic(INFERENCE):
+            return
+        functions = {info.name: info for info in ctx.kernel_get_module_public_functions_atomic(INFERENCE)}
+        info = functions.get(REQUEST_FUNCTION)
+        if info is None or info.function_class != FUNCTION_NON_ATOMIC:
+            return                                       # договор инференса другой: перезапускать нечем
+        target = cure.verdict.target
+        if isinstance(target, StreamTarget):
+            try:
+                ctx.kernel_remove_message_atomic(cure.agent_id, target.message_id)
+            except MessageNotFoundError:
+                pass                                     # ответа уже нет — убирать нечего
+        ctx.kernel_call_module_function_non_atomic(INFERENCE, REQUEST_FUNCTION, cure.agent_id)
 
 
 class Stop(Treatment):

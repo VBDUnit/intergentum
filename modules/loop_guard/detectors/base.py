@@ -25,8 +25,10 @@ class StreamTarget:
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class FeedTarget:
-    """Прицел лечению в ленте: id своих сообщений-копий (первое вхождение не входит)."""
+    """Прицел лечению в ленте: `message_ids` — свои сообщения-копии (первое вхождение не входит); `covered` — все свои
+    сообщения повтора, первое вхождение тоже (сверлу посильнее: затравка — тоже зараза)."""
     message_ids: tuple = ()
+    covered: tuple = ()
 
 
 def positive(params, key, default):

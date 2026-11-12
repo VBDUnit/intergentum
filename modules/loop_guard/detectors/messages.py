@@ -37,6 +37,7 @@ class MessagesDetector(FeedDetector):
             return None
         covered = entries[len(entries) - repetition.length:]
         copies = tuple(message_id for own, _mark, message_id in covered[repetition.period:] if own)
+        mine = tuple(message_id for own, _mark, message_id in covered if own)
         key = fingerprint('|'.join(mark for _own, mark in repetition.pattern))
         return guardkit.Verdict(self.name, level, self.scope, key=key, period=repetition.period,
-                                repeats=repetition.repeats, target=FeedTarget(copies), source=self.name)
+                                repeats=repetition.repeats, target=FeedTarget(copies, mine), source=self.name)

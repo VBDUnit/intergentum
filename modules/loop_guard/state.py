@@ -23,6 +23,8 @@ INCIDENTS = ConcurrentDict('loop-guard-incidents')
 EPOCH = Atomic(0)
 #: Сквозной номер инцидента (номера с пропусками — не беда: номер выдаётся до решения лестницы).
 SEQUENCE = Atomic(0)
+#: Сколько задач лечения идёт сейчас (выгрузка их не рвёт: дорабатывают, канон §4; стенд ждёт их конца).
+CURING = Atomic(0)
 #: Журнал калибровки: последние записи (П6 канона), ограничен `[log].ring`.
 LOG = ConcurrentQueue('loop-guard-log')
 #: Агент → сколько раз подряд дорогой такт вышел за бюджет (предупреждение — раз на серию).
@@ -30,7 +32,7 @@ OVERBUDGET = ConcurrentDict('loop-guard-overbudget')
 
 
 def reset():
-    global CTX, SETTINGS, POLICIES, TEXTS, SUBSCRIPTIONS, MEMORY, INCIDENTS, EPOCH, LOG, OVERBUDGET, SEQUENCE
+    global CTX, SETTINGS, POLICIES, TEXTS, SUBSCRIPTIONS, MEMORY, INCIDENTS, EPOCH, LOG, OVERBUDGET, SEQUENCE, CURING
     CTX = None
     SETTINGS = None
     POLICIES = {}
@@ -42,3 +44,4 @@ def reset():
     LOG = ConcurrentQueue('loop-guard-log')
     OVERBUDGET = ConcurrentDict('loop-guard-overbudget')
     SEQUENCE = Atomic(0)
+    CURING = Atomic(0)
