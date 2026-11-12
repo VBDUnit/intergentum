@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # ТЗ: модуль обнаружения аномально неактивных активностей (`idle_guard`)
 
 Дата: 12.11. Основа:
