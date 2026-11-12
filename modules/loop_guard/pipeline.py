@@ -5,7 +5,9 @@
 
 - Поток: порция генерации — новая часть поля ответа (`content` / `thinking`). Дешёвый такт на каждой порции
   (литеральный D1, триггер D3), дорогой (подстрочный D2) — по накоплению `[budget].expensive_every_chars` символов или по
-  триггеру. Бюджет: дорогой такт дольше `[budget].max_us_per_chunk` — следующие дорогие такты агента пропускаются до
+  триггеру. Неточные детекторы (D4 словарь, D5 кружение мысли) — только когда поле набрало
+  `[budget].analysis_after_tokens` (решение владельца 12.11), их вердикт — журнал; их подозрение учащает дорогой
+  поиск точного повтора. Бюджет: дорогой такт дольше `[budget].max_us_per_chunk` — следующие дорогие такты агента пропускаются до
   накопления нового окна, WARNING `loop_guard.budget_exceeded` — раз на серию.
 - Лента: законченное сообщение (своё — по концу потока; чужое — по добавлению; ответ тула — по заполнению слота) — в
   кольца памяти агента, дальше ленточные детекторы (D6, D7).
@@ -15,7 +17,7 @@ from kernel.acts import names as act_names
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.notifications import SEVERITY_TRACE, SEVERITY_WARNING
 from modules.loop_guard import cure, detectors, policy, stages, state
-from modules.loop_guard.detectors.base import FEED, STREAM
+from modules.loop_guard.detectors.base import CHARS_PER_TOKEN, FEED, STREAM
 from modules.loop_guard.lib import guardkit
 from modules.loop_guard.memory import Memory, canonical, fingerprint, normalized
 
@@ -29,6 +31,10 @@ STREAM_FIELDS = ('content', 'thinking')
 COUNT_KEY = 'loop_incidents_count'
 #: Микросекунд в секунде — перевод замера бюджета.
 US = 1_000_000
+#: Во сколько раз чаще идёт поиск точного повтора, когда неточный детектор что-то заподозрил (П1: подозрение учащает
+#: проверку). Вчетверо — 128 символов при умолчании 512: поиск по хвосту в 4096 символов ~0,4 мс, на порцию генерации
+#: выходит в пределах бюджета.
+ALERT_SPEEDUP = 4
 
 
 def _value(meta, key):
@@ -74,26 +80,35 @@ def portion(ctx, activity, message):
     if len(text) == start:
         return
     window.seen = len(text)
-    window.since_expensive += len(text) - start
+    added = len(text) - start
     chosen, observe = policy.of(activity)
-    _watch(ctx, agent_id, chosen, chars=len(text) - start)
+    _watch(ctx, agent_id, chosen, chars=added)
     settings = state.SETTINGS
+    analysed = len(text) >= settings.budget.analysis_after_tokens * CHARS_PER_TOKEN
+    every = settings.budget.expensive_every_chars // (ALERT_SPEEDUP if window.alert else 1)
     for name, params in chosen.detectors:
         detector = detectors.REGISTRY[name]
-        if detector.scope != STREAM:
+        if detector.scope != STREAM or field not in detector.fields or (not detector.exact and not analysed):
             continue
+        notes = window.notes.setdefault(name, {})
         if detector.expensive:
-            due = window.since_expensive >= settings.budget.expensive_every_chars or detector.trigger(ctx, text, params)
-            if not due:
+            since = window.since.get(name, 0) + added
+            if since < every and not detector.trigger(ctx, text, params):
+                window.since[name] = since
                 continue
-            window.since_expensive = 0
+            window.since[name] = 0
             began = _clock(ctx)
-            verdict = detector.portion(ctx, text, start, params, message.id, field, settings.window.stream_chars)
+            verdict = detector.portion(ctx, text, start, params, message.id, field, settings.window.stream_chars,
+                                       notes)
             _budget(ctx, agent_id, began)
         else:
-            verdict = detector.portion(ctx, text, start, params, message.id, field, settings.window.stream_chars)
-        if verdict is not None:
-            judge(ctx, agent_id, verdict, chosen, observe)
+            verdict = detector.portion(ctx, text, start, params, message.id, field, settings.window.stream_chars,
+                                       notes)
+        if verdict is None:
+            continue
+        if not detector.exact:
+            window.alert = True                          # подозрение учащает поиск точного повтора (П1)
+        judge(ctx, agent_id, verdict, chosen, observe)
 
 
 def _clock(ctx):
@@ -157,7 +172,7 @@ def judge(ctx, agent_id, verdict, chosen, observe):
         decision = guardkit.decide(incident if found else None, verdict, chosen)
         decisions.append(decision)
         if decision.action == guardkit.OPEN:
-            return True, guardkit.Incident(number, verdict.key).start_tact(0)
+            return True, guardkit.Incident(number, verdict.key, branch=chosen.branch_of(verdict.branch)).start_tact(0)
         if decision.action == guardkit.ESCALATE:
             return True, incident.start_tact(decision.tact)
         return found, incident
@@ -218,4 +233,4 @@ def calibrate(ctx, agent_id, verdict, decision, observe, chosen):
                              f'агент {agent_id.value}: детектор {verdict.detector} ({verdict.source}), уровень '
                              f'{verdict.level_name}, повторов {verdict.repeats}, блок {verdict.period}; решение '
                              f'{what}{decision.action}' + (f', такт {decision.tact + 1}' if decision.tact >= 0 else '')
-                             + f'; политика {chosen.name}')
+                             + f'; политика {chosen.name}' + (f'; {verdict.note}' if verdict.note else ''))

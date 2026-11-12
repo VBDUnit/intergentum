@@ -31,6 +31,7 @@ def on_activity_deleting(payload):
         entry[1].cancel()
     state.LOCKS.try_remove(payload.activity_id)
     state.BANKS.try_remove(payload.activity_id)
+    state.CONTINUE.try_remove(payload.activity_id)
     return None
 
 

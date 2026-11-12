@@ -37,6 +37,12 @@ class Treatment:
         вызова."""
         return all(ctx.kernel_module_exists_atomic(module) for module in self.needs)
 
+    def missing(self, cure):
+        """Чего не хватает лечению здесь и сейчас — строка для журнала; `''` — применимо. По умолчанию — модулей из
+        `needs`; лечение с условиями на агента (умеет ли модель продолжать) дополняет проверку."""
+        absent = [module for module in self.needs if not cure.ctx.kernel_module_exists_atomic(module)]
+        return ', '.join(absent)
+
     async def apply(self, cure, step):
         raise NotImplementedError
 

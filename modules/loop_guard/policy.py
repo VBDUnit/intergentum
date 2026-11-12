@@ -62,7 +62,8 @@ def _build(name, raw, seen=()):
         base = _flat(parent, raw, seen + (name,))
         data = guardkit.merge(base, {key: value for key, value in data.items() if key != 'extends'})
     return guardkit.Policy.from_dict(data, detectors=detectors.checks(), treatments=frozenset(treatments.REGISTRY),
-                                     windows=WINDOWS, drill_levels=DRILL_LEVELS)
+                                     windows=WINDOWS, drill_levels=DRILL_LEVELS,
+                                     branches=detectors.BRANCHES)
 
 
 def _flat(name, raw, seen):

@@ -14,6 +14,8 @@ SETTINGS = None
 POLICIES = {}
 #: Банк текстов: раздел → язык → кортеж строк (`banks/texts.toml`).
 TEXTS = {}
+#: Маркеры размышлений (`banks/markers.toml`, `markers.Markers`).
+MARKERS = None
 SUBSCRIPTIONS = ()
 #: Агент → `memory.Memory` (окна и кольца детекторов).
 MEMORY = ConcurrentDict('loop-guard-memory')
@@ -32,11 +34,12 @@ OVERBUDGET = ConcurrentDict('loop-guard-overbudget')
 
 
 def reset():
-    global CTX, SETTINGS, POLICIES, TEXTS, SUBSCRIPTIONS, MEMORY, INCIDENTS, EPOCH, LOG, OVERBUDGET, SEQUENCE, CURING
+    global CTX, SETTINGS, POLICIES, TEXTS, MARKERS, SUBSCRIPTIONS, MEMORY, INCIDENTS, EPOCH, LOG, OVERBUDGET, SEQUENCE, CURING
     CTX = None
     SETTINGS = None
     POLICIES = {}
     TEXTS = {}
+    MARKERS = None
     SUBSCRIPTIONS = ()
     MEMORY = ConcurrentDict('loop-guard-memory')
     INCIDENTS = ConcurrentDict('loop-guard-incidents')

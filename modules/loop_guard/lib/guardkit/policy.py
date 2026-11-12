@@ -36,19 +36,29 @@ class Policy:
     chronic_after: int = 0      # сколько инцидентов агента делают его хроником (0 — правила нет)
     chronic: tuple = ()         # шаги правила хроника (П2: база агента, а не такт)
     situational: tuple = ()     # шаги при ситуационной петле (рецидив после сверла на потолке)
+    branches: tuple = ()        # пары (имя ветки, такты): своя лестница для своего вида петли (П5)
 
     def detector(self, name):
         """Параметры включённого детектора или `None` — выключен."""
         return dict(self.detectors).get(name)
 
+    def branch_of(self, name):
+        """Ветка, которой политика лечит петлю вида `name`: она сама, если описана, иначе основная (`''`)."""
+        return name if name and name in dict(self.branches) else ''
+
+    def ladder_of(self, branch):
+        """Такты ветки (`''` или неописанная — основная лестница)."""
+        return dict(self.branches).get(branch) or self.ladder
+
     def window(self, name):
         return dict(self.windows)[name]
 
     @classmethod
-    def from_dict(cls, raw, *, detectors, treatments, windows, drill_levels=()):
+    def from_dict(cls, raw, *, detectors, treatments, windows, drill_levels=(), branches=()):
         """`detectors` — имя → `check(params) → params`; `treatments` — допустимые имена лечений; `windows` — имя окна →
         умолчание; `drill_levels` — имена уровней силы сверла от слабого к сильному (потолок политики — один из них,
-        умолчание — самый сильный). Сырые данные — уже слитые с родителем (`merge`)."""
+        умолчание — самый сильный); `branches` — допустимые имена веток лестницы (виды петель, которые называют
+        детекторы вызывающего). Сырые данные — уже слитые с родителем (`merge`)."""
         if not isinstance(raw, dict):
             raise PolicyError('политика: верх файла — словарь')
         meta = _section(raw, 'meta')
@@ -96,8 +106,16 @@ class Policy:
             raise PolicyError('chronic.after_incidents: целое не меньше нуля')
         chronic = _tact('chronic', chronic_raw['steps'], treatments) if chronic_raw.get('steps') else ()
         situational = _tact('situational', raw['situational'], treatments) if raw.get('situational') else ()
+        described = []
+        for branch, ladder_raw in _section(raw, 'branches').items():
+            if branch not in branches:
+                raise PolicyError(f'branches.{branch}: такой ветки нет (есть: {", ".join(sorted(branches)) or "—"})')
+            if not isinstance(ladder_raw, list) or not ladder_raw:
+                raise PolicyError(f'branches.{branch}: лестница — непустой список тактов')
+            described.append((branch, tuple(_tact(f'branches.{branch}[{index}]', tact, treatments)
+                                            for index, tact in enumerate(ladder_raw))))
         return cls(name, str(description), observe, tuple(chosen), tacts, tuple(resolved), max_drill, chronic_after,
-                   chronic, situational)
+                   chronic, situational, tuple(described))
 
 
 def _section(raw, key):

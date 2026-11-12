@@ -6,7 +6,8 @@ from modules.loop_guard.treatments.control import Abort, AbortRetry, LogOnly, St
 from modules.loop_guard.treatments.drill import DrillAll, DrillKeepFirst, DrillTail
 from modules.loop_guard.treatments.fill import FillTextLong, FillTextShort, SuggestPivot
 from modules.loop_guard.treatments.sampling import SamplingShiftBase, SamplingShiftDelta
+from modules.loop_guard.treatments.think import ForceCloseThink
 
 REGISTRY = {treatment.name: treatment for treatment in (
     Abort(), AbortRetry(), DrillKeepFirst(), DrillAll(), DrillTail(), SamplingShiftDelta(), SamplingShiftBase(),
-    FillTextShort(), FillTextLong(), SuggestPivot(), Stop(), LogOnly())}
+    FillTextShort(), FillTextLong(), SuggestPivot(), ForceCloseThink(), Stop(), LogOnly())}

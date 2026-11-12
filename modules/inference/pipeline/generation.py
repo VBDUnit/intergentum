@@ -398,10 +398,12 @@ async def _build_async(ctx, agent_id, regs, provider, model, quirks, info, faile
     не повторяется), `restart` — полуответ прочь, сборка заново."""
     generation = state.SETTINGS.generation
     continuation = generation.retry_policy == POLICY_CONTINUATION
+    _asked, requested = state.CONTINUE.try_remove(agent_id)      # «доделай этот ответ» — на одну сборку
     messages = ctx.kernel_get_feed_snapshot_non_atomic(agent_id).messages
     forms = await _forms_async(ctx, request_builder.in_range(messages), regs, provider, info)
     request, reason, anchor = request_builder.build(ctx, messages, agent_id, provider, model, quirks, info,
-                                                    state.SETTINGS, continuation=continuation, forms=forms)
+                                                    state.SETTINGS, continuation=continuation, forms=forms,
+                                                    requested=requested)
     if reason != request_builder.REASON_CONTINUATION_UNAVAILABLE:
         return request, reason, anchor, messages
     if generation.continuation_fallback == FALLBACK_RESTART:

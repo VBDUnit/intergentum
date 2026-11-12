@@ -22,8 +22,9 @@ def _settings(ctx):
 
 
 def _texts_and_policies(ctx):
-    from modules.loop_guard import policy, texts
+    from modules.loop_guard import markers, policy, texts
     state.TEXTS = texts.load(ctx, FOLDER)
+    state.MARKERS = markers.load(ctx, FOLDER)
     state.POLICIES = policy.load(ctx, FOLDER, state.SETTINGS.policies.default)
 
 
