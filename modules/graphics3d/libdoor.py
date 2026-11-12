@@ -19,8 +19,9 @@ LIBRARY_PLATFORMS = {'windows': 'win', 'darwin': 'darwin', 'linux': 'linux'}
 class BaseHost:
     """Часть двери либы без файлов (контракт `micro3d.core.host`): настройка и платформа."""
 
-    def __init__(self, system):
+    def __init__(self, system, gpu=False):
         self._platform = LIBRARY_PLATFORMS.get(system, 'linux')
+        self._gpu = gpu
 
     def setting(self, name):
         return LIBRARY_SETTINGS.get(name)
@@ -29,11 +30,10 @@ class BaseHost:
         return self._platform
 
     def gpu_allowed(self):
-        """Видеокарту либе НЕ открывать (поставка 12.11, слой «GPU ОС»): либа ходит к ней своим процессом
-        (`gpu/process.py`, `subprocess`) — из воркера пула и из песочницы; пока архитектор не решил, как это ложится на
-        «процессы — только актами», рендерер видеокарты сам уходит на сканлайн (`GpuFallbackWarning`)."""
-        # CANON-QUESTION: процесс GPU либы micro3d (subprocess из воркера пула / песочницы) — разрешить ли и как.
-        return False
+        """Можно ли либе открывать видеокарту (слой «GPU ОС»: свой процесс видеокарты, `gpu/process.py`). Решение
+        владельца 12.11: в воркере пула эффекторов и в воркере песочницы — да (это отдельные процессы; драйвер падает
+        в своём процессе, либа уходит на сканлайн); в процессе системы — нет (`host.door`)."""
+        return self._gpu
 
 
 def install(host_module, fontgate):
@@ -43,4 +43,4 @@ def install(host_module, fontgate):
     if getattr(host_module.get_host(), 'font_gate', False):
         return
     gate = fontgate.os_gate()
-    host_module.set_host(fontgate.MicroimgDoor(gate, BaseHost(None if gate is None else gate.system)))
+    host_module.set_host(fontgate.MicroimgDoor(gate, BaseHost(None if gate is None else gate.system, gpu=True)))

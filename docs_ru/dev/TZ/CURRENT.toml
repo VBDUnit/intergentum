@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # graphics3d: приём поставки 3D 12.11
+area = "modules"                                  # graphics3d: видеокарта в воркерах и песочнице
 tz = "plan/STATUS_graphics3d_2026-11-09.md"
