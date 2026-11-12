@@ -35,11 +35,11 @@
 | milieu_fs | python_scripts | 0.8.1 | поставка TyphonHeavy 0.8.1 (06.11.2026), папка facades/ | ready | да |  |
 | fontgate | safe_shell | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | patchlib | safe_shell | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
-| safeshell | safe_shell | 0.6.0 | поставка SafeShell 0.6.0 (10.11.2026): о машине либа не спрашивает | ready | да |  |
+| safeshell | safe_shell | 0.7.0 | поставка SafeShell 0.7.0 (12.11.2026): исключения из запрета ссылок | ready | да |  |
 | fontgate | typhon_heavy | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | milieu_fs | typhon_heavy | 0.8.1 | поставка TyphonHeavy 0.8.1 (06.11.2026), папка facades/ | ready | да |  |
 | typhon_heavy | typhon_heavy | 0.11.1 | поставка TyphonHeavy 0.11.1 (12.11.2026): подача «это Python, запрещено всё, кроме», генераторные выражения, enumerate(start=), проверка имён аргументов | ready | да |  |
-| typhon_light | typhon_light | 0.6.9 | поставка TyphonLight 0.6.9 (12.11.2026): генераторные выражения, кортеж в скобках как цель цикла, %-форматирование строк, абзац о рекурсии | ready | да |  |
+| typhon_light | typhon_light | 0.6.10 | поставка TyphonLight 0.6.10 (12.11.2026): подача «это Python, запрещено всё, кроме» | ready | да |  |
 | html_to_md | universal_access | 0.5.0 | поставка html_to_md 0.5.0, 06.11 (Result.redirect_url — адрес переадресации) |  | да |  |
 | microaudio | video_audio | 1.4.0 | поставка microaudio 1.4.0 (одно имя, probe → AudioInfo), 05.11; пометка внешней среды у host_default — хозяин | ready | да |  |
 | microimg | video_audio | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |

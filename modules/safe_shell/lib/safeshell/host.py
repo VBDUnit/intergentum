@@ -27,7 +27,7 @@ from .channel import (
     encode,
 )
 from .serial import SerialError
-from .guarded import GuardSetupError, Guarded, build_rules
+from .guarded import GuardSetupError, Guarded, build_rules, link_settings
 from .paths import Style
 from .declaration import Declaration, TeardownReason
 from .host_door import get_host
@@ -592,6 +592,8 @@ class Host:
         fold: bool | None = None,
         limits: Limits | None = None,
         windows: bool | None = None,
+        links: str | None = None,
+        link_exceptions: list[str] | None = None,
     ) -> None:
         """⚠ Правила доступа к файлам ОБЯЗАТЕЛЬНЫ - у хоста или у прогона.
 
@@ -621,6 +623,10 @@ class Host:
         (`HostMethods.path_style`). `fold` - сравнение правил без учёта
         регистра; None - по стилю (на Windows да).
 
+        `links` - режим ссылок: `deny` (умолчание библиотеки), `deny_except`
+        (запрещены, кроме папок `link_exceptions`, и там только на чтение) или
+        `allow`. Список проверяется здесь, при создании.
+
         `door` - дверь хоста (`host_door.HostMethods`) для ЭТОГО хоста. Не
         задана - берётся текущая (`host_door.get_host()`): по умолчанию это
         стандартная библиотека, в системе - дверь, подставленная модулем.
@@ -641,6 +647,10 @@ class Host:
         #: акты хоста; дверь по умолчанию отвечает по ОС процесса сама.
         self.style = Style(windows if windows is not None else bool(self.door.path_style()))
         self.fold = self.style.windows if fold is None else bool(fold)
+        #: Режим ссылок и папки-исключения - нормализованы, проверены сразу.
+        self.links, self.link_exceptions = link_settings(
+            links, link_exceptions, self.style
+        )
         self.unrestricted = unrestricted
         self.rules, self.base = _собрать_доступ(
             rules, base, unrestricted, self.fold, self.style, обязательны=False
@@ -735,7 +745,10 @@ class Host:
         точка = место or база
         if точка is None:
             return self.access
-        return Guarded(self.access, правила, точка, base=база, style=self.style)
+        return Guarded(
+            self.access, правила, точка, base=база, style=self.style,
+            links=self.links, link_exceptions=self.link_exceptions,
+        )
 
     def _доступ_прогона(self, rules, base) -> tuple[Any, str | None]:
         """Правила и база для одного прогона - проверены ДО отправки задачи.

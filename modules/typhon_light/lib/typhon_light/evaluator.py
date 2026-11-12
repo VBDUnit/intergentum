@@ -795,8 +795,8 @@ class Evaluator:
         if замена is not None:
             raise TyphonError(
                 ErrorKind.PYTHON_MISMATCH,
-                "`%s` is not a name here: Python spells it `%s` (capital letter). %s"
-                % (node.id, замена, _ЭТО_НЕ_PYTHON), node.pos, mismatch="literal-case")
+                "name '%s' is not defined: the constant is spelled `%s`"
+                % (node.id, замена), node.pos, mismatch="literal-case")
 
         # Настоящая опечатка: имени нет нигде. Обычная ошибка, не расхождение с Python —
         # такой код неверен и в Python тоже.

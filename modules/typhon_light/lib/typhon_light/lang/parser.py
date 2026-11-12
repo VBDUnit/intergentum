@@ -66,8 +66,8 @@ _ИМЯ_БИТ = 12
 #
 # Текст намеренно не называет механизм ограничения и не говорит, что перед агентом отдельный
 # интерпретатор: только то, что разрешено ровно перечисленное, и где полный список.
-_ЭТО_НЕ_PYTHON = ("Only what is listed in the language prompt is allowed here. Everything "
-                  "else is blocked, including Python features you may remember.")
+_ЭТО_НЕ_PYTHON = ("Only what is listed in your instructions is allowed here; everything else "
+                  "is blocked in this environment.")
 
 # ⚠ ПРИЗНАК РАСХОЖДЕНИЯ рядом с текстом, а не отдельной таблицей: иначе они разъедутся при
 # первой же правке. Признак устойчив — он попадает в чужие журналы, и переименование ломает
@@ -120,9 +120,8 @@ _ABSENT_CONSTRUCTS = {
                 "exception handling is blocked here, and `finally` with it: the run either "
                 "reaches the end or stops with an error"),
     "raise": ("raise",
-              "raising errors is blocked here: only the language itself raises them, and any "
-              "error ends the run at once. To signal a problem, return a value the caller "
-              "can check -- a `none`, a flag, or a text"),
+              "raising errors is blocked here: any error ends the run at once. To signal a "
+              "problem, return a value you can check -- `None`, a flag, or a text"),
     "with": ("with",
              "context managers are blocked here: there is nothing to manage -- no files, no "
              "connections, no external resources of any kind"),
@@ -156,8 +155,7 @@ _ДЕКОРАТОР = ("decorator",
               "value instead")
 
 _ELSE_У_ЦИКЛА = ("loop-else",
-                 "loops have no `else` branch. In Python it runs when the loop finished "
-                 "without `break`; that form is blocked here. Use a flag: set `done = True` "
+                 "`else` after a loop is blocked here. Use a flag: set `done = True` "
                  "before the loop, `done = False` in the `break` branch, and check it with "
                  "`if` afterwards")
 
