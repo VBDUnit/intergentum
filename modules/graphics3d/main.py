@@ -49,12 +49,13 @@ def _assertions(ctx):
 
 
 def _effectors(ctx):
-    from modules.graphics3d.effectors import analyzers, codecs, references, scene, viewer, views
+    from modules.graphics3d.effectors import analyzers, apply, codecs, live, references, scene, viewer, views
     names = []
     for effector in (analyzers.effectors(state.SETTINGS, ctx.kernel_normalize_type_hint_atomic)
                      + codecs.effectors(state.SETTINGS) + views.effectors(state.SETTINGS)
                      + scene.effectors(state.SETTINGS) + references.effectors(state.SETTINGS)
-                     + viewer.effectors(state.SETTINGS)):
+                     + viewer.effectors(state.SETTINGS) + apply.effectors(state.SETTINGS)
+                     + live.effectors(state.SETTINGS)):
         ctx.kernel_register_effector_atomic(effector)
         names.append(effector.name)
     state.EFFECTORS = tuple(names)

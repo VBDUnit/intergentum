@@ -70,7 +70,7 @@ async def video_frame(at, exact, video=None, path='', dest=''):
 
 def _times(times, span, step, limit):
     if (times or '').strip():
-        found = [seconds(item, 'times') for item in times.split(',') if item.strip()]
+        found = [seconds(item.strip(), 'times') for item in times.split(',') if item.strip()]   # края — как у права
     else:
         fragment = _span(span)
         pace = number(step, 'step', 0.1, default=1.0)

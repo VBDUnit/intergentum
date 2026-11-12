@@ -190,6 +190,35 @@ class LoadTest(SkillsStandCase):
         found, _ = answer.message.meta.try_get(AREA_GLOBAL, 'import')
         self.assertFalse(found, 'полка модуля — доверенная: метки import нет')
 
+    async def test_answer_is_the_prose_without_the_grants_block(self):
+        """Арх модуля §4а, v26.182 (решение владельца 05.11): в ответ `load_skill` блок `tool-grants` не идёт — права
+        ложатся в ленту сообщениями-правами, агенту печатается проза. Трасса coral 12.11: блок прав навыка на 316 тысяч
+        знаков уходил агенту текстом и переполнил контекст модели. Прочие блоки кода прозы остаются."""
+        body = 'Write reports.\n\n```python\nprint("example")\n```\n\nThen check them.\n'
+        self.put_skill('writer', skill_text('writer', body=body, grants=WRITE_GRANT))
+        await self.wait_skill('writer')
+        answer = await self.load('writer')
+        self.assertIn('Write reports.', answer.text)
+        self.assertIn('Then check them.', answer.text)
+        self.assertIn('print("example")', answer.text, 'обычный блок кода — часть прозы')
+        for leaked in ('tool-grants', 'tools:', 'str.starts_with', 'prefix: /reports'):
+            self.assertNotIn(leaked, answer.text, 'блок прав в ответ не идёт')
+        self.assertTrue(self.allowed(self.agent_id, 'write_file', {'path': '/reports/a.md', 'text': 'x'}),
+                        'права навыка выданы сообщениями-правами')
+
+    async def test_load_skill_for_sends_the_prose_without_the_grants_block(self):
+        self.put_skill('writer', skill_text('writer', body='Write reports.\n', grants=WRITE_GRANT))
+        await self.wait_skill('writer')
+        pupil = self.agent()
+        await self.tool(self.agent_id, 'load_skill_for', (('activity_id', pupil.value), ('skill', 'writer')))
+        marked = [message for message in self.acts.kernel_get_feed_messages_non_atomic(pupil)
+                  if message.meta.try_get(AREA_GLOBAL, 'skill_name') == (True, 'writer')]
+        taught = [''.join(chunk.text for chunk in message.chunks_non_atomic() if hasattr(chunk, 'text'))
+                  for message in marked]
+        self.assertIn('Write reports.', ''.join(taught))
+        self.assertTrue(taught, 'методичка дошла до ученика')
+        self.assertFalse(any('tool-grants' in text or 'prefix: /reports' in text for text in taught), taught)
+
     async def test_includes_out_of_the_skill_folder_are_not_read(self):
         self.allow_loud(INCLUDE_OUTSIDE)
         secret = os.path.join(os.path.dirname(self.shelf), 'secret.md')
@@ -551,6 +580,14 @@ class AuthoringTest(SkillsStandCase):
         self.assertIn('No problems found', answer)
         self.assertIn('.skills', answer, 'на полку кладёт человек — ответ говорит об этом')
         self.assertIsNone(self.catalog().find('wash-cats'), 'черновик на полку не попадает')
+
+    async def test_body_lines_are_counted_without_the_grants_block(self):
+        """Арх модуля §4а, v26.182: предел строк тела у `check_skill` — по прозе без блока прав (блок большого
+        модуля — тысячи строк генератора, прозы — десятки)."""
+        many = WRITE_GRANT + 'deny:\n' + ''.join(f'  - tool_{index}\n' for index in range(600))
+        folder = self.draft('wash-cats', skill_text('wash-cats', grants=many))
+        answer = await self.check(folder)
+        self.assertNotIn('the body has', answer, answer)
 
     async def test_skill_file_path_is_accepted_too(self):
         folder = self.draft('wash-cats', skill_text('wash-cats'))

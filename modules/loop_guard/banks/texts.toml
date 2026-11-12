@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Тексты модуля защиты от зацикливаний. Шаблон — варианты рендерера `{a|b|c}`: однотипный текст в ленте сам затягивает
+# модель в повтор, поэтому формулировок много (П2 канона, антидубль). Языки — по kernel_language; нет языка — en.
+# Пломбы — только внешний факт и прямая инструкция (банк спеки §4), без «ты сломался».
+
+# Короткая пломба (FILL_TEXT_S, ~40–80 токенов).
+[heal_short]
+en = [
+  "{Your last answer|The previous reply} {started repeating the same text|got stuck repeating one passage} {over and over|again and again}. {The repeated part was removed|The repetition has been cut out}. {Do not write it again|Do not repeat that passage}: {take the next concrete step|move on to the next step} {of the task|toward the goal}, {or call finish_task if the work is done|or finish the task with finish_task if it is complete}.",
+  "{A loop was detected|Repetition was detected} in your output: {the same text kept coming back|one passage was being written again and again}. {It has been removed|That part is gone}. {Continue from where the useful part ended|Pick up right after the last useful sentence}, {say something new|write something different}, {and keep it short|briefly}.",
+  "{Stop|Hold on}: you {were writing|kept producing} the same {words|passage} {in a loop|repeatedly}. {The duplicates were cut|The copies were removed}. {Decide on one next action|Choose a single next action} and {do it now|do it}, {without repeating earlier text|in fresh words}.",
+]
+ru = [
+  "{Твой прошлый ответ|Прошлый ответ} {начал повторять один и тот же текст|застрял на одном куске текста} {снова и снова|раз за разом}. {Повтор вырезан|Повторяющаяся часть убрана}. {Не пиши его снова|Не повторяй этот кусок}: {сделай следующий конкретный шаг|переходи к следующему шагу} {задачи|к цели}, {а если работа сделана — вызови finish_task|или заверши задачу через finish_task, если всё готово}.",
+  "{В ответе обнаружено зацикливание|Обнаружен повтор}: {один и тот же текст возвращался|один кусок писался снова и снова}. {Он убран|Эта часть удалена}. {Продолжай с места, где кончилась полезная часть|Продолжи сразу после последнего полезного предложения}, {скажи что-то новое|напиши другое}, {коротко|кратко}.",
+  "{Стоп|Остановись}: ты {писал|выдавал} одни и те же {слова|куски} {по кругу|раз за разом}. {Копии вырезаны|Повторы убраны}. {Выбери одно следующее действие|Реши, какое действие следующее} и {сделай его|выполни его}, {не повторяя прежний текст|новыми словами}.",
+]
+
+# Подпись говорящего для инференса (inference.from): кто положил пломбу.
+[from]
+en = "loop guard"
+ru = "страж зацикливаний"
+
+# Подписи стадий для окна (loop_guard.stage.caption) — мемные строки дописываются сюда, без правки кода.
+[caption_looping]
+en = ["{The agent is stuck in a loop|The agent caught a loop|Looping detected}"]
+ru = ["{Агент зациклился|Агент поймал петлю|Агента переклинило}"]
+
+[caption_treating]
+en = ["{Treating the agent|Doctor is on the way|Prescribed: anti-loop pills}"]
+ru = ["{Лечим агента|Доктор выписал антишиз|Держи, тебе нужнее}"]
+
+[caption_healed]
+en = ["{The agent is fine again|Discharged healthy|Back to work}"]
+ru = ["{Агент пришёл в себя|Выписан здоровым|Снова в строю}"]
+
+[caption_stopped]
+en = ["{The agent was taken away|Ambulance took the agent|Off to ward No. 47}"]
+ru = ["{Агента увезли|Скорая забрала агента|В палату №47}"]
+
+# Длинная пломба (FILL_TEXT_L): вступление, разнородный балласт (разнородное держит лучше монотонного — спека §4),
+# замыкание. Балласт — не задача и не инструкция: обрывки из разных миров, чтобы сорвать привычку к повтору.
+[ballast_intro]
+en = ["{Below is some unrelated text|What follows is unrelated material}: {it is here only to reset your attention|it only breaks the repeating pattern}. {Do not answer it|Ignore its content}."]
+ru = ["{Ниже — не относящийся к задаче текст|Дальше — посторонний текст}: {он здесь только чтобы сбить повтор|он только разрывает повторяющийся узор}. {Не отвечай на него|Его содержание не важно}."]
+
+[ballast_outro]
+en = ["{End of the unrelated text.|That is all of the unrelated part.} {Now return to your task|Go back to the task} {and take one new step|with one fresh step}."]
+ru = ["{Конец постороннего текста.|Посторонняя часть закончилась.} {Вернись к задаче|Возвращайся к задаче} {и сделай один новый шаг|и сделай следующий шаг по-новому}."]
+
+[ballast]
+en = [
+  "A recipe for buckwheat porridge: rinse one cup of groats, toast them dry in a pan for three minutes, pour in two cups of boiling water with a pinch of salt, cover and simmer on low heat for fifteen minutes, then leave it wrapped in a towel for ten more. Butter goes in at the end.",
+  "The Fibonacci numbers start 1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144. The ratio of neighbours tends to about 1.618, the golden ratio, which also appears in the spiral of a sunflower head and the shell of a nautilus.",
+  "Weather note: a cold front is a boundary where colder air pushes under warmer air. It usually brings a sharp drop in temperature, a shift of wind direction, a short band of heavy rain or snow, and then clearer, drier air behind it.",
+  "Chess opening, the Italian Game: 1. e4 e5 2. Nf3 Nc6 3. Bc4. White develops quickly and aims the bishop at f7, the weakest square in Black's camp at the start. A common reply is 3... Bc5, mirroring the idea.",
+  "The old lighthouse keeper wrote in his log every evening at nine: wind, sea, visibility, ships seen. On the night of the storm he wrote only three words, 'lamp kept burning', and went back up the spiral stairs.",
+  "Morse code: A is dot dash, E is a single dot, T is a single dash, S is three dots, O is three dashes. SOS was chosen not for its meaning but because it is easy to send and hard to mistake.",
+  "A small table of boiling points at sea level: water 100 °C, ethanol about 78 °C, acetone about 56 °C, liquid nitrogen about −196 °C. Higher up a mountain water boils earlier, near 70 °C on the top of Everest.",
+  "In 1992, on a quiet September morning, a cat named Pixel learned to open the kitchen cupboard by hooking the handle with one paw. By the fifth of the month the whole family had moved the treats to a higher shelf.",
+  "The rule of thirds in photography: divide the frame with two horizontal and two vertical lines and place the subject on one of the four crossings. The horizon usually sits on the upper or the lower line, not in the middle.",
+  "Bees communicate the direction of flowers with a waggle dance: the angle of the straight run relative to vertical matches the angle between the sun and the food source, and the length of the run tells the distance.",
+  "How to tie a bowline: make a small loop in the standing part, pass the free end up through it, around behind the standing part, and back down through the loop. The rabbit comes out of the hole, goes round the tree and back into the hole. It does not slip and is easy to untie.",
+  "Train timetable, platform 4: the 08:15 regional stops at every station; the 08:40 express skips the three villages and arrives eleven minutes earlier; on Sundays the first train leaves at 09:05 and the buffet car is closed.",
+  "A haiku about autumn: the maple lets go / one red hand after another / waving at the creek.",
+  "Prime numbers below fifty: 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47. Every even number above two is believed to be a sum of two primes; nobody has proved it yet, though it has been checked far beyond any practical size.",
+  "Packing list for a two-day hike: water filter, two litres of water, a warm layer, rain shell, headlamp with spare batteries, map and compass, first-aid kit, trail snacks, a lightweight stove, a pot, matches in a waterproof bag, and a small trowel.",
+  "The octopus has three hearts and blue blood; two hearts pump blood through the gills and one through the rest of the body. Most of its neurons sit in the arms, which can taste what they touch.",
+  "Notes on watering houseplants: most of them suffer more from too much water than too little. Water when the top two centimetres of soil are dry, drain the saucer after half an hour, and water less in winter when growth slows down.",
+  "Musical intervals: a fifth is seven semitones, for example C up to G; a fourth is five semitones, C up to F; an octave is twelve. Tuning a guitar by fourths, with one major third between the G and B strings, makes chord shapes easy to move.",
+]
+
+# Ситуационная петля (suggest_pivot): рецидив после сверла на потолке — сменить подход, не повторять попытку.
+[pivot]
+en = [
+  "{You keep running into the same wall|The same attempt keeps failing}: {repeating it will not help|trying it again the same way will not work}. {Change the approach|Try a different way}: {use another tool or another source|split the task into a smaller step}, {ask whoever gave you the task|ask a clarifying question}, {or finish with what you have and say what is missing|or call finish_task with the partial result and an honest note on what failed}.",
+]
+ru = [
+  "{Ты упираешься в одну и ту же стену|Одна и та же попытка не удаётся}: {повторять её бесполезно|повтор тем же способом не сработает}. {Смени подход|Попробуй по-другому}: {другой инструмент или другой источник|разбей задачу на шаг поменьше}, {спроси того, кто дал задачу|задай уточняющий вопрос}, {или заверши с тем, что есть, и скажи, чего не хватило|или вызови finish_task с частичным итогом и честно напиши, что не вышло}.",
+]

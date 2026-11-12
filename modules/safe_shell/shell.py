@@ -60,12 +60,20 @@ def working_dir():
     return value if state.CTX.kernel_is_absolute_path_atomic(value) else None   # `C:/…` и `//сервер/…` — тоже
 
 
+def path_style():
+    """Стиль путей прогона — стиль хоста модуля (`Host.style`: Windows по ОС машины, акт `sys.platform`). Одна правда
+    с хостом: правила, место прогона и папку шрифтов модуль приводит к виду тем же стилем, каким хост потом сверяет
+    пути команд. По умолчанию библиотеки (POSIX) путь Windows `C:\\Users\\…` становился `/C:\\Users\\…`, и
+    хост отвергал набор правил (трасса hymn 12.11: `run_shell_command` на Windows не работал ни с одним путём)."""
+    return state.HOST.style
+
+
 def font_rule(declared):
     """Правило папки шрифтов ОС «только чтение» (`[]` — папка этой ОС неизвестна или агент объявил тот же путь сам)."""
     gate = state.FONTS
     if gate is None:
         return []
-    root = normalize(gate.root, '/')
+    root = normalize(gate.root, '/', path_style())
     if root is None or any(path == root for path, _mode in declared):
         return []
     return [(root, FONTS_MODE)]
@@ -102,17 +110,17 @@ def rules_for(paths_text):
             if base_dir is None:
                 raise PathsError(line=line)
             path = base_dir.rstrip('/') + '/' + path
-        normalized = normalize(path, '/')
+        normalized = normalize(path, '/', path_style())
         if normalized is None:
             raise PathsError(line=line)     # не сводится к пути: «/» на его месте открыл бы всю файловую систему
         declared.append((normalized, MODES[mode]))
     check_declared(declared, dict(VIRTUAL_RULES))
     rules = list(VIRTUAL_RULES) + font_rule(declared) + declared
     try:
-        built = build_rules(rules)
+        built = build_rules(rules, style=path_style())
     except GuardSetupError as error:
         raise PathsError(reason=str(error)) from None
-    place = normalize(base_dir, '/') if base_dir else None
+    place = normalize(base_dir, '/', path_style()) if base_dir else None
     if place is None or built.набор.resolve(place) in CLOSED:
         place = TEMP
     return rules, place

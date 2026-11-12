@@ -53,6 +53,15 @@ sketch_tolerance = 0.0001
 #@ title = { ru = "Сторона тестового рендера, пикселей", en = "Test render side, pixels" }
 #@ default = 800
 max_size = 800
+#@ title = { ru = "Ракурсы тестового рендера", en = "Test render angles" }
+#@ help = { ru = "Какие виды снимает тестовый рендер, если ракурс не назван: несколько — один коллаж с подписями видов. Агент может попросить свои виды, все 6 сторон (sides) или 6 сторон и 8 углов (sides_and_corners).", en = "Which views the test render shoots when no angle is named: several make one collage with view labels. The agent may ask for its own views, all 6 sides (sides) or 6 sides and 8 corners (sides_and_corners)." }
+#@ type = "list"
+#@ default = ["front", "right", "top", "iso"]
+views = ["front", "right", "top", "iso"]
+#@ title = { ru = "Аппаратное ускорение", en = "Hardware acceleration" }
+#@ help = { ru = "Тестовый рендер на видеокарте (быстро); нет видеокарты или драйвер сбоит — сам переходит на сканлайн. Выключено — сразу сканлайн. Агент может выбрать сам аргументом hardware.", en = "The test render on the graphics card (fast); with no card or a failing driver it falls back to scanline by itself. Off — scanline at once. The agent may choose with the hardware argument." }
+#@ default = true
+hardware = true
 
 [views]
 #@ title = { ru = "Сторона одного вида, пикселей", en = "Side of one view, pixels" }
@@ -75,9 +84,9 @@ rows = 30
 
 [render]
 #@ title = { ru = "Движок финального рендера", en = "Final render engine" }
-#@ help = { ru = "WORKBENCH — проекция (секунды); RAYCAST — рейкаст; EEVEE — зеркала и стекло; CYCLES — трассировка путей (минуты); PROGRESSIVE — проходами.", en = "WORKBENCH — projection (seconds); RAYCAST — ray casting; EEVEE — mirrors and glass; CYCLES — path tracing (minutes); PROGRESSIVE — in passes." }
+#@ help = { ru = "WORKBENCH — сканлайн (секунды); RAYCAST — рейкаст; RAYTRACE — трассировка лучей; EEVEE — видеокарта (без неё — сканлайн); CYCLES — трассировка путей (минуты); PROGRESSIVE — трассировка путей проходами (кадр камерой).", en = "WORKBENCH — scanline (seconds); RAYCAST — ray casting; RAYTRACE — ray tracing; EEVEE — the graphics card (without one — scanline); CYCLES — path tracing (minutes); PROGRESSIVE — path tracing in passes (a camera frame)." }
 #@ type = "choice"
-#@ options = ["WORKBENCH", "RAYCAST", "EEVEE", "CYCLES", "PROGRESSIVE"]
+#@ options = ["WORKBENCH", "RAYCAST", "RAYTRACE", "EEVEE", "CYCLES", "PROGRESSIVE"]
 #@ default = "WORKBENCH"
 engine = "WORKBENCH"
 #@ title = { ru = "Ширина кадра, пикселей", en = "Frame width, pixels" }

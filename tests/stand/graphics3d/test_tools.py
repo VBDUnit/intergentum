@@ -92,7 +92,7 @@ class ToolsStand(_ToolCalls):
 
     async def test_screenshot_levels_and_views(self):
         self.attach('desk', self.m3d.encode_m3d(self.scene()))
-        text, (frame,) = await self.answer('get_viewport_screenshot', scene='desk.m3d', level='object', view='top',
+        text, (frame,) = await self.answer('get_viewport_screenshot', scene='desk.m3d', level='object', views='top',
                                            max_size='96')
         found, manifest = frame.meta.find_visible('graphics3d.manifest')
         nodes = {entry['node'] for entry in manifest.values()}
@@ -100,6 +100,27 @@ class ToolsStand(_ToolCalls):
         self.assertIn('top', text)
         text, (frame,) = await self.answer('get_viewport_screenshot', scene='desk.m3d', level='MATERIAL',
                                            max_size='96')
+        self.assertEqual(frame.type_hint, 'image/bgra8')
+
+    async def test_screenshot_collage_plain_quality_and_the_engine(self):
+        """Решения владельца 12.11: коллаж нескольких ракурсов (по умолчанию 4 вида), разметка вкл/выкл, видеокарта
+        или сканлайн; видеокарты на стенде нет — либа сама переходит на сканлайн и говорит это предупреждением."""
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        text, (frame,) = await self.answer('get_viewport_screenshot', scene='desk.m3d', max_size='128',
+                                           hardware='false')
+        self.assertIn('scanline', text)
+        self.assertIn('default views', text)
+        single = await self.answer('get_viewport_screenshot', scene='desk.m3d', views='top', max_size='128',
+                                   hardware='false')
+        found, width = frame.meta.find_visible('image.width')
+        found_single, width_single = single[1][0].meta.find_visible('image.width')
+        if found and found_single:
+            self.assertGreaterEqual(width, width_single, 'коллаж 2×2 — не уже одного вида')
+        text, (frame,) = await self.answer('get_viewport_screenshot', scene='desk.m3d', max_size='128',
+                                           views='sides', markup='false', hardware='true')
+        self.assertIn('normal quality', text)
+        self.assertIn('graphics card', text)
+        self.assertNotIn('In the picture', text, 'без разметки — без легенды граней')
         self.assertEqual(frame.type_hint, 'image/bgra8')
 
     async def test_screenshot_of_a_foreign_format_and_a_file_path(self):
@@ -143,8 +164,9 @@ class ToolsStand(_ToolCalls):
         cases = (({'scene': 'missing.m3d'}, 'missing.m3d'),
                  ({'scene': 'notes.txt'}, 'not a 3D scene'),
                  ({'scene': 'desk.m3d', 'level': 'shiny'}, 'level'),
-                 ({'scene': 'desk.m3d', 'view': 'sideways'}, 'view'),
-                 ({'scene': 'desk.m3d', 'view': 'top', 'camera': 'c'}, 'not both'),
+                 ({'scene': 'desk.m3d', 'views': 'sideways'}, 'sideways'),
+                 ({'scene': 'desk.m3d', 'views': 'top', 'camera': 'c'}, 'not both'),
+                 ({'scene': 'desk.m3d', 'markup': 'maybe'}, 'markup'),
                  ({'scene': 'desk.m3d', 'max_size': '5'}, 'max_size'),
                  ({'scene': '/no/such/file.m3d'}, '/no/such/file.m3d'))
         for arguments, expected in cases:
@@ -165,6 +187,88 @@ class ToolsStand(_ToolCalls):
         text, chunks = await self.answer('get_viewport_screenshot', scene='broken.m3d', max_size='96')
         self.assertEqual(chunks, ())
         self.assertIn('does not read', text)
+        self.assert_no_warnings(self.kernel)
+
+    # --- render_scene ---
+
+    async def test_render_scene_with_a_camera_and_engines(self):
+        scene = self.scene()
+        with scene.edit():
+            scene.add_camera(name='front_cam', translation=(0, 0.5, 6))
+        self.attach('desk', self.m3d.encode_m3d(scene))
+        for engine in ('WORKBENCH', 'RAYCAST', 'CYCLES'):
+            with self.subTest(engine=engine):
+                text, (frame,) = await self.answer('render_scene', scene='desk.m3d', engine=engine.lower(),
+                                                   resolution_x='64', resolution_y='48', camera='front_cam')
+                self.assertEqual(frame.type_hint, 'image/png')
+                self.assertTrue(frame.visible_name.startswith('desk_render'), frame.visible_name)
+                found, info = frame.meta.find_visible('graphics3d.render_progress')
+                self.assertEqual((info['width_px'], info['height_px'], info['final']), (64, 48, True))
+                self.assertIn(engine, text)
+                self.assertFalse(frame.meta.find_visible('graphics3d.manifest')[1], 'финал — без разметки')
+
+    async def test_render_scene_shows_its_progress_in_one_message_of_its_feed(self):
+        scene = self.scene()
+        with scene.edit():
+            scene.add_camera(name='front_cam', translation=(0, 0.5, 6))
+        self.attach('desk', self.m3d.encode_m3d(scene))
+        feed = await self.call('render_scene', scene='desk.m3d', engine='raycast', resolution_x='96',
+                               resolution_y='72', camera='front_cam')
+        progress_of = lambda message: {key.name: value for key, value in message.meta}.get('graphics3d.render_progress')
+        shown = [message for message in feed if progress_of(message) is not None]
+        self.assertEqual(len(shown), 1, 'ход рендера — одно сообщение, переписываемое кадрами')
+        (picture,) = shown[0].chunks
+        self.assertEqual(picture.type_hint, 'image/png')
+        progress = progress_of(shown[0])
+        self.assertFalse(progress['final'])
+        self.assertEqual((progress['width_px'], progress['height_px']), (96, 72))
+        self.assertEqual(progress['unit'], 'tiles')
+        self.assertTrue(all(len(box) == 4 for box in progress['active']), progress)
+        self.assertEqual(feed[-1].chunks[-1].type_hint, 'image/png', 'итог — последним сообщением')
+
+    async def test_render_scene_progressive_goes_by_passes(self):
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        feed = await self.call('render_scene', scene='desk.m3d', engine='PROGRESSIVE', samples='3',
+                               resolution_x='48', resolution_y='32')
+        progress_of = lambda message: {key.name: value for key, value in message.meta}.get('graphics3d.render_progress')
+        shown = [progress_of(message) for message in feed if progress_of(message) is not None]
+        self.assertEqual(shown[0]['unit'], 'passes', shown)
+        self.assertEqual(feed[-1].chunks[-1].type_hint, 'image/png')
+        text, chunks = await self.answer('render_scene', scene='desk.m3d', engine='PROGRESSIVE', views='top')
+        self.assertEqual(chunks, ())
+        self.assertIn('one camera frame', text)
+
+    async def test_render_ascii_views_camera_and_refusals(self):
+        scene = self.scene()
+        with scene.edit():
+            scene.add_camera(name='front_cam', translation=(0, 0.5, 6))
+        self.attach('desk', self.m3d.encode_m3d(scene))
+        text, chunks = await self.answer('render_ascii', scene='desk.m3d', views='top, front', cols='30', rows='12')
+        self.assertEqual(chunks, ())
+        self.assertIn('[top]', text)
+        self.assertIn('[front]', text)
+        text = (await self.answer('render_ascii', scene='desk.m3d', camera='front_cam', mode='block', cols='30',
+                                  rows='12'))[0]
+        self.assertIn('[camera front_cam]', text)
+        self.assertGreater(len(set(text.split('[camera front_cam]')[1].strip())), 2, 'кадр не пустой')
+        for arguments, expected in (({'mode': 'sparkle'}, 'mode'), ({'cols': '5'}, 'cols'), ({'ramp': 'x'}, 'ramp')):
+            with self.subTest(arguments=arguments):
+                text, chunks = await self.answer('render_ascii', scene='desk.m3d', **arguments)
+                self.assertIn(expected, text)
+        self.assert_no_warnings(self.kernel)
+
+    async def test_render_scene_collage_and_refusals(self):
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        text, (frame,) = await self.answer('render_scene', scene='desk.m3d', views='top, iso', resolution_x='128',
+                                           resolution_y='64')
+        self.assertIn('top, iso', text)
+        cases = (({'engine': 'blender_internal'}, 'engine'), ({'resolution_x': '9'}, 'resolution_x'),
+                 ({'samples': '100'}, 'samples'), ({'views': 'top', 'camera': 'c'}, 'not both'))
+        for arguments, expected in cases:
+            with self.subTest(arguments=arguments):
+                text, chunks = await self.answer('render_scene', scene='desk.m3d', **arguments)
+                self.assertEqual(chunks, ())
+                self.assertIn(expected, text)
         self.assert_no_warnings(self.kernel)
 
     async def test_tools_are_registered_as_canon_says(self):

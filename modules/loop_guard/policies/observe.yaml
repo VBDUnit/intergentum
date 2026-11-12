@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Только смотреть (ТЗ TZ_loop_guard_12_11 §0): детекторы как у balanced, лечения нет — журнал калибровки пишет, что
+# было бы сделано. Агенту — метой loop_guard.policy = observe; всем — настройкой [mode].observe.
+
+extends: balanced
+
+meta:
+  name: observe
+  description: Detect as balanced, treat nothing, log what would have been done
+
+observe: true

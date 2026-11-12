@@ -9,7 +9,7 @@ from kernel.entities.meta import AREA_GLOBAL
 from modules.inference import state
 from modules.inference.agents import regulations
 from modules.inference.metrics import bank
-from modules.inference.pipeline import stop
+from modules.inference.pipeline import gate, stop
 from modules.inference.pipeline.gate import DISABLE_KEY
 from modules.inference.providers import knowledge, selection
 
@@ -103,6 +103,20 @@ async def inference_abort_generation(activity_id):
     return await stop.abort(activity_id)
 
 
+def inference_request_generation(activity_id):
+    """Запустить генерацию агента, как будто в ленту пришла чужая реплика (решение владельца 12.11: остановить есть —
+    запустить открыть; стык loop_guard — перезапуск шага без пломбы, регулировка агента генерацию не будит). Тот же путь,
+    что у нового сообщения: гейт, замок, задача; на паузе мира — после снятия. → `True` — генерация поставлена;
+    `False` — не нужна (выключен, незаполненный слот) или уже идёт (повтор не взводится: идущая и так видит ленту).
+    Ответ за моделью и лентой: если лента кончается ответом самого агента, генерировать нечего — задача так и решит."""
+    agent_activity(activity_id)
+    ctx = state.CTX
+    if state.LOCKS.contains(activity_id) or not gate.wants_generation(ctx, activity_id):
+        return False
+    gate.consider(ctx, activity_id)
+    return True
+
+
 def inference_get_provider_budget_info(provider):
     """Бюджет и квоты поставщика (стык budget_control): остатки лимитов из заголовков, остывание; квоты и окна
     подписки — что известно из настроек провайдера."""
@@ -189,6 +203,9 @@ FUNCTIONS = (
     ('inference_can_serve', inference_can_serve,
      'может ли инференс обслужить агента: (true, None) либо (false, причина) — не агент, disable, провайдер не '
      'выбран, провайдер остывает после 429', 'non_atomic'),
+    ('inference_request_generation', inference_request_generation,
+     'запустить генерацию агента, как от новой чужой реплики в ленте: true — поставлена (на паузе мира — после '
+     'снятия), false — не нужна или уже идёт', 'non_atomic'),
     ('inference_abort_generation', inference_abort_generation,
      'вежливо прервать идущую генерацию агента: полученное остаётся с пометкой interrupted, повторов нет; true — '
      'генерация была и прервана, false — генерации не было', 'async'),

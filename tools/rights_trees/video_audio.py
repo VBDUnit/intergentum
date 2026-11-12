@@ -159,48 +159,11 @@ def decimal(low, high, signed=False):
                 node('str.as_number', inner=node('num.is_finite_in_range', min=low, max=high)))
 
 
-def _number(low, high):
-    return node('str.as_number', inner=node('num.is_finite_in_range', min=low, max=high))
-
-
-def _within(max_seconds):
-    """Время часами-минутами-секундами не позже `max_seconds`: сравнение по частям, как у слов в словаре (часы, потом
-    минуты, потом секунды); нет части часов — часы ноль."""
-    top_h, rest = divmod(max_seconds, 3600)
-    top_m, top_s = divmod(rest, 60)
-
-    def hours(low, high):
-        branches = [parts_at_most(':', 2)] if low <= 0 <= high else []
-        return any_(*branches, nth(':', 3, _number(low, high), from_end=True))
-
-    def minutes(low, high):
-        return nth(':', 2, _number(low, high), from_end=True)
-
-    last = [minutes(0, top_m - 1)] if top_m >= 1 else []
-    last.append(all_(minutes(top_m, top_m), nth(':', 1, _number(0, top_s), from_end=True)))
-    options = [hours(0, top_h - 1)] if top_h >= 1 else []
-    options.append(all_(hours(top_h, top_h), any_(*last)))
-    return any_(*options)
-
-
-def clock(max_seconds):
-    """`мм:сс[.доли]` или `ч:мм:сс[.доли]` — как разбирает тело (`tools/common.py::seconds`, `_CLOCK`): минуты и
-    секунды — одна-две цифры до 59, доли — цифры после точки, часы — одна-две цифры; всё время — не позже
-    `max_seconds`."""
-    seconds_part = all_(length(1, 9), chars(DIGITS + '.'), parts_at_most('.', 2),
-                        nth('.', 1, all_(length(1, 2), chars(DIGITS))),
-                        any_(node('str.contains_none_of_chars', chars='.'), nth('.', 2, all_(length(1, 6), chars(DIGITS)))),
-                        _number(0, 59.999999))
-    two_digits = all_(length(1, 2), chars(DIGITS), _number(0, 59))
-    hours = all_(length(1, 2), chars(DIGITS))
-    return all_(length(3, 16), chars(DIGITS + '.:'), parts_at_least(':', 2), parts_at_most(':', 3),
-                nth(':', 1, seconds_part, from_end=True), nth(':', 2, two_digits, from_end=True),
-                any_(parts_at_most(':', 2), nth(':', 3, hours, from_end=True)), _within(max_seconds))
-
-
 def time(max_seconds):
-    """Время: секунды числом или часами-минутами-секундами (тело принимает обе формы)."""
-    return any_(decimal(0, max_seconds), clock(max_seconds))
+    """Время: секунды числом или часами-минутами-секундами — утверждением модуля `video_audio.time_in_range` (его разбор —
+    тот же, что у тела тула). Прежде здесь разбор строки расписывался примитивами — ~200 строк YAML на поле, две трети
+    блока прав навыка `video-audio-basics` (трасса coral 12.11)."""
+    return node('video_audio.time_in_range', min=0, max=max_seconds)
 
 
 def times_list(max_seconds, count):
@@ -219,9 +182,11 @@ INVISIBLE = (''.join(chr(code) for code in range(0x20)) + '\x7f\x85\xa0 ' + ''
 WHERE = any_(node('path.inside', dir='{{global.working_dir}}'), node('path.on_virtual'))
 
 
-def path_form(invisible=INVISIBLE):
-    return [length(1, L.PATH_LENGTH), node('str.contains_none_of_chars', chars=invisible),
-            not_(node('str.starts_with', prefix=' ')), not_(node('str.ends_with', suffix=' '))]
+def path_form():
+    """Форма строки пути — одно утверждение модуля файлов `path.is_plain_text` (длина, без управляющих и невидимых
+    символов того же набора `INVISIBLE`, без пробела по краям; набор — в коде утверждения, а не копией в каждом праве:
+    трасса coral 12.11)."""
+    return [node('path.is_plain_text', max_length=L.PATH_LENGTH)]
 
 
 #: Путь входного файла: рабочая папка или виртуальный носитель (точки лент `/mnt/feed`, `/mnt/temp`, `/mnt/results`).
@@ -248,14 +213,11 @@ def dest(extensions):
 
 
 def _audio_one(seconds, total, flac, lossy):
-    """Один звук: бинарный, звук по байтам; длительность по шапке до `seconds`. Где длительность синхронно по шапке
-    4 КиБ не узнать (обложка в ID3 у mp3, отступ и картинка в метаданных FLAC длиннее шапки — утверждение падает, и
-    узел `bool.at_least_n` решает другими ветками), — вес: FLAC — до `flac`, сжатый с потерями — до `lossy` байт. У WAV
-    шапка с размером данных — в первых байтах: его длительность узнаётся всегда."""
-    return all_(node('chunk.is_binary_with_size_in_range', min=1, max=total), node('audio.is_content'),
-                any_(node('audio.duration', inner=node('num.is_finite_in_range', min=0, max=seconds * 1000)),
-                     all_(node('audio.is_flac'), node('chunk.size_in_range', min=1, max=flac)),
-                     all_(node('audio.is_encoded', lossy='lossy'), node('chunk.size_in_range', min=1, max=lossy))))
+    """Один звук в пределах тула — одно утверждение модуля `audio.within_limits` (бинарный, звук по байтам, вес до
+    `total`; длительность по шапке до `seconds`, а где её синхронно по шапке не узнать — вес FLAC до `flac`, сжатого с
+    потерями до `lossy`). Прежде здесь было дерево из восьми узлов в каждом аудио-аргументе (трасса coral 12.11)."""
+    return node('audio.within_limits', max_seconds=seconds, max_bytes=total, max_flac_bytes=flac,
+                max_lossy_bytes=lossy)
 
 
 AUDIO = node('chunk.each_asserts', min=1, max=1,

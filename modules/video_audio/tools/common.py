@@ -12,10 +12,9 @@
 исключением (навык tools §15): исключение остаётся для поломки самого тула."""
 import functools
 import math
-import re
 
 from kernel.multimodal import EffectorExecutionError, EffectorRouteError, SyncAttemptRefusedError
-from modules.video_audio import formats, state, texts
+from modules.video_audio import formats, moment, state, texts
 from modules.video_audio.effectors.common import head_of
 
 GROUP_AUDIO = 'audio'
@@ -41,7 +40,6 @@ _BROKEN = ('MalformedError', 'ContainerError', 'UnsupportedError', 'DecodeError'
 #: Кривые аргументы, которые проверила сама либа (анализ microaudio 1.3.0: «нет перекрытия после выравнивания»,
 #: «полоса выше Найквиста»): текст либы — по-английски, его и отдать.
 _ARGUMENT = ('ArgumentError',)
-_CLOCK = re.compile(r'^(?:(\d+):)?(\d{1,2}):(\d{1,2}(?:\.\d+)?)$')
 
 
 class Refusal(Exception):
@@ -162,23 +160,13 @@ async def png_or_raw(raw):
 # --- аргументы ---
 
 def seconds(value, name, default=None):
-    """Время: секунды числом или `чч:мм:сс.доли` / `мм:сс.доли`; пусто — `default`."""
-    text = (value or '').strip()
-    if not text:
-        return default
-    match = _CLOCK.match(text)
-    if match:
-        hours, minutes, secs = match.groups()
-        return int(hours or 0) * 3600 + int(minutes) * 60 + float(secs)
+    """Время: секунды числом или `чч:мм:сс.доли` / `мм:сс.доли`; пусто — `default`. Разбор — `moment.parse_seconds`, тот же,
+    что у утверждения права `video_audio.time_in_range`."""
     try:
-        result = float(text)
-    except ValueError as error:
-        raise ValueError(f'{name}: seconds or hh:mm:ss.ff, got {value!r}') from error
-    if not math.isfinite(result):
-        raise ValueError(f'{name}: seconds or hh:mm:ss.ff, got {value!r}')
-    if result < 0:
-        raise ValueError(f'{name}: time cannot be negative, got {value!r}')
-    return result
+        found = moment.parse_seconds(value)
+    except moment.MomentError as error:
+        raise ValueError(f'{name}: {error}') from None
+    return default if found is None else found
 
 
 def milliseconds(value, name, default=None):

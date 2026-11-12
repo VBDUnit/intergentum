@@ -15,10 +15,18 @@
 ставят плоскостью сами) или стек модификаторов над таким генератором. Поэтому после `load`
 поза читается так же, как её записали (`Pose.read`).
 
+**Ребёнок генератора** (с 1.2.0). Узел генератора несёт поправку F в своём повороте, а у
+Blender ребёнок стоит в осях родителя-объекта, без неё. Матрица родителя в либе — `M_маски·F`,
+поэтому ребёнку узла с поправкой пишется `F⁻¹·(своя поза)`: перенос `F⁻¹·t`, поворот `F⁻¹·q`.
+Признак — снова по начинке родителя (`parent_fix`). До 1.2.0 этого не было: шар-ребёнок куба
+вставал повёрнутым на 90° вокруг X (фасад показывал верный `matrix_world`, а сцена — нет).
+Смена родителя — `Pose.apply` заново (`micro3d_masks.blender.set_parent` так и делает).
+
 Если операция превратила генератор в меш (событие `collapsed`: правка граней, булеан), меш
 остаётся в осях генератора. `settle_fix(scene, node, pose)` запекает поправку в вершины и
-снимает её с узла — тогда признак по начинке снова совпадает с позой. Зовите после каждого
-изменения сцены (фасад зовёт после каждого действия).
+снимает её с узла — тогда признак по начинке снова совпадает с позой; позы детей пишутся
+заново (у них уходит `F⁻¹`). Зовите после каждого изменения сцены (фасад зовёт после каждого
+действия).
 """
 
 from . import axes as _axes
@@ -38,6 +46,17 @@ def needs_fix(payload):
 
 def _v3(t):
     return (t.x, t.y, t.z) if hasattr(t, "x") else tuple(float(c) for c in t)
+
+
+def parent_fix(node):
+    """Стоит ли узел под узлом с поправкой генератора (его поза пишется через F⁻¹)."""
+    родитель = getattr(node, "parent", None)
+    return родитель is not None and needs_fix(родитель.payload)
+
+
+def _повернуть(q, v):
+    r = q.rotate(_m.Vec3(*v))
+    return (r.x, r.y, r.z)
 
 
 class Pose:
@@ -61,10 +80,16 @@ class Pose:
     def node_transform(self):
         """(translation, rotation Quat, scale) для узла либы."""
         q = self.mask_rotation()
+        t = tuple(self.location)
+        s = tuple(self.scale)
         if self.fix:
-            return self.location, _axes.quat_mul(q, _axes.generator_fix()), \
-                _axes.generator_scale(self.scale)
-        return self.location, q, tuple(self.scale)
+            q = _axes.quat_mul(q, _axes.generator_fix())
+            s = _axes.generator_scale(self.scale)
+        if parent_fix(self.node):
+            обратная = _axes.quat_conj(_axes.generator_fix())
+            t = _повернуть(обратная, t)
+            q = _axes.quat_mul(обратная, q)
+        return t, q, s
 
     def apply(self, scene, node=None):
         """Записать позу в узел (внутри `scene.edit()` или в процессе сцены)."""
@@ -75,9 +100,14 @@ class Pose:
     def read(cls, node, fix=None):
         """Поза маски из узла: снимает поправку генератора, если она у узла есть."""
         п = cls(node, fix)
-        п.location = _v3(node.translation)
+        t = _v3(node.translation)
         q = node.rotation if node.rotation is not None else _axes.IDENTITY
         s = _v3(node.scale)
+        if parent_fix(node):
+            F = _axes.generator_fix()
+            t = _повернуть(F, t)
+            q = _axes.quat_mul(F, q)
+        п.location = t
         if п.fix:
             q = _axes.quat_mul(q, _axes.quat_conj(_axes.generator_fix()))
             s = _axes.mask_scale(s)
@@ -99,6 +129,7 @@ def settle_fix(scene, node, pose):
     p = node.payload
     if not isinstance(p, (_m.PolyMesh, _m.Mesh)):
         return False
+    дети = [(c, Pose.read(c)) for c in list(getattr(node, "children", ()))]   # до снятия F
     поз = p.positions
     n = len(поз) // 3
     новые = []
@@ -107,4 +138,6 @@ def settle_fix(scene, node, pose):
     node.payload = p.with_positions(новые)
     pose.fix = False
     pose.apply(scene, node)
+    for ребёнок, п in дети:                     # у детей уходит F⁻¹
+        п.apply(scene, ребёнок)
     return True

@@ -207,19 +207,8 @@ tools:
                   inner:
                     assert: bool.all
                     inners:
-                      - assert: str.length_in_range
-                        min: 1
-                        max: 4096
-                      - assert: str.contains_none_of_chars
-                        chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u200b\u200c\u200d\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u202f\u205f\u2060\u2066\u2067\u2068\u2069\u3000\ufeff"
-                      - assert: bool.not
-                        inner:
-                          assert: str.starts_with
-                          prefix: " "
-                      - assert: bool.not
-                        inner:
-                          assert: str.ends_with
-                          suffix: " "
+                      - assert: path.is_plain_text
+                        max_length: 4096
                       - assert: bool.at_least_n
                         n: 1
                         inners:
@@ -396,19 +385,8 @@ tools:
               max: 0
             - assert: bool.all
               inners:
-                - assert: str.length_in_range
-                  min: 1
-                  max: 4096
-                - assert: str.contains_none_of_chars
-                  chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u200b\u200c\u200d\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u202f\u205f\u2060\u2066\u2067\u2068\u2069\u3000\ufeff"
-                - assert: bool.not
-                  inner:
-                    assert: str.starts_with
-                    prefix: " "
-                - assert: bool.not
-                  inner:
-                    assert: str.ends_with
-                    suffix: " "
+                - assert: path.is_plain_text
+                  max_length: 4096
                 - assert: path.ext_in
                   list: "zip;tar;gz;tgz;bz2;tbz2;tbz;xz;txz"
                 - assert: bool.at_least_n

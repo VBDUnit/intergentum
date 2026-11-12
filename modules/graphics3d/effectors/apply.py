@@ -1,0 +1,649 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Правка сцены и диагностика (арх §7, §9; ТЗ захода 2 v2 §2.1): тело тула либу не зовёт — правку делает этот
+обработчик в пуле, шагами.
+
+- `processor_model_apply` (`model/x-m3d` → `model/x-m3d`): одна сессия на вызов — загрузить сцену, выполнить шаги
+  (`steps`: список словарей `{op, …}`) по порядку внутри `Scene.track()` и в осях масок сцены, после каждого шага
+  запечь поправку осей у генераторов, ставших мешем (`micro3d_masks.settle_fix`, как фасад после каждого действия),
+  собрать отчёт (`micro3d_masks.ReportTextEN`: дельта граней с именами и цветами, находки смысла операций — «тела
+  только касаются, ничего не вырезано» и т. п.) и **диагностику изменённых тел** (касания, пересечения, вложения —
+  `Scene.contacts`, словами либы), сохранить новую версию. Отчёт — в мете результата (`graphics3d.report`: `text`,
+  `warnings`), как у кодеков.
+- Шаги — та же правда, что у скрипта агента: полигоны — `Scene.modify` с операциями либы по коротким именам граней,
+  булеан — `Scene.boolean`, удаление — `micro3d_masks.blender.delete` (как `bpy.ops.object.delete`: потомки на своих
+  местах, если не просили иначе). Шаг упал по вине входа — `EffectorInputError` словами масок (`refusal_text`) с номером
+  шага; версия не пишется.
+- `analyzer_model_check` (`model/*` → структура): проверка сцены (находки), меры тел, все касания, пересечения и
+  вложения — одним текстом и числами (тул `analyze_model`)."""
+from kernel.entities.chunks import TextChunk
+from kernel.entities.meta import AREA_SEMILOCAL
+from kernel.multimodal import EXECUTION_POOL_ONLY, Analyzer, EffectorInputError, Field, Processor, Schema
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
+from modules.graphics3d import formats
+from modules.graphics3d.effectors.common import (CODEC_COST, CODEC_DURATION, Micro3dSession, body, find_node,
+                                                 limits, multiplier_field)
+from modules.graphics3d.effectors.views import scene_of
+from modules.graphics3d.lib import micro3d
+from modules.graphics3d.lib import micro3d_masks as masks
+from modules.graphics3d.lib.micro3d.core.errors import (DecodeError, LimitExceededError, MalformedError,
+                                                         UnsupportedError)
+from modules.graphics3d.lib.micro3d.io.m3d import decode_m3d, encode_m3d
+from modules.graphics3d.lib.micro3d.mesh.faceid import face_ids
+from modules.graphics3d.lib.micro3d.mesh.geometry import PolyMesh
+from modules.graphics3d.lib.micro3d.scene.entity import is_geometry
+from modules.graphics3d.lib.micro3d.scene.messages import Wording
+
+#: Отчёт действия в мете результата (тот же ключ и вид, что у кодеков: `{text, warnings}`).
+REPORT_KEY = 'graphics3d.report'
+#: Булеан словами Blender → операция либы.
+BOOLEAN_OPS = {'UNION': 'union', 'DIFFERENCE': 'difference', 'INTERSECT': 'intersection'}
+#: Ошибки либы по вине входа на шаге: отказ словами, не поломка.
+STEP_ERRORS = (MalformedError, UnsupportedError, DecodeError, LimitExceededError)
+#: Пусто после правки — так и пишется (без «changes: …» пустого отчёта).
+NO_CONTACTS = 'contacts of the changed objects: none'
+
+
+def _names(step, key):
+    value = step.get(key)
+    if isinstance(value, str):
+        value = [part for part in value.replace(',', ' ').split() if part]
+    if not isinstance(value, (list, tuple)) or not value or not all(isinstance(item, str) for item in value):
+        raise EffectorInputError(f'{key}: a list of short face names from the report or the picture, got {value!r}')
+    return [str(item) for item in value]
+
+
+def _number(step, key):
+    value = step.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise EffectorInputError(f'{key}: a number, got {value!r}')
+    return float(value)
+
+
+def _vector(step, key):
+    value = step.get(key)
+    if (not isinstance(value, (list, tuple)) or len(value) != 3
+            or not all(isinstance(item, (int, float)) and not isinstance(item, bool) for item in value)):
+        raise EffectorInputError(f'{key}: three numbers [x, y, z], got {value!r}')
+    return tuple(float(item) for item in value)
+
+
+def _sets(step, key, size, what):
+    """Рёбра (`size` 2: `K-M`) или вершины (`size` 3: `K-M-N`) — наборами коротких имён граней."""
+    value = step.get(key)
+    if isinstance(value, str):
+        value = [part for part in value.replace(';', ',').split(',') if part.strip()]
+    out = []
+    for item in value if isinstance(value, (list, tuple)) else ():
+        if isinstance(item, str):
+            item = [part for part in item.replace('-', ' ').split() if part]
+        if not isinstance(item, (list, tuple)) or len(item) != size:
+            out = []
+            break
+        out.append(tuple(str(part) for part in item))
+    if not out:
+        example = '-'.join('KMN'[:size])
+        raise EffectorInputError(f'{key}: {what} as {example} through commas, got {value!r}')
+    return out
+
+
+def _poly(scene, node, operation, **selection):
+    """Полигональная правка по коротким именам (генератор и меш — схлопываются в редактируемый меш, CAD — отказ
+    либы с рецептом)."""
+    scene.modify(node, operation, **selection)
+
+
+def step_extrude(scene, cont, step):
+    _poly(scene, find_node(scene, cont, step.get('object')), micro3d.ExtrudeFaces(_number(step, 'amount')),
+          faces=_names(step, 'faces'))
+
+
+def step_inset(scene, cont, step):
+    amount = _number(step, 'amount')
+    if not 0 < amount < 1:
+        raise EffectorInputError(f'amount: a share of the way to the face centre, above 0 and below 1, got {amount}')
+    _poly(scene, find_node(scene, cont, step.get('object')), micro3d.InsetFaces(amount), faces=_names(step, 'faces'))
+
+
+def step_bevel(scene, cont, step):
+    _poly(scene, find_node(scene, cont, step.get('object')), micro3d.BevelEdges(_number(step, 'amount')),
+          edges=_sets(step, 'edges', 2, 'edges between two neighbouring faces'))
+
+
+def step_bridge(scene, cont, step):
+    faces = _names(step, 'faces')
+    if len(faces) != 2:
+        raise EffectorInputError(f'faces: exactly two faces to bridge, got {len(faces)}')
+    _poly(scene, find_node(scene, cont, step.get('object')), micro3d.BridgeFaces(), faces=faces)
+
+
+def step_move(scene, cont, step):
+    _poly(scene, find_node(scene, cont, step.get('object')), micro3d.MoveVertices(_vector(step, 'offset')),
+          vertices=_sets(step, 'vertices', 3, 'vertices, each the corner shared by three faces'))
+
+
+def step_boolean(scene, cont, step):
+    operation = str(step.get('operation') or '').upper()
+    if operation not in BOOLEAN_OPS:
+        raise EffectorInputError(f'operation is one of {", ".join(BOOLEAN_OPS)}, got {step.get("operation")!r}')
+    target = find_node(scene, cont, step.get('object'))
+    tool = find_node(scene, cont, step.get('target'))
+    if tool is target:
+        raise EffectorInputError('a boolean needs two different objects')
+    scene.boolean(target, tool, BOOLEAN_OPS[operation])
+
+
+def step_delete(scene, cont, step):
+    """Удалить объекты с потомками (канон §7.1 `delete_object`); `object` — имя или перечень."""
+    names = step.get('object')
+    names = [names] if isinstance(names, str) else list(names or ())
+    for node in [find_node(scene, cont, name) for name in names] or [find_node(scene, cont, '')]:
+        if node.parent is not None:
+            masks.blender.delete(scene, node, children=True)
+
+
+#: Сервис сетки (арх §7.2 `mesh_cleanup`): операция → (метод сцены, имя порога в нём или None).
+CLEANUP = {'MERGE_BY_DISTANCE': ('weld', 'tolerance'), 'DISSOLVE_DEGENERATE': ('clean', 'area_eps'),
+           'RECALC_NORMALS': ('compute_normals', None), 'AUTO_SMOOTH': ('auto_smooth', 'angle_deg'),
+           'TO_POLY': ('to_poly', 'coplanar_angle_deg'), 'TO_MESH': ('convert_to_mesh', None)}
+
+
+def step_cleanup(scene, cont, step):
+    operation = str(step.get('operation') or '').upper()
+    if operation not in CLEANUP:
+        raise EffectorInputError(f'operation is one of {", ".join(CLEANUP)}, got {step.get("operation")!r}')
+    node = find_node(scene, cont, step.get('object'))
+    method, threshold = CLEANUP[operation]
+    options = {threshold: _number(step, 'threshold')} if threshold and step.get('threshold') is not None else {}
+    getattr(scene, method)(node, **options)
+    return f'{node.name}: {operation.lower().replace("_", " ")} done'
+
+
+def _rule_threshold(settings, code, value):
+    """Порог правила проверки: у правила одно числовое поле (доля, допуск, предел) — оно; иначе отказ с перечнем."""
+    state = settings.as_dict()
+    fields = [key for key, item in state['rules'][code].items() if key != 'enabled' and isinstance(item, (int, float))]
+    if len(fields) != 1:
+        raise EffectorInputError(f'rule {code} has no single threshold to set (its numbers: {", ".join(fields) or "none"})')
+    state['rules'][code][fields[0]] = value
+    settings.load(state)
+    return fields[0]
+
+
+def step_check_settings(scene, cont, step):
+    """Настройки проверки и поверхностей, хранятся в сцене (арх §7.5 `scene_check_settings`)."""
+    lines = []
+    check = scene.check
+    code = str(step.get('rule') or '').upper()
+    if code:
+        known = [rule for rule in check.as_dict()['rules']]
+        if code not in known:
+            raise EffectorInputError(f'rule is one of {", ".join(known)}, got {step.get("rule")!r}')
+        if step.get('enabled') is not None:
+            state = check.as_dict()
+            state['rules'][code]['enabled'] = bool(step['enabled'])
+            check.load(state)
+            lines.append(f'rule {code}: {"on" if step["enabled"] else "off"}')
+        if step.get('threshold') is not None:
+            field = _rule_threshold(check, code, _number(step, 'threshold'))
+            lines.append(f'rule {code}: {field} = {_number(step, "threshold"):g}')
+        for key, verb in (('ignore', 'ignores'), ('unignore', 'checks again')):
+            for name in _names(step, key) if step.get(key) else ():
+                getattr(check, key)(find_node(scene, cont, name), code)
+                lines.append(f'rule {code} {verb} {name}')
+    elif step.get('enabled') is not None or step.get('threshold') is not None or step.get('ignore') \
+            or step.get('unignore'):
+        raise EffectorInputError('rule: name the check rule these settings are for')
+    if step.get('tolerance') is not None:
+        state = check.as_dict()
+        state['tol_rel'] = _number(step, 'tolerance')
+        check.load(state)
+        lines.append(f'check tolerance: {state["tol_rel"]:g} of the scene size')
+    angle = step.get('surface_angle')
+    on = step.get('surfaces_enabled')
+    if angle is not None or on is not None:
+        name = str(step.get('surface_object') or '')
+        if name:
+            scene.surfaces.set(find_node(scene, cont, name), enabled=None if on is None else bool(on),
+                               angle=None if angle is None else _number(step, 'surface_angle'))
+            lines.append(f'surfaces of {name}: ' + ', '.join(
+                part for part in (None if on is None else ('on' if on else 'off'),
+                                  None if angle is None else f'angle {_number(step, "surface_angle"):g}°') if part))
+        else:
+            state = scene.surfaces.as_dict()
+            if on is not None:
+                state['enabled'] = bool(on)
+            if angle is not None:
+                state['angle'] = _number(step, 'surface_angle')
+            scene.surfaces.load(state)
+            lines.append(f'surfaces: {"on" if state["enabled"] else "off"}, angle {state["angle"]:g}°')
+    if not lines:
+        raise EffectorInputError('nothing to set: give a rule with enabled / threshold / ignore / unignore, a '
+                                 'tolerance, or surface settings')
+    return '\n'.join(lines)
+
+
+# --- объекты, модификаторы, внешний вид (заход 2б): шаги — функции масок `blender` (та же правда, что у фасада `bpy`) ---
+
+def _pose(step):
+    return {key: tuple(step[key]) if isinstance(step[key], (list, tuple)) else step[key]
+            for key in ('location', 'rotation', 'scale') if step.get(key) is not None}
+
+
+def _params(step):
+    params = step.get('params') or {}
+    if not isinstance(params, dict):
+        raise EffectorInputError(f'params: a dictionary of parameters, got {params!r}')
+    return {str(key): tuple(value) if isinstance(value, list) else value for key, value in params.items()}
+
+
+def _aim(scene, cont, node, target):
+    """Навести объект: имя узла или точка `[x, y, z]`; пусто — снять наведение."""
+    if target in ('', None):
+        scene.clear_constraint(node)
+        return f'{node.name}: no longer aimed'
+    goal = find_node(scene, cont, target) if isinstance(target, str) else tuple(float(v) for v in target)
+    masks.blender.look_at(scene, node, goal, live=not isinstance(goal, tuple))
+    return f'{node.name}: aimed at {target}'
+
+
+def step_create(scene, cont, step):
+    kind = str(step.get('type') or '').upper()
+    if kind not in masks.blender.OBJECT_TYPES:
+        raise EffectorInputError(f'type is one of {", ".join(masks.blender.OBJECT_TYPES)}, got {step.get("type")!r}')
+    parent = find_node(scene, cont, step['parent']) if step.get('parent') else None
+    node = masks.blender.create_object(scene, kind, name=step.get('name') or None, parent=parent, **_pose(step),
+                                       **_params(step))
+    lines = [f'created {node.name} ({kind})']
+    if step.get('target') not in (None, ''):
+        lines.append(_aim(scene, cont, node, step['target']))
+    return '\n'.join(lines)
+
+
+def step_modify(scene, cont, step):
+    node = find_node(scene, cont, step.get('object'))
+    lines = []
+    pose = _pose(step)
+    if pose:
+        masks.blender.set_pose(scene, node, **pose)
+        lines.append(f'{node.name}: pose set')
+    if 'parent' in step:
+        parent = find_node(scene, cont, step['parent']) if step['parent'] else None
+        masks.blender.set_parent(scene, node, parent, keep_world=True)
+        lines.append(f'{node.name}: parent {parent.name if parent is not None else "none"} (stays in place)')
+    if 'target' in step:
+        lines.append(_aim(scene, cont, node, step['target']))
+    params = _params(step)
+    if params:
+        kind = masks.blender.object_type(node)
+        setter = {'LIGHT': masks.blender.set_light, 'CAMERA': masks.blender.set_camera}.get(kind,
+                                                                                            masks.blender.set_params)
+        setter(scene, node, **params)
+        lines.append(f'{node.name}: parameters set ({", ".join(params)})')
+    if step.get('cast_shadows') is not None or step.get('receive_shadows') is not None:
+        masks.blender.set_shadows(scene, node, cast=step.get('cast_shadows'), receive=step.get('receive_shadows'))
+        lines.append(f'{node.name}: shadows set')
+    if step.get('name'):
+        new = str(step['name'])
+        if any(other.name == new for other in scene.iter_nodes(cont) if other is not node):
+            raise EffectorInputError(f'the name {new!r} is taken by another object')
+        old = node.name
+        with scene.edit():
+            node.name = new
+        lines.append(f'{old} renamed to {new}')
+    if not lines:
+        raise EffectorInputError('nothing to change: give a pose, parent, target, parameters, shadows or a name')
+    return '\n'.join(lines)
+
+
+def step_duplicate(scene, cont, step):
+    node = find_node(scene, cont, step.get('object'))
+    count = int(step.get('count') or 1)
+    if not 1 <= count <= MAX_COPIES:
+        raise EffectorInputError(f'count: from 1 to {MAX_COPIES}, got {count}')
+    offset = tuple(float(v) for v in (step.get('offset') or (0.0, 0.0, 0.0)))
+    made = []
+    for index in range(1, count + 1):
+        (copy,) = masks.blender.duplicate(scene, [node], offset=tuple(v * index for v in offset), children=True)
+        made.append(copy)
+    if step.get('name'):
+        with scene.edit():
+            made[0].name = masks.unique_name(scene, str(step['name']), cont)
+    pose = _pose(step)
+    if pose and count == 1:
+        masks.blender.set_pose(scene, made[0], **pose)
+    return f'copies of {node.name}: {", ".join(copy.name for copy in made)}'
+
+
+def step_group(scene, cont, step):
+    nodes = [find_node(scene, cont, name) for name in _names(step, 'objects')]
+    group = masks.blender.group(scene, nodes, name=str(step.get('name') or 'Group'))
+    return f'group {group.name}: {", ".join(node.name for node in nodes)}'
+
+
+def step_join(scene, cont, step):
+    nodes = [find_node(scene, cont, name) for name in _names(step, 'objects')]
+    if len(nodes) < 2:
+        raise EffectorInputError('objects: at least two objects to join; the first one takes the others')
+    target = masks.blender.join(scene, nodes[0], nodes[1:])
+    if step.get('name'):
+        with scene.edit():
+            target.name = masks.unique_name(scene, str(step['name']), cont)
+    return f'joined into {target.name}: {", ".join(node.name for node in nodes[1:])}'
+
+
+def step_separate(scene, cont, step):
+    node = find_node(scene, cont, step.get('object'))
+    made = masks.blender.separate(scene, node)
+    return f'{node.name} separated: {", ".join(item.name for item in made) or "nothing to split"}'
+
+
+def step_modifier(scene, cont, step):
+    node = find_node(scene, cont, step.get('object'))
+    action = str(step.get('action') or '')
+    which = step.get('modifier')
+    if isinstance(which, str) and which.strip().isdigit():
+        which = int(which)
+    if action == 'add':
+        kind = str(step.get('type') or '').upper()
+        if kind not in masks.blender.MODIFIER_TYPES:
+            recipe = masks.blender.MODIFIER_RECIPES.get(kind)
+            raise EffectorInputError(f'type is one of {", ".join(masks.blender.MODIFIER_TYPES)}, got {kind!r}'
+                                     + (f'; instead: {recipe}' if recipe else ''))
+        made = masks.blender.add_modifier(scene, node, kind, **_params(step))
+        return f'{node.name}: modifier {made.get("index")} {made.get("name")} added'
+    if action == 'set':
+        masks.blender.set_modifier(scene, node, which, **_params(step))
+        return f'{node.name}: modifier {which} set'
+    if action == 'remove':
+        masks.blender.remove_modifier(scene, node, which)
+        return f'{node.name}: modifier {which} removed'
+    if action == 'apply':
+        masks.blender.apply_modifiers(scene, node)
+        return f'{node.name}: modifiers applied, it is a mesh now'
+    raise EffectorInputError(f'action is add, set, remove or apply, got {action!r}')
+
+
+#: Материалы `set_material` → функция масок.
+MATERIALS = ('STANDARD', 'GLASS', 'SHADOW_CATCHER')
+
+
+def step_material(scene, cont, step):
+    node = find_node(scene, cont, step.get('object'))
+    kind = str(step.get('type') or 'STANDARD').upper()
+    params = _params(step)
+    name = str(step.get('material_name') or '') or None
+    if kind == 'STANDARD':
+        material = masks.blender.principled_material(**({'name': name} if name else {}), **params)
+    elif kind == 'GLASS':
+        material = masks.blender.glass_material(**({'name': name} if name else {}), **params)
+    elif kind == 'SHADOW_CATCHER':
+        material = masks.blender.shadow_catcher_material(**({'name': name} if name else {}))
+    else:
+        raise EffectorInputError(f'type is one of {", ".join(MATERIALS)}, got {step.get("type")!r}')
+    masks.blender.assign_materials(scene, node, material)
+    return f'{node.name}: material {getattr(material, "name", kind)} ({kind})'
+
+
+def step_world(scene, cont, step):
+    params = _params(step)
+    masks.blender.set_world(scene, **params)
+    return 'world set: ' + ', '.join(f'{key}' for key in params) if params else 'world set to defaults'
+
+
+def step_camera(scene, cont, step):
+    """Активная камера и (или) кадрирование объектов камерой (без камеры — добавится перспективная)."""
+    lines = []
+    camera = find_node(scene, cont, step['camera']) if step.get('camera') else scene.active_camera()
+    if step.get('camera'):
+        if not isinstance(camera.payload, micro3d.Camera):
+            raise EffectorInputError(f'{camera.name!r} is not a camera')
+        scene.set_active_camera(camera)
+        lines.append(f'active camera: {camera.name}')
+    if step.get('frame'):
+        if camera is None:
+            camera = masks.blender.create_object(scene, 'CAMERA')
+            scene.set_active_camera(camera)
+            lines.append(f'added camera {camera.name}')
+        names = _names(step, 'objects') if step.get('objects') else []
+        if len(names) > 1:
+            raise EffectorInputError('objects: one object to frame, or none for the whole scene (or group them first)')
+        target = find_node(scene, cont, names[0]) if names else None
+        fit = str(step.get('fit') or 'tight').lower()
+        if fit not in ('tight', 'box', 'sphere'):
+            raise EffectorInputError(f'fit is tight, box or sphere, got {step.get("fit")!r}')
+        scene.frame_object(target, camera, margin=float(step.get('margin') or 1.15), fit=fit)
+        lines.append(f'{camera.name} frames {target.name if target is not None else "the whole scene"}')
+    if not lines:
+        raise EffectorInputError('give a camera to make active, or objects to frame')
+    return '\n'.join(lines)
+
+
+#: Копий одним шагом, не больше.
+MAX_COPIES = 256
+
+
+STEPS = {'extrude': step_extrude, 'inset': step_inset, 'bevel': step_bevel, 'bridge': step_bridge,
+         'move': step_move, 'boolean': step_boolean, 'delete': step_delete, 'cleanup': step_cleanup,
+         'check_settings': step_check_settings, 'create': step_create, 'modify': step_modify,
+         'duplicate': step_duplicate, 'group': step_group, 'join': step_join, 'separate': step_separate,
+         'modifier': step_modifier, 'material': step_material, 'world': step_world, 'camera': step_camera}
+
+
+def _settle(scene, poses):
+    """Генераторы, ставшие мешем на шаге, — поправку осей в вершины (`micro3d_masks.settle_fix`)."""
+    for node, pose in poses:
+        if pose.fix and not masks.needs_fix(node.payload) and node.parent is not None:
+            with scene.edit():
+                masks.settle_fix(scene, node, pose)
+
+
+def _changed_names(reports):
+    """Имена объектов, которые шаги создали или изменили (по событиям отчётов)."""
+    out = set()
+    for rep in reports:
+        for event in getattr(rep, 'events', ()):
+            node = event.get('node')
+            name = getattr(node, 'name', node)
+            if isinstance(name, str) and name:
+                out.add(name)
+    return out
+
+
+def contact_lines(scene, only=None):
+    """Касания, пересечения и вложения тел словами либы (тела — именем и цветом, как на картинке разметки);
+    `only` — оставить пары, где есть хоть одно из этих имён."""
+    wording = Wording()
+    lines = []
+    for contact in scene.contacts():
+        names = {str(contact.a.get('node', '')), str(contact.b.get('node', ''))}
+        if only is not None and not names & only:
+            continue
+        lines.append(wording.contact_text(contact))
+    return lines
+
+
+class ApplySession(Micro3dSession):
+    """Сцена `.m3d` + шаги → новая версия; отчёт и диагностика — в мете."""
+
+    async def run(self, input, parameters, caught):
+        steps = parameters['steps']
+        if not isinstance(steps, (list, tuple)) or not steps:
+            raise EffectorInputError('steps: a non-empty list of steps {op: …}')
+        scene = decode_m3d(await body(input), limits=limits(parameters)).scene
+        cont = masks.container(scene, create=False)
+        if cont is None:
+            raise EffectorInputError('the scene has no objects container: open or import it with the 3D tools first')
+        reports, notes = [], []
+        with masks.using(scene):
+            for number, step in enumerate(steps, 1):
+                op = str(step.get('op', '')) if isinstance(step, dict) else ''
+                action = STEPS.get(op)
+                if action is None:
+                    raise EffectorInputError(f'step {number}: op is one of {", ".join(STEPS)}, got {op!r}')
+                poses = [(node, masks.Pose.read(node)) for node in scene.iter_nodes(cont) if node is not cont]
+                try:
+                    with scene.track() as rep:
+                        note = action(scene, cont, step)
+                        _settle(scene, poses)
+                except STEP_ERRORS as error:
+                    words = masks.blender.refusal_text(error) or str(error)
+                    raise EffectorInputError(f'step {number} ({op}): {words}') from error
+                reports.append(rep)
+                if note:
+                    notes.append(note)
+        parts = notes + [masks.ReportTextEN().format(rep).rstrip() for rep in reports]
+        changed = _changed_names(reports)
+        if changed:
+            contacts = contact_lines(scene, only=changed)
+            parts.append('contacts of the changed objects:\n' + '\n'.join(f'  {line}' for line in contacts)
+                         if contacts else NO_CONTACTS)
+        chunk = DetachedBinaryChunk(encode_m3d(scene), type_hint=formats.M3D.hint,
+                                    extension=formats.M3D.extensions[0])
+        chunk.meta.set(AREA_SEMILOCAL, REPORT_KEY, {'text': '\n\n'.join(part for part in parts if part),
+                                                    'warnings': caught.texts()})
+        return chunk
+
+
+class DiagnosticsSession(Micro3dSession):
+    """Сцена → меры тел, все касания и пересечения, проверка сцены — текстом по-английски (`text`) и числами
+    (`bodies`, `contacts`, `findings`). `object` — только это тело и его касания."""
+
+    async def run(self, input, parameters, caught):
+        scene = scene_of(await body(input), input.type_hint, parameters)
+        cont = masks.container(scene, create=False)
+        name = str(parameters['object'] or '')
+        only = None
+        with masks.using(scene):
+            if name:
+                node = find_node(scene, cont, name)
+                bodies = [node]
+                only = {name}
+            else:
+                bodies = [node for node in scene.iter_nodes(cont) if node is not cont and is_geometry(node.payload)]
+            measures = [str(scene.measure(node)) for node in bodies]
+            contacts = contact_lines(scene, only=only)
+            found = [item for item in scene.check_scene() if getattr(item, 'severity', '') == 'warning']
+            findings = [masks.finding_text(item) for item in found]
+            kinds = sorted({str(item.code) for item in found})
+        lines = ['bodies:'] + [f'  {line}' for line in measures or ['none']]
+        lines += ['contacts:'] + [f'  {line}' for line in contacts or ['none: no body touches another']]
+        lines += ['check:'] + [f'  {line}' for line in findings or ['no problems found']]
+        lines += [f'warning: {line}' for line in caught.texts()]
+        return {'text': '\n'.join(lines), 'bodies': len(measures), 'contacts': len(contacts),
+                'findings': len(findings), 'kinds': kinds}
+
+
+#: Показатели сцены `analyzer_model_measure` (они же — имена показателей утверждения `scene.measure`, арх §11).
+MEASURES = ('nodes', 'bodies', 'triangles', 'vertices', 'faces', 'materials', 'textures', 'lights', 'cameras',
+            'width', 'height', 'depth', 'volume', 'area', 'closed', 'cad_bodies')
+
+
+def _textures(material, seen):
+    for value in vars(material).values() if hasattr(material, '__dict__') else ():
+        if isinstance(value, micro3d.Texture):
+            seen.add(id(value))
+    for name in getattr(type(material), '__slots__', ()):
+        value = getattr(material, name, None)
+        if isinstance(value, micro3d.Texture):
+            seen.add(id(value))
+
+
+class MeasureSession(Micro3dSession):
+    """Сцена → показатели (арх §9): узлы, тела, треугольники, вершины, грани, материалы, текстуры, лампы, камеры,
+    габарит сцены (ширина X, глубина Y, высота Z — в осях масок, в единицах сцены), суммарные объём и площадь тел,
+    замкнуты ли все тела, CAD-тела. `object` — показатели одного тела."""
+
+    async def run(self, input, parameters, caught):
+        scene = scene_of(await body(input), input.type_hint, parameters)
+        cont = masks.container(scene, create=False)
+        name = str(parameters['object'] or '')
+        with masks.using(scene):
+            nodes = [find_node(scene, cont, name)] if name else [
+                node for node in scene.iter_nodes(cont) if node is not cont]
+            bodies = [node for node in nodes if is_geometry(node.payload)]
+            measures = [scene.measure(node) for node in bodies]
+            materials, textures = set(), set()
+            for node in nodes:
+                if node.material is not None:
+                    materials.add(id(node.material))
+                    _textures(node.material, textures)
+            boxes = [m.box for m in measures if m.box is not None]
+        low = [min(box[0][i] for box in boxes) for i in range(3)] if boxes else [0.0] * 3
+        high = [max(box[1][i] for box in boxes) for i in range(3)] if boxes else [0.0] * 3
+        return {'nodes': len(nodes), 'bodies': len(bodies), 'triangles': sum(m.triangles for m in measures),
+                'vertices': sum(int(getattr(node.payload, 'vertex_count', 0) or 0) for node in bodies),
+                'faces': sum(m.faces for m in measures), 'materials': len(materials), 'textures': len(textures),
+                'lights': sum(1 for node in nodes if isinstance(node.payload, micro3d.Light)),
+                'cameras': sum(1 for node in nodes if isinstance(node.payload, micro3d.Camera)),
+                'width': round(high[0] - low[0], 9), 'depth': round(high[1] - low[1], 9),
+                'height': round(high[2] - low[2], 9),
+                'volume': round(sum(m.volume or 0.0 for m in measures), 9),
+                'area': round(sum(m.area for m in measures), 9),
+                'closed': bool(measures) and all(m.closed for m in measures),
+                'cad_bodies': sum(1 for m in measures if not m.by_mesh)}
+
+
+def sharp_edges(scene, node, angle):
+    """Рёбра узла острее порога `angle` (градусы) — именами `K-M` пар граней, как их ждёт `bevel_edges`; граничное
+    ребро (открытый край) — `K-open` (угол 180°). Выделение — `select_edges_by_angle` либы (то же, что у модификатора
+    фаски), имена граней — реестр сцены. Публичного «рёбра по углу именами» у либы нет — просьба автору (письмо 12.11);
+    появится — этот код уходит на неё."""
+    payload = node.payload
+    pm = payload if isinstance(payload, PolyMesh) else getattr(payload, 'mesh', None)
+    if not isinstance(pm, PolyMesh):
+        raise EffectorInputError(f'{node.name!r} has no polygon faces to pick edges from (a CAD body or a modifier '
+                                 f'stack: apply it first)')
+    short = scene.names.node_names(node)
+    ids = face_ids(pm)
+    names = []
+    for he in sorted(micro3d.select_edges_by_angle(pm, angle).indices):
+        twin = pm.he_twin[he]
+        first = short.get(ids[pm.he_face[he]], '?')
+        second = short.get(ids[pm.he_face[twin]], '?') if twin >= 0 else 'open'
+        pair = sorted((first, second), key=lambda word: (word == 'open', len(word), word))
+        names.append('-'.join(pair))
+    return sorted(set(names), key=lambda word: (len(word), word))
+
+
+class EdgesSession(Micro3dSession):
+    """Сцена → рёбра объекта острее порога именами `K-M` (`value`) и текстом (`text`)."""
+
+    async def run(self, input, parameters, caught):
+        scene = scene_of(await body(input), input.type_hint, parameters)
+        cont = masks.container(scene, create=False)
+        angle = float(parameters['angle'])
+        if not 0 < angle <= 180:
+            raise EffectorInputError(f'angle: degrees above 0 and up to 180, got {angle:g}')
+        with masks.using(scene):
+            node = find_node(scene, cont, str(parameters['object'] or ''))
+            names = sharp_edges(scene, node, angle)
+        text = (f'{node.name}: {len(names)} edges at {angle:g}° or sharper: {", ".join(names)}' if names
+                else f'{node.name}: no edge is {angle:g}° or sharper')
+        return {'value': names, 'text': text}
+
+
+def effectors(settings):
+    multiplier = multiplier_field(settings.limits.multiplier)
+    return [
+        Processor(name='processor_model_apply', session=ApplySession, execution=EXECUTION_POOL_ONLY,
+                  types=(formats.M3D.hint,), parameters=(Field('steps', 'list'), multiplier),
+                  cost=CODEC_COST, max_duration=CODEC_DURATION),
+        Analyzer(name='analyzer_model_measure', session=MeasureSession, execution=EXECUTION_POOL_ONLY,
+                 input_types=formats.MODEL_HINTS, parameters=(Field('object', 'str', default=''), multiplier),
+                 output_schema=Schema(tuple(Field(name, 'bool' if name == 'closed' else
+                                                  'float' if name in ('width', 'height', 'depth', 'volume', 'area')
+                                                  else 'int') for name in MEASURES)),
+                 routable=False, cost=CODEC_COST, max_duration=CODEC_DURATION),
+        Analyzer(name='analyzer_model_edges', session=EdgesSession, execution=EXECUTION_POOL_ONLY,
+                 input_types=formats.MODEL_HINTS,
+                 parameters=(Field('object', 'str'), Field('angle', 'float', default=float(settings.mesh.edge_angle)),
+                             multiplier),
+                 output_schema=Schema((Field('value', 'list'), Field('text', 'str'))),
+                 routable=False, cost=CODEC_COST, max_duration=CODEC_DURATION),
+        Analyzer(name='analyzer_model_check', session=DiagnosticsSession, execution=EXECUTION_POOL_ONLY,
+                 input_types=formats.MODEL_HINTS, parameters=(Field('object', 'str', default=''), multiplier),
+                 output_schema=Schema((Field('text', 'str'), Field('bodies', 'int'), Field('contacts', 'int'),
+                                       Field('findings', 'int'), Field('kinds', 'list'))),
+                 routable=False, cost=CODEC_COST, max_duration=CODEC_DURATION),
+    ]

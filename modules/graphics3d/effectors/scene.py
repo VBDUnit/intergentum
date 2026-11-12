@@ -6,10 +6,13 @@
 - `generator_model_scene` → `model/x-m3d`: пустая сцена — контейнер масок (позы тулов и скриптов — в осях масок,
   `micro3d_masks.scene`) и единицы `unit` (метров в единице сцены). Своей лампы и камеры нет: рендер без ламп берёт
   стандартный свет, без камеры — ракурс 3/4.
-- `converter_model_render` → `image/bgra8` (не маршрутизируемый): тестовый рендер — разметка граней, поверхностей,
-  деталей или материалов теми же цветами и подписями, что в отчётах, проекцией и стандартным светом; ракурс — вид
-  масок (имя Blender), камера сцены по имени или активная камера, а без неё — 3/4. Манифест разметки — в мету кадра.
-  Заход 3 добавит рендереры, качество и постобработку теми же параметрами (ТЗ модуля §1)."""
+- `converter_model_render` → `image/bgra8` (не маршрутизируемый): тестовый рендер (картинка цикла агента, ТЗ захода 2
+  v2 §2.3) — рендерер видеокарты (`hardware`; нет видеокарты или сбой — либа сама переходит на сканлайн, в
+  предупреждениях — `GpuFallbackWarning`) или сканлайн; разметка граней, поверхностей, деталей или материалов теми же
+  цветами и подписями, что в отчётах, стандартным светом (`markup`) или нормальное качество — лампы, мир, материалы
+  сцены; ракурсы — виды масок (имена Blender) одним коллажом с подписями видов (`views`: перечень через запятую,
+  `sides`, `sides_and_corners`) или камера сцены по имени; без ракурса и камеры — активная камера, без неё — виды
+  `[viewport].views`. Манифест разметки — в мету кадра (общий на все виды коллажа)."""
 import math
 
 from kernel.entities.chunks import TextChunk
@@ -27,10 +30,14 @@ from modules.graphics3d.lib.micro3d.io.m3d import decode_m3d, encode_m3d
 
 #: Что размечать (имена тула — заглавными, как у Blender; арх §7.5) → разметка либы.
 LEVELS = ('SURFACE', 'POLYGON', 'OBJECT', 'MATERIAL')
-#: Ракурс без камеры в сцене (арх §7.1: «без камеры — ракурс 3/4»).
-DEFAULT_VIEW = 'iso'
 #: Цена ребра: проекция на чистом Python — секунды на кадр.
 RENDER_COST = 400
+#: Наборы ракурсов по имени (6 сторон; 6 сторон и 8 углов).
+VIEW_PRESETS = {'sides': ('front', 'back', 'left', 'right', 'top', 'bottom'),
+                'sides_and_corners': ('front', 'back', 'left', 'right', 'top', 'bottom') + tuple(
+                    f'iso_{a}_{b}_{c}' for a in ('front', 'back') for b in ('left', 'right') for c in ('top', 'bottom'))}
+#: Ракурсов в одном коллаже, не больше.
+MAX_VIEWS = 14
 #: Метка источника кадра в мете сырья картинок.
 SOURCE_FORMAT = 'viewport'
 
@@ -86,32 +93,98 @@ class NewSceneSession(Micro3dSession):
         return DetachedBinaryChunk(encode_m3d(scene), type_hint=formats.M3D.hint, extension=formats.M3D.extensions[0])
 
 
+def view_names(text, default):
+    """Ракурсы словами (`front, iso`, `sides`, `sides_and_corners`) → имена видов масок; пусто — `default`."""
+    words = [word.strip() for word in str(text or '').split(',') if word.strip()]
+    names = []
+    for word in words or list(default):
+        for name in VIEW_PRESETS.get(word, (word,)):
+            if name not in masks.VIEWS:
+                raise EffectorInputError(f'unknown view {name!r}; views: {", ".join(masks.VIEWS)}, or sides, '
+                                         f'sides_and_corners')
+            if name not in names:
+                names.append(name)
+    if len(names) > MAX_VIEWS:
+        raise EffectorInputError(f'at most {MAX_VIEWS} views in one picture, got {len(names)}')
+    return names
+
+
+#: Движки финала словами Blender → рендерер либы (то же соответствие, что у маски `bpy` фасада: WORKBENCH —
+#: сканлайн стандартным светом, EEVEE — видеокарта, CYCLES — трассировка путей) и сверх Blender — RAYCAST, RAYTRACE.
+ENGINES = ('WORKBENCH', 'EEVEE', 'CYCLES', 'RAYCAST', 'RAYTRACE', 'PROGRESSIVE')
+
+
+def renderer(hardware, engine=''):
+    """Рендерер: движок финала по имени, иначе видеокарта (сама уходит на сканлайн при отказе) или сканлайн."""
+    if engine == 'EEVEE':
+        return micro3d.FastNativeAcceleratedRenderer()
+    if engine in ('CYCLES', 'PROGRESSIVE'):
+        return micro3d.PathtraceRenderer()
+    if engine == 'RAYCAST':
+        return micro3d.RaycastRenderer()
+    if engine == 'RAYTRACE':
+        return micro3d.RaytraceRenderer()
+    if engine == 'WORKBENCH':
+        return micro3d.ProjectionRenderer()
+    return micro3d.FastNativeAcceleratedRenderer() if hardware else micro3d.ProjectionRenderer()
+
+
+def draw(scene, parameters, observer=None):
+    """Кадр по параметрам рендера → `(картинка, кадры либы)`: камерой (по имени, иначе активной) или коллажом видов.
+    `observer(главный элемент кадра)` → наблюдатель хода либы `on_progress(доля, ход)` (у коллажа — на каждый вид по
+    очереди)."""
+    level = str(parameters['level']).upper()
+    if level not in LEVELS:
+        raise EffectorInputError(f'level is one of {", ".join(LEVELS)}; got {parameters["level"]!r}')
+    width, height = int(parameters['width']), int(parameters['height'])
+    views, camera = str(parameters['views'] or ''), str(parameters['camera'] or '')
+    markup = bool(parameters['markup'])
+    engine_name = str(parameters['engine'] or '').upper()
+    if engine_name and engine_name not in ENGINES:
+        raise EffectorInputError(f'engine is one of {", ".join(ENGINES)}; got {parameters["engine"]!r}')
+    mode = _mode(level) if markup else micro3d.RenderMode('shaded')
+    light = {'lighting': 'default'} if markup or engine_name == 'WORKBENCH' else {}
+    samples = int(parameters['samples'])
+    if samples > 1 and engine_name in ('CYCLES', 'RAYTRACE'):
+        light['samples'] = samples
+    if engine_name == 'PROGRESSIVE' and views:
+        raise EffectorInputError('PROGRESSIVE renders one camera frame: give a camera or none (the active camera), '
+                                 'not views')
+    if observer is not None:
+        light['on_progress'] = observer(mode.main)
+        light['progress_every'] = float(parameters.get('progress_every') or 0.05)
+    engine = renderer(bool(parameters['hardware']), engine_name)
+    with lib_axes(scene):
+        node = find_camera(scene, camera) if camera else (None if views else scene.active_camera())
+        if engine_name == 'PROGRESSIVE':
+            # проходы трассировки путей, свод — среднее; `samples` — число проходов (арх §7.6), ход — по проходам
+            frame = micro3d.render_progressive(scene, node, width, height, renderer=engine, passes=max(1, samples),
+                                               mode=mode, **light)
+            return frame[mode.main], (frame,), 1
+        if node is not None:
+            frame = engine.render(scene, node, width, height, mode=mode, **light)
+            return frame[mode.main], (frame,), 1
+        names = view_names(views, parameters['default_views'])
+        columns = 1 if len(names) == 1 else (2 if len(names) <= 4 else (3 if len(names) <= 9 else 4))
+        rows = -(-len(names) // columns)
+        side = max(64, min(width // columns, height // rows))
+        result = micro3d.render_views(scene, views=masks.view_set(names), mode=mode, width=side, height=side,
+                                      renderer=engine, columns=columns, **light)
+        return result.collage, tuple(result.frames.values()), len(names)
+
+
+def picture_bgra8(picture):
+    return picture.to_bgra8() if hasattr(picture, 'to_bgra8') else bgra_of(picture)
+
+
 class ViewportSession(Micro3dSession):
-    """Сцена → тестовый рендер (`image/bgra8`), манифест разметки — в мете результата."""
+    """Сцена → тестовый рендер (`image/bgra8`): кадр камерой или коллаж видов; манифест разметки — в мете."""
 
     async def run(self, input, parameters, caught):
-        level = str(parameters['level']).upper()
-        if level not in LEVELS:
-            raise EffectorInputError(f'level is one of {", ".join(LEVELS)}; got {parameters["level"]!r}')
         scene = scene_of(await body(input), input.type_hint, parameters)
-        width, height = int(parameters['width']), int(parameters['height'])
-        view, camera = str(parameters['view'] or ''), str(parameters['camera'] or '')
-        mode = _mode(level)
-        with lib_axes(scene):
-            node = find_camera(scene, camera) if camera else (None if view else scene.active_camera())
-            if node is not None:
-                frame = micro3d.ProjectionRenderer().render(scene, node, width, height, mode=mode,
-                                                            lighting='default')
-                picture, frames = frame[mode.main], (frame,)
-            else:
-                name = view or DEFAULT_VIEW
-                if name not in masks.VIEWS:
-                    raise EffectorInputError(f'unknown view {name!r}; views: {", ".join(masks.VIEWS)}')
-                result = micro3d.render_views(scene, views=masks.view_set([name]), mode=mode, width=width,
-                                              height=height, renderer='projection', lighting='default')
-                picture, frames = result.collage, tuple(result.frames.values())
-        rgba = picture.to_bgra8() if hasattr(picture, 'to_bgra8') else bgra_of(picture)
-        chunk = rawimage.bgra8_chunk(picture.width, picture.height, rgba, source_format=SOURCE_FORMAT)
+        picture, frames, _ = draw(scene, parameters)
+        chunk = rawimage.bgra8_chunk(picture.width, picture.height, picture_bgra8(picture),
+                                     source_format=SOURCE_FORMAT)
         chunk.meta.set(AREA_SEMILOCAL, MANIFEST_KEY, manifest_entries(frames))
         warnings = caught.texts()
         if warnings:
@@ -121,6 +194,33 @@ class ViewportSession(Micro3dSession):
 
 #: Предупреждения либы за кадр (находки проверки перед рендером и прочее) — словами, агенту в ответе тула.
 WARNINGS_KEY = 'graphics3d.warnings'
+
+
+def _value(value):
+    if isinstance(value, float):
+        return f'{value:.6g}'
+    if isinstance(value, (list, tuple)):
+        return '(' + ', '.join(_value(item) for item in value) + ')'
+    if isinstance(value, dict):
+        return ', '.join(f'{key}={_value(item)}' for key, item in value.items())
+    return str(value)
+
+
+def object_text(scene, node):
+    """Объект словами Blender (`micro3d_masks.blender.object_info`): тип и параметры, поза, родитель и дети,
+    материал, тени, стек модификаторов — строками `ключ: значение`."""
+    with masks.using(scene):
+        info = masks.blender.object_info(scene, node)
+    lines = [f'object {info.get("name")}: {info.get("type")}']
+    for key, value in info.items():
+        if key in ('name', 'type') or value in (None, [], {}, ()):
+            continue
+        if key == 'modifiers':
+            lines.append('modifiers:')
+            lines += [f'  {index}. {_value(item)}' for index, item in enumerate(value)]
+        else:
+            lines.append(f'{key}: {_value(value)}')
+    return '\n'.join(lines)
 
 
 class TextSession(Micro3dSession):
@@ -140,7 +240,8 @@ class TextSession(Micro3dSession):
         cont = masks.container(scene, create=False)
         name = str(parameters['node'] or '')
         node = find_node(scene, cont, name) if name else None
-        parts = [masks.scene_text(scene, node=node, faces=bool(parameters['faces'])).rstrip()]
+        parts = [] if node is None else [object_text(scene, node)]
+        parts.append(masks.scene_text(scene, node=node, faces=bool(parameters['faces'])).rstrip())
         if report is not None:
             parts.append(str(masks.codec_report(report, 'read', fmt.title) or '').rstrip())
         parts += [f'warning: {line}' for line in caught.texts()]
@@ -166,9 +267,13 @@ def effectors(settings):
                   routable=False, cost=CODEC_COST, max_duration=HEAD_DURATION),
         Converter(name='converter_model_render', session=ViewportSession, execution=EXECUTION_POOL_ONLY,
                   pairs=tuple((hint, 'image/bgra8') for hint in formats.MODEL_HINTS),
-                  parameters=(Field('level', 'str', default='SURFACE'), Field('view', 'str', default=''),
+                  parameters=(Field('level', 'str', default='SURFACE'), Field('views', 'str', default=''),
                               Field('camera', 'str', default=''), Field('width', 'int', default=side),
-                              Field('height', 'int', default=side), multiplier),
+                              Field('height', 'int', default=side),
+                              Field('markup', 'bool', default=True),
+                              Field('hardware', 'bool', default=bool(settings.viewport.hardware)),
+                              Field('default_views', 'list', default=list(settings.viewport.views)),
+                              Field('engine', 'str', default=''), Field('samples', 'int', default=1), multiplier),
                   routable=False, lossy=True, cost=RENDER_COST, max_duration=CODEC_DURATION),
         Converter(name='converter_model_text', session=TextSession, execution=EXECUTION_POOL_ONLY,
                   pairs=tuple((hint, 'text/plain') for hint in formats.MODEL_HINTS),
