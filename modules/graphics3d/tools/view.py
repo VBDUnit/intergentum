@@ -6,9 +6,12 @@
 стандартным светом: секунды. Работа — конвертером модуля `converter_model_render` в пуле (тело либу не зовёт, арх
 §7.0). Ответ — текст (короткое имя → объект, цвет, пиксели, подписано ли; предупреждения либы) и кадр сырьём картинок
 (`image/bgra8`; кодирование и доводка под модель — у модуля картинок). Снапшот-контракт — РЕСТАРТ, только чтение."""
+from kernel.activities import KEEP_META
+from kernel.entities.message import Message
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.tools import ToolArgument
 from modules.graphics3d import limits, state, texts
+from modules.graphics3d.effectors.live import PROGRESS_KEY
 from modules.graphics3d.effectors.scene import ENGINES as RENDER_ENGINES
 from modules.graphics3d.effectors.scene import LEVELS, WARNINGS_KEY
 from modules.graphics3d.effectors.views import MANIFEST_KEY
@@ -175,9 +178,11 @@ async def render_scene(scene, engine=None, resolution_x=None, resolution_y=None,
     if views and camera:
         raise Refusal(texts.text('bad_argument', error='give views or camera, not both'))
     chunk, fmt = await scene_chunk(scene)
-    frame = await effector('converter_model_render').invoke_async(
-        chunk, {'level': 'SURFACE', 'views': views, 'camera': camera, 'width': width, 'height': height,
-                'markup': False, 'hardware': engine_name == 'EEVEE', 'engine': engine_name, 'samples': count})
+    frame = await live_render(chunk, {'level': 'SURFACE', 'views': views, 'camera': camera, 'width': width,
+                                      'height': height, 'markup': False, 'hardware': engine_name == 'EEVEE',
+                                      'engine': engine_name, 'samples': count,
+                                      'progress': bool(settings.render.show_progress),
+                                      'progress_every': float(settings.render.progress_every)})
     result = named(frame, f'{stem(chunk, scene)}_render')
     found_warnings, warnings = result.meta.find_visible(WARNINGS_KEY)
     where = (texts.text('shot_view', view=views) if views else texts.text('shot_camera', camera=camera) if camera
@@ -189,6 +194,29 @@ async def render_scene(scene, engine=None, resolution_x=None, resolution_y=None,
         lines.append(texts.text('warnings'))
         lines += [f'  {line}' for line in warnings]
     return '\n'.join(lines), result
+
+
+async def live_render(chunk, parameters):
+    """Финал потоком кадров (`converter_model_render_live`): промежуточные — одним сообщением хода в ленте тула
+    (картинка и мета хода, сообщение переписывается каждым новым кадром — его рисует вид ноды `render`), итоговый —
+    результат. Сеанс закрывается и при отмене тула: рендер в воркере прерывается."""
+    ctx = state.CTX
+    activity = ctx.kernel_get_current_activity_atomic()
+    shown = None
+    async with effector('converter_model_render_live').session_async(chunk, parameters) as session:
+        async for frame in session:
+            found, progress = frame.meta.find_visible(PROGRESS_KEY)
+            if found and progress.get('final'):
+                return frame
+            message = Message((frame,), author=activity.id)
+            if shown is None:
+                ctx.kernel_add_message_atomic(activity.id, message)
+                shown = message.id
+            else:
+                ctx.kernel_replace_message_content_atomic(activity.id, shown, message, KEEP_META)
+            live = ctx.kernel_get_message_atomic(activity.id, shown)
+            live.meta.set(AREA_SEMILOCAL, PROGRESS_KEY, progress if found else {})
+    raise RuntimeError('converter_model_render_live: the stream ended without the final frame')
 
 
 def tools(settings):

@@ -200,12 +200,31 @@ class ToolsStand(_ToolCalls):
             with self.subTest(engine=engine):
                 text, (frame,) = await self.answer('render_scene', scene='desk.m3d', engine=engine.lower(),
                                                    resolution_x='64', resolution_y='48', camera='front_cam')
-                self.assertEqual(frame.type_hint, 'image/bgra8')
+                self.assertEqual(frame.type_hint, 'image/png')
                 self.assertTrue(frame.visible_name.startswith('desk_render'), frame.visible_name)
-                found, info = frame.meta.find_visible('images.raw')
-                self.assertEqual((info['width_px'], info['height_px']), (64, 48))
+                found, info = frame.meta.find_visible('graphics3d.render_progress')
+                self.assertEqual((info['width_px'], info['height_px'], info['final']), (64, 48, True))
                 self.assertIn(engine, text)
                 self.assertFalse(frame.meta.find_visible('graphics3d.manifest')[1], 'финал — без разметки')
+
+    async def test_render_scene_shows_its_progress_in_one_message_of_its_feed(self):
+        scene = self.scene()
+        with scene.edit():
+            scene.add_camera(name='front_cam', translation=(0, 0.5, 6))
+        self.attach('desk', self.m3d.encode_m3d(scene))
+        feed = await self.call('render_scene', scene='desk.m3d', engine='raycast', resolution_x='96',
+                               resolution_y='72', camera='front_cam')
+        progress_of = lambda message: {key.name: value for key, value in message.meta}.get('graphics3d.render_progress')
+        shown = [message for message in feed if progress_of(message) is not None]
+        self.assertEqual(len(shown), 1, 'ход рендера — одно сообщение, переписываемое кадрами')
+        (picture,) = shown[0].chunks
+        self.assertEqual(picture.type_hint, 'image/png')
+        progress = progress_of(shown[0])
+        self.assertFalse(progress['final'])
+        self.assertEqual((progress['width_px'], progress['height_px']), (96, 72))
+        self.assertEqual(progress['unit'], 'tiles')
+        self.assertTrue(all(len(box) == 4 for box in progress['active']), progress)
+        self.assertEqual(feed[-1].chunks[-1].type_hint, 'image/png', 'итог — последним сообщением')
 
     async def test_render_scene_collage_and_refusals(self):
         self.attach('desk', self.m3d.encode_m3d(self.scene()))
