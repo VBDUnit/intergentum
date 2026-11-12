@@ -115,6 +115,9 @@ class RunTest(HeavyStandCase):
         self.assertTrue(any('undefined_name' in note.payload['detail'] for note in notes))
 
     async def test_runaway_is_stopped_with_a_neutral_text(self):
+        # Запас — малый: тест о тексте остановки, а не о размере запаса (умолчание 10⁹ — решение владельца 12.11 —
+        # бесконечный цикл тратит минуты).
+        self.module_state.SETTINGS.limits.serotonin = 20_000_000
         _, answer = await self.call(script='while True:\n    pass')
         text = self.text_of(answer)
         self.assertIn('too much work', text)

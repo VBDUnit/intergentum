@@ -19,8 +19,8 @@ max_workers = 8
 [limits]
 #@ title = { ru = "Серотонин запуска", en = "Run serotonin" }
 #@ help = { ru = "Запас серотонина скрипта на один запуск: чем больше, тем терпимее к опасному. Не больше 4294967295.", en = "Serotonin allowance of a script per run: the bigger, the more patient with danger. At most 4294967295." }
-#@ default = 200000000
-serotonin = 200000000
+#@ default = 1000000000
+serotonin = 1000000000
 #@ title = { ru = "Множитель гормонов", en = "Hormone multiplier" }
 #@ help = { ru = "Поднимает и серотонин, и потолок кортизола — рычаг для честного гиганта (огромной, но нормальной задачи).", en = "Raises both serotonin and the cortisol ceiling — a lever for an honest giant (a huge but normal task)." }
 #@ default = 1
