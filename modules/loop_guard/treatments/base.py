@@ -19,9 +19,11 @@ class Cure:
     verdict: object
     number: int
     tact: int
+    policy: object = None
     used_before: tuple = ()
     used: list = dataclasses.field(default_factory=list)
     stopped: bool = False
+    armed: bool = False          # сверло ударило на потолке силы политики
 
 
 class Treatment:

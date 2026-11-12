@@ -41,7 +41,9 @@ class LoopGuardStandCase(InferenceStandCase):
 
     async def asyncTearDown(self):
         inference = importlib.import_module(f'modules.{INFERENCE}.state')
-        await self.wait_for(lambda: inference.TASKS.size() == 0, 5.0)   # пломба будит генерацию — дождаться её
+        guard = self.guard_state
+        await self.wait_for(lambda: guard.CURING.get() == 0 and inference.TASKS.size() == 0, 10.0)  # лечение и
+        # разбуженная пломбой генерация дорабатывают до выгрузки
         await super().asyncTearDown()
 
     def agent_meta(self, agent, key):

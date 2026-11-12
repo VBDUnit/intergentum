@@ -32,6 +32,10 @@ class Policy:
     detectors: tuple            # пары (имя, параметры-словарь) включённых детекторов
     ladder: tuple               # такты: кортежи шагов
     windows: tuple              # пары (имя окна, число)
+    max_drill: str = ''         # потолок силы сверла (имя уровня из `drill_levels` вызывающего)
+    chronic_after: int = 0      # сколько инцидентов агента делают его хроником (0 — правила нет)
+    chronic: tuple = ()         # шаги правила хроника (П2: база агента, а не такт)
+    situational: tuple = ()     # шаги при ситуационной петле (рецидив после сверла на потолке)
 
     def detector(self, name):
         """Параметры включённого детектора или `None` — выключен."""
@@ -41,9 +45,10 @@ class Policy:
         return dict(self.windows)[name]
 
     @classmethod
-    def from_dict(cls, raw, *, detectors, treatments, windows):
+    def from_dict(cls, raw, *, detectors, treatments, windows, drill_levels=()):
         """`detectors` — имя → `check(params) → params`; `treatments` — допустимые имена лечений; `windows` — имя окна →
-        умолчание. Сырые данные — уже слитые с родителем (`merge`)."""
+        умолчание; `drill_levels` — имена уровней силы сверла от слабого к сильному (потолок политики — один из них,
+        умолчание — самый сильный). Сырые данные — уже слитые с родителем (`merge`)."""
         if not isinstance(raw, dict):
             raise PolicyError('политика: верх файла — словарь')
         meta = _section(raw, 'meta')
@@ -82,7 +87,17 @@ class Policy:
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise PolicyError(f'windows.{key}: целое больше нуля')
             resolved.append((key, value))
-        return cls(name, str(description), observe, tuple(chosen), tacts, tuple(resolved))
+        max_drill = raw.get('max_drill_level', drill_levels[-1] if drill_levels else '')
+        if drill_levels and max_drill not in drill_levels:
+            raise PolicyError(f'max_drill_level: один из {", ".join(drill_levels)}; получено {max_drill!r}')
+        chronic_raw = _section(raw, 'chronic')
+        chronic_after = chronic_raw.get('after_incidents', 0)
+        if isinstance(chronic_after, bool) or not isinstance(chronic_after, int) or chronic_after < 0:
+            raise PolicyError('chronic.after_incidents: целое не меньше нуля')
+        chronic = _tact('chronic', chronic_raw['steps'], treatments) if chronic_raw.get('steps') else ()
+        situational = _tact('situational', raw['situational'], treatments) if raw.get('situational') else ()
+        return cls(name, str(description), observe, tuple(chosen), tacts, tuple(resolved), max_drill, chronic_after,
+                   chronic, situational)
 
 
 def _section(raw, key):
@@ -95,14 +110,15 @@ def _section(raw, key):
 
 
 def _tact(index, tact, treatments):
+    where = f'ladder[{index}]' if isinstance(index, int) else index
     if not isinstance(tact, list) or not tact:
-        raise PolicyError(f'ladder[{index}]: такт — непустой список шагов')
+        raise PolicyError(f'{where}: такт — непустой список шагов')
     steps = []
     for number, step in enumerate(tact):
         if not isinstance(step, dict) or not isinstance(step.get('do'), str):
-            raise PolicyError(f'ladder[{index}][{number}]: шаг — словарь с полем do (имя лечения)')
+            raise PolicyError(f'{where}[{number}]: шаг — словарь с полем do (имя лечения)')
         if step['do'] not in treatments:
-            raise PolicyError(f'ladder[{index}][{number}].do: лечения «{step["do"]}» нет '
+            raise PolicyError(f'{where}[{number}].do: лечения «{step["do"]}» нет '
                               f'(есть: {", ".join(sorted(treatments))})')
         params = tuple(sorted((key, value) for key, value in step.items() if key != 'do'))
         steps.append(Step(step['do'], params))

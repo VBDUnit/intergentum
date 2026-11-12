@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Фоновые агенты (П5 канона: CHEAP_FAST): один такт — вырезать повтор целиком и перезапустить шаг; рецидив — стоп.
+# Дёшево по контексту: ни длинных пломб, ни сдвига базы.
+
+extends: balanced
+
+meta:
+  name: cheap_fast
+  description: Cut the whole repeat and restart the step once; stop on relapse
+
+max_drill_level: all
+
+ladder:
+  - - { do: abort }
+    - { do: drill_all }
+    - { do: sampling_shift_delta, param: temperature, value: 0.3 }
+    - { do: abort_retry }
+  - - { do: abort }
+    - { do: stop }
+
+situational: []
+
+chronic: { after_incidents: 0, steps: [] }
