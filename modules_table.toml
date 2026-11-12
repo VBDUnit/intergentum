@@ -594,7 +594,7 @@ critical = false
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/scene.py" = "789d2e387130dfe946a01e8f01300f7b"
 "effectors/analyzers.py" = "f905c4f94596ba2ea3f41778f2a5ee5f"
-"effectors/apply.py" = "3f3ae4610240b0b0391e1070a5e3dbb9"
+"effectors/apply.py" = "70daba62f0d69d491cabc7f4cf7e359a"
 "effectors/codecs.py" = "43f718990cc16b02b5a78f747f8bdabf"
 "effectors/common.py" = "926925cf4d56d032c7afa8e2adde3143"
 "effectors/live.py" = "0e3b7fb4d30420b602c22a390e9c1749"
@@ -849,7 +849,7 @@ critical = false
 "tools/common.py" = "49786b4c101782bbaaa7b2c328a7c643"
 "tools/files.py" = "1d6c5986d8993bc907ead20f157837fa"
 "tools/mesh.py" = "73fca1dbfd72c2beb35ed3ddb7268659"
-"tools/objects.py" = "da9f837700c9ff283e3ae24753d2e8d4"
+"tools/objects.py" = "9a7f49309b3ae3a0729add8c868ffefe"
 "tools/scene.py" = "ecfcc78ee4e481d1855671f90dd42414"
 "tools/view.py" = "fae174de5cff31763e52ef91685e5d0f"
 

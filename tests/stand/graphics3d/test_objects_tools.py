@@ -156,3 +156,45 @@ class ObjectsToolsStand(_ToolCalls):
         self.assertEqual(masks.scene_axes(await self.decoded(made)), {'x': '-x', 'y': '+z', 'z': '+y'})
         _, (scene,) = await self.answer('scene_new', name='plain')
         self.assertEqual(masks.scene_axes(await self.decoded(scene)), masks.DEFAULT_AXES)
+
+    async def test_material_on_faces_and_a_gradient(self):
+        self.two_boxes()
+        text, (scene,) = await self.answer('set_material', scene='desk.m3d', object_name='box', material_name='red',
+                                           parameters='base_color: [1, 0, 0, 1]', faces='1, 2')
+        self.assertIn('on faces 1, 2', text, text)
+        decoded = await self.decoded(scene)
+        box = next(node for node in decoded.iter_nodes() if node.name == 'box')
+        masks = __import__('modules.graphics3d.lib.micro3d_masks', fromlist=['blender'])
+        self.assertEqual(masks.blender.material_settings(box.material)['kind'], 'MULTI')
+        text, (scene,) = await self.answer('set_texture', scene='desk.m3d', object_name='lid',
+                                           texture_type='gradient', parameters='kind: radial')
+        self.assertIn('lid: gradient texture in base_color', text, text)
+        text, chunks = await self.answer('set_material', scene='desk.m3d', object_name='box', faces='ZZ')
+        self.assertEqual(chunks, ())
+        self.assertIn("no face 'ZZ'", text)
+
+    async def test_material_from_a_node_graph(self):
+        self.two_boxes()
+        graph = ('nodes:\n'
+                 '  pattern: {type: tex, texture: {type: checker, scale: 4}}\n'
+                 '  base: {type: diffuse, color: pattern}\n'
+                 '  shine: {type: ggx, f0: [0.04, 0.04, 0.04], roughness: 0.3}\n'
+                 '  top: {type: layer, top: shine, bottom: base}\n'
+                 'outputs:\n'
+                 '  surface: top\n')
+        text, (scene,) = await self.answer('set_material_nodes', scene='desk.m3d', object_name='box',
+                                           material_name='tiles', nodes=graph)
+        self.assertIn('box: material tiles from a graph (surface)', text, text)
+        _, (frame,) = await self.answer('render_scene', scene=await self.keep(scene), resolution_x='32',
+                                        resolution_y='24')
+        self.assertEqual(frame.type_hint, 'image/png')
+        for nodes, words in (('nodes: {a: {type: velvet}}\noutputs: {surface: a}', 'type is one of'),
+                             ('nodes: {a: {type: mix, a: b, b: a, w: 0.5}, b: {type: add, a: a, b: 1}}\n'
+                              'outputs: {surface: a}', 'loops back'),
+                             ('nodes: [', 'nodes:')):
+            with self.subTest(nodes=nodes):
+                text, chunks = await self.answer('set_material_nodes', scene='desk.m3d', object_name='box',
+                                                 material_name='x', nodes=nodes)
+                self.assertEqual(chunks, ())
+                self.assertIn(words, text)
+        self.assert_no_warnings(self.kernel)

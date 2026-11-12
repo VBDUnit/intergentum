@@ -368,6 +368,43 @@ def step_modifier(scene, cont, step):
 MATERIALS = ('STANDARD', 'GLASS', 'SHADOW_CATCHER')
 
 
+def _face_slots(scene, node, faces, material):
+    """Материал только граням `faces` (короткие имена): слот материала граней — как `polygon.material_index` фасада
+    `bpy`; генератор схлопывается в редактируемый меш, стек и CAD — отказ. Своей функции у масок нет — просьба автору
+    (письмо 12.11); появится — этот код уходит на неё."""
+    payload = node.payload
+    if isinstance(payload, (micro3d.CADBody, micro3d.ModifiedObject)):
+        raise EffectorInputError(f'{node.name!r} has a modifier stack or a CAD history: apply it first '
+                                 f'(apply_modifiers), then give faces their material')
+    if not isinstance(payload, PolyMesh):
+        scene.to_poly(node)
+    pm = node.payload
+    current = node.material
+    slots = list(current.submaterials) if isinstance(current, micro3d.MultiMaterial) else [current]
+    names = [getattr(slot, 'name', None) for slot in slots]
+    index = names.index(material.name) if material.name in names else len(slots)
+    if index == len(slots):
+        slots.append(material)
+    else:
+        slots[index] = material
+    rows = {fid: row for row, fid in enumerate(face_ids(pm))}
+    picked = []
+    for name in faces:
+        hit = scene.names.lookup(name)
+        if hit is None or hit[0] != node.id or hit[1] not in rows:
+            have = ', '.join(sorted(scene.names.node_names(node).values()))
+            raise EffectorInputError(f'{node.name!r} has no face {name!r} (its faces: {have})')
+        picked.append(rows[hit[1]])
+    with scene.edit():
+        for row in picked:
+            pm.f_material[row] = index
+            if 'material_id' in pm.faces.keys():
+                pm.faces.set(row, 'material_id', index)
+        scene.set_transform(node)
+    masks.blender.assign_materials(scene, node, slots)
+    return index
+
+
 def step_material(scene, cont, step):
     node = find_node(scene, cont, step.get('object'))
     kind = str(step.get('type') or 'STANDARD').upper()
@@ -381,6 +418,10 @@ def step_material(scene, cont, step):
         material = masks.blender.shadow_catcher_material(**({'name': name} if name else {}))
     else:
         raise EffectorInputError(f'type is one of {", ".join(MATERIALS)}, got {step.get("type")!r}')
+    faces = _names(step, 'faces') if step.get('faces') else []
+    if faces:
+        slot = _face_slots(scene, node, faces, material)
+        return f'{node.name}: material {material.name} ({kind}) on faces {", ".join(faces)} (slot {slot})'
     masks.blender.assign_materials(scene, node, material)
     return f'{node.name}: material {getattr(material, "name", kind)} ({kind})'
 
@@ -555,7 +596,7 @@ def step_curve_to_mesh(scene, cont, step):
 
 
 #: Текстуры `set_texture`, входы материала и проекции (имена Blender / 3ds Max).
-TEXTURES = ('CHECKER', 'NOISE', 'IMAGE')
+TEXTURES = ('CHECKER', 'NOISE', 'GRADIENT', 'IMAGE')
 TEXTURE_INPUTS = ('base_color', 'roughness', 'metallic', 'emission_color', 'normal')
 MAPPINGS = {'UV': 'UVMap', 'XYZ': 'XYZMap', 'PLANAR': 'PlanarMap', 'BOX': 'BoxMap', 'CYLINDRICAL': 'CylindricalMap',
             'SPHERICAL': 'SphericalMap', 'SCREEN': 'ScreenMap', 'DIRECTION': 'DirectionMap'}
@@ -578,6 +619,9 @@ def step_texture(scene, cont, step):
         texture = micro3d.CheckerTexture(**params)
     elif kind == 'NOISE':
         texture = micro3d.NoiseTexture(**params)
+    elif kind == 'GRADIENT':
+        # linear — по первой координате проекции, radial — по расстоянию от начала (Gradient либы)
+        texture = micro3d.Gradient(mapping=getattr(micro3d, MAPPINGS[mapping_name])(), **params)
     else:
         data = step.get('data')
         if not isinstance(data, (bytes, bytearray)) or not data:
@@ -601,6 +645,103 @@ MATERIAL_KEYS = ('name', 'base_color', 'metallic', 'roughness', 'ior', 'alpha', 
                  'emission_strength', 'normal', 'alpha_mode')
 
 
+#: Узлы графа материала (арх §7.4 `set_material_nodes`): вид → (класс узла либы, входы по порядку конструктора).
+GRAPH_NODES = {'const': ('Const', ('value',)), 'attr': ('Attr', ('key', 'table', 'default')),
+               'component': ('Component', ('value', 'index', 'default')), 'lerp': ('Lerp', ('a', 'b', 't')),
+               'mul': ('Mul', ('a', 'b')), 'add': ('Add', ('a', 'b')), 'diffuse': ('DiffuseNode', ('color',)),
+               'ggx': ('GGXNode', ('f0', 'roughness')), 'mix': ('MixNode', ('a', 'b', 'w')),
+               'layer': ('LayerNode', ('top', 'bottom')),
+               'standard_stack': ('StandardStackNode', ('base_color', 'metallic', 'roughness', 'transmission', 'ior')),
+               'dielectric': ('DielectricNode', ('ior', 'roughness', 'tint')),
+               'medium': ('MediumNode', ('ior', 'absorption')),
+               'tex': ('Tex', ('texture',)), 'normal_map': ('NormalMap', ('texture', 'strength'))}
+#: Входы, которые узел берёт значением как есть (не узлом графа).
+GRAPH_PLAIN = {'key', 'table', 'index', 'default'}
+#: Выходы материала узлами (корень графа).
+GRAPH_OUTPUTS = ('surface', 'emission', 'opacity', 'normal', 'medium')
+#: Узлов в одном графе, не больше.
+MAX_GRAPH_NODES = 256
+
+
+def _graph_texture(spec, name):
+    """Текстура узла `tex`: `{type: checker | noise | gradient, …параметры}`."""
+    if not isinstance(spec, dict) or str(spec.get('type', '')).lower() not in ('checker', 'noise', 'gradient'):
+        raise EffectorInputError(f'node {name}: texture is {{type: checker | noise | gradient, …}}, got {spec!r}')
+    params = {key: tuple(value) if isinstance(value, list) else value for key, value in spec.items() if key != 'type'}
+    kind = str(spec['type']).lower()
+    return {'checker': micro3d.CheckerTexture, 'noise': micro3d.NoiseTexture, 'gradient': micro3d.Gradient}[kind](
+        **params)
+
+
+def build_graph(spec):
+    """Структура `{nodes: {имя: {type, входы…}}, outputs: {выход: имя узла или значение}}` → выходы материала.
+    Вход узла — имя другого узла (строка из перечня узлов) или значение (число, список, строка-ключ). Кольцо имён —
+    отказ (ссылка на ещё строящийся узел)."""
+    from modules.graphics3d.lib.micro3d.materials import graph
+    nodes = spec.get('nodes') or {}
+    outputs = spec.get('outputs') or {}
+    if not isinstance(nodes, dict) or not isinstance(outputs, dict) or not outputs:
+        raise EffectorInputError('nodes: {nodes: {name: {type: …, inputs…}}, outputs: {surface: name, …}}')
+    if len(nodes) > MAX_GRAPH_NODES:
+        raise EffectorInputError(f'nodes: at most {MAX_GRAPH_NODES} nodes in one graph')
+    built, building = {}, set()
+
+    def value(item, where):
+        if isinstance(item, str) and item in nodes:
+            return node(item)
+        return graph.Const(tuple(item) if isinstance(item, list) else item)
+
+    def node(name):
+        if name in built:
+            return built[name]
+        if name in building:
+            raise EffectorInputError(f'node {name}: the graph loops back to it')
+        building.add(name)
+        item = nodes[name]
+        kind = str(item.get('type', '')).lower() if isinstance(item, dict) else ''
+        if kind not in GRAPH_NODES:
+            raise EffectorInputError(f'node {name}: type is one of {", ".join(GRAPH_NODES)}, got {kind!r}')
+        cls, order = GRAPH_NODES[kind]
+        unknown = set(item) - set(order) - {'type'}
+        if unknown:
+            raise EffectorInputError(f'node {name} ({kind}): inputs are {", ".join(order)}; unknown: '
+                                     f'{", ".join(sorted(unknown))}')
+        args = {}
+        for key in order:
+            if key not in item:
+                continue
+            raw = item[key]
+            if kind == 'const':
+                args[key] = tuple(raw) if isinstance(raw, list) else raw
+            elif key == 'texture':
+                args[key] = node(raw) if isinstance(raw, str) and raw in nodes else _graph_texture(raw, name)
+            elif key in GRAPH_PLAIN:
+                args[key] = raw
+            else:
+                args[key] = value(raw, name)
+        try:
+            built[name] = getattr(graph, cls)(**args)
+        except TypeError as error:
+            raise EffectorInputError(f'node {name} ({kind}): {error}') from error
+        building.discard(name)
+        return built[name]
+
+    out = {}
+    for key, item in outputs.items():
+        if key not in GRAPH_OUTPUTS:
+            raise EffectorInputError(f'outputs: one of {", ".join(GRAPH_OUTPUTS)}, got {key!r}')
+        out[key] = value(item, key)
+    return out
+
+
+def step_material_nodes(scene, cont, step):
+    node = find_node(scene, cont, step.get('object'))
+    outputs = build_graph(step.get('graph') or {})
+    material = micro3d.Material(name=str(step.get('material_name') or 'Material'), **outputs)
+    masks.blender.assign_materials(scene, node, material)
+    return f'{node.name}: material {material.name} from a graph ({", ".join(outputs)})'
+
+
 #: Копий одним шагом, не больше.
 MAX_COPIES = 256
 
@@ -611,7 +752,7 @@ STEPS = {'extrude': step_extrude, 'inset': step_inset, 'bevel': step_bevel, 'bri
          'duplicate': step_duplicate, 'group': step_group, 'join': step_join, 'separate': step_separate,
          'modifier': step_modifier, 'material': step_material, 'world': step_world, 'camera': step_camera,
          'merge': step_merge, 'curve': step_curve, 'curve_to_mesh': step_curve_to_mesh,
-         'texture': step_texture}
+         'texture': step_texture, 'material_nodes': step_material_nodes}
 
 
 def _settle(scene, poses):
