@@ -3,6 +3,7 @@
 """Стенд модуля безопасной оболочки: регистрации по канону, прогон строк, файлы под объявленными путями и мимо них,
 отказы, утверждения, публичные функции, резолвер описания, состав команд, снимок, всё — актами."""
 import asyncio
+import importlib
 import os
 import types
 import unittest
@@ -267,6 +268,29 @@ class RulesTest(ShellStandCase):
         plain = {'assert': 'safe_shell.line_has_no_constructs', 'forbidden': ['pipeline', 'redirection']}
         self.assertIs(self.check(plain, 'echo a'), True)
         self.assertIn('pipeline', str(self.check(plain, 'echo a | wc')))
+
+
+class WindowsPathsTest(ShellStandCase):
+    """Пути прогона на Windows (трасса hymn 12.11): модуль приводил их к виду стилем POSIX — рабочая папка
+    `C:\\Users\\…` становилась `/C:\\Users\\…`, и хост отвергал набор правил («путь содержит обратный слэш»)
+    русским текстом библиотеки прямо агенту. Стиль путей — стиль хоста модуля (`Host.style`, по ОС машины)."""
+
+    async def test_windows_paths_are_brought_to_the_host_style(self):
+        from modules.safe_shell.lib.safeshell.paths import WINDOWS
+        shell = importlib.import_module(f'modules.{MODULE}.shell')
+        state = importlib.import_module(f'modules.{MODULE}.state')
+        saved = state.HOST.style
+        state.HOST.style = WINDOWS                       # хост на Windows: стиль по ОС машины
+        self.addCleanup(setattr, state.HOST, 'style', saved)
+        with as_module('tester'):
+            self.kernel.globals.kernel_global_set_atomic('working_dir', 'C:\\Users\\user\\Documents\\Intergentum')
+        rules, place = shell.rules_for('C:\\Users\\user\\Documents\\Intergentum rw\nC:/Data/audio_input.mp3 r\n'
+                                       'notes r')
+        self.assertIn(('C:/Users/user/Documents/Intergentum', 'rw'), rules)
+        self.assertIn(('C:/Data/audio_input.mp3', 'ro'), rules)
+        self.assertIn(('C:/Users/user/Documents/Intergentum/notes', 'ro'), rules)
+        self.assertEqual(place, 'C:/Users/user/Documents/Intergentum', 'стартовое место — рабочая папка')
+        self.assertFalse([path for path, _mode in rules if '\\' in path or path.startswith('/C:')], rules)
 
 
 class PoolTest(ShellStandCase):
