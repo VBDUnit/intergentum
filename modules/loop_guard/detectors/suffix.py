@@ -7,7 +7,7 @@
 «abc» × 100 группа — 7 блоков (21 символ), значит 14 «повторов». Так короткая фраза по кругу ловится, а «ха-ха» — нет.
 Уровень: `suspect` повторов — подозрение (журнал), `confirm` — петля (внутри блока кода — `code_confirm`), `severe` —
 тяжёлый. Блок-оформление (линейки) — не петля (D9)."""
-from modules.loop_guard.detectors.base import StreamDetector, StreamTarget, only, positive
+from modules.loop_guard.detectors.base import StreamDetector, StreamTarget, branch_of, only, positive
 from modules.loop_guard.detectors.legit import in_code, is_filler
 from modules.loop_guard.lib import guardkit
 from modules.loop_guard.memory import fingerprint, normalized
@@ -33,7 +33,7 @@ class SuffixDetector(StreamDetector):
         found = self._find(ctx, text[-params['trigger_chars']:], params)
         return found is not None and found[1] >= params['suspect']
 
-    def portion(self, ctx, text, start, params, message_id, field, window):
+    def portion(self, ctx, text, start, params, message_id, field, window, notes):
         found = self._find(ctx, text[-window:], params)
         if found is None:
             return None
@@ -50,7 +50,8 @@ class SuffixDetector(StreamDetector):
         block = ''.join(repetition.pattern)
         return guardkit.Verdict(self.name, level, self.scope, key=fingerprint(normalized(block)),
                                 period=repetition.period, repeats=groups,
-                                target=StreamTarget(message_id, field, repetition.period), source=self.name)
+                                target=StreamTarget(message_id, field, repetition.period), source=self.name,
+                                branch=branch_of(field))
 
     @staticmethod
     def _find(ctx, tail, params):

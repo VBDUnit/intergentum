@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Решение лестницы (страйк-менеджер П3–П4 канона loop_guard): вердикт + инцидент + политика → что делать. Лечить —
 только «подтверждено» и выше; идёт такт — новый вердикт ждёт его конца; рецидив после такта — следующий такт сразу;
-лестница кончилась — дальше нечего."""
+лестница кончилась — дальше нечего. Вердикт «только журнал» (`advisory`) не лечится никогда. Инцидент идёт по своей
+ветке лестницы: по той, с какой открыт."""
 import dataclasses
 
 from .levels import CONFIRMED
@@ -20,11 +21,11 @@ class Decision:
 
 
 def decide(incident, verdict, policy):
-    if verdict.level < CONFIRMED:
+    if verdict.level < CONFIRMED or verdict.advisory:
         return Decision(NOTE)
-    last = len(policy.ladder) - 1
     if incident is None:
         return Decision(OPEN, 0)
+    last = len(policy.ladder_of(incident.branch)) - 1
     if incident.curing or incident.tact >= last:
         return Decision(IGNORE)
     return Decision(ESCALATE, incident.tact + 1)

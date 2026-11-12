@@ -17,6 +17,7 @@ class Incident:
     used: tuple = ()             # номера текстов банков, уже применённых в инциденте
     armed: bool = False          # сверло уже било на потолке силы: рецидив — ситуационная петля (П3)
     pivoted: bool = False        # реакция на ситуационную петлю уже была
+    branch: str = ''             # ветка лестницы политики, по которой лечится ('' — основная)
 
     def start_tact(self, tact):
         return dataclasses.replace(self, tact=tact, curing=True, watch_chars=0, watch_messages=0)
