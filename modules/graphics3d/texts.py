@@ -39,6 +39,7 @@ TEXTS = {
     'shot_default': {'ru': 'виды по умолчанию', 'en': 'the default views'},
     'engine_card': {'ru': 'видеокарта', 'en': 'graphics card'},
     'engine_scanline': {'ru': 'сканлайн', 'en': 'scanline'},
+    'ascii': {'ru': 'ASCII-рендер {scene}:', 'en': 'ASCII render of {scene}:'},
     'rendered': {'ru': 'Рендер {scene}: {engine}, {where}, {width}x{height}, сэмплов на сторону пикселя: {samples}.',
                  'en': 'Render of {scene}: {engine}, {where}, {width}x{height}, samples per pixel side: {samples}.'},
     'shot_active': {'ru': 'активная камера сцены (без неё — виды по умолчанию)',

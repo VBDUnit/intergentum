@@ -86,6 +86,27 @@ async def get_scene_info(scene, faces):
     return f'{visible(chunk) or scene}\n{made.text}'
 
 
+OBJECT_DESCRIPTION = {
+    'ru': 'Один объект сцены: тип и параметры (словами Blender), поза, родитель и дети, материал, тени, стек '
+          'модификаторов; габарит, треугольники и вершины; поверхности и грани с короткими именами и цветами — как в '
+          'отчётах и на тестовом рендере. Только чтение.',
+    'en': 'One object of the scene: its type and parameters (in Blender words), pose, parent and children, material, '
+          'shadows, modifier stack; size, triangles and vertices; surfaces and faces with short names and colours — '
+          'as in reports and on the test render. Read only.',
+}
+OBJECT_HELP = {'ru': 'имя объекта в сцене', 'en': 'the name of the object in the scene'}
+
+
+@refusing
+async def get_object_info(scene, object_name):
+    name = (object_name or '').strip()
+    if not name:
+        raise Refusal(texts.text('bad_argument', error='object_name: give the object name'))
+    chunk, fmt = await scene_chunk(scene)
+    made = await effector('converter_model_text').invoke_async(chunk, {'faces': True, 'node': name})
+    return f'{visible(chunk) or scene}\n{made.text}'
+
+
 def tools(settings):
     return [
         (descriptor('scene_new', DESCRIPTION,
@@ -97,4 +118,7 @@ def tools(settings):
                      ToolArgument('faces', 'text', FACES_HELP, optional=True,
                                   default='true' if settings.info.faces else 'false')],
                     group=GROUP_OBJECTS), get_scene_info),
+        (descriptor('get_object_info', OBJECT_DESCRIPTION,
+                    [ToolArgument('scene', 'text', SCENE_HELP), ToolArgument('object_name', 'text', OBJECT_HELP)],
+                    group=GROUP_OBJECTS), get_object_info),
     ]

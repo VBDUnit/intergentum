@@ -84,9 +84,9 @@ rows = 30
 
 [render]
 #@ title = { ru = "Движок финального рендера", en = "Final render engine" }
-#@ help = { ru = "WORKBENCH — сканлайн (секунды); RAYCAST — рейкаст; RAYTRACE — трассировка лучей; EEVEE — видеокарта (без неё — сканлайн); CYCLES — трассировка путей (минуты).", en = "WORKBENCH — scanline (seconds); RAYCAST — ray casting; RAYTRACE — ray tracing; EEVEE — the graphics card (without one — scanline); CYCLES — path tracing (minutes)." }
+#@ help = { ru = "WORKBENCH — сканлайн (секунды); RAYCAST — рейкаст; RAYTRACE — трассировка лучей; EEVEE — видеокарта (без неё — сканлайн); CYCLES — трассировка путей (минуты); PROGRESSIVE — трассировка путей проходами (кадр камерой).", en = "WORKBENCH — scanline (seconds); RAYCAST — ray casting; RAYTRACE — ray tracing; EEVEE — the graphics card (without one — scanline); CYCLES — path tracing (minutes); PROGRESSIVE — path tracing in passes (a camera frame)." }
 #@ type = "choice"
-#@ options = ["WORKBENCH", "RAYCAST", "RAYTRACE", "EEVEE", "CYCLES"]
+#@ options = ["WORKBENCH", "RAYCAST", "RAYTRACE", "EEVEE", "CYCLES", "PROGRESSIVE"]
 #@ default = "WORKBENCH"
 engine = "WORKBENCH"
 #@ title = { ru = "Ширина кадра, пикселей", en = "Frame width, pixels" }

@@ -149,6 +149,99 @@ async def analyze_model(scene, object_name=None):
     return '\n'.join([texts.text('analyzed', scene=visible(chunk) or scene), answer['text']])
 
 
+EDGES = {
+    'ru': 'Рёбра объекта острее порога angle (градусы) — именами K-M пар граней, готовыми для bevel_edges; '
+          'открытый край — K-open. Только чтение.',
+    'en': 'Edges of an object sharper than angle (degrees) — named K-M by their face pairs, ready for bevel_edges; '
+          'an open border — K-open. Read only.'}
+CLEANUP = {
+    'ru': 'Сервис сетки: MERGE_BY_DISTANCE — сварить совпадающие вершины (threshold — допуск); DISSOLVE_DEGENERATE — '
+          'убрать вырожденные треугольники и висячие вершины (threshold — площадь); RECALC_NORMALS — пересчитать '
+          'нормали; AUTO_SMOOTH — сглаживание по углу (threshold — градусы); TO_POLY — меш треугольников в полигоны '
+          '(грани — эвристикой, threshold — угол плоскости); TO_MESH — свернуть генератор или стек в меш. Отвечает '
+          'отчётом и новой версией сцены.',
+    'en': 'Mesh service: MERGE_BY_DISTANCE — weld coinciding vertices (threshold is the tolerance); '
+          'DISSOLVE_DEGENERATE — remove degenerate triangles and loose vertices (threshold is the area); '
+          'RECALC_NORMALS — recompute normals; AUTO_SMOOTH — smoothing by angle (threshold in degrees); TO_POLY — a '
+          'triangle mesh into polygons (faces by a heuristic, threshold is the plane angle); TO_MESH — collapse a '
+          'generator or a stack into a mesh. Answers with the report and a new version of the scene.'}
+CLEANUP_OPERATIONS = ('MERGE_BY_DISTANCE', 'DISSOLVE_DEGENERATE', 'RECALC_NORMALS', 'AUTO_SMOOTH', 'TO_POLY',
+                      'TO_MESH')
+
+
+@refusing
+async def select_edges_by_angle(scene, object_name, angle=None):
+    chunk, fmt = await scene_chunk(scene)
+    answer = await effector('analyzer_model_edges').invoke_async(
+        chunk, {'object': (object_name or '').strip(), 'angle': _amount(angle, state.SETTINGS.mesh.edge_angle,
+                                                                       'angle')})
+    return f'{visible(chunk) or scene}\n{answer["text"]}'
+
+
+@refusing
+async def mesh_cleanup(scene, object_name, operation, threshold=None):
+    step = {'op': 'cleanup', 'object': object_name, 'operation': choice(operation, CLEANUP_OPERATIONS, 'operation')}
+    if threshold is not None and str(threshold).strip():
+        step['threshold'] = _amount(threshold, 0, 'threshold')
+    return await apply_steps(scene, [step])
+
+
+SETTINGS = {
+    'ru': 'Настройки проверки сцены и деления на поверхности (хранятся в самой сцене). Проверка: rule — код правила '
+          '(FLOATING, INTERPENETRATION, INSIDE_OUT, OPEN, OFF_FRAME, TINY, TOUCHING, …), enabled — вкл/выкл, '
+          'threshold — его порог, ignore / unignore — не проверять этим правилом объекты (через запятую) или снова '
+          'проверять; tolerance — общий допуск, доля размера сцены. Поверхности: surfaces_enabled, surface_angle '
+          '(градусы); с object_name — своё у этого объекта. Отвечает, что изменилось, и новой версией сцены.',
+    'en': 'Settings of the scene check and of the split into surfaces (kept in the scene itself). Check: rule — the '
+          'rule code (FLOATING, INTERPENETRATION, INSIDE_OUT, OPEN, OFF_FRAME, TINY, TOUCHING, …), enabled — on/off, '
+          'threshold — its threshold, ignore / unignore — stop or resume checking these objects (through commas) by '
+          'the rule; tolerance — the common tolerance, a share of the scene size. Surfaces: surfaces_enabled, '
+          'surface_angle (degrees); with object_name — this object\'s own. Answers with what changed and a new '
+          'version of the scene.'}
+SETTINGS_ARGUMENTS = (
+    ('rule', {'ru': 'код правила проверки', 'en': 'the check rule code'}),
+    ('enabled', {'ru': 'правило: true или false', 'en': 'the rule: true or false'}),
+    ('threshold', {'ru': 'порог правила', 'en': 'the rule threshold'}),
+    ('ignore', {'ru': 'объекты, которые правило не проверяет', 'en': 'objects the rule leaves out'}),
+    ('unignore', {'ru': 'объекты, которые правило снова проверяет', 'en': 'objects the rule checks again'}),
+    ('tolerance', {'ru': 'общий допуск, доля размера сцены', 'en': 'the common tolerance, a share of the scene size'}),
+    ('surfaces_enabled', {'ru': 'деление на поверхности: true или false', 'en': 'surface split: true or false'}),
+    ('surface_angle', {'ru': 'угол деления на поверхности, градусы', 'en': 'the surface split angle, degrees'}),
+    ('object_name', {'ru': 'объект для своих настроек поверхностей', 'en': 'the object for its own surface settings'}))
+
+
+def _switch(text, argument):
+    word = str(text).strip().lower()
+    if word not in ('true', 'false'):
+        raise Refusal(texts.text('bad_argument', error=f'{argument}: true or false, got {text!r}'))
+    return word == 'true'
+
+
+@refusing
+async def scene_check_settings(scene, rule=None, enabled=None, threshold=None, ignore=None, unignore=None,
+                               tolerance=None, surfaces_enabled=None, surface_angle=None, object_name=None):
+    arguments = dict(rule=rule, enabled=enabled, threshold=threshold, ignore=ignore, unignore=unignore,
+                     tolerance=tolerance, surfaces_enabled=surfaces_enabled, surface_angle=surface_angle,
+                     object_name=object_name)
+    given = {key: str(value).strip() for key, value in arguments.items() if value is not None and str(value).strip()}
+    step = {'op': 'check_settings'}
+    if 'rule' in given:
+        step['rule'] = given['rule'].upper()
+    if 'enabled' in given:
+        step['enabled'] = _switch(given['enabled'], 'enabled')
+    for key in ('threshold', 'tolerance', 'surface_angle'):
+        if key in given:
+            step[key] = _amount(given[key], 0, key)
+    for key in ('ignore', 'unignore'):
+        if key in given:
+            step[key] = _words(given[key])
+    if 'surfaces_enabled' in given:
+        step['surfaces_enabled'] = _switch(given['surfaces_enabled'], 'surfaces_enabled')
+    if 'object_name' in given:
+        step['surface_object'] = given['object_name']
+    return await apply_steps(scene, [step])
+
+
 def _scene(*rest):
     return [ToolArgument('scene', 'text', SCENE_HELP), ToolArgument('object_name', 'text', OBJECT_HELP), *rest]
 
@@ -177,6 +270,17 @@ def tools(settings):
                                                              'en': 'vertices as face triples K-M-N through commas'}),
                            ToolArgument('offset', 'text', {'ru': 'сдвиг [x, y, z]', 'en': 'the offset [x, y, z]'})),
                     group=GROUP_MESH), move_vertices),
+        (descriptor('select_edges_by_angle', EDGES,
+                    _scene(ToolArgument('angle', 'text', {'ru': 'порог, градусы', 'en': 'the threshold, degrees'},
+                                        optional=True, default=f'{settings.mesh.edge_angle:g}')),
+                    group=GROUP_MESH), select_edges_by_angle),
+        (descriptor('mesh_cleanup', CLEANUP,
+                    _scene(ToolArgument('operation', 'text', {'ru': ', '.join(CLEANUP_OPERATIONS),
+                                                              'en': ', '.join(CLEANUP_OPERATIONS)}),
+                           ToolArgument('threshold', 'text', {'ru': 'допуск, площадь или угол — по операции',
+                                                              'en': 'a tolerance, an area or an angle — by operation'},
+                                        optional=True)),
+                    group=GROUP_MESH), mesh_cleanup),
         (descriptor('boolean_operation', BOOLEAN,
                     _scene(ToolArgument('target', 'text', {'ru': 'второе тело (удаляется)',
                                                            'en': 'the second body (it is removed)'}),
@@ -188,6 +292,10 @@ def tools(settings):
                      ToolArgument('object_name', 'text', {'ru': 'имя объекта или несколько через запятую',
                                                           'en': 'an object name or several through commas'})],
                     group=GROUP_OBJECTS), delete_object),
+        (descriptor('scene_check_settings', SETTINGS,
+                    [ToolArgument('scene', 'text', SCENE_HELP)]
+                    + [ToolArgument(name, 'text', words, optional=True) for name, words in SETTINGS_ARGUMENTS],
+                    group=GROUP_VIEW), scene_check_settings),
         (descriptor('analyze_model', ANALYZE,
                     [ToolArgument('scene', 'text', SCENE_HELP),
                      ToolArgument('object_name', 'text', OBJECT_HELP, optional=True)],
